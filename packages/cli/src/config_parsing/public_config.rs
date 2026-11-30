@@ -129,6 +129,10 @@ struct EntityJson {
     // project with no `include` keeps producing the JSON it always has.
     #[serde(rename = "coveringIndices", skip_serializing_if = "Vec::is_empty")]
     covering_indexes: Vec<CoveringIndexJson>,
+    // A key of its own for the same reason: a project with no `where` keeps
+    // the JSON it has, covering indexes included.
+    #[serde(rename = "partialIndices", skip_serializing_if = "Vec::is_empty")]
+    partial_indexes: Vec<PartialIndexJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
 }
@@ -137,6 +141,22 @@ struct EntityJson {
 struct CoveringIndexJson {
     fields: Vec<CompositeIndexJson>,
     include: Vec<String>,
+}
+
+#[derive(Serialize, Debug)]
+struct PartialIndexJson {
+    fields: Vec<CompositeIndexJson>,
+    include: Vec<String>,
+    #[serde(rename = "where")]
+    conditions: Vec<IndexConditionJson>,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct IndexConditionJson {
+    field_name: String,
+    operator: entity_parsing::IndexOperator,
+    values: Vec<entity_parsing::IndexLiteral>,
 }
 
 #[derive(Serialize, Debug)]
@@ -849,15 +869,35 @@ impl SystemConfig {
                     .iter()
                     .map(|fields| index_fields(fields))
                     .collect();
+                let included = |index: &entity_parsing::MultiFieldIndex| {
+                    index
+                        .get_included_columns()
+                        .iter()
+                        .map(|column| column.field_name().to_string())
+                        .collect::<Vec<_>>()
+                };
                 let covering_indexes = entity
                     .get_covering_indexes()
                     .into_iter()
                     .map(|index| CoveringIndexJson {
                         fields: index_fields(index.get_index_fields()),
-                        include: index
-                            .get_included_columns()
+                        include: included(index),
+                    })
+                    .collect();
+                let partial_indexes = entity
+                    .get_partial_indexes()
+                    .into_iter()
+                    .map(|index| PartialIndexJson {
+                        fields: index_fields(index.get_index_fields()),
+                        include: included(index),
+                        conditions: index
+                            .get_conditions()
                             .iter()
-                            .map(|column| column.field_name().to_string())
+                            .map(|condition| IndexConditionJson {
+                                field_name: condition.column.field_name().to_string(),
+                                operator: condition.operator,
+                                values: condition.values.clone(),
+                            })
                             .collect(),
                     })
                     .collect();
@@ -900,6 +940,7 @@ impl SystemConfig {
                     derived_fields,
                     composite_indexes,
                     covering_indexes,
+                    partial_indexes,
                     description: entity.description.clone(),
                 })
             })

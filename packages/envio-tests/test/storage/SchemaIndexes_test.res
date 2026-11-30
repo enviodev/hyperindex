@@ -476,6 +476,66 @@ describe("Deferred schema indexes", () => {
       )
     },
   )
+
+  // Postgres prints a predicate back rewritten, so a restart can only know
+  // the partial index it built by the name it gave it.
+  Scenario.make(
+    ~supervised=false,
+    ~configYaml=`
+name: schema-indexes-partial${contractsYaml}chains:${chainYaml(
+        1337,
+        "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3",
+      )}`,
+    ~schema=`
+enum Status {
+  Pending
+  Executed
+}
+
+type Tx @index(fields: ["safe"], where: { status: { _in: [Executed] }, nonce: { _gte: 10 } }) {
+  id: ID!
+  safe: String! @index
+  nonce: BigInt!
+  status: Status!
+}
+`,
+  )->Scenario.it(
+    "Build a partial index beside the one over the whole table, and keep both across a restart",
+    ~unsupported=[
+      {
+        backend: #clickhouse,
+        reason: "restarts inside a Postgres catalog check, which a run keeping no entity in Postgres skips",
+      },
+    ],
+    ~sources=[{chain: 1337}],
+    async (~t, ~indexer, ~source) => {
+      let source = source(1337)
+      source.resolveGetHeightOrThrow(100)
+      await source.expectItemsQueries([
+        {fromBlock: 1, reply: Respond({items: [], latestFetchedBlockNumber: 100})},
+      ])
+      await indexer.waitUntilReady()
+
+      await indexer.usePostgresSql(
+        async sql => {
+          let pgSchema = indexer.pgSchema
+          let onSafe = async () =>
+            (await findIndexes(~sql, ~tableName="Tx", ~columns=["safe"], ~pgSchema))
+            ->Array.map(entry => (entry.name, entry.isValid, entry.isPartial))
+            ->Array.toSorted(((_, _, a), (_, _, b)) => a === b ? 0. : a ? 1. : -1.)
+          let built = await onSafe()
+          let restarted = await indexer.restart()
+          await restarted.waitUntilIdle()
+
+          t.expect((built, await onSafe(), await readyAtByChainId(indexer))).toEqual((
+            [("Tx_safe_fquvqg7fne", true, false), ("Tx_safe_15mbol05og", true, true)],
+            built,
+            [(ChainId.fromInt(1337), true)],
+          ))
+        },
+      )
+    },
+  )
 })
 
 describe("Automatic getWhere indexes", () => {
