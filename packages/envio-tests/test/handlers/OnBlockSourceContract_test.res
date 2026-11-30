@@ -122,7 +122,8 @@ let fetchOutcome = (
   ~knownHeight=1_000,
   ~reorgableFrom=None,
 ) =>
-  source.getItems(
+  source->TestSources.getItemsAndLookups(
+    ~addressStore=addressing->Pair.first,
     ~request=TestSources.request(
       ~fromBlock,
       ~toBlock?,

@@ -656,7 +656,7 @@ describe("RPC head block checks", () => {
             ["22-0-22", "24-0-24", "3-0-3"],
             [
               (
-                "Failed reading the blocks, transactions or head block re-checks behind the range's logs. Will retry the block range.",
+                "Failed reading the blocks, transactions or head block re-checks behind the range's logs. Will retry.",
                 // The configured backoff, not the quick retries of a node
                 // behind the head.
                 Some(2000.),

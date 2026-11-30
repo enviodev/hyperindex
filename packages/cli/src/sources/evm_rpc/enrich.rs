@@ -27,7 +27,7 @@ use serde_json::{json, Value as Json};
 
 use super::client::{JsonRpcClient, RpcError};
 use super::inflight::Inflight;
-use crate::chain_buffer::page::PageData;
+use crate::chain_buffer::page::{PageData, WantedBlock, WantedReads, WantedTransaction};
 use crate::chain_buffer::tables::evm::{push_block, push_transaction};
 use crate::chain_buffer::Ecosystem;
 use crate::ecosystems::evm::fields::{BlockField, TransactionField};
@@ -280,20 +280,6 @@ impl PageRefs {
     }
 }
 
-pub(crate) struct EnrichRequest<'a> {
-    /// Blocks read fresh, whatever the store holds: the head blocks whose logs
-    /// were checked against these headers, in ascending order.
-    pub checked_blocks: &'a [u64],
-    /// Block responses already read for this page, by number.
-    pub prefetched_blocks: &'a HashMap<u64, Arc<Json>>,
-    pub refs: PageRefs,
-    pub known: &'a dyn Known,
-    /// What every block is decoded for, resolved once for the chain.
-    pub block_read: &'a BlockRead,
-    /// The union of every registration's transaction selection on this chain.
-    pub chain_tx_mask: u64,
-}
-
 /// Read one JSON-RPC result, sharing an identical request already in flight.
 /// Everything read here is something the chain must have, so a null answer is
 /// the node being behind `block_number` rather than an absence to be handled.
@@ -365,50 +351,27 @@ impl ResponsesToRead {
     }
 }
 
-pub(crate) async fn page(
-    client: &Arc<JsonRpcClient>,
-    fetches: &Fetches,
-    request: EnrichRequest<'_>,
+/// What a range read leaves for its rows: the blocks it read whole (the
+/// checked head blocks, or every block of a transaction page) and what the logs
+/// themselves observed go into the page; the blocks and transactions its rows
+/// read more fields of come back as wanted reads, looked up apart.
+pub(crate) fn scan_page(
     page: &mut PageData,
-) -> Result<(), EnrichError> {
-    let EnrichRequest {
-        checked_blocks,
-        prefetched_blocks,
-        refs,
-        known,
-        block_read,
-        chain_tx_mask,
-    } = request;
-
-    let block_numbers = plan_blocks(&refs, checked_blocks, known);
-    let tx_plan = plan_transactions(&refs, known, chain_tx_mask);
-
-    // Both sides are awaited, then judged together. Taking whichever failed
-    // first would make the verdict a race: an unservable selection on the block
-    // side would be reported on the attempts where the transactions happened to
-    // answer and swallowed as a backoff on the ones where they did not. Waiting
-    // on the slower side costs at most one more request timeout, since every
-    // read is bounded by its own.
-    let (blocks, transactions) = futures_util::future::join(
-        fetch_blocks(
-            client,
-            fetches,
-            block_read,
-            &block_numbers,
-            prefetched_blocks,
-        ),
-        fetch_transactions(client, fetches, &tx_plan),
-    )
-    .await;
-    let (blocks, transactions) = match (blocks, transactions) {
-        (Ok(blocks), Ok(transactions)) => (blocks, transactions),
-        (blocks, transactions) => {
-            return Err(
-                worst_of([blocks.err(), transactions.err()].into_iter().flatten())
-                    .expect("one of the two sides failed"),
-            )
-        }
-    };
+    refs: PageRefs,
+    read_blocks: &HashMap<u64, Arc<Json>>,
+    block_read: &BlockRead,
+) -> Result<WantedReads, EnrichError> {
+    let mut numbers: Vec<u64> = read_blocks.keys().copied().collect();
+    numbers.sort_unstable();
+    let blocks = collect_worst(numbers.iter().map(|&number| {
+        responses::build_block(
+            &read_blocks[&number],
+            number,
+            &block_read.fields,
+            &block_read.selected,
+        )
+        .map_err(|error| EnrichError::from_response(number, error))
+    }))?;
 
     // What the logs themselves observed of each block, which the fetched blocks
     // and the stored chain are then cross-validated against.
@@ -426,8 +389,8 @@ pub(crate) async fn page(
     fill_block_page(page, log_observations, block_read.covering, blocks);
 
     // Every referenced transaction gets its log-derived row even when nothing
-    // was fetched for it, so `hash` and `transactionIndex` resolve from the
-    // page alone.
+    // is read for it, so `hash` and `transactionIndex` resolve from the page
+    // alone.
     let log_rows: Vec<Transaction> = refs
         .transactions
         .iter()
@@ -439,10 +402,100 @@ pub(crate) async fn page(
         })
         .collect();
     add_transactions(page, &log_rows, LOG_TRANSACTION_FIELDS)?;
-    for (covering, txs) in transactions {
-        add_transactions(page, &txs, covering)?;
+
+    let mut wanted = WantedReads::default();
+    for (&block_number, block_ref) in &refs.blocks {
+        let mask = block_ref.mask & !BLOCK_KEY_MASK;
+        if mask != 0 && !read_blocks.contains_key(&block_number) {
+            wanted.blocks.push(WantedBlock {
+                block_number,
+                mask: block_ref.mask,
+            });
+        }
     }
-    Ok(())
+    for (&(block_number, transaction_index), tx_ref) in &refs.transactions {
+        let mask = tx_ref.mask & !tx_mask_of(Carrier::Log);
+        // Every selected field is on the log.
+        if ResponsesToRead::for_mask(mask).is_empty() {
+            continue;
+        }
+        wanted.transactions.push(WantedTransaction {
+            block_number,
+            transaction_index,
+            hash: **tx_ref.hash,
+            mask,
+        });
+    }
+    wanted
+        .blocks
+        .sort_unstable_by_key(|block| block.block_number);
+    wanted.transactions.sort_unstable_by_key(|transaction| {
+        (transaction.block_number, transaction.transaction_index)
+    });
+    Ok(wanted)
+}
+
+/// Reads the blocks and transactions `wanted` names, each decoded for every
+/// field the chain selects that its response carries.
+pub(crate) async fn lookup_page(
+    client: &Arc<JsonRpcClient>,
+    fetches: &Fetches,
+    wanted: &WantedReads,
+    known: &dyn Known,
+    chain_block_mask: u64,
+    chain_tx_mask: u64,
+) -> Result<PageData, EnrichError> {
+    let block_read = BlockRead::for_chain(
+        wanted
+            .blocks
+            .iter()
+            .fold(chain_block_mask, |mask, block| mask | block.mask),
+    );
+    let mut refs = PageRefs::default();
+    for block in &wanted.blocks {
+        refs.add_block(block.block_number, block.mask);
+    }
+    for transaction in &wanted.transactions {
+        refs.transactions.insert(
+            (transaction.block_number, transaction.transaction_index),
+            ReferencedTransaction {
+                mask: transaction.mask,
+                hash: format::Hash::from(transaction.hash),
+            },
+        );
+    }
+    let block_numbers = plan_blocks(&refs, &[], known);
+    let tx_plan = plan_transactions(&refs, known, chain_tx_mask);
+    // Both sides are awaited, then judged together. Taking whichever failed
+    // first would make the verdict a race: an unservable selection on the block
+    // side would be reported on the attempts where the transactions happened to
+    // answer and swallowed as a backoff on the ones where they did not.
+    let (blocks, transactions) = futures_util::future::join(
+        fetch_blocks(
+            client,
+            fetches,
+            &block_read,
+            &block_numbers,
+            &HashMap::new(),
+        ),
+        fetch_transactions(client, fetches, &tx_plan),
+    )
+    .await;
+    let (blocks, transactions) = match (blocks, transactions) {
+        (Ok(blocks), Ok(transactions)) => (blocks, transactions),
+        (blocks, transactions) => {
+            return Err(
+                worst_of([blocks.err(), transactions.err()].into_iter().flatten())
+                    .expect("one of the two sides failed"),
+            )
+        }
+    };
+    let mut page = PageData::new(Ecosystem::Evm);
+    fill_block_page(&mut page, Vec::new(), block_read.covering, blocks);
+    for (covering, txs) in transactions {
+        add_transactions(&mut page, &txs, covering)?;
+    }
+    Ok(page)
 }
 
 /// What a transaction row built from its log holds: its key and hash.

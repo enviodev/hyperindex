@@ -107,7 +107,8 @@ let makeRpcSource = () =>
 
 let invoke = async (source: Source.t, ~fromBlock, ~toBlock) =>
   switch (
-    await source.getItems(
+    await source->TestSources.getItemsAndLookups(
+      ~addressStore,
       ~request=TestSources.request(
         ~fromBlock,
         ~toBlock,

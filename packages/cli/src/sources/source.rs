@@ -16,7 +16,7 @@ use super::failure::{block_u32, ClientError, SourceFailure};
 use super::fuel_hypersync::{self, FuelHyperSyncClient};
 use super::request_stats::RequestStat;
 use super::svm_hypersync::{self, SvmHyperSyncClient};
-use crate::chain_buffer::page::Page;
+use crate::chain_buffer::page::{Page, WantedReads};
 use crate::chain_buffer::{ChainBuffer, Ecosystem};
 use crate::indexing_plan::FetchRequest;
 use crate::logger::{BoundLogger, Level, Logger};
@@ -143,6 +143,36 @@ enum SourceClient {
     SvmHyperSync(SvmHyperSyncClient),
 }
 
+impl SourceClient {
+    /// Reads the blocks and transactions a range read of an RPC source left
+    /// out. Only an RPC source reads by key; the others read ranges whole.
+    async fn lookup(&self, wanted: &WantedReads, retry: u32, buffer: &ChainBuffer) -> ItemsAnswer {
+        let SourceClient::EvmRpc(client) = self else {
+            return ItemsAnswer::Failed {
+                failure: SourceFailure::WrongSourceForQuery {
+                    message: "Only an RPC source looks up the blocks and transactions an RPC \
+                              page left out"
+                        .to_string(),
+                },
+                request_stats: Vec::new(),
+            };
+        };
+        let (result, page) = client.lookup(wanted, buffer, i64::from(retry)).await;
+        match result.result {
+            Ok(()) => ItemsAnswer::Fetched {
+                page,
+                latest_fetched_block_number: block_u32(result.to_block as i64),
+                known_height: None,
+                request_stats: result.request_stats,
+            },
+            Err(failure) => ItemsAnswer::Failed {
+                failure,
+                request_stats: result.request_stats,
+            },
+        }
+    }
+}
+
 #[napi]
 pub struct Source {
     client: SourceClient,
@@ -265,6 +295,9 @@ impl Source {
         known_height: u32,
         buffer: &ChainBuffer,
     ) -> napi::Result<ItemsAnswer> {
+        if request.is_lookup() {
+            return Ok(self.client.lookup(request.lookup(), retry, buffer).await);
+        }
         let started = Instant::now();
         let from_block = request.requested_from_block();
         let to_block = if request.reads_blocks_alone() {
@@ -383,7 +416,7 @@ impl Source {
                     known_height,
                 };
                 let (result, page) = client
-                    .get_next_page(params, request.address_set(), buffer, ask.evm_logs())
+                    .get_next_page(params, request.address_set(), ask.evm_logs())
                     .await
                     .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?;
                 match result.result {

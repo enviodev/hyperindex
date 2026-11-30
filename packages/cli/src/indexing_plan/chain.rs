@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
 use napi_derive::napi;
@@ -7,8 +8,9 @@ use crate::address_store::{
     AddressRegistration, AddressStore, Id, StoreInner, VERDICT_ADDED, VERDICT_INVALID,
 };
 use crate::chain_buffer::merge::HashMismatch;
-use crate::chain_buffer::page::Page;
+use crate::chain_buffer::page::{Page, WantedBlock, WantedReads, WantedTransaction};
 use crate::chain_buffer::ChainBuffer;
+use crate::ecosystems::evm::rpc_fields::BLOCK_KEY_MASK;
 
 /// Config addresses whose start blocks lie within this many blocks of each
 /// other share a group. A guess that is not critical either way: off, it only
@@ -152,7 +154,38 @@ pub(crate) struct Request {
     pub chunk: bool,
     /// The chain's one forward stream at the head.
     pub head: bool,
+    /// For a lookup: the blocks and transactions it reads. A lookup serves no
+    /// need and moves no coverage.
+    pub lookup: Vec<ReadKey>,
 }
+
+/// A block or transaction whose fields a page's rows read, which its source
+/// left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ReadKey {
+    Block(u64),
+    Transaction(u64, u32),
+}
+
+impl ReadKey {
+    pub fn block_number(self) -> u64 {
+        match self {
+            ReadKey::Block(block_number) | ReadKey::Transaction(block_number, _) => block_number,
+        }
+    }
+}
+
+pub(crate) struct MissingRead {
+    pub mask: u64,
+    /// A transaction's hash, from the log that read it.
+    pub hash: [u8; 32],
+    /// A lookup for it is out.
+    pub pending: bool,
+}
+
+/// Blocks and transactions one lookup reads at most, so a long missing list
+/// goes out as several requests rather than one that fans out without bound.
+const KEYS_PER_LOOKUP: usize = 100;
 
 #[derive(Default)]
 pub(crate) struct Requests {
@@ -292,6 +325,9 @@ pub(crate) struct ChainPlan {
     /// Blocks holding an event a contractRegister runs on that hasn't run yet,
     /// ascending and unique.
     pub backlog: Vec<i64>,
+    /// What pages read that their sources left out, by block. The chain isn't
+    /// ready past the first of them.
+    pub missing_reads: BTreeMap<ReadKey, MissingRead>,
     /// While a run is out, the backlog blocks responses brought registering
     /// events for since it started: they stay on the backlog even if the run
     /// covered them, since it didn't read the new events.
@@ -336,6 +372,7 @@ impl ChainPlan {
             head_learned: Learned::default(),
             last_source: 0,
             backlog: Vec::new(),
+            missing_reads: BTreeMap::new(),
             run_readded: None,
             store,
             buffer,
@@ -753,6 +790,9 @@ impl ChainPlan {
         if let Some(&lowest) = self.backlog.first() {
             ready = ready.min(lowest - 1);
         }
+        if let Some(key) = self.missing_reads.keys().next() {
+            ready = ready.min(key.block_number() as i64 - 1);
+        }
         ready
     }
 
@@ -794,7 +834,7 @@ impl ChainPlan {
         if self.head_fetch_target() - ready_through_block <= FELL_BEHIND_DISTANCE {
             return Vec::new();
         }
-        self.requests.drop_all();
+        self.drop_all_requests();
         let contract_count = self.dynamic.len();
         self.needs = Needs::default();
         self.groups = Groups::default();
@@ -1373,12 +1413,17 @@ impl ChainPlan {
         reported_known_height: i64,
     ) -> Option<Completion> {
         let request = self.requests.take(slot, generation)?;
-        let merged = self.buffer.merge_page(
+        let (merged, wanted) = self.buffer.merge_page_with_wanted_reads(
             page,
             (reported_known_height - self.config.max_reorg_depth).max(0),
             !self.config.should_rollback_on_reorg,
         );
         if merged.mismatch.is_some() && self.config.should_rollback_on_reorg {
+            for key in &request.lookup {
+                if let Some(missing) = self.missing_reads.get_mut(key) {
+                    missing.pending = false;
+                }
+            }
             return Some(Completion {
                 mismatch: merged.mismatch,
                 rows_kept: merged.rows_kept,
@@ -1387,6 +1432,16 @@ impl ChainPlan {
             });
         }
         self.add_to_backlog(&merged.registering_block_numbers);
+        self.add_missing_reads(wanted);
+        if !request.lookup.is_empty() {
+            self.settle_looked_up(&request.lookup);
+            return Some(Completion {
+                mismatch: merged.mismatch,
+                rows_kept: merged.rows_kept,
+                registering_block_count: merged.registering_block_numbers.len() as u32,
+                notices: Vec::new(),
+            });
+        }
         let block_registrations: Vec<u32> = if request
             .needs
             .iter()
@@ -1432,14 +1487,133 @@ impl ChainPlan {
     }
 
     pub fn abandon(&mut self, slot: u32, generation: u32) {
-        if self.requests.take(slot, generation).is_some() {
+        if let Some(request) = self.requests.take(slot, generation) {
+            for key in &request.lookup {
+                if let Some(missing) = self.missing_reads.get_mut(key) {
+                    missing.pending = false;
+                }
+            }
             self.resolve_pending_joins();
         }
     }
 
     pub fn abandon_all(&mut self) {
-        self.requests.drop_all();
+        self.drop_all_requests();
         self.resolve_pending_joins();
+    }
+
+    fn drop_all_requests(&mut self) {
+        self.requests.drop_all();
+        for missing in self.missing_reads.values_mut() {
+            missing.pending = false;
+        }
+    }
+
+    fn is_read(&self, key: ReadKey, mask: u64) -> bool {
+        match key {
+            ReadKey::Block(block_number) => self
+                .buffer
+                .has_block_fields(block_number, mask & !BLOCK_KEY_MASK),
+            ReadKey::Transaction(block_number, transaction_index) => self
+                .buffer
+                .has_transaction_fields(block_number, transaction_index, mask),
+        }
+    }
+
+    /// What a page's rows read that the buffer doesn't hold yet.
+    fn add_missing_reads(&mut self, wanted: WantedReads) {
+        let keys = wanted
+            .blocks
+            .iter()
+            .map(|block| (ReadKey::Block(block.block_number), block.mask, [0; 32]))
+            .chain(wanted.transactions.iter().map(|transaction| {
+                (
+                    ReadKey::Transaction(transaction.block_number, transaction.transaction_index),
+                    transaction.mask,
+                    transaction.hash,
+                )
+            }));
+        for (key, mask, hash) in keys {
+            if self.is_read(key, mask) {
+                continue;
+            }
+            self.missing_reads
+                .entry(key)
+                .and_modify(|missing| missing.mask |= mask)
+                .or_insert(MissingRead {
+                    mask,
+                    hash,
+                    pending: false,
+                });
+        }
+    }
+
+    /// A lookup landed: what it read is no longer missing, and what it didn't
+    /// is asked for again.
+    fn settle_looked_up(&mut self, keys: &[ReadKey]) {
+        for &key in keys {
+            let Some(missing) = self.missing_reads.get(&key) else {
+                continue;
+            };
+            if self.is_read(key, missing.mask) {
+                self.missing_reads.remove(&key);
+            } else if let Some(missing) = self.missing_reads.get_mut(&key) {
+                missing.pending = false;
+            }
+        }
+    }
+
+    /// Lookups for every missing read no lookup is out for, lowest block first.
+    pub fn start_lookups(&mut self) -> Vec<(u32, u32)> {
+        let keys: Vec<ReadKey> = self
+            .missing_reads
+            .iter()
+            .filter(|(_, missing)| !missing.pending)
+            .map(|(&key, _)| key)
+            .collect();
+        let mut started = Vec::new();
+        for chunk in keys.chunks(KEYS_PER_LOOKUP) {
+            for key in chunk {
+                if let Some(missing) = self.missing_reads.get_mut(key) {
+                    missing.pending = true;
+                }
+            }
+            started.push(self.requests.insert(Request {
+                needs: Vec::new(),
+                from_block: chunk[0].block_number() as i64,
+                to_block: Some(chunk[chunk.len() - 1].block_number() as i64),
+                items_estimate: 0,
+                chunk: false,
+                head: false,
+                lookup: chunk.to_vec(),
+            }));
+        }
+        started
+    }
+
+    /// What a lookup asks its source to read.
+    pub fn wanted_reads_of(&self, keys: &[ReadKey]) -> WantedReads {
+        let mut wanted = WantedReads::default();
+        for key in keys {
+            let Some(missing) = self.missing_reads.get(key) else {
+                continue;
+            };
+            match *key {
+                ReadKey::Block(block_number) => wanted.blocks.push(WantedBlock {
+                    block_number,
+                    mask: missing.mask,
+                }),
+                ReadKey::Transaction(block_number, transaction_index) => {
+                    wanted.transactions.push(WantedTransaction {
+                        block_number,
+                        transaction_index,
+                        hash: missing.hash,
+                        mask: missing.mask,
+                    })
+                }
+            }
+        }
+        wanted
     }
 
     fn learned_mut(&mut self, request: &Request) -> &mut Learned {
@@ -1487,7 +1661,9 @@ impl ChainPlan {
     /// responses, since they were asked against the state being rolled back.
     pub fn rollback(&mut self, target_block: i64) -> Vec<crate::address_store::RolledBackAddress> {
         let rolled_back = AddressStore::from_handle(self.store.clone()).rollback(target_block);
-        self.requests.drop_all();
+        self.drop_all_requests();
+        self.missing_reads
+            .retain(|key, _| key.block_number() as i64 <= target_block);
         let store = self.store.clone();
         let store = store.read().unwrap();
         let kept = |id: Id| store.registration_block_of(id) <= target_block;
@@ -1621,6 +1797,8 @@ impl ChainPlan {
             "requests": requests,
             "pendingJoins": self.pending_joins.len(),
             "contractRegisterBacklog": self.backlog.len(),
+            "missingReads": self.missing_reads.len(),
+            "firstMissingReadBlock": self.missing_reads.keys().next().map(|key| key.block_number()),
             "firstBacklogBlock": self.backlog.first(),
         })
     }

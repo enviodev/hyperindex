@@ -229,43 +229,53 @@ let one = value => [value->String.toLowerCase]
 
 // Each contract's own query: Vat's sigs fold into one topic0 list beside
 // Frob's signature, Jug's filter also names the guy. The heal filter names
-// Vat's registered address as the guy, and the wildcard names no address. RPC
-// leaves out the trailing positions that match anything.
-let expectedFilters = (~trailing) =>
-  distinctFilters([
-    {
-      address: [vat],
-      topics: [
-        [healSig->sigTopic->one, vat->ServedEvmChain.addressTopic->one],
-        trailing ? [[], []] : [],
-      ]->Array.flat,
-    },
-    {
-      address: [],
-      topics: [[cageSig->sigTopic->one], trailing ? [[], [], []] : []]->Array.flat,
-    },
-    {
-      address: [vat],
-      topics: [
+// Vat's registered address as the guy, and the wildcard names no address.
+let expectedFilters = distinctFilters([
+  {
+    address: [vat],
+    topics: [[healSig->sigTopic->one, vat->ServedEvmChain.addressTopic->one], [[], []]]->Array.flat,
+  },
+  {
+    address: [],
+    topics: [[cageSig->sigTopic->one], [[], [], []]]->Array.flat,
+  },
+  {
+    address: [vat],
+    topics: [
+      [
         [
-          [
-            frobSighash,
-            fileSig->sigTopic,
-            slipSig->sigTopic,
-            moveSig->sigTopic,
-          ]->ServedEvmChain.normalize,
-        ],
-        trailing ? [[], [], []] : [],
-      ]->Array.flat,
-    },
-    {
-      address: [jug],
-      topics: [
-        [fileSig->sigTopic->one, guy->ServedEvmChain.addressTopic->one],
-        trailing ? [[], []] : [],
-      ]->Array.flat,
-    },
-  ])
+          frobSighash,
+          fileSig->sigTopic,
+          slipSig->sigTopic,
+          moveSig->sigTopic,
+        ]->ServedEvmChain.normalize,
+      ],
+      [[], [], []],
+    ]->Array.flat,
+  },
+  {
+    address: [jug],
+    topics: [[fileSig->sigTopic->one, guy->ServedEvmChain.addressTopic->one], [[], []]]->Array.flat,
+  },
+])
+
+// The whole chain is within reach of the head, where RPC asks for every
+// selection's topic0 in one eth_getLogs with no address filter.
+let expectedRpcFilters = [
+  {
+    ServedEvmChain.address: [],
+    topics: [
+      [
+        healSig->sigTopic,
+        cageSig->sigTopic,
+        frobSighash,
+        fileSig->sigTopic,
+        slipSig->sigTopic,
+        moveSig->sigTopic,
+      ]->ServedEvmChain.normalize,
+    ],
+  },
+]
 
 describe("anonymous events", () => {
   Async.it(
@@ -282,8 +292,8 @@ describe("anonymous events", () => {
           )).toEqual((
             expectedNotes,
             [1, 2]->Array.map(chainId => ServedEvmChain.routed(~chainId, ~blockNumber=5, "Frob")),
-            expectedFilters(~trailing=true),
-            expectedFilters(~trailing=false),
+            expectedFilters,
+            expectedRpcFilters,
           )),
       ),
   )

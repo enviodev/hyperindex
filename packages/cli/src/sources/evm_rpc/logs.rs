@@ -230,6 +230,52 @@ pub(super) fn pack_by_address(
     (kept, parts)
 }
 
+/// The requests as one with no address filter, asking for every topic0 they
+/// ask for, when there are several and each constrains topic0. A log of
+/// another contract's address, or of a topic a request's other positions rule
+/// out, comes back too; matching drops it. What the one request was made of
+/// is the requests, read one each if the provider refuses it.
+pub(super) fn fold_without_addresses(
+    selections: Vec<BuiltLogSelection>,
+    parts: Vec<Vec<BuiltLogSelection>>,
+) -> (Vec<BuiltLogSelection>, Vec<Vec<BuiltLogSelection>>) {
+    if selections.len() < 2 || !selections.iter().all(constrains_topic0) {
+        return (selections, parts);
+    }
+    (vec![folded(&selections)], vec![selections])
+}
+
+fn constrains_topic0(selection: &BuiltLogSelection) -> bool {
+    selection
+        .topics
+        .first()
+        .is_some_and(|topic0| !topic0.is_empty())
+}
+
+fn folded(selections: &[BuiltLogSelection]) -> BuiltLogSelection {
+    let mut topic0s: Vec<String> = Vec::new();
+    let mut origin = AddressFreeOrigin::default();
+    for selection in selections {
+        for topic0 in &selection.topics[0] {
+            if !topic0s.contains(topic0) {
+                topic0s.push(topic0.clone());
+            }
+        }
+        if let Emitters::Any(from) = &selection.emitters {
+            origin
+                .topic_only_registrations
+                .extend(&from.topic_only_registrations);
+            origin
+                .client_filtered_registrations
+                .extend(&from.client_filtered_registrations);
+        }
+    }
+    BuiltLogSelection {
+        emitters: Emitters::Any(origin),
+        topics: vec![topic0s],
+    }
+}
+
 /// Reads `selection` over `blocks`. A grouped selection the provider refuses
 /// as too large is read as the selections it was made of, one request each.
 /// When one block of an address-free selection holding client-filtered
