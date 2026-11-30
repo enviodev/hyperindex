@@ -228,11 +228,9 @@ describe("@index(where:)", () => {
     t.expect(
       entities
       ->Array.filter(entity => entity["name"] === "Tx")
-      ->Array.map(entity => (
-        entity["compositeIndices"],
-        entity["coveringIndices"],
-        entity["partialIndices"],
-      )),
+      ->Array.map(
+        entity => (entity["compositeIndices"], entity["coveringIndices"], entity["partialIndices"]),
+      ),
     ).toEqual([
       (
         undefined,
@@ -418,9 +416,7 @@ describe("@index(where:) rejections", () => {
 
   it("Rejects the same partial index declared twice, however its where is spelled", t => {
     t.expect(
-      partialError(
-        `@index(fields: ["nonce"], where: { blockNumber: { _gte: 1, _lt: 9 }, status: { _in: [Pending, Executed] } }) @index(fields: ["nonce"], where: { status: { _in: ["Executed", "Pending"] }, blockNumber: { _lt: 9, _gte: 1 } })`,
-      ),
+      partialError(`@index(fields: ["nonce"], where: { blockNumber: { _gte: 1, _lt: 9 }, status: { _in: [Pending, Executed] } }) @index(fields: ["nonce"], where: { status: { _in: ["Executed", "Pending"] }, blockNumber: { _lt: 9, _gte: 1 } })`),
     ).toBe(`schema.graphql:7:118: Invalid \`@index\` on \`Tx\`: the index over \`nonce\` where \`blockNumber\` _gte 1, \`blockNumber\` _lt 9, \`status\` _in ["Executed", "Pending"] is declared twice.
   Remove the duplicate \`@index\` directive.`)
   })
