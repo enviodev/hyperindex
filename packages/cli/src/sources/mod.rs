@@ -9,5 +9,6 @@ pub(crate) mod failure;
 pub(crate) mod fuel_hypersync;
 pub(crate) mod request_stats;
 pub(crate) mod source;
+pub(crate) mod source_pool;
 pub(crate) mod svm_hypersync;
 pub(crate) mod testing;
