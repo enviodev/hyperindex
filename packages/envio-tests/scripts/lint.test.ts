@@ -578,7 +578,7 @@ test("the runtime reading the environment", () => {
     fileOf("packages/envio/src/Bin.res", "let setEnvVar = %raw(`(k, v) => { process.env[k] = v; }`)"),
     fileOf("packages/envio/src/run/Supervisor.res", "let env = NodeJs.Process.process.env->Dict.copy"),
     fileOf(path, "// process.env is read in Rust.", "let size = config.env.batchSize"),
-    fileOf("packages/envio/src/processing/Batch.resi", "let size: int // from process.env"),
+    fileOf("packages/envio/src/processing/Batch.resi", "let size: int = %raw(`process.env.SIZE`)"),
     fileOf("packages/envio-tests/test/helpers/TestClickHouse.res", 'NodeJs.Process.process.env->Dict.get("X")'),
   ];
   deepEqual(
