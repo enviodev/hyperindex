@@ -475,8 +475,9 @@ describe("Dynamic contract registration", () => {
         [
           {fromBlock: 5, toBlock: Bounded(9), addresses: [address1]},
           {fromBlock: 10, toBlock: Bounded(800), addresses: [address1]},
+          // Level at 100, the groups go on in one request.
+          staticGroupQuery([address1, nftFactory]),
           staticGroupQuery([]),
-          {fromBlock: 101, toBlock: Bounded(800), addresses: [nftFactory]},
         ],
         [],
       ))

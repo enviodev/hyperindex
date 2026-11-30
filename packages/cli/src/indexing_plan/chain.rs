@@ -1820,6 +1820,71 @@ impl ChainPlan {
         })
     }
 
+    /// In backfill, address groups at the same frontier with the same end share
+    /// a stream while their addresses fit one request: several contract types
+    /// registered at one block are read together rather than one request each.
+    fn backfill_streams(&self) -> Vec<(Vec<u32>, bool)> {
+        let mut needs: Vec<u32> = self.unfinished_needs().collect();
+        needs.sort_by_key(|&need| {
+            (
+                self.needs.coverage[need as usize].covered_through,
+                self.needs.to_block[need as usize],
+                need,
+            )
+        });
+        let mut streams: Vec<(Vec<u32>, bool)> = Vec::new();
+        let mut addresses_of_last = 0;
+        for need in needs {
+            let addresses = self.address_count_of(need);
+            let joins_last = streams.last().is_some_and(|(last, _)| {
+                let first = last[0] as usize;
+                let n = need as usize;
+                self.can_share_a_stream(last[0])
+                    && self.can_share_a_stream(need)
+                    && self.needs.coverage[first].covered_through
+                        == self.needs.coverage[n].covered_through
+                    && self.needs.coverage[first].ahead.is_empty()
+                    && self.needs.coverage[n].ahead.is_empty()
+                    && self.needs.to_block[first] == self.needs.to_block[n]
+                    && addresses_of_last + addresses <= self.config.max_group_size
+            });
+            if joins_last {
+                addresses_of_last += addresses;
+                streams.last_mut().expect("joins the last").0.push(need);
+            } else {
+                addresses_of_last = addresses;
+                streams.push((vec![need], false));
+            }
+        }
+        streams
+    }
+
+    /// Address groups only: a catch-up, an address-free need, block handlers
+    /// and transaction handlers keep streams of their own.
+    fn can_share_a_stream(&self, need: u32) -> bool {
+        matches!(
+            self.needs.what[need as usize],
+            What::Logs {
+                addresses: Addresses::Group(_),
+                ..
+            }
+        )
+    }
+
+    fn address_count_of(&self, need: u32) -> usize {
+        match &self.needs.what[need as usize] {
+            What::Logs {
+                addresses: Addresses::Group(group),
+                ..
+            } => self.groups.ids[*group as usize].len(),
+            What::Logs {
+                addresses: Addresses::List(ids),
+                ..
+            } => ids.len(),
+            _ => 0,
+        }
+    }
+
     /// What must hold after every operation on the plan.
     #[cfg(test)]
     pub fn check_invariants(&self) -> Result<(), String> {
@@ -1880,10 +1945,7 @@ impl ChainPlan {
     /// The streams of requests a chain runs, by what they carry.
     pub fn streams(&self) -> Vec<(Vec<u32>, bool)> {
         if !self.head_mode {
-            return self
-                .unfinished_needs()
-                .map(|need| (vec![need], false))
-                .collect();
+            return self.backfill_streams();
         }
         let mut forward = Vec::new();
         let mut streams = Vec::new();
