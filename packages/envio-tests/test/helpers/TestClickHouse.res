@@ -4,19 +4,19 @@
 // A run reaches its database through its config's `env.clickHouse`.
 
 let host = () =>
-  switch %raw(`process.env.ENVIO_CLICKHOUSE_HOST`)->Nullable.toOption {
+  switch NodeJs.Process.process.env->Dict.get("ENVIO_CLICKHOUSE_HOST") {
   | Some("") | None => "http://localhost:8123"
   | Some(host) => host
   }
 
 let username = () =>
-  switch %raw(`process.env.ENVIO_CLICKHOUSE_USERNAME`)->Nullable.toOption {
+  switch NodeJs.Process.process.env->Dict.get("ENVIO_CLICKHOUSE_USERNAME") {
   | Some("") | None => "default"
   | Some(username) => username
   }
 
 let password = () =>
-  switch %raw(`process.env.ENVIO_CLICKHOUSE_PASSWORD`)->Nullable.toOption {
+  switch NodeJs.Process.process.env->Dict.get("ENVIO_CLICKHOUSE_PASSWORD") {
   | None => "testing"
   | Some(password) => password
   }

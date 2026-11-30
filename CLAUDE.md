@@ -1,92 +1,45 @@
-- Use `pnpm` over `npm`/`npx`.
-- Edit `.res`/`.resi` and Rust files with Write/Edit, never a Bash heredoc or `sed`. The formatter runs on what those tools write; a push carrying an unformatted file is refused.
-- Always use single assert to check the whole value instead of multiple asserts for every field.
+# HyperIndex
 
-## Naming
+The contributor guide, for people and agents. A rule that a tool checks is not written here: the compiler, `pnpm lint`, clippy, the formatter and the push check each say what they want and how to fix it.
 
-- Name a function for what it does, spelled out: `entityIdToKey`, not `idKey`. No abbreviations, no noun-only names that hide the input and output.
+## Direction
 
-## Comments
+- The runtime is moving from ReScript (`packages/envio/src`) to Rust (`packages/cli/src`). New runtime logic goes in Rust. ReScript changes are bindings, wiring and deletion. Judge a design against the all-Rust end state.
+- The napi boundary (`#[napi]` exports and `Core.addon`) is internal, not a published API. Change both sides for the better shape, and keep its surface small.
+- No in-place migrations: on a schema or config change the user resyncs from scratch. The one exception is a chain added to config.yaml, which `envio start --chain <id>` adds to an existing schema when it names only that chain (`ResumePlan`). `packages/envio-tests/test/storage/Migration_test.res` states what a restart does with each kind of config change.
 
-- Default to writing no comments. A comment earns its place only when it explains something the code itself cannot show.
-- Write a comment when it captures: a non-obvious constraint, a subtle invariant, a workaround for a specific bug, or behavior that would surprise a reader.
-- Don't write a comment that restates what the code already says — module purpose, what a function does, which callers use a value, history of a refactor, or pointers to where something is "now defined".
-- Never narrate the refactor itself ("previously lived in X", "centralized here", "now imports from Y"). That belongs in the commit message, not the code.
-- When refactoring, keep comments that still explain non-obvious behavior; drop or rewrite comments that described the old shape.
+## A change
 
-## Plan Mode
+- Starts with a test that fails on `main`, driven from outside: real `config.yaml`, `schema.graphql` and handler source. Write it, run it and watch it fail before the first source edit. If it can't be reached from outside, say so before fixing. Link the issue above the case: `// https://github.com/enviodev/hyperindex/issues/N`.
+- Does one thing, cleanly. Take the smallest fix that fits the architecture, never a workaround around an internal API. When the clean fix is a bigger rewrite, say what it would take and let the maintainer pick.
+- Finishes in one pull request what it makes stale: docs, call sites, this file. A bug of the same class found in the same file is fixed with it and named in the description. Any other finding is listed for a later pull request, not built.
+- Fixes the class, not the instance: a bug fix brings the lint or the type that stops the next one. A flaky check is fixed, never re-run.
+- Adds nothing it can avoid. No code for a case something else already rules out: a version mismatch, for one, already forces a resync. Before a new check, config key, cache, log or metric, look for the one to reuse or the code to delete.
+- Leaves nothing behind. Delete the dead code, types and externals it orphans.
+- Names say what the thing does, spelled out: `entityIdToKey`, not `idKey`. Types do the same: a domain type over a bare primitive, invalid states unrepresentable. A new handler API mirrors `onEvent` in names and shape.
+- Text a user reads (an error, CLI help, a log line) uses the user's words, names the next action, and has no em dashes. An AI agent should be able to act on it.
+- A user-visible change updates `packages/envio/index.d.ts` and the user skills under `packages/cli/templates/static/shared/.claude/skills` in the same pull request.
+- A test checks the whole value with one assert. A comment is for what the code cannot show: a constraint, an invariant, a quirk of something we don't own.
 
-- Make the plan extremely concise. Sacrifice grammar for the sake of concision.
-- At the end of each plan, give me a list of unresolved questions to answer, if any.
-- Finish every plan by running tests.
+## Working with the maintainer
 
-## Navigation
+- Decide what is yours and say what you chose, tooling choices included. Ask only what is the maintainer's: a behaviour change, a public name, a default, scope, splitting or folding a pull request. Verify the facts first, and ask with the concrete case and a code example.
+- Open a pull request when asked. Never merge or close one.
+- Once it exists, keep it current without asking: watch CI and fix failures, merge `main` on a conflict, fix the review comments worth fixing and reply on every thread. After each push, update its description and the overview page. Name every new metric, env var, exported type, log line and config key in the description.
+- A plan, in plan mode or asked for in chat, is extremely concise (sacrifice grammar), ends with unresolved questions if any, and finishes by running tests.
+- The maintainer often dictates: read an odd word by sound ("code reddit" is CodeRabbit).
 
-- Rust CLI: `packages/cli`, entry at `lib.rs`, commands at `commands.rs`.
-- Config parsing pipeline: `human_config.rs` → `system_config.rs` → internal JSON → `codegen/codegen_templates.rs` → `Config.res`.
-- Shared runtime library: `packages/envio`. Its tests: `packages/envio-tests`.
-- Scenario projects: `scenarios/` — `test_codegen`, `e2e_test`, `fuel_test`, `svm_test`.
-- To edit runtime code, edit templates under `packages/cli/templates/` or `packages/envio/`, not the codegen output under `<project>/.envio/`.
-- Prefer reading `.res` modules directly; ignore compiled `.js` artifacts.
-- The napi boundary between the Rust addon (`#[napi]` exports) and ReScript (`Core.addon`) is internal, not a published API. Change both sides freely to get the better shape — don't keep an awkward export for compatibility. The addon must be rebuilt for ReScript tests to see the change (see below).
-- Fetching: see `ARCHITECTURE.md` for the layers and where each piece lives. Data sources are Rust (`packages/cli/src/sources/`, one napi class `Source`, built per chain in `ChainSources.res`); ReScript keeps the control around them (`packages/envio/src/sources/SourceManager.res`, `sources/heights/HeightFeed.res`, `fetching/FetchState.res`). A source call answers with a `Source.outcome`; expected failures are a `Source.failure`, never an exception.
-- ReScript never reads the environment: Rust reads every variable in `src/indexer_env.rs` (via `src/env.rs`) and ReScript gets it as `config.env` (`IndexerEnv.t`). `pnpm lint` (envio-tests), clippy and `layers.rs` refuse new reads elsewhere.
+## Where things are
 
-### Building the native addon
+- Rust CLI: `packages/cli`. Runtime: `packages/envio`, with its tests in `packages/envio-tests`. `ARCHITECTURE.md` maps the fetching layers. Setup every contributor needs lives in the repo, not in one person's environment.
+- Edit `packages/cli/templates/` or `packages/envio/`, never the output under `<project>/.envio/`. Read `.res` modules; ignore compiled `.js`.
+- Change `.res` and Rust with the Edit tool, never `sed` or a script: a scripted replace changes lines you never read.
+- `pnpm`, not `npm` or `npx`. A fresh checkout needs `pnpm install` once. A Rust change needs no manual build: the tests and the `envio` bin run `cargo build --lib` themselves, unless a prebuilt `envio-<platform>` package is installed, as it is in CI.
+- One test: `cd packages/envio-tests && pnpm rescript && pnpm vitest run test/<area>/<Name>_test.res.mjs -t "name"`. Name the file: `-t` alone imports every test file, minutes against seconds. CI runs the full suite; locally run only what the change touches, and format only the files you changed.
 
-ReScript tests call into the Rust addon, so a Rust change needs a rebuild before they see it:
+## Skills
 
-```
-SVM_TARGET_PLATFORM=linux-amd64 cargo build --lib
-mkdir -p node_modules/envio-linux-x64
-cp target/debug/libenvio.so node_modules/envio-linux-x64/envio.node
-printf '{"name":"envio-linux-x64","version":"0.0.1-dev","main":"envio.node"}\n' > node_modules/envio-linux-x64/package.json
-```
-
-`Core.loadAddon` resolves the platform package by name, which is why the debug build is staged into `node_modules` rather than loaded from `target/`.
-
-## Storage
-
-- No in-place migrations: on schema or config changes the user is expected to resync from scratch. The one exception is a chain added to config.yaml, which `envio start --chain <id>` adds to an existing schema when it names only that chain (`ResumePlan`). `packages/envio-tests/test/storage/Migration_test.res` states what a restart does with each kind of config change. Don't design or propose other migration paths for existing deployments.
-
-## Testing and Development
-
-Every change starts with a failing reproduction — bug fix, review finding, or new feature. Write it before touching the source, watch it fail, then fix. No change without one.
-
-Reproduce from the outside in — real `config.yaml`, real `schema.graphql`, real handler source. Never reach into an internal module to trigger a bug. If it can't be reached from the outside, that's the finding: say so before writing a fix.
-
-Pick the highest rung that reproduces:
-
-1. **User API** — `packages/envio-tests`, via `InternalTestIndexer.fromUserApi(~configYaml, ~schema, ~handlers, ~test)`. User YAML, schema and handler source, type-checked and executed, with `createTestIndexer()` in the test. No codegen, no database. See `test/testIndexer/TokenIndexer_test.res`. Default — start here.
-   `cd packages/envio-tests && pnpm rescript && pnpm vitest run -t "name"`
-2. **Scenario** — `packages/envio-tests`, via `Scenario.make(~configYaml, ~schema, ~handlers)` and `Scenario.it(~sources=[...])`. The real indexer loop over the user's config, with Postgres, its sources replaced by `MockSource`s the test answers on virtual time. Use when the bug is in the loop itself: fetching, reorgs, batching, writes. See `test/sources/NewBlockWait_test.res`. For the real Rust clients, serve the chain from local HyperSync and RPC servers with `ServedEvmChain` — see `test/sources/SourceFailureMatrix_test.res`.
-   `cd packages/envio-tests && pnpm rescript && pnpm vitest run test/<area>/X_test.res`
-3. **End to end** — `scenarios/e2e_test`. For what the rungs above can't mock: ClickHouse, Hasura, and the CLI itself. CI runs it against real services, so anything beyond the local smoke test lands here.
-   `cd scenarios/e2e_test && pnpm exec envio codegen && pnpm test`
-
-Tests live in `packages/envio-tests/test/<area>/`, by what they exercise: `sources/`, `fetching/` (partitions, chain buffer, start blocks), `handlers/`, `reorgs/`, `storage/` (and `storage/clickhouse/`), `run/` (process, supervisor, resume, logs, metrics), `testIndexer/`, `config/`, `svm/`, `fuel/`, `e2e/`, and `live/` for tests against real endpoints that need `ENVIO_API_TOKEN`. `helpers/` and `fixtures/` support them.
-
-Logs never reach the test output. A run's logger is passed in explicitly (there is no global one) and captures every line in memory: assert on them with `indexer.infoAndAboveLogs()` (as `{msg, params}`) or `indexer.allLogsAsJson()` (every line, trace included). Domain modules such as `FetchState` don't log: they report typed notices through `~onNotice`, and the chain that owns them logs. A failing run's message ends with `Logs: <path>`, a `.test-logs/*.jsonl` file holding all of them. Read it only when the failure needs it.
-
-Scenarios run the indexer's timers — stall, polling cadence, backoff, retries, height-stream reconnects, effect rate limits, throttled writes — on virtual time: nothing the indexer schedules fires until `await indexer.advanceTime(ms)`, so no timer can land between two steps; a zero delay is not time and runs on its own. `~virtualTime=false` (on `Scenario.it`, or on `Scenario.make` for a whole file) opts out, with a comment saying why — a real source against a local server, say — and the lint refuses `~sourceTiming` there. Work off the clock (a slow handler or effect body, events from the addon's threads, a database poll) still takes real time; mark such a wait with a `// Real time: <why>` comment, which covers the lines below it that are indented at least as deep, up to the next blank line. Vitest's fake timers are refused: step the clock the code was given instead. Name each height call where the test causes it with `expectNewHeightCalls(n)` (`expectNewHeightCallsAtLeast(n)` where jitter decides the count); once a test does, a call it never named fails the run. Answer a chain's first height with `Scenario.resolveInitialHeight`. A failure prints the clock's pending timers, its timeline and how far to advance; `ENVIO_TEST_SEED=<seed>` replays a run's jitter. Source-layer code reads time and arms timers only through its `Clock`, in ReScript and Rust alike: the lint and clippy hold it to that, and a virtual-time run refuses `Clock.real` once startup is done.
-
-Durations the indexer reports (handler, preload and effect call time, storage loads, stalls, a source's idle, waiting and querying time) read the run's clock too (`clock->Clock.readTimeRef`, then `Clock.secondsSince`), never `Performance`: the lint allows `Performance` only in the files it lists, each with its reason. A test sets such a duration exactly: the handler waits `await indexer.delay(ms)` and the test passes it with `await indexer.advanceTime(ms)`, then asserts the exact value. Never make a handler "take a while" with a real `Utils.delay`, and never assert a duration as `> 0.`: a 1ms timer can fire well under 1ms in, and metrics export rounded to the millisecond, so both flake.
-
-Link the issue above the case when there is one: `// https://github.com/enviodev/hyperindex/issues/N`
-
-Run only the tests relevant to your change — never the full suite locally. CI runs it on push.
-
-`pnpm vitest run` skips the checks that guard test inputs, so a green local run can
-still fail CI. Run `pnpm lint` in `packages/envio-tests` before you push: it takes
-under a second, and CI runs it ahead of every test. A CI failure whose closing line
-is `Test failed` while naming no test is this lint, not a test.
-
-## ReScript
-
-- When using `Utils.magic` for type casting, always add explicit type annotations: `value->(Utils.magic: inputType => outputType)`
-- Always use ReScript 12 documentation. Never suggest ReasonML syntax.
-- Never use `[| item |]` to create an array. Use `[ item ]` instead.
-- Must always use `=` for setting value to a field. Use `:=` only for ref values created using `ref` function.
-- Never use `%raw` to access object fields if you know the type.
-- In tests, never log — use `Assert` module for all verifications.
-- Use try/catch as expressions instead of refs for tracking success/failure.
+- `prod-ready`: the final pass on a change. Review, verify from outside, update the pull request, build the overview page.
+- `testing`: the three test rungs, the commands, virtual time, captured logs.
+- `config-option`: adding or changing a `config.yaml` option end to end.
+- `handover`: a plan a fresh session can implement.
