@@ -39,7 +39,7 @@ impl Chain {
 
 pub struct Diff {
     pub missing_chains: Vec<String>,
-    pub extra_chains: Vec<HypersyncChain>,
+    pub extra_chains: Vec<String>,
 }
 
 impl Diff {
@@ -91,7 +91,7 @@ impl Diff {
         for network in HypersyncChain::iter() {
             let network_id = network as u64;
             if !api_chain_ids.contains(&network_id) && !UNLISTED_BUT_SERVED.contains(&network_id) {
-                extra_chains.push(network);
+                extra_chains.push(format_extra_chain(&network));
             }
         }
 
@@ -125,14 +125,14 @@ impl Diff {
                      (remove the HypersyncChain subEnum from the chain_helpers.rs file):"
                 );
                 for chain in &self.extra_chains {
-                    println!("- {}", format_extra_chain(chain));
+                    println!("- {}", chain);
                 }
             }
         }
     }
 }
 
-pub fn format_extra_chain(chain: &HypersyncChain) -> String {
+fn format_extra_chain(chain: &HypersyncChain) -> String {
     format!("{} (ID: {})", chain.get_plain_name(), *chain as u64)
 }
 

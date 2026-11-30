@@ -24,7 +24,7 @@ use subenum::subenum;
 #[serde(rename_all = "kebab-case")]
 #[strum(serialize_all = "kebab-case")]
 #[repr(u64)]
-pub enum Network {
+pub(crate) enum Network {
     #[subenum(HypersyncChain)]
     Ab = 36888,
 

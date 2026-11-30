@@ -329,7 +329,7 @@ pub(crate) mod evm {
     }
 
     #[derive(Debug, Clone)]
-    pub enum NetworkOrChainId {
+    pub(crate) enum NetworkOrChainId {
         NetworkName(Network),
         ChainId(u64),
     }

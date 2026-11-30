@@ -50,7 +50,6 @@ mod utils;
 // callers through `#[napi]`. `dead_code` cannot check an exported item or the
 // methods of an exported type, so nothing joins this list without a caller
 // outside the crate.
-pub use config_parsing::chain_helpers::HypersyncChain;
-pub use config_parsing::hypersync_endpoints::network_to_hypersync_url;
+pub use config_parsing::hypersync_endpoints::all_hypersync_endpoints;
 pub use executor::run_script_from_process_args;
-pub use scripts::print_missing_networks::{format_extra_chain, Diff};
+pub use scripts::print_missing_networks::Diff;
