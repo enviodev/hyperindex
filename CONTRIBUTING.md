@@ -14,6 +14,7 @@ By submitting a Pull Request or making any contribution to this project, you aut
 - [Run the indexer](#run-the-indexer)
 - [View the database](#view-the-database)
 - [Linting Rust code](#linting-rust-code)
+- [Claude Code cloud sessions](#claude-code-cloud-sessions)
 
 ## Installation
 
@@ -269,6 +270,27 @@ Severity is configured by `[lints]` in `packages/cli/Cargo.toml` rather than by
 flags on the command line, so a bare `cargo clippy` reproduces the CI result.
 The toolchain is pinned in `rust-toolchain.toml`; bump it deliberately, and fix
 any newly-surfaced lints in the same change.
+
+## Claude Code cloud sessions
+
+A cloud session starts from a fresh container: the pinned Rust toolchain, every
+crate and the ClickHouse binary are downloaded again, and the first
+`cargo clippy` compiles some 500 dependencies (about three minutes on the
+4-vCPU machine). Set this as the setup script of your cloud environment, in its
+settings at claude.ai/code, and later sessions start with all of that on disk:
+
+```sh
+#!/bin/bash
+[ -f hyperindex/.claude/warm-cloud-caches.sh ] && bash hyperindex/.claude/warm-cloud-caches.sh
+exit 0
+```
+
+The environment snapshots what the script leaves on disk and reuses it for
+about a week, or until the script's text changes. A change to
+`.claude/warm-cloud-caches.sh` itself therefore reaches a session only once the
+snapshot is rebuilt; edit the setup script (a comment will do) to rebuild it
+sooner. The addon build and the test build stay cold: they do not fit in the
+time a setup script may take and still be snapshotted.
 
 ## Testing
 
