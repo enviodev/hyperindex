@@ -10,21 +10,17 @@ type requestStatAgg = {
   mutable emptyResponseCount: int,
 }
 
-// Whether a source takes queries. A failing source is given another try once
-// the recovery timeout passes. A source that stopped following its chain isn't:
-// a timeout would hand it queries back every time it ran out, for as long as
-// the indexer runs. It is held until its own height moves back near the head.
-type health =
-  | Working
-  | Recovering({failedAt: float})
-  // `failedAt` is when it last failed a query it was asked as the last resort.
-  | Held({release: HeightFeed.subscription, failedAt: option<float>})
-
+// Whether a source takes queries lives in the chain's `SourcePool`. A failing
+// source is given another try once the recovery timeout passes. A source that
+// stopped following its chain isn't: a timeout would hand it queries back every
+// time it ran out, for as long as the indexer runs. It is held until its own
+// height moves back near the head, which `holdWatch` waits for.
 type sourceState = {
+  // Its place in the pool.
+  index: int,
   source: Source.t,
   feed: HeightFeed.t,
-  mutable disabled: bool,
-  mutable health: health,
+  mutable holdWatch: option<HeightFeed.subscription>,
   requestStats: dict<requestStatAgg>,
 }
 
@@ -72,6 +68,7 @@ type requestStatSample = {
 // with a mutable state for easier reasoning and testing.
 type t = {
   sourcesState: array<sourceState>,
+  pool: SourcePool.t,
   logger: Logger.t,
   mutable statusStart: Clock.timeRef,
   mutable status: sourceManagerStatus,
@@ -102,7 +99,6 @@ type t = {
   // retried, so by the time the manager runs out of sources this is the reason
   // it did — and the only thing that tells a caller what to change.
   mutable disableReason: option<string>,
-  mutable hasRealtime: bool,
   mutable committedRateLimitTimeMs: float,
   mutable rateLimitWaiters: int,
   // When the current rate-limit window started on `clock`, or None if not
@@ -395,7 +391,11 @@ let make = (~sources: array<Source.t>, ~logger: Logger.t, ~isRealtime, ~timing: 
     JsError.throwWithMessage("Invalid configuration, no data-source for historical sync provided")
   }
   {
-    sourcesState: sources->Array.map(source => {
+    pool: SourcePool.make(
+      ~sources=sources->Array.map(source => source.sourceFor),
+      ~recoveryTimeout,
+    ),
+    sourcesState: sources->Array.mapWithIndex((source, index) => {
       let requestStats = Dict.make()
       {
         source,
@@ -407,8 +407,8 @@ let make = (~sources: array<Source.t>, ~logger: Logger.t, ~isRealtime, ~timing: 
           ~pollTimeoutMillis=timing.heightPollTimeout->Option.getOr(60_000),
           ~clock,
         ),
-        disabled: false,
-        health: Working,
+        index,
+        holdWatch: None,
         requestStats,
       }
     }),
@@ -430,7 +430,6 @@ let make = (~sources: array<Source.t>, ~logger: Logger.t, ~isRealtime, ~timing: 
     waitingForNewBlockSeconds: 0.,
     queryingSeconds: 0.,
     disableReason: None,
-    hasRealtime,
     committedRateLimitTimeMs: 0.0,
     rateLimitWaiters: 0,
     activeRateLimitStartMs: None,
@@ -497,36 +496,32 @@ let dispatch = async (
   }
 
 // Stops the held source's height poll.
+// Stops the held source's height poll.
 let releaseHold = (sourceState: sourceState) =>
-  switch sourceState.health {
-  | Held({release}) => release.unsubscribe()
-  | Working | Recovering(_) => ()
+  switch sourceState.holdWatch {
+  | Some(watch) =>
+    watch.unsubscribe()
+    sourceState.holdWatch = None
+  | None => ()
   }
 
 // Answering clears a recovery but not a hold: a held source can still answer a
 // range below where it stopped, or one sent before it was held, and neither
 // says it is back near the head. Only its height releases it.
-let markAnswered = (sourceState: sourceState) =>
-  switch sourceState.health {
-  | Recovering(_) => sourceState.health = Working
-  | Working | Held(_) => ()
-  }
+let markAnswered = (sourceManager: t, sourceState: sourceState) =>
+  sourceManager.pool->SourcePool.markAnswered(sourceState.index)
 
 // A held source stays held: failing a query it was only asked as the last
 // resort says nothing new about where it is. The time still counts, so the last
 // resort moves on to another source.
-let markFailed = (sourceState: sourceState, ~now) =>
-  switch sourceState.health {
-  | Held({release}) => sourceState.health = Held({release, failedAt: Some(now)})
-  | Working | Recovering(_) => sourceState.health = Recovering({failedAt: now})
-  }
+let markFailed = (sourceManager: t, sourceState: sourceState, ~now) =>
+  sourceManager.pool->SourcePool.markFailed(sourceState.index, ~now)
 
 let isWorking = (sourceManager: t, sourceState: sourceState, ~now) =>
-  switch sourceState.health {
-  | Working => true
-  | Recovering({failedAt}) => now -. failedAt >= sourceManager.recoveryTimeout
-  | Held(_) => false
-  }
+  sourceManager.pool->SourcePool.isWorking(sourceState.index, ~now)
+
+let isDisabled = (sourceManager: t, sourceState: sourceState) =>
+  sourceManager.pool->SourcePool.isDisabled(sourceState.index)
 
 // The head as far as this chain's sources have said.
 let highestKnownHeight = (sourceManager: t) =>
@@ -546,128 +541,68 @@ let highestKnownHeight = (sourceManager: t) =>
 // again.
 let holdUntilCaughtUp = (sourceManager: t, sourceState: sourceState) => {
   let headDistance = Core.getAddon().headDistance()
-  let rec hold = (~failedAt) => {
-    let subscription = sourceState.feed->HeightFeed.onHeightAbove(
+  let rec watch = () =>
+    sourceState.feed->HeightFeed.onHeightAbove(
       ~knownHeight=sourceState.feed->HeightFeed.knownHeight,
       ~interval=() => sourceManager.reducedPollingInterval,
       ~pollsBehindStream=true,
       ~onHeight=height =>
-        sourceState.health = if sourceManager->highestKnownHeight - height <= headDistance {
-          Working
+        if sourceManager->highestKnownHeight - height <= headDistance {
+          sourceState.holdWatch = None
+          sourceManager.pool->SourcePool.release(sourceState.index)
         } else {
-          // Still held, and still the failure it had: losing it would rank the
-          // source first in the last resort as if it had never failed.
-          hold(
-            ~failedAt=switch sourceState.health {
-            | Held({failedAt}) => failedAt
-            | Working | Recovering(_) => None
-            },
-          )
+          sourceState.holdWatch = Some(watch())
         },
     )
-    Held({release: subscription, failedAt})
-  }
+
   // A query can fail on a source after another one benched it, and nothing
   // would ever stop the poll of a hold taken then.
-  switch sourceState.health {
-  | Working | Recovering(_) if !sourceState.disabled => sourceState.health = hold(~failedAt=None)
-  | Working | Recovering(_) | Held(_) => ()
+  if sourceManager.pool->SourcePool.hold(sourceState.index) {
+    sourceState.holdWatch = Some(watch())
   }
 }
 
-let disableSource = (sourceManager: t, sourceState: sourceState) => {
-  if !sourceState.disabled {
-    sourceState.disabled = true
+let disableSource = (sourceManager: t, sourceState: sourceState) =>
+  if sourceManager.pool->SourcePool.disable(sourceState.index) {
     sourceState->releaseHold
     sourceState.feed->HeightFeed.stop
-    if sourceState.source.sourceFor === Realtime {
-      // Only clear hasRealtime if no other non-disabled Realtime sources remain
-      let hasOtherRealtime =
-        sourceManager.sourcesState->Array.some(s =>
-          s !== sourceState && !s.disabled && s.source.sourceFor === Realtime
-        )
-      sourceManager.hasRealtime = hasOtherRealtime
-    }
     true
   } else {
     false
   }
-}
 
-// The source that failed longest ago first, one that never failed before any.
-let lastFailedAt = (sourceState: sourceState) =>
-  switch sourceState.health {
-  | Working | Held({failedAt: None}) => Float.Constants.negativeInfinity
-  | Recovering({failedAt}) | Held({failedAt: Some(failedAt)}) => failedAt
+let indexesOf = (excludedSources: option<Utils.Set.t<sourceState>>) =>
+  switch excludedSources {
+  | Some(set) => set->Utils.Set.toArray->Array.map(sourceState => sourceState.index)
+  | None => []
   }
-
-let compareByOldestFailure = (a: sourceState, b: sourceState) =>
-  Float.compare(a->lastFailedAt, b->lastFailedAt)
 
 // Priority: working primaries > working secondaries > all primaries > all
 // secondaries.
-let getNextSources = (sourceManager: t, ~isRealtime, ~excludedSources=?) => {
-  let now = sourceManager.clock.now()
-  let workingPrimarySources = []
-  let allPrimarySources = []
-  let workingSecondarySources = []
-  let allSecondarySources = []
-  for i in 0 to sourceManager.sourcesState->Array.length - 1 {
-    let sourceState = sourceManager.sourcesState->Array.getUnsafe(i)
-    if !sourceState.disabled {
-      let isExcluded = switch excludedSources {
-      | Some(set) => set->Utils.Set.has(sourceState)
-      | None => false
-      }
-      if !isExcluded {
-        let isWorking = sourceManager->isWorking(sourceState, ~now)
-        switch getSourceRole(
-          ~sourceFor=sourceState.source.sourceFor,
-          ~isRealtime,
-          ~hasRealtime=sourceManager.hasRealtime,
-        ) {
-        | Some(Primary) =>
-          allPrimarySources->Array.push(sourceState)
-          if isWorking {
-            workingPrimarySources->Array.push(sourceState)
-          }
-        | Some(Secondary) =>
-          allSecondarySources->Array.push(sourceState)
-          if isWorking {
-            workingSecondarySources->Array.push(sourceState)
-          }
-        | None => ()
-        }
-      }
-    }
-  }
-  if workingPrimarySources->Array.length > 0 {
-    workingPrimarySources
-  } else if workingSecondarySources->Array.length > 0 {
-    workingSecondarySources
-  } else {
-    // Nothing is working: the last resort, the source that failed longest ago
-    // first. A failing or held secondary is still better than no source at all
-    // once every primary is benched.
-    let lastResort =
-      allPrimarySources->Utils.Array.isEmpty ? allSecondarySources : allPrimarySources
-    lastResort->Array.sort(compareByOldestFailure)
-    lastResort
-  }
-}
+let getNextSources = (sourceManager: t, ~isRealtime, ~excludedSources=?) =>
+  sourceManager.pool
+  ->SourcePool.nextSources(
+    ~isRealtime,
+    ~now=sourceManager.clock.now(),
+    ~excluded=excludedSources->indexesOf,
+  )
+  ->Array.map(index => sourceManager.sourcesState->Array.getUnsafe(index))
 
 // Single source selection from getNextSources. Stays on the active source while
 // it is working. In the last resort nothing is, and staying would retry the
 // same source for as long as it keeps failing while another one might answer.
 let getNextSource = (sourceManager, ~isRealtime, ~excludedSources=?) => {
-  let sources = sourceManager->getNextSources(~isRealtime, ~excludedSources?)
-  let now = sourceManager.clock.now()
-  switch sources->Array.find(s =>
-    s.source === sourceManager.activeSource && sourceManager->isWorking(s, ~now)
-  ) {
-  | Some(_) as active => active
-  | None => sources->Array.get(0)
-  }
+  let active =
+    sourceManager.sourcesState->Array.findIndex(s => s.source === sourceManager.activeSource)
+  sourceManager.pool
+  ->SourcePool.nextSource(
+    ~active,
+    ~isRealtime,
+    ~now=sourceManager.clock.now(),
+    ~excluded=excludedSources->indexesOf,
+  )
+  ->Null.toOption
+  ->Option.map(index => sourceManager.sourcesState->Array.getUnsafe(index))
 }
 
 let maxRetryBackoffMillis = 60_000
@@ -707,7 +642,7 @@ let backoffBeforeRetry = async (
     retry >= failoverAfterRetries && (retry - failoverAfterRetries)->mod(2) === 0
   ) {
     let now = sourceManager.clock.now()
-    sourceState->markFailed(~now)
+    sourceManager->markFailed(sourceState, ~now)
     switch sourceManager->getNextSource(~isRealtime, ~excludedSources?) {
     | Some(next) => sourceManager->isWorking(next, ~now)
     | None => false
@@ -1065,13 +1000,9 @@ let waitForNewBlock = (sourceManager: t, ~knownHeight, ~isRealtime, ~reducedPoll
                   let fallbackSources = []
                   sourcesState->Array.forEach(sourceState => {
                     if (
-                      !sourceState.disabled &&
+                      !(sourceManager->isDisabled(sourceState)) &&
                       !(mainSources->Array.includes(sourceState)) &&
-                      getSourceRole(
-                        ~sourceFor=sourceState.source.sourceFor,
-                        ~isRealtime,
-                        ~hasRealtime=sourceManager.hasRealtime,
-                      )->Option.isSome
+                      sourceManager.pool->SourcePool.takesPart(sourceState.index, ~isRealtime)
                     ) {
                       fallbackSources->Array.push(sourceState)
                     }
@@ -1209,7 +1140,7 @@ let executeQuery = async (
         )
         retryRef := retryRef.contents + 1
       | None =>
-        sourceState->markAnswered
+        sourceManager->markAnswered(sourceState)
         // A height reported with the page is fresh for exactly this source, so
         // during a long backfill (when nothing is waiting on the feed) it keeps
         // the per-source envio_source_known_height current — and if a wait is
@@ -1365,7 +1296,7 @@ let getBlockHashes = async (sourceManager: t, ~blockNumbers: array<int>, ~isReal
         )
         retryRef := retryRef.contents + 1
       | None =>
-        sourceState->markAnswered
+        sourceManager->markAnswered(sourceState)
         responseRef := Some(page)
       }
 

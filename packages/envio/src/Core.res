@@ -19,6 +19,7 @@ type mockSourceCtor
 type virtualClockCtor
 type indexingPlanCtor
 type fetchRequestCtor
+type sourcePoolCtor
 type fromUserApiOptions = {
   schema?: string,
   env?: dict<string>,
@@ -69,6 +70,8 @@ type addon = {
   indexingPlan: indexingPlanCtor,
   @as("FetchRequest")
   fetchRequest: fetchRequestCtor,
+  @as("SourcePool")
+  sourcePool: sourcePoolCtor,
   headDistance: unit => int,
   encodeAddresses: (~ecosystem: string, ~addresses: array<Address.t>) => array<NodeJs.Buffer.t>,
   normalizeEvmAddress: (~address: string, ~shouldChecksum: bool) => Null.t<Address.t>,
