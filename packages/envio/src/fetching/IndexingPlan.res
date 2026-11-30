@@ -37,6 +37,7 @@ type chainConfig = {
 type notice =
   | SwitchedToAddressFree({contractName: string, addressCount: int, threshold: int})
   | WentAddressFreeNearHead({contractNames: array<string>})
+  | FellBehindHead({readyThroughBlock: int, knownHeight: int})
   | SkippedInvalidAddress({contractName: string, contractAddress: Address.t})
 
 type chainTick = {
@@ -114,6 +115,9 @@ external getRequestStreamCount: (t, ~chainId: ChainId.t) => int = "getRequestStr
 external hasContractRegisterBacklog: (t, ~chainId: ChainId.t) => bool = "hasContractRegisterBacklog"
 
 @send external isFetchingAtHead: (t, ~chainId: ChainId.t) => bool = "isFetchingAtHead"
+
+// The chain's needs, coverage and requests out, as data.
+@send external describe: (t, ~chainId: ChainId.t) => JSON.t = "describe"
 
 @send
 external takeContractRegisterBlocksToRun: (t, ~chainId: ChainId.t) => array<int> =

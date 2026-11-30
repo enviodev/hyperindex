@@ -370,6 +370,9 @@ let isResolvingReorg = (state: t) =>
 // The single fatal-error handler. Stops every loop before reporting, and only
 // reports the first error so redundant handlers (eg an error caught in two
 // nested scopes) don't double-report.
+// Past this, the plan's tables are worth a look when processing resumes.
+let longFetchStallSeconds = 60.
+
 @inline
 let // Close an open fetch-stall interval, accruing it into the counter. Called
 // whenever the reason for the idle changes, so the interval never spans into
@@ -378,9 +381,21 @@ let // Close an open fetch-stall interval, accruing it into the counter. Called
 settleStalledOnFetch = (state: t) =>
   switch state.processingStalledOnFetchSince {
   | Some(since) =>
-    state.processingStalledOnFetchSeconds =
-      state.processingStalledOnFetchSeconds +. state.clock->Clock.secondsSince(since)
+    let seconds = state.clock->Clock.secondsSince(since)
+    state.processingStalledOnFetchSeconds = state.processingStalledOnFetchSeconds +. seconds
     state.processingStalledOnFetchSince = None
+    if seconds > longFetchStallSeconds {
+      state.crossChainState
+      ->CrossChainState.chainStates
+      ->Utils.Dict.forEach(cs =>
+        cs
+        ->ChainState.logger
+        ->Logger.trace(
+          "Processing waited a long time for fetching. The chain's indexing plan as it is now:",
+          ~params={"waitedSeconds": seconds, "plan": cs->ChainState.describePlan},
+        )
+      )
+    }
   | None => ()
   }
 

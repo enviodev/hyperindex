@@ -238,6 +238,11 @@ let logPlanNotice = (
         ~params={"contractNames": contractNames},
       )
     }
+  | FellBehindHead({readyThroughBlock, knownHeight}) =>
+    logger->Logger.info(
+      "The chain fell far behind the head, so its contracts are fetched as a restart would fetch them, by address where they were before.",
+      ~params={"readyThroughBlock": readyThroughBlock, "knownHeight": knownHeight},
+    )
   | SkippedInvalidAddress({contractName, contractAddress}) =>
     logger->Logger.warn(
       "Skipping contract registration: Not a valid address for this chain's ecosystem.",
@@ -543,6 +548,8 @@ let makeFromDbState = (
 // --- Read accessors. ---
 
 let logger = (cs: t) => cs.logger
+
+let describePlan = (cs: t) => cs.indexingPlan->IndexingPlan.describe(~chainId=cs.chainConfig.id)
 let chainBuffer = (cs: t) => cs.chainBuffer
 let itemContext = (cs: t) => cs.itemContext
 let processingBlockNumber = (cs: t) => cs.processingBlockNumber

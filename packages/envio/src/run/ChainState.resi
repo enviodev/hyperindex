@@ -32,6 +32,7 @@ let makeFromDbState: (
 
 // Accessors.
 let logger: t => Logger.t
+let describePlan: t => JSON.t
 let chainBuffer: t => ChainBuffer.t
 // The chain's registrations by the index built items carry.
 let itemContext: t => StoredItems.context
