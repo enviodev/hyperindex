@@ -3,7 +3,7 @@ open Vitest
 @val external setImmediate: (unit => unit) => unit = "setImmediate"
 
 @send external sleepInRust: (VirtualClock.Native.t, string, int) => promise<float> = "sleepInRust"
-@get external parkedSleeps: VirtualClock.Native.t => int = "parkedSleeps"
+@get external parked: VirtualClock.Native.t => int = "parked"
 
 // Rust work runs on the addon's threads, so a test can't step past it by
 // counting turns of the event loop. It is settled once every Rust call the test
@@ -24,7 +24,7 @@ let makeRustCalls = (clock: VirtualClock.t) => {
   }
   let settle = async () => {
     let turns = ref(0)
-    while awaited.contents !== clock.native->parkedSleeps {
+    while awaited.contents !== clock.native->parked {
       if turns.contents > 100_000 {
         JsError.throwWithMessage("Rust calls never settled")
       }

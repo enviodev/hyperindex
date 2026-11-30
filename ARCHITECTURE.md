@@ -11,7 +11,7 @@ imports from a layer above it.
 | Layer | Rust (`cli/src/`) | ReScript (`envio/src/`) |
 | --- | --- | --- |
 | Loop | | `run/IndexerLoop`, `run/CrossChainState`, `run/ChainState`, `fetching/ChainFetching` |
-| Source control: which source, retries, heights | `sources/source_pool.rs` | `sources/SourceManager`, `sources/heights/` (`HeightFeed`, `HeightStream`, `HyperSyncSSE`, `EvmRpcWs`) |
+| Source control: which source, retries, heights | `sources/source_pool.rs`, `sources/driver.rs` | `sources/SourceManager`, `sources/heights/` (`HeightFeed`, `HeightStream`, `HyperSyncSSE`, `EvmRpcWs`) |
 | Source contract | `sources/failure.rs`, `sources/source.rs` | `sources/Source`, `sources/ChainSources`, `sources/SimulateSource` |
 | Planning: what to fetch next | `indexing_plan/` (`chain`, `pipeline`, `budget`, `coverage`) | `fetching/IndexingPlan` |
 | Clients | `sources/evm_hypersync/`, `sources/evm_rpc/`, `sources/fuel_hypersync/`, `sources/svm_hypersync/` | |
@@ -81,8 +81,13 @@ ReScript variant's own shape:
 
 An exception escaping a source is a bug, and stops the indexer.
 
-Clients never retry or sleep themselves: every wait runs on SourceManager's
-clock, which tests move by hand.
+Clients never retry or sleep themselves. A chain's queries run in its
+`QueryDriver`, which picks each attempt's source from the pool, asks a native
+source directly and a JavaScript one through messages `SourceManager` answers,
+and sleeps on the run's clock, which tests move by hand. The driver's tasks run
+on the JavaScript thread, in the order the events that woke them came, so a
+run on virtual time replays exactly; a native source's I/O runs on the addon's
+runtime.
 
 ## Configuration
 

@@ -90,6 +90,7 @@ let fromAddonSource = (
 ): Source.t => {
   name: addonSource.name,
   sourceFor: addonSource.sourceFor,
+  native: addonSource->(Utils.magic: addonSource => Source.native),
   chainId,
   poweredByHyperSync: addonSource.poweredByHyperSync,
   pollingInterval: addonSource.pollingInterval,

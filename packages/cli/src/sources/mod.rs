@@ -3,6 +3,7 @@
 //! svm), clock and logger; none of those may import sources.
 
 pub(crate) mod block_hash_pagination;
+pub(crate) mod driver;
 pub(crate) mod evm_hypersync;
 pub(crate) mod evm_rpc;
 pub(crate) mod failure;

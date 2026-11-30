@@ -336,7 +336,9 @@ let run = async (
       ->Array.forEach(((chain, mock)) =>
         mock.attachIndexer(
           ~waitUntilIdle=indexer.waitUntilIdle,
-          ~isRegisteringContracts=indexer.isRegisteringContracts,
+          ~isWorkingOffThread=() => indexer.isRegisteringContracts() || !indexer.isRustSettled(),
+          ~isRustSettled=indexer.isRustSettled,
+          ~nextRustIdle=indexer.nextRustIdle,
           ~isIndexedAt=indexer.isIndexedAt(~chainId=chain, ...),
           ~progressBlock=async () =>
             (await indexer.metric("envio_progress_block"))

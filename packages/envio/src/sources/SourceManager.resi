@@ -82,12 +82,17 @@ let waitForNewBlock: (
 let executeQuery: (
   t,
   ~request: IndexingPlan.fetchRequest,
+  ~chainBuffer: BufferPage.buffer,
   ~knownHeight: int,
   ~isRealtime: bool,
   ~reorgableFrom: option<int>,
-  ~isStale: unit => bool,
+  ~epoch: int,
   ~toBlock: option<int>,
 ) => promise<option<Source.blockRangeFetchResponse>>
+
+let abandonQueriesBefore: (t, ~epoch: int) => unit
+
+let stop: t => unit
 
 let makeGetHeightRetryInterval: (
   ~initialRetryInterval: int,

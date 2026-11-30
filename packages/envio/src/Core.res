@@ -20,6 +20,7 @@ type virtualClockCtor
 type indexingPlanCtor
 type fetchRequestCtor
 type sourcePoolCtor
+type queryDriverCtor
 type fromUserApiOptions = {
   schema?: string,
   env?: dict<string>,
@@ -72,6 +73,9 @@ type addon = {
   fetchRequest: fetchRequestCtor,
   @as("SourcePool")
   sourcePool: sourcePoolCtor,
+  @as("QueryDriver")
+  queryDriver: queryDriverCtor,
+  monotonicNowMs: unit => float,
   headDistance: unit => int,
   encodeAddresses: (~ecosystem: string, ~addresses: array<Address.t>) => array<NodeJs.Buffer.t>,
   normalizeEvmAddress: (~address: string, ~shouldChecksum: bool) => Null.t<Address.t>,

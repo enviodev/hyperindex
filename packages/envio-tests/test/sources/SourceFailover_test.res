@@ -507,13 +507,15 @@ describe("Source failover", () => {
       {chain: 1337, sourceFor: Fallback, pollingInterval: 1},
     ],
     ~sourceTiming={recoveryTimeout: 0.},
-    async (~t, ~indexer as _, ~source) => {
+    async (~t, ~indexer, ~source) => {
       let sync = source(1337)
       let fallback = source(1337, ~index=1)
       sync.resolveGetHeightOrThrow(100)
       await sync.expectItemsQueries([{fromBlock: 1, reply: upTo(100)}])
       for head in 101 to 105 {
         sync.setAutoHeight(head)
+        // The wait polls every 1ms: the new head lands on the next poll.
+        await indexer.advanceTime(1)
         await sync.expectItemsQueries([{fromBlock: head, reply: upTo(head)}])
       }
       t.expect(fallback.pendingItemsQueries).toEqual([])
@@ -527,7 +529,7 @@ describe("Source failover", () => {
       {chain: 1337, sourceFor: Realtime, pollingInterval: 1},
     ],
     ~sourceTiming={recoveryTimeout: 0.},
-    async (~t, ~indexer as _, ~source) => {
+    async (~t, ~indexer, ~source) => {
       let sync = source(1337)
       let live = source(1337, ~index=1)
       sync.resolveGetHeightOrThrow(100)
@@ -535,6 +537,8 @@ describe("Source failover", () => {
       sync.setAutoHeight(100)
       for head in 101 to 105 {
         live.setAutoHeight(head)
+        // The wait polls every 1ms: the new head lands on the next poll.
+        await indexer.advanceTime(1)
         await live.expectItemsQueries([{fromBlock: head, reply: upTo(head)}])
       }
       t.expect(sync.pendingItemsQueries).toEqual([])

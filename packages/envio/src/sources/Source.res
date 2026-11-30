@@ -125,9 +125,13 @@ let downReasonLabel = reason =>
 // message, or the frame nobody could read.
 type heightSubscriptionStatus = Live | Down({reason: heightSubscriptionDownReason, detail?: string})
 
+// A source the addon built, which the query driver asks directly.
+type native
+
 type t = {
   name: string,
   sourceFor: sourceFor,
+  native?: native,
   chainId: ChainId.t,
   poweredByHyperSync: bool,
   /* Frequency (in ms) used when polling for new events on this network. */

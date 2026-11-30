@@ -113,6 +113,7 @@ pub struct FetchRequestSelection {
 
 /// A request handed out to run against a source, as it was when taken.
 #[napi]
+#[derive(Clone)]
 pub struct FetchRequest {
     chain_id: i64,
     slot: u32,

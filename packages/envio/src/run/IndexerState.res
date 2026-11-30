@@ -399,10 +399,20 @@ settleStalledOnFetch = (state: t) =>
   | None => ()
   }
 
+let forEachSourceManager = (state: t, f) =>
+  state.crossChainState
+  ->CrossChainState.chainStates
+  ->Utils.Dict.forEach(cs => f(cs->ChainState.sourceManager))
+
+// Queries started for an earlier epoch stop at their next attempt.
+let abandonStaleQueries = (state: t) =>
+  state->forEachSourceManager(SourceManager.abandonQueriesBefore(_, ~epoch=state.epoch))
+
 let errorExit = (state: t, errHandler) =>
   if !state.isStopped {
     state->settleStalledOnFetch
     state.isStopped = true
+    state->forEachSourceManager(SourceManager.stop)
     state.onError(errHandler)
   }
 
@@ -413,6 +423,7 @@ let unexpectedErrorMsg = "Indexer has failed with an unexpected error"
 let stop = (state: t) => {
   state->settleStalledOnFetch
   state.isStopped = true
+  state->forEachSourceManager(SourceManager.stop)
 }
 
 let getChainState = (state: t, ~chainId: ChainId.t): ChainState.t =>
@@ -469,6 +480,7 @@ let beginReorg = (state: t, ~chainId, ~blockNumber) => {
   // the next beginProcessing — time envio_rollback_seconds already counts.
   state->settleStalledOnFetch
   state.epoch = state.epoch + 1
+  state->abandonStaleQueries
   state.rollbackState = ReorgDetected({chainId, blockNumber})
 }
 
@@ -493,6 +505,7 @@ let clearRollback = (state: t) => state.rollbackState = NoRollback
 // again.
 let invalidateInflight = (state: t) => {
   state.epoch = state.epoch + 1
+  state->abandonStaleQueries
   state.crossChainState
   ->CrossChainState.chainStates
   ->Utils.Dict.forEach(ChainState.abandonFetchRequestsInFlight)

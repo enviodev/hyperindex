@@ -2,6 +2,8 @@
 //! the current mode and whether it is working, recovering from a failure, held
 //! until it catches up with its chain, or disabled for good.
 
+use std::sync::{Arc, Mutex, MutexGuard};
+
 use napi_derive::napi;
 use serde_json::{json, Map, Value};
 
@@ -127,18 +129,16 @@ fn failure_json(failure: &SourceFailure) -> Value {
     Value::Object(fields)
 }
 
-#[napi(object)]
 #[derive(Debug, PartialEq)]
-pub struct QueryChoice {
+pub(crate) struct QueryChoice {
     pub source: u32,
     /// Set when the query before went to another source.
     pub previous: Option<u32>,
 }
 
 /// Where a query stands between attempts.
-#[napi(object)]
 #[derive(Clone, Debug, PartialEq)]
-pub struct Attempt {
+pub(crate) struct Attempt {
     pub retry: u32,
     /// The end the source suggested, once it asked for a narrower range.
     pub to_block: Option<u32>,
@@ -146,15 +146,14 @@ pub struct Attempt {
     pub excluded: Vec<u32>,
 }
 
-#[napi(string_enum)]
-pub enum Query {
+#[derive(Clone, Copy)]
+pub(crate) enum Query {
     Items,
     BlockHashes,
 }
 
-#[napi(object)]
 #[derive(Debug, PartialEq)]
-pub struct AttemptLog {
+pub(crate) struct AttemptLog {
     /// A `Logger.level`.
     pub level: String,
     pub message: String,
@@ -166,9 +165,8 @@ pub struct AttemptLog {
 /// What the caller does before the next attempt, in this order: log, start
 /// watching a source it took a hold of, tell the source to drop what it read
 /// of a possibly orphaned chain, then wait.
-#[napi(object)]
 #[derive(Debug, PartialEq)]
-pub struct NextAttempt {
+pub(crate) struct NextAttempt {
     pub attempt: Attempt,
     pub log: Option<AttemptLog>,
     /// Set when this failure disabled the source, to the reason.
@@ -251,8 +249,7 @@ fn role(source_for: SourceFor, is_realtime: bool, has_realtime: bool) -> Option<
     }
 }
 
-#[napi]
-pub struct SourcePool {
+pub(crate) struct Pool {
     entries: Vec<Entry>,
     /// The source the chain's next request goes to while it is working.
     active: u32,
@@ -263,10 +260,8 @@ pub struct SourcePool {
     has_realtime: bool,
 }
 
-#[napi]
-impl SourcePool {
-    #[napi(factory)]
-    pub fn make(
+impl Pool {
+    pub(crate) fn new(
         sources: Vec<SourceFor>,
         names: Vec<String>,
         recovery_timeout_ms: f64,
@@ -283,7 +278,7 @@ impl SourcePool {
                     "Invalid configuration, no data-source for historical sync provided",
                 )
             })? as u32;
-        Ok(SourcePool {
+        Ok(Pool {
             entries: sources
                 .into_iter()
                 .zip(names)
@@ -302,21 +297,22 @@ impl SourcePool {
         })
     }
 
-    #[napi(getter)]
-    pub fn active(&self) -> u32 {
+    pub(crate) fn active(&self) -> u32 {
         self.active
     }
 
+    pub(crate) fn name(&self, source: u32) -> &str {
+        &self.entries[source as usize].name
+    }
+
     /// A source answered a wait for a new block.
-    #[napi]
-    pub fn set_active(&mut self, source: u32) {
+    pub(crate) fn set_active(&mut self, source: u32) {
         self.active = source;
     }
 
     /// The source an items query asks next, made the active one, and the
     /// source the query before it went to when that was another.
-    #[napi]
-    pub fn choose_for_query(
+    pub(crate) fn choose_for_query(
         &mut self,
         is_realtime: bool,
         now: f64,
@@ -330,8 +326,7 @@ impl SourcePool {
     }
 
     /// The source a block hash lookup asks next, made the active one.
-    #[napi]
-    pub fn choose_for_block_hashes(
+    pub(crate) fn choose_for_block_hashes(
         &mut self,
         is_realtime: bool,
         now: f64,
@@ -343,24 +338,20 @@ impl SourcePool {
     }
 
     /// A non-disabled realtime source is left.
-    #[napi(getter)]
-    pub fn has_realtime(&self) -> bool {
+    pub(crate) fn has_realtime(&self) -> bool {
         self.has_realtime
     }
 
-    #[napi]
-    pub fn is_disabled(&self, source: u32) -> bool {
+    pub(crate) fn is_disabled(&self, source: u32) -> bool {
         self.entries[source as usize].disabled
     }
 
-    #[napi]
-    pub fn is_held(&self, source: u32) -> bool {
+    pub(crate) fn is_held(&self, source: u32) -> bool {
         matches!(self.entries[source as usize].health, Health::Held { .. })
     }
 
     /// Whether the source has a role in the mode.
-    #[napi]
-    pub fn takes_part(&self, source: u32, is_realtime: bool) -> bool {
+    pub(crate) fn takes_part(&self, source: u32, is_realtime: bool) -> bool {
         role(
             self.entries[source as usize].source_for,
             is_realtime,
@@ -369,7 +360,7 @@ impl SourcePool {
         .is_some()
     }
 
-    pub fn is_working(&self, source: u32, now: f64) -> bool {
+    pub(crate) fn is_working(&self, source: u32, now: f64) -> bool {
         let entry = &self.entries[source as usize];
         if now < entry.busy_until {
             return false;
@@ -384,8 +375,7 @@ impl SourcePool {
     /// Working primaries, else working secondaries, else the last resort:
     /// every primary, or every secondary when there is none, the one that
     /// failed longest ago first.
-    #[napi]
-    pub fn next_sources(&self, is_realtime: bool, now: f64, excluded: Vec<u32>) -> Vec<u32> {
+    pub(crate) fn next_sources(&self, is_realtime: bool, now: f64, excluded: Vec<u32>) -> Vec<u32> {
         let mut working_primaries = Vec::new();
         let mut primaries = Vec::new();
         let mut working_secondaries = Vec::new();
@@ -441,8 +431,7 @@ impl SourcePool {
     /// Answering clears a recovery but not a hold: a held source can still
     /// answer a range below where it stopped, which says nothing about its
     /// head.
-    #[napi]
-    pub fn mark_answered(&mut self, source: u32) {
+    pub(crate) fn mark_answered(&mut self, source: u32) {
         let entry = &mut self.entries[source as usize];
         if let Health::Recovering { .. } = entry.health {
             entry.health = Health::Working;
@@ -451,7 +440,7 @@ impl SourcePool {
 
     /// A held source stays held, but the failure still counts, so the last
     /// resort moves on to another source.
-    pub fn mark_failed(&mut self, source: u32, now: f64) {
+    pub(crate) fn mark_failed(&mut self, source: u32, now: f64) {
         let entry = &mut self.entries[source as usize];
         entry.health = match entry.health {
             Health::Held { .. } => Health::Held {
@@ -463,8 +452,7 @@ impl SourcePool {
 
     /// Holds a source that is neither held nor disabled. Whether it took the
     /// hold, so the caller starts watching its height only once.
-    #[napi]
-    pub fn hold(&mut self, source: u32) -> bool {
+    pub(crate) fn hold(&mut self, source: u32) -> bool {
         let entry = &mut self.entries[source as usize];
         if entry.disabled || matches!(entry.health, Health::Held { .. }) {
             return false;
@@ -474,8 +462,7 @@ impl SourcePool {
     }
 
     /// Its height came back near the head.
-    #[napi]
-    pub fn release(&mut self, source: u32) {
+    pub(crate) fn release(&mut self, source: u32) {
         let entry = &mut self.entries[source as usize];
         if let Health::Held { .. } = entry.health {
             entry.health = Health::Working;
@@ -483,8 +470,7 @@ impl SourcePool {
     }
 
     /// Whether this call disabled it.
-    #[napi]
-    pub fn disable(&mut self, source: u32) -> bool {
+    pub(crate) fn disable(&mut self, source: u32) -> bool {
         let entry = &mut self.entries[source as usize];
         if entry.disabled {
             return false;
@@ -500,9 +486,8 @@ impl SourcePool {
     }
 
     /// How the query goes on after `source` failed it.
-    #[napi]
     #[allow(clippy::too_many_arguments)]
-    pub fn after_failure(
+    pub(crate) fn after_failure(
         &mut self,
         source: u32,
         query: Query,
@@ -736,8 +721,7 @@ impl SourcePool {
     /// The response contradicted itself (the same block twice with different
     /// hashes, or a requested hash missing). It may be a reorg mid-request, so
     /// refetch before concluding anything about the chain.
-    #[napi]
-    pub fn after_inconsistent_response(
+    pub(crate) fn after_inconsistent_response(
         &mut self,
         source: u32,
         attempt: Attempt,
@@ -889,12 +873,97 @@ impl SourcePool {
     }
 }
 
+/// A chain's pool, shared by the query driver and the height code in ReScript.
+#[napi]
+pub struct SourcePool {
+    pool: Arc<Mutex<Pool>>,
+}
+
+impl SourcePool {
+    pub(crate) fn shared(&self) -> Arc<Mutex<Pool>> {
+        self.pool.clone()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Pool> {
+        self.pool.lock().unwrap()
+    }
+}
+
+#[napi]
+impl SourcePool {
+    #[napi(factory)]
+    pub fn make(
+        sources: Vec<SourceFor>,
+        names: Vec<String>,
+        recovery_timeout_ms: f64,
+        is_realtime: bool,
+    ) -> napi::Result<Self> {
+        Ok(SourcePool {
+            pool: Arc::new(Mutex::new(Pool::new(
+                sources,
+                names,
+                recovery_timeout_ms,
+                is_realtime,
+            )?)),
+        })
+    }
+
+    #[napi(getter)]
+    pub fn active(&self) -> u32 {
+        self.lock().active()
+    }
+
+    /// A source answered a wait for a new block.
+    #[napi]
+    pub fn set_active(&self, source: u32) {
+        self.lock().set_active(source);
+    }
+
+    #[napi(getter)]
+    pub fn has_realtime(&self) -> bool {
+        self.lock().has_realtime()
+    }
+
+    #[napi]
+    pub fn is_disabled(&self, source: u32) -> bool {
+        self.lock().is_disabled(source)
+    }
+
+    #[napi]
+    pub fn is_held(&self, source: u32) -> bool {
+        self.lock().is_held(source)
+    }
+
+    #[napi]
+    pub fn takes_part(&self, source: u32, is_realtime: bool) -> bool {
+        self.lock().takes_part(source, is_realtime)
+    }
+
+    #[napi]
+    pub fn next_sources(&self, is_realtime: bool, now: f64, excluded: Vec<u32>) -> Vec<u32> {
+        self.lock().next_sources(is_realtime, now, excluded)
+    }
+
+    /// Whether it took the hold, so the caller starts watching its height
+    /// only once.
+    #[napi]
+    pub fn hold(&self, source: u32) -> bool {
+        self.lock().hold(source)
+    }
+
+    /// Its height came back near the head.
+    #[napi]
+    pub fn release(&self, source: u32) {
+        self.lock().release(source);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn pool() -> SourcePool {
-        SourcePool::make(
+    fn pool() -> Pool {
+        Pool::new(
             vec![SourceFor::Sync, SourceFor::Fallback],
             vec!["HyperSync".to_string(), "RPC".to_string()],
             60_000.0,
@@ -922,7 +991,7 @@ mod tests {
     #[test]
     fn a_failing_source_keeps_its_first_two_retries_then_fails_over_without_a_wait() {
         let mut pool = pool();
-        let next = |pool: &mut SourcePool, retry| {
+        let next = |pool: &mut Pool, retry| {
             pool.after_failure(0, Query::Items, attempt(retry), backoff(), false, 0.0)
                 .wait_millis
         };

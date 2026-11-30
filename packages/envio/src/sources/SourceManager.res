@@ -90,19 +90,18 @@ type t = {
   mutable requestsInFlight: int,
   recoveryTimeout: float,
   clock: Clock.t,
-  // Why a source was last disabled for good. A disabled source is never
-  // retried, so by the time the manager runs out of sources this is the reason
-  // it did — and the only thing that tells a caller what to change.
-  mutable disableReason: option<string>,
-  mutable committedRateLimitTimeMs: float,
-  mutable rateLimitWaiters: int,
-  // When the current rate-limit window started on `clock`, or None if not
-  // currently waiting.
-  mutable activeRateLimitStartMs: option<float>,
-  // Timestamp on `clock` by which the server expects the longest current
-  // wait to clear. Tracks the latest reset across concurrent waiters so
-  // the displayed countdown reflects when the indexer will actually retry.
-  mutable activeRateLimitResetAtMs: option<float>,
+  driver: QueryDriver.t,
+  // The requests of queries running, by the id the driver names them with to
+  // a source written in JavaScript.
+  queries: Map.t<int, IndexingPlan.fetchRequest>,
+  // What a source written in JavaScript threw, by query: rethrown to whoever
+  // ran the query.
+  thrown: Map.t<int, exn>,
+  // Who waits on each query's end.
+  ending: Map.t<int, QueryDriver.outcome => unit>,
+  mutable nextQuery: int,
+  mutable pumping: bool,
+  mutable stopped: bool,
 }
 
 let getActiveSource = sourceManager =>
@@ -210,92 +209,10 @@ let queryingSeconds = (sourceManager: t) =>
 
 // Item requests currently in flight on this chain's sources.
 
-let getRateLimitTimeMs = sourceManager =>
-  sourceManager.committedRateLimitTimeMs +.
-  switch sourceManager.activeRateLimitStartMs {
-  | Some(startMs) => sourceManager.clock.now() -. startMs
-  | None => 0.0
-  }
+let getRateLimitTimeMs = sourceManager => sourceManager.driver->QueryDriver.rateLimitedMs
 
 let getRateLimitResetInMs = sourceManager =>
-  switch sourceManager.activeRateLimitResetAtMs {
-  | Some(resetAt) =>
-    let remaining = resetAt -. sourceManager.clock.now()
-    remaining > 0.0 ? Some(remaining) : None
-  | None => None
-  }
-
-let startRateLimitTimeout = (sourceManager, ~resetMs) => {
-  let now = sourceManager.clock.now()
-  if sourceManager.rateLimitWaiters === 0 {
-    sourceManager.activeRateLimitStartMs = Some(now)
-  }
-  let resetAt = now +. resetMs->Int.toFloat
-  sourceManager.activeRateLimitResetAtMs = switch sourceManager.activeRateLimitResetAtMs {
-  | Some(existing) => Some(Pervasives.max(existing, resetAt))
-  | None => Some(resetAt)
-  }
-  sourceManager.rateLimitWaiters = sourceManager.rateLimitWaiters + 1
-}
-
-let stopRateLimitTimeout = sourceManager => {
-  sourceManager.rateLimitWaiters = sourceManager.rateLimitWaiters - 1
-  if sourceManager.rateLimitWaiters === 0 {
-    switch sourceManager.activeRateLimitStartMs {
-    | Some(startMs) =>
-      sourceManager.committedRateLimitTimeMs =
-        sourceManager.committedRateLimitTimeMs +. sourceManager.clock.now() -. startMs
-      sourceManager.activeRateLimitStartMs = None
-    | None => ()
-    }
-    sourceManager.activeRateLimitResetAtMs = None
-  }
-}
-
-let waitForRateLimitReset = async (sourceManager: t, ~waitMs) => {
-  sourceManager->startRateLimitTimeout(~resetMs=waitMs)
-  await sourceManager.clock->Clock.delay(~label="rate-limit reset", waitMs)
-  sourceManager->stopRateLimitTimeout
-}
-
-// A response is trusted only after its page has proved that it is
-// internally coherent. `requiredBlockNumbers` is used by getBlockHashes to
-// reject a response that simply omitted one of the requested hashes.
-// A page that contradicts itself: the same block with two hashes, or a
-// requested hash missing.
-type inconsistency = {
-  method: string,
-  blockNumber: option<int>,
-  storedHash: option<string>,
-  receivedHash: option<string>,
-  missingBlockNumbers: array<int>,
-}
-
-let validateResponsePage = (
-  ~method: string,
-  ~page: BufferPage.t,
-  ~requiredBlockNumbers: array<int>=[],
-): option<inconsistency> =>
-  switch page->BufferPage.responseConflict->Null.toOption {
-  | Some({blockNumber, storedHash, receivedHash}) =>
-    Some({
-      method,
-      blockNumber: Some(blockNumber),
-      storedHash: Some(storedHash),
-      receivedHash: Some(receivedHash),
-      missingBlockNumbers: [],
-    })
-  | None =>
-    switch page->BufferPage.missingHashes(requiredBlockNumbers) {
-    | [] => None
-    | missingBlockNumbers =>
-      Some({method, blockNumber: None, storedHash: None, receivedHash: None, missingBlockNumbers})
-    }
-  }
-
-// The provider's own words about a failure, logged as an error object so a
-// log line shows its message the same way whichever source it came from.
-let causeError = (cause: string) => JsError.make(cause)
+  sourceManager.driver->QueryDriver.rateLimitResetsInMs->Nullable.toOption
 
 let onReorg = (sourceManager: t) => {
   sourceManager.sourcesState->Array.forEach(({source}) => {
@@ -364,13 +281,25 @@ let make = (~sources: array<Source.t>, ~logger: Logger.t, ~isRealtime, ~timing: 
       ~maxRetryInterval=60_000,
     )
   }
+  let pool = SourcePool.make(
+    ~sources=sources->Array.map(source => source.sourceFor),
+    ~names=sources->Array.map(source => source.name),
+    ~recoveryTimeout,
+    ~isRealtime,
+  )
+  let driver = QueryDriver.make(~pool, ~logger, ~sourceCount=sources->Array.length, ~clock)
+  clock.watchRustIdle->Option.forEach(watch => watch(() => driver->QueryDriver.isIdle))
+  sources->Array.forEachWithIndex((source, index) =>
+    switch source.native {
+    | Some(native) => driver->QueryDriver.useNativeSource(index, native)
+    | None =>
+      if source.getBlockHashes->Option.isSome {
+        driver->QueryDriver.javascriptSourceReadsHashes(index)
+      }
+    }
+  )
   {
-    pool: SourcePool.make(
-      ~sources=sources->Array.map(source => source.sourceFor),
-      ~names=sources->Array.map(source => source.name),
-      ~recoveryTimeout,
-      ~isRealtime,
-    ),
+    pool,
     sourcesState: sources->Array.mapWithIndex((source, index) => {
       let requestStats = Dict.make()
       {
@@ -403,11 +332,13 @@ let make = (~sources: array<Source.t>, ~logger: Logger.t, ~isRealtime, ~timing: 
     idleSeconds: 0.,
     waitingForNewBlockSeconds: 0.,
     queryingSeconds: 0.,
-    disableReason: None,
-    committedRateLimitTimeMs: 0.0,
-    rateLimitWaiters: 0,
-    activeRateLimitStartMs: None,
-    activeRateLimitResetAtMs: None,
+    driver,
+    queries: Map.make(),
+    thrown: Map.make(),
+    ending: Map.make(),
+    nextQuery: 0,
+    pumping: false,
+    stopped: false,
   }
 }
 
@@ -479,12 +410,6 @@ let releaseHold = (sourceState: sourceState) =>
   | None => ()
   }
 
-// Answering clears a recovery but not a hold: a held source can still answer a
-// range below where it stopped, or one sent before it was held, and neither
-// says it is back near the head. Only its height releases it.
-let markAnswered = (sourceManager: t, sourceState: sourceState) =>
-  sourceManager.pool->SourcePool.markAnswered(sourceState.index)
-
 let isDisabled = (sourceManager: t, sourceState: sourceState) =>
   sourceManager.pool->SourcePool.isDisabled(sourceState.index)
 
@@ -537,53 +462,138 @@ let getNextSources = (sourceManager: t, ~isRealtime) =>
   ->SourcePool.nextSources(~isRealtime, ~now=sourceManager.clock.now(), ~excluded=[])
   ->Array.map(index => sourceManager.sourcesState->Array.getUnsafe(index))
 
-// Carries out what the pool decided after a failed attempt, in the order it
-// expects, and returns the attempt to make next.
-let carryOutNextAttempt = async (
-  sourceManager: t,
-  sourceState: sourceState,
-  next: SourcePool.nextAttempt,
-  ~logger: Logger.t,
-) => {
-  next.log->Option.forEach(({level, message, ?params, ?cause}) => {
-    let params = switch cause {
-    | Some(cause) =>
-      Some(
-        Object.assign(
-          params
-          ->Option.getOr(JSON.Encode.object(Dict.make()))
-          ->(Utils.magic: JSON.t => {..}),
-          {"err": causeError(cause)},
-        )->(Utils.magic: {..} => JSON.t),
-      )
-    | None => params
+// Does what the driver asks of the JavaScript side: answers a source written in
+// JavaScript, and keeps the height code and the metrics in step with the pool.
+// Runs what the driver has ready and hands its messages out. Called by the pump
+// when the driver wakes it, and at once after JavaScript starts a query or
+// answers one, so a source written in JavaScript is asked and its answer taken
+// in the same turn, as it would be without the driver in between.
+let rec runDriver = (sourceManager: t) => {
+  let {driver} = sourceManager
+  driver->QueryDriver.drive
+  driver
+  ->QueryDriver.drainMessages
+  ->Array.forEach(message => sourceManager->handleDriverMessage(message))
+  if driver->QueryDriver.isIdle {
+    sourceManager.clock.rustIdle->Option.forEach(rustIdle => rustIdle())
+  }
+}
+
+and handleDriverMessage = (sourceManager: t, message: QueryDriver.message) => {
+  let {driver} = sourceManager
+  let sourceStateAt = index => sourceManager.sourcesState->Array.getUnsafe(index)
+  let keepThrown = (~id, ~query, exn) => {
+    sourceManager.thrown->Map.set(query, exn)
+    driver->QueryDriver.answerThrew(id, "The source threw")
+    sourceManager->runDriver
+  }
+  switch message {
+  | ItemsWork({id, query, source, ?toBlock, retry, ?reorgableFrom, knownHeight}) =>
+    switch sourceManager.queries->Map.get(query) {
+    | Some(request) =>
+      let call = async () =>
+        switch await sourceStateAt(source).source.getItems(
+          ~request,
+          ~toBlock,
+          ~retry,
+          ~reorgableFrom,
+          ~knownHeight,
+        ) {
+        | {result, requestStats} =>
+          sourceStateAt(source)->recordRequestStats(requestStats)
+          switch result {
+          | Ok({page, latestFetchedBlockNumber, knownHeight}) =>
+            driver->QueryDriver.answerItems(
+              id,
+              page,
+              latestFetchedBlockNumber,
+              knownHeight->Nullable.fromOption,
+              [],
+            )
+          | Error(failure) => driver->QueryDriver.answerFailure(id, false, failure, [])
+          }
+          sourceManager->runDriver
+        | exception exn => keepThrown(~id, ~query, exn)
+        }
+      call()->Promise.ignore
+    | None => driver->QueryDriver.answerThrew(id, "The query is no longer running")
     }
-    logger->Logger.logAt(level, message, ~params?)
-  })
-  next.disabledBecause->Option.forEach(reason => {
+  | HashesWork({id, query, source, blockNumbers}) =>
+    switch sourceStateAt(source).source.getBlockHashes {
+    | Some(getBlockHashes) =>
+      let call = async () =>
+        switch await getBlockHashes(blockNumbers) {
+        | {result, requestStats} =>
+          sourceStateAt(source)->recordRequestStats(requestStats)
+          switch result {
+          | Ok(page) => driver->QueryDriver.answerHashes(id, page, [])
+          | Error(failure) => driver->QueryDriver.answerFailure(id, true, failure, [])
+          }
+          sourceManager->runDriver
+        | exception exn => keepThrown(~id, ~query, exn)
+        }
+      call()->Promise.ignore
+    | None => driver->QueryDriver.answerThrew(id, "The source can't read block hashes")
+    }
+  | Stats({source, requestStats}) => sourceStateAt(source)->recordRequestStats(requestStats)
+  | Held({source}) => sourceManager->watchHeldSource(sourceStateAt(source))
+  | Disabled({source}) =>
+    let sourceState = sourceStateAt(source)
     sourceState->releaseHold
     sourceState.feed->HeightFeed.stop
-    sourceManager.disableReason = Some(reason)
-  })
-  if next.tookHold {
-    sourceManager->watchHeldSource(sourceState)
+  | Reorg({source}) => sourceStateAt(source).source.onReorg->Option.forEach(onReorg => onReorg())
+  | Done({query, outcome}) =>
+    switch sourceManager.ending->Map.get(query) {
+    | Some(end) =>
+      sourceManager.ending->Map.delete(query)->ignore
+      end(outcome)
+    | None => ()
+    }
+  }
+}
+
+let startPump = (sourceManager: t) =>
+  if !sourceManager.pumping {
+    sourceManager.pumping = true
+    let {driver} = sourceManager
+    let pump = async () =>
+      while !sourceManager.stopped {
+        await driver->QueryDriver.waitForWork
+        sourceManager->runDriver
+      }
+    pump()->ignore
   }
 
-  // Before the backoff, not after: local state may point at an orphaned chain,
-  // and a sibling query on this source would keep reading it for as long as the
-  // wait lasts.
-  if next.refetchAfterReorg {
-    sourceState.source.onReorg->Option.forEach(cb => cb())
-  }
-  switch next.rateLimitMillis {
-  | Some(waitMs) => await sourceManager->waitForRateLimitReset(~waitMs)
-  | None => ()
-  }
-  switch next.waitMillis {
-  | Some(millis) => await sourceManager.clock->Clock.delay(~label="retry backoff", millis)
-  | None => ()
-  }
-  next.attempt
+// Starts a query in the driver and waits for its end.
+let runQuery = (sourceManager: t, start) => {
+  sourceManager->startPump
+  let query = sourceManager.nextQuery
+  sourceManager.nextQuery = query + 1
+  (
+    query,
+    Promise.make((resolve, _) => {
+      sourceManager.ending->Map.set(query, resolve)
+      start(query)
+      sourceManager->runDriver
+    }),
+  )
+}
+
+let takeThrown = (sourceManager: t, ~query) => {
+  let thrown = sourceManager.thrown->Map.get(query)
+  sourceManager.thrown->Map.delete(query)->ignore
+  thrown
+}
+
+// A rollback or a stop ends the queries still running for an earlier epoch at
+// their next attempt.
+let abandonQueriesBefore = (sourceManager: t, ~epoch) =>
+  sourceManager.driver->QueryDriver.abandonQueriesBefore(epoch)
+
+let stop = (sourceManager: t) => {
+  sourceManager.stopped = true
+  sourceManager.driver->QueryDriver.abandonQueriesBefore(2147483647)
+  sourceManager.driver->QueryDriver.close
 }
 
 // Polls for a block height greater than the given block number to ensure a new block is available for indexing.
@@ -812,206 +822,84 @@ let waitForNewBlock = (sourceManager: t, ~knownHeight, ~isRealtime, ~reducedPoll
 let executeQuery = async (
   sourceManager: t,
   ~request: IndexingPlan.fetchRequest,
+  ~chainBuffer: BufferPage.buffer,
   ~knownHeight,
   ~isRealtime,
   ~reorgableFrom,
-  ~isStale,
+  ~epoch,
   ~toBlock,
 ) => {
-  // Read when the manager actually runs out of sources, not on the way in: the
-  // reason is recorded by the failure that disabled the last one.
-  let noSourcesError = () =>
-    switch sourceManager.disableReason {
-    | Some(reason) =>
-      `The indexer doesn't have data-sources which can continue fetching. The last one was disabled because ${reason}`
-    | None => "The indexer doesn't have data-sources which can continue fetching. Please, check the error logs or reach out to the Envio team."
-    }
-
-  let fromBlock = request->IndexingPlan.Request.fromBlock
-  let attemptRef: ref<SourcePool.attempt> = ref({SourcePool.retry: 0, ?toBlock, excluded: []})
-  let responseRef = ref(None)
-
-  // A rollback or a stop while the query waited out a backoff leaves nobody to
-  // take its response, so further attempts would only load the source.
-  while responseRef.contents->Option.isNone && !isStale() {
-    let attempt = attemptRef.contents
-    let sourceState = switch sourceManager.pool
-    ->SourcePool.chooseForQuery(
-      ~isRealtime,
-      ~now=sourceManager.clock.now(),
-      ~excluded=attempt.excluded,
+  let logger = sourceManager.logger->Logger.withFields({
+    "logType": "Block Range Query",
+    "fromBlock": request->IndexingPlan.Request.fromBlock,
+  })
+  let (query, ended) = sourceManager->runQuery(query => {
+    sourceManager.queries->Map.set(query, request)
+    sourceManager.driver->QueryDriver.startQuery(
+      request,
+      chainBuffer,
+      query,
+      toBlock->Nullable.fromOption,
+      knownHeight,
+      isRealtime,
+      reorgableFrom->Nullable.fromOption,
+      epoch,
     )
-    ->Null.toOption {
-    | Some({source: index, ?previous}) =>
-      let s = sourceManager.sourcesState->Array.getUnsafe(index)
-      previous->Option.forEach(previous => {
-        let logger = sourceManager.logger
-        logger->Logger.info(
-          "Switching data-source",
-          ~params={
-            "source": s.source.name,
-            "previousSource": (sourceManager.sourcesState->Array.getUnsafe(previous)).source.name,
-            "fromBlock": fromBlock,
-          },
-        )
-      })
-      s
-    | None =>
-      let logger = sourceManager.logger
-      %raw(`null`)->ErrorHandling.mkLogAndRaise(~logger, ~msg=noSourcesError())
-    }
-    let source = sourceState.source
-    let toBlock = attempt.toBlock
-    let retry = attempt.retry
-
-    let logger = sourceManager.logger->Logger.withFields({
-      "logType": "Block Range Query",
-      "source": source.name,
-      "fromBlock": fromBlock,
-      "toBlock": toBlock,
-      "addresses": request->IndexingPlan.Request.addressCount,
-      "retry": retry,
+  })
+  let outcome = await ended
+  sourceManager.queries->Map.delete(query)->ignore
+  let thrown = sourceManager->takeThrown(~query)
+  switch outcome {
+  | Fetched({page, latestFetchedBlockNumber, knownHeight, ?reportedHeight, seconds, source}) =>
+    // A height reported with the page is fresh for exactly this source, so
+    // during a long backfill (when nothing is waiting on the feed) it keeps the
+    // per-source envio_source_known_height current — and if a wait is in
+    // flight, a height learned this way can settle it.
+    reportedHeight->Option.forEach(height =>
+      (sourceManager.sourcesState->Array.getUnsafe(source)).feed->HeightFeed.recordHeight(height)
+    )
+    Some({
+      Source.page,
+      latestFetchedBlockNumber,
+      knownHeight,
+      totalTimeElapsed: seconds,
+      sourceIndex: source,
     })
-
-    let startedAt = Performance.now()
-    let outcome = switch await source.getItems(
-      ~request,
-      ~toBlock,
-      ~retry,
-      ~reorgableFrom,
-      ~knownHeight,
-    ) {
-    | outcome => outcome
-    | exception exn => exn->ErrorHandling.mkLogAndRaise(~logger, ~msg="Failed to fetch block Range")
-    }
-    sourceState->recordRequestStats(outcome.requestStats)
-    let afterFailure = next =>
-      sourceManager
-      ->carryOutNextAttempt(sourceState, next, ~logger)
-      ->Promise.thenResolve(attempt => attemptRef := attempt)
-    switch outcome.result {
-    | Ok({page, latestFetchedBlockNumber, knownHeight: reportedHeight}) =>
-      switch validateResponsePage(~method="getItems", ~page) {
-      | Some(inconsistency) =>
-        await afterFailure(
-          sourceManager.pool->SourcePool.afterInconsistentResponse(
-            ~source=sourceState.index,
-            ~attempt,
-            ~inconsistency,
-            ~isRealtime,
-            ~now=sourceManager.clock.now(),
-          ),
-        )
-      | None =>
-        sourceManager->markAnswered(sourceState)
-        // A height reported with the page is fresh for exactly this source, so
-        // during a long backfill (when nothing is waiting on the feed) it keeps
-        // the per-source envio_source_known_height current — and if a wait is
-        // in flight, a height learned this way can settle it.
-        reportedHeight->Option.forEach(height => sourceState.feed->HeightFeed.recordHeight(height))
-        responseRef :=
-          Some({
-            Source.page,
-            latestFetchedBlockNumber,
-            knownHeight: reportedHeight->Option.getOr(knownHeight),
-            totalTimeElapsed: startedAt->Performance.secondsSince,
-            sourceIndex: sourceState.index,
-          })
-      }
-    | Error(failure) =>
-      await afterFailure(
-        sourceManager.pool->SourcePool.afterFailure(
-          ~source=sourceState.index,
-          ~query=Items,
-          ~attempt,
-          ~failure,
-          ~isRealtime,
-          ~now=sourceManager.clock.now(),
-        ),
+  | Stale | Hashes(_) => None
+  | NoSources({message}) => %raw(`null`)->ErrorHandling.mkLogAndRaise(~logger, ~msg=message)
+  | Threw({message}) =>
+    switch thrown {
+    | Some(exn) => exn->ErrorHandling.mkLogAndRaise(~logger, ~msg="Failed to fetch block Range")
+    | None =>
+      JsExn.anyToExnInternal(JsError.make(message))->ErrorHandling.mkLogAndRaise(
+        ~logger,
+        ~msg="Failed to fetch block Range",
       )
     }
   }
-
-  responseRef.contents
 }
 
 let getBlockHashes = async (sourceManager: t, ~blockNumbers: array<int>, ~isRealtime: bool) => {
-  let responseRef = ref(None)
-  let attemptRef: ref<SourcePool.attempt> = ref({
-    SourcePool.retry: 0,
-    excluded: sourceManager.sourcesState->Array.filterMap(sourceState =>
-      sourceState.source.getBlockHashes->Option.isNone ? Some(sourceState.index) : None
-    ),
-  })
-
-  while responseRef.contents->Option.isNone {
-    let attempt = attemptRef.contents
-    let (sourceState, getBlockHashes) = switch sourceManager.pool
-    ->SourcePool.chooseForBlockHashes(
-      ~isRealtime,
-      ~now=sourceManager.clock.now(),
-      ~excluded=attempt.excluded,
+  let logger = sourceManager.logger->Logger.withFields({"logType": "Block Hash Query"})
+  let (query, ended) =
+    sourceManager->runQuery(query =>
+      sourceManager.driver->QueryDriver.startBlockHashes(blockNumbers, isRealtime, query)
     )
-    ->Null.toOption
-    ->Option.map(index => sourceManager.sourcesState->Array.getUnsafe(index)) {
-    | Some({source: {getBlockHashes: Some(getBlockHashes)}} as s) => (s, getBlockHashes)
-    | _ =>
-      let logger = sourceManager.logger
-      %raw(`null`)->ErrorHandling.mkLogAndRaise(
+  let outcome = await ended
+  let thrown = sourceManager->takeThrown(~query)
+  switch outcome {
+  | Hashes({page}) => page
+  | NoSources({message}) => %raw(`null`)->ErrorHandling.mkLogAndRaise(~logger, ~msg=message)
+  | Threw({message}) =>
+    switch thrown {
+    | Some(exn) => exn->ErrorHandling.mkLogAndRaise(~logger, ~msg="Failed to fetch block hashes")
+    | None =>
+      JsExn.anyToExnInternal(JsError.make(message))->ErrorHandling.mkLogAndRaise(
         ~logger,
-        ~msg="No data-sources available for fetching block hashes.",
+        ~msg="Failed to fetch block hashes",
       )
     }
-    let source = sourceState.source
-
-    let logger = sourceManager.logger->Logger.withFields({
-      "logType": "Block Hash Query",
-      "source": source.name,
-      "retry": attempt.retry,
-    })
-
-    let outcome = switch await getBlockHashes(blockNumbers) {
-    | outcome => outcome
-    | exception exn =>
-      exn->ErrorHandling.mkLogAndRaise(~logger, ~msg="Failed to fetch block hashes")
-    }
-    sourceState->recordRequestStats(outcome.requestStats)
-    let afterFailure = async next =>
-      attemptRef := (await sourceManager->carryOutNextAttempt(sourceState, next, ~logger))
-    switch outcome.result {
-    | Ok(page) =>
-      switch validateResponsePage(
-        ~method="getBlockHashes",
-        ~page,
-        ~requiredBlockNumbers=blockNumbers,
-      ) {
-      | Some(inconsistency) =>
-        await afterFailure(
-          sourceManager.pool->SourcePool.afterInconsistentResponse(
-            ~source=sourceState.index,
-            ~attempt,
-            ~inconsistency,
-            ~isRealtime,
-            ~now=sourceManager.clock.now(),
-          ),
-        )
-      | None =>
-        sourceManager->markAnswered(sourceState)
-        responseRef := Some(page)
-      }
-    | Error(failure) =>
-      await afterFailure(
-        sourceManager.pool->SourcePool.afterFailure(
-          ~source=sourceState.index,
-          ~query=BlockHashes,
-          ~attempt,
-          ~failure,
-          ~isRealtime,
-          ~now=sourceManager.clock.now(),
-        ),
-      )
-    }
+  | Fetched(_) | Stale =>
+    JsError.throwWithMessage("A block hash lookup was answered with something other than hashes")
   }
-
-  responseRef.contents->Option.getUnsafe
 }

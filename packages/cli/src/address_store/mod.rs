@@ -945,6 +945,7 @@ impl RenderedSet {
 /// earlier registration is different: its address is live under the new
 /// entry, so a set holding the retired id still asks for it and matching keeps
 /// its items.
+#[derive(Clone)]
 pub struct AddressSet {
     store: Arc<RwLock<StoreInner>>,
     ids: Arc<[Id]>,

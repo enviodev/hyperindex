@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Instant;
 
 use napi_derive::napi;
@@ -136,7 +137,7 @@ pub enum BlockHashesAnswer {
     },
 }
 
-enum SourceClient {
+pub(crate) enum SourceClient {
     EvmHyperSync(EvmHyperSyncClient),
     EvmRpc(Box<EvmRpcClient>),
     FuelHyperSync(FuelHyperSyncClient),
@@ -159,6 +160,43 @@ pub(crate) struct ScanAttempt {
 }
 
 impl SourceClient {
+    /// HyperFuel can't read block hashes, and Fuel never rolls back.
+    pub(crate) fn can_read_block_hashes(&self) -> bool {
+        !matches!(self, SourceClient::FuelHyperSync(_))
+    }
+
+    /// What a source holds may describe an orphaned chain: for RPC, the reads
+    /// still in flight, which anything asking afterwards would otherwise join.
+    pub(crate) fn on_reorg(&self) {
+        if let SourceClient::EvmRpc(client) = self {
+            client.on_reorg();
+        }
+    }
+
+    pub(crate) async fn block_hashes(&self, block_numbers: &[u32]) -> BlockHashesAnswer {
+        let (result, request_stats) = match self {
+            SourceClient::EvmHyperSync(client) => client.get_block_hashes(block_numbers).await,
+            SourceClient::SvmHyperSync(client) => client.get_block_hashes(block_numbers).await,
+            SourceClient::EvmRpc(client) => client.get_block_hashes(block_numbers).await,
+            SourceClient::FuelHyperSync(_) => (
+                Err(ClientError::Other(anyhow::anyhow!(
+                    "HyperFuel does not support getting block hashes"
+                ))),
+                Vec::new(),
+            ),
+        };
+        match result {
+            Ok(page) => BlockHashesAnswer::Hashes {
+                page,
+                request_stats,
+            },
+            Err(error) => BlockHashesAnswer::Failed {
+                failure: describe(error, backoff),
+                request_stats,
+            },
+        }
+    }
+
     /// Reads the blocks and transactions a range read of an RPC source left
     /// out. Only an RPC source reads by key; the others read ranges whole.
     async fn lookup(&self, wanted: &WantedReads, retry: u32, buffer: &ChainBuffer) -> ItemsAnswer {
@@ -363,7 +401,7 @@ impl SourceClient {
 
 #[napi]
 pub struct Source {
-    client: SourceClient,
+    client: Arc<SourceClient>,
     name: String,
     source_for: SourceFor,
     polling_interval: u32,
@@ -419,7 +457,7 @@ impl Source {
 
     #[napi(getter)]
     pub fn powered_by_hyper_sync(&self) -> bool {
-        !matches!(self.client, SourceClient::EvmRpc(_))
+        !matches!(*self.client, SourceClient::EvmRpc(_))
     }
 
     /// How many requests the source takes at once: an RPC source as many as
@@ -427,7 +465,7 @@ impl Source {
     /// answers well in parallel.
     #[napi(getter)]
     pub fn capacity(&self) -> u32 {
-        match self.client {
+        match *self.client {
             SourceClient::EvmRpc(_) => {
                 crate::sources::evm_rpc::client::JsonRpcClient::default_max_concurrent_requests()
                     as u32
@@ -441,7 +479,7 @@ impl Source {
     /// for a source the server decides for, a HyperSync one.
     #[napi]
     pub fn page_end(&self, request: &FetchRequest, known_height: u32) -> Option<u32> {
-        let SourceClient::EvmRpc(client) = &self.client else {
+        let SourceClient::EvmRpc(client) = &*self.client else {
             return None;
         };
         if request.is_lookup() {
@@ -459,7 +497,7 @@ impl Source {
     /// HyperFuel can't read block hashes, and Fuel never rolls back.
     #[napi(getter)]
     pub fn can_read_block_hashes(&self) -> bool {
-        !matches!(self.client, SourceClient::FuelHyperSync(_))
+        self.client.can_read_block_hashes()
     }
 
     #[napi(getter)]
@@ -469,15 +507,13 @@ impl Source {
 
     #[napi]
     pub fn on_reorg(&self) {
-        if let SourceClient::EvmRpc(client) = &self.client {
-            client.on_reorg();
-        }
+        self.client.on_reorg();
     }
 
     #[napi]
     pub async fn get_height(&self) -> HeightAnswer {
         let started = Instant::now();
-        let (result, request_stats) = match &self.client {
+        let (result, request_stats) = match &*self.client {
             SourceClient::EvmRpc(client) => client.get_height().await,
             SourceClient::EvmHyperSync(client) => {
                 (client.get_height().await, vec![timed("getHeight", started)])
@@ -532,31 +568,15 @@ impl Source {
 
     #[napi]
     pub async fn get_block_hashes(&self, block_numbers: Vec<u32>) -> BlockHashesAnswer {
-        let (result, request_stats) = match &self.client {
-            SourceClient::EvmHyperSync(client) => client.get_block_hashes(&block_numbers).await,
-            SourceClient::SvmHyperSync(client) => client.get_block_hashes(&block_numbers).await,
-            SourceClient::EvmRpc(client) => client.get_block_hashes(&block_numbers).await,
-            SourceClient::FuelHyperSync(_) => (
-                Err(ClientError::Other(anyhow::anyhow!(
-                    "HyperFuel does not support getting block hashes"
-                ))),
-                Vec::new(),
-            ),
-        };
-        match result {
-            Ok(page) => BlockHashesAnswer::Hashes {
-                page,
-                request_stats,
-            },
-            Err(error) => BlockHashesAnswer::Failed {
-                failure: describe(error, backoff),
-                request_stats,
-            },
-        }
+        self.client.block_hashes(&block_numbers).await
     }
 }
 
 impl Source {
+    pub(crate) fn client(&self) -> Arc<SourceClient> {
+        self.client.clone()
+    }
+
     fn warn_once_if_unauthorized(&self, error: &ClientError) {
         let ClientError::Other(error) = error else {
             return;
@@ -566,7 +586,7 @@ impl Source {
         {
             return;
         }
-        let product = match self.client {
+        let product = match *self.client {
             SourceClient::FuelHyperSync(_) => "HyperFuel",
             _ => "HyperSync",
         };
@@ -674,7 +694,7 @@ fn make_chain_sources(
             ),
         };
         sources.push(Source {
-            client,
+            client: Arc::new(client),
             name: name.to_string(),
             source_for: SourceFor::Sync,
             polling_interval: HYPERSYNC_POLLING_INTERVAL_MILLIS,
@@ -714,7 +734,7 @@ fn make_chain_sources(
                 bound_fields_json.clone(),
             )?;
             sources.push(Source {
-                client: SourceClient::EvmRpc(Box::new(client)),
+                client: Arc::new(SourceClient::EvmRpc(Box::new(client))),
                 source_for: rpc.source_for,
                 polling_interval: sync.polling_interval.unwrap_or(1_000),
                 height_subscription: rpc.ws.map(|url| HeightSubscriptionTarget::RpcWs { url }),

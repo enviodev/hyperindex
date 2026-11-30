@@ -200,10 +200,11 @@ let fetchChain = async (
             switch await sourceManager->SourceManager.executeQuery(
               ~toBlock,
               ~request,
+              ~chainBuffer=chainState->ChainState.chainBuffer,
               ~knownHeight=chainState->ChainState.knownHeight,
               ~isRealtime,
               ~reorgableFrom=chainState->ChainState.reorgableFrom(~isRealtime),
-              ~isStale=() => state->IndexerState.isStale(~stateId),
+              ~epoch=stateId,
             ) {
             | Some(response) =>
               onRequestResponse(

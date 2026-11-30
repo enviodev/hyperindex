@@ -77,6 +77,11 @@ type rec t = {
   // A contractRegister run is in flight: its handlers run off the clock, and
   // the registrations it makes reach fetching only once it ends.
   isRegisteringContracts: unit => bool,
+  // Every driver the run started is idle: only the test moves Rust work from
+  // there. Always true off virtual time.
+  isRustSettled: unit => bool,
+  // Resolves when Rust work is next handed back with nothing left to run.
+  nextRustIdle: unit => promise<unit>,
   // Whether the chain indexes the address for the contract at the block: the
   // gate a real source applies to every item it matches.
   isIndexedAt: (~chainId: int, Address.t, ~contractName: string, ~blockNumber: int) => bool,
@@ -643,7 +648,8 @@ let run = async (
       !(state->IndexerState.isProcessing) &&
       !(state->IndexerState.isRegisteringContracts) &&
       state->IndexerState.writeFiber->Option.isNone &&
-      storageCallsInFlight.contents === 0
+      storageCallsInFlight.contents === 0 &&
+      clock->Option.mapOr(true, VirtualClock.isRustSettled)
 
     // Not the committed frontier catching up with the processed one: a
     // rollback moves the processed frontier with a diff that is written only
@@ -730,6 +736,12 @@ let run = async (
       },
       waitUntilIdle,
       isRegisteringContracts: () => state->IndexerState.isRegisteringContracts,
+      isRustSettled: () => clock->Option.mapOr(true, VirtualClock.isRustSettled),
+      nextRustIdle: () =>
+        switch clock {
+        | Some(clock) => clock->VirtualClock.nextRustIdle
+        | None => Promise.resolve()
+        },
       isIndexedAt: (~chainId, address, ~contractName, ~blockNumber) =>
         state
         ->IndexerState.getChainState(~chainId=chainId->ChainId.fromInt)

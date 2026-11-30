@@ -408,7 +408,13 @@ type t = {
   attachIndexer: (
     ~waitUntilIdle: unit => promise<unit>,
     ~progressBlock: unit => promise<option<int>>,
-    ~isRegisteringContracts: unit => bool,
+    // Work the indexer does off the JS thread is running: a contractRegister
+    // run, or a driver that isn't idle.
+    ~isWorkingOffThread: unit => bool,
+    // Every driver the indexer started is idle.
+    ~isRustSettled: unit => bool,
+    // Resolves when Rust work is next handed back with nothing left to run.
+    ~nextRustIdle: unit => promise<unit>,
     ~isIndexedAt: (Address.t, ~contractName: string, ~blockNumber: int) => bool,
   ) => unit,
   // Empty-responds every pending query, up to its own toBlock unless
@@ -661,7 +667,9 @@ let make = (
   let quietMicrotasks = 20
   let arrivalGeneration = ref(0)
   let settling = ref(false)
-  let isRegisteringContracts = ref(() => false)
+  let isWorkingOffThread = ref(() => false)
+  let isRustSettled = ref(() => true)
+  let nextRustIdle = ref(() => Promise.resolve())
   // The chain's own address gate, once a scenario attaches its indexer. A mock
   // outside one can't see the chain's store, so it lets every item through.
   let isIndexedAt = ref((_, ~contractName as _, ~blockNumber as _) => true)
@@ -675,10 +683,10 @@ let make = (
             settle(~generation=arrivalGeneration.contents, ~quiet=0)
           } else if quiet < quietMicrotasks {
             settle(~generation, ~quiet=quiet + 1)
-          } else if isRegisteringContracts.contents() {
+          } else if isWorkingOffThread.contents() {
             // Real time: a contractRegister run builds off the JS thread and
-            // runs handlers off the clock; the queries its registrations add
-            // belong to this burst.
+            // runs handlers off the clock, and Rust work answers from the
+            // addon's threads; the calls they make belong to this burst.
             let _ = setTimeout(() => settle(~generation=arrivalGeneration.contents, ~quiet=0), 1)
           } else {
             settling := false
@@ -704,10 +712,29 @@ let make = (
       ->ignore
     })
   // A burst still landing would have its first call taken for all of it.
-  let awaitSettled = async (~deadline) =>
+  // Rust work the indexer started answers from the addon's threads, and what
+  // the indexer does with the answer may start more of it or call this source:
+  // all of it belongs before the test's next step.
+  let awaitRustSettled = async (~deadline) =>
+    if !isRustSettled.contents() {
+      // Real time: Rust work answers from the addon's threads.
+      let _ = await Promise.race([
+        nextRustIdle.contents()->Promise.thenResolve(() => true),
+        Promise.make((resolve, _) =>
+          setTimeout(
+            () => resolve(false),
+            Math.max(0., deadline -. Date.now())->Float.toInt,
+          )->ignore
+        ),
+      ])
+    }
+
+  let awaitSettled = async (~deadline) => {
+    await awaitRustSettled(~deadline)
     if settling.contents {
       let _ = await nextArrival(~deadline)
     }
+  }
 
   let toLedgerExpected = (entry: expectedItemsQuery): Ledger.expected => {
     fromBlock: ?entry.fromBlock,
@@ -1186,12 +1213,16 @@ let make = (
     attachIndexer: (
       ~waitUntilIdle as wait,
       ~progressBlock as progress,
-      ~isRegisteringContracts as registering,
+      ~isWorkingOffThread as offThread,
+      ~isRustSettled as rustSettled,
+      ~nextRustIdle as rustIdle,
       ~isIndexedAt as gate,
     ) => {
       waitUntilIdle := wait
       progressBlock := progress
-      isRegisteringContracts := registering
+      isWorkingOffThread := offThread
+      isRustSettled := rustSettled
+      nextRustIdle := rustIdle
       isIndexedAt := gate
     },
     drainPendingItemsQueries: (~latestFetchedBlockNumber=?) =>

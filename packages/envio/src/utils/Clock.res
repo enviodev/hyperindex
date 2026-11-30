@@ -4,11 +4,21 @@
 // names a timer in that clock's timeline; the real clock ignores it.
 type timer
 
+// A test's clock as the addon knows it, for Rust code to sleep on.
+type virtualHandle
+
 type t = {
   now: unit => float,
   setTimeout: (~label: string, unit => unit, int) => timer,
   clearTimeout: timer => unit,
   random: unit => float,
+  virtualHandle?: virtualHandle,
+  // Told each time Rust work has been handed back and the Rust side has
+  // nothing left to run until an event wakes it.
+  rustIdle?: unit => unit,
+  // Takes a check of whether some Rust work is idle: running nothing, with
+  // nothing to hand back, until an event wakes it.
+  watchRustIdle?: (unit => bool) => unit,
 }
 
 // Test-only. Set while a test drives a run on virtual time, so code that reaches
@@ -23,9 +33,10 @@ let refused = what =>
 
 // Monotonic: every reading is only ever compared with another, and a wall
 // clock corrected mid-run would make a connection look like it served for
-// minutes, or a benched source look recovered.
+// minutes, or a benched source look recovered. Read from the addon, whose own
+// clock reads the same time base.
 let real: t = {
-  now: () => refuseReal.contents ? refused("read the time") : Performance.now(),
+  now: () => refuseReal.contents ? refused("read the time") : Core.getAddon().monotonicNowMs(),
   // A zero delay is a turn of the event loop on either clock.
   setTimeout: (~label, callback, millis) =>
     refuseReal.contents && millis > 0
