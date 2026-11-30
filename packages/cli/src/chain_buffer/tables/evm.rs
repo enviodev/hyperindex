@@ -73,6 +73,16 @@ pub(crate) struct LogRow<'a> {
     pub(crate) data: &'a [u8],
 }
 
+impl<'a> LogRow<'a> {
+    pub(crate) fn view(&self) -> LogView<'a> {
+        LogView {
+            block_number: self.block_number,
+            address: self.address,
+            topics: self.topics,
+        }
+    }
+}
+
 /// Appends a log. A log without its index can't be keyed.
 pub(crate) fn push_log_row(builder: &mut ChunkBuilder, log: &LogRow) -> Result<()> {
     let log_index = log.log_index.context("log.logIndex missing")?;

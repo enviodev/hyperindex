@@ -17,7 +17,7 @@ use crate::chain_buffer::matching::fuel::{FuelMatcher, ReceiptMatchFields};
 use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::page_builder::FuelReceiptKeeper;
 use crate::chain_buffer::selection::fuel as selection;
-use crate::chain_buffer::tables::fuel::{push_block, push_receipt, ReceiptInput};
+use crate::chain_buffer::tables::fuel::{push_block, ReceiptInput};
 use crate::chain_buffer::{ChainBuffer, Ecosystem, FuelRegistrations};
 use crate::hypersync_http::{
     classify_reply, locate_file, read_files_in_message, read_packed_message, HttpClient,
@@ -346,26 +346,24 @@ fn build_page(
                 push_unique(&mut missing, "block");
             }
             crate::hex::write_hex(&mut hex.tx_id, receipt.tx_id);
-            keeper.keep(kept, |rows| {
-                push_receipt(
-                    rows,
-                    &ReceiptInput {
-                        block_height: receipt.block_height,
-                        receipt_index: receipt.receipt_index,
-                        receipt_type: receipt.receipt_type,
-                        root_contract_id,
-                        tx_id: &hex.tx_id,
-                        rb: receipt.rb,
-                        data: receipt.data,
-                        val: receipt.val,
-                        sub_id: write_optional_hex(&mut hex.sub_id, receipt.sub_id),
-                        amount: receipt.amount,
-                        asset_id: write_optional_hex(&mut hex.asset_id, receipt.asset_id),
-                        to: write_optional_hex(&mut hex.to, receipt.to),
-                        to_address: write_optional_hex(&mut hex.to_address, receipt.to_address),
-                    },
-                )
-            })?;
+            keeper.keep(
+                kept,
+                &ReceiptInput {
+                    block_height: receipt.block_height,
+                    receipt_index: receipt.receipt_index,
+                    receipt_type: receipt.receipt_type,
+                    root_contract_id,
+                    tx_id: &hex.tx_id,
+                    rb: receipt.rb,
+                    data: receipt.data,
+                    val: receipt.val,
+                    sub_id: write_optional_hex(&mut hex.sub_id, receipt.sub_id),
+                    amount: receipt.amount,
+                    asset_id: write_optional_hex(&mut hex.asset_id, receipt.asset_id),
+                    to: write_optional_hex(&mut hex.to, receipt.to),
+                    to_address: write_optional_hex(&mut hex.to_address, receipt.to_address),
+                },
+            )?;
         }
     }
     if !missing.is_empty() {

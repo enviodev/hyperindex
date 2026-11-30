@@ -1118,7 +1118,11 @@ impl EvmRpcClient {
                     });
                 }
                 let mut registrations = Vec::new();
-                if keeper.offer(&log.row(), |registration| registrations.push(registration))? {
+                let row = log.row();
+                if let Some(kept) =
+                    keeper.offer(&row.view(), |registration| registrations.push(registration))
+                {
+                    keeper.keep(kept, &row)?;
                     matched.push(MatchedLog {
                         block_number: log.block_number,
                         transaction_index: log.transaction_index,

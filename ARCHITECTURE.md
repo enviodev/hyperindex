@@ -11,16 +11,21 @@ imports from a layer above it.
 | Layer | Rust (`cli/src/`) | ReScript (`envio/src/`) |
 | --- | --- | --- |
 | Loop | | `run/IndexerLoop`, `run/CrossChainState`, `run/ChainState`, `fetching/ChainFetching` |
-| Source control: which source, retries, heights | | `sources/SourceManager`, `sources/heights/` (`HeightFeed`, `HeightStream`, `HyperSyncSSE`, `EvmRpcWs`) |
+| Source control: which source, retries, heights | `sources/source_pool.rs` | `sources/SourceManager`, `sources/heights/` (`HeightFeed`, `HeightStream`, `HyperSyncSSE`, `EvmRpcWs`) |
 | Source contract | `sources/failure.rs`, `sources/source.rs` | `sources/Source`, `sources/ChainSources`, `sources/SimulateSource` |
 | Planning: what to fetch next | `indexing_plan/` (`chain`, `pipeline`, `budget`, `coverage`) | `fetching/IndexingPlan` |
 | Clients | `sources/evm_hypersync/`, `sources/evm_rpc/`, `sources/fuel_hypersync/`, `sources/svm_hypersync/` | |
-| Chain data | `chain_buffer/` (`tables/`, `matching/`, `selection/`, `decode/`), `address_store/` | `chainBuffer/` (`ChainBuffer`, `BufferPage`, `ChainRegistrations`, `AddressStore`) |
+| Chain data | `chain_buffer/` (`tables/`, `matching/`, `page_builder`, `selection/`, `decode/`), `address_store/` | `chainBuffer/` (`ChainBuffer`, `BufferPage`, `ChainRegistrations`, `AddressStore`) |
 | Ecosystems | `ecosystems/` (`evm/`, `fuel/`, `svm/`) | `ecosystems/` (`Evm`, `Fuel`, `Svm` and their `*EventItem` modules) |
 
 The ecosystem modules import nothing from the runtime above them; the chain
 data imports no source; nothing below the source contract reads the
 environment.
+
+A client only decodes its response. Which rows a page keeps is decided in
+`chain_buffer/page_builder.rs` for every ecosystem: a client offers a view of
+each row, and a keeper matches it against the registrations and writes a kept
+row in the buffer's layout.
 
 ## The indexing plan
 
@@ -65,9 +70,9 @@ call made, which count towards the source's metrics either way. An expected
 failure is a `Source.failure`, which crosses napi as a tagged object in the
 ReScript variant's own shape:
 
-| Failure | SourceManager does |
+| Failure | The source pool decides |
 | --- | --- |
-| `RateLimited({resetMs})` | waits for the reset, asks again |
+| `RateLimited({resetMs})` | another working source takes the query until the reset; with none, waits for the first reset |
 | `BehindHead({blockNumber})` | backs off quietly, fails over after 12 tries |
 | `NarrowRange({toBlock, attemptedToBlock})` | asks again for the narrower range at once |
 | `Backoff({message, backoffMillis?, cause?})` | waits `backoffMillis`, or its own schedule, and asks again |

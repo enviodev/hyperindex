@@ -18,7 +18,7 @@ use crate::chain_buffer::page_builder::SvmInstructionKeeper;
 use crate::chain_buffer::selection::svm as selection;
 use crate::chain_buffer::selection::svm_fields as fields;
 use crate::chain_buffer::tables::svm::{
-    push_block, push_instruction, push_transaction, InstructionRow, InstructionView, SvmBlockField,
+    push_block, push_transaction, InstructionRow, InstructionView, SvmBlockField,
     SvmTransactionCounts,
 };
 use crate::chain_buffer::{ChainBuffer, Ecosystem, Shared, SvmRegistrations};
@@ -434,24 +434,22 @@ fn build_page(
                     .cloned()
                     .unwrap_or_default()
             });
-            keeper.keep(kept, |rows| {
-                push_instruction(
-                    rows,
-                    &InstructionRow {
-                        slot: call.slot,
-                        transaction_index: call.transaction_index,
-                        path: &call.instruction_address,
-                        program_id: &call.executing_account,
-                        accounts: raw
-                            .account_arguments
-                            .is_some()
-                            .then_some(call.account_arguments.as_slice()),
-                        data: &call.data,
-                        is_inner: call.is_inner,
-                        logs: logs.as_deref(),
-                    },
-                )
-            })?;
+            keeper.keep(
+                kept,
+                &InstructionRow {
+                    slot: call.slot,
+                    transaction_index: call.transaction_index,
+                    path: &call.instruction_address,
+                    program_id: &call.executing_account,
+                    accounts: raw
+                        .account_arguments
+                        .is_some()
+                        .then_some(call.account_arguments.as_slice()),
+                    data: &call.data,
+                    is_inner: call.is_inner,
+                    logs: logs.as_deref(),
+                },
+            )?;
         }
         keeper.finish(&mut page);
     }
