@@ -33,9 +33,9 @@ problems=""
 
 res=$(changed_files '*.res' '*.resi')
 if [ -n "$res" ]; then
-  out=$(printf '%s\n' "$res" | xargs pnpx rescript@12.2.0 format --check 2>&1 | grep '^\[format check\]' || true)
+  out=$(printf '%s\n' "$res" | xargs pnpx rescript@12.3.1 format --check 2>&1 | grep '^\[format check\]' || true)
   if [ -n "$out" ]; then
-    problems="$problems"$'\n'"Unformatted ReScript (fix: pnpx rescript@12.2.0 format <files>):"$'\n'"$out"
+    problems="$problems"$'\n'"Unformatted ReScript (fix: pnpx rescript@12.3.1 format <files>):"$'\n'"$out"
   fi
 fi
 
@@ -72,9 +72,14 @@ if [ -n "$(changed_files "${rust_inputs[@]}")" ]; then
   fi
 fi
 
-if [ -n "$(changed_files packages/envio-tests/test packages/envio/src)" ]; then
-  if ! out=$(node packages/envio-tests/scripts/lint-inputs.ts 2>&1); then
-    problems="$problems"$'\n'"Lint failed (fix, then push again):"$'\n'"$out"
+# The lint reads ReScript, the contributor docs and its own rules across the
+# whole working tree in about a second, and a deleted or renamed file can break
+# it as well as a changed one, so it runs on every push.
+if ! out=$(cd packages/envio-tests && pnpm --silent lint 2>&1); then
+  if violations=$(printf '%s\n' "$out" | grep -E '^([^ ]+:[0-9]+: |not ok )'); then
+    problems="$problems"$'\n'"Lint failed on the working tree, uncommitted and untracked files included (rerun: cd packages/envio-tests && pnpm lint). Each line ends with its fix:"$'\n'"$violations"
+  else
+    problems="$problems"$'\n'"The lint could not run (cd packages/envio-tests && pnpm lint), so nothing was checked:"$'\n'"$(printf '%s\n' "$out" | tail -n 20)"
   fi
 fi
 
