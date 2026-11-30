@@ -225,6 +225,8 @@ struct Entry {
     source_for: SourceFor,
     disabled: bool,
     health: Health,
+    /// Rate-limited until then: it takes no query while another source can.
+    busy_until: f64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -290,6 +292,7 @@ impl SourcePool {
                     source_for,
                     disabled: false,
                     health: Health::Working,
+                    busy_until: f64::NEG_INFINITY,
                 })
                 .collect(),
             active,
@@ -367,7 +370,11 @@ impl SourcePool {
     }
 
     pub fn is_working(&self, source: u32, now: f64) -> bool {
-        match self.entries[source as usize].health {
+        let entry = &self.entries[source as usize];
+        if now < entry.busy_until {
+            return false;
+        }
+        match entry.health {
             Health::Working => true,
             Health::Recovering { failed_at } => now - failed_at >= self.recovery_timeout_ms,
             Health::Held { .. } => false,
@@ -513,6 +520,37 @@ impl SourcePool {
         match (query, failure) {
             (_, SourceFailure::RateLimited { reset_ms }) => {
                 let wait_ms = reset_ms.min(MAX_RATE_LIMIT_WAIT_MILLIS);
+                self.entries[source as usize].busy_until = now + f64::from(wait_ms);
+                let another_takes_it = self
+                    .next_source(is_realtime, now, attempt.excluded.clone())
+                    .is_some_and(|next| next != source && self.is_working(next, now));
+                if another_takes_it {
+                    return NextAttempt::after(
+                        next_retry,
+                        log(
+                            "trace",
+                            format!(
+                                "{name} is rate-limited for {}s. Its queries go to another source until then.",
+                                wait_ms / 1000
+                            ),
+                            Some(json!({"retry": retry, "waitMs": wait_ms})),
+                        ),
+                    );
+                }
+                // Another source whose own window resets sooner takes the
+                // query then.
+                let wait_ms = self
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter(|&(other, entry)| {
+                        other != source as usize
+                            && !entry.disabled
+                            && entry.busy_until > now
+                            && role(entry.source_for, is_realtime, self.has_realtime).is_some()
+                    })
+                    .map(|(_, entry)| (entry.busy_until - now).ceil() as u32)
+                    .fold(wait_ms, u32::min);
                 NextAttempt {
                     rate_limit_millis: Some(wait_ms),
                     ..NextAttempt::after(

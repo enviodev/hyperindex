@@ -88,3 +88,36 @@ describe("Rate-limit time", () => {
     },
   )
 })
+
+describe("Rate-limited source", () => {
+  scenario->Scenario.it(
+    "Moves a query off a rate-limited source to another one instead of waiting out its window",
+    ~sources=[{chain: 1}, {chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      let sync0 = source(1)
+      let sync1 = source(1, ~index=1)
+      sync0.resolveGetHeightOrThrow(100)
+      await sync0.expectItemsQueries([{fromBlock: 1, retryCount: 0, reply: rateLimited(10_000)}])
+      await sync1.expectItemsQueries([{fromBlock: 1, retryCount: 1, reply: LeavePending}])
+      t.expect((sync0.pendingItemsQueries, await indexer->rateLimitedSeconds)).toEqual((
+        [],
+        [(Some("1"), Some(0.))],
+      ))
+    },
+  )
+
+  scenario->Scenario.it(
+    "Takes a rate-limited source back once its window has reset",
+    ~sources=[{chain: 1}, {chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      let sync0 = source(1)
+      let sync1 = source(1, ~index=1)
+      sync0.resolveGetHeightOrThrow(100)
+      await sync0.expectItemsQueries([{fromBlock: 1, retryCount: 0, reply: rateLimited(1_000)}])
+      await sync1.expectItemsQueries([{fromBlock: 1, retryCount: 1, reply: rateLimited(10_000)}])
+      await indexer.advanceTime(1_000)
+      await sync0.expectItemsQueries([{fromBlock: 1, retryCount: 2, reply: LeavePending}])
+      t.expect(sync1.pendingItemsQueries).toEqual([])
+    },
+  )
+})
