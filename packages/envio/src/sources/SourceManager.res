@@ -257,20 +257,7 @@ let stopRateLimitTimeout = sourceManager => {
   }
 }
 
-// Shared between executeQuery and getBlockHashes: wait out the server's
-// suggested reset window. Cap at 5 minutes to protect against
-// pathologically large server values. Escalates the log from trace to
-// warn after the second consecutive retry so the indexer doesn't go
-// silent under chronic throttling.
-let waitForRateLimitReset = async (sourceManager: t, ~resetMs, ~retry, ~logger) => {
-  let waitMs = Pervasives.min(resetMs, 300_000)
-  let level = retry >= 2 ? #warn : #trace
-  logger->Logger.logAt(
-    level,
-    `HyperSync source is rate-limited - not critical, the indexer will retry in ${(waitMs / 1000)
-        ->Int.toString}s. For higher limits upgrade your plan at https://envio.dev/app/api-tokens.`,
-    ~params={"retry": retry, "waitMs": waitMs},
-  )
+let waitForRateLimitReset = async (sourceManager: t, ~waitMs) => {
   sourceManager->startRateLimitTimeout(~resetMs=waitMs)
   await sourceManager.clock->Clock.delay(~label="rate-limit reset", waitMs)
   sourceManager->stopRateLimitTimeout
@@ -393,6 +380,7 @@ let make = (~sources: array<Source.t>, ~logger: Logger.t, ~isRealtime, ~timing: 
   {
     pool: SourcePool.make(
       ~sources=sources->Array.map(source => source.sourceFor),
+      ~names=sources->Array.map(source => source.name),
       ~recoveryTimeout,
     ),
     sourcesState: sources->Array.mapWithIndex((source, index) => {
@@ -511,15 +499,6 @@ let releaseHold = (sourceState: sourceState) =>
 let markAnswered = (sourceManager: t, sourceState: sourceState) =>
   sourceManager.pool->SourcePool.markAnswered(sourceState.index)
 
-// A held source stays held: failing a query it was only asked as the last
-// resort says nothing new about where it is. The time still counts, so the last
-// resort moves on to another source.
-let markFailed = (sourceManager: t, sourceState: sourceState, ~now) =>
-  sourceManager.pool->SourcePool.markFailed(sourceState.index, ~now)
-
-let isWorking = (sourceManager: t, sourceState: sourceState, ~now) =>
-  sourceManager.pool->SourcePool.isWorking(sourceState.index, ~now)
-
 let isDisabled = (sourceManager: t, sourceState: sourceState) =>
   sourceManager.pool->SourcePool.isDisabled(sourceState.index)
 
@@ -539,7 +518,7 @@ let highestKnownHeight = (sourceManager: t) =>
 // the one whose stream can keep its keep-alives flowing while its heights stop,
 // and while the fallback answers every wait, nothing else would ever ask it
 // again.
-let holdUntilCaughtUp = (sourceManager: t, sourceState: sourceState) => {
+let watchHeldSource = (sourceManager: t, sourceState: sourceState) => {
   let headDistance = Core.getAddon().headDistance()
   let rec watch = () =>
     sourceState.feed->HeightFeed.onHeightAbove(
@@ -555,274 +534,73 @@ let holdUntilCaughtUp = (sourceManager: t, sourceState: sourceState) => {
         },
     )
 
-  // A query can fail on a source after another one benched it, and nothing
-  // would ever stop the poll of a hold taken then.
-  if sourceManager.pool->SourcePool.hold(sourceState.index) {
-    sourceState.holdWatch = Some(watch())
-  }
+  sourceState.holdWatch = Some(watch())
 }
 
-let disableSource = (sourceManager: t, sourceState: sourceState) =>
-  if sourceManager.pool->SourcePool.disable(sourceState.index) {
-    sourceState->releaseHold
-    sourceState.feed->HeightFeed.stop
-    true
-  } else {
-    false
-  }
-
-let indexesOf = (excludedSources: option<Utils.Set.t<sourceState>>) =>
-  switch excludedSources {
-  | Some(set) => set->Utils.Set.toArray->Array.map(sourceState => sourceState.index)
-  | None => []
+// A query can fail on a source after another one benched it, and nothing would
+// ever stop the poll of a hold taken then.
+let holdUntilCaughtUp = (sourceManager: t, sourceState: sourceState) =>
+  if sourceManager.pool->SourcePool.hold(sourceState.index) {
+    sourceManager->watchHeldSource(sourceState)
   }
 
 // Priority: working primaries > working secondaries > all primaries > all
 // secondaries.
-let getNextSources = (sourceManager: t, ~isRealtime, ~excludedSources=?) =>
+let getNextSources = (sourceManager: t, ~isRealtime) =>
   sourceManager.pool
-  ->SourcePool.nextSources(
-    ~isRealtime,
-    ~now=sourceManager.clock.now(),
-    ~excluded=excludedSources->indexesOf,
-  )
+  ->SourcePool.nextSources(~isRealtime, ~now=sourceManager.clock.now(), ~excluded=[])
   ->Array.map(index => sourceManager.sourcesState->Array.getUnsafe(index))
 
-// Single source selection from getNextSources. Stays on the active source while
-// it is working. In the last resort nothing is, and staying would retry the
-// same source for as long as it keeps failing while another one might answer.
-let getNextSource = (sourceManager, ~isRealtime, ~excludedSources=?) => {
-  let active =
-    sourceManager.sourcesState->Array.findIndex(s => s.source === sourceManager.activeSource)
-  sourceManager.pool
-  ->SourcePool.nextSource(
-    ~active,
-    ~isRealtime,
-    ~now=sourceManager.clock.now(),
-    ~excluded=excludedSources->indexesOf,
-  )
-  ->Null.toOption
-  ->Option.map(index => sourceManager.sourcesState->Array.getUnsafe(index))
-}
+let activeIndex = sourceManager =>
+  sourceManager.sourcesState->Array.findIndex(s => s.source === sourceManager.activeSource)
 
-let maxRetryBackoffMillis = 60_000
-
-// One schedule for every retry of the same request, whatever made it fail:
-// 100ms doubling up to the cap. `backoffBeforeRetry` still applies the caller's
-// floor and the cap on top.
-let retryBackoffMillis = retry =>
-  Utils.expBackoff(~base=100, ~exp=retry, ~maxMillis=maxRetryBackoffMillis)
-
-// Floor for the retries driven by a condition the source reported itself
-// (behind the head, inconsistent response). Unlike a caller-supplied backoff of
-// 0, these must never busy-loop when there is no other source to move to.
-let minRecoverableBackoffMillis = 50
-
-let sleepBackoff = (sourceManager: t, millis) =>
-  sourceManager.clock->Clock.delay(~label="retry backoff", millis)
-
-// Back off before retrying the same request, failing the source over first when
-// another one can actually take over. Marking it failed only demotes this
-// source in the selection order - with no working alternative the next attempt
-// lands right back here, so `minBackoffMillis` is what keeps a retry loop that
-// never changes source from spinning at full speed.
-let backoffBeforeRetry = async (
+// Carries out what the pool decided after a failed attempt, in the order it
+// expects, and returns the attempt to make next.
+let carryOutNextAttempt = async (
   sourceManager: t,
   sourceState: sourceState,
-  ~retry,
-  ~isRealtime,
-  ~backoffMillis,
-  ~minBackoffMillis=0,
-  ~failoverAfterRetries=2,
-  ~excludedSources=?,
-) => {
-  // Give the source a few attempts before demoting it, then re-try a failover
-  // every second attempt.
-  let switchedToWorkingSource = if (
-    retry >= failoverAfterRetries && (retry - failoverAfterRetries)->mod(2) === 0
-  ) {
-    let now = sourceManager.clock.now()
-    sourceManager->markFailed(sourceState, ~now)
-    switch sourceManager->getNextSource(~isRealtime, ~excludedSources?) {
-    | Some(next) => sourceManager->isWorking(next, ~now)
-    | None => false
-    }
-  } else {
-    false
-  }
-  if switchedToWorkingSource {
-    // The next attempt goes to a different source, which is progress on its
-    // own - only pace it when the caller asked for a floor.
-    if minBackoffMillis > 0 {
-      await sourceManager->sleepBackoff(minBackoffMillis)
-    }
-  } else {
-    await sourceManager->sleepBackoff(
-      backoffMillis->Pervasives.max(minBackoffMillis)->Pervasives.min(maxRetryBackoffMillis),
-    )
-  }
-}
-
-// A replica behind its siblings usually catches up within seconds, and failing
-// over demotes an otherwise healthy source for the whole recovery timeout. So
-// the source keeps the query for about 10s (100ms doubling, capped at 1s per
-// attempt) before a failover is tried. Past that window the source is behind
-// for real, and with nowhere to fail over to it is polled less and less often,
-// doubling from 1s up to the shared cap.
-let behindHeadFailoverRetries = 12
-
-let behindHeadBackoffMillis = retry =>
-  if retry < behindHeadFailoverRetries {
-    Utils.expBackoff(~base=100, ~exp=retry, ~maxMillis=1_000)
-  } else {
-    Utils.expBackoff(
-      ~base=1_000,
-      ~exp=retry - behindHeadFailoverRetries,
-      ~maxMillis=maxRetryBackoffMillis,
-    )
-  }
-
-// The queried block hasn't reached the backend instance that served the
-// request. Expected around the head of a load-balanced backend, so early
-// attempts stay quiet and short; a source that stays behind fails over like any
-// other. Shared by every ecosystem's getItems and getBlockHashes.
-let retryBehindHead = async (
-  sourceManager: t,
-  sourceState: sourceState,
-  ~retry,
-  ~isRealtime,
+  next: SourcePool.nextAttempt,
   ~logger: Logger.t,
-  ~blockNumber: int,
-  ~excludedSources=?,
 ) => {
-  let backoffMillis = retry->behindHeadBackoffMillis
-  let source = sourceState.source.name
-  let block = blockNumber->Int.toString
-  // The condition is routine and resolves without the user doing anything, so
-  // the wording says so; the error object would only add internals.
-  let (level, msg) = if retry < behindHeadFailoverRetries {
-    (
-      #trace,
-      `${source} hasn't reached block ${block} on all of its servers yet. This is normal near the latest block and resolves by itself - retrying shortly.`,
-    )
-  } else {
-    (
-      #warn,
-      `${source} is still catching up to block ${block}. This is a delay on the provider's side; indexing will continue automatically, using another data source if one is configured.`,
-    )
-  }
-  logger->Logger.logAt(level, msg, ~params={"retry": retry, "backOffMilliseconds": backoffMillis})
-  if retry >= behindHeadFailoverRetries {
-    sourceManager->holdUntilCaughtUp(sourceState)
-  }
-  await sourceManager->backoffBeforeRetry(
-    sourceState,
-    ~retry,
-    ~isRealtime,
-    ~backoffMillis,
-    ~minBackoffMillis=minRecoverableBackoffMillis,
-    ~failoverAfterRetries=behindHeadFailoverRetries,
-    ~excludedSources?,
-  )
-}
-
-// A query that has failed this many times running has outlived every failover
-// the schedule above can offer: it has rotated through the chain's sources
-// several times over and none of them answered. Whatever the reported cause,
-// the chain is no longer making progress and the operator has to hear about it.
-let stallRetries = 13
-
-// Which level a retry is reported at, and what it says once the retries have
-// outlasted the rotation.
-let stalledLog = (~retry, ~warnAfter, ~msg, ~stalled) =>
-  if retry >= stallRetries {
-    (#error, msg ++ stalled)
-  } else {
-    (retry >= warnAfter ? #warn : #trace, msg)
+  next.log->Option.forEach(({level, message, ?params, ?cause}) => {
+    let params = switch cause {
+    | Some(cause) =>
+      Some(
+        Object.assign(
+          params
+          ->Option.getOr(JSON.Encode.object(Dict.make()))
+          ->(Utils.magic: JSON.t => {..}),
+          {"err": causeError(cause)},
+        )->(Utils.magic: {..} => JSON.t),
+      )
+    | None => params
+    }
+    logger->Logger.logAt(level, message, ~params?)
+  })
+  next.disabledBecause->Option.forEach(reason => {
+    sourceState->releaseHold
+    sourceState.feed->HeightFeed.stop
+    sourceManager.disableReason = Some(reason)
+  })
+  if next.tookHold {
+    sourceManager->watchHeldSource(sourceState)
   }
 
-// The response contradicted itself (the same block twice with different hashes,
-// or a requested hash missing). It may be a reorg mid-request, so refetch before
-// concluding anything about the chain.
-let retryInconsistentResponse = async (
-  sourceManager: t,
-  sourceState: sourceState,
-  ~retry,
-  ~isRealtime,
-  ~logger: Logger.t,
-  ~inconsistency: inconsistency,
-  ~excludedSources=?,
-) => {
-  let backoffMillis = retry->retryBackoffMillis
-  let msg = `Received a partial indicator of a possible reorg from the ${sourceState.source.name} source while fetching ${inconsistency.method}. Retrying the request to better identify whether a reorg happened.`
-  let (level, msg) = stalledLog(
-    ~retry,
-    ~warnAfter=2,
-    ~msg,
-    ~stalled=" It has disagreed with itself on every attempt for several minutes now, so this chain has stopped making progress - the endpoint is likely serving blocks and logs from nodes on different chains.",
-  )
-  logger->Logger.logAt(
-    level,
-    msg,
-    ~params={
-      "method": inconsistency.method,
-      "retry": retry,
-      "backOffMilliseconds": backoffMillis,
-      "err": inconsistency,
-    },
-  )
   // Before the backoff, not after: local state may point at an orphaned chain,
   // and a sibling query on this source would keep reading it for as long as the
   // wait lasts.
-  sourceState.source.onReorg->Option.forEach(cb => cb())
-  await sourceManager->backoffBeforeRetry(
-    sourceState,
-    ~retry,
-    ~isRealtime,
-    ~backoffMillis,
-    ~minBackoffMillis=minRecoverableBackoffMillis,
-    ~excludedSources?,
-  )
-}
-
-// The source could not serve the page and reported nothing that changes the
-// query, so the only move left is to wait and let the schedule try another
-// source. Escalates once the retries have outlasted every failover.
-let retryFailedPage = async (
-  sourceManager: t,
-  sourceState: sourceState,
-  ~retry,
-  ~isRealtime,
-  ~logger: Logger.t,
-  ~msg: string,
-  ~backoffMillis: int,
-  ~minBackoffMillis=0,
-  ~cause: option<string>,
-  ~excludedSources=?,
-) => {
-  let (level, msg) = stalledLog(
-    ~retry,
-    ~warnAfter=4,
-    ~msg,
-    ~stalled=" No source available to this chain has served this query on any attempt since, so indexing has stopped making progress.",
-  )
-  logger->Logger.logAt(
-    level,
-    msg,
-    ~params={
-      "backOffMilliseconds": backoffMillis,
-      "retry": retry,
-      "err": cause->Option.map(causeError),
-    },
-  )
-  await sourceManager->backoffBeforeRetry(
-    sourceState,
-    ~retry,
-    ~isRealtime,
-    ~backoffMillis,
-    ~minBackoffMillis,
-    ~excludedSources?,
-  )
+  if next.refetchAfterReorg {
+    sourceState.source.onReorg->Option.forEach(cb => cb())
+  }
+  switch next.rateLimitMillis {
+  | Some(waitMs) => await sourceManager->waitForRateLimitReset(~waitMs)
+  | None => ()
+  }
+  switch next.waitMillis {
+  | Some(millis) => await sourceManager.clock->Clock.delay(~label="retry backoff", millis)
+  | None => ()
+  }
+  next.attempt
 }
 
 // Polls for a block height greater than the given block number to ensure a new block is available for indexing.
@@ -1066,23 +844,24 @@ let executeQuery = async (
     | None => "The indexer doesn't have data-sources which can continue fetching. Please, check the error logs or reach out to the Envio team."
     }
 
-  // Sources where the query is impossible - lazily allocated, excluded for the duration of this query
-  let excludedSourcesRef = ref(None)
-
   let fromBlock = request->IndexingPlan.Request.fromBlock
-  let toBlockRef = ref(toBlock)
+  let attemptRef: ref<SourcePool.attempt> = ref({SourcePool.retry: 0, ?toBlock, excluded: []})
   let responseRef = ref(None)
-  let retryRef = ref(0)
 
   // A rollback or a stop while the query waited out a backoff leaves nobody to
   // take its response, so further attempts would only load the source.
   while responseRef.contents->Option.isNone && !isStale() {
-    // Select the best source at the start of every iteration
-    let sourceState = switch sourceManager->getNextSource(
+    let attempt = attemptRef.contents
+    let sourceState = switch sourceManager.pool
+    ->SourcePool.nextSource(
+      ~active=sourceManager->activeIndex,
       ~isRealtime,
-      ~excludedSources=?excludedSourcesRef.contents,
-    ) {
-    | Some(s) =>
+      ~now=sourceManager.clock.now(),
+      ~excluded=attempt.excluded,
+    )
+    ->Null.toOption {
+    | Some(index) =>
+      let s = sourceManager.sourcesState->Array.getUnsafe(index)
       if s.source !== sourceManager.queriedSource {
         let logger = sourceManager.logger
         logger->Logger.info(
@@ -1102,8 +881,8 @@ let executeQuery = async (
     sourceManager.activeSource = sourceState.source
     sourceManager.queriedSource = sourceState.source
     let source = sourceState.source
-    let toBlock = toBlockRef.contents
-    let retry = retryRef.contents
+    let toBlock = attempt.toBlock
+    let retry = attempt.retry
 
     let logger = sourceManager.logger->Logger.withFields({
       "logType": "Block Range Query",
@@ -1126,19 +905,24 @@ let executeQuery = async (
     | exception exn => exn->ErrorHandling.mkLogAndRaise(~logger, ~msg="Failed to fetch block Range")
     }
     sourceState->recordRequestStats(outcome.requestStats)
+    let afterFailure = next =>
+      sourceManager
+      ->carryOutNextAttempt(sourceState, next, ~logger)
+      ->Promise.thenResolve(attempt => attemptRef := attempt)
     switch outcome.result {
     | Ok({page, latestFetchedBlockNumber, knownHeight: reportedHeight}) =>
       switch validateResponsePage(~method="getItems", ~page) {
       | Some(inconsistency) =>
-        await sourceManager->retryInconsistentResponse(
-          sourceState,
-          ~retry,
-          ~isRealtime,
-          ~logger,
-          ~inconsistency,
-          ~excludedSources=?excludedSourcesRef.contents,
+        await afterFailure(
+          sourceManager.pool->SourcePool.afterInconsistentResponse(
+            ~source=sourceState.index,
+            ~attempt,
+            ~inconsistency,
+            ~active=sourceManager->activeIndex,
+            ~isRealtime,
+            ~now=sourceManager.clock.now(),
+          ),
         )
-        retryRef := retryRef.contents + 1
       | None =>
         sourceManager->markAnswered(sourceState)
         // A height reported with the page is fresh for exactly this source, so
@@ -1152,88 +936,21 @@ let executeQuery = async (
             latestFetchedBlockNumber,
             knownHeight: reportedHeight->Option.getOr(knownHeight),
             totalTimeElapsed: startedAt->Performance.secondsSince,
-            sourceIndex: sourceManager.sourcesState->Array.indexOf(sourceState),
+            sourceIndex: sourceState.index,
           })
       }
-
-    | Error(RateLimited({resetMs})) =>
-      await sourceManager->waitForRateLimitReset(~resetMs, ~retry, ~logger)
-      retryRef := retryRef.contents + 1
-
-    | Error(BehindHead({blockNumber})) =>
-      await sourceManager->retryBehindHead(
-        sourceState,
-        ~retry,
-        ~isRealtime,
-        ~logger,
-        ~blockNumber,
-        ~excludedSources=?excludedSourcesRef.contents,
+    | Error(failure) =>
+      await afterFailure(
+        sourceManager.pool->SourcePool.afterFailure(
+          ~source=sourceState.index,
+          ~query=Items,
+          ~attempt,
+          ~failure,
+          ~active=sourceManager->activeIndex,
+          ~isRealtime,
+          ~now=sourceManager.clock.now(),
+        ),
       )
-      retryRef := retryRef.contents + 1
-
-    | Error(Unusable({message, ?blockNumber})) =>
-      // Several requests can fail on the same source at once; only the one
-      // that disables it reports why.
-      if sourceManager->disableSource(sourceState) {
-        sourceManager.disableReason = Some(message)
-        logger->Logger.error(message, ~params={"blockNumber": blockNumber})
-      }
-      retryRef := 0
-
-    // A suggestion that doesn't narrow the range asks for the query that just
-    // failed. Retrying it unchanged and without a wait makes no progress and
-    // never counts against the source, so pace it like any other failure and
-    // let the schedule move on to one that can answer.
-    | Error(NarrowRange({toBlock, attemptedToBlock})) if toBlock >= attemptedToBlock =>
-      await sourceManager->retryFailedPage(
-        sourceState,
-        ~retry,
-        ~isRealtime,
-        ~logger,
-        ~msg=`The ${source.name} source rejected the block range and suggested #${toBlock->Int.toString}, which is no narrower than the #${attemptedToBlock->Int.toString} it just refused.`,
-        ~backoffMillis=retry->retryBackoffMillis,
-        ~minBackoffMillis=minRecoverableBackoffMillis,
-        ~cause=None,
-        ~excludedSources=?excludedSourcesRef.contents,
-      )
-      retryRef := retryRef.contents + 1
-
-    | Error(NarrowRange({toBlock, attemptedToBlock})) =>
-      logger->Logger.trace(
-        "Failed getting data for the block range. Immediately retrying with the suggested block range from response.",
-        ~params={"toBlock": attemptedToBlock, "suggestedToBlock": toBlock},
-      )
-      toBlockRef := Some(toBlock)
-      // The next attempt asks a strictly smaller question, so it starts a
-      // fresh schedule rather than continuing this one.
-      retryRef := 0
-
-    | Error(WrongSourceForQuery({message})) =>
-      // Not marked failed: the source isn't broken, the query just can't work
-      // on it.
-      let excludedSources = switch excludedSourcesRef.contents {
-      | Some(s) => s
-      | None =>
-        let s = Utils.Set.make()
-        excludedSourcesRef := Some(s)
-        s
-      }
-      excludedSources->Utils.Set.add(sourceState)->ignore
-      logger->Logger.warn(message ++ " - Attempting another source")
-      retryRef := 0
-
-    | Error(Backoff({message, ?backoffMillis, ?cause})) =>
-      await sourceManager->retryFailedPage(
-        sourceState,
-        ~retry,
-        ~isRealtime,
-        ~logger,
-        ~msg=message,
-        ~backoffMillis=backoffMillis->Option.getOr(retry->retryBackoffMillis),
-        ~cause,
-        ~excludedSources=?excludedSourcesRef.contents,
-      )
-      retryRef := retryRef.contents + 1
     }
   }
 
@@ -1242,19 +959,24 @@ let executeQuery = async (
 
 let getBlockHashes = async (sourceManager: t, ~blockNumbers: array<int>, ~isRealtime: bool) => {
   let responseRef = ref(None)
-  let retryRef = ref(0)
-  let cannotReadHashes = Utils.Set.make()
-  sourceManager.sourcesState->Array.forEach(sourceState =>
-    if sourceState.source.getBlockHashes->Option.isNone {
-      cannotReadHashes->Utils.Set.add(sourceState)->ignore
-    }
-  )
+  let attemptRef: ref<SourcePool.attempt> = ref({
+    SourcePool.retry: 0,
+    excluded: sourceManager.sourcesState->Array.filterMap(sourceState =>
+      sourceState.source.getBlockHashes->Option.isNone ? Some(sourceState.index) : None
+    ),
+  })
 
   while responseRef.contents->Option.isNone {
-    let (sourceState, getBlockHashes) = switch sourceManager->getNextSource(
+    let attempt = attemptRef.contents
+    let (sourceState, getBlockHashes) = switch sourceManager.pool
+    ->SourcePool.nextSource(
+      ~active=sourceManager->activeIndex,
       ~isRealtime,
-      ~excludedSources=cannotReadHashes,
-    ) {
+      ~now=sourceManager.clock.now(),
+      ~excluded=attempt.excluded,
+    )
+    ->Null.toOption
+    ->Option.map(index => sourceManager.sourcesState->Array.getUnsafe(index)) {
     | Some({source: {getBlockHashes: Some(getBlockHashes)}} as s) => (s, getBlockHashes)
     | _ =>
       let logger = sourceManager.logger
@@ -1265,12 +987,11 @@ let getBlockHashes = async (sourceManager: t, ~blockNumbers: array<int>, ~isReal
     }
     sourceManager.activeSource = sourceState.source
     let source = sourceState.source
-    let retry = retryRef.contents
 
     let logger = sourceManager.logger->Logger.withFields({
       "logType": "Block Hash Query",
       "source": source.name,
-      "retry": retry,
+      "retry": attempt.retry,
     })
 
     let outcome = switch await getBlockHashes(blockNumbers) {
@@ -1279,6 +1000,8 @@ let getBlockHashes = async (sourceManager: t, ~blockNumbers: array<int>, ~isReal
       exn->ErrorHandling.mkLogAndRaise(~logger, ~msg="Failed to fetch block hashes")
     }
     sourceState->recordRequestStats(outcome.requestStats)
+    let afterFailure = async next =>
+      attemptRef := (await sourceManager->carryOutNextAttempt(sourceState, next, ~logger))
     switch outcome.result {
     | Ok(page) =>
       switch validateResponsePage(
@@ -1287,47 +1010,32 @@ let getBlockHashes = async (sourceManager: t, ~blockNumbers: array<int>, ~isReal
         ~requiredBlockNumbers=blockNumbers,
       ) {
       | Some(inconsistency) =>
-        await sourceManager->retryInconsistentResponse(
-          sourceState,
-          ~retry,
-          ~isRealtime,
-          ~logger,
-          ~inconsistency,
+        await afterFailure(
+          sourceManager.pool->SourcePool.afterInconsistentResponse(
+            ~source=sourceState.index,
+            ~attempt,
+            ~inconsistency,
+            ~active=sourceManager->activeIndex,
+            ~isRealtime,
+            ~now=sourceManager.clock.now(),
+          ),
         )
-        retryRef := retryRef.contents + 1
       | None =>
         sourceManager->markAnswered(sourceState)
         responseRef := Some(page)
       }
-
-    | Error(RateLimited({resetMs})) =>
-      await sourceManager->waitForRateLimitReset(~resetMs, ~retry, ~logger)
-      retryRef := retryRef.contents + 1
-
-    | Error(BehindHead({blockNumber})) =>
-      await sourceManager->retryBehindHead(sourceState, ~retry, ~isRealtime, ~logger, ~blockNumber)
-      retryRef := retryRef.contents + 1
-
-    | Error((Backoff(_) | NarrowRange(_) | WrongSourceForQuery(_) | Unusable(_)) as failure) =>
-      let backoffMillis = retry->retryBackoffMillis
-      let level = retry >= 4 ? #warn : #trace
-      logger->Logger.logAt(
-        level,
-        "Failed to fetch block hashes. Retrying.",
-        ~params={
-          "retry": retry,
-          "backOffMilliseconds": backoffMillis,
-          "failure": failure,
-        },
+    | Error(failure) =>
+      await afterFailure(
+        sourceManager.pool->SourcePool.afterFailure(
+          ~source=sourceState.index,
+          ~query=BlockHashes,
+          ~attempt,
+          ~failure,
+          ~active=sourceManager->activeIndex,
+          ~isRealtime,
+          ~now=sourceManager.clock.now(),
+        ),
       )
-      await sourceManager->backoffBeforeRetry(
-        sourceState,
-        ~retry,
-        ~isRealtime,
-        ~backoffMillis,
-        ~minBackoffMillis=minRecoverableBackoffMillis,
-      )
-      retryRef := retryRef.contents + 1
     }
   }
 
