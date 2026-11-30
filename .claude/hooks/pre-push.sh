@@ -33,10 +33,9 @@ problems=""
 
 res=$(changed_files '*.res' '*.resi')
 if [ -n "$res" ]; then
-  rescript_version=$(jq -r .devDependencies.rescript packages/envio/package.json)
-  out=$(printf '%s\n' "$res" | xargs pnpx "rescript@$rescript_version" format --check 2>&1 | grep '^\[format check\]' || true)
+  out=$(printf '%s\n' "$res" | xargs pnpx rescript@12.3.1 format --check 2>&1 | grep '^\[format check\]' || true)
   if [ -n "$out" ]; then
-    problems="$problems"$'\n'"Unformatted ReScript (fix: pnpm format):"$'\n'"$out"
+    problems="$problems"$'\n'"Unformatted ReScript (fix: pnpx rescript@12.3.1 format <files>):"$'\n'"$out"
   fi
 fi
 
