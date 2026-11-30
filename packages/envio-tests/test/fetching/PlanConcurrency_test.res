@@ -210,21 +210,27 @@ describe("Indexing plan: per-chain concurrency over the indexer loop", () => {
       )
       await mock.expectItemsQueries([{address: addressOf(0), reply: LeavePending}])
       t.expect((pipeline, mock->takeNewQueries(~indexer, ~seen))).toEqual((
-        // The budget affords 17 chunks of 1800 items; the pipeline stops at 12.
+        // The budget affords 17 chunks of 1800 items, within the stream's share
+        // of what the source takes: 100 over two streams and one spare.
         Array.fromInitializer(
-          ~length=12,
+          ~length=17,
           index =>
             chunk(~address=addressOf(0), ~fromBlock=21 + index * 18, ~toBlock=38 + index * 18),
         ),
-        // The 11 that landed wait behind the chunk at 21 without holding its
-        // slots, so 11 more go out past them, growing to ceil(18 * 1.8) blocks
-        // once the full 18-block responses enter the capacity history.
+        // The 11 that landed wait behind the chunk at 21 without holding their
+        // places, so the stream fills its share of 33 again past them, growing
+        // to ceil(18 * 1.8) blocks once the full 18-block responses enter the
+        // capacity history.
         Array.concat(
-          [chunk(~address=addressOf(0), ~fromBlock=237, ~toBlock=254)],
+          Array.fromInitializer(
+            ~length=17,
+            index =>
+              chunk(~address=addressOf(0), ~fromBlock=327 + index * 18, ~toBlock=344 + index * 18),
+          ),
           Array.fromInitializer(
             ~length=10,
             index =>
-              chunk(~address=addressOf(0), ~fromBlock=255 + index * 33, ~toBlock=287 + index * 33),
+              chunk(~address=addressOf(0), ~fromBlock=633 + index * 33, ~toBlock=665 + index * 33),
           ),
         ),
       ))

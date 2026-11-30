@@ -143,6 +143,10 @@ enum SourceClient {
     SvmHyperSync(SvmHyperSyncClient),
 }
 
+/// Requests a HyperSync source takes at once. At 32 the Safe factory backfill,
+/// a chain of many address groups, ran about a tenth slower than at 100.
+const HYPERSYNC_REQUESTS_AT_ONCE: u32 = 100;
+
 impl SourceClient {
     /// Reads the blocks and transactions a range read of an RPC source left
     /// out. Only an RPC source reads by key; the others read ranges whole.
@@ -252,6 +256,20 @@ impl Source {
         });
         (ceiling >= from_block)
             .then(|| block_u32(client.page_end(request.interval_key(), from_block, ceiling) as i64))
+    }
+
+    /// How many requests the source takes at once: an RPC source as many as
+    /// it sends HTTP requests at once, a HyperSync one as many as its server
+    /// answers well in parallel.
+    #[napi(getter)]
+    pub fn capacity(&self) -> u32 {
+        match self.client {
+            SourceClient::EvmRpc(_) => {
+                crate::sources::evm_rpc::client::JsonRpcClient::default_max_concurrent_requests()
+                    as u32
+            }
+            _ => HYPERSYNC_REQUESTS_AT_ONCE,
+        }
     }
 
     /// HyperFuel can't read block hashes, and Fuel never rolls back.

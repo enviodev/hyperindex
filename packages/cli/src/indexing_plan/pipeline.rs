@@ -1,12 +1,5 @@
 use super::chain::{ChainPlan, Learned, Request};
 
-/// Most requests a stream may have out at once. A slow request at the front
-/// can't starve the stream: only requests still out count.
-pub(crate) const MAX_IN_FLIGHT_PER_STREAM: usize = 12;
-
-/// Most requests a chain may have out at once, across its streams.
-pub(crate) const MAX_IN_FLIGHT_PER_CHAIN: usize = 100;
-
 /// The items one response can bring back, which a probe reserves on a chain
 /// with no density yet.
 pub(crate) const PAGE_ITEMS: i64 = 5000;
@@ -24,6 +17,10 @@ pub(crate) struct Tick {
     pub target_items: f64,
     pub chain_density: Option<f64>,
     pub processing_block: i64,
+    /// How many requests the source the chain reads from takes at once. What
+    /// bounds the work out is the items it reserves and what the source takes
+    /// beside the requests already out.
+    pub capacity: usize,
 }
 
 pub(crate) enum Planned {
@@ -230,7 +227,8 @@ impl ChainPlan {
                 should_wait = false;
             }
         }
-        let available = MAX_IN_FLIGHT_PER_CHAIN.saturating_sub(reservations.len());
+        let available = tick.capacity.saturating_sub(reservations.len());
+        let stream_share = stream_share(tick.capacity, streams.len());
         let stream_count = if tick.target_items <= 0. || should_wait || available == 0 {
             0
         } else {
@@ -266,7 +264,7 @@ impl ChainPlan {
                         min_option(Some(from - 1), stream.query_end),
                         head_block,
                         tick.target_block,
-                        MAX_IN_FLIGHT_PER_STREAM.saturating_sub(stream.in_flight + chunks_used),
+                        stream_share.saturating_sub(stream.in_flight + chunks_used),
                         stream_budget,
                     );
                     chunks_used += candidates.len() - before;
@@ -293,7 +291,7 @@ impl ChainPlan {
                 let stream = &streams[fill.stream];
                 fill.cursor <= tick.target_block
                     && stream.query_end.is_none_or(|end| fill.cursor <= end)
-                    && stream.in_flight + fill.chunks_used < MAX_IN_FLIGHT_PER_STREAM
+                    && stream.in_flight + fill.chunks_used < stream_share
             })
             .collect();
         let in_range_count = in_range.len();
@@ -314,7 +312,13 @@ impl ChainPlan {
             fresh_budget,
         );
 
-        let accepted = accept(candidates, &reservations, tick.target_items, streams.len());
+        let accepted = accept(
+            candidates,
+            &reservations,
+            tick.target_items,
+            streams.len(),
+            available,
+        );
         let mut started = Vec::new();
         for (stream_index, stream_candidates) in accepted.into_iter().enumerate() {
             let stream = &streams[stream_index];
@@ -333,7 +337,8 @@ impl ChainPlan {
                 }));
             }
         }
-        started.extend(self.start_lookups());
+        let room = available.saturating_sub(started.len());
+        started.extend(self.start_lookups(room));
         if started.is_empty() {
             if should_wait {
                 Planned::WaitForNewBlock
@@ -380,8 +385,8 @@ fn push_forward(
         match (stream.chunk_range, stream.density) {
             (Some(chunk_range), Some(density)) if density > 0. => {
                 let chunk_size = (chunk_range as f64 * CHUNK_RANGE_GROWTH).ceil() as i64;
-                let max_chunks =
-                    MAX_IN_FLIGHT_PER_STREAM.saturating_sub(stream.in_flight + fill.chunks_used);
+                let max_chunks = stream_share(tick.capacity, streams.len())
+                    .saturating_sub(stream.in_flight + fill.chunks_used);
                 // A chunk starts no later than the target but keeps its full
                 // span; only end blocks bound it hard.
                 let start_ceiling = max_block.min(target_block);
@@ -436,6 +441,13 @@ fn push_forward(
     }
 }
 
+/// What of the source's capacity one stream may hold: an even share with one
+/// left over, so work that arrives later, a catch-up above all, finds room
+/// beside a stream that could take every slot on its own.
+fn stream_share(capacity: usize, stream_count: usize) -> usize {
+    (capacity / (stream_count + 1)).max(1)
+}
+
 /// Candidates and in-flight reservations in block order; a reservation on
 /// the same block is charged first, so only a strictly earlier hole borrows
 /// ahead of one.
@@ -444,6 +456,7 @@ fn accept(
     reservations: &[(i64, i64)],
     target_items: f64,
     stream_count: usize,
+    capacity: usize,
 ) -> Vec<Vec<Candidate>> {
     let mut by_stream: Vec<Vec<Candidate>> = (0..stream_count).map(|_| Vec::new()).collect();
     let mut stream: Vec<(i64, i64, Option<Candidate>)> = candidates
@@ -461,13 +474,13 @@ fn accept(
             .then_with(|| a.is_some().cmp(&b.is_some()))
     });
     let mut remaining = target_items;
-    let mut used = reservations.len();
+    let mut accepted = 0;
     for (_, items, candidate) in stream {
-        if remaining <= 0. || used >= MAX_IN_FLIGHT_PER_CHAIN {
+        if remaining <= 0. || accepted >= capacity {
             break;
         }
         if let Some(candidate) = candidate {
-            used += 1;
+            accepted += 1;
             by_stream[candidate.stream].push(candidate);
         }
         remaining -= items as f64;

@@ -82,6 +82,8 @@ pub struct PlanChainTick {
     pub chain_id: i64,
     pub processing_block_number: i64,
     pub processed_density: Option<f64>,
+    /// How many requests the source the chain reads from takes at once.
+    pub capacity: u32,
 }
 
 #[napi(object, object_from_js = false)]
@@ -577,6 +579,7 @@ impl IndexingPlan {
             inputs.push(ChainInput {
                 processing_block: tick.processing_block_number,
                 processed_density: tick.processed_density,
+                capacity: tick.capacity as usize,
             });
         }
         let planned = budget::take_requests(

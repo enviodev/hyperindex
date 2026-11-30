@@ -16,6 +16,7 @@ const ALIGNMENT_MARGIN: f64 = 0.2;
 pub(crate) struct ChainInput {
     pub processing_block: i64,
     pub processed_density: Option<f64>,
+    pub capacity: usize,
 }
 
 struct ChainReading {
@@ -188,6 +189,7 @@ pub(crate) fn take_requests(
             target_items,
             chain_density: reading.density,
             processing_block: inputs[index].processing_block,
+            capacity: inputs[index].capacity,
         });
         planned[index] = match result {
             Planned::NothingToDo => {

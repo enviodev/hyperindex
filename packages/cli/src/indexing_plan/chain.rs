@@ -1580,8 +1580,9 @@ impl ChainPlan {
         }
     }
 
-    /// Lookups for every missing read no lookup is out for, lowest block first.
-    pub fn start_lookups(&mut self) -> Vec<(u32, u32)> {
+    /// Lookups for the missing reads no lookup is out for, lowest block
+    /// first, as many as `room` allows.
+    pub fn start_lookups(&mut self, room: usize) -> Vec<(u32, u32)> {
         let keys: Vec<ReadKey> = self
             .missing_reads
             .iter()
@@ -1589,7 +1590,7 @@ impl ChainPlan {
             .map(|(&key, _)| key)
             .collect();
         let mut started = Vec::new();
-        for chunk in keys.chunks(KEYS_PER_LOOKUP) {
+        for chunk in keys.chunks(KEYS_PER_LOOKUP).take(room) {
             for key in chunk {
                 if let Some(missing) = self.missing_reads.get_mut(key) {
                     missing.pending = true;

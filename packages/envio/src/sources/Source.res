@@ -135,6 +135,10 @@ type t = {
   // The last block it reads for a request, when it decides that before it
   // asks: an RPC source pages by an interval it has learned.
   pageEnd?: (IndexingPlan.fetchRequest, ~knownHeight: int) => option<int>,
+  // How many requests it takes at once; without one, a source a test or the
+  // simulator implements takes as many as the indexer has ever sent a chain
+  // at once.
+  capacity?: int,
   // None for a source that cannot read block hashes, which is then never
   // asked to find how deep a reorg went.
   getBlockHashes: option<array<int> => promise<outcome<BufferPage.t>>>,
