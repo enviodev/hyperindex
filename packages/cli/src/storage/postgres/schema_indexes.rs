@@ -564,7 +564,7 @@ type Safe {{
             (
                 token["compositeIndices"].clone(),
                 token["coveringIndices"].clone(),
-                token["partialIndices"].clone(),
+                token.get("partialIndices").cloned(),
             )
         };
         let declared_before = "@index(fields: [\"owner\", \"tokenId\"]) @index(fields: \
@@ -587,11 +587,11 @@ type Safe {{
                 )),
             ),
             (
-                (composite.clone(), covering.clone(), serde_json::Value::Null),
+                (composite.clone(), covering.clone(), None),
                 (
                     composite,
                     covering,
-                    serde_json::json!([{
+                    Some(serde_json::json!([{
                         "fields": [{"fieldName": "owner", "direction": "Asc"}],
                         "include": ["balance"],
                         "where": [
@@ -611,7 +611,7 @@ type Safe {{
                                 "values": [{"text": "0x"}],
                             },
                         ],
-                    }]),
+                    }])),
                 ),
             )
         );
