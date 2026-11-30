@@ -178,7 +178,8 @@ describe("RpcSource - field selection end to end", () => {
       ~lowercaseAddresses,
       ~chainBuffer,
     )
-    let {result, requestStats} = await source.getItems(
+    let {result, requestStats} = await source->TestSources.getItemsAndLookups(
+      ~addressStore,
       ~request=TestSources.request(
         ~fromBlock=100,
         ~toBlock=100,
@@ -708,7 +709,8 @@ describe("RpcSource - getItems on response-too-large", () => {
       let source = makeSource(~url=mock.url, ~onEventRegistrations=[eventConfig], ~addressStore)
 
       let call = async () => {
-        let _ = await source.getItems(
+        let _ = await source->TestSources.getItemsAndLookups(
+          ~addressStore,
           ~request=TestSources.request(
             ~fromBlock=0,
             ~toBlock=1_000_000,
@@ -828,7 +830,8 @@ describe("RpcSource - getItems classifies real provider block-range errors", () 
 
     let retry = try {
       let result = switch (
-        await source.getItems(
+        await source->TestSources.getItemsAndLookups(
+          ~addressStore,
           ~request=TestSources.request(
             ~fromBlock=0,
             ~toBlock=1_000_000,
@@ -946,7 +949,8 @@ describe("RpcSource - builds partition log selections end to end", () => {
     let source = makeSource(~url=mock.url, ~onEventRegistrations=allRegistrations, ~addressStore)
 
     let (page, filters) = try {
-      let {result} = await source.getItems(
+      let {result} = await source->TestSources.getItemsAndLookups(
+        ~addressStore,
         ~request=TestSources.request(
           ~fromBlock=0,
           ~toBlock=100,

@@ -258,7 +258,8 @@ describe("EvmRpcClient - getNextPage via napi", () => {
     ~indexes,
     ~contractNames,
   ) => {
-    let {result} = await source.getItems(
+    let {result} = await source->TestSources.getItemsAndLookups(
+      ~addressStore,
       ~request=IndexingPlan.Request.standalone(
         {
           fromBlock,
@@ -573,7 +574,7 @@ describe("EvmRpcClient - getNextPage via napi", () => {
     t.expect(outcome).toEqual(
       Error(
         Source.Backoff({
-          message: "Failed reading the blocks, transactions or head block re-checks behind the range's logs. Will retry the block range.",
+          message: "Failed reading the blocks, transactions or head block re-checks behind the range's logs. Will retry.",
           backoffMillis: defaultBackoffMillis,
           cause: `eth_getBlockByNumber took longer than ${queryTimeoutMillis->Int.toString}ms`,
         }),
@@ -689,7 +690,7 @@ describe("EvmRpcClient - getNextPage via napi", () => {
     t.expect(outcome).toEqual((
       Error(
         Source.Backoff({
-          message: "Failed reading the blocks, transactions or head block re-checks behind the range's logs. Will retry the block range.",
+          message: "Failed reading the blocks, transactions or head block re-checks behind the range's logs. Will retry.",
           backoffMillis: defaultBackoffMillis,
           cause: `eth_getBlockByNumber took longer than ${queryTimeoutMillis->Int.toString}ms`,
         }),

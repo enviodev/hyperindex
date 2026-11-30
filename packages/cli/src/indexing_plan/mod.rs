@@ -14,7 +14,7 @@ use napi_derive::napi;
 
 use crate::address_store::client_filtered_contracts::ClientFilteredContracts;
 use crate::address_store::{AddressRegistration, AddressSet, AddressStore, Id, RolledBackAddress};
-use crate::chain_buffer::page::Page;
+use crate::chain_buffer::page::{Page, WantedReads};
 use crate::chain_buffer::ChainBuffer;
 use budget::ChainInput;
 use chain::{
@@ -127,10 +127,19 @@ pub struct FetchRequest {
     transaction_registrations: Vec<u32>,
     address_free_contracts: Vec<String>,
     address_set: AddressSet,
+    /// For a lookup, what it reads; empty for a range read.
+    lookup: WantedReads,
 }
 
 #[napi]
 impl FetchRequest {
+    /// Reads the blocks and transactions an earlier page's rows want rather
+    /// than a range.
+    #[napi(getter)]
+    pub fn is_lookup(&self) -> bool {
+        !self.lookup.is_empty()
+    }
+
     #[napi(getter, js_name = "fromBlock")]
     pub fn requested_from_block(&self) -> i64 {
         self.from_block
@@ -198,6 +207,39 @@ pub struct StandaloneFetchRequest {
 
 #[napi]
 impl FetchRequest {
+    /// A lookup of what the page's rows want that its source didn't read,
+    /// built outside a plan as `standalone` is. Reads nothing when the page
+    /// wants nothing.
+    #[napi(factory)]
+    pub fn lookup_of_page(page: &Page, address_store: &AddressStore) -> Self {
+        let lookup = page.data.lock().unwrap().wanted.clone();
+        let blocks = lookup.blocks.iter().map(|block| block.block_number).chain(
+            lookup
+                .transactions
+                .iter()
+                .map(|transaction| transaction.block_number),
+        );
+        let (from_block, to_block) = blocks.fold((u64::MAX, 0), |(from, to), block| {
+            (from.min(block), to.max(block))
+        });
+        Self {
+            chain_id: i64::MIN,
+            slot: u32::MAX,
+            generation: 0,
+            from_block: from_block.min(to_block) as i64,
+            to_block: Some(to_block as i64),
+            items_estimate: 0,
+            interval_key: HEAD_STREAM_INTERVAL_KEY,
+            head: false,
+            event_registrations: Vec::new(),
+            block_registrations: Vec::new(),
+            transaction_registrations: Vec::new(),
+            address_free_contracts: Vec::new(),
+            address_set: AddressSet::new(address_store.handle(), Vec::new()),
+            lookup,
+        }
+    }
+
     /// It belongs to no plan, so no plan completes it.
     #[napi(factory)]
     pub fn standalone(
@@ -224,6 +266,7 @@ impl FetchRequest {
             address_free_contracts: request.address_free_contracts,
             address_set: address_store
                 .set_of_addresses(&contract_names, request.addresses.as_deref()),
+            lookup: WantedReads::default(),
         }
     }
 }
@@ -275,6 +318,10 @@ impl FetchRequest {
 
     pub(crate) fn address_set(&self) -> &AddressSet {
         &self.address_set
+    }
+
+    pub(crate) fn lookup(&self) -> &WantedReads {
+        &self.lookup
     }
 
     pub(crate) fn interval_key(&self) -> u32 {
@@ -382,10 +429,9 @@ fn request_handle(chain: &ChainPlan, slot: u32, generation: u32) -> FetchRequest
         from_block: request.from_block,
         to_block: request.to_block,
         items_estimate: request.items_estimate,
-        interval_key: if request.head {
-            HEAD_STREAM_INTERVAL_KEY
-        } else {
-            request.needs[0]
+        interval_key: match request.needs.first() {
+            Some(&need) if !request.head => need,
+            _ => HEAD_STREAM_INTERVAL_KEY,
         },
         head: request.head,
         event_registrations: event_registrations
@@ -396,6 +442,7 @@ fn request_handle(chain: &ChainPlan, slot: u32, generation: u32) -> FetchRequest
         transaction_registrations,
         address_free_contracts,
         address_set: AddressSet::new(chain.store.clone(), ids),
+        lookup: chain.wanted_reads_of(&request.lookup),
     }
 }
 

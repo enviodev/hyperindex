@@ -329,9 +329,11 @@ impl ChainPlan {
                     items_estimate: candidate.items.clamp(0, i64::from(u32::MAX)) as u32,
                     chunk: candidate.chunk,
                     head: stream.head,
+                    lookup: Vec::new(),
                 }));
             }
         }
+        started.extend(self.start_lookups());
         if started.is_empty() {
             if should_wait {
                 Planned::WaitForNewBlock

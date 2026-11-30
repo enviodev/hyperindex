@@ -93,7 +93,8 @@ let invoke = (
   ~addressStore,
   ~retry=0,
 ) => {
-  source.getItems(
+  source->TestSources.getItemsAndLookups(
+    ~addressStore,
     ~request=TestSources.request(
       ~fromBlock=100,
       ~toBlock=100,
@@ -594,7 +595,8 @@ describe("RPC source public contract", () => {
         let call = () =>
           RpcSourcePins.capture(
             () =>
-              source.getItems(
+              source->TestSources.getItemsAndLookups(
+                ~addressStore,
                 ~request=TestSources.request(
                   ~fromBlock=0,
                   ~toBlock=1_000_000,
@@ -704,7 +706,8 @@ describe("RPC source public contract", () => {
         let (source, addressStore) = makeSource(~url=mock.url, ~registration, ~syncConfig={})
         switch await RpcSourcePins.capture(
           () =>
-            source.getItems(
+            source->TestSources.getItemsAndLookups(
+              ~addressStore,
               ~request=TestSources.request(
                 ~fromBlock=0,
                 ~toBlock=100,
@@ -827,7 +830,8 @@ describe("RPC source public contract", () => {
         )
         switch await RpcSourcePins.capture(
           () =>
-            source.getItems(
+            source->TestSources.getItemsAndLookups(
+              ~addressStore,
               ~request=TestSources.request(
                 ~fromBlock=100,
                 ~toBlock=100,
@@ -926,7 +930,8 @@ describe("RPC source public contract", () => {
           )
           await RpcSourcePins.capture(
             () =>
-              source.getItems(
+              source->TestSources.getItemsAndLookups(
+                ~addressStore,
                 ~request=TestSources.request(
                   ~fromBlock=100,
                   ~toBlock=100,

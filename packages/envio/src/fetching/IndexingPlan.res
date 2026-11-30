@@ -174,4 +174,17 @@ module Request = {
   // addresses the store holds for `contractNames`. No plan completes it.
   let standalone = (request: standalone, ~addressStore, ~contractNames) =>
     Core.getAddon().fetchRequest->standaloneRaw(request, addressStore, contractNames)
+
+  // Whether it reads the blocks and transactions an earlier page left out
+  // rather than a range.
+  @get external isLookup: t => bool = "isLookup"
+
+  @send
+  external lookupOfPageRaw: (Core.fetchRequestCtor, BufferPage.t, AddressStore.t) => t =
+    "lookupOfPage"
+
+  // The lookup of what the page's rows want that its source didn't read, for a
+  // source driven on its own. Reads nothing when the page wants nothing.
+  let lookupOfPage = (page, ~addressStore) =>
+    Core.getAddon().fetchRequest->lookupOfPageRaw(page, addressStore)
 }

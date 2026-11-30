@@ -90,3 +90,41 @@ let request = (
     ~addressStore,
     ~contractNames,
   )
+
+// Reads the request's range, then the blocks and transactions its page left
+// for a lookup, the way the indexing plan follows a range read of an RPC
+// source. The lookup's rows join the range's page.
+let getItemsAndLookups = async (
+  source: Source.t,
+  ~request,
+  ~toBlock,
+  ~retry,
+  ~reorgableFrom,
+  ~knownHeight,
+  ~addressStore,
+): Source.outcome<Source.itemsPage> => {
+  let scan = await source.getItems(~request, ~toBlock, ~retry, ~reorgableFrom, ~knownHeight)
+  switch scan.result {
+  | Ok({page} as answer) =>
+    let lookup = page->IndexingPlan.Request.lookupOfPage(~addressStore)
+    if lookup->IndexingPlan.Request.isLookup {
+      let looked = await source.getItems(
+        ~request=lookup,
+        ~toBlock=lookup->IndexingPlan.Request.toBlock,
+        ~retry,
+        ~reorgableFrom,
+        ~knownHeight,
+      )
+      let requestStats = scan.requestStats->Array.concat(looked.requestStats)
+      switch looked.result {
+      | Ok({page: lookupPage}) =>
+        page->BufferPage.append(lookupPage)
+        {result: Ok(answer), requestStats}
+      | Error(failure) => {result: Error(failure), requestStats}
+      }
+    } else {
+      scan
+    }
+  | Error(_) => scan
+  }
+}

@@ -15,7 +15,7 @@ mod logs;
 mod transactions;
 
 use crate::address_store::AddressSet;
-use crate::chain_buffer::page::{Page, PageData};
+use crate::chain_buffer::page::{Page, PageData, WantedReads};
 use crate::chain_buffer::page_builder::EvmLogKeeper;
 use crate::chain_buffer::schedule::BlockSelection;
 use crate::chain_buffer::selection::evm::BuiltLogSelection;
@@ -30,7 +30,7 @@ use classify::{
     is_response_too_large_message, is_unsupported_request, suggested_block_interval_from_message,
 };
 use client::{JsonRpcClient, RpcError};
-use enrich::{BlockRead, EnrichError, EnrichRequest, Fetches, PageRefs, SelectedFields};
+use enrich::{BlockRead, EnrichError, Fetches, PageRefs, SelectedFields};
 use hypersync_client::format::{self, Hex};
 use interval::{IntervalState, SyncConfig};
 use transactions::TransactionRead;
@@ -335,7 +335,6 @@ struct PageQuery<'a> {
     /// Reads every block of the page in full.
     transactions: Option<&'a TransactionRead<'a>>,
     block_read: &'a BlockRead,
-    known: &'a ChainBuffer,
 }
 
 impl EvmRpcClient {
@@ -474,7 +473,6 @@ impl EvmRpcClient {
         &self,
         params: NextPageParams,
         address_set: &AddressSet,
-        known: &ChainBuffer,
     ) -> anyhow::Result<(NextPageResult, Page)> {
         let from_block = params.from_block;
         let to_block_ceiling = params.to_block_ceiling;
@@ -547,11 +545,14 @@ impl EvmRpcClient {
             &params.client_filtered,
         )?;
 
-        let (selections, selection_parts) = logs::pack_by_address(
-            built.log_selections,
-            params.group_by_address && !self.grouping_refused.load(Ordering::Relaxed),
-            self.max_addresses_per_request,
-        );
+        let group = params.group_by_address && !self.grouping_refused.load(Ordering::Relaxed);
+        let (selections, selection_parts) =
+            logs::pack_by_address(built.log_selections, group, self.max_addresses_per_request);
+        let (selections, selection_parts) = if group {
+            logs::fold_without_addresses(selections, selection_parts)
+        } else {
+            (selections, selection_parts)
+        };
         let query = PageQuery {
             interval_key: params.interval_key,
             from_block,
@@ -565,7 +566,6 @@ impl EvmRpcClient {
             block_selection: &block_selection,
             transactions: transaction_read.as_ref(),
             block_read: block_read.as_ref().unwrap_or(&self.block_read),
-            known,
         };
         let outcome = self.read_page(&query).await;
         let request_stats = self.inner.take_stats();
@@ -619,65 +619,69 @@ impl EvmRpcClient {
                     None,
                 )
             }
-            Err(PageError::Enrich(EnrichError::FieldSelection {
-                block_number,
-                error,
-            })) => (
-                NextPageResult::failed(
-                    SourceFailure::Unusable {
-                        message: format!("{error:#}"),
-                        block_number: Some(block_u32(block_number)),
-                    },
-                    to_block,
-                    request_stats,
-                ),
-                None,
-            ),
-            Err(PageError::Enrich(EnrichError::BehindHead { block_number, .. })) => (
-                NextPageResult::failed(
-                    SourceFailure::BehindHead {
-                        block_number: block_u32(block_number),
-                    },
-                    to_block,
-                    request_stats,
-                ),
-                None,
-            ),
-            // The answer was unusable but the next one may not be. The symptom
-            // is its own explanation, so it is the whole of what the retry logs.
-            Err(PageError::Enrich(EnrichError::Transient(message))) => (
-                NextPageResult::backoff(
-                    message,
-                    transient_backoff_millis(params.retry),
-                    None,
-                    to_block,
-                    request_stats,
-                ),
-                None,
-            ),
-            // A block or transaction read failed. The range is fine — the logs
-            // came back — so the interval is left alone and the page waits out
-            // the configured backoff, like a provider erroring on any request.
-            Err(PageError::Enrich(EnrichError::Rpc(err))) => (
-                NextPageResult::backoff(
-                    "Failed reading the blocks, transactions or head block re-checks behind \
-                     the range's logs. Will retry the block range."
-                        .to_string(),
-                    match *err {
-                        RpcError::RateLimited {
-                            retry_after_millis, ..
-                        } => self.rate_limit_backoff_millis(retry_after_millis),
-                        _ => self.sync_config.backoff_millis as i64,
-                    },
-                    Some(err.to_string()),
-                    to_block,
-                    request_stats,
-                ),
+            Err(PageError::Enrich(error)) => (
+                self.enrich_failure(error, to_block, params.retry, request_stats),
                 None,
             ),
         };
 
         Ok((result, page.map_or_else(empty_page, Page::from_data)))
+    }
+
+    /// What a failed block or transaction read means for the attempt.
+    fn enrich_failure(
+        &self,
+        error: EnrichError,
+        to_block: u64,
+        retry: i64,
+        request_stats: Vec<RequestStat>,
+    ) -> NextPageResult {
+        match error {
+            EnrichError::FieldSelection {
+                block_number,
+                error,
+            } => NextPageResult::failed(
+                SourceFailure::Unusable {
+                    message: format!("{error:#}"),
+                    block_number: Some(block_u32(block_number)),
+                },
+                to_block,
+                request_stats,
+            ),
+            EnrichError::BehindHead { block_number, .. } => NextPageResult::failed(
+                SourceFailure::BehindHead {
+                    block_number: block_u32(block_number),
+                },
+                to_block,
+                request_stats,
+            ),
+            // The answer was unusable but the next one may not be. The symptom
+            // is its own explanation, so it is the whole of what the retry logs.
+            EnrichError::Transient(message) => NextPageResult::backoff(
+                message,
+                transient_backoff_millis(retry),
+                None,
+                to_block,
+                request_stats,
+            ),
+            // A block or transaction read failed. The range is fine, so the
+            // interval is left alone and the read waits out the configured
+            // backoff, like a provider erroring on any request.
+            EnrichError::Rpc(err) => NextPageResult::backoff(
+                "Failed reading the blocks, transactions or head block re-checks behind the \
+                 range's logs. Will retry."
+                    .to_string(),
+                match *err {
+                    RpcError::RateLimited {
+                        retry_after_millis, ..
+                    } => self.rate_limit_backoff_millis(retry_after_millis),
+                    _ => self.sync_config.backoff_millis as i64,
+                },
+                Some(err.to_string()),
+                to_block,
+                request_stats,
+            ),
+        }
     }
 
     /// Reads the logs, with the headers of the head blocks they are checked
@@ -775,21 +779,50 @@ impl EvmRpcClient {
             }
         }
 
-        enrich::page(
+        page.wanted = enrich::scan_page(&mut page, refs, &headers, query.block_read)?;
+        Ok(page)
+    }
+
+    /// Reads the blocks and transactions a page of this chain wanted and its
+    /// range read left out.
+    pub(crate) async fn lookup(
+        &self,
+        wanted: &WantedReads,
+        known: &ChainBuffer,
+        retry: i64,
+    ) -> (NextPageResult, Page) {
+        let to_block = wanted
+            .blocks
+            .iter()
+            .map(|block| block.block_number)
+            .chain(
+                wanted
+                    .transactions
+                    .iter()
+                    .map(|transaction| transaction.block_number),
+            )
+            .max()
+            .unwrap_or(0);
+        let result = enrich::lookup_page(
             &self.inner,
             &self.fetches,
-            EnrichRequest {
-                checked_blocks: &read_blocks,
-                prefetched_blocks: &headers,
-                refs,
-                known: query.known,
-                block_read: query.block_read,
-                chain_tx_mask: self.chain_tx_mask,
-            },
-            &mut page,
+            wanted,
+            known,
+            self.block_read.covering,
+            self.chain_tx_mask,
         )
-        .await?;
-        Ok(page)
+        .await;
+        let request_stats = self.inner.take_stats();
+        match result {
+            Ok(page) => (
+                NextPageResult::ok(to_block, request_stats),
+                Page::from_data(page),
+            ),
+            Err(error) => (
+                self.enrich_failure(error, to_block, retry, request_stats),
+                empty_page(),
+            ),
+        }
     }
 
     fn rate_limit_backoff_millis(&self, retry_after_millis: Option<u64>) -> i64 {

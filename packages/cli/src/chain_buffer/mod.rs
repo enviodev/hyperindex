@@ -457,6 +457,36 @@ impl ChainBuffer {
                 .is_some_and(|row| row.fetched() & mask == mask)
     }
 
+    /// Merges the page as `merge_page` does, handing back the reads its rows
+    /// want that its source didn't make.
+    pub(crate) fn merge_page_with_wanted_reads(
+        &self,
+        page: &Page,
+        reorg_threshold: i64,
+        report_only: bool,
+    ) -> (MergedPage, page::WantedReads) {
+        let data = page.take();
+        let merged = merge::merge_page(
+            &self.shared,
+            &mut self.tables(),
+            data,
+            block(reorg_threshold),
+            report_only,
+        );
+        (
+            MergedPage {
+                mismatch: merged.mismatch,
+                rows_kept: merged.rows_kept as u32,
+                registering_block_numbers: merged
+                    .registering_blocks
+                    .into_iter()
+                    .map(|block| block as i64)
+                    .collect(),
+            },
+            merged.wanted,
+        )
+    }
+
     /// Whether the stored block holds every field of `mask`.
     pub(crate) fn has_block_fields(&self, block_number: u64, mask: u64) -> bool {
         mask == 0
@@ -515,23 +545,8 @@ impl ChainBuffer {
     /// `report_only` it merges either way. The page is left empty.
     #[napi]
     pub fn merge_page(&self, page: &Page, reorg_threshold: i64, report_only: bool) -> MergedPage {
-        let data = page.take();
-        let merged = merge::merge_page(
-            &self.shared,
-            &mut self.tables(),
-            data,
-            block(reorg_threshold),
-            report_only,
-        );
-        MergedPage {
-            mismatch: merged.mismatch,
-            rows_kept: merged.rows_kept as u32,
-            registering_block_numbers: merged
-                .registering_blocks
-                .into_iter()
-                .map(|block| block as i64)
-                .collect(),
-        }
+        self.merge_page_with_wanted_reads(page, reorg_threshold, report_only)
+            .0
     }
 
     /// Builds the items of blocks `[from_block, max_block]`, stopping at the
