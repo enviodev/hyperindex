@@ -14,8 +14,9 @@ use crate::chain_buffer::{
     matching::transactions::{TransactionMatcher, TransactionView},
     matching::EvmMatcher,
     page::{Page, PageData},
+    page_builder::EvmLogKeeper,
     selection::evm::BuiltLogSelection,
-    tables::evm::{LogRow, LogView},
+    tables::evm::LogRow,
     ChainBuffer, Ecosystem, EvmRegistrations, Shared,
 };
 use crate::ecosystems::evm::fields::{
@@ -468,55 +469,37 @@ fn process_response(
     let mut page = PageData::new(Ecosystem::Evm);
 
     let mut referenced_transactions: Vec<(u64, u32)> = Vec::new();
-    let mut registering_blocks = Vec::new();
-    let mut log_rows = page.events.builder();
-    {
-        let store = matcher.read_store();
-        // Every fetched log is matched here, most of them to be dropped under
-        // client-side filtering, so a log is read in place and only a kept one
-        // is copied.
-        for batch in logs {
-            let columns = LogColumns::of(batch)?;
-            for row in 0..batch.num_rows() {
-                let block_number =
-                    u64_at(columns.block_number, row).context("log.blockNumber missing")?;
-                let transaction_index = u64_at(columns.transaction_index, row)
-                    .context("log.transactionIndex missing")?;
-                let address = fixed_bytes_at(columns.address, row, 20, "log.address")?
-                    .context("log.address missing")?;
-                let mut topics = [None; 4];
-                for (position, topic) in topics.iter_mut().enumerate() {
-                    *topic = fixed_bytes_at(columns.topics[position], row, 32, "log.topic")?;
-                }
-                let view = LogView {
-                    block_number,
-                    address,
-                    topics,
-                };
-                let found = matcher.classify(&view, &store);
-                if !found.kept {
-                    continue;
-                }
-                if found.registers {
-                    registering_blocks.push(block_number);
-                }
+    let mut keeper = EvmLogKeeper::new(matcher, &page);
+    // Every fetched log is matched here, most of them to be dropped under
+    // client-side filtering, so a log is read in place and only a kept one is
+    // copied.
+    for batch in logs {
+        let columns = LogColumns::of(batch)?;
+        for row in 0..batch.num_rows() {
+            let block_number =
+                u64_at(columns.block_number, row).context("log.blockNumber missing")?;
+            let transaction_index =
+                u64_at(columns.transaction_index, row).context("log.transactionIndex missing")?;
+            let address = fixed_bytes_at(columns.address, row, 20, "log.address")?
+                .context("log.address missing")?;
+            let mut topics = [None; 4];
+            for (position, topic) in topics.iter_mut().enumerate() {
+                *topic = fixed_bytes_at(columns.topics[position], row, 32, "log.topic")?;
+            }
+            let log = LogRow {
+                block_number,
+                log_index: u64_at(columns.log_index, row),
+                transaction_index,
+                address,
+                topics,
+                data: bytes_at(columns.data, row).unwrap_or(&[]),
+            };
+            if keeper.offer(&log, |_| {})? {
                 referenced_transactions.push((block_number, transaction_index as u32));
-                chain_buffer::tables::evm::push_log_row(
-                    &mut log_rows,
-                    &LogRow {
-                        block_number,
-                        log_index: u64_at(columns.log_index, row),
-                        transaction_index,
-                        address,
-                        topics,
-                        data: bytes_at(columns.data, row).unwrap_or(&[]),
-                    },
-                )?;
             }
         }
     }
-    page.add_events(log_rows.finish());
-    page.add_registering_blocks(registering_blocks);
+    keeper.finish(&mut page);
 
     let referenced_transactions = sorted_set(referenced_transactions);
     let mut handled_transactions: Vec<(u64, u32)> = Vec::new();

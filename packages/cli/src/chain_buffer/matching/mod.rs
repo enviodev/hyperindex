@@ -267,17 +267,6 @@ impl EvmMatcher {
             }
         }
     }
-
-    /// What a page needs to know of a fetched log: whether any registration
-    /// keeps it, and whether one of those registers contracts.
-    pub(crate) fn classify(&self, log: &LogView, store: &StoreInner) -> RowMatch {
-        let mut found = RowMatch::default();
-        self.for_each_match(log, store, |registration| {
-            found.kept = true;
-            found.registers |= self.contract_registers.has(registration.index);
-        });
-        found
-    }
 }
 
 /// Which registrations run a contractRegister, by registration index: one

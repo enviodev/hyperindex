@@ -143,6 +143,189 @@ enum SourceClient {
     SvmHyperSync(SvmHyperSyncClient),
 }
 
+/// One attempt at a request: the attempt's own end when a refused one
+/// suggested a narrower range, how many attempts came before, and what the
+/// chain knew of its head when it went out.
+#[derive(Clone, Copy)]
+pub(crate) struct ScanAttempt {
+    pub to_block: Option<u32>,
+    pub retry: u32,
+    pub reorgable_from: Option<u32>,
+    pub known_height: u32,
+}
+
+impl SourceClient {
+    /// Reads the request's range from the provider, ending at the attempt's
+    /// `to_block` when it narrowed the request's own.
+    pub(crate) async fn scan(
+        &self,
+        request: &FetchRequest,
+        attempt: &ScanAttempt,
+        buffer: &ChainBuffer,
+    ) -> napi::Result<ItemsAnswer> {
+        let ScanAttempt {
+            to_block,
+            retry,
+            reorgable_from,
+            known_height,
+        } = *attempt;
+        let started = Instant::now();
+        let from_block = request.requested_from_block();
+        let to_block = if request.reads_blocks_alone() {
+            Some(to_block.map_or(known_height, |to_block| to_block.min(known_height)))
+        } else {
+            to_block
+        };
+        let selection = request.selection(to_block.map(i64::from));
+        let address_set = request.address_set();
+        // A page that ends where it began came from a replica that hasn't
+        // reached the range.
+        let behind_head_unless_advanced = |next_block: i64, page: Page, known_height, stats| {
+            if next_block <= from_block {
+                ItemsAnswer::Failed {
+                    failure: SourceFailure::BehindHead {
+                        block_number: block_u32(from_block),
+                    },
+                    request_stats: stats,
+                }
+            } else {
+                ItemsAnswer::Fetched {
+                    page,
+                    latest_fetched_block_number: block_u32(next_block - 1),
+                    known_height,
+                    request_stats: stats,
+                }
+            }
+        };
+        let hypersync_failure = |product: &'static str| {
+            move |message: String| {
+                SourceFailure::Backoff {
+                    message: format!(
+                        "Unexpected issue while fetching events from {product} client. Attempt a retry."
+                    ),
+                    backoff_millis: None,
+                    cause: Some(message),
+                }
+            }
+        };
+        Ok(match self {
+            SourceClient::EvmHyperSync(client) => {
+                let params = evm_hypersync::ItemsQuery {
+                    from_block,
+                    to_block: to_block.map(i64::from),
+                    on_event_registration_indexes: selection.on_event_registration_indexes,
+                    on_block_registration_indexes: selection.on_block_registration_indexes,
+                    on_transaction_registration_indexes: selection
+                        .on_transaction_registration_indexes,
+                    client_filtered: selection.client_filtered,
+                    reorgable_from: reorgable_from.map(i64::from),
+                };
+                match client.get_items(params, address_set, buffer).await {
+                    Ok((response, page)) => {
+                        let stat = RequestStat {
+                            response_blocks: Some(response.response_blocks),
+                            ..timed("getLogs", started)
+                        };
+                        behind_head_unless_advanced(
+                            response.next_block,
+                            page,
+                            response.archive_height.map(block_u32),
+                            vec![stat],
+                        )
+                    }
+                    Err(error) => ItemsAnswer::Failed {
+                        failure: describe(error, hypersync_failure("HyperSync")),
+                        request_stats: vec![timed("getLogs", started)],
+                    },
+                }
+            }
+            SourceClient::FuelHyperSync(client) => {
+                let params = fuel_hypersync::EventItemsQuery {
+                    from_block,
+                    to_block: to_block.map(i64::from),
+                    registration_indexes: selection.on_event_registration_indexes,
+                    client_filtered: selection.client_filtered,
+                };
+                match client.get_event_items(params, address_set).await {
+                    Ok((response, page)) => behind_head_unless_advanced(
+                        response.next_block,
+                        page,
+                        response.archive_height.map(block_u32),
+                        vec![timed("getLogs", started)],
+                    ),
+                    Err(error) => ItemsAnswer::Failed {
+                        failure: describe(error, hypersync_failure("HyperFuel")),
+                        request_stats: vec![timed("getLogs", started)],
+                    },
+                }
+            }
+            SourceClient::SvmHyperSync(client) => {
+                let params = svm_hypersync::ItemsQuery {
+                    from_slot: from_block,
+                    to_slot: to_block.map(i64::from),
+                    on_event_registration_indexes: selection.on_event_registration_indexes,
+                    on_block_registration_indexes: selection.on_block_registration_indexes,
+                    reorgable_from: reorgable_from.map(i64::from),
+                };
+                match client.get_items(params).await {
+                    Ok((response, page)) => behind_head_unless_advanced(
+                        response.next_slot,
+                        page,
+                        None,
+                        vec![timed("getInstructions", started)],
+                    ),
+                    Err(error) => ItemsAnswer::Failed {
+                        failure: describe(error, |message| SourceFailure::Backoff {
+                            message: "Unexpected issue while fetching instructions from SVM \
+                                      HyperSync. Attempt a retry."
+                                .to_string(),
+                            backoff_millis: None,
+                            cause: Some(message),
+                        }),
+                        request_stats: vec![timed("getInstructions", started)],
+                    },
+                }
+            }
+            SourceClient::EvmRpc(client) => {
+                let known_height = u64::from(known_height);
+                let params = NextPageParams {
+                    from_block: from_block.max(0) as u64,
+                    // An RPC page always has an end, and none past the head.
+                    to_block_ceiling: to_block.map_or(known_height, |to_block| {
+                        u64::from(to_block).min(known_height)
+                    }),
+                    interval_key: request.interval_key(),
+                    group_by_address: request.is_head(),
+                    on_event_registration_indexes: selection.on_event_registration_indexes,
+                    on_block_registration_indexes: selection.on_block_registration_indexes,
+                    on_transaction_registration_indexes: selection
+                        .on_transaction_registration_indexes,
+                    client_filtered: selection.client_filtered,
+                    retry: i64::from(retry),
+                    reorgable_from: reorgable_from.map(u64::from),
+                    known_height,
+                };
+                let (result, page) = client
+                    .get_next_page(params, address_set, buffer)
+                    .await
+                    .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?;
+                match result.result {
+                    Ok(()) => ItemsAnswer::Fetched {
+                        page,
+                        latest_fetched_block_number: block_u32(result.to_block),
+                        known_height: None,
+                        request_stats: result.request_stats,
+                    },
+                    Err(failure) => ItemsAnswer::Failed {
+                        failure,
+                        request_stats: result.request_stats,
+                    },
+                }
+            }
+        })
+    }
+}
+
 #[napi]
 pub struct Source {
     client: SourceClient,
@@ -255,7 +438,6 @@ impl Source {
     /// One attempt at a request, ending at `to_block`: the request's own, or
     /// the narrower one a refused attempt suggested.
     #[napi]
-    #[allow(clippy::too_many_arguments)]
     pub async fn get_items(
         &self,
         request: &FetchRequest,
@@ -265,160 +447,18 @@ impl Source {
         known_height: u32,
         buffer: &ChainBuffer,
     ) -> napi::Result<ItemsAnswer> {
-        let started = Instant::now();
-        let from_block = request.requested_from_block();
-        let to_block = if request.reads_blocks_alone() {
-            Some(to_block.map_or(known_height, |to_block| to_block.min(known_height)))
-        } else {
-            to_block
-        };
-        let selection = request.selection(to_block.map(i64::from));
-        let address_set = request.address_set();
-        // A page that ends where it began came from a replica that hasn't
-        // reached the range.
-        let behind_head_unless_advanced = |next_block: i64, page: Page, known_height, stats| {
-            if next_block <= from_block {
-                ItemsAnswer::Failed {
-                    failure: SourceFailure::BehindHead {
-                        block_number: block_u32(from_block),
-                    },
-                    request_stats: stats,
-                }
-            } else {
-                ItemsAnswer::Fetched {
-                    page,
-                    latest_fetched_block_number: block_u32(next_block - 1),
+        self.client
+            .scan(
+                request,
+                &ScanAttempt {
+                    to_block,
+                    retry,
+                    reorgable_from,
                     known_height,
-                    request_stats: stats,
-                }
-            }
-        };
-        let hypersync_failure = |product: &'static str| {
-            move |message: String| {
-                SourceFailure::Backoff {
-                    message: format!(
-                        "Unexpected issue while fetching events from {product} client. Attempt a retry."
-                    ),
-                    backoff_millis: None,
-                    cause: Some(message),
-                }
-            }
-        };
-        Ok(match &self.client {
-            SourceClient::EvmHyperSync(client) => {
-                let params = evm_hypersync::ItemsQuery {
-                    from_block,
-                    to_block: to_block.map(i64::from),
-                    on_event_registration_indexes: selection.on_event_registration_indexes,
-                    on_block_registration_indexes: selection.on_block_registration_indexes,
-                    on_transaction_registration_indexes: selection
-                        .on_transaction_registration_indexes,
-                    client_filtered: selection.client_filtered,
-                    reorgable_from: reorgable_from.map(i64::from),
-                };
-                match client.get_items(params, address_set, buffer).await {
-                    Ok((response, page)) => {
-                        let stat = RequestStat {
-                            response_blocks: Some(response.response_blocks),
-                            ..timed("getLogs", started)
-                        };
-                        behind_head_unless_advanced(
-                            response.next_block,
-                            page,
-                            response.archive_height.map(block_u32),
-                            vec![stat],
-                        )
-                    }
-                    Err(error) => ItemsAnswer::Failed {
-                        failure: describe(error, hypersync_failure("HyperSync")),
-                        request_stats: vec![timed("getLogs", started)],
-                    },
-                }
-            }
-            SourceClient::FuelHyperSync(client) => {
-                let params = fuel_hypersync::EventItemsQuery {
-                    from_block,
-                    to_block: to_block.map(i64::from),
-                    registration_indexes: selection.on_event_registration_indexes,
-                    client_filtered: selection.client_filtered,
-                };
-                match client.get_event_items(params, address_set).await {
-                    Ok((response, page)) => behind_head_unless_advanced(
-                        response.next_block,
-                        page,
-                        response.archive_height.map(block_u32),
-                        vec![timed("getLogs", started)],
-                    ),
-                    Err(error) => ItemsAnswer::Failed {
-                        failure: describe(error, hypersync_failure("HyperFuel")),
-                        request_stats: vec![timed("getLogs", started)],
-                    },
-                }
-            }
-            SourceClient::SvmHyperSync(client) => {
-                let params = svm_hypersync::ItemsQuery {
-                    from_slot: from_block,
-                    to_slot: to_block.map(i64::from),
-                    on_event_registration_indexes: selection.on_event_registration_indexes,
-                    on_block_registration_indexes: selection.on_block_registration_indexes,
-                    reorgable_from: reorgable_from.map(i64::from),
-                };
-                match client.get_items(params).await {
-                    Ok((response, page)) => ItemsAnswer::Fetched {
-                        page,
-                        latest_fetched_block_number: block_u32(response.next_slot - 1),
-                        known_height: None,
-                        request_stats: vec![timed("getInstructions", started)],
-                    },
-                    Err(error) => ItemsAnswer::Failed {
-                        failure: describe(error, |message| SourceFailure::Backoff {
-                            message: "Unexpected issue while fetching instructions from SVM \
-                                      HyperSync. Attempt a retry."
-                                .to_string(),
-                            backoff_millis: None,
-                            cause: Some(message),
-                        }),
-                        request_stats: vec![timed("getInstructions", started)],
-                    },
-                }
-            }
-            SourceClient::EvmRpc(client) => {
-                let known_height = u64::from(known_height);
-                let params = NextPageParams {
-                    from_block: from_block.max(0) as u64,
-                    // An RPC page always has an end, and none past the head.
-                    to_block_ceiling: to_block.map_or(known_height, |to_block| {
-                        u64::from(to_block).min(known_height)
-                    }),
-                    interval_key: request.interval_key(),
-                    group_by_address: request.is_head(),
-                    on_event_registration_indexes: selection.on_event_registration_indexes,
-                    on_block_registration_indexes: selection.on_block_registration_indexes,
-                    on_transaction_registration_indexes: selection
-                        .on_transaction_registration_indexes,
-                    client_filtered: selection.client_filtered,
-                    retry: i64::from(retry),
-                    reorgable_from: reorgable_from.map(u64::from),
-                    known_height,
-                };
-                let (result, page) = client
-                    .get_next_page(params, address_set, buffer)
-                    .await
-                    .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?;
-                match result.result {
-                    Ok(()) => ItemsAnswer::Fetched {
-                        page,
-                        latest_fetched_block_number: block_u32(result.to_block),
-                        known_height: None,
-                        request_stats: result.request_stats,
-                    },
-                    Err(failure) => ItemsAnswer::Failed {
-                        failure,
-                        request_stats: result.request_stats,
-                    },
-                }
-            }
-        })
+                },
+                buffer,
+            )
+            .await
     }
 
     #[napi]

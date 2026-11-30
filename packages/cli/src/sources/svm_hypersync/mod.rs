@@ -274,15 +274,6 @@ impl SvmHyperSyncClient {
             (self.run_query(&query).await?, None)
         };
 
-        // The replica serving this request has not reached the queried range,
-        // so it would report negative progress. Expected around the head of a
-        // load-balanced backend; the source manager backs off and fails over.
-        if resp.next_slot <= from_slot {
-            return Err(ClientError::BehindHead {
-                block_number: from_slot,
-            });
-        }
-
         let handler_slots = block_selection.blocks_run_on(from_slot..resp.next_slot);
         let matcher = &self.svm.matcher;
         let page = tokio::task::block_in_place(|| {
