@@ -162,6 +162,7 @@ impl Model {
             target_items,
             chain_density: None,
             processing_block,
+            capacity: 100,
         });
         let Planned::Start(started) = planned else {
             return;

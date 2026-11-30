@@ -132,6 +132,10 @@ type t = {
   poweredByHyperSync: bool,
   /* Frequency (in ms) used when polling for new events on this network. */
   pollingInterval: int,
+  // How many requests it takes at once; without one, a source a test or the
+  // simulator implements takes as many as the indexer has ever sent a chain
+  // at once.
+  capacity?: int,
   // None for a source that cannot read block hashes, which is then never
   // asked to find how deep a reorg went.
   getBlockHashes: option<array<int> => promise<outcome<BufferPage.t>>>,

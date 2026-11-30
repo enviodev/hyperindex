@@ -44,6 +44,8 @@ type chainTick = {
   chainId: ChainId.t,
   processingBlockNumber: int,
   processedDensity?: float,
+  // How many requests the source the chain reads from takes at once.
+  capacity: int,
 }
 
 type chainFetchWork = {

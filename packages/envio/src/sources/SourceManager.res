@@ -116,6 +116,12 @@ type t = {
 
 let getActiveSource = sourceManager => sourceManager.activeSource
 
+let capacityOfSourcesWithoutOne = 100
+
+// How many requests the source the chain reads from takes at once.
+let capacity = sourceManager =>
+  sourceManager.activeSource.capacity->Option.getOr(capacityOfSourcesWithoutOne)
+
 let getRequestStatSamples = (sourceManager: t): array<requestStatSample> => {
   let samples = []
   sourceManager.sourcesState->Array.forEach(sourceState => {

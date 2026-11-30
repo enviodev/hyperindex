@@ -58,6 +58,7 @@ type addonSource = {
   pollingInterval: int,
   poweredByHyperSync: bool,
   canReadBlockHashes: bool,
+  capacity: int,
   heightSubscription: Null.t<heightSubscriptionTarget>,
   getHeight: unit => promise<heightAnswer>,
   getItems: (
@@ -91,6 +92,7 @@ let fromAddonSource = (
   chainId,
   poweredByHyperSync: addonSource.poweredByHyperSync,
   pollingInterval: addonSource.pollingInterval,
+  capacity: addonSource.capacity,
   getHeight: async () =>
     switch await addonSource.getHeight() {
     | Height({height, requestStats}) => {result: Ok(height), requestStats}

@@ -77,6 +77,7 @@ fn tick(target_block: i64) -> Tick {
         target_items: 1_000_000.,
         chain_density: None,
         processing_block: 0,
+        capacity: 100,
     }
 }
 

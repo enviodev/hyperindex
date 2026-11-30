@@ -2404,8 +2404,8 @@ describe("E2E rollback tests", () => {
             prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
           }),
         },
-        // The rest of the address's catch-up, voided by the rollback.
-        {fromBlock: 103, toBlock: Bounded(126), reply: LeavePending},
+        // The chunks above, voided by the rollback.
+        {reply: LeavePending},
       ])
       await sourceMock.expectBlockHashLookup({
         blockNumbers: [101],

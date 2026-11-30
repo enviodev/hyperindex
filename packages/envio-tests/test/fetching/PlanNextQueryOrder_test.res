@@ -215,7 +215,7 @@ describe("Indexing plan: next query order", () => {
   scenarioWith(
     ~addressCount=1,
   )->Scenario.it(
-    "Caps a partition at 12 in-flight chunks, refilling a slot as each chunk lands",
+    "Fans a stream out to its share of what its source takes, refilling as each chunk lands",
     ~sources=[{chain: 1337}],
     ~targetBufferSize=1_000_000,
     async (~t, ~indexer, ~source) => {
@@ -250,13 +250,13 @@ describe("Indexing plan: next query order", () => {
 
       t.expect((firstWave, chunkRanges())).toEqual((
         Array.fromInitializer(
-          ~length=12,
+          ~length=50,
           i => (200 + i * 180, MockSource.Bounded(379 + i * 180), None),
         ),
         Array.fromInitializer(
-          ~length=10,
+          ~length=48,
           i => (560 + i * 180, MockSource.Bounded(739 + i * 180), None),
-        )->Array.concat([(2360, Bounded(2539), None), (2540, Bounded(2863), None)]),
+        )->Array.concat([(9200, Bounded(9379), None), (9380, Bounded(9703), None)]),
       ))
     },
   )

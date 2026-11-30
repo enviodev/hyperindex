@@ -147,12 +147,12 @@ describe("Indexing plan: response density and source range capacity over the ind
       ])
       // Chunks send no item cap, so the 5 blocks it reached are the source's
       // capacity: the gap it left is fetched whole and new chunks shrink to
-      // ceil(5 * 1.8) = 9 blocks, filling the pipeline back to 12.
+      // ceil(5 * 1.8) = 9 blocks, as many as the budget prices.
       t.expect(mock->newFirstAddressQueries(~seen)).toEqual(
         Array.concat(
           [chunk(~fromBlock=26, ~toBlock=38)],
           Array.fromInitializer(
-            ~length=6,
+            ~length=10,
             index => chunk(~fromBlock=129 + index * 9, ~toBlock=137 + index * 9),
           ),
         ),
