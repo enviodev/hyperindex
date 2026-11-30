@@ -1,3 +1,4 @@
+#[cfg(test)]
 use crate::address_store::client_filtered_contracts::ClientFilteredContracts;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,7 +13,9 @@ pub(crate) mod config;
 mod served_page_tests;
 mod types;
 
-use crate::address_store::{AddressSet, StoreInner};
+#[cfg(test)]
+use crate::address_store::AddressSet;
+use crate::address_store::StoreInner;
 use crate::chain_buffer::matching::fuel::{FuelMatcher, ReceiptMatchFields};
 use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::page_builder::FuelReceiptKeeper;
@@ -23,6 +26,7 @@ use crate::hypersync_http::{
     classify_reply, locate_file, read_files_in_message, read_packed_message, HttpClient,
     HttpVersion, Reply,
 };
+use crate::indexing_plan::Ask;
 use crate::sources::failure::ClientError;
 pub(crate) use config::ClientConfig;
 use hyperfuel_net_types as net_types;
@@ -148,16 +152,10 @@ impl FuelHyperSyncClient {
 
     pub(crate) async fn get_event_items(
         &self,
-        params: EventItemsQuery,
-        address_set: &AddressSet,
+        ask: &Ask,
     ) -> Result<(EventItemsResponse, Page), ClientError> {
-        let built = self.fuel.selection.build(
-            &params.registration_indexes,
-            address_set,
-            &params.client_filtered,
-        )?;
-
-        let query = build_query(&params, &built).context("build query")?;
+        let built = ask.fuel_logs();
+        let query = build_query(ask, built).context("build query")?;
         let response = self.query(&query).await?;
         let page = {
             let matcher = &self.fuel.matcher;
@@ -178,6 +176,7 @@ impl FuelHyperSyncClient {
 /// arrive separately, as the `AddressSet` handle. Receipt selections, field
 /// selection, and matching are all derived internally from the registrations
 /// passed at construction.
+#[cfg(test)]
 pub(crate) struct EventItemsQuery {
     pub from_block: i64,
     /// Inclusive; `None` queries to the end of available data.
@@ -194,12 +193,29 @@ pub(crate) struct EventItemsResponse {
     pub next_block: i64,
 }
 
-fn build_query(
-    params: &EventItemsQuery,
-    built: &BuiltSelection,
-) -> anyhow::Result<net_types::Query> {
-    let from_block = u64::try_from(params.from_block).context("from_block must be >= 0")?;
-    let to_block = params
+#[cfg(test)]
+impl EventItemsQuery {
+    pub(crate) fn ask(self, address_set: &AddressSet, buffer: &ChainBuffer) -> Ask {
+        Ask::build(
+            buffer,
+            address_set,
+            crate::indexing_plan::RequestSelection {
+                on_event_registration_indexes: self.registration_indexes,
+                on_block_registration_indexes: Vec::new(),
+                on_transaction_registration_indexes: Vec::new(),
+                client_filtered: self.client_filtered,
+            },
+            self.from_block,
+            self.to_block,
+            None,
+        )
+        .unwrap()
+    }
+}
+
+fn build_query(ask: &Ask, built: &BuiltSelection) -> anyhow::Result<net_types::Query> {
+    let from_block = u64::try_from(ask.from_block).context("from_block must be >= 0")?;
+    let to_block = ask
         .to_block
         // Inclusive on the boundary, exclusive on the wire.
         .map(|b| {

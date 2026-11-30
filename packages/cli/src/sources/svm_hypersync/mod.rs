@@ -21,9 +21,10 @@ use crate::chain_buffer::tables::svm::{
     push_block, push_transaction, InstructionRow, InstructionView, SvmBlockField,
     SvmTransactionCounts,
 };
-use crate::chain_buffer::{ChainBuffer, Ecosystem, Shared, SvmRegistrations};
+use crate::chain_buffer::{ChainBuffer, Ecosystem, SvmRegistrations};
 use crate::ecosystems::svm::types;
 use crate::hypersync_http::HttpClient;
+use crate::indexing_plan::Ask;
 use crate::sources::block_hash_pagination::{paginate_block_hashes, HashPage};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
@@ -118,7 +119,6 @@ fn decode_rows(response: &SvmResponse) -> Result<simple::SolanaResponse> {
 
 pub(crate) struct SvmHyperSyncClient {
     http: HttpClient,
-    chain: Arc<Shared>,
     /// The chain's registrations, matched against what a query returns so a
     /// page keeps only the instructions some registration takes.
     svm: Arc<SvmRegistrations>,
@@ -130,12 +130,11 @@ impl SvmHyperSyncClient {
         user_agent: String,
         buffer: &ChainBuffer,
     ) -> anyhow::Result<SvmHyperSyncClient> {
-        let chain = buffer.shared();
-        let svm = chain.svm()?;
+        let svm = buffer.shared().svm()?;
         let http = cfg
             .into_http_client(user_agent)
             .context("build solana client")?;
-        Ok(SvmHyperSyncClient { http, chain, svm })
+        Ok(SvmHyperSyncClient { http, svm })
     }
 
     pub(crate) async fn get_height(&self) -> Result<u64, ClientError> {
@@ -178,23 +177,10 @@ impl SvmHyperSyncClient {
         (result.map(|()| aggregate), request_stats)
     }
 
-    pub(crate) async fn get_items(
-        &self,
-        params: ItemsQuery,
-    ) -> Result<(ItemsResponse, Page), ClientError> {
-        let built = self
-            .svm
-            .selection
-            .build(&params.on_event_registration_indexes)?;
-        let selects_instructions = !params.on_event_registration_indexes.is_empty();
-        let block_query = self.chain.schedule.plan(
-            &params.on_block_registration_indexes,
-            params.from_slot,
-            params.to_slot,
-            !selects_instructions,
-            params.reorgable_from,
-            |_, _| false,
-        )?;
+    pub(crate) async fn get_items(&self, ask: &Ask) -> Result<(ItemsResponse, Page), ClientError> {
+        let built = ask.svm_logs();
+        let selects_instructions = !ask.event_registration_indexes.is_empty();
+        let block_query = ask.block_query();
         let block_selection = &block_query.selection;
         if let Some(next_slot) = block_query.unread_until() {
             return Ok((
@@ -280,7 +266,7 @@ impl SvmHyperSyncClient {
         let page = tokio::task::block_in_place(|| {
             build_page(
                 &mut resp,
-                &built,
+                built,
                 matcher,
                 &handler_slots,
                 transaction_counts.as_ref(),
@@ -333,25 +319,6 @@ fn block_hash_page(response: simple::SolanaResponse) -> Result<(u64, Option<u64>
     }
     page.add_blocks(rows.finish());
     Ok((next_slot, last_slot, page))
-}
-
-/// The whole per-query input for `get_items`: the slot range and what it
-/// selects from each table. Instruction selections and field selection are
-/// derived internally from the registrations passed at construction.
-pub(crate) struct ItemsQuery {
-    pub from_slot: i64,
-    /// Inclusive; `None` queries to the end of available data.
-    pub to_slot: Option<i64>,
-    /// The instruction registrations selecting instructions, by index. Empty
-    /// selects no instructions.
-    pub on_event_registration_indexes: Vec<i64>,
-    /// The slot handlers selecting blocks, by index.
-    pub on_block_registration_indexes: Vec<i64>,
-    /// Slots at or above this one can still be reorged on the chain. A
-    /// page reaching them must link to the page before it for reorg
-    /// detection, so it reads every slot of its range. Absent when the whole
-    /// range is final.
-    pub reorgable_from: Option<i64>,
 }
 
 /// What a page covered. Its rows are in the `Page` returned beside it.

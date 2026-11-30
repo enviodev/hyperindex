@@ -13,7 +13,7 @@ imports from a layer above it.
 | Loop | | `run/IndexerLoop`, `run/CrossChainState`, `run/ChainState`, `fetching/ChainFetching` |
 | Source control: which source, retries, heights | `sources/source_pool.rs`, `sources/driver.rs` | `sources/SourceManager`, `sources/heights/` (`HeightFeed`, `HeightStream`, `HyperSyncSSE`, `EvmRpcWs`) |
 | Source contract | `sources/failure.rs`, `sources/source.rs` | `sources/Source`, `sources/ChainSources`, `sources/SimulateSource` |
-| Planning: what to fetch next | `indexing_plan/` (`chain`, `pipeline`, `budget`, `coverage`) | `fetching/IndexingPlan` |
+| Planning: what to fetch next | `indexing_plan/` (`chain`, `pipeline`, `budget`, `coverage`, `ask`) | `fetching/IndexingPlan` |
 | Clients | `sources/evm_hypersync/`, `sources/evm_rpc/`, `sources/fuel_hypersync/`, `sources/svm_hypersync/` | |
 | Chain data | `chain_buffer/` (`tables/`, `matching/`, `page_builder`, `selection/`, `decode/`), `address_store/` | `chainBuffer/` (`ChainBuffer`, `BufferPage`, `ChainRegistrations`, `AddressStore`) |
 | Ecosystems | `ecosystems/` (`evm/`, `fuel/`, `svm/`) | `ecosystems/` (`Evm`, `Fuel`, `Svm` and their `*EventItem` modules) |
@@ -22,7 +22,10 @@ The ecosystem modules import nothing from the runtime above them; the chain
 data imports no source; nothing below the source contract reads the
 environment.
 
-A client only decodes its response. Which rows a page keeps is decided in
+A client is handed an `Ask` (`indexing_plan/ask.rs`), built from the request
+and the chain's buffer the same way for every source: the built log selection
+and how a range reads the blocks table for the block handlers. It translates
+the ask to its wire format and only decodes its response. Which rows a page keeps is decided in
 `chain_buffer/page_builder.rs` for every ecosystem: a client offers a view of
 each row, and a keeper matches it against the registrations and writes a kept
 row in the buffer's layout.

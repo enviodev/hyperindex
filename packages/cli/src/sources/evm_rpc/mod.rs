@@ -1,4 +1,3 @@
-use crate::address_store::client_filtered_contracts::ClientFilteredContracts;
 use anyhow::Context;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -18,7 +17,7 @@ use crate::address_store::AddressSet;
 use crate::chain_buffer::page::{Page, PageData, WantedReads};
 use crate::chain_buffer::page_builder::EvmLogKeeper;
 use crate::chain_buffer::schedule::BlockSelection;
-use crate::chain_buffer::selection::evm::BuiltLogSelection;
+use crate::chain_buffer::selection::evm::{BuiltLogSelection, BuiltSelection};
 use crate::chain_buffer::tables::evm::LogRow;
 use crate::chain_buffer::{ChainBuffer, Ecosystem, EvmRegistrations, Shared};
 use crate::ecosystems::evm::fields::BlockField;
@@ -168,9 +167,6 @@ pub(crate) struct NextPageParams {
     pub on_block_registration_indexes: Vec<i64>,
     /// The transaction handlers selecting transactions, by chain-scoped id.
     pub on_transaction_registration_indexes: Vec<i64>,
-    /// Contracts fetched address-free though their registrations depend on
-    /// addresses, gated against the store instead.
-    pub client_filtered: ClientFilteredContracts,
     /// How many times this query has already been retried, which sets how long
     /// a transient miss waits before the next attempt.
     pub retry: i64,
@@ -473,6 +469,7 @@ impl EvmRpcClient {
         &self,
         params: NextPageParams,
         address_set: &AddressSet,
+        logs: &BuiltSelection,
     ) -> anyhow::Result<(NextPageResult, Page)> {
         let from_block = params.from_block;
         let to_block_ceiling = params.to_block_ceiling;
@@ -539,15 +536,14 @@ impl EvmRpcClient {
         let block_read = (!block_selection.is_empty() || transaction_read.is_some())
             .then(|| BlockRead::for_chain(self.block_read.covering | handler_block_mask));
 
-        let built = self.evm.selection.build(
-            &params.on_event_registration_indexes,
-            address_set,
-            &params.client_filtered,
-        )?;
+        let built = logs;
 
         let group = params.group_by_address && !self.grouping_refused.load(Ordering::Relaxed);
-        let (selections, selection_parts) =
-            logs::pack_by_address(built.log_selections, group, self.max_addresses_per_request);
+        let (selections, selection_parts) = logs::pack_by_address(
+            built.log_selections.clone(),
+            group,
+            self.max_addresses_per_request,
+        );
         let (selections, selection_parts) = if group {
             logs::fold_without_addresses(selections, selection_parts)
         } else {
