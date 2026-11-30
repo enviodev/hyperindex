@@ -11,17 +11,13 @@ import { blankComments, isRescript, runtimeRoot } from "./shared.ts";
 const performanceRead = /\bPerformance\.(?:now|secondsSince)\b/;
 const realWork = "it times real I/O or CPU work, which virtual time would report as instant";
 export const performanceAllowed: Record<string, string> = {
-  "Clock.res": "it is the real clock",
-  "Batch.res": realWork,
-  "Storage.res": realWork,
-  "Rollback.res": realWork,
-  "PruneStaleHistory.res": realWork,
-  "sources/RequestStat.res": realWork,
-  "sources/EvmHyperSyncSource.res": realWork,
-  "sources/SvmHyperSyncSource.res": realWork,
-  "sources/FuelHyperSyncSource.res": realWork,
-  "sources/RpcSource.res": realWork,
-  "Supervisor.res": "it reports the process's uptime",
+  "utils/Clock.res": "it is the real clock",
+  "processing/Batch.res": realWork,
+  "storage/Storage.res": realWork,
+  "processing/Rollback.res": realWork,
+  "storage/PruneStaleHistory.res": realWork,
+  "sources/SourceManager.res": realWork,
+  "run/Supervisor.res": "it reports the process's uptime",
 };
 
 export const findPerformanceReads = (files: file[]): violation[] =>

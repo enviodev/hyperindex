@@ -8,7 +8,7 @@ const logging = /\b(?:[Cc]onsole\.[a-z]\w*|Js\.log\w*|Js\.Console\.\w+)/;
 export const loggingAllowed: Record<string, string> = {
   "packages/envio-tests/test/fixtures/ConsoleOrder.res":
     "it is the program Logging.test.ts runs to check that console output and logger lines keep their order",
-  "packages/envio-tests/test/HandlerLogs_test.res":
+  "packages/envio-tests/test/handlers/HandlerLogs_test.res":
     "its handlers call console on purpose: what the indexer does with those calls is what it tests",
 };
 

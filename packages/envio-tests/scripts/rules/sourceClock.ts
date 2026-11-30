@@ -18,7 +18,7 @@ const realTime = [
 ];
 
 // The run-wide timers outside the sources take the same clock.
-export const clockedModules = ["LoadLayer.res", "EffectState.res", "Throttler.res"].map(
+export const clockedModules = ["processing/LoadLayer.res", "processing/EffectState.res", "utils/Throttler.res"].map(
   (name) => `${runtimeRoot}${name}`,
 );
 

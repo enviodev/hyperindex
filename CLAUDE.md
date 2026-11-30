@@ -6,13 +6,13 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 
 - The runtime is moving from ReScript (`packages/envio/src`) to Rust (`packages/cli/src`). New runtime logic goes in Rust. ReScript changes are bindings, wiring and deletion.
 - The napi boundary (`#[napi]` exports and `Core.addon`) is internal, not a published API. Change both sides for the better shape.
-- No in-place migrations: on a schema or config change the user resyncs from scratch. The one exception is a chain added to config.yaml, which `envio start --chain <id>` adds to an existing schema when it names only that chain (`ResumePlan`). `packages/envio-tests/test/Migration_test.res` states what a restart does with each kind of config change.
+- No in-place migrations: on a schema or config change the user resyncs from scratch. The one exception is a chain added to config.yaml, which `envio start --chain <id>` adds to an existing schema when it names only that chain (`ResumePlan`). `packages/envio-tests/test/storage/Migration_test.res` states what a restart does with each kind of config change.
 
 ## Where things are
 
 - Rust CLI: `packages/cli`, entry `src/lib.rs`, commands `src/commands.rs`.
-- Config pipeline: `human_config.rs` → `system_config.rs` → internal JSON → `hbs_templating/codegen_templates.rs` → `Config.res`.
-- Runtime: `packages/envio`. Its tests: `packages/envio-tests`.
+- Config pipeline: `human_config.rs` → `system_config.rs` → internal JSON → `codegen/codegen_templates.rs` → `Config.res`.
+- Runtime: `packages/envio`. Its tests: `packages/envio-tests`. `ARCHITECTURE.md` maps the fetching layers and where each piece lives.
 - Scenario projects: `scenarios/`.
 - Edit `packages/cli/templates/` or `packages/envio/`, never the output under `<project>/.envio/`.
 - Read `.res` modules; ignore compiled `.js`.

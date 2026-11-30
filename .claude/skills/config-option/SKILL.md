@@ -16,7 +16,7 @@ The pipeline, in the order to edit it. All Rust paths are under `packages/cli/sr
 4. **`config_parsing/public_config.rs`**: the internal JSON the runtime reads. Add the field in camelCase. Omit it when it holds the default (`skip_serializing_if`), so configs that don't use the option keep a byte-identical JSON.
 5. **`packages/envio/src/Config.res`**: add the field to the matching `S.schema` and to the record it parses into. New runtime logic that acts on the option goes in Rust; the ReScript side only reads and passes it.
 6. **`packages/envio/index.d.ts`**: when the option shows on the config a user reads (`EvmChainConfig` and its Fuel and SVM twins). Nothing fails if this is missed.
-7. **`hbs_templating/codegen_templates.rs`**: only when the option changes the types a user sees (`<project>/.envio/types.d.ts`, `src/Indexer.res`). Its tests are snapshots: `INSTA_UPDATE=always cargo test --lib hbs_templating`, then read the `.snap` diff.
+7. **`codegen/codegen_templates.rs`**: only when the option changes the types a user sees (`<project>/.envio/types.d.ts`, `src/Indexer.res`). Its tests are snapshots: `INSTA_UPDATE=always cargo test --lib codegen`, then read the `.snap` diff.
 
 ## Worked example: `start_block` on a contract address
 
@@ -41,5 +41,5 @@ make update-generated-docs            # both of the above
 ```
 
 - Commit the regenerated files with the change: `cargo test` compares each with what the code prints, so a stale one fails CI.
-- A changed option means users resync from scratch. Don't write a migration; `packages/envio-tests/test/Migration_test.res` states what a restart does with each kind of config change, so add the new option there when a restart should refuse or accept it.
+- A changed option means users resync from scratch. Don't write a migration; `packages/envio-tests/test/storage/Migration_test.res` states what a restart does with each kind of config change, so add the new option there when a restart should refuse or accept it.
 - An option a user can set belongs in the user skills too: `packages/cli/templates/static/shared/.claude/skills/indexer-configuration/SKILL.md`.

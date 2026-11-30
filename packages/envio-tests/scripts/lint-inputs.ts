@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findMissingDocPaths } from "./rules/docReferences.ts";
+import { findEnvironmentReads } from "./rules/environmentReads.ts";
 import { findFakedTimers } from "./rules/fakeTimers.ts";
 import { findUnnamedHeightWaits } from "./rules/heightCalls.ts";
 import { findListedPathsThatMoved } from "./rules/listedPaths.ts";
@@ -23,13 +24,16 @@ import { findRealTimeOnVirtualTime } from "./rules/virtualTime.ts";
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 
 // Untracked files count: a test written a minute ago is linted before it is
-// ever staged. Ignored ones (build output, `node_modules`) don't.
-const files: file[] = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], {
-  cwd: repoRoot,
-  encoding: "utf8",
-  maxBuffer: 64 * 1024 * 1024,
-})
-  .split("\0")
+// ever staged. Ignored ones (build output, `node_modules`) don't. A path in
+// the middle of a merge is listed once per side, hence the set.
+const paths = new Set(
+  execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  }).split("\0"),
+);
+const files: file[] = [...paths]
   .filter((path) => path !== "" && existsSync(join(repoRoot, path)))
   .map((path) => {
     let text: string | undefined;
@@ -53,7 +57,7 @@ const groups: { heading: string; rules: ((files: file[]) => violation[])[] }[] =
   },
   {
     heading: "This ReScript compiles, and the repo still refuses it:",
-    rules: [findUnannotatedMagic, findRawFieldPaths, findLoggingInTests],
+    rules: [findUnannotatedMagic, findRawFieldPaths, findLoggingInTests, findEnvironmentReads],
   },
   {
     heading: "These name a path that isn't in the repo:",

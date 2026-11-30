@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { findMissingDocPaths } from "./rules/docReferences.ts";
+import { findEnvironmentReads } from "./rules/environmentReads.ts";
 import { findFakedTimers } from "./rules/fakeTimers.ts";
 import { findUnnamedHeightWaits } from "./rules/heightCalls.ts";
 import { findListedPathsThatMoved, listedPaths } from "./rules/listedPaths.ts";
@@ -310,7 +311,9 @@ test("the real clock in the source layer", () => {
     "on the clock the module was given: a virtual-time scenario only sees and moves time that goes through it.";
   const timeouts = `Use \`clock.setTimeout(~label, ...)\` and \`clock.clearTimeout\` ${onTheClock}`;
   const now = `Use \`clock.now()\` ${onTheClock}`;
-  const clocked = ["LoadLayer.res", "EffectState.res", "Throttler.res"].map((name) => `packages/envio/src/${name}`);
+  const clocked = ["processing/LoadLayer.res", "processing/EffectState.res", "utils/Throttler.res"].map(
+    (name) => `packages/envio/src/${name}`,
+  );
   const bad = [
     fileOf(
       poller,
@@ -358,8 +361,8 @@ test("a reported duration timed on Performance", () => {
     "Time it on the run's clock (`clock->Clock.readTimeRef`, then `Clock.secondsSince`), so a scenario sets the duration with `indexer.delay` and `advanceTime` and asserts it exactly.";
   const bad = [fileOf(path, "let startedAt = Performance.now()", "let took = startedAt->Performance.secondsSince")];
   const good = [
-    fileOf("packages/envio/src/Storage.res", "let startedAt = Performance.now()"),
-    fileOf("packages/envio/src/sources/RpcSource.res", "let startedAt = Performance.now()"),
+    fileOf("packages/envio/src/storage/Storage.res", "let startedAt = Performance.now()"),
+    fileOf("packages/envio/src/sources/SourceManager.res", "let startedAt = Performance.now()"),
     fileOf("packages/envio/src/bindings/Performance.res", "let secondsSince = start => (now() -. start) /. 1000."),
     fileOf("packages/envio/src/bindings/Clock.res", "let startedAt = Performance.now()"),
     fileOf("packages/envio-tests/test/Timing_test.res", "let startedAt = Performance.now()"),
@@ -496,6 +499,7 @@ test("%raw naming a field path", () => {
       "// let backend = %raw(`process.env.ENVIO_TEST_STORAGE`)",
     ),
     fileOf("packages/cli/templates/static/greeter/src/Handlers.res", "let log = %raw(`console.log`)"),
+    fileOf("packages/envio/src/run/Main.res", "let token = %raw(`process.env.ENVIO_API_TOKEN`)"),
   ];
   deepEqual(
     { bad: findRawFieldPaths(bad), good: findRawFieldPaths(good) },
@@ -531,7 +535,10 @@ test("logging in a test", () => {
   ];
   const good = [
     fileOf("packages/envio-tests/test/fixtures/ConsoleOrder.res", 'Console.log("a line")'),
-    fileOf("packages/envio-tests/test/HandlerLogs_test.res", '@val external log: string => unit = "console.log"'),
+    fileOf(
+      "packages/envio-tests/test/handlers/HandlerLogs_test.res",
+      '@val external log: string => unit = "console.log"',
+    ),
     fileOf("packages/envio/src/Logger.res", "Console.log(line)"),
     fileOf(
       "packages/envio-tests/test/Quiet_test.res",
@@ -550,6 +557,37 @@ test("logging in a test", () => {
         [3, "Js.Console.log in a test", fix],
         [4, "console.log in a test", fix],
         [5, "console.warn in a test", fix],
+      ),
+      good: [],
+    },
+  );
+});
+
+test("the runtime reading the environment", () => {
+  const path = "packages/envio/src/processing/Batch.res";
+  const fix = "Read it in packages/cli/src/indexer_env.rs, add it to IndexerEnv.t, and read it from config.env.";
+  const bad = [
+    fileOf(
+      path,
+      'let size = NodeJs.Process.process.env->Dict.get("ENVIO_BATCH_SIZE")',
+      "let token = %raw(`process.env.ENVIO_API_TOKEN`)",
+      '@module("dotenv") external loadDotenv: unit => unit = "config"',
+    ),
+  ];
+  const good = [
+    fileOf("packages/envio/src/Bin.res", "let setEnvVar = %raw(`(k, v) => { process.env[k] = v; }`)"),
+    fileOf("packages/envio/src/run/Supervisor.res", "let env = NodeJs.Process.process.env->Dict.copy"),
+    fileOf(path, "// process.env is read in Rust.", "let size = config.env.batchSize"),
+    fileOf("packages/envio/src/processing/Batch.resi", "let size: int // from process.env"),
+    fileOf("packages/envio-tests/test/helpers/TestClickHouse.res", 'NodeJs.Process.process.env->Dict.get("X")'),
+  ];
+  deepEqual(
+    { bad: findEnvironmentReads(bad), good: findEnvironmentReads(good) },
+    {
+      bad: violationsIn(path)(
+        [1, "Reads the environment in ReScript", fix],
+        [2, "Reads the environment in ReScript", fix],
+        [3, "Reads the environment in ReScript", fix],
       ),
       good: [],
     },
@@ -631,8 +669,9 @@ test("a doc naming a path that isn't there", () => {
 
 test("a path a rule lists that is no longer in the repo", () => {
   const renamed = [
-    "packages/envio/src/LoadLayer.res",
-    "packages/envio/src/Clock.res",
+    "packages/envio/src/processing/LoadLayer.res",
+    "packages/envio/src/utils/Clock.res",
+    "packages/envio/src/Bin.res",
     "packages/envio-tests/test/fixtures/ConsoleOrder.res",
   ];
   const everyListedFile = listedPaths.map(({ path }) => fileOf(path, ""));
@@ -646,12 +685,17 @@ test("a path a rule lists that is no longer in the repo", () => {
       bad: [
         ...violationsIn("packages/envio-tests/scripts/rules/sourceClock.ts")([
           1,
-          "`packages/envio/src/LoadLayer.res` is listed here and is not in the repo",
+          "`packages/envio/src/processing/LoadLayer.res` is listed here and is not in the repo",
           fix,
         ]),
         ...violationsIn("packages/envio-tests/scripts/rules/performanceReads.ts")([
           1,
-          "`packages/envio/src/Clock.res` is listed here and is not in the repo",
+          "`packages/envio/src/utils/Clock.res` is listed here and is not in the repo",
+          fix,
+        ]),
+        ...violationsIn("packages/envio-tests/scripts/rules/environmentReads.ts")([
+          1,
+          "`packages/envio/src/Bin.res` is listed here and is not in the repo",
           fix,
         ]),
         ...violationsIn("packages/envio-tests/scripts/rules/testLogging.ts")([
@@ -694,7 +738,7 @@ test("the lint command on a repo with one violation of every rule, then without"
     write(".gitignore", "build/");
     listedPaths.forEach(({ path }) => write(path, ""));
     write("build/Generated.res", "let cast = value => value->Utils.magic");
-    const renamed = "packages/envio/src/Throttler.res";
+    const renamed = "packages/envio/src/utils/Throttler.res";
     const violations = [
       [
         "packages/envio-tests/test/Planted_test.res",
@@ -707,8 +751,12 @@ test("the lint command on a repo with one violation of every rule, then without"
       ],
       ["packages/envio-tests/test/Planted.test.ts", "vi.useFakeTimers();"],
       ["packages/envio/src/sources/Planted.res", "let now = Date.now()"],
-      ["packages/envio/src/Timed.res", "let startedAt = Performance.now()"],
-      ["packages/envio/src/Cast.res", "let cast = value => value->Utils.magic", "let home = %raw(`process.env.HOME`)"],
+      [
+        "packages/envio/src/Timed.res",
+        "let startedAt = Performance.now()",
+        'let home = NodeJs.Process.process.env->Dict.get("HOME")',
+      ],
+      ["packages/envio/src/Cast.res", "let cast = value => value->Utils.magic", "let now = %raw(`performance.now`)"],
       ["CLAUDE.md", "See `packages/envio/src/Gone.res`."],
     ];
     violations.forEach(([path, ...lines]) => write(path, ...lines));
@@ -731,10 +779,11 @@ test("the lint command on a repo with one violation of every rule, then without"
             "::error file=packages/envio/src/sources/Planted.res,line=1,title=Date.now(...) on the real clock",
             "::error file=packages/envio/src/Timed.res,line=1,title=Performance.now times on the real clock",
             "::error file=packages/envio/src/Cast.res,line=1,title=Utils.magic without its types",
-            "::error file=packages/envio/src/Cast.res,line=2,title=%25raw reading process.env.HOME",
+            "::error file=packages/envio/src/Cast.res,line=2,title=%25raw reading performance.now",
             "::error file=packages/envio-tests/test/Planted_test.res,line=5,title=Console.log in a test",
+            "::error file=packages/envio/src/Timed.res,line=2,title=Reads the environment in ReScript",
             "::error file=CLAUDE.md,line=1,title=`packages/envio/src/Gone.res` is not a path in the repo",
-            "::error file=packages/envio-tests/scripts/rules/sourceClock.ts,line=1,title=`packages/envio/src/Throttler.res` is listed here and is not in the repo",
+            "::error file=packages/envio-tests/scripts/rules/sourceClock.ts,line=1,title=`packages/envio/src/utils/Throttler.res` is listed here and is not in the repo",
             "",
           ],
           report: [
@@ -754,13 +803,14 @@ test("the lint command on a repo with one violation of every rule, then without"
             "This ReScript compiles, and the repo still refuses it:",
             "",
             "packages/envio/src/Cast.res:1: Utils.magic without its types",
-            "packages/envio/src/Cast.res:2: %raw reading process.env.HOME",
+            "packages/envio/src/Cast.res:2: %raw reading performance.now",
             "packages/envio-tests/test/Planted_test.res:5: Console.log in a test",
+            "packages/envio/src/Timed.res:2: Reads the environment in ReScript",
             "",
             "These name a path that isn't in the repo:",
             "",
             "CLAUDE.md:1: `packages/envio/src/Gone.res` is not a path in the repo",
-            "packages/envio-tests/scripts/rules/sourceClock.ts:1: `packages/envio/src/Throttler.res` is listed here and is not in the repo",
+            "packages/envio-tests/scripts/rules/sourceClock.ts:1: `packages/envio/src/utils/Throttler.res` is listed here and is not in the repo",
             "",
           ],
         },

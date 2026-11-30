@@ -12,16 +12,18 @@ Reproduce from outside in: real `config.yaml`, `schema.graphql` and handler sour
 
 ## Rungs
 
-1. **User API** (default). `InternalTestIndexer.fromUserApi(~configYaml, ~schema, ~handlers, ~test)`: user YAML, schema, handler and test source, type-checked and executed with the real `createTestIndexer()`. No codegen, no database. Copy `packages/envio-tests/test/TokenIndexer_test.res`.
-2. **Scenario**. `Scenario.make(~configYaml, ~schema, ~handlers)`, then `scenario->Scenario.it("name", async (~indexer, ~source) => ...)`: the real indexer loop and real storage over a `MockSource` per chain. For a bug in the loop itself: fetching, reorgs, batching, writes. Copy `packages/envio-tests/test/HandlerLogs_test.res`.
+1. **User API** (default). `InternalTestIndexer.fromUserApi(~configYaml, ~schema, ~handlers, ~test)`: user YAML, schema, handler and test source, type-checked and executed with the real `createTestIndexer()`. No codegen, no database. Copy `packages/envio-tests/test/testIndexer/TokenIndexer_test.res`.
+2. **Scenario**. `Scenario.make(~configYaml, ~schema, ~handlers)`, then `scenario->Scenario.it("name", ~sources=[...], async (~indexer, ~source) => ...)`: the real indexer loop and real storage over a `MockSource` per chain. For a bug in the loop itself: fetching, reorgs, batching, writes. Copy `packages/envio-tests/test/sources/NewBlockWait_test.res`. For the real Rust clients, serve the chain from local servers with `ServedEvmChain`, as in `packages/envio-tests/test/sources/SourceFailureMatrix_test.res`.
 3. **End to end**. `scenarios/e2e_test` and `packages/e2e-tests`, for what the rungs above can't mock: Hasura, Docker, the CLI itself. CI runs them against real services.
+
+Tests live in `packages/envio-tests/test/<area>/` by what they exercise: `sources/`, `fetching/`, `handlers/`, `reorgs/`, `storage/`, `run/`, `testIndexer/`, `config/`, `svm/`, `fuel/`, `e2e/`, and `live/` for real endpoints that need `ENVIO_API_TOKEN`.
 
 ## Commands
 
 ```bash
 # from packages/envio-tests
 pnpm rescript && pnpm vitest run -t "test name"
-pnpm rescript && pnpm vitest run test/HandlerLogs_test.res.mjs
+pnpm rescript && pnpm vitest run test/sources/NewBlockWait_test.res.mjs
 ENVIO_TEST_STORAGE=clickhouse pnpm vitest run -t "test name"   # or `both`; Postgres is the default
 pnpm lint
 ```
