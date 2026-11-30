@@ -23,7 +23,8 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 
 ## Working with the maintainer
 
-- Decide what is yours and say what you chose, tooling choices included. Ask only what is the maintainer's: a behaviour change, a public name, a default, scope, splitting or folding a pull request. Verify the facts first, and ask with the concrete case and a code example.- Open a pull request when asked. Never merge or close one.
+- Decide what is yours and say what you chose, tooling choices included. Ask only what is the maintainer's: a behaviour change, a public name, a default, scope, splitting or folding a pull request. Verify the facts first, and ask with the concrete case and a code example.
+- Open a pull request when asked. Never merge or close one.
 - Once it exists, keep it current without asking: watch CI and fix failures, merge `main` on a conflict, fix the review comments worth fixing and reply on every thread. After each push, update its description and the overview page. Name every new metric, env var, exported type, log line and config key in the description.
 - A plan, in plan mode or asked for in chat, is extremely concise (sacrifice grammar), ends with unresolved questions if any, and finishes by running tests.
 - The maintainer often dictates: read an odd word by sound ("code reddit" is CodeRabbit).
