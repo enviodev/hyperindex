@@ -773,6 +773,20 @@ impl EvmRpcClient {
         Ok(page)
     }
 
+    /// The last block a page from `from_block` reads: as far as the stream's
+    /// learned interval reaches, within `to_block_ceiling`.
+    pub(crate) fn page_end(
+        &self,
+        interval_key: u32,
+        from_block: u64,
+        to_block_ceiling: u64,
+    ) -> u64 {
+        let (interval, _) = self
+            .intervals
+            .suggested_interval(interval_key, &self.sync_config);
+        (from_block + interval - 1).min(to_block_ceiling)
+    }
+
     /// Reads the blocks and transactions a page of this chain wanted and its
     /// range read left out.
     pub(crate) async fn lookup(

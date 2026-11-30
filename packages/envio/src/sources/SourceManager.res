@@ -1118,6 +1118,7 @@ let executeQuery = async (
   ~isRealtime,
   ~reorgableFrom,
   ~isStale,
+  ~toBlock,
 ) => {
   // Read when the manager actually runs out of sources, not on the way in: the
   // reason is recorded by the failure that disabled the last one.
@@ -1132,7 +1133,7 @@ let executeQuery = async (
   let excludedSourcesRef = ref(None)
 
   let fromBlock = request->IndexingPlan.Request.fromBlock
-  let toBlockRef = ref(request->IndexingPlan.Request.toBlock)
+  let toBlockRef = ref(toBlock)
   let responseRef = ref(None)
   let retryRef = ref(0)
 

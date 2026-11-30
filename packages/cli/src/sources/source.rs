@@ -234,6 +234,26 @@ impl Source {
         !matches!(self.client, SourceClient::EvmRpc(_))
     }
 
+    /// The last block the source reads for the request, when it decides that
+    /// before it asks: an RPC source pages by an interval it has learned. None
+    /// for a source the server decides for, a HyperSync one.
+    #[napi]
+    pub fn page_end(&self, request: &FetchRequest, known_height: u32) -> Option<u32> {
+        let SourceClient::EvmRpc(client) = &self.client else {
+            return None;
+        };
+        if request.is_lookup() {
+            return None;
+        }
+        let from_block = request.requested_from_block().max(0) as u64;
+        let known_height = u64::from(known_height);
+        let ceiling = request.to_block().map_or(known_height, |to_block| {
+            (to_block.max(0) as u64).min(known_height)
+        });
+        (ceiling >= from_block)
+            .then(|| block_u32(client.page_end(request.interval_key(), from_block, ceiling) as i64))
+    }
+
     /// HyperFuel can't read block hashes, and Fuel never rolls back.
     #[napi(getter)]
     pub fn can_read_block_hashes(&self) -> bool {

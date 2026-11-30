@@ -132,6 +132,9 @@ type t = {
   poweredByHyperSync: bool,
   /* Frequency (in ms) used when polling for new events on this network. */
   pollingInterval: int,
+  // The last block it reads for a request, when it decides that before it
+  // asks: an RPC source pages by an interval it has learned.
+  pageEnd?: (IndexingPlan.fetchRequest, ~knownHeight: int) => option<int>,
   // None for a source that cannot read block hashes, which is then never
   // asked to find how deep a reorg went.
   getBlockHashes: option<array<int> => promise<outcome<BufferPage.t>>>,

@@ -60,6 +60,7 @@ type addonSource = {
   canReadBlockHashes: bool,
   heightSubscription: Null.t<heightSubscriptionTarget>,
   getHeight: unit => promise<heightAnswer>,
+  pageEnd: (IndexingPlan.fetchRequest, int) => Null.t<int>,
   getItems: (
     IndexingPlan.fetchRequest,
     Null.t<int>,
@@ -91,6 +92,7 @@ let fromAddonSource = (
   chainId,
   poweredByHyperSync: addonSource.poweredByHyperSync,
   pollingInterval: addonSource.pollingInterval,
+  pageEnd: (request, ~knownHeight) => addonSource.pageEnd(request, knownHeight)->Null.toOption,
   getHeight: async () =>
     switch await addonSource.getHeight() {
     | Height({height, requestStats}) => {result: Ok(height), requestStats}

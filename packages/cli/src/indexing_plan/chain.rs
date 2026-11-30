@@ -1486,6 +1486,23 @@ impl ChainPlan {
         })
     }
 
+    pub fn narrow(&mut self, slot: u32, generation: u32, to_block: i64) {
+        if self.requests.generations.get(slot as usize) != Some(&generation) {
+            return;
+        }
+        let Some(request) = self.requests.slots[slot as usize].as_mut() else {
+            return;
+        };
+        if !request.lookup.is_empty() || request.to_block.is_some_and(|end| end <= to_block) {
+            return;
+        }
+        if to_block < request.from_block {
+            return;
+        }
+        request.to_block = Some(to_block);
+        request.chunk = true;
+    }
+
     pub fn abandon(&mut self, slot: u32, generation: u32) {
         if let Some(request) = self.requests.take(slot, generation) {
             for key in &request.lookup {

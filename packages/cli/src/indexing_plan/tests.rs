@@ -173,6 +173,32 @@ fn covers_what_the_source_reached_and_asks_for_the_rest_again() {
 }
 
 #[test]
+fn a_probe_whose_source_names_its_end_lets_the_stream_go_on_past_it_and_an_address_join_there() {
+    let mut plan = chain(&[PAIR1], |_| {});
+    let started = start(&mut plan, 1000);
+    let (slot, generation, ..) = started[1];
+    plan.narrow(slot, generation, 99);
+    let next = start(&mut plan, 1000);
+    let (next_slot, next_generation, ..) = next[0];
+    plan.narrow(next_slot, next_generation, 199);
+    register(&mut plan, PAIR2, 50);
+    assert_eq!(
+        (
+            next.into_iter()
+                .map(|(_, _, needs, from, to)| (needs, from, to))
+                .collect::<Vec<_>>(),
+            addresses_of(&plan, 1),
+            plan.describe()["pendingJoins"].clone(),
+        ),
+        (
+            vec![(vec![1], 100, None)],
+            vec![PAIR1.to_string(), PAIR2.to_string()],
+            serde_json::json!(0),
+        )
+    );
+}
+
+#[test]
 fn a_registered_address_catches_up_toward_the_head_then_ends_where_the_open_request_reached() {
     let mut plan = chain(&[PAIR1], |_| {});
     let started = start(&mut plan, 1000);

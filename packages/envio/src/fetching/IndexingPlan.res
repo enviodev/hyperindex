@@ -95,6 +95,10 @@ external completeFetchRequest: (
 
 @send external abandonFetchRequest: (t, fetchRequest) => unit = "abandonFetchRequest"
 
+// Where the source said the request's read ends, before it asks.
+@send
+external narrowFetchRequest: (t, fetchRequest, ~toBlock: int) => unit = "narrowFetchRequest"
+
 @send
 external abandonFetchRequestsInFlight: (t, ~chainId: ChainId.t) => unit =
   "abandonFetchRequestsInFlight"

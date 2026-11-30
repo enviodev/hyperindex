@@ -180,7 +180,25 @@ let fetchChain = async (
           // rejects: dispatch spins a side-chain off it that would otherwise
           // become an unhandled rejection.
           try {
+            let knownHeight = chainState->ChainState.knownHeight
+            // A source that knows where its read ends says so before it asks,
+            // so the stream goes on past it at once.
+            let toBlock = switch (sourceManager->SourceManager.getActiveSource).pageEnd {
+            | Some(pageEnd) =>
+              switch request->pageEnd(~knownHeight) {
+              | Some(toBlock)
+                if request
+                ->IndexingPlan.Request.toBlock
+                ->Option.mapOr(true, requestEnd => toBlock < requestEnd) =>
+                chainState->ChainState.narrowFetchRequest(~request, ~toBlock)
+                scheduleFetch()
+                Some(toBlock)
+              | _ => request->IndexingPlan.Request.toBlock
+              }
+            | None => request->IndexingPlan.Request.toBlock
+            }
             switch await sourceManager->SourceManager.executeQuery(
+              ~toBlock,
               ~request,
               ~knownHeight=chainState->ChainState.knownHeight,
               ~isRealtime,

@@ -106,6 +106,7 @@ let completeFetchRequest: (
   ~response: Source.blockRangeFetchResponse,
 ) => option<IndexingPlan.completion>
 let abandonFetchRequest: (t, ~request: IndexingPlan.fetchRequest) => unit
+let narrowFetchRequest: (t, ~request: IndexingPlan.fetchRequest, ~toBlock: int) => unit
 let hasContractRegisterBacklog: t => bool
 let isRegisteringContracts: t => bool
 // Starts a contractRegister run, returning the backlog blocks it reads.

@@ -773,6 +773,9 @@ let completeFetchRequest = (cs: t, ~request, ~response: Source.blockRangeFetchRe
 let abandonFetchRequest = (cs: t, ~request) =>
   cs.indexingPlan->IndexingPlan.abandonFetchRequest(request)
 
+let narrowFetchRequest = (cs: t, ~request, ~toBlock) =>
+  cs.indexingPlan->IndexingPlan.narrowFetchRequest(request, ~toBlock)
+
 let isRegisteringContracts = (cs: t) => cs.contractRegisterRun !== None
 
 // Starts a contractRegister run, returning the backlog it reads.
