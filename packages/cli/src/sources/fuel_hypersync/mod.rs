@@ -15,6 +15,7 @@ mod types;
 use crate::address_store::{AddressSet, StoreInner};
 use crate::chain_buffer::matching::fuel::{FuelMatcher, ReceiptMatchFields};
 use crate::chain_buffer::page::{Page, PageData};
+use crate::chain_buffer::page_builder::FuelReceiptKeeper;
 use crate::chain_buffer::selection::fuel as selection;
 use crate::chain_buffer::tables::fuel::{push_block, push_receipt, ReceiptInput};
 use crate::chain_buffer::{ChainBuffer, Ecosystem, FuelRegistrations};
@@ -313,9 +314,8 @@ fn build_page(
     heights.sort_unstable();
 
     let mut missing: Vec<String> = Vec::new();
-    let mut registering_blocks = Vec::new();
     let mut hex = ReceiptHex::default();
-    let mut rows = page.events.builder();
+    let mut keeper = FuelReceiptKeeper::new(matcher, store, &page);
     for batch in receipts {
         let columns = ReceiptColumns::of(batch)?;
         for row in 0..batch.num_rows() {
@@ -335,50 +335,43 @@ fn build_page(
                 root_contract_id,
                 block_height: receipt.block_height,
             };
-            let mut kept = false;
-            let mut registers = false;
-            matcher.for_each_match_of_fields(&fields, store, |registration| {
-                kept = true;
-                registers |= matcher.contract_registers.has(registration.index());
+            let Some(kept) = keeper.offer(&fields, |registration| {
                 check_required(&registration.registration.kind, &receipt, &mut missing);
-            });
-            if !kept {
+            }) else {
                 continue;
-            }
+            };
             // Every kept receipt's block must resolve: JS reads it onto the
             // payload unconditionally.
             if heights.binary_search(&receipt.block_height).is_err() {
                 push_unique(&mut missing, "block");
             }
-            if registers {
-                registering_blocks.push(receipt.block_height);
-            }
             crate::hex::write_hex(&mut hex.tx_id, receipt.tx_id);
-            push_receipt(
-                &mut rows,
-                &ReceiptInput {
-                    block_height: receipt.block_height,
-                    receipt_index: receipt.receipt_index,
-                    receipt_type: receipt.receipt_type,
-                    root_contract_id,
-                    tx_id: &hex.tx_id,
-                    rb: receipt.rb,
-                    data: receipt.data,
-                    val: receipt.val,
-                    sub_id: write_optional_hex(&mut hex.sub_id, receipt.sub_id),
-                    amount: receipt.amount,
-                    asset_id: write_optional_hex(&mut hex.asset_id, receipt.asset_id),
-                    to: write_optional_hex(&mut hex.to, receipt.to),
-                    to_address: write_optional_hex(&mut hex.to_address, receipt.to_address),
-                },
-            )?;
+            keeper.keep(kept, |rows| {
+                push_receipt(
+                    rows,
+                    &ReceiptInput {
+                        block_height: receipt.block_height,
+                        receipt_index: receipt.receipt_index,
+                        receipt_type: receipt.receipt_type,
+                        root_contract_id,
+                        tx_id: &hex.tx_id,
+                        rb: receipt.rb,
+                        data: receipt.data,
+                        val: receipt.val,
+                        sub_id: write_optional_hex(&mut hex.sub_id, receipt.sub_id),
+                        amount: receipt.amount,
+                        asset_id: write_optional_hex(&mut hex.asset_id, receipt.asset_id),
+                        to: write_optional_hex(&mut hex.to, receipt.to),
+                        to_address: write_optional_hex(&mut hex.to_address, receipt.to_address),
+                    },
+                )
+            })?;
         }
     }
     if !missing.is_empty() {
         return Err(ClientError::MissingFields(missing));
     }
-    page.add_events(rows.finish());
-    page.add_registering_blocks(registering_blocks);
+    keeper.finish(&mut page);
     Ok(page)
 }
 
