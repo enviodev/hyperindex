@@ -72,6 +72,8 @@ pub enum DriverMessage {
     Disabled { source: u32 },
     /// A JavaScript source may hold reads of an orphaned chain.
     Reorg { source: u32 },
+    /// The last rate-limit wait ended: the chain can take queries again.
+    RateLimitOver { rate_limited_ms: f64 },
     /// A query `startQuery` or `startBlockHashes` began has ended.
     Done { query: u32, outcome: QueryOutcome },
 }
@@ -381,6 +383,9 @@ impl Shared {
                 time.committed_ms += now - started_at;
             }
             time.resets_at = None;
+            let rate_limited_ms = time.committed_ms;
+            drop(time);
+            self.post(DriverMessage::RateLimitOver { rate_limited_ms });
         }
     }
 

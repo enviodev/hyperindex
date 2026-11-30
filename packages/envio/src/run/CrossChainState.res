@@ -328,7 +328,9 @@ let checkAndFetch = async (
       chainId,
       processingBlockNumber: cs->ChainState.processingBlockNumber,
       processedDensity: ?(cs->ChainState.processedDensity),
-      capacity: cs->ChainState.sourceManager->SourceManager.capacity,
+      capacity: cs
+      ->ChainState.sourceManager
+      ->SourceManager.capacity(~isRealtime=crossChainState.isRealtime),
     }
   })
   let works =

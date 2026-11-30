@@ -121,3 +121,29 @@ describe("Rate-limited source", () => {
     },
   )
 })
+
+describe("Rate-limit window", () => {
+  scenario->Scenario.it(
+    "Starts no query on a source that is waiting out its rate limit until the window resets",
+    ~sources=[{chain: 1}],
+    // One group per address, and far enough from the head to stay in backfill,
+    // so the second address's query goes on while the first waits.
+    ~maxAddressesPerGroup=1,
+    async (~t, ~indexer, ~source) => {
+      let mock = source(1)
+      mock.resolveGetHeightOrThrow(1000)
+      await mock.expectItemsQueries([
+        {address: token1, retryCount: 0, reply: rateLimited(1_000)},
+        {address: token2, retryCount: 0, reply: Respond({items: [], latestFetchedBlockNumber: 5})},
+      ])
+      await indexer.waitUntilIdle()
+      let duringWindow = mock.pendingItemsQueries->Array.length
+      await indexer.advanceTime(1_000)
+      await mock.expectItemsQueries([
+        {address: token1, retryCount: 1, reply: LeavePending},
+        {address: token2, fromBlock: 6, reply: LeavePending},
+      ])
+      t.expect(duringWindow).toEqual(0)
+    },
+  )
+})

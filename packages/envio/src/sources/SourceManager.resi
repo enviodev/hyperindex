@@ -26,7 +26,9 @@ type timing = {
 let make: (~sources: array<Source.t>, ~logger: Logger.t, ~isRealtime: bool, ~timing: timing=?) => t
 
 let getActiveSource: t => Source.t
-let capacity: t => int
+let capacity: (t, ~isRealtime: bool) => int
+
+let setOnRateLimitOver: (t, unit => unit) => unit
 
 type requestStatSample = {
   sourceName: string,

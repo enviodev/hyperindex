@@ -21,3 +21,4 @@ external nextSources: (t, ~isRealtime: bool, ~now: float, ~excluded: array<int>)
   "nextSources"
 @send external hold: (t, int) => bool = "hold"
 @send external release: (t, int) => unit = "release"
+@send external isRateLimited: (t, ~isRealtime: bool, ~now: float) => bool = "isRateLimited"

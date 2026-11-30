@@ -301,6 +301,15 @@ impl Pool {
         self.active
     }
 
+    /// Every source with a role in the mode is waiting out a rate limit, so a
+    /// query started now could only wait too.
+    pub(crate) fn is_rate_limited(&self, is_realtime: bool, now: f64) -> bool {
+        let mut eligible = self.entries.iter().filter(|entry| {
+            !entry.disabled && role(entry.source_for, is_realtime, self.has_realtime).is_some()
+        });
+        eligible.clone().next().is_some() && eligible.all(|entry| now < entry.busy_until)
+    }
+
     pub(crate) fn name(&self, source: u32) -> &str {
         &self.entries[source as usize].name
     }
@@ -955,6 +964,11 @@ impl SourcePool {
     #[napi]
     pub fn release(&self, source: u32) {
         self.lock().release(source);
+    }
+
+    #[napi]
+    pub fn is_rate_limited(&self, is_realtime: bool, now: f64) -> bool {
+        self.lock().is_rate_limited(is_realtime, now)
     }
 }
 

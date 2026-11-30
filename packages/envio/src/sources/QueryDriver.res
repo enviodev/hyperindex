@@ -35,6 +35,7 @@ type message =
   | @as("Held") Held({source: int})
   | @as("Disabled") Disabled({source: int})
   | @as("Reorg") Reorg({source: int})
+  | @as("RateLimitOver") RateLimitOver({rateLimitedMs: float})
   | @as("Done") Done({query: int, outcome: outcome})
 
 @send

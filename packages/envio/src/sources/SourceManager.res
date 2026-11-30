@@ -101,6 +101,8 @@ type t = {
   ending: Map.t<int, QueryDriver.outcome => unit>,
   mutable nextQuery: int,
   mutable pumping: bool,
+  // Tells the loop the chain can take queries again once its rate limits end.
+  mutable onRateLimitOver: unit => unit,
   mutable stopped: bool,
 }
 
@@ -110,8 +112,12 @@ let getActiveSource = sourceManager =>
 let capacityOfSourcesWithoutOne = 100
 
 // How many requests the source the chain reads from takes at once.
-let capacity = sourceManager =>
-  (sourceManager->getActiveSource).capacity->Option.getOr(capacityOfSourcesWithoutOne)
+// Zero while every source the chain could ask waits out a rate limit: a query
+// started then would only wait too.
+let capacity = (sourceManager, ~isRealtime) =>
+  sourceManager.pool->SourcePool.isRateLimited(~isRealtime, ~now=sourceManager.clock.now())
+    ? 0
+    : (sourceManager->getActiveSource).capacity->Option.getOr(capacityOfSourcesWithoutOne)
 
 let getRequestStatSamples = (sourceManager: t): array<requestStatSample> => {
   let samples = []
@@ -338,6 +344,7 @@ let make = (~sources: array<Source.t>, ~logger: Logger.t, ~isRealtime, ~timing: 
     ending: Map.make(),
     nextQuery: 0,
     pumping: false,
+    onRateLimitOver: () => (),
     stopped: false,
   }
 }
@@ -542,6 +549,7 @@ and handleDriverMessage = (sourceManager: t, message: QueryDriver.message) => {
     sourceState->releaseHold
     sourceState.feed->HeightFeed.stop
   | Reorg({source}) => sourceStateAt(source).source.onReorg->Option.forEach(onReorg => onReorg())
+  | RateLimitOver(_) => sourceManager.onRateLimitOver()
   | Done({query, outcome}) =>
     switch sourceManager.ending->Map.get(query) {
     | Some(end) =>
@@ -903,3 +911,6 @@ let getBlockHashes = async (sourceManager: t, ~blockNumbers: array<int>, ~isReal
     JsError.throwWithMessage("A block hash lookup was answered with something other than hashes")
   }
 }
+
+let setOnRateLimitOver = (sourceManager: t, onRateLimitOver) =>
+  sourceManager.onRateLimitOver = onRateLimitOver
