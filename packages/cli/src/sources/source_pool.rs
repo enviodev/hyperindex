@@ -5,7 +5,7 @@
 use napi_derive::napi;
 use serde_json::{json, Map, Value};
 
-use crate::sources::{failure::SourceFailure, source::SourceFor};
+use super::{failure::SourceFailure, source::SourceFor};
 
 const MAX_RETRY_BACKOFF_MILLIS: u32 = 60_000;
 
