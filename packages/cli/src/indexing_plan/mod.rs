@@ -1,6 +1,7 @@
 //! Does no IO and reads no clock: the loop takes work from the plan and hands
 //! back what came of it.
 
+mod ask;
 mod budget;
 mod chain;
 mod coverage;
@@ -16,6 +17,7 @@ use crate::address_store::client_filtered_contracts::ClientFilteredContracts;
 use crate::address_store::{AddressRegistration, AddressSet, AddressStore, Id, RolledBackAddress};
 use crate::chain_buffer::page::Page;
 use crate::chain_buffer::ChainBuffer;
+pub(crate) use ask::Ask;
 use budget::ChainInput;
 use chain::{
     Addresses, BlockRegistration, ChainConfig, ChainPlan, Completion, EventRegistration, Notice,

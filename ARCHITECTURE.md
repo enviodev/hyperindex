@@ -13,7 +13,7 @@ imports from a layer above it.
 | Loop | | `run/IndexerLoop`, `run/CrossChainState`, `run/ChainState`, `fetching/ChainFetching` |
 | Source control: which source, retries, heights | | `sources/SourceManager`, `sources/heights/` (`HeightFeed`, `HeightStream`, `HyperSyncSSE`, `EvmRpcWs`) |
 | Source contract | `sources/failure.rs`, `sources/source.rs` | `sources/Source`, `sources/ChainSources`, `sources/SimulateSource` |
-| Planning: what to fetch next | `indexing_plan/` (`chain`, `pipeline`, `budget`, `coverage`) | `fetching/IndexingPlan` |
+| Planning: what to fetch next | `indexing_plan/` (`chain`, `pipeline`, `budget`, `coverage`, `ask`) | `fetching/IndexingPlan` |
 | Clients | `sources/evm_hypersync/`, `sources/evm_rpc/`, `sources/fuel_hypersync/`, `sources/svm_hypersync/` | |
 | Chain data | `chain_buffer/` (`tables/`, `matching/`, `selection/`, `decode/`), `address_store/` | `chainBuffer/` (`ChainBuffer`, `BufferPage`, `ChainRegistrations`, `AddressStore`) |
 | Ecosystems | `ecosystems/` (`evm/`, `fuel/`, `svm/`) | `ecosystems/` (`Evm`, `Fuel`, `Svm` and their `*EventItem` modules) |
@@ -21,6 +21,11 @@ imports from a layer above it.
 The ecosystem modules import nothing from the runtime above them; the chain
 data imports no source; nothing below the source contract reads the
 environment.
+
+A client is handed an `Ask` (`indexing_plan/ask.rs`), built from the request
+and the chain's buffer the same way for every source: the built log selection
+and how a range reads the blocks table for the block handlers. It translates
+the ask to its wire format and only decodes its response.
 
 ## The indexing plan
 

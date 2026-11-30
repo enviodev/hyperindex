@@ -1,5 +1,6 @@
 use std::sync::{Arc, Once};
 
+#[cfg(test)]
 use crate::address_store::client_filtered_contracts::ClientFilteredContracts;
 use anyhow::{Context, Result};
 use arrow::array::{BinaryArray, RecordBatch, UInt64Array};
@@ -8,6 +9,7 @@ use hypersync_client::{
     net_types, simple_types,
 };
 
+#[cfg(test)]
 use crate::address_store::AddressSet;
 use crate::chain_buffer::{
     self,
@@ -23,6 +25,7 @@ use crate::ecosystems::evm::fields::{
 };
 use crate::ecosystems::evm::format::map_i64;
 use crate::ecosystems::evm::rpc_fields;
+use crate::indexing_plan::Ask;
 use crate::sources::block_hash_pagination::{paginate_block_hashes, HashPage};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
@@ -151,33 +154,17 @@ impl EvmHyperSyncClient {
         (result.map(|()| aggregate), request_stats)
     }
 
-    pub(crate) async fn get_items(
-        &self,
-        params: ItemsQuery,
-        address_set: &AddressSet,
-        buffer: &ChainBuffer,
-    ) -> Result<(ItemsResponse, Page), ClientError> {
-        let selects_logs = !params.on_event_registration_indexes.is_empty();
-        let transaction_registrations = if params.on_transaction_registration_indexes.is_empty() {
+    pub(crate) async fn get_items(&self, ask: &Ask) -> Result<(ItemsResponse, Page), ClientError> {
+        let selects_logs = !ask.event_registration_indexes.is_empty();
+        let transaction_registrations = if ask.transaction_registration_indexes.is_empty() {
             Vec::new()
         } else {
             self.chain.transaction_matcher.registrations()
         };
         let selects_transactions = !transaction_registrations.is_empty();
         let built_transactions = transaction_selection::build(&transaction_registrations);
-        let built = self.evm.selection.build(
-            &params.on_event_registration_indexes,
-            address_set,
-            &params.client_filtered,
-        )?;
-        let block_query = self.chain.schedule.plan(
-            &params.on_block_registration_indexes,
-            params.from_block,
-            params.to_block,
-            !selects_logs && !selects_transactions,
-            params.reorgable_from,
-            |block, mask| buffer.has_block_fields(block, mask),
-        )?;
+        let built = ask.evm_logs();
+        let block_query = ask.block_query();
         let block_selection = &block_query.selection;
         if let Some(next_block) = block_query.unread_until() {
             let next_block = next_block as i64;
@@ -192,11 +179,11 @@ impl EvmHyperSyncClient {
             ));
         }
 
-        let mut requested_transaction_fields = built.transaction_fields;
+        let mut requested_transaction_fields = built.transaction_fields.clone();
         for &field in &built_transactions.transaction_fields {
             push_unique(&mut requested_transaction_fields, field);
         }
-        let mut block_fields = built.block_fields;
+        let mut block_fields = built.block_fields.clone();
         // Force-add the always-required block fields, then validate the full
         // set. Validating the forced fields (not just the selection's) is what
         // guarantees the consumer's unconditional number/timestamp/hash reads
@@ -330,6 +317,7 @@ impl EvmHyperSyncClient {
 /// set: the block range and what it selects from each table. Log selections,
 /// field selection, and the matching index are all derived internally from the
 /// registrations passed at construction and the set.
+#[cfg(test)]
 pub(crate) struct ItemsQuery {
     pub from_block: i64,
     /// Inclusive; `None` queries to the end of available data.
@@ -352,6 +340,26 @@ pub(crate) struct ItemsQuery {
     /// detection, so it reads every block of its range. Absent when the whole
     /// range is final.
     pub reorgable_from: Option<i64>,
+}
+
+#[cfg(test)]
+impl ItemsQuery {
+    pub(crate) fn ask(self, address_set: &AddressSet, buffer: &ChainBuffer) -> Ask {
+        Ask::build(
+            buffer,
+            address_set,
+            crate::indexing_plan::RequestSelection {
+                on_event_registration_indexes: self.on_event_registration_indexes,
+                on_block_registration_indexes: self.on_block_registration_indexes,
+                on_transaction_registration_indexes: self.on_transaction_registration_indexes,
+                client_filtered: self.client_filtered,
+            },
+            self.from_block,
+            self.to_block,
+            self.reorgable_from,
+        )
+        .unwrap()
+    }
 }
 
 fn log_selection_from_built(built: &BuiltLogSelection) -> Result<net_types::LogSelection> {
@@ -1467,7 +1475,7 @@ mod tests {
         for (from_block, to_block) in ranges {
             let (response, _page) = client
                 .get_items(
-                    ItemsQuery {
+                    &ItemsQuery {
                         from_block: *from_block,
                         to_block: Some(*to_block),
                         on_event_registration_indexes: vec![],
@@ -1475,9 +1483,8 @@ mod tests {
                         on_transaction_registration_indexes: vec![],
                         client_filtered: Default::default(),
                         reorgable_from: None,
-                    },
-                    &store.set_of_contracts(&[]),
-                    &buffer,
+                    }
+                    .ask(&store.set_of_contracts(&[]), &buffer),
                 )
                 .await
                 .unwrap();
@@ -1600,7 +1607,7 @@ mod tests {
         let (server, client, buffer, store) = served_client();
         client
             .get_items(
-                ItemsQuery {
+                &ItemsQuery {
                     from_block: 0,
                     to_block: Some(49),
                     on_event_registration_indexes: vec![0],
@@ -1608,9 +1615,11 @@ mod tests {
                     on_transaction_registration_indexes: vec![0],
                     client_filtered: Default::default(),
                     reorgable_from: None,
-                },
-                &crate::address_store::test_support::set_of(&store, &["Token"]),
-                &buffer,
+                }
+                .ask(
+                    &crate::address_store::test_support::set_of(&store, &["Token"]),
+                    &buffer,
+                ),
             )
             .await
             .unwrap();

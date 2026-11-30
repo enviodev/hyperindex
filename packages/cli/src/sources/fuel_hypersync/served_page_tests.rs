@@ -134,6 +134,7 @@ fn fuel_page(receipts: u64, kept_one_in: u64) -> Vec<u8> {
 
 struct Fuel {
     client: FuelHyperSyncClient,
+    buffer: ChainBuffer,
     address_set: crate::address_store::AddressSet,
     _server: MockHyperSyncServer,
 }
@@ -183,6 +184,7 @@ fn serve(receipts: u64, kept_one_in: u64) -> Arc<Fuel> {
     .unwrap();
     Arc::new(Fuel {
         client,
+        buffer,
         address_set: set_of(&store, &["C"]),
         _server: server,
     })
@@ -192,13 +194,13 @@ async fn kept_receipts(fuel: Arc<Fuel>) -> usize {
     let (_, page) = fuel
         .client
         .get_event_items(
-            EventItemsQuery {
+            &EventItemsQuery {
                 from_block: 1,
                 to_block: Some(BLOCKS as i64),
                 registration_indexes: vec![0],
                 client_filtered: ClientFilteredContracts::from_vec(vec!["C".to_string()]),
-            },
-            &fuel.address_set,
+            }
+            .ask(&fuel.address_set, &fuel.buffer),
         )
         .await
         .unwrap();

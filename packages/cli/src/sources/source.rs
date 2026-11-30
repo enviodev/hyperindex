@@ -272,8 +272,11 @@ impl Source {
         } else {
             to_block
         };
-        let selection = request.selection(to_block.map(i64::from));
-        let address_set = request.address_set();
+        let ask = request.ask(
+            buffer,
+            to_block.map(i64::from),
+            reorgable_from.map(i64::from),
+        );
         // A page that ends where it began came from a replica that hasn't
         // reached the range.
         let behind_head_unless_advanced = |next_block: i64, page: Page, known_height, stats| {
@@ -306,17 +309,7 @@ impl Source {
         };
         Ok(match &self.client {
             SourceClient::EvmHyperSync(client) => {
-                let params = evm_hypersync::ItemsQuery {
-                    from_block,
-                    to_block: to_block.map(i64::from),
-                    on_event_registration_indexes: selection.on_event_registration_indexes,
-                    on_block_registration_indexes: selection.on_block_registration_indexes,
-                    on_transaction_registration_indexes: selection
-                        .on_transaction_registration_indexes,
-                    client_filtered: selection.client_filtered,
-                    reorgable_from: reorgable_from.map(i64::from),
-                };
-                match client.get_items(params, address_set, buffer).await {
+                match async { client.get_items(&ask?).await }.await {
                     Ok((response, page)) => {
                         let stat = RequestStat {
                             response_blocks: Some(response.response_blocks),
@@ -336,13 +329,7 @@ impl Source {
                 }
             }
             SourceClient::FuelHyperSync(client) => {
-                let params = fuel_hypersync::EventItemsQuery {
-                    from_block,
-                    to_block: to_block.map(i64::from),
-                    registration_indexes: selection.on_event_registration_indexes,
-                    client_filtered: selection.client_filtered,
-                };
-                match client.get_event_items(params, address_set).await {
+                match async { client.get_event_items(&ask?).await }.await {
                     Ok((response, page)) => behind_head_unless_advanced(
                         response.next_block,
                         page,
@@ -356,20 +343,13 @@ impl Source {
                 }
             }
             SourceClient::SvmHyperSync(client) => {
-                let params = svm_hypersync::ItemsQuery {
-                    from_slot: from_block,
-                    to_slot: to_block.map(i64::from),
-                    on_event_registration_indexes: selection.on_event_registration_indexes,
-                    on_block_registration_indexes: selection.on_block_registration_indexes,
-                    reorgable_from: reorgable_from.map(i64::from),
-                };
-                match client.get_items(params).await {
-                    Ok((response, page)) => ItemsAnswer::Fetched {
+                match async { client.get_items(&ask?).await }.await {
+                    Ok((response, page)) => behind_head_unless_advanced(
+                        response.next_slot,
                         page,
-                        latest_fetched_block_number: block_u32(response.next_slot - 1),
-                        known_height: None,
-                        request_stats: vec![timed("getInstructions", started)],
-                    },
+                        None,
+                        vec![timed("getInstructions", started)],
+                    ),
                     Err(error) => ItemsAnswer::Failed {
                         failure: describe(error, |message| SourceFailure::Backoff {
                             message: "Unexpected issue while fetching instructions from SVM \
@@ -383,6 +363,7 @@ impl Source {
                 }
             }
             SourceClient::EvmRpc(client) => {
+                let ask = ask.map_err(|error| napi::Error::from_reason(format!("{error:#}")))?;
                 let known_height = u64::from(known_height);
                 let params = NextPageParams {
                     from_block: from_block.max(0) as u64,
@@ -392,17 +373,17 @@ impl Source {
                     }),
                     interval_key: request.interval_key(),
                     group_by_address: request.is_head(),
-                    on_event_registration_indexes: selection.on_event_registration_indexes,
-                    on_block_registration_indexes: selection.on_block_registration_indexes,
-                    on_transaction_registration_indexes: selection
-                        .on_transaction_registration_indexes,
-                    client_filtered: selection.client_filtered,
+                    on_event_registration_indexes: ask.event_registration_indexes.clone(),
+                    on_block_registration_indexes: ask.block_registration_indexes.clone(),
+                    on_transaction_registration_indexes: ask
+                        .transaction_registration_indexes
+                        .clone(),
                     retry: i64::from(retry),
                     reorgable_from: reorgable_from.map(u64::from),
                     known_height,
                 };
                 let (result, page) = client
-                    .get_next_page(params, address_set, buffer)
+                    .get_next_page(params, request.address_set(), buffer, ask.evm_logs())
                     .await
                     .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?;
                 match result.result {
