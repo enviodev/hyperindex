@@ -10,7 +10,7 @@ description: >-
 
 The pipeline, in the order to edit it. All Rust paths are under `packages/cli/src`.
 
-1. **Failing test first.** A User API test in `packages/envio-tests` that sets the option in `~configYaml` and asserts what the indexer then does (see the `testing` skill).
+1. **Failing test first.** A User API test in `packages/envio-tests` that sets the option in `~configYaml` and asserts what the indexer then does (see the `testing` skill). The config structs refuse an unknown key, so the test already fails on `main` from outside, before the option does anything: a Rust unit test on the struct is not a substitute.
 2. **`config_parsing/human_config.rs`**: the user-facing structs, one module per ecosystem (`evm`, `fuel`, `svm`). Add the field with its doc comment and `#[schemars(description = ...)]`: that text is the JSON schema and the editor hover. Use `#[serde(skip_serializing_if = "Option::is_none")]` for an optional field. `cli_args/init_config.rs` builds these structs by hand, so the compiler sends you there next.
 3. **`config_parsing/system_config.rs`**: the validated internal form. Carry the field over and reject bad values with an error that names the YAML key. Cross-field checks go in `config_parsing/validation.rs`.
 4. **`config_parsing/public_config.rs`**: the internal JSON the runtime reads. Add the field in camelCase. Omit it when it holds the default (`skip_serializing_if`), so configs that don't use the option keep a byte-identical JSON.
