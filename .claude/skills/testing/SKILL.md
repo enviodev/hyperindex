@@ -38,17 +38,15 @@ pnpm test:cli
 - `scenarios/test_codegen` type-checks the generated code. Its codegen rewrites the tracked `src/Indexer.res` unformatted, which is why the command formats it after.
 - A Rust change needs no manual build: the `vitest` setup in `packages/envio-tests` and the `envio` bin each run `cargo build --lib` first, unless a prebuilt `envio-<platform>` package is installed, as it is in CI.
 - `pnpm lint` takes about a second. The push check runs it, and CI runs it as the step "Lint test inputs" ahead of the tests.
+- A change to fetching or a hot loop is measured with open-indexer-benchmark cases: old `main`, current `main`, the branch.
 
 ## Virtual time
 
 Scenarios run the indexer's timers on a clock only the test moves: nothing the indexer schedules fires until `await indexer.advanceTime(ms)`.
 
 - Answer a chain's first height: `await Scenario.resolveInitialHeight(~source=source(1), ~head=300)`.
-- Name each height call at the step that causes it: `await mock.expectNewHeightCalls(n)`, or `expectNewHeightCallsAtLeast(n)` where jitter decides the count. Once a test names one, an unnamed call fails the run.
-- Wait for queries by naming them: `await mock.expectItemsQueries([...])`. Never `Utils.delay(0)` or a poll.
-- A handler that takes time: `await indexer.delay(ms)` in the handler, `await indexer.advanceTime(ms)` in the test, then assert the exact duration.
-- Off virtual time: `~virtualTime=false` on `Scenario.it` or `Scenario.make`, with a comment above saying why.
-- A wait that really is real time (a database poll, events from the addon's threads): a `// Real time: <why>` comment above it.
+- Name each height call at the step that causes it: `await mock.expectNewHeightCalls(n)`, or `expectNewHeightCallsAtLeast(n)` where jitter decides the count. Wait for queries the same way: `await mock.expectItemsQueries([...])`.
+- The lint refuses the shortcuts, and each message names the replacement: a zero delay or a poll before a mock step, real time in a scenario, a handler that waits with `Utils.delay`, a duration asserted as more than zero.
 - A failure prints the clock's pending timers, its timeline and how far to advance. `ENVIO_TEST_SEED=<seed>` replays a run's jitter.
 
 ## Logs

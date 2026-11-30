@@ -638,6 +638,7 @@ test("a doc naming a path that isn't there", () => {
       "- `pnpm`, not `npm`. Read `.res` modules. See `Scenario.it` and `packages/cli/src/lib.rs:12`.",
       "- Run `cd packages/cli && cargo test --lib config_parsing`, or `pnpm vitest run test/HandlerLogs_test.res.mjs`.",
       "- Prose naming packages/nowhere is not checked, nor is `../outside/the-repo` or `@types/node`.",
+      "- Read `git diff origin/main...HEAD` before anything else.",
       "",
       "```bash",
       "(cd scenarios/test_codegen && pnpm test)   # config.yaml, then ./packages/cli",

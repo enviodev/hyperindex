@@ -4,42 +4,41 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 
 ## Direction
 
-- The runtime is moving from ReScript (`packages/envio/src`) to Rust (`packages/cli/src`). New runtime logic goes in Rust. ReScript changes are bindings, wiring and deletion.
-- The napi boundary (`#[napi]` exports and `Core.addon`) is internal, not a published API. Change both sides for the better shape.
+- The runtime is moving from ReScript (`packages/envio/src`) to Rust (`packages/cli/src`). New runtime logic goes in Rust. ReScript changes are bindings, wiring and deletion. Judge a design against the all-Rust end state.
+- The napi boundary (`#[napi]` exports and `Core.addon`) is internal, not a published API. Change both sides for the better shape, and keep its surface small.
 - No in-place migrations: on a schema or config change the user resyncs from scratch. The one exception is a chain added to config.yaml, which `envio start --chain <id>` adds to an existing schema when it names only that chain (`ResumePlan`). `packages/envio-tests/test/storage/Migration_test.res` states what a restart does with each kind of config change.
-
-## Where things are
-
-- Rust CLI: `packages/cli`, entry `src/lib.rs`, commands `src/commands.rs`.
-- Config pipeline: `human_config.rs` → `system_config.rs` → internal JSON → `codegen/codegen_templates.rs` → `Config.res`.
-- Runtime: `packages/envio`. Its tests: `packages/envio-tests`. `ARCHITECTURE.md` maps the fetching layers and where each piece lives.
-- Scenario projects: `scenarios/`.
-- Edit `packages/cli/templates/` or `packages/envio/`, never the output under `<project>/.envio/`.
-- Read `.res` modules; ignore compiled `.js`.
-
-## Commands
-
-- `pnpm`, not `npm` or `npx`. A fresh checkout needs `pnpm install` once.
-- A Rust change needs no manual build: the tests and the `envio` bin run `cargo build --lib` themselves before they load the addon, unless a prebuilt `envio-<platform>` package is installed, as it is in CI.
-- One test: `cd packages/envio-tests && pnpm rescript && pnpm vitest run -t "name"`. CI runs the full suite; locally run only what the change touches.
 
 ## A change
 
-- Ships with a test that fails without it, driven from outside: real `config.yaml`, `schema.graphql` and handler source. If it can't be reached from outside, say so before fixing.
-- Link the issue above the case: `// https://github.com/enviodev/hyperindex/issues/N`.
-- Name every new metric, env var, exported type, log line and config key in the PR body.
-- Names say what the thing does, spelled out: `entityIdToKey`, not `idKey`.
-- A test checks the whole value with one assert.
-- A comment is for what the code cannot show: a constraint, an invariant, a quirk of something we don't own.
+- Starts with a test that fails on `main`, driven from outside: real `config.yaml`, `schema.graphql` and handler source. If it can't be reached from outside, say so before fixing. Link the issue above the case: `// https://github.com/enviodev/hyperindex/issues/N`.
+- Does one thing, cleanly. Take the smallest fix that fits the architecture, never a workaround around an internal API. When the clean fix is a bigger rewrite, say what it would take and let the maintainer pick.
+- Finishes in one pull request what it makes stale: docs, call sites, this file. An unrelated finding is listed for a later pull request, not built.
+- Fixes the class, not the instance: a bug fix brings the lint or the type that stops the next one. A flaky check is fixed, never re-run.
+- Adds nothing it can avoid. No code for a case something else already rules out: a version mismatch, for one, already forces a resync. Before a new check, config key, cache, log or metric, look for the one to reuse or the code to delete.
+- Leaves nothing behind. Delete the dead code, types and externals it orphans.
+- Names say what the thing does, spelled out: `entityIdToKey`, not `idKey`. Types do the same: a domain type over a bare primitive, invalid states unrepresentable. A new handler API mirrors `onEvent` in names and shape.
+- Text a user reads (an error, CLI help, a log line) uses the user's words, names the next action, and has no em dashes. An AI agent should be able to act on it.
+- A user-visible change updates `packages/envio/index.d.ts` and the user skills under `packages/cli/templates/static/shared/.claude/skills` in the same pull request.
+- A test checks the whole value with one assert. A comment is for what the code cannot show: a constraint, an invariant, a quirk of something we don't own.
+
+## Working with the maintainer
+
+- Decide what is yours and say what you chose, tooling choices included. Ask only what is the maintainer's: a behaviour change, a public name, a default, scope, splitting or folding a pull request. Verify the facts first, and ask with the concrete case and a code example.
+- Open a pull request when asked. Never merge or close one.
+- Once it exists, keep it current without asking: watch CI and fix failures, merge `main` on a conflict, fix the review comments worth fixing and reply on every thread. After each push, update its description and the overview page. Name every new metric, env var, exported type, log line and config key in the description.
+- A plan, in plan mode or asked for in chat, is extremely concise (sacrifice grammar), ends with unresolved questions if any, and finishes by running tests.
+- The maintainer often dictates: read an odd word by sound ("code reddit" is CodeRabbit).
+
+## Where things are
+
+- Rust CLI: `packages/cli`. Runtime: `packages/envio`, with its tests in `packages/envio-tests`. `ARCHITECTURE.md` maps the fetching layers. Setup every contributor needs lives in the repo, not in one person's environment.
+- Edit `packages/cli/templates/` or `packages/envio/`, never the output under `<project>/.envio/`. Read `.res` modules; ignore compiled `.js`.
+- `pnpm`, not `npm` or `npx`. A fresh checkout needs `pnpm install` once. A Rust change needs no manual build: the tests and the `envio` bin run `cargo build --lib` themselves, unless a prebuilt `envio-<platform>` package is installed, as it is in CI.
+- One test: `cd packages/envio-tests && pnpm rescript && pnpm vitest run -t "name"`. CI runs the full suite; locally run only what the change touches, and format only the files you changed.
 
 ## Skills
 
-- `testing`: the three test rungs, virtual time, captured logs.
+- `prod-ready`: the final pass on a change. Review, verify from outside, update the pull request, build the overview page.
+- `testing`: the three test rungs, the commands, virtual time, captured logs.
 - `config-option`: adding or changing a `config.yaml` option end to end.
-- `planted-bugs`: proving a test suite catches what it claims.
-
-## Plan mode
-
-- Make the plan extremely concise. Sacrifice grammar for the sake of concision.
-- End each plan with unresolved questions, if any.
-- Finish every plan by running tests.
+- `handover`: a plan a fresh session can implement.

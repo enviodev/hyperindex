@@ -10,8 +10,8 @@ const sourceExtension =
 
 // A word is taken for a repo path when it is made of path characters and has a
 // directory or a source extension. A placeholder (`<project>/.envio/`), a
-// glob, a URL, an endpoint (`/metrics`), a scoped package name or a path out
-// of the repo (`../elsewhere`) is not one.
+// glob, a URL, an endpoint (`/metrics`), a scoped package name, a path out of
+// the repo (`../elsewhere`) or a git range (`origin/main...HEAD`) is not one.
 const pathNamedBy = (word: string): string | null => {
   const candidate = word
     .replace(/^\(|[,;)]+$/g, "")
@@ -19,7 +19,7 @@ const pathNamedBy = (word: string): string | null => {
     .replace(/^\.\//, "")
     // A compiled module is named for its source, which is the tracked file.
     .replace(/(?<=\.res)\.m?js$/, "");
-  if (!/^[\w.-][\w.\-/]*$/.test(candidate) || candidate.startsWith("..")) return null;
+  if (!/^[\w.-][\w.\-/]*$/.test(candidate) || candidate.includes("..")) return null;
   return candidate.includes("/") || sourceExtension.test(candidate) ? candidate.replace(/\/$/, "") : null;
 };
 
