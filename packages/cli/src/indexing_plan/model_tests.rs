@@ -17,21 +17,38 @@ const STATIC_PAIR: &str = "0x1000000000000000000000000000000000000001";
 
 #[derive(Clone, Debug)]
 enum Op {
-    Tick { ahead: i64, small_budget: bool },
-    Complete { pick: usize, reach_per_mille: u32 },
-    Register { count: u8, above_ready: i64 },
-    Rollback { below_ready: i64 },
-    Height { by: i64 },
-    Abandon { pick: usize },
+    Tick {
+        ahead: i64,
+        small_budget: bool,
+    },
+    Complete {
+        pick: usize,
+        reach_per_mille: u32,
+        source: usize,
+    },
+    Register {
+        count: u8,
+        above_ready: i64,
+        pool: bool,
+    },
+    Rollback {
+        below_ready: i64,
+    },
+    Height {
+        by: i64,
+    },
+    Abandon {
+        pick: usize,
+    },
 }
 
 fn op() -> impl Strategy<Value = Op> {
     prop_oneof![
         5 => (0i64..3000, any::<bool>()).prop_map(|(ahead, small_budget)| Op::Tick { ahead, small_budget }),
-        6 => (any::<usize>(), 0u32..=1000).prop_map(|(pick, reach_per_mille)| Op::Complete { pick, reach_per_mille }),
-        3 => (1u8..5, 0i64..400).prop_map(|(count, above_ready)| Op::Register { count, above_ready }),
+        6 => (any::<usize>(), 0u32..=1000, 0usize..2).prop_map(|(pick, reach_per_mille, source)| Op::Complete { pick, reach_per_mille, source }),
+        3 => (1u8..5, 0i64..400, any::<bool>()).prop_map(|(count, above_ready, pool)| Op::Register { count, above_ready, pool }),
         1 => (-60i64..40).prop_map(|below_ready| Op::Rollback { below_ready }),
-        2 => (1i64..400).prop_map(|by| Op::Height { by }),
+        2 => prop_oneof![1i64..400, 1000i64..6000].prop_map(|by| Op::Height { by }),
         1 => any::<usize>().prop_map(|pick| Op::Abandon { pick }),
     ]
 }
@@ -42,32 +59,54 @@ struct InFlight {
     from: i64,
     to: Option<i64>,
     addresses: Vec<String>,
-    address_free_pairs: Vec<String>,
+    address_free: Vec<String>,
+}
+
+struct Registered {
+    address: String,
+    contract: &'static str,
+    start: i64,
 }
 
 struct Model {
     plan: ChainPlan,
-    /// (address, first block it must be fetched from).
-    addresses: Vec<(String, i64)>,
+    addresses: Vec<Registered>,
+    /// The block past which Pool's addresses are not fetched.
+    pool_end: Option<i64>,
     asked: HashMap<String, Vec<(i64, i64)>>,
     in_flight: Vec<InFlight>,
     next_address: u64,
 }
 
-fn plan(threshold: Option<u32>, max_group_size: usize, progress: i64) -> ChainPlan {
-    let store = evm_store(&[("Factory", &[]), ("Pair", &[STATIC_PAIR])]);
+struct Setup {
+    threshold: Option<u32>,
+    max_group_size: usize,
+    progress: i64,
+    block_lag: i64,
+    pool_end: Option<i64>,
+}
+
+fn plan(setup: &Setup) -> ChainPlan {
+    let store = if let Some(end) = setup.pool_end {
+        crate::address_store::test_support::evm_store_ending(
+            &[("Factory", &[]), ("Pair", &[STATIC_PAIR]), ("Pool", &[])],
+            &[("Pool", end)],
+        )
+    } else {
+        evm_store(&[("Factory", &[]), ("Pair", &[STATIC_PAIR]), ("Pool", &[])])
+    };
     let config = ChainConfig {
         chain_id: 1,
         start_block: 1,
         initial_end_block: None,
-        initial_block_lag: 0,
+        initial_block_lag: setup.block_lag,
         block_throttle: 0,
         initial_known_height: 1000,
-        progress_block_number: progress,
+        progress_block_number: setup.progress,
         max_reorg_depth: 200,
         should_rollback_on_reorg: true,
-        max_group_size,
-        address_free_threshold: threshold,
+        max_group_size: setup.max_group_size,
+        address_free_threshold: setup.threshold,
         has_generated_block_handlers: false,
         blocks_apart: false,
         events: vec![
@@ -83,10 +122,16 @@ fn plan(threshold: Option<u32>, max_group_size: usize, progress: i64) -> ChainPl
                 depends_on_addresses: true,
                 start_block: None,
             },
+            EventRegistration {
+                index: 2,
+                contract: 2,
+                depends_on_addresses: true,
+                start_block: None,
+            },
         ],
         blocks: vec![],
         transactions: vec![],
-        contract_end_blocks: vec![None, None],
+        contract_end_blocks: vec![None, None, setup.pool_end],
         is_resumed: false,
     };
     let buffer = ChainBuffer::make(
@@ -123,23 +168,29 @@ impl Model {
         };
         for (slot, generation) in started {
             let handle = super::request_handle(&self.plan, slot, generation);
-            let address_free_pairs = if handle.address_free_contracts.iter().any(|c| c == "Pair") {
-                self.addresses.iter().map(|(a, _)| a.clone()).collect()
-            } else {
-                Vec::new()
-            };
+            let address_free = self
+                .addresses
+                .iter()
+                .filter(|registered| {
+                    handle
+                        .address_free_contracts
+                        .iter()
+                        .any(|contract| contract == registered.contract)
+                })
+                .map(|registered| registered.address.clone())
+                .collect();
             self.in_flight.push(InFlight {
                 slot,
                 generation,
                 from: handle.from_block,
                 to: handle.to_block,
                 addresses: handle.address_set.addresses(),
-                address_free_pairs,
+                address_free,
             });
         }
     }
 
-    fn complete(&mut self, index: usize, reach_per_mille: u32) {
+    fn complete(&mut self, index: usize, reach_per_mille: u32, source: usize) {
         let request = self.in_flight.swap_remove(index);
         let ceiling = request
             .to
@@ -154,11 +205,15 @@ impl Model {
             request.generation,
             &page,
             latest,
-            0,
+            source,
             known_height,
         );
-        assert!(completion.is_some(), "a request the model holds is out");
-        for address in request.addresses.iter().chain(&request.address_free_pairs) {
+        // Falling far behind the head drops every request out, as a rollback
+        // does; an answer to one of them moves nothing.
+        if completion.is_none() {
+            return;
+        }
+        for address in request.addresses.iter().chain(&request.address_free) {
             self.asked
                 .entry(address.to_lowercase())
                 .or_default()
@@ -168,7 +223,12 @@ impl Model {
 
     fn missing(&self) -> Option<String> {
         let ready = self.plan.ready_through_block();
-        for (address, start) in &self.addresses {
+        for registered in &self.addresses {
+            let Registered { address, start, .. } = registered;
+            let until = match (registered.contract, self.pool_end) {
+                ("Pool", Some(end)) => ready.min(end),
+                _ => ready,
+            };
             let mut ranges = self
                 .asked
                 .get(&address.to_lowercase())
@@ -182,7 +242,7 @@ impl Model {
                 }
                 next = next.max(to + 1);
             }
-            if next <= ready {
+            if next <= until {
                 return Some(format!(
                     "{address} registered from {start} was never asked for block {next}, yet the chain is ready through {ready}"
                 ));
@@ -203,12 +263,18 @@ impl Model {
             Op::Complete {
                 pick,
                 reach_per_mille,
+                source,
             } => {
                 if !self.in_flight.is_empty() {
-                    self.complete(pick % self.in_flight.len(), reach_per_mille);
+                    self.complete(pick % self.in_flight.len(), reach_per_mille, source);
                 }
             }
-            Op::Register { count, above_ready } => {
+            Op::Register {
+                count,
+                above_ready,
+                pool,
+            } => {
+                let contract = if pool { "Pool" } else { "Pair" };
                 let block = (self.plan.ready_through_block() + 1 + above_ready)
                     .min(self.plan.known_height)
                     .max(1);
@@ -221,10 +287,14 @@ impl Model {
                     let address = format!("0x2{:039x}", self.next_address);
                     registrations.push(AddressRegistration {
                         address: address.clone(),
-                        contract_name: "Pair".to_string(),
+                        contract_name: contract.to_string(),
                         registration_block: block,
                     });
-                    self.addresses.push((address, block));
+                    self.addresses.push(Registered {
+                        address,
+                        contract,
+                        start: block,
+                    });
                 }
                 self.plan.register(registrations).unwrap();
             }
@@ -235,8 +305,9 @@ impl Model {
                 );
                 self.plan.rollback(target);
                 self.in_flight.clear();
-                self.addresses
-                    .retain(|(address, start)| *start <= target || address == STATIC_PAIR);
+                self.addresses.retain(|registered| {
+                    registered.start <= target || registered.address == STATIC_PAIR
+                });
                 for ranges in self.asked.values_mut() {
                     ranges.retain_mut(|(from, to)| {
                         *to = (*to).min(target);
@@ -267,10 +338,18 @@ proptest! {
         threshold in prop_oneof![Just(None), Just(Some(6u32))],
         max_group_size in prop_oneof![Just(3usize), Just(5000usize)],
         progress in prop_oneof![Just(0i64), Just(700i64), Just(950i64)],
+        block_lag in prop_oneof![Just(0i64), Just(5i64)],
+        pool_end in prop_oneof![Just(None), Just(Some(1100i64))],
     ) {
+        let setup = Setup { threshold, max_group_size, progress, block_lag, pool_end };
         let mut model = Model {
-            plan: plan(threshold, max_group_size, progress),
-            addresses: vec![(STATIC_PAIR.to_string(), progress + 1)],
+            plan: plan(&setup),
+            addresses: vec![Registered {
+                address: STATIC_PAIR.to_string(),
+                contract: "Pair",
+                start: progress + 1,
+            }],
+            pool_end,
             asked: HashMap::new(),
             in_flight: Vec::new(),
             next_address: 0,
@@ -284,15 +363,16 @@ proptest! {
                 prop_assert!(false, "after step {step} ({op:?}): {missing}");
             }
         }
-        // Liveness: with every request answered in full, the chain reaches the head.
-        let head = model.plan.known_height;
+        // Liveness: with every request answered in full, the chain reaches the
+        // head it may fetch.
+        let head = model.plan.known_height - block_lag;
         for _ in 0..3000 {
             model.tick(head, 1_000_000.);
             if model.in_flight.is_empty() {
                 break;
             }
             while !model.in_flight.is_empty() {
-                model.complete(0, 1000);
+                model.complete(0, 1000, 0);
             }
         }
         prop_assert!(model.in_flight.is_empty(), "requests still going after 3000 rounds");

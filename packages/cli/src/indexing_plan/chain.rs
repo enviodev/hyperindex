@@ -20,6 +20,11 @@ pub(crate) const TOO_FAR_BLOCK_RANGE: i64 = 20_000;
 /// back into a range a need is still backfilling.
 pub(crate) const HEAD_DISTANCE: i64 = 200;
 
+/// How far behind the head a chain in head mode falls before it lays its needs
+/// out again as a restart would. Far enough that a slow batch at the head
+/// doesn't flip it back and forth.
+pub(crate) const FELL_BEHIND_DISTANCE: i64 = 10 * HEAD_DISTANCE;
+
 pub(crate) struct EventRegistration {
     pub index: u32,
     pub contract: u32,
@@ -215,6 +220,10 @@ pub enum Notice {
     },
     WentAddressFreeNearHead {
         contract_names: Vec<String>,
+    },
+    FellBehindHead {
+        ready_through_block: i64,
+        known_height: i64,
     },
     SkippedInvalidAddress {
         contract_name: String,
@@ -768,7 +777,47 @@ impl ChainPlan {
         }
         self.known_height = known_height;
         self.reclaim_finished_catch_ups();
-        self.enter_head_mode_when_near()
+        let mut notices = self.leave_head_mode_when_far();
+        notices.extend(self.enter_head_mode_when_near());
+        notices
+    }
+
+    /// Head mode reads every need in one stream and dynamic contracts without
+    /// their addresses, which is right for a few blocks and wrong for a long
+    /// gap. A chain that falls that far behind starts over from its ready
+    /// frontier, laid out as a restart there would lay it out.
+    fn leave_head_mode_when_far(&mut self) -> Vec<Notice> {
+        if !self.head_mode {
+            return Vec::new();
+        }
+        let ready_through_block = self.ready_through_block();
+        if self.head_fetch_target() - ready_through_block <= FELL_BEHIND_DISTANCE {
+            return Vec::new();
+        }
+        self.requests.drop_all();
+        let contract_count = self.dynamic.len();
+        self.needs = Needs::default();
+        self.groups = Groups::default();
+        self.dynamic = vec![false; contract_count];
+        self.address_free = vec![false; contract_count];
+        self.open_group = vec![None; contract_count];
+        self.address_free_need = vec![None; contract_count];
+        self.pending_joins.clear();
+        self.replaced.clear();
+        self.finished_catch_ups.clear();
+        self.head_mode = false;
+        self.head_learned = Learned::default();
+        self.config.progress_block_number = ready_through_block;
+        self.config.is_resumed = true;
+        let mut notices = vec![Notice::FellBehindHead {
+            ready_through_block,
+            known_height: self.known_height,
+        }];
+        notices.extend(
+            self.lay_out()
+                .expect("a chain laid out once lays out again"),
+        );
+        notices
     }
 
     /// A finished catch-up below the reorg window is done for good: no
@@ -1510,6 +1559,70 @@ impl ChainPlan {
         }
         self.backlog.retain(|&block| block <= target_block);
         rolled_back
+    }
+
+    /// The chain's tables as data, for an operator looking at a chain that
+    /// stopped moving and for tests.
+    pub fn describe(&self) -> serde_json::Value {
+        let what = |need: usize| match &self.needs.what[need] {
+            What::Logs {
+                registrations,
+                addresses,
+            } => {
+                let addresses = match addresses {
+                    Addresses::Group(group) => serde_json::json!({
+                        "group": group,
+                        "addressCount": self.groups.ids[*group as usize].len(),
+                    }),
+                    Addresses::List(ids) => serde_json::json!({ "listOf": ids.len() }),
+                    Addresses::Free => serde_json::json!("free"),
+                };
+                serde_json::json!({ "logs": registrations, "addresses": addresses })
+            }
+            What::Blocks => serde_json::json!("blocks"),
+            What::Transactions => serde_json::json!("transactions"),
+        };
+        let needs: Vec<serde_json::Value> = (0..self.needs.len() as usize)
+            .filter(|&need| self.needs.live[need])
+            .map(|need| {
+                let coverage = &self.needs.coverage[need];
+                serde_json::json!({
+                    "need": need,
+                    "what": what(need),
+                    "floor": self.needs.floor[need],
+                    "toBlock": self.needs.to_block[need],
+                    "coveredThrough": coverage.covered_through,
+                    "aheadRanges": coverage.ahead,
+                    "density": self.needs.learned[need].density,
+                    "finished": self.needs.is_finished(need as u32),
+                })
+            })
+            .collect();
+        let requests: Vec<serde_json::Value> = self
+            .requests
+            .in_flight()
+            .map(|request| {
+                serde_json::json!({
+                    "needs": request.needs,
+                    "fromBlock": request.from_block,
+                    "toBlock": request.to_block,
+                    "itemsEstimate": request.items_estimate,
+                    "chunk": request.chunk,
+                    "head": request.head,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "chainId": self.config.chain_id,
+            "knownHeight": self.known_height,
+            "readyThroughBlock": self.ready_through_block(),
+            "headMode": self.head_mode,
+            "needs": needs,
+            "requests": requests,
+            "pendingJoins": self.pending_joins.len(),
+            "contractRegisterBacklog": self.backlog.len(),
+            "firstBacklogBlock": self.backlog.first(),
+        })
     }
 
     /// What must hold after every operation on the plan.

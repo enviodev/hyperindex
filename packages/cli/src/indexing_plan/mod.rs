@@ -625,6 +625,11 @@ impl IndexingPlan {
     }
 
     #[napi]
+    pub fn describe(&self, chain_id: i64) -> napi::Result<serde_json::Value> {
+        Ok(self.chain(chain_id)?.describe())
+    }
+
+    #[napi]
     pub fn has_contract_register_backlog(&self, chain_id: i64) -> napi::Result<bool> {
         Ok(self.chain(chain_id)?.has_backlog())
     }
