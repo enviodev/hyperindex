@@ -70,6 +70,9 @@ struct State {
     seed: u32,
     random_state: u32,
     timeline: Vec<String>,
+    /// Rust sleeps waiting on a timer of this clock: until the test advances
+    /// time, nothing wakes them.
+    parked_sleeps: u32,
 }
 
 fn format_ms(ms: f64) -> String {
@@ -100,6 +103,9 @@ impl State {
     fn clear(&mut self, id: u32) {
         if let Some(position) = self.timers.iter().position(|timer| timer.id == id) {
             let timer = self.timers.remove(position);
+            if let Owner::Rust(Some(_)) = timer.owner {
+                self.parked_sleeps -= 1;
+            }
             self.record(format!("cleared {}", timer.label));
         }
     }
@@ -134,6 +140,7 @@ impl VirtualClock {
                 seed,
                 random_state: seed,
                 timeline: Vec::new(),
+                parked_sleeps: 0,
             })),
         }
     }
@@ -168,6 +175,9 @@ impl VirtualClock {
             let mut state = self.state();
             let position = state.next_due(until)?;
             let timer = state.timers.remove(position);
+            if let Owner::Rust(Some(_)) = timer.owner {
+                state.parked_sleeps -= 1;
+            }
             state.now = timer.due;
             state.record(format!("fired {}", timer.label));
             timer
@@ -190,6 +200,10 @@ impl VirtualClock {
 
     pub fn note(&self, event: String) {
         self.state().record(event);
+    }
+
+    pub fn parked_sleeps(&self) -> u32 {
+        self.state().parked_sleeps
     }
 
     pub fn describe(&self) -> String {
@@ -280,7 +294,11 @@ impl Future for VirtualSleep {
             // Off the queue means fired: a sleep is only cleared by dropping it.
             None => Poll::Ready(()),
             Some(timer) => {
+                let newly_parked = matches!(timer.owner, Owner::Rust(None));
                 timer.owner = Owner::Rust(Some(cx.waker().clone()));
+                if newly_parked {
+                    state.parked_sleeps += 1;
+                }
                 Poll::Pending
             }
         }
@@ -359,6 +377,21 @@ impl VirtualClockHandle {
     #[napi]
     pub fn describe(&self) -> String {
         self.clock.describe()
+    }
+
+    /// Rust sleeps parked on this clock's timers.
+    #[napi(getter)]
+    pub fn parked_sleeps(&self) -> u32 {
+        self.clock.parked_sleeps()
+    }
+
+    /// Sleeps in Rust on this clock, then answers the time: what a test checks
+    /// Rust code waiting on virtual time against.
+    #[napi]
+    pub async fn sleep_in_rust(&self, label: String, millis: u32) -> f64 {
+        let clock = self.clock.clone();
+        clock.sleep(&label, u64::from(millis)).await;
+        clock.now_ms()
     }
 }
 
