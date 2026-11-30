@@ -27,8 +27,9 @@ git worktree add --detach ../hyperindex-planted HEAD && cd ../hyperindex-planted
 ```
 
   Its first test run builds the addon from scratch, about five minutes. A bug no input from outside can tell from correct code is a finding to report, not a test to write.
+- Then try to break it from outside with inputs next to the tested ones: another ecosystem, the other spelling, the empty case, through a scratch test or the real `envio` on a throwaway project. What breaks is a finding: fix it when this change caused it, list it when it didn't.
 - A change to fetching or to a hot loop is measured, not argued: open-indexer-benchmark cases on old `main`, current `main` and the branch, several runs each, because a HyperSync source is not deterministic. Reset storage before each run you compare (`envio local db-migrate setup`): `envio start` resumes an existing schema.
-- Locally run only the tests the change touches. The full suite is CI's: wait until it is green on the head commit.
+- Locally run the test files the change touches, each whole. The full suite is CI's: wait until it is green on the head commit.
 
 ## 3. Bring the pull request up to date
 

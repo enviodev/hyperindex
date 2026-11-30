@@ -10,7 +10,7 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 
 ## A change
 
-- Starts with a test that fails on `main`, driven from outside: real `config.yaml`, `schema.graphql` and handler source. If it can't be reached from outside, say so before fixing. Link the issue above the case: `// https://github.com/enviodev/hyperindex/issues/N`.
+- Starts with a test that fails on `main`, driven from outside: real `config.yaml`, `schema.graphql` and handler source. Write it, run it and watch it fail before the first source edit. If it can't be reached from outside, say so before fixing. Link the issue above the case: `// https://github.com/enviodev/hyperindex/issues/N`.
 - Does one thing, cleanly. Take the smallest fix that fits the architecture, never a workaround around an internal API. When the clean fix is a bigger rewrite, say what it would take and let the maintainer pick.
 - Finishes in one pull request what it makes stale: docs, call sites, this file. An unrelated finding is listed for a later pull request, not built.
 - Fixes the class, not the instance: a bug fix brings the lint or the type that stops the next one. A flaky check is fixed, never re-run.
@@ -23,7 +23,7 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 
 ## Working with the maintainer
 
-- Decide what is yours and say what you chose, tooling choices included. Ask only what is the maintainer's: a behaviour change, a public name, a default, scope, splitting or folding a pull request. Verify the facts first, and ask with the concrete case and a code example.
+- Decide what is yours and say what you chose, tooling choices included. Ask only what is the maintainer's: a behaviour change, a public name, a default, scope, splitting or folding a pull request. Verify the facts first, and ask with the concrete case and a code example. A question doesn't stop the work: go on with your recommendation and ask with the result.
 - Open a pull request when asked. Never merge or close one.
 - Once it exists, keep it current without asking: watch CI and fix failures, merge `main` on a conflict, fix the review comments worth fixing and reply on every thread. After each push, update its description and the overview page. Name every new metric, env var, exported type, log line and config key in the description.
 - A plan, in plan mode or asked for in chat, is extremely concise (sacrifice grammar), ends with unresolved questions if any, and finishes by running tests.
@@ -33,6 +33,7 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 
 - Rust CLI: `packages/cli`. Runtime: `packages/envio`, with its tests in `packages/envio-tests`. `ARCHITECTURE.md` maps the fetching layers. Setup every contributor needs lives in the repo, not in one person's environment.
 - Edit `packages/cli/templates/` or `packages/envio/`, never the output under `<project>/.envio/`. Read `.res` modules; ignore compiled `.js`.
+- Change `.res` and Rust with the Edit tool, never `sed` or a script: a scripted replace changes lines you never read.
 - `pnpm`, not `npm` or `npx`. A fresh checkout needs `pnpm install` once. A Rust change needs no manual build: the tests and the `envio` bin run `cargo build --lib` themselves, unless a prebuilt `envio-<platform>` package is installed, as it is in CI.
 - One test: `cd packages/envio-tests && pnpm rescript && pnpm vitest run -t "name"`. CI runs the full suite; locally run only what the change touches, and format only the files you changed.
 
