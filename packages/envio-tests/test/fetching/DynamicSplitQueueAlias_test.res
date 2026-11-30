@@ -229,10 +229,8 @@ describe("Dynamic registration next to a mixed-contract group", () => {
         respondTo(~address=gravatarAddress->Address.toString, ~fromBlock=140_001, ~toBlock=199_800),
       ])
       await indexer.waitUntilIdle()
-      await sourceMock.expectItemsQueries([
-        respondTo(~address=registeredNftFactory, ~fromBlock=99_801, ~toBlock=199_800),
-      ])
-      await indexer.waitUntilIdle()
+      // Level at 99,800, the two dynamic groups go on in one request.
+      await sourceMock.respondUpTo(199_800)
       await indexer.getBatchWritePromise()
 
       t.expect((afterRegistration, processed->Array.toSorted(String.compare))).toEqual((
