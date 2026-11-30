@@ -35,7 +35,7 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 - Edit `packages/cli/templates/` or `packages/envio/`, never the output under `<project>/.envio/`. Read `.res` modules; ignore compiled `.js`.
 - Change `.res` and Rust with the Edit tool, never `sed` or a script: a scripted replace changes lines you never read.
 - `pnpm`, not `npm` or `npx`. A fresh checkout needs `pnpm install` once. A Rust change needs no manual build: the tests and the `envio` bin run `cargo build --lib` themselves, unless a prebuilt `envio-<platform>` package is installed, as it is in CI.
-- One test: `cd packages/envio-tests && pnpm rescript && pnpm vitest run -t "name"`. CI runs the full suite; locally run only what the change touches, and format only the files you changed.
+- One test: `cd packages/envio-tests && pnpm rescript && pnpm vitest run test/<area>/<Name>_test.res.mjs -t "name"`. Name the file: `-t` alone imports every test file, minutes against seconds. CI runs the full suite; locally run only what the change touches, and format only the files you changed.
 
 ## Skills
 

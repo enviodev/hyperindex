@@ -22,9 +22,9 @@ Tests live in `packages/envio-tests/test/<area>/` by what they exercise: `source
 
 ```bash
 # from packages/envio-tests
-pnpm rescript && pnpm vitest run -t "test name"
 pnpm rescript && pnpm vitest run test/sources/NewBlockWait_test.res.mjs
-ENVIO_TEST_STORAGE=clickhouse pnpm vitest run -t "test name"   # or `both`; Postgres is the default
+pnpm rescript && pnpm vitest run test/sources/NewBlockWait_test.res.mjs -t "test name"
+ENVIO_TEST_STORAGE=clickhouse pnpm vitest run test/sources/NewBlockWait_test.res.mjs   # or `both`; Postgres is the default
 pnpm lint
 ```
 
@@ -35,6 +35,7 @@ pnpm lint
 pnpm test:cli
 ```
 
+- Always name the test file. `-t` alone imports all of them before it filters: over three minutes against two seconds.
 - `scenarios/test_codegen` type-checks the generated code. Its codegen rewrites the tracked `src/Indexer.res` unformatted, which is why the command formats it after.
 - A Rust change needs no manual build: the `vitest` setup in `packages/envio-tests` and the `envio` bin each run `cargo build --lib` first, unless a prebuilt `envio-<platform>` package is installed, as it is in CI.
 - `pnpm lint` takes about a second. The push check runs it, and CI runs it as the step "Lint test inputs" ahead of the tests.
