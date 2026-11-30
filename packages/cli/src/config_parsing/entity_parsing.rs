@@ -825,7 +825,9 @@ impl LiteralKind {
                     precise: true,
                 },
                 Value::String(digits),
-            ) if is_decimal_number(digits, *integer) => Some(IndexLiteral::Number(digits.clone())),
+            ) if is_decimal_number(digits, *integer) => {
+                Some(IndexLiteral::Number(canonical_number(digits)))
+            }
             (Self::Text | Self::Named, Value::String(value)) => {
                 Some(IndexLiteral::Text(value.clone()))
             }
@@ -844,6 +846,28 @@ fn is_decimal_number(text: &str, integer: bool) -> bool {
         None => digits(unsigned),
         Some((whole, fraction)) => !integer && digits(whole) && digits(fraction),
     }
+}
+
+/// `007.50` and `7.5` are one number, so they have to be one index: the
+/// spelling is part of what an index is known by.
+fn canonical_number(text: &str) -> String {
+    let (negative, unsigned) = match text.strip_prefix('-') {
+        Some(unsigned) => (true, unsigned),
+        None => (false, text),
+    };
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let whole = whole.trim_start_matches('0');
+    let fraction = fraction.trim_end_matches('0');
+    let mut number = String::new();
+    if negative && !(whole.is_empty() && fraction.is_empty()) {
+        number.push('-');
+    }
+    number.push_str(if whole.is_empty() { "0" } else { whole });
+    if !fraction.is_empty() {
+        number.push('.');
+        number.push_str(fraction);
+    }
+    number
 }
 
 /// The rows a partial index is restricted to. Conditions and the values of an
@@ -901,6 +925,21 @@ fn resolve_filter(
                     &format!("Use `{name}: {{ _eq: true }}` or `{name}: {{ _eq: false }}`."),
                 ));
             }
+            if written
+                .values
+                .iter()
+                .any(|value| matches!(value, Value::String(text) if text.contains('\0')))
+            {
+                return Err(directive_error(
+                    resolver.entity,
+                    INDEX_DIRECTIVE,
+                    &format!(
+                        "`{name}` is compared to text holding a zero byte, which Postgres text \
+                         never holds"
+                    ),
+                    "Drop the zero byte from the value.",
+                ));
+            }
             let mut values = written
                 .values
                 .iter()
@@ -919,9 +958,14 @@ fn resolve_filter(
                 .collect::<anyhow::Result<Vec<_>>>()?;
             values.sort();
             values.dedup();
+            // A list of one value restricts to the rows equal to it.
+            let operator = match (written.operator, values.len()) {
+                (IndexOperator::In, 1) => IndexOperator::Eq,
+                (operator, _) => operator,
+            };
             Ok(IndexCondition {
                 column: resolved.column,
-                operator: written.operator,
+                operator,
                 values,
             })
         })
@@ -1361,7 +1405,14 @@ fn parse_index_directive_where(
     const SHAPE: &str =
         "`where` should be an object of fields, each with the operators it is compared by, \
          e.g. `where: { isActive: { _eq: true } }`.";
-    let fields = match directive.arguments.iter().find(|(key, _)| key == "where") {
+    let mut given = directive.arguments.iter().filter(|(key, _)| key == "where");
+    let first = given.next();
+    if given.next().is_some() {
+        return Err(anyhow!(
+            "`where` is given twice. Put every condition in one `where`."
+        ));
+    }
+    let fields = match first {
         None => return Ok(None),
         Some((_, Value::Object(fields))) => fields,
         Some(_) => return Err(anyhow!(SHAPE)),

@@ -282,6 +282,9 @@ pub struct Entry {
     pub is_partial: bool,
     pub is_expression: bool,
     pub predicate: Option<String>,
+    /// The index and table this one was cascaded from, when Postgres built it
+    /// as a partition's share of an index on the partitioned parent.
+    pub cascaded_from: Option<(String, String)>,
 }
 
 fn columns_text(columns: &[IndexColumn]) -> String {
@@ -297,11 +300,24 @@ impl Entry {
     /// `= ANY (ARRAY[...])`, casts added), so its text can't be compared with
     /// the one the index was created with. The name can: it carries a hash of
     /// the whole identity, predicate included, so a partial index under a
-    /// definition's name was built for that predicate.
+    /// definition's name was built for that predicate. A partition's share of
+    /// an index on its parent is named by Postgres instead, and is known by
+    /// the parent index it was cascaded from.
     fn is_restricted_as(&self, definition: &IndexDefinition) -> bool {
         match &definition.predicate {
             None => !self.is_partial,
-            Some(_) => self.is_partial && self.name == definition.name(),
+            Some(_) => {
+                self.is_partial
+                    && (self.name == definition.name()
+                        || self.cascaded_from.as_ref().is_some_and(|(index, table)| {
+                            *index
+                                == IndexDefinition {
+                                    table_name: table.clone(),
+                                    ..definition.clone()
+                                }
+                                .name()
+                        }))
+            }
         }
     }
 
@@ -575,7 +591,9 @@ fn catalog_query(by_name: bool) -> String {
   coalesce(
     array_agg(a.attname::text ORDER BY a.attname) FILTER (WHERE k.ord > ix.indnkeyatts),
     '{{}}'
-  )
+  ),
+  pi.relname::text,
+  pt.relname::text
 FROM pg_index ix
 JOIN pg_class i ON i.oid = ix.indexrelid
 JOIN pg_class t ON t.oid = ix.indrelid
@@ -583,9 +601,14 @@ JOIN pg_namespace n ON n.oid = t.relnamespace
 JOIN pg_am am ON am.oid = i.relam
 JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) ON true
 LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+LEFT JOIN pg_inherits inh ON inh.inhrelid = ix.indexrelid
+LEFT JOIN pg_index pix ON pix.indexrelid = inh.inhparent
+LEFT JOIN pg_class pi ON pi.oid = pix.indexrelid
+LEFT JOIN pg_class pt ON pt.oid = pix.indrelid
 WHERE n.nspname = $1{}
 GROUP BY t.relname, i.relname, am.amname, ix.indisvalid, ix.indisready,
-         ix.indisunique, ix.indpred, ix.indrelid, ix.indexrelid, (ix.indexprs IS NOT NULL);",
+         ix.indisunique, ix.indpred, ix.indrelid, ix.indexrelid, (ix.indexprs IS NOT NULL),
+         pi.relname, pt.relname;",
         if by_name { " AND i.relname = $2" } else { "" }
     )
 }
@@ -602,6 +625,9 @@ fn entry_from_row(row: &Row) -> Result<Entry> {
         is_partial: row.try_get(5)?,
         is_expression: row.try_get(6)?,
         predicate: row.try_get(7)?,
+        cascaded_from: row
+            .try_get::<_, Option<String>>(11)?
+            .zip(row.try_get::<_, Option<String>>(12)?),
         include: row.try_get(10)?,
         columns: names
             .into_iter()
@@ -969,6 +995,7 @@ mod tests {
             is_partial: false,
             is_expression: false,
             predicate: None,
+            cascaded_from: None,
         }
     }
 

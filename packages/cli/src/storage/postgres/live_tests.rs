@@ -1207,6 +1207,77 @@ type Tx {index} {{
     );
 }
 
+/// A per-chain entity's partial index declared on the parent reaches each
+/// partition under a name Postgres picks, so a run driving one chain can only
+/// know its partition's share by the parent index it came from. Without that
+/// it builds the same index again beside it.
+#[tokio::test]
+#[ignore = "needs a Postgres server"]
+async fn a_partial_index_cascaded_to_a_partition_is_recognised_there() {
+    use super::index_definition::{IndexColumn, IndexDefinition, BTREE};
+    use super::indexes::{Coverage, Db};
+    use crate::storage::schema::Direction;
+
+    let schema = "live_partial_index_partition";
+    let client = client();
+    client
+        .batch(&format!(
+            "DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}; \
+             CREATE TABLE {schema}.\"Tx\" (id text, \"chainId\" int, note text, \"isExecuted\" \
+             boolean) PARTITION BY LIST (\"chainId\"); \
+             CREATE TABLE {schema}.\"Tx$1\" PARTITION OF {schema}.\"Tx\" FOR VALUES IN (1)"
+        ))
+        .await
+        .unwrap();
+    let on = |table: &str, predicate: &str| IndexDefinition {
+        table_name: table.to_string(),
+        columns: vec![IndexColumn {
+            name: "note".to_string(),
+            direction: Direction::Asc,
+        }],
+        include: Vec::new(),
+        predicate: Some(predicate.to_string()),
+        method: BTREE.to_string(),
+    };
+    client
+        .batch(&on("Tx", "\"isExecuted\" = true").create_query(schema))
+        .await
+        .unwrap();
+    client
+        .batch(&format!(
+            "CREATE TABLE {schema}.\"Tx$10\" PARTITION OF {schema}.\"Tx\" FOR VALUES IN (10)"
+        ))
+        .await
+        .unwrap();
+
+    let entries = Db::read(&client, schema, None).await.unwrap();
+    client
+        .batch(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+    let reasons = ["Tx$1", "Tx$10"].map(|table| {
+        let cascaded = entries
+            .iter()
+            .find(|entry| entry.table_name == table)
+            .unwrap();
+        (
+            cascaded.name == on(table, "\"isExecuted\" = true").name(),
+            cascaded.reject_reason(&on(table, "\"isExecuted\" = true"), Coverage::Exact),
+            cascaded.reject_reason(&on(table, "\"isExecuted\" = false"), Coverage::Exact),
+        )
+    });
+
+    let other = Some(
+        "it is partial (WHERE \"isExecuted\" = true), and nothing says those are the rows of the \
+         declared WHERE \"isExecuted\" = false"
+            .to_string(),
+    );
+    assert_eq!(
+        reasons,
+        [(false, None, other.clone()), (false, None, other)]
+    );
+}
+
 /// A reset drops the schema's enum types with it, and the recreated type gets a
 /// new id. A storage that keeps serving after its own reset must not run a
 /// statement prepared against the old one: the server refuses it with "cached

@@ -528,7 +528,7 @@ type Tx @index(fields: ["safe"], where: { status: { _in: [Executed] }, nonce: { 
           await restarted.waitUntilIdle()
 
           t.expect((built, await onSafe(), await readyAtByChainId(indexer))).toEqual((
-            [("Tx_safe_fquvqg7fne", true, false), ("Tx_safe_15mbol05og", true, true)],
+            [("Tx_safe_fquvqg7fne", true, false), ("Tx_safe_dmvl2ukw3z", true, true)],
             built,
             [(ChainId.fromInt(1337), true)],
           ))

@@ -420,4 +420,31 @@ describe("@index(where:) rejections", () => {
     ).toBe(`schema.graphql:7:118: Invalid \`@index\` on \`Tx\`: the index over \`nonce\` where \`blockNumber\` _gte 1, \`blockNumber\` _lt 9, \`status\` _in ["Executed", "Pending"] is declared twice.
   Remove the duplicate \`@index\` directive.`)
   })
+
+  it("Rejects the same partial index declared twice when only a number's spelling differs", t => {
+    t.expect(
+      partialError(`@index(fields: ["blockNumber"], where: { nonce: { _gte: "0100" } }) @index(fields: ["blockNumber"], where: { nonce: { _gte: 100 } })`),
+    ).toBe(`schema.graphql:7:77: Invalid \`@index\` on \`Tx\`: the index over \`blockNumber\` where \`nonce\` _gte 100 is declared twice.
+  Remove the duplicate \`@index\` directive.`)
+  })
+
+  it("Rejects the same partial index declared twice, once as a list of one value", t => {
+    t.expect(
+      partialError(`@index(fields: ["nonce"], where: { status: { _in: [Pending, Pending] } }) @index(fields: ["nonce"], where: { status: { _eq: Pending } })`),
+    ).toBe(`schema.graphql:7:83: Invalid \`@index\` on \`Tx\`: the index over \`nonce\` where \`status\` _eq "Pending" is declared twice.
+  Remove the duplicate \`@index\` directive.`)
+  })
+
+  it("Rejects text holding a zero byte, which Postgres can't store or compare", t => {
+    t.expect(
+      partialError(`@index(fields: ["nonce"], where: { id: { _eq: "a\\u0000b" } })`),
+    ).toBe(`schema.graphql:7:9: Invalid \`@index\` on \`Tx\`: \`id\` is compared to text holding a zero byte, which Postgres text never holds.
+  Drop the zero byte from the value.`)
+  })
+
+  it("Rejects a where given twice", t => {
+    t.expect(
+      partialError(`@index(fields: ["nonce"], where: { blockNumber: { _gte: 1 } }, where: { isExecuted: { _eq: true } })`),
+    ).toBe(`schema.graphql:7:9: Invalid \`@index\` on \`Tx\`: \`where\` is given twice. Put every condition in one \`where\`.`)
+  })
 })
