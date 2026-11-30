@@ -7,7 +7,7 @@ use std::sync::Arc;
 mod classify;
 pub(crate) mod client;
 mod enrich;
-mod head_checks;
+
 mod inflight;
 mod interval;
 mod logs;
@@ -22,6 +22,7 @@ use crate::chain_buffer::tables::table::make_key;
 use crate::chain_buffer::{ChainBuffer, Ecosystem, EvmRegistrations, Shared};
 use crate::ecosystems::evm::fields::BlockField;
 use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
+use crate::indexing_plan::head_checks;
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::sources::failure::{block_u32, ClientError, SourceFailure};
 use crate::sources::request_stats::RequestStat;
