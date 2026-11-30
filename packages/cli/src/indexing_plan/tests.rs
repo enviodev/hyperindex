@@ -199,7 +199,6 @@ fn a_registered_address_catches_up_toward_the_head_then_ends_where_the_open_requ
             addresses_of(&plan, catch_up),
             plan.needs.floor[catch_up as usize],
             plan.needs.to_block[catch_up as usize],
-            plan.needs.joins[catch_up as usize],
         ),
         (
             (None, vec![(vec![catch_up], 10, None)]),
@@ -207,7 +206,6 @@ fn a_registered_address_catches_up_toward_the_head_then_ends_where_the_open_requ
             vec![PAIR2.to_string()],
             9,
             Some(400),
-            Some(1),
         )
     );
 }
