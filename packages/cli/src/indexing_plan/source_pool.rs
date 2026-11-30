@@ -127,6 +127,14 @@ fn failure_json(failure: &SourceFailure) -> Value {
     Value::Object(fields)
 }
 
+#[napi(object)]
+#[derive(Debug, PartialEq)]
+pub struct QueryChoice {
+    pub source: u32,
+    /// Set when the query before went to another source.
+    pub previous: Option<u32>,
+}
+
 /// Where a query stands between attempts.
 #[napi(object)]
 #[derive(Clone, Debug, PartialEq)]
@@ -244,6 +252,11 @@ fn role(source_for: SourceFor, is_realtime: bool, has_realtime: bool) -> Option<
 #[napi]
 pub struct SourcePool {
     entries: Vec<Entry>,
+    /// The source the chain's next request goes to while it is working.
+    active: u32,
+    /// The source the last items query went to. Unlike `active`, a wait for a
+    /// new block doesn't move it.
+    queried: u32,
     recovery_timeout_ms: f64,
     has_realtime: bool,
 }
@@ -251,9 +264,24 @@ pub struct SourcePool {
 #[napi]
 impl SourcePool {
     #[napi(factory)]
-    pub fn make(sources: Vec<SourceFor>, names: Vec<String>, recovery_timeout_ms: f64) -> Self {
+    pub fn make(
+        sources: Vec<SourceFor>,
+        names: Vec<String>,
+        recovery_timeout_ms: f64,
+        is_realtime: bool,
+    ) -> napi::Result<Self> {
         let has_realtime = sources.contains(&SourceFor::Realtime);
-        SourcePool {
+        let active = sources
+            .iter()
+            .position(|&source_for| {
+                role(source_for, is_realtime, has_realtime) == Some(Role::Primary)
+            })
+            .ok_or_else(|| {
+                napi::Error::from_reason(
+                    "Invalid configuration, no data-source for historical sync provided",
+                )
+            })? as u32;
+        Ok(SourcePool {
             entries: sources
                 .into_iter()
                 .zip(names)
@@ -264,9 +292,51 @@ impl SourcePool {
                     health: Health::Working,
                 })
                 .collect(),
+            active,
+            queried: active,
             recovery_timeout_ms,
             has_realtime,
-        }
+        })
+    }
+
+    #[napi(getter)]
+    pub fn active(&self) -> u32 {
+        self.active
+    }
+
+    /// A source answered a wait for a new block.
+    #[napi]
+    pub fn set_active(&mut self, source: u32) {
+        self.active = source;
+    }
+
+    /// The source an items query asks next, made the active one, and the
+    /// source the query before it went to when that was another.
+    #[napi]
+    pub fn choose_for_query(
+        &mut self,
+        is_realtime: bool,
+        now: f64,
+        excluded: Vec<u32>,
+    ) -> Option<QueryChoice> {
+        let source = self.next_source(is_realtime, now, excluded)?;
+        let previous = (source != self.queried).then_some(self.queried);
+        self.active = source;
+        self.queried = source;
+        Some(QueryChoice { source, previous })
+    }
+
+    /// The source a block hash lookup asks next, made the active one.
+    #[napi]
+    pub fn choose_for_block_hashes(
+        &mut self,
+        is_realtime: bool,
+        now: f64,
+        excluded: Vec<u32>,
+    ) -> Option<u32> {
+        let source = self.next_source(is_realtime, now, excluded)?;
+        self.active = source;
+        Some(source)
     }
 
     /// A non-disabled realtime source is left.
@@ -353,17 +423,10 @@ impl SourcePool {
     /// The active source while it is working, else the first of
     /// `next_sources`. In the last resort nothing is working, and staying would
     /// retry the same source while another might answer.
-    #[napi]
-    pub fn next_source(
-        &self,
-        active: u32,
-        is_realtime: bool,
-        now: f64,
-        excluded: Vec<u32>,
-    ) -> Option<u32> {
+    fn next_source(&self, is_realtime: bool, now: f64, excluded: Vec<u32>) -> Option<u32> {
         let sources = self.next_sources(is_realtime, now, excluded);
-        if sources.contains(&active) && self.is_working(active, now) {
-            return Some(active);
+        if sources.contains(&self.active) && self.is_working(self.active, now) {
+            return Some(self.active);
         }
         sources.first().copied()
     }
@@ -429,8 +492,7 @@ impl SourcePool {
         true
     }
 
-    /// How the query goes on after `source` failed it. `active` is the chain's
-    /// active source, which a failover is judged from.
+    /// How the query goes on after `source` failed it.
     #[napi]
     #[allow(clippy::too_many_arguments)]
     pub fn after_failure(
@@ -439,7 +501,6 @@ impl SourcePool {
         query: Query,
         attempt: Attempt,
         failure: SourceFailure,
-        active: u32,
         is_realtime: bool,
         now: f64,
     ) -> NextAttempt {
@@ -491,7 +552,6 @@ impl SourcePool {
                     backoff_millis,
                     MIN_RECOVERABLE_BACKOFF_MILLIS,
                     BEHIND_HEAD_FAILOVER_RETRIES,
-                    active,
                     is_realtime,
                     now,
                 );
@@ -516,7 +576,6 @@ impl SourcePool {
                     backoff_millis,
                     MIN_RECOVERABLE_BACKOFF_MILLIS,
                     FAILOVER_AFTER_RETRIES,
-                    active,
                     is_realtime,
                     now,
                 );
@@ -577,7 +636,6 @@ impl SourcePool {
                 retry_backoff_millis(retry),
                 MIN_RECOVERABLE_BACKOFF_MILLIS,
                 None,
-                active,
                 is_realtime,
                 now,
             ),
@@ -631,7 +689,6 @@ impl SourcePool {
                 backoff_millis.unwrap_or_else(|| retry_backoff_millis(retry)),
                 0,
                 cause,
-                active,
                 is_realtime,
                 now,
             ),
@@ -647,7 +704,6 @@ impl SourcePool {
         source: u32,
         attempt: Attempt,
         inconsistency: Value,
-        active: u32,
         is_realtime: bool,
         now: f64,
     ) -> NextAttempt {
@@ -673,7 +729,6 @@ impl SourcePool {
             backoff_millis,
             MIN_RECOVERABLE_BACKOFF_MILLIS,
             FAILOVER_AFTER_RETRIES,
-            active,
             is_realtime,
             now,
         );
@@ -712,7 +767,6 @@ impl SourcePool {
         backoff_millis: u32,
         min_backoff_millis: u32,
         cause: Option<String>,
-        active: u32,
         is_realtime: bool,
         now: f64,
     ) -> NextAttempt {
@@ -729,7 +783,6 @@ impl SourcePool {
             backoff_millis,
             min_backoff_millis,
             FAILOVER_AFTER_RETRIES,
-            active,
             is_realtime,
             now,
         );
@@ -763,7 +816,6 @@ impl SourcePool {
         backoff_millis: u32,
         min_backoff_millis: u32,
         failover_after_retries: u32,
-        active: u32,
         is_realtime: bool,
         now: f64,
     ) -> Option<u32> {
@@ -772,7 +824,7 @@ impl SourcePool {
             && (retry - failover_after_retries).is_multiple_of(2)
             && {
                 self.mark_failed(source, now);
-                self.next_source(active, is_realtime, now, attempt.excluded.clone())
+                self.next_source(is_realtime, now, attempt.excluded.clone())
                     .is_some_and(|next| self.is_working(next, now))
             };
         if switched_to_working_source {
@@ -808,7 +860,9 @@ mod tests {
             vec![SourceFor::Sync, SourceFor::Fallback],
             vec!["HyperSync".to_string(), "RPC".to_string()],
             60_000.0,
+            false,
         )
+        .unwrap()
     }
 
     fn attempt(retry: u32) -> Attempt {
@@ -831,14 +885,22 @@ mod tests {
     fn a_failing_source_keeps_its_first_two_retries_then_fails_over_without_a_wait() {
         let mut pool = pool();
         let next = |pool: &mut SourcePool, retry| {
-            pool.after_failure(0, Query::Items, attempt(retry), backoff(), 0, false, 0.0)
+            pool.after_failure(0, Query::Items, attempt(retry), backoff(), false, 0.0)
                 .wait_millis
         };
         assert_eq!(
-            [next(&mut pool, 0), next(&mut pool, 1), next(&mut pool, 2)],
-            [Some(100), Some(200), None]
+            (
+                [next(&mut pool, 0), next(&mut pool, 1), next(&mut pool, 2)],
+                pool.choose_for_query(false, 0.0, vec![])
+            ),
+            (
+                [Some(100), Some(200), None],
+                Some(QueryChoice {
+                    source: 1,
+                    previous: Some(0)
+                })
+            )
         );
-        assert_eq!(pool.next_source(0, false, 0.0, vec![]), Some(1));
     }
 
     #[test]
@@ -849,7 +911,6 @@ mod tests {
             Query::Items,
             attempt(12),
             SourceFailure::BehindHead { block_number: 7 },
-            0,
             false,
             0.0,
         );
@@ -885,7 +946,6 @@ mod tests {
             SourceFailure::WrongSourceForQuery {
                 message: "No traces".to_string(),
             },
-            0,
             false,
             0.0,
         );
@@ -913,8 +973,8 @@ mod tests {
             message: "Wrong chain".to_string(),
             block_number: None,
         };
-        let first = pool.after_failure(0, Query::Items, attempt(1), unusable(), 0, false, 0.0);
-        let second = pool.after_failure(0, Query::Items, attempt(1), unusable(), 0, false, 0.0);
+        let first = pool.after_failure(0, Query::Items, attempt(1), unusable(), false, 0.0);
+        let second = pool.after_failure(0, Query::Items, attempt(1), unusable(), false, 0.0);
         assert_eq!(
             (first.disabled_because, second.log),
             (Some("Wrong chain".to_string()), None)

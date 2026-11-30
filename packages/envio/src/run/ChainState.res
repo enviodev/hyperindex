@@ -949,7 +949,7 @@ let toMetrics = (cs: t): Metrics.chainMetrics => {
   progressBlockNumber: cs.committedProgressBlockNumber,
   progressLatencyMs: cs.progressLatencyMs,
   progressBlockTime: cs.committedProgressBlockTime,
-  concurrency: cs.sourceManager->SourceManager.inFlightCount,
+  concurrency: cs.indexingPlan->IndexingPlan.getRequestsOut(~chainId=cs.chainConfig.id),
   requestStreamCount: cs.indexingPlan->IndexingPlan.getRequestStreamCount(
     ~chainId=cs.chainConfig.id,
   ),

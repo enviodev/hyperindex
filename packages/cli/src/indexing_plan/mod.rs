@@ -672,6 +672,12 @@ impl IndexingPlan {
         Ok(self.chain(chain_id)?.streams().len() as u32)
     }
 
+    /// Requests the plan handed out and has not had answered or dropped.
+    #[napi]
+    pub fn get_requests_out(&self, chain_id: i64) -> napi::Result<u32> {
+        Ok(self.chain(chain_id)?.requests.in_flight().count() as u32)
+    }
+
     /// The fetch frontier reached the lagged, throttled head or the end block.
     #[napi]
     pub fn is_fetching_at_head(&self, chain_id: i64) -> napi::Result<bool> {

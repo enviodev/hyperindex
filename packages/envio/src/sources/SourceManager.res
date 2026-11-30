@@ -81,11 +81,6 @@ type t = {
   newBlockStallTimeoutRealtime: int,
   stalledPollingInterval: int,
   reducedPollingInterval: int,
-  mutable activeSource: Source.t,
-  // The source the last items query went to. Unlike `activeSource`, a wait
-  // answered by another source leaves it alone, so "Switching data-source" is
-  // said when queries actually move.
-  mutable queriedSource: Source.t,
   mutable waitingForNewBlockStateId: option<int>,
   // Dedupes the "waiting for new blocks" trace so it fires once per contiguous
   // wait period instead of on every epoch that re-enters the wait before any
@@ -110,13 +105,14 @@ type t = {
   mutable activeRateLimitResetAtMs: option<float>,
 }
 
-let getActiveSource = sourceManager => sourceManager.activeSource
+let getActiveSource = sourceManager =>
+  (sourceManager.sourcesState->Array.getUnsafe(sourceManager.pool->SourcePool.active)).source
 
 let capacityOfSourcesWithoutOne = 100
 
 // How many requests the source the chain reads from takes at once.
 let capacity = sourceManager =>
-  sourceManager.activeSource.capacity->Option.getOr(capacityOfSourcesWithoutOne)
+  (sourceManager->getActiveSource).capacity->Option.getOr(capacityOfSourcesWithoutOne)
 
 let getRequestStatSamples = (sourceManager: t): array<requestStatSample> => {
   let samples = []
@@ -213,7 +209,6 @@ let queryingSeconds = (sourceManager: t) =>
   }
 
 // Item requests currently in flight on this chain's sources.
-let inFlightCount = sourceManager => sourceManager.requestsInFlight
 
 let getRateLimitTimeMs = sourceManager =>
   sourceManager.committedRateLimitTimeMs +.
@@ -369,19 +364,12 @@ let make = (~sources: array<Source.t>, ~logger: Logger.t, ~isRealtime, ~timing: 
       ~maxRetryInterval=60_000,
     )
   }
-  let hasRealtime = sources->Array.some(s => s.sourceFor === Realtime)
-  let initialActiveSource = switch sources->Array.find(source =>
-    getSourceRole(~sourceFor=source.sourceFor, ~isRealtime, ~hasRealtime) === Some(Primary)
-  ) {
-  | Some(source) => source
-  | None =>
-    JsError.throwWithMessage("Invalid configuration, no data-source for historical sync provided")
-  }
   {
     pool: SourcePool.make(
       ~sources=sources->Array.map(source => source.sourceFor),
       ~names=sources->Array.map(source => source.name),
       ~recoveryTimeout,
+      ~isRealtime,
     ),
     sourcesState: sources->Array.mapWithIndex((source, index) => {
       let requestStats = Dict.make()
@@ -401,8 +389,6 @@ let make = (~sources: array<Source.t>, ~logger: Logger.t, ~isRealtime, ~timing: 
       }
     }),
     logger,
-    activeSource: initialActiveSource,
-    queriedSource: initialActiveSource,
     waitingForNewBlockStateId: None,
     waitingLogged: false,
     requestsInFlight: 0,
@@ -551,9 +537,6 @@ let getNextSources = (sourceManager: t, ~isRealtime) =>
   ->SourcePool.nextSources(~isRealtime, ~now=sourceManager.clock.now(), ~excluded=[])
   ->Array.map(index => sourceManager.sourcesState->Array.getUnsafe(index))
 
-let activeIndex = sourceManager =>
-  sourceManager.sourcesState->Array.findIndex(s => s.source === sourceManager.activeSource)
-
 // Carries out what the pool decided after a failed attempt, in the order it
 // expects, and returns the attempt to make next.
 let carryOutNextAttempt = async (
@@ -679,7 +662,7 @@ let waitForNewBlock = (sourceManager: t, ~knownHeight, ~isRealtime, ~reducedPoll
           })
         }
         let source = answered.source
-        sourceManager.activeSource = source
+        sourceManager.pool->SourcePool.setActive(answered.index)
         // Show a higher level log if we displayed a warning/error after newBlockStallTimeout
         let level = stalled.contents ? #info : #trace
         logger->Logger.logAt(
@@ -853,33 +836,30 @@ let executeQuery = async (
   while responseRef.contents->Option.isNone && !isStale() {
     let attempt = attemptRef.contents
     let sourceState = switch sourceManager.pool
-    ->SourcePool.nextSource(
-      ~active=sourceManager->activeIndex,
+    ->SourcePool.chooseForQuery(
       ~isRealtime,
       ~now=sourceManager.clock.now(),
       ~excluded=attempt.excluded,
     )
     ->Null.toOption {
-    | Some(index) =>
+    | Some({source: index, ?previous}) =>
       let s = sourceManager.sourcesState->Array.getUnsafe(index)
-      if s.source !== sourceManager.queriedSource {
+      previous->Option.forEach(previous => {
         let logger = sourceManager.logger
         logger->Logger.info(
           "Switching data-source",
           ~params={
             "source": s.source.name,
-            "previousSource": sourceManager.queriedSource.name,
+            "previousSource": (sourceManager.sourcesState->Array.getUnsafe(previous)).source.name,
             "fromBlock": fromBlock,
           },
         )
-      }
+      })
       s
     | None =>
       let logger = sourceManager.logger
       %raw(`null`)->ErrorHandling.mkLogAndRaise(~logger, ~msg=noSourcesError())
     }
-    sourceManager.activeSource = sourceState.source
-    sourceManager.queriedSource = sourceState.source
     let source = sourceState.source
     let toBlock = attempt.toBlock
     let retry = attempt.retry
@@ -918,7 +898,6 @@ let executeQuery = async (
             ~source=sourceState.index,
             ~attempt,
             ~inconsistency,
-            ~active=sourceManager->activeIndex,
             ~isRealtime,
             ~now=sourceManager.clock.now(),
           ),
@@ -946,7 +925,6 @@ let executeQuery = async (
           ~query=Items,
           ~attempt,
           ~failure,
-          ~active=sourceManager->activeIndex,
           ~isRealtime,
           ~now=sourceManager.clock.now(),
         ),
@@ -969,8 +947,7 @@ let getBlockHashes = async (sourceManager: t, ~blockNumbers: array<int>, ~isReal
   while responseRef.contents->Option.isNone {
     let attempt = attemptRef.contents
     let (sourceState, getBlockHashes) = switch sourceManager.pool
-    ->SourcePool.nextSource(
-      ~active=sourceManager->activeIndex,
+    ->SourcePool.chooseForBlockHashes(
       ~isRealtime,
       ~now=sourceManager.clock.now(),
       ~excluded=attempt.excluded,
@@ -985,7 +962,6 @@ let getBlockHashes = async (sourceManager: t, ~blockNumbers: array<int>, ~isReal
         ~msg="No data-sources available for fetching block hashes.",
       )
     }
-    sourceManager.activeSource = sourceState.source
     let source = sourceState.source
 
     let logger = sourceManager.logger->Logger.withFields({
@@ -1015,7 +991,6 @@ let getBlockHashes = async (sourceManager: t, ~blockNumbers: array<int>, ~isReal
             ~source=sourceState.index,
             ~attempt,
             ~inconsistency,
-            ~active=sourceManager->activeIndex,
             ~isRealtime,
             ~now=sourceManager.clock.now(),
           ),
@@ -1031,7 +1006,6 @@ let getBlockHashes = async (sourceManager: t, ~blockNumbers: array<int>, ~isReal
           ~query=BlockHashes,
           ~attempt,
           ~failure,
-          ~active=sourceManager->activeIndex,
           ~isRealtime,
           ~now=sourceManager.clock.now(),
         ),
