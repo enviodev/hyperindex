@@ -1,10 +1,11 @@
-//! Near the head a load-balanced provider can answer `eth_getLogs` from a node
-//! that doesn't have the newest blocks yet, or from one still on a branch the
-//! chain left, and nothing in the answer says so. So every block a head range
-//! covers has its header read beside the logs, and a block the answer has none
-//! of the selection's logs for is asked again by its hash whenever its
-//! `logsBloom` can't rule them out. The logs' hashes themselves are checked
-//! against the headers by the page's blocks.
+//! The head-check policy for sources that answer a range from a load-balanced
+//! node: near the head such a node can lack the newest blocks, or still be on a
+//! branch the chain left, and nothing in its answer says so. So every block a
+//! head range covers has its header read beside the logs, and a block the
+//! answer has none of the selection's logs for is asked again by its hash
+//! whenever its `logsBloom` can't rule them out. The logs' hashes themselves
+//! are checked against the headers by the page's blocks. This decides which
+//! blocks; the source reads them.
 
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;

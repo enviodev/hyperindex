@@ -13,7 +13,7 @@ imports from a layer above it.
 | Loop | | `run/IndexerLoop`, `run/CrossChainState`, `run/ChainState`, `fetching/ChainFetching` |
 | Source control: which source, retries, heights | `sources/source_pool.rs`, `sources/driver.rs` | `sources/SourceManager`, `sources/heights/` (`HeightFeed`, `HeightStream`, `HyperSyncSSE`, `EvmRpcWs`) |
 | Source contract | `sources/failure.rs`, `sources/source.rs` | `sources/Source`, `sources/ChainSources`, `sources/SimulateSource` |
-| Planning: what to fetch next | `indexing_plan/` (`chain`, `pipeline`, `budget`, `coverage`, `ask`) | `fetching/IndexingPlan` |
+| Planning: what to fetch next | `indexing_plan/` (`chain`, `pipeline`, `budget`, `coverage`, `ask`, `head_checks`) | `fetching/IndexingPlan` |
 | Clients | `sources/evm_hypersync/`, `sources/evm_rpc/`, `sources/fuel_hypersync/`, `sources/svm_hypersync/` | |
 | Chain data | `chain_buffer/` (`tables/`, `matching/`, `page_builder`, `selection/`, `decode/`), `address_store/` | `chainBuffer/` (`ChainBuffer`, `BufferPage`, `ChainRegistrations`, `AddressStore`) |
 | Ecosystems | `ecosystems/` (`evm/`, `fuel/`, `svm/`) | `ecosystems/` (`Evm`, `Fuel`, `Svm` and their `*EventItem` modules) |
