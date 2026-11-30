@@ -7,6 +7,7 @@ mod coverage;
 #[cfg(test)]
 mod model_tests;
 mod pipeline;
+mod source_pool;
 #[cfg(test)]
 mod tests;
 
