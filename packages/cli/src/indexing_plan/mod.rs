@@ -674,6 +674,20 @@ impl IndexingPlan {
         Ok(self.chain(chain_id)?.is_fetching_at_head())
     }
 
+    /// What a source said, before asking, about where a request's read ends:
+    /// a nearer end than the request's own makes it a chunk, past which the
+    /// stream can go on at once.
+    #[napi]
+    pub fn narrow_fetch_request(
+        &mut self,
+        request: &FetchRequest,
+        to_block: i64,
+    ) -> napi::Result<()> {
+        self.chain_mut(request.chain_id)?
+            .narrow(request.slot, request.generation, to_block);
+        Ok(())
+    }
+
     #[napi]
     pub fn describe(&self, chain_id: i64) -> napi::Result<serde_json::Value> {
         Ok(self.chain(chain_id)?.describe())

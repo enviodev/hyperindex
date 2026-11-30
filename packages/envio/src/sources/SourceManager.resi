@@ -88,6 +88,7 @@ let executeQuery: (
   ~isRealtime: bool,
   ~reorgableFrom: option<int>,
   ~isStale: unit => bool,
+  ~toBlock: option<int>,
 ) => promise<option<Source.blockRangeFetchResponse>>
 
 let makeGetHeightRetryInterval: (
