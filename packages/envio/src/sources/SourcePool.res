@@ -4,9 +4,12 @@
 type t
 
 @send
-external makeRaw: (Core.sourcePoolCtor, array<Source.sourceFor>, array<string>, float) => t = "make"
-let make = (~sources: array<Source.sourceFor>, ~names, ~recoveryTimeout) =>
-  Core.getAddon().sourcePool->makeRaw(sources, names, recoveryTimeout)
+external makeRaw: (Core.sourcePoolCtor, array<Source.sourceFor>, array<string>, float, bool) => t =
+  "make"
+let make = (~sources: array<Source.sourceFor>, ~names, ~recoveryTimeout, ~isRealtime) =>
+  Core.getAddon().sourcePool->makeRaw(sources, names, recoveryTimeout, isRealtime)
+
+type queryChoice = {source: int, previous?: int}
 
 type attempt = {
   retry: int,
@@ -40,14 +43,6 @@ type nextAttempt = {
 @send
 external nextSources: (t, ~isRealtime: bool, ~now: float, ~excluded: array<int>) => array<int> =
   "nextSources"
-@send
-external nextSource: (
-  t,
-  ~active: int,
-  ~isRealtime: bool,
-  ~now: float,
-  ~excluded: array<int>,
-) => Null.t<int> = "nextSource"
 @send external markAnswered: (t, int) => unit = "markAnswered"
 @send external hold: (t, int) => bool = "hold"
 @send external release: (t, int) => unit = "release"
@@ -59,7 +54,6 @@ external afterFailure: (
   ~query: query,
   ~attempt: attempt,
   ~failure: Source.failure,
-  ~active: int,
   ~isRealtime: bool,
   ~now: float,
 ) => nextAttempt = "afterFailure"
@@ -69,7 +63,22 @@ external afterInconsistentResponse: (
   ~source: int,
   ~attempt: attempt,
   ~inconsistency: 'inconsistency,
-  ~active: int,
   ~isRealtime: bool,
   ~now: float,
 ) => nextAttempt = "afterInconsistentResponse"
+@get external active: t => int = "active"
+@send external setActive: (t, int) => unit = "setActive"
+@send
+external chooseForQuery: (
+  t,
+  ~isRealtime: bool,
+  ~now: float,
+  ~excluded: array<int>,
+) => Null.t<queryChoice> = "chooseForQuery"
+@send
+external chooseForBlockHashes: (
+  t,
+  ~isRealtime: bool,
+  ~now: float,
+  ~excluded: array<int>,
+) => Null.t<int> = "chooseForBlockHashes"

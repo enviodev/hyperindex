@@ -118,6 +118,9 @@ external rollbackToBlock: (
 external getRequestStreamCount: (t, ~chainId: ChainId.t) => int = "getRequestStreamCount"
 
 @send
+external getRequestsOut: (t, ~chainId: ChainId.t) => int = "getRequestsOut"
+
+@send
 external hasContractRegisterBacklog: (t, ~chainId: ChainId.t) => bool = "hasContractRegisterBacklog"
 
 @send external isFetchingAtHead: (t, ~chainId: ChainId.t) => bool = "isFetchingAtHead"
