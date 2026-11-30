@@ -4,6 +4,8 @@
 mod budget;
 mod chain;
 mod coverage;
+#[cfg(test)]
+mod model_tests;
 mod pipeline;
 #[cfg(test)]
 mod tests;

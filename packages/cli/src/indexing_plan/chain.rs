@@ -97,10 +97,6 @@ pub(crate) struct Needs {
     pub to_block: Vec<Option<i64>>,
     pub coverage: Vec<Coverage>,
     pub learned: Vec<Learned>,
-    /// For a list need, a need its addresses are part of from the block after
-    /// its end: when they took several new groups, the last of them. A rollback
-    /// keeps the list's end at or above that need's floor.
-    pub joins: Vec<Option<u32>>,
     pub live: Vec<bool>,
     pub ever_requested: Vec<bool>,
     /// Slots of catch-ups done for good, for the next needs to reuse. A
@@ -356,7 +352,6 @@ impl ChainPlan {
             needs.to_block[n] = to_block;
             needs.coverage[n] = coverage;
             needs.learned[n] = Learned::default();
-            needs.joins[n] = None;
             needs.live[n] = true;
             needs.ever_requested[n] = false;
             return need;
@@ -366,7 +361,6 @@ impl ChainPlan {
         needs.to_block.push(to_block);
         needs.coverage.push(coverage);
         needs.learned.push(Learned::default());
-        needs.joins.push(None);
         needs.live.push(true);
         needs.ever_requested.push(false);
         needs.len() - 1
@@ -603,17 +597,18 @@ impl ChainPlan {
         let end_block = contracts
             .first()
             .and_then(|&c| self.config.contract_end_blocks[c as usize]);
-        let mut pending_lists: Vec<u32> = Vec::new();
         for (covered, mut ids, ends_at) in segments {
             let covered = covered.max(events_floor);
             store.sort_in_set_order(&mut ids);
             let floor = ids
-                .first()
-                .map_or(i64::MIN, |&id| store.effective_start_block_of(id) - 1)
+                .iter()
+                .map(|&id| store.effective_start_block_of(id) - 1)
+                .min()
+                .unwrap_or(i64::MIN)
                 .max(events_floor);
             match ends_at {
                 Some(ends_at) => {
-                    let need = self.add_need(
+                    self.add_need(
                         What::Logs {
                             registrations: registrations.clone(),
                             addresses: Addresses::List(ids),
@@ -622,7 +617,6 @@ impl ChainPlan {
                         covered,
                         Some(end_block.map_or(ends_at, |end| end.min(ends_at))),
                     );
-                    pending_lists.push(need);
                 }
                 None => {
                     let group = self.groups.ids.len() as u32;
@@ -635,9 +629,6 @@ impl ChainPlan {
                         covered,
                         end_block,
                     );
-                    for list in pending_lists.drain(..) {
-                        self.needs.joins[list as usize] = Some(need);
-                    }
                     let sealed = contract.is_none() || ids.len() >= max;
                     self.groups.ids.push(ids);
                     self.groups.contract.push(contract);
@@ -1089,7 +1080,7 @@ impl ChainPlan {
 
     /// What `ids` owe below `through`, the block their forward need has been
     /// asked through.
-    fn add_catch_up(&mut self, contract: u32, ids: Vec<Id>, through: i64, joins: u32) {
+    fn add_catch_up(&mut self, contract: u32, ids: Vec<Id>, through: i64) {
         if self.start_block_of(&ids) > through {
             return;
         }
@@ -1097,8 +1088,7 @@ impl ChainPlan {
             Some(end) => end.min(through),
             None => through,
         };
-        let need = self.add_list_need(contract, ids, Some(to_block));
-        self.needs.joins[need as usize] = Some(joins);
+        self.add_list_need(contract, ids, Some(to_block));
     }
 
     /// A list need for `ids` from their start, ending at `to_block` or, with
@@ -1140,7 +1130,7 @@ impl ChainPlan {
         need
     }
 
-    fn new_group(&mut self, contract: u32, ids: Vec<Id>, covered_through: Option<i64>) -> u32 {
+    fn new_group(&mut self, contract: u32, ids: Vec<Id>, covered_through: Option<i64>) {
         let start_block = self.start_block_of(&ids);
         let registrations = self.address_events_of(contract);
         let floor = (start_block - 1).max(self.events_floor(&registrations).unwrap_or(i64::MIN));
@@ -1160,14 +1150,11 @@ impl ChainPlan {
         self.groups.sealed.push(sealed);
         self.groups.need.push(need);
         self.open_group[contract as usize] = (!sealed).then_some(group);
-        need
     }
 
     /// Rule 4: addresses join their contract's forward need at the block it
     /// has been asked through, J, and owe one list need for what lies below.
-    /// While an open-ended request of that need is out, J isn't known: the join
-    /// waits for it, holding the frontier at the addresses' start.
-    /// Rule 4. While the need the addresses join has an open-ended request
+    /// While the need the addresses join has an open-ended request
     /// out, J is unknown: they wait to join, and their catch-up fetches toward
     /// the head meanwhile. Once J is known it ends there; what it fetched past
     /// J is dropped as a duplicate when pages merge.
@@ -1176,8 +1163,11 @@ impl ChainPlan {
             let Some(forward) = self.address_free_need[contract as usize] else {
                 return;
             };
+            let joining_floor = self.start_block_of(&ids) - 1;
+            let floor = &mut self.needs.floor[forward as usize];
+            *floor = (*floor).min(joining_floor);
             match self.requested_through(forward) {
-                Some(through) => self.owe(contract, ids, through, forward, open_catch_up),
+                Some(through) => self.owe(contract, ids, through, open_catch_up),
                 None => self.wait_to_join(contract, ids, open_catch_up),
             }
             return;
@@ -1191,10 +1181,11 @@ impl ChainPlan {
             let room = self.config.max_group_size - self.groups.ids[group as usize].len();
             let (joining, rest) = ids.split_at(room.min(ids.len()));
             self.add_members(group, joining);
-            let floor = self.needs.floor[need as usize].min(self.start_block_of(joining) - 1);
+            let joining_floor = self.start_block_of(joining) - 1;
+            let floor = self.needs.floor[need as usize].min(joining_floor);
             self.needs.floor[need as usize] = floor;
             let coverage = &mut self.needs.coverage[need as usize];
-            coverage.covered_through = coverage.covered_through.min(floor);
+            coverage.covered_through = coverage.covered_through.min(joining_floor);
             if !rest.is_empty() {
                 self.add_groups(contract, rest.to_vec(), None);
             }
@@ -1208,12 +1199,12 @@ impl ChainPlan {
         let (joining, rest) = ids.split_at(room.min(ids.len()));
         if !joining.is_empty() {
             self.add_members(group, joining);
-            self.owe(contract, joining.to_vec(), through, need, open_catch_up);
+            self.owe(contract, joining.to_vec(), through, open_catch_up);
         }
         if !rest.is_empty() {
             let rest = rest.to_vec();
-            let forward = self.add_groups(contract, rest.clone(), Some(through));
-            self.owe(contract, rest, through, forward, open_catch_up);
+            self.add_groups(contract, rest.clone(), Some(through));
+            self.owe(contract, rest, through, open_catch_up);
         }
     }
 
@@ -1232,26 +1223,18 @@ impl ChainPlan {
 
     /// What `ids` owe below `through`: their open catch-up ends there, or a
     /// new one covers it.
-    fn owe(
-        &mut self,
-        contract: u32,
-        ids: Vec<Id>,
-        through: i64,
-        joins: u32,
-        open_catch_up: Option<u32>,
-    ) {
+    fn owe(&mut self, contract: u32, ids: Vec<Id>, through: i64, open_catch_up: Option<u32>) {
         match open_catch_up {
             Some(catch_up) => {
                 let c = catch_up as usize;
                 let to_block = self.config.contract_end_blocks[contract as usize]
                     .map_or(through, |end| end.min(through));
                 self.needs.to_block[c] = Some(to_block);
-                self.needs.joins[c] = Some(joins);
                 if self.needs.is_finished(catch_up) {
                     self.finished_catch_ups.push(catch_up);
                 }
             }
-            None => self.add_catch_up(contract, ids, through, joins),
+            None => self.add_catch_up(contract, ids, through),
         }
     }
 
@@ -1259,6 +1242,14 @@ impl ChainPlan {
     fn add_members(&mut self, group: u32, ids: &[Id]) {
         let store = self.store.clone();
         let store = store.read().unwrap();
+        let joining_floor = ids
+            .iter()
+            .map(|&id| store.effective_start_block_of(id))
+            .min()
+            .unwrap_or(i64::MAX)
+            - 1;
+        let floor = &mut self.needs.floor[self.groups.need[group as usize] as usize];
+        *floor = (*floor).min(joining_floor);
         let members = &mut self.groups.ids[group as usize];
         members.extend_from_slice(ids);
         store.sort_in_set_order(members);
@@ -1271,14 +1262,11 @@ impl ChainPlan {
     }
 
     /// New groups for `ids`, from their start or from `covered_through`; all
-    /// but the last full. Returns the last one's need.
-    fn add_groups(&mut self, contract: u32, ids: Vec<Id>, covered_through: Option<i64>) -> u32 {
-        let max = self.config.max_group_size;
-        let mut need = 0;
-        for chunk in ids.chunks(max) {
-            need = self.new_group(contract, chunk.to_vec(), covered_through);
+    /// but the last full.
+    fn add_groups(&mut self, contract: u32, ids: Vec<Id>, covered_through: Option<i64>) {
+        for chunk in ids.chunks(self.config.max_group_size) {
+            self.new_group(contract, chunk.to_vec(), covered_through);
         }
-        need
     }
 
     fn resolve_pending_joins(&mut self) {
@@ -1504,11 +1492,11 @@ impl ChainPlan {
                 self.head_learned = Learned::default();
             }
             self.needs.coverage[need].clip(target_block, self.needs.floor[need]);
-            if let (Some(to_block), Some(joins)) =
-                (self.needs.to_block[need], self.needs.joins[need])
-            {
-                let joined_from = self.needs.floor[joins as usize] + 1;
-                self.needs.to_block[need] = Some(to_block.min(target_block.max(joined_from - 1)));
+            if self.needs.is_list(need as u32) {
+                if let Some(to_block) = self.needs.to_block[need] {
+                    self.needs.to_block[need] =
+                        Some(to_block.min(target_block.max(self.needs.floor[need])));
+                }
             }
         }
         for join in &mut self.pending_joins {
@@ -1522,6 +1510,63 @@ impl ChainPlan {
         }
         self.backlog.retain(|&block| block <= target_block);
         rolled_back
+    }
+
+    /// What must hold after every operation on the plan.
+    #[cfg(test)]
+    pub fn check_invariants(&self) -> Result<(), String> {
+        let store = self.store.read().unwrap();
+        for need in 0..self.needs.len() {
+            let n = need as usize;
+            if !self.needs.live[n] {
+                continue;
+            }
+            let coverage = &self.needs.coverage[n];
+            if coverage.covered_through < self.needs.floor[n] {
+                return Err(format!(
+                    "need {need} is covered through {} below its floor {}",
+                    coverage.covered_through, self.needs.floor[n]
+                ));
+            }
+        }
+        for (group, ids) in self.groups.ids.iter().enumerate() {
+            let need = self.groups.need[group] as usize;
+            if !self.needs.live[need] {
+                continue;
+            }
+            if let Some(start) = ids
+                .iter()
+                .map(|&id| store.effective_start_block_of(id))
+                .min()
+            {
+                if self.needs.floor[need] > start - 1 {
+                    return Err(format!(
+                        "group {group} has its floor at {} above its earliest member's start {start}",
+                        self.needs.floor[need]
+                    ));
+                }
+            }
+        }
+        for request in self.requests.in_flight() {
+            if let Some(&need) = request
+                .needs
+                .iter()
+                .find(|&&need| !self.needs.live[need as usize])
+            {
+                return Err(format!(
+                    "a request out serves need {need}, which is not live"
+                ));
+            }
+        }
+        if let Some(&need) = self
+            .needs
+            .reclaimed
+            .iter()
+            .find(|&&need| self.requests_of(need).next().is_some())
+        {
+            return Err(format!("reclaimed need {need} still has a request out"));
+        }
+        Ok(())
     }
 
     /// The streams of requests a chain runs, by what they carry.
