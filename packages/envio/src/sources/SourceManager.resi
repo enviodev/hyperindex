@@ -60,7 +60,6 @@ let idleSeconds: t => float
 let waitingForNewBlockSeconds: t => float
 let queryingSeconds: t => float
 
-
 let onReorg: t => unit
 
 let dispatch: (
