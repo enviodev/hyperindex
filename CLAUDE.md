@@ -12,7 +12,7 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 
 - Starts with a test that fails on `main`, driven from outside: real `config.yaml`, `schema.graphql` and handler source. Write it, run it and watch it fail before the first source edit. If it can't be reached from outside, say so before fixing. Link the issue above the case: `// https://github.com/enviodev/hyperindex/issues/N`.
 - Does one thing, cleanly. Take the smallest fix that fits the architecture, never a workaround around an internal API. When the clean fix is a bigger rewrite, say what it would take and let the maintainer pick.
-- Finishes in one pull request what it makes stale: docs, call sites, this file. An unrelated finding is listed for a later pull request, not built.
+- Finishes in one pull request what it makes stale: docs, call sites, this file. A bug of the same class found in the same file is fixed with it and named in the description. Any other finding is listed for a later pull request, not built.
 - Fixes the class, not the instance: a bug fix brings the lint or the type that stops the next one. A flaky check is fixed, never re-run.
 - Adds nothing it can avoid. No code for a case something else already rules out: a version mismatch, for one, already forces a resync. Before a new check, config key, cache, log or metric, look for the one to reuse or the code to delete.
 - Leaves nothing behind. Delete the dead code, types and externals it orphans.
