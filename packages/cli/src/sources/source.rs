@@ -178,7 +178,7 @@ pub struct Source {
 /// two can't drift apart.
 #[napi]
 #[cfg_attr(test, allow(dead_code))]
-pub fn head_fetching_distance() -> u32 {
+pub(crate) fn head_fetching_distance() -> u32 {
     super::HEAD_FETCHING_DISTANCE as u32
 }
 
