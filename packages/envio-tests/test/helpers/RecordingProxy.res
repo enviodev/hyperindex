@@ -3,6 +3,10 @@
 // the proxy keeps every request body the source posted, so a live test can
 // assert the exact queries as well as the values they brought back.
 //
+// A query the server failed to answer is dropped: either it answered with an
+// error status, or the source gave up and hung up first. The source retries
+// those, so keeping them would make the list depend on the live server's load.
+//
 // The port is fixed per file: the config naming it is parsed while vitest
 // collects, before any hook could report a random one.
 type t = {queries: array<JSON.t>, close: unit => promise<unit>}
@@ -15,7 +19,13 @@ let start: (int, string) => promise<t> = %raw(`async function (port, upstream) {
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks);
     if (req.method === "POST" && body.length > 0) {
-      queries.push(JSON.parse(body.toString()));
+      // Recorded on arrival, so the list keeps the order the source sent in.
+      const query = JSON.parse(body.toString());
+      queries.push(query);
+      res.on("close", () => {
+        const answered = res.writableFinished && res.statusCode >= 200 && res.statusCode < 300;
+        if (!answered) queries.splice(queries.indexOf(query), 1);
+      });
     }
     const headers = { ...req.headers };
     // fetch would otherwise decode a compressed answer behind the client's back.
