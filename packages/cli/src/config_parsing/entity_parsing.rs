@@ -2084,10 +2084,7 @@ fn parse_clickhouse_skipping_index(
             "type" => index_type = Some(string_value(key, value)?),
             "granularity" => {
                 let parsed = match value {
-                    Value::Int(i) => i
-                        .as_i64()
-                        .and_then(|v| u32::try_from(v).ok())
-                        .filter(|v| *v >= 1),
+                    Value::Int(i) => i.as_i64().and_then(non_negative_int32).filter(|v| *v >= 1),
                     _ => None,
                 };
                 match parsed {
@@ -2095,8 +2092,9 @@ fn parse_clickhouse_skipping_index(
                     None => {
                         return Err(anyhow!(
                             "Invalid @storage directive on `{entity_name}`. `clickhouse.skippingIndexes` \
-                             entry field `granularity` must be a positive integer, \
-                             {CLICKHOUSE_SKIPPING_INDEX_HINT}."
+                             entry field `granularity` must be an integer from 1 to {}, \
+                             {CLICKHOUSE_SKIPPING_INDEX_HINT}.",
+                            i32::MAX
                         ));
                     }
                 }
@@ -2141,13 +2139,21 @@ fn parse_clickhouse_skipping_index(
     })
 }
 
-///  used to get the positive integers in the directives from the GraphQL schema.
+/// A directive's integer argument as the u32 it configures, when it also fits
+/// the int32 JavaScript reads it as from the config.
+fn non_negative_int32(value: i64) -> Option<u32> {
+    i32::try_from(value)
+        .ok()
+        .and_then(|value| u32::try_from(value).ok())
+}
+
 fn get_positive_integer(arg_value: &Value<String>) -> anyhow::Result<u32> {
     match arg_value {
         Value::Int(i) => {
             let val = i.as_i64().context("Failed to convert value to i64")?;
-            u32::try_from(val)
-                .map_err(|_| anyhow!("Value must be an integer from 0 to {}, got {val}", u32::MAX))
+            non_negative_int32(val).ok_or_else(|| {
+                anyhow!("Value must be an integer from 0 to {}, got {val}", i32::MAX)
+            })
         }
         _ => Err(anyhow!("Value must be an integer")),
     }
@@ -4374,7 +4380,7 @@ type TestEntity @storage(clickhouse: {skippingIndexes: [
         );
         assert_error_contains(
             r#"type TestEntity @storage(clickhouse: {skippingIndexes: [{name: "idx", expr: "id", type: "minmax", granularity: 0}]}) { id: ID! }"#,
-            "`granularity` must be a positive integer",
+            "`granularity` must be an integer from 1 to 2147483647",
         );
         assert_error_contains(
             r#"type TestEntity @storage(clickhouse: {skippingIndexes: [{name: "bad name", expr: "id", type: "minmax"}]}) { id: ID! }"#,
