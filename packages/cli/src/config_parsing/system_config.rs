@@ -5,6 +5,7 @@ use super::{
         GqlScalar, GraphQLEnum, Schema, MAX_PG_IDENTIFIER_LENGTH, RESERVED_CHAIN_ID_FIELD_NAMES,
     },
     env_interpolation::interpolate_config_variables,
+    field_types::Primitive as PGPrimitive,
     human_config::{
         self,
         evm::{
@@ -545,9 +546,16 @@ pub(crate) fn validate_postgres_numeric_bounds(
             continue;
         }
         for field in &entity.fields {
-            let (precision, scale) = match field.field_type.get_underlying_scalar() {
-                GqlScalar::BigInt(Some(precision)) => (precision, None),
-                GqlScalar::BigDecimal(Some((precision, scale))) => (precision, Some(scale)),
+            // The column's type, not the field's scalar: a reference stores the
+            // referenced entity's id, which may sit in ClickHouse only.
+            let Some(column) = field.get_postgres_field(schema, entity)? else {
+                continue;
+            };
+            let (precision, scale) = match column.field_type {
+                PGPrimitive::BigInt {
+                    precision: Some(precision),
+                } => (precision, None),
+                PGPrimitive::BigDecimal(Some((precision, scale))) => (precision, Some(scale)),
                 _ => continue,
             };
             let at = format!("`{}`.`{}`", entity.name, field.name);

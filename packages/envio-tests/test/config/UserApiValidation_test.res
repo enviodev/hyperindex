@@ -2350,6 +2350,32 @@ chains:
 `,
       "Schema validation failed:\n\nNumeric fields postgres can't hold:\n  - \`Token\`.\`supply\` has precision 2000, and postgres takes 1 to 1000.\n  - \`Token\`.\`price\` has precision 0, and postgres takes 1 to 1000.\n  - \`Token\`.\`rate\` has scale 1001, and postgres takes 0 to 1000.\n\nFixes:\n  - Set the precision from 1 to 1000 and the scale from 0 to 1000, or\n  - Store the entity in clickhouse only, with @storage(clickhouse: true), which keeps a larger value as a String.",
     ),
+    (
+      "rejects a reference whose column takes an id postgres can't hold",
+      `
+type Holder @storage(postgres: true) {
+  id: ID!
+  token: Token!
+}
+
+type Token @storage(clickhouse: {orderBy: ["name"]}) {
+  id: BigInt! @config(precision: 2000)
+  name: String!
+}
+`,
+      `
+name: postgres-reference-precision
+storage:
+  postgres:
+    default: true
+  clickhouse:
+    default: true
+chains:
+  - id: 1
+    start_block: 0
+`,
+      "Schema validation failed:\n\nNumeric fields postgres can't hold:\n  - \`Holder\`.\`token\` has precision 2000, and postgres takes 1 to 1000.\n\nFixes:\n  - Set the precision from 1 to 1000 and the scale from 0 to 1000, or\n  - Store the entity in clickhouse only, with @storage(clickhouse: true), which keeps a larger value as a String.",
+    ),
   ]->Array.forEach(((name, schema, yaml, message)) => {
     it(name, t => expectParseError(t, ~schema, yaml, message))
   })
