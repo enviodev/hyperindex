@@ -778,7 +778,9 @@ let run = async (
                 }
               if busyTurns.contents > 5000 {
                 JsError.throwWithMessage(
-                  `advanceTime: Rust work on the virtual clock never settled. It may wake itself on every poll or hold a busy count it never releases.\n${clock->VirtualClock.describe}`,
+                  `advanceTime: Rust work on the virtual clock never settled. It may wake itself on every poll or hold a busy count it never releases. Busy: ${clock
+                    ->VirtualClock.busyCount
+                    ->Int.toString}.\n${clock->VirtualClock.describe}`,
                 )
               }
               idle := if isQuiet() && !busy {

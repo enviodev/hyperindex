@@ -99,7 +99,8 @@ let activity = (clock: t) => clock.events + clock.native->Native.activity
 
 // Rust work on this clock is runnable, or a call it made to JavaScript hasn't
 // run yet. Nothing has settled while it is.
-let isBusy = (clock: t) => clock.native->Native.busy > 0
+let busyCount = (clock: t) => clock.native->Native.busy
+let isBusy = (clock: t) => clock->busyCount > 0
 
 // Puts something the test did on the timeline, between the timers around it.
 let note = (clock: t, event) => {
