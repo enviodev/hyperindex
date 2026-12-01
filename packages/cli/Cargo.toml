@@ -101,6 +101,10 @@ libc = "0.2"
 # locally and in CI agree on what is fatal.
 [lints.rust]
 warnings = "deny"
+# `dead_code` skips items another crate can reach; this keeps such `pub` from
+# spreading. It misses a type declared `pub` whose trait impls name another
+# `pub` type: rustc counts each as reachable through the other.
+unreachable_pub = "deny"
 
 [lints.clippy]
 # These take a long, flat argument list by nature; splitting them into structs

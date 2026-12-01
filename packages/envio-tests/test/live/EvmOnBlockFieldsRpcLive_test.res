@@ -1,21 +1,21 @@
-// Live test against a public Ethereum RPC, driven through the user API and a
-// recording proxy: the same handlers and expected fields as the HyperSync live
-// test, read through the RPC source instead. A block handler with no events
-// beside it reads its blocks one request each and never asks for logs.
+// Live test against HyperRPC, driven through the user API: the same handlers
+// and expected fields as the HyperSync live test, read through the RPC source
+// instead. What the RPC source requests for block handlers is pinned against a
+// mock node in OnBlockRpcWire_test.
 
-let proxyPort = 18562
-let proxy = RecordingProxy.serveDuringSuite(
-  ~port=proxyPort,
-  ~upstream="https://ethereum-rpc.publicnode.com",
-)
+let apiToken =
+  IndexerEnv.read().envioApiToken->Option.getOrThrow(
+    ~message="ENVIO_API_TOKEN env var must be set to run the live onBlock RPC test",
+  )
 
 let _ = InternalTestIndexer.fromUserApi(
+  ~env=dict{"ENVIO_API_TOKEN": apiToken},
   ~configYaml=`
 name: evm-onblock-fields-rpc-live
 chains:
   - id: 1
     rpc:
-      url: http://127.0.0.1:${proxyPort->Int.toString}
+      url: https://eth.rpc.hypersync.xyz/\${ENVIO_API_TOKEN}
       for: sync
     start_block: 23500000
     end_block: 23506000
@@ -89,30 +89,3 @@ describe("onBlock fields over a live RPC", () => {
 });
 `,
 )
-
-// Calls go out concurrently, so they are compared as a sorted list of what
-// each asked for.
-Vitest.it("reads only the handlers' blocks over RPC, never the logs", t => {
-  let asked = proxy().queries->Array.map(query => {
-    let call = query->(Utils.magic: JSON.t => {"method": string, "params": array<JSON.t>})
-    let block = switch call["params"]->Array.get(0) {
-    | Some(JSON.String(hex)) =>
-      hex
-      ->String.slice(~start=2, ~end=hex->String.length)
-      ->Int.fromString(~radix=16)
-      ->Option.mapOr(hex, number => number->Int.toString)
-    | _ => ""
-    }
-    `${call["method"]} ${block}`
-  })
-  t.expect(asked->Array.toSorted(String.compare)).toEqual([
-    "eth_getBlockByNumber 23500000",
-    "eth_getBlockByNumber 23502000",
-    "eth_getBlockByNumber 23504000",
-    "eth_getBlockByNumber 23505000",
-    "eth_getBlockByNumber 23505003",
-    "eth_getBlockByNumber 23505006",
-    "eth_getBlockByNumber 23505009",
-    "eth_getBlockByNumber 23506000",
-  ])
-})

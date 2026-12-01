@@ -871,6 +871,7 @@ async fn a_backfill_that_loses_its_index_to_an_orphaned_build_still_finishes() {
             direction: Direction::Asc,
         }],
         include: Vec::new(),
+        predicate: None,
         method: BTREE.to_string(),
     };
     storage.indexes.reload().await.unwrap();
@@ -980,6 +981,7 @@ async fn a_covering_index_reads_back_as_declared_and_serves_an_index_only_scan()
             },
         ],
         include: vec!["balance".to_string(), "note".to_string()],
+        predicate: None,
         method: BTREE.to_string(),
     };
     let plain = IndexDefinition {
@@ -1047,6 +1049,232 @@ async fn a_covering_index_reads_back_as_declared_and_serves_an_index_only_scan()
             ),
             true
         )
+    );
+}
+
+/// Postgres has to take every predicate the schema can declare, over the
+/// column types it declares them on, and the catalog has to recognise the
+/// index it built from one on the next start: by its name, since the predicate
+/// reads back rewritten. An index over the whole table, or one restricted to
+/// other rows, is not it, and a partial index never serves a getWhere.
+#[tokio::test]
+#[ignore = "needs a Postgres server"]
+async fn a_partial_index_is_built_from_its_declaration_and_recognised_afterwards() {
+    use super::indexes::{Coverage, Db};
+    use super::schema_indexes::schema_indexes;
+    use crate::storage::schema::Schema;
+
+    let schema = "live_partial_index";
+    let client = client();
+    client
+        .batch(&format!(
+            "DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}; \
+             CREATE TYPE {schema}.\"Status\" AS ENUM ('Pending', 'Executed'); \
+             CREATE TABLE {schema}.\"Tx\" (id text PRIMARY KEY, safe_id text, nonce numeric, \
+             \"blockNumber\" int, fee numeric, ratio double precision, \"isExecuted\" boolean, \
+             status {schema}.\"Status\", note text, \"executedAt\" timestamptz); \
+             INSERT INTO {schema}.\"Tx\" SELECT i::text, 'safe' || (i % 50), i, i, i, i, \
+             i % 100 = 0, 'Pending', 'n', NULL FROM generate_series(1, 5000) i"
+        ))
+        .await
+        .unwrap();
+    client
+        .batch(&format!("VACUUM ANALYZE {schema}.\"Tx\""))
+        .await
+        .unwrap();
+
+    let declared = |index: &str| {
+        let config = crate::config_parsing::system_config::SystemConfig::parse_yaml(
+            "name: live-partial-index\nchains:\n  - id: 1\n    start_block: 0\n",
+            Some(&format!(
+                "enum Status {{
+  Pending
+  Executed
+}}
+type Safe {{
+  id: ID!
+}}
+type Tx {index} {{
+  id: ID!
+  safe: Safe!
+  nonce: BigInt!
+  blockNumber: Int!
+  fee: BigDecimal!
+  ratio: Float!
+  isExecuted: Boolean!
+  status: Status!
+  note: String!
+  executedAt: Timestamp
+}}"
+            )),
+            &std::collections::HashMap::new(),
+            &std::collections::HashMap::new(),
+            false,
+        )
+        .unwrap();
+        let schema =
+            Schema::from_config_json(&config.to_public_config_json(false).unwrap()).unwrap();
+        schema_indexes(&schema, None)
+            .into_iter()
+            .find(|definition| definition.table_name == "Tx")
+            .unwrap()
+    };
+    let executed = declared("@index(fields: [\"safe\"], where: { isExecuted: { _eq: true } })");
+    let pending = declared("@index(fields: [\"safe\"], where: { isExecuted: { _eq: false } })");
+    let everything = declared(
+        "@index(fields: [\"safe\"], include: [\"nonce\"], where: { blockNumber: { _gte: 10, \
+         _lt: 4000 }, nonce: { _gt: \"12345678901234567890123\" }, fee: { _lte: \"1.5\" }, \
+         ratio: { _gt: -0.5 }, status: { _in: [Executed, \"Pending\"] }, safe: { _in: \
+         [\"safe1\", \"it's\"] }, note: { _eq: \"a\\\\b\" }, executedAt: { _is_null: false } })",
+    );
+    let whole = super::index_definition::IndexDefinition {
+        predicate: None,
+        ..executed.clone()
+    };
+    for definition in [&executed, &everything] {
+        client
+            .batch(&definition.create_query(schema))
+            .await
+            .unwrap();
+    }
+
+    let entries = Db::read(&client, schema, None).await.unwrap();
+    let entry = |name: String| entries.iter().find(|entry| entry.name == name).unwrap();
+    let built = entry(executed.name());
+    let read_back = (
+        built.predicate.clone(),
+        entry(everything.name()).reject_reason(&everything, Coverage::Exact),
+        built.reject_reason(&executed, Coverage::Exact),
+        built.reject_reason(&pending, Coverage::Exact),
+        built.reject_reason(&whole, Coverage::Exact),
+        built.reject_reason(&whole, Coverage::LeadingColumns),
+    );
+
+    let plan = client
+        .query(
+            &format!(
+                "EXPLAIN (COSTS OFF) SELECT id FROM {schema}.\"Tx\" WHERE safe_id = 'safe0' \
+                 AND \"isExecuted\""
+            ),
+            &[],
+        )
+        .await
+        .unwrap()
+        .0
+        .iter()
+        .map(|row| row.get::<_, String>(0))
+        .collect::<Vec<_>>()
+        .join("\n");
+    client
+        .batch(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            executed.describe(),
+            everything.describe(),
+            read_back,
+            plan.contains(&executed.name())
+        ),
+        (
+            "Tx(safe_id) where \"isExecuted\" = true using btree".to_string(),
+            "Tx(safe_id) include (nonce) where \"blockNumber\" >= 10 AND \"blockNumber\" < 4000 \
+             AND \"executedAt\" IS NOT NULL AND \"fee\" <= 1.5 AND \"nonce\" > 12345678901234567890123 AND \"note\" = E'a\\\\b' \
+             AND \"ratio\" > -0.5 AND \"safe_id\" IN ('it''s', 'safe1') AND \"status\" IN \
+             ('Executed', 'Pending') using btree"
+                .to_string(),
+            (
+                Some("\"isExecuted\" = true".to_string()),
+                None,
+                None,
+                Some(
+                    "it is partial (WHERE \"isExecuted\" = true), and nothing says those are the rows \
+                     of the declared WHERE \"isExecuted\" = false"
+                        .to_string()
+                ),
+                Some(
+                    "it is partial (WHERE \"isExecuted\" = true), so it only covers part of the table"
+                        .to_string()
+                ),
+                Some(
+                    "it is partial (WHERE \"isExecuted\" = true), so it only covers part of the table"
+                        .to_string()
+                ),
+            ),
+            true
+        )
+    );
+}
+
+/// A per-chain entity's partial index declared on the parent reaches each
+/// partition under a name Postgres picks, so a run driving one chain can only
+/// know its partition's share by the parent index it came from. Without that
+/// it builds the same index again beside it.
+#[tokio::test]
+#[ignore = "needs a Postgres server"]
+async fn a_partial_index_cascaded_to_a_partition_is_recognised_there() {
+    use super::index_definition::{IndexColumn, IndexDefinition, BTREE};
+    use super::indexes::{Coverage, Db};
+    use crate::storage::schema::Direction;
+
+    let schema = "live_partial_index_partition";
+    let client = client();
+    client
+        .batch(&format!(
+            "DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}; \
+             CREATE TABLE {schema}.\"Tx\" (id text, \"chainId\" int, note text, \"isExecuted\" \
+             boolean) PARTITION BY LIST (\"chainId\"); \
+             CREATE TABLE {schema}.\"Tx$1\" PARTITION OF {schema}.\"Tx\" FOR VALUES IN (1)"
+        ))
+        .await
+        .unwrap();
+    let on = |table: &str, predicate: &str| IndexDefinition {
+        table_name: table.to_string(),
+        columns: vec![IndexColumn {
+            name: "note".to_string(),
+            direction: Direction::Asc,
+        }],
+        include: Vec::new(),
+        predicate: Some(predicate.to_string()),
+        method: BTREE.to_string(),
+    };
+    client
+        .batch(&on("Tx", "\"isExecuted\" = true").create_query(schema))
+        .await
+        .unwrap();
+    client
+        .batch(&format!(
+            "CREATE TABLE {schema}.\"Tx$10\" PARTITION OF {schema}.\"Tx\" FOR VALUES IN (10)"
+        ))
+        .await
+        .unwrap();
+
+    let entries = Db::read(&client, schema, None).await.unwrap();
+    client
+        .batch(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+    let reasons = ["Tx$1", "Tx$10"].map(|table| {
+        let cascaded = entries
+            .iter()
+            .find(|entry| entry.table_name == table)
+            .unwrap();
+        (
+            cascaded.name == on(table, "\"isExecuted\" = true").name(),
+            cascaded.reject_reason(&on(table, "\"isExecuted\" = true"), Coverage::Exact),
+            cascaded.reject_reason(&on(table, "\"isExecuted\" = false"), Coverage::Exact),
+        )
+    });
+
+    let other = Some(
+        "it is partial (WHERE \"isExecuted\" = true), and nothing says those are the rows of the \
+         declared WHERE \"isExecuted\" = false"
+            .to_string(),
+    );
+    assert_eq!(
+        reasons,
+        [(false, None, other.clone()), (false, None, other)]
     );
 }
 
