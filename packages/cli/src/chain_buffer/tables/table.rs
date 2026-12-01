@@ -154,6 +154,94 @@ impl ColumnData {
         }
     }
 
+    /// Rows the column holds values for; none while it is all null.
+    fn len(&self) -> usize {
+        match &self.values {
+            Values::U32(values) => values.len(),
+            Values::U64(values) => values.len(),
+            Values::Fixed { width, bytes } => bytes.len() / width,
+            Values::Var { ends, .. } => ends.len(),
+        }
+    }
+
+    /// Nulls for the rows a column-at-a-time append left this column out of.
+    fn pad_to(&mut self, rows: usize) {
+        if self.is_all_null() {
+            return;
+        }
+        while self.len() < rows {
+            self.push_null(self.len());
+        }
+    }
+
+    /// Appends `values` as rows `start..`; a null leaves its row's presence
+    /// unset. A column still all null stays so until its first value.
+    fn extend_u64(&mut self, start: usize, values: impl IntoIterator<Item = Option<u64>>) {
+        for (offset, value) in values.into_iter().enumerate() {
+            let row = start + offset;
+            let Some(value) = value else {
+                if !self.is_all_null() {
+                    self.pad_to(row);
+                    self.push_null(row);
+                }
+                continue;
+            };
+            if self.is_all_null() {
+                self.fill_nulls_up_to(row);
+            } else {
+                self.pad_to(row);
+            }
+            match &mut self.values {
+                Values::U32(values) => {
+                    values.push(u32::try_from(value).expect("value fits a u32 column"))
+                }
+                Values::U64(values) => values.push(value),
+                _ => panic!("not a number column"),
+            }
+            self.presence.set(row, true);
+        }
+    }
+
+    /// As `extend_u64`. A fixed-width column takes only values of its width:
+    /// the offset of the first that isn't comes back, with nothing appended
+    /// for it or after it.
+    fn extend_bytes<'v>(
+        &mut self,
+        start: usize,
+        values: impl IntoIterator<Item = Option<&'v [u8]>>,
+    ) -> Result<(), usize> {
+        for (offset, value) in values.into_iter().enumerate() {
+            let row = start + offset;
+            let Some(value) = value else {
+                if !self.is_all_null() {
+                    self.pad_to(row);
+                    self.push_null(row);
+                }
+                continue;
+            };
+            if self.is_all_null() {
+                self.fill_nulls_up_to(row);
+            } else {
+                self.pad_to(row);
+            }
+            match &mut self.values {
+                Values::Fixed { width, bytes } => {
+                    if value.len() != *width {
+                        return Err(offset);
+                    }
+                    bytes.extend_from_slice(value);
+                }
+                Values::Var { ends, bytes } => {
+                    bytes.extend_from_slice(value);
+                    ends.push(bytes.len() as u32);
+                }
+                _ => panic!("not a bytes column"),
+            }
+            self.presence.set(row, true);
+        }
+        Ok(())
+    }
+
     fn push_null(&mut self, row: usize) {
         if self.is_all_null() {
             return;
@@ -320,6 +408,9 @@ impl ChunkBuilder {
     /// `tiebreak` by one that has no second sort word.
     pub(crate) fn push_row(&mut self, key: u64, tiebreak: u64, fetched: u64) {
         let row = self.keys.len();
+        for column in &mut self.columns {
+            column.pad_to(row);
+        }
         self.keys.push(key);
         if self.schema.has_tiebreak {
             self.tiebreaks.push(tiebreak);
@@ -330,6 +421,46 @@ impl ChunkBuilder {
         for column in &mut self.columns {
             column.push_null(row);
         }
+    }
+
+    /// Appends rows by key, every column null, for `fill_u64` and
+    /// `fill_bytes` to set one column across: a page copied column by column
+    /// rather than row by row. `fetched` is ignored by a table that keeps no
+    /// mask; a table with a tiebreak is built row by row.
+    pub(crate) fn append_rows(&mut self, keys: &[u64], fetched: &[u64]) -> std::ops::Range<usize> {
+        assert!(
+            !self.schema.has_tiebreak,
+            "a table with a tiebreak is built row by row"
+        );
+        if self.schema.has_fetched {
+            assert_eq!(fetched.len(), keys.len(), "every row has its fetched mask");
+            self.fetched.extend_from_slice(fetched);
+        }
+        let start = self.keys.len();
+        self.keys.extend_from_slice(keys);
+        start..self.keys.len()
+    }
+
+    pub(crate) fn fill_u64(
+        &mut self,
+        column: usize,
+        rows: std::ops::Range<usize>,
+        values: impl IntoIterator<Item = Option<u64>>,
+    ) {
+        self.columns[column].extend_u64(rows.start, values.into_iter().take(rows.len()));
+    }
+
+    /// A fixed-width column takes only values of its width: the row of the
+    /// first that isn't comes back.
+    pub(crate) fn fill_bytes<'v>(
+        &mut self,
+        column: usize,
+        rows: std::ops::Range<usize>,
+        values: impl IntoIterator<Item = Option<&'v [u8]>>,
+    ) -> Result<(), usize> {
+        self.columns[column]
+            .extend_bytes(rows.start, values.into_iter().take(rows.len()))
+            .map_err(|offset| rows.start + offset)
     }
 
     fn last_row(&self) -> usize {
@@ -388,7 +519,11 @@ impl ChunkBuilder {
 
     /// Sorts by key and tiebreak and folds rows of the same key together:
     /// the first keeps its cells, and fills the ones it lacks from the rest.
-    pub(crate) fn finish(self) -> Chunk {
+    pub(crate) fn finish(mut self) -> Chunk {
+        let rows = self.keys.len();
+        for column in &mut self.columns {
+            column.pad_to(rows);
+        }
         let sorted = (1..self.keys.len()).all(|row| {
             let sort_key = |row: usize| (self.keys[row], self.tiebreaks.get(row).copied());
             sort_key(row - 1) < sort_key(row)
@@ -969,6 +1104,61 @@ mod tests {
 
     fn row(block: u64, position: u64, value: Option<u64>, name: Option<&str>) -> Described {
         (block, position, value, name.map(str::to_string))
+    }
+
+    /// The same rows built a column at a time read back as built a row at a
+    /// time: a column left out of one append, a column all null so far, and
+    /// rows pushed one by one between appends.
+    #[test]
+    fn rows_appended_a_column_at_a_time_read_as_rows_pushed_one_by_one() {
+        let rows = [
+            (1, 0, Some(10), None),
+            (1, 1, None, Some("b")),
+            (2, 0, Some(20), Some("c")),
+            (3, 0, None, None),
+            (4, 0, Some(40), Some("e")),
+        ];
+        let by_rows = {
+            let mut table = Table::new(schema(false));
+            table.merge(chunk(&table, &rows));
+            describe(&table)
+        };
+        let by_columns = {
+            let mut table = Table::new(schema(false));
+            let mut builder = table.builder();
+            let first = builder.append_rows(&[make_key(1, 0), make_key(1, 1)], &[]);
+            builder.fill_u64(VALUE, first.clone(), [Some(10), None]);
+            builder
+                .fill_bytes(NAME, first, [None, Some(&b"b"[..])])
+                .unwrap();
+            let second = builder.append_rows(&[make_key(2, 0)], &[]);
+            builder.fill_bytes(NAME, second, [Some(&b"c"[..])]).unwrap();
+            builder.push_row(make_key(3, 0), 0, 0);
+            let third = builder.append_rows(&[make_key(4, 0)], &[]);
+            builder.fill_u64(VALUE, third.clone(), [Some(40)]);
+            builder.fill_bytes(NAME, third, [Some(&b"e"[..])]).unwrap();
+            table.merge(builder.finish());
+            describe(&table)
+        };
+        // Row 2 had its value left out of the column append.
+        let mut expected = by_rows;
+        expected[2].2 = None;
+        assert_eq!(by_columns, expected);
+    }
+
+    #[test]
+    fn a_fixed_width_column_refuses_a_value_of_another_width() {
+        let table = Table::new(Schema {
+            columns: vec![ColumnKind::Fixed(2)],
+            has_tiebreak: false,
+            has_fetched: false,
+        });
+        let mut builder = table.builder();
+        let rows = builder.append_rows(&[make_key(1, 0), make_key(1, 1)], &[]);
+        assert_eq!(
+            builder.fill_bytes(0, rows, [Some(&b"ab"[..]), Some(&b"abc"[..])]),
+            Err(1)
+        );
     }
 
     #[test]

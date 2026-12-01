@@ -3,10 +3,10 @@
 //! a row some registration matches now is written, in the buffer's layout, so
 //! a row the page drops costs no allocation.
 
-use std::collections::HashSet;
 use std::sync::RwLockReadGuard;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use arrow::array::{BinaryArray, RecordBatch, UInt64Array};
 use hypersync_client::simple_types::Transaction;
 
 use super::matching::fuel::{FuelMatcher, FuelRegistration, ReceiptMatchFields};
@@ -14,11 +14,19 @@ use super::matching::svm::SvmMatcher;
 use super::matching::transactions::{TransactionMatcher, TransactionView};
 use super::matching::EvmMatcher;
 use super::page::PageData;
-use super::tables::evm::{push_log_row, push_transaction, LogRow, LogView};
+use super::tables::evm::{
+    log_column, push_log_row, push_transaction, LogRow, LogView, BLOCK_NUMBER_BIT,
+};
 use super::tables::fuel::{push_receipt, ReceiptInput};
 use super::tables::svm::{push_instruction, InstructionRow, InstructionView};
 use super::tables::table::ChunkBuilder;
+use super::tables::table::ColumnKind;
+use super::tables::table::{make_key, MAX_POSITION};
 use crate::address_store::StoreInner;
+use crate::arrow_columns::{bytes_at, fixed_bytes_at, typed_column, u64_at};
+use crate::ecosystems::evm::fields::{required_block_field_name, BlockField, EvmBlockField};
+use crate::ecosystems::evm::format::map_i64;
+use strum::VariantArray;
 
 /// A row some registration matches now, to be kept.
 #[must_use]
@@ -59,13 +67,40 @@ impl KeptRows {
     }
 }
 
+/// The columns of a HyperSync response's log table a page reads.
+pub(crate) struct LogColumns<'a> {
+    rows: usize,
+    block_number: Option<&'a UInt64Array>,
+    log_index: Option<&'a UInt64Array>,
+    transaction_index: Option<&'a UInt64Array>,
+    address: Option<&'a BinaryArray>,
+    data: Option<&'a BinaryArray>,
+    topics: [Option<&'a BinaryArray>; 4],
+}
+
+impl<'a> LogColumns<'a> {
+    pub(crate) fn of(batch: &'a RecordBatch) -> Result<Self> {
+        Ok(LogColumns {
+            rows: batch.num_rows(),
+            block_number: typed_column(batch, "block_number")?,
+            log_index: typed_column(batch, "log_index")?,
+            transaction_index: typed_column(batch, "transaction_index")?,
+            address: typed_column(batch, "address")?,
+            data: typed_column(batch, "data")?,
+            topics: [
+                typed_column(batch, "topic0")?,
+                typed_column(batch, "topic1")?,
+                typed_column(batch, "topic2")?,
+                typed_column(batch, "topic3")?,
+            ],
+        })
+    }
+}
+
 pub(crate) struct EvmLogKeeper<'a> {
     matcher: &'a EvmMatcher,
     store: RwLockReadGuard<'a, StoreInner>,
     rows: KeptRows,
-    /// (block, log index) of every log kept, so a log two selections both
-    /// returned is stored once.
-    kept: HashSet<(u64, u64)>,
 }
 
 impl<'a> EvmLogKeeper<'a> {
@@ -74,7 +109,6 @@ impl<'a> EvmLogKeeper<'a> {
             matcher,
             store: matcher.read_store(),
             rows: KeptRows::new(page),
-            kept: HashSet::new(),
         }
     }
 
@@ -95,14 +129,95 @@ impl<'a> EvmLogKeeper<'a> {
         })
     }
 
-    /// A log offered again is stored once.
-    pub(crate) fn keep(&mut self, kept: Kept, log: &LogRow) -> Result<()> {
-        let first_copy = log
-            .log_index
-            .is_none_or(|log_index| self.kept.insert((log.block_number, log_index)));
-        if !first_copy {
-            return Ok(());
+    /// Keeps the logs of `columns` a registration matches now: each row is
+    /// matched where it sits, and the kept ones are copied one column at a
+    /// time. `on_kept` hears each kept log's block and transaction index.
+    pub(crate) fn keep_columns(
+        &mut self,
+        columns: &LogColumns,
+        mut on_kept: impl FnMut(u64, u64),
+    ) -> Result<()> {
+        let matcher = self.matcher;
+        let mut kept_rows = Vec::new();
+        let mut keys = Vec::new();
+        for row in 0..columns.rows {
+            let block_number =
+                u64_at(columns.block_number, row).context("log.blockNumber missing")?;
+            let transaction_index =
+                u64_at(columns.transaction_index, row).context("log.transactionIndex missing")?;
+            let address = fixed_bytes_at(columns.address, row, 20, "log.address")?
+                .context("log.address missing")?;
+            let mut topics = [None; 4];
+            for (position, topic) in topics.iter_mut().enumerate() {
+                *topic = fixed_bytes_at(columns.topics[position], row, 32, "log.topic")?;
+            }
+            let view = LogView {
+                block_number,
+                address,
+                topics,
+            };
+            let mut kept = false;
+            let mut registers = false;
+            matcher.for_each_match(&view, &self.store, |registration| {
+                kept = true;
+                registers |= matcher.contract_registers.has(registration.index);
+            });
+            if !kept {
+                continue;
+            }
+            let log_index = u64_at(columns.log_index, row).context("log.logIndex missing")?;
+            anyhow::ensure!(
+                log_index <= MAX_POSITION,
+                "log.logIndex {log_index} is past what the buffer keys hold"
+            );
+            if registers {
+                self.rows.registering_blocks.push(block_number);
+            }
+            on_kept(block_number, transaction_index);
+            kept_rows.push(row);
+            keys.push(make_key(block_number, log_index));
         }
+        let builder = &mut self.rows.rows;
+        let rows = builder.append_rows(&keys, &[]);
+        builder.fill_u64(
+            log_column::TRANSACTION_INDEX,
+            rows.clone(),
+            kept_rows
+                .iter()
+                .map(|&row| u64_at(columns.transaction_index, row)),
+        );
+        let fill = |builder: &mut ChunkBuilder, column, values: &BinaryArray| {
+            builder
+                .fill_bytes(
+                    column,
+                    rows.clone(),
+                    kept_rows.iter().map(|&row| bytes_at(Some(values), row)),
+                )
+                .expect("widths were checked when matching")
+        };
+        if let Some(address) = columns.address {
+            fill(builder, log_column::ADDRESS, address);
+        }
+        for (position, topic) in columns.topics.iter().enumerate() {
+            if let Some(topic) = topic {
+                fill(builder, log_column::TOPIC0 + position, topic);
+            }
+        }
+        builder
+            .fill_bytes(
+                log_column::DATA,
+                rows.clone(),
+                kept_rows
+                    .iter()
+                    .map(|&row| Some(bytes_at(columns.data, row).unwrap_or(&[]))),
+            )
+            .expect("a variable-width column takes any value");
+        Ok(())
+    }
+
+    /// A log offered again, as two selections can both return it, is
+    /// stored once: the chunk folds rows of one key together.
+    pub(crate) fn keep(&mut self, kept: Kept, log: &LogRow) -> Result<()> {
         self.rows.keep(kept, |rows| push_log_row(rows, log))
     }
 
@@ -283,4 +398,165 @@ impl<'a> EvmTransactionKeeper<'a> {
             misses_a_referenced_one,
         }
     }
+}
+
+/// Whether `bytes` is a quantity as HyperSync encodes one: big-endian, with
+/// no leading zero byte unless it is the only one.
+fn is_quantity(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && (bytes.len() == 1 || bytes[0] != 0)
+}
+
+fn is_quantity_field(field: EvmBlockField) -> bool {
+    use EvmBlockField::*;
+    matches!(
+        field,
+        Timestamp
+            | Difficulty
+            | TotalDifficulty
+            | Size
+            | GasLimit
+            | GasUsed
+            | BaseFeePerGas
+            | BlobGasUsed
+            | ExcessBlobGas
+            | SendCount
+    )
+}
+
+/// The canonical quantity encoding of `value`, in place.
+fn quantity_of(value: u64, out: &mut [u8; 8]) -> &[u8] {
+    *out = value.to_be_bytes();
+    let first = out.iter().position(|byte| *byte != 0).unwrap_or(7);
+    &out[first..]
+}
+
+/// Keeps the blocks of HyperSync's block batches, a column at a time. A
+/// block `reads` names is kept whole, with `validated` checked present; any
+/// other keeps only its number, hash and time, for reorg detection and
+/// progress. `column_name` names a field's column in the batches. Returns the
+/// numbers of the blocks the response held, in order.
+pub(crate) fn keep_evm_blocks(
+    page: &mut PageData,
+    batches: &[RecordBatch],
+    column_name: impl Fn(BlockField) -> String,
+    reads: impl Fn(u64) -> bool,
+    validated: &[BlockField],
+    missing: &mut Vec<String>,
+) -> Result<Vec<u64>> {
+    let mut push_missing = |name: &str| {
+        let name = format!("block.{name}");
+        if !missing.contains(&name) {
+            missing.push(name);
+        }
+    };
+    let fetched = BlockField::store_mask(validated) | BLOCK_NUMBER_BIT;
+    let mut builder = page.blocks.builder();
+    let mut numbers = Vec::new();
+    for batch in batches {
+        let number_column: Option<&UInt64Array> = typed_column(batch, "number")?;
+        let mut rows_kept = Vec::new();
+        let mut is_read = Vec::new();
+        for row in 0..batch.num_rows() {
+            let Some(number) = u64_at(number_column, row) else {
+                if validated.contains(&BlockField::Number) {
+                    push_missing("number");
+                }
+                continue;
+            };
+            numbers.push(number);
+            rows_kept.push(row);
+            is_read.push(reads(number));
+        }
+        let keys: Vec<u64> = rows_kept
+            .iter()
+            .map(|&row| make_key(u64_at(number_column, row).unwrap_or_default(), 0))
+            .collect();
+        let fetched_masks: Vec<u64> = is_read
+            .iter()
+            .map(|&read| if read { fetched } else { BLOCK_NUMBER_BIT })
+            .collect();
+        let rows = builder.append_rows(&keys, &fetched_masks);
+        for &field in BlockField::VARIANTS {
+            let Some(column) = field.store_column() else {
+                continue;
+            };
+            if column == EvmBlockField::Number {
+                continue;
+            }
+            // A block nothing reads keeps its hash and time.
+            let observed = matches!(column, EvmBlockField::Hash | EvmBlockField::Timestamp);
+            let kept_here = |read: bool| read || observed;
+            let name = column_name(field);
+            let name = name.as_str();
+            let required = validated
+                .contains(&field)
+                .then(|| required_block_field_name(field))
+                .flatten();
+            if column.column_kind() == ColumnKind::U64 {
+                let values: Option<&UInt64Array> = typed_column(batch, name)?;
+                builder.fill_u64(
+                    column as usize,
+                    rows.clone(),
+                    rows_kept
+                        .iter()
+                        .zip(&is_read)
+                        .map(|(&row, &read)| u64_at(values, row).filter(|_| kept_here(read))),
+                );
+                continue;
+            }
+            let values: Option<&BinaryArray> = typed_column(batch, name)?;
+            let mut timestamps = vec![[0u8; 8]; rows_kept.len()];
+            let mut cells: Vec<Option<&[u8]>> = Vec::with_capacity(rows_kept.len());
+            for ((&row, &read), scratch) in rows_kept.iter().zip(&is_read).zip(&mut timestamps) {
+                if !kept_here(read) {
+                    cells.push(None);
+                    continue;
+                }
+                let value = bytes_at(values, row);
+                // Of a block nothing reads, only what reorg detection and
+                // progress need is demanded.
+                let demanded = if read {
+                    required
+                } else {
+                    validated
+                        .contains(&field)
+                        .then_some(if column == EvmBlockField::Hash {
+                            "hash"
+                        } else {
+                            "timestamp"
+                        })
+                };
+                let Some(value) = value else {
+                    if let Some(name) = demanded {
+                        push_missing(name);
+                    }
+                    cells.push(None);
+                    continue;
+                };
+                if !read && column == EvmBlockField::Timestamp {
+                    // A time read in place is kept as its value, which a
+                    // quantity HyperSync didn't encode canonically still has.
+                    let time = map_i64(&Some(value)).ok().flatten();
+                    cells.push(time.map(|time| quantity_of(time as u64, scratch)));
+                    continue;
+                }
+                if is_quantity_field(column) && !is_quantity(value) {
+                    anyhow::bail!("block.{name} is not a quantity");
+                }
+                if column == EvmBlockField::Uncles && value.len() % 32 != 0 {
+                    anyhow::bail!("block.uncles must be a list of 32-byte hashes");
+                }
+                cells.push(Some(value));
+            }
+            if let Err(row) = builder.fill_bytes(column as usize, rows.clone(), cells) {
+                let ColumnKind::Fixed(width) = column.column_kind() else {
+                    unreachable!("only a fixed-width column refuses a value");
+                };
+                let got = bytes_at(values, rows_kept[row - rows.start]).map_or(0, <[u8]>::len);
+                anyhow::bail!("block.{name} must be {width} bytes, got {got}");
+            }
+        }
+    }
+    page.add_blocks(builder.finish());
+    Ok(numbers)
 }

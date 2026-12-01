@@ -300,10 +300,9 @@ pub enum TransactionField {
 
 /// Returns `Some(camelCaseFieldName)` if the user requested this field but the
 /// server's response omits it AND the field isn't inherently nullable per-row.
-pub(crate) fn block_field_missing(
-    block: &hypersync_client::simple_types::Block,
-    field: BlockField,
-) -> Option<&'static str> {
+/// The name a block field is reported missing under when a block lacks it,
+/// or None for a field a block may legitimately lack.
+pub(crate) fn required_block_field_name(field: BlockField) -> Option<&'static str> {
     use BlockField::*;
     match field {
         // `Withdrawals` and `WithdrawalsRoot` are Shanghai-only and legitimately
@@ -323,24 +322,46 @@ pub(crate) fn block_field_missing(
         | SendCount
         | SendRoot
         | MixHash => None,
-        Number => block.number.is_none().then_some("number"),
-        Hash => block.hash.is_none().then_some("hash"),
-        ParentHash => block.parent_hash.is_none().then_some("parentHash"),
-        Sha3Uncles => block.sha3_uncles.is_none().then_some("sha3Uncles"),
-        LogsBloom => block.logs_bloom.is_none().then_some("logsBloom"),
-        TransactionsRoot => block
-            .transactions_root
-            .is_none()
-            .then_some("transactionsRoot"),
-        StateRoot => block.state_root.is_none().then_some("stateRoot"),
-        ReceiptsRoot => block.receipts_root.is_none().then_some("receiptsRoot"),
-        Miner => block.miner.is_none().then_some("miner"),
-        ExtraData => block.extra_data.is_none().then_some("extraData"),
-        Size => block.size.is_none().then_some("size"),
-        GasLimit => block.gas_limit.is_none().then_some("gasLimit"),
-        GasUsed => block.gas_used.is_none().then_some("gasUsed"),
-        Timestamp => block.timestamp.is_none().then_some("timestamp"),
+        Number => Some("number"),
+        Hash => Some("hash"),
+        ParentHash => Some("parentHash"),
+        Sha3Uncles => Some("sha3Uncles"),
+        LogsBloom => Some("logsBloom"),
+        TransactionsRoot => Some("transactionsRoot"),
+        StateRoot => Some("stateRoot"),
+        ReceiptsRoot => Some("receiptsRoot"),
+        Miner => Some("miner"),
+        ExtraData => Some("extraData"),
+        Size => Some("size"),
+        GasLimit => Some("gasLimit"),
+        GasUsed => Some("gasUsed"),
+        Timestamp => Some("timestamp"),
     }
+}
+
+pub(crate) fn block_field_missing(
+    block: &hypersync_client::simple_types::Block,
+    field: BlockField,
+) -> Option<&'static str> {
+    use BlockField::*;
+    let present = match field {
+        Number => block.number.is_some(),
+        Hash => block.hash.is_some(),
+        ParentHash => block.parent_hash.is_some(),
+        Sha3Uncles => block.sha3_uncles.is_some(),
+        LogsBloom => block.logs_bloom.is_some(),
+        TransactionsRoot => block.transactions_root.is_some(),
+        StateRoot => block.state_root.is_some(),
+        ReceiptsRoot => block.receipts_root.is_some(),
+        Miner => block.miner.is_some(),
+        ExtraData => block.extra_data.is_some(),
+        Size => block.size.is_some(),
+        GasLimit => block.gas_limit.is_some(),
+        GasUsed => block.gas_used.is_some(),
+        Timestamp => block.timestamp.is_some(),
+        _ => true,
+    };
+    required_block_field_name(field).filter(|_| !present)
 }
 
 pub(crate) fn transaction_field_missing(

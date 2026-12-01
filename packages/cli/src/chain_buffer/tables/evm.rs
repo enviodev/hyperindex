@@ -101,7 +101,7 @@ pub(crate) fn push_log_row(builder: &mut ChunkBuilder, log: &LogRow) -> Result<(
 }
 
 impl EvmBlockField {
-    fn column_kind(self) -> ColumnKind {
+    pub(crate) fn column_kind(self) -> ColumnKind {
         use EvmBlockField::*;
         match self {
             Number | L1BlockNumber => ColumnKind::U64,
@@ -138,7 +138,7 @@ pub(crate) fn blocks_schema() -> Schema {
 
 pub(crate) const BLOCK_HASH_COLUMN: usize = EvmBlockField::Hash as usize;
 pub(crate) const BLOCK_TIMESTAMP_COLUMN: usize = EvmBlockField::Timestamp as usize;
-const BLOCK_NUMBER_BIT: u64 = 1 << EvmBlockField::Number as u32;
+pub(crate) const BLOCK_NUMBER_BIT: u64 = 1 << EvmBlockField::Number as u32;
 
 fn concat_hashes<'a>(hashes: impl Iterator<Item = &'a [u8]>) -> Vec<u8> {
     hashes.flatten().copied().collect()

@@ -13,15 +13,11 @@ use crate::chain_buffer::{
     matching::transactions::TransactionMatcher,
     matching::EvmMatcher,
     page::{Page, PageData},
-    page_builder::{EvmLogKeeper, EvmTransactionKeeper},
+    page_builder::{keep_evm_blocks, EvmLogKeeper, EvmTransactionKeeper, LogColumns},
     selection::evm::BuiltLogSelection,
-    tables::evm::LogRow,
     ChainBuffer, Ecosystem, EvmRegistrations, Shared,
 };
-use crate::ecosystems::evm::fields::{
-    block_field_missing, transaction_field_missing, BlockField, TransactionField,
-};
-use crate::ecosystems::evm::format::map_i64;
+use crate::ecosystems::evm::fields::{transaction_field_missing, BlockField, TransactionField};
 use crate::ecosystems::evm::rpc_fields;
 use crate::sources::block_hash_pagination::{paginate_block_hashes, HashPage};
 use crate::sources::failure::ClientError;
@@ -34,7 +30,7 @@ mod served_page_tests;
 mod transaction_selection;
 mod transport;
 
-use crate::arrow_columns::{bytes_at, fixed_bytes_at, typed_column, u64_at};
+use crate::arrow_columns::{fixed_bytes_at, typed_column, u64_at};
 pub(crate) use config::ClientConfig;
 use field_selection::field_selection;
 use net_types::LogField;
@@ -474,35 +470,16 @@ fn process_response(
 
     let mut referenced_transactions: Vec<(u64, u32)> = Vec::new();
     let mut keeper = EvmLogKeeper::new(matcher, &page);
-    // Every fetched log is matched here, most of them to be dropped under
-    // client-side filtering, so a log is read in place and only a kept one
-    // is copied.
+    // Every fetched log is matched where it sits in the response, most of
+    // them to be dropped under client-side filtering, and only the kept ones
+    // are copied, a column at a time.
     for batch in logs {
-        let columns = LogColumns::of(batch)?;
-        for row in 0..batch.num_rows() {
-            let block_number =
-                u64_at(columns.block_number, row).context("log.blockNumber missing")?;
-            let transaction_index =
-                u64_at(columns.transaction_index, row).context("log.transactionIndex missing")?;
-            let address = fixed_bytes_at(columns.address, row, 20, "log.address")?
-                .context("log.address missing")?;
-            let mut topics = [None; 4];
-            for (position, topic) in topics.iter_mut().enumerate() {
-                *topic = fixed_bytes_at(columns.topics[position], row, 32, "log.topic")?;
-            }
-            let log = LogRow {
-                block_number,
-                log_index: u64_at(columns.log_index, row),
-                transaction_index,
-                address,
-                topics,
-                data: bytes_at(columns.data, row).unwrap_or(&[]),
-            };
-            if let Some(kept) = keeper.offer(&log.view(), |_| {}) {
-                keeper.keep(kept, &log)?;
+        keeper.keep_columns(
+            &LogColumns::of(batch)?,
+            |block_number, transaction_index| {
                 referenced_transactions.push((block_number, transaction_index as u32));
-            }
-        }
+            },
+        )?;
     }
     keeper.finish(&mut page);
 
@@ -569,44 +546,18 @@ fn process_response(
             .collect(),
     );
     let is_referenced = |number: u64| referenced_blocks.binary_search(&number).is_ok();
-    // A block a kept row reads is read whole; any other block only for its
-    // number, hash and time, in place.
-    let mut returned_blocks = Vec::new();
-    for batch in blocks {
-        let columns = ObservedBlockColumns::of(batch)?;
-        for row in 0..batch.num_rows() {
-            let number = u64_at(columns.number, row);
-            let block = if number.is_some_and(is_referenced) {
-                let block = read_block(batch, row)?;
-                for &field in validated_block_fields {
-                    if let Some(name) = block_field_missing(&block, field) {
-                        push_unique(&mut missing, format!("block.{}", name));
-                    }
-                }
-                ReturnedBlock::Read(Box::new(block))
-            } else {
-                let observed = ObservedBlock {
-                    number,
-                    hash: fixed_bytes_at(columns.hash, row, 32, "block.hash")?,
-                    timestamp: bytes_at(columns.timestamp, row),
-                };
-                for &field in validated_block_fields {
-                    if let Some(name) = observed.required_field_missing(field) {
-                        push_unique(&mut missing, format!("block.{}", name));
-                    }
-                }
-                ReturnedBlock::Observed(observed)
-            };
-            returned_blocks.push(block);
-        }
-    }
+    // A block a kept row reads is kept whole; any other only its number, hash
+    // and time.
+    let returned_blocks = keep_evm_blocks(
+        &mut page,
+        blocks,
+        |field| net_types::BlockField::from(field).as_ref().to_string(),
+        is_referenced,
+        validated_block_fields,
+        &mut missing,
+    )?;
     if !validated_block_fields.is_empty() {
-        let present_block_numbers = sorted_set(
-            returned_blocks
-                .iter()
-                .filter_map(ReturnedBlock::number)
-                .collect(),
-        );
+        let present_block_numbers = sorted_set(returned_blocks);
         for block_number in &referenced_blocks {
             if present_block_numbers.binary_search(block_number).is_err() {
                 push_unique(&mut missing, "block".into());
@@ -616,65 +567,12 @@ fn process_response(
     if !missing.is_empty() {
         return Err(ClientError::MissingFields(missing));
     }
-
-    let fetched = BlockField::store_mask(validated_block_fields);
-    let mut rows = page.blocks.builder();
-    for block in returned_blocks {
-        match block {
-            ReturnedBlock::Read(block) => {
-                chain_buffer::tables::evm::push_block(&mut rows, &block, fetched)
-            }
-            ReturnedBlock::Observed(ObservedBlock {
-                number: Some(number),
-                hash,
-                timestamp,
-            }) => chain_buffer::tables::evm::push_observed_block(
-                &mut rows,
-                number,
-                hash,
-                timestamp
-                    .and_then(|time| map_i64(&Some(time)).ok().flatten())
-                    .map(|time| time as u64),
-            ),
-            ReturnedBlock::Observed(ObservedBlock { number: None, .. }) => {}
-        }
-    }
-    page.add_blocks(rows.finish());
     Ok(page)
-}
-
-/// The columns of the log table a page reads.
-struct LogColumns<'a> {
-    block_number: Option<&'a UInt64Array>,
-    log_index: Option<&'a UInt64Array>,
-    transaction_index: Option<&'a UInt64Array>,
-    address: Option<&'a BinaryArray>,
-    data: Option<&'a BinaryArray>,
-    topics: [Option<&'a BinaryArray>; 4],
-}
-
-impl<'a> LogColumns<'a> {
-    fn of(batch: &'a RecordBatch) -> Result<Self> {
-        Ok(LogColumns {
-            block_number: typed_column(batch, "block_number")?,
-            log_index: typed_column(batch, "log_index")?,
-            transaction_index: typed_column(batch, "transaction_index")?,
-            address: typed_column(batch, "address")?,
-            data: typed_column(batch, "data")?,
-            topics: [
-                typed_column(batch, "topic0")?,
-                typed_column(batch, "topic1")?,
-                typed_column(batch, "topic2")?,
-                typed_column(batch, "topic3")?,
-            ],
-        })
-    }
 }
 
 struct ObservedBlockColumns<'a> {
     number: Option<&'a UInt64Array>,
     hash: Option<&'a BinaryArray>,
-    timestamp: Option<&'a BinaryArray>,
 }
 
 impl<'a> ObservedBlockColumns<'a> {
@@ -682,49 +580,8 @@ impl<'a> ObservedBlockColumns<'a> {
         Ok(ObservedBlockColumns {
             number: typed_column(batch, "number")?,
             hash: typed_column(batch, "hash")?,
-            timestamp: typed_column(batch, "timestamp")?,
         })
     }
-}
-
-/// A block no kept row reads: what reorg detection and progress need of it.
-struct ObservedBlock<'a> {
-    number: Option<u64>,
-    hash: Option<&'a [u8]>,
-    timestamp: Option<&'a [u8]>,
-}
-
-impl ObservedBlock<'_> {
-    /// Only the required fields are demanded of a block nothing reads.
-    fn required_field_missing(&self, field: BlockField) -> Option<&'static str> {
-        match field {
-            BlockField::Number => self.number.is_none().then_some("number"),
-            BlockField::Hash => self.hash.is_none().then_some("hash"),
-            BlockField::Timestamp => self.timestamp.is_none().then_some("timestamp"),
-            _ => None,
-        }
-    }
-}
-
-enum ReturnedBlock<'a> {
-    Read(Box<simple_types::Block>),
-    Observed(ObservedBlock<'a>),
-}
-
-impl ReturnedBlock<'_> {
-    fn number(&self) -> Option<u64> {
-        match self {
-            ReturnedBlock::Read(block) => block.number,
-            ReturnedBlock::Observed(observed) => observed.number,
-        }
-    }
-}
-
-fn read_block(batch: &RecordBatch, row: usize) -> Result<simple_types::Block> {
-    simple_types::Block::try_from(hypersync_client::arrow_reader::BlockReader::new(
-        batch, row,
-    )?)
-    .context("convert block")
 }
 
 fn read_transaction(batch: &RecordBatch, row: usize) -> Result<simple_types::Transaction> {
