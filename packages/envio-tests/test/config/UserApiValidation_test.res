@@ -1965,6 +1965,16 @@ type Token {
       "schema.graphql:4:3: Failed parsing field value on entity Token: The config directive on a BigDecimal must have both 'precision' and 'scale' parameters. Field 'value'",
     ),
     (
+      "rejects a BigInt precision past 32 bits",
+      `
+type Token {
+  id: ID!
+  value: BigInt @config(precision: 4294967306)
+}
+`,
+      "schema.graphql:4:3: Failed parsing field value on entity Token: Parsing precision.digits directive on BigInt field with field name value: Value must be an integer from 0 to 4294967295, got 4294967306",
+    ),
+    (
       "rejects non-boolean storage arguments",
       `
 type Token @storage(postgres: "yes") {
