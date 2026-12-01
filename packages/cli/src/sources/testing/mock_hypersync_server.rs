@@ -154,6 +154,11 @@ impl MockHyperSyncServer {
         let value: Value = serde_json::from_str(&spec)
             .context("parse mock hypersync response spec")
             .map_err(err)?;
+        if value.get("status").is_some() && raw_reply(&value).is_none() {
+            return Err(err(
+                "a response's `status` must be a number from 0 to 65535",
+            ));
+        }
         self.state.lock().unwrap().responses.push_back(value);
         Ok(())
     }
@@ -1062,6 +1067,19 @@ mod tests {
                 .flat_map(|batch| simple_types::Log::from_arrow(batch).expect("logs"))
                 .collect(),
         }
+    }
+
+    /// Served as a page, a status that fits no HTTP reply would hide the
+    /// failure the fixture meant to inject.
+    #[test]
+    fn a_response_with_a_status_past_u16_is_refused() {
+        let server = MockHyperSyncServer::new(None, None).unwrap();
+        assert_eq!(
+            server
+                .push_response(r#"{"status": 65965}"#.to_string())
+                .map_err(|error| error.reason.clone()),
+            Err("a response's `status` must be a number from 0 to 65535".to_string())
+        );
     }
 
     #[test]
