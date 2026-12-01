@@ -100,6 +100,11 @@ struct EventParser {
     pending: Vec<u8>,
     /// How much of `pending` is known to hold no line end.
     scanned: usize,
+    /// Every byte consumed since the last dispatch, blank and comment lines
+    /// included: an event made of many empty lines grows as surely as one long
+    /// line does.
+    event_bytes: usize,
+    overflowed: bool,
     event: String,
     data: Vec<String>,
 }
@@ -114,6 +119,13 @@ impl EventParser {
         {
             let end = self.scanned + offset;
             self.scanned = 0;
+            // Checked before the line is parsed, so an oversized event never
+            // reaches dispatch even when it completes within one chunk.
+            self.event_bytes += end + 1;
+            if self.event_bytes > MAX_EVENT_BYTES {
+                self.overflowed = true;
+                return events;
+            }
             let line: Vec<u8> = self.pending.drain(..=end).collect();
             let line = String::from_utf8_lossy(&line);
             let line = line.trim_end_matches(['\n', '\r']);
@@ -130,15 +142,18 @@ impl EventParser {
             }
         }
         self.scanned = self.pending.len();
+        self.overflowed = self.event_bytes + self.pending.len() > MAX_EVENT_BYTES;
         events
     }
 
-    /// An unfinished event, its lines so far included, ran past the limit.
+    /// An event, its lines so far included, ran past the limit. Nothing after
+    /// it is parsed.
     fn overflowed(&self) -> bool {
-        self.pending.len() + self.data.iter().map(String::len).sum::<usize>() > MAX_EVENT_BYTES
+        self.overflowed
     }
 
     fn dispatch(&mut self) -> Option<TransportEvent> {
+        self.event_bytes = 0;
         let event = std::mem::take(&mut self.event);
         let data = std::mem::take(&mut self.data).join("\n");
         match event.as_str() {
@@ -237,18 +252,29 @@ mod tests {
         let before = parser.feed(b"event: height\ndata: 5\n\n");
         let before_overflowed = parser.overflowed();
         let line_overflow = parser.feed(&vec![b'x'; MAX_EVENT_BYTES + 1]);
-        let mut lines = EventParser::default();
-        let data_lines = (0..=MAX_EVENT_BYTES / 1_024)
-            .flat_map(|_| lines.feed(format!("data: {}\n", "1".repeat(1_024)).as_bytes()))
+        let mut empty_lines = EventParser::default();
+        let empty_line_events = (0..=MAX_EVENT_BYTES / 6)
+            .flat_map(|_| empty_lines.feed(b"data:\n"))
             .count();
+        // Completed within the chunk that carries it past the limit.
+        let mut whole = EventParser::default();
+        let whole_events = whole.feed(
+            format!(
+                "event: height\ndata: {}\n\nevent: ping\n\n",
+                "1".repeat(MAX_EVENT_BYTES)
+            )
+            .as_bytes(),
+        );
         assert_eq!(
             (
                 before,
                 before_overflowed,
                 line_overflow,
                 parser.overflowed(),
-                data_lines,
-                lines.overflowed()
+                empty_line_events,
+                empty_lines.overflowed(),
+                whole_events,
+                whole.overflowed()
             ),
             (
                 vec![TransportEvent::Height(5)],
@@ -256,6 +282,8 @@ mod tests {
                 vec![],
                 true,
                 0,
+                true,
+                vec![],
                 true
             )
         );
