@@ -1,9 +1,9 @@
 //! A receipt's params under one registration: LogData decoded with the
 //! registration's ABI, the other kinds flattened from their columns.
 
-use crate::chain_buffer::deliver::utf8;
 use crate::chain_buffer::selection::fuel::{RegistrationKind, RECEIPT_TRANSFER_OUT};
 use crate::chain_buffer::tables::fuel::ReceiptView;
+use crate::hex::to_hex;
 use crate::js_value::JsTape;
 
 /// `None` when the receipt doesn't decode under the registration: LogData
@@ -12,7 +12,7 @@ pub(crate) fn params(kind: &RegistrationKind, receipt: &ReceiptView) -> Option<J
     match kind {
         RegistrationKind::LogData { decoder, .. } => decoder.decode(receipt.data?),
         RegistrationKind::Mint | RegistrationKind::Burn => {
-            Some(supply_params(&utf8(receipt.sub_id?), receipt.val?))
+            Some(supply_params(&to_hex(receipt.sub_id?), receipt.val?))
         }
         RegistrationKind::Transfer | RegistrationKind::Call => {
             // A TransferOut carries the wallet recipient in `to_address`.
@@ -22,8 +22,8 @@ pub(crate) fn params(kind: &RegistrationKind, receipt: &ReceiptView) -> Option<J
                 receipt.to
             }?;
             Some(transfer_params(
-                &utf8(to),
-                &utf8(receipt.asset_id?),
+                &to_hex(to),
+                &to_hex(receipt.asset_id?),
                 receipt.amount?,
             ))
         }

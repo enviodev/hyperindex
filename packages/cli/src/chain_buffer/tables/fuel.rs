@@ -5,8 +5,8 @@
 use anyhow::{Context, Result};
 use strum::VariantArray;
 
-use super::table::{make_key, ChunkBuilder, ColumnKind, RowRef, Schema, MAX_POSITION};
-use crate::chain_buffer::deliver::{build_columns, cells, utf8, Column, Columns};
+use super::table::{make_key, ChunkBuilder, ColumnKind, RowRef, Schema};
+use crate::chain_buffer::deliver::{build_columns, cells, Column, Columns};
 
 pub(crate) mod receipt_column {
     pub(crate) const RECEIPT_TYPE: usize = 0;
@@ -23,8 +23,8 @@ pub(crate) mod receipt_column {
     pub(crate) const TO_ADDRESS: usize = 10;
 }
 
-/// Receipts keyed by block height and receipt index. The hex-text fields are
-/// kept as the source spelled them.
+/// Receipts keyed by block height and receipt index. Ids are kept as the
+/// source's bytes and spelled in hex when a batch is decoded.
 pub(crate) fn receipts_schema() -> Schema {
     Schema {
         columns: vec![
@@ -43,45 +43,6 @@ pub(crate) fn receipts_schema() -> Schema {
         has_tiebreak: false,
         has_fetched: false,
     }
-}
-
-/// A receipt as the source returns it.
-pub(crate) struct ReceiptInput<'a> {
-    pub(crate) block_height: u64,
-    pub(crate) receipt_index: u64,
-    pub(crate) receipt_type: u8,
-    pub(crate) root_contract_id: &'a [u8],
-    pub(crate) tx_id: &'a str,
-    pub(crate) rb: Option<u64>,
-    pub(crate) data: Option<&'a [u8]>,
-    pub(crate) val: Option<u64>,
-    pub(crate) sub_id: Option<&'a str>,
-    pub(crate) amount: Option<u64>,
-    pub(crate) asset_id: Option<&'a str>,
-    pub(crate) to: Option<&'a str>,
-    pub(crate) to_address: Option<&'a str>,
-}
-
-pub(crate) fn push_receipt(builder: &mut ChunkBuilder, receipt: &ReceiptInput) -> Result<()> {
-    use receipt_column::*;
-    anyhow::ensure!(
-        receipt.receipt_index <= MAX_POSITION,
-        "receipt.receiptIndex {} is past what the buffer keys hold",
-        receipt.receipt_index
-    );
-    builder.push_row(make_key(receipt.block_height, receipt.receipt_index), 0, 0);
-    builder.set_u64(RECEIPT_TYPE, receipt.receipt_type as u64);
-    builder.set_bytes(ROOT_CONTRACT_ID, receipt.root_contract_id);
-    builder.set_bytes(TX_ID, receipt.tx_id.as_bytes());
-    builder.set_optional_u64(RB, receipt.rb);
-    builder.set_optional_bytes(DATA, receipt.data);
-    builder.set_optional_u64(VAL, receipt.val);
-    builder.set_optional_bytes(SUB_ID, receipt.sub_id.map(str::as_bytes));
-    builder.set_optional_u64(AMOUNT, receipt.amount);
-    builder.set_optional_bytes(ASSET_ID, receipt.asset_id.map(str::as_bytes));
-    builder.set_optional_bytes(TO, receipt.to.map(str::as_bytes));
-    builder.set_optional_bytes(TO_ADDRESS, receipt.to_address.map(str::as_bytes));
-    Ok(())
 }
 
 /// A stored receipt's fields as matching and decoding read them.
@@ -127,7 +88,7 @@ impl<'a> ReceiptView<'a> {
     }
 
     pub(crate) fn tx_id(&self) -> String {
-        utf8(self.tx_id)
+        crate::hex::to_hex(self.tx_id)
     }
 }
 
@@ -227,60 +188,4 @@ pub(crate) fn block_columns(
         |field| block_column(field, rows, numbers, masks),
     )
     .context("decoding Fuel blocks")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::chain_buffer::tables::table::Table;
-
-    #[test]
-    fn a_receipt_reads_back_as_stored() {
-        let mut table = Table::new(receipts_schema());
-        let mut builder = table.builder();
-        push_receipt(
-            &mut builder,
-            &ReceiptInput {
-                block_height: 42,
-                receipt_index: 3,
-                receipt_type: 6,
-                root_contract_id: &[0xab; 32],
-                tx_id: "0x01",
-                rb: Some(7),
-                data: Some(&[1, 2]),
-                val: None,
-                sub_id: None,
-                amount: None,
-                asset_id: None,
-                to: None,
-                to_address: None,
-            },
-        )
-        .unwrap();
-        table.merge(builder.finish());
-        let row = table.find(make_key(42, 3), 0).unwrap();
-        let view = ReceiptView::of_row(&row).unwrap();
-        assert_eq!(
-            (
-                view.block_height,
-                view.receipt_index,
-                view.receipt_type,
-                view.src_address(),
-                view.tx_id(),
-                view.rb,
-                view.data,
-                view.val,
-            ),
-            (
-                42,
-                3,
-                6,
-                format!("0x{}", "ab".repeat(32)),
-                "0x01".to_string(),
-                Some(7),
-                Some(&[1u8, 2][..]),
-                None,
-            )
-        );
-    }
 }

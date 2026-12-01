@@ -89,7 +89,6 @@ pub(crate) struct ReceiptColumns<'a> {
 pub(crate) struct ReceiptRow<'a> {
     pub(crate) receipt_index: u64,
     pub(crate) root_contract_id: Option<&'a [u8]>,
-    pub(crate) tx_id: &'a [u8],
     pub(crate) block_height: u64,
     pub(crate) receipt_type: u8,
     pub(crate) data: Option<&'a [u8]>,
@@ -141,7 +140,7 @@ impl<'a> ReceiptColumns<'a> {
             "receipt.receiptType",
             &mut missing,
         );
-        let (Some(receipt_index), Some(tx_id), Some(block_height), Some(receipt_type)) =
+        let (Some(receipt_index), Some(_), Some(block_height), Some(receipt_type)) =
             (receipt_index, tx_id, block_height, receipt_type)
         else {
             return Err(ClientError::MissingFields(missing));
@@ -149,7 +148,6 @@ impl<'a> ReceiptColumns<'a> {
         Ok(ReceiptRow {
             receipt_index,
             root_contract_id: bytes_at(self.root_contract_id, row),
-            tx_id,
             block_height,
             receipt_type,
             data: bytes_at(self.data, row),
@@ -198,9 +196,8 @@ mod tests {
             .map(|row| {
                 let receipt = columns.row(row)?;
                 Ok(format!(
-                    "{} {} {} {} {:?} {:?} {:?} {:?}",
+                    "{} {} {} {:?} {:?} {:?} {:?}",
                     receipt.receipt_index,
-                    crate::hex::to_hex(receipt.tx_id),
                     receipt.block_height,
                     receipt.receipt_type,
                     receipt.root_contract_id.map(crate::hex::to_hex),
@@ -233,7 +230,7 @@ mod tests {
         ]);
         assert_eq!(
             receipt_rows(&receipts).unwrap(),
-            vec!["1 0xabab 42 6 Some(\"0xcdcd\") Some([1, 2]) Some(7) None".to_string()]
+            vec!["1 42 6 Some(\"0xcdcd\") Some([1, 2]) Some(7) None".to_string()]
         );
     }
 

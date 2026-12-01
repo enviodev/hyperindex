@@ -17,7 +17,6 @@ use super::page::PageData;
 use super::tables::evm::{
     log_column, push_log_row, LogRow, LogView, BLOCK_NUMBER_BIT, TRANSACTION_INDEX_BIT,
 };
-use super::tables::fuel::{push_receipt, ReceiptInput};
 use super::tables::svm::{push_instruction, InstructionRow, InstructionView};
 use super::tables::table::ChunkBuilder;
 use super::tables::table::ColumnKind;
@@ -234,6 +233,10 @@ pub(crate) struct FuelReceiptKeeper<'a> {
     matcher: &'a FuelMatcher,
     store: &'a StoreInner,
     rows: KeptRows,
+    /// The rows of the batch being offered that the page keeps, and their
+    /// keys.
+    batch_rows: Vec<usize>,
+    batch_keys: Vec<u64>,
 }
 
 impl<'a> FuelReceiptKeeper<'a> {
@@ -242,6 +245,8 @@ impl<'a> FuelReceiptKeeper<'a> {
             matcher,
             store,
             rows: KeptRows::new(page),
+            batch_rows: Vec::new(),
+            batch_keys: Vec::new(),
         }
     }
 
@@ -266,8 +271,71 @@ impl<'a> FuelReceiptKeeper<'a> {
         })
     }
 
-    pub(crate) fn keep(&mut self, kept: Kept, receipt: &ReceiptInput) -> Result<()> {
-        self.rows.keep(kept, |rows| push_receipt(rows, receipt))
+    /// Keeps the receipt at `row` of the batch being offered; its columns are
+    /// copied when the batch is finished.
+    pub(crate) fn keep_row(
+        &mut self,
+        kept: Kept,
+        row: usize,
+        block_height: u64,
+        receipt_index: u64,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            receipt_index <= MAX_POSITION,
+            "receipt.receiptIndex {receipt_index} is past what the buffer keys hold"
+        );
+        if kept.registers {
+            self.rows.registering_blocks.push(kept.block);
+        }
+        self.batch_rows.push(row);
+        self.batch_keys.push(make_key(block_height, receipt_index));
+        Ok(())
+    }
+
+    /// Copies the kept receipts of `batch`, a column at a time.
+    pub(crate) fn finish_batch(&mut self, batch: &RecordBatch) -> Result<()> {
+        use super::tables::fuel::receipt_column::*;
+        let kept_rows = std::mem::take(&mut self.batch_rows);
+        let keys = std::mem::take(&mut self.batch_keys);
+        let builder = &mut self.rows.rows;
+        let rows = builder.append_rows(&keys, &[]);
+        let receipt_types: Option<&UInt8Array> = typed_column(batch, "receipt_type")?;
+        builder.fill_u64(
+            RECEIPT_TYPE,
+            rows.clone(),
+            kept_rows.iter().map(|&row| {
+                receipt_types
+                    .filter(|types| types.is_valid(row))
+                    .map(|types| u64::from(types.value(row)))
+            }),
+        );
+        for (column, name) in [(RB, "rb"), (VAL, "val"), (AMOUNT, "amount")] {
+            let values: Option<&UInt64Array> = typed_column(batch, name)?;
+            builder.fill_u64(
+                column,
+                rows.clone(),
+                kept_rows.iter().map(|&row| u64_at(values, row)),
+            );
+        }
+        for (column, name) in [
+            (ROOT_CONTRACT_ID, "root_contract_id"),
+            (TX_ID, "tx_id"),
+            (DATA, "data"),
+            (SUB_ID, "sub_id"),
+            (ASSET_ID, "asset_id"),
+            (TO, "to"),
+            (TO_ADDRESS, "to_address"),
+        ] {
+            let values: Option<&BinaryArray> = typed_column(batch, name)?;
+            builder
+                .fill_bytes(
+                    column,
+                    rows.clone(),
+                    kept_rows.iter().map(|&row| bytes_at(values, row)),
+                )
+                .expect("a variable-width column takes any value");
+        }
+        Ok(())
     }
 
     pub(crate) fn finish(self, page: &mut PageData) {
