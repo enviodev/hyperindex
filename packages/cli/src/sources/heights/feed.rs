@@ -498,6 +498,9 @@ impl Feed {
                 // Stopped, or reopened, while it was opening: it closes again.
                 let mut state = self.state();
                 if state.stream_open && state.stream_id == stream_id {
+                    // One stream at a time: `stream_open` keeps a second open
+                    // from being asked for, and `stop` takes the handle.
+                    debug_assert!(state.stream_handle.is_none());
                     state.stream_handle = handle;
                 } else {
                     drop(state);

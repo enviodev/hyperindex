@@ -135,15 +135,21 @@ impl ToJs {
     /// Serves a call from JavaScript, dispatching what it sets off for this
     /// feed before it returns.
     fn in_call<R>(&self, dispatch: &Dispatch, call: impl FnOnce() -> R) -> R {
+        /// Puts back what was in progress before, however the call ends, so a
+        /// handle never outlives the call that passed it.
+        struct Restore(Option<InCall>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                DISPATCH_IN_CALL.set(self.0);
+            }
+        }
         let value = dispatch.value();
-        let previous = DISPATCH_IN_CALL.replace(Some(InCall {
+        let _restore = Restore(DISPATCH_IN_CALL.replace(Some(InCall {
             feed: self,
             env: value.env,
             dispatch: value.value,
-        }));
-        let result = call();
-        DISPATCH_IN_CALL.set(previous);
-        result
+        })));
+        call()
     }
 
     /// Answers a wait, holding the feed's decision about polling until
