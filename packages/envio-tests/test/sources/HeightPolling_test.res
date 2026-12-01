@@ -341,6 +341,17 @@ describe("Height poll failures", () => {
   )
 
   scenario->Scenario.it(
+    "Backs off a source whose height call throws rather than rejecting",
+    // Without `#getHeightOrThrow`, the mock's height call throws as it is made.
+    ~sources=[{chain: 1337, methods: [#getItemsOrThrow]}],
+    ~sourceTiming={heightRetry: retryEvery(1_000)},
+    async (~t, ~indexer, ~source as _) => {
+      await indexer.advanceTime(1_000)
+      t.expect(indexer->heightRetryIntervals).toEqual(["1000", "1000"])
+    },
+  )
+
+  scenario->Scenario.it(
     "Lets any answer reset the poll backoff, even one that proves no connection",
     ~sources=[{chain: 1337, methods: streaming, pollingInterval: 5}],
     ~sourceTiming={heightRetry: ramp},

@@ -66,7 +66,14 @@ external forJsSource: (
 ) => native = "forJsSource"
 @get external nativeKnownHeight: native => int = "knownHeight"
 @send external nativeSample: native => Null.t<nativeSample> = "sample"
-@send external nativeTakeRequestStats: native => array<Source.requestStat> = "takeRequestStats"
+type requestTotals = {
+  method: string,
+  count: int,
+  seconds: float,
+  responseBlocks: Null.t<int>,
+  emptyResponseCount: int,
+}
+@send external nativeTakeRequestTotals: native => array<requestTotals> = "takeRequestTotals"
 @send external nativeRecordHeight: (native, int, call => unit) => unit = "recordHeight"
 @send external nativeEnableStream: (native, call => unit) => unit = "enableStream"
 @send external nativeStop: (native, call => unit) => unit = "stop"
@@ -82,6 +89,12 @@ external resolveHeight: (native, int, ChainSources.heightAnswer, call => unit) =
 @send external nativeUnsubscribe: (nativeWaiter, call => unit) => unit = "unsubscribe"
 @send external nativeDistrustStream: (nativeWaiter, call => unit) => unit = "distrustStream"
 @send external nativeSetInterval: (nativeWaiter, int) => unit = "setInterval"
+
+module WeakRef = {
+  type t<'a>
+  @new external make: 'a => t<'a> = "WeakRef"
+  @send external deref: t<'a> => Nullable.t<'a> = "deref"
+}
 
 // Every live wait's callback, across feeds.
 let callbacks: Map.t<int, int => unit> = Map.make()
@@ -117,45 +130,54 @@ let make = (
     retryMaxMillis: retry.maxMillis,
   }
   let ctor = Core.getAddon().heightFeed
-  // Set before Rust can dispatch anything that needs the feed: nothing is
-  // dispatched while it is being built.
+  // Weak: Rust holds `dispatch` for as long as the feed lives, and a strong
+  // reference back to the feed from here would keep both forever. Set before
+  // Rust can dispatch anything that needs the feed: nothing is dispatched
+  // while it is being built.
   let nativeRef = ref(None)
+  let withNative = use =>
+    nativeRef.contents->Option.forEach(weak => weak->WeakRef.deref->Nullable.forEach(use))
   let closeStream = ref(None)
   let rec dispatch = call =>
     switch call {
     | Answer({waiterId, height}) => answer(~waiterId, ~height)
     | RequestHeight({request}) =>
-      source.getHeight()
-      ->Promise.thenResolve(outcome =>
-        nativeRef.contents->Option.forEach(native =>
-          native->resolveHeight(request, outcome->toHeightAnswer, dispatch)
-        )
-      )
-      ->Promise.catch(exn => {
-        nativeRef.contents->Option.forEach(native =>
+      let threw = exn =>
+        withNative(native =>
           native->heightThrew(request, exn->Utils.prettifyExn->String.make, dispatch)
         )
-        Promise.resolve()
-      })
-      ->Promise.ignore
+      // A source that throws rather than rejecting is answered the same way.
+      switch source.getHeight() {
+      | promise =>
+        promise
+        ->Promise.thenResolve(outcome =>
+          withNative(native => native->resolveHeight(request, outcome->toHeightAnswer, dispatch))
+        )
+        ->Promise.catch(exn => {
+          threw(exn)
+          Promise.resolve()
+        })
+        ->Promise.ignore
+      | exception exn => threw(exn)
+      }
     | SetStream({enabled: true}) =>
-      switch (source.createHeightSubscription, nativeRef.contents) {
-      | (Some(createSubscription), Some(native)) =>
+      source.createHeightSubscription->Option.forEach(createSubscription =>
         closeStream :=
           Some(
             createSubscription(
               ~clock,
-              ~onHeight=height => native->pushHeight(height, dispatch),
+              ~onHeight=height => withNative(native => native->pushHeight(height, dispatch)),
               ~onStatus=status =>
-                switch status {
-                | Live => native->pushLive(dispatch)
-                | Down({reason} as down) =>
-                  native->pushDown(reason->Source.downReasonLabel, down.detail, dispatch)
-                },
+                withNative(native =>
+                  switch status {
+                  | Live => native->pushLive(dispatch)
+                  | Down({reason} as down) =>
+                    native->pushDown(reason->Source.downReasonLabel, down.detail, dispatch)
+                  }
+                ),
             ),
           )
-      | _ => ()
-      }
+      )
     | SetStream({enabled: false}) =>
       closeStream.contents->Option.forEach(close => close())
       closeStream := None
@@ -184,7 +206,7 @@ let make = (
       logger.boundFieldsJson,
     )
   }
-  nativeRef := Some(native)
+  nativeRef := Some(WeakRef.make(native))
   {native, dispatch, logger: logger->Logger.withFields({"source": source.name})}
 }
 
@@ -204,7 +226,7 @@ let sample = (feed: t): option<streamSample> =>
   })
 
 // The requests the feed made since the last call, for the source's metrics.
-let takeRequestStats = (feed: t) => feed.native->nativeTakeRequestStats
+let takeRequestTotals = (feed: t) => feed.native->nativeTakeRequestTotals
 
 // A height another part of the indexer observed for this source. If a wait is
 // in flight, it can settle it.

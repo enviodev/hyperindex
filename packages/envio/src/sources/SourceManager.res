@@ -28,18 +28,33 @@ type sourceState = {
   requestStats: dict<requestStatAgg>,
 }
 
+let aggregateFor = (aggregates: dict<requestStatAgg>, method) =>
+  switch aggregates->Utils.Dict.dangerouslyGetNonOption(method) {
+  | Some(agg) => agg
+  | None =>
+    let agg = {count: 0, seconds: 0., responseBlocks: None, emptyResponseCount: 0}
+    aggregates->Dict.set(method, agg)
+    agg
+  }
+
+// The height feed's requests, which it sums per method in Rust.
+let addTotalsInto = (aggregates, totals: array<HeightFeed.requestTotals>) =>
+  totals->Array.forEach(({method, count, seconds, responseBlocks, emptyResponseCount}) => {
+    let agg = aggregates->aggregateFor(method)
+    agg.count = agg.count + count
+    agg.seconds = agg.seconds +. seconds
+    responseBlocks->Null.forEach(responseBlocks =>
+      agg.responseBlocks = Some(agg.responseBlocks->Option.getOr(0) + responseBlocks)
+    )
+    agg.emptyResponseCount = agg.emptyResponseCount + emptyResponseCount
+  })
+
 let recordStatsInto = (
   aggregates: dict<requestStatAgg>,
   requestStats: array<Source.requestStat>,
 ) => {
   requestStats->Array.forEach(({method, seconds, ?responseBlocks}) => {
-    let agg = switch aggregates->Utils.Dict.dangerouslyGetNonOption(method) {
-    | Some(agg) => agg
-    | None =>
-      let agg = {count: 0, seconds: 0., responseBlocks: None, emptyResponseCount: 0}
-      aggregates->Dict.set(method, agg)
-      agg
-    }
+    let agg = aggregates->aggregateFor(method)
     agg.count = agg.count + 1
     agg.seconds = agg.seconds +. seconds
     switch responseBlocks {
@@ -121,7 +136,7 @@ let getRequestStatSamples = (sourceManager: t): array<requestStatSample> => {
   sourceManager.sourcesState->Array.forEach(sourceState => {
     let chainId = sourceState.source.chainId
     // The height feed keeps the requests it made in Rust until asked.
-    sourceState->recordRequestStats(sourceState.feed->HeightFeed.takeRequestStats)
+    sourceState.requestStats->addTotalsInto(sourceState.feed->HeightFeed.takeRequestTotals)
     sourceState.requestStats->Utils.Dict.forEachWithKey((agg, method) => {
       samples
       ->Array.push({

@@ -29,7 +29,6 @@ use super::stream::{DownReason, StreamSink, StreamStatus};
 use crate::clock::{Clock, ClockHandle};
 use crate::logger::Logger;
 use crate::sources::failure::block_u32;
-use crate::sources::request_stats::RequestStat;
 use crate::sources::source::{HeightAnswer, Source};
 
 /// What the feed asks of JavaScript.
@@ -83,6 +82,16 @@ pub struct HeightWait {
     pub polls_behind_stream: bool,
 }
 
+/// One method's requests, summed, as `SourceManager.requestStatAgg` keeps them.
+#[napi(object)]
+pub struct RequestTotals {
+    pub method: String,
+    pub count: u32,
+    pub seconds: f64,
+    pub response_blocks: Option<i64>,
+    pub empty_response_count: u32,
+}
+
 #[napi(object)]
 pub struct StreamDisconnects {
     pub reason: String,
@@ -95,21 +104,18 @@ pub struct HeightStreamSample {
     pub disconnects: Vec<StreamDisconnects>,
 }
 
-thread_local! {
-    /// The `dispatch` of the JavaScript call being served on this thread,
-    /// valid for that call only.
-    static DISPATCH_IN_CALL: Cell<Option<(sys::napi_env, sys::napi_value)>> =
-        const { Cell::new(None) };
+/// The `dispatch` of the JavaScript call being served on a thread, and the
+/// feed it belongs to: another feed reached during the call, say one dropped
+/// by a finalizer, dispatches on its own later.
+#[derive(Clone, Copy)]
+struct InCall {
+    feed: *const ToJs,
+    env: sys::napi_env,
+    dispatch: sys::napi_value,
 }
 
-/// Serves a call from JavaScript, dispatching what it sets off before it
-/// returns.
-fn in_call<R>(dispatch: &Dispatch, call: impl FnOnce() -> R) -> R {
-    let value = dispatch.value();
-    let previous = DISPATCH_IN_CALL.replace(Some((value.env, value.value)));
-    let result = call();
-    DISPATCH_IN_CALL.set(previous);
-    result
+thread_local! {
+    static DISPATCH_IN_CALL: Cell<Option<InCall>> = const { Cell::new(None) };
 }
 
 /// How the feed reaches JavaScript.
@@ -126,6 +132,20 @@ impl ToJs {
         }
     }
 
+    /// Serves a call from JavaScript, dispatching what it sets off for this
+    /// feed before it returns.
+    fn in_call<R>(&self, dispatch: &Dispatch, call: impl FnOnce() -> R) -> R {
+        let value = dispatch.value();
+        let previous = DISPATCH_IN_CALL.replace(Some(InCall {
+            feed: self,
+            env: value.env,
+            dispatch: value.value,
+        }));
+        let result = call();
+        DISPATCH_IN_CALL.set(previous);
+        result
+    }
+
     /// Answers a wait, holding the feed's decision about polling until
     /// JavaScript has had the answer.
     fn answer(&self, waiter_id: u32, height: u64, answered: Answered) {
@@ -138,14 +158,17 @@ impl ToJs {
         );
     }
 
-    /// Dispatches `call` within the JavaScript call in progress on this thread,
-    /// or else on the JavaScript thread's next turn, counted busy on the clock
-    /// until it ran. `after` runs once it has.
+    /// Dispatches `call` within this feed's JavaScript call in progress on this
+    /// thread, or else on the JavaScript thread's next turn, counted busy on
+    /// the clock until it ran. `after` runs once it has.
     fn dispatch(&self, call: FeedCall, after: impl FnOnce() + 'static) {
-        if let Some((env, value)) = DISPATCH_IN_CALL.get() {
+        if let Some(in_call) = DISPATCH_IN_CALL
+            .get()
+            .filter(|in_call| std::ptr::eq(in_call.feed, self))
+        {
             // Safety: set by `in_call` from the call's own arguments, and
             // cleared before the call returns, so the handle is live here.
-            let dispatch = unsafe { Dispatch::from_napi_value(env, value) };
+            let dispatch = unsafe { Dispatch::from_napi_value(in_call.env, in_call.dispatch) };
             // What `dispatch` runs catches its own errors; anything that still
             // escapes is pending on the call and thrown when it returns.
             let _ = dispatch.and_then(|dispatch| dispatch.call(call));
@@ -351,27 +374,37 @@ impl HeightFeed {
         })
     }
 
-    /// The requests the feed made since the last call.
+    /// The requests the feed made since the last call, summed per method.
     #[napi]
-    pub fn take_request_stats(&self) -> Vec<RequestStat> {
-        self.feed.take_request_stats()
+    pub fn take_request_totals(&self) -> Vec<RequestTotals> {
+        self.feed
+            .take_request_totals()
+            .into_iter()
+            .map(|(method, total)| RequestTotals {
+                method,
+                count: total.count,
+                seconds: total.seconds,
+                response_blocks: total.response_blocks,
+                empty_response_count: total.empty_response_count,
+            })
+            .collect()
     }
 
     #[napi]
     pub fn record_height(&self, height: u32, dispatch: Dispatch) {
-        in_call(&dispatch, || {
+        self.to_js.in_call(&dispatch, || {
             self.feed.record_height_observed(u64::from(height))
         });
     }
 
     #[napi]
     pub fn enable_stream(&self, dispatch: Dispatch) {
-        in_call(&dispatch, || self.feed.enable_stream());
+        self.to_js.in_call(&dispatch, || self.feed.enable_stream());
     }
 
     #[napi]
     pub fn stop(&self, dispatch: Dispatch) {
-        in_call(&dispatch, || self.feed.stop());
+        self.to_js.in_call(&dispatch, || self.feed.stop());
     }
 
     /// Answers the wait once, with the first height above `wait.knownHeight`:
@@ -382,7 +415,7 @@ impl HeightFeed {
         let to_js = self.to_js.clone();
         let on_height =
             Box::new(move |height, answered: Answered| to_js.answer(waiter_id, height, answered));
-        let handle = in_call(&dispatch, || {
+        let handle = self.to_js.in_call(&dispatch, || {
             self.feed.on_height_above(
                 u64::from(wait.known_height),
                 u64::from(wait.interval_millis),
@@ -390,13 +423,16 @@ impl HeightFeed {
                 on_height,
             )
         });
-        HeightWaiter { handle }
+        HeightWaiter {
+            handle,
+            to_js: self.to_js.clone(),
+        }
     }
 
     /// A JavaScript source's answer to a `RequestHeight`.
     #[napi]
     pub fn resolve_height(&self, request: u32, outcome: HeightAnswer, dispatch: Dispatch) {
-        in_call(&dispatch, || {
+        self.to_js.in_call(&dispatch, || {
             if let Some(source) = &self.js_source {
                 source.answer(request, Ok(outcome.into()));
             }
@@ -406,7 +442,7 @@ impl HeightFeed {
     /// A JavaScript source threw instead of answering a `RequestHeight`.
     #[napi]
     pub fn height_threw(&self, request: u32, message: String, dispatch: Dispatch) {
-        in_call(&dispatch, || {
+        self.to_js.in_call(&dispatch, || {
             if let Some(source) = &self.js_source {
                 source.answer(request, Err(message));
             }
@@ -416,14 +452,14 @@ impl HeightFeed {
     /// A height the open stream of a JavaScript source pushed.
     #[napi]
     pub fn push_height(&self, height: u32, dispatch: Dispatch) {
-        in_call(&dispatch, || {
+        self.to_js.in_call(&dispatch, || {
             self.feed.handle_pushed_height(None, u64::from(height))
         });
     }
 
     #[napi]
     pub fn push_live(&self, dispatch: Dispatch) {
-        in_call(&dispatch, || {
+        self.to_js.in_call(&dispatch, || {
             self.feed.handle_status(None, StreamStatus::Live)
         });
     }
@@ -442,7 +478,7 @@ impl HeightFeed {
                 "No height stream down reason is labelled {reason}."
             ))
         })?;
-        in_call(&dispatch, || {
+        self.to_js.in_call(&dispatch, || {
             self.feed
                 .handle_status(None, StreamStatus::Down { reason, detail })
         });
@@ -453,18 +489,20 @@ impl HeightFeed {
 #[napi]
 pub struct HeightWaiter {
     handle: WaiterHandle,
+    to_js: Arc<ToJs>,
 }
 
 #[napi]
 impl HeightWaiter {
     #[napi]
     pub fn unsubscribe(&self, dispatch: Dispatch) {
-        in_call(&dispatch, || self.handle.unsubscribe());
+        self.to_js.in_call(&dispatch, || self.handle.unsubscribe());
     }
 
     #[napi]
     pub fn distrust_stream(&self, dispatch: Dispatch) {
-        in_call(&dispatch, || self.handle.distrust_stream());
+        self.to_js
+            .in_call(&dispatch, || self.handle.distrust_stream());
     }
 
     /// Takes effect from the next poll's sleep.

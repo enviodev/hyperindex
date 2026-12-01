@@ -41,8 +41,8 @@ pub struct HeightOutcome {
 /// only a JavaScript source can do.
 pub(crate) type HeightDone = Box<dyn FnOnce(Result<HeightOutcome, String>) + Send>;
 
-/// What the feed asks of a source. Both methods run under the feed's lock, so
-/// neither may call back before it returns.
+/// What the feed asks of a source. Called with the feed's lock released, so a
+/// source may answer, or report on its stream, before it returns.
 pub(crate) trait HeightSource: Send + Sync + 'static {
     fn name(&self) -> &str;
     fn polling_interval_millis(&self) -> u32;
@@ -193,7 +193,8 @@ enum Poll {
         request: u64,
         /// The connection the request was made for.
         generation: u64,
-        _timeout: Timer,
+        /// Armed once the request has gone out.
+        timeout: Option<Timer>,
     },
     Sleeping {
         /// Can stop being a backoff while it is slept: the endpoint answering
@@ -212,6 +213,9 @@ struct State {
     /// Bumped for every connection this feed sees come up. A height request
     /// made for one connection can land after another replaced it.
     generation: u64,
+    /// A stream has been asked for and not closed since: open, or opening.
+    stream_open: bool,
+    /// Set once the stream has opened.
     stream_handle: Option<StreamHandle>,
     /// Which opened stream may report. Bumped on every open, so a stream
     /// closed or replaced is not heard.
@@ -230,7 +234,48 @@ struct State {
     /// never heals on its own.
     unreadable_warned: bool,
     subscribe_rejected_warned: bool,
-    request_stats: Vec<RequestStat>,
+    /// Per method, since the last time they were taken.
+    request_totals: BTreeMap<String, RequestTotal>,
+    /// What a change asked of the source, done once the lock is released: a
+    /// source may be JavaScript, which is free to call straight back in.
+    outbound: Vec<Outbound>,
+}
+
+enum Outbound {
+    /// The poll `request`.
+    Poll { request: u64 },
+    /// The request a connect makes to catch up, for the connection
+    /// `generation`.
+    CatchUp { generation: u64 },
+    /// Open the stream `stream_id`.
+    OpenStream { stream_id: u64 },
+}
+
+/// The requests of one method, summed: the shape the source's request metrics
+/// take.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct RequestTotal {
+    pub count: u32,
+    pub seconds: f64,
+    /// Absent until a request of this method reports blocks.
+    pub response_blocks: Option<i64>,
+    pub empty_response_count: u32,
+}
+
+impl State {
+    fn count_requests(&mut self, request_stats: Vec<RequestStat>) {
+        for stat in request_stats {
+            let total = self.request_totals.entry(stat.method).or_default();
+            total.count += 1;
+            total.seconds += stat.seconds;
+            if let Some(blocks) = stat.response_blocks {
+                total.response_blocks = Some(total.response_blocks.unwrap_or(0) + blocks);
+                if blocks == 0 {
+                    total.empty_response_count += 1;
+                }
+            }
+        }
+    }
 }
 
 /// The waiters a change answered, called once the lock is released.
@@ -335,6 +380,7 @@ impl Feed {
                 next_waiter_id: 0,
                 stream: Stream::NeverEnabled,
                 generation: 0,
+                stream_open: false,
                 stream_handle: None,
                 stream_id: 0,
                 poll: Poll::Idle,
@@ -346,7 +392,8 @@ impl Feed {
                 stopped: false,
                 unreadable_warned: false,
                 subscribe_rejected_warned: false,
-                request_stats: Vec::new(),
+                request_totals: BTreeMap::new(),
+                outbound: Vec::new(),
             }),
         })
     }
@@ -357,10 +404,18 @@ impl Feed {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Runs `change` under the lock, then answers the waiters it fired.
+    /// Runs `change` under the lock, then does what it asked of the source and
+    /// answers the waiters it fired, in that order, with the lock released.
     fn change<R>(&self, change: impl FnOnce(&mut State, &mut Fired) -> R) -> R {
         let mut fired = Fired::new();
-        let result = change(&mut self.state(), &mut fired);
+        let (result, outbound) = {
+            let mut state = self.state();
+            let result = change(&mut state, &mut fired);
+            (result, std::mem::take(&mut state.outbound))
+        };
+        for outbound in outbound {
+            self.send(outbound);
+        }
         for FiredWaiter {
             on_height,
             height,
@@ -409,6 +464,49 @@ impl Feed {
         Timer {
             sleep,
             _cancel: cancel,
+        }
+    }
+
+    fn send(&self, outbound: Outbound) {
+        match outbound {
+            Outbound::Poll { request } => {
+                self.request(move |feed, outcome| feed.on_poll_answer(request, outcome));
+                let timer = self.arm(
+                    "height poll timeout",
+                    self.options.poll_timeout_millis,
+                    move |feed| feed.on_poll_timeout(request),
+                );
+                // Answered or replaced while it went out: the timer goes.
+                let mut state = self.state();
+                if let Poll::Requesting {
+                    request: current,
+                    timeout,
+                    ..
+                } = &mut state.poll
+                {
+                    if *current == request {
+                        *timeout = Some(timer);
+                    }
+                }
+            }
+            Outbound::CatchUp { generation } => {
+                self.request(move |feed, outcome| feed.on_catch_up_answer(generation, outcome))
+            }
+            Outbound::OpenStream { stream_id } => {
+                let sink = Arc::new(FeedSink {
+                    feed: self.me.clone(),
+                    stream_id,
+                });
+                let handle = self.source.open_stream(self.clock.clone(), sink);
+                // Stopped, or reopened, while it was opening: it closes again.
+                let mut state = self.state();
+                if state.stream_open && state.stream_id == stream_id {
+                    state.stream_handle = handle;
+                } else {
+                    drop(state);
+                    drop(handle);
+                }
+            }
         }
     }
 
@@ -461,18 +559,16 @@ impl Feed {
         }
     }
 
+    /// The request goes out, and its timeout is armed, once the lock is
+    /// released.
     fn start_poll(&self, state: &mut State) {
         state.next_request += 1;
         let request = state.next_request;
-        self.request(move |feed, outcome| feed.on_poll_answer(request, outcome));
+        state.outbound.push(Outbound::Poll { request });
         state.poll = Poll::Requesting {
             request,
             generation: state.generation,
-            _timeout: self.arm(
-                "height poll timeout",
-                self.options.poll_timeout_millis,
-                move |feed| feed.on_poll_timeout(request),
-            ),
+            timeout: None,
         };
     }
 
@@ -542,7 +638,7 @@ impl Feed {
                 // being unwell.
                 _ => {
                     if let Ok(late) = outcome {
-                        state.request_stats.extend(late.request_stats);
+                        state.count_requests(late.request_stats);
                         if let Ok(height) = late.result {
                             self.record_height(state, height, fired);
                         }
@@ -565,7 +661,7 @@ impl Feed {
                     request_stats,
                 }) => {
                     // The request reached the endpoint and is billed either way.
-                    state.request_stats.extend(request_stats);
+                    state.count_requests(request_stats);
                     self.back_off(state, "failed", json!(format!("{failure:?}")));
                 }
                 Err(message) => self.back_off(state, "failed", json!(message)),
@@ -619,7 +715,7 @@ impl Feed {
         request_stats: Vec<RequestStat>,
         fired: &mut Fired,
     ) {
-        state.request_stats.extend(request_stats);
+        state.count_requests(request_stats);
         state.clear_backoff();
         if matches!(state.stream, Stream::Connected { .. }) && generation == state.generation {
             state.stream = Stream::Connected { proven: true };
@@ -669,8 +765,8 @@ impl Feed {
 
     /// The requests this feed made since the last call, for the source's
     /// request metrics.
-    pub(crate) fn take_request_stats(&self) -> Vec<RequestStat> {
-        std::mem::take(&mut self.state().request_stats)
+    pub(crate) fn take_request_totals(&self) -> BTreeMap<String, RequestTotal> {
+        std::mem::take(&mut self.state().request_totals)
     }
 
     /// A height another part of the indexer observed for this source.
@@ -721,21 +817,21 @@ impl Feed {
     /// in realtime. Idempotent, because after a rollback two waits run for the
     /// same source and both reach this.
     pub(crate) fn enable_stream(&self) {
-        let mut state = self.state();
-        if state.stopped || state.stream_handle.is_some() || !self.source.can_stream() {
-            return;
-        }
-        // Before connecting, so a transport that fails at once reports against
-        // a feed that already has a stream to report on.
-        if state.stream == Stream::NeverEnabled {
-            state.stream = Stream::Disconnected;
-        }
-        state.stream_id += 1;
-        let sink = Arc::new(FeedSink {
-            feed: self.me.clone(),
-            stream_id: state.stream_id,
+        self.change(|state, _| {
+            if state.stopped || state.stream_open || !self.source.can_stream() {
+                return;
+            }
+            // Before connecting, so a transport that fails at once reports
+            // against a feed that already has a stream to report on.
+            if state.stream == Stream::NeverEnabled {
+                state.stream = Stream::Disconnected;
+            }
+            state.stream_open = true;
+            state.stream_id += 1;
+            state.outbound.push(Outbound::OpenStream {
+                stream_id: state.stream_id,
+            });
         });
-        state.stream_handle = self.source.open_stream(self.clock.clone(), sink);
     }
 
     /// Benches the source's stream for good. Counted as a disconnect like any
@@ -745,11 +841,10 @@ impl Feed {
     pub(crate) fn stop(&self) {
         let handle = self.change(|state, _| {
             state.stopped = true;
-            let handle = state.stream_handle.take();
-            if handle.is_some() {
+            if std::mem::take(&mut state.stream_open) {
                 self.mark_stream_down(state, DownReason::Unsubscribed);
             }
-            handle
+            state.stream_handle.take()
         });
         drop(handle);
     }
@@ -757,7 +852,7 @@ impl Feed {
     /// `None` for a stream a JavaScript source pushes: it reports to whatever
     /// stream is open.
     fn is_current_stream(state: &State, stream_id: Option<u64>) -> bool {
-        state.stream_handle.is_some() && stream_id.is_none_or(|id| id == state.stream_id)
+        state.stream_open && stream_id.is_none_or(|id| id == state.stream_id)
     }
 
     pub(crate) fn handle_pushed_height(&self, stream_id: Option<u64>, height: u64) {
@@ -766,14 +861,14 @@ impl Feed {
                 return;
             }
             let advances = height > state.known_height;
-            state.request_stats.push(RequestStat::new(
+            state.count_requests(vec![RequestStat::new(
                 if advances {
                     "heightPush"
                 } else {
                     "heightPushIgnored"
                 },
                 0.,
-            ));
+            )]);
             // Either way it is the stream delivering, which is all the silence
             // behind a distrusting wait ever claimed otherwise, and the source
             // answering at all, which any backoff was waiting to find out. Only
@@ -858,18 +953,21 @@ impl Feed {
     /// heights emitted before a connection existed: a chain that reconnects
     /// while idle would otherwise sit on a stale head until the next block.
     /// Nothing is owed, so nothing is retried.
-    fn catch_up_while_idle(&self, state: &State) {
-        let generation = state.generation;
-        self.request(move |feed, outcome| {
-            if let Ok(outcome) = outcome {
-                feed.change(|state, fired| match outcome.result {
-                    Ok(height) => {
-                        feed.record_answer(state, generation, height, outcome.request_stats, fired)
-                    }
-                    Err(_) => state.request_stats.extend(outcome.request_stats),
-                });
-            }
+    fn catch_up_while_idle(&self, state: &mut State) {
+        state.outbound.push(Outbound::CatchUp {
+            generation: state.generation,
         });
+    }
+
+    fn on_catch_up_answer(&self, generation: u64, outcome: Result<HeightOutcome, String>) {
+        if let Ok(outcome) = outcome {
+            self.change(|state, fired| match outcome.result {
+                Ok(height) => {
+                    self.record_answer(state, generation, height, outcome.request_stats, fired)
+                }
+                Err(_) => state.count_requests(outcome.request_stats),
+            });
+        }
     }
 
     fn remove_waiter(&self, id: u64) {
@@ -896,6 +994,8 @@ impl Feed {
         });
     }
 
+    /// Not through `change`: a new interval is read at the next sleep and sets
+    /// off nothing now.
     fn set_waiter_interval(&self, id: u64, interval_millis: u64) {
         if let Some(waiter) = self
             .state()
@@ -937,5 +1037,101 @@ impl WaiterHandle {
         if let Some(feed) = self.feed.upgrade() {
             feed.set_waiter_interval(self.id, interval_millis);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::*;
+    use crate::clock::VirtualClock;
+    use crate::logger::Logger;
+
+    /// A source that answers every height request before `request_height`
+    /// returns, the way a JavaScript source may call straight back in.
+    struct AnswersAtOnce {
+        height: AtomicU64,
+    }
+
+    impl HeightSource for AnswersAtOnce {
+        fn name(&self) -> &str {
+            "at once"
+        }
+
+        fn polling_interval_millis(&self) -> u32 {
+            1_000
+        }
+
+        fn request_height(&self, _clock: &Arc<dyn Clock>, done: HeightDone) {
+            done(Ok(HeightOutcome {
+                result: Ok(self.height.load(Ordering::SeqCst)),
+                request_stats: vec![RequestStat::new("getHeight", 0.5)],
+            }));
+        }
+
+        fn can_stream(&self) -> bool {
+            false
+        }
+
+        fn open_stream(
+            &self,
+            _clock: Arc<dyn Clock>,
+            _sink: Arc<dyn StreamSink>,
+        ) -> Option<StreamHandle> {
+            None
+        }
+    }
+
+    fn feed(height: u64) -> (Arc<Feed>, VirtualClock) {
+        let clock = VirtualClock::new(1);
+        let feed = Feed::new(
+            Arc::new(AnswersAtOnce {
+                height: AtomicU64::new(height),
+            }),
+            Arc::new(clock.clone()),
+            Logger::make_in_memory().bind(Vec::new()),
+            FeedOptions {
+                retry: RetrySchedule {
+                    initial_millis: 1_000,
+                    backoff_multiplicative: 2,
+                    max_millis: 60_000,
+                },
+                poll_timeout_millis: 60_000,
+            },
+        );
+        (feed, clock)
+    }
+
+    #[test]
+    fn a_source_answering_inside_its_request_answers_the_wait_and_its_requests_are_summed() {
+        let (feed, _clock) = feed(7);
+        let answered = Arc::new(Mutex::new(Vec::new()));
+        let _first = feed.on_height_above(0, 1_000, false, {
+            let answered = answered.clone();
+            Box::new(move |height, _| answered.lock().unwrap().push(height))
+        });
+        // Asked again from inside the first wait's answer would be the same
+        // lock taken twice, were the source still called under it.
+        let _second = feed.on_height_above(7, 1_000, false, Box::new(|_, _| {}));
+        assert_eq!(
+            (
+                answered.lock().unwrap().clone(),
+                feed.known_height(),
+                feed.take_request_totals().remove("getHeight"),
+                feed.take_request_totals().is_empty(),
+            ),
+            (
+                vec![7],
+                7,
+                Some(RequestTotal {
+                    count: 2,
+                    seconds: 1.,
+                    response_blocks: None,
+                    empty_response_count: 0,
+                }),
+                true
+            )
+        );
     }
 }

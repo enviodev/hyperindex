@@ -76,6 +76,6 @@ let streamHeights = (source: Source.t) => {
 // Heights the feed's stream delivered that moved its height.
 let pushedHeights = (feed: HeightFeed.t) =>
   feed
-  ->HeightFeed.takeRequestStats
-  ->Array.filter(({method}) => method === "heightPush")
-  ->Array.length
+  ->HeightFeed.takeRequestTotals
+  ->Array.find(({method}) => method === "heightPush")
+  ->Option.mapOr(0, ({count}) => count)

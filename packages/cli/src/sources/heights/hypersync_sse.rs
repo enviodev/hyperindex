@@ -9,6 +9,8 @@ use super::stream::{DownReason, Ending, Transport, TransportEvent};
 /// The server pings every 5s, so 15s is a safe margin before treating the
 /// connection as dead.
 const STALE_TIMEOUT_MILLIS: u64 = 15_000;
+/// More than the stream driver keeps of a failure's detail.
+const MAX_ERROR_BODY_BYTES: usize = 1_024;
 
 pub(crate) struct HyperSyncSse {
     client: reqwest::Client,
@@ -47,7 +49,17 @@ impl Transport for HyperSyncSse {
             };
             let status = response.status();
             if !status.is_success() {
-                let body = response.text().await.unwrap_or_default();
+                // Only the start makes it into the detail, so only the start
+                // is read.
+                let mut body = Vec::new();
+                while body.len() < MAX_ERROR_BODY_BYTES {
+                    match response.chunk().await {
+                        Ok(Some(chunk)) => body.extend_from_slice(&chunk),
+                        Ok(None) | Err(_) => break,
+                    }
+                }
+                body.truncate(MAX_ERROR_BODY_BYTES);
+                let body = String::from_utf8_lossy(&body);
                 return (
                     DownReason::Http(status.as_u16()),
                     Some(format!("{status}: {body}")),
