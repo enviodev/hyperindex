@@ -14,11 +14,12 @@ mod logs;
 mod transactions;
 
 use crate::address_store::AddressSet;
+use crate::chain_buffer::matching::EvmMatcher;
 use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::page_builder::EvmLogKeeper;
 use crate::chain_buffer::schedule::BlockSelection;
 use crate::chain_buffer::selection::evm::BuiltLogSelection;
-use crate::chain_buffer::tables::evm::LogRow;
+use crate::chain_buffer::tables::evm::{LogRow, LogView};
 use crate::chain_buffer::{ChainBuffer, Ecosystem, EvmRegistrations, Shared};
 use crate::ecosystems::evm::fields::BlockField;
 use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
@@ -1027,44 +1028,182 @@ impl EvmRpcClient {
         evm: Arc<EvmRegistrations>,
     ) -> Result<MatchedLogs, RpcError> {
         // Many logs, each a few compares; keep them off the libuv thread.
-        tokio::task::spawn_blocking(move || {
-            let mut page = PageData::new(Ecosystem::Evm);
-            let mut keeper = EvmLogKeeper::new(&evm.matcher, &page);
-            let mut matched = Vec::new();
-            for raw in raw_logs {
-                let mut log = raw.to_matched()?;
-                if log.log_index > crate::chain_buffer::tables::table::MAX_POSITION {
-                    return Ok(MatchedLogs::LogIndexPastKeys {
-                        block_number: log.block_number,
-                        log_index: log.log_index,
-                    });
-                }
-                let mut registrations = Vec::new();
-                let row = log.row();
-                if let Some(kept) =
-                    keeper.offer(&row.view(), |registration| registrations.push(registration))
-                {
-                    keeper.keep(kept, &row)?;
-                    log.registrations = registrations;
-                    matched.push(log);
-                }
-            }
-            keeper.finish(&mut page);
-            Ok(MatchedLogs::Kept {
-                page: Box::new(page),
-                logs: matched,
-            })
-        })
-        .await
-        .map_err(|e| {
-            RpcError::Other(anyhow::anyhow!(
-                "eth_getLogs match worker join failure: {e}"
-            ))
-        })?
-        .map_err(RpcError::Other)
+        tokio::task::spawn_blocking(move || match_raw_logs(raw_logs, &evm.matcher))
+            .await
+            .map_err(|e| {
+                RpcError::Other(anyhow::anyhow!(
+                    "eth_getLogs match worker join failure: {e}"
+                ))
+            })?
+            .map_err(RpcError::Other)
     }
+}
+
+/// The logs some registration matches now, and the page keeping them.
+fn match_raw_logs(raw_logs: Vec<RawLog>, matcher: &EvmMatcher) -> anyhow::Result<MatchedLogs> {
+    let mut page = PageData::new(Ecosystem::Evm);
+    let mut keeper = EvmLogKeeper::new(matcher, &page);
+    let mut kept = Vec::new();
+    let mut matched = Vec::new();
+    for raw in &raw_logs {
+        // What matching reads is decoded on the stack; the rest of a log
+        // only once a registration takes it.
+        let block_number = parse_hex_u64(&raw.block_number).context("log.blockNumber")?;
+        let log_index = parse_hex_u64(&raw.log_index).context("log.logIndex")?;
+        if log_index > crate::chain_buffer::tables::table::MAX_POSITION {
+            return Ok(MatchedLogs::LogIndexPastKeys {
+                block_number,
+                log_index,
+            });
+        }
+        let address: [u8; 20] = crate::hex::decode_fixed_array(&raw.address)
+            .with_context(|| format!("log.address {:?} is not a 20-byte hex value", raw.address))?;
+        let mut topics = [None; 4];
+        for (position, topic) in raw.topics.iter().take(4).enumerate() {
+            topics[position] = Some(
+                crate::hex::decode_fixed_array::<32>(topic)
+                    .with_context(|| format!("log.topics {topic:?} is not a 32-byte hex value"))?,
+            );
+        }
+        let view = LogView {
+            block_number,
+            address: &address,
+            topics: std::array::from_fn(|position| {
+                topics[position].as_ref().map(|topic| topic.as_slice())
+            }),
+        };
+        let mut registrations = Vec::new();
+        let Some(accepted) = keeper.offer(&view, |registration| registrations.push(registration))
+        else {
+            continue;
+        };
+        let mut log = raw.to_matched()?;
+        log.registrations = registrations;
+        kept.push(accepted);
+        matched.push(log);
+    }
+    keeper.keep_rows(kept.into_iter().zip(matched.iter().map(MatchedLog::row)))?;
+    keeper.finish(&mut page);
+    Ok(MatchedLogs::Kept {
+        page: Box::new(page),
+        logs: matched,
+    })
 }
 
 fn empty_page() -> Page {
     Page::from_data(PageData::new(Ecosystem::Evm))
+}
+
+#[cfg(test)]
+mod match_tests {
+    use super::*;
+    use crate::address_store::test_support::evm_store;
+    use crate::chain_buffer::matching::ContractRegisters;
+    use crate::chain_buffer::tables::evm::log_column;
+
+    /// A wildcard registration on a zero topic0.
+    fn zero_event_matcher() -> EvmMatcher {
+        EvmMatcher::new(
+            &[
+                crate::ecosystems::evm::registration::OnEventRegistrationInput {
+                    index: 0,
+                    sighash: Some(format!("0x{}", "00".repeat(32))),
+                    topic_count: 1,
+                    event_name: "Zero".to_string(),
+                    contract_name: "Zero".to_string(),
+                    is_wildcard: true,
+                    depends_on_addresses: false,
+                    start_block: None,
+                    topic_filters: vec![crate::ecosystems::evm::topic_filter::TopicFilterInput {
+                        topic0: Some(vec![format!("0x{}", "00".repeat(32))]),
+                        topic1: Some(vec![]),
+                        topic2: Some(vec![]),
+                        topic3: Some(vec![]),
+                    }],
+                    block_fields: vec![],
+                    transaction_fields: vec![],
+                    params: vec![],
+                },
+            ],
+            ContractRegisters::default(),
+            &evm_store(&[("Zero", &[])]),
+        )
+        .unwrap()
+    }
+
+    fn raw_log(topic0_last_byte: u8, log_index: u64) -> RawLog {
+        RawLog {
+            address: format!("0x{}", "11".repeat(20)),
+            topics: vec![format!("0x{}{topic0_last_byte:02x}", "00".repeat(31))],
+            data: format!("0x{}", "ab".repeat(64)),
+            block_number: "0x2a".to_string(),
+            transaction_hash: format!("0x{}", "22".repeat(32)),
+            transaction_index: "0x1".to_string(),
+            block_hash: format!("0x{}", "33".repeat(32)),
+            log_index: format!("0x{log_index:x}"),
+        }
+    }
+
+    #[test]
+    fn a_log_no_registration_matches_costs_no_allocation() {
+        let matcher = zero_event_matcher();
+        let allocations_of_matching = |logs: u64| {
+            let raw_logs: Vec<RawLog> = (0..logs).map(|index| raw_log(1, index)).collect();
+            let _exclusive = crate::allocation_counter::measure_exclusively();
+            crate::allocation_counter::count_this_thread();
+            crate::allocation_counter::reset();
+            let matched = match_raw_logs(raw_logs, &matcher).unwrap();
+            let allocations = crate::allocation_counter::totals().allocations;
+            assert!(matches!(matched, MatchedLogs::Kept { ref logs, .. } if logs.is_empty()));
+            allocations
+        };
+        assert_eq!(allocations_of_matching(1000), allocations_of_matching(10));
+    }
+
+    #[test]
+    fn a_matched_log_is_kept_whole_among_dropped_ones() {
+        let matched = match_raw_logs(
+            vec![raw_log(1, 0), raw_log(0, 1), raw_log(1, 2)],
+            &zero_event_matcher(),
+        )
+        .unwrap();
+        let MatchedLogs::Kept { page, logs } = matched else {
+            panic!("no log index is past the keys");
+        };
+        let rows: Vec<_> = page
+            .events
+            .rows_in_block_range(0, 1 << 30)
+            .map(|row| {
+                (
+                    row.block_number(),
+                    row.position(),
+                    row.u64_at(log_column::TRANSACTION_INDEX),
+                    row.bytes_at(log_column::ADDRESS).map(<[u8]>::to_vec),
+                    row.bytes_at(log_column::TOPIC0).map(<[u8]>::to_vec),
+                    row.bytes_at(log_column::TOPIC0 + 1).map(<[u8]>::to_vec),
+                    row.bytes_at(log_column::DATA).map(<[u8]>::to_vec),
+                )
+            })
+            .collect();
+        assert_eq!(
+            (
+                rows,
+                logs.iter()
+                    .map(|log| (log.log_index, log.registrations.clone()))
+                    .collect::<Vec<_>>()
+            ),
+            (
+                vec![(
+                    42,
+                    1,
+                    Some(1),
+                    Some(vec![0x11; 20]),
+                    Some(vec![0; 32]),
+                    None,
+                    Some(vec![0xab; 64]),
+                )],
+                vec![(1, vec![0])]
+            )
+        );
+    }
 }

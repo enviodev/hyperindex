@@ -1,6 +1,6 @@
-//! Which of a response's rows a page keeps, for every ecosystem alike. A
-//! source decodes each row into a view over its own memory and offers it; only
-//! a row some registration matches now is written, in the buffer's layout, so
+//! Which of a response's rows a page keeps, for every ecosystem alike. Each
+//! row is matched where it sits in the response; only the rows some
+//! registration matches now are copied into the buffer, a column at a time, so
 //! a row the page drops costs no allocation.
 
 use std::sync::RwLockReadGuard;
@@ -17,9 +17,7 @@ use super::matching::svm::SvmMatcher;
 use super::matching::transactions::{TransactionMatcher, TransactionView};
 use super::matching::EvmMatcher;
 use super::page::PageData;
-use super::tables::evm::{
-    log_column, push_log_row, LogRow, LogView, BLOCK_NUMBER_BIT, TRANSACTION_INDEX_BIT,
-};
+use super::tables::evm::{log_column, LogRow, LogView, BLOCK_NUMBER_BIT, TRANSACTION_INDEX_BIT};
 use super::tables::svm::{encode_path, encode_strings, InstructionView};
 use super::tables::table::ChunkBuilder;
 use super::tables::table::ColumnKind;
@@ -64,17 +62,6 @@ impl KeptRows {
             rows: page.events.builder(),
             registering_blocks: Vec::new(),
         }
-    }
-
-    fn keep(
-        &mut self,
-        kept: Kept,
-        push: impl FnOnce(&mut ChunkBuilder) -> Result<()>,
-    ) -> Result<()> {
-        if kept.registers {
-            self.registering_blocks.push(kept.block);
-        }
-        push(&mut self.rows)
     }
 
     fn finish(self, page: &mut PageData) {
@@ -231,10 +218,56 @@ impl<'a> EvmLogKeeper<'a> {
         Ok(())
     }
 
-    /// A log offered again, as two selections can both return it, is
-    /// stored once: the chunk folds rows of one key together.
-    pub(crate) fn keep(&mut self, kept: Kept, log: &LogRow) -> Result<()> {
-        self.rows.keep(kept, |rows| push_log_row(rows, log))
+    /// Keeps logs `offer` accepted, copied one column at a time. A log
+    /// kept twice, as two selections can both return it, is stored once: the
+    /// chunk folds rows of one key together.
+    pub(crate) fn keep_rows<'r>(
+        &mut self,
+        kept_rows: impl IntoIterator<Item = (Kept, LogRow<'r>)>,
+    ) -> Result<()> {
+        let mut logs = Vec::new();
+        let mut keys = Vec::new();
+        for (kept, log) in kept_rows {
+            let log_index = log.log_index.context("log.logIndex missing")?;
+            anyhow::ensure!(
+                log_index <= MAX_POSITION,
+                "log.logIndex {log_index} is past what the buffer keys hold"
+            );
+            if kept.registers {
+                self.rows.registering_blocks.push(kept.block);
+            }
+            keys.push(make_key(log.block_number, log_index));
+            logs.push(log);
+        }
+        let builder = &mut self.rows.rows;
+        let rows = builder.append_rows(&keys, &[], &[]);
+        builder.fill_u64(
+            log_column::TRANSACTION_INDEX,
+            rows.clone(),
+            logs.iter().map(|log| Some(log.transaction_index)),
+        );
+        let mut fill = |column, values: &mut dyn Iterator<Item = Option<&'r [u8]>>| {
+            builder
+                .fill_bytes(column, rows.clone(), values)
+                .map_err(|row| {
+                    anyhow::anyhow!(
+                        "log {} has a value of the wrong width",
+                        keys[row - rows.start]
+                    )
+                })
+        };
+        fill(
+            log_column::ADDRESS,
+            &mut logs.iter().map(|log| Some(log.address)),
+        )?;
+        for position in 0..4 {
+            fill(
+                log_column::TOPIC0 + position,
+                &mut logs.iter().map(|log| log.topics[position]),
+            )?;
+        }
+        fill(log_column::DATA, &mut logs.iter().map(|log| Some(log.data)))?;
+        Ok(())
     }
 
     pub(crate) fn finish(self, page: &mut PageData) {

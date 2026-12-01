@@ -7,7 +7,7 @@ use hypersync_client::format;
 use hypersync_client::simple_types;
 use strum::VariantArray;
 
-use super::table::{make_key, ChunkBuilder, ColumnKind, RowRef, Schema, MAX_POSITION};
+use super::table::{make_key, ChunkBuilder, ColumnKind, RowRef, Schema};
 use crate::chain_buffer::deliver::{build_columns, cells, hex_quantity, Column, Columns};
 use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
 use crate::ecosystems::evm::format::{
@@ -71,33 +71,6 @@ pub(crate) struct LogRow<'a> {
     pub(crate) address: &'a [u8],
     pub(crate) topics: [Option<&'a [u8]>; 4],
     pub(crate) data: &'a [u8],
-}
-
-impl<'a> LogRow<'a> {
-    pub(crate) fn view(&self) -> LogView<'a> {
-        LogView {
-            block_number: self.block_number,
-            address: self.address,
-            topics: self.topics,
-        }
-    }
-}
-
-/// Appends a log. A log without its index can't be keyed.
-pub(crate) fn push_log_row(builder: &mut ChunkBuilder, log: &LogRow) -> Result<()> {
-    let log_index = log.log_index.context("log.logIndex missing")?;
-    anyhow::ensure!(
-        log_index <= MAX_POSITION,
-        "log.logIndex {log_index} is past what the buffer keys hold"
-    );
-    builder.push_row(make_key(log.block_number, log_index), 0, 0);
-    builder.set_u64(log_column::TRANSACTION_INDEX, log.transaction_index);
-    builder.set_bytes(log_column::ADDRESS, log.address);
-    for (position, topic) in log.topics.iter().enumerate() {
-        builder.set_optional_bytes(log_column::TOPIC0 + position, *topic);
-    }
-    builder.set_bytes(log_column::DATA, log.data);
-    Ok(())
 }
 
 impl EvmBlockField {

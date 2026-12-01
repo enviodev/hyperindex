@@ -62,6 +62,17 @@ pub(crate) fn decode_fixed(s: &str, len: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// `decode_fixed` into an array, for a value read without allocating.
+pub(crate) fn decode_fixed_array<const N: usize>(s: &str) -> Option<[u8; N]> {
+    let hex = strip_prefix(s)?;
+    if hex.len() != N * 2 {
+        return None;
+    }
+    let mut out = [0u8; N];
+    faster_hex::hex_decode(hex.as_bytes(), &mut out).ok()?;
+    Some(out)
+}
+
 /// Lowercase hex digits, no `0x` prefix.
 pub(crate) fn encode(bytes: &[u8]) -> String {
     faster_hex::hex_string(bytes)
