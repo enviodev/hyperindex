@@ -496,6 +496,30 @@ chains:
     })
   })
 
+  it("keeps a precision postgres can't hold on an entity stored only in clickhouse", t => {
+    let {config} = InternalTestIndexer.fromUserApi(
+      ~schema=`
+type Transfer @storage(clickhouse: true) {
+  id: ID!
+  amount: BigInt! @config(precision: 2000)
+}
+`,
+      ~configYaml=`
+name: clickhouse-only-precision
+storage:
+  postgres:
+    default: true
+  clickhouse:
+    default: true
+chains:
+  - id: 1
+    start_block: 0
+`,
+    )
+    let transfer = config.userEntitiesByName->Dict.getUnsafe("Transfer")
+    t.expect(transfer.storage).toEqual({Internal.postgres: false, clickhouse: true})
+  })
+
   it("rejects a skipping index granularity past what a JavaScript int32 holds", t => {
     expectParseError(
       t,
@@ -2307,6 +2331,24 @@ chains:
     start_block: 0
 `,
       "Schema validation failed:\n\n@derivedFrom relationships between entities that don't share the postgres storage:\n  - \`Trader\`.\`orders\` derives from \`Order\`, which is not stored in postgres.\n\nFixes:\n  - Add postgres to the @storage directive of the referenced entities, or\n  - Remove the @derivedFrom fields listed above.",
+    ),
+    (
+      "rejects a precision or scale postgres can't hold",
+      `
+type Token {
+  id: ID!
+  supply: BigInt! @config(precision: 2000)
+  price: BigDecimal! @config(precision: 0, scale: 0)
+  rate: BigDecimal! @config(precision: 10, scale: 1001)
+}
+`,
+      `
+name: postgres-precision
+chains:
+  - id: 1
+    start_block: 0
+`,
+      "Schema validation failed:\n\nNumeric fields postgres can't hold:\n  - \`Token\`.\`supply\` has precision 2000, and postgres takes 1 to 1000.\n  - \`Token\`.\`price\` has precision 0, and postgres takes 1 to 1000.\n  - \`Token\`.\`rate\` has scale 1001, and postgres takes 0 to 1000.\n\nFixes:\n  - Set the precision from 1 to 1000 and the scale from 0 to 1000, or\n  - Store the entity in clickhouse only, with @storage(clickhouse: true), which keeps a larger value as a String.",
     ),
   ]->Array.forEach(((name, schema, yaml, message)) => {
     it(name, t => expectParseError(t, ~schema, yaml, message))
