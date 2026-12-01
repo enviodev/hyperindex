@@ -1365,103 +1365,96 @@ let createPartitions = (
   // need a partition of their own: ChainWide passed the blocks they were
   // registered at without them in the store.
   let anchoredContracts = existingPartitions->OptimizedPartitions.anchoredContracts
-  // Every anchored contract's new addresses, caught up together.
-  let catchUpSetRef = ref(None)
-
-  // Partitions for `set`, by start-block group and maxAddrInPartition chunk.
-  let pushPartitions = (partitions, set, ~role) => {
-    // A set is ordered by effectiveStartBlock, so its start-block groups are
-    // ascending and each group's addresses are a contiguous slice.
-    let groups = set->AddressSet.startBlockGroups
-    let offsetRef = ref(0)
-    let groupIdx = ref(0)
-    while groupIdx.contents < groups->Array.length {
-      let startBlock = (groups->Array.getUnsafe(groupIdx.contents)).startBlock
-      // Addresses with different start blocks within range share a partition;
-      // events before each address's effectiveStartBlock are dropped by the
-      // source's address gate.
-      let countRef = ref(0)
-      let nextIdx = ref(groupIdx.contents)
-      let joining = ref(true)
-      while joining.contents && nextIdx.contents < groups->Array.length {
-        let group = groups->Array.getUnsafe(nextIdx.contents)
-        if group.startBlock - startBlock < OptimizedPartitions.tooFarBlockRange {
-          countRef := countRef.contents + group.count
-          nextIdx := nextIdx.contents + 1
-        } else {
-          joining := false
-        }
-      }
-
-      let latestFetchedBlock = Pervasives.max(startBlock - 1, progressBlockNumber)
-      let remainingRef = ref(countRef.contents)
-      let chunkOffsetRef = ref(offsetRef.contents)
-      while remainingRef.contents > 0 {
-        let take = Pervasives.min(remainingRef.contents, maxAddrInPartition)
-        let pAddresses = set->AddressSet.slice(~offset=chunkOffsetRef.contents, ~limit=Some(take))
-        partitions->Array.push({
-          id: nextPartitionIndexRef.contents->Int.toString,
-          role,
-          latestFetchedBlock,
-          selection: normalSelection,
-          addresses: pAddresses,
-          mergeBlock: None,
-          mutPendingQueries: [],
-          sourceRangeCapacity: 0,
-          prevSourceRangeCapacity: 0,
-          eventDensity: None,
-          latestSourceRangeCapacityUpdateBlock: 0,
-        })
-        nextPartitionIndexRef := nextPartitionIndexRef.contents + 1
-        chunkOffsetRef := chunkOffsetRef.contents + take
-        remainingRef := remainingRef.contents - take
-      }
-
-      offsetRef := offsetRef.contents + countRef.contents
-      groupIdx := nextIdx.contents
-    }
-  }
 
   let contractNames = registeringSetsByContract->Dict.keysToArray
   for cIdx in 0 to contractNames->Array.length - 1 {
     let contractName = contractNames->Array.getUnsafe(cIdx)
     let contractSet = registeringSetsByContract->Dict.getUnsafe(contractName)
 
-    if anchoredContracts->Utils.Set.has(contractName) {
-      catchUpSetRef :=
-        Some(
-          switch catchUpSetRef.contents {
-          | Some(catchUpSet) => catchUpSet->AddressSet.merge(contractSet)
-          | None => contractSet
-          },
-        )
-    } else if clientFilteredContracts->Utils.Set.has(contractName) {
+    let isAnchored = anchoredContracts->Utils.Set.has(contractName)
+    // A catch-up partition must go through the merge logic like a dynamic one:
+    // that's what merges one batch's catch-ups across contracts, bounds them
+    // against ChainWide and removes them once they catch up.
+    let role = if isAnchored {
+      RegistrationCatchUp
+    } else if dynamicContracts->Utils.Set.has(contractName) {
+      ByAddress({dynamicContract: Some(contractName)})
+    } else {
+      ByAddress({dynamicContract: None})
+    }
+    let partitions = switch role {
+    | ByAddress({dynamicContract: None}) => nonDynamicPartitions
+    | _ => dynamicPartitions
+    }
+
+    // A set is ordered by effectiveStartBlock, so its start-block groups are
+    // ascending and each group's addresses are a contiguous slice.
+    let groups = contractSet->AddressSet.startBlockGroups
+
+    if clientFilteredContracts->Utils.Set.has(contractName) && !isAnchored {
       // The contract is switching to client-side filtering in this very call, so
       // the fold below takes everything it has into the ChainWide partition
       // anyway. Chunking these addresses by maxAddrInPartition would only build
       // partitions for it to absorb - hundreds of them for a contract big enough
       // to be client-filtered in the first place. All the fold needs is the
       // earliest block the addresses aren't covered from, which is the first
-      // start-block group's since groups are ascending.
-      switch contractSet->AddressSet.startBlockGroups->Array.get(0) {
+      // group's since groups are ascending.
+      switch groups->Array.get(0) {
       | Some({startBlock}) =>
         clientFilteredFrontiers->Array.push(Pervasives.max(startBlock - 1, progressBlockNumber))
       | None => ()
       }
-    } else if dynamicContracts->Utils.Set.has(contractName) {
-      dynamicPartitions->pushPartitions(
-        contractSet,
-        ~role=ByAddress({dynamicContract: Some(contractName)}),
-      )
     } else {
-      nonDynamicPartitions->pushPartitions(contractSet, ~role=ByAddress({dynamicContract: None}))
+      let offsetRef = ref(0)
+      let groupIdx = ref(0)
+      while groupIdx.contents < groups->Array.length {
+        let startBlock = (groups->Array.getUnsafe(groupIdx.contents)).startBlock
+        // Addresses with different start blocks within range share a partition;
+        // events before each address's effectiveStartBlock are dropped by the
+        // source's address gate.
+        let countRef = ref(0)
+        let nextIdx = ref(groupIdx.contents)
+        let joining = ref(true)
+        while joining.contents && nextIdx.contents < groups->Array.length {
+          let group = groups->Array.getUnsafe(nextIdx.contents)
+          if group.startBlock - startBlock < OptimizedPartitions.tooFarBlockRange {
+            countRef := countRef.contents + group.count
+            nextIdx := nextIdx.contents + 1
+          } else {
+            joining := false
+          }
+        }
+
+        let latestFetchedBlock = Pervasives.max(startBlock - 1, progressBlockNumber)
+        let remainingRef = ref(countRef.contents)
+        let chunkOffsetRef = ref(offsetRef.contents)
+        while remainingRef.contents > 0 {
+          let take = Pervasives.min(remainingRef.contents, maxAddrInPartition)
+          let pAddresses =
+            contractSet->AddressSet.slice(~offset=chunkOffsetRef.contents, ~limit=Some(take))
+          partitions->Array.push({
+            id: nextPartitionIndexRef.contents->Int.toString,
+            role,
+            latestFetchedBlock,
+            selection: normalSelection,
+            addresses: pAddresses,
+            mergeBlock: None,
+            mutPendingQueries: [],
+            sourceRangeCapacity: 0,
+            prevSourceRangeCapacity: 0,
+            eventDensity: None,
+            latestSourceRangeCapacityUpdateBlock: 0,
+          })
+          nextPartitionIndexRef := nextPartitionIndexRef.contents + 1
+          chunkOffsetRef := chunkOffsetRef.contents + take
+          remainingRef := remainingRef.contents - take
+        }
+
+        offsetRef := offsetRef.contents + countRef.contents
+        groupIdx := nextIdx.contents
+      }
     }
   }
-  // Through the merge logic like a dynamic partition: that's what bounds it
-  // against ChainWide and removes it once it catches up.
-  catchUpSetRef.contents->Option.forEach(catchUpSet =>
-    dynamicPartitions->pushPartitions(catchUpSet, ~role=RegistrationCatchUp)
-  )
 
   // ── Phase 2: Merge non-dynamic partitions ──
   let mergedNonDynamic = []

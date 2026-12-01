@@ -244,7 +244,7 @@ describe("Sibling-chain rollback with an in-flight query", () => {
       // pruned dynamic address when the block is re-delivered.
       await victim.expectItemsQueries([
         {
-          partitionId: "0",
+          partitionId: "1",
           fromBlock: 250,
           reply: Respond({items: [registerPool(~block=250)], latestFetchedBlockNumber: 302}),
         },
@@ -258,7 +258,7 @@ describe("Sibling-chain rollback with an in-flight query", () => {
       ])
       await victim.expectItemsQueries([
         {
-          partitionId: "1",
+          partitionId: "0",
           fromBlock: 250,
           reply: Respond({items: [registerPool(~block=250)], latestFetchedBlockNumber: 302}),
         },

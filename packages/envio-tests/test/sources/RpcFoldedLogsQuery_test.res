@@ -101,13 +101,18 @@ let _ = RpcE2eChain.serveDuringSuite(() =>
         ->Option.getOrThrow
       let matched = logs->Array.filter(log => ServedEvmChain.rpcFilterMatches(filter, log))
       let capped = matched->Array.length > resultCap
-      let blocks = `${filter
-        ->Dict.getUnsafe("fromBlock")
-        ->ServedEvmChain.quantity
-        ->Int.toString}-${filter
-        ->Dict.getUnsafe("toBlock")
-        ->ServedEvmChain.quantity
-        ->Int.toString}`
+      // A head block asked again by hash; a served block's hash is its number.
+      let blocks = switch filter->Dict.get("blockHash") {
+      | Some(hash) => `block ${hash->ServedEvmChain.quantity->Int.toString}`
+      | None =>
+        `${filter
+          ->Dict.getUnsafe("fromBlock")
+          ->ServedEvmChain.quantity
+          ->Int.toString}-${filter
+          ->Dict.getUnsafe("toBlock")
+          ->ServedEvmChain.quantity
+          ->Int.toString}`
+      }
       getLogsCalls
       ->Array.push(
         `${blocks} ${filter->ServedEvmChain.logFilter->describeLogFilter} ${capped
@@ -205,22 +210,39 @@ describe("An RPC source near the head", () => {
             ~message="the chain to reach its end block",
             ~timeoutMs=20000.,
           )
-          let calls = getLogsCalls->Array.toSorted(String.compare)
+          // A block asked again by hash, as `block N`, apart from the range reads.
+          let (rechecks, calls) =
+            getLogsCalls
+            ->Array.toSorted(String.compare)
+            ->Belt.Array.partition(call => call->String.startsWith("block "))
+          let selectionOf = call =>
+            call->String.split(" ")->Array.slice(~start=-3, ~end=-1)->Array.join(" ")
           t.expect(
             (
+              rechecks
+              ->Array.filter(
+                call =>
+                  call
+                  ->String.split(" ")
+                  ->Array.getUnsafe(1)
+                  ->Int.fromString
+                  ->Option.getOr(0) > intervalCeiling,
+              )
+              ->Array.map(selectionOf)
+              ->Utils.Set.fromArray
+              ->Utils.Set.toArray,
               calls->Array.filter(call => call->startsAt(1)),
               calls
               ->Array.filter(call => !(call->startsAt(1)) && !(call->readsOnly299))
-              ->Array.map(
-                call => call->String.split(" ")->Array.slice(~start=1, ~end=3)->Array.join(" "),
-              )
+              ->Array.map(selectionOf)
               ->Utils.Set.fromArray
               ->Utils.Set.toArray,
               calls->Array.filter(readsOnly299),
               await indexer->ServedEvmChain.readRouted,
             ),
-            ~message="the backfill page asks per contract; every page near the head asks once for all three; the capped block is asked again per contract; each handler sees only its own contract's logs",
+            ~message="a head block is asked again by hash once for all three; the backfill page asks per contract; every page near the head asks once for all three; the capped block is asked again per contract; each handler sees only its own contract's logs",
           ).toEqual((
+            ["Burn,Mint,Swap burner,minter,pool"],
             ["1-150 Burn burner ok", "1-150 Mint minter ok", "1-150 Swap pool ok"],
             ["Burn,Mint,Swap burner,minter,pool"],
             [
