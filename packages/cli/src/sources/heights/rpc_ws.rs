@@ -19,12 +19,12 @@ const SUBSCRIBE_REQUEST_ID: &str = "1";
 const SUBSCRIBE_REQUEST: &str =
     r#"{"jsonrpc":"2.0","id":1,"method":"eth_subscribe","params":["newHeads"]}"#;
 
-pub struct RpcWs {
+pub(crate) struct RpcWs {
     url: String,
 }
 
 impl RpcWs {
-    pub fn new(url: String) -> RpcWs {
+    pub(crate) fn new(url: String) -> RpcWs {
         RpcWs { url }
     }
 }

@@ -10,7 +10,7 @@ use super::stream::{DownReason, Ending, Transport, TransportEvent};
 /// connection as dead.
 const STALE_TIMEOUT_MILLIS: u64 = 15_000;
 
-pub struct HyperSyncSse {
+pub(crate) struct HyperSyncSse {
     client: reqwest::Client,
     url: String,
     api_token: String,
@@ -18,7 +18,7 @@ pub struct HyperSyncSse {
 }
 
 impl HyperSyncSse {
-    pub fn new(url: String, api_token: String, user_agent: String) -> HyperSyncSse {
+    pub(crate) fn new(url: String, api_token: String, user_agent: String) -> HyperSyncSse {
         HyperSyncSse {
             client: reqwest::Client::new(),
             url,

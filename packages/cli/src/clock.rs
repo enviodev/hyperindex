@@ -27,10 +27,10 @@ use std::{
 
 use napi_derive::napi;
 
-pub type Sleep = Pin<Box<dyn Future<Output = ()> + Send>>;
-pub type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
+pub(crate) type Sleep = Pin<Box<dyn Future<Output = ()> + Send>>;
+pub(crate) type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-pub trait Clock: Send + Sync {
+pub(crate) trait Clock: Send + Sync {
     fn now_ms(&self) -> f64;
     /// `label` names the timer in a virtual clock's timeline.
     fn sleep(&self, label: &str, millis: u64) -> Sleep;
@@ -45,7 +45,7 @@ pub trait Clock: Send + Sync {
 }
 
 /// See [`Clock::busy`]. Inert on the system clock.
-pub struct Busy(Option<Arc<AtomicUsize>>);
+pub(crate) struct Busy(Option<Arc<AtomicUsize>>);
 
 impl Busy {
     fn on(counter: &Arc<AtomicUsize>) -> Busy {
@@ -73,12 +73,12 @@ fn spawn_on_runtime(task: Task) {
 
 /// Real time, for production. Monotonic, like the ReScript `Clock.real`: every
 /// reading is only compared with another.
-pub struct SystemClock {
+pub(crate) struct SystemClock {
     random_state: Mutex<u32>,
 }
 
 impl SystemClock {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         // A fresh hasher key is the standard library's own entropy.
         let seed = std::collections::hash_map::RandomState::new()
             .build_hasher()
@@ -160,7 +160,7 @@ impl ClockHandle {
 }
 
 impl ClockHandle {
-    pub fn clock(&self) -> Arc<dyn Clock> {
+    pub(crate) fn clock(&self) -> Arc<dyn Clock> {
         self.clock.clone()
     }
 }
@@ -168,7 +168,7 @@ impl ClockHandle {
 /// Half the delay fixed, half spread across it, as `Clock.jitter` does. Every
 /// indexer pointed at one provider loses its stream in the same instant, and
 /// putting them all back on one schedule is how a blip becomes a stampede.
-pub fn jitter(clock: &dyn Clock, delay: u64) -> u64 {
+pub(crate) fn jitter(clock: &dyn Clock, delay: u64) -> u64 {
     delay / 2 + (clock.random() * (delay / 2) as f64) as u64
 }
 
@@ -258,14 +258,14 @@ const TIMELINE_TAIL: usize = 40;
 /// A test's clock. Cloning shares it, so the Rust code under test and the
 /// ReScript shim read and arm the same queue.
 #[derive(Clone)]
-pub struct VirtualClock {
+pub(crate) struct VirtualClock {
     state: Arc<Mutex<State>>,
     /// Spawned tasks that are runnable, plus [`Busy`] guards held.
     busy: Arc<AtomicUsize>,
 }
 
 impl VirtualClock {
-    pub fn new(seed: u32) -> Self {
+    pub(crate) fn new(seed: u32) -> Self {
         VirtualClock {
             state: Arc::new(Mutex::new(State {
                 now: 0.,
@@ -288,15 +288,15 @@ impl VirtualClock {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    pub fn arm_js(&self, label: &str, millis: f64) -> u32 {
+    pub(crate) fn arm_js(&self, label: &str, millis: f64) -> u32 {
         self.state().arm(label, millis, Owner::Js)
     }
 
-    pub fn clear(&self, id: u32) {
+    pub(crate) fn clear(&self, id: u32) {
         self.state().clear(id);
     }
 
-    pub fn begin_advance(&self, millis: f64) -> f64 {
+    pub(crate) fn begin_advance(&self, millis: f64) -> f64 {
         let mut state = self.state();
         state.record(format!("advance {}", format_ms(millis)));
         state.now + millis
@@ -305,7 +305,7 @@ impl VirtualClock {
     /// Takes the next timer due by `until` off the queue and moves time to it.
     /// A Rust sleep is woken here; a ReScript timer comes back for its caller to
     /// run, since only that side holds the callback.
-    pub fn fire_next(&self, until: f64) -> Option<FiredTimer> {
+    pub(crate) fn fire_next(&self, until: f64) -> Option<FiredTimer> {
         let timer = {
             let mut state = self.state();
             let position = state.next_due(until)?;
@@ -325,24 +325,24 @@ impl VirtualClock {
         })
     }
 
-    pub fn end_advance(&self, until: f64) {
+    pub(crate) fn end_advance(&self, until: f64) {
         let mut state = self.state();
         state.now = state.now.max(until);
     }
 
-    pub fn note(&self, event: String) {
+    pub(crate) fn note(&self, event: String) {
         self.state().record(event);
     }
 
-    pub fn activity(&self) -> u32 {
+    pub(crate) fn activity(&self) -> u32 {
         self.state().activity
     }
 
-    pub fn busy_count(&self) -> u32 {
+    pub(crate) fn busy_count(&self) -> u32 {
         self.busy.load(Ordering::SeqCst) as u32
     }
 
-    pub fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         let state = self.state();
         let mut pending: Vec<&Timer> = state.timers.iter().collect();
         pending.sort_by(|a, b| a.due.total_cmp(&b.due).then(a.id.cmp(&b.id)));

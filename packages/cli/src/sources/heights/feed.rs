@@ -39,11 +39,11 @@ pub struct HeightOutcome {
 
 /// Where a height request's answer goes. `Err` is a source that threw, which
 /// only a JavaScript source can do.
-pub type HeightDone = Box<dyn FnOnce(Result<HeightOutcome, String>) + Send>;
+pub(crate) type HeightDone = Box<dyn FnOnce(Result<HeightOutcome, String>) + Send>;
 
 /// What the feed asks of a source. Both methods run under the feed's lock, so
 /// neither may call back before it returns.
-pub trait HeightSource: Send + Sync + 'static {
+pub(crate) trait HeightSource: Send + Sync + 'static {
     fn name(&self) -> &str;
     fn polling_interval_millis(&self) -> u32;
     fn request_height(&self, clock: &Arc<dyn Clock>, done: HeightDone);
@@ -55,12 +55,12 @@ pub trait HeightSource: Send + Sync + 'static {
 }
 
 /// Keeps a stream open until dropped.
-pub type StreamHandle = Box<dyn Send + Sync>;
+pub(crate) type StreamHandle = Box<dyn Send + Sync>;
 
 /// The wait a failing poll earns: the first retry waits `initial_millis`, the
 /// n-th `initial_millis * n * backoff_multiplicative`, never past `max_millis`.
 #[derive(Clone, Copy, Debug)]
-pub struct RetrySchedule {
+pub(crate) struct RetrySchedule {
     pub initial_millis: u64,
     pub backoff_multiplicative: u64,
     pub max_millis: u64,
@@ -79,7 +79,7 @@ impl RetrySchedule {
     }
 }
 
-pub struct FeedOptions {
+pub(crate) struct FeedOptions {
     pub retry: RetrySchedule,
     /// A source that has not answered in this long is not going to. Far longer
     /// than any healthy height request, so nothing here fires in normal
@@ -89,12 +89,12 @@ pub struct FeedOptions {
 
 /// Called once with the height that answered the waiter. Drop the
 /// [`Answered`] once the waiter's owner has had the answer.
-pub type OnHeight = Box<dyn FnOnce(u64, Answered) + Send>;
+pub(crate) type OnHeight = Box<dyn FnOnce(u64, Answered) + Send>;
 
 /// Held until a waiter's owner has had its answer, which is when the feed
 /// decides whether polling is still owed: an owner often replaces an answered
 /// waiter with another, and that one should not have to restart polling.
-pub struct Answered {
+pub(crate) struct Answered {
     feed: Weak<Feed>,
     /// Whether the answer decides anything. Not for an answer to a poll's own
     /// request, after which polling sleeps its cadence and decides at its end;
@@ -238,13 +238,13 @@ type Fired = Vec<FiredWaiter>;
 
 /// The per-connection counters behind envio_source_height_stream_*.
 #[derive(Debug, PartialEq, Eq)]
-pub struct StreamSample {
+pub(crate) struct StreamSample {
     pub connect_count: u32,
     /// Sorted by reason.
     pub disconnects: Vec<(String, u32)>,
 }
 
-pub struct Feed {
+pub(crate) struct Feed {
     source: Arc<dyn HeightSource>,
     clock: Arc<dyn Clock>,
     logger: BoundLogger,
@@ -317,7 +317,7 @@ impl StreamSink for FeedSink {
 }
 
 impl Feed {
-    pub fn new(
+    pub(crate) fn new(
         source: Arc<dyn HeightSource>,
         clock: Arc<dyn Clock>,
         logger: BoundLogger,
@@ -645,14 +645,14 @@ impl Feed {
         }
     }
 
-    pub fn known_height(&self) -> u64 {
+    pub(crate) fn known_height(&self) -> u64 {
         self.state().known_height
     }
 
     /// None until this feed has asked for a stream, so a chain that only ever
     /// polls renders none of the stream families rather than a flat zero,
     /// which reads as a stream that cannot connect.
-    pub fn sample(&self) -> Option<StreamSample> {
+    pub(crate) fn sample(&self) -> Option<StreamSample> {
         let state = self.state();
         match state.stream {
             Stream::NeverEnabled => None,
@@ -669,18 +669,18 @@ impl Feed {
 
     /// The requests this feed made since the last call, for the source's
     /// request metrics.
-    pub fn take_request_stats(&self) -> Vec<RequestStat> {
+    pub(crate) fn take_request_stats(&self) -> Vec<RequestStat> {
         std::mem::take(&mut self.state().request_stats)
     }
 
     /// A height another part of the indexer observed for this source.
-    pub fn record_height_observed(&self, height: u64) {
+    pub(crate) fn record_height_observed(&self, height: u64) {
         self.change(|state, fired| self.record_height(state, height, fired));
     }
 
     /// Fires `on_height` once, at the first height above `known_height`, from a
     /// push, a poll or a recorded height. Already past it, it fires now.
-    pub fn on_height_above(
+    pub(crate) fn on_height_above(
         &self,
         known_height: u64,
         interval_millis: u64,
@@ -720,7 +720,7 @@ impl Feed {
     /// Explicit and lazy: the caller subscribes when it starts wanting heights
     /// in realtime. Idempotent, because after a rollback two waits run for the
     /// same source and both reach this.
-    pub fn enable_stream(&self) {
+    pub(crate) fn enable_stream(&self) {
         let mut state = self.state();
         if state.stopped || state.stream_handle.is_some() || !self.source.can_stream() {
             return;
@@ -742,7 +742,7 @@ impl Feed {
     /// other, so the source doesn't report one more connect than disconnects
     /// for the rest of the process. Whoever is still waiting keeps being
     /// polled for: the source can still answer a height poll.
-    pub fn stop(&self) {
+    pub(crate) fn stop(&self) {
         let handle = self.change(|state, _| {
             state.stopped = true;
             let handle = state.stream_handle.take();
@@ -760,7 +760,7 @@ impl Feed {
         state.stream_handle.is_some() && stream_id.is_none_or(|id| id == state.stream_id)
     }
 
-    pub fn handle_pushed_height(&self, stream_id: Option<u64>, height: u64) {
+    pub(crate) fn handle_pushed_height(&self, stream_id: Option<u64>, height: u64) {
         self.change(|state, fired| {
             if !Self::is_current_stream(state, stream_id) {
                 return;
@@ -793,7 +793,7 @@ impl Feed {
         });
     }
 
-    pub fn handle_status(&self, stream_id: Option<u64>, status: StreamStatus) {
+    pub(crate) fn handle_status(&self, stream_id: Option<u64>, status: StreamStatus) {
         self.change(|state, _| {
             if !Self::is_current_stream(state, stream_id) {
                 return;
@@ -910,13 +910,13 @@ impl Feed {
 
 /// Acts on one waiter alone, and does nothing once it has been answered or
 /// removed.
-pub struct WaiterHandle {
+pub(crate) struct WaiterHandle {
     feed: Weak<Feed>,
     id: u64,
 }
 
 impl WaiterHandle {
-    pub fn unsubscribe(&self) {
+    pub(crate) fn unsubscribe(&self) {
         if let Some(feed) = self.feed.upgrade() {
             feed.remove_waiter(self.id);
         }
@@ -926,14 +926,14 @@ impl WaiterHandle {
     /// until it delivers something. A transport that keeps its keep-alives
     /// flowing while its heights stop is the one failure its own staleness
     /// detector cannot see.
-    pub fn distrust_stream(&self) {
+    pub(crate) fn distrust_stream(&self) {
         if let Some(feed) = self.feed.upgrade() {
             feed.distrust_stream(self.id);
         }
     }
 
     /// Takes effect from the next poll's sleep.
-    pub fn set_interval(&self, interval_millis: u64) {
+    pub(crate) fn set_interval(&self, interval_millis: u64) {
         if let Some(feed) = self.feed.upgrade() {
             feed.set_waiter_interval(self.id, interval_millis);
         }

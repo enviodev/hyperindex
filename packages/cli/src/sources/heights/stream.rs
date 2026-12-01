@@ -18,7 +18,7 @@ use crate::clock::{jitter, Clock};
 /// Why a stream's connection ended. Closed, so a consumer decides what a
 /// failure means by matching on it rather than by recognising a string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DownReason {
+pub(crate) enum DownReason {
     /// Ended cleanly after serving long enough to have been worth making: a
     /// load balancer moving a connection, and routine.
     Rotated,
@@ -48,7 +48,7 @@ pub enum DownReason {
 impl DownReason {
     /// Bounded, so it is safe as a metric label. Whatever the provider said
     /// about one failure belongs in the detail and in a log line, never here.
-    pub fn label(self) -> String {
+    pub(crate) fn label(self) -> String {
         match self {
             DownReason::Rotated => "rotated".to_string(),
             DownReason::Closed => "closed".to_string(),
@@ -62,7 +62,7 @@ impl DownReason {
         }
     }
 
-    pub fn from_label(label: &str) -> Option<DownReason> {
+    pub(crate) fn from_label(label: &str) -> Option<DownReason> {
         Some(match label {
             "rotated" => DownReason::Rotated,
             "closed" => DownReason::Closed,
@@ -81,7 +81,7 @@ impl DownReason {
 /// stream stays broken, and `Live` on every reconnect, so a consumer treats
 /// both as idempotent.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StreamStatus {
+pub(crate) enum StreamStatus {
     Live,
     Down {
         reason: DownReason,
@@ -91,14 +91,14 @@ pub enum StreamStatus {
 
 /// Where a stream reports. Called from the driver's task, never from inside
 /// [`subscribe`].
-pub trait StreamSink: Send + Sync + 'static {
+pub(crate) trait StreamSink: Send + Sync + 'static {
     fn on_height(&self, height: u64);
     fn on_status(&self, status: StreamStatus);
 }
 
 /// What a transport reports about the one connection it holds.
 #[derive(Debug, PartialEq, Eq)]
-pub enum TransportEvent {
+pub(crate) enum TransportEvent {
     /// The stream is usable: for SSE the response opened, for WebSocket the
     /// subscription was confirmed.
     Connected,
@@ -112,9 +112,9 @@ pub enum TransportEvent {
 }
 
 /// How a connection ended.
-pub type Ending = (DownReason, Option<String>);
+pub(crate) type Ending = (DownReason, Option<String>);
 
-pub trait Transport: Send + Sync + 'static {
+pub(crate) trait Transport: Send + Sync + 'static {
     /// How long a connection may deliver nothing before it counts as dead.
     fn stale_timeout_millis(&self) -> u64;
     /// Holds one connection, reporting what arrives on it, and resolves with
@@ -159,11 +159,11 @@ fn truncate_detail(detail: String) -> String {
 
 /// Keeps a stream running until dropped. Nothing the stream does after the drop
 /// is reported.
-pub struct Subscription {
+pub(crate) struct Subscription {
     _cancel: watch::Sender<()>,
 }
 
-pub fn subscribe(
+pub(crate) fn subscribe(
     clock: Arc<dyn Clock>,
     transport: Arc<dyn Transport>,
     sink: Arc<dyn StreamSink>,
