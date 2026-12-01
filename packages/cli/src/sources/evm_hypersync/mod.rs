@@ -359,9 +359,8 @@ fn log_selection_from_built(built: &BuiltLogSelection) -> Result<net_types::LogS
     let address = built
         .addresses()
         .iter()
-        .map(|address| Address::try_from(address.as_str()))
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .context("Failed to parse address")?;
+        .map(|address| Address::from(*address))
+        .collect();
     let mut topics = arrayvec::ArrayVec::new();
     for topic_vec in &built.topics {
         if topics.is_full() {

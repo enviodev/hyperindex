@@ -69,6 +69,13 @@ impl TopicFilter {
     pub(crate) fn materialize(&self, address_topics: &[String]) -> [Vec<String>; 4] {
         self.0.each_ref().map(|c| c.materialize(address_topics))
     }
+
+    /// Whether a position takes the registered addresses as topics.
+    pub(crate) fn uses_contract_addresses(&self) -> bool {
+        self.0
+            .iter()
+            .any(|constraint| matches!(constraint, TopicConstraint::ContractAddresses))
+    }
 }
 
 /// A registration's resolved `where` in DNF: the outer Vec is an OR of
