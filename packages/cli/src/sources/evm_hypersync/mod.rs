@@ -1328,6 +1328,114 @@ mod tests {
         logs_batch(&logs)
     }
 
+    fn block_cells(table: &Table) -> Vec<TransactionCells> {
+        table
+            .rows_in_block_range(0, 1 << 30)
+            .map(|row| {
+                let cells = EvmBlockField::VARIANTS
+                    .iter()
+                    .map(|&field| match field.column_kind() {
+                        ColumnKind::U64 => row
+                            .u64_at(field as usize)
+                            .map(|value| value.to_be_bytes().to_vec()),
+                        _ => row.bytes_at(field as usize).map(<[u8]>::to_vec),
+                    })
+                    .collect();
+                (row.key(), row.fetched(), cells)
+            })
+            .collect()
+    }
+
+    /// Blocks 7, 8 and 9 carrying every column HyperSync serves a block
+    /// field of: 7 with every field, 8 too, 9 without its nullable ones.
+    fn every_column_blocks_batch() -> RecordBatch {
+        let three = |first: &[u8], second: &[u8], third: Option<&[u8]>| {
+            binary([Some(first), Some(second), third])
+        };
+        let every = |value: &[u8]| three(value, value, Some(value));
+        let nullable = |value: &[u8]| three(value, value, None);
+        RecordBatch::try_from_iter([
+            (
+                "number",
+                Arc::new(UInt64Array::from(vec![7, 8, 9])) as arrow::array::ArrayRef,
+            ),
+            ("hash", three(&[0x07; 32], &[0x08; 32], Some(&[0x09; 32]))),
+            ("parent_hash", every(&[0x10; 32])),
+            ("nonce", nullable(&[0, 0, 0, 0, 0, 0, 0, 0x2a])),
+            ("sha3_uncles", every(&[0x11; 32])),
+            ("logs_bloom", every(&[0u8; 256])),
+            ("transactions_root", every(&[0x12; 32])),
+            ("state_root", every(&[0x13; 32])),
+            ("receipts_root", every(&[0x14; 32])),
+            ("miner", every(&[0x15; 20])),
+            ("difficulty", nullable(&[0x01, 0x00])),
+            ("total_difficulty", nullable(&[0x02])),
+            ("extra_data", every(&[0, 0xee])),
+            ("size", every(&[0x03, 0x10])),
+            ("gas_limit", every(&[0x01, 0xc9, 0xc3, 0x80])),
+            ("gas_used", every(&[0x52, 0x08])),
+            (
+                "timestamp",
+                three(&[0x65, 0x00], &[0x65, 0x0c], Some(&[0x65, 0x18])),
+            ),
+            ("uncles", nullable(&[0x16; 64])),
+            ("base_fee_per_gas", nullable(&[0x07])),
+            ("blob_gas_used", nullable(&[0x02, 0x00])),
+            ("excess_blob_gas", nullable(&[0x01])),
+            ("parent_beacon_block_root", nullable(&[0x17; 32])),
+            ("withdrawals_root", nullable(&[0x18; 32])),
+            (
+                "l1_block_number",
+                Arc::new(UInt64Array::from(vec![
+                    Some(19_000_000),
+                    Some(19_000_001),
+                    None,
+                ])),
+            ),
+            ("send_count", nullable(&[0x04])),
+            ("send_root", nullable(&[0x19; 32])),
+            ("mix_hash", nullable(&[0x1a; 32])),
+        ])
+        .unwrap()
+    }
+
+    #[test]
+    fn blocks_copied_a_column_at_a_time_hold_what_the_client_decodes() {
+        let blocks = every_column_blocks_batch();
+        let validated = BlockField::VARIANTS;
+        let page = process_response(
+            std::slice::from_ref(&blocks),
+            &[],
+            &[],
+            &zero_event_matcher(),
+            None,
+            validated,
+            &[],
+            &[7, 9],
+        )
+        .unwrap();
+
+        let read_block = |row: usize| {
+            simple_types::Block::try_from(
+                hypersync_client::arrow_reader::BlockReader::new(&blocks, row).unwrap(),
+            )
+            .unwrap()
+        };
+        let mut decoded = Table::new(crate::chain_buffer::tables::evm::blocks_schema());
+        let mut builder = decoded.builder();
+        let fetched = BlockField::store_mask(validated);
+        crate::chain_buffer::tables::evm::push_block(&mut builder, &read_block(0), fetched);
+        crate::chain_buffer::tables::evm::push_observed_block(
+            &mut builder,
+            8,
+            Some(&[0x08; 32]),
+            Some(0x650c),
+        );
+        crate::chain_buffer::tables::evm::push_block(&mut builder, &read_block(2), fetched);
+        decoded.merge(builder.finish());
+        assert_eq!(block_cells(&page.blocks), block_cells(&decoded));
+    }
+
     #[test]
     fn transactions_copied_a_column_at_a_time_hold_what_the_client_decodes() {
         let transactions = every_column_transactions_batch();
