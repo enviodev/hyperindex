@@ -19,6 +19,28 @@ pub(crate) fn make_key(block_number: u64, position: u64) -> u64 {
     (block_number << POSITION_BITS) | position
 }
 
+/// `make_key` for a position a source sent, which may be past what a key
+/// holds; `position_name` names it in the error.
+pub(crate) fn position_key(
+    block_number: u64,
+    position: u64,
+    position_name: &str,
+) -> anyhow::Result<u64> {
+    anyhow::ensure!(
+        position <= MAX_POSITION,
+        "{position_name} {position} is past what the buffer keys hold"
+    );
+    Ok(make_key(block_number, position))
+}
+
+/// A value of the wrong width for a fixed-width column.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct WrongWidth {
+    pub(crate) row: usize,
+    pub(crate) width: usize,
+    pub(crate) got: usize,
+}
+
 pub(crate) fn block_of_key(key: u64) -> u64 {
     key >> POSITION_BITS
 }
@@ -174,23 +196,42 @@ impl ColumnData {
         }
     }
 
+    /// Before appending `rows` rows from `start`: the rows before `start` a
+    /// column-at-a-time append left this column out of become nulls, and room
+    /// is made for the new ones.
+    fn prepare_append(&mut self, start: usize, rows: usize) {
+        self.pad_to(start);
+        if self.is_all_null() {
+            return;
+        }
+        match &mut self.values {
+            Values::U32(values) => values.reserve(rows),
+            Values::U64(values) => values.reserve(rows),
+            Values::Fixed { width, bytes } => bytes.reserve(rows * *width),
+            Values::Var { ends, .. } => ends.reserve(rows),
+        }
+    }
+
+    /// Before a value at `row`, the next one: a column still all null first
+    /// fills the rows before it.
+    fn prepare_value(&mut self, row: usize) {
+        if self.is_all_null() {
+            self.fill_nulls_up_to(row);
+        }
+        self.presence.set(row, true);
+    }
+
     /// Appends `values` as rows `start..`; a null leaves its row's presence
     /// unset. A column still all null stays so until its first value.
-    fn extend_u64(&mut self, start: usize, values: impl IntoIterator<Item = Option<u64>>) {
-        for (offset, value) in values.into_iter().enumerate() {
+    fn extend_u64(&mut self, start: usize, values: impl ExactSizeIterator<Item = Option<u64>>) {
+        self.prepare_append(start, values.len());
+        for (offset, value) in values.enumerate() {
             let row = start + offset;
             let Some(value) = value else {
-                if !self.is_all_null() {
-                    self.pad_to(row);
-                    self.push_null(row);
-                }
+                self.push_null(row);
                 continue;
             };
-            if self.is_all_null() {
-                self.fill_nulls_up_to(row);
-            } else {
-                self.pad_to(row);
-            }
+            self.prepare_value(row);
             match &mut self.values {
                 Values::U32(values) => {
                     values.push(u32::try_from(value).expect("value fits a u32 column"))
@@ -198,46 +239,42 @@ impl ColumnData {
                 Values::U64(values) => values.push(value),
                 _ => panic!("not a number column"),
             }
-            self.presence.set(row, true);
         }
     }
 
     /// As `extend_u64`. A fixed-width column takes only values of its width:
-    /// the offset of the first that isn't comes back, with nothing appended
-    /// for it or after it.
+    /// the first that isn't comes back, with nothing appended for it or after
+    /// it.
     fn extend_bytes<'v>(
         &mut self,
         start: usize,
-        values: impl IntoIterator<Item = Option<&'v [u8]>>,
-    ) -> Result<(), usize> {
-        for (offset, value) in values.into_iter().enumerate() {
+        values: impl ExactSizeIterator<Item = Option<&'v [u8]>>,
+    ) -> Result<(), WrongWidth> {
+        self.prepare_append(start, values.len());
+        for (offset, value) in values.enumerate() {
             let row = start + offset;
             let Some(value) = value else {
-                if !self.is_all_null() {
-                    self.pad_to(row);
-                    self.push_null(row);
-                }
+                self.push_null(row);
                 continue;
             };
-            if self.is_all_null() {
-                self.fill_nulls_up_to(row);
-            } else {
-                self.pad_to(row);
-            }
-            match &mut self.values {
-                Values::Fixed { width, bytes } => {
-                    if value.len() != *width {
-                        return Err(offset);
-                    }
-                    bytes.extend_from_slice(value);
+            if let Values::Fixed { width, .. } = self.values {
+                if value.len() != width {
+                    return Err(WrongWidth {
+                        row,
+                        width,
+                        got: value.len(),
+                    });
                 }
+            }
+            self.prepare_value(row);
+            match &mut self.values {
+                Values::Fixed { bytes, .. } => bytes.extend_from_slice(value),
                 Values::Var { ends, bytes } => {
                     bytes.extend_from_slice(value);
                     ends.push(bytes.len() as u32);
                 }
                 _ => panic!("not a bytes column"),
             }
-            self.presence.set(row, true);
         }
         Ok(())
     }
@@ -446,26 +483,55 @@ impl ChunkBuilder {
         start..self.keys.len()
     }
 
-    pub(crate) fn fill_u64(
+    /// Sets `column` across `rows`, which `append_rows` returned: one value
+    /// for each.
+    pub(crate) fn fill_u64<Cells>(
         &mut self,
         column: usize,
         rows: std::ops::Range<usize>,
-        values: impl IntoIterator<Item = Option<u64>>,
-    ) {
-        self.columns[column].extend_u64(rows.start, values.into_iter().take(rows.len()));
+        values: Cells,
+    ) where
+        Cells: IntoIterator<Item = Option<u64>>,
+        Cells::IntoIter: ExactSizeIterator,
+    {
+        let values = values.into_iter();
+        assert_eq!(values.len(), rows.len(), "one value for each appended row");
+        self.columns[column].extend_u64(rows.start, values);
     }
 
-    /// A fixed-width column takes only values of its width: the row of the
-    /// first that isn't comes back.
-    pub(crate) fn fill_bytes<'v>(
+    /// As `fill_u64`, for a fixed-width column, which takes only values of
+    /// its width: the first that isn't comes back.
+    pub(crate) fn fill_bytes<'v, Cells>(
         &mut self,
         column: usize,
         rows: std::ops::Range<usize>,
-        values: impl IntoIterator<Item = Option<&'v [u8]>>,
-    ) -> Result<(), usize> {
-        self.columns[column]
-            .extend_bytes(rows.start, values.into_iter().take(rows.len()))
-            .map_err(|offset| rows.start + offset)
+        values: Cells,
+    ) -> Result<(), WrongWidth>
+    where
+        Cells: IntoIterator<Item = Option<&'v [u8]>>,
+        Cells::IntoIter: ExactSizeIterator,
+    {
+        let values = values.into_iter();
+        assert_eq!(values.len(), rows.len(), "one value for each appended row");
+        self.columns[column].extend_bytes(rows.start, values)
+    }
+
+    /// As `fill_bytes`, for a variable-width column, which takes any value.
+    pub(crate) fn fill_var_bytes<'v, Cells>(
+        &mut self,
+        column: usize,
+        rows: std::ops::Range<usize>,
+        values: Cells,
+    ) where
+        Cells: IntoIterator<Item = Option<&'v [u8]>>,
+        Cells::IntoIter: ExactSizeIterator,
+    {
+        assert!(
+            matches!(self.columns[column].values, Values::Var { .. }),
+            "column {column} is variable-width"
+        );
+        self.fill_bytes(column, rows, values)
+            .expect("a variable-width column takes any value");
     }
 
     fn last_row(&self) -> usize {
@@ -554,13 +620,14 @@ impl ChunkBuilder {
         order.sort_by_key(|&row| raw.sort_key(row));
         let mut out = OutChunk::new(&self.schema, raw.len());
         let mut index = 0;
+        let mut rows: Vec<(&Chunk, usize)> = Vec::new();
         while index < order.len() {
             let mut end = index + 1;
             while end < order.len() && raw.sort_key(order[end]) == raw.sort_key(order[index]) {
                 end += 1;
             }
-            let rows: Vec<(&Chunk, usize)> =
-                order[index..end].iter().map(|&row| (&raw, row)).collect();
+            rows.clear();
+            rows.extend(order[index..end].iter().map(|&row| (&raw, row)));
             out.push_folded(&rows);
             index = end;
         }
@@ -1119,7 +1186,7 @@ mod tests {
         let rows = [
             (1, 0, Some(10), None),
             (1, 1, None, Some("b")),
-            (2, 0, Some(20), Some("c")),
+            (2, 0, None, Some("c")),
             (3, 0, None, None),
             (4, 0, Some(40), Some("e")),
         ];
@@ -1145,10 +1212,7 @@ mod tests {
             table.merge(builder.finish());
             describe(&table)
         };
-        // Row 2 had its value left out of the column append.
-        let mut expected = by_rows;
-        expected[2].2 = None;
-        assert_eq!(by_columns, expected);
+        assert_eq!(by_columns, by_rows);
     }
 
     #[test]
@@ -1162,7 +1226,11 @@ mod tests {
         let rows = builder.append_rows(&[make_key(1, 0), make_key(1, 1)], &[], &[]);
         assert_eq!(
             builder.fill_bytes(0, rows, [Some(&b"ab"[..]), Some(&b"abc"[..])]),
-            Err(1)
+            Err(WrongWidth {
+                row: 1,
+                width: 2,
+                got: 3
+            })
         );
     }
 

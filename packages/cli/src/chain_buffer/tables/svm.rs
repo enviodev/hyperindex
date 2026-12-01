@@ -103,15 +103,11 @@ pub(crate) fn decode_str_slices(mut bytes: &[u8]) -> Vec<&str> {
     values
 }
 
-pub(crate) fn decode_strings(mut bytes: &[u8]) -> Vec<String> {
-    let mut values = Vec::new();
-    while bytes.len() >= 4 {
-        let len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
-        let end = (4 + len).min(bytes.len());
-        values.push(utf8(&bytes[4..end]));
-        bytes = &bytes[end..];
-    }
-    values
+pub(crate) fn decode_strings(bytes: &[u8]) -> Vec<String> {
+    decode_str_slices(bytes)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
 }
 
 /// An instruction row's fields as matching and decoding read them.

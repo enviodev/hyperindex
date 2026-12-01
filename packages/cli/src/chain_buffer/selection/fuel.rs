@@ -324,9 +324,9 @@ impl SelectionBuilder {
                 ..Default::default()
             });
         }
-        let rendered = address_set.render();
+        let addresses_by_contract = address_set.addresses_by_contract();
         for contract_name in ordered_contracts {
-            let addresses = match rendered.slice(contract_name) {
+            let addresses = match addresses_by_contract.slice(contract_name) {
                 Some(slice) if !slice.is_empty() => root_contract_ids(slice)?,
                 _ => continue,
             };

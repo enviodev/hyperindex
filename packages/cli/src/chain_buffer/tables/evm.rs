@@ -66,7 +66,7 @@ impl<'a> LogView<'a> {
 /// A log's stored fields, borrowed from wherever the source holds them.
 pub(crate) struct LogRow<'a> {
     pub(crate) block_number: u64,
-    pub(crate) log_index: Option<u64>,
+    pub(crate) log_index: u64,
     pub(crate) transaction_index: u64,
     pub(crate) address: &'a [u8],
     pub(crate) topics: [Option<&'a [u8]>; 4],
@@ -94,6 +94,33 @@ impl EvmBlockField {
             | GasUsed | Uncles | BaseFeePerGas | BlobGasUsed | ExcessBlobGas | SendCount => {
                 ColumnKind::Var
             }
+        }
+    }
+
+    /// Whether the column holds a quantity, which a source must encode
+    /// canonically.
+    pub(crate) fn is_quantity(self) -> bool {
+        use EvmBlockField::*;
+        match self {
+            Timestamp | Difficulty | TotalDifficulty | Size | GasLimit | GasUsed
+            | BaseFeePerGas | BlobGasUsed | ExcessBlobGas | SendCount => true,
+            Number
+            | L1BlockNumber
+            | Hash
+            | ParentHash
+            | Sha3Uncles
+            | TransactionsRoot
+            | StateRoot
+            | ReceiptsRoot
+            | ParentBeaconBlockRoot
+            | WithdrawalsRoot
+            | SendRoot
+            | MixHash
+            | Nonce
+            | Miner
+            | LogsBloom
+            | ExtraData
+            | Uncles => false,
         }
     }
 }
@@ -253,17 +280,24 @@ pub(crate) fn push_observed_block(
     builder.push_row(make_key(number, 0), 0, BLOCK_NUMBER_BIT);
     builder.set_optional_bytes(BLOCK_HASH_COLUMN, hash);
     if let Some(timestamp) = timestamp {
-        builder.set_bytes(BLOCK_TIMESTAMP_COLUMN, &quantity_bytes(timestamp));
+        builder.set_bytes(
+            BLOCK_TIMESTAMP_COLUMN,
+            canonical_quantity(timestamp, &mut [0; 8]),
+        );
     }
 }
 
-fn quantity_bytes(value: u64) -> Vec<u8> {
-    let bytes = value.to_be_bytes();
-    let first = bytes
-        .iter()
-        .position(|b| *b != 0)
-        .unwrap_or(bytes.len() - 1);
-    bytes[first..].to_vec()
+/// `value` as a quantity is encoded: big-endian, with no leading zero byte
+/// unless it is the only one. Written into `out`.
+pub(crate) fn canonical_quantity(value: u64, out: &mut [u8; 8]) -> &[u8] {
+    *out = value.to_be_bytes();
+    let first = out.iter().position(|byte| *byte != 0).unwrap_or(7);
+    &out[first..]
+}
+
+/// Whether `bytes` is a quantity as `canonical_quantity` encodes one.
+pub(crate) fn is_canonical_quantity(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && (bytes.len() == 1 || bytes[0] != 0)
 }
 
 /// The time of a stored block row.
@@ -363,6 +397,19 @@ impl EvmTxField {
             Hash | Root => ColumnKind::Fixed(32),
             From | To | ContractAddress => ColumnKind::Fixed(20),
             _ => ColumnKind::Var,
+        }
+    }
+
+    /// As `EvmBlockField::is_quantity`.
+    pub(crate) fn is_quantity(self) -> bool {
+        use EvmTxField::*;
+        match self {
+            Gas | GasPrice | MaxPriorityFeePerGas | MaxFeePerGas | CumulativeGasUsed
+            | EffectiveGasPrice | GasUsed | Nonce | Value | V | R | S | YParity
+            | MaxFeePerBlobGas | L1Fee | L1GasPrice | L1GasUsed | GasUsedForL1 => true,
+            TransactionIndex | Hash | From | To | Input | ContractAddress | LogsBloom | Root
+            | Status | BlobVersionedHashes | Type | L1FeeScalar | AccessList
+            | AuthorizationList => false,
         }
     }
 }

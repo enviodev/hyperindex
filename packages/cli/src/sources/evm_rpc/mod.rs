@@ -118,7 +118,7 @@ impl MatchedLog {
     fn row(&self) -> LogRow<'_> {
         LogRow {
             block_number: self.block_number,
-            log_index: Some(self.log_index),
+            log_index: self.log_index,
             transaction_index: u64::from(self.transaction_index),
             address: &self.address,
             topics: std::array::from_fn(|position| {
@@ -1043,19 +1043,12 @@ impl EvmRpcClient {
 fn match_raw_logs(raw_logs: Vec<RawLog>, matcher: &EvmMatcher) -> anyhow::Result<MatchedLogs> {
     let mut page = PageData::new(Ecosystem::Evm);
     let mut keeper = EvmLogKeeper::new(matcher, &page);
-    let mut kept = Vec::new();
+    let mut found_by_log = Vec::new();
     let mut matched = Vec::new();
     for raw in &raw_logs {
         // What matching reads is decoded on the stack; the rest of a log
         // only once a registration takes it.
         let block_number = parse_hex_u64(&raw.block_number).context("log.blockNumber")?;
-        let log_index = parse_hex_u64(&raw.log_index).context("log.logIndex")?;
-        if log_index > crate::chain_buffer::tables::table::MAX_POSITION {
-            return Ok(MatchedLogs::LogIndexPastKeys {
-                block_number,
-                log_index,
-            });
-        }
         let address: [u8; 20] = crate::hex::decode_fixed_array(&raw.address)
             .with_context(|| format!("log.address {:?} is not a 20-byte hex value", raw.address))?;
         let mut topics = [None; 4];
@@ -1073,16 +1066,26 @@ fn match_raw_logs(raw_logs: Vec<RawLog>, matcher: &EvmMatcher) -> anyhow::Result
             }),
         };
         let mut registrations = Vec::new();
-        let Some(accepted) = keeper.offer(&view, |registration| registrations.push(registration))
-        else {
+        let found = keeper.offer(&view, |registration| registrations.push(registration));
+        if !found.kept {
             continue;
-        };
+        }
         let mut log = raw.to_matched()?;
+        if log.log_index > crate::chain_buffer::tables::table::MAX_POSITION {
+            return Ok(MatchedLogs::LogIndexPastKeys {
+                block_number,
+                log_index: log.log_index,
+            });
+        }
         log.registrations = registrations;
-        kept.push(accepted);
+        found_by_log.push(found);
         matched.push(log);
     }
-    keeper.keep_rows(kept.into_iter().zip(matched.iter().map(MatchedLog::row)))?;
+    let rows: Vec<_> = found_by_log
+        .into_iter()
+        .zip(matched.iter().map(MatchedLog::row))
+        .collect();
+    keeper.keep_rows(&rows)?;
     keeper.finish(&mut page);
     Ok(MatchedLogs::Kept {
         page: Box::new(page),
@@ -1158,6 +1161,38 @@ mod match_tests {
             allocations
         };
         assert_eq!(allocations_of_matching(1000), allocations_of_matching(10));
+    }
+
+    #[test]
+    fn a_dropped_log_past_the_buffers_keys_does_not_fail_the_page() {
+        let matched = match_raw_logs(
+            vec![raw_log(1, 1 << 40), raw_log(0, 3)],
+            &zero_event_matcher(),
+        )
+        .unwrap();
+        assert_eq!(
+            match matched {
+                MatchedLogs::Kept { logs, .. } =>
+                    Some(logs.iter().map(|log| log.log_index).collect::<Vec<_>>()),
+                MatchedLogs::LogIndexPastKeys { .. } => None,
+            },
+            Some(vec![3])
+        );
+    }
+
+    #[test]
+    fn a_kept_log_past_the_buffers_keys_is_reported() {
+        let matched = match_raw_logs(vec![raw_log(0, 1 << 40)], &zero_event_matcher()).unwrap();
+        assert_eq!(
+            match matched {
+                MatchedLogs::LogIndexPastKeys {
+                    block_number,
+                    log_index,
+                } => Some((block_number, log_index)),
+                MatchedLogs::Kept { .. } => None,
+            },
+            Some((42, 1 << 40))
+        );
     }
 
     #[test]

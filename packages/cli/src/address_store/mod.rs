@@ -925,7 +925,7 @@ fn group_start_blocks(store: &StoreInner, ids: &[Id]) -> Vec<StartBlockGroup> {
 /// One contract's addresses in a set, as the store keys them, packed in set
 /// order.
 #[derive(Default)]
-pub struct ContractAddresses {
+pub(crate) struct ContractAddresses {
     bytes: Vec<u8>,
     ends: Vec<u32>,
 }
@@ -936,16 +936,12 @@ impl ContractAddresses {
         self.ends.push(self.bytes.len() as u32);
     }
 
-    pub fn len(&self) -> usize {
-        self.ends.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.ends.is_empty()
     }
 
     /// Each address's key, in set order.
-    pub fn keys(&self) -> impl Iterator<Item = &[u8]> {
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &[u8]> {
         let starts = std::iter::once(0).chain(self.ends.iter().copied());
         starts
             .zip(&self.ends)
@@ -953,18 +949,18 @@ impl ContractAddresses {
     }
 
     /// The EVM addresses as the topics an indexed address param takes.
-    pub fn address_topics(&self) -> Vec<String> {
+    pub(crate) fn address_topics(&self) -> Vec<String> {
         self.keys().map(address_topic).collect()
     }
 }
 
 /// A set's addresses by contract, gathered for one query.
-pub struct RenderedSet {
+pub(crate) struct AddressesByContract {
     by_contract: HashMap<String, ContractAddresses>,
 }
 
-impl RenderedSet {
-    pub fn slice(&self, contract_name: &str) -> Option<&ContractAddresses> {
+impl AddressesByContract {
+    pub(crate) fn slice(&self, contract_name: &str) -> Option<&ContractAddresses> {
         self.by_contract.get(contract_name)
     }
 }
@@ -1193,7 +1189,7 @@ impl AddressSet {
     }
 
     /// The set's addresses by contract, in set order, gathered for a query.
-    pub fn render(&self) -> RenderedSet {
+    pub(crate) fn addresses_by_contract(&self) -> AddressesByContract {
         let store = self.store.read().unwrap();
         let mut by_contract: HashMap<String, ContractAddresses> = HashMap::new();
         for &id in self.ids.iter() {
@@ -1207,7 +1203,7 @@ impl AddressSet {
                 .expect("inserted above")
                 .push(entry.key);
         }
-        RenderedSet { by_contract }
+        AddressesByContract { by_contract }
     }
 
     pub fn store(&self) -> &Arc<RwLock<StoreInner>> {

@@ -13,7 +13,7 @@ use crate::chain_buffer::{
     matching::transactions::TransactionMatcher,
     matching::EvmMatcher,
     page::{Page, PageData},
-    page_builder::{keep_evm_blocks, keep_evm_transactions, EvmLogKeeper, LogColumns},
+    page_builder::{keep_evm_blocks, keep_evm_transactions, EvmLogKeeper},
     selection::evm::BuiltLogSelection,
     ChainBuffer, Ecosystem, EvmRegistrations, Shared,
 };
@@ -473,12 +473,9 @@ fn process_response(
     // them to be dropped under client-side filtering, and only the kept ones
     // are copied, a column at a time.
     for batch in logs {
-        keeper.keep_columns(
-            &LogColumns::of(batch)?,
-            |block_number, transaction_index| {
-                referenced_transactions.push((block_number, transaction_index as u32));
-            },
-        )?;
+        keeper.keep_columns(batch, |block_number, transaction_index| {
+            referenced_transactions.push((block_number, transaction_index as u32));
+        })?;
     }
     keeper.finish(&mut page);
 
@@ -1231,7 +1228,7 @@ mod tests {
 
     /// Three transactions of block 1 carrying every column HyperSync serves:
     /// the first with every field, the second without its nullable ones, the
-    /// third with every field again.
+    /// third with every field again and a failed status.
     fn every_column_transactions_batch() -> RecordBatch {
         use arrow::array::UInt8Array;
         use hypersync_client::format::{AccessList, Authorization};
@@ -1444,7 +1441,7 @@ mod tests {
         let page = process_response(
             &[blocks_batch(&[block_one()])],
             std::slice::from_ref(&transactions),
-            &[logs_of_transactions(&[0, 1])],
+            &[logs_of_transactions(&[0, 1, 2])],
             &zero_event_matcher(),
             None,
             REQUIRED_BLOCK_FIELDS,
@@ -1455,7 +1452,7 @@ mod tests {
 
         let mut decoded = Table::new(transactions_schema());
         let mut builder = decoded.builder();
-        for row in [0, 1] {
+        for row in [0, 1, 2] {
             push_transaction(&mut builder, &read_transaction(&transactions, row), fetched).unwrap();
         }
         decoded.merge(builder.finish());

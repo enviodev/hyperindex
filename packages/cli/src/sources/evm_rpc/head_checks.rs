@@ -192,7 +192,7 @@ mod tests {
         }
     }
 
-    fn key(address: &str) -> [u8; 20] {
+    fn address_bytes(address: &str) -> [u8; 20] {
         crate::hex::decode_fixed_array(address).unwrap()
     }
 
@@ -259,9 +259,12 @@ mod tests {
         ]);
         let checked = [21, 22, 23, 24, 25, 26, 27];
         let answered = HashSet::from([21]);
-        let by_address = selection(Emitters::Listed(vec![key(TOKEN)]), &[&[TRANSFER]]);
+        let by_address = selection(Emitters::Listed(vec![address_bytes(TOKEN)]), &[&[TRANSFER]]);
         let address_free = selection(Emitters::Any(AddressFreeOrigin::default()), &[&[TRANSFER]]);
-        let not_hex = selection(Emitters::Listed(vec![key(TOKEN)]), &[&["transfer"]]);
+        let not_hex = selection(
+            Emitters::Listed(vec![address_bytes(TOKEN)]),
+            &[&["transfer"]],
+        );
         let recheck = |selection| blocks_to_recheck(&checked, &answered, &headers, selection);
         use RecheckReason::*;
         assert_eq!(

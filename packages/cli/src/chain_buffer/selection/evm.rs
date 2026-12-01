@@ -252,9 +252,9 @@ impl SelectionBuilder {
 
         let mut log_selections = address_free_selections(no_address);
 
-        let rendered = address_set.render();
+        let addresses_by_contract = address_set.addresses_by_contract();
         for contract_name in ordered_contracts {
-            let slice = match rendered.slice(contract_name) {
+            let slice = match addresses_by_contract.slice(contract_name) {
                 Some(slice) if !slice.is_empty() => slice,
                 _ => continue,
             };

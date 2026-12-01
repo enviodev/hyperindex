@@ -320,17 +320,18 @@ fn build_page(
                 root_contract_id,
                 block_height: receipt.block_height,
             };
-            let Some(kept) = keeper.offer(&fields, |registration| {
+            let found = keeper.offer(&fields, |registration| {
                 check_required(&registration.registration.kind, &receipt, &mut missing);
-            }) else {
+            });
+            if !found.kept {
                 continue;
-            };
+            }
             // Every kept receipt's block must resolve: JS reads it onto the
             // payload unconditionally.
             if heights.binary_search(&receipt.block_height).is_err() {
                 push_unique(&mut missing, "block");
             }
-            keeper.keep_row(kept, row, receipt.block_height, receipt.receipt_index)?;
+            keeper.keep(row, receipt.block_height, receipt.receipt_index, found)?;
         }
         keeper.finish_batch(batch)?;
     }
