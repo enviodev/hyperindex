@@ -14,12 +14,17 @@ imports from a layer above it.
 | Source control: which source, retries, heights | | `sources/SourceManager`, `sources/heights/` (`HeightFeed`, `HeightStream`, `HyperSyncSSE`, `EvmRpcWs`) |
 | Source contract | `sources/failure.rs`, `sources/source.rs` | `sources/Source`, `sources/ChainSources`, `sources/SimulateSource` |
 | Clients | `sources/evm_hypersync/`, `sources/evm_rpc/`, `sources/fuel_hypersync/`, `sources/svm_hypersync/` | |
-| Chain data | `chain_buffer/` (`tables/`, `matching/`, `selection/`, `decode/`), `address_store/` | `chainBuffer/` (`ChainBuffer`, `BufferPage`, `ChainRegistrations`, `AddressStore`) |
+| Chain data | `chain_buffer/` (`tables/`, `matching/`, `page_builder`, `selection/`, `decode/`), `address_store/` | `chainBuffer/` (`ChainBuffer`, `BufferPage`, `ChainRegistrations`, `AddressStore`) |
 | Ecosystems | `ecosystems/` (`evm/`, `fuel/`, `svm/`) | `ecosystems/` (`Evm`, `Fuel`, `Svm` and their `*EventItem` modules) |
 
 The ecosystem modules import nothing from the runtime above them; the chain
 data imports no source; nothing below the source contract reads the
 environment.
+
+A client only decodes its response. Which rows a page keeps is decided in
+`chain_buffer/page_builder.rs` for every ecosystem: a client offers a view of
+each row, and a keeper matches it against the registrations and writes a kept
+row in the buffer's layout.
 
 ## The source contract
 

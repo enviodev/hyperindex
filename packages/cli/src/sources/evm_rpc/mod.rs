@@ -15,10 +15,10 @@ mod transactions;
 
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::{Page, PageData};
+use crate::chain_buffer::page_builder::EvmLogKeeper;
 use crate::chain_buffer::schedule::BlockSelection;
 use crate::chain_buffer::selection::evm::BuiltLogSelection;
-use crate::chain_buffer::tables::evm::{log_column, LogView};
-use crate::chain_buffer::tables::table::make_key;
+use crate::chain_buffer::tables::evm::LogRow;
 use crate::chain_buffer::{ChainBuffer, Ecosystem, EvmRegistrations, Shared};
 use crate::ecosystems::evm::fields::BlockField;
 use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
@@ -76,7 +76,6 @@ struct MatchedLog {
     data: Vec<u8>,
     /// The registrations it matches, by index.
     registrations: Vec<u32>,
-    registers: bool,
     block_hash: format::Hash,
     transaction_hash: format::Hash,
 }
@@ -107,7 +106,6 @@ impl RawLog {
                 .context("log.data")?
                 .to_vec(),
             registrations: Vec::new(),
-            registers: false,
             block_hash: format::Hash::decode_hex(&self.block_hash).context("log.blockHash")?,
             transaction_hash: format::Hash::decode_hex(&self.transaction_hash)
                 .context("log.transactionHash")?,
@@ -116,15 +114,31 @@ impl RawLog {
 }
 
 impl MatchedLog {
-    fn view(&self) -> LogView<'_> {
-        LogView {
+    fn row(&self) -> LogRow<'_> {
+        LogRow {
             block_number: self.block_number,
+            log_index: Some(self.log_index),
+            transaction_index: u64::from(self.transaction_index),
             address: &self.address,
             topics: std::array::from_fn(|position| {
                 self.topics.get(position).map(|topic| topic.as_slice())
             }),
+            data: &self.data,
         }
     }
+}
+
+/// The logs some registration matches now, with the page keeping them; or the
+/// first whose index the buffer's keys can't hold.
+enum MatchedLogs {
+    Kept {
+        page: Box<PageData>,
+        logs: Vec<MatchedLog>,
+    },
+    LogIndexPastKeys {
+        block_number: u64,
+        log_index: u64,
+    },
 }
 
 pub(crate) struct NextPageParams {
@@ -678,19 +692,27 @@ impl EvmRpcClient {
         let headers = headers?;
         self.recheck_head_blocks(query, &checked_blocks, &headers, &mut logs)
             .await?;
-        let matched = Self::match_logs(logs.into_iter().flatten().collect(), self.evm.clone())
-            .await
-            .map_err(PageError::Logs)?;
-
-        let mut page = PageData::new(Ecosystem::Evm);
+        let (mut page, matched) =
+            match Self::match_logs(logs.into_iter().flatten().collect(), self.evm.clone())
+                .await
+                .map_err(PageError::Logs)?
+            {
+                MatchedLogs::Kept { page, logs } => (*page, logs),
+                MatchedLogs::LogIndexPastKeys {
+                    block_number,
+                    log_index,
+                } => {
+                    return Err(PageError::Enrich(EnrichError::Transient(format!(
+                        "the RPC reported log index {log_index} in block {block_number}, past \
+                         what the buffer keys hold"
+                    ))))
+                }
+            };
         let mut refs = PageRefs::default();
-        let mut rows = page.events.builder();
-        let mut registering_blocks = Vec::new();
         // A log can satisfy more than one selection, so the same log can come
         // back twice; it is stored once. Each copy's hashes are still recorded:
         // the two `eth_getLogs` calls ran concurrently and can straddle a fork,
         // and the disagreement between their block hashes is what catches it.
-        let mut seen: HashSet<(u64, u64)> = HashSet::new();
         for log in matched {
             let mut fields = SelectedFields::default();
             for registration in &log.registrations {
@@ -716,28 +738,7 @@ impl EvmRpcClient {
                 &log.transaction_hash,
                 fields,
             );
-            if !seen.insert((log.block_number, log.log_index)) {
-                continue;
-            }
-            if log.registers {
-                registering_blocks.push(log.block_number);
-            }
-            if log.log_index > crate::chain_buffer::tables::table::MAX_POSITION {
-                return Err(PageError::Enrich(EnrichError::Transient(format!(
-                    "the RPC reported log index {} in block {}, past what the buffer keys hold",
-                    log.log_index, log.block_number
-                ))));
-            }
-            rows.push_row(make_key(log.block_number, log.log_index), 0, 0);
-            rows.set_u64(log_column::TRANSACTION_INDEX, log.transaction_index as u64);
-            rows.set_bytes(log_column::ADDRESS, &log.address);
-            for (position, topic) in log.topics.iter().enumerate() {
-                rows.set_bytes(log_column::TOPIC0 + position, topic);
-            }
-            rows.set_bytes(log_column::DATA, &log.data);
         }
-        page.add_events(rows.finish());
-        page.add_registering_blocks(registering_blocks);
 
         // The page reads every block a handler runs on, so none can be missing.
         let mask = query.block_selection.mask();
@@ -1024,26 +1025,35 @@ impl EvmRpcClient {
     async fn match_logs(
         raw_logs: Vec<RawLog>,
         evm: Arc<EvmRegistrations>,
-    ) -> Result<Vec<MatchedLog>, RpcError> {
+    ) -> Result<MatchedLogs, RpcError> {
         // Many logs, each a few compares; keep them off the libuv thread.
         tokio::task::spawn_blocking(move || {
-            let matcher = &evm.matcher;
-            let store = matcher.read_store();
+            let mut page = PageData::new(Ecosystem::Evm);
+            let mut keeper = EvmLogKeeper::new(&evm.matcher, &page);
             let mut matched = Vec::new();
             for raw in raw_logs {
                 let mut log = raw.to_matched()?;
-                let (mut registrations, mut registers) = (Vec::new(), false);
-                matcher.for_each_match(&log.view(), &store, |registration| {
-                    registrations.push(registration.index);
-                    registers |= matcher.contract_registers.has(registration.index);
-                });
-                log.registrations = registrations;
-                log.registers = registers;
-                if !log.registrations.is_empty() {
+                if log.log_index > crate::chain_buffer::tables::table::MAX_POSITION {
+                    return Ok(MatchedLogs::LogIndexPastKeys {
+                        block_number: log.block_number,
+                        log_index: log.log_index,
+                    });
+                }
+                let mut registrations = Vec::new();
+                let row = log.row();
+                if let Some(kept) =
+                    keeper.offer(&row.view(), |registration| registrations.push(registration))
+                {
+                    keeper.keep(kept, &row)?;
+                    log.registrations = registrations;
                     matched.push(log);
                 }
             }
-            Ok(matched)
+            keeper.finish(&mut page);
+            Ok(MatchedLogs::Kept {
+                page: Box::new(page),
+                logs: matched,
+            })
         })
         .await
         .map_err(|e| {

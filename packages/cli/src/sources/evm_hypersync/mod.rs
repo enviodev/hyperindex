@@ -10,11 +10,12 @@ use hypersync_client::{
 use crate::address_store::AddressSet;
 use crate::chain_buffer::{
     self,
-    matching::transactions::{TransactionMatcher, TransactionView},
+    matching::transactions::TransactionMatcher,
     matching::EvmMatcher,
     page::{Page, PageData},
+    page_builder::{EvmLogKeeper, EvmTransactionKeeper},
     selection::evm::BuiltLogSelection,
-    tables::evm::{LogRow, LogView},
+    tables::evm::LogRow,
     ChainBuffer, Ecosystem, EvmRegistrations, Shared,
 };
 use crate::ecosystems::evm::fields::{
@@ -472,62 +473,49 @@ fn process_response(
     let mut page = PageData::new(Ecosystem::Evm);
 
     let mut referenced_transactions: Vec<(u64, u32)> = Vec::new();
-    let mut registering_blocks = Vec::new();
-    let mut log_rows = page.events.builder();
-    {
-        let store = matcher.read_store();
-        // Every fetched log is matched here, most of them to be dropped under
-        // client-side filtering, so a log is read in place and only a kept one
-        // is copied.
-        for batch in logs {
-            let columns = LogColumns::of(batch)?;
-            for row in 0..batch.num_rows() {
-                let block_number =
-                    u64_at(columns.block_number, row).context("log.blockNumber missing")?;
-                let transaction_index = u64_at(columns.transaction_index, row)
-                    .context("log.transactionIndex missing")?;
-                let address = fixed_bytes_at(columns.address, row, 20, "log.address")?
-                    .context("log.address missing")?;
-                let mut topics = [None; 4];
-                for (position, topic) in topics.iter_mut().enumerate() {
-                    *topic = fixed_bytes_at(columns.topics[position], row, 32, "log.topic")?;
-                }
-                let view = LogView {
-                    block_number,
-                    address,
-                    topics,
-                };
-                let found = matcher.classify(&view, &store);
-                if !found.kept {
-                    continue;
-                }
-                if found.registers {
-                    registering_blocks.push(block_number);
-                }
+    let mut keeper = EvmLogKeeper::new(matcher, &page);
+    // Every fetched log is matched here, most of them to be dropped under
+    // client-side filtering, so a log is read in place and only a kept one
+    // is copied.
+    for batch in logs {
+        let columns = LogColumns::of(batch)?;
+        for row in 0..batch.num_rows() {
+            let block_number =
+                u64_at(columns.block_number, row).context("log.blockNumber missing")?;
+            let transaction_index =
+                u64_at(columns.transaction_index, row).context("log.transactionIndex missing")?;
+            let address = fixed_bytes_at(columns.address, row, 20, "log.address")?
+                .context("log.address missing")?;
+            let mut topics = [None; 4];
+            for (position, topic) in topics.iter_mut().enumerate() {
+                *topic = fixed_bytes_at(columns.topics[position], row, 32, "log.topic")?;
+            }
+            let log = LogRow {
+                block_number,
+                log_index: u64_at(columns.log_index, row),
+                transaction_index,
+                address,
+                topics,
+                data: bytes_at(columns.data, row).unwrap_or(&[]),
+            };
+            if let Some(kept) = keeper.offer(&log.view(), |_| {}) {
+                keeper.keep(kept, &log)?;
                 referenced_transactions.push((block_number, transaction_index as u32));
-                chain_buffer::tables::evm::push_log_row(
-                    &mut log_rows,
-                    &LogRow {
-                        block_number,
-                        log_index: u64_at(columns.log_index, row),
-                        transaction_index,
-                        address,
-                        topics,
-                        data: bytes_at(columns.data, row).unwrap_or(&[]),
-                    },
-                )?;
             }
         }
     }
-    page.add_events(log_rows.finish());
-    page.add_registering_blocks(registering_blocks);
+    keeper.finish(&mut page);
 
     let referenced_transactions = sorted_set(referenced_transactions);
     let mut handled_transactions: Vec<(u64, u32)> = Vec::new();
     if !requested_transaction_fields.is_empty() || transaction_matcher.is_some() {
         let fetched = rpc_fields::tx_mask(requested_transaction_fields);
-        let mut kept = Vec::new();
-        let mut rows = page.transactions.builder();
+        let mut keeper = EvmTransactionKeeper::new(
+            &page,
+            referenced_transactions.clone(),
+            transaction_matcher,
+            fetched,
+        );
         for batch in transactions {
             let block_numbers = typed_column::<UInt64Array>(batch, "block_number")?;
             let transaction_indexes = typed_column::<UInt64Array>(batch, "transaction_index")?;
@@ -550,35 +538,25 @@ fn process_response(
                     continue;
                 };
                 let key = (block_number, transaction_index as u32);
-                let referenced = referenced_transactions.binary_search(&key).is_ok();
-                // Only a row the page may keep is read whole.
-                if !referenced && transaction_matcher.is_none() {
+                if !keeper.may_keep(key) {
                     continue;
                 }
                 let tx = read_transaction(batch, row)?;
-                let handled = transaction_matcher.is_some_and(|transaction_matcher| {
-                    transaction_matcher.matches_any(&TransactionView::of_transaction(&tx, fetched))
-                });
-                if handled {
-                    handled_transactions.push(key);
-                } else if !referenced {
+                let Some(kept) = keeper.offer(key, &tx) else {
                     continue;
-                }
+                };
                 for &field in requested_transaction_fields {
                     if let Some(name) = transaction_field_missing(&tx, field) {
                         push_unique(&mut missing, format!("transaction.{}", name));
                     }
                 }
-                kept.push(key);
-                chain_buffer::tables::evm::push_transaction(&mut rows, &tx, fetched)?;
+                keeper.keep(kept, key, &tx)?;
             }
         }
-        page.add_transactions(rows.finish());
-        let kept = sorted_set(kept);
-        for key in &referenced_transactions {
-            if kept.binary_search(key).is_err() {
-                push_unique(&mut missing, "transaction".into());
-            }
+        let kept = keeper.finish(&mut page);
+        handled_transactions = kept.handled;
+        if kept.misses_a_referenced_one {
+            push_unique(&mut missing, "transaction".into());
         }
     }
 

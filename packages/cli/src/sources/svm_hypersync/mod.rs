@@ -14,10 +14,11 @@ use hypersync_solana_net_types::query::SolanaQuery;
 
 use crate::chain_buffer::matching::svm::SvmMatcher;
 use crate::chain_buffer::page::{Page, PageData};
+use crate::chain_buffer::page_builder::SvmInstructionKeeper;
 use crate::chain_buffer::selection::svm as selection;
 use crate::chain_buffer::selection::svm_fields as fields;
 use crate::chain_buffer::tables::svm::{
-    push_block, push_instruction, push_transaction, InstructionRow, InstructionView, SvmBlockField,
+    push_block, push_transaction, InstructionRow, InstructionView, SvmBlockField,
     SvmTransactionCounts,
 };
 use crate::chain_buffer::{ChainBuffer, Ecosystem, Shared, SvmRegistrations};
@@ -407,10 +408,8 @@ fn build_page(
     }
 
     let mut referenced_transactions: HashSet<(u64, u32)> = HashSet::new();
-    let mut registering_slots = Vec::new();
-    let mut rows = page.events.builder();
     {
-        let store = matcher.read_store();
+        let mut keeper = SvmInstructionKeeper::new(matcher, &page);
         for raw in &resp.instruction_calls {
             let call = selection::InstructionCall::try_from(raw)?;
             // The query filters on `tx_success`, so a failed transaction's
@@ -430,13 +429,9 @@ fn build_page(
                 is_inner: call.is_inner,
                 logs: None,
             };
-            let found = matcher.classify(&view, &store);
-            if !found.kept {
+            let Some(kept) = keeper.offer(&view) else {
                 continue;
-            }
-            if found.registers {
-                registering_slots.push(call.slot);
-            }
+            };
             referenced_transactions.insert((call.slot, call.transaction_index));
             let logs = reads_logs.then(|| {
                 logs_by_call
@@ -448,8 +443,8 @@ fn build_page(
                     .cloned()
                     .unwrap_or_default()
             });
-            push_instruction(
-                &mut rows,
+            keeper.keep(
+                kept,
                 &InstructionRow {
                     slot: call.slot,
                     transaction_index: call.transaction_index,
@@ -465,9 +460,8 @@ fn build_page(
                 },
             )?;
         }
+        keeper.finish(&mut page);
     }
-    page.add_events(rows.finish());
-    page.add_registering_blocks(registering_slots);
 
     let reads_activity = !built.account_activity_columns.is_empty();
     let mut activities: HashMap<(u64, u32), Vec<&simple::AccountActivity>> = HashMap::new();
