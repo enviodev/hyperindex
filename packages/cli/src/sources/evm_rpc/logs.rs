@@ -135,11 +135,12 @@ async fn request(
         .await
 }
 
-/// Reads `selection` over `blocks`. When one block of an address-free
-/// selection holding client-filtered registrations is too large for the
-/// provider, it is read again the way `by_address` rebuilds it. A wider range
-/// goes back to the caller, whose retry shrinks it first. Nothing is
-/// remembered: the next range is asked address-free again.
+/// Reads `selection` over `blocks`. When one block is too large for the
+/// provider, a selection that can be asked in smaller requests is read again
+/// that way: an address-free one holding client-filtered registrations the
+/// way `by_address` rebuilds it, a folded one as its parts. A wider range goes
+/// back to the caller, whose retry shrinks it first. Nothing is remembered:
+/// the next range is asked the same way again.
 pub(super) async fn request_selection_logs(
     client: &JsonRpcClient,
     logger: &BoundLogger,
@@ -152,15 +153,25 @@ pub(super) async fn request_selection_logs(
         Err(error) => error,
     };
     let (from_block, to_block) = blocks.bounds();
+    if from_block != to_block || !is_answer_too_large(&error) {
+        return Err(error);
+    }
     let origin = match &selection.emitters {
-        Emitters::Any(origin)
-            if from_block == to_block
-                && !origin.client_filtered_registrations.is_empty()
-                && is_answer_too_large(&error) =>
-        {
-            origin
+        Emitters::Any(origin) if !origin.client_filtered_registrations.is_empty() => origin,
+        Emitters::Folded { parts, .. } => {
+            let logs = request_all(client, blocks, parts).await?;
+            logger.log(
+                Level::TRACE,
+                "The RPC provider couldn't answer the contracts' logs in one query, so the block was read again one query per contract.",
+                &json!({
+                    "blockNumber": from_block,
+                    "requests": parts.len(),
+                    "reason": error.to_string(),
+                }),
+            );
+            return Ok(logs);
         }
-        _ => return Err(error),
+        Emitters::Any(_) | Emitters::Listed(_) => return Err(error),
     };
     let SelectionByAddress {
         contract_names,

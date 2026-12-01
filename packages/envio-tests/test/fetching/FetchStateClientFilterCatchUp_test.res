@@ -423,21 +423,25 @@ describe("FetchState client-side filtering catch-up partitions", () => {
   )
 
   scenario->Scenario.it(
-    "catches up an address registered past where an address-free query already went out",
+    "re-reads an address registered past where an address-free query already went out at the head",
     ~sources=[{chain: 1337}],
     ~clientFilterAddressThreshold=1,
     ~maxAddrInPartition=10,
     async (~t, ~indexer, ~source) => {
       let sourceMock = source(1337)
-      // Partition 2 fetches to the head it knows, 50, and waits there.
+      // Partition 2 fetches to the head it knows, 50, and waits there. The
+      // chain is within 200 blocks of it, so it fetches at the head.
       await sourceMock->collapseGravatar(~height=50)
       await sourceMock.expectItemsQueries([
         {partitionId: "2", fromBlock: 3, reply: upTo(50)},
         {partitionId: "0", fromBlock: 6, reply: LeavePending},
       ])
       // Partition 0's query comes back past that head, registering address 3
-      // at 60. Partition 2's query from 51 goes out before the contractRegister
-      // run registers it, so address 3 gets a catch-up of its own.
+      // at 60, after partition 2's query from 51 went out. At the head,
+      // NftFactory's address moves into a new ChainWide partition in the same
+      // step: it reads again from 51 with address 3 in the store, so address 3
+      // needs no catch-up of its own. The old partitions are retired with the
+      // queries they still owe.
       await sourceMock.expectItemsQueries([
         {
           partitionId: "0",
@@ -449,12 +453,18 @@ describe("FetchState client-side filtering catch-up partitions", () => {
           }),
         },
       ])
-      await sourceMock.expectItemsQueries([{partitionId: "2", fromBlock: 51, reply: LeavePending}])
+      await sourceMock.expectItemsQueries([
+        {partitionId: "2", fromBlock: 51, reply: LeavePending},
+        {partitionId: "4", fromBlock: 51, reply: LeavePending},
+      ])
       await indexer.waitUntilIdle()
 
       t.expect(sourceMock->pendingQueries).toEqual([
         addressFree(51, Unbounded),
-        catchUp(60, Unbounded),
+        {
+          ...addressFree(~partitionId="4", 51, Unbounded),
+          addresses: ["0x00000000000000000000000000000000000000ff"],
+        },
       ])
     },
   )

@@ -174,6 +174,14 @@ pub struct Source {
     warned_unauthorized: AtomicBool,
 }
 
+/// `HEAD_FETCHING_DISTANCE`, for the planner's switch to head fetching, so the
+/// two can't drift apart.
+#[napi]
+#[cfg_attr(test, allow(dead_code))]
+pub fn head_fetching_distance() -> u32 {
+    super::HEAD_FETCHING_DISTANCE as u32
+}
+
 fn indexes(indexes: &[u32]) -> Vec<i64> {
     indexes.iter().copied().map(i64::from).collect()
 }

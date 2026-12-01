@@ -16,7 +16,7 @@ mod transactions;
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::schedule::BlockSelection;
-use crate::chain_buffer::selection::evm::BuiltLogSelection;
+use crate::chain_buffer::selection::evm::{fold_listed_selections, BuiltLogSelection};
 use crate::chain_buffer::tables::evm::{log_column, LogView};
 use crate::chain_buffer::tables::table::make_key;
 use crate::chain_buffer::{ChainBuffer, Ecosystem, EvmRegistrations, Shared};
@@ -25,6 +25,7 @@ use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::sources::failure::{block_u32, ClientError, SourceFailure};
 use crate::sources::request_stats::RequestStat;
+use crate::sources::HEAD_FETCHING_DISTANCE;
 use classify::{
     is_response_too_large_message, is_unsupported_request, suggested_block_interval_from_message,
 };
@@ -519,6 +520,14 @@ impl EvmRpcClient {
             address_set,
             &client_filtered,
         )?;
+        // Near the head a page covers a block or two, so each request is the
+        // cost: the contracts are asked for at once. Further back, separate
+        // requests per contract answer long ranges with fewer stray logs.
+        let log_selections = if from_block + HEAD_FETCHING_DISTANCE >= params.known_height {
+            fold_listed_selections(built.log_selections, self.max_addresses_per_request)
+        } else {
+            built.log_selections
+        };
 
         let query = PageQuery {
             partition_id: &params.partition_id,
@@ -527,7 +536,7 @@ impl EvmRpcClient {
             reorgable_from: params.reorgable_from,
             known_height: params.known_height,
             retry: params.retry,
-            selections: &built.log_selections,
+            selections: &log_selections,
             address_set,
             block_selection: &block_selection,
             transactions: transaction_read.as_ref(),

@@ -96,7 +96,6 @@ let fetch = async (source: Source.t, ~addressSet) =>
       ~knownHeight=100,
       ~partitionId="mock-partition",
       ~selection={
-        dependsOnAddresses: true,
         onEventRegistrations: onEventRegistrations(),
         onBlockRegistrations: [],
         onTransactionRegistrations: [],

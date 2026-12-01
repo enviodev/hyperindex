@@ -104,7 +104,6 @@ let invoke = (
     ~knownHeight=1_100,
     ~partitionId="pin-partition",
     ~selection={
-      dependsOnAddresses: true,
       onBlockRegistrations: [],
       onTransactionRegistrations: [],
       onEventRegistrations: [(registration :> Internal.onEventRegistration)],
@@ -608,7 +607,6 @@ describe("RPC source public contract", () => {
                 ~knownHeight=1_000_000,
                 ~partitionId="pin-partition",
                 ~selection={
-                  dependsOnAddresses: true,
                   onBlockRegistrations: [],
                   onTransactionRegistrations: [],
                   onEventRegistrations: [(registration :> Internal.onEventRegistration)],
@@ -722,7 +720,6 @@ describe("RPC source public contract", () => {
               ~knownHeight=1_100,
               ~partitionId="skip-all",
               ~selection={
-                dependsOnAddresses: false,
                 onBlockRegistrations: [],
                 onTransactionRegistrations: [],
                 onEventRegistrations: [(registration :> Internal.onEventRegistration)],
@@ -848,7 +845,6 @@ describe("RPC source public contract", () => {
               ~knownHeight=100,
               ~partitionId="contract-scope",
               ~selection={
-                dependsOnAddresses: true,
                 onBlockRegistrations: [],
                 onTransactionRegistrations: [],
                 onEventRegistrations: [
@@ -951,7 +947,6 @@ describe("RPC source public contract", () => {
                 ~knownHeight=1_100,
                 ~partitionId="address-free",
                 ~selection={
-                  dependsOnAddresses: false,
                   onBlockRegistrations: [],
                   onTransactionRegistrations: [],
                   onEventRegistrations: [

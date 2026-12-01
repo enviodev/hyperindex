@@ -55,8 +55,8 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 
 // Registers a dynamic Pool address, like the factory events the incident
 // chain indexed. Re-runs when the block is re-fetched after a rollback. A
-// contract of its own, so the config Token addresses stay in their partitions
-// once the chain fetches its dynamic contracts address-free at the head.
+// contract of its own, so at the head it is fetched address-free in the
+// ChainWide partition beside the config Token addresses that fit there.
 indexer.contractRegister({ contract: "Token", event: "Deployed" }, async ({ context }) => {
   context.chain.Pool.add("0x0000000000000000000000000000000000000003");
 });
@@ -156,7 +156,10 @@ describe("Sibling-chain rollback with an in-flight query", () => {
     ])
     await indexer.getBatchWritePromise()
 
-    // The dynamic partition catches up to the head.
+    // At the head, the Pool contract is fetched address-free in the ChainWide
+    // partition, which also takes the first Token address: one address per
+    // partition leaves the second in its own. It re-reads from the Pool's
+    // registration block up to the head.
     await victim.expectItemsQueries([
       {
         partitionId: "2",
@@ -175,12 +178,12 @@ describe("Sibling-chain rollback with an in-flight query", () => {
     victim.setAutoHeight(301)
     await victim.expectItemsQueries([
       {
-        partitionId: "0",
+        partitionId: "1",
         fromBlock: 301,
         reply: Respond({items: [], latestFetchedBlockNumber: 301}),
       },
     ])
-    await victim.expectItemsQueries([{partitionId: "1", fromBlock: 301, reply: LeavePending}])
+    await victim.expectItemsQueries([{partitionId: "2", fromBlock: 301, reply: LeavePending}])
 
     // Reorg on the sibling chain: block 300 comes back with a different hash.
     sibling.setAutoHeight(301)
@@ -199,14 +202,9 @@ describe("Sibling-chain rollback with an in-flight query", () => {
       () => sibling.reorgCallCount() > reorgsBefore,
       ~message="the sibling's reorg to be detected",
     )
-    // The victim's in-flight responses land inside the rollback window —
+    // The victim's in-flight response lands inside the rollback window —
     // after the reorg was detected but before the rollback applied.
     await victim.expectItemsQueries([
-      {
-        partitionId: "1",
-        fromBlock: 301,
-        reply: Respond({items: [], latestFetchedBlockNumber: 301}),
-      },
       {
         partitionId: "2",
         fromBlock: 301,
@@ -264,16 +262,10 @@ describe("Sibling-chain rollback with an in-flight query", () => {
           fromBlock: 250,
           reply: Respond({items: [registerPool(~block=250)], latestFetchedBlockNumber: 302}),
         },
-        // The address-free partition the Pool contract is fetched in.
+        // The re-registered Pool address catches up on its own, since the
+        // ChainWide partition's query went out before it was registered.
         {
           partitionId: "2",
-          fromBlock: 250,
-          reply: Respond({items: [], latestFetchedBlockNumber: 302}),
-        },
-        // The re-registered Pool address catches up on its own, since the
-        // address-free partition's query went out before it was registered.
-        {
-          partitionId: "3",
           fromBlock: 250,
           reply: Respond({items: [], latestFetchedBlockNumber: 302}),
         },
@@ -304,13 +296,8 @@ describe("Sibling-chain rollback with an in-flight query", () => {
           reply: Respond({items: [], latestFetchedBlockNumber: 302}),
         },
       ])
-      // Only the queries the rollback dropped are re-issued.
+      // Only the query the rollback dropped is re-issued.
       await victim.expectItemsQueries([
-        {
-          partitionId: "1",
-          fromBlock: 301,
-          reply: Respond({items: [], latestFetchedBlockNumber: 302}),
-        },
         {
           partitionId: "2",
           fromBlock: 301,
@@ -319,7 +306,7 @@ describe("Sibling-chain rollback with an in-flight query", () => {
       ])
       await victim.expectItemsQueries([
         {
-          partitionId: "0",
+          partitionId: "1",
           fromBlock: 302,
           reply: Respond({items: [], latestFetchedBlockNumber: 302}),
         },

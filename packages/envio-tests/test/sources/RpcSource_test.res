@@ -188,7 +188,6 @@ describe("RpcSource - field selection end to end", () => {
       ~knownHeight=100,
       ~partitionId="0",
       ~selection={
-        dependsOnAddresses: true,
         onBlockRegistrations: [],
         onTransactionRegistrations: [],
         onEventRegistrations: [(registration :> Internal.onEventRegistration)],
@@ -722,7 +721,6 @@ describe("RpcSource - getItems on response-too-large", () => {
           ~knownHeight=1_000_000,
           ~partitionId="0",
           ~selection={
-            dependsOnAddresses: true,
             onBlockRegistrations: [],
             onTransactionRegistrations: [],
             onEventRegistrations: [(eventConfig :> Internal.onEventRegistration)],
@@ -846,7 +844,6 @@ describe("RpcSource - getItems classifies real provider block-range errors", () 
           ~knownHeight=1_000_000,
           ~partitionId="0",
           ~selection={
-            dependsOnAddresses: true,
             onBlockRegistrations: [],
             onTransactionRegistrations: [],
             onEventRegistrations: [(eventConfig :> Internal.onEventRegistration)],
@@ -969,7 +966,6 @@ describe("RpcSource - builds partition log selections end to end", () => {
         ~knownHeight=1_100,
         ~partitionId="selection-e2e",
         ~selection={
-          dependsOnAddresses: true,
           onBlockRegistrations: [],
           onTransactionRegistrations: [],
           onEventRegistrations: selectedRegistrations->Array.map(

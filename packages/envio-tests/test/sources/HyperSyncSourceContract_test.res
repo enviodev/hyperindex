@@ -139,7 +139,6 @@ let fetch = (
     ~knownHeight=100,
     ~partitionId="mock-partition",
     ~selection={
-      dependsOnAddresses: true,
       onEventRegistrations: onEventRegistrations()->(
         Utils.magic: array<Internal.evmOnEventRegistration> => array<Internal.onEventRegistration>
       ),

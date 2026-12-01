@@ -556,7 +556,7 @@ let holdUntilCaughtUp = (sourceManager: t, sourceState: sourceState) => {
       ~pollsBehindStream=true,
       ~onHeight=height =>
         sourceState.health = if (
-          sourceManager->highestKnownHeight - height <= FetchState.headClientFilteringDistance
+          sourceManager->highestKnownHeight - height <= FetchState.headFetchingDistance()
         ) {
           Working
         } else {

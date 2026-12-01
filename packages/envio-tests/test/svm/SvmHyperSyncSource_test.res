@@ -108,7 +108,6 @@ let fetch = async (
       ~partitionId="0",
       ~selection={
         onEventRegistrations: [(reg :> Internal.onEventRegistration)],
-        dependsOnAddresses: true,
         onBlockRegistrations: [],
         onTransactionRegistrations: [],
       },

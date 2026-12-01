@@ -129,11 +129,7 @@ let fetchOutcome = (
     ~reorgableFrom,
     ~knownHeight,
     ~partitionId="0",
-    ~selection=FetchState.makeSelection(
-      ~dependsOnAddresses=false,
-      ~onEventRegistrations=[],
-      ~onBlockRegistrations,
-    ),
+    ~selection=FetchState.makeSelection(~onEventRegistrations=[], ~onBlockRegistrations),
     ~retry=0,
   )
 
