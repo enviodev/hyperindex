@@ -6,8 +6,8 @@
 use std::sync::RwLockReadGuard;
 
 use anyhow::{Context, Result};
-use arrow::array::{BinaryArray, RecordBatch, UInt64Array};
-use hypersync_client::simple_types::Transaction;
+use arrow::array::{Array, ArrayRef, BinaryArray, RecordBatch, UInt64Array, UInt8Array};
+use hypersync_client::arrow_reader::TransactionReader;
 
 use super::matching::fuel::{FuelMatcher, FuelRegistration, ReceiptMatchFields};
 use super::matching::svm::SvmMatcher;
@@ -15,7 +15,7 @@ use super::matching::transactions::{TransactionMatcher, TransactionView};
 use super::matching::EvmMatcher;
 use super::page::PageData;
 use super::tables::evm::{
-    log_column, push_log_row, push_transaction, LogRow, LogView, BLOCK_NUMBER_BIT,
+    log_column, push_log_row, LogRow, LogView, BLOCK_NUMBER_BIT, TRANSACTION_INDEX_BIT,
 };
 use super::tables::fuel::{push_receipt, ReceiptInput};
 use super::tables::svm::{push_instruction, InstructionRow, InstructionView};
@@ -24,8 +24,12 @@ use super::tables::table::ColumnKind;
 use super::tables::table::{make_key, MAX_POSITION};
 use crate::address_store::StoreInner;
 use crate::arrow_columns::{bytes_at, fixed_bytes_at, typed_column, u64_at};
-use crate::ecosystems::evm::fields::{required_block_field_name, BlockField, EvmBlockField};
+use crate::ecosystems::evm::fields::{
+    required_block_field_name, required_transaction_field_name, BlockField, EvmBlockField,
+    EvmTxField, TransactionField,
+};
 use crate::ecosystems::evm::format::map_i64;
+use crate::ecosystems::evm::rpc_fields::tx_field_column;
 use strum::VariantArray;
 
 /// A row some registration matches now, to be kept.
@@ -308,21 +312,6 @@ impl<'a> SvmInstructionKeeper<'a> {
 /// (block number, transaction index).
 type TransactionKey = (u64, u32);
 
-/// A transaction some kept row reads, or one a transaction handler runs on.
-#[must_use]
-pub(crate) struct KeptTransaction;
-
-/// Which of a response's transactions an EVM page keeps.
-pub(crate) struct EvmTransactionKeeper<'a> {
-    /// Sorted: the transactions the page's kept logs belong to.
-    referenced: Vec<TransactionKey>,
-    matcher: Option<&'a TransactionMatcher>,
-    fetched: u64,
-    rows: ChunkBuilder,
-    kept: Vec<TransactionKey>,
-    handled: Vec<TransactionKey>,
-}
-
 /// What the page kept of the response's transactions.
 pub(crate) struct KeptTransactions {
     /// The transactions a handler runs on.
@@ -331,73 +320,240 @@ pub(crate) struct KeptTransactions {
     pub(crate) misses_a_referenced_one: bool,
 }
 
-impl<'a> EvmTransactionKeeper<'a> {
-    /// `referenced` sorted and deduplicated.
-    pub(crate) fn new(
-        page: &PageData,
-        referenced: Vec<TransactionKey>,
-        matcher: Option<&'a TransactionMatcher>,
-        fetched: u64,
-    ) -> Self {
-        EvmTransactionKeeper {
-            referenced,
-            matcher,
-            fetched,
-            rows: page.transactions.builder(),
-            kept: Vec::new(),
-            handled: Vec::new(),
+/// Keeps the transactions of HyperSync's transaction batches that a kept log
+/// belongs to (`referenced`, sorted) or a transaction handler matches, a
+/// column at a time, with `requested` checked present on each. `column_name`
+/// names a field's column in the batches.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn keep_evm_transactions(
+    page: &mut PageData,
+    batches: &[RecordBatch],
+    column_name: impl Fn(TransactionField) -> String,
+    referenced: &[TransactionKey],
+    matcher: Option<&TransactionMatcher>,
+    requested: &[TransactionField],
+    fetched: u64,
+    missing: &mut Vec<String>,
+) -> Result<KeptTransactions> {
+    let mut push_missing = |name: &str| {
+        let name = format!("transaction.{name}");
+        if !missing.contains(&name) {
+            missing.push(name);
         }
-    }
-
-    fn is_referenced(&self, key: TransactionKey) -> bool {
-        self.referenced.binary_search(&key).is_ok()
-    }
-
-    /// Whether the page could keep the transaction, so it is worth reading
-    /// whole.
-    pub(crate) fn may_keep(&self, key: TransactionKey) -> bool {
-        self.matcher.is_some() || self.is_referenced(key)
-    }
-
-    pub(crate) fn offer(
-        &mut self,
-        key: TransactionKey,
-        transaction: &Transaction,
-    ) -> Option<KeptTransaction> {
-        let handled = self.matcher.is_some_and(|matcher| {
-            matcher.matches_any(&TransactionView::of_transaction(transaction, self.fetched))
-        });
-        if handled {
-            self.handled.push(key);
-        } else if !self.is_referenced(key) {
-            return None;
-        }
-        Some(KeptTransaction)
-    }
-
-    pub(crate) fn keep(
-        &mut self,
-        _kept: KeptTransaction,
-        key: TransactionKey,
-        transaction: &Transaction,
-    ) -> Result<()> {
-        self.kept.push(key);
-        push_transaction(&mut self.rows, transaction, self.fetched)
-    }
-
-    pub(crate) fn finish(mut self, page: &mut PageData) -> KeptTransactions {
-        page.add_transactions(self.rows.finish());
-        self.kept.sort_unstable();
-        self.kept.dedup();
-        let misses_a_referenced_one = self
-            .referenced
+    };
+    let fetched_with = |field: EvmTxField| fetched & (1 << field as u32) != 0;
+    let stored: Vec<(TransactionField, EvmTxField)> = TransactionField::VARIANTS
+        .iter()
+        .filter_map(|&field| tx_field_column(field).map(|column| (field, column)))
+        // The index is read off the row's key.
+        .filter(|&(_, column)| column != EvmTxField::TransactionIndex)
+        .collect();
+    let required: Vec<(String, &'static str)> = requested
+        .iter()
+        .filter_map(|&field| {
+            required_transaction_field_name(field).map(|name| (column_name(field), name))
+        })
+        .collect();
+    let mut builder = page.transactions.builder();
+    let mut kept = Vec::new();
+    let mut handled = Vec::new();
+    for batch in batches {
+        let block_numbers: Option<&UInt64Array> =
+            typed_column(batch, &column_name(TransactionField::BlockNumber))?;
+        let transaction_indexes: Option<&UInt64Array> =
+            typed_column(batch, &column_name(TransactionField::TransactionIndex))?;
+        let from: Option<&BinaryArray> = typed_column(batch, &column_name(TransactionField::From))?;
+        let to: Option<&BinaryArray> = typed_column(batch, &column_name(TransactionField::To))?;
+        let status: Option<&UInt8Array> =
+            typed_column(batch, &column_name(TransactionField::Status))?;
+        let required_columns: Vec<(Option<&ArrayRef>, &'static str)> = required
             .iter()
-            .any(|key| self.kept.binary_search(key).is_err());
-        KeptTransactions {
-            handled: self.handled,
-            misses_a_referenced_one,
+            .map(|(column, name)| (batch.column_by_name(column), *name))
+            .collect();
+        let mut rows_kept = Vec::new();
+        let mut keys = Vec::new();
+        for row in 0..batch.num_rows() {
+            // A row without its key backs no log; if a kept log wanted it, the
+            // coverage check below reports the transaction missing. A
+            // transaction selection returned it as one the handlers may run
+            // on, and nothing later would notice it dropped.
+            let (Some(block_number), Some(transaction_index)) =
+                (u64_at(block_numbers, row), u64_at(transaction_indexes, row))
+            else {
+                if matcher.is_some() {
+                    push_missing(if u64_at(block_numbers, row).is_none() {
+                        "blockNumber"
+                    } else {
+                        "transactionIndex"
+                    });
+                }
+                continue;
+            };
+            let key = (block_number, transaction_index as u32);
+            let is_handled = matcher.is_some_and(|matcher| {
+                matcher.matches_any(&TransactionView {
+                    from: bytes_at(from, row).filter(|_| fetched_with(EvmTxField::From)),
+                    to: bytes_at(to, row).filter(|_| fetched_with(EvmTxField::To)),
+                    status: status
+                        .filter(|status| status.is_valid(row))
+                        .map(|status| u64::from(status.value(row)))
+                        .filter(|_| fetched_with(EvmTxField::Status)),
+                })
+            });
+            if is_handled {
+                handled.push(key);
+            } else if referenced.binary_search(&key).is_err() {
+                continue;
+            }
+            for (column, name) in &required_columns {
+                if column.is_none_or(|column| column.is_null(row)) {
+                    push_missing(name);
+                }
+            }
+            kept.push(key);
+            rows_kept.push(row);
+            keys.push(make_key(block_number, transaction_index));
+        }
+        let rows = builder.append_rows(&keys, &vec![fetched | TRANSACTION_INDEX_BIT; keys.len()]);
+        for &(field, column) in &stored {
+            copy_transaction_column(
+                &mut builder,
+                batch,
+                &column_name(field),
+                column,
+                &rows_kept,
+                rows.clone(),
+            )?;
         }
     }
+    page.add_transactions(builder.finish());
+    kept.sort_unstable();
+    kept.dedup();
+    Ok(KeptTransactions {
+        handled,
+        misses_a_referenced_one: referenced
+            .iter()
+            .any(|key| kept.binary_search(key).is_err()),
+    })
+}
+
+/// Copies one transaction column's kept rows into the page, in the buffer's
+/// encoding.
+fn copy_transaction_column(
+    builder: &mut ChunkBuilder,
+    batch: &RecordBatch,
+    name: &str,
+    column: EvmTxField,
+    rows_kept: &[usize],
+    rows: std::ops::Range<usize>,
+) -> Result<()> {
+    use EvmTxField::*;
+    if batch.column_by_name(name).is_none() {
+        return Ok(());
+    }
+    let field = column.name();
+    match column {
+        TransactionIndex => unreachable!("the index is read off the row's key"),
+        Status | Type => {
+            let values: Option<&UInt8Array> = typed_column(batch, name)?;
+            let mut cells = Vec::with_capacity(rows_kept.len());
+            for &row in rows_kept {
+                let value = values
+                    .filter(|values| values.is_valid(row))
+                    .map(|values| values.value(row));
+                if column == Status && value.is_some_and(|status| status > 1) {
+                    anyhow::bail!("transaction.status must be 0 or 1");
+                }
+                cells.push(value.map(u64::from));
+            }
+            builder.fill_u64(column as usize, rows, cells);
+        }
+        L1FeeScalar => {
+            // HyperSync serves the scalar as the text of a decimal number.
+            let values: Option<&BinaryArray> = typed_column(batch, name)?;
+            let mut cells = Vec::with_capacity(rows_kept.len());
+            for &row in rows_kept {
+                cells.push(match bytes_at(values, row) {
+                    None => None,
+                    Some(text) => Some(
+                        std::str::from_utf8(text)
+                            .ok()
+                            .and_then(|text| text.parse::<f64>().ok())
+                            .with_context(|| format!("transaction.{field} is not a number"))?
+                            .to_bits(),
+                    ),
+                });
+            }
+            builder.fill_u64(column as usize, rows, cells);
+        }
+        AccessList | AuthorizationList => {
+            // Served as bincode, kept as the JSON handlers are given.
+            let mut cells: Vec<Option<Vec<u8>>> = Vec::with_capacity(rows_kept.len());
+            for &row in rows_kept {
+                let reader = TransactionReader::new(batch, row)?;
+                let json = if column == AccessList {
+                    reader
+                        .access_list()?
+                        .map(|list| serde_json::to_vec(&list))
+                        .transpose()
+                } else {
+                    reader
+                        .authorization_list()?
+                        .map(|list| serde_json::to_vec(&list))
+                        .transpose()
+                };
+                cells.push(json.with_context(|| format!("encode transaction.{field}"))?);
+            }
+            builder
+                .fill_bytes(column as usize, rows, cells.iter().map(Option::as_deref))
+                .map_err(|_| anyhow::anyhow!("transaction.{field} is not variable-width"))?;
+        }
+        _ => {
+            let values: Option<&BinaryArray> = typed_column(batch, name)?;
+            let mut cells = Vec::with_capacity(rows_kept.len());
+            for &row in rows_kept {
+                let value = bytes_at(values, row);
+                if let Some(value) = value {
+                    if is_transaction_quantity(column) && !is_quantity(value) {
+                        anyhow::bail!("transaction.{field} is not a quantity");
+                    }
+                    if column == BlobVersionedHashes && value.len() % 32 != 0 {
+                        anyhow::bail!("transaction.{field} must be a list of 32-byte hashes");
+                    }
+                }
+                cells.push(value);
+            }
+            if let Err(row) = builder.fill_bytes(column as usize, rows.clone(), cells) {
+                let ColumnKind::Fixed(width) = column.column_kind() else {
+                    unreachable!("only a fixed-width column refuses a value");
+                };
+                let got = bytes_at(values, rows_kept[row - rows.start]).map_or(0, <[u8]>::len);
+                anyhow::bail!("transaction.{field} must be {width} bytes, got {got}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_transaction_quantity(field: EvmTxField) -> bool {
+    use EvmTxField::*;
+    !matches!(
+        field,
+        TransactionIndex
+            | Hash
+            | From
+            | To
+            | Input
+            | ContractAddress
+            | LogsBloom
+            | Root
+            | Status
+            | BlobVersionedHashes
+            | Type
+            | L1FeeScalar
+            | AccessList
+            | AuthorizationList
+    )
 }
 
 /// Whether `bytes` is a quantity as HyperSync encodes one: big-endian, with

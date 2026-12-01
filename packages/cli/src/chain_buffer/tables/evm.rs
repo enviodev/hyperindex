@@ -383,7 +383,7 @@ pub(crate) fn block_columns(
 }
 
 impl EvmTxField {
-    fn column_kind(self) -> ColumnKind {
+    pub(crate) fn column_kind(self) -> ColumnKind {
         use EvmTxField::*;
         match self {
             TransactionIndex | Status | Type | L1FeeScalar => ColumnKind::U64,
@@ -405,7 +405,7 @@ pub(crate) fn transactions_schema() -> Schema {
     }
 }
 
-const TRANSACTION_INDEX_BIT: u64 = 1 << EvmTxField::TransactionIndex as u32;
+pub(crate) const TRANSACTION_INDEX_BIT: u64 = 1 << EvmTxField::TransactionIndex as u32;
 
 /// Appends a HyperSync transaction. A transaction without its key is
 /// dropped: nothing can join it.

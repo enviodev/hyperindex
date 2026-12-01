@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use arrow::array::{BinaryArray, RecordBatch, UInt64Array};
 use hypersync_client::{
     format::{Address, LogArgument},
-    net_types, simple_types,
+    net_types,
 };
 
 use crate::address_store::AddressSet;
@@ -13,11 +13,11 @@ use crate::chain_buffer::{
     matching::transactions::TransactionMatcher,
     matching::EvmMatcher,
     page::{Page, PageData},
-    page_builder::{keep_evm_blocks, EvmLogKeeper, EvmTransactionKeeper, LogColumns},
+    page_builder::{keep_evm_blocks, keep_evm_transactions, EvmLogKeeper, LogColumns},
     selection::evm::BuiltLogSelection,
     ChainBuffer, Ecosystem, EvmRegistrations, Shared,
 };
-use crate::ecosystems::evm::fields::{transaction_field_missing, BlockField, TransactionField};
+use crate::ecosystems::evm::fields::{BlockField, TransactionField};
 use crate::ecosystems::evm::rpc_fields;
 use crate::sources::block_hash_pagination::{paginate_block_hashes, HashPage};
 use crate::sources::failure::ClientError;
@@ -487,50 +487,20 @@ fn process_response(
     let mut handled_transactions: Vec<(u64, u32)> = Vec::new();
     if !requested_transaction_fields.is_empty() || transaction_matcher.is_some() {
         let fetched = rpc_fields::tx_mask(requested_transaction_fields);
-        let mut keeper = EvmTransactionKeeper::new(
-            &page,
-            referenced_transactions.clone(),
+        let kept = keep_evm_transactions(
+            &mut page,
+            transactions,
+            |field| {
+                net_types::TransactionField::from(field)
+                    .as_ref()
+                    .to_string()
+            },
+            &referenced_transactions,
             transaction_matcher,
+            requested_transaction_fields,
             fetched,
-        );
-        for batch in transactions {
-            let block_numbers = typed_column::<UInt64Array>(batch, "block_number")?;
-            let transaction_indexes = typed_column::<UInt64Array>(batch, "transaction_index")?;
-            for row in 0..batch.num_rows() {
-                // A row without its key backs no log; if a kept log wanted it,
-                // the coverage check below reports the transaction missing. A
-                // transaction selection returned it as one the handlers may run
-                // on, and nothing later would notice it dropped.
-                let (Some(block_number), Some(transaction_index)) =
-                    (u64_at(block_numbers, row), u64_at(transaction_indexes, row))
-                else {
-                    if transaction_matcher.is_some() {
-                        let name = if u64_at(block_numbers, row).is_none() {
-                            "blockNumber"
-                        } else {
-                            "transactionIndex"
-                        };
-                        push_unique(&mut missing, format!("transaction.{name}"));
-                    }
-                    continue;
-                };
-                let key = (block_number, transaction_index as u32);
-                if !keeper.may_keep(key) {
-                    continue;
-                }
-                let tx = read_transaction(batch, row)?;
-                let Some(kept) = keeper.offer(key, &tx) else {
-                    continue;
-                };
-                for &field in requested_transaction_fields {
-                    if let Some(name) = transaction_field_missing(&tx, field) {
-                        push_unique(&mut missing, format!("transaction.{}", name));
-                    }
-                }
-                keeper.keep(kept, key, &tx)?;
-            }
-        }
-        let kept = keeper.finish(&mut page);
+            &mut missing,
+        )?;
         handled_transactions = kept.handled;
         if kept.misses_a_referenced_one {
             push_unique(&mut missing, "transaction".into());
@@ -584,13 +554,6 @@ impl<'a> ObservedBlockColumns<'a> {
     }
 }
 
-fn read_transaction(batch: &RecordBatch, row: usize) -> Result<simple_types::Transaction> {
-    simple_types::Transaction::try_from(hypersync_client::arrow_reader::TransactionReader::new(
-        batch, row,
-    )?)
-    .context("convert transaction")
-}
-
 /// Block fields the indexer always needs: `number` keys the page's blocks and
 /// lets items reference them; the consumer reads `timestamp` and `hash` off
 /// every block unconditionally. Force-added to the query and validated for
@@ -604,9 +567,11 @@ mod tests {
     use crate::address_store::test_support::evm_store;
     use crate::chain_buffer::matching::ContractRegisters;
     use crate::chain_buffer::schedule::BlockHandlerInput;
-    use crate::chain_buffer::tables::table::make_key;
-    use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
+    use crate::chain_buffer::tables::evm::{push_transaction, transactions_schema};
+    use crate::chain_buffer::tables::table::{make_key, ColumnKind, Table};
+    use crate::ecosystems::evm::fields::{transaction_field_missing, EvmBlockField, EvmTxField};
     use hypersync_client::simple_types;
+    use strum::VariantArray;
 
     fn empty_matcher() -> EvmMatcher {
         EvmMatcher::new(&[], ContractRegisters::default(), &evm_store(&[])).unwrap()
@@ -1231,6 +1196,196 @@ mod tests {
                 transaction_field_missing(&tx, TransactionField::AuthorizationList),
             ),
             (Some("accessList"), Some("authorizationList"))
+        );
+    }
+
+    type TransactionCells = (u64, u64, Vec<Option<Vec<u8>>>);
+
+    fn transaction_cells(table: &Table) -> Vec<TransactionCells> {
+        table
+            .rows_in_block_range(0, 1 << 30)
+            .map(|row| {
+                let cells = EvmTxField::VARIANTS
+                    .iter()
+                    .map(|&field| match field.column_kind() {
+                        ColumnKind::U64 => row
+                            .u64_at(field as usize)
+                            .map(|value| value.to_be_bytes().to_vec()),
+                        _ => row.bytes_at(field as usize).map(<[u8]>::to_vec),
+                    })
+                    .collect();
+                (row.key(), row.fetched(), cells)
+            })
+            .collect()
+    }
+
+    fn read_transaction(batch: &RecordBatch, row: usize) -> simple_types::Transaction {
+        simple_types::Transaction::try_from(
+            hypersync_client::arrow_reader::TransactionReader::new(batch, row).unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn binary(values: [Option<&[u8]>; 3]) -> arrow::array::ArrayRef {
+        Arc::new(BinaryArray::from(values.to_vec()))
+    }
+
+    /// Three transactions of block 1 carrying every column HyperSync serves:
+    /// the first with every field, the second without its nullable ones, the
+    /// third with every field again.
+    fn every_column_transactions_batch() -> RecordBatch {
+        use arrow::array::UInt8Array;
+        use hypersync_client::format::{AccessList, Authorization};
+        let access_list = bincode::serialize(&vec![AccessList {
+            address: Some([7u8; 20].into()),
+            storage_keys: Some(vec![[8u8; 32].into()]),
+        }])
+        .unwrap();
+        let authorization_list = bincode::serialize(&vec![Authorization {
+            chain_id: vec![1u8].into(),
+            address: [9u8; 20].into(),
+            nonce: vec![0u8].into(),
+            y_parity: vec![1u8].into(),
+            r: vec![2u8].into(),
+            s: vec![3u8].into(),
+        }])
+        .unwrap();
+        let every = |value: &[u8]| binary([Some(value), Some(value), Some(value)]);
+        let nullable = |value: &[u8]| binary([Some(value), None, Some(value)]);
+        let hashes = [[0xa0u8; 32], [0xa1u8; 32], [0xa2u8; 32]];
+        RecordBatch::try_from_iter([
+            ("block_hash", every(&[1u8; 32])),
+            (
+                "block_number",
+                Arc::new(UInt64Array::from(vec![1, 1, 1])) as arrow::array::ArrayRef,
+            ),
+            (
+                "transaction_index",
+                Arc::new(UInt64Array::from(vec![0, 1, 2])),
+            ),
+            (
+                "hash",
+                binary([Some(&hashes[0]), Some(&hashes[1]), Some(&hashes[2])]),
+            ),
+            ("from", nullable(&[2u8; 20])),
+            ("to", nullable(&[3u8; 20])),
+            ("gas", every(&[0x52, 0x08])),
+            ("gas_price", nullable(&[0x01])),
+            ("input", every(&[0, 0, 1])),
+            ("nonce", every(&[0])),
+            ("value", every(&[0x0d, 0xe0])),
+            ("v", nullable(&[0x1b])),
+            ("r", nullable(&[0x11, 0x22])),
+            ("s", nullable(&[0x33])),
+            ("y_parity", nullable(&[1])),
+            ("max_priority_fee_per_gas", nullable(&[0x02])),
+            ("max_fee_per_gas", nullable(&[0x03])),
+            ("chain_id", every(&[1])),
+            ("cumulative_gas_used", every(&[0x01, 0x00])),
+            ("effective_gas_price", every(&[0x04])),
+            ("gas_used", every(&[0x52, 0x08])),
+            ("contract_address", nullable(&[4u8; 20])),
+            ("logs_bloom", every(&[0u8; 256])),
+            (
+                "type",
+                Arc::new(UInt8Array::from(vec![Some(2), None, Some(2)])),
+            ),
+            ("root", nullable(&[5u8; 32])),
+            (
+                "status",
+                Arc::new(UInt8Array::from(vec![Some(1), None, Some(0)])),
+            ),
+            ("access_list", every(&access_list)),
+            ("authorization_list", every(&authorization_list)),
+            ("l1_fee", nullable(&[0x05])),
+            ("l1_gas_price", nullable(&[0x06])),
+            ("l1_gas_used", nullable(&[0x07])),
+            ("l1_fee_scalar", nullable(b"0.684")),
+            ("gas_used_for_l1", nullable(&[0x08])),
+            ("max_fee_per_blob_gas", nullable(&[0x09])),
+            ("blob_versioned_hashes", nullable(&[6u8; 64])),
+        ])
+        .unwrap()
+    }
+
+    fn block_one() -> simple_types::Block {
+        simple_types::Block {
+            number: Some(1),
+            hash: Some(Default::default()),
+            timestamp: Some(Default::default()),
+            ..Default::default()
+        }
+    }
+
+    fn logs_of_transactions(transaction_indexes: &[u64]) -> RecordBatch {
+        let logs: Vec<simple_types::Log> = transaction_indexes
+            .iter()
+            .map(|&transaction_index| simple_types::Log {
+                log_index: Some(transaction_index.into()),
+                transaction_index: Some(transaction_index.into()),
+                ..full_log(1)
+            })
+            .collect();
+        logs_batch(&logs)
+    }
+
+    #[test]
+    fn transactions_copied_a_column_at_a_time_hold_what_the_client_decodes() {
+        let transactions = every_column_transactions_batch();
+        let requested = TransactionField::VARIANTS;
+        let fetched = rpc_fields::tx_mask(requested);
+        let page = process_response(
+            &[blocks_batch(&[block_one()])],
+            std::slice::from_ref(&transactions),
+            &[logs_of_transactions(&[0, 1])],
+            &zero_event_matcher(),
+            None,
+            REQUIRED_BLOCK_FIELDS,
+            requested,
+            &[],
+        )
+        .unwrap();
+
+        let mut decoded = Table::new(transactions_schema());
+        let mut builder = decoded.builder();
+        for row in [0, 1] {
+            push_transaction(&mut builder, &read_transaction(&transactions, row), fetched).unwrap();
+        }
+        decoded.merge(builder.finish());
+        assert_eq!(
+            transaction_cells(&page.transactions),
+            transaction_cells(&decoded)
+        );
+    }
+
+    #[test]
+    fn a_transaction_quantity_with_a_leading_zero_fails_the_page() {
+        let transactions = RecordBatch::try_from_iter([
+            (
+                "block_number",
+                Arc::new(UInt64Array::from(vec![1])) as arrow::array::ArrayRef,
+            ),
+            ("transaction_index", Arc::new(UInt64Array::from(vec![0]))),
+            ("hash", Arc::new(BinaryArray::from(vec![&[0u8; 32][..]]))),
+            ("gas", Arc::new(BinaryArray::from(vec![&[0u8, 1][..]]))),
+        ])
+        .unwrap();
+        let result = process_response(
+            &[blocks_batch(&[block_one()])],
+            &[transactions],
+            &[logs_of_transactions(&[0])],
+            &zero_event_matcher(),
+            None,
+            REQUIRED_BLOCK_FIELDS,
+            &[TransactionField::Hash, TransactionField::Gas],
+            &[],
+        );
+        assert_eq!(
+            match result {
+                Err(ClientError::Other(error)) => Some(error.to_string()),
+                _ => None,
+            },
+            Some("transaction.gas is not a quantity".to_string())
         );
     }
 
