@@ -1026,13 +1026,17 @@ describe("RpcSource - height subscription", () => {
       ),
     )
 
-  it("Creates a height subscription only when a ws url is configured", t => {
+  it("Opens a height stream only when a ws url is configured", t => {
+    // A feed that never asked for a stream has nothing to report about one.
+    let streams = source => {
+      let feed = TestSources.streamHeights(source)
+      let asked = feed->HeightFeed.sample->Option.isSome
+      feed->HeightFeed.stop
+      asked
+    }
     t.expect((
-      makeSource(~url="https://rpc.example.test").createHeightSubscription->Option.isSome,
-      makeSource(
-        ~url="https://rpc.example.test",
-        ~ws="wss://rpc.example.test/ws",
-      ).createHeightSubscription->Option.isSome,
+      makeSource(~url="https://rpc.example.test")->streams,
+      makeSource(~url="https://rpc.example.test", ~ws="wss://rpc.example.test/ws")->streams,
     )).toEqual((false, true))
   })
 })

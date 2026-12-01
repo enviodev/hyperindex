@@ -72,6 +72,9 @@ type blockRangeFetchResponse = {
 
 type sourceFor = Sync | Fallback | Realtime
 
+// The addon `Source` a production source is, whose height feed runs in Rust.
+type native
+
 // Why a height subscription's connection ended. Closed, so a consumer decides
 // what a failure means by matching on it rather than by recognising a string,
 // and so every transport describes an outage in the same words.
@@ -153,13 +156,16 @@ type t = {
     ~selection: FetchState.selection,
     ~retry: int,
   ) => promise<outcome<itemsPage>>,
+  // The height stream of a source implemented in JavaScript. A production
+  // source has `native` instead, whose streams run in Rust.
   createHeightSubscription?: (
-    // The stream's staleness and reconnect timers run on the clock of the
-    // manager that subscribes, not one the source was built with.
+    // The clock of the manager that subscribes, not one the source was built
+    // with.
     ~clock: Clock.t,
     ~onHeight: int => unit,
     ~onStatus: heightSubscriptionStatus => unit,
   ) => unit => unit,
+  native?: native,
   // Invoked when a reorg or an internally inconsistent response means what the
   // source is holding may describe an orphaned chain — for RPC, the reads still
   // in flight, which anything asking afterwards would otherwise join. The

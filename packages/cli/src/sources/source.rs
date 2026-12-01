@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Instant;
 
 use napi_derive::napi;
@@ -14,11 +15,16 @@ use super::evm_hypersync::{self, config::SerializationFormat, EvmHyperSyncClient
 use super::evm_rpc::{EvmRpcClient, EvmRpcClientConfig, NextPageParams};
 use super::failure::{block_u32, ClientError, SourceFailure};
 use super::fuel_hypersync::{self, FuelHyperSyncClient};
+use super::heights::feed::{HeightDone, HeightOutcome, HeightSource, StreamHandle};
+use super::heights::hypersync_sse::HyperSyncSse;
+use super::heights::rpc_ws::RpcWs;
+use super::heights::stream::{self, StreamSink, Transport};
 use super::request_stats::RequestStat;
 use super::svm_hypersync::{self, SvmHyperSyncClient};
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
 use crate::chain_buffer::{ChainBuffer, Ecosystem};
+use crate::clock::Clock;
 use crate::logger::{BoundLogger, Level, Logger};
 
 /// How often a HyperSync source is asked for the height while nothing is
@@ -85,13 +91,17 @@ pub struct ChainSourcesConfig {
     pub user_agent: String,
 }
 
-/// Where a source's pushed heights come from. The transports still live in
-/// JS.
-#[napi(discriminant = "kind")]
+/// Where a source's pushed heights come from.
 #[derive(Clone)]
-pub enum HeightSubscriptionTarget {
-    HyperSyncSse { url: String, api_token: String },
-    RpcWs { url: String },
+enum HeightSubscriptionTarget {
+    HyperSyncSse {
+        url: String,
+        api_token: String,
+        user_agent: String,
+    },
+    RpcWs {
+        url: String,
+    },
 }
 
 #[napi(object)]
@@ -163,7 +173,9 @@ enum SourceClient {
 
 #[napi]
 pub struct Source {
-    client: SourceClient,
+    /// Shared with the source's height feed, which asks it for the height
+    /// from tasks of its own.
+    client: Arc<SourceClient>,
     name: String,
     source_for: SourceFor,
     polling_interval: u32,
@@ -171,7 +183,7 @@ pub struct Source {
     logger: BoundLogger,
     /// A rejected token is said once per source, not on every retry for the
     /// life of the process.
-    warned_unauthorized: AtomicBool,
+    warned_unauthorized: Arc<AtomicBool>,
 }
 
 fn indexes(indexes: &[u32]) -> Vec<i64> {
@@ -223,55 +235,25 @@ impl Source {
 
     #[napi(getter)]
     pub fn powered_by_hyper_sync(&self) -> bool {
-        !matches!(self.client, SourceClient::EvmRpc(_))
+        !matches!(*self.client, SourceClient::EvmRpc(_))
     }
 
     /// HyperFuel can't read block hashes, and Fuel never rolls back.
     #[napi(getter)]
     pub fn can_read_block_hashes(&self) -> bool {
-        !matches!(self.client, SourceClient::FuelHyperSync(_))
-    }
-
-    #[napi(getter)]
-    pub fn height_subscription(&self) -> Option<HeightSubscriptionTarget> {
-        self.height_subscription.clone()
+        !matches!(*self.client, SourceClient::FuelHyperSync(_))
     }
 
     #[napi]
     pub fn on_reorg(&self) {
-        if let SourceClient::EvmRpc(client) = &self.client {
+        if let SourceClient::EvmRpc(client) = &*self.client {
             client.on_reorg();
         }
     }
 
     #[napi]
     pub async fn get_height(&self) -> HeightAnswer {
-        let started = Instant::now();
-        let (result, request_stats) = match &self.client {
-            SourceClient::EvmRpc(client) => client.get_height().await,
-            SourceClient::EvmHyperSync(client) => {
-                (client.get_height().await, vec![timed("getHeight", started)])
-            }
-            SourceClient::FuelHyperSync(client) => {
-                (client.get_height().await, vec![timed("getHeight", started)])
-            }
-            SourceClient::SvmHyperSync(client) => {
-                (client.get_height().await, vec![timed("getHeight", started)])
-            }
-        };
-        match result {
-            Ok(height) => HeightAnswer::Height {
-                height: block_u32(height),
-                request_stats,
-            },
-            Err(error) => {
-                self.warn_once_if_unauthorized(&error);
-                HeightAnswer::Failed {
-                    failure: describe(error, backoff),
-                    request_stats,
-                }
-            }
-        }
+        self.height_source().read_height().await.into()
     }
 
     #[napi]
@@ -313,7 +295,7 @@ impl Source {
                 }
             }
         };
-        Ok(match &self.client {
+        Ok(match &*self.client {
             SourceClient::EvmHyperSync(client) => {
                 let params = evm_hypersync::ItemsQuery {
                     from_block,
@@ -433,7 +415,7 @@ impl Source {
 
     #[napi]
     pub async fn get_block_hashes(&self, block_numbers: Vec<u32>) -> BlockHashesAnswer {
-        let (result, request_stats) = match &self.client {
+        let (result, request_stats) = match &*self.client {
             SourceClient::EvmHyperSync(client) => client.get_block_hashes(&block_numbers).await,
             SourceClient::SvmHyperSync(client) => client.get_block_hashes(&block_numbers).await,
             SourceClient::EvmRpc(client) => client.get_block_hashes(&block_numbers).await,
@@ -458,6 +440,89 @@ impl Source {
 }
 
 impl Source {
+    /// What the source's height feed reads from, sharing this source's client.
+    pub(crate) fn height_source(&self) -> AddonHeightSource {
+        AddonHeightSource {
+            client: self.client.clone(),
+            name: self.name.clone(),
+            polling_interval: self.polling_interval,
+            height_subscription: self.height_subscription.clone(),
+            logger: self.logger.clone(),
+            warned_unauthorized: self.warned_unauthorized.clone(),
+        }
+    }
+}
+
+impl From<HeightOutcome> for HeightAnswer {
+    fn from(outcome: HeightOutcome) -> Self {
+        match outcome.result {
+            Ok(height) => HeightAnswer::Height {
+                height: block_u32(height),
+                request_stats: outcome.request_stats,
+            },
+            Err(failure) => HeightAnswer::Failed {
+                failure,
+                request_stats: outcome.request_stats,
+            },
+        }
+    }
+}
+
+impl From<HeightAnswer> for HeightOutcome {
+    fn from(answer: HeightAnswer) -> Self {
+        match answer {
+            HeightAnswer::Height {
+                height,
+                request_stats,
+            } => HeightOutcome {
+                result: Ok(u64::from(height)),
+                request_stats,
+            },
+            HeightAnswer::Failed {
+                failure,
+                request_stats,
+            } => HeightOutcome {
+                result: Err(failure),
+                request_stats,
+            },
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct AddonHeightSource {
+    client: Arc<SourceClient>,
+    name: String,
+    polling_interval: u32,
+    height_subscription: Option<HeightSubscriptionTarget>,
+    logger: BoundLogger,
+    warned_unauthorized: Arc<AtomicBool>,
+}
+
+impl AddonHeightSource {
+    async fn read_height(&self) -> HeightOutcome {
+        let started = Instant::now();
+        let (result, request_stats) = match &*self.client {
+            SourceClient::EvmRpc(client) => client.get_height().await,
+            SourceClient::EvmHyperSync(client) => {
+                (client.get_height().await, vec![timed("getHeight", started)])
+            }
+            SourceClient::FuelHyperSync(client) => {
+                (client.get_height().await, vec![timed("getHeight", started)])
+            }
+            SourceClient::SvmHyperSync(client) => {
+                (client.get_height().await, vec![timed("getHeight", started)])
+            }
+        };
+        HeightOutcome {
+            result: result.map_err(|error| {
+                self.warn_once_if_unauthorized(&error);
+                describe(error, backoff)
+            }),
+            request_stats,
+        }
+    }
+
     fn warn_once_if_unauthorized(&self, error: &ClientError) {
         let ClientError::Other(error) = error else {
             return;
@@ -467,7 +532,7 @@ impl Source {
         {
             return;
         }
-        let product = match self.client {
+        let product = match &*self.client {
             SourceClient::FuelHyperSync(_) => "HyperFuel",
             _ => "HyperSync",
         };
@@ -480,6 +545,43 @@ impl Source {
             ),
             &json!({}),
         );
+    }
+}
+
+impl HeightSource for AddonHeightSource {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn polling_interval_millis(&self) -> u32 {
+        self.polling_interval
+    }
+
+    fn request_height(&self, clock: &Arc<dyn Clock>, done: HeightDone) {
+        let source = self.clone();
+        clock.spawn(Box::pin(
+            async move { done(Ok(source.read_height().await)) },
+        ));
+    }
+
+    fn can_stream(&self) -> bool {
+        self.height_subscription.is_some()
+    }
+
+    fn open_stream(
+        &self,
+        clock: Arc<dyn Clock>,
+        sink: Arc<dyn StreamSink>,
+    ) -> Option<StreamHandle> {
+        let transport: Arc<dyn Transport> = match self.height_subscription.clone()? {
+            HeightSubscriptionTarget::HyperSyncSse {
+                url,
+                api_token,
+                user_agent,
+            } => Arc::new(HyperSyncSse::new(url, api_token, user_agent)),
+            HeightSubscriptionTarget::RpcWs { url } => Arc::new(RpcWs::new(url)),
+        };
+        Some(Box::new(stream::subscribe(clock, transport, sink)))
     }
 }
 
@@ -575,16 +677,17 @@ fn make_chain_sources(
             ),
         };
         sources.push(Source {
-            client,
+            client: Arc::new(client),
             name: name.to_string(),
             source_for: SourceFor::Sync,
             polling_interval: HYPERSYNC_POLLING_INTERVAL_MILLIS,
             height_subscription: streams.then_some(HeightSubscriptionTarget::HyperSyncSse {
                 url: hyper_sync.url,
                 api_token,
+                user_agent: config.user_agent.clone(),
             }),
             logger: bind(name),
-            warned_unauthorized: AtomicBool::new(false),
+            warned_unauthorized: Arc::new(AtomicBool::new(false)),
         });
     }
     if ecosystem == Ecosystem::Evm {
@@ -615,13 +718,13 @@ fn make_chain_sources(
                 bound_fields_json.clone(),
             )?;
             sources.push(Source {
-                client: SourceClient::EvmRpc(Box::new(client)),
+                client: Arc::new(SourceClient::EvmRpc(Box::new(client))),
                 source_for: rpc.source_for,
                 polling_interval: sync.polling_interval.unwrap_or(1_000),
                 height_subscription: rpc.ws.map(|url| HeightSubscriptionTarget::RpcWs { url }),
                 logger: bind(&name),
                 name,
-                warned_unauthorized: AtomicBool::new(false),
+                warned_unauthorized: Arc::new(AtomicBool::new(false)),
             });
         }
     }

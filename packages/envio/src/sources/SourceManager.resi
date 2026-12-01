@@ -16,7 +16,7 @@ type timing = {
   stalledPollingInterval?: int,
   reducedPollingInterval?: int,
   recoveryTimeout?: float,
-  getHeightRetryInterval?: (~retry: int) => int,
+  heightRetry?: HeightFeed.retrySchedule,
   heightPollTimeout?: int,
   // Every timer the manager and its height feeds arm, and every time they
   // read. A test passes one that only moves when the test advances it.
@@ -88,12 +88,6 @@ let executeQuery: (
   ~reorgableFrom: option<int>,
   ~isStale: unit => bool,
 ) => promise<option<Source.blockRangeFetchResponse>>
-
-let makeGetHeightRetryInterval: (
-  ~initialRetryInterval: int,
-  ~backoffMultiplicative: int,
-  ~maxRetryInterval: int,
-) => (~retry: int) => int
 
 let getBlockHashes: (t, ~blockNumbers: array<int>, ~isRealtime: bool) => promise<BufferPage.t>
 

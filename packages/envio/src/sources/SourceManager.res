@@ -18,7 +18,7 @@ type health =
   | Working
   | Recovering({failedAt: float})
   // `failedAt` is when it last failed a query it was asked as the last resort.
-  | Held({release: HeightFeed.subscription, failedAt: option<float>})
+  | Held({release: HeightFeed.waiter, failedAt: option<float>})
 
 type sourceState = {
   source: Source.t,
@@ -120,6 +120,8 @@ let getRequestStatSamples = (sourceManager: t): array<requestStatSample> => {
   let samples = []
   sourceManager.sourcesState->Array.forEach(sourceState => {
     let chainId = sourceState.source.chainId
+    // The height feed keeps the requests it made in Rust until asked.
+    sourceState->recordRequestStats(sourceState.feed->HeightFeed.takeRequestStats)
     sourceState.requestStats->Utils.Dict.forEachWithKey((agg, method) => {
       samples
       ->Array.push({
@@ -339,28 +341,13 @@ let getSourceRole = (~sourceFor: Source.sourceFor, ~isRealtime, ~hasRealtime) =>
   | (true, Fallback) => Some(Secondary)
   }
 
-let makeGetHeightRetryInterval = (
-  ~initialRetryInterval,
-  ~backoffMultiplicative,
-  ~maxRetryInterval,
-) => {
-  (~retry: int) => {
-    let backoff = if retry === 0 {
-      1
-    } else {
-      retry * backoffMultiplicative
-    }
-    Pervasives.min(initialRetryInterval * backoff, maxRetryInterval)
-  }
-}
-
 type timing = {
   newBlockStallTimeout?: int,
   newBlockStallTimeoutRealtime?: int,
   stalledPollingInterval?: int,
   reducedPollingInterval?: int,
   recoveryTimeout?: float,
-  getHeightRetryInterval?: (~retry: int) => int,
+  heightRetry?: HeightFeed.retrySchedule,
   heightPollTimeout?: int,
   clock?: Clock.t,
 }
@@ -372,15 +359,11 @@ let make = (~sources: array<Source.t>, ~logger: Logger.t, ~isRealtime, ~timing: 
   let stalledPollingInterval = timing.stalledPollingInterval->Option.getOr(5_000)
   let reducedPollingInterval = timing.reducedPollingInterval->Option.getOr(60_000)
   let recoveryTimeout = timing.recoveryTimeout->Option.getOr(60_000.0)
-  let getHeightRetryInterval = switch timing.getHeightRetryInterval {
-  | Some(getHeightRetryInterval) => getHeightRetryInterval
-  | None =>
-    makeGetHeightRetryInterval(
-      ~initialRetryInterval=1000,
-      ~backoffMultiplicative=2,
-      ~maxRetryInterval=60_000,
-    )
-  }
+  let heightRetry = timing.heightRetry->Option.getOr({
+    HeightFeed.initialMillis: 1000,
+    backoffMultiplicative: 2,
+    maxMillis: 60_000,
+  })
   let hasRealtime = sources->Array.some(s => s.sourceFor === Realtime)
   let initialActiveSource = switch sources->Array.find(source =>
     getSourceRole(~sourceFor=source.sourceFor, ~isRealtime, ~hasRealtime) === Some(Primary)
@@ -391,21 +374,17 @@ let make = (~sources: array<Source.t>, ~logger: Logger.t, ~isRealtime, ~timing: 
   }
   {
     sourcesState: sources->Array.map(source => {
-      let requestStats = Dict.make()
-      {
-        source,
-        feed: HeightFeed.make(
-          ~source,
-          ~logger,
-          ~recordRequestStats=stats => requestStats->recordStatsInto(stats),
-          ~getHeightRetryInterval,
-          ~pollTimeoutMillis=timing.heightPollTimeout->Option.getOr(60_000),
-          ~clock,
-        ),
-        disabled: false,
-        health: Working,
-        requestStats,
-      }
+      source,
+      feed: HeightFeed.make(
+        ~source,
+        ~logger,
+        ~retry=heightRetry,
+        ~pollTimeoutMillis=timing.heightPollTimeout->Option.getOr(60_000),
+        ~clock,
+      ),
+      disabled: false,
+      health: Working,
+      requestStats: Dict.make(),
     }),
     logger,
     activeSource: initialActiveSource,
@@ -503,7 +482,7 @@ let dispatch = async (
 // Stops the held source's height poll.
 let releaseHold = (sourceState: sourceState) =>
   switch sourceState.health {
-  | Held({release}) => release.unsubscribe()
+  | Held({release}) => release->HeightFeed.unsubscribe
   | Working | Recovering(_) => ()
   }
 
@@ -550,27 +529,28 @@ let highestKnownHeight = (sourceManager: t) =>
 // again.
 let holdUntilCaughtUp = (sourceManager: t, sourceState: sourceState) => {
   let rec hold = (~failedAt) => {
-    let subscription = sourceState.feed->HeightFeed.onHeightAbove(
-      ~knownHeight=sourceState.feed->HeightFeed.knownHeight,
-      ~interval=() => sourceManager.reducedPollingInterval,
-      ~pollsBehindStream=true,
-      ~onHeight=height =>
-        sourceState.health = if (
-          sourceManager->highestKnownHeight - height <= FetchState.headClientFilteringDistance
-        ) {
-          Working
-        } else {
-          // Still held, and still the failure it had: losing it would rank the
-          // source first in the last resort as if it had never failed.
-          hold(
-            ~failedAt=switch sourceState.health {
-            | Held({failedAt}) => failedAt
-            | Working | Recovering(_) => None
-            },
-          )
-        },
-    )
-    Held({release: subscription, failedAt})
+    let waiter =
+      sourceState.feed->HeightFeed.onHeightAbove(
+        ~knownHeight=sourceState.feed->HeightFeed.knownHeight,
+        ~intervalMillis=sourceManager.reducedPollingInterval,
+        ~pollsBehindStream=true,
+        ~onHeight=height =>
+          sourceState.health = if (
+            sourceManager->highestKnownHeight - height <= FetchState.headClientFilteringDistance
+          ) {
+            Working
+          } else {
+            // Still held, and still the failure it had: losing it would rank the
+            // source first in the last resort as if it had never failed.
+            hold(
+              ~failedAt=switch sourceState.health {
+              | Held({failedAt}) => failedAt
+              | Working | Recovering(_) => None
+              },
+            )
+          },
+      )
+    Held({release: waiter, failedAt})
   }
   // A query can fail on a source after another one benched it, and nothing
   // would ever stop the poll of a hold taken then.
@@ -936,13 +916,13 @@ let waitForNewBlock = (sourceManager: t, ~knownHeight, ~isRealtime, ~reducedPoll
   Promise.make((resolve, _reject) => {
     // Every waiter this wait holds, on primaries and on any fallback recruited
     // later, so a stall reaches all of them.
-    let watched: array<HeightFeed.subscription> = []
+    let watched: array<HeightFeed.waiter> = []
     let pokeTimeoutId = ref(None)
     let stallTimeoutId = ref(None)
 
     // Safe to repeat: unsubscribing twice removes a waiter that is already gone.
     let cleanup = () => {
-      watched->Array.forEach(subscription => subscription.unsubscribe())
+      watched->Array.forEach(HeightFeed.unsubscribe)
       watched->Utils.Array.clearInPlace
       sourceManager.clock->Clock.clearRef(pokeTimeoutId)
       sourceManager.clock->Clock.clearRef(stallTimeoutId)
@@ -984,9 +964,9 @@ let waitForNewBlock = (sourceManager: t, ~knownHeight, ~isRealtime, ~reducedPoll
       }
 
     // Registering can answer the wait on the spot, from a height the source
-    // already knew, so every site has to cope with the wait being over — either
-    // before it got here, or because of its own call. Handled once here rather
-    // than at each place that registers.
+    // already knew, so a source is only watched while the wait is still open. A
+    // waiter that answered as it registered is spent, and the cleanup that ran
+    // inside it leaves nothing for it to hold.
     let watch = (sourceState: sourceState, ~withStream) =>
       if !settled.contents {
         if withStream {
@@ -999,27 +979,18 @@ let waitForNewBlock = (sourceManager: t, ~knownHeight, ~isRealtime, ~reducedPoll
           // stall.
           sourceState.feed->HeightFeed.enableStream
         }
-        let subscription = sourceState.feed->HeightFeed.onHeightAbove(
+        let waiter = sourceState.feed->HeightFeed.onHeightAbove(
           ~knownHeight,
-          // Read per poll rather than captured, so a wait that goes on to stall
-          // slows its own polling down without anything having to restart it.
-          ~interval=() =>
-            if reducedPolling {
-              sourceManager.reducedPollingInterval
-            } else if stalled.contents {
-              sourceManager.stalledPollingInterval
-            } else {
-              sourceState.source.pollingInterval
-            },
+          ~intervalMillis=if reducedPolling {
+            sourceManager.reducedPollingInterval
+          } else if stalled.contents {
+            sourceManager.stalledPollingInterval
+          } else {
+            sourceState.source.pollingInterval
+          },
           ~onHeight=height => settle(sourceState, height),
         )
-        if settled.contents {
-          // This registration is what answered the wait, and the cleanup that ran
-          // inside it could not reach a subscription it had not returned yet.
-          subscription.unsubscribe()
-        } else {
-          watched->Array.push(subscription)->ignore
-        }
+        watched->Array.push(waiter)->ignore
       }
 
     mainSources->Array.forEach(sourceState => sourceState->watch(~withStream=isRealtime))
@@ -1039,12 +1010,7 @@ let waitForNewBlock = (sourceManager: t, ~knownHeight, ~isRealtime, ~reducedPoll
               () => {
                 pokeTimeoutId := None
                 if !settled.contents {
-                  watched->Array.forEach(subscription => subscription.distrustStream())
-                }
-
-                // Re-checked: distrusting can answer the wait, and a timer armed
-                // after the cleanup that follows is one nothing can ever clear.
-                if !settled.contents {
+                  watched->Array.forEach(HeightFeed.distrustStream)
                   armPokeTimeout()
                 }
               },
@@ -1065,6 +1031,13 @@ let waitForNewBlock = (sourceManager: t, ~knownHeight, ~isRealtime, ~reducedPoll
                 stallTimeoutId := None
                 if !settled.contents {
                   stalled := true
+
+                  // The sources already watching slow down from their next poll.
+                  if !reducedPolling {
+                    watched->Array.forEach(waiter =>
+                      waiter->HeightFeed.setInterval(sourceManager.stalledPollingInterval)
+                    )
+                  }
 
                   // Build fallback: non-disabled sources not in mainSources with a valid role, even ones failing or held
                   let fallbackSources = []
@@ -1107,9 +1080,7 @@ let waitForNewBlock = (sourceManager: t, ~knownHeight, ~isRealtime, ~reducedPoll
                   // — or it would sit silent behind that stream until the next
                   // spread poke. Distrusting a waiter that already does so is a
                   // no-op, so this reaches the new ones only.
-                  if !settled.contents {
-                    watched->Array.forEach(subscription => subscription.distrustStream())
-                  }
+                  watched->Array.forEach(HeightFeed.distrustStream)
                 }
               },
               stallTimeout,

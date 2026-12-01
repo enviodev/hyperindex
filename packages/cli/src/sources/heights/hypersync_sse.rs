@@ -1,0 +1,215 @@
+//! HyperSync's `/height/sse` stream: an `event: height` per block and an
+//! `event: ping` every five seconds.
+
+use futures_util::future::BoxFuture;
+use tokio::sync::mpsc;
+
+use super::stream::{DownReason, Ending, Transport, TransportEvent};
+
+/// The server pings every 5s, so 15s is a safe margin before treating the
+/// connection as dead.
+const STALE_TIMEOUT_MILLIS: u64 = 15_000;
+
+pub struct HyperSyncSse {
+    client: reqwest::Client,
+    url: String,
+    api_token: String,
+    user_agent: String,
+}
+
+impl HyperSyncSse {
+    pub fn new(url: String, api_token: String, user_agent: String) -> HyperSyncSse {
+        HyperSyncSse {
+            client: reqwest::Client::new(),
+            url,
+            api_token,
+            user_agent,
+        }
+    }
+}
+
+impl Transport for HyperSyncSse {
+    fn stale_timeout_millis(&self) -> u64 {
+        STALE_TIMEOUT_MILLIS
+    }
+
+    fn connect(&self, events: mpsc::UnboundedSender<TransportEvent>) -> BoxFuture<'static, Ending> {
+        let request = self
+            .client
+            .get(format!("{}/height/sse", self.url))
+            .bearer_auth(&self.api_token)
+            .header(reqwest::header::USER_AGENT, &self.user_agent)
+            .header(reqwest::header::ACCEPT, "text/event-stream");
+        Box::pin(async move {
+            let mut response = match request.send().await {
+                Ok(response) => response,
+                Err(error) => return (DownReason::TransportError, Some(format!("{error:#}"))),
+            };
+            let status = response.status();
+            if !status.is_success() {
+                let body = response.text().await.unwrap_or_default();
+                return (
+                    DownReason::Http(status.as_u16()),
+                    Some(format!("{status}: {body}")),
+                );
+            }
+            let _ = events.send(TransportEvent::Connected);
+            let mut parser = EventParser::default();
+            loop {
+                match response.chunk().await {
+                    Ok(Some(chunk)) => {
+                        for event in parser.feed(&chunk) {
+                            let _ = events.send(event);
+                        }
+                    }
+                    // The stream ended without an HTTP error, which is how a
+                    // load balancer rotating connections shows up.
+                    Ok(None) => return (DownReason::Closed, None),
+                    Err(error) => return (DownReason::TransportError, Some(format!("{error:#}"))),
+                }
+            }
+        })
+    }
+}
+
+/// The parts of the SSE wire format the height stream uses: `event:` and
+/// `data:` fields, dispatched on a blank line.
+#[derive(Default)]
+struct EventParser {
+    pending: Vec<u8>,
+    event: String,
+    data: Vec<String>,
+}
+
+impl EventParser {
+    fn feed(&mut self, bytes: &[u8]) -> Vec<TransportEvent> {
+        self.pending.extend_from_slice(bytes);
+        let mut events = Vec::new();
+        while let Some(end) = self.pending.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = self.pending.drain(..=end).collect();
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end_matches(['\n', '\r']);
+            if line.is_empty() {
+                events.extend(self.dispatch());
+                continue;
+            }
+            let (field, value) = line.split_once(':').unwrap_or((line, ""));
+            let value = value.strip_prefix(' ').unwrap_or(value);
+            match field {
+                "event" => self.event = value.to_string(),
+                "data" => self.data.push(value.to_string()),
+                _ => {}
+            }
+        }
+        events
+    }
+
+    fn dispatch(&mut self) -> Option<TransportEvent> {
+        let event = std::mem::take(&mut self.event);
+        let data = std::mem::take(&mut self.data).join("\n");
+        match event.as_str() {
+            "ping" => Some(TransportEvent::KeepAlive),
+            "height" => Some(match data.trim().parse() {
+                Ok(height) => TransportEvent::Height(height),
+                Err(_) => TransportEvent::Unreadable(data),
+            }),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    /// Serves `response` verbatim to one request and closes, returning the url
+    /// and the request it got.
+    async fn serve_once(response: &'static str) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let served = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = vec![0; 4096];
+            let read = socket.read(&mut request).await.unwrap();
+            socket.write_all(response.as_bytes()).await.unwrap();
+            socket.shutdown().await.unwrap();
+            String::from_utf8_lossy(&request[..read]).to_string()
+        });
+        (url, served)
+    }
+
+    async fn connect(url: String) -> (Vec<TransportEvent>, Ending) {
+        let transport =
+            HyperSyncSse::new(url, "test-token".to_string(), "hyperindex/test".to_string());
+        let (events, mut received) = mpsc::unbounded_channel();
+        let ending = transport.connect(events).await;
+        let mut reported = Vec::new();
+        while let Ok(event) = received.try_recv() {
+            reported.push(event);
+        }
+        (reported, ending)
+    }
+
+    #[tokio::test]
+    async fn reports_a_refusal_by_its_status_with_what_the_server_said() {
+        let (url, served) = serve_once(
+            "HTTP/1.1 401 Unauthorized\r\ncontent-length: 12\r\nconnection: close\r\n\r\nunauthorized",
+        )
+        .await;
+        let outcome = connect(url).await;
+        let request = served.await.unwrap();
+        assert_eq!(
+            (
+                outcome,
+                request.starts_with("GET /height/sse "),
+                request.contains("authorization: Bearer test-token"),
+                request.contains("user-agent: hyperindex/test"),
+            ),
+            (
+                (
+                    vec![],
+                    (
+                        DownReason::Http(401),
+                        Some("401 Unauthorized: unauthorized".to_string())
+                    )
+                ),
+                true,
+                true,
+                true
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn delivers_heights_and_reports_a_clean_end_as_closed() {
+        let (url, _served) = serve_once(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\nevent: height\ndata: 123\n\n",
+        )
+        .await;
+        assert_eq!(
+            connect(url).await,
+            (
+                vec![TransportEvent::Connected, TransportEvent::Height(123)],
+                (DownReason::Closed, None)
+            )
+        );
+    }
+
+    #[test]
+    fn reads_heights_and_pings_across_chunk_boundaries() {
+        let mut parser = EventParser::default();
+        let mut events = parser.feed(b"event: height\r\ndata: 12");
+        events.extend(parser.feed(b"3\r\n\r\nevent: ping\ndata:\n\nevent: height\ndata: 0x\n\n"));
+        events.extend(parser.feed(b": a comment\n\n"));
+        assert_eq!(
+            events,
+            vec![
+                TransportEvent::Height(123),
+                TransportEvent::KeepAlive,
+                TransportEvent::Unreadable("0x".to_string()),
+            ]
+        );
+    }
+}

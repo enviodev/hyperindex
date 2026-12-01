@@ -135,6 +135,8 @@ describe("PIN: multichain indexer enters the reorg threshold", () => {
       await chainA.expectNewHeightCalls(1)
       chainA.resolveGetHeightOrThrow(1001)
       await waitKnownHeight(indexer, ~chainId="100", ~height="1001")
+      // The wait that follows polls at once, like any new wait.
+      await chainA.expectNewHeightCalls(1)
 
       // Chain B now reaches its own pre-threshold head and produces a batch,
       // triggering the whole-indexer entry check.

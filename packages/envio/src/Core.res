@@ -5,6 +5,8 @@
 // NAPI encodes Rust `Option<T>` as `null | T` (never `undefined`), so the
 // tighter `Null.t` captures the exact boundary shape.
 type sourceCtor
+type heightFeedCtor
+type clockCtor
 type chainBufferCtor
 type pageCtor
 type storageCtor
@@ -43,6 +45,10 @@ type addon = {
   tsNotFoundCandidates: (string, Null.t<string>, string) => array<string>,
   @as("Source")
   source: sourceCtor,
+  @as("HeightFeed")
+  heightFeed: heightFeedCtor,
+  @as("Clock")
+  clock: clockCtor,
   @as("ChainBuffer")
   chainBuffer: chainBufferCtor,
   @as("Page")

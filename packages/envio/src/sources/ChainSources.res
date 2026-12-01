@@ -27,11 +27,6 @@ type config = {
 
 let userAgent = `hyperindex/${Utils.EnvioPackage.value.version}`
 
-@tag("kind")
-type heightSubscriptionTarget =
-  | HyperSyncSse({url: string, apiToken: string})
-  | RpcWs({url: string})
-
 type itemsQuery = {
   fromBlock: int,
   toBlock?: int,
@@ -71,7 +66,6 @@ type addonSource = {
   pollingInterval: int,
   poweredByHyperSync: bool,
   canReadBlockHashes: bool,
-  heightSubscription: Null.t<heightSubscriptionTarget>,
   getHeight: unit => promise<heightAnswer>,
   getItems: (itemsQuery, AddressSet.t, BufferPage.buffer) => promise<itemsAnswer>,
   getBlockHashes: array<int> => promise<blockHashesAnswer>,
@@ -143,20 +137,8 @@ let fromAddonSource = (
           },
       )
     : None,
-  createHeightSubscription: ?switch addonSource.heightSubscription->Null.toOption {
-  | Some(HyperSyncSse({url, apiToken})) =>
-    Some(
-      (~clock, ~onHeight, ~onStatus) =>
-        HyperSyncSSE.subscribe(~clock, ~hyperSyncUrl=url, ~apiToken, ~onHeight, ~onStatus),
-    )
-  | Some(RpcWs({url})) =>
-    Some(
-      (~clock, ~onHeight, ~onStatus) =>
-        EvmRpcWs.subscribe(~clock, ~wsUrl=url, ~onHeight, ~onStatus),
-    )
-  | None => None
-  },
   onReorg: () => addonSource.onReorg(),
+  native: addonSource->(Utils.magic: addonSource => Source.native),
 }
 
 let fromConfig = (

@@ -750,7 +750,7 @@ let run = async (
             state->Writing.schedule
             let idle = ref(0)
             let still = ref(0)
-            let events = ref(clock.events)
+            let events = ref(clock->VirtualClock.activity)
             // A write or storage call in flight gets a far longer quiet spell
             // before it counts as held: a real one on a loaded runner can
             // outlast the short one, and returning mid-flight would let the next
@@ -763,13 +763,17 @@ let run = async (
                 ? 500
                 : 50
             while idle.contents < 5 && still.contents < quietLimit() {
-              idle := if isQuiet() {
+              // Rust work on the clock is the indexer still moving, the same as
+              // JavaScript work is.
+              let busy = clock->VirtualClock.isBusy
+              idle := if isQuiet() && !busy {
                   idle.contents + 1
                 } else {
                   0
                 }
-              still := (clock.events === events.contents ? still.contents + 1 : 0)
-              events := clock.events
+              let activity = clock->VirtualClock.activity
+              still := (activity === events.contents && !busy ? still.contents + 1 : 0)
+              events := activity
               await Utils.delay(0)
             }
           }

@@ -15,26 +15,161 @@
 
 use std::{
     future::Future,
+    hash::{BuildHasher, Hasher},
     pin::Pin,
-    sync::{Arc, Mutex, MutexGuard},
-    task::{Context, Poll, Waker},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex, MutexGuard, OnceLock,
+    },
+    task::{Context, Poll, Wake, Waker},
+    time::{Duration, Instant},
 };
 
 use napi_derive::napi;
 
-// The Rust side of the queue has no caller outside the tests until the first
-// source code that sleeps moves here; it is built now so that code lands on the
-// same timeline as the ReScript timers rather than on tokio's.
-#[cfg_attr(not(test), allow(dead_code))]
 pub type Sleep = Pin<Box<dyn Future<Output = ()> + Send>>;
+pub type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 pub trait Clock: Send + Sync {
     fn now_ms(&self) -> f64;
     /// `label` names the timer in a virtual clock's timeline.
-    #[cfg_attr(not(test), allow(dead_code))]
     fn sleep(&self, label: &str, millis: u64) -> Sleep;
     /// Uniform in `[0, 1)`.
     fn random(&self) -> f64;
+    /// Runs `task` on the runtime. A virtual clock counts it as busy whenever
+    /// it is runnable, so a test settling between timers waits for it.
+    fn spawn(&self, task: Task);
+    /// Held while work this clock's caller started runs where no task of its
+    /// own can show it: a call queued to JavaScript, until JavaScript ran it.
+    fn busy(&self) -> Busy;
+}
+
+/// See [`Clock::busy`]. Inert on the system clock.
+pub struct Busy(Option<Arc<AtomicUsize>>);
+
+impl Busy {
+    fn on(counter: &Arc<AtomicUsize>) -> Busy {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Busy(Some(counter.clone()))
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        if let Some(counter) = &self.0 {
+            counter.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+/// On the runtime the caller is already in, else on the addon's, which is
+/// where a call from JavaScript lands.
+fn spawn_on_runtime(task: Task) {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => drop(handle.spawn(task)),
+        Err(_) => drop(napi::bindgen_prelude::spawn(task)),
+    }
+}
+
+/// Real time, for production. Monotonic, like the ReScript `Clock.real`: every
+/// reading is only compared with another.
+pub struct SystemClock {
+    random_state: Mutex<u32>,
+}
+
+impl SystemClock {
+    pub fn new() -> Self {
+        // A fresh hasher key is the standard library's own entropy.
+        let seed = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish() as u32;
+        SystemClock {
+            random_state: Mutex::new(seed),
+        }
+    }
+}
+
+fn process_start() -> Instant {
+    static START: OnceLock<Instant> = OnceLock::new();
+    *START.get_or_init(Instant::now)
+}
+
+impl Clock for SystemClock {
+    fn now_ms(&self) -> f64 {
+        process_start().elapsed().as_secs_f64() * 1000.
+    }
+
+    // The one place real time is slept on: everything else sleeps on a Clock.
+    #[allow(clippy::disallowed_methods)]
+    fn sleep(&self, _label: &str, millis: u64) -> Sleep {
+        // Due from now, but built where it is polled: a timer armed from the
+        // JavaScript thread has no tokio runtime to build it on.
+        let deadline = Instant::now() + Duration::from_millis(millis);
+        Box::pin(
+            async move { tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await },
+        )
+    }
+
+    fn random(&self) -> f64 {
+        let mut state = self
+            .random_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        mulberry32(&mut state)
+    }
+
+    fn spawn(&self, task: Task) {
+        spawn_on_runtime(task);
+    }
+
+    fn busy(&self) -> Busy {
+        Busy(None)
+    }
+}
+
+/// The clock a JavaScript caller hands to Rust: real time, or a test's
+/// virtual clock. Every reading of time on either side comes from one of
+/// these, so both sides share one timeline.
+#[napi(js_name = "Clock")]
+pub struct ClockHandle {
+    clock: Arc<dyn Clock>,
+}
+
+#[napi]
+impl ClockHandle {
+    /// The process's one real clock.
+    #[napi(factory)]
+    pub fn real() -> ClockHandle {
+        static REAL: OnceLock<Arc<SystemClock>> = OnceLock::new();
+        ClockHandle {
+            clock: REAL.get_or_init(|| Arc::new(SystemClock::new())).clone(),
+        }
+    }
+
+    /// Monotonic milliseconds.
+    #[napi]
+    pub fn now(&self) -> f64 {
+        self.clock.now_ms()
+    }
+
+    /// Uniform in `[0, 1)`.
+    #[napi]
+    pub fn random(&self) -> f64 {
+        self.clock.random()
+    }
+}
+
+impl ClockHandle {
+    pub fn clock(&self) -> Arc<dyn Clock> {
+        self.clock.clone()
+    }
+}
+
+/// Half the delay fixed, half spread across it, as `Clock.jitter` does. Every
+/// indexer pointed at one provider loses its stream in the same instant, and
+/// putting them all back on one schedule is how a blip becomes a stampede.
+pub fn jitter(clock: &dyn Clock, delay: u64) -> u64 {
+    delay / 2 + (clock.random() * (delay / 2) as f64) as u64
 }
 
 /// mulberry32: small, and the same sequence on every platform, so a seed means
@@ -51,7 +186,6 @@ enum Owner {
     /// Armed from ReScript, which runs the callback once `fire_next` names it.
     Js,
     /// A Rust `sleep`, woken in place when it fires.
-    #[cfg_attr(not(test), allow(dead_code))]
     Rust(Option<Waker>),
 }
 
@@ -70,6 +204,9 @@ struct State {
     seed: u32,
     random_state: u32,
     timeline: Vec<String>,
+    /// Every record ever made, so a test can tell a run still doing things
+    /// from one gone quiet, past the timeline's tail.
+    activity: u32,
 }
 
 fn format_ms(ms: f64) -> String {
@@ -80,6 +217,7 @@ impl State {
     fn record(&mut self, event: String) {
         let line = format!("t={} {event}", format_ms(self.now));
         self.timeline.push(line);
+        self.activity = self.activity.wrapping_add(1);
     }
 
     fn arm(&mut self, label: &str, millis: f64, owner: Owner) -> u32 {
@@ -122,6 +260,8 @@ const TIMELINE_TAIL: usize = 40;
 #[derive(Clone)]
 pub struct VirtualClock {
     state: Arc<Mutex<State>>,
+    /// Spawned tasks that are runnable, plus [`Busy`] guards held.
+    busy: Arc<AtomicUsize>,
 }
 
 impl VirtualClock {
@@ -134,7 +274,9 @@ impl VirtualClock {
                 seed,
                 random_state: seed,
                 timeline: Vec::new(),
+                activity: 0,
             })),
+            busy: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -190,6 +332,14 @@ impl VirtualClock {
 
     pub fn note(&self, event: String) {
         self.state().record(event);
+    }
+
+    pub fn activity(&self) -> u32 {
+        self.state().activity
+    }
+
+    pub fn busy_count(&self) -> u32 {
+        self.busy.load(Ordering::SeqCst) as u32
     }
 
     pub fn describe(&self) -> String {
@@ -263,9 +413,83 @@ impl Clock for VirtualClock {
     fn random(&self) -> f64 {
         mulberry32(&mut self.state().random_state)
     }
+
+    fn spawn(&self, task: Task) {
+        let state = Arc::new(TrackedState {
+            scheduled: AtomicBool::new(true),
+            busy: self.busy.clone(),
+        });
+        self.busy.fetch_add(1, Ordering::SeqCst);
+        spawn_on_runtime(Box::pin(Tracked { task, state }));
+    }
+
+    fn busy(&self) -> Busy {
+        Busy::on(&self.busy)
+    }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+/// A task a virtual clock counts as busy from the moment it is woken until the
+/// poll that wake asked for has run.
+struct Tracked {
+    task: Task,
+    state: Arc<TrackedState>,
+}
+
+struct TrackedState {
+    scheduled: AtomicBool,
+    busy: Arc<AtomicUsize>,
+}
+
+impl TrackedState {
+    fn unschedule(&self) {
+        if self.scheduled.swap(false, Ordering::SeqCst) {
+            self.busy.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+struct TrackingWaker {
+    state: Arc<TrackedState>,
+    inner: Waker,
+}
+
+impl Wake for TrackingWaker {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        if !self.state.scheduled.swap(true, Ordering::SeqCst) {
+            self.state.busy.fetch_add(1, Ordering::SeqCst);
+        }
+        self.inner.wake_by_ref();
+    }
+}
+
+impl Future for Tracked {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        // Taken before polling, so a wake during the poll counts again.
+        let was_scheduled = self.state.scheduled.swap(false, Ordering::SeqCst);
+        let waker = Waker::from(Arc::new(TrackingWaker {
+            state: self.state.clone(),
+            inner: cx.waker().clone(),
+        }));
+        let result = self.task.as_mut().poll(&mut Context::from_waker(&waker));
+        if was_scheduled {
+            self.state.busy.fetch_sub(1, Ordering::SeqCst);
+        }
+        result
+    }
+}
+
+impl Drop for Tracked {
+    fn drop(&mut self) {
+        self.state.unschedule();
+    }
+}
+
 struct VirtualSleep {
     clock: VirtualClock,
     id: u32,
@@ -360,6 +584,30 @@ impl VirtualClockHandle {
     pub fn describe(&self) -> String {
         self.clock.describe()
     }
+
+    /// Grows with every timer armed, cleared or fired and every note.
+    #[napi]
+    pub fn activity(&self) -> u32 {
+        self.clock.activity()
+    }
+
+    /// Rust work the clock can see running or queued to JavaScript. A test
+    /// settles only once this is zero.
+    #[napi]
+    pub fn busy(&self) -> u32 {
+        self.clock.busy_count()
+    }
+}
+
+#[napi]
+impl VirtualClockHandle {
+    /// This clock as the runtime takes one.
+    #[napi]
+    pub fn as_clock(&self) -> ClockHandle {
+        ClockHandle {
+            clock: Arc::new(self.clock.clone()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -446,6 +694,17 @@ mod tests {
             (clock.now_ms(), fire_all(&clock, 0.)),
             (0., Vec::<String>::new())
         );
+    }
+
+    #[test]
+    fn arms_a_real_sleep_outside_any_runtime_and_runs_it_on_one() {
+        // The JavaScript thread has no tokio runtime, and it arms timers.
+        let sleep = SystemClock::new().sleep("from javascript", 1);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(sleep);
     }
 
     #[test]

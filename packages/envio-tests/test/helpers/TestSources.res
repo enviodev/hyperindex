@@ -57,3 +57,25 @@ let rpc = (
     ~chainBuffer,
     ~logger,
   )
+
+// A source's height feed on real time with its stream open and nobody waiting,
+// so what it learns comes from the stream, bar the one request a connect makes
+// to catch up.
+let streamHeights = (source: Source.t) => {
+  let feed = HeightFeed.make(
+    ~source,
+    ~logger=Logger.makeInMemory(),
+    ~retry={initialMillis: 1_000, backoffMultiplicative: 2, maxMillis: 60_000},
+    ~pollTimeoutMillis=60_000,
+    ~clock=Clock.real,
+  )
+  feed->HeightFeed.enableStream
+  feed
+}
+
+// Heights the feed's stream delivered that moved its height.
+let pushedHeights = (feed: HeightFeed.t) =>
+  feed
+  ->HeightFeed.takeRequestStats
+  ->Array.filter(({method}) => method === "heightPush")
+  ->Array.length

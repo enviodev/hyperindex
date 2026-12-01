@@ -11,7 +11,8 @@ imports from a layer above it.
 | Layer | Rust (`cli/src/`) | ReScript (`envio/src/`) |
 | --- | --- | --- |
 | Loop and planning | | `run/IndexerLoop`, `run/ChainState`, `fetching/ChainFetching`, `fetching/FetchState` |
-| Source control: which source, retries, heights | | `sources/SourceManager`, `sources/heights/` (`HeightFeed`, `HeightStream`, `HyperSyncSSE`, `EvmRpcWs`) |
+| Source control: which source, retries | | `sources/SourceManager` |
+| Heights: polled, or pushed by a stream | `sources/heights/` (`feed`, `stream`, `hypersync_sse`, `rpc_ws`, napi in `js`) | `sources/HeightFeed` (binding) |
 | Source contract | `sources/failure.rs`, `sources/source.rs` | `sources/Source`, `sources/ChainSources`, `sources/SimulateSource` |
 | Clients | `sources/evm_hypersync/`, `sources/evm_rpc/`, `sources/fuel_hypersync/`, `sources/svm_hypersync/` | |
 | Chain data | `chain_buffer/` (`tables/`, `matching/`, `selection/`, `decode/`), `address_store/` | `chainBuffer/` (`ChainBuffer`, `BufferPage`, `ChainRegistrations`, `AddressStore`) |
@@ -45,6 +46,31 @@ An exception escaping a source is a bug, and stops the indexer.
 
 Clients never retry or sleep themselves: every wait runs on SourceManager's
 clock, which tests move by hand.
+
+## Heights
+
+Each source has a height feed (`cli/src/sources/heights/feed.rs`): it answers
+waits for a height above a known one, polls the source while nothing covers it,
+and keeps the source's height stream (HyperSync SSE or an RPC's `ws`
+`newHeads`) connected through `stream.rs` once a realtime wait asks for one.
+A production source's polls and streams never leave Rust.
+
+The napi boundary is the `HeightFeed` class and its waiters. Everything the
+feed asks of JavaScript goes through one `dispatch` function per feed: answer a
+wait, ask a source implemented in JavaScript for its height, open or close that
+source's stream. A call from JavaScript passes `dispatch`, and what it sets off
+is dispatched before it returns, so JavaScript sees the same order it did when
+the feed was ReScript. What the feed sets off on a Rust thread reaches
+`dispatch` on a later turn, and the feed decides whether polling is still owed
+only once JavaScript has had the answer.
+
+## Time
+
+Time is Rust's (`cli/src/clock.rs`). ReScript's `Clock.t` carries the Rust
+clock it reads from, `Clock.real` included, and hands it to Rust code that
+sleeps. In a test the clock is virtual: one queue holds the timers both sides
+arm, and the test's settle loop waits while Rust work on the clock is runnable
+or a call it made to JavaScript hasn't run (`VirtualClock.busy`).
 
 ## Configuration
 

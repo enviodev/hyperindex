@@ -350,29 +350,23 @@ describe("SvmHyperSyncSource height subscription", () => {
       },
     )
 
-    let source = makeSource(~url, ~apiToken=Some(MockHyperSyncServer.apiToken))
-    let statuses = []
-    let heights = []
-    let unsubscribe = (source.createHeightSubscription->Option.getOrThrow)(
-      ~clock=Clock.real,
-      ~onHeight=height => heights->Array.push(height)->ignore,
-      ~onStatus=status =>
-        statuses
-        ->Array.push(
-          switch status {
-          | Live => "live"
-          | Down({reason}) => `down:${reason->Source.downReasonLabel}`
-          },
-        )
-        ->ignore,
+    // The server answers every request with the stream, so the request a
+    // connect makes to catch up fails, and only the stream moves the height.
+    let feed =
+      makeSource(~url, ~apiToken=Some(MockHyperSyncServer.apiToken))->TestSources.streamHeights
+    await Scenario.waitUntil(
+      () => feed->HeightFeed.knownHeight === 445073335,
+      ~message="the SVM height stream",
     )
-
-    await Scenario.waitUntil(() => heights->Array.length === 2, ~message="the SVM height stream")
-    unsubscribe()
+    let observed = (feed->HeightFeed.sample, feed->TestSources.pushedHeights)
+    feed->HeightFeed.stop
     server->MockRpcServer.closeAllConnections
     await Promise.make((resolve, _reject) => server->MockRpcServer.close(() => resolve()))
 
-    t.expect((statuses, heights)).toStrictEqual((["live"], [445073332, 445073335]))
+    t.expect(observed).toStrictEqual((
+      Some({HeightFeed.connectCount: 1, disconnectsByReason: []}),
+      2,
+    ))
   })
 })
 

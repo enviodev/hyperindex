@@ -7,6 +7,13 @@ let streaming: array<MockSource.method> = [
   #createHeightSubscription,
 ]
 
+// A failing height poll retried after the same wait every time.
+let retryEvery = (millis): HeightFeed.retrySchedule => {
+  initialMillis: millis,
+  backoffMultiplicative: 1,
+  maxMillis: millis,
+}
+
 let upTo = toBlock => MockSource.Respond({items: [], latestFetchedBlockNumber: toBlock})
 
 // Answers the query a new head starts, which puts the chain back to waiting.
