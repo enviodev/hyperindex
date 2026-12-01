@@ -228,8 +228,6 @@ struct State {
     poll_retry: u64,
     connects: u32,
     disconnects: BTreeMap<String, u32>,
-    /// A stopped feed never subscribes again.
-    stopped: bool,
     /// Whether an operator has been told once about a stream condition that
     /// never heals on its own.
     unreadable_warned: bool,
@@ -389,7 +387,6 @@ impl Feed {
                 poll_retry: 0,
                 connects: 0,
                 disconnects: BTreeMap::new(),
-                stopped: false,
                 unreadable_warned: false,
                 subscribe_rejected_warned: false,
                 request_totals: BTreeMap::new(),
@@ -818,7 +815,7 @@ impl Feed {
     /// same source and both reach this.
     pub(crate) fn enable_stream(&self) {
         self.change(|state, _| {
-            if state.stopped || state.stream_open || !self.source.can_stream() {
+            if state.stream_open || !self.source.can_stream() {
                 return;
             }
             // Before connecting, so a transport that fails at once reports
@@ -834,13 +831,13 @@ impl Feed {
         });
     }
 
-    /// Benches the source's stream for good. Counted as a disconnect like any
-    /// other, so the source doesn't report one more connect than disconnects
-    /// for the rest of the process. Whoever is still waiting keeps being
-    /// polled for: the source can still answer a height poll.
+    /// Closes the stream of a source its manager has benched, and so never
+    /// asks for a stream again. Counted as a disconnect like any other, so the
+    /// source doesn't report one more connect than disconnects for the rest of
+    /// the process. Whoever is still waiting keeps being polled for: the
+    /// source can still answer a height poll.
     pub(crate) fn stop(&self) {
         let handle = self.change(|state, _| {
-            state.stopped = true;
             if std::mem::take(&mut state.stream_open) {
                 self.mark_stream_down(state, DownReason::Unsubscribed);
             }

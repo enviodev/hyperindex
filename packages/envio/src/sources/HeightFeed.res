@@ -236,8 +236,8 @@ let recordHeight = (feed: t, height) => feed.native->nativeRecordHeight(height, 
 // realtime. Idempotent.
 let enableStream = (feed: t) => feed.native->nativeEnableStream(feed.dispatch)
 
-// Benches the source's stream for good. Whoever is still waiting keeps being
-// polled for.
+// Closes the stream of a benched source, which is never asked for one again.
+// Whoever is still waiting keeps being polled for.
 let stop = (feed: t) => feed.native->nativeStop(feed.dispatch)
 
 type waiter = {id: int, native: nativeWaiter, dispatch: call => unit}
