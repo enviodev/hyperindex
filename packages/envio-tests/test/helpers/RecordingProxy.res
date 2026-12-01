@@ -18,13 +18,15 @@ let start: (int, string) => promise<t> = %raw(`async function (port, upstream) {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks);
-    // Recorded on arrival, so the list keeps the order the source sent in.
-    const query = req.method === "POST" && body.length > 0 ? JSON.parse(body.toString()) : undefined;
-    if (query !== undefined) queries.push(query);
-    const dropQuery = () => {
-      const index = queries.indexOf(query);
-      if (index !== -1) queries.splice(index, 1);
-    };
+    if (req.method === "POST" && body.length > 0) {
+      // Recorded on arrival, so the list keeps the order the source sent in.
+      const query = JSON.parse(body.toString());
+      queries.push(query);
+      res.on("close", () => {
+        const answered = res.writableFinished && res.statusCode >= 200 && res.statusCode < 300;
+        if (!answered) queries.splice(queries.indexOf(query), 1);
+      });
+    }
     const headers = { ...req.headers };
     // fetch would otherwise decode a compressed answer behind the client's back.
     for (const name of ["host", "content-length", "accept-encoding", "connection"]) delete headers[name];
@@ -40,15 +42,9 @@ let start: (int, string) => promise<t> = %raw(`async function (port, upstream) {
           answerHeaders[name] = value;
         }
       });
-      const answerBody = Buffer.from(await answer.arrayBuffer());
-      if (!answer.ok || res.destroyed) dropQuery();
-      res.on("close", () => {
-        if (!res.writableFinished) dropQuery();
-      });
       res.writeHead(answer.status, answerHeaders);
-      res.end(answerBody);
+      res.end(Buffer.from(await answer.arrayBuffer()));
     } catch (error) {
-      dropQuery();
       res.writeHead(502);
       res.end(String(error));
     }

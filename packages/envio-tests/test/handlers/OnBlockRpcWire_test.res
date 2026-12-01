@@ -74,25 +74,9 @@ describe("onBlock over RPC", () => {
 `,
 )
 
-// Calls go out concurrently, so they are compared as a sorted list of what
-// each asked for.
 Vitest.it("reads only the handlers' blocks, never the logs", t => {
-  let asked = mock().requests->Array.map(body => {
-    let request = body->JSON.parseOrThrow->JSON.Decode.object->Option.getOrThrow
-    let method = request->Dict.getUnsafe("method")->JSON.Decode.string->Option.getOrThrow
-    switch request->Dict.getUnsafe("params")->JSON.Decode.array->Option.flatMap(Array.get(_, 0)) {
-    | Some(JSON.String(_) as block) => `${method} ${block->RpcE2eChain.hexParam->Int.toString}`
-    | _ => method
-    }
-  })
-  t.expect(asked->Array.toSorted(String.compare)).toEqual([
-    "eth_getBlockByNumber 100",
-    "eth_getBlockByNumber 120",
-    "eth_getBlockByNumber 140",
-    "eth_getBlockByNumber 150",
-    "eth_getBlockByNumber 153",
-    "eth_getBlockByNumber 156",
-    "eth_getBlockByNumber 159",
-    "eth_getBlockByNumber 160",
-  ])
+  t.expect((mock()->RpcE2eChain.callSummary, mock()->RpcE2eChain.distinctBlocksRead)).toEqual((
+    Array.make(~length=8, "eth_getBlockByNumber"),
+    [100, 120, 140, 150, 153, 156, 159, 160],
+  ))
 })
