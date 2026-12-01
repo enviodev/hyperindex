@@ -57,6 +57,14 @@ fn predicate(entity: &Entity, conditions: &[IndexCondition]) -> Option<String> {
                 IndexOperator::In => {
                     return Some(format!("\"{column}\" IN ({})", values.join(", ")))
                 }
+                IndexOperator::IsNull => {
+                    let test = match condition.values.as_slice() {
+                        [IndexLiteral::Boolean(true)] => "IS NULL",
+                        [IndexLiteral::Boolean(false)] => "IS NOT NULL",
+                        _ => return None,
+                    };
+                    return Some(format!("\"{column}\" {test}"));
+                }
             };
             Some(format!("\"{column}\" {comparison} {}", values.join(", ")))
         })
@@ -531,6 +539,48 @@ type Safe {{
                     "Tx(id) where \"nonce\" > 340282366920938463463374607431768211455 AND \
                      \"note\" = 'it''s' AND \"safe_id\" = '0xabc' using btree"
                         .to_string(),
+                ],
+            )
+        );
+    }
+
+    /// `_is_null` asks whether a column is set rather than comparing it, so it
+    /// takes a column of any type, the ones no other operator can compare
+    /// included.
+    #[test]
+    fn a_where_restricts_an_index_to_the_rows_a_column_is_set_or_unset_on() {
+        let yaml = "name: entity-index-is-null\nchains:\n  - id: 1\n    start_block: 0\n";
+        let with = |index: &str| {
+            described(
+                yaml,
+                &format!(
+                    "type Tx {index} {{
+  id: ID!
+  nonce: BigInt!
+  executedAt: Timestamp
+  executor: Safe
+  payload: Json
+}}
+type Safe {{
+  id: ID!
+}}"
+                ),
+            )
+        };
+        assert_eq!(
+            (
+                with("@index(fields: [\"nonce\"], where: { executedAt: { _is_null: false } })"),
+                with(
+                    "@index(fields: [\"nonce\"], where: { payload: { _is_null: true }, executor: \
+                     { _is_null: false, _eq: \"0xabc\" } })"
+                ),
+            ),
+            (
+                vec!["Tx(nonce) where \"executedAt\" IS NOT NULL using btree".to_string()],
+                vec![
+                    "Tx(nonce) where \"executor_id\" = '0xabc' AND \"executor_id\" IS NOT NULL \
+                     AND \"payload\" IS NULL using btree"
+                        .to_string()
                 ],
             )
         );

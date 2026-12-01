@@ -880,9 +880,43 @@ fn resolve_filter(
         .into_iter()
         .map(|written| {
             let resolved = resolver.resolve(INDEX_DIRECTIVE, &written.field)?;
-            let kind = LiteralKind::of(resolver, &resolved)?;
             let name = resolved.column.field_name();
             let operator = written.operator.name();
+            if written.operator == IndexOperator::IsNull {
+                // A column of any type is null or not, so this is the one
+                // operator that never looks at the column's type.
+                let is_nullable = resolved
+                    .field
+                    .is_some_and(|field| field.field_type.is_optional());
+                if !is_nullable {
+                    return Err(directive_error(
+                        resolver.entity,
+                        INDEX_DIRECTIVE,
+                        &format!("`{name}` is required, so it is never null"),
+                        &format!("Drop `_is_null` on it, or make `{name}` optional."),
+                    ));
+                }
+                let values = match written.values.as_slice() {
+                    [Value::Boolean(is_null)] => vec![IndexLiteral::Boolean(*is_null)],
+                    _ => {
+                        return Err(directive_error(
+                            resolver.entity,
+                            INDEX_DIRECTIVE,
+                            &format!("`_is_null` on `{name}` takes `true` or `false`"),
+                            &format!(
+                                "Use `{name}: {{ _is_null: false }}` to index the rows where it \
+                                 is set."
+                            ),
+                        ))
+                    }
+                };
+                return Ok(IndexCondition {
+                    column: resolved.column,
+                    operator: written.operator,
+                    values,
+                });
+            }
+            let kind = LiteralKind::of(resolver, &resolved)?;
             if matches!(kind, LiteralKind::Boolean) && written.operator != IndexOperator::Eq {
                 return Err(directive_error(
                     resolver.entity,
@@ -1640,6 +1674,9 @@ impl Entity {
             .iter()
             .flat_map(|index| &index.filter)
         {
+            if condition.operator == IndexOperator::IsNull {
+                continue;
+            }
             let name = condition.column.field_name();
             let Some(GqlScalar::Custom(type_name)) = self
                 .get_field(name)
@@ -2432,10 +2469,21 @@ pub enum IndexOperator {
     Lte,
     #[serde(rename = "_in")]
     In,
+    /// Takes `true` or `false` rather than a value of the column's type.
+    #[serde(rename = "_is_null")]
+    IsNull,
 }
 
 impl IndexOperator {
-    const ALL: [Self; 6] = [Self::Eq, Self::Gt, Self::Gte, Self::Lt, Self::Lte, Self::In];
+    const ALL: [Self; 7] = [
+        Self::Eq,
+        Self::Gt,
+        Self::Gte,
+        Self::Lt,
+        Self::Lte,
+        Self::In,
+        Self::IsNull,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -2445,6 +2493,7 @@ impl IndexOperator {
             Self::Lt => "_lt",
             Self::Lte => "_lte",
             Self::In => "_in",
+            Self::IsNull => "_is_null",
         }
     }
 

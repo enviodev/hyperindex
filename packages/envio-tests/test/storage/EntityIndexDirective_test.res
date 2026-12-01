@@ -268,6 +268,32 @@ describe("@index(where:)", () => {
   })
 })
 
+describe("@index(where: { _is_null })", () => {
+  it("Reaches the config as a condition on a column of a type nothing else compares", t => {
+    let config = parse(
+      partialSchemaWith(`@index(fields: ["nonce"], where: { executedAt: { _is_null: false } })`),
+    )
+    let entities = (
+      config.envioInfo->(Utils.magic: JSON.t => {"entities": array<{..}>})
+    )["entities"]
+    t.expect(
+      entities
+      ->Array.filter(entity => entity["name"] === "Tx")
+      ->Array.map(entity => entity["partialIndices"]),
+    ).toEqual([
+      [
+        {
+          "fields": [{"fieldName": "nonce", "direction": "Asc"}],
+          "include": [],
+          "where": [
+            {"fieldName": "executedAt", "operator": "_is_null", "values": [{"boolean": false}]},
+          ],
+        },
+      ],
+    ])
+  })
+})
+
 describe("@index(where:) rejections", () => {
   it("Names the columns available when a compared field doesn't exist", t => {
     t.expect(
@@ -305,7 +331,21 @@ describe("@index(where:) rejections", () => {
   it("Names the operators a where takes", t => {
     t.expect(
       partialError(`@index(fields: ["nonce"], where: { blockNumber: { _neq: 1 } })`),
-    ).toBe(`schema.graphql:7:9: Invalid \`@index\` on \`Tx\`: \`_neq\` is not an operator a \`where\` takes. Use one of \`_eq\`, \`_gt\`, \`_gte\`, \`_lt\`, \`_lte\`, \`_in\`.`)
+    ).toBe(`schema.graphql:7:9: Invalid \`@index\` on \`Tx\`: \`_neq\` is not an operator a \`where\` takes. Use one of \`_eq\`, \`_gt\`, \`_gte\`, \`_lt\`, \`_lte\`, \`_in\`, \`_is_null\`.`)
+  })
+
+  it("Rejects _is_null on a field that is never null", t => {
+    t.expect(
+      partialError(`@index(fields: ["nonce"], where: { blockNumber: { _is_null: false } })`),
+    ).toBe(`schema.graphql:7:9: Invalid \`@index\` on \`Tx\`: \`blockNumber\` is required, so it is never null.
+  Drop \`_is_null\` on it, or make \`blockNumber\` optional.`)
+  })
+
+  it("Rejects _is_null given anything but true or false", t => {
+    t.expect(
+      partialError(`@index(fields: ["nonce"], where: { executedAt: { _is_null: "no" } })`),
+    ).toBe(`schema.graphql:7:9: Invalid \`@index\` on \`Tx\`: \`_is_null\` on \`executedAt\` takes \`true\` or \`false\`.
+  Use \`executedAt: { _is_null: false }\` to index the rows where it is set.`)
   })
 
   it("Rejects a value of another type than the column", t => {

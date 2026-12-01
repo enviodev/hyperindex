@@ -117,7 +117,7 @@ type Trade @index(fields: ["poolId"], where: { isSettled: { _eq: false }, volume
 ```
 
 - Fields default to ASC; use `["field", "DESC"]` for descending
-- `where` takes the `getWhere` operators (`_eq`, `_gt`, `_gte`, `_lt`, `_lte`, `_in`) on Boolean, Int, Float, BigInt, BigDecimal, String, ID, enum and entity fields (compared by id); a Boolean takes only `_eq`. A BigInt or BigDecimal too large for a GraphQL number is written as a string of its digits. It is Postgres-only, combines with `include`, and never serves a `getWhere`: that needs an index over every row
+- `where` takes the `getWhere` operators (`_eq`, `_gt`, `_gte`, `_lt`, `_lte`, `_in`) on Boolean, Int, Float, BigInt, BigDecimal, String, ID, enum and entity fields (compared by id); a Boolean takes only `_eq`. A BigInt or BigDecimal too large for a GraphQL number is written as a string of its digits. `_is_null: true` / `_is_null: false` restricts it to the rows where an optional field of any type is unset or set, e.g. `where: { settledAt: { _is_null: false } }`. It is Postgres-only, combines with `include`, and never serves a `getWhere`: that needs an index over every row
 - `include` takes plain field names (no direction), works with one or more key `fields`, and is Postgres-only. Keep included columns small: they are copied into the index, and an index entry is limited to about 2.7 kB
 - IDs and `@derivedFrom` fields are automatically indexed
 - Any non-derived field is queryable via `context.Entity.getWhere()`. Indexes are never created up front: `@index` fields are built together when the backfill finishes, before the indexer reports ready, and any field — marked or not — is indexed on the spot if a `getWhere` needs it earlier, pausing indexing while it builds

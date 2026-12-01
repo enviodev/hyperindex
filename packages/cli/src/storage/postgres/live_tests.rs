@@ -1072,9 +1072,9 @@ async fn a_partial_index_is_built_from_its_declaration_and_recognised_afterwards
              CREATE TYPE {schema}.\"Status\" AS ENUM ('Pending', 'Executed'); \
              CREATE TABLE {schema}.\"Tx\" (id text PRIMARY KEY, safe_id text, nonce numeric, \
              \"blockNumber\" int, fee numeric, ratio double precision, \"isExecuted\" boolean, \
-             status {schema}.\"Status\", note text); \
+             status {schema}.\"Status\", note text, \"executedAt\" timestamptz); \
              INSERT INTO {schema}.\"Tx\" SELECT i::text, 'safe' || (i % 50), i, i, i, i, \
-             i % 100 = 0, 'Pending', 'n' FROM generate_series(1, 5000) i"
+             i % 100 = 0, 'Pending', 'n', NULL FROM generate_series(1, 5000) i"
         ))
         .await
         .unwrap();
@@ -1104,6 +1104,7 @@ type Tx {index} {{
   isExecuted: Boolean!
   status: Status!
   note: String!
+  executedAt: Timestamp
 }}"
             )),
             &std::collections::HashMap::new(),
@@ -1124,7 +1125,7 @@ type Tx {index} {{
         "@index(fields: [\"safe\"], include: [\"nonce\"], where: { blockNumber: { _gte: 10, \
          _lt: 4000 }, nonce: { _gt: \"12345678901234567890123\" }, fee: { _lte: \"1.5\" }, \
          ratio: { _gt: -0.5 }, status: { _in: [Executed, \"Pending\"] }, safe: { _in: \
-         [\"safe1\", \"it's\"] }, note: { _eq: \"a\\\\b\" } })",
+         [\"safe1\", \"it's\"] }, note: { _eq: \"a\\\\b\" }, executedAt: { _is_null: false } })",
     );
     let whole = super::index_definition::IndexDefinition {
         predicate: None,
@@ -1179,7 +1180,7 @@ type Tx {index} {{
         (
             "Tx(safe_id) where \"isExecuted\" = true using btree".to_string(),
             "Tx(safe_id) include (nonce) where \"blockNumber\" >= 10 AND \"blockNumber\" < 4000 \
-             AND \"fee\" <= 1.5 AND \"nonce\" > 12345678901234567890123 AND \"note\" = E'a\\\\b' \
+             AND \"executedAt\" IS NOT NULL AND \"fee\" <= 1.5 AND \"nonce\" > 12345678901234567890123 AND \"note\" = E'a\\\\b' \
              AND \"ratio\" > -0.5 AND \"safe_id\" IN ('it''s', 'safe1') AND \"status\" IN \
              ('Executed', 'Pending') using btree"
                 .to_string(),
