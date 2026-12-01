@@ -277,10 +277,14 @@ pub struct Entry {
     pub is_valid: bool,
     pub is_unique: bool,
     /// An index with a WHERE clause only covers rows inside its predicate, so
-    /// it can't stand in for the unrestricted index a filter needs.
+    /// it can't stand in for the unrestricted index a filter needs. It is the
+    /// declared partial index it is named after and no other.
     pub is_partial: bool,
     pub is_expression: bool,
     pub predicate: Option<String>,
+    /// The index and table this one was cascaded from, when Postgres built it
+    /// as a partition's share of an index on the partitioned parent.
+    pub cascaded_from: Option<(String, String)>,
 }
 
 fn columns_text(columns: &[IndexColumn]) -> String {
@@ -292,6 +296,31 @@ fn columns_text(columns: &[IndexColumn]) -> String {
 }
 
 impl Entry {
+    /// Postgres prints a predicate back rewritten (a list as
+    /// `= ANY (ARRAY[...])`, casts added), so its text can't be compared with
+    /// the one the index was created with. The name can: it carries a hash of
+    /// the whole identity, predicate included, so a partial index under a
+    /// definition's name was built for that predicate. A partition's share of
+    /// an index on its parent is named by Postgres instead, and is known by
+    /// the parent index it was cascaded from.
+    fn is_restricted_as(&self, definition: &IndexDefinition) -> bool {
+        match &definition.predicate {
+            None => !self.is_partial,
+            Some(_) => {
+                self.is_partial
+                    && (self.name == definition.name()
+                        || self.cascaded_from.as_ref().is_some_and(|(index, table)| {
+                            *index
+                                == IndexDefinition {
+                                    table_name: table.clone(),
+                                    ..definition.clone()
+                                }
+                                .name()
+                        }))
+            }
+        }
+    }
+
     /// A btree's key columns are ordered, so an index leading with the
     /// requested columns can serve them. The reverse isn't true, which is why
     /// order matters.
@@ -315,11 +344,19 @@ impl Entry {
             Some(format!("it is on table \"{}\"", self.table_name))
         } else if !self.is_valid {
             Some("PostgreSQL reports it as invalid or not ready".to_string())
-        } else if self.is_partial {
+        } else if self.is_partial && !self.is_restricted_as(definition) {
             Some(format!(
-                "it is partial (WHERE {}), so it only covers part of the table",
-                self.predicate.as_deref().unwrap_or("...")
+                "it is partial (WHERE {}), {}",
+                self.predicate.as_deref().unwrap_or("..."),
+                match &definition.predicate {
+                    None => "so it only covers part of the table".to_string(),
+                    Some(declared) => format!(
+                        "and nothing says those are the rows of the declared WHERE {declared}"
+                    ),
+                }
             ))
+        } else if !self.is_restricted_as(definition) {
+            Some("it covers the whole table, unlike the declared partial index".to_string())
         } else if self.is_expression {
             Some("it indexes an expression rather than plain columns".to_string())
         } else if self.method != definition.method {
@@ -361,7 +398,7 @@ impl Entry {
         self.table_name == definition.table_name
             && self.method == definition.method
             && !self.is_unique
-            && !self.is_partial
+            && self.is_restricted_as(definition)
             && !self.is_expression
             && self.columns == definition.columns
             && self.include == definition.include
@@ -554,7 +591,9 @@ fn catalog_query(by_name: bool) -> String {
   coalesce(
     array_agg(a.attname::text ORDER BY a.attname) FILTER (WHERE k.ord > ix.indnkeyatts),
     '{{}}'
-  )
+  ),
+  pi.relname::text,
+  pt.relname::text
 FROM pg_index ix
 JOIN pg_class i ON i.oid = ix.indexrelid
 JOIN pg_class t ON t.oid = ix.indrelid
@@ -562,9 +601,14 @@ JOIN pg_namespace n ON n.oid = t.relnamespace
 JOIN pg_am am ON am.oid = i.relam
 JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) ON true
 LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+LEFT JOIN pg_inherits inh ON inh.inhrelid = ix.indexrelid
+LEFT JOIN pg_index pix ON pix.indexrelid = inh.inhparent
+LEFT JOIN pg_class pi ON pi.oid = pix.indexrelid
+LEFT JOIN pg_class pt ON pt.oid = pix.indrelid
 WHERE n.nspname = $1{}
 GROUP BY t.relname, i.relname, am.amname, ix.indisvalid, ix.indisready,
-         ix.indisunique, ix.indpred, ix.indrelid, ix.indexrelid, (ix.indexprs IS NOT NULL);",
+         ix.indisunique, ix.indpred, ix.indrelid, ix.indexrelid, (ix.indexprs IS NOT NULL),
+         pi.relname, pt.relname;",
         if by_name { " AND i.relname = $2" } else { "" }
     )
 }
@@ -581,6 +625,9 @@ fn entry_from_row(row: &Row) -> Result<Entry> {
         is_partial: row.try_get(5)?,
         is_expression: row.try_get(6)?,
         predicate: row.try_get(7)?,
+        cascaded_from: row
+            .try_get::<_, Option<String>>(11)?
+            .zip(row.try_get::<_, Option<String>>(12)?),
         include: row.try_get(10)?,
         columns: names
             .into_iter()
@@ -913,6 +960,7 @@ mod tests {
             table_name: table_name.to_string(),
             columns: vec![column(name)],
             include: Vec::new(),
+            predicate: None,
             method: BTREE.to_string(),
         }
     }
@@ -922,6 +970,7 @@ mod tests {
             table_name: table_name.to_string(),
             columns: names.iter().map(|name| column(name)).collect(),
             include: Vec::new(),
+            predicate: None,
             method: BTREE.to_string(),
         }
     }
@@ -946,6 +995,7 @@ mod tests {
             is_partial: false,
             is_expression: false,
             predicate: None,
+            cascaded_from: None,
         }
     }
 
@@ -1240,6 +1290,121 @@ mod tests {
                 [None, create_covering],
                 [create_plain, None],
             ]
+        );
+    }
+
+    /// A declared partial index is the one built under its name: an index over
+    /// the whole table, or one restricted to other rows, leaves it to be
+    /// built. Neither serves a getWhere, and the whole-table index a schema
+    /// declares next to it is built all the same.
+    #[test]
+    fn a_partial_index_is_only_the_one_built_for_its_predicate() {
+        let whole = single("Tx", "safe_id");
+        let restricted_to = |predicate: &str| IndexDefinition {
+            predicate: Some(predicate.to_string()),
+            ..whole.clone()
+        };
+        let executed = restricted_to("\"isExecuted\" = true");
+        let pending = restricted_to("\"isExecuted\" = false");
+        let as_postgres_reports = |definition: &IndexDefinition| Entry {
+            is_partial: true,
+            predicate: Some("(\"isExecuted\" = true)".to_string()),
+            ..built(definition, &definition.name())
+        };
+        let built_executed = as_postgres_reports(&executed);
+        let verdicts = |entry: &Entry, definition: &IndexDefinition| {
+            (
+                entry.reject_reason(definition, Coverage::Exact),
+                entry.is_exactly(definition),
+            )
+        };
+        let planned = |entries: Vec<Entry>| {
+            let mut catalog = Catalog::new(entries);
+            [&whole, &executed, &pending].map(|definition| {
+                catalog
+                    .prepare(definition, Coverage::Exact, SCHEMA)
+                    .unwrap()
+                    .is_some()
+            })
+        };
+        assert_eq!(
+            (
+                [
+                    verdicts(&built_executed, &executed),
+                    verdicts(&built_executed, &pending),
+                    verdicts(&built_executed, &whole),
+                    verdicts(&built(&whole, &whole.name()), &executed),
+                ],
+                built_executed.reject_reason(&whole, Coverage::LeadingColumns),
+                planned(vec![]),
+                planned(vec![built_executed.clone()]),
+                planned(vec![built(&whole, &whole.name())]),
+            ),
+            (
+                [
+                    (None, true),
+                    (
+                        Some(
+                            "it is partial (WHERE (\"isExecuted\" = true)), and nothing says those are the \
+                             rows of the declared WHERE \"isExecuted\" = false"
+                                .to_string()
+                        ),
+                        false
+                    ),
+                    (
+                        Some(
+                            "it is partial (WHERE (\"isExecuted\" = true)), so it only covers part of the \
+                             table"
+                                .to_string()
+                        ),
+                        false
+                    ),
+                    (
+                        Some(
+                            "it covers the whole table, unlike the declared partial index"
+                                .to_string()
+                        ),
+                        false
+                    ),
+                ],
+                Some(
+                    "it is partial (WHERE (\"isExecuted\" = true)), so it only covers part of the table"
+                        .to_string()
+                ),
+                [true, true, true],
+                [true, false, true],
+                [false, true, true],
+            )
+        );
+    }
+
+    /// An unusable index under a partial definition's name is the indexer's
+    /// own, so it is rebuilt rather than refused.
+    #[test]
+    fn an_invalid_partial_index_is_rebuilt_under_its_name() {
+        let definition = IndexDefinition {
+            predicate: Some("\"isExecuted\" = true".to_string()),
+            ..single("Tx", "safe_id")
+        };
+        let mut catalog = Catalog::new(vec![Entry {
+            is_partial: true,
+            is_valid: false,
+            predicate: Some("(\"isExecuted\" = true)".to_string()),
+            ..built(&definition, &definition.name())
+        }]);
+        assert_eq!(
+            catalog
+                .prepare(&definition, Coverage::Exact, SCHEMA)
+                .unwrap(),
+            Some(Prepared {
+                name: definition.name(),
+                is_rebuild: true,
+                queries: vec![
+                    drop_query(SCHEMA, &definition.name()),
+                    definition.create_query(SCHEMA)
+                ],
+                definition,
+            })
         );
     }
 
