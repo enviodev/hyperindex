@@ -115,8 +115,8 @@ fn list_literal(into: &mut String, list: &[Value], element: Encoding) -> Result<
 /// integer column.
 #[allow(
     clippy::cast_possible_truncation,
-    reason = "a valid JavaScript Date holds whole milliseconds within ±8.64e15; an Invalid \
-              Date is NaN, which casts to 0 and is written as 1970-01-01"
+    reason = "a JavaScript Date holds whole milliseconds within ±8.64e15, and staging refuses an \
+              Invalid Date's NaN before the write"
 )]
 fn write_cell(into: &mut String, column: &Column, render: Render, row: usize) -> Result<()> {
     match (render, column.kind()) {
