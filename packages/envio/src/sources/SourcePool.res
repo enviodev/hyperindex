@@ -82,3 +82,4 @@ external chooseForBlockHashes: (
   ~now: float,
   ~excluded: array<int>,
 ) => Null.t<int> = "chooseForBlockHashes"
+@send external isRateLimited: (t, ~isRealtime: bool, ~now: float) => bool = "isRateLimited"

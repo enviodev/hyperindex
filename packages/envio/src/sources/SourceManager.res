@@ -103,6 +103,9 @@ type t = {
   // wait to clear. Tracks the latest reset across concurrent waiters so
   // the displayed countdown reflects when the indexer will actually retry.
   mutable activeRateLimitResetAtMs: option<float>,
+  // Tells the fetch loop the chain can take queries again once its rate
+  // limits end.
+  mutable onRateLimitOver: unit => unit,
 }
 
 let getActiveSource = sourceManager =>
@@ -110,9 +113,16 @@ let getActiveSource = sourceManager =>
 
 let capacityOfSourcesWithoutOne = 100
 
-// How many requests the source the chain reads from takes at once.
-let capacity = sourceManager =>
-  (sourceManager->getActiveSource).capacity->Option.getOr(capacityOfSourcesWithoutOne)
+// How many requests the source the chain reads from takes at once. Zero while
+// every source the chain could ask waits out a rate limit: a query started then
+// would only wait too.
+let capacity = (sourceManager, ~isRealtime) =>
+  sourceManager.pool->SourcePool.isRateLimited(~isRealtime, ~now=sourceManager.clock.now())
+    ? 0
+    : (sourceManager->getActiveSource).capacity->Option.getOr(capacityOfSourcesWithoutOne)
+
+let setOnRateLimitOver = (sourceManager, onRateLimitOver) =>
+  sourceManager.onRateLimitOver = onRateLimitOver
 
 let getRequestStatSamples = (sourceManager: t): array<requestStatSample> => {
   let samples = []
@@ -249,6 +259,7 @@ let stopRateLimitTimeout = sourceManager => {
     | None => ()
     }
     sourceManager.activeRateLimitResetAtMs = None
+    sourceManager.onRateLimitOver()
   }
 }
 
@@ -408,6 +419,7 @@ let make = (~sources: array<Source.t>, ~logger: Logger.t, ~isRealtime, ~timing: 
     rateLimitWaiters: 0,
     activeRateLimitStartMs: None,
     activeRateLimitResetAtMs: None,
+    onRateLimitOver: () => (),
   }
 }
 

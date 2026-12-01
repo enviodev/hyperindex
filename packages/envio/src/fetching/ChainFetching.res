@@ -150,6 +150,7 @@ let fetchChain = async (
   if !(state->IndexerState.isResolvingReorg) && !(state->IndexerState.isStopped) {
     let isRealtime = state->IndexerState.isRealtime
     let sourceManager = chainState->ChainState.sourceManager
+    sourceManager->SourceManager.setOnRateLimitOver(scheduleFetch)
 
     // Only affects the WaitingForNewBlock branch of dispatch, where there's
     // nothing to fetch. The line is whether any height is known at all, not

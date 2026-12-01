@@ -482,6 +482,16 @@ impl SourcePool {
         }
     }
 
+    /// Every source with a role in the mode is waiting out a rate limit, so a
+    /// query started now could only wait too.
+    #[napi]
+    pub fn is_rate_limited(&self, is_realtime: bool, now: f64) -> bool {
+        let mut eligible = self.entries.iter().filter(|entry| {
+            !entry.disabled && role(entry.source_for, is_realtime, self.has_realtime).is_some()
+        });
+        eligible.clone().next().is_some() && eligible.all(|entry| now < entry.busy_until)
+    }
+
     /// Whether this call disabled it.
     #[napi]
     pub fn disable(&mut self, source: u32) -> bool {
