@@ -60,6 +60,9 @@ type itemsPage = {
   latestFetchedBlockNumber: int,
   // The chain height the backend reported alongside the page, if it did.
   knownHeight: option<int>,
+  // The page used up the source's quota, which resets this much later: until
+  // then the source takes no query.
+  quotaResetsInMs?: int,
 }
 
 // A fetched range as SourceManager hands it on.

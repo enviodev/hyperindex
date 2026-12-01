@@ -116,6 +116,8 @@ pub enum ItemsAnswer {
         page: Page,
         latest_fetched_block_number: u32,
         known_height: Option<u32>,
+        /// The page used up the source's quota, which resets this much later.
+        quota_resets_in_ms: Option<u32>,
         request_stats: Vec<RequestStat>,
     },
     Failed {
@@ -216,6 +218,7 @@ impl SourceClient {
                 page,
                 latest_fetched_block_number: block_u32(result.to_block as i64),
                 known_height: None,
+                quota_resets_in_ms: None,
                 request_stats: result.request_stats,
             },
             Err(failure) => ItemsAnswer::Failed {
@@ -256,23 +259,26 @@ impl SourceClient {
         );
         // A page that ends where it began came from a replica that hasn't
         // reached the range.
-        let behind_head_unless_advanced = |next_block: i64, page: Page, known_height, stats| {
-            if next_block <= from_block {
-                ItemsAnswer::Failed {
-                    failure: SourceFailure::BehindHead {
-                        block_number: block_u32(from_block),
-                    },
-                    request_stats: stats,
+        let behind_head_unless_advanced =
+            |next_block: i64, page: Page, known_height, quota_resets_in_ms: Option<u64>, stats| {
+                if next_block <= from_block {
+                    ItemsAnswer::Failed {
+                        failure: SourceFailure::BehindHead {
+                            block_number: block_u32(from_block),
+                        },
+                        request_stats: stats,
+                    }
+                } else {
+                    ItemsAnswer::Fetched {
+                        page,
+                        latest_fetched_block_number: block_u32(next_block - 1),
+                        known_height,
+                        quota_resets_in_ms: quota_resets_in_ms
+                            .map(|millis| u32::try_from(millis).unwrap_or(u32::MAX)),
+                        request_stats: stats,
+                    }
                 }
-            } else {
-                ItemsAnswer::Fetched {
-                    page,
-                    latest_fetched_block_number: block_u32(next_block - 1),
-                    known_height,
-                    request_stats: stats,
-                }
-            }
-        };
+            };
         let hypersync_failure = |product: &'static str| {
             move |message: String| {
                 SourceFailure::Backoff {
@@ -296,6 +302,7 @@ impl SourceClient {
                             response.next_block,
                             page,
                             response.archive_height.map(block_u32),
+                            client.take_quota_resets_in_ms(),
                             vec![stat],
                         )
                     }
@@ -311,6 +318,7 @@ impl SourceClient {
                         response.next_block,
                         page,
                         response.archive_height.map(block_u32),
+                        client.take_quota_resets_in_ms(),
                         vec![timed("getLogs", started)],
                     ),
                     Err(error) => ItemsAnswer::Failed {
@@ -325,6 +333,7 @@ impl SourceClient {
                         response.next_slot,
                         page,
                         None,
+                        client.take_quota_resets_in_ms(),
                         vec![timed("getInstructions", started)],
                     ),
                     Err(error) => ItemsAnswer::Failed {
@@ -368,6 +377,7 @@ impl SourceClient {
                         page,
                         latest_fetched_block_number: block_u32(result.to_block),
                         known_height: None,
+                        quota_resets_in_ms: None,
                         request_stats: result.request_stats,
                     },
                     Err(failure) => ItemsAnswer::Failed {

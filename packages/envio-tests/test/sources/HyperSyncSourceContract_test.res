@@ -574,6 +574,22 @@ describe("HyperSync source responses", () => {
     t.expect(result).toEqual(Error(RateLimited({resetMs: 3000})))
   })
 
+  Async.it("says when a page used up the quota, and when the quota resets", async t => {
+    let quotaResetsInMs = await MockHyperSyncServer.withServer(
+      ~height=100,
+      async server => {
+        let (source, addressing) = makeSource(~url=server->MockHyperSyncServer.url)
+        server->MockHyperSyncServer.pushResponse({
+          ...page,
+          nextBlock: 11,
+          headers: dict{"x-ratelimit-remaining": "0", "x-ratelimit-reset": "2"},
+        })
+        (await source->fetchPage(~addressing, ~fromBlock=10, ~toBlock=Some(11))).quotaResetsInMs
+      },
+    )
+    t.expect(quotaResetsInMs).toEqual(Some(2000))
+  })
+
   Async.it("reads a page that made no progress as the instance being behind head", async t => {
     let result = await MockHyperSyncServer.withServer(
       ~height=100,

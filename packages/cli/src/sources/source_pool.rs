@@ -310,6 +310,12 @@ impl Pool {
         eligible.clone().next().is_some() && eligible.all(|entry| now < entry.busy_until)
     }
 
+    /// The source said it takes no query until `until`.
+    pub(crate) fn set_busy_until(&mut self, source: u32, until: f64) {
+        let entry = &mut self.entries[source as usize];
+        entry.busy_until = entry.busy_until.max(until);
+    }
+
     pub(crate) fn name(&self, source: u32) -> &str {
         &self.entries[source as usize].name
     }

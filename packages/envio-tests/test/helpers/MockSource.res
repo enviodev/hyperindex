@@ -301,6 +301,8 @@ type itemsResponse = {
   knownHeight?: int,
   prevRangeLastBlock?: ReorgDetection.blockData,
   requestStats?: array<Source.requestStat>,
+  // The source used up its quota with this page; it resets this much later.
+  quotaResetsInMs?: int,
 }
 
 type reply =
@@ -1413,7 +1415,7 @@ let make = (
                 )
                 settle()
                 resolve({
-                  Source.result: Ok(built),
+                  Source.result: Ok({...built, quotaResetsInMs: ?response.quotaResetsInMs}),
                   requestStats: response.requestStats->Option.getOr([]),
                 })
               },

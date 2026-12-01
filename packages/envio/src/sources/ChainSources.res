@@ -43,6 +43,7 @@ type itemsAnswer =
       page: BufferPage.t,
       latestFetchedBlockNumber: int,
       knownHeight?: int,
+      quotaResetsInMs?: int,
       requestStats: array<Source.requestStat>,
     })
   | Failed({failure: Source.failure, requestStats: array<Source.requestStat>})
@@ -110,8 +111,8 @@ let fromAddonSource = (
       knownHeight,
       chainBuffer,
     ) {
-    | Fetched({page, latestFetchedBlockNumber, ?knownHeight, requestStats}) => {
-        result: Ok({page, latestFetchedBlockNumber, knownHeight}),
+    | Fetched({page, latestFetchedBlockNumber, ?knownHeight, ?quotaResetsInMs, requestStats}) => {
+        result: Ok({page, latestFetchedBlockNumber, knownHeight, ?quotaResetsInMs}),
         requestStats,
       }
     | Failed({failure, requestStats}) => {result: Error(failure), requestStats}

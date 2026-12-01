@@ -14,7 +14,7 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::task::Context;
 
 use futures_util::task::{waker, ArcWake};
@@ -172,6 +172,8 @@ struct Shared {
     next_work: AtomicU32,
     rate_limit: Mutex<RateLimitTime>,
     disable_reason: Mutex<Option<String>>,
+    /// For tasks a running one starts.
+    myself: OnceLock<Weak<Shared>>,
 }
 
 #[napi]
@@ -363,6 +365,26 @@ impl Shared {
         next.attempt
     }
 
+    /// The source takes no query until its quota resets, and the chain is told
+    /// when it does: with every source waiting, nothing else would start one.
+    fn quota_used_up(&self, source: u32, millis: u32, logger: &BoundLogger) {
+        let now = self.clock.now_ms();
+        self.pool().set_busy_until(source, now + f64::from(millis));
+        logger.log(
+            Level::TRACE,
+            "The source used up its quota. It takes no query until the quota resets.",
+            &json!({"resetsInMilliseconds": millis}),
+        );
+        let Some(shared) = self.myself.get().and_then(Weak::upgrade) else {
+            return;
+        };
+        self.spawn(async move {
+            shared.clock.sleep("quota reset", u64::from(millis)).await;
+            let rate_limited_ms = shared.rate_limit.lock().unwrap().committed_ms;
+            shared.post(DriverMessage::RateLimitOver { rate_limited_ms });
+        });
+    }
+
     fn start_rate_limit(&self, millis: u32) {
         let now = self.clock.now_ms();
         let mut time = self.rate_limit.lock().unwrap();
@@ -485,9 +507,13 @@ impl Shared {
                     page,
                     latest_fetched_block_number,
                     known_height: reported_height,
+                    quota_resets_in_ms,
                     request_stats,
                 } => {
                     self.post_stats(source, request_stats);
+                    if let Some(millis) = quota_resets_in_ms {
+                        self.quota_used_up(source, millis, &logger);
+                    }
                     match inconsistency_of(&page, "getItems", &[]) {
                         Some(inconsistency) => self.pool().after_inconsistent_response(
                             source,
@@ -645,7 +671,7 @@ impl QueryDriver {
             Some(handle) => Arc::new(handle.clock()),
             None => Arc::new(RealClock::new()),
         };
-        QueryDriver {
+        let driver = QueryDriver {
             shared: Arc::new(Shared {
                 pool: pool.shared(),
                 native: Mutex::new(vec![None; source_count as usize]),
@@ -663,8 +689,11 @@ impl QueryDriver {
                 next_work: AtomicU32::new(0),
                 rate_limit: Mutex::new(RateLimitTime::default()),
                 disable_reason: Mutex::new(None),
+                myself: OnceLock::new(),
             }),
-        }
+        };
+        let _ = driver.shared.myself.set(Arc::downgrade(&driver.shared));
+        driver
     }
 
     #[napi]
@@ -793,6 +822,7 @@ impl QueryDriver {
         page: &Page,
         latest_fetched_block_number: u32,
         known_height: Option<u32>,
+        quota_resets_in_ms: Option<u32>,
         request_stats: Vec<RequestStat>,
     ) {
         self.shared.answer(
@@ -801,6 +831,7 @@ impl QueryDriver {
                 page: Page::from_data(page.take()),
                 latest_fetched_block_number,
                 known_height,
+                quota_resets_in_ms,
                 request_stats,
             }),
         );

@@ -77,6 +77,10 @@ pub(crate) struct EvmHyperSyncClient {
 }
 
 impl EvmHyperSyncClient {
+    pub(crate) fn take_quota_resets_in_ms(&self) -> Option<u64> {
+        self.transport.take_quota_resets_in_ms()
+    }
+
     /// Execute one raw HyperSync page. Public methods decide how much of the
     /// response to convert for their specific caller.
     async fn get_raw(&self, query: net_types::Query) -> Result<transport::Response, ClientError> {

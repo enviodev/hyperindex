@@ -32,6 +32,10 @@ pub(crate) use config::SvmClientConfig;
 use transport::{QueryOutcome, SvmResponse};
 
 impl SvmHyperSyncClient {
+    pub(crate) fn take_quota_resets_in_ms(&self) -> Option<u64> {
+        self.http.take_quota_resets_in_ms()
+    }
+
     /// Run one query, surfacing a rate limit to the source manager rather than
     /// sleeping it out inside the call.
     async fn run(&self, query: &SolanaQuery) -> Result<SvmResponse, ClientError> {

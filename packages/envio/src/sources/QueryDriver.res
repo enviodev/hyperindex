@@ -84,6 +84,7 @@ external answerItems: (
   BufferPage.t,
   int,
   Nullable.t<int>,
+  Nullable.t<int>,
   array<Source.requestStat>,
 ) => unit = "answerItems"
 @send

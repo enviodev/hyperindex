@@ -509,12 +509,13 @@ and handleDriverMessage = (sourceManager: t, message: QueryDriver.message) => {
         | {result, requestStats} =>
           sourceStateAt(source)->recordRequestStats(requestStats)
           switch result {
-          | Ok({page, latestFetchedBlockNumber, knownHeight}) =>
+          | Ok({page, latestFetchedBlockNumber, knownHeight, ?quotaResetsInMs}) =>
             driver->QueryDriver.answerItems(
               id,
               page,
               latestFetchedBlockNumber,
               knownHeight->Nullable.fromOption,
+              quotaResetsInMs->Nullable.fromOption,
               [],
             )
           | Error(failure) => driver->QueryDriver.answerFailure(id, false, failure, [])
