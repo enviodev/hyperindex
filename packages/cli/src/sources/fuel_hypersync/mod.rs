@@ -22,8 +22,7 @@ use crate::chain_buffer::selection::fuel as selection;
 use crate::chain_buffer::tables::fuel::{push_block, push_receipt, ReceiptInput};
 use crate::chain_buffer::{ChainBuffer, Ecosystem, FuelRegistrations};
 use crate::hypersync_http::{
-    classify_reply, locate_file, read_files_in_message, read_packed_message, HttpClient,
-    HttpVersion, Reply,
+    locate_file, read_files_in_message, read_packed_message, HttpClient, HttpVersion, Reply,
 };
 use crate::indexing_plan::Ask;
 use crate::sources::failure::ClientError;
@@ -46,6 +45,10 @@ struct FuelResponse {
 }
 
 impl FuelHyperSyncClient {
+    pub(crate) fn take_quota_resets_in_ms(&self) -> Option<u64> {
+        self.http.take_quota_resets_in_ms()
+    }
+
     async fn query(&self, query: &net_types::Query) -> Result<FuelResponse, ClientError> {
         let fail = |e: anyhow::Error| request_err("Failed to get data from HyperFuel", e);
         let response = self
@@ -57,7 +60,7 @@ impl FuelHyperSyncClient {
             .await
             .context("execute http req")
             .map_err(fail)?;
-        match classify_reply(response).await.map_err(fail)? {
+        match self.http.classify(response).await.map_err(fail)? {
             Reply::Success(response) => {
                 let message = read_packed_message(response, reader_options())
                     .await

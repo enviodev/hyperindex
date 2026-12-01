@@ -13,8 +13,7 @@ use hypersync_net_types::{ArchiveHeight, Query, RollbackGuard};
 use reqwest::Method;
 
 use crate::hypersync_http::{
-    classify_reply, locate_file, read_files_in_message, read_packed_message, HttpClient,
-    HttpVersion, Reply,
+    locate_file, read_files_in_message, read_packed_message, HttpClient, HttpVersion, Reply,
 };
 
 #[derive(Clone, Copy)]
@@ -124,7 +123,7 @@ impl Transport {
             .send()
             .await
             .context("execute http req")?;
-        attempt_of(classify_reply(response).await?, Root::Plain).await
+        attempt_of(self.http.classify(response).await?, Root::Plain).await
     }
 
     async fn query_capnp(&self, query: &Query, should_cache: bool) -> Result<Attempt> {
@@ -138,7 +137,7 @@ impl Transport {
                 .send()
                 .await
                 .context("execute http req")?;
-            match classify_reply(response).await {
+            match self.http.classify(response).await {
                 Ok(reply) => match attempt_of(reply, Root::Cached).await? {
                     // The server doesn't hold the query under its id yet.
                     Attempt::NotCached => {}
@@ -159,7 +158,7 @@ impl Transport {
             .send()
             .await
             .context("execute http req")?;
-        attempt_of(classify_reply(response).await?, Root::Plain).await
+        attempt_of(self.http.classify(response).await?, Root::Plain).await
     }
 }
 
@@ -288,6 +287,12 @@ fn read_rollback_guard(response: &query_response::Reader) -> Result<Option<Rollb
             .try_into()
             .context("hash size")?,
     }))
+}
+
+impl Transport {
+    pub(crate) fn take_quota_resets_in_ms(&self) -> Option<u64> {
+        self.http.take_quota_resets_in_ms()
+    }
 }
 
 #[cfg(test)]

@@ -147,3 +147,25 @@ describe("Rate-limit window", () => {
     },
   )
 })
+
+describe("Used-up quota", () => {
+  scenario->Scenario.it(
+    "Starts no query on a source whose page used up its quota until the quota resets",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      let mock = source(1)
+      mock.resolveGetHeightOrThrow(1000)
+      await mock.expectItemsQueries([
+        {
+          fromBlock: 1,
+          reply: Respond({items: [], latestFetchedBlockNumber: 5, quotaResetsInMs: 1_000}),
+        },
+      ])
+      await indexer.waitUntilIdle()
+      let beforeReset = mock.pendingItemsQueries->Array.length
+      await indexer.advanceTime(1_000)
+      await mock.expectItemsQueries([{fromBlock: 6, retryCount: 0, reply: LeavePending}])
+      t.expect(beforeReset).toEqual(0)
+    },
+  )
+})

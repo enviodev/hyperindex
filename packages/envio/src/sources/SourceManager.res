@@ -124,6 +124,24 @@ let capacity = (sourceManager, ~isRealtime) =>
 let setOnRateLimitOver = (sourceManager, onRateLimitOver) =>
   sourceManager.onRateLimitOver = onRateLimitOver
 
+// The source takes no query until its quota resets, and the fetch loop is told
+// when it does: with every source waiting, nothing else would start one.
+let quotaUsedUp = (sourceManager, sourceState: sourceState, ~millis, ~logger) => {
+  sourceManager.pool->SourcePool.setBusyUntil(
+    sourceState.index,
+    sourceManager.clock.now() +. millis->Int.toFloat,
+  )
+  logger->Logger.trace(
+    "The source used up its quota. It takes no query until the quota resets.",
+    ~params={"resetsInMilliseconds": millis},
+  )
+  sourceManager.clock.setTimeout(
+    ~label="quota reset",
+    () => sourceManager.onRateLimitOver(),
+    millis,
+  )->ignore
+}
+
 let getRequestStatSamples = (sourceManager: t): array<requestStatSample> => {
   let samples = []
   sourceManager.sourcesState->Array.forEach(sourceState => {
@@ -902,7 +920,7 @@ let executeQuery = async (
       ->carryOutNextAttempt(sourceState, next, ~logger)
       ->Promise.thenResolve(attempt => attemptRef := attempt)
     switch outcome.result {
-    | Ok({page, latestFetchedBlockNumber, knownHeight: reportedHeight}) =>
+    | Ok({page, latestFetchedBlockNumber, knownHeight: reportedHeight, ?quotaResetsInMs}) =>
       switch validateResponsePage(~method="getItems", ~page) {
       | Some(inconsistency) =>
         await afterFailure(
@@ -916,6 +934,9 @@ let executeQuery = async (
         )
       | None =>
         sourceManager->markAnswered(sourceState)
+        quotaResetsInMs->Option.forEach(millis =>
+          sourceManager->quotaUsedUp(sourceState, ~millis, ~logger)
+        )
         // A height reported with the page is fresh for exactly this source, so
         // during a long backfill (when nothing is waiting on the feed) it keeps
         // the per-source envio_source_known_height current — and if a wait is

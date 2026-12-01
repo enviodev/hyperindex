@@ -492,6 +492,13 @@ impl SourcePool {
         eligible.clone().next().is_some() && eligible.all(|entry| now < entry.busy_until)
     }
 
+    /// The source said it takes no query until `until`.
+    #[napi]
+    pub fn set_busy_until(&mut self, source: u32, until: f64) {
+        let entry = &mut self.entries[source as usize];
+        entry.busy_until = entry.busy_until.max(until);
+    }
+
     /// Whether this call disabled it.
     #[napi]
     pub fn disable(&mut self, source: u32) -> bool {

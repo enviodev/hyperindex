@@ -391,6 +391,7 @@ async fn answer_query(
     if let Some(raw) = spec.as_ref().and_then(raw_reply) {
         return write_raw_reply(stream, &raw).await;
     }
+    let page_headers = spec.as_ref().map(headers_of).unwrap_or_default();
     let page = serde_json::from_str(&body)
         .context("expected a JSON query body")
         .and_then(|query: Value| {
@@ -401,7 +402,15 @@ async fn answer_query(
             build_page(spec.as_ref(), &query, height, wrap)
         });
     match page {
-        Ok(body) => write_response(stream, 200, "application/octet-stream", &body).await,
+        Ok(body) => {
+            let mut headers: Vec<(&str, &str)> = page_headers
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect();
+            headers.push(("Content-Type", "application/octet-stream"));
+            mock_http::write_response(stream, 200, &headers, &body).await?;
+            Ok(())
+        }
         Err(e) => write_response(stream, 400, "text/plain", format!("{e:#}").as_bytes()).await,
     }
 }
@@ -595,10 +604,9 @@ struct RawReply {
     body: String,
 }
 
-fn raw_reply(spec: &Value) -> Option<RawReply> {
-    let status = spec.get("status")?.as_u64()? as u16;
-    let headers = spec
-        .get("headers")
+/// The `headers` a spec sends with its reply, a page's included.
+fn headers_of(spec: &Value) -> Vec<(String, String)> {
+    spec.get("headers")
         .and_then(Value::as_object)
         .map(|headers| {
             headers
@@ -614,10 +622,14 @@ fn raw_reply(spec: &Value) -> Option<RawReply> {
                 })
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn raw_reply(spec: &Value) -> Option<RawReply> {
+    let status = spec.get("status")?.as_u64()? as u16;
     Some(RawReply {
         status,
-        headers,
+        headers: headers_of(spec),
         body: spec
             .get("body")
             .and_then(Value::as_str)
