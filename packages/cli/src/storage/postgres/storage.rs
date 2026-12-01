@@ -24,7 +24,7 @@ use super::pg_type::{pg_field_type, ChainIdMode};
 use super::rows::{decode_rows, into_result};
 use super::schema_indexes;
 use super::select;
-use super::write::{self, Render, Source};
+use super::write::{self, Render, Source, UnnestArray};
 use crate::entity_filter::Condition;
 use crate::storage::changes::ChangeSet;
 use crate::storage::columnar::{Arena, Column, ColumnKind};
@@ -44,6 +44,12 @@ use crate::storage::types::{
 use crate::storage::{
     AddChain, Batch, Failure, Handoff, Initialize, Resumed, RollbackWrite, WriteError,
 };
+
+/// About how many bytes one insert statement carries before its rows are split
+/// across several. The client holds a statement whole, more than once, while
+/// it is sent, and keeps buffers as large as the largest it sent on every
+/// connection.
+const STATEMENT_BYTES: usize = 8 * 1024 * 1024;
 
 pub(crate) struct Settings {
     pub pg_schema: String,
@@ -1394,19 +1400,27 @@ impl Storage {
             self.settings.numeric_array_as_text,
             self.chain_id_mode(),
         );
-        let params = write::unnest_params(&sources, rows).map_err(fail)?;
-        let outcome = match transaction {
-            Some(transaction) => transaction.execute(&sql, &params).await,
-            None => self.client.execute(&sql, &params).await,
-        };
-        outcome.map(|_| ()).map_err(|error| {
-            if sql_state(&error) == Some(index_row::PROGRAM_LIMIT_EXCEEDED) {
-                let oversized = self.oversized_value(table, staged, rows);
-                Failure::new(index_row::explain_insert(target, oversized), error)
-            } else {
-                fail(error)
-            }
-        })
+        // One after another: run concurrently, every run's message would be
+        // encoded before the first is sent.
+        for run in write::runs(&sources, rows, STATEMENT_BYTES) {
+            let params = sources
+                .iter()
+                .map(|source| UnnestArray { source, rows: run })
+                .collect::<Vec<_>>();
+            let outcome = match transaction {
+                Some(transaction) => transaction.execute(&sql, &params).await,
+                None => self.client.execute(&sql, &params).await,
+            };
+            outcome.map_err(|error| {
+                if sql_state(&error) == Some(index_row::PROGRAM_LIMIT_EXCEEDED) {
+                    let oversized = self.oversized_value(table, staged, run);
+                    Failure::new(index_row::explain_insert(target, oversized), error)
+                } else {
+                    fail(error)
+                }
+            })?;
+        }
+        Ok(())
     }
 
     /// The first indexed value among the rows over the btree limit.
