@@ -11,6 +11,9 @@ use super::stream::{DownReason, Ending, Transport, TransportEvent};
 const STALE_TIMEOUT_MILLIS: u64 = 15_000;
 /// More than the stream driver keeps of a failure's detail.
 const MAX_ERROR_BODY_BYTES: usize = 1_024;
+/// Far beyond any event the height stream sends. Past it the connection is
+/// unreadable rather than a buffer that grows for as long as bytes keep coming.
+const MAX_EVENT_BYTES: usize = 64 * 1_024;
 
 pub(crate) struct HyperSyncSse {
     client: reqwest::Client,
@@ -73,6 +76,12 @@ impl Transport for HyperSyncSse {
                         for event in parser.feed(&chunk) {
                             let _ = events.send(event);
                         }
+                        if parser.overflowed() {
+                            return (
+                                DownReason::Unreadable,
+                                Some(format!("an event longer than {MAX_EVENT_BYTES} bytes")),
+                            );
+                        }
                     }
                     // The stream ended without an HTTP error, which is how a
                     // load balancer rotating connections shows up.
@@ -89,6 +98,8 @@ impl Transport for HyperSyncSse {
 #[derive(Default)]
 struct EventParser {
     pending: Vec<u8>,
+    /// How much of `pending` is known to hold no line end.
+    scanned: usize,
     event: String,
     data: Vec<String>,
 }
@@ -97,7 +108,12 @@ impl EventParser {
     fn feed(&mut self, bytes: &[u8]) -> Vec<TransportEvent> {
         self.pending.extend_from_slice(bytes);
         let mut events = Vec::new();
-        while let Some(end) = self.pending.iter().position(|byte| *byte == b'\n') {
+        while let Some(offset) = self.pending[self.scanned..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+        {
+            let end = self.scanned + offset;
+            self.scanned = 0;
             let line: Vec<u8> = self.pending.drain(..=end).collect();
             let line = String::from_utf8_lossy(&line);
             let line = line.trim_end_matches(['\n', '\r']);
@@ -113,7 +129,13 @@ impl EventParser {
                 _ => {}
             }
         }
+        self.scanned = self.pending.len();
         events
+    }
+
+    /// An unfinished event, its lines so far included, ran past the limit.
+    fn overflowed(&self) -> bool {
+        self.pending.len() + self.data.iter().map(String::len).sum::<usize>() > MAX_EVENT_BYTES
     }
 
     fn dispatch(&mut self) -> Option<TransportEvent> {
@@ -205,6 +227,36 @@ mod tests {
             (
                 vec![TransportEvent::Connected, TransportEvent::Height(123)],
                 (DownReason::Closed, None)
+            )
+        );
+    }
+
+    #[test]
+    fn overflows_on_an_event_past_the_limit_after_the_ones_before_it() {
+        let mut parser = EventParser::default();
+        let before = parser.feed(b"event: height\ndata: 5\n\n");
+        let before_overflowed = parser.overflowed();
+        let line_overflow = parser.feed(&vec![b'x'; MAX_EVENT_BYTES + 1]);
+        let mut lines = EventParser::default();
+        let data_lines = (0..=MAX_EVENT_BYTES / 1_024)
+            .flat_map(|_| lines.feed(format!("data: {}\n", "1".repeat(1_024)).as_bytes()))
+            .count();
+        assert_eq!(
+            (
+                before,
+                before_overflowed,
+                line_overflow,
+                parser.overflowed(),
+                data_lines,
+                lines.overflowed()
+            ),
+            (
+                vec![TransportEvent::Height(5)],
+                false,
+                vec![],
+                true,
+                0,
+                true
             )
         );
     }

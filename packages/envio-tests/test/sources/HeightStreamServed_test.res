@@ -168,7 +168,10 @@ let waitForPollingToStop = async (indexer: IndexerRunner.t, ~method) => {
   let deadline = Date.now() +. 10_000.
   let polls = ref(await indexer->count("envio_source_request_total", ~method))
   let quietSince = ref(Date.now())
-  while Date.now() -. quietSince.contents < 1_000. && Date.now() < deadline {
+  while Date.now() -. quietSince.contents < 1_000. {
+    if Date.now() > deadline {
+      JsError.throwWithMessage(`Polling with ${method} never stopped for the stream`)
+    }
     await Utils.delay(50)
     let now = await indexer->count("envio_source_request_total", ~method)
     if now != polls.contents {

@@ -544,33 +544,40 @@ let highestKnownHeight = (sourceManager: t) =>
 // again.
 let holdUntilCaughtUp = (sourceManager: t, sourceState: sourceState) => {
   let rec hold = (~failedAt) => {
+    // The feed's height moves on other threads, so it can pass the height read
+    // here before the wait registers, and then the wait is answered inside the
+    // registration. The answer's health stands: holding a spent waiter would
+    // bench the source with nothing left to release it.
+    let answered = ref(false)
     let waiter =
       sourceState.feed->HeightFeed.onHeightAbove(
         ~knownHeight=sourceState.feed->HeightFeed.knownHeight,
         ~intervalMillis=sourceManager.reducedPollingInterval,
         ~pollsBehindStream=true,
-        ~onHeight=height =>
-          sourceState.health = if (
-            sourceManager->highestKnownHeight - height <= FetchState.headClientFilteringDistance
-          ) {
-            Working
+        ~onHeight=height => {
+          answered := true
+          if sourceManager->highestKnownHeight - height <= FetchState.headClientFilteringDistance {
+            sourceState.health = Working
           } else {
             // Still held, and still the failure it had: losing it would rank the
             // source first in the last resort as if it had never failed.
             hold(
               ~failedAt=switch sourceState.health {
               | Held({failedAt}) => failedAt
-              | Working | Recovering(_) => None
+              | Working | Recovering(_) => failedAt
               },
             )
-          },
+          }
+        },
       )
-    Held({release: waiter, failedAt})
+    if !answered.contents {
+      sourceState.health = Held({release: waiter, failedAt})
+    }
   }
   // A query can fail on a source after another one benched it, and nothing
   // would ever stop the poll of a hold taken then.
   switch sourceState.health {
-  | Working | Recovering(_) if !sourceState.disabled => sourceState.health = hold(~failedAt=None)
+  | Working | Recovering(_) if !sourceState.disabled => hold(~failedAt=None)
   | Working | Recovering(_) | Held(_) => ()
   }
 }

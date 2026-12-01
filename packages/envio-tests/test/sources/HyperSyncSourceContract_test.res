@@ -458,24 +458,35 @@ describe("HyperSync source contract", () => {
       async server => {
         let (source, _) = makeSource(~url=server->MockHyperSyncServer.url)
         let feed = TestSources.streamHeights(source)
+        let counts = Dict.make()
+        let count = method => {
+          feed
+          ->HeightFeed.takeRequestTotals
+          ->Array.forEach(
+            ({method, count}) =>
+              counts->Dict.set(method, counts->Dict.get(method)->Option.getOr(0) + count),
+          )
+          counts->Dict.get(method)->Option.getOr(0)
+        }
+        // The one catch-up request a connect makes is answered, so only the
+        // stream can move the height after this.
         await Scenario.waitUntil(
-          () => feed->HeightFeed.knownHeight === 7,
-          ~message="the first height",
+          () => feed->HeightFeed.knownHeight === 7 && count("getHeight") === 1,
+          ~message="the first height and the catch-up answer",
         )
-        // The one catch-up request a connect makes is spent, so only the
-        // stream can move the height now.
+        let pushedBefore = count("heightPush")
         server->MockHyperSyncServer.setHeight(9)
         await Scenario.waitUntil(
           () => feed->HeightFeed.knownHeight === 9,
           ~message="the pushed height",
         )
-        let pushed = feed->TestSources.pushedHeights
+        let pushedAfter = count("heightPush")
         feed->HeightFeed.stop
-        (feed->HeightFeed.knownHeight, pushed > 0)
+        (feed->HeightFeed.knownHeight, pushedAfter - pushedBefore, count("getHeight"))
       },
     )
 
-    t.expect(streamed).toEqual((9, true))
+    t.expect(streamed).toEqual((9, 1, 1))
   })
 
   Async.it("counts the blocks the server returned, before any routing drops them", async t => {

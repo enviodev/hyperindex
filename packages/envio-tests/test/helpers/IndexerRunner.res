@@ -762,7 +762,11 @@ let run = async (
                 state->IndexerState.waitingOnDatabase === 0) || storageCallsInFlight.contents > 0
                 ? 500
                 : 50
-            while idle.contents < 5 && still.contents < quietLimit() {
+            // Never returns with Rust work runnable, read after the last yield
+            // too: the next timer would fire under it.
+            while (
+              (idle.contents < 5 && still.contents < quietLimit()) || clock->VirtualClock.isBusy
+            ) {
               // Rust work on the clock is the indexer still moving, the same as
               // JavaScript work is.
               let busy = clock->VirtualClock.isBusy

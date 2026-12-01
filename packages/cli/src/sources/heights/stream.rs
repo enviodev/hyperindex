@@ -13,7 +13,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use tokio::sync::{mpsc, watch};
 
-use crate::clock::{jitter, Clock};
+use crate::clock::{jitter, Clock, Sleep};
 
 /// Why a stream's connection ended. Closed, so a consumer decides what a
 /// failure means by matching on it rather than by recognising a string.
@@ -198,44 +198,73 @@ async fn drive(
         // failure it will eventually be named after.
         let mut unreadable: Option<String> = None;
 
-        let (reason, detail) = loop {
+        // Handles one event, and says whether it showed the connection alive.
+        let mut handle = |event, stale: &mut Sleep| {
             // A height is proof the stream is delivering, so it goes live as
             // well as a confirmed connection does.
-            let mut go_live = |stale: &mut _| {
+            let mut go_live = |stale: &mut Sleep| {
                 *stale = clock.sleep("height stream stale", stale_timeout);
                 if live_at.is_none() {
                     live_at = Some(clock.now_ms());
                     sink.on_status(StreamStatus::Live);
                 }
             };
+            match event {
+                TransportEvent::Connected => go_live(stale),
+                // Stops counting once anything unreadable has arrived: on a
+                // stream whose heights are all malformed, the keep-alives
+                // between them would otherwise hold it open forever.
+                TransportEvent::KeepAlive => {
+                    if unreadable.is_some() {
+                        return false;
+                    }
+                    *stale = clock.sleep("height stream stale", stale_timeout);
+                }
+                TransportEvent::Height(height) => {
+                    // A height it could read proves the shape is fine again.
+                    unreadable = None;
+                    go_live(stale);
+                    sink.on_height(height);
+                }
+                TransportEvent::Unreadable(detail) => {
+                    // Capped as it is kept: the frame can be as large as the
+                    // provider likes, and it waits here until the connection ends.
+                    unreadable = Some(truncate_detail(detail));
+                    return false;
+                }
+            }
+            true
+        };
+
+        let (reason, detail) = loop {
             tokio::select! {
-                // Events before the ending: a connection reports everything it
-                // received before it resolves.
                 biased;
                 _ = cancelled.changed() => return,
-                Some(event) = received.recv() => match event {
-                    TransportEvent::Connected => go_live(&mut stale),
-                    // Stops counting once anything unreadable has arrived: on a
-                    // stream whose heights are all malformed, the keep-alives
-                    // between them would otherwise hold it open forever.
-                    TransportEvent::KeepAlive => {
-                        if unreadable.is_none() {
-                            stale = clock.sleep("height stream stale", stale_timeout);
-                        }
+                Some(event) = received.recv() => {
+                    handle(event, &mut stale);
+                }
+                ending = &mut connection => {
+                    // A connection can queue its last events and end in the
+                    // same poll, after the receiver was already found empty.
+                    while let Ok(event) = received.try_recv() {
+                        handle(event, &mut stale);
                     }
-                    TransportEvent::Height(height) => {
-                        // A height it could read proves the shape is fine again.
-                        unreadable = None;
-                        go_live(&mut stale);
-                        sink.on_height(height);
+                    break ending;
+                }
+                _ = &mut stale => {
+                    // Likewise an event queued as the deadline passed still
+                    // counts.
+                    let mut alive = false;
+                    while let Ok(event) = received.try_recv() {
+                        alive |= handle(event, &mut stale);
                     }
-                    TransportEvent::Unreadable(detail) => unreadable = Some(detail),
-                },
-                ending = &mut connection => break ending,
-                _ = &mut stale => break match unreadable.take() {
-                    Some(detail) => (DownReason::Unreadable, Some(detail)),
-                    None => (DownReason::Stale, None),
-                },
+                    if !alive {
+                        break match unreadable.take() {
+                            Some(detail) => (DownReason::Unreadable, Some(detail)),
+                            None => (DownReason::Stale, None),
+                        };
+                    }
+                }
             }
         };
         drop(connection);
@@ -421,6 +450,48 @@ mod tests {
             }
             (before, self.connects())
         }
+    }
+
+    /// Queues a height and ends in the same poll, as an SSE response whose
+    /// last frame and end of stream arrive in one chunk.
+    struct LastWordsTransport;
+
+    impl Transport for LastWordsTransport {
+        fn stale_timeout_millis(&self) -> u64 {
+            15_000
+        }
+
+        fn connect(
+            &self,
+            events: mpsc::UnboundedSender<TransportEvent>,
+        ) -> BoxFuture<'static, Ending> {
+            Box::pin(async move {
+                let _ = events.send(TransportEvent::Height(7));
+                (DownReason::Closed, None)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn delivers_a_height_queued_in_the_same_poll_that_ends_the_connection() {
+        let clock = VirtualClock::new(1);
+        let sink = Arc::new(Recorded::default());
+        let _subscription = subscribe(
+            Arc::new(clock.clone()),
+            Arc::new(LastWordsTransport),
+            sink.clone(),
+        );
+        while clock.busy_count() > 0 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            sink.0.lock().unwrap().clone(),
+            vec![
+                "live".to_string(),
+                "height:7".to_string(),
+                "down:closed".to_string()
+            ]
+        );
     }
 
     #[tokio::test]

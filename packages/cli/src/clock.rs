@@ -18,8 +18,8 @@ use std::{
     hash::{BuildHasher, Hasher},
     pin::Pin,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc, Mutex, MutexGuard, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
     },
     task::{Context, Poll, Wake, Waker},
     time::{Duration, Instant},
@@ -416,7 +416,10 @@ impl Clock for VirtualClock {
 
     fn spawn(&self, task: Task) {
         let state = Arc::new(TrackedState {
-            scheduled: AtomicBool::new(true),
+            run: Mutex::new(TrackedRun {
+                scheduled: true,
+                done: false,
+            }),
             busy: self.busy.clone(),
         });
         self.busy.fetch_add(1, Ordering::SeqCst);
@@ -435,16 +438,25 @@ struct Tracked {
     state: Arc<TrackedState>,
 }
 
+// One lock for both flags: a wake that lands as the task finishes (a timer
+// fired from another thread) must either count before the end or not at all.
 struct TrackedState {
-    scheduled: AtomicBool,
+    run: Mutex<TrackedRun>,
     busy: Arc<AtomicUsize>,
 }
 
+struct TrackedRun {
+    scheduled: bool,
+    done: bool,
+}
+
 impl TrackedState {
-    fn unschedule(&self) {
-        if self.scheduled.swap(false, Ordering::SeqCst) {
-            self.busy.fetch_sub(1, Ordering::SeqCst);
-        }
+    fn run(&self) -> MutexGuard<'_, TrackedRun> {
+        self.run.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn release(&self) {
+        self.busy.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -459,10 +471,25 @@ impl Wake for TrackingWaker {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        if !self.state.scheduled.swap(true, Ordering::SeqCst) {
-            self.state.busy.fetch_add(1, Ordering::SeqCst);
+        {
+            // Counted before the executor hears of it, so no poll can run
+            // while the clock reads idle.
+            let mut run = self.state.run();
+            if !run.done && !run.scheduled {
+                run.scheduled = true;
+                self.state.busy.fetch_add(1, Ordering::SeqCst);
+            }
         }
         self.inner.wake_by_ref();
+    }
+}
+
+/// Releases the count of the wake a poll answers, even if the task panics.
+struct PollCount<'a>(&'a TrackedState);
+
+impl Drop for PollCount<'_> {
+    fn drop(&mut self) {
+        self.0.release();
     }
 }
 
@@ -471,22 +498,24 @@ impl Future for Tracked {
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         // Taken before polling, so a wake during the poll counts again.
-        let was_scheduled = self.state.scheduled.swap(false, Ordering::SeqCst);
+        let was_scheduled = std::mem::replace(&mut self.state.run().scheduled, false);
+        let state = self.state.clone();
+        let _count = was_scheduled.then(|| PollCount(&state));
         let waker = Waker::from(Arc::new(TrackingWaker {
-            state: self.state.clone(),
+            state: state.clone(),
             inner: cx.waker().clone(),
         }));
-        let result = self.task.as_mut().poll(&mut Context::from_waker(&waker));
-        if was_scheduled {
-            self.state.busy.fetch_sub(1, Ordering::SeqCst);
-        }
-        result
+        self.task.as_mut().poll(&mut Context::from_waker(&waker))
     }
 }
 
 impl Drop for Tracked {
     fn drop(&mut self) {
-        self.state.unschedule();
+        let mut run = self.state.run();
+        run.done = true;
+        if std::mem::replace(&mut run.scheduled, false) {
+            self.state.release();
+        }
     }
 }
 
