@@ -38,16 +38,18 @@ import { describe, it } from "vitest";
 import { createTestIndexer } from "envio";
 
 // The public node is load-balanced: a backend behind the one that answered
-// \`eth_blockNumber\` can still miss a block, or a request can be rate limited,
-// so a call without a result is asked again.
+// \`eth_blockNumber\` can still miss a block, a request can be rate limited, or
+// it can hang with no answer, so a call without a result in time is asked again.
 const rpc = async (method: string, params: unknown[]) => {
   for (let attempt = 1; ; attempt++) {
-    const response = await fetch("https://ethereum-rpc.publicnode.com", {
+    const result = await fetch("https://ethereum-rpc.publicnode.com", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-    }).catch(() => undefined);
-    const result = response?.ok ? ((await response.json()) as { result?: any }).result : undefined;
+      signal: AbortSignal.timeout(10_000),
+    })
+      .then(async (response) => (response.ok ? ((await response.json()) as { result?: any }).result : undefined))
+      .catch(() => undefined);
     if (result != null) return result;
     if (attempt === 10) throw new Error(\`\${method} returned no result after \${attempt} attempts\`);
     await new Promise((resolve) => setTimeout(resolve, 1_000));
@@ -61,9 +63,13 @@ describe("onTransaction at the mainnet head", () => {
     // sources to have every block.
     const startBlock = head - 30;
     const endBlock = head - 10;
+    const blocks = await Promise.all(
+      Array.from({ length: endBlock - startBlock + 1 }, (_, offset) =>
+        rpc("eth_getBlockByNumber", ["0x" + (startBlock + offset).toString(16), true]),
+      ),
+    );
     const expected: string[] = [];
-    for (let number = startBlock; number <= endBlock; number++) {
-      const block = await rpc("eth_getBlockByNumber", ["0x" + number.toString(16), true]);
+    for (const block of blocks) {
       for (const transaction of block.transactions) {
         if (
           transaction.to?.toLowerCase() === "0xdac17f958d2ee523a2206206994597c13d831ec7" &&
