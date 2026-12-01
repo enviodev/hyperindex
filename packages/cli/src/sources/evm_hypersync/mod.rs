@@ -1,5 +1,7 @@
 use std::sync::{Arc, Once};
 
+#[cfg(test)]
+use crate::address_store::client_filtered_contracts::ClientFilteredContracts;
 use anyhow::{Context, Result};
 use arrow::array::{BinaryArray, RecordBatch, UInt64Array};
 use hypersync_client::{
@@ -7,14 +9,16 @@ use hypersync_client::{
     net_types, simple_types,
 };
 
+#[cfg(test)]
 use crate::address_store::AddressSet;
 use crate::chain_buffer::{
     self,
-    matching::transactions::{TransactionMatcher, TransactionView},
+    matching::transactions::TransactionMatcher,
     matching::EvmMatcher,
     page::{Page, PageData},
+    page_builder::{EvmLogKeeper, EvmTransactionKeeper},
     selection::evm::BuiltLogSelection,
-    tables::evm::{LogRow, LogView},
+    tables::evm::LogRow,
     ChainBuffer, Ecosystem, EvmRegistrations, Shared,
 };
 use crate::ecosystems::evm::fields::{
@@ -22,6 +26,7 @@ use crate::ecosystems::evm::fields::{
 };
 use crate::ecosystems::evm::format::map_i64;
 use crate::ecosystems::evm::rpc_fields;
+use crate::indexing_plan::Ask;
 use crate::sources::block_hash_pagination::{paginate_block_hashes, HashPage};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
@@ -72,6 +77,10 @@ pub(crate) struct EvmHyperSyncClient {
 }
 
 impl EvmHyperSyncClient {
+    pub(crate) fn take_quota_resets_in_ms(&self) -> Option<u64> {
+        self.transport.take_quota_resets_in_ms()
+    }
+
     /// Execute one raw HyperSync page. Public methods decide how much of the
     /// response to convert for their specific caller.
     async fn get_raw(&self, query: net_types::Query) -> Result<transport::Response, ClientError> {
@@ -150,37 +159,17 @@ impl EvmHyperSyncClient {
         (result.map(|()| aggregate), request_stats)
     }
 
-    pub(crate) async fn get_items(
-        &self,
-        params: ItemsQuery,
-        address_set: &AddressSet,
-        buffer: &ChainBuffer,
-    ) -> Result<(ItemsResponse, Page), ClientError> {
-        let client_filtered =
-            crate::address_store::client_filtered_contracts::ClientFilteredContracts::from_vec(
-                params.client_filtered_contracts.unwrap_or_default(),
-            );
-        let selects_logs = !params.on_event_registration_indexes.is_empty();
-        let transaction_registrations = if params.on_transaction_registration_indexes.is_empty() {
+    pub(crate) async fn get_items(&self, ask: &Ask) -> Result<(ItemsResponse, Page), ClientError> {
+        let selects_logs = !ask.event_registration_indexes.is_empty();
+        let transaction_registrations = if ask.transaction_registration_indexes.is_empty() {
             Vec::new()
         } else {
             self.chain.transaction_matcher.registrations()
         };
         let selects_transactions = !transaction_registrations.is_empty();
         let built_transactions = transaction_selection::build(&transaction_registrations);
-        let built = self.evm.selection.build(
-            &params.on_event_registration_indexes,
-            address_set,
-            &client_filtered,
-        )?;
-        let block_query = self.chain.schedule.plan(
-            &params.on_block_registration_indexes,
-            params.from_block,
-            params.to_block,
-            !selects_logs && !selects_transactions,
-            params.reorgable_from,
-            |block, mask| buffer.has_block_fields(block, mask),
-        )?;
+        let built = ask.evm_logs();
+        let block_query = ask.block_query();
         let block_selection = &block_query.selection;
         if let Some(next_block) = block_query.unread_until() {
             let next_block = next_block as i64;
@@ -195,11 +184,11 @@ impl EvmHyperSyncClient {
             ));
         }
 
-        let mut requested_transaction_fields = built.transaction_fields;
+        let mut requested_transaction_fields = built.transaction_fields.clone();
         for &field in &built_transactions.transaction_fields {
             push_unique(&mut requested_transaction_fields, field);
         }
-        let mut block_fields = built.block_fields;
+        let mut block_fields = built.block_fields.clone();
         // Force-add the always-required block fields, then validate the full
         // set. Validating the forced fields (not just the selection's) is what
         // guarantees the consumer's unconditional number/timestamp/hash reads
@@ -329,10 +318,11 @@ impl EvmHyperSyncClient {
     }
 }
 
-/// The whole per-query input for `get_items` beside the partition's address
+/// The whole per-query input for `get_items` beside the request's address
 /// set: the block range and what it selects from each table. Log selections,
 /// field selection, and the matching index are all derived internally from the
 /// registrations passed at construction and the set.
+#[cfg(test)]
 pub(crate) struct ItemsQuery {
     pub from_block: i64,
     /// Inclusive; `None` queries to the end of available data.
@@ -347,15 +337,34 @@ pub(crate) struct ItemsQuery {
     /// The transaction handlers selecting transactions. Empty selects none
     /// beyond the logs' own.
     pub on_transaction_registration_indexes: Vec<i64>,
-    /// Contract names to fetch address-free even though their registrations
-    /// depend on addresses (client-side filtering). Absent or empty
-    /// means every address-dependent contract is filtered server-side.
-    pub client_filtered_contracts: Option<Vec<String>>,
+    /// Contracts fetched address-free though their registrations depend on
+    /// addresses, gated against the store instead.
+    pub client_filtered: ClientFilteredContracts,
     /// Blocks at or above this number can still be reorged on the chain. A
     /// page reaching them must link to the page before it for reorg
     /// detection, so it reads every block of its range. Absent when the whole
     /// range is final.
     pub reorgable_from: Option<i64>,
+}
+
+#[cfg(test)]
+impl ItemsQuery {
+    pub(crate) fn ask(self, address_set: &AddressSet, buffer: &ChainBuffer) -> Ask {
+        Ask::build(
+            buffer,
+            address_set,
+            crate::indexing_plan::RequestSelection {
+                on_event_registration_indexes: self.on_event_registration_indexes,
+                on_block_registration_indexes: self.on_block_registration_indexes,
+                on_transaction_registration_indexes: self.on_transaction_registration_indexes,
+                client_filtered: self.client_filtered,
+            },
+            self.from_block,
+            self.to_block,
+            self.reorgable_from,
+        )
+        .unwrap()
+    }
 }
 
 fn log_selection_from_built(built: &BuiltLogSelection) -> Result<net_types::LogSelection> {
@@ -472,62 +481,49 @@ fn process_response(
     let mut page = PageData::new(Ecosystem::Evm);
 
     let mut referenced_transactions: Vec<(u64, u32)> = Vec::new();
-    let mut registering_blocks = Vec::new();
-    let mut log_rows = page.events.builder();
-    {
-        let store = matcher.read_store();
-        // Every fetched log is matched here, most of them to be dropped under
-        // client-side filtering, so a log is read in place and only a kept one
-        // is copied.
-        for batch in logs {
-            let columns = LogColumns::of(batch)?;
-            for row in 0..batch.num_rows() {
-                let block_number =
-                    u64_at(columns.block_number, row).context("log.blockNumber missing")?;
-                let transaction_index = u64_at(columns.transaction_index, row)
-                    .context("log.transactionIndex missing")?;
-                let address = fixed_bytes_at(columns.address, row, 20, "log.address")?
-                    .context("log.address missing")?;
-                let mut topics = [None; 4];
-                for (position, topic) in topics.iter_mut().enumerate() {
-                    *topic = fixed_bytes_at(columns.topics[position], row, 32, "log.topic")?;
-                }
-                let view = LogView {
-                    block_number,
-                    address,
-                    topics,
-                };
-                let found = matcher.classify(&view, &store);
-                if !found.kept {
-                    continue;
-                }
-                if found.registers {
-                    registering_blocks.push(block_number);
-                }
+    let mut keeper = EvmLogKeeper::new(matcher, &page);
+    // Every fetched log is matched here, most of them to be dropped under
+    // client-side filtering, so a log is read in place and only a kept one is
+    // copied.
+    for batch in logs {
+        let columns = LogColumns::of(batch)?;
+        for row in 0..batch.num_rows() {
+            let block_number =
+                u64_at(columns.block_number, row).context("log.blockNumber missing")?;
+            let transaction_index =
+                u64_at(columns.transaction_index, row).context("log.transactionIndex missing")?;
+            let address = fixed_bytes_at(columns.address, row, 20, "log.address")?
+                .context("log.address missing")?;
+            let mut topics = [None; 4];
+            for (position, topic) in topics.iter_mut().enumerate() {
+                *topic = fixed_bytes_at(columns.topics[position], row, 32, "log.topic")?;
+            }
+            let log = LogRow {
+                block_number,
+                log_index: u64_at(columns.log_index, row),
+                transaction_index,
+                address,
+                topics,
+                data: bytes_at(columns.data, row).unwrap_or(&[]),
+            };
+            if let Some(kept) = keeper.offer(&log.view(), |_| {}) {
+                keeper.keep(kept, &log)?;
                 referenced_transactions.push((block_number, transaction_index as u32));
-                chain_buffer::tables::evm::push_log_row(
-                    &mut log_rows,
-                    &LogRow {
-                        block_number,
-                        log_index: u64_at(columns.log_index, row),
-                        transaction_index,
-                        address,
-                        topics,
-                        data: bytes_at(columns.data, row).unwrap_or(&[]),
-                    },
-                )?;
             }
         }
     }
-    page.add_events(log_rows.finish());
-    page.add_registering_blocks(registering_blocks);
+    keeper.finish(&mut page);
 
     let referenced_transactions = sorted_set(referenced_transactions);
     let mut handled_transactions: Vec<(u64, u32)> = Vec::new();
     if !requested_transaction_fields.is_empty() || transaction_matcher.is_some() {
         let fetched = rpc_fields::tx_mask(requested_transaction_fields);
-        let mut kept = Vec::new();
-        let mut rows = page.transactions.builder();
+        let mut keeper = EvmTransactionKeeper::new(
+            &page,
+            referenced_transactions.clone(),
+            transaction_matcher,
+            fetched,
+        );
         for batch in transactions {
             let block_numbers = typed_column::<UInt64Array>(batch, "block_number")?;
             let transaction_indexes = typed_column::<UInt64Array>(batch, "transaction_index")?;
@@ -550,35 +546,25 @@ fn process_response(
                     continue;
                 };
                 let key = (block_number, transaction_index as u32);
-                let referenced = referenced_transactions.binary_search(&key).is_ok();
-                // Only a row the page may keep is read whole.
-                if !referenced && transaction_matcher.is_none() {
+                if !keeper.may_keep(key) {
                     continue;
                 }
                 let tx = read_transaction(batch, row)?;
-                let handled = transaction_matcher.is_some_and(|transaction_matcher| {
-                    transaction_matcher.matches_any(&TransactionView::of_transaction(&tx, fetched))
-                });
-                if handled {
-                    handled_transactions.push(key);
-                } else if !referenced {
+                let Some(kept) = keeper.offer(key, &tx) else {
                     continue;
-                }
+                };
                 for &field in requested_transaction_fields {
                     if let Some(name) = transaction_field_missing(&tx, field) {
                         push_unique(&mut missing, format!("transaction.{}", name));
                     }
                 }
-                kept.push(key);
-                chain_buffer::tables::evm::push_transaction(&mut rows, &tx, fetched)?;
+                keeper.keep(kept, key, &tx)?;
             }
         }
-        page.add_transactions(rows.finish());
-        let kept = sorted_set(kept);
-        for key in &referenced_transactions {
-            if kept.binary_search(key).is_err() {
-                push_unique(&mut missing, "transaction".into());
-            }
+        let kept = keeper.finish(&mut page);
+        handled_transactions = kept.handled;
+        if kept.misses_a_referenced_one {
+            push_unique(&mut missing, "transaction".into());
         }
     }
 
@@ -1471,17 +1457,16 @@ mod tests {
         for (from_block, to_block) in ranges {
             let (response, _page) = client
                 .get_items(
-                    ItemsQuery {
+                    &ItemsQuery {
                         from_block: *from_block,
                         to_block: Some(*to_block),
                         on_event_registration_indexes: vec![],
                         on_block_registration_indexes: vec![0],
                         on_transaction_registration_indexes: vec![],
-                        client_filtered_contracts: None,
+                        client_filtered: Default::default(),
                         reorgable_from: None,
-                    },
-                    &store.empty_set(),
-                    &buffer,
+                    }
+                    .ask(&store.set_of_contracts(&[]), &buffer),
                 )
                 .await
                 .unwrap();
@@ -1604,17 +1589,19 @@ mod tests {
         let (server, client, buffer, store) = served_client();
         client
             .get_items(
-                ItemsQuery {
+                &ItemsQuery {
                     from_block: 0,
                     to_block: Some(49),
                     on_event_registration_indexes: vec![0],
                     on_block_registration_indexes: vec![0],
                     on_transaction_registration_indexes: vec![0],
-                    client_filtered_contracts: None,
+                    client_filtered: Default::default(),
                     reorgable_from: None,
-                },
-                &crate::address_store::test_support::set_of(&store, &["Token"]),
-                &buffer,
+                }
+                .ask(
+                    &crate::address_store::test_support::set_of(&store, &["Token"]),
+                    &buffer,
+                ),
             )
             .await
             .unwrap();

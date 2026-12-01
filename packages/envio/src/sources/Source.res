@@ -60,6 +60,9 @@ type itemsPage = {
   latestFetchedBlockNumber: int,
   // The chain height the backend reported alongside the page, if it did.
   knownHeight: option<int>,
+  // The page used up the source's quota, which resets this much later: until
+  // then the source takes no query.
+  quotaResetsInMs?: int,
 }
 
 // A fetched range as SourceManager hands it on.
@@ -68,6 +71,9 @@ type blockRangeFetchResponse = {
   latestFetchedBlockNumber: int,
   knownHeight: int,
   totalTimeElapsed: float,
+  // The manager's index of the source that answered, whose range capacity the
+  // plan learns from it.
+  sourceIndex: int,
 }
 
 type sourceFor = Sync | Fallback | Realtime
@@ -122,25 +128,37 @@ let downReasonLabel = reason =>
 // message, or the frame nobody could read.
 type heightSubscriptionStatus = Live | Down({reason: heightSubscriptionDownReason, detail?: string})
 
+// A source the addon built, which the query driver asks directly.
+type native
+
 type t = {
   name: string,
   sourceFor: sourceFor,
+  native?: native,
   chainId: ChainId.t,
   poweredByHyperSync: bool,
   /* Frequency (in ms) used when polling for new events on this network. */
   pollingInterval: int,
+  // How many requests it takes at once; without one, a source a test or the
+  // simulator implements takes as many as the indexer has ever sent a chain
+  // at once.
+  capacity?: int,
+  // The last block it reads for a request, when it decides that before it
+  // asks: an RPC source pages by an interval it has learned.
+  pageEnd?: (IndexingPlan.fetchRequest, ~knownHeight: int) => option<int>,
   // None for a source that cannot read block hashes, which is then never
   // asked to find how deep a reorg went.
   getBlockHashes: option<array<int> => promise<outcome<BufferPage.t>>>,
   getHeight: unit => promise<outcome<int>>,
   getItems: (
-    ~fromBlock: int,
-    // Inclusive. None asks for everything the backend has from `fromBlock` on.
+    // What to fetch from its `fromBlock`. The source hands it straight to its
+    // Rust client, which builds the query from it and gates every returned
+    // item against the chain-wide store.
+    ~request: IndexingPlan.fetchRequest,
+    // Inclusive: the request's own end, or the narrower one a refused attempt
+    // suggested. None asks for everything the backend has.
     ~toBlock: option<int>,
-    // The partition's slice of the chain's address index. The source hands it
-    // straight to its Rust client, which builds the query's address filter from
-    // it and gates every returned item against the chain-wide store.
-    ~addressSet: AddressSet.t,
+    ~retry: int,
     // Blocks at or above this one can still be reorged on the chain, so a page
     // reaching them must let reorg detection link it to the page before it:
     // its last block's header and its first block's parent hash, or every
@@ -149,9 +167,6 @@ type t = {
     // to provide it. None when every block of the range is final.
     ~reorgableFrom: option<int>,
     ~knownHeight: int,
-    ~partitionId: string,
-    ~selection: FetchState.selection,
-    ~retry: int,
   ) => promise<outcome<itemsPage>>,
   createHeightSubscription?: (
     // The stream's staleness and reconnect timers run on the clock of the

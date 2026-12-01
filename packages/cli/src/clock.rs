@@ -16,22 +16,18 @@
 use std::{
     future::Future,
     pin::Pin,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
     task::{Context, Poll, Waker},
+    time::Instant,
 };
 
 use napi_derive::napi;
 
-// The Rust side of the queue has no caller outside the tests until the first
-// source code that sleeps moves here; it is built now so that code lands on the
-// same timeline as the ReScript timers rather than on tokio's.
-#[cfg_attr(not(test), allow(dead_code))]
 pub type Sleep = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 pub trait Clock: Send + Sync {
     fn now_ms(&self) -> f64;
     /// `label` names the timer in a virtual clock's timeline.
-    #[cfg_attr(not(test), allow(dead_code))]
     fn sleep(&self, label: &str, millis: u64) -> Sleep;
     /// Uniform in `[0, 1)`.
     fn random(&self) -> f64;
@@ -50,9 +46,9 @@ fn mulberry32(state: &mut u32) -> f64 {
 enum Owner {
     /// Armed from ReScript, which runs the callback once `fire_next` names it.
     Js,
-    /// A Rust `sleep`, woken in place when it fires.
-    #[cfg_attr(not(test), allow(dead_code))]
-    Rust(Option<Waker>),
+    /// A Rust `sleep`, woken in place when it fires. Whether it counts with
+    /// the waits parked on the clock once polled.
+    Rust(Option<Waker>, bool),
 }
 
 struct Timer {
@@ -70,6 +66,9 @@ struct State {
     seed: u32,
     random_state: u32,
     timeline: Vec<String>,
+    /// Rust sleeps a test awaits directly, waiting on a timer of this clock:
+    /// until the test advances time, nothing wakes them.
+    parked: u32,
 }
 
 fn format_ms(ms: f64) -> String {
@@ -100,6 +99,9 @@ impl State {
     fn clear(&mut self, id: u32) {
         if let Some(position) = self.timers.iter().position(|timer| timer.id == id) {
             let timer = self.timers.remove(position);
+            if let Owner::Rust(Some(_), true) = timer.owner {
+                self.parked -= 1;
+            }
             self.record(format!("cleared {}", timer.label));
         }
     }
@@ -116,6 +118,52 @@ impl State {
 }
 
 const TIMELINE_TAIL: usize = 40;
+
+/// Milliseconds since the process first read the time: the time base the
+/// indexer's real clock reads on both sides of the addon, so a time one side
+/// recorded compares with the other's.
+#[napi]
+pub fn monotonic_now_ms() -> f64 {
+    static ORIGIN: OnceLock<Instant> = OnceLock::new();
+    ORIGIN.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.
+}
+
+/// The clock of a run that isn't a test.
+pub struct RealClock {
+    random_state: Mutex<u32>,
+}
+
+impl RealClock {
+    pub fn new() -> Self {
+        RealClock {
+            random_state: Mutex::new(monotonic_now_ms().to_bits() as u32 | 1),
+        }
+    }
+}
+
+impl Clock for RealClock {
+    fn now_ms(&self) -> f64 {
+        monotonic_now_ms()
+    }
+
+    /// On the addon's runtime, so the sleep can be awaited from outside it.
+    fn sleep(&self, _label: &str, millis: u64) -> Sleep {
+        let (woken, wake) = tokio::sync::oneshot::channel();
+        napi::bindgen_prelude::spawn(async move {
+            // This is the clock every other sleep goes through.
+            #[allow(clippy::disallowed_methods)]
+            tokio::time::sleep(std::time::Duration::from_millis(millis)).await;
+            let _ = woken.send(());
+        });
+        Box::pin(async move {
+            let _ = wake.await;
+        })
+    }
+
+    fn random(&self) -> f64 {
+        mulberry32(&mut self.random_state.lock().unwrap())
+    }
+}
 
 /// A test's clock. Cloning shares it, so the Rust code under test and the
 /// ReScript shim read and arm the same queue.
@@ -134,6 +182,7 @@ impl VirtualClock {
                 seed,
                 random_state: seed,
                 timeline: Vec::new(),
+                parked: 0,
             })),
         }
     }
@@ -168,13 +217,16 @@ impl VirtualClock {
             let mut state = self.state();
             let position = state.next_due(until)?;
             let timer = state.timers.remove(position);
+            if let Owner::Rust(Some(_), true) = timer.owner {
+                state.parked -= 1;
+            }
             state.now = timer.due;
             state.record(format!("fired {}", timer.label));
             timer
         };
         // Woken with the lock released: an executor that polls on wake would
         // otherwise re-enter it from the sleep's own poll.
-        if let Owner::Rust(Some(waker)) = timer.owner {
+        if let Owner::Rust(Some(waker), _) = timer.owner {
             waker.wake();
         }
         Some(FiredTimer {
@@ -190,6 +242,28 @@ impl VirtualClock {
 
     pub fn note(&self, event: String) {
         self.state().record(event);
+    }
+
+    pub fn parked(&self) -> u32 {
+        self.state().parked
+    }
+
+    /// `parks`: the sleep counts with the waits parked on the clock, for Rust
+    /// work a test awaits directly.
+    fn sleep_counting(&self, label: &str, millis: u64, parks: bool) -> Sleep {
+        // No time passes, so there is nothing for a test to advance. The
+        // ReScript side runs its zero-delay timers on the next turn the same way.
+        if millis == 0 {
+            self.note(format!("ran {label} with no delay"));
+            return Box::pin(std::future::ready(()));
+        }
+        let id = self
+            .state()
+            .arm(label, millis as f64, Owner::Rust(None, parks));
+        Box::pin(VirtualSleep {
+            clock: self.clone(),
+            id,
+        })
     }
 
     pub fn describe(&self) -> String {
@@ -247,17 +321,7 @@ impl Clock for VirtualClock {
     }
 
     fn sleep(&self, label: &str, millis: u64) -> Sleep {
-        // No time passes, so there is nothing for a test to advance. The
-        // ReScript side runs its zero-delay timers on the next turn the same way.
-        if millis == 0 {
-            self.note(format!("ran {label} with no delay"));
-            return Box::pin(std::future::ready(()));
-        }
-        let id = self.state().arm(label, millis as f64, Owner::Rust(None));
-        Box::pin(VirtualSleep {
-            clock: self.clone(),
-            id,
-        })
+        self.sleep_counting(label, millis, false)
     }
 
     fn random(&self) -> f64 {
@@ -265,7 +329,6 @@ impl Clock for VirtualClock {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 struct VirtualSleep {
     clock: VirtualClock,
     id: u32,
@@ -280,7 +343,15 @@ impl Future for VirtualSleep {
             // Off the queue means fired: a sleep is only cleared by dropping it.
             None => Poll::Ready(()),
             Some(timer) => {
-                timer.owner = Owner::Rust(Some(cx.waker().clone()));
+                let (newly_parked, parks) = match timer.owner {
+                    Owner::Rust(None, parks) => (true, parks),
+                    Owner::Rust(Some(_), parks) => (false, parks),
+                    Owner::Js => (false, false),
+                };
+                timer.owner = Owner::Rust(Some(cx.waker().clone()), parks);
+                if newly_parked && parks {
+                    state.parked += 1;
+                }
                 Poll::Pending
             }
         }
@@ -305,6 +376,12 @@ pub struct FiredTimer {
 #[napi(js_name = "VirtualClock")]
 pub struct VirtualClockHandle {
     clock: VirtualClock,
+}
+
+impl VirtualClockHandle {
+    pub(crate) fn clock(&self) -> VirtualClock {
+        self.clock.clone()
+    }
 }
 
 #[napi]
@@ -359,6 +436,21 @@ impl VirtualClockHandle {
     #[napi]
     pub fn describe(&self) -> String {
         self.clock.describe()
+    }
+
+    /// Rust sleeps a test awaits directly, parked on this clock's timers.
+    #[napi(getter)]
+    pub fn parked(&self) -> u32 {
+        self.clock.parked()
+    }
+
+    /// Sleeps in Rust on this clock, then answers the time: what a test checks
+    /// Rust code waiting on virtual time against.
+    #[napi]
+    pub async fn sleep_in_rust(&self, label: String, millis: u32) -> f64 {
+        let clock = self.clock.clone();
+        clock.sleep_counting(&label, u64::from(millis), true).await;
+        clock.now_ms()
     }
 }
 

@@ -40,6 +40,9 @@ let heldRegister = (~blockNumber, ~gate: MockSource.Gate.t, addresses): MockSour
   },
 }
 
+let pendingFromBlocks = (sourceMock: MockSource.t) =>
+  sourceMock.pendingItemsQueries->Array.map(query => query.fromBlock)
+
 let dynamicAddresses = async (indexer: IndexerRunner.t) =>
   (await indexer.queryAddresses())
   ->Array.filter(row => row.registrationBlock !== -1)
@@ -47,7 +50,7 @@ let dynamicAddresses = async (indexer: IndexerRunner.t) =>
 
 describe("contractRegister loop", () => {
   scenario->Scenario.it(
-    "does not hold back the next query of the partition that delivered the event",
+    "does not hold back the next query of the request that delivered the event",
     ~sources=[{chain: 1337, methods}],
     async (~t, ~indexer as _, ~source) => {
       let sourceMock = source(1337)
@@ -55,7 +58,6 @@ describe("contractRegister loop", () => {
       sourceMock.resolveGetHeightOrThrow(2000)
       await sourceMock.expectItemsQueries([
         {
-          partitionId: "0",
           fromBlock: 1,
           reply: Respond({
             items: [heldRegister(~blockNumber=3, ~gate, [address(1)])],
@@ -65,10 +67,9 @@ describe("contractRegister loop", () => {
       ])
       // Real time: the held contractRegister runs off the clock.
       await Scenario.waitUntil(() => gate.entered.contents > 0, ~message="the contractRegister")
-      let pendingWhileHeld =
-        sourceMock.pendingItemsQueries->Array.map(query => (query.partitionId, query.fromBlock))
+      let pendingWhileHeld = sourceMock->pendingFromBlocks
       gate.release()
-      t.expect(pendingWhileHeld).toEqual([("0", 6)])
+      t.expect(pendingWhileHeld).toEqual([6])
     },
   )
 
@@ -81,14 +82,12 @@ describe("contractRegister loop", () => {
       sourceMock.resolveGetHeightOrThrow(2000)
       await sourceMock.expectItemsQueries([
         {
-          partitionId: "0",
           fromBlock: 1,
           reply: Respond({items: [], latestFetchedBlockNumber: 499}),
         },
       ])
       await sourceMock.expectItemsQueries([
         {
-          partitionId: "0",
           fromBlock: 500,
           reply: Respond({
             items: [heldRegister(~blockNumber=620, ~gate, [address(1)])],
@@ -100,7 +99,6 @@ describe("contractRegister loop", () => {
       await Scenario.waitUntil(() => gate.entered.contents > 0, ~message="the contractRegister")
       await sourceMock.expectItemsQueries([
         {
-          partitionId: "0",
           fromBlock: 651,
           reply: Respond({
             items: [],
@@ -130,7 +128,6 @@ describe("contractRegister loop", () => {
       sourceMock.resolveGetHeightOrThrow(2000)
       await sourceMock.expectItemsQueries([
         {
-          partitionId: "0",
           fromBlock: 1,
           reply: Respond({items: [], latestFetchedBlockNumber: 499}),
         },
@@ -138,7 +135,6 @@ describe("contractRegister loop", () => {
       // One run reads both blocks; the rollback keeps 550 and drops 620.
       await sourceMock.expectItemsQueries([
         {
-          partitionId: "0",
           fromBlock: 500,
           reply: Respond({
             items: [
@@ -153,7 +149,6 @@ describe("contractRegister loop", () => {
       await Scenario.waitUntil(() => gate.entered.contents > 1, ~message="the contractRegister")
       await sourceMock.expectItemsQueries([
         {
-          partitionId: "0",
           fromBlock: 651,
           reply: Respond({
             items: [],
@@ -178,16 +173,33 @@ describe("contractRegister loop", () => {
         ],
       })
       await indexer.getRollbackReadyPromise()
-      sourceMock.drainPendingItemsQueries()
-      await sourceMock.expectItemsQueries([
-        {partitionId: "0", reply: LeavePending},
-        {partitionId: "1", reply: LeavePending},
-      ])
-      t.expect(
+      let queryShapes = queries =>
+        queries->Array.map(
+          (query: MockSource.pendingItemsQuery) => (
+            query.fromBlock,
+            query.toBlock,
+            query->MockSource.addresses->Array.map(Address.toString),
+          ),
+        )
+      let afterRollback =
         sourceMock.pendingItemsQueries
-        ->Array.filter(query => query.partitionId === "1")
-        ->Array.map(query => query->MockSource.addresses->Array.map(Address.toString)),
-      ).toEqual([[address(1)->Address.toString]])
+        ->Array.filter(query => query.fromBlock >= 550 && query.fromBlock <= 551)
+        ->queryShapes
+      // The drain answers the group's request up to 551 and the catch-up up
+      // to 550, so the catch-up goes on bounded at 551.
+      sourceMock.drainPendingItemsQueries()
+      await sourceMock.expectItemsQueries([{reply: LeavePending}, {reply: LeavePending}])
+      let staticAddress = "0x2b2f78c5bf6d9c12ee1225d5f374aa91204580c3"
+      t.expect(
+        (afterRollback, sourceMock.pendingItemsQueries->queryShapes),
+        ~message="550's registration catches up from its block toward the head, then is bounded where the group's request reached and joins the group; 620's is not",
+      ).toEqual((
+        [(551, Unbounded, [staticAddress]), (550, Unbounded, [address(1)->Address.toString])],
+        [
+          (552, Unbounded, [staticAddress, address(1)->Address.toString]),
+          (551, Bounded(551), [address(1)->Address.toString]),
+        ],
+      ))
     },
   )
 })

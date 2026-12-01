@@ -32,6 +32,8 @@ type page = {
   // Defaults to the server's height.
   archiveHeight?: int,
   rollbackGuard?: JSON.t,
+  // Sent with the page, as HyperSync sends its quota on every response.
+  headers?: dict<string>,
 }
 
 // A fixed `~port` is for a url that has to be known before the server starts,

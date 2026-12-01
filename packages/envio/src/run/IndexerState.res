@@ -166,6 +166,7 @@ let make = (
   ~logger: Logger.t,
   ~storage: Persistence.storage,
   ~chainStates: dict<ChainState.t>,
+  ~indexingPlan: IndexingPlan.t,
   ~isRealtime: bool,
   ~targetBufferSize=config.env.indexingMaxBufferSize,
   ~inMemoryObjectsTarget=config.env.inMemoryObjectsTarget->Int.toFloat,
@@ -218,6 +219,7 @@ let make = (
     isProcessingRequested: false,
     crossChainState: CrossChainState.make(
       ~chainStates,
+      ~indexingPlan,
       ~isRealtime,
       ~targetBufferSize,
       ~holdRealtime,
@@ -301,6 +303,7 @@ let makeFromDbState = (
     initialState.chains->Array.length > 0 &&
       initialState.chains->Array.every(c => c.timestampCaughtUpToHeadOrEndblock->Option.isSome)
 
+  let indexingPlan = IndexingPlan.make(Core.getAddon().indexingPlan)
   let chainStates = Dict.make()
   initialState.chains->Array.forEach((resumedChainState: Persistence.initialChainState) => {
     let chainId = Config.getChain(config, ~chainId=resumedChainState.id)
@@ -317,6 +320,7 @@ let makeFromDbState = (
         ~registrationsByChainId,
         ~logger,
         ~sourceTiming?,
+        ~indexingPlan,
       ),
     )
   })
@@ -326,6 +330,7 @@ let makeFromDbState = (
     ~logger,
     ~storage,
     ~chainStates,
+    ~indexingPlan,
     ~isRealtime,
     ~targetBufferSize,
     ~inMemoryObjectsTarget?,
@@ -365,6 +370,9 @@ let isResolvingReorg = (state: t) =>
 // The single fatal-error handler. Stops every loop before reporting, and only
 // reports the first error so redundant handlers (eg an error caught in two
 // nested scopes) don't double-report.
+// Past this, the plan's tables are worth a look when processing resumes.
+let longFetchStallSeconds = 60.
+
 @inline
 let // Close an open fetch-stall interval, accruing it into the counter. Called
 // whenever the reason for the idle changes, so the interval never spans into
@@ -373,16 +381,38 @@ let // Close an open fetch-stall interval, accruing it into the counter. Called
 settleStalledOnFetch = (state: t) =>
   switch state.processingStalledOnFetchSince {
   | Some(since) =>
-    state.processingStalledOnFetchSeconds =
-      state.processingStalledOnFetchSeconds +. state.clock->Clock.secondsSince(since)
+    let seconds = state.clock->Clock.secondsSince(since)
+    state.processingStalledOnFetchSeconds = state.processingStalledOnFetchSeconds +. seconds
     state.processingStalledOnFetchSince = None
+    if seconds > longFetchStallSeconds {
+      state.crossChainState
+      ->CrossChainState.chainStates
+      ->Utils.Dict.forEach(cs =>
+        cs
+        ->ChainState.logger
+        ->Logger.trace(
+          "Processing waited a long time for fetching. The chain's indexing plan as it is now:",
+          ~params={"waitedSeconds": seconds, "plan": cs->ChainState.describePlan},
+        )
+      )
+    }
   | None => ()
   }
+
+let forEachSourceManager = (state: t, f) =>
+  state.crossChainState
+  ->CrossChainState.chainStates
+  ->Utils.Dict.forEach(cs => f(cs->ChainState.sourceManager))
+
+// Queries started for an earlier epoch stop at their next attempt.
+let abandonStaleQueries = (state: t) =>
+  state->forEachSourceManager(SourceManager.abandonQueriesBefore(_, ~epoch=state.epoch))
 
 let errorExit = (state: t, errHandler) =>
   if !state.isStopped {
     state->settleStalledOnFetch
     state.isStopped = true
+    state->forEachSourceManager(SourceManager.stop)
     state.onError(errHandler)
   }
 
@@ -393,6 +423,7 @@ let unexpectedErrorMsg = "Indexer has failed with an unexpected error"
 let stop = (state: t) => {
   state->settleStalledOnFetch
   state.isStopped = true
+  state->forEachSourceManager(SourceManager.stop)
 }
 
 let getChainState = (state: t, ~chainId: ChainId.t): ChainState.t =>
@@ -449,6 +480,7 @@ let beginReorg = (state: t, ~chainId, ~blockNumber) => {
   // the next beginProcessing — time envio_rollback_seconds already counts.
   state->settleStalledOnFetch
   state.epoch = state.epoch + 1
+  state->abandonStaleQueries
   state.rollbackState = ReorgDetected({chainId, blockNumber})
 }
 
@@ -468,14 +500,15 @@ let clearRollback = (state: t) => state.rollbackState = NoRollback
 
 // Invalidate in-flight fetches/waiters without starting a rollback, eg on the
 // realtime transition where the parked waiter is bound to the pre-realtime source.
-// Drops the pending queries with it, the way the reorg path does: a response
-// carrying the old epoch is discarded before handleQueryResult can retire its
-// query, and a partition that still holds one never asks for another range.
+// Drops the requests out with it, the way the reorg path does: their responses
+// carry the old epoch and are discarded, and the plan asks for their blocks
+// again.
 let invalidateInflight = (state: t) => {
   state.epoch = state.epoch + 1
+  state->abandonStaleQueries
   state.crossChainState
   ->CrossChainState.chainStates
-  ->Utils.Dict.forEach(ChainState.resetPendingQueries)
+  ->Utils.Dict.forEach(ChainState.abandonFetchRequestsInFlight)
 }
 
 let applyBatchProgress = (state: t, ~batch: Batch.t) =>

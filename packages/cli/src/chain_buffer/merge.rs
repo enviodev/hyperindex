@@ -4,7 +4,7 @@
 use napi_derive::napi;
 
 use super::matching::transactions::TransactionView;
-use super::page::PageData;
+use super::page::{PageData, WantedReads};
 use super::tables::table::{make_key, Table, LAST_BLOCK};
 use super::{Ecosystem, Shared, Tables};
 
@@ -41,7 +41,7 @@ pub(crate) fn first_hash_mismatch(
 }
 
 /// The page's transactions a transaction handler runs on that the store holds
-/// no running copy of yet: rows like any other for the density a partition is
+/// no running copy of yet: rows like any other for the density a request is
 /// priced by, counted once however many pages bring them.
 fn count_newly_matched_transactions(shared: &Shared, stored: &Table, incoming: &Table) -> usize {
     let matcher = &shared.transaction_matcher;
@@ -82,6 +82,7 @@ pub(crate) struct Merged {
     pub(crate) mismatch: Option<HashMismatch>,
     pub(crate) rows_kept: usize,
     pub(crate) registering_blocks: Vec<u64>,
+    pub(crate) wanted: WantedReads,
 }
 
 /// Merges `page` into `tables` unless its hashes at or above
@@ -105,6 +106,7 @@ pub(crate) fn merge_page(
             mismatch,
             rows_kept: 0,
             registering_blocks: Vec::new(),
+            wanted: WantedReads::default(),
         };
     }
     let rows_kept = tables.events.merge_table(&page.events)
@@ -126,5 +128,6 @@ pub(crate) fn merge_page(
         mismatch,
         rows_kept,
         registering_blocks,
+        wanted: std::mem::take(&mut page.wanted),
     }
 }

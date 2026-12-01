@@ -1,21 +1,16 @@
 open Vitest
 
-// When the first dynamic registration for a contract arrives while a
-// mixed-contract partition is idle, registerDynamicContracts splits that
-// contract's addresses into their own partition — but the split partition
-// takes the original's mutPendingQueries array by reference. Both partitions
-// then push and consume queries in the same mutable array, so one partition's
-// consumeFetchedQueries can consume the other's fetched query and advance its
-// own frontier over a range its addresses were never queried for. Events for
-// those addresses in that range are permanently skipped.
+// A dynamic registration for a contract whose config address shares a group
+// with another contract's must not leave a range of either contract
+// unfetched: each static contract's event past the registration is fetched and
+// processed, whatever frontiers the requests reach on the way.
 //
 // Reported as a ~1M-block blackout of a single contract group on a fresh
 // cloud deployment (envio 3.5.0-rc.0) while every other contract group in
 // the same window stayed intact.
 //
-// The partition ids this pins follow from the contract shape below: two
-// contracts with static addresses that merge into partition "0", and two
-// address-only-when-registered contracts.
+// Gravatar and NftFactory have static addresses and share a group;
+// SimpleNft and TestEvents only have addresses once registered.
 let scenario = Scenario.make(
   ~configYaml=`
 name: dynamic-split-queue-alias
@@ -47,7 +42,7 @@ type Gravatar {
   owner: String!
 }
 `,
-  // A dynamically registered address only gets a partition when a registration
+  // A dynamically registered address is only fetched when a registration
   // depends on it, so every contract this scenario registers has to be indexed.
   ~handlers=`
 import { indexer } from "envio";
@@ -65,9 +60,9 @@ type registerContext = {chain: {"SimpleNft": contractOps, "NftFactory": contract
 let registerContext = (args: Internal.contractRegisterArgs) =>
   args.context->(Utils.magic: Internal.contractRegisterContext => registerContext)
 
-describe("Dynamic-registration partition split queue aliasing", () => {
+describe("Dynamic registration next to a mixed-contract group", () => {
   scenario->Scenario.it(
-    "does not skip a range for the split-off contract",
+    "does not skip a range of either contract in the mixed group",
     ~sources=[{chain: 1337, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
     ~targetBufferSize=100,
     async (~t, ~indexer, ~source) => {
@@ -108,44 +103,36 @@ describe("Dynamic-registration partition split queue aliasing", () => {
       }
       // The items depend on the addresses the query carries, so the reply is
       // built from the query it matches.
-      let respondTo = (partitionId, ~fromBlock, ~toBlock): MockSource.expectedItemsQuery => {
-        partitionId,
+      let respondTo = (~address, ~fromBlock, ~toBlock): MockSource.expectedItemsQuery => {
+        address,
         fromBlock,
         reply: RespondWith(
           query => {items: query->itemsFor(~toBlock), latestFetchedBlockNumber: toBlock},
         ),
       }
-      let respondInFull = (partitionId, ~fromBlock): MockSource.expectedItemsQuery => {
-        partitionId,
-        fromBlock,
-        reply: RespondWith(
-          query => {
-            let toBlock = switch query.toBlock {
-            | Bounded(toBlock) => toBlock
-            | Unbounded => 199_800
-            }
-            {items: query->itemsFor(~toBlock), latestFetchedBlockNumber: toBlock}
-          },
-        ),
-      }
+      let summarize = queries =>
+        queries
+        ->Array.map(
+          (query: MockSource.pendingItemsQuery) => (
+            query.fromBlock,
+            query->MockSource.addresses->Array.length,
+          ),
+        )
+        ->Array.toSorted(
+          ((a, aCount), (b, bCount)) => a === b ? Int.compare(aCount, bCount) : Int.compare(a, b),
+        )
 
       sourceMock.resolveGetHeightOrThrow(100_000)
 
-      // Partition "0" holds both static config addresses (Gravatar + NftFactory)
-      // merged together — the mixed partition this test splits. It fetches its
-      // whole range to 99,800 at once and sits idle there: the SimpleNft
-      // partition holds the chain's frontier back, so it doesn't wait for a new
-      // block either. It has to be idle when the registration lands: a
-      // contractRegister run ends after the fetch tick of the response it came
-      // in, so a partition still fetching always has its next query out by
-      // then, and gets a catch-up partition instead of a split.
+      // The mixed group fetches its whole range to 99,800 at once and sits
+      // idle there: the SimpleNft group holds the chain's frontier back, so it
+      // doesn't wait for a new block either.
       //
       // The seed items give the chain a density signal; the registration at
-      // block 10 creates the SimpleNft partition "2", whose later response
+      // block 10 gives SimpleNft a group of its own, whose later response
       // delivers the NftFactory registration.
       await sourceMock.expectItemsQueries([
         {
-          partitionId: "0",
           fromBlock: 1,
           toBlock: Bounded(99_800),
           retryCount: 0,
@@ -174,20 +161,17 @@ describe("Dynamic-registration partition split queue aliasing", () => {
 
       await sourceMock.expectItemsQueries([
         {
-          partitionId: "2",
           fromBlock: 10,
           reply: Respond({items: [], latestFetchedBlockNumber: 20_000}),
         },
       ])
       await indexer.getBatchWritePromise()
 
-      // The first NftFactory dynamic registration lands while partition "0" is
-      // idle. This splits "0": it keeps Gravatar, the new partition "3" takes
-      // the static NftFactory address, and partition "4" backfills the fresh
-      // address up to the split's frontier.
+      // The first NftFactory dynamic registration lands while the mixed group
+      // is idle. The group holds two contracts, so it is sealed: the fresh
+      // address gets a group of its own from its registration block.
       await sourceMock.expectItemsQueries([
         {
-          partitionId: "2",
           fromBlock: 20_001,
           reply: Respond({
             items: [
@@ -208,83 +192,51 @@ describe("Dynamic-registration partition split queue aliasing", () => {
       ])
       await indexer.waitUntilIdle()
 
-      // A new head sets both split halves querying past 99,800.
+      // A new head sets the mixed group querying past 99,800.
       await sourceMock.expectItemsQueries([
         {
-          partitionId: "2",
           fromBlock: 45_001,
           reply: Respond({items: [], latestFetchedBlockNumber: 80_984, knownHeight: 200_000}),
         },
-        {partitionId: "2", fromBlock: 80_985, reply: LeavePending},
-        {partitionId: "4", fromBlock: 20_050, reply: LeavePending},
+        {fromBlock: 80_985, reply: LeavePending},
+        {fromBlock: 20_050, reply: LeavePending},
       ])
       await indexer.waitUntilIdle()
-      let afterSplit =
-        sourceMock.pendingItemsQueries
-        ->Array.map(
-          query => (query.partitionId, query.fromBlock, query->MockSource.addresses->Array.length),
-        )
-        // Partitions sharing a fromBlock go out in an enqueue order this test
-        // doesn't describe — break the tie on id.
-        ->Array.toSorted(
-          ((pA, a, _), (pB, b, _)) => a === b ? String.compare(pA, pB) : Int.compare(a, b),
-        )
+      let afterRegistration = sourceMock.pendingItemsQueries->summarize
 
-      // Both split halves respond partially, putting them at different
-      // frontiers: Gravatar at 140,000, NftFactory at 120,000.
+      // The mixed group responds partially, short of the static contracts'
+      // events at 150,000.
       await sourceMock.expectItemsQueries([
-        respondTo("0", ~fromBlock=99_801, ~toBlock=140_000),
-        {partitionId: "2", fromBlock: 99_801, reply: LeavePending},
-        {partitionId: "3", fromBlock: 99_801, reply: LeavePending},
+        respondTo(~address=gravatarAddress->Address.toString, ~fromBlock=99_801, ~toBlock=140_000),
+        {
+          where: query => !(query->MockSource.addresses->Array.includes(gravatarAddress)),
+          reply: LeavePending,
+        },
       ])
-      await sourceMock.expectItemsQueries([
-        respondTo("3", ~fromBlock=99_801, ~toBlock=120_000),
-        {partitionId: "2", fromBlock: 144_801, reply: LeavePending},
-        {partitionId: "2", fromBlock: 189_801, reply: LeavePending},
-        {partitionId: "0", fromBlock: 140_001, reply: LeavePending},
-      ])
-
-      // Gravatar's next query (140,001..) resolves first — for Gravatar's
-      // address only, delivering its block-150,000 event. NftFactory's next
-      // query (120,001..) then lands exactly at 140,000. With an aliased queue,
-      // NftFactory's consume pass eats Gravatar's fetched result and jumps its
-      // frontier to 160,000 — blocks 140,001-160,000 are never queried with the
-      // NftFactory addresses, so its block-150,000 event is lost.
-      await sourceMock.expectItemsQueries([
-        respondTo("0", ~fromBlock=140_001, ~toBlock=160_000),
-        {partitionId: "3", fromBlock: 120_001, reply: LeavePending},
-      ])
-      await sourceMock.expectItemsQueries([
-        respondTo("3", ~fromBlock=120_001, ~toBlock=140_000),
-        {partitionId: "0", fromBlock: 160_001, reply: LeavePending},
-      ])
-      await sourceMock.expectItemsQueries([
-        {partitionId: "3", fromBlock: 140_001, reply: LeavePending},
-      ])
+      await indexer.waitUntilIdle()
 
       // Resolve every remaining query to its full range, delivering whatever
-      // world events it legitimately covers.
+      // world events it legitimately covers, until the chain only asks past
+      // 199,800.
+      let simpleNft = "0x1111111111111111111111111111111111111111"
+      let registeredNftFactory = "0x2222222222222222222222222222222222222222"
       await sourceMock.expectItemsQueries([
-        respondInFull("2", ~fromBlock=80_985),
-        respondInFull("4", ~fromBlock=20_050),
-        respondInFull("2", ~fromBlock=99_801),
-        respondInFull("2", ~fromBlock=144_801),
-        respondInFull("2", ~fromBlock=189_801),
-        respondInFull("0", ~fromBlock=160_001),
-        respondInFull("3", ~fromBlock=140_001),
-      ])
-      await sourceMock.expectItemsQueries([
-        respondInFull("3", ~fromBlock=176_001),
-        respondInFull("4", ~fromBlock=99_801),
-        respondInFull("0", ~fromBlock=196_001),
+        respondTo(~address=simpleNft, ~fromBlock=80_985, ~toBlock=99_800),
+        respondTo(~address=registeredNftFactory, ~fromBlock=20_050, ~toBlock=99_800),
+        respondTo(~address=simpleNft, ~fromBlock=99_801, ~toBlock=144_800),
+        respondTo(~address=simpleNft, ~fromBlock=144_801, ~toBlock=189_800),
+        respondTo(~address=simpleNft, ~fromBlock=189_801, ~toBlock=199_800),
+        respondTo(~address=gravatarAddress->Address.toString, ~fromBlock=140_001, ~toBlock=199_800),
       ])
       await indexer.waitUntilIdle()
+      // Level at 99,800, the two dynamic groups go on in one request.
+      await sourceMock.respondUpTo(199_800)
       await indexer.getBatchWritePromise()
 
-      t.expect((afterSplit, processed->Array.toSorted(String.compare))).toEqual((
-        // The registration split partition "0" into Gravatar ("0") and
-        // NftFactory ("3"), each querying past 99,800 with its one address.
-        [("4", 20_050, 1), ("2", 80_985, 1), ("0", 99_801, 1), ("2", 99_801, 1), ("3", 99_801, 1)],
+      t.expect((afterRegistration, processed->Array.toSorted(String.compare))).toEqual((
+        // The NftFactory address from its registration block, SimpleNft's
+        // chunks, and the mixed group past 99,800 with both static addresses.
+        [(20_050, 1), (80_985, 1), (99_801, 1), (99_801, 2), (144_801, 1)],
         // Both static contracts' block-150,000 events are fetched and processed.
         ["gravatar-150000", "nftFactory-150000"],
       ))

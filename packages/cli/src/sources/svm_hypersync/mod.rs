@@ -14,15 +14,17 @@ use hypersync_solana_net_types::query::SolanaQuery;
 
 use crate::chain_buffer::matching::svm::SvmMatcher;
 use crate::chain_buffer::page::{Page, PageData};
+use crate::chain_buffer::page_builder::SvmInstructionKeeper;
 use crate::chain_buffer::selection::svm as selection;
 use crate::chain_buffer::selection::svm_fields as fields;
 use crate::chain_buffer::tables::svm::{
-    push_block, push_instruction, push_transaction, InstructionRow, InstructionView, SvmBlockField,
+    push_block, push_transaction, InstructionRow, InstructionView, SvmBlockField,
     SvmTransactionCounts,
 };
-use crate::chain_buffer::{ChainBuffer, Ecosystem, Shared, SvmRegistrations};
+use crate::chain_buffer::{ChainBuffer, Ecosystem, SvmRegistrations};
 use crate::ecosystems::svm::types;
 use crate::hypersync_http::HttpClient;
+use crate::indexing_plan::Ask;
 use crate::sources::block_hash_pagination::{paginate_block_hashes, HashPage};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
@@ -30,6 +32,10 @@ pub(crate) use config::SvmClientConfig;
 use transport::{QueryOutcome, SvmResponse};
 
 impl SvmHyperSyncClient {
+    pub(crate) fn take_quota_resets_in_ms(&self) -> Option<u64> {
+        self.http.take_quota_resets_in_ms()
+    }
+
     /// Run one query, surfacing a rate limit to the source manager rather than
     /// sleeping it out inside the call.
     async fn run(&self, query: &SolanaQuery) -> Result<SvmResponse, ClientError> {
@@ -117,7 +123,6 @@ fn decode_rows(response: &SvmResponse) -> Result<simple::SolanaResponse> {
 
 pub(crate) struct SvmHyperSyncClient {
     http: HttpClient,
-    chain: Arc<Shared>,
     /// The chain's registrations, matched against what a query returns so a
     /// page keeps only the instructions some registration takes.
     svm: Arc<SvmRegistrations>,
@@ -129,12 +134,11 @@ impl SvmHyperSyncClient {
         user_agent: String,
         buffer: &ChainBuffer,
     ) -> anyhow::Result<SvmHyperSyncClient> {
-        let chain = buffer.shared();
-        let svm = chain.svm()?;
+        let svm = buffer.shared().svm()?;
         let http = cfg
             .into_http_client(user_agent)
             .context("build solana client")?;
-        Ok(SvmHyperSyncClient { http, chain, svm })
+        Ok(SvmHyperSyncClient { http, svm })
     }
 
     pub(crate) async fn get_height(&self) -> Result<u64, ClientError> {
@@ -177,23 +181,10 @@ impl SvmHyperSyncClient {
         (result.map(|()| aggregate), request_stats)
     }
 
-    pub(crate) async fn get_items(
-        &self,
-        params: ItemsQuery,
-    ) -> Result<(ItemsResponse, Page), ClientError> {
-        let built = self
-            .svm
-            .selection
-            .build(&params.on_event_registration_indexes)?;
-        let selects_instructions = !params.on_event_registration_indexes.is_empty();
-        let block_query = self.chain.schedule.plan(
-            &params.on_block_registration_indexes,
-            params.from_slot,
-            params.to_slot,
-            !selects_instructions,
-            params.reorgable_from,
-            |_, _| false,
-        )?;
+    pub(crate) async fn get_items(&self, ask: &Ask) -> Result<(ItemsResponse, Page), ClientError> {
+        let built = ask.svm_logs();
+        let selects_instructions = !ask.event_registration_indexes.is_empty();
+        let block_query = ask.block_query();
         let block_selection = &block_query.selection;
         if let Some(next_slot) = block_query.unread_until() {
             return Ok((
@@ -249,8 +240,8 @@ impl SvmHyperSyncClient {
             // Selections of different tables intersect: beside instruction
             // selections, one matching every transaction would return only the
             // transactions those instructions are in and undercount the slot.
-            // The fetch state keeps slot handlers in a partition of their own,
-            // so no query selects both.
+            // The indexing plan keeps slot handlers in a request stream of
+            // their own on SVM, so no query selects both.
             if selects_instructions {
                 return Err(anyhow::anyhow!(
                     "A query counting the transactions of its slots can't also select instructions"
@@ -274,21 +265,12 @@ impl SvmHyperSyncClient {
             (self.run_query(&query).await?, None)
         };
 
-        // The replica serving this request has not reached the queried range,
-        // so it would report negative progress. Expected around the head of a
-        // load-balanced backend; the source manager backs off and fails over.
-        if resp.next_slot <= from_slot {
-            return Err(ClientError::BehindHead {
-                block_number: from_slot,
-            });
-        }
-
         let handler_slots = block_selection.blocks_run_on(from_slot..resp.next_slot);
         let matcher = &self.svm.matcher;
         let page = tokio::task::block_in_place(|| {
             build_page(
                 &mut resp,
-                &built,
+                built,
                 matcher,
                 &handler_slots,
                 transaction_counts.as_ref(),
@@ -343,25 +325,6 @@ fn block_hash_page(response: simple::SolanaResponse) -> Result<(u64, Option<u64>
     Ok((next_slot, last_slot, page))
 }
 
-/// The whole per-query input for `get_items`: the slot range and what it
-/// selects from each table. Instruction selections and field selection are
-/// derived internally from the registrations passed at construction.
-pub(crate) struct ItemsQuery {
-    pub from_slot: i64,
-    /// Inclusive; `None` queries to the end of available data.
-    pub to_slot: Option<i64>,
-    /// The instruction registrations selecting instructions, by index. Empty
-    /// selects no instructions.
-    pub on_event_registration_indexes: Vec<i64>,
-    /// The slot handlers selecting blocks, by index.
-    pub on_block_registration_indexes: Vec<i64>,
-    /// Slots at or above this one can still be reorged on the chain. A
-    /// page reaching them must link to the page before it for reorg
-    /// detection, so it reads every slot of its range. Absent when the whole
-    /// range is final.
-    pub reorgable_from: Option<i64>,
-}
-
 /// What a page covered. Its rows are in the `Page` returned beside it.
 pub(crate) struct ItemsResponse {
     pub next_slot: i64,
@@ -407,10 +370,8 @@ fn build_page(
     }
 
     let mut referenced_transactions: HashSet<(u64, u32)> = HashSet::new();
-    let mut registering_slots = Vec::new();
-    let mut rows = page.events.builder();
     {
-        let store = matcher.read_store();
+        let mut keeper = SvmInstructionKeeper::new(matcher, &page);
         for raw in &resp.instruction_calls {
             let call = selection::InstructionCall::try_from(raw)?;
             // The query filters on `tx_success`, so a failed transaction's
@@ -430,13 +391,9 @@ fn build_page(
                 is_inner: call.is_inner,
                 logs: None,
             };
-            let found = matcher.classify(&view, &store);
-            if !found.kept {
+            let Some(kept) = keeper.offer(&view) else {
                 continue;
-            }
-            if found.registers {
-                registering_slots.push(call.slot);
-            }
+            };
             referenced_transactions.insert((call.slot, call.transaction_index));
             let logs = reads_logs.then(|| {
                 logs_by_call
@@ -448,8 +405,8 @@ fn build_page(
                     .cloned()
                     .unwrap_or_default()
             });
-            push_instruction(
-                &mut rows,
+            keeper.keep(
+                kept,
                 &InstructionRow {
                     slot: call.slot,
                     transaction_index: call.transaction_index,
@@ -465,9 +422,8 @@ fn build_page(
                 },
             )?;
         }
+        keeper.finish(&mut page);
     }
-    page.add_events(rows.finish());
-    page.add_registering_blocks(registering_slots);
 
     let reads_activity = !built.account_activity_columns.is_empty();
     let mut activities: HashMap<(u64, u32), Vec<&simple::AccountActivity>> = HashMap::new();

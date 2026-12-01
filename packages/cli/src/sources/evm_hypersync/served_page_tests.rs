@@ -6,6 +6,7 @@
 //! cargo test --release --lib served_page_benchmark -- --ignored --nocapture --test-threads=1
 //! ```
 
+use crate::address_store::client_filtered_contracts::ClientFilteredContracts;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -197,7 +198,11 @@ fn items_query(scenario: &Scenario) -> ItemsQuery {
         on_event_registration_indexes: vec![0],
         on_block_registration_indexes: vec![],
         on_transaction_registration_indexes: vec![],
-        client_filtered_contracts: scenario.client_filtered.then(|| vec!["Token".to_string()]),
+        client_filtered: ClientFilteredContracts::from_vec(if scenario.client_filtered {
+            vec!["Token".to_string()]
+        } else {
+            vec![]
+        }),
         reorgable_from: None,
     }
 }
@@ -225,11 +230,8 @@ async fn run_stage(indexer: &Indexer, scenario: &Scenario, stage: Stage) -> usiz
             }
         }
         Stage::GetItems => {
-            let (_, page) = indexer
-                .client
-                .get_items(items_query(scenario), &indexer.address_set, &indexer.buffer)
-                .await
-                .unwrap();
+            let ask = items_query(scenario).ask(&indexer.address_set, &indexer.buffer);
+            let (_, page) = indexer.client.get_items(&ask).await.unwrap();
             page.take().events.len()
         }
     }
@@ -390,11 +392,7 @@ async fn a_failed_cached_query_falls_back_to_the_full_query() {
     for _ in 0..2 {
         let (_, page) = indexer
             .client
-            .get_items(
-                items_query(&SCENARIO),
-                &indexer.address_set,
-                &indexer.buffer,
-            )
+            .get_items(&items_query(&SCENARIO).ask(&indexer.address_set, &indexer.buffer))
             .await
             .unwrap();
         kept.push(page.take().events.len());

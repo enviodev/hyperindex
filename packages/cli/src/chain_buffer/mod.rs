@@ -10,6 +10,7 @@ pub(crate) mod deliver;
 pub(crate) mod matching;
 pub(crate) mod merge;
 pub(crate) mod page;
+pub(crate) mod page_builder;
 pub(crate) mod schedule;
 pub(crate) mod selection;
 pub(crate) mod simulate_evm;
@@ -356,10 +357,13 @@ pub struct HashedBlocks {
     pub hashes: Vec<String>,
 }
 
+/// A handle: clones share the chain's tables, so the indexing plan merges
+/// into the same buffer the loop builds from.
 #[napi]
+#[derive(Clone)]
 pub struct ChainBuffer {
     shared: Arc<Shared>,
-    tables: Mutex<Tables>,
+    tables: Arc<Mutex<Tables>>,
 }
 
 pub(crate) fn to_napi(error: anyhow::Error) -> napi::Error {
@@ -453,6 +457,36 @@ impl ChainBuffer {
                 .is_some_and(|row| row.fetched() & mask == mask)
     }
 
+    /// Merges the page as `merge_page` does, handing back the reads its rows
+    /// want that its source didn't make.
+    pub(crate) fn merge_page_with_wanted_reads(
+        &self,
+        page: &Page,
+        reorg_threshold: i64,
+        report_only: bool,
+    ) -> (MergedPage, page::WantedReads) {
+        let data = page.take();
+        let merged = merge::merge_page(
+            &self.shared,
+            &mut self.tables(),
+            data,
+            block(reorg_threshold),
+            report_only,
+        );
+        (
+            MergedPage {
+                mismatch: merged.mismatch,
+                rows_kept: merged.rows_kept as u32,
+                registering_block_numbers: merged
+                    .registering_blocks
+                    .into_iter()
+                    .map(|block| block as i64)
+                    .collect(),
+            },
+            merged.wanted,
+        )
+    }
+
     /// Whether the stored block holds every field of `mask`.
     pub(crate) fn has_block_fields(&self, block_number: u64, mask: u64) -> bool {
         mask == 0
@@ -497,12 +531,12 @@ impl ChainBuffer {
                 event_block_masks: config.event_block_masks.iter().map(|m| *m as u64).collect(),
                 contract_registers,
             }),
-            tables: Mutex::new(Tables {
+            tables: Arc::new(Mutex::new(Tables {
                 events: Table::new(events),
                 transactions: Table::new(transactions),
                 blocks: Table::new(blocks),
                 decoded: DecodedEvents::default(),
-            }),
+            })),
         })
     }
 
@@ -511,23 +545,8 @@ impl ChainBuffer {
     /// `report_only` it merges either way. The page is left empty.
     #[napi]
     pub fn merge_page(&self, page: &Page, reorg_threshold: i64, report_only: bool) -> MergedPage {
-        let data = page.take();
-        let merged = merge::merge_page(
-            &self.shared,
-            &mut self.tables(),
-            data,
-            block(reorg_threshold),
-            report_only,
-        );
-        MergedPage {
-            mismatch: merged.mismatch,
-            rows_kept: merged.rows_kept as u32,
-            registering_block_numbers: merged
-                .registering_blocks
-                .into_iter()
-                .map(|block| block as i64)
-                .collect(),
-        }
+        self.merge_page_with_wanted_reads(page, reorg_threshold, report_only)
+            .0
     }
 
     /// Builds the items of blocks `[from_block, max_block]`, stopping at the

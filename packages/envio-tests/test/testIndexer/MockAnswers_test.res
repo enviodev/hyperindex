@@ -31,6 +31,9 @@ type Counter {
 `,
 )
 
+let token1 = "0x0000000000000000000000000000000000000001"
+let token2 = "0x0000000000000000000000000000000000000002"
+
 let sources: array<Scenario.sourceMock> = [
   {chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow]},
 ]
@@ -110,7 +113,7 @@ describe("MockSource.expectItemsQueries", () => {
     let mock = source(1)
     mock.resolveGetHeightOrThrow(300)
     await mock.expectItemsQueries([
-      {partitionId: "0", fromBlock: 1, toBlock: Bounded(100), reply: Respond({items: []})},
+      {fromBlock: 1, toBlock: Bounded(100), reply: Respond({items: []})},
     ])
     await indexer.getBatchWritePromise()
     await mock.expectItemsQueries([
@@ -126,30 +129,30 @@ describe("MockSource.expectItemsQueries", () => {
     ])
   })
 
-  // Two addresses on one contract with `maxAddrInPartition=1` give the chain two
-  // partitions, so two item queries are pending at once.
+  // Two addresses on one contract with `maxAddressesPerGroup=1` give the chain two
+  // groups, so far from the head two item queries are pending at once.
   scenario->Scenario.it(
     "refuses a reply two pending queries could take, naming the field that tells them apart",
     ~sources,
-    ~maxAddrInPartition=1,
+    ~maxAddressesPerGroup=1,
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
-      mock.resolveGetHeightOrThrow(300)
+      mock.resolveGetHeightOrThrow(2000)
       t.expect(
         await failureOf(
           mock.expectItemsQueries([{reply: Respond({items: []})}, {reply: Respond({items: []})}]),
         ),
       ).toEqual(
         Some(`expectItemsQueries can reply to more than one pending query with entry #0 {reply: Respond(…)}, entry #1 {reply: Respond(…)}:
-  {partitionId: "0", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}
-  {partitionId: "1", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}
-Give each query its own entry, told apart by partitionId:
-  {partitionId: "0", reply: …}
-  {partitionId: "1", reply: …}`),
+  {fromBlock: 1, toBlock: Bounded(1800), retryCount: 0, addresses: [0x0000000000000000000000000000000000000001]}
+  {fromBlock: 1, toBlock: Bounded(1800), retryCount: 0, addresses: [0x0000000000000000000000000000000000000002]}
+Give each query its own entry, told apart by address:
+  {address: "0x0000000000000000000000000000000000000001", reply: …}
+  {address: "0x0000000000000000000000000000000000000002", reply: …}`),
       )
       await mock.expectItemsQueries([
-        {partitionId: "0", reply: Respond({items: []})},
-        {partitionId: "1", reply: Respond({items: []})},
+        {address: token1, reply: Respond({items: []})},
+        {address: token2, reply: Respond({items: []})},
       ])
       await indexer.getBatchWritePromise()
     },
@@ -159,26 +162,28 @@ Give each query its own entry, told apart by partitionId:
   scenario->Scenario.it(
     "runs `where` only on the queries an entry's other fields match",
     ~sources,
-    ~maxAddrInPartition=1,
+    ~maxAddressesPerGroup=1,
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
-      mock.resolveGetHeightOrThrow(300)
+      mock.resolveGetHeightOrThrow(2000)
       let askedAbout = []
       await mock.expectItemsQueries([
         {
-          partitionId: "0",
+          address: "0x0000000000000000000000000000000000000001",
           where: query => {
-            askedAbout->Array.push(query.partitionId)
+            askedAbout->Array.push(query->MockSource.addresses->Array.map(Address.toString))
             true
           },
           reply: Respond({items: []}),
         },
-        {partitionId: "1", reply: Respond({items: []})},
+        {address: "0x0000000000000000000000000000000000000002", reply: Respond({items: []})},
       ])
       await indexer.getBatchWritePromise()
       t.expect((
         askedAbout->Array.length > 0,
-        askedAbout->Array.every(partitionId => partitionId === "0"),
+        askedAbout->Array.every(
+          addresses => addresses == ["0x0000000000000000000000000000000000000001"],
+        ),
       )).toEqual((true, true))
     },
   )
@@ -186,28 +191,34 @@ Give each query its own entry, told apart by partitionId:
   scenario->Scenario.it(
     "refuses to reply while a pending query is in no entry, then answers one left pending",
     ~sources,
-    ~maxAddrInPartition=1,
+    ~maxAddressesPerGroup=1,
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
-      mock.resolveGetHeightOrThrow(300)
+      mock.resolveGetHeightOrThrow(2000)
       t.expect(
-        await failureOf(mock.expectItemsQueries([{partitionId: "1", reply: Respond({items: []})}])),
+        await failureOf(mock.expectItemsQueries([{address: token1, reply: Respond({items: []})}])),
       ).toEqual(
         Some(`expectItemsQueries matched every entry, but these pending queries are in none:
-  {partitionId: "0", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}
+  {fromBlock: 1, toBlock: Bounded(1800), retryCount: 0, addresses: [0x0000000000000000000000000000000000000002]}
 Reply to them in this list, or keep them pending:
-  {partitionId: "0", reply: LeavePending}`),
+  {fromBlock: 1, reply: LeavePending}`),
       )
 
       await mock.expectItemsQueries([
-        {partitionId: "1", reply: Respond({items: []})},
-        {partitionId: "0", reply: LeavePending},
+        {address: token1, reply: Respond({items: []})},
+        {reply: LeavePending},
       ])
       t.expect(
-        mock.pendingItemsQueries,
-        ~message="partition 0 was checked and left pending",
-      ).toEqual([{partitionId: "0", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}])
-      await mock.expectItemsQueries([{partitionId: "0", reply: Respond({items: []})}])
+        mock.pendingItemsQueries->Array.map(
+          query => (
+            query.fromBlock,
+            query.toBlock,
+            query->MockSource.addresses->Array.map(Address.toString),
+          ),
+        ),
+        ~message="the other address's query was checked and left pending",
+      ).toEqual([(1, Bounded(1800), [token2])])
+      await mock.expectItemsQueries([{address: token2, reply: Respond({items: []})}])
       await indexer.getBatchWritePromise()
     },
   )
@@ -215,27 +226,27 @@ Reply to them in this list, or keep them pending:
   // The unlisted check runs once the list matches. A sibling's follow-up that
   // landed after it would move the failure to whichever later list ran first.
   scenario->Scenario.it(
-    "sees every partition's follow-up before checking for unlisted queries",
+    "sees every request's follow-up before checking for unlisted queries",
     ~sources,
-    ~maxAddrInPartition=1,
+    ~maxAddressesPerGroup=1,
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
-      mock.resolveGetHeightOrThrow(300)
+      mock.resolveGetHeightOrThrow(2000)
       await mock.expectItemsQueries([
-        {partitionId: "0", reply: Respond({items: [], latestFetchedBlockNumber: 50})},
-        {partitionId: "1", reply: Respond({items: [], latestFetchedBlockNumber: 50})},
+        {address: token1, reply: Respond({items: [], latestFetchedBlockNumber: 50})},
+        {address: token2, reply: Respond({items: [], latestFetchedBlockNumber: 50})},
       ])
       t.expect(
         await failureOf(
-          mock.expectItemsQueries([{partitionId: "0", fromBlock: 51, reply: LeavePending}]),
+          mock.expectItemsQueries([{fromBlock: 51, address: token1, reply: LeavePending}]),
         ),
       ).toEqual(
         Some(`expectItemsQueries matched every entry, but these pending queries are in none:
-  {partitionId: "1", fromBlock: 51, toBlock: Bounded(100), retryCount: 0}
+  {fromBlock: 51, toBlock: Bounded(1800), retryCount: 0, addresses: [0x0000000000000000000000000000000000000002]}
 Reply to them in this list, or keep them pending:
-  {partitionId: "1", reply: LeavePending}`),
+  {fromBlock: 51, reply: LeavePending}`),
       )
-      await mock.respondUpTo(300)
+      await mock.respondUpTo(2000)
       await indexer.getBatchWritePromise()
     },
   )
@@ -248,26 +259,23 @@ Reply to them in this list, or keep them pending:
     let mock = source(1)
     t.expect(
       await failureOf(
-        mock.expectItemsQueries(
-          [{partitionId: "0", toBlock: Unbounded, reply: LeavePending}],
-          ~within=50.,
-        ),
+        mock.expectItemsQueries([{toBlock: Unbounded, reply: LeavePending}], ~within=50.),
       ),
       ~message="nothing is pending before the chain knows the head",
     ).toEqual(
       Some(`expectItemsQueries timed out. Expected:
-  #0 {partitionId: "0", toBlock: Unbounded, reply: LeavePending} (matches no pending query)
+  #0 {toBlock: Unbounded, reply: LeavePending} (matches no pending query)
 Pending:
   none`),
     )
 
     mock.resolveGetHeightOrThrow(300)
     // The query is in before the deadline starts, so the report names it.
-    await mock.expectItemsQueries([{partitionId: "0", reply: LeavePending}])
+    await mock.expectItemsQueries([{reply: LeavePending}])
     t.expect(
       await failureOf(
         mock.expectItemsQueries(
-          [{fromBlock: 1, reply: Respond({items: []})}, {partitionId: "0", reply: LeavePending}],
+          [{fromBlock: 1, reply: Respond({items: []})}, {reply: LeavePending}],
           ~within=50.,
         ),
       ),
@@ -275,42 +283,42 @@ Pending:
     ).toEqual(
       Some(`expectItemsQueries timed out. Expected:
   #0 {fromBlock: 1, reply: Respond(…)}
-  #1 {partitionId: "0", reply: LeavePending} (every query it matches is taken by a reply)
+  #1 {reply: LeavePending} (every query it matches is taken by a reply)
 Pending:
-  {partitionId: "0", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}`),
+  {fromBlock: 1, toBlock: Bounded(100), retryCount: 0, addresses: [0x0000000000000000000000000000000000000001, 0x0000000000000000000000000000000000000002]}`),
     )
     await mock.respondUpTo(300)
     await indexer.getBatchWritePromise()
   })
 
-  // A partition asks for its next range only once its last one is answered, so a
+  // A group asks for its next range only once its last one is answered, so a
   // list naming both waits for a query that can't come yet.
   scenario->Scenario.it(
     "times out naming a query that may only follow an earlier reply",
     ~sources,
-    ~maxAddrInPartition=1,
+    ~maxAddressesPerGroup=1,
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
-      mock.resolveGetHeightOrThrow(300)
+      mock.resolveGetHeightOrThrow(2000)
       t.expect(
         await failureOf(
           mock.expectItemsQueries([
-            {partitionId: "0", fromBlock: 1, reply: Respond({items: []})},
-            {partitionId: "1", reply: LeavePending},
-            {partitionId: "0", fromBlock: 101, reply: Respond({items: []})},
+            {fromBlock: 1, reply: Respond({items: []})},
+            {reply: LeavePending},
+            {fromBlock: 101, reply: Respond({items: []})},
           ]),
         ),
       ).toEqual(
         Some(`expectItemsQueries timed out. Expected:
-  #0 {partitionId: "0", fromBlock: 1, reply: Respond(…)}
-  #1 {partitionId: "1", reply: LeavePending}
-  #2 {partitionId: "0", fromBlock: 101, reply: Respond(…)} (matches no pending query)
+  #0 {fromBlock: 1, reply: Respond(…)}
+  #1 {reply: LeavePending}
+  #2 {fromBlock: 101, reply: Respond(…)} (matches no pending query)
 Pending:
-  {partitionId: "0", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}
-  {partitionId: "1", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}
+  {fromBlock: 1, toBlock: Bounded(1800), retryCount: 0, addresses: [0x0000000000000000000000000000000000000001]}
+  {fromBlock: 1, toBlock: Bounded(1800), retryCount: 0, addresses: [0x0000000000000000000000000000000000000002]}
 The list replies only once every entry matches, but the indexer may send a query only after an earlier one is answered. If an unmatched entry is such a follow-up, expect it in a later expectItemsQueries call.`),
       )
-      await mock.respondUpTo(300)
+      await mock.respondUpTo(2000)
       await indexer.getBatchWritePromise()
     },
   )
@@ -318,31 +326,34 @@ The list replies only once every entry matches, but the indexer may send a query
   scenario->Scenario.it(
     "keeps the queries it replied to, in entry order",
     ~sources,
-    ~maxAddrInPartition=1,
+    ~maxAddressesPerGroup=1,
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
-      mock.resolveGetHeightOrThrow(300)
+      mock.resolveGetHeightOrThrow(2000)
       await mock.expectItemsQueries([
-        {partitionId: "1", reply: Respond({items: []})},
-        {partitionId: "0", reply: LeavePending},
+        {address: token1, reply: Respond({items: [], latestFetchedBlockNumber: 100})},
+        {reply: LeavePending},
       ])
-      await mock.expectItemsQueries([{partitionId: "0", reply: Respond({items: []})}])
+      await mock.expectItemsQueries([
+        {address: token2, reply: Respond({items: [], latestFetchedBlockNumber: 100})},
+        {fromBlock: 101, reply: LeavePending},
+      ])
       let replied = mock.repliedItemsQueries->Array.copy
       let _ = await failureOf(
         mock.expectItemsQueries([
           {
-            partitionId: "0",
             fromBlock: 101,
+            address: token1,
             reply: Respond({items: [{blockNumber: 50, logIndex: 0}]}),
           },
-          {partitionId: "1", reply: LeavePending},
+          {reply: LeavePending},
         ]),
       )
       t.expect(
         (replied, mock.repliedItemsQueries),
         ~message="a call that replied to nothing leaves nothing behind from the one before",
-      ).toEqual(([{partitionId: "0", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}], []))
-      await mock.respondUpTo(300)
+      ).toEqual(([{fromBlock: 1, toBlock: Bounded(1800), retryCount: 0}], []))
+      await mock.respondUpTo(2000)
       await indexer.getBatchWritePromise()
     },
   )
@@ -350,16 +361,20 @@ The list replies only once every entry matches, but the indexer may send a query
   scenario->Scenario.it(
     "matches a query by an address it covers, in any letter case",
     ~sources,
-    ~maxAddrInPartition=1,
+    ~maxAddressesPerGroup=1,
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
-      mock.resolveGetHeightOrThrow(300)
+      mock.resolveGetHeightOrThrow(2000)
       await mock.expectItemsQueries([
         {address: "0X0000000000000000000000000000000000000002", reply: Respond({items: []})},
-        {partitionId: "0", reply: LeavePending},
+        {reply: LeavePending},
       ])
-      t.expect(mock.repliedItemsQueries->Array.map(query => query.partitionId)).toEqual(["1"])
-      await mock.respondUpTo(300)
+      t.expect(
+        mock.repliedItemsQueries->Array.map(
+          query => query->MockSource.addresses->Array.map(Address.toString),
+        ),
+      ).toEqual([["0x0000000000000000000000000000000000000002"]])
+      await mock.respondUpTo(2000)
       await indexer.getBatchWritePromise()
     },
   )
@@ -384,8 +399,8 @@ The list replies only once every entry matches, but the indexer may send a query
         (pastFromBlock, beforeFromBlock),
         ~message="only an item past the reply's end is fixed by fetching further",
       ).toEqual((
-        Some(`expectItemsQueries can't reply an item at block 150 to {partitionId: "0", fromBlock: 101, toBlock: Unbounded, retryCount: 0}: a source only returns items between the query's fromBlock and the latestFetchedBlockNumber it replies (101). The query is unbounded, so a reply without latestFetchedBlockNumber stops at its fromBlock. To fetch up to the height the indexer knew, reply latestFetchedBlockNumber: 300`),
-        Some(`expectItemsQueries can't reply an item at block 100 to {partitionId: "0", fromBlock: 101, toBlock: Unbounded, retryCount: 0}: a source only returns items between the query's fromBlock and the latestFetchedBlockNumber it replies (101)`),
+        Some(`expectItemsQueries can't reply an item at block 150 to {fromBlock: 101, toBlock: Unbounded, retryCount: 0}: a source only returns items between the query's fromBlock and the latestFetchedBlockNumber it replies (101). The query is unbounded, so a reply without latestFetchedBlockNumber stops at its fromBlock. To fetch up to the height the indexer knew, reply latestFetchedBlockNumber: 300`),
+        Some(`expectItemsQueries can't reply an item at block 100 to {fromBlock: 101, toBlock: Unbounded, retryCount: 0}: a source only returns items between the query's fromBlock and the latestFetchedBlockNumber it replies (101)`),
       ))
       await mock.expectItemsQueries([
         {fromBlock: 101, reply: Respond({items: [], latestFetchedBlockNumber: 300})},
@@ -410,7 +425,7 @@ The list replies only once every entry matches, but the indexer may send a query
         ]),
       ),
     ).toEqual(
-      Some(`expectItemsQueries can't reply latestFetchedBlockNumber 300 to {partitionId: "0", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}: a source never fetches past the toBlock it was asked for`),
+      Some(`expectItemsQueries can't reply latestFetchedBlockNumber 300 to {fromBlock: 1, toBlock: Bounded(100), retryCount: 0}: a source never fetches past the toBlock it was asked for`),
     )
     mock.drainPendingItemsQueries()
     await indexer.getBatchWritePromise()
@@ -430,7 +445,7 @@ The list replies only once every entry matches, but the indexer may send a query
         ]),
       ),
     ).toEqual(
-      Some(`expectItemsQueries can't reply an item at block 250 to {partitionId: "0", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}: a source only returns items between the query's fromBlock and the latestFetchedBlockNumber it replies (100)`),
+      Some(`expectItemsQueries can't reply an item at block 250 to {fromBlock: 1, toBlock: Bounded(100), retryCount: 0}: a source only returns items between the query's fromBlock and the latestFetchedBlockNumber it replies (100)`),
     )
     await mock.respondUpTo(300)
     await indexer.getBatchWritePromise()
@@ -446,7 +461,7 @@ The list replies only once every entry matches, but the indexer may send a query
     mock.resolveGetHeightOrThrow(300)
     await mock.expectItemsQueries([{reply: LeavePending}])
     t.expect(mock.pendingItemsQueries->JSON.stringifyAny).toEqual(
-      Some(`[{"partitionId":"0","fromBlock":1,"toBlock":100,"retryCount":0}]`),
+      Some(`[{"fromBlock":1,"toBlock":100,"retryCount":0}]`),
     )
     await mock.respondUpTo(300)
     await indexer.getBatchWritePromise()
@@ -465,29 +480,29 @@ The list replies only once every entry matches, but the indexer may send a query
     await indexer.advanceTime(100)
     await mock.expectItemsQueries([{retryCount: 1, reply: LeavePending}])
     t.expect(mock.pendingItemsQueries).toEqual([
-      {partitionId: "0", fromBlock: 1, toBlock: Bounded(100), retryCount: 1},
+      {fromBlock: 1, toBlock: Bounded(100), retryCount: 1},
     ])
     await mock.respondUpTo(300)
     await indexer.getBatchWritePromise()
   })
 
-  // One partition reaching the block doesn't carry a partition still behind it.
+  // One group reaching the block doesn't carry a group still behind it.
   scenario->Scenario.it(
-    "fetches every partition up to the block, not just the first to reach it",
+    "fetches every group up to the block, not just the first to reach it",
     ~sources,
-    ~maxAddrInPartition=1,
+    ~maxAddressesPerGroup=1,
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
-      mock.resolveGetHeightOrThrow(300)
+      mock.resolveGetHeightOrThrow(2000)
       await mock.expectItemsQueries([
-        {partitionId: "0", reply: Respond({items: []})},
-        {partitionId: "1", reply: Respond({items: [], latestFetchedBlockNumber: 50})},
+        {address: token1, reply: Respond({items: []})},
+        {address: token2, reply: Respond({items: [], latestFetchedBlockNumber: 50})},
       ])
       await indexer.getBatchWritePromise()
-      await mock.respondUpTo(300)
+      await mock.respondUpTo(2000)
       await indexer.getBatchWritePromise()
       t.expect((await indexer.metric("envio_progress_block"), mock.pendingItemsQueries)).toEqual((
-        [{value: "300", labels: dict{"chainId": "1"}}],
+        [{value: "2000", labels: dict{"chainId": "1"}}],
         [],
       ))
     },
@@ -496,14 +511,14 @@ The list replies only once every entry matches, but the indexer may send a query
   scenario->Scenario.it(
     "fetches empty ranges up to a block, one realistic wave at a time",
     ~sources,
-    ~maxAddrInPartition=1,
+    ~maxAddressesPerGroup=1,
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
-      mock.resolveGetHeightOrThrow(300)
-      await mock.respondUpTo(300)
+      mock.resolveGetHeightOrThrow(2000)
+      await mock.respondUpTo(2000)
       await indexer.getBatchWritePromise()
       t.expect((await indexer.metric("envio_progress_block"), mock.pendingItemsQueries)).toEqual((
-        [{value: "300", labels: dict{"chainId": "1"}}],
+        [{value: "2000", labels: dict{"chainId": "1"}}],
         [],
       ))
     },
@@ -512,23 +527,23 @@ The list replies only once every entry matches, but the indexer may send a query
   scenario->Scenario.it(
     "builds a reply from the query it matched",
     ~sources,
-    ~maxAddrInPartition=1,
+    ~maxAddressesPerGroup=1,
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
-      mock.resolveGetHeightOrThrow(300)
+      mock.resolveGetHeightOrThrow(2000)
       let halfway = MockSource.RespondWith(
         query => {items: [], latestFetchedBlockNumber: query.fromBlock + 49},
       )
       await mock.expectItemsQueries([
-        {partitionId: "0", reply: halfway},
-        {partitionId: "1", reply: halfway},
+        {address: token1, reply: halfway},
+        {address: token2, reply: halfway},
       ])
       await mock.expectItemsQueries([
-        {partitionId: "0", fromBlock: 51, reply: LeavePending},
-        {partitionId: "1", fromBlock: 51, reply: LeavePending},
+        {fromBlock: 51, address: token1, reply: LeavePending},
+        {fromBlock: 51, address: token2, reply: LeavePending},
       ])
       t.expect(mock.pendingItemsQueries->Array.map(query => query.fromBlock)).toEqual([51, 51])
-      await mock.respondUpTo(300)
+      await mock.respondUpTo(2000)
       await indexer.getBatchWritePromise()
     },
   )
@@ -789,27 +804,25 @@ describe("MockSource.expectBlockHashLookup", () => {
 describe("MockSource waits for a burst to fully arrive", () => {
   Async.it("matches a fan-out of item queries only once all of it is pending", async t => {
     let mock = MockSource.make([#getItemsOrThrow])
-    let query = partitionId =>
+    let addressStore = TestAddresses.storeOf(~contracts=[])
+    let query = fromBlock =>
       mock.source.getItems(
-        ~fromBlock=0,
+        ~request=TestSources.request(~fromBlock, ~addressStore),
         ~toBlock=None,
-        ~addressSet=TestAddresses.setOf([]),
+        ~retry=0,
         ~reorgableFrom=None,
         ~knownHeight=100,
-        ~partitionId,
-        ~selection=FetchState.makeSelection(~dependsOnAddresses=false, ~onEventRegistrations=[]),
-        ~retry=0,
       )->ignore
-    query("0")
+    query(0)
     let expectation = mock.expectItemsQueries([{reply: Respond({items: []})}])
-    query("1")
+    query(1)
     t.expect(await failureOf(expectation)).toEqual(
       Some(`expectItemsQueries can reply to more than one pending query with entry #0 {reply: Respond(…)}:
-  {partitionId: "0", fromBlock: 0, toBlock: Unbounded, retryCount: 0}
-  {partitionId: "1", fromBlock: 0, toBlock: Unbounded, retryCount: 0}
-Give each query its own entry, told apart by partitionId:
-  {partitionId: "0", reply: …}
-  {partitionId: "1", reply: …}`),
+  {fromBlock: 0, toBlock: Unbounded, retryCount: 0}
+  {fromBlock: 1, toBlock: Unbounded, retryCount: 0}
+Give each query its own entry, told apart by fromBlock:
+  {fromBlock: 0, reply: …}
+  {fromBlock: 1, reply: …}`),
     )
     mock.drainPendingItemsQueries()
   })

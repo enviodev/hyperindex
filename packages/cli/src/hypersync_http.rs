@@ -42,6 +42,9 @@ pub(crate) struct HttpClient {
     version: HttpVersion,
     timeout: Duration,
     connections: Mutex<AgedClient>,
+    /// Set when a response said the quota is used up: how long until it
+    /// resets, taken by the next answer the source gives.
+    quota_resets_in_ms: Mutex<Option<u64>>,
 }
 
 struct AgedClient {
@@ -75,7 +78,24 @@ impl HttpClient {
             user_agent,
             version,
             timeout,
+            quota_resets_in_ms: Mutex::new(None),
         })
+    }
+
+    /// The reply to a query, noting a quota the response says is used up.
+    pub(crate) async fn classify(&self, response: reqwest::Response) -> Result<Reply> {
+        if response.status().is_success() {
+            let quota = parse_rate_limit_headers(&response);
+            if let (Some(0), Some(reset_secs)) = (quota.remaining, quota.reset_secs) {
+                *self.quota_resets_in_ms.lock().unwrap() = Some(reset_secs * 1000);
+            }
+        }
+        classify_reply(response).await
+    }
+
+    /// How long until a quota a response said is used up resets, once.
+    pub(crate) fn take_quota_resets_in_ms(&self) -> Option<u64> {
+        self.quota_resets_in_ms.lock().unwrap().take()
     }
 
     fn current_client(&self) -> Result<reqwest::Client> {
@@ -147,7 +167,7 @@ pub(crate) enum Reply {
 
 /// The reply to a query; any other failed status is an error carrying the
 /// server's message.
-pub(crate) async fn classify_reply(response: reqwest::Response) -> Result<Reply> {
+async fn classify_reply(response: reqwest::Response) -> Result<Reply> {
     let status = response.status();
     if status == StatusCode::PAYLOAD_TOO_LARGE {
         return Ok(Reply::PayloadTooLarge);

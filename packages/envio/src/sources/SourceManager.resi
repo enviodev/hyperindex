@@ -26,6 +26,9 @@ type timing = {
 let make: (~sources: array<Source.t>, ~logger: Logger.t, ~isRealtime: bool, ~timing: timing=?) => t
 
 let getActiveSource: t => Source.t
+let capacity: (t, ~isRealtime: bool) => int
+
+let setOnRateLimitOver: (t, unit => unit) => unit
 
 type requestStatSample = {
   sourceName: string,
@@ -59,17 +62,15 @@ let idleSeconds: t => float
 let waitingForNewBlockSeconds: t => float
 let queryingSeconds: t => float
 
-let inFlightCount: t => int
-
 let onReorg: t => unit
 
 let dispatch: (
   t,
-  ~fetchState: FetchState.t,
-  ~executeQuery: FetchState.query => promise<unit>,
+  ~knownHeight: int,
+  ~executeQuery: IndexingPlan.fetchRequest => promise<unit>,
   ~waitForNewBlock: (~knownHeight: int) => promise<int>,
   ~onNewBlock: (~knownHeight: int) => unit,
-  ~action: FetchState.nextQuery,
+  ~work: IndexingPlan.chainFetchWork,
   ~stateId: int,
 ) => promise<unit>
 
@@ -82,12 +83,18 @@ let waitForNewBlock: (
 
 let executeQuery: (
   t,
-  ~query: FetchState.query,
+  ~request: IndexingPlan.fetchRequest,
+  ~chainBuffer: BufferPage.buffer,
   ~knownHeight: int,
   ~isRealtime: bool,
   ~reorgableFrom: option<int>,
-  ~isStale: unit => bool,
+  ~epoch: int,
+  ~toBlock: option<int>,
 ) => promise<option<Source.blockRangeFetchResponse>>
+
+let abandonQueriesBefore: (t, ~epoch: int) => unit
+
+let stop: t => unit
 
 let makeGetHeightRetryInterval: (
   ~initialRetryInterval: int,

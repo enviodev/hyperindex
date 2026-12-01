@@ -1,3 +1,5 @@
+#[cfg(test)]
+use crate::address_store::client_filtered_contracts::ClientFilteredContracts;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,16 +13,19 @@ pub(crate) mod config;
 mod served_page_tests;
 mod types;
 
-use crate::address_store::{AddressSet, StoreInner};
+#[cfg(test)]
+use crate::address_store::AddressSet;
+use crate::address_store::StoreInner;
 use crate::chain_buffer::matching::fuel::{FuelMatcher, ReceiptMatchFields};
 use crate::chain_buffer::page::{Page, PageData};
+use crate::chain_buffer::page_builder::FuelReceiptKeeper;
 use crate::chain_buffer::selection::fuel as selection;
-use crate::chain_buffer::tables::fuel::{push_block, push_receipt, ReceiptInput};
+use crate::chain_buffer::tables::fuel::{push_block, ReceiptInput};
 use crate::chain_buffer::{ChainBuffer, Ecosystem, FuelRegistrations};
 use crate::hypersync_http::{
-    classify_reply, locate_file, read_files_in_message, read_packed_message, HttpClient,
-    HttpVersion, Reply,
+    locate_file, read_files_in_message, read_packed_message, HttpClient, HttpVersion, Reply,
 };
+use crate::indexing_plan::Ask;
 use crate::sources::failure::ClientError;
 pub(crate) use config::ClientConfig;
 use hyperfuel_net_types as net_types;
@@ -41,6 +46,10 @@ struct FuelResponse {
 }
 
 impl FuelHyperSyncClient {
+    pub(crate) fn take_quota_resets_in_ms(&self) -> Option<u64> {
+        self.http.take_quota_resets_in_ms()
+    }
+
     async fn query(&self, query: &net_types::Query) -> Result<FuelResponse, ClientError> {
         let fail = |e: anyhow::Error| request_err("Failed to get data from HyperFuel", e);
         let response = self
@@ -52,7 +61,7 @@ impl FuelHyperSyncClient {
             .await
             .context("execute http req")
             .map_err(fail)?;
-        match classify_reply(response).await.map_err(fail)? {
+        match self.http.classify(response).await.map_err(fail)? {
             Reply::Success(response) => {
                 let message = read_packed_message(response, reader_options())
                     .await
@@ -146,20 +155,10 @@ impl FuelHyperSyncClient {
 
     pub(crate) async fn get_event_items(
         &self,
-        params: EventItemsQuery,
-        address_set: &AddressSet,
+        ask: &Ask,
     ) -> Result<(EventItemsResponse, Page), ClientError> {
-        let client_filtered =
-            crate::address_store::client_filtered_contracts::ClientFilteredContracts::from_vec(
-                params.client_filtered_contracts.clone().unwrap_or_default(),
-            );
-        let built = self.fuel.selection.build(
-            &params.registration_indexes,
-            address_set,
-            &client_filtered,
-        )?;
-
-        let query = build_query(&params, &built).context("build query")?;
+        let built = ask.fuel_logs();
+        let query = build_query(ask, built).context("build query")?;
         let response = self.query(&query).await?;
         let page = {
             let matcher = &self.fuel.matcher;
@@ -176,19 +175,19 @@ impl FuelHyperSyncClient {
 }
 
 /// The whole per-query input for `get_event_items`: the block range and the
-/// partition's registration selection (by index). The partition's addresses
+/// request's registration selection (by index). The request's addresses
 /// arrive separately, as the `AddressSet` handle. Receipt selections, field
 /// selection, and matching are all derived internally from the registrations
 /// passed at construction.
+#[cfg(test)]
 pub(crate) struct EventItemsQuery {
     pub from_block: i64,
     /// Inclusive; `None` queries to the end of available data.
     pub to_block: Option<i64>,
     pub registration_indexes: Vec<i64>,
-    /// Contract names to fetch address-free even though their registrations
-    /// depend on addresses (client-side filtering). Absent or empty means every
-    /// address-dependent contract is filtered server-side.
-    pub client_filtered_contracts: Option<Vec<String>>,
+    /// Contracts fetched address-free though their registrations depend on
+    /// addresses, gated against the store instead.
+    pub client_filtered: ClientFilteredContracts,
 }
 
 /// What a page covered. Its rows are in the `Page` returned beside it.
@@ -197,12 +196,29 @@ pub(crate) struct EventItemsResponse {
     pub next_block: i64,
 }
 
-fn build_query(
-    params: &EventItemsQuery,
-    built: &BuiltSelection,
-) -> anyhow::Result<net_types::Query> {
-    let from_block = u64::try_from(params.from_block).context("from_block must be >= 0")?;
-    let to_block = params
+#[cfg(test)]
+impl EventItemsQuery {
+    pub(crate) fn ask(self, address_set: &AddressSet, buffer: &ChainBuffer) -> Ask {
+        Ask::build(
+            buffer,
+            address_set,
+            crate::indexing_plan::RequestSelection {
+                on_event_registration_indexes: self.registration_indexes,
+                on_block_registration_indexes: Vec::new(),
+                on_transaction_registration_indexes: Vec::new(),
+                client_filtered: self.client_filtered,
+            },
+            self.from_block,
+            self.to_block,
+            None,
+        )
+        .unwrap()
+    }
+}
+
+fn build_query(ask: &Ask, built: &BuiltSelection) -> anyhow::Result<net_types::Query> {
+    let from_block = u64::try_from(ask.from_block).context("from_block must be >= 0")?;
+    let to_block = ask
         .to_block
         // Inclusive on the boundary, exclusive on the wire.
         .map(|b| {
@@ -317,9 +333,8 @@ fn build_page(
     heights.sort_unstable();
 
     let mut missing: Vec<String> = Vec::new();
-    let mut registering_blocks = Vec::new();
     let mut hex = ReceiptHex::default();
-    let mut rows = page.events.builder();
+    let mut keeper = FuelReceiptKeeper::new(matcher, store, &page);
     for batch in receipts {
         let columns = ReceiptColumns::of(batch)?;
         for row in 0..batch.num_rows() {
@@ -339,27 +354,19 @@ fn build_page(
                 root_contract_id,
                 block_height: receipt.block_height,
             };
-            let mut kept = false;
-            let mut registers = false;
-            matcher.for_each_match_of_fields(&fields, store, |registration| {
-                kept = true;
-                registers |= matcher.contract_registers.has(registration.index());
+            let Some(kept) = keeper.offer(&fields, |registration| {
                 check_required(&registration.registration.kind, &receipt, &mut missing);
-            });
-            if !kept {
+            }) else {
                 continue;
-            }
+            };
             // Every kept receipt's block must resolve: JS reads it onto the
             // payload unconditionally.
             if heights.binary_search(&receipt.block_height).is_err() {
                 push_unique(&mut missing, "block");
             }
-            if registers {
-                registering_blocks.push(receipt.block_height);
-            }
             crate::hex::write_hex(&mut hex.tx_id, receipt.tx_id);
-            push_receipt(
-                &mut rows,
+            keeper.keep(
+                kept,
                 &ReceiptInput {
                     block_height: receipt.block_height,
                     receipt_index: receipt.receipt_index,
@@ -381,8 +388,7 @@ fn build_page(
     if !missing.is_empty() {
         return Err(ClientError::MissingFields(missing));
     }
-    page.add_events(rows.finish());
-    page.add_registering_blocks(registering_blocks);
+    keeper.finish(&mut page);
     Ok(page)
 }
 

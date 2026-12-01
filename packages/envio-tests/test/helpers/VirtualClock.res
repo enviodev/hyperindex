@@ -18,6 +18,7 @@ module Native = {
   @send external endAdvance: (t, float) => unit = "endAdvance"
   @send external note: (t, string) => unit = "note"
   @send external describe: t => string = "describe"
+  @get external parked: t => int = "parked"
 }
 
 type t = {
@@ -29,6 +30,10 @@ type t = {
   // Every timer armed, cleared or run and every note, so a caller can tell a
   // run that is still doing things from one that has gone quiet.
   mutable events: int,
+  // Waiting for Rust work to be handed back with nothing left to run.
+  rustIdleListeners: array<unit => unit>,
+  // Whether each piece of Rust work the run started is idle.
+  rustIdleChecks: array<unit => bool>,
 }
 
 let seedFromEnv = () =>
@@ -48,7 +53,18 @@ let make = () => {
   turns: Map.make(),
   nextTurn: 0,
   events: 0,
+  rustIdleListeners: [],
+  rustIdleChecks: [],
 }
+
+// Rust work moves again only when the test does something: every driver the
+// run started is idle.
+let isRustSettled = (clock: t) => clock.rustIdleChecks->Array.every(isIdle => isIdle())
+
+// Resolves when Rust work is next handed back with nothing left to run, before
+// the code that takes it continues.
+let nextRustIdle = (clock: t) =>
+  Promise.make((resolve, _) => clock.rustIdleListeners->Array.push(resolve)->ignore)
 
 let toClock = (clock: t): Clock.t => {
   now: () => clock.native->Native.now,
@@ -87,6 +103,13 @@ let toClock = (clock: t): Clock.t => {
     }
   },
   random: () => clock.native->Native.random,
+  virtualHandle: clock.native->(Utils.magic: Native.t => Clock.virtualHandle),
+  watchRustIdle: isIdle => clock.rustIdleChecks->Array.push(isIdle)->ignore,
+  rustIdle: () => {
+    let listeners = clock.rustIdleListeners->Array.copy
+    clock.rustIdleListeners->Utils.Array.clearInPlace
+    listeners->Array.forEach(listener => listener())
+  },
 }
 
 // Puts something the test did on the timeline, between the timers around it.

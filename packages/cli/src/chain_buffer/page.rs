@@ -13,6 +13,34 @@ use super::merge::{first_hash_mismatch, HashMismatch};
 use super::tables::table::{block_of_key, Chunk, Table};
 use super::Ecosystem;
 
+/// A block or transaction a page's rows read fields of that the response
+/// didn't carry, for the plan to look up before the rows are processed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WantedBlock {
+    pub(crate) block_number: u64,
+    pub(crate) mask: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WantedTransaction {
+    pub(crate) block_number: u64,
+    pub(crate) transaction_index: u32,
+    pub(crate) hash: [u8; 32],
+    pub(crate) mask: u64,
+}
+
+#[derive(Clone, Default, Debug)]
+pub(crate) struct WantedReads {
+    pub(crate) blocks: Vec<WantedBlock>,
+    pub(crate) transactions: Vec<WantedTransaction>,
+}
+
+impl WantedReads {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.blocks.is_empty() && self.transactions.is_empty()
+    }
+}
+
 pub(crate) struct PageData {
     pub(crate) ecosystem: Ecosystem,
     pub(crate) events: Table,
@@ -26,6 +54,7 @@ pub(crate) struct PageData {
     /// SVM: half-open ranges the cursor fully processed, where a slot with no
     /// block was skipped by the chain.
     pub(crate) covered: Vec<(u64, u64)>,
+    pub(crate) wanted: WantedReads,
 }
 
 impl PageData {
@@ -40,6 +69,7 @@ impl PageData {
             registering_blocks: Vec::new(),
             conflict: None,
             covered: Vec::new(),
+            wanted: WantedReads::default(),
         }
     }
 
@@ -118,6 +148,8 @@ impl PageData {
         for (from, to) in other.covered {
             self.add_covered(from, to);
         }
+        self.wanted.blocks.extend(other.wanted.blocks);
+        self.wanted.transactions.extend(other.wanted.transactions);
     }
 
     pub(crate) fn first_row_block_number(&self) -> Option<u64> {

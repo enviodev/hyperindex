@@ -7,21 +7,22 @@ use std::sync::Arc;
 mod classify;
 pub(crate) mod client;
 mod enrich;
-mod head_checks;
+
 mod inflight;
 mod interval;
 mod logs;
 mod transactions;
 
 use crate::address_store::AddressSet;
-use crate::chain_buffer::page::{Page, PageData};
+use crate::chain_buffer::page::{Page, PageData, WantedReads};
+use crate::chain_buffer::page_builder::EvmLogKeeper;
 use crate::chain_buffer::schedule::BlockSelection;
-use crate::chain_buffer::selection::evm::BuiltLogSelection;
-use crate::chain_buffer::tables::evm::{log_column, LogView};
-use crate::chain_buffer::tables::table::make_key;
+use crate::chain_buffer::selection::evm::{BuiltLogSelection, BuiltSelection};
+use crate::chain_buffer::tables::evm::LogRow;
 use crate::chain_buffer::{ChainBuffer, Ecosystem, EvmRegistrations, Shared};
 use crate::ecosystems::evm::fields::BlockField;
 use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
+use crate::indexing_plan::head_checks;
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::sources::failure::{block_u32, ClientError, SourceFailure};
 use crate::sources::request_stats::RequestStat;
@@ -29,7 +30,7 @@ use classify::{
     is_response_too_large_message, is_unsupported_request, suggested_block_interval_from_message,
 };
 use client::{JsonRpcClient, RpcError};
-use enrich::{BlockRead, EnrichError, EnrichRequest, Fetches, PageRefs, SelectedFields};
+use enrich::{BlockRead, EnrichError, Fetches, PageRefs, SelectedFields};
 use hypersync_client::format::{self, Hex};
 use interval::{IntervalState, SyncConfig};
 use transactions::TransactionRead;
@@ -64,25 +65,44 @@ struct RawLog {
     log_index: String,
 }
 
-/// A log some registration matches, with the two hashes the page needs from
-/// it: the block hash is a reorg observation, and the transaction hash is
-/// what enrichment requests are keyed by.
-struct MatchedLog {
+/// A log as the provider sent it, decoded.
+struct DecodedLog {
     block_number: u64,
     log_index: u64,
     transaction_index: u32,
     address: [u8; 20],
     topics: Vec<[u8; 32]>,
     data: Vec<u8>,
-    /// The registrations it matches, by index.
-    registrations: Vec<u32>,
-    registers: bool,
     block_hash: format::Hash,
     transaction_hash: format::Hash,
 }
 
+/// A log some registration matches, with the two hashes the page needs from
+/// it: the block hash is a reorg observation, and the transaction hash is
+/// what enrichment requests are keyed by.
+struct MatchedLog {
+    block_number: u64,
+    transaction_index: u32,
+    /// The registrations it matches, by index.
+    registrations: Vec<u32>,
+    block_hash: format::Hash,
+    transaction_hash: format::Hash,
+}
+
+/// What matching a range's logs came to.
+enum MatchedLogs {
+    Kept {
+        page: Box<PageData>,
+        matched: Vec<MatchedLog>,
+    },
+    LogIndexPastKeys {
+        block_number: u64,
+        log_index: u64,
+    },
+}
+
 impl RawLog {
-    fn to_matched(&self) -> anyhow::Result<MatchedLog> {
+    fn decode(&self) -> anyhow::Result<DecodedLog> {
         let address = format::Address::decode_hex(&self.address).context("log.address")?;
         let topics = self
             .topics
@@ -94,7 +114,7 @@ impl RawLog {
                     .context("log.topics")
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
-        Ok(MatchedLog {
+        Ok(DecodedLog {
             block_number: parse_hex_u64(&self.block_number).context("log.blockNumber")?,
             log_index: parse_hex_u64(&self.log_index).context("log.logIndex")?,
             transaction_index: u32::try_from(
@@ -106,8 +126,6 @@ impl RawLog {
             data: format::Data::decode_hex(&self.data)
                 .context("log.data")?
                 .to_vec(),
-            registrations: Vec::new(),
-            registers: false,
             block_hash: format::Hash::decode_hex(&self.block_hash).context("log.blockHash")?,
             transaction_hash: format::Hash::decode_hex(&self.transaction_hash)
                 .context("log.transactionHash")?,
@@ -115,14 +133,17 @@ impl RawLog {
     }
 }
 
-impl MatchedLog {
-    fn view(&self) -> LogView<'_> {
-        LogView {
+impl DecodedLog {
+    fn row(&self) -> LogRow<'_> {
+        LogRow {
             block_number: self.block_number,
+            log_index: Some(self.log_index),
+            transaction_index: u64::from(self.transaction_index),
             address: &self.address,
             topics: std::array::from_fn(|position| {
                 self.topics.get(position).map(|topic| topic.as_slice())
             }),
+            data: &self.data,
         }
     }
 }
@@ -130,10 +151,15 @@ impl MatchedLog {
 pub(crate) struct NextPageParams {
     pub from_block: u64,
     /// Upper bound on the query range; the actual `toBlock` is decided
-    /// internally from the partition's AIMD-suggested interval and returned
+    /// internally from the stream's AIMD-suggested interval and returned
     /// on `NextPageResult`.
     pub to_block_ceiling: u64,
-    pub partition_id: String,
+    /// Whose learned block interval sizes the page: a need's, or the head
+    /// stream's.
+    pub interval_key: u32,
+    /// Reads the contracts fetched by address in one `eth_getLogs`, as a page
+    /// at the head does.
+    pub group_by_address: bool,
     /// The event registrations selecting logs, by chain-scoped id. Log
     /// selections and the matching index are derived internally from the
     /// registrations passed at construction. Empty selects no logs.
@@ -142,10 +168,6 @@ pub(crate) struct NextPageParams {
     pub on_block_registration_indexes: Vec<i64>,
     /// The transaction handlers selecting transactions, by chain-scoped id.
     pub on_transaction_registration_indexes: Vec<i64>,
-    /// Contract names to fetch address-free even though their registrations
-    /// depend on addresses (client-side filtering). Absent or empty
-    /// means every address-dependent contract is filtered server-side.
-    pub client_filtered_contracts: Option<Vec<String>>,
     /// How many times this query has already been retried, which sets how long
     /// a transient miss waits before the next attempt.
     pub retry: i64,
@@ -255,10 +277,13 @@ pub(crate) struct EvmRpcClient {
     evm: Arc<EvmRegistrations>,
     sync_config: SyncConfig,
     max_addresses_per_request: usize,
+    /// Set once the provider refused the contracts' addresses in one request
+    /// as too large: it would refuse every head block the same way.
+    grouping_refused: AtomicBool,
     logger: BoundLogger,
     intervals: IntervalState,
     /// Coalesces block, transaction and receipt reads that overlap in time,
-    /// including across the partitions of one chain, which scan the same blocks
+    /// including across the requests of one chain, which scan the same blocks
     /// at the head.
     fetches: Fetches,
     /// The fields each registration selected, as table field masks. An item's block
@@ -293,19 +318,20 @@ const MAX_HANDLER_BLOCKS_PER_PAGE: usize = 100;
 /// over it, the chain buffer whose contents decide what still has to be fetched, and
 /// what a retry decision about it would need.
 struct PageQuery<'a> {
-    partition_id: &'a str,
+    interval_key: u32,
     from_block: u64,
     to_block: u64,
     reorgable_from: Option<u64>,
     known_height: u64,
     retry: i64,
     selections: &'a [BuiltLogSelection],
+    /// Aligned with `selections`: what a grouped one was made of.
+    selection_parts: &'a [Vec<BuiltLogSelection>],
     address_set: &'a AddressSet,
     block_selection: &'a BlockSelection,
     /// Reads every block of the page in full.
     transactions: Option<&'a TransactionRead<'a>>,
     block_read: &'a BlockRead,
-    known: &'a ChainBuffer,
 }
 
 impl EvmRpcClient {
@@ -382,6 +408,7 @@ impl EvmRpcClient {
             evm: evm.clone(),
             sync_config,
             max_addresses_per_request,
+            grouping_refused: AtomicBool::new(false),
             logger: logger.bind(bound_fields_json),
             intervals: IntervalState::new(),
             fetches: Fetches::default(),
@@ -431,10 +458,10 @@ impl EvmRpcClient {
         )
     }
 
-    /// Reads one page: decides the actual `toBlock` from this partition's
+    /// Reads one page: decides the actual `toBlock` from this stream's
     /// AIMD-suggested interval, fans out one `eth_getLogs` per selection, then
     /// fills the page's blocks and transactions for the fields the matched
-    /// items selected. On success, grows the partition's interval when the full
+    /// items selected. On success, grows the stream's interval when the full
     /// suggested range was applied. Everything a caller is expected to handle
     /// — a narrower range to retry, a backoff, a selection the provider cannot
     /// serve — comes back as a value; the page returned alongside a non-"ok"
@@ -443,7 +470,7 @@ impl EvmRpcClient {
         &self,
         params: NextPageParams,
         address_set: &AddressSet,
-        known: &ChainBuffer,
+        logs: &BuiltSelection,
     ) -> anyhow::Result<(NextPageResult, Page)> {
         let from_block = params.from_block;
         let to_block_ceiling = params.to_block_ceiling;
@@ -454,7 +481,7 @@ impl EvmRpcClient {
 
         let (suggested_interval, source_max) = self
             .intervals
-            .suggested_interval(&params.partition_id, &self.sync_config);
+            .suggested_interval(params.interval_key, &self.sync_config);
         let interval_end = (from_block + suggested_interval - 1).min(to_block_ceiling);
         let block_selection = self.chain.schedule.select(
             &params.on_block_registration_indexes,
@@ -510,29 +537,32 @@ impl EvmRpcClient {
         let block_read = (!block_selection.is_empty() || transaction_read.is_some())
             .then(|| BlockRead::for_chain(self.block_read.covering | handler_block_mask));
 
-        let client_filtered =
-            crate::address_store::client_filtered_contracts::ClientFilteredContracts::from_vec(
-                params.client_filtered_contracts.unwrap_or_default(),
-            );
-        let built = self.evm.selection.build(
-            &params.on_event_registration_indexes,
-            address_set,
-            &client_filtered,
-        )?;
+        let built = logs;
 
+        let group = params.group_by_address && !self.grouping_refused.load(Ordering::Relaxed);
+        let (selections, selection_parts) = logs::pack_by_address(
+            built.log_selections.clone(),
+            group,
+            self.max_addresses_per_request,
+        );
+        let (selections, selection_parts) = if group {
+            logs::fold_without_addresses(selections, selection_parts)
+        } else {
+            (selections, selection_parts)
+        };
         let query = PageQuery {
-            partition_id: &params.partition_id,
+            interval_key: params.interval_key,
             from_block,
             to_block,
             reorgable_from: params.reorgable_from,
             known_height: params.known_height,
             retry: params.retry,
-            selections: &built.log_selections,
+            selections: &selections,
+            selection_parts: &selection_parts,
             address_set,
             block_selection: &block_selection,
             transactions: transaction_read.as_ref(),
             block_read: block_read.as_ref().unwrap_or(&self.block_read),
-            known,
         };
         let outcome = self.read_page(&query).await;
         let request_stats = self.inner.take_stats();
@@ -542,13 +572,13 @@ impl EvmRpcClient {
         let (result, page) = match outcome {
             Ok(page) => {
                 let executed_interval = to_block - from_block + 1;
-                // Grow this partition's interval only when the full suggested range
+                // Grow this stream's interval only when the full suggested range
                 // was actually applied (not clamped by a hard toBlock ceiling). The
                 // clamp to `source_max` also stops growth once a structural cap
                 // tightened it.
                 if executed_interval >= suggested_interval {
                     self.intervals.grow(
-                        &params.partition_id,
+                        params.interval_key,
                         executed_interval,
                         &self.sync_config,
                         source_max,
@@ -586,65 +616,69 @@ impl EvmRpcClient {
                     None,
                 )
             }
-            Err(PageError::Enrich(EnrichError::FieldSelection {
-                block_number,
-                error,
-            })) => (
-                NextPageResult::failed(
-                    SourceFailure::Unusable {
-                        message: format!("{error:#}"),
-                        block_number: Some(block_u32(block_number)),
-                    },
-                    to_block,
-                    request_stats,
-                ),
-                None,
-            ),
-            Err(PageError::Enrich(EnrichError::BehindHead { block_number, .. })) => (
-                NextPageResult::failed(
-                    SourceFailure::BehindHead {
-                        block_number: block_u32(block_number),
-                    },
-                    to_block,
-                    request_stats,
-                ),
-                None,
-            ),
-            // The answer was unusable but the next one may not be. The symptom
-            // is its own explanation, so it is the whole of what the retry logs.
-            Err(PageError::Enrich(EnrichError::Transient(message))) => (
-                NextPageResult::backoff(
-                    message,
-                    transient_backoff_millis(params.retry),
-                    None,
-                    to_block,
-                    request_stats,
-                ),
-                None,
-            ),
-            // A block or transaction read failed. The range is fine — the logs
-            // came back — so the interval is left alone and the page waits out
-            // the configured backoff, like a provider erroring on any request.
-            Err(PageError::Enrich(EnrichError::Rpc(err))) => (
-                NextPageResult::backoff(
-                    "Failed reading the blocks, transactions or head block re-checks behind \
-                     the range's logs. Will retry the block range."
-                        .to_string(),
-                    match *err {
-                        RpcError::RateLimited {
-                            retry_after_millis, ..
-                        } => self.rate_limit_backoff_millis(retry_after_millis),
-                        _ => self.sync_config.backoff_millis as i64,
-                    },
-                    Some(err.to_string()),
-                    to_block,
-                    request_stats,
-                ),
+            Err(PageError::Enrich(error)) => (
+                self.enrich_failure(error, to_block, params.retry, request_stats),
                 None,
             ),
         };
 
         Ok((result, page.map_or_else(empty_page, Page::from_data)))
+    }
+
+    /// What a failed block or transaction read means for the attempt.
+    fn enrich_failure(
+        &self,
+        error: EnrichError,
+        to_block: u64,
+        retry: i64,
+        request_stats: Vec<RequestStat>,
+    ) -> NextPageResult {
+        match error {
+            EnrichError::FieldSelection {
+                block_number,
+                error,
+            } => NextPageResult::failed(
+                SourceFailure::Unusable {
+                    message: format!("{error:#}"),
+                    block_number: Some(block_u32(block_number)),
+                },
+                to_block,
+                request_stats,
+            ),
+            EnrichError::BehindHead { block_number, .. } => NextPageResult::failed(
+                SourceFailure::BehindHead {
+                    block_number: block_u32(block_number),
+                },
+                to_block,
+                request_stats,
+            ),
+            // The answer was unusable but the next one may not be. The symptom
+            // is its own explanation, so it is the whole of what the retry logs.
+            EnrichError::Transient(message) => NextPageResult::backoff(
+                message,
+                transient_backoff_millis(retry),
+                None,
+                to_block,
+                request_stats,
+            ),
+            // A block or transaction read failed. The range is fine, so the
+            // interval is left alone and the read waits out the configured
+            // backoff, like a provider erroring on any request.
+            EnrichError::Rpc(err) => NextPageResult::backoff(
+                "Failed reading the blocks, transactions or head block re-checks behind the \
+                 range's logs. Will retry."
+                    .to_string(),
+                match *err {
+                    RpcError::RateLimited {
+                        retry_after_millis, ..
+                    } => self.rate_limit_backoff_millis(retry_after_millis),
+                    _ => self.sync_config.backoff_millis as i64,
+                },
+                Some(err.to_string()),
+                to_block,
+                request_stats,
+            ),
+        }
     }
 
     /// Reads the logs, with the headers of the head blocks they are checked
@@ -678,19 +712,27 @@ impl EvmRpcClient {
         let headers = headers?;
         self.recheck_head_blocks(query, &checked_blocks, &headers, &mut logs)
             .await?;
-        let matched = Self::match_logs(logs.into_iter().flatten().collect(), self.evm.clone())
-            .await
-            .map_err(PageError::Logs)?;
-
-        let mut page = PageData::new(Ecosystem::Evm);
+        let (mut page, matched) =
+            match Self::match_logs(logs.into_iter().flatten().collect(), self.evm.clone())
+                .await
+                .map_err(PageError::Logs)?
+            {
+                MatchedLogs::Kept { page, matched } => (*page, matched),
+                MatchedLogs::LogIndexPastKeys {
+                    block_number,
+                    log_index,
+                } => {
+                    return Err(PageError::Enrich(EnrichError::Transient(format!(
+                        "the RPC reported log index {log_index} in block {block_number}, past \
+                         what the buffer keys hold"
+                    ))))
+                }
+            };
         let mut refs = PageRefs::default();
-        let mut rows = page.events.builder();
-        let mut registering_blocks = Vec::new();
         // A log can satisfy more than one selection, so the same log can come
         // back twice; it is stored once. Each copy's hashes are still recorded:
         // the two `eth_getLogs` calls ran concurrently and can straddle a fork,
         // and the disagreement between their block hashes is what catches it.
-        let mut seen: HashSet<(u64, u64)> = HashSet::new();
         for log in matched {
             let mut fields = SelectedFields::default();
             for registration in &log.registrations {
@@ -716,28 +758,7 @@ impl EvmRpcClient {
                 &log.transaction_hash,
                 fields,
             );
-            if !seen.insert((log.block_number, log.log_index)) {
-                continue;
-            }
-            if log.registers {
-                registering_blocks.push(log.block_number);
-            }
-            if log.log_index > crate::chain_buffer::tables::table::MAX_POSITION {
-                return Err(PageError::Enrich(EnrichError::Transient(format!(
-                    "the RPC reported log index {} in block {}, past what the buffer keys hold",
-                    log.log_index, log.block_number
-                ))));
-            }
-            rows.push_row(make_key(log.block_number, log.log_index), 0, 0);
-            rows.set_u64(log_column::TRANSACTION_INDEX, log.transaction_index as u64);
-            rows.set_bytes(log_column::ADDRESS, &log.address);
-            for (position, topic) in log.topics.iter().enumerate() {
-                rows.set_bytes(log_column::TOPIC0 + position, topic);
-            }
-            rows.set_bytes(log_column::DATA, &log.data);
         }
-        page.add_events(rows.finish());
-        page.add_registering_blocks(registering_blocks);
 
         // The page reads every block a handler runs on, so none can be missing.
         let mask = query.block_selection.mask();
@@ -755,21 +776,64 @@ impl EvmRpcClient {
             }
         }
 
-        enrich::page(
+        page.wanted = enrich::scan_page(&mut page, refs, &headers, query.block_read)?;
+        Ok(page)
+    }
+
+    /// The last block a page from `from_block` reads: as far as the stream's
+    /// learned interval reaches, within `to_block_ceiling`.
+    pub(crate) fn page_end(
+        &self,
+        interval_key: u32,
+        from_block: u64,
+        to_block_ceiling: u64,
+    ) -> u64 {
+        let (interval, _) = self
+            .intervals
+            .suggested_interval(interval_key, &self.sync_config);
+        (from_block + interval - 1).min(to_block_ceiling)
+    }
+
+    /// Reads the blocks and transactions a page of this chain wanted and its
+    /// range read left out.
+    pub(crate) async fn lookup(
+        &self,
+        wanted: &WantedReads,
+        known: &ChainBuffer,
+        retry: i64,
+    ) -> (NextPageResult, Page) {
+        let to_block = wanted
+            .blocks
+            .iter()
+            .map(|block| block.block_number)
+            .chain(
+                wanted
+                    .transactions
+                    .iter()
+                    .map(|transaction| transaction.block_number),
+            )
+            .max()
+            .unwrap_or(0);
+        let result = enrich::lookup_page(
             &self.inner,
             &self.fetches,
-            EnrichRequest {
-                checked_blocks: &read_blocks,
-                prefetched_blocks: &headers,
-                refs,
-                known: query.known,
-                block_read: query.block_read,
-                chain_tx_mask: self.chain_tx_mask,
-            },
-            &mut page,
+            wanted,
+            known,
+            self.block_read.covering,
+            self.chain_tx_mask,
         )
-        .await?;
-        Ok(page)
+        .await;
+        let request_stats = self.inner.take_stats();
+        match result {
+            Ok(page) => (
+                NextPageResult::ok(to_block, request_stats),
+                Page::from_data(page),
+            ),
+            Err(error) => (
+                self.enrich_failure(error, to_block, retry, request_stats),
+                empty_page(),
+            ),
+        }
     }
 
     fn rate_limit_backoff_millis(&self, retry_after_millis: Option<u64>) -> i64 {
@@ -790,7 +854,7 @@ impl EvmRpcClient {
         request_stats: Vec<RequestStat>,
     ) -> NextPageResult {
         let PageQuery {
-            partition_id,
+            interval_key,
             from_block,
             to_block,
             ..
@@ -807,9 +871,9 @@ impl EvmRpcClient {
                     .tighten_source_max(self.sync_config.interval_ceiling, suggested);
                 NextPageResult::suggested_to_block(from_block + capped - 1, to_block, request_stats)
             }
-            // A one-off suggested range ("retry with the range X-Y") — apply to this partition.
+            // A one-off suggested range ("retry with the range X-Y") — apply to this stream.
             Some((suggested, false)) => {
-                self.intervals.set_partition(partition_id, suggested);
+                self.intervals.set(interval_key, suggested);
                 NextPageResult::suggested_to_block(
                     from_block + suggested - 1,
                     to_block,
@@ -817,13 +881,13 @@ impl EvmRpcClient {
                 )
             }
             // Density cap with no suggested number (too many logs / response too large):
-            // shrink THIS partition and retry immediately (no wait); acceleration
+            // shrink THIS stream and retry immediately (no wait); acceleration
             // re-adapts on the next successful query. The interval>1 guard avoids a
             // no-progress tight loop on a single over-cap block.
             None if executed_interval > 1
                 && provider_message.is_some_and(is_response_too_large_message) =>
             {
-                self.intervals.set_partition(partition_id, shrunk_interval);
+                self.intervals.set(interval_key, shrunk_interval);
                 NextPageResult::suggested_to_block(
                     from_block + shrunk_interval - 1,
                     to_block,
@@ -831,9 +895,9 @@ impl EvmRpcClient {
                 )
             }
             // Anything else, including a timeout: the range may simply be too
-            // dense for the provider, so shrink this partition and back off.
+            // dense for the provider, so shrink this stream and back off.
             None => {
-                self.intervals.set_partition(partition_id, shrunk_interval);
+                self.intervals.set(interval_key, shrunk_interval);
                 NextPageResult::backoff(
                     "Failed getting data for the block range. Will try smaller block range \
                      for the next attempt."
@@ -854,16 +918,25 @@ impl EvmRpcClient {
         query: &PageQuery<'_>,
         blocks: logs::LogBlocks<'_>,
         selection: &BuiltLogSelection,
+        parts: &[BuiltLogSelection],
     ) -> Result<Vec<RawLog>, RpcError> {
-        logs::request_selection_logs(&self.inner, &self.logger, blocks, selection, |origin| {
-            self.evm
-                .selection
-                .build_by_address(origin, query.address_set, |contract_names| {
-                    query
-                        .address_set
-                        .contract_chunks(contract_names, self.max_addresses_per_request)
-                })
-        })
+        logs::request_selection_logs(
+            &self.inner,
+            &self.logger,
+            blocks,
+            selection,
+            parts,
+            &self.grouping_refused,
+            |origin| {
+                self.evm
+                    .selection
+                    .build_by_address(origin, query.address_set, |contract_names| {
+                        query
+                            .address_set
+                            .contract_chunks(contract_names, self.max_addresses_per_request)
+                    })
+            },
+        )
         .await
     }
 
@@ -883,7 +956,8 @@ impl EvmRpcClient {
             query
                 .selections
                 .iter()
-                .map(|selection| self.request_logs(query, blocks, selection)),
+                .zip(query.selection_parts)
+                .map(|(selection, parts)| self.request_logs(query, blocks, selection, parts)),
         )
         .await
         .into_iter()
@@ -942,7 +1016,7 @@ impl EvmRpcClient {
                         ))
                     })?;
                     let found = self
-                        .recheck_block(query, &query.selections[index], block, hash)
+                        .recheck_block(query, index, block, hash)
                         .await?;
                     self.logger.log(
                         Level::TRACE,
@@ -976,15 +1050,16 @@ impl EvmRpcClient {
     async fn recheck_block(
         &self,
         query: &PageQuery<'_>,
-        selection: &BuiltLogSelection,
+        index: usize,
         block: u64,
         hash: &str,
     ) -> Result<Vec<RawLog>, EnrichError> {
+        let (selection, parts) = (&query.selections[index], &query.selection_parts[index]);
         let by_hash = logs::LogBlocks::Hash {
             block_number: block,
             hash,
         };
-        let refusal = match self.request_logs(query, by_hash, selection).await {
+        let refusal = match self.request_logs(query, by_hash, selection, parts).await {
             Ok(found) => {
                 self.answered_block_hash_read.store(true, Ordering::Relaxed);
                 return Ok(found);
@@ -1016,6 +1091,7 @@ impl EvmRpcClient {
                 block_number: block,
             },
             selection,
+            parts,
         )
         .await
         .map_err(|error| EnrichError::Rpc(Arc::new(error)))
@@ -1024,26 +1100,40 @@ impl EvmRpcClient {
     async fn match_logs(
         raw_logs: Vec<RawLog>,
         evm: Arc<EvmRegistrations>,
-    ) -> Result<Vec<MatchedLog>, RpcError> {
+    ) -> Result<MatchedLogs, RpcError> {
         // Many logs, each a few compares; keep them off the libuv thread.
         tokio::task::spawn_blocking(move || {
-            let matcher = &evm.matcher;
-            let store = matcher.read_store();
+            let mut page = PageData::new(Ecosystem::Evm);
+            let mut keeper = EvmLogKeeper::new(&evm.matcher, &page);
             let mut matched = Vec::new();
             for raw in raw_logs {
-                let mut log = raw.to_matched()?;
-                let (mut registrations, mut registers) = (Vec::new(), false);
-                matcher.for_each_match(&log.view(), &store, |registration| {
-                    registrations.push(registration.index);
-                    registers |= matcher.contract_registers.has(registration.index);
-                });
-                log.registrations = registrations;
-                log.registers = registers;
-                if !log.registrations.is_empty() {
-                    matched.push(log);
+                let log = raw.decode()?;
+                if log.log_index > crate::chain_buffer::tables::table::MAX_POSITION {
+                    return Ok(MatchedLogs::LogIndexPastKeys {
+                        block_number: log.block_number,
+                        log_index: log.log_index,
+                    });
+                }
+                let mut registrations = Vec::new();
+                let row = log.row();
+                if let Some(kept) =
+                    keeper.offer(&row.view(), |registration| registrations.push(registration))
+                {
+                    keeper.keep(kept, &row)?;
+                    matched.push(MatchedLog {
+                        block_number: log.block_number,
+                        transaction_index: log.transaction_index,
+                        registrations,
+                        block_hash: log.block_hash,
+                        transaction_hash: log.transaction_hash,
+                    });
                 }
             }
-            Ok(matched)
+            keeper.finish(&mut page);
+            Ok(MatchedLogs::Kept {
+                page: Box::new(page),
+                matched,
+            })
         })
         .await
         .map_err(|e| {

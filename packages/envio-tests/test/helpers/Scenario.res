@@ -181,12 +181,12 @@ let withMockSources = (config: Config.t, ~sources: array<(int, MockSource.t)>) =
 // can configure belongs in the YAML instead.
 let withInternalOverrides = (
   config: Config.t,
-  ~maxAddrInPartition,
+  ~maxAddressesPerGroup,
   ~clientFilterAddressThreshold,
   ~reorgThresholdReadyTolerance,
 ) => {
   ...config,
-  maxAddrInPartition: maxAddrInPartition->Option.getOr(config.maxAddrInPartition),
+  maxAddressesPerGroup: maxAddressesPerGroup->Option.getOr(config.maxAddressesPerGroup),
   clientFilterAddressThreshold: clientFilterAddressThreshold->Option.getOr(
     config.clientFilterAddressThreshold,
   ),
@@ -212,7 +212,7 @@ let run = async (
   ~startBlockRetry=?,
   ~targetBufferSize=?,
   ~inMemoryObjectsTarget=?,
-  ~maxAddrInPartition=?,
+  ~maxAddressesPerGroup=?,
   ~clientFilterAddressThreshold=?,
   ~reorgThresholdReadyTolerance=?,
   ~holdRealtime=?,
@@ -274,7 +274,7 @@ let run = async (
     (
       yamlSources ? scenario.config : scenario.config->withMockSources(~sources=mocks)
     )->withInternalOverrides(
-      ~maxAddrInPartition,
+      ~maxAddressesPerGroup,
       ~clientFilterAddressThreshold,
       ~reorgThresholdReadyTolerance,
     )
@@ -336,7 +336,9 @@ let run = async (
       ->Array.forEach(((chain, mock)) =>
         mock.attachIndexer(
           ~waitUntilIdle=indexer.waitUntilIdle,
-          ~isRegisteringContracts=indexer.isRegisteringContracts,
+          ~isWorkingOffThread=() => indexer.isRegisteringContracts() || !indexer.isRustSettled(),
+          ~isRustSettled=indexer.isRustSettled,
+          ~nextRustIdle=indexer.nextRustIdle,
           ~isIndexedAt=indexer.isIndexedAt(~chainId=chain, ...),
           ~progressBlock=async () =>
             (await indexer.metric("envio_progress_block"))
@@ -391,7 +393,7 @@ let it = (
   ~virtualTime=?,
   ~targetBufferSize=?,
   ~inMemoryObjectsTarget=?,
-  ~maxAddrInPartition=?,
+  ~maxAddressesPerGroup=?,
   ~clientFilterAddressThreshold=?,
   ~reorgThresholdReadyTolerance=?,
   ~holdRealtime=?,
@@ -426,7 +428,7 @@ let it = (
           ~virtualTime?,
           ~targetBufferSize?,
           ~inMemoryObjectsTarget?,
-          ~maxAddrInPartition?,
+          ~maxAddressesPerGroup?,
           ~clientFilterAddressThreshold?,
           ~reorgThresholdReadyTolerance?,
           ~holdRealtime?,
@@ -503,7 +505,6 @@ let enterReorgThreshold = async (
   await resolveInitialHeight(~source, ~head)
   await source.expectItemsQueries([
     {
-      partitionId: "0",
       fromBlock,
       toBlock: Bounded(preThresholdTo),
       retryCount: 0,
