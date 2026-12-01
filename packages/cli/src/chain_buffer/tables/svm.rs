@@ -9,7 +9,7 @@ use hypersync_client_solana::simple_types as simple;
 use serde::{Deserialize, Serialize};
 use strum::VariantArray;
 
-use super::table::{make_key, ChunkBuilder, ColumnKind, RowRef, Schema, MAX_POSITION};
+use super::table::{make_key, ChunkBuilder, ColumnKind, RowRef, Schema};
 use crate::chain_buffer::deliver::{
     build_columns, cells, utf8, Column, Columns, SvmAccountActivityOut, SvmAccountTokenOut,
     SvmLamportsOut,
@@ -90,6 +90,19 @@ pub(crate) fn encode_strings<S: AsRef<str>>(values: &[S]) -> Vec<u8> {
     bytes
 }
 
+/// The values `encode_strings` wrote, borrowed; one that isn't UTF-8 reads
+/// empty.
+pub(crate) fn decode_str_slices(mut bytes: &[u8]) -> Vec<&str> {
+    let mut values = Vec::new();
+    while bytes.len() >= 4 {
+        let len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+        let end = (4 + len).min(bytes.len());
+        values.push(std::str::from_utf8(&bytes[4..end]).unwrap_or_default());
+        bytes = &bytes[end..];
+    }
+    values
+}
+
 pub(crate) fn decode_strings(mut bytes: &[u8]) -> Vec<String> {
     let mut values = Vec::new();
     while bytes.len() >= 4 {
@@ -101,53 +114,13 @@ pub(crate) fn decode_strings(mut bytes: &[u8]) -> Vec<String> {
     values
 }
 
-/// An instruction call as the buffer keeps it.
-pub(crate) struct InstructionRow<'a> {
-    pub(crate) slot: u64,
-    pub(crate) transaction_index: u32,
-    pub(crate) path: &'a [u32],
-    pub(crate) program_id: &'a str,
-    pub(crate) accounts: Option<&'a [String]>,
-    pub(crate) data: &'a [u8],
-    pub(crate) is_inner: bool,
-    /// `(kind, message)` pairs.
-    pub(crate) logs: Option<&'a [(String, String)]>,
-}
-
-pub(crate) fn push_instruction(builder: &mut ChunkBuilder, row: &InstructionRow) -> Result<()> {
-    anyhow::ensure!(
-        u64::from(row.transaction_index) <= MAX_POSITION,
-        "transaction index {} is past what the buffer keys hold",
-        row.transaction_index
-    );
-    builder.push_row(
-        make_key(row.slot, u64::from(row.transaction_index)),
-        encode_path(row.path)?,
-        0,
-    );
-    builder.set_bytes(instruction_column::PROGRAM_ID, row.program_id.as_bytes());
-    if let Some(accounts) = row.accounts {
-        builder.set_bytes(instruction_column::ACCOUNTS, &encode_strings(accounts));
-    }
-    builder.set_bytes(instruction_column::DATA, row.data);
-    builder.set_u64(instruction_column::IS_INNER, u64::from(row.is_inner));
-    if let Some(logs) = row.logs {
-        let flat: Vec<&str> = logs
-            .iter()
-            .flat_map(|(kind, message)| [kind.as_str(), message.as_str()])
-            .collect();
-        builder.set_bytes(instruction_column::LOGS, &encode_strings(&flat));
-    }
-    Ok(())
-}
-
 /// An instruction row's fields as matching and decoding read them.
 pub(crate) struct InstructionView<'a> {
     pub(crate) slot: u64,
     pub(crate) transaction_index: u32,
     pub(crate) path: u64,
     pub(crate) program_id: &'a str,
-    pub(crate) accounts: Vec<String>,
+    pub(crate) accounts: Vec<&'a str>,
     pub(crate) data: &'a [u8],
     pub(crate) is_inner: bool,
     pub(crate) logs: Option<Vec<(String, String)>>,
@@ -163,7 +136,7 @@ impl<'a> InstructionView<'a> {
             program_id: std::str::from_utf8(row.bytes_at(instruction_column::PROGRAM_ID)?).ok()?,
             accounts: row
                 .bytes_at(instruction_column::ACCOUNTS)
-                .map(decode_strings)
+                .map(decode_str_slices)
                 .unwrap_or_default(),
             data: row.bytes_at(instruction_column::DATA).unwrap_or(&[]),
             is_inner: row.u64_at(instruction_column::IS_INNER) == Some(1),

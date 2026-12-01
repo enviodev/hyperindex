@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use arrow::array::RecordBatch;
 
 pub(crate) mod config;
 mod transaction_counts;
@@ -18,8 +19,7 @@ use crate::chain_buffer::page_builder::SvmInstructionKeeper;
 use crate::chain_buffer::selection::svm as selection;
 use crate::chain_buffer::selection::svm_fields as fields;
 use crate::chain_buffer::tables::svm::{
-    push_block, push_transaction, InstructionRow, InstructionView, SvmBlockField,
-    SvmTransactionCounts,
+    push_block, push_transaction, SvmBlockField, SvmTransactionCounts,
 };
 use crate::chain_buffer::{ChainBuffer, Ecosystem, Shared, SvmRegistrations};
 use crate::ecosystems::svm::types;
@@ -47,9 +47,12 @@ impl SvmHyperSyncClient {
         }
     }
 
-    async fn run_query(&self, query: &SolanaQuery) -> Result<simple::SolanaResponse, ClientError> {
+    async fn run_query(&self, query: &SolanaQuery) -> Result<DecodedResponse, ClientError> {
         let response = self.run(query).await?;
-        Ok(decode_rows(&response)?)
+        Ok(DecodedResponse {
+            rows: decode_rows(&response)?,
+            instruction_calls: response.table("instruction_calls").to_vec(),
+        })
     }
 
     /// Run a `transaction_counts::query`, tallying its transaction rows
@@ -78,7 +81,15 @@ impl SvmHyperSyncClient {
     }
 }
 
-/// The response's tables as the client's row types, batch by batch.
+/// A response's tables: the instruction calls as the batches HyperSync sent,
+/// matched where they sit, and every other table as the client's row types.
+struct DecodedResponse {
+    rows: simple::SolanaResponse,
+    instruction_calls: Vec<RecordBatch>,
+}
+
+/// The response's tables but the instruction calls as the client's row
+/// types, batch by batch.
 fn decode_rows(response: &SvmResponse) -> Result<simple::SolanaResponse> {
     let mut rows = simple::SolanaResponse {
         next_slot: response.next_slot,
@@ -94,10 +105,6 @@ fn decode_rows(response: &SvmResponse) -> Result<simple::SolanaResponse> {
                     .extend(from_arrow::blocks_from_arrow(batch).context("decode blocks")?),
                 "transactions" => rows.transactions.extend(
                     from_arrow::transactions_from_arrow(batch).context("decode transactions")?,
-                ),
-                "instruction_calls" => rows.instruction_calls.extend(
-                    from_arrow::instruction_calls_from_arrow(batch)
-                        .context("decode instruction_calls")?,
                 ),
                 "logs" => rows
                     .logs
@@ -157,7 +164,7 @@ impl SvmHyperSyncClient {
                 async move {
                     let query = block_hash_query(request_from, to_slot_exclusive);
                     let response = self.run_query(&query).await?;
-                    let (next, last_returned, mut page) = block_hash_page(response)?;
+                    let (next, last_returned, mut page) = block_hash_page(response.rows)?;
                     // Each advancing cursor proves its half-open range was
                     // processed; block rows missing inside it are skipped slots.
                     // A cursor that didn't advance proves nothing — leave it to
@@ -246,7 +253,7 @@ impl SvmHyperSyncClient {
 
         let counts_transactions =
             block_selection.mask() & SvmBlockField::TRANSACTION_COUNTS_MASK != 0;
-        let (mut resp, transaction_counts) = if counts_transactions {
+        let (mut resp, instruction_calls, transaction_counts) = if counts_transactions {
             // Selections of different tables intersect: beside instruction
             // selections, one matching every transaction would return only the
             // transactions those instructions are in and undercount the slot.
@@ -270,9 +277,10 @@ impl SvmHyperSyncClient {
                 blocks: counted.blocks,
                 ..Default::default()
             };
-            (resp, Some(counted.counts))
+            (resp, Vec::new(), Some(counted.counts))
         } else {
-            (self.run_query(&query).await?, None)
+            let response = self.run_query(&query).await?;
+            (response.rows, response.instruction_calls, None)
         };
 
         // The replica serving this request has not reached the queried range,
@@ -289,6 +297,7 @@ impl SvmHyperSyncClient {
         let page = tokio::task::block_in_place(|| {
             build_page(
                 &mut resp,
+                &instruction_calls,
                 &built,
                 matcher,
                 &handler_slots,
@@ -379,6 +388,7 @@ type CallKey = (u64, u32, Vec<u32>);
 /// on its row.
 fn build_page(
     resp: &mut simple::SolanaResponse,
+    instruction_calls: &[RecordBatch],
     built: &selection::BuiltSelection,
     matcher: &SvmMatcher,
     handler_slots: &[u64],
@@ -410,53 +420,18 @@ fn build_page(
     let mut referenced_transactions: HashSet<(u64, u32)> = HashSet::new();
     {
         let mut keeper = SvmInstructionKeeper::new(matcher, &page);
-        for raw in &resp.instruction_calls {
-            let call = selection::InstructionCall::try_from(raw)?;
-            // The query filters on `tx_success`, so a failed transaction's
-            // instructions shouldn't arrive at all; the guard keeps a store
-            // that ignores the predicate from leaking rolled-back state changes
-            // into a handler.
-            if !call.tx_success {
-                continue;
-            }
-            let view = InstructionView {
-                slot: call.slot,
-                transaction_index: call.transaction_index,
-                path: 0,
-                program_id: &call.executing_account,
-                accounts: call.account_arguments.clone(),
-                data: &call.data,
-                is_inner: call.is_inner,
-                logs: None,
-            };
-            let Some(kept) = keeper.offer(&view) else {
-                continue;
-            };
-            referenced_transactions.insert((call.slot, call.transaction_index));
-            let logs = reads_logs.then(|| {
-                logs_by_call
-                    .get(&(
-                        call.slot,
-                        call.transaction_index,
-                        call.instruction_address.clone(),
-                    ))
-                    .cloned()
-                    .unwrap_or_default()
-            });
-            keeper.keep(
-                kept,
-                &InstructionRow {
-                    slot: call.slot,
-                    transaction_index: call.transaction_index,
-                    path: &call.instruction_address,
-                    program_id: &call.executing_account,
-                    accounts: raw
-                        .account_arguments
-                        .is_some()
-                        .then_some(call.account_arguments.as_slice()),
-                    data: &call.data,
-                    is_inner: call.is_inner,
-                    logs: logs.as_deref(),
+        for batch in instruction_calls {
+            keeper.keep_columns(
+                batch,
+                |slot, transaction_index, path| {
+                    reads_logs.then(|| {
+                        logs_by_call
+                            .get(&(slot, transaction_index, path.to_vec()))
+                            .map_or(&[][..], Vec::as_slice)
+                    })
+                },
+                |slot, transaction_index| {
+                    referenced_transactions.insert((slot, transaction_index));
                 },
             )?;
         }
@@ -626,7 +601,16 @@ mod tests {
             ..Default::default()
         };
 
-        let resp = client.run_query(&q).await.expect("collect");
+        let response = client.run_query(&q).await.expect("collect");
+        let resp = simple::SolanaResponse {
+            next_slot: response.rows.next_slot,
+            instruction_calls: response
+                .instruction_calls
+                .iter()
+                .flat_map(|batch| from_arrow::instruction_calls_from_arrow(batch).unwrap())
+                .collect(),
+            ..Default::default()
+        };
         eprintln!(
             "got {} instructions / next_slot={}",
             resp.instruction_calls.len(),
@@ -813,7 +797,132 @@ mod tests {
                 .unwrap();
         let built = builder.build(&builder.registration_indexes()).unwrap();
         let matcher = SvmMatcher::new(&builder, ContractRegisters::default(), store).unwrap();
-        build_page(response, &built, &matcher, &[], None).unwrap()
+        let instruction_calls = [instruction_calls_batch(&std::mem::take(
+            &mut response.instruction_calls,
+        ))];
+        build_page(response, &instruction_calls, &built, &matcher, &[], None).unwrap()
+    }
+
+    /// The instruction calls as the Arrow table HyperSync sends.
+    fn instruction_calls_batch(calls: &[simple::InstructionCall]) -> RecordBatch {
+        use arrow::array::{
+            ArrayRef, BinaryArray, BooleanArray, ListBuilder, StringArray, StringBuilder,
+            UInt32Array, UInt32Builder, UInt64Array,
+        };
+        let mut paths = ListBuilder::new(UInt32Builder::new());
+        let mut accounts = ListBuilder::new(StringBuilder::new());
+        for call in calls {
+            match &call.instruction_address {
+                Some(path) => {
+                    paths.values().append_slice(path);
+                    paths.append(true);
+                }
+                None => paths.append(false),
+            }
+            match &call.account_arguments {
+                Some(arguments) => {
+                    for account in arguments {
+                        accounts.values().append_value(account.to_string());
+                    }
+                    accounts.append(true);
+                }
+                None => accounts.append(false),
+            }
+        }
+        RecordBatch::try_from_iter([
+            (
+                "slot",
+                Arc::new(UInt64Array::from_iter(calls.iter().map(|call| call.slot))) as ArrayRef,
+            ),
+            (
+                "transaction_index",
+                Arc::new(UInt32Array::from_iter(
+                    calls.iter().map(|call| call.transaction_index),
+                )),
+            ),
+            ("instruction_address", Arc::new(paths.finish())),
+            (
+                "executing_account",
+                Arc::new(StringArray::from_iter(calls.iter().map(|call| {
+                    call.executing_account.as_ref().map(ToString::to_string)
+                }))),
+            ),
+            ("account_arguments", Arc::new(accounts.finish())),
+            (
+                "data",
+                Arc::new(BinaryArray::from_iter(
+                    calls.iter().map(|call| call.data.as_deref()),
+                )),
+            ),
+            (
+                "is_inner",
+                Arc::new(BooleanArray::from_iter(
+                    calls.iter().map(|call| call.is_inner),
+                )),
+            ),
+            (
+                "tx_success",
+                Arc::new(BooleanArray::from_iter(
+                    calls.iter().map(|call| call.tx_success),
+                )),
+            ),
+        ])
+        .unwrap()
+    }
+
+    /// The page a response's Arrow tables become, as a query reads them.
+    fn page_from_tables(
+        store: &AddressStore,
+        programs: &[SvmProgramInput],
+        response: &SvmResponse,
+    ) -> PageData {
+        let builder =
+            selection::SelectionBuilder::from_programs(programs, &store.handle().read().unwrap())
+                .unwrap();
+        let built = builder.build(&builder.registration_indexes()).unwrap();
+        let matcher = SvmMatcher::new(&builder, ContractRegisters::default(), store).unwrap();
+        let mut rows = decode_rows(response).unwrap();
+        build_page(
+            &mut rows,
+            response.table("instruction_calls"),
+            &built,
+            &matcher,
+            &[],
+            None,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn an_instruction_no_registration_keeps_costs_no_allocation() {
+        let programs = [program("TokenMetadata", vec![keyed(0, "0x21", false)])];
+        let store = store_of(&programs);
+        let allocations_of_page = |instructions: u32| {
+            let calls: Vec<simple::InstructionCall> = (0..instructions)
+                .map(|transaction_index| simple::InstructionCall {
+                    transaction_index: Some(transaction_index),
+                    account_arguments: Some(vec![simple::Address([1; 32]); 3]),
+                    ..committed_instruction(&[0x99])
+                })
+                .collect();
+            let response = SvmResponse {
+                next_slot: 43,
+                rollback_guard: None,
+                response_bytes: 0,
+                tables: vec![(
+                    "instruction_calls".to_string(),
+                    vec![instruction_calls_batch(&calls)],
+                )],
+            };
+            let _exclusive = crate::allocation_counter::measure_exclusively();
+            crate::allocation_counter::count_this_thread();
+            crate::allocation_counter::reset();
+            let page = page_from_tables(&store, &programs, &response);
+            let allocations = crate::allocation_counter::totals().allocations;
+            assert_eq!(page.events.len(), 0);
+            allocations
+        };
+        assert_eq!(allocations_of_page(1000), allocations_of_page(10));
     }
 
     /// The items a response builds once its page is in a chain's buffer.

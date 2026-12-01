@@ -425,13 +425,18 @@ impl ChunkBuilder {
 
     /// Appends rows by key, every column null, for `fill_u64` and
     /// `fill_bytes` to set one column across: a page copied column by column
-    /// rather than row by row. `fetched` is ignored by a table that keeps no
-    /// mask; a table with a tiebreak is built row by row.
-    pub(crate) fn append_rows(&mut self, keys: &[u64], fetched: &[u64]) -> std::ops::Range<usize> {
-        assert!(
-            !self.schema.has_tiebreak,
-            "a table with a tiebreak is built row by row"
-        );
+    /// rather than row by row. `tiebreaks` and `fetched` are ignored by a
+    /// table that keeps neither.
+    pub(crate) fn append_rows(
+        &mut self,
+        keys: &[u64],
+        tiebreaks: &[u64],
+        fetched: &[u64],
+    ) -> std::ops::Range<usize> {
+        if self.schema.has_tiebreak {
+            assert_eq!(tiebreaks.len(), keys.len(), "every row has its tiebreak");
+            self.tiebreaks.extend_from_slice(tiebreaks);
+        }
         if self.schema.has_fetched {
             assert_eq!(fetched.len(), keys.len(), "every row has its fetched mask");
             self.fetched.extend_from_slice(fetched);
@@ -1126,15 +1131,15 @@ mod tests {
         let by_columns = {
             let mut table = Table::new(schema(false));
             let mut builder = table.builder();
-            let first = builder.append_rows(&[make_key(1, 0), make_key(1, 1)], &[]);
+            let first = builder.append_rows(&[make_key(1, 0), make_key(1, 1)], &[], &[]);
             builder.fill_u64(VALUE, first.clone(), [Some(10), None]);
             builder
                 .fill_bytes(NAME, first, [None, Some(&b"b"[..])])
                 .unwrap();
-            let second = builder.append_rows(&[make_key(2, 0)], &[]);
+            let second = builder.append_rows(&[make_key(2, 0)], &[], &[]);
             builder.fill_bytes(NAME, second, [Some(&b"c"[..])]).unwrap();
             builder.push_row(make_key(3, 0), 0, 0);
-            let third = builder.append_rows(&[make_key(4, 0)], &[]);
+            let third = builder.append_rows(&[make_key(4, 0)], &[], &[]);
             builder.fill_u64(VALUE, third.clone(), [Some(40)]);
             builder.fill_bytes(NAME, third, [Some(&b"e"[..])]).unwrap();
             table.merge(builder.finish());
@@ -1154,7 +1159,7 @@ mod tests {
             has_fetched: false,
         });
         let mut builder = table.builder();
-        let rows = builder.append_rows(&[make_key(1, 0), make_key(1, 1)], &[]);
+        let rows = builder.append_rows(&[make_key(1, 0), make_key(1, 1)], &[], &[]);
         assert_eq!(
             builder.fill_bytes(0, rows, [Some(&b"ab"[..]), Some(&b"abc"[..])]),
             Err(1)

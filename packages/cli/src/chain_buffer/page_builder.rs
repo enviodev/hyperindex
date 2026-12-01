@@ -6,7 +6,10 @@
 use std::sync::RwLockReadGuard;
 
 use anyhow::{Context, Result};
-use arrow::array::{Array, ArrayRef, BinaryArray, RecordBatch, UInt64Array, UInt8Array};
+use arrow::array::{
+    Array, ArrayRef, BinaryArray, BooleanArray, ListArray, RecordBatch, StringArray, UInt32Array,
+    UInt64Array, UInt8Array,
+};
 use hypersync_client::arrow_reader::TransactionReader;
 
 use super::matching::fuel::{FuelMatcher, FuelRegistration, ReceiptMatchFields};
@@ -17,7 +20,7 @@ use super::page::PageData;
 use super::tables::evm::{
     log_column, push_log_row, LogRow, LogView, BLOCK_NUMBER_BIT, TRANSACTION_INDEX_BIT,
 };
-use super::tables::svm::{push_instruction, InstructionRow, InstructionView};
+use super::tables::svm::{encode_path, encode_strings, InstructionView};
 use super::tables::table::ChunkBuilder;
 use super::tables::table::ColumnKind;
 use super::tables::table::{make_key, MAX_POSITION};
@@ -30,6 +33,16 @@ use crate::ecosystems::evm::fields::{
 use crate::ecosystems::evm::format::map_i64;
 use crate::ecosystems::evm::rpc_fields::tx_field_column;
 use strum::VariantArray;
+
+fn downcast<'a, T: Array + 'static>(column: &'a ArrayRef, name: &str) -> Result<&'a T> {
+    column.as_any().downcast_ref::<T>().with_context(|| {
+        format!(
+            "column {name}: expected {}, found {}",
+            std::any::type_name::<T>(),
+            column.data_type()
+        )
+    })
+}
 
 /// A row some registration matches now, to be kept.
 #[must_use]
@@ -181,7 +194,7 @@ impl<'a> EvmLogKeeper<'a> {
             keys.push(make_key(block_number, log_index));
         }
         let builder = &mut self.rows.rows;
-        let rows = builder.append_rows(&keys, &[]);
+        let rows = builder.append_rows(&keys, &[], &[]);
         builder.fill_u64(
             log_column::TRANSACTION_INDEX,
             rows.clone(),
@@ -298,7 +311,7 @@ impl<'a> FuelReceiptKeeper<'a> {
         let kept_rows = std::mem::take(&mut self.batch_rows);
         let keys = std::mem::take(&mut self.batch_keys);
         let builder = &mut self.rows.rows;
-        let rows = builder.append_rows(&keys, &[]);
+        let rows = builder.append_rows(&keys, &[], &[]);
         let receipt_types: Option<&UInt8Array> = typed_column(batch, "receipt_type")?;
         builder.fill_u64(
             RECEIPT_TYPE,
@@ -358,18 +371,169 @@ impl<'a> SvmInstructionKeeper<'a> {
         }
     }
 
-    /// Whether a registration matches the instruction now.
-    pub(crate) fn offer(&self, instruction: &InstructionView) -> Option<Kept> {
-        let found = self.matcher.classify(instruction, &self.store);
-        found.kept.then_some(Kept {
-            block: instruction.slot,
-            registers: found.registers,
-        })
-    }
+    /// Keeps the instructions of a HyperSync `instruction_calls` batch some
+    /// registration matches now: each row is matched on the batch's columns
+    /// where it sits, and the kept ones are copied one column at a time.
+    /// `logs_of` gives a kept instruction's logs when the query reads them;
+    /// `on_kept` hears each kept instruction's slot and transaction index.
+    pub(crate) fn keep_columns<'l>(
+        &mut self,
+        batch: &RecordBatch,
+        logs_of: impl Fn(u64, u32, &[u32]) -> Option<&'l [(String, String)]>,
+        mut on_kept: impl FnMut(u64, u32),
+    ) -> Result<()> {
+        use super::tables::svm::instruction_column::*;
+        let required = |name: &str| -> Result<&ArrayRef> {
+            batch
+                .column_by_name(name)
+                .with_context(|| format!("instruction.{name} missing from the response"))
+        };
+        let slots: &UInt64Array = downcast(required("slot")?, "slot")?;
+        let transaction_indexes: &UInt32Array =
+            downcast(required("transaction_index")?, "transaction_index")?;
+        let paths: &ListArray = downcast(required("instruction_address")?, "instruction_address")?;
+        let path_steps: &UInt32Array = downcast(paths.values(), "instruction_address")?;
+        let programs: &StringArray = downcast(required("executing_account")?, "executing_account")?;
+        let datas: &BinaryArray = downcast(required("data")?, "data")?;
+        let is_inners: &BooleanArray = downcast(required("is_inner")?, "is_inner")?;
+        let successes: &BooleanArray = downcast(required("tx_success")?, "tx_success")?;
+        let account_lists: Option<&ListArray> = typed_column(batch, "account_arguments")?;
+        let accounts_of: Option<&StringArray> = account_lists
+            .map(|lists| downcast(lists.values(), "account_arguments"))
+            .transpose()?;
+        let present = |array: &dyn Array, row: usize, name: &str| -> Result<()> {
+            anyhow::ensure!(
+                array.is_valid(row),
+                "instruction.{name} missing from the response"
+            );
+            Ok(())
+        };
+        let list_range = |lists: &ListArray, row: usize| {
+            let offsets = lists.value_offsets();
+            offsets[row] as usize..offsets[row + 1] as usize
+        };
 
-    pub(crate) fn keep(&mut self, kept: Kept, instruction: &InstructionRow) -> Result<()> {
-        self.rows
-            .keep(kept, |rows| push_instruction(rows, instruction))
+        let mut accounts: Vec<&str> = Vec::new();
+        let mut kept_rows = Vec::new();
+        let mut keys = Vec::new();
+        let mut tiebreaks = Vec::new();
+        for row in 0..batch.num_rows() {
+            present(slots, row, "slot")?;
+            present(transaction_indexes, row, "transaction_index")?;
+            present(paths, row, "instruction_address")?;
+            present(programs, row, "executing_account")?;
+            present(datas, row, "data")?;
+            present(is_inners, row, "is_inner")?;
+            present(successes, row, "tx_success")?;
+            // The query filters on `tx_success`, so a failed transaction's
+            // instructions shouldn't arrive at all; the guard keeps a store
+            // that ignores the predicate from leaking rolled-back state
+            // changes into a handler.
+            if !successes.value(row) {
+                continue;
+            }
+            accounts.clear();
+            if let (Some(lists), Some(values)) = (account_lists, accounts_of) {
+                if lists.is_valid(row) {
+                    accounts.extend(list_range(lists, row).map(|index| values.value(index)));
+                }
+            }
+            let slot = slots.value(row);
+            let transaction_index = transaction_indexes.value(row);
+            let view = InstructionView {
+                slot,
+                transaction_index,
+                path: 0,
+                program_id: programs.value(row),
+                accounts: std::mem::take(&mut accounts),
+                data: datas.value(row),
+                is_inner: is_inners.value(row),
+                logs: None,
+            };
+            let found = self.matcher.classify(&view, &self.store);
+            accounts = view.accounts;
+            if !found.kept {
+                continue;
+            }
+            anyhow::ensure!(
+                u64::from(transaction_index) <= MAX_POSITION,
+                "transaction index {transaction_index} is past what the buffer keys hold"
+            );
+            for account in &accounts {
+                account
+                    .parse::<hypersync_client_solana::simple_types::Address>()
+                    .map_err(|error| anyhow::anyhow!("instruction.account_arguments: {error}"))?;
+            }
+            if found.registers {
+                self.rows.registering_blocks.push(slot);
+            }
+            on_kept(slot, transaction_index);
+            kept_rows.push(row);
+            keys.push(make_key(slot, u64::from(transaction_index)));
+            tiebreaks.push(encode_path(&path_steps.values()[list_range(paths, row)])?);
+        }
+
+        let builder = &mut self.rows.rows;
+        let rows = builder.append_rows(&keys, &tiebreaks, &[]);
+        builder
+            .fill_bytes(
+                PROGRAM_ID,
+                rows.clone(),
+                kept_rows
+                    .iter()
+                    .map(|&row| Some(programs.value(row).as_bytes())),
+            )
+            .expect("a variable-width column takes any value");
+        let encoded_accounts: Vec<Option<Vec<u8>>> = kept_rows
+            .iter()
+            .map(|&row| {
+                let (lists, values) = (account_lists?, accounts_of?);
+                lists.is_valid(row).then(|| {
+                    let accounts: Vec<&str> = list_range(lists, row)
+                        .map(|index| values.value(index))
+                        .collect();
+                    encode_strings(&accounts)
+                })
+            })
+            .collect();
+        builder
+            .fill_bytes(
+                ACCOUNTS,
+                rows.clone(),
+                encoded_accounts.iter().map(Option::as_deref),
+            )
+            .expect("a variable-width column takes any value");
+        builder
+            .fill_bytes(
+                DATA,
+                rows.clone(),
+                kept_rows.iter().map(|&row| Some(datas.value(row))),
+            )
+            .expect("a variable-width column takes any value");
+        builder.fill_u64(
+            IS_INNER,
+            rows.clone(),
+            kept_rows
+                .iter()
+                .map(|&row| Some(u64::from(is_inners.value(row)))),
+        );
+        let encoded_logs: Vec<Option<Vec<u8>>> = kept_rows
+            .iter()
+            .map(|&row| {
+                let path = &path_steps.values()[list_range(paths, row)];
+                logs_of(slots.value(row), transaction_indexes.value(row), path).map(|logs| {
+                    let flat: Vec<&str> = logs
+                        .iter()
+                        .flat_map(|(kind, message)| [kind.as_str(), message.as_str()])
+                        .collect();
+                    encode_strings(&flat)
+                })
+            })
+            .collect();
+        builder
+            .fill_bytes(LOGS, rows, encoded_logs.iter().map(Option::as_deref))
+            .expect("a variable-width column takes any value");
+        Ok(())
     }
 
     pub(crate) fn finish(self, page: &mut PageData) {
@@ -482,7 +646,11 @@ pub(crate) fn keep_evm_transactions(
             rows_kept.push(row);
             keys.push(make_key(block_number, transaction_index));
         }
-        let rows = builder.append_rows(&keys, &vec![fetched | TRANSACTION_INDEX_BIT; keys.len()]);
+        let rows = builder.append_rows(
+            &keys,
+            &[],
+            &vec![fetched | TRANSACTION_INDEX_BIT; keys.len()],
+        );
         for &(field, column) in &stored {
             copy_transaction_column(
                 &mut builder,
@@ -699,7 +867,7 @@ pub(crate) fn keep_evm_blocks(
             .iter()
             .map(|&read| if read { fetched } else { BLOCK_NUMBER_BIT })
             .collect();
-        let rows = builder.append_rows(&keys, &fetched_masks);
+        let rows = builder.append_rows(&keys, &[], &fetched_masks);
         for &field in BlockField::VARIANTS {
             let Some(column) = field.store_column() else {
                 continue;

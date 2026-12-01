@@ -72,7 +72,11 @@ pub(crate) fn instruction_items(
             path: path.clone(),
             registration: registration.index as u32,
             program_id: call.program_id.to_string(),
-            accounts: call.accounts.clone(),
+            accounts: call
+                .accounts
+                .iter()
+                .map(|account| account.to_string())
+                .collect(),
             data: call.data.to_vec(),
             is_inner: call.is_inner,
             args: args.filter(|_| registration.selects_args),

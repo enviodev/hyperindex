@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use hypersync_client_solana::simple_types as simple;
 use hypersync_solana_net_types::query as net;
 use hypersync_solana_net_types::types::Address;
 use napi_derive::napi;
@@ -12,53 +11,9 @@ use crate::address_store::StoreInner;
 use crate::chain_buffer::tables::svm::InstructionView;
 use crate::config_parsing::human_config::svm::ArgDef;
 use crate::ecosystems::svm::borsh_decoder::{parse_defined_types, ArgsSchema};
-use crate::ecosystems::svm::types::{hex_to_bytes, parse_values, required};
+use crate::ecosystems::svm::types::{hex_to_bytes, parse_values};
 use crate::hex::to_hex;
 use crate::registration_start_block::has_started;
-
-/// One instruction call with the fields matching and item building read, lifted
-/// out of the client's all-`Option` row once per instruction: base58 is
-/// rendered here rather than at every account comparison. Discriminator
-/// prefixes are sliced from `data` so the query does not fetch `d1`–`d8`.
-/// `account_arguments` is empty when that column was not selected.
-pub(crate) struct InstructionCall {
-    pub slot: u64,
-    pub transaction_index: u32,
-    pub instruction_address: Vec<u32>,
-    /// The invoked program's account, base58.
-    pub executing_account: String,
-    /// The instruction's account arguments, base58.
-    pub account_arguments: Vec<String>,
-    pub data: Vec<u8>,
-    pub is_inner: bool,
-    /// Success of the PARENT transaction, not of this invocation.
-    pub tx_success: bool,
-}
-
-impl TryFrom<&simple::InstructionCall> for InstructionCall {
-    type Error = anyhow::Error;
-
-    fn try_from(i: &simple::InstructionCall) -> Result<Self> {
-        Ok(Self {
-            slot: required(i.slot, "instruction.slot")?,
-            transaction_index: required(i.transaction_index, "instruction.transaction_index")?,
-            instruction_address: required(
-                i.instruction_address.clone(),
-                "instruction.instruction_address",
-            )?,
-            executing_account: required(i.executing_account, "instruction.executing_account")?
-                .to_string(),
-            account_arguments: i
-                .account_arguments
-                .as_ref()
-                .map(|accounts| accounts.iter().map(|account| account.to_string()).collect())
-                .unwrap_or_default(),
-            data: required(i.data.clone(), "instruction.data")?,
-            is_inner: required(i.is_inner, "instruction.is_inner")?,
-            tx_success: required(i.tx_success, "instruction.tx_success")?,
-        })
-    }
-}
 
 #[napi(object)]
 #[derive(Clone)]
@@ -223,9 +178,9 @@ impl Registration {
             && (self.account_filters.is_empty()
                 || self.account_filters.iter().any(|group| {
                     group.iter().all(|(position, values)| {
-                        call.accounts
-                            .get(*position)
-                            .is_some_and(|account| values.contains(account))
+                        call.accounts.get(*position).is_some_and(|account| {
+                            values.iter().any(|value| value.as_str() == *account)
+                        })
                     })
                 }))
     }
@@ -599,16 +554,24 @@ mod tests {
         )
     }
 
+    /// An instruction call as matching reads it.
+    struct InstructionCall {
+        slot: u64,
+        transaction_index: u32,
+        executing_account: String,
+        account_arguments: Vec<String>,
+        data: Vec<u8>,
+        is_inner: bool,
+    }
+
     fn instruction(program_id: &str, data: &[u8]) -> InstructionCall {
         InstructionCall {
             slot: 0,
             transaction_index: 0,
-            instruction_address: vec![0],
             executing_account: program_id.to_string(),
             account_arguments: vec![],
             data: data.to_vec(),
             is_inner: false,
-            tx_success: true,
         }
     }
 
@@ -658,7 +621,7 @@ mod tests {
             transaction_index: instr.transaction_index,
             path: 0,
             program_id: &instr.executing_account,
-            accounts: instr.account_arguments.clone(),
+            accounts: instr.account_arguments.iter().map(String::as_str).collect(),
             data: &instr.data,
             is_inner: instr.is_inner,
             logs: None,
