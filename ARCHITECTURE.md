@@ -14,12 +14,20 @@ imports from a layer above it.
 | Source control: which source, retries, heights | | `sources/SourceManager`, `sources/heights/` (`HeightFeed`, `HeightStream`, `HyperSyncSSE`, `EvmRpcWs`) |
 | Source contract | `sources/failure.rs`, `sources/source.rs` | `sources/Source`, `sources/ChainSources`, `sources/SimulateSource` |
 | Clients | `sources/evm_hypersync/`, `sources/evm_rpc/`, `sources/fuel_hypersync/`, `sources/svm_hypersync/` | |
-| Chain data | `chain_buffer/` (`tables/`, `matching/`, `selection/`, `decode/`), `address_store/` | `chainBuffer/` (`ChainBuffer`, `BufferPage`, `ChainRegistrations`, `AddressStore`) |
+| Chain data | `chain_buffer/` (`tables/`, `matching/`, `page_builder`, `selection/`, `decode/`), `address_store/` | `chainBuffer/` (`ChainBuffer`, `BufferPage`, `ChainRegistrations`, `AddressStore`) |
 | Ecosystems | `ecosystems/` (`evm/`, `fuel/`, `svm/`) | `ecosystems/` (`Evm`, `Fuel`, `Svm` and their `*EventItem` modules) |
 
 The ecosystem modules import nothing from the runtime above them; the chain
 data imports no source; nothing below the source contract reads the
 environment.
+
+A client only decodes its response. Which rows a page keeps is decided in
+`chain_buffer/page_builder.rs` for every ecosystem: each row is matched against
+the registrations where it sits in the response (HyperSync's Arrow columns, an
+RPC log's fields decoded on the stack), and only the kept rows are copied into
+the buffer, a column at a time. A row the page drops costs no allocation. The
+buffer holds what the source sent; values are spelled for JavaScript only when
+a batch is built.
 
 ## The source contract
 

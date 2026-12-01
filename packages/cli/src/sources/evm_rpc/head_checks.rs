@@ -64,7 +64,11 @@ impl SelectionBloom {
                 .collect()
         };
         Some(SelectionBloom {
-            addresses: blooms(selection.addresses())?,
+            addresses: selection
+                .addresses()
+                .iter()
+                .map(|address| Bloom::from(BloomInput::Raw(address)))
+                .collect(),
             topics: selection
                 .topics
                 .iter()
@@ -188,6 +192,10 @@ mod tests {
         }
     }
 
+    fn address_bytes(address: &str) -> [u8; 20] {
+        crate::hex::decode_fixed_array(address).unwrap()
+    }
+
     fn may_match(selection: BuiltLogSelection, bloom: &Bloom) -> bool {
         SelectionBloom::new(&selection).unwrap().may_match(bloom)
     }
@@ -251,9 +259,12 @@ mod tests {
         ]);
         let checked = [21, 22, 23, 24, 25, 26, 27];
         let answered = HashSet::from([21]);
-        let by_address = selection(Emitters::Listed(vec![TOKEN.to_string()]), &[&[TRANSFER]]);
+        let by_address = selection(Emitters::Listed(vec![address_bytes(TOKEN)]), &[&[TRANSFER]]);
         let address_free = selection(Emitters::Any(AddressFreeOrigin::default()), &[&[TRANSFER]]);
-        let not_hex = selection(Emitters::Listed(vec!["token".to_string()]), &[&[TRANSFER]]);
+        let not_hex = selection(
+            Emitters::Listed(vec![address_bytes(TOKEN)]),
+            &[&["transfer"]],
+        );
         let recheck = |selection| blocks_to_recheck(&checked, &answered, &headers, selection);
         use RecheckReason::*;
         assert_eq!(

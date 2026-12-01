@@ -274,10 +274,18 @@ async fn live_page_reads_receipts_and_blocks() {
     let response = client.query(&query).await.unwrap();
     let rows = |batches: &[RecordBatch]| batches.iter().map(RecordBatch::num_rows).sum::<usize>();
     let (blocks, receipts) = (rows(&response.blocks), rows(&response.receipts));
-    let first_receipt = super::types::ReceiptColumns::of(&response.receipts[0])
+    let first_batch = &response.receipts[0];
+    let tx_ids: Option<&arrow::array::BinaryArray> =
+        crate::arrow_columns::typed_column(first_batch, "tx_id").unwrap();
+    let first_receipt = super::types::ReceiptColumns::of(first_batch)
         .unwrap()
         .row(0)
-        .map(|receipt| (receipt.receipt_type, receipt.tx_id.len()))
+        .map(|receipt| {
+            (
+                receipt.receipt_type,
+                crate::arrow_columns::bytes_at(tx_ids, 0).map_or(0, <[u8]>::len),
+            )
+        })
         .unwrap();
     assert!(
         blocks > 0 && receipts > 0 && first_receipt == (6, 32),

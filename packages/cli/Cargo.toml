@@ -136,4 +136,6 @@ pretty_assertions = "1.4.1"
 insta = "1.48.0"
 vt100 = "0.16.2"
 proptest = "1"
+# Encodes access and authorization lists as HyperSync serves them.
+bincode = "1.3.3"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }

@@ -10,6 +10,7 @@ pub(crate) mod deliver;
 pub(crate) mod matching;
 pub(crate) mod merge;
 pub(crate) mod page;
+pub(crate) mod page_builder;
 pub(crate) mod schedule;
 pub(crate) mod selection;
 pub(crate) mod simulate_evm;

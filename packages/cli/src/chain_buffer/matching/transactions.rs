@@ -6,8 +6,6 @@
 use anyhow::{ensure, Context, Result};
 use napi_derive::napi;
 
-use hypersync_client::simple_types::Transaction;
-
 use crate::chain_buffer::tables::table::RowRef;
 use crate::ecosystems::evm::fields::EvmTxField;
 
@@ -66,27 +64,6 @@ impl<'a> TransactionView<'a> {
                 .filter(|_| fetched_with(EvmTxField::To)),
             status: row
                 .u64_at(EvmTxField::Status as usize)
-                .filter(|_| fetched_with(EvmTxField::Status)),
-        }
-    }
-
-    /// A source's transaction, read for the fields of `fetched`.
-    pub(crate) fn of_transaction(transaction: &'a Transaction, fetched: u64) -> Self {
-        let fetched_with = |field: EvmTxField| fetched & bit(field) != 0;
-        TransactionView {
-            from: transaction
-                .from
-                .as_deref()
-                .map(|from| from.as_slice())
-                .filter(|_| fetched_with(EvmTxField::From)),
-            to: transaction
-                .to
-                .as_deref()
-                .map(|to| to.as_slice())
-                .filter(|_| fetched_with(EvmTxField::To)),
-            status: transaction
-                .status
-                .map(|status| status.to_u8() as u64)
                 .filter(|_| fetched_with(EvmTxField::Status)),
         }
     }

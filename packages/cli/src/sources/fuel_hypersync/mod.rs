@@ -14,8 +14,9 @@ mod types;
 use crate::address_store::{AddressSet, StoreInner};
 use crate::chain_buffer::matching::fuel::{FuelMatcher, ReceiptMatchFields};
 use crate::chain_buffer::page::{Page, PageData};
+use crate::chain_buffer::page_builder::FuelReceiptKeeper;
 use crate::chain_buffer::selection::fuel as selection;
-use crate::chain_buffer::tables::fuel::{push_block, push_receipt, ReceiptInput};
+use crate::chain_buffer::tables::fuel::push_block;
 use crate::chain_buffer::{ChainBuffer, Ecosystem, FuelRegistrations};
 use crate::hypersync_http::{
     classify_reply, locate_file, read_files_in_message, read_packed_message, HttpClient,
@@ -272,24 +273,6 @@ fn check_required(kind: &RegistrationKind, receipt: &ReceiptRow, missing: &mut V
     }
 }
 
-/// The hex text the store keeps for a kept receipt's ids, one buffer per field
-/// reused across receipts.
-#[derive(Default)]
-struct ReceiptHex {
-    tx_id: String,
-    sub_id: String,
-    asset_id: String,
-    to: String,
-    to_address: String,
-}
-
-fn write_optional_hex<'a>(out: &'a mut String, bytes: Option<&[u8]>) -> Option<&'a str> {
-    bytes.map(|bytes| {
-        crate::hex::write_hex(out, bytes);
-        out.as_str()
-    })
-}
-
 /// The page: every block of the response, for reorg detection and the
 /// receipts' block fields, and the receipts some registration matches now,
 /// matched where they sit in the response so a dropped one costs nothing. A
@@ -317,9 +300,7 @@ fn build_page(
     heights.sort_unstable();
 
     let mut missing: Vec<String> = Vec::new();
-    let mut registering_blocks = Vec::new();
-    let mut hex = ReceiptHex::default();
-    let mut rows = page.events.builder();
+    let mut keeper = FuelReceiptKeeper::new(matcher, store, &page);
     for batch in receipts {
         let columns = ReceiptColumns::of(batch)?;
         for row in 0..batch.num_rows() {
@@ -339,14 +320,10 @@ fn build_page(
                 root_contract_id,
                 block_height: receipt.block_height,
             };
-            let mut kept = false;
-            let mut registers = false;
-            matcher.for_each_match_of_fields(&fields, store, |registration| {
-                kept = true;
-                registers |= matcher.contract_registers.has(registration.index());
+            let found = keeper.offer(&fields, |registration| {
                 check_required(&registration.registration.kind, &receipt, &mut missing);
             });
-            if !kept {
+            if !found.kept {
                 continue;
             }
             // Every kept receipt's block must resolve: JS reads it onto the
@@ -354,35 +331,14 @@ fn build_page(
             if heights.binary_search(&receipt.block_height).is_err() {
                 push_unique(&mut missing, "block");
             }
-            if registers {
-                registering_blocks.push(receipt.block_height);
-            }
-            crate::hex::write_hex(&mut hex.tx_id, receipt.tx_id);
-            push_receipt(
-                &mut rows,
-                &ReceiptInput {
-                    block_height: receipt.block_height,
-                    receipt_index: receipt.receipt_index,
-                    receipt_type: receipt.receipt_type,
-                    root_contract_id,
-                    tx_id: &hex.tx_id,
-                    rb: receipt.rb,
-                    data: receipt.data,
-                    val: receipt.val,
-                    sub_id: write_optional_hex(&mut hex.sub_id, receipt.sub_id),
-                    amount: receipt.amount,
-                    asset_id: write_optional_hex(&mut hex.asset_id, receipt.asset_id),
-                    to: write_optional_hex(&mut hex.to, receipt.to),
-                    to_address: write_optional_hex(&mut hex.to_address, receipt.to_address),
-                },
-            )?;
+            keeper.keep(row, receipt.block_height, receipt.receipt_index, found)?;
         }
+        keeper.finish_batch(batch)?;
     }
     if !missing.is_empty() {
         return Err(ClientError::MissingFields(missing));
     }
-    page.add_events(rows.finish());
-    page.add_registering_blocks(registering_blocks);
+    keeper.finish(&mut page);
     Ok(page)
 }
 
@@ -743,6 +699,28 @@ mod tests {
         assert_eq!(
             (page.events.len(), page.registering_blocks.clone()),
             (2, vec![42])
+        );
+    }
+
+    #[test]
+    fn a_kept_receipt_holds_its_ids_as_the_bytes_the_source_sent() {
+        use crate::chain_buffer::tables::fuel::receipt_column::*;
+        let (_store, matcher) = build(
+            &[reg_input(0, "C", FuelEventKind::Transfer, true, None)],
+            &[("C", &[])],
+        );
+        let store = matcher.read_store();
+        let page = build_rows(&[raw_receipt(7)], &[block_42()], &matcher, &store).unwrap();
+        let row = page.events.rows_in_block_range(0, 1 << 30).next().unwrap();
+        assert_eq!(
+            [TX_ID, SUB_ID, ASSET_ID, TO, TO_ADDRESS].map(|column| row.bytes_at(column)),
+            [
+                Some(&[0x0a][..]),
+                Some(&[0x5b][..]),
+                Some(&[0xa5][..]),
+                Some(&[0x70][..]),
+                Some(&[0x77][..]),
+            ]
         );
     }
 

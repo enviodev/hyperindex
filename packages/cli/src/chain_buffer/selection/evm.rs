@@ -17,7 +17,7 @@ pub(crate) struct BuiltLogSelection {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Emitters {
     /// Only these addresses.
-    Listed(Vec<String>),
+    Listed(Vec<[u8; 20]>),
     /// Any address, with the registrations the selection was built from, so
     /// the same logs can be asked for another way.
     Any(AddressFreeOrigin),
@@ -36,7 +36,7 @@ pub(crate) struct AddressFreeOrigin {
 
 impl BuiltLogSelection {
     /// The emitter filter as a query sends it: empty for any address.
-    pub(crate) fn addresses(&self) -> &[String] {
+    pub(crate) fn addresses(&self) -> &[[u8; 20]] {
         match &self.emitters {
             Emitters::Listed(addresses) => addresses,
             Emitters::Any(_) => &[],
@@ -252,32 +252,51 @@ impl SelectionBuilder {
 
         let mut log_selections = address_free_selections(no_address);
 
-        let rendered = address_set.render();
+        let addresses_by_contract = address_set.addresses_by_contract();
         for contract_name in ordered_contracts {
-            let slice = match rendered.slice(contract_name) {
-                Some(slice) if !slice.addresses.is_empty() => slice,
+            let slice = match addresses_by_contract.slice(contract_name) {
+                Some(slice) if !slice.is_empty() => slice,
                 _ => continue,
             };
-            if let Some(filters) = by_contract.get(contract_name) {
+            let emitters = slice
+                .keys()
+                .map(|key| <[u8; 20]>::try_from(key).context("an EVM address key is 20 bytes"))
+                .collect::<Result<Vec<_>>>()?;
+            let filters = by_contract.get(contract_name);
+            let wildcard_filters = wildcard_by_contract.get(contract_name);
+            let uses_address_topics = filters
+                .into_iter()
+                .flatten()
+                .any(|filter| filter.uses_contract_addresses())
+                || wildcard_filters
+                    .into_iter()
+                    .flatten()
+                    .any(|(filter, _)| filter.uses_contract_addresses());
+            let address_topics = if uses_address_topics {
+                slice.address_topics()
+            } else {
+                Vec::new()
+            };
+            if let Some(filters) = filters {
                 for (topics, _) in compress(
                     filters
                         .iter()
-                        .map(|filter| (filter.materialize(&slice.topics), ()))
+                        .map(|filter| (filter.materialize(&address_topics), ()))
                         .collect(),
                 ) {
                     log_selections.push(BuiltLogSelection {
-                        emitters: Emitters::Listed(slice.addresses.clone()),
+                        emitters: Emitters::Listed(emitters.clone()),
                         topics: topics.into(),
                     });
                 }
             }
-            if let Some(filters) = wildcard_by_contract.get(contract_name) {
+            if let Some(filters) = wildcard_filters {
                 log_selections.extend(address_free_selections(
                     filters
                         .iter()
                         .map(|&(filter, id)| {
                             (
-                                filter.materialize(&slice.topics),
+                                filter.materialize(&address_topics),
                                 (AddressFreeRole::TopicOnly, id),
                             )
                         })
@@ -398,7 +417,7 @@ mod tests {
         Emitters::Listed(
             addresses
                 .iter()
-                .map(|address| address.to_string())
+                .map(|address| crate::hex::decode_fixed_array(address).unwrap())
                 .collect(),
         )
     }
@@ -414,6 +433,36 @@ mod tests {
         ClientFilteredContracts::from_vec(
             contract_names.iter().map(|name| name.to_string()).collect(),
         )
+    }
+
+    #[test]
+    fn a_query_selection_costs_no_allocation_per_address() {
+        let builder = SelectionBuilder::from_registrations(&[reg(
+            0,
+            SIGHASH_A,
+            "C",
+            false,
+            true,
+            Some(vec![]),
+        )])
+        .unwrap();
+        let allocations_of_build = |count: u32| {
+            let owned: Vec<String> = (0..count).map(|index| format!("0x{index:040x}")).collect();
+            let borrowed: Vec<&str> = owned.iter().map(String::as_str).collect();
+            let (_store, set) = addresses(&[("C", &borrowed)]);
+            let _exclusive = crate::allocation_counter::measure_exclusively();
+            crate::allocation_counter::count_this_thread();
+            crate::allocation_counter::reset();
+            let built = builder.build(&[0], &set, &Default::default()).unwrap();
+            let allocations = crate::allocation_counter::totals().allocations;
+            assert_eq!(built.log_selections[0].addresses().len(), count as usize);
+            allocations
+        };
+        let (few, many) = (allocations_of_build(10), allocations_of_build(1000));
+        assert!(
+            many < few + 100,
+            "{few} allocations for 10 addresses, {many} for 1000"
+        );
     }
 
     #[test]

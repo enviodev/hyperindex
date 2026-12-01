@@ -922,24 +922,45 @@ fn group_start_blocks(store: &StoreInner, ids: &[Id]) -> Vec<StartBlockGroup> {
     groups
 }
 
-/// One contract's addresses in a set, rendered for a query: the strings an
-/// address filter takes and, for EVM, their padded topic forms.
+/// One contract's addresses in a set, as the store keys them, packed in set
+/// order.
 #[derive(Default)]
-pub struct ContractAddresses {
-    pub addresses: Vec<String>,
-    pub topics: Vec<String>,
+pub(crate) struct ContractAddresses {
+    bytes: Vec<u8>,
+    ends: Vec<u32>,
 }
 
-/// A set's addresses by contract, rendered for one query. Rendered per query
-/// rather than kept: a set of thousands renders in about a millisecond, and
-/// keeping the strings would cost every partition hundreds of bytes per
-/// address.
-pub struct RenderedSet {
+impl ContractAddresses {
+    fn push(&mut self, key: &[u8]) {
+        self.bytes.extend_from_slice(key);
+        self.ends.push(self.bytes.len() as u32);
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    /// Each address's key, in set order.
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &[u8]> {
+        let starts = std::iter::once(0).chain(self.ends.iter().copied());
+        starts
+            .zip(&self.ends)
+            .map(|(start, &end)| &self.bytes[start as usize..end as usize])
+    }
+
+    /// The EVM addresses as the topics an indexed address param takes.
+    pub(crate) fn address_topics(&self) -> Vec<String> {
+        self.keys().map(address_topic).collect()
+    }
+}
+
+/// A set's addresses by contract, gathered for one query.
+pub(crate) struct AddressesByContract {
     by_contract: HashMap<String, ContractAddresses>,
 }
 
-impl RenderedSet {
-    pub fn slice(&self, contract_name: &str) -> Option<&ContractAddresses> {
+impl AddressesByContract {
+    pub(crate) fn slice(&self, contract_name: &str) -> Option<&ContractAddresses> {
         self.by_contract.get(contract_name)
     }
 }
@@ -1167,8 +1188,8 @@ impl AddressSet {
             .collect()
     }
 
-    /// The set's addresses by contract, in set order, rendered for a query.
-    pub fn render(&self) -> RenderedSet {
+    /// The set's addresses by contract, in set order, gathered for a query.
+    pub(crate) fn addresses_by_contract(&self) -> AddressesByContract {
         let store = self.store.read().unwrap();
         let mut by_contract: HashMap<String, ContractAddresses> = HashMap::new();
         for &id in self.ids.iter() {
@@ -1177,15 +1198,12 @@ impl AddressSet {
             if !by_contract.contains_key(name) {
                 by_contract.insert(name.to_string(), ContractAddresses::default());
             }
-            let rendered = by_contract.get_mut(name).expect("inserted above");
-            rendered
-                .addresses
-                .push(address_string(store.ecosystem, entry.key));
-            if store.ecosystem == Ecosystem::Evm {
-                rendered.topics.push(address_topic(entry.key));
-            }
+            by_contract
+                .get_mut(name)
+                .expect("inserted above")
+                .push(entry.key);
         }
-        RenderedSet { by_contract }
+        AddressesByContract { by_contract }
     }
 
     pub fn store(&self) -> &Arc<RwLock<StoreInner>> {

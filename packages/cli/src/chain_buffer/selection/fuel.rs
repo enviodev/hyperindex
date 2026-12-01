@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 
 use anyhow::{anyhow, Context, Result};
-use hyperfuel_format::{Hash, Hex};
+use hyperfuel_format::Hash;
 use hyperfuel_net_types as net_types;
 use napi_derive::napi;
 
-use crate::address_store::{AddressSet, StoreInner};
+use crate::address_store::{AddressSet, ContractAddresses, StoreInner};
 use crate::ecosystems::fuel::log_decoder::{parse_abi, LogDecoder};
 use crate::registration_start_block::has_started;
 use fuel_abi_types::abi::unified_program::UnifiedProgramABI;
@@ -204,10 +204,14 @@ pub(crate) struct BuiltSelection {
     pub needs_call: bool,
 }
 
-fn parse_root_contract_ids(addresses: &[String]) -> Result<Vec<Hash>> {
+fn root_contract_ids(addresses: &ContractAddresses) -> Result<Vec<Hash>> {
     addresses
-        .iter()
-        .map(|a| Hash::decode_hex(a).map_err(|e| anyhow!("failed to parse contract id {a}: {e:?}")))
+        .keys()
+        .map(|key| {
+            <[u8; 32]>::try_from(key)
+                .map(Hash::from)
+                .map_err(|_| anyhow!("a Fuel contract id key is 32 bytes, got {}", key.len()))
+        })
         .collect()
 }
 
@@ -320,12 +324,10 @@ impl SelectionBuilder {
                 ..Default::default()
             });
         }
-        let rendered = address_set.render();
+        let addresses_by_contract = address_set.addresses_by_contract();
         for contract_name in ordered_contracts {
-            let addresses = match rendered.slice(contract_name) {
-                Some(slice) if !slice.addresses.is_empty() => {
-                    parse_root_contract_ids(&slice.addresses)?
-                }
+            let addresses = match addresses_by_contract.slice(contract_name) {
+                Some(slice) if !slice.is_empty() => root_contract_ids(slice)?,
                 _ => continue,
             };
             if let Some(receipt_types) = receipt_types_by_contract.remove(contract_name) {
@@ -362,6 +364,7 @@ mod tests {
     use super::*;
     use crate::address_store::test_support::{fuel_store, set_of};
     use crate::address_store::AddressStore;
+    use hyperfuel_format::Hex;
 
     const ADDR_1: &str = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcde1";
     const ADDR_2: &str = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcde2";

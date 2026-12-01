@@ -1881,6 +1881,7 @@ dependencies = [
  "arrow",
  "async-recursion",
  "base64 0.22.1",
+ "bincode",
  "bollard",
  "bs58",
  "bytes",

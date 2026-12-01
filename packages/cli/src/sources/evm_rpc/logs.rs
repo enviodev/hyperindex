@@ -62,7 +62,7 @@ impl LogBlocks<'_> {
 /// The `eth_getLogs` filter: `null` matches any value at a topic position,
 /// trailing match-any positions are trimmed, and no addresses means any
 /// emitter.
-fn log_filter(blocks: LogBlocks, topics: &[Vec<String>], addresses: &[String]) -> Value {
+fn log_filter(blocks: LogBlocks, topics: &[Vec<String>], addresses: &[[u8; 20]]) -> Value {
     let mut topics: Vec<Option<&Vec<String>>> = topics
         .iter()
         .map(|values| (!values.is_empty()).then_some(values))
@@ -85,6 +85,10 @@ fn log_filter(blocks: LogBlocks, topics: &[Vec<String>], addresses: &[String]) -
         }),
     };
     if !addresses.is_empty() {
+        let addresses: Vec<String> = addresses
+            .iter()
+            .map(|address| crate::hex::to_hex(address))
+            .collect();
         filter["address"] = json!(addresses);
     }
     filter
@@ -208,7 +212,7 @@ mod tests {
                         to_block: 16
                     },
                     &topics,
-                    &["0x01".to_string()]
+                    &[[1; 20]]
                 ),
                 log_filter(
                     LogBlocks::Hash {
@@ -216,7 +220,7 @@ mod tests {
                         hash: "0xbb"
                     },
                     &topics,
-                    &["0x01".to_string()]
+                    &[[1; 20]]
                 ),
             ),
             (
@@ -225,12 +229,12 @@ mod tests {
                     "fromBlock": "0x10",
                     "toBlock": "0x10",
                     "topics": [["0xaa"]],
-                    "address": ["0x01"],
+                    "address": [format!("0x{}", "01".repeat(20))],
                 }),
                 json!({
                     "blockHash": "0xbb",
                     "topics": [["0xaa"]],
-                    "address": ["0x01"],
+                    "address": [format!("0x{}", "01".repeat(20))],
                 }),
             )
         );
