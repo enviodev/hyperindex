@@ -32,6 +32,34 @@ fn are_contract_names_unique(contract_names: &[String]) -> bool {
     true
 }
 
+// A chain contract without its own config only references a global contract by
+// name, so it defines no name of its own.
+fn defined_contract_names<'a, T: 'a>(
+    global_contracts: Option<&'a Vec<human_config::GlobalContract<T>>>,
+    chain_contracts: impl Iterator<Item = Option<&'a Vec<human_config::ChainContract<T>>>>,
+) -> Vec<String> {
+    let global_names = global_contracts
+        .into_iter()
+        .flatten()
+        .map(|contract| contract.name.clone());
+    let chain_names = chain_contracts
+        .flatten()
+        .flatten()
+        .filter(|contract| contract.config.is_some())
+        .map(|contract| contract.name.clone());
+    global_names.chain(chain_names).collect()
+}
+
+fn validate_contract_names_unique(contract_names: &[String]) -> anyhow::Result<()> {
+    if !are_contract_names_unique(contract_names) {
+        return Err(anyhow!(
+            "Duplicate contract names detected. All contract names must be unique across all networks, and are case-insensitive. \
+     For multichain indexing, consider using a global contract definition. More information is available at: https://docs.envio.dev/docs/HyperIndex/multichain-indexing",
+        ));
+    }
+    Ok(())
+}
+
 // Names from the config and the schema both become generated identifiers, so
 // they are held to the same list.
 fn check_reserved_words(words: &[String]) -> Vec<String> {
@@ -146,6 +174,13 @@ pub(crate) fn validate_deserialized_fuel_config_yaml(
             chain.contracts.as_ref(),
         )?;
     }
+    validate_contract_names_unique(&defined_contract_names(
+        fuel_config.contracts.as_ref(),
+        fuel_config
+            .chains
+            .iter()
+            .map(|chain| chain.contracts.as_ref()),
+    ))?;
     Ok(())
 }
 
@@ -182,14 +217,6 @@ impl human_config::evm::Chain {
 }
 
 pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> anyhow::Result<()> {
-    let mut contract_names = Vec::new();
-
-    if let Some(global_contracts) = &evm_config.contracts {
-        for global_contract in global_contracts {
-            contract_names.push(global_contract.name.clone());
-        }
-    }
-
     for chain in &evm_config.chains {
         // validate endblock is a greater than the startblock
         chain.validate_endblock_lte_startblock()?;
@@ -204,10 +231,6 @@ pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> any
             std::collections::HashSet::new();
 
         for contract in chain.contracts.as_ref().unwrap_or(&vec![]) {
-            if contract.config.as_ref().is_some() {
-                contract_names.push(contract.name.clone());
-            }
-
             // Checking if contract addresses are valid addresses
             for contract_address in contract.address.clone().into_iter() {
                 if !is_valid_ethereum_address(&contract_address) {
@@ -234,14 +257,14 @@ pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> any
             }
         }
     }
-    // Checking that contract names are non-unique
-    if !are_contract_names_unique(&contract_names) {
-        return Err(anyhow!(
-            "Duplicate contract names detected. All contract names must be unique across all networks, and are case-insensitive. \
-     For multichain indexing, consider using a global contract definition. More information is available at: https://docs.envio.dev/docs/HyperIndex/multichain-indexing",
-        ));
-    }
-
+    let contract_names = defined_contract_names(
+        evm_config.contracts.as_ref(),
+        evm_config
+            .chains
+            .iter()
+            .map(|chain| chain.contracts.as_ref()),
+    );
+    validate_contract_names_unique(&contract_names)?;
     validate_names_valid_rescript(&contract_names, "contract".to_string())?;
 
     Ok(())
