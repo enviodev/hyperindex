@@ -10,6 +10,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 
 use super::types::Sequence;
+use crate::config_parsing::entity_parsing::{IndexLiteral, IndexOperator};
 use crate::config_parsing::human_config::ColumnNameFormat;
 use crate::config_parsing::system_config::ChainIdMode;
 use crate::storage::columnar::ColumnKind;
@@ -158,6 +159,20 @@ pub(crate) struct CompositeIndex {
     pub fields: Vec<IndexField>,
     /// Schema fields the index carries without keying on them.
     pub include: Vec<String>,
+    /// The rows a partial index is restricted to: every condition holds.
+    /// Empty for an index over the whole table.
+    pub filter: Vec<IndexCondition>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct IndexCondition {
+    /// The schema field compared.
+    #[serde(rename = "fieldName")]
+    pub field: String,
+    pub operator: IndexOperator,
+    /// One value, or the values of an `_in`.
+    pub values: Vec<IndexLiteral>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Deserialize)]
@@ -443,12 +458,22 @@ struct EntityJson {
     composite_indexes: Vec<Vec<CompositeIndexJson>>,
     #[serde(default, rename = "coveringIndices")]
     covering_indexes: Vec<CoveringIndexJson>,
+    #[serde(default, rename = "partialIndices")]
+    partial_indexes: Vec<PartialIndexJson>,
 }
 
 #[derive(Deserialize)]
 struct CoveringIndexJson {
     fields: Vec<CompositeIndexJson>,
     include: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct PartialIndexJson {
+    fields: Vec<CompositeIndexJson>,
+    include: Vec<String>,
+    #[serde(rename = "where")]
+    conditions: Vec<IndexCondition>,
 }
 
 #[derive(Deserialize)]
@@ -587,16 +612,22 @@ impl EntityJson {
         let composite_indexes = self
             .composite_indexes
             .into_iter()
-            .map(|fields| (fields, Vec::new()))
+            .map(|fields| (fields, Vec::new(), Vec::new()))
             .chain(
                 self.covering_indexes
                     .into_iter()
-                    .map(|index| (index.fields, index.include)),
+                    .map(|index| (index.fields, index.include, Vec::new())),
             )
-            .map(|(fields, include)| {
+            .chain(
+                self.partial_indexes
+                    .into_iter()
+                    .map(|index| (index.fields, index.include, index.conditions)),
+            )
+            .map(|(fields, include, filter)| {
                 Ok(CompositeIndex {
                     fields: index_fields(fields)?,
                     include,
+                    filter,
                 })
             })
             .collect::<Result<Vec<_>>>()?;

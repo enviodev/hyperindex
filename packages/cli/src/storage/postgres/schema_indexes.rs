@@ -4,7 +4,8 @@
 use std::collections::{BTreeSet, HashSet};
 
 use super::index_definition::{IndexColumn, IndexDefinition, BTREE};
-use crate::storage::schema::{Direction, Entity, Schema};
+use crate::config_parsing::entity_parsing::{IndexLiteral, IndexOperator};
+use crate::storage::schema::{Direction, Entity, IndexCondition, Schema};
 
 fn single(table_name: &str, column: &str) -> IndexDefinition {
     IndexDefinition {
@@ -14,8 +15,61 @@ fn single(table_name: &str, column: &str) -> IndexDefinition {
             direction: Direction::Asc,
         }],
         include: Vec::new(),
+        predicate: None,
         method: BTREE.to_string(),
     }
+}
+
+/// The escape form whenever the text holds a backslash, so the literal reads
+/// the same whatever `standard_conforming_strings` is set to.
+fn text_literal(text: &str) -> String {
+    let quoted = text.replace('\'', "''");
+    if quoted.contains('\\') {
+        format!("E'{}'", quoted.replace('\\', "\\\\"))
+    } else {
+        format!("'{quoted}'")
+    }
+}
+
+fn literal(value: &IndexLiteral) -> String {
+    match value {
+        IndexLiteral::Boolean(value) => value.to_string(),
+        // Config parsing let through digits, a sign and a decimal point only.
+        IndexLiteral::Number(digits) => digits.clone(),
+        IndexLiteral::Text(text) => text_literal(text),
+    }
+}
+
+/// The WHERE clause of a partial index: every condition, in the order config
+/// parsing sorted them into, so one restriction always renders as one text.
+fn predicate(entity: &Entity, conditions: &[IndexCondition]) -> Option<String> {
+    let rendered = conditions
+        .iter()
+        .filter_map(|condition| {
+            let column = entity.pg_column(&condition.field)?;
+            let values = condition.values.iter().map(literal).collect::<Vec<_>>();
+            let comparison = match condition.operator {
+                IndexOperator::Eq => "=",
+                IndexOperator::Gt => ">",
+                IndexOperator::Gte => ">=",
+                IndexOperator::Lt => "<",
+                IndexOperator::Lte => "<=",
+                IndexOperator::In => {
+                    return Some(format!("\"{column}\" IN ({})", values.join(", ")))
+                }
+                IndexOperator::IsNull => {
+                    let test = match condition.values.as_slice() {
+                        [IndexLiteral::Boolean(true)] => "IS NULL",
+                        [IndexLiteral::Boolean(false)] => "IS NOT NULL",
+                        _ => return None,
+                    };
+                    return Some(format!("\"{column}\" {test}"));
+                }
+            };
+            Some(format!("\"{column}\" {comparison} {}", values.join(", ")))
+        })
+        .collect::<Vec<_>>();
+    (!rendered.is_empty()).then(|| rendered.join(" AND "))
 }
 
 /// The physical tables an index on the entity is built on. A per-chain
@@ -36,8 +90,8 @@ pub(crate) fn index_tables(entity: &Entity, partitions: Option<&[i64]>) -> Vec<S
 }
 
 /// Every index the schema promises for the entities Postgres keeps: an
-/// `@index` field, a composite index, or the index backing a derived
-/// relationship. With `partitions`, a per-chain entity's index is one per
+/// `@index` field, a composite, covering or partial index, or the index
+/// backing a derived relationship. With `partitions`, a per-chain entity's index is one per
 /// partition of those chains rather than one on the parent.
 ///
 /// Every `@derivedFrom` target among them resolves: config parsing rejects a
@@ -59,7 +113,9 @@ pub(crate) fn schema_indexes(schema: &Schema, partitions: Option<&[i64]>) -> Vec
             .map(|field| field.pg_column.clone())
             .chain(entity.composite_indexes.iter().filter_map(
                 |index| match index.fields.as_slice() {
-                    [field] if index.include.is_empty() => column(&field.field),
+                    [field] if index.include.is_empty() && index.filter.is_empty() => {
+                        column(&field.field)
+                    }
                     _ => None,
                 },
             ))
@@ -69,7 +125,9 @@ pub(crate) fn schema_indexes(schema: &Schema, partitions: Option<&[i64]>) -> Vec
             entity
                 .composite_indexes
                 .iter()
-                .filter(|index| index.fields.len() > 1 || !index.include.is_empty())
+                .filter(|index| {
+                    index.fields.len() > 1 || !index.include.is_empty() || !index.filter.is_empty()
+                })
                 .map(|index| IndexDefinition {
                     table_name: entity.name.clone(),
                     columns: index
@@ -89,6 +147,7 @@ pub(crate) fn schema_indexes(schema: &Schema, partitions: Option<&[i64]>) -> Vec
                         .collect::<BTreeSet<_>>()
                         .into_iter()
                         .collect(),
+                    predicate: predicate(entity, &index.filter),
                     method: BTREE.to_string(),
                 }),
         );
@@ -149,6 +208,7 @@ mod tests {
                     direction: Direction::Desc,
                 }],
                 include: Vec::new(),
+                filter: Vec::new(),
             },
             CompositeIndex {
                 fields: vec![
@@ -162,6 +222,7 @@ mod tests {
                     },
                 ],
                 include: Vec::new(),
+                filter: Vec::new(),
             },
         ];
         let mut owner = entity("Owner", vec![id()], None);
@@ -411,6 +472,196 @@ type Collection {{
                         "fields": [{"fieldName": "owner", "direction": "Asc"}],
                         "include": ["balance", "tokenId"],
                     }]),
+                ),
+            )
+        );
+    }
+
+    /// `where:` restricts the index to the rows that hold every condition. One
+    /// key column restricted is its own index next to the plain one on the
+    /// field, each value is written as its column's type takes it, and the
+    /// order conditions and `_in` values are spelled in is not part of what is
+    /// built.
+    #[test]
+    fn an_index_directive_is_restricted_to_the_rows_of_its_where() {
+        let yaml = "name: entity-index-where\nchains:\n  - id: 1\n    start_block: 0\n";
+        let with = |index: &str| {
+            described(
+                yaml,
+                &format!(
+                    "enum Status {{
+  Pending
+  Executed
+}}
+type Tx {index} {{
+  id: ID!
+  safe: Safe! @index
+  nonce: BigInt!
+  blockNumber: Int!
+  isExecuted: Boolean!
+  status: Status!
+  note: String!
+}}
+type Safe {{
+  id: ID!
+}}"
+                ),
+            )
+        };
+        let range = "Tx(nonce DESC) include (blockNumber) where \"blockNumber\" >= 100 AND \
+                     \"blockNumber\" < 200 AND \"status\" IN ('Executed', 'Pending') using btree";
+        assert_eq!(
+            (
+                with("@index(fields: [\"safe\"], where: { isExecuted: { _eq: true } })"),
+                with(
+                    "@index(fields: [[\"nonce\", \"DESC\"]], include: [\"blockNumber\"], where: { \
+                     status: { _in: [Pending, \"Executed\", Pending] }, blockNumber: { _lt: 200, \
+                     _gte: 100 } })"
+                ),
+                with(
+                    "@index(fields: [[\"nonce\", \"DESC\"]], include: [\"blockNumber\"], where: { \
+                     blockNumber: { _gte: 100, _lt: 200 }, status: { _in: [Executed, Pending] } })"
+                ),
+                with(
+                    "@index(fields: [\"id\"], where: { safe: { _eq: \"0xabc\" }, nonce: { _gt: \
+                     \"340282366920938463463374607431768211455\" }, note: { _eq: \"it's\" } })"
+                ),
+            ),
+            (
+                vec![
+                    "Tx(safe_id) using btree".to_string(),
+                    "Tx(safe_id) where \"isExecuted\" = true using btree".to_string(),
+                ],
+                vec!["Tx(safe_id) using btree".to_string(), range.to_string()],
+                vec!["Tx(safe_id) using btree".to_string(), range.to_string()],
+                vec![
+                    "Tx(safe_id) using btree".to_string(),
+                    "Tx(id) where \"nonce\" > 340282366920938463463374607431768211455 AND \
+                     \"note\" = 'it''s' AND \"safe_id\" = '0xabc' using btree"
+                        .to_string(),
+                ],
+            )
+        );
+    }
+
+    /// `_is_null` asks whether a column is set rather than comparing it, so it
+    /// takes a column of any type, the ones no other operator can compare
+    /// included.
+    #[test]
+    fn a_where_restricts_an_index_to_the_rows_a_column_is_set_or_unset_on() {
+        let yaml = "name: entity-index-is-null\nchains:\n  - id: 1\n    start_block: 0\n";
+        let with = |index: &str| {
+            described(
+                yaml,
+                &format!(
+                    "type Tx {index} {{
+  id: ID!
+  nonce: BigInt!
+  executedAt: Timestamp
+  executor: Safe
+  payload: Json
+}}
+type Safe {{
+  id: ID!
+}}"
+                ),
+            )
+        };
+        assert_eq!(
+            (
+                with("@index(fields: [\"nonce\"], where: { executedAt: { _is_null: false } })"),
+                with(
+                    "@index(fields: [\"nonce\"], where: { payload: { _is_null: true }, executor: \
+                     { _is_null: false, _eq: \"0xabc\" } })"
+                ),
+            ),
+            (
+                vec!["Tx(nonce) where \"executedAt\" IS NOT NULL using btree".to_string()],
+                vec![
+                    "Tx(nonce) where \"executor_id\" = '0xabc' AND \"executor_id\" IS NOT NULL \
+                     AND \"payload\" IS NULL using btree"
+                        .to_string()
+                ],
+            )
+        );
+    }
+
+    /// A schema with no `where` has to keep the JSON it always produced, its
+    /// covering indexes included, or every deployed indexer would be asked to
+    /// reset.
+    #[test]
+    fn conditions_reach_the_config_without_changing_what_was_already_there() {
+        let entity = |index: &str| {
+            let config = crate::config_parsing::system_config::SystemConfig::parse_yaml(
+                "name: entity-index-where\nchains:\n  - id: 1\n    start_block: 0\n",
+                Some(&format!(
+                    "type Token {index} {{
+  id: ID!
+  owner: String!
+  tokenId: Int!
+  balance: BigInt!
+  isBurned: Boolean!
+}}"
+                )),
+                &std::collections::HashMap::new(),
+                &std::collections::HashMap::new(),
+                false,
+            )
+            .unwrap();
+            let json: serde_json::Value =
+                serde_json::from_str(&config.to_public_config_json(false).unwrap()).unwrap();
+            let token = &json["entities"][0];
+            (
+                token["compositeIndices"].clone(),
+                token["coveringIndices"].clone(),
+                token.get("partialIndices").cloned(),
+            )
+        };
+        let declared_before = "@index(fields: [\"owner\", \"tokenId\"]) @index(fields: \
+                               [\"owner\"], include: [\"balance\"])";
+        let composite = serde_json::json!([[
+            {"fieldName": "owner", "direction": "Asc"},
+            {"fieldName": "tokenId", "direction": "Asc"},
+        ]]);
+        let covering = serde_json::json!([{
+            "fields": [{"fieldName": "owner", "direction": "Asc"}],
+            "include": ["balance"],
+        }]);
+        assert_eq!(
+            (
+                entity(declared_before),
+                entity(&format!(
+                    "{declared_before} @index(fields: [\"owner\"], include: [\"balance\"], where: \
+                     {{ isBurned: {{ _eq: false }}, balance: {{ _in: [\"2\", 1] }}, owner: {{ _gt: \
+                     \"0x\" }} }})"
+                )),
+            ),
+            (
+                (composite.clone(), covering.clone(), None),
+                (
+                    composite,
+                    covering,
+                    Some(serde_json::json!([{
+                        "fields": [{"fieldName": "owner", "direction": "Asc"}],
+                        "include": ["balance"],
+                        "where": [
+                            {
+                                "fieldName": "balance",
+                                "operator": "_in",
+                                "values": [{"number": "1"}, {"number": "2"}],
+                            },
+                            {
+                                "fieldName": "isBurned",
+                                "operator": "_eq",
+                                "values": [{"boolean": false}],
+                            },
+                            {
+                                "fieldName": "owner",
+                                "operator": "_gt",
+                                "values": [{"text": "0x"}],
+                            },
+                        ],
+                    }])),
                 ),
             )
         );

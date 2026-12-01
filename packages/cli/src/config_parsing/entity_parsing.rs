@@ -16,7 +16,7 @@ use graphql_parser::schema::{
     TypeDefinition, Value,
 };
 use graphql_parser::Pos;
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -384,6 +384,7 @@ impl Schema {
     fn validate_entity_field_types(self) -> anyhow::Result<Self> {
         for e in self.entities.values() {
             e.validate_field_types(&self)?;
+            e.validate_index_conditions(&self)?;
         }
         Ok(self)
     }
@@ -621,12 +622,17 @@ fn check_clickhouse_sortable(entity: &str, resolved: &ResolvedColumn) -> anyhow:
 /// already have that one covered. With included columns it is an index nothing
 /// else builds — the primary key carries none — so only the `@index` on the
 /// field, which the covering one makes redundant, still stands in the way.
+///
+/// A partial index is never redundant with any of those: nothing else is
+/// restricted to its rows.
 fn check_worth_indexing(
     entity: &str,
     only: &ResolvedColumn,
     has_include: bool,
+    is_partial: bool,
 ) -> anyhow::Result<()> {
     match &only.column {
+        _ if is_partial => Ok(()),
         EntityColumn::Declared(name)
             if has_include
                 && only
@@ -711,11 +717,272 @@ fn resolve_include(
     Ok(included)
 }
 
+/// One comparison of a `where`, as the directive wrote it.
+struct WrittenCondition {
+    field: String,
+    operator: IndexOperator,
+    values: Vec<Value<'static, String>>,
+}
+
+/// What a column's values are written as in a `where`.
+enum LiteralKind {
+    Boolean,
+    /// `precise` numbers don't fit a GraphQL number, so a string of digits
+    /// stands for one.
+    Number {
+        integer: bool,
+        precise: bool,
+    },
+    Text,
+    /// An enum or another entity's id. Which one, and so what its values look
+    /// like, is only known once the whole schema is read:
+    /// [`Entity::validate_index_conditions`] settles it.
+    Named,
+}
+
+impl LiteralKind {
+    fn of(resolver: &ColumnResolver, resolved: &ResolvedColumn) -> anyhow::Result<Self> {
+        let Some(field) = resolved.field else {
+            return Ok(Self::Number {
+                integer: true,
+                precise: false,
+            });
+        };
+        let name = &field.name;
+        let unsupported = |what: &str| {
+            Err(directive_error(
+                resolver.entity,
+                INDEX_DIRECTIVE,
+                &format!("`{name}` is {what}, which a `where` can't compare"),
+                "Restrict the index by a Boolean, Int, Float, BigInt, BigDecimal, String, ID, \
+                 enum or entity field.",
+            ))
+        };
+        if field.field_type.is_array() {
+            return unsupported("a list");
+        }
+        match field.field_type.get_underlying_scalar() {
+            GqlScalar::Boolean => Ok(Self::Boolean),
+            GqlScalar::Int => Ok(Self::Number {
+                integer: true,
+                precise: false,
+            }),
+            GqlScalar::Float => Ok(Self::Number {
+                integer: false,
+                precise: false,
+            }),
+            GqlScalar::BigInt(_) => Ok(Self::Number {
+                integer: true,
+                precise: true,
+            }),
+            GqlScalar::BigDecimal(_) => Ok(Self::Number {
+                integer: false,
+                precise: true,
+            }),
+            GqlScalar::ID | GqlScalar::String => Ok(Self::Text),
+            GqlScalar::Custom(_) => Ok(Self::Named),
+            GqlScalar::Timestamp => unsupported("a Timestamp"),
+            GqlScalar::Bytes => unsupported("Bytes"),
+            GqlScalar::Json => unsupported("Json"),
+        }
+    }
+
+    fn expected(&self) -> &'static str {
+        match self {
+            Self::Boolean => "`true` or `false`",
+            Self::Number {
+                integer: true,
+                precise: false,
+            } => "a whole number",
+            Self::Number {
+                integer: true,
+                precise: true,
+            } => "a whole number, or a string of its digits",
+            Self::Number {
+                integer: false,
+                precise: false,
+            } => "a number",
+            Self::Number {
+                integer: false,
+                precise: true,
+            } => "a number, or a string of its digits",
+            Self::Text => "a string",
+            Self::Named => "a string, an enum value or a whole number",
+        }
+    }
+
+    fn literal(&self, value: &Value<'static, String>) -> Option<IndexLiteral> {
+        match (self, value) {
+            (Self::Boolean, Value::Boolean(value)) => Some(IndexLiteral::Boolean(*value)),
+            (Self::Number { .. } | Self::Named, Value::Int(value)) => value
+                .as_i64()
+                .map(|value| IndexLiteral::Number(value.to_string())),
+            (Self::Number { integer: false, .. }, Value::Float(value)) if value.is_finite() => {
+                Some(IndexLiteral::Number(value.to_string()))
+            }
+            (
+                Self::Number {
+                    integer,
+                    precise: true,
+                },
+                Value::String(digits),
+            ) if is_decimal_number(digits, *integer) => {
+                Some(IndexLiteral::Number(canonical_number(digits)))
+            }
+            (Self::Text | Self::Named, Value::String(value)) => {
+                Some(IndexLiteral::Text(value.clone()))
+            }
+            (Self::Named, Value::Enum(value)) => Some(IndexLiteral::Text(value.clone())),
+            _ => None,
+        }
+    }
+}
+
+/// `-12` or, unless `integer`, `-12.5`: nothing a SQL number literal could
+/// read as anything but that number.
+fn is_decimal_number(text: &str, integer: bool) -> bool {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let unsigned = text.strip_prefix('-').unwrap_or(text);
+    match unsigned.split_once('.') {
+        None => digits(unsigned),
+        Some((whole, fraction)) => !integer && digits(whole) && digits(fraction),
+    }
+}
+
+/// `007.50` and `7.5` are one number, so they have to be one index: the
+/// spelling is part of what an index is known by.
+fn canonical_number(text: &str) -> String {
+    let (negative, unsigned) = match text.strip_prefix('-') {
+        Some(unsigned) => (true, unsigned),
+        None => (false, text),
+    };
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let whole = whole.trim_start_matches('0');
+    let fraction = fraction.trim_end_matches('0');
+    let mut number = String::new();
+    if negative && !(whole.is_empty() && fraction.is_empty()) {
+        number.push('-');
+    }
+    number.push_str(if whole.is_empty() { "0" } else { whole });
+    if !fraction.is_empty() {
+        number.push('.');
+        number.push_str(fraction);
+    }
+    number
+}
+
+/// The rows a partial index is restricted to. Conditions and the values of an
+/// `_in` are sorted, so two spellings of one restriction are the same index.
+fn resolve_filter(
+    resolver: &ColumnResolver,
+    filter: Vec<WrittenCondition>,
+) -> anyhow::Result<Vec<IndexCondition>> {
+    let mut conditions = filter
+        .into_iter()
+        .map(|written| {
+            let resolved = resolver.resolve(INDEX_DIRECTIVE, &written.field)?;
+            let name = resolved.column.field_name();
+            let operator = written.operator.name();
+            if written.operator == IndexOperator::IsNull {
+                // A column of any type is null or not, so this is the one
+                // operator that never looks at the column's type.
+                let is_nullable = resolved
+                    .field
+                    .is_some_and(|field| field.field_type.is_optional());
+                if !is_nullable {
+                    return Err(directive_error(
+                        resolver.entity,
+                        INDEX_DIRECTIVE,
+                        &format!("`{name}` is required, so it is never null"),
+                        &format!("Drop `_is_null` on it, or make `{name}` optional."),
+                    ));
+                }
+                let values = match written.values.as_slice() {
+                    [Value::Boolean(is_null)] => vec![IndexLiteral::Boolean(*is_null)],
+                    _ => {
+                        return Err(directive_error(
+                            resolver.entity,
+                            INDEX_DIRECTIVE,
+                            &format!("`_is_null` on `{name}` takes `true` or `false`"),
+                            &format!(
+                                "Use `{name}: {{ _is_null: false }}` to index the rows where it \
+                                 is set."
+                            ),
+                        ))
+                    }
+                };
+                return Ok(IndexCondition {
+                    column: resolved.column,
+                    operator: written.operator,
+                    values,
+                });
+            }
+            let kind = LiteralKind::of(resolver, &resolved)?;
+            if matches!(kind, LiteralKind::Boolean) && written.operator != IndexOperator::Eq {
+                return Err(directive_error(
+                    resolver.entity,
+                    INDEX_DIRECTIVE,
+                    &format!("`{name}` is a Boolean, which `{operator}` can't compare"),
+                    &format!("Use `{name}: {{ _eq: true }}` or `{name}: {{ _eq: false }}`."),
+                ));
+            }
+            if written
+                .values
+                .iter()
+                .any(|value| matches!(value, Value::String(text) if text.contains('\0')))
+            {
+                return Err(directive_error(
+                    resolver.entity,
+                    INDEX_DIRECTIVE,
+                    &format!(
+                        "`{name}` is compared to text holding a zero byte, which Postgres text \
+                         never holds"
+                    ),
+                    "Drop the zero byte from the value.",
+                ));
+            }
+            let mut values = written
+                .values
+                .iter()
+                .map(|value| {
+                    kind.literal(value).ok_or_else(|| {
+                        directive_error(
+                            resolver.entity,
+                            INDEX_DIRECTIVE,
+                            &format!(
+                                "`{value}` is not a value `{name}` can be compared to in `where`"
+                            ),
+                            &format!("Give `{operator}` {}.", kind.expected()),
+                        )
+                    })
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            values.sort();
+            values.dedup();
+            // A list of one value restricts to the rows equal to it.
+            let operator = match (written.operator, values.len()) {
+                (IndexOperator::In, 1) => IndexOperator::Eq,
+                (operator, _) => operator,
+            };
+            Ok(IndexCondition {
+                column: resolved.column,
+                operator,
+                values,
+            })
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    conditions.sort_by(|a, b| {
+        (a.column.field_name(), a.operator).cmp(&(b.column.field_name(), b.operator))
+    });
+    Ok(conditions)
+}
+
 impl MultiFieldIndex {
     fn resolve(
         resolver: &ColumnResolver,
         columns: Vec<(String, IndexFieldDirection)>,
         include: Option<Vec<String>>,
+        filter: Option<Vec<WrittenCondition>>,
     ) -> anyhow::Result<Self> {
         let entity = resolver.entity;
         if columns.is_empty() {
@@ -745,8 +1012,22 @@ impl MultiFieldIndex {
             Some(include) => resolve_include(resolver, &resolved, include)?,
         };
 
+        let filter = match filter {
+            None => Vec::new(),
+            Some(filter) if filter.is_empty() => {
+                return Err(directive_error(
+                    entity,
+                    INDEX_DIRECTIVE,
+                    "`where` has no conditions",
+                    "Give the rows to index, e.g. `where: { isActive: { _eq: true } }`, or drop \
+                     `where`.",
+                ));
+            }
+            Some(filter) => resolve_filter(resolver, filter)?,
+        };
+
         if let [only] = resolved.as_slice() {
-            check_worth_indexing(entity, only, !include.is_empty())?;
+            check_worth_indexing(entity, only, !include.is_empty(), !filter.is_empty())?;
         }
 
         Ok(Self {
@@ -759,19 +1040,29 @@ impl MultiFieldIndex {
                 })
                 .collect(),
             include,
+            filter,
         })
     }
 
     fn render_columns(&self) -> String {
-        let key = backtick_list(self.fields.iter().map(|f| f.column.field_name()));
-        if self.include.is_empty() {
-            key
-        } else {
-            format!(
-                "{key} including {}",
+        let mut rendered = backtick_list(self.fields.iter().map(|f| f.column.field_name()));
+        if !self.include.is_empty() {
+            rendered.push_str(&format!(
+                " including {}",
                 backtick_list(self.include.iter().map(EntityColumn::field_name))
-            )
+            ));
         }
+        if !self.filter.is_empty() {
+            rendered.push_str(&format!(
+                " where {}",
+                self.filter
+                    .iter()
+                    .map(IndexCondition::render)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        rendered
     }
 }
 
@@ -1040,7 +1331,8 @@ impl Entity {
             let invalid = || format!("{at_directive}: Invalid `@index` on `{name}`");
             let columns = parse_index_directive_columns(directive).with_context(invalid)?;
             let include = parse_index_directive_include(directive).with_context(invalid)?;
-            let index = MultiFieldIndex::resolve(&resolver, columns, include)
+            let filter = parse_index_directive_where(directive).with_context(invalid)?;
+            let index = MultiFieldIndex::resolve(&resolver, columns, include, filter)
                 .with_context(|| at_directive.clone())?;
             if multi_field_indexes.contains(&index) {
                 return Err(directive_error(
@@ -1080,10 +1372,11 @@ fn parse_index_directive_include(
     if let Some((unknown, _)) = directive
         .arguments
         .iter()
-        .find(|(key, _)| key != "fields" && key != "include")
+        .find(|(key, _)| key != "fields" && key != "include" && key != "where")
     {
         return Err(anyhow!(
-            "Unknown argument `{unknown}`. An `@index` takes `fields` and, optionally, `include`."
+            "Unknown argument `{unknown}`. An `@index` takes `fields` and, optionally, \
+             `include` and `where`."
         ));
     }
     match directive.arguments.iter().find(|(key, _)| key == "include") {
@@ -1103,6 +1396,69 @@ fn parse_index_directive_include(
             "`include` should be a list of field names, e.g. `include: [\"balance\"]`."
         )),
     }
+}
+
+/// The comparisons an `@index(..., where: {...})` directive restricts the
+/// index's rows by, as written. `None` when the directive has no `where`.
+fn parse_index_directive_where(
+    directive: &Directive<'_, String>,
+) -> anyhow::Result<Option<Vec<WrittenCondition>>> {
+    const SHAPE: &str =
+        "`where` should be an object of fields, each with the operators it is compared by, \
+         e.g. `where: { isActive: { _eq: true } }`.";
+    let mut given = directive.arguments.iter().filter(|(key, _)| key == "where");
+    let first = given.next();
+    if given.next().is_some() {
+        return Err(anyhow!(
+            "`where` is given twice. Put every condition in one `where`."
+        ));
+    }
+    let fields = match first {
+        None => return Ok(None),
+        Some((_, Value::Object(fields))) => fields,
+        Some(_) => return Err(anyhow!(SHAPE)),
+    };
+    let mut conditions = Vec::new();
+    for (field, operators) in fields {
+        let operators = match operators {
+            Value::Object(operators) if !operators.is_empty() => operators,
+            _ => {
+                return Err(anyhow!(
+                    "`where` compares `{field}` by no operator. Give it one, e.g. `{field}: {{ \
+                     _eq: ... }}`."
+                ))
+            }
+        };
+        for (name, value) in operators {
+            let operator = IndexOperator::from_name(name).ok_or_else(|| {
+                anyhow!(
+                    "`{name}` is not an operator a `where` takes. Use one of {}.",
+                    backtick_list(IndexOperator::ALL.iter().map(|operator| operator.name()))
+                )
+            })?;
+            let values = match (operator, value) {
+                (IndexOperator::In, Value::List(values)) if !values.is_empty() => values.clone(),
+                (IndexOperator::In, _) => {
+                    return Err(anyhow!(
+                        "`_in` on `{field}` should be a list of at least one value, e.g. \
+                         `{field}: {{ _in: [1, 2] }}`."
+                    ))
+                }
+                (_, Value::List(_) | Value::Object(_)) => {
+                    return Err(anyhow!(
+                        "`{name}` on `{field}` should be a single value. Only `_in` takes a list."
+                    ))
+                }
+                (_, value) => vec![value.clone()],
+            };
+            conditions.push(WrittenCondition {
+                field: field.clone(),
+                operator,
+                values: values.iter().map(Value::into_static).collect(),
+            });
+        }
+    }
+    Ok(Some(conditions))
 }
 
 /// The column names an `@index(fields: [...])` directive lists, each with the
@@ -1290,7 +1646,9 @@ impl Entity {
     pub(crate) fn get_composite_indexes(&self) -> Vec<Vec<IndexField>> {
         self.multi_field_indexes
             .iter()
-            .filter(|index| index.fields.len() > 1 && index.include.is_empty())
+            .filter(|index| {
+                index.fields.len() > 1 && index.include.is_empty() && index.filter.is_empty()
+            })
             .map(|index| index.fields.clone())
             .collect()
     }
@@ -1298,8 +1656,96 @@ impl Entity {
     pub(crate) fn get_covering_indexes(&self) -> Vec<&MultiFieldIndex> {
         self.multi_field_indexes
             .iter()
-            .filter(|index| !index.include.is_empty())
+            .filter(|index| !index.include.is_empty() && index.filter.is_empty())
             .collect()
+    }
+
+    pub(crate) fn get_partial_indexes(&self) -> Vec<&MultiFieldIndex> {
+        self.multi_field_indexes
+            .iter()
+            .filter(|index| !index.filter.is_empty())
+            .collect()
+    }
+
+    /// A `where` on an enum or an entity reference could only be read as far
+    /// as its values' spelling while the entity was parsed alone.
+    fn validate_index_conditions(&self, schema: &Schema) -> anyhow::Result<()> {
+        for condition in self
+            .multi_field_indexes
+            .iter()
+            .flat_map(|index| &index.filter)
+        {
+            if condition.operator == IndexOperator::IsNull {
+                continue;
+            }
+            let name = condition.column.field_name();
+            let Some(GqlScalar::Custom(type_name)) = self
+                .get_field(name)
+                .map(|field| field.field_type.get_underlying_scalar())
+            else {
+                continue;
+            };
+            let invalid = |problem: &str, suggestion: &str| {
+                Err(directive_error(
+                    &self.name,
+                    INDEX_DIRECTIVE,
+                    problem,
+                    suggestion,
+                ))
+            };
+            match schema.try_get_type_def(&type_name)? {
+                TypeDef::Enum => {
+                    let allowed = &schema.enums[&type_name].values;
+                    if let Some(value) = condition.values.iter().find(|value| {
+                        !matches!(value, IndexLiteral::Text(text) if allowed.contains(text))
+                    }) {
+                        return invalid(
+                            &format!(
+                                "`{}` is not a value of the enum `{type_name}`, which `{name}` is",
+                                value.written()
+                            ),
+                            &format!(
+                                "Use one of {}.",
+                                backtick_list(allowed.iter().map(String::as_str))
+                            ),
+                        );
+                    }
+                }
+                TypeDef::Entity(referenced) => {
+                    let is_text = match referenced.get_id_scalar()? {
+                        GqlScalar::ID | GqlScalar::String => true,
+                        GqlScalar::Int | GqlScalar::BigInt(_) => false,
+                        _ => {
+                            return invalid(
+                                &format!(
+                                    "`{name}` holds the id of `{type_name}`, of a type a `where` \
+                                     can't compare"
+                                ),
+                                "Restrict the index by another field.",
+                            )
+                        }
+                    };
+                    if let Some(value) = condition
+                        .values
+                        .iter()
+                        .find(|value| matches!(value, IndexLiteral::Text(_)) != is_text)
+                    {
+                        return invalid(
+                            &format!(
+                                "`{}` is not an id of `{type_name}`, which `{name}` refers to",
+                                value.written()
+                            ),
+                            if is_text {
+                                "Give the id as a string."
+                            } else {
+                                "Give the id as a whole number."
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -2009,11 +2455,109 @@ pub(crate) struct IndexField {
     pub direction: IndexFieldDirection,
 }
 
+/// A comparison a partial index's `where` takes, named as getWhere names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) enum IndexOperator {
+    #[serde(rename = "_eq")]
+    Eq,
+    #[serde(rename = "_gt")]
+    Gt,
+    #[serde(rename = "_gte")]
+    Gte,
+    #[serde(rename = "_lt")]
+    Lt,
+    #[serde(rename = "_lte")]
+    Lte,
+    #[serde(rename = "_in")]
+    In,
+    /// Takes `true` or `false` rather than a value of the column's type.
+    #[serde(rename = "_is_null")]
+    IsNull,
+}
+
+impl IndexOperator {
+    const ALL: [Self; 7] = [
+        Self::Eq,
+        Self::Gt,
+        Self::Gte,
+        Self::Lt,
+        Self::Lte,
+        Self::In,
+        Self::IsNull,
+    ];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Eq => "_eq",
+            Self::Gt => "_gt",
+            Self::Gte => "_gte",
+            Self::Lt => "_lt",
+            Self::Lte => "_lte",
+            Self::In => "_in",
+            Self::IsNull => "_is_null",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|operator| operator.name() == name)
+    }
+}
+
+/// A value a partial index compares a column to, already checked against the
+/// column's type. A number keeps its digits as text: a BigInt's don't fit a
+/// JSON number.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum IndexLiteral {
+    Boolean(bool),
+    Number(String),
+    Text(String),
+}
+
+impl IndexLiteral {
+    fn written(&self) -> String {
+        match self {
+            Self::Boolean(value) => value.to_string(),
+            Self::Number(digits) => digits.clone(),
+            Self::Text(text) => format!("\"{text}\""),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct IndexCondition {
+    pub column: EntityColumn,
+    pub operator: IndexOperator,
+    /// One value, or the sorted values of an `_in`.
+    pub values: Vec<IndexLiteral>,
+}
+
+impl IndexCondition {
+    fn render(&self) -> String {
+        let values = self
+            .values
+            .iter()
+            .map(IndexLiteral::written)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let name = self.column.field_name();
+        match self.operator {
+            IndexOperator::In => format!("`{name}` _in [{values}]"),
+            operator => format!("`{name}` {} {values}", operator.name()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct MultiFieldIndex {
     fields: Vec<IndexField>,
     /// Sorted by name.
     include: Vec<EntityColumn>,
+    /// The rows a partial index is restricted to: every condition holds.
+    /// Sorted by column, then operator.
+    filter: Vec<IndexCondition>,
 }
 
 impl MultiFieldIndex {
@@ -2025,12 +2569,16 @@ impl MultiFieldIndex {
         &self.include
     }
 
+    pub(crate) fn get_conditions(&self) -> &[IndexCondition] {
+        &self.filter
+    }
+
     /// The column of a plain single-column index. One key column with
-    /// included ones is not that: it is built as the index it declares, never
-    /// through the field's own index flag.
+    /// included ones, or restricted to some rows, is not that: it is built as
+    /// the index it declares, never through the field's own index flag.
     fn as_single(&self) -> Option<&EntityColumn> {
         match self.fields.as_slice() {
-            [only] if self.include.is_empty() => Some(&only.column),
+            [only] if self.include.is_empty() && self.filter.is_empty() => Some(&only.column),
             _ => None,
         }
     }

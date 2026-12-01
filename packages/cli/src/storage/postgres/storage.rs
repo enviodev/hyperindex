@@ -835,6 +835,7 @@ impl Storage {
                     direction: Direction::Asc,
                 }],
                 include: Vec::new(),
+                predicate: None,
                 method: BTREE.to_string(),
             })
             .collect()

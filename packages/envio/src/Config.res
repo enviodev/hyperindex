@@ -345,6 +345,24 @@ let coveringIndexSchema = S.schema(s =>
   }
 )
 
+let partialIndexSchema = S.schema(s =>
+  {
+    "fields": s.matches(S.array(compositeIndexFieldSchema)),
+    "include": s.matches(S.array(S.string)),
+    "where": s.matches(
+      S.array(
+        S.schema(s =>
+          {
+            "fieldName": s.matches(S.string),
+            "operator": s.matches(S.string),
+            "values": s.matches(S.array(S.json(~validate=false))),
+          }
+        ),
+      ),
+    ),
+  }
+)
+
 let derivedFieldSchema = S.schema(s =>
   {
     "fieldName": s.matches(S.string),
@@ -414,6 +432,7 @@ let entityJsonSchema = S.schema(s =>
     "derivedFields": s.matches(S.option(S.array(derivedFieldSchema))),
     "compositeIndices": s.matches(S.option(S.array(S.array(compositeIndexFieldSchema)))),
     "coveringIndices": s.matches(S.option(S.array(coveringIndexSchema))),
+    "partialIndices": s.matches(S.option(S.array(partialIndexSchema))),
     "description": s.matches(S.option(S.string)),
   }
 )
