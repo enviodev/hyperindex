@@ -39,6 +39,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 
+use crate::js_number::u64_to_js;
 use crate::sources::testing::mock_http;
 
 const QUERY_PATH: &str = "/query/arrow-ipc";
@@ -112,7 +113,7 @@ impl MockHyperSyncServer {
             .port();
 
         let state = Arc::new(Mutex::new(State {
-            height: height.unwrap_or(0).max(0) as u64,
+            height: u64::try_from(height.unwrap_or(0)).unwrap_or(0),
             ..Default::default()
         }));
         let (shutdown, shutdown_rx) = watch::channel(false);
@@ -143,7 +144,7 @@ impl MockHyperSyncServer {
 
     #[napi]
     pub fn set_height(&self, height: i64) {
-        self.state.lock().unwrap().height = height.max(0) as u64;
+        self.state.lock().unwrap().height = u64::try_from(height).unwrap_or(0);
     }
 
     /// Queue the page the next query is answered with. See `build_page` for the
@@ -596,7 +597,7 @@ struct RawReply {
 }
 
 fn raw_reply(spec: &Value) -> Option<RawReply> {
-    let status = spec.get("status")?.as_u64()? as u16;
+    let status = u16::try_from(spec.get("status")?.as_u64()?).ok()?;
     let headers = spec
         .get("headers")
         .and_then(Value::as_object)
@@ -721,7 +722,7 @@ fn build_page(spec: Option<&Value>, query: &Value, height: u64, wrap: Wrap) -> R
     let archive_height = spec
         .get("archiveHeight")
         .and_then(Value::as_i64)
-        .unwrap_or(height as i64);
+        .unwrap_or(u64_to_js(height));
 
     let blocks = encode_table(spec.get("blocks"), block_kind).context("encode blocks")?;
     let transactions =

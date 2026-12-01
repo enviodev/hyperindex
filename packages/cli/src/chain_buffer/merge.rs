@@ -7,6 +7,7 @@ use super::matching::transactions::TransactionView;
 use super::page::PageData;
 use super::tables::table::{make_key, Table, LAST_BLOCK};
 use super::{Ecosystem, Shared, Tables};
+use crate::js_number::u64_to_js;
 
 /// The lowest block whose received hash differs from the stored one.
 #[napi(object)]
@@ -33,7 +34,7 @@ pub(crate) fn first_hash_mismatch(
             let stored = stored.find(make_key(row.block_number(), 0), 0)?;
             let stored = stored.bytes_at(column)?;
             (stored != received).then(|| HashMismatch {
-                block_number: row.block_number() as i64,
+                block_number: u64_to_js(row.block_number()),
                 stored_hash: ecosystem.hash_text(stored),
                 received_hash: ecosystem.hash_text(received),
             })

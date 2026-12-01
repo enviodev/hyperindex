@@ -22,6 +22,7 @@ use crate::ecosystems::evm::fields::{
 };
 use crate::ecosystems::evm::format::map_i64;
 use crate::ecosystems::evm::rpc_fields;
+use crate::js_number::u64_to_js;
 use crate::sources::block_hash_pagination::{paginate_block_hashes, HashPage};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
@@ -183,7 +184,7 @@ impl EvmHyperSyncClient {
         )?;
         let block_selection = &block_query.selection;
         if let Some(next_block) = block_query.unread_until() {
-            let next_block = next_block as i64;
+            let next_block = i64::try_from(next_block).context("convert next_block")?;
             return Ok((
                 ItemsResponse {
                     // No request was made, so the source learned no height.
@@ -280,19 +281,17 @@ impl EvmHyperSyncClient {
         };
 
         let response = self.get_raw(query).await?;
-        let response_blocks = response
-            .blocks
-            .iter()
-            .map(RecordBatch::num_rows)
-            .sum::<usize>() as i64;
+        let response_blocks = u64_to_js(
+            response
+                .blocks
+                .iter()
+                .map(RecordBatch::num_rows)
+                .sum::<usize>() as u64,
+        );
 
-        let next_block: i64 = response
-            .next_block
-            .try_into()
-            .context("convert next_block")?;
+        let next_block = response.next_block;
         // The range the page covered: `include_all_blocks` leaves no gaps in it.
-        let handler_blocks =
-            block_selection.blocks_run_on(block_query.from_block..(next_block as u64));
+        let handler_blocks = block_selection.blocks_run_on(block_query.from_block..next_block);
         let matcher = &self.evm.matcher;
         let transaction_matcher = selects_transactions.then_some(&self.chain.transaction_matcher);
         // Inline rather than `block_in_place`: matching reads the columns in
@@ -322,7 +321,8 @@ impl EvmHyperSyncClient {
                 .map(|h| h.try_into())
                 .transpose()
                 .context("convert archive_height")?,
-            next_block: block_query.fetched_until(next_block as u64) as i64,
+            next_block: i64::try_from(block_query.fetched_until(next_block))
+                .context("convert next_block")?,
             response_blocks,
         };
         Ok((items, Page::from_data(page)))
@@ -486,6 +486,12 @@ fn process_response(
                     u64_at(columns.block_number, row).context("log.blockNumber missing")?;
                 let transaction_index = u64_at(columns.transaction_index, row)
                     .context("log.transactionIndex missing")?;
+                let transaction_index = u32::try_from(transaction_index).with_context(|| {
+                    format!(
+                        "log.transactionIndex {transaction_index} is past {}",
+                        u32::MAX
+                    )
+                })?;
                 let address = fixed_bytes_at(columns.address, row, 20, "log.address")?
                     .context("log.address missing")?;
                 let mut topics = [None; 4];
@@ -504,7 +510,7 @@ fn process_response(
                 if found.registers {
                     registering_blocks.push(block_number);
                 }
-                referenced_transactions.push((block_number, transaction_index as u32));
+                referenced_transactions.push((block_number, transaction_index));
                 chain_buffer::tables::evm::push_log_row(
                     &mut log_rows,
                     &LogRow {
@@ -549,7 +555,13 @@ fn process_response(
                     }
                     continue;
                 };
-                let key = (block_number, transaction_index as u32);
+                let transaction_index = u32::try_from(transaction_index).with_context(|| {
+                    format!(
+                        "transaction.transactionIndex {transaction_index} is past {}",
+                        u32::MAX
+                    )
+                })?;
+                let key = (block_number, transaction_index);
                 let referenced = referenced_transactions.binary_search(&key).is_ok();
                 // Only a row the page may keep is read whole.
                 if !referenced && transaction_matcher.is_none() {
@@ -656,7 +668,7 @@ fn process_response(
                 hash,
                 timestamp
                     .and_then(|time| map_i64(&Some(time)).ok().flatten())
-                    .map(|time| time as u64),
+                    .and_then(|time| u64::try_from(time).ok()),
             ),
             ReturnedBlock::Observed(ObservedBlock { number: None, .. }) => {}
         }
@@ -1456,10 +1468,10 @@ mod tests {
         .unwrap();
         let mut fetched = PageData::new(Ecosystem::Evm);
         let mut rows = fetched.blocks.builder();
-        for number in [10u64, 20] {
+        for number in [10u8, 20] {
             let block = simple_types::Block {
-                number: Some(number),
-                hash: Some([number as u8; 32].into()),
+                number: Some(u64::from(number)),
+                hash: Some([number; 32].into()),
                 ..Default::default()
             };
             chain_buffer::tables::evm::push_block(&mut rows, &block, hash_handler_mask());

@@ -2084,11 +2084,14 @@ fn parse_clickhouse_skipping_index(
             "type" => index_type = Some(string_value(key, value)?),
             "granularity" => {
                 let parsed = match value {
-                    Value::Int(i) => i.as_i64().filter(|v| (1..=i64::from(u32::MAX)).contains(v)),
+                    Value::Int(i) => i
+                        .as_i64()
+                        .and_then(|v| u32::try_from(v).ok())
+                        .filter(|v| *v >= 1),
                     _ => None,
                 };
                 match parsed {
-                    Some(v) => granularity = Some(v as u32),
+                    Some(v) => granularity = Some(v),
                     None => {
                         return Err(anyhow!(
                             "Invalid @storage directive on `{entity_name}`. `clickhouse.skippingIndexes` \
@@ -2143,10 +2146,8 @@ fn get_positive_integer(arg_value: &Value<String>) -> anyhow::Result<u32> {
     match arg_value {
         Value::Int(i) => {
             let val = i.as_i64().context("Failed to convert value to i64")?;
-            if val < 0 {
-                return Err(anyhow!("Value must be a positive integer"));
-            }
-            Ok(val as u32)
+            u32::try_from(val)
+                .map_err(|_| anyhow!("Value must be an integer from 0 to {}, got {val}", u32::MAX))
         }
         _ => Err(anyhow!("Value must be an integer")),
     }

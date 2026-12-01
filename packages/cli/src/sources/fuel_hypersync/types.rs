@@ -41,7 +41,7 @@ pub(crate) struct BlockColumns<'a> {
 pub(crate) struct BlockRow<'a> {
     pub(crate) id: &'a [u8],
     pub(crate) height: u64,
-    pub(crate) time: i64,
+    pub(crate) time: u64,
 }
 
 impl<'a> BlockColumns<'a> {
@@ -61,7 +61,11 @@ impl<'a> BlockColumns<'a> {
             "block.height",
             &mut missing,
         );
-        let time = required(primitive_at(self.time, row), "block.time", &mut missing);
+        let time = required(primitive_at(self.time, row), "block.time", &mut missing)
+            .map(|time| {
+                u64::try_from(time).with_context(|| format!("block.time {time} is negative"))
+            })
+            .transpose()?;
         match (id, height, time) {
             (Some(id), Some(height), Some(time)) => Ok(BlockRow { id, height, time }),
             _ => Err(ClientError::MissingFields(missing)),

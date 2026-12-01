@@ -60,7 +60,7 @@ impl ChType {
             ChType::Enum { variants } => variants
                 .iter()
                 .position(|variant| variant == name)
-                .map(|index| index as i16 + 1),
+                .and_then(|index| i16::try_from(index + 1).ok()),
             _ => None,
         }
     }

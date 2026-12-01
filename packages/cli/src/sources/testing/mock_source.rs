@@ -18,6 +18,8 @@ use std::collections::{HashSet, VecDeque};
 
 use napi_derive::napi;
 
+use crate::js_number::count_to_js;
+
 /// An answer for a height call startup makes before a test body can answer it.
 #[napi(object)]
 #[derive(Clone)]
@@ -310,12 +312,15 @@ impl Ledger {
     }
 
     fn pending_height_indices(&self) -> Vec<u32> {
-        self.height_calls
-            .iter()
-            .enumerate()
+        (0u32..)
+            .zip(&self.height_calls)
             .filter(|(_, pending)| **pending)
-            .map(|(index, _)| index as u32)
+            .map(|(index, _)| index)
             .collect()
+    }
+
+    fn height_calls_taken(&self) -> u32 {
+        count_to_js(self.height_calls.len())
     }
 
     fn settle_heights(&mut self, indices: &[u32]) {
@@ -325,7 +330,7 @@ impl Ledger {
     }
 
     fn take_height_call(&mut self) -> MockHeightCall {
-        let index = self.height_calls.len() as u32;
+        let index = self.height_calls_taken();
         let answer = match self.startup_heights.pop_front() {
             Some(scripted) => Some(scripted),
             None => self
@@ -398,14 +403,14 @@ impl Ledger {
 
     /// Calls taken since the last expectation that accounted for some.
     fn new_height_calls(&self) -> u32 {
-        let taken = self.height_calls.len() as u32;
+        let taken = self.height_calls_taken();
         taken - self.claimed_height_calls.min(taken)
     }
 
     /// Met once exactly `count` calls have arrived since the last expectation,
     /// which it then accounts for.
     fn check_new_height_calls(&mut self, count: u32) -> MockHeightCallsCheck {
-        let taken = self.height_calls.len() as u32;
+        let taken = self.height_calls_taken();
         let new = self.new_height_calls();
         if new > count {
             MockHeightCallsCheck {
@@ -428,7 +433,7 @@ impl Ledger {
     /// For a step whose number of polls rides on the clock's jitter: met once
     /// `count` calls are in, and then accounts for every call so far.
     fn check_new_height_calls_at_least(&mut self, count: u32) -> bool {
-        let taken = self.height_calls.len() as u32;
+        let taken = self.height_calls_taken();
         let done = self.new_height_calls() >= count;
         if done {
             self.claimed_height_calls = self.claimed_height_calls.max(taken);
@@ -456,7 +461,7 @@ impl Ledger {
     }
 
     fn unclaimed_height_calls_message(&self) -> Option<String> {
-        let taken = self.height_calls.len() as u32;
+        let taken = self.height_calls_taken();
         if taken <= self.claimed_height_calls {
             return None;
         }

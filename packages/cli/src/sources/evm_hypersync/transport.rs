@@ -363,8 +363,8 @@ mod tests {
         let segments_bytes: usize = {
             use capnp::message::ReaderSegments;
             let segments = message.into_segments();
-            (0..segments.len())
-                .map(|index| segments.get_segment(index as u32).unwrap().len())
+            (0..u32::try_from(segments.len()).unwrap())
+                .map(|index| segments.get_segment(index).unwrap().len())
                 .sum()
         };
         let message = capnp::serialize_packed::read_message(&body[..], reader_options()).unwrap();
@@ -406,11 +406,11 @@ mod tests {
                     arrow::ipc::root_as_footer(&file[trailer_start - footer_length..trailer_start])
                         .unwrap();
                 let block = footer.recordBatches().unwrap().get(0);
-                let message = arrow::ipc::root_as_message(
-                    &file[block.offset() as usize + 8
-                        ..block.offset() as usize + block.metaDataLength() as usize],
-                )
-                .unwrap();
+                let offset = usize::try_from(block.offset()).unwrap();
+                let metadata_length = usize::try_from(block.metaDataLength()).unwrap();
+                let message =
+                    arrow::ipc::root_as_message(&file[offset + 8..offset + metadata_length])
+                        .unwrap();
                 format!(
                     "{:?}",
                     message

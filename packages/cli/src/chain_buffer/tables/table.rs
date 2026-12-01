@@ -23,8 +23,12 @@ pub(crate) fn block_of_key(key: u64) -> u64 {
     key >> POSITION_BITS
 }
 
-pub(crate) fn position_of_key(key: u64) -> u64 {
-    key & MAX_POSITION
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "a key's position is its low POSITION_BITS bits"
+)]
+pub(crate) fn position_of_key(key: u64) -> u32 {
+    key as u32
 }
 
 fn first_key_of_block(block_number: u64) -> u64 {
@@ -95,6 +99,15 @@ enum Values {
     Var { ends: Vec<u32>, bytes: Vec<u8> },
 }
 
+/// Where the cell just written to a var column's `bytes` ends.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "one column of a chunk holds one page's or one merge's cells, far below 4 GiB"
+)]
+fn var_end(bytes: &[u8]) -> u32 {
+    bytes.len() as u32
+}
+
 /// A column no row has set yet holds no values, only rows that are all null;
 /// the first value fills the rows before it.
 #[derive(Clone, Debug)]
@@ -162,7 +175,7 @@ impl ColumnData {
             Values::U32(values) => values.push(0),
             Values::U64(values) => values.push(0),
             Values::Fixed { width, bytes } => bytes.resize(bytes.len() + *width, 0),
-            Values::Var { ends, bytes } => ends.push(bytes.len() as u32),
+            Values::Var { ends, bytes } => ends.push(var_end(bytes)),
         }
         self.presence.set(row, false);
     }
@@ -175,6 +188,16 @@ impl ColumnData {
             Values::U32(values) => Some(values[row] as u64),
             Values::U64(values) => Some(values[row]),
             _ => panic!("not a number column"),
+        }
+    }
+
+    fn u32_at(&self, row: usize) -> Option<u32> {
+        if !self.presence.get(row) {
+            return None;
+        }
+        match &self.values {
+            Values::U32(values) => Some(values[row]),
+            _ => panic!("not a u32 column"),
         }
     }
 
@@ -217,7 +240,7 @@ impl ColumnData {
                 if let Some(cell) = other.bytes_at(row) {
                     bytes.extend_from_slice(cell);
                 }
-                ends.push(bytes.len() as u32);
+                ends.push(var_end(bytes));
             }
             _ => panic!("column kinds differ"),
         }
@@ -266,6 +289,10 @@ impl Chunk {
 
     pub(crate) fn u64_at(&self, column: usize, row: usize) -> Option<u64> {
         self.columns[column].u64_at(row)
+    }
+
+    pub(crate) fn u32_at(&self, column: usize, row: usize) -> Option<u32> {
+        self.columns[column].u32_at(row)
     }
 
     pub(crate) fn bytes_at(&self, column: usize, row: usize) -> Option<&[u8]> {
@@ -367,7 +394,7 @@ impl ChunkBuilder {
                 let start = if row == 0 { 0 } else { ends[row - 1] as usize };
                 bytes.truncate(start);
                 bytes.extend_from_slice(value);
-                ends[row] = bytes.len() as u32;
+                ends[row] = var_end(bytes);
             }
             _ => panic!("not a bytes column"),
         }
@@ -583,7 +610,7 @@ impl<'a> RowRef<'a> {
         block_of_key(self.key())
     }
 
-    pub(crate) fn position(&self) -> u64 {
+    pub(crate) fn position(&self) -> u32 {
         position_of_key(self.key())
     }
 
@@ -597,6 +624,10 @@ impl<'a> RowRef<'a> {
 
     pub(crate) fn u64_at(&self, column: usize) -> Option<u64> {
         self.chunk.u64_at(column, self.row)
+    }
+
+    pub(crate) fn u32_at(&self, column: usize) -> Option<u32> {
+        self.chunk.u32_at(column, self.row)
     }
 
     pub(crate) fn bytes_at(&self, column: usize) -> Option<&'a [u8]> {
@@ -958,7 +989,7 @@ mod tests {
             .map(|row| {
                 (
                     row.block_number(),
-                    row.position(),
+                    u64::from(row.position()),
                     row.u64_at(VALUE),
                     row.bytes_at(NAME)
                         .map(|bytes| String::from_utf8(bytes.to_vec()).unwrap()),
