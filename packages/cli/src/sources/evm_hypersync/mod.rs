@@ -474,7 +474,7 @@ fn process_response(
     // are copied, a column at a time.
     for batch in logs {
         keeper.keep_columns(batch, |block_number, transaction_index| {
-            referenced_transactions.push((block_number, transaction_index as u32));
+            referenced_transactions.push((block_number, transaction_index));
         })?;
     }
     keeper.finish(&mut page);
@@ -1459,6 +1459,133 @@ mod tests {
         assert_eq!(
             transaction_cells(&page.transactions),
             transaction_cells(&decoded)
+        );
+    }
+
+    fn other_error_message(result: std::result::Result<PageData, ClientError>) -> Option<String> {
+        match result {
+            Err(ClientError::Other(error)) => Some(format!("{error:#}")),
+            _ => None,
+        }
+    }
+
+    fn with_column(batch: &RecordBatch, name: &str, column: arrow::array::ArrayRef) -> RecordBatch {
+        let index = batch.schema().index_of(name).unwrap();
+        let mut columns = batch.columns().to_vec();
+        columns[index] = column;
+        let fields: Vec<_> = batch
+            .schema()
+            .fields()
+            .iter()
+            .map(|field| field.name().clone())
+            .collect();
+        RecordBatch::try_from_iter(fields.into_iter().zip(columns)).unwrap()
+    }
+
+    #[test]
+    fn a_kept_log_whose_transaction_index_is_past_a_u32_fails_the_page() {
+        let logs = with_column(
+            &logs_batch(&[full_log(1)]),
+            "transaction_index",
+            Arc::new(UInt64Array::from(vec![1u64 << 33])),
+        );
+        let result = process_response(
+            &[blocks_batch(&[block_one()])],
+            &[],
+            &[logs],
+            &zero_event_matcher(),
+            None,
+            REQUIRED_BLOCK_FIELDS,
+            &[],
+            &[],
+        );
+        assert_eq!(
+            other_error_message(result),
+            Some(
+                "log.transactionIndex 8589934592 is past what a transaction index holds"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn a_transaction_status_a_handler_filters_on_is_checked_even_when_it_matches_nothing() {
+        let matcher = TransactionMatcher::new(&[
+            crate::chain_buffer::matching::transactions::OnTransactionRegistrationInput {
+                index: 0,
+                from: None,
+                to: None,
+                status: Some(1),
+                transaction_field_mask: (1 << EvmTxField::Status as u64) as f64,
+                block_field_mask: 0.0,
+            },
+        ])
+        .unwrap();
+        let transactions = RecordBatch::try_from_iter([
+            (
+                "block_number",
+                Arc::new(UInt64Array::from(vec![1])) as arrow::array::ArrayRef,
+            ),
+            ("transaction_index", Arc::new(UInt64Array::from(vec![0]))),
+            ("hash", Arc::new(BinaryArray::from(vec![&[0u8; 32][..]]))),
+            (
+                "status",
+                Arc::new(arrow::array::UInt8Array::from(vec![2u8])),
+            ),
+        ])
+        .unwrap();
+        let result = process_response(
+            &[blocks_batch(&[block_one()])],
+            &[transactions],
+            &[],
+            &empty_matcher(),
+            Some(&matcher),
+            REQUIRED_BLOCK_FIELDS,
+            &[TransactionField::Status],
+            &[],
+        );
+        assert_eq!(
+            other_error_message(result),
+            Some("transaction.status must be 0 or 1, got 2".to_string())
+        );
+    }
+
+    #[test]
+    fn a_transaction_sender_of_the_wrong_width_fails_the_page_when_a_handler_filters_on_it() {
+        let matcher = TransactionMatcher::new(&[
+            crate::chain_buffer::matching::transactions::OnTransactionRegistrationInput {
+                index: 0,
+                from: Some(vec![format!("0x{}", "11".repeat(20))]),
+                to: None,
+                status: None,
+                transaction_field_mask: (1 << EvmTxField::From as u64) as f64,
+                block_field_mask: 0.0,
+            },
+        ])
+        .unwrap();
+        let transactions = RecordBatch::try_from_iter([
+            (
+                "block_number",
+                Arc::new(UInt64Array::from(vec![1])) as arrow::array::ArrayRef,
+            ),
+            ("transaction_index", Arc::new(UInt64Array::from(vec![0]))),
+            ("hash", Arc::new(BinaryArray::from(vec![&[0u8; 32][..]]))),
+            ("from", Arc::new(BinaryArray::from(vec![&[0x11u8; 19][..]]))),
+        ])
+        .unwrap();
+        let result = process_response(
+            &[blocks_batch(&[block_one()])],
+            &[transactions],
+            &[],
+            &empty_matcher(),
+            Some(&matcher),
+            REQUIRED_BLOCK_FIELDS,
+            &[TransactionField::From],
+            &[],
+        );
+        assert_eq!(
+            other_error_message(result),
+            Some("transaction.from must be 20 bytes, got 19".to_string())
         );
     }
 

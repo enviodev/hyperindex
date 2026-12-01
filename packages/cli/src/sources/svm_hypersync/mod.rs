@@ -876,6 +876,14 @@ mod tests {
         programs: &[SvmProgramInput],
         response: &SvmResponse,
     ) -> PageData {
+        page_result_from_tables(store, programs, response).unwrap()
+    }
+
+    fn page_result_from_tables(
+        store: &AddressStore,
+        programs: &[SvmProgramInput],
+        response: &SvmResponse,
+    ) -> Result<PageData> {
         let builder =
             selection::SelectionBuilder::from_programs(programs, &store.handle().read().unwrap())
                 .unwrap();
@@ -890,7 +898,90 @@ mod tests {
             &[],
             None,
         )
-        .unwrap()
+    }
+
+    fn response_of(instruction_calls: RecordBatch) -> SvmResponse {
+        SvmResponse {
+            next_slot: 43,
+            rollback_guard: None,
+            response_bytes: 0,
+            tables: vec![("instruction_calls".to_string(), vec![instruction_calls])],
+        }
+    }
+
+    /// `batch` with its `name` column replaced.
+    fn with_column(batch: &RecordBatch, name: &str, column: arrow::array::ArrayRef) -> RecordBatch {
+        let index = batch.schema().index_of(name).unwrap();
+        let mut columns = batch.columns().to_vec();
+        columns[index] = column;
+        let names: Vec<_> = batch
+            .schema()
+            .fields()
+            .iter()
+            .map(|field| field.name().clone())
+            .collect();
+        RecordBatch::try_from_iter(names.into_iter().zip(columns)).unwrap()
+    }
+
+    #[test]
+    fn a_kept_instruction_with_a_null_account_fails_the_page() {
+        use arrow::array::{ListArray, StringArray};
+        use arrow::buffer::{NullBuffer, OffsetBuffer};
+        let programs = [program("TokenMetadata", vec![keyed(0, "0x21", false)])];
+        let store = store_of(&programs);
+        // The null entry still holds a valid address's bytes underneath, as an
+        // Arrow writer is free to leave them.
+        let written = StringArray::from(vec![
+            simple::Address([1; 32]).to_string(),
+            simple::Address([2; 32]).to_string(),
+        ]);
+        let entries = StringArray::new(
+            written.offsets().clone(),
+            written.values().clone(),
+            Some(NullBuffer::from(vec![true, false])),
+        );
+        let accounts = ListArray::new(
+            Arc::new(arrow::datatypes::Field::new(
+                "item",
+                arrow::datatypes::DataType::Utf8,
+                true,
+            )),
+            OffsetBuffer::from_lengths([2]),
+            Arc::new(entries),
+            None,
+        );
+        let batch = with_column(
+            &instruction_calls_batch(&[committed_instruction(&[0x21])]),
+            "account_arguments",
+            Arc::new(accounts),
+        );
+        assert_eq!(
+            page_result_from_tables(&store, &programs, &response_of(batch))
+                .err()
+                .map(|error| format!("{error:#}")),
+            Some("instruction.account_arguments has a null account at position 1".to_string())
+        );
+    }
+
+    #[test]
+    fn a_kept_instruction_with_a_null_path_step_fails_the_page() {
+        use arrow::array::{ListBuilder, UInt32Builder};
+        let programs = [program("TokenMetadata", vec![keyed(0, "0x21", false)])];
+        let store = store_of(&programs);
+        let mut paths = ListBuilder::new(UInt32Builder::new());
+        paths.values().append_null();
+        paths.append(true);
+        let batch = with_column(
+            &instruction_calls_batch(&[committed_instruction(&[0x21])]),
+            "instruction_address",
+            Arc::new(paths.finish()),
+        );
+        assert_eq!(
+            page_result_from_tables(&store, &programs, &response_of(batch))
+                .err()
+                .map(|error| format!("{error:#}")),
+            Some("instruction.instruction_address has a null step at position 0".to_string())
+        );
     }
 
     #[test]

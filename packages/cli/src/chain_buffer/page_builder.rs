@@ -175,7 +175,7 @@ impl<'a> EvmLogKeeper<'a> {
     pub(crate) fn keep_columns(
         &mut self,
         batch: &RecordBatch,
-        mut on_kept: impl FnMut(u64, u64),
+        mut on_kept: impl FnMut(u64, u32),
     ) -> Result<()> {
         let columns = LogColumns::of(batch)?;
         for row in 0..columns.rows {
@@ -201,7 +201,7 @@ impl<'a> EvmLogKeeper<'a> {
             let log_index = u64_at(columns.log_index, row).context("log.logIndex missing")?;
             self.rows
                 .keep(row, block_number, log_index, "log.logIndex", 0, found)?;
-            on_kept(block_number, transaction_index);
+            on_kept(block_number, log_transaction_index(transaction_index)?);
         }
         let (rows, kept_rows) = self.rows.append();
         let builder = &mut self.rows.builder;
@@ -447,6 +447,15 @@ impl<'a> SvmInstructionKeeper<'a> {
             Ok(())
         };
         let path_of = |row: usize| &path_steps.values()[list_range(paths, row)];
+        let checked_path_of = |row: usize| -> Result<&[u32]> {
+            let steps = list_range(paths, row);
+            if let Some(position) = steps.clone().position(|step| path_steps.is_null(step)) {
+                anyhow::bail!(
+                    "instruction.instruction_address has a null step at position {position}"
+                );
+            }
+            Ok(&path_steps.values()[steps])
+        };
         let accounts_at = |row: usize, accounts: &mut Vec<_>| {
             push_accounts(account_lists, accounts_of, row, accounts)
         };
@@ -468,7 +477,7 @@ impl<'a> SvmInstructionKeeper<'a> {
                 continue;
             }
             accounts.clear();
-            accounts_at(row, &mut accounts);
+            accounts_at(row, &mut accounts)?;
             let slot = slots.value(row);
             let transaction_index = transaction_indexes.value(row);
             let view = InstructionView {
@@ -496,7 +505,7 @@ impl<'a> SvmInstructionKeeper<'a> {
                 slot,
                 u64::from(transaction_index),
                 "instruction.transaction_index",
-                encode_path(path_of(row))?,
+                encode_path(checked_path_of(row)?)?,
                 found,
             )?;
             on_kept(slot, transaction_index);
@@ -518,7 +527,8 @@ impl<'a> SvmInstructionKeeper<'a> {
                     .is_some_and(|lists| lists.is_valid(row))
                     .then(|| {
                         accounts.clear();
-                        accounts_at(row, &mut accounts);
+                        accounts_at(row, &mut accounts)
+                            .expect("every kept instruction's accounts were checked when matched");
                         encode_strings(&accounts)
                     })
             })
@@ -573,17 +583,61 @@ fn list_range(lists: &ListArray, row: usize) -> Range<usize> {
 }
 
 /// An instruction's accounts, borrowed from the batch, pushed onto `accounts`;
-/// none when the query didn't read them.
+/// none when the query didn't read them. A null entry fails the page: the
+/// bytes under it could otherwise match a filter as a real address.
 fn push_accounts<'a>(
     lists: Option<&ListArray>,
     values: Option<&'a StringArray>,
     row: usize,
     accounts: &mut Vec<&'a str>,
-) {
+) -> Result<()> {
     if let (Some(lists), Some(values)) = (lists, values) {
         if lists.is_valid(row) {
-            accounts.extend(list_range(lists, row).map(|index| values.value(index)));
+            for (position, index) in list_range(lists, row).enumerate() {
+                anyhow::ensure!(
+                    values.is_valid(index),
+                    "instruction.account_arguments has a null account at position {position}"
+                );
+                accounts.push(values.value(index));
+            }
         }
+    }
+    Ok(())
+}
+
+/// A log's transaction index, which the buffer holds as a u32.
+fn log_transaction_index(transaction_index: u64) -> Result<u32> {
+    u32::try_from(transaction_index).map_err(|_| {
+        anyhow::anyhow!(
+            "log.transactionIndex {transaction_index} is past what a transaction index holds"
+        )
+    })
+}
+
+/// A transaction's 20-byte address field at `row`, if set.
+fn address_at<'a>(
+    values: Option<&'a BinaryArray>,
+    row: usize,
+    field: &str,
+) -> Result<Option<&'a [u8]>> {
+    match bytes_at(values, row) {
+        Some(value) if value.len() != 20 => {
+            anyhow::bail!("transaction.{field} must be 20 bytes, got {}", value.len())
+        }
+        value => Ok(value),
+    }
+}
+
+/// A transaction's status at `row`, if set; only 0 and 1 are statuses.
+fn status_at(values: Option<&UInt8Array>, row: usize) -> Result<Option<u64>> {
+    let status = values
+        .filter(|values| values.is_valid(row))
+        .map(|values| values.value(row));
+    match status {
+        Some(status) if status > 1 => {
+            anyhow::bail!("transaction.status must be 0 or 1, got {status}")
+        }
+        status => Ok(status.map(u64::from)),
     }
 }
 
@@ -669,16 +723,16 @@ pub(crate) fn keep_evm_transactions(
                 continue;
             };
             let key = (block_number, transaction_index as u32);
-            let is_handled = matcher.is_some_and(|matcher| {
-                matcher.matches_any(&TransactionView {
-                    from: bytes_at(from, row).filter(|_| fetched_with(EvmTxField::From)),
-                    to: bytes_at(to, row).filter(|_| fetched_with(EvmTxField::To)),
-                    status: status
-                        .filter(|status| status.is_valid(row))
-                        .map(|status| u64::from(status.value(row)))
-                        .filter(|_| fetched_with(EvmTxField::Status)),
-                })
-            });
+            let is_handled = match matcher {
+                None => false,
+                // A malformed field matching reads fails the page, whether or
+                // not the transaction would have matched.
+                Some(matcher) => matcher.matches_any(&TransactionView {
+                    from: address_at(from, row, "from")?.filter(|_| fetched_with(EvmTxField::From)),
+                    to: address_at(to, row, "to")?.filter(|_| fetched_with(EvmTxField::To)),
+                    status: status_at(status, row)?.filter(|_| fetched_with(EvmTxField::Status)),
+                }),
+            };
             if is_handled {
                 handled.push(key);
             } else if referenced.binary_search(&key).is_err() {
@@ -738,13 +792,14 @@ fn copy_transaction_column(
             let values: Option<&UInt8Array> = typed_column(batch, name)?;
             let mut cells = Vec::with_capacity(rows_kept.len());
             for &row in rows_kept {
-                let value = values
-                    .filter(|values| values.is_valid(row))
-                    .map(|values| values.value(row));
-                if column == Status && value.is_some_and(|status| status > 1) {
-                    anyhow::bail!("transaction.status must be 0 or 1");
-                }
-                cells.push(value.map(u64::from));
+                let value = if column == Status {
+                    status_at(values, row)?
+                } else {
+                    values
+                        .filter(|values| values.is_valid(row))
+                        .map(|values| u64::from(values.value(row)))
+                };
+                cells.push(value);
             }
             builder.fill_u64(column as usize, rows, cells);
         }
