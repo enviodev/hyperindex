@@ -79,7 +79,7 @@ let thresholdShortOfAndAt = async (
   (shortOf, await inReorgThreshold(indexer))
 }
 
-describe("FetchState readiness for the reorg threshold", () => {
+describe("Indexing plan: readiness for the reorg threshold", () => {
   startBlockPastHead->Scenario.it(
     "does not enter before the chain knows its head, even with a start block past the depth",
     ~sources,
@@ -165,7 +165,7 @@ describe("FetchState readiness for the reorg threshold", () => {
   twoPartitions->Scenario.it(
     "does not wait for items above the frontier a lagging partition holds back",
     ~sources,
-    ~maxAddrInPartition=1,
+    ~maxAddressesPerGroup=1,
     ~reorgThresholdReadyTolerance=100,
     async (~t, ~indexer, ~source) => {
       let mock = source(1)

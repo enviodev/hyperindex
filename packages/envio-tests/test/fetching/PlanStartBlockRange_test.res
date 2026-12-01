@@ -45,12 +45,14 @@ type queryShape = {
   events: array<string>,
 }
 
+let eventNames = ["Transfer", "Approval"]
+
 let pendingShapes = (source: MockSource.t) =>
   source.pendingItemsQueries->Array.map(query => {
     fromBlock: query.fromBlock,
     toBlock: query.toBlock,
-    events: (query->MockSource.selection).onEventRegistrations->Array.map(registration =>
-      registration.eventConfig.name
+    events: (query->MockSource.selection).onEventRegistrationIndexes->Array.map(index =>
+      eventNames->Array.getUnsafe(index)
     ),
   })
 
@@ -80,7 +82,7 @@ let restrictedPastEndBlock = scenarioWith(
   ~endBlock="\n    end_block: 200",
 )
 
-describe("FetchState start blocks over the indexer loop", () => {
+describe("Indexing plan: start blocks over the indexer loop", () => {
   restricted->Scenario.it(
     "Starts a partition at its registration's start block",
     ~sources=[{chain: 1337}],

@@ -5,7 +5,7 @@ let secondAddress = "0x1111111111111111111111111111111111111111"
 let registeredAddress = "0x2222222222222222222222222222222222222222"
 
 // The head sits far past where each scenario fetches, so a registered address
-// gets a partition of its own rather than the address-free one used near it.
+// joins its contract's group rather than going address-free near the head.
 
 let scenarioWith = (~addresses, ~extra="") =>
   Scenario.make(
@@ -71,16 +71,18 @@ let processedOrder = async (indexer: IndexerRunner.t) =>
 
 let singleStatic = scenarioWith(~addresses=[staticAddress])
 
-describe("FetchState earliest processable item over the indexer loop", () => {
+describe("Indexing plan: earliest processable item over the indexer loop", () => {
+  // The registered address catches up toward the head at once, and joins the
+  // group once the group's open-ended request out lands; what lies below that
+  // block is the registered address's catch-up.
   singleStatic->Scenario.it(
-    "Processes events below a registration's block while the new partition catches up",
+    "Processes events below a registration's block while the registered address catches up",
     ~sources=[{chain: 1337}],
     async (~t, ~indexer, ~source) => {
       let sync = source(1337)
       sync.resolveGetHeightOrThrow(10_000)
       await sync.expectItemsQueries([
         {
-          partitionId: "0",
           reply: Respond({
             items: [
               event(~blockNumber=6, ~logIndex=2),
@@ -92,14 +94,27 @@ describe("FetchState earliest processable item over the indexer loop", () => {
         },
       ])
       await sync.expectItemsQueries([
-        {partitionId: "0", reply: LeavePending},
-        {partitionId: "1", reply: LeavePending},
+        {fromBlock: 11, reply: LeavePending},
+        {address: registeredAddress, fromBlock: 3, toBlock: Unbounded, reply: LeavePending},
       ])
-      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(1000)
       let beforeCatchUp = await processedOrder(indexer)
       await sync.expectItemsQueries([
-        {partitionId: "1", fromBlock: 3, reply: Respond({items: [], latestFetchedBlockNumber: 10})},
-        {partitionId: "0", reply: LeavePending},
+        {fromBlock: 11, reply: Respond({items: [], latestFetchedBlockNumber: 20})},
+        {address: registeredAddress, fromBlock: 3, reply: LeavePending},
+      ])
+      await sync.expectItemsQueries([
+        {
+          address: registeredAddress,
+          fromBlock: 3,
+          toBlock: Unbounded,
+          reply: Respond({items: [], latestFetchedBlockNumber: 20}),
+        },
+        {
+          address: registeredAddress,
+          where: query => query.fromBlock > 20,
+          reply: LeavePending,
+        },
       ])
       await indexer.getBatchWritePromise()
       t.expect((beforeCatchUp, await processedOrder(indexer))).toEqual((["2:1"], ["2:1 3:0 6:2"]))
@@ -107,14 +122,13 @@ describe("FetchState earliest processable item over the indexer loop", () => {
   )
 
   singleStatic->Scenario.it(
-    "Holds back events at a registration's block until the new partition fetches it",
+    "Holds back events at a registration's block until the registered address's catch-up fetches it",
     ~sources=[{chain: 1337}],
     async (~t, ~indexer, ~source) => {
       let sync = source(1337)
       sync.resolveGetHeightOrThrow(10_000)
       await sync.expectItemsQueries([
         {
-          partitionId: "0",
           reply: Respond({
             items: [
               event(~blockNumber=6, ~logIndex=1),
@@ -126,18 +140,27 @@ describe("FetchState earliest processable item over the indexer loop", () => {
         },
       ])
       await sync.expectItemsQueries([
-        {partitionId: "0", reply: LeavePending},
-        {partitionId: "1", reply: LeavePending},
+        {fromBlock: 501, reply: LeavePending},
+        {address: registeredAddress, fromBlock: 2, toBlock: Unbounded, reply: LeavePending},
       ])
       await indexer.advanceTime(1000)
       let beforeCatchUp = await processedOrder(indexer)
       await sync.expectItemsQueries([
+        {fromBlock: 501, reply: Respond({items: [], latestFetchedBlockNumber: 600})},
+        {address: registeredAddress, fromBlock: 2, reply: LeavePending},
+      ])
+      await sync.expectItemsQueries([
         {
-          partitionId: "1",
+          address: registeredAddress,
           fromBlock: 2,
-          reply: Respond({items: [], latestFetchedBlockNumber: 500}),
+          toBlock: Unbounded,
+          reply: Respond({items: [], latestFetchedBlockNumber: 600}),
         },
-        {partitionId: "0", reply: LeavePending},
+        {
+          address: registeredAddress,
+          where: query => query.fromBlock > 600,
+          reply: LeavePending,
+        },
       ])
       await indexer.getBatchWritePromise()
       t.expect((beforeCatchUp, await processedOrder(indexer))).toEqual(([], ["2:1 5:0 6:1"]))
@@ -147,31 +170,35 @@ describe("FetchState earliest processable item over the indexer loop", () => {
   scenarioWith(
     ~addresses=[staticAddress, secondAddress],
   )->Scenario.it(
-    "Processes nothing while another partition hasn't fetched the start block",
+    "Processes nothing while another group hasn't fetched the start block",
     ~sources=[{chain: 1337}],
-    ~maxAddrInPartition=1,
+    ~maxAddressesPerGroup=1,
     async (~t, ~indexer, ~source) => {
       let sync = source(1337)
       sync.resolveGetHeightOrThrow(10_000)
       await sync.expectItemsQueries([
         {
-          partitionId: "0",
+          address: staticAddress,
           reply: Respond({
             items: [event(~blockNumber=0, ~logIndex=1)],
             latestFetchedBlockNumber: 1,
           }),
         },
-        {partitionId: "1", reply: LeavePending},
+        {address: secondAddress, reply: LeavePending},
       ])
       await sync.expectItemsQueries([
-        {partitionId: "0", reply: LeavePending},
-        {partitionId: "1", reply: LeavePending},
+        {address: staticAddress, fromBlock: 2, reply: LeavePending},
+        {address: secondAddress, fromBlock: 0, reply: LeavePending},
       ])
       await indexer.advanceTime(1000)
       let whileBehind = await processedOrder(indexer)
       await sync.expectItemsQueries([
-        {partitionId: "1", fromBlock: 0, reply: Respond({items: [], latestFetchedBlockNumber: 1})},
-        {partitionId: "0", reply: LeavePending},
+        {
+          address: secondAddress,
+          fromBlock: 0,
+          reply: Respond({items: [], latestFetchedBlockNumber: 1}),
+        },
+        {address: staticAddress, reply: LeavePending},
       ])
       await indexer.getBatchWritePromise()
       t.expect((whileBehind, await processedOrder(indexer))).toEqual(([], ["0:1"]))
@@ -188,7 +215,6 @@ describe("FetchState earliest processable item over the indexer loop", () => {
       sync.resolveGetHeightOrThrow(10_000)
       await sync.expectItemsQueries([
         {
-          partitionId: "0",
           fromBlock: 0,
           toBlock: Bounded(0),
           reply: Respond({items: [event(~blockNumber=0)]}),
