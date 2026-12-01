@@ -673,6 +673,65 @@ programs:
 })
 
 describe("system config validation errors", () => {
+  let duplicateContractNamesMessage = "Duplicate contract names detected. All contract names must be unique across all networks, and are case-insensitive. For multichain indexing, consider using a global contract definition. More information is available at: https://docs.envio.dev/docs/HyperIndex/multichain-indexing"
+  let fuelFiles = dict{"abis/greeter-abi.json": FuelAbiFixtures.greeter}
+
+  // https://github.com/enviodev/hyperindex/issues/1894
+  it("rejects Fuel chain contracts whose names differ only in case", t => {
+    expectParseError(
+      t,
+      ~files=fuelFiles,
+      `
+name: fuel-case
+ecosystem: fuel
+chains:
+  - id: 0
+    start_block: 0
+    contracts:
+      - name: Greeter
+        address: 0xb9bc445e5696c966dcf7e5d1237bd03c04e3ba6929bdaedfeebc7aae784c3a0b
+        abi_file_path: abis/greeter-abi.json
+        events:
+          - name: NewGreeting
+      - name: greeter
+        address: 0xa9bc445e5696c966dcf7e5d1237bd03c04e3ba6929bdaedfeebc7aae784c3a0b
+        abi_file_path: abis/greeter-abi.json
+        events:
+          - name: ClearGreeting
+`,
+      duplicateContractNamesMessage,
+    )
+  })
+
+  // https://github.com/enviodev/hyperindex/issues/1894
+  it("rejects a Fuel global contract and a chain contract whose names differ only in case", t => {
+    expectParseError(
+      t,
+      ~files=fuelFiles,
+      `
+name: fuel-case
+ecosystem: fuel
+contracts:
+  - name: Greeter
+    abi_file_path: abis/greeter-abi.json
+    events:
+      - name: NewGreeting
+chains:
+  - id: 0
+    start_block: 0
+    contracts:
+      - name: Greeter
+        address: 0xb9bc445e5696c966dcf7e5d1237bd03c04e3ba6929bdaedfeebc7aae784c3a0b
+      - name: greeter
+        address: 0xa9bc445e5696c966dcf7e5d1237bd03c04e3ba6929bdaedfeebc7aae784c3a0b
+        abi_file_path: abis/greeter-abi.json
+        events:
+          - name: ClearGreeting
+`,
+      duplicateContractNamesMessage,
+    )
+  })
+
   it("rejects two differently-named events that share a dispatch signature", t => {
     expectParseError(
       t,

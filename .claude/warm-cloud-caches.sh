@@ -1,7 +1,13 @@
 #!/bin/bash
 # Run by a Claude Code cloud environment's setup script, whose filesystem result
-# is snapshotted and reused by later sessions. CONTRIBUTING.md has the line that
-# calls it.
+# is snapshotted and reused by later sessions. The setup script, which starts in
+# the directory holding the checkout:
+#
+#   [ -f hyperindex/.claude/warm-cloud-caches.sh ] && bash hyperindex/.claude/warm-cloud-caches.sh
+#   exit 0
+#
+# The snapshot is rebuilt about weekly or when the setup script's own text
+# changes, so an edit here reaches sessions only then.
 #
 # Not a SessionStart hook: a hook runs on every start and its result is not
 # snapshotted, and a developer's own machine is already warm.
