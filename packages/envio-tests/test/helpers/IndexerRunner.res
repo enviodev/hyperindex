@@ -764,12 +764,23 @@ let run = async (
                 : 50
             // Never returns with Rust work runnable, read after the last yield
             // too: the next timer would fire under it.
+            let busyTurns = ref(0)
             while (
               (idle.contents < 5 && still.contents < quietLimit()) || clock->VirtualClock.isBusy
             ) {
               // Rust work on the clock is the indexer still moving, the same as
               // JavaScript work is.
               let busy = clock->VirtualClock.isBusy
+              busyTurns := if busy {
+                  busyTurns.contents + 1
+                } else {
+                  0
+                }
+              if busyTurns.contents > 5000 {
+                JsError.throwWithMessage(
+                  `advanceTime: Rust work on the virtual clock never settled. It may wake itself on every poll or hold a busy count it never releases.\n${clock->VirtualClock.describe}`,
+                )
+              }
               idle := if isQuiet() && !busy {
                   idle.contents + 1
                 } else {
