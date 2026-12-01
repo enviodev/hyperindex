@@ -23,6 +23,10 @@ pub(crate) fn block_of_key(key: u64) -> u64 {
     key >> POSITION_BITS
 }
 
+// `position_of_key` keeps a key's low 32 bits, which is its position only
+// while the position is exactly that wide.
+const _: () = assert!(POSITION_BITS == u32::BITS);
+
 #[allow(
     clippy::cast_possible_truncation,
     reason = "a key's position is its low POSITION_BITS bits"

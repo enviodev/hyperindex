@@ -36,7 +36,8 @@ fn signed_size(size: usize) -> i64 {
 fn record_allocation(size: usize) {
     ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
     ALLOCATED_BYTES.fetch_add(size as u64, Ordering::Relaxed);
-    let live = LIVE_BYTES.fetch_add(signed_size(size), Ordering::Relaxed) + signed_size(size);
+    let signed = signed_size(size);
+    let live = LIVE_BYTES.fetch_add(signed, Ordering::Relaxed) + signed;
     PEAK_LIVE_BYTES.fetch_max(live, Ordering::Relaxed);
 }
 

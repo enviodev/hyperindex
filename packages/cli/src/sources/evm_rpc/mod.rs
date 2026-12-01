@@ -317,17 +317,18 @@ impl EvmRpcClient {
     ) -> anyhow::Result<EvmRpcClient> {
         // A zero value would make `fromBlock + interval - 1` underflow, and a
         // zero timeout would cancel every request before it left.
-        let positive_u64 = |value: u32, name: &str| {
+        let positive = |value: u32, name: &str| {
             anyhow::ensure!(value > 0, "{name} must be positive, got {value}");
-            Ok(u64::from(value))
+            Ok(value)
         };
         // `queryTimeoutMillis` is documented as how long to wait before
         // cancelling an RPC request, so it bounds each one. Bounding the page
         // instead would cancel reads the provider was answering fine, over a
         // total the caller's only lever — the block range — does not decide.
-        let request_timeout_millis = positive_u64(cfg.query_timeout_millis, "queryTimeoutMillis")?;
-        positive_u64(cfg.max_addresses_per_request, "maxAddressesPerRequest")?;
-        let max_addresses_per_request = cfg.max_addresses_per_request as usize;
+        let request_timeout_millis =
+            u64::from(positive(cfg.query_timeout_millis, "queryTimeoutMillis")?);
+        let max_addresses_per_request =
+            positive(cfg.max_addresses_per_request, "maxAddressesPerRequest")? as usize;
         let inner = JsonRpcClient::new(
             cfg.url,
             request_timeout_millis,
@@ -346,13 +347,13 @@ impl EvmRpcClient {
             );
         }
         let sync_config = SyncConfig {
-            initial_block_interval: positive_u64(
+            initial_block_interval: u64::from(positive(
                 cfg.initial_block_interval,
                 "initialBlockInterval",
-            )?,
+            )?),
             backoff_multiplicative: cfg.backoff_multiplicative,
             acceleration_additive: u64::from(cfg.acceleration_additive),
-            interval_ceiling: positive_u64(cfg.interval_ceiling, "intervalCeiling")?,
+            interval_ceiling: u64::from(positive(cfg.interval_ceiling, "intervalCeiling")?),
             backoff_millis: cfg.backoff_millis,
         };
         let registration_fields: HashMap<i64, SelectedFields> = event_registrations
