@@ -11,7 +11,7 @@ pub(super) struct SyncConfig {
     pub backoff_multiplicative: f64,
     pub acceleration_additive: u64,
     pub interval_ceiling: u64,
-    pub backoff_millis: u64,
+    pub backoff_millis: u32,
 }
 
 /// Per-partition adaptive block interval (AIMD), keyed by partition id. The
@@ -88,6 +88,11 @@ impl IntervalState {
 
 /// Multiplicative decrease: shrink the executed interval, floored at 1 so a
 /// failing single-block query can't wedge into a zero-width range.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "floored at 1 and saturating at u64::MAX, which is what an interval wants"
+)]
 pub(super) fn shrink(executed_interval: u64, backoff_multiplicative: f64) -> u64 {
     ((executed_interval as f64) * backoff_multiplicative).max(1.0) as u64
 }

@@ -42,7 +42,9 @@ fn table(columns: Vec<(&str, ArrayRef)>) -> Vec<u8> {
 /// One byte pattern per seed, so ids differ the way real ones do.
 fn bytes_of(seed: u64, length: usize) -> Vec<u8> {
     (0..length as u64)
-        .map(|position| (seed.wrapping_mul(2654435761).wrapping_add(position * 97) >> 3) as u8)
+        .map(|position| {
+            (seed.wrapping_mul(2654435761).wrapping_add(position * 97) >> 3).to_le_bytes()[0]
+        })
         .collect()
 }
 
@@ -63,7 +65,7 @@ fn fuel_page(receipts: u64, kept_one_in: u64) -> Vec<u8> {
         (
             "time",
             Arc::new(Int64Array::from_iter_values(
-                (1..=BLOCKS as i64).map(|height| 1_700_000_000 + height),
+                (1..=i64::try_from(BLOCKS).unwrap()).map(|height| 1_700_000_000 + height),
             )) as ArrayRef,
         ),
     ]);
@@ -117,7 +119,7 @@ fn fuel_page(receipts: u64, kept_one_in: u64) -> Vec<u8> {
         let mut response = message
             .init_root::<hyperfuel_net_types::hyperfuel_net_types_capnp::query_response::Builder>(
         );
-        response.set_archive_height(BLOCKS as i64);
+        response.set_archive_height(i64::try_from(BLOCKS).unwrap());
         response.set_next_block(BLOCKS + 1);
         let mut data = response.init_data();
         data.set_blocks(&blocks);
@@ -138,7 +140,7 @@ struct Fuel {
 }
 
 fn serve(receipts: u64, kept_one_in: u64) -> Arc<Fuel> {
-    let server = MockHyperSyncServer::new(Some(BLOCKS as i64), None).unwrap();
+    let server = MockHyperSyncServer::new(Some(i64::try_from(BLOCKS).unwrap()), None).unwrap();
     server.serve_fixed_body(fuel_page(receipts, kept_one_in));
     let contract = crate::hex::to_hex(&CONTRACT);
     let store = fuel_store(&[("C", &[contract.as_str()])]);
@@ -193,7 +195,7 @@ async fn kept_receipts(fuel: Arc<Fuel>) -> usize {
         .get_event_items(
             EventItemsQuery {
                 from_block: 1,
-                to_block: Some(BLOCKS as i64),
+                to_block: Some(i64::try_from(BLOCKS).unwrap()),
                 registration_indexes: vec![0],
                 client_filtered_contracts: Some(vec!["C".to_string()]),
             },

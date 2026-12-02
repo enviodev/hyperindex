@@ -7,6 +7,7 @@ use strum::VariantArray;
 
 use super::table::{make_key, ChunkBuilder, ColumnKind, RowRef, Schema, MAX_POSITION};
 use crate::chain_buffer::deliver::{build_columns, cells, utf8, Column, Columns};
+use crate::js_number::u64_to_js;
 
 pub(crate) mod receipt_column {
     pub(crate) const RECEIPT_TYPE: usize = 0;
@@ -107,8 +108,8 @@ impl<'a> ReceiptView<'a> {
         let row = *row;
         Some(ReceiptView {
             block_height: row.block_number(),
-            receipt_index: row.position(),
-            receipt_type: row.u64_at(RECEIPT_TYPE)? as u8,
+            receipt_index: u64::from(row.position()),
+            receipt_type: u8::try_from(row.u64_at(RECEIPT_TYPE)?).ok()?,
             root_contract_id: row.bytes_at(ROOT_CONTRACT_ID)?,
             tx_id: row.bytes_at(TX_ID)?,
             rb: row.u64_at(RB),
@@ -170,15 +171,15 @@ pub(crate) fn push_block(
     builder: &mut ChunkBuilder,
     height: u64,
     id: Option<&[u8]>,
-    time: Option<i64>,
+    time: Option<u64>,
 ) {
     builder.push_row(make_key(height, 0), 0, EVERY_BLOCK_FIELD);
     builder.set_optional_bytes(BLOCK_HASH_COLUMN, id);
-    builder.set_optional_u64(BLOCK_TIME_COLUMN, time.map(|time| time as u64));
+    builder.set_optional_u64(BLOCK_TIME_COLUMN, time);
 }
 
 pub(crate) fn block_timestamp(row: &RowRef) -> Option<i64> {
-    row.u64_at(BLOCK_TIME_COLUMN).map(|time| time as i64)
+    row.u64_at(BLOCK_TIME_COLUMN).map(u64_to_js)
 }
 
 /// A JS block id back to its bytes.
@@ -199,14 +200,14 @@ fn block_column(
             numbers
                 .iter()
                 .zip(masks)
-                .map(|(number, mask)| (mask & bit != 0).then_some(*number as i64))
+                .map(|(number, mask)| (mask & bit != 0).then_some(u64_to_js(*number)))
                 .collect(),
         ),
         FuelBlockField::Id => Column::Str(cells(rows, masks, bit, |row| {
             Ok(row.bytes_at(column).map(crate::hex::to_hex))
         })?),
         FuelBlockField::Time => Column::I64(cells(rows, masks, bit, |row| {
-            Ok(row.u64_at(column).map(|time| time as i64))
+            Ok(row.u64_at(column).map(u64_to_js))
         })?),
     })
 }

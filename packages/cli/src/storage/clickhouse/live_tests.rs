@@ -205,8 +205,8 @@ pub(crate) fn history(entity: &Arc<Entity>, changes: &[Change<'_>]) -> ChangeSet
         .iter()
         .zip(&values)
         .map(|((id, _, checkpoint), value)| match value {
-            Some(value) => Staged::Set(value, *checkpoint as i64),
-            None => Staged::Delete(id, *checkpoint as i64),
+            Some(value) => Staged::Set(value, i64::try_from(*checkpoint).unwrap()),
+            None => Staged::Delete(id, i64::try_from(*checkpoint).unwrap()),
         })
         .collect::<Vec<_>>();
     change_set(entity.clone(), None, true, &staged)

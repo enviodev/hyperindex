@@ -79,10 +79,13 @@ fn be_i64(raw: &[u8], at: usize) -> Result<i64> {
 /// `1.5` are the same number and different values, and the column stores which
 /// one it was.
 pub(crate) fn numeric_to_string(raw: &[u8]) -> Result<String> {
-    let digit_count = be_i16(raw, 0)? as usize;
-    let weight = be_i16(raw, 2)? as i32;
-    let sign = be_i16(raw, 4)? as u16;
-    let scale = be_i16(raw, 6)? as usize;
+    let digit_count = be_i16(raw, 0)?;
+    let digit_count =
+        usize::try_from(digit_count).with_context(|| format!("{digit_count} numeric digits"))?;
+    let weight = i32::from(be_i16(raw, 2)?);
+    let sign = be_i16(raw, 4)?.cast_unsigned();
+    let scale = be_i16(raw, 6)?;
+    let scale = usize::try_from(scale).with_context(|| format!("a numeric scale of {scale}"))?;
 
     match sign {
         NUMERIC_NAN => return Ok("NaN".to_string()),
@@ -96,11 +99,10 @@ pub(crate) fn numeric_to_string(raw: &[u8]) -> Result<String> {
         .map(|index| be_i16(raw, 8 + index * 2))
         .collect::<Result<Vec<_>>>()?;
     let digit_at = |index: i32| -> i16 {
-        if index < 0 {
-            0
-        } else {
-            digits.get(index as usize).copied().unwrap_or(0)
-        }
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| digits.get(index).copied())
+            .unwrap_or(0)
     };
 
     let mut rendered = String::new();
@@ -140,23 +142,22 @@ pub(crate) fn numeric_to_string(raw: &[u8]) -> Result<String> {
 }
 
 fn decode_array<'a>(raw: &'a [u8], element: &Type) -> Result<Cell<'a>> {
-    let dimensions = be_i32(raw, 0)? as usize;
-    match dimensions {
+    match be_i32(raw, 0)? {
         0 => return Ok(Cell::Arr(Vec::new())),
         1 => {}
-        _ => bail!("a {dimensions}-dimensional array has no column to be read into"),
+        dimensions => bail!("a {dimensions}-dimensional array has no column to be read into"),
     }
-    let total = be_i32(raw, 12)? as usize;
+    let total = be_i32(raw, 12)?;
+    let total = usize::try_from(total).with_context(|| format!("an array of {total} elements"))?;
     let mut at = 20;
     let mut flat = Vec::with_capacity(total);
     for _ in 0..total {
         let length = be_i32(raw, at)?;
         at += 4;
-        if length < 0 {
+        let Ok(length) = usize::try_from(length) else {
             flat.push(Cell::Null);
             continue;
-        }
-        let length = length as usize;
+        };
         let bytes = raw
             .get(at..at + length)
             .context("an array element ran past the end of the value")?;
@@ -175,8 +176,8 @@ pub(crate) fn decode<'a>(ty: &Type, raw: &'a [u8]) -> Result<Cell<'a>> {
         BYTEA => Cell::Bytes(Cow::Borrowed(raw)),
         INT2 => Cell::Num(f64::from(be_i16(raw, 0)?)),
         INT4 | OID => Cell::Num(f64::from(be_i32(raw, 0)?)),
-        FLOAT4 => Cell::Num(f64::from(f32::from_bits(be_i32(raw, 0)? as u32))),
-        FLOAT8 => Cell::Num(f64::from_bits(be_i64(raw, 0)? as u64)),
+        FLOAT4 => Cell::Num(f64::from(f32::from_bits(be_i32(raw, 0)?.cast_unsigned()))),
+        FLOAT8 => Cell::Num(f64::from_bits(be_i64(raw, 0)?.cast_unsigned())),
         // Not a number: a 64-bit integer does not fit one.
         INT8 => Cell::Str(Cow::Owned(be_i64(raw, 0)?.to_string())),
         NUMERIC => Cell::Str(Cow::Owned(numeric_to_string(raw)?)),
@@ -289,9 +290,9 @@ mod tests {
     /// against values whose text Postgres is known to produce.
     fn numeric(weight: i16, sign: u16, scale: i16, digits: &[i16]) -> Vec<u8> {
         let mut raw = Vec::new();
-        raw.extend_from_slice(&(digits.len() as i16).to_be_bytes());
+        raw.extend_from_slice(&i16::try_from(digits.len()).unwrap().to_be_bytes());
         raw.extend_from_slice(&weight.to_be_bytes());
-        raw.extend_from_slice(&(sign as i16).to_be_bytes());
+        raw.extend_from_slice(&sign.to_be_bytes());
         raw.extend_from_slice(&scale.to_be_bytes());
         for digit in digits {
             raw.extend_from_slice(&digit.to_be_bytes());
@@ -440,13 +441,13 @@ mod tests {
         raw.extend_from_slice(&1i32.to_be_bytes()); // one dimension
         raw.extend_from_slice(&0i32.to_be_bytes()); // no nulls flag
         raw.extend_from_slice(&element_oid.to_be_bytes());
-        raw.extend_from_slice(&(elements.len() as i32).to_be_bytes());
+        raw.extend_from_slice(&i32::try_from(elements.len()).unwrap().to_be_bytes());
         raw.extend_from_slice(&1i32.to_be_bytes()); // lower bound
         for element in elements {
             match element {
                 None => raw.extend_from_slice(&(-1i32).to_be_bytes()),
                 Some(bytes) => {
-                    raw.extend_from_slice(&(bytes.len() as i32).to_be_bytes());
+                    raw.extend_from_slice(&i32::try_from(bytes.len()).unwrap().to_be_bytes());
                     raw.extend_from_slice(bytes);
                 }
             }

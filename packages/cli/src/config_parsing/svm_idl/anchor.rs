@@ -117,8 +117,7 @@ fn parse_byte_array(node: &Value) -> Result<Vec<u8>> {
     arr.iter()
         .map(|b| {
             b.as_u64()
-                .filter(|n| *n <= u8::MAX as u64)
-                .map(|n| n as u8)
+                .and_then(|n| u8::try_from(n).ok())
                 .ok_or_else(|| anyhow!("expected a byte (0-255), got {b}"))
         })
         .collect()

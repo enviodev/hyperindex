@@ -70,7 +70,7 @@ impl SvmMatcher {
         let mut found = RowMatch::default();
         for (_, registration) in self.matches(call, store) {
             found.kept = true;
-            found.registers |= self.contract_registers.has(registration.index as u32);
+            found.registers |= self.contract_registers.has(registration.index);
         }
         found
     }

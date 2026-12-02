@@ -27,6 +27,7 @@ use strum::VariantArray;
 use crate::address_store::AddressStore;
 use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
 use crate::ecosystems::evm::registration::OnEventRegistrationInput;
+use crate::js_number::{count_to_js, field_mask_from_js, u64_to_js};
 use decoded::DecodedEvents;
 use deliver::{BuiltItems, Columns};
 use matching::transactions::{OnTransactionRegistrationInput, TransactionMatcher};
@@ -111,9 +112,7 @@ impl Ecosystem {
     ) {
         match self {
             Ecosystem::Svm => svm::push_observed_block(builder, number, hash, timestamp),
-            Ecosystem::Fuel => {
-                fuel::push_block(builder, number, hash, timestamp.map(|time| time as i64))
-            }
+            Ecosystem::Fuel => fuel::push_block(builder, number, hash, timestamp),
             Ecosystem::Evm => evm::push_observed_block(builder, number, hash, timestamp),
         }
     }
@@ -370,6 +369,14 @@ fn block(number: i64) -> u64 {
     u64::try_from(number).unwrap_or(0)
 }
 
+fn field_masks_from_js(masks: &[f64]) -> napi::Result<Vec<u64>> {
+    masks
+        .iter()
+        .map(|mask| field_mask_from_js(*mask))
+        .collect::<Result<_>>()
+        .map_err(to_napi)
+}
+
 impl ChainBuffer {
     /// The chain's compiled registrations, for a source querying the chain.
     pub(crate) fn shared(&self) -> Arc<Shared> {
@@ -493,8 +500,8 @@ impl ChainBuffer {
                 schedule: Schedule::new(&config.block_handlers).map_err(to_napi)?,
                 transaction_matcher: TransactionMatcher::new(&config.transaction_registrations)
                     .map_err(to_napi)?,
-                transaction_masks: config.transaction_masks.iter().map(|m| *m as u64).collect(),
-                event_block_masks: config.event_block_masks.iter().map(|m| *m as u64).collect(),
+                transaction_masks: field_masks_from_js(&config.transaction_masks)?,
+                event_block_masks: field_masks_from_js(&config.event_block_masks)?,
                 contract_registers,
             }),
             tables: Mutex::new(Tables {
@@ -521,11 +528,11 @@ impl ChainBuffer {
         );
         MergedPage {
             mismatch: merged.mismatch,
-            rows_kept: merged.rows_kept as u32,
+            rows_kept: count_to_js(merged.rows_kept),
             registering_block_numbers: merged
                 .registering_blocks
                 .into_iter()
-                .map(|block| block as i64)
+                .map(u64_to_js)
                 .collect(),
         }
     }
@@ -605,7 +612,8 @@ impl ChainBuffer {
         }
         let (from, to) = (block(from_block), block(to_block).min(LAST_BLOCK));
         let rows = self.count_rows_in_block_range(&self.tables(), from, to);
-        rows as u32 + self.shared.schedule.count_runs(from, to, |_| true) as u32
+        let runs = self.shared.schedule.count_runs(from, to, |_| true);
+        count_to_js(rows).saturating_add(count_to_js(runs))
     }
 
     /// Runs of the block handlers `registration_indexes` names on blocks
@@ -620,11 +628,11 @@ impl ChainBuffer {
         if to_block < from_block {
             return 0;
         }
-        self.shared.schedule.count_runs(
+        count_to_js(self.shared.schedule.count_runs(
             block(from_block),
             block(to_block).min(LAST_BLOCK),
             |index| registration_indexes.contains(&index),
-        ) as u32
+        ))
     }
 
     /// The block of the row `row_offset` rows past the first one at or above
@@ -637,7 +645,7 @@ impl ChainBuffer {
             return tables
                 .events
                 .block_number_of_row_at(from, row_offset as usize)
-                .map(|block| block as i64);
+                .map(u64_to_js);
         }
         let mut events = tables
             .events
@@ -667,7 +675,7 @@ impl ChainBuffer {
                 });
             match next {
                 None => return None,
-                Some(block) if remaining == 0 => return Some(block as i64),
+                Some(block) if remaining == 0 => return Some(u64_to_js(block)),
                 Some(_) => remaining -= 1,
             }
         }
@@ -690,7 +698,7 @@ impl ChainBuffer {
         } else {
             0
         };
-        (tables.events.len() + tables.decoded.len() + transactions) as u32
+        count_to_js(tables.events.len() + tables.decoded.len() + transactions)
     }
 
     /// Every stored hash of blocks `[from_block, below_block)`, ascending.
@@ -710,7 +718,7 @@ impl ChainBuffer {
             .rows_in_block_range(block(from_block), block(below_block - 1).min(LAST_BLOCK))
         {
             if let Some(hash) = row.bytes_at(ecosystem.hash_column()) {
-                hashed.block_numbers.push(row.block_number() as i64);
+                hashed.block_numbers.push(u64_to_js(row.block_number()));
                 hashed.hashes.push(ecosystem.hash_text(hash));
             }
         }

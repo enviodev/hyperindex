@@ -14,6 +14,7 @@ use crate::config_parsing::human_config::svm::ArgDef;
 use crate::ecosystems::svm::borsh_decoder::{parse_defined_types, ArgsSchema};
 use crate::ecosystems::svm::types::{hex_to_bytes, parse_values, required};
 use crate::hex::to_hex;
+use crate::js_number::u64_to_js;
 use crate::registration_start_block::has_started;
 
 /// One instruction call with the fields matching and item building read, lifted
@@ -130,7 +131,7 @@ pub struct SvmProgramInput {
 }
 
 pub(crate) struct Registration {
-    pub index: i64,
+    pub index: u32,
     pub is_wildcard: bool,
     /// Earliest slot this registration accepts; `None` is unrestricted.
     pub start_block: Option<i64>,
@@ -188,7 +189,14 @@ impl Registration {
             })?;
         }
         Ok(Self {
-            index: input.index,
+            index: u32::try_from(input.index).with_context(|| {
+                format!(
+                    "registration index {} for instruction {} is outside 0 to {}",
+                    input.index,
+                    instruction.name,
+                    u32::MAX
+                )
+            })?,
             is_wildcard: input.is_wildcard,
             start_block: input.start_block,
             is_inner: input.is_inner,
@@ -213,7 +221,7 @@ impl Registration {
         call: &InstructionView,
         store: &StoreInner,
     ) -> bool {
-        let slot = call.slot as i64;
+        let slot = u64_to_js(call.slot);
         has_started(self.start_block, slot)
             && (self.is_wildcard
                 || store.is_indexed_at(call.program_id.as_bytes(), instruction.contract_idx, slot))
@@ -403,7 +411,7 @@ impl SelectionBuilder {
                 for reg in &parsed {
                     anyhow::ensure!(
                         registrations
-                            .insert(reg.index, (position, Arc::clone(reg)))
+                            .insert(i64::from(reg.index), (position, Arc::clone(reg)))
                             .is_none(),
                         "Duplicate registration index {} for instruction {}",
                         reg.index,
@@ -650,7 +658,7 @@ mod tests {
         _set: &AddressSet,
         built: &BuiltSelection,
         instr: &InstructionCall,
-    ) -> Vec<i64> {
+    ) -> Vec<u32> {
         let address_store = store.handle();
         let address_store = address_store.read().unwrap();
         let view = InstructionView {
@@ -1035,7 +1043,7 @@ mod tests {
             instr.slot = slot;
             route_indexes(&store, &set, &built, &instr)
         };
-        assert_eq!((at(69), at(70)), (Vec::<i64>::new(), vec![0]));
+        assert_eq!((at(69), at(70)), (Vec::<u32>::new(), vec![0]));
     }
 
     #[test]
@@ -1138,7 +1146,7 @@ mod tests {
         let instr = instruction(PROG_A, &[0x21]);
         assert_eq!(
             route_indexes(&store, &set, &built, &instr),
-            Vec::<i64>::new()
+            Vec::<u32>::new()
         );
     }
 
