@@ -42,26 +42,44 @@ type Key = (u64, bool, u64, Vec<i64>, u32);
 
 impl DecodedEvent {
     pub(crate) fn from_input(input: DecodedEventInput) -> anyhow::Result<Self> {
-        anyhow::ensure!(
-            input.block_number >= 0 && input.log_index >= 0 && input.registration_index >= 0,
-            "an item's block number, log index and registration can't be negative, got {}, {} and {}",
-            input.block_number,
-            input.log_index,
-            input.registration_index
-        );
+        let (Ok(block_number), Ok(log_index), Ok(registration)) = (
+            u64::try_from(input.block_number),
+            u64::try_from(input.log_index),
+            u32::try_from(input.registration_index),
+        ) else {
+            anyhow::bail!(
+                "an item's block number and log index must be non-negative and its registration \
+                 index from 0 to {}, got {}, {} and {}",
+                u32::MAX,
+                input.block_number,
+                input.log_index,
+                input.registration_index
+            );
+        };
+        let transaction_index = input
+            .transaction_index
+            .map(|index| {
+                u32::try_from(index).map_err(|_| {
+                    anyhow::anyhow!(
+                        "an item's transaction index must be from 0 to {}, got {index}",
+                        u32::MAX
+                    )
+                })
+            })
+            .transpose()?;
         let is_block = match input.kind {
             0 => false,
             1 => true,
             other => anyhow::bail!("unknown item kind {other}"),
         };
         Ok(DecodedEvent {
-            block_number: input.block_number as u64,
+            block_number,
             is_block,
-            log_index: input.log_index as u64,
+            log_index,
             order_path: input.order_path.unwrap_or_default(),
-            registration: input.registration_index as u32,
+            registration,
             tape: input.item,
-            transaction_index: input.transaction_index.map(|index| index as u32),
+            transaction_index,
             block_from_store: input.block_from_store,
         })
     }

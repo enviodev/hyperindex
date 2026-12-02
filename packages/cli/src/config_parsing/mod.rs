@@ -7,6 +7,7 @@ pub(crate) mod event_parsing;
 pub(crate) mod field_types;
 pub(crate) mod human_config;
 pub(crate) mod hypersync_endpoints;
+pub(crate) mod numeric;
 pub(crate) mod public_config;
 pub(crate) mod svm_catalog;
 pub(crate) mod svm_idl;

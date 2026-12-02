@@ -137,9 +137,9 @@ let fetch = (
     ~addressSet,
     ~reorgableFrom,
     ~knownHeight=100,
+    ~isHeadFetching=false,
     ~partitionId="mock-partition",
     ~selection={
-      dependsOnAddresses: true,
       onEventRegistrations: onEventRegistrations()->(
         Utils.magic: array<Internal.evmOnEventRegistration> => array<Internal.onEventRegistration>
       ),

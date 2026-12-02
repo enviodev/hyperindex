@@ -2,13 +2,13 @@
 //! dynamic contracts let them catch up to each other.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use indexmap::{IndexMap, IndexSet};
 
 use super::fetch_state::{
     floor_at_selection_start, get_min_history_range, get_min_query_range, get_trusted_density,
-    is_fetching, Partition, PendingQuery, Query,
+    is_fetching, Partition, PartitionRole, PendingQuery, Query,
 };
 
 /// Random number from my head
@@ -50,22 +50,29 @@ pub(crate) fn asc_sort_fn(a: &Partition, b: &Partition) -> Ordering {
     a.latest_fetched_block.cmp(&b.latest_fetched_block)
 }
 
-/// Contracts a standing address-free partition already fetches client-side.
-/// Addresses registered for them after that partition passed get a normal
-/// address-bound partition which dies once it catches up (see make), instead
-/// of being folded into the address-free one.
+/// The chain's open-ended ChainWide partition, if it has one yet.
+fn find_open_ended_chain_wide<'a>(
+    partitions: impl IntoIterator<Item = &'a Partition>,
+) -> Option<&'a Partition> {
+    partitions
+        .into_iter()
+        .find(|p| p.role == PartitionRole::ChainWide && p.merge_block.is_none())
+}
+
+/// Contracts the open-ended ChainWide partition already fetches client-side.
+/// Addresses registered for them after that partition passed get a
+/// RegistrationCatchUp partition which dies once it catches up (see make),
+/// instead of being folded into the ChainWide one.
 pub(crate) fn anchored_contracts(partitions: &[Partition]) -> IndexSet<String> {
-    let mut set = IndexSet::new();
-    for p in partitions {
-        if let (None, Some(contract_names)) =
-            (p.merge_block, &p.selection.client_filtered_contracts)
-        {
-            for name in contract_names {
-                set.insert(name.clone());
-            }
-        }
+    match find_open_ended_chain_wide(partitions) {
+        Some(Partition { selection, .. }) => selection
+            .client_filtered_contracts
+            .iter()
+            .flatten()
+            .cloned()
+            .collect(),
+        None => IndexSet::new(),
     }
-    set
 }
 
 /// The furthest block an address-free partition's already-dispatched queries
@@ -110,12 +117,11 @@ fn get_anchor_safe_block(p: &Partition) -> Option<i64> {
 /// Merges two partitions at a given potential_merge_block.
 /// Returns partitions where the last element is the continuing partition
 /// and all preceding elements are completed (have merge_block set).
-/// Handles address overflow splitting inline.
+/// Handles address overflow splitting inline. Both partitions share a role.
 fn merge_partitions_at_block(
     p1: Partition,
     p2: Partition,
     potential_merge_block: i64,
-    contract_name: &str,
     max_addr_in_partition: i64,
     next_partition_index: &mut i64,
 ) -> Vec<Partition> {
@@ -158,7 +164,7 @@ fn merge_partitions_at_block(
             };
             let merged = Partition {
                 id: new_id,
-                dynamic_contract: Some(contract_name.to_string()),
+                role: p1.role.clone(),
                 selection: p1.selection.clone(),
                 latest_fetched_block: potential_merge_block,
                 merge_block: None,
@@ -251,8 +257,9 @@ impl OptimizedPartitions {
     /// Optimizes partitions by finding opportunities to merge partitions that
     /// are behind other partitions with same/superset of contract names.
     ///
-    /// Only partitions with dynamic_contract set are eligible for optimization.
-    /// This way we don't have optimization overhead when partitions are stable.
+    /// Only ByAddress partitions of a dynamic contract and RegistrationCatchUp
+    /// partitions merge. This way we don't have optimization overhead when
+    /// partitions are stable.
     pub(crate) fn make(
         partitions: Vec<Partition>,
         max_addr_in_partition: i64,
@@ -269,117 +276,111 @@ impl OptimizedPartitions {
             })
             .collect();
         let mut new_partitions: Vec<Partition> = Vec::new();
-        // Contract names in insertion order, each with its partitions keyed by
-        // merge block ascending: the iteration order of the nested JS dicts this
-        // ports, whose block keys are integer-like (-1 included, moved first).
-        let mut merging_partitions: IndexMap<String, BTreeMap<i64, Partition>> = IndexMap::new();
+        // One group per dynamic contract, plus one for every catch-up:
+        // partitions merge only within their group, keyed by the block they can
+        // merge at. Contract names in insertion order, each with its partitions
+        // keyed by merge block ascending: the iteration order of the nested JS
+        // dicts this ports, whose block keys are integer-like (-1 included,
+        // moved first).
+        let mut merging_by_contract: IndexMap<String, BTreeMap<i64, Partition>> = IndexMap::new();
+        let mut merging_catch_ups: BTreeMap<i64, Partition> = BTreeMap::new();
         let mut next_partition_index = next_partition_index;
 
-        // Where a catch-up partition for a client-filtered contract may stop, keyed
-        // by contract name. A contract absent from the map while present in
-        // anchored_contracts_set has an unbounded query in flight on its address-free
-        // partition: its catch-up can't be bounded yet, and a later call will bound it.
-        let mut anchor_safe_blocks: HashMap<String, i64> = HashMap::new();
-        let mut anchored_contracts_set: IndexSet<String> = IndexSet::new();
-        if !client_filtered_contracts.is_empty() {
-            for p in &partitions {
-                if let (None, Some(contract_names)) =
-                    (p.merge_block, &p.selection.client_filtered_contracts)
-                {
-                    let safe_block = get_anchor_safe_block(p);
-                    for name in contract_names {
-                        anchored_contracts_set.insert(name.clone());
-                        if let Some(safe_block) = safe_block {
-                            anchor_safe_blocks.insert(name.clone(), safe_block);
-                        }
-                    }
-                }
-            }
-        }
+        // Where a RegistrationCatchUp partition may stop. None while the
+        // open-ended ChainWide partition has an unbounded query in flight: the
+        // catch-up can't be bounded yet, and a later call will bound it.
+        let anchor_safe_block =
+            find_open_ended_chain_wide(&partitions).and_then(get_anchor_safe_block);
 
         for p in partitions {
-            match &p {
-                // For now don't merge partitions with merge_block,
-                // assuming they are already merged,
-                // TODO: Although there might be cases with too far away merge_block,
-                // which is worth merging.
-                // A partition already at or past its merge block is done: normally
-                // handle_query_response removes it when the response lands, but a rollback
-                // can cap the merge block at the rolled-back frontier, leaving no
-                // response to ever remove it on. A retired partition still awaiting a
-                // response stays until it lands.
-                Partition {
-                    merge_block: Some(merge_block),
-                    ..
-                } => {
-                    if p.latest_fetched_block < *merge_block || is_fetching(&p) {
-                        new_partitions.push(p);
+            // The group a partition merges in (a dynamic contract's name, or
+            // None for the catch-ups), and the addresses that count towards its
+            // size.
+            let merge_group = match (&p.role, p.merge_block) {
+                // A partition with a merge block is already on its way out.
+                (_, Some(_)) => None,
+                (
+                    PartitionRole::ByAddress {
+                        dynamic_contract: Some(contract_name),
+                    },
+                    None,
+                ) => Some((
+                    Some(contract_name.clone()),
+                    p.addresses.count_for(contract_name.clone()),
+                )),
+                (PartitionRole::RegistrationCatchUp, None) => Some((None, p.addresses.size())),
+                (
+                    PartitionRole::ByAddress {
+                        dynamic_contract: None,
                     }
-                }
-                // Since it's not a dynamic contract partition,
-                // there's no need for merge logic
-                Partition {
-                    dynamic_contract: None,
+                    | PartitionRole::ChainWide
+                    | PartitionRole::BlocksOrTransactions,
+                    None,
+                ) => None,
+            };
+            // The block it can merge at: the last pending query's to_block, or
+            // its frontier when idle. An unbounded query in flight can't merge.
+            let potential_merge_block = match p.mut_pending_queries.last() {
+                Some(PendingQuery {
+                    is_chunk: true,
+                    to_block: Some(to_block),
                     ..
-                } => new_partitions.push(p),
-                // Wildcard doesn't need merging
-                _ if !p.selection.depends_on_addresses => new_partitions.push(p),
-                Partition {
-                    dynamic_contract: Some(contract_name),
-                    ..
-                } => {
-                    let contract_name = contract_name.clone();
-                    let p_addresses_count = p.addresses.count_for(contract_name.clone());
-                    // Compute merge block: last pending query's to_block, or lfb if idle
-                    let potential_merge_block = match p.mut_pending_queries.last() {
-                        Some(PendingQuery {
-                            is_chunk: true,
-                            to_block: Some(to_block),
-                            ..
-                        }) => Some(*to_block),
-                        Some(_) => None, // unbounded query -- can't merge
-                        None => Some(p.latest_fetched_block),
+                }) => Some(*to_block),
+                Some(_) => None,
+                None => Some(p.latest_fetched_block),
+            };
+            match (merge_group, potential_merge_block) {
+                (Some((group, address_count)), Some(potential_merge_block))
+                    if address_count < max_addr_in_partition =>
+                {
+                    let partitions_by_merge_block = match group {
+                        Some(contract_name) => {
+                            merging_by_contract.entry(contract_name).or_default()
+                        }
+                        None => &mut merging_catch_ups,
                     };
-                    match potential_merge_block {
-                        None => new_partitions.push(p),
-                        Some(potential_merge_block) => {
-                            if p_addresses_count >= max_addr_in_partition {
-                                new_partitions.push(p);
-                            } else {
-                                let partitions_by_merge_block =
-                                    merging_partitions.entry(contract_name.clone()).or_default();
-                                match partitions_by_merge_block.remove(&potential_merge_block) {
-                                    Some(existing_partition) => {
-                                        let mut result = merge_partitions_at_block(
-                                            existing_partition,
-                                            p,
-                                            potential_merge_block,
-                                            &contract_name,
-                                            max_addr_in_partition,
-                                            &mut next_partition_index,
-                                        );
-                                        let continuing =
-                                            result.pop().expect("a merge continues a partition");
-                                        new_partitions.extend(result);
-                                        partitions_by_merge_block
-                                            .insert(potential_merge_block, continuing);
-                                    }
-                                    None => {
-                                        partitions_by_merge_block.insert(potential_merge_block, p);
-                                    }
-                                }
-                            }
+                    match partitions_by_merge_block.remove(&potential_merge_block) {
+                        Some(existing_partition) => {
+                            let mut result = merge_partitions_at_block(
+                                existing_partition,
+                                p,
+                                potential_merge_block,
+                                max_addr_in_partition,
+                                &mut next_partition_index,
+                            );
+                            let continuing = result.pop().expect("a merge continues a partition");
+                            new_partitions.extend(result);
+                            partitions_by_merge_block.insert(potential_merge_block, continuing);
+                        }
+                        None => {
+                            partitions_by_merge_block.insert(potential_merge_block, p);
                         }
                     }
                 }
+                _ => match p.merge_block {
+                    // A partition already at or past its merge block is done:
+                    // normally handle_query_response removes it when the response
+                    // lands, but a rollback can cap the merge block at the
+                    // rolled-back frontier, leaving no response to ever remove it
+                    // on. A retired partition still awaiting a response stays
+                    // until it lands.
+                    Some(merge_block)
+                        if p.latest_fetched_block >= merge_block && !is_fetching(&p) => {}
+                    _ => new_partitions.push(p),
+                },
             }
         }
 
-        for (contract_name, partitions_by_merge_block) in merging_partitions {
+        let mut merge_groups: Vec<BTreeMap<i64, Partition>> =
+            merging_by_contract.into_values().collect();
+        if !merging_catch_ups.is_empty() {
+            merge_groups.push(merging_catch_ups);
+        }
+        for partitions_by_merge_block in merge_groups {
             let mut asc_partitions = partitions_by_merge_block.into_iter();
             let (mut current_p_merge_block, mut current_p) = asc_partitions
                 .next()
-                .expect("a contract is only keyed with a partition under it");
+                .expect("a group is only kept with a partition under it");
             for (next_p_merge_block, next_p) in asc_partitions {
                 let is_too_far = current_p_merge_block + TOO_FAR_BLOCK_RANGE < next_p_merge_block;
                 if is_too_far {
@@ -391,7 +392,6 @@ impl OptimizedPartitions {
                         next_p,
                         current_p,
                         next_p_merge_block,
-                        &contract_name,
                         max_addr_in_partition,
                         &mut next_partition_index,
                     );
@@ -404,45 +404,36 @@ impl OptimizedPartitions {
             new_partitions.push(current_p);
         }
 
-        // A dynamic partition for a contract the address-free partition already
-        // fetches is a catch-up for addresses registered after that partition
-        // passed them. It merges by disappearing once it reaches the last block
-        // that partition's dispatched queries could have missed them on: its
-        // addresses are in the chain's store, so there is nothing to hand over.
-        let mut final_partitions = if anchored_contracts_set.is_empty() {
-            new_partitions
-        } else {
-            let mut anchored = Vec::new();
-            for p in new_partitions {
-                match &p {
-                    Partition {
-                        dynamic_contract: Some(contract_name),
-                        merge_block: None,
-                        ..
-                    } if anchored_contracts_set.contains(contract_name) => {
-                        match anchor_safe_blocks.get(contract_name) {
-                            None => anchored.push(p),
-                            Some(&anchor_safe_block) => {
-                                if p.latest_fetched_block < anchor_safe_block {
-                                    anchored.push(Partition {
-                                        merge_block: Some(anchor_safe_block),
-                                        ..p
-                                    });
-                                } else if is_fetching(&p) {
-                                    // Caught up, but a response is still owed: keep it until that
-                                    // lands rather than dropping the range it owns.
-                                    anchored.push(Partition {
-                                        merge_block: Some(p.latest_fetched_block),
-                                        ..p
-                                    });
-                                }
-                            }
+        // A RegistrationCatchUp partition merges by disappearing once it reaches
+        // the last block the open-ended ChainWide partition's dispatched queries
+        // could have missed its addresses on: they are in the chain's store, so
+        // there is nothing to hand over.
+        let mut final_partitions = match anchor_safe_block {
+            None => new_partitions,
+            Some(anchor_safe_block) => new_partitions
+                .into_iter()
+                .filter_map(|p| match (&p.role, p.merge_block) {
+                    (PartitionRole::RegistrationCatchUp, None) => {
+                        if p.latest_fetched_block < anchor_safe_block {
+                            Some(Partition {
+                                merge_block: Some(anchor_safe_block),
+                                ..p
+                            })
+                        } else if is_fetching(&p) {
+                            // Caught up, but a response is still owed: keep it
+                            // until that lands rather than dropping the range it
+                            // owns.
+                            Some(Partition {
+                                merge_block: Some(p.latest_fetched_block),
+                                ..p
+                            })
+                        } else {
+                            None
                         }
                     }
-                    _ => anchored.push(p),
-                }
-            }
-            anchored
+                    _ => Some(p),
+                })
+                .collect(),
         };
 
         // Sort partitions by latest_fetched_block ascending
@@ -501,10 +492,6 @@ impl OptimizedPartitions {
 
     pub(crate) fn values_to_array(&self) -> Vec<Partition> {
         self.entities().cloned().collect()
-    }
-
-    pub(crate) fn for_each_mut(&mut self, f: impl FnMut(&mut Partition)) {
-        self.entities.values_mut().for_each(f);
     }
 
     // Every path that stops a partition from fetching keeps it until its last

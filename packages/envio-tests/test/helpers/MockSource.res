@@ -1326,6 +1326,7 @@ let make = (
           ~addressSet,
           ~reorgableFrom,
           ~knownHeight,
+          ~isHeadFetching as _,
           ~partitionId,
           ~selection,
           ~retry,

@@ -353,11 +353,14 @@ fn reject_misplaced_named_parts(
     named_parts: &[NamedPart],
 ) -> Result<()> {
     for (offset, field) in named_parts {
-        let offset = *offset as usize;
-        if !covered.contains(&(offset, field.as_str())) {
+        let at_offset = |at: usize| at as u64 == *offset;
+        if !covered
+            .iter()
+            .any(|(at, name)| at_offset(*at) && *name == field.as_str())
+        {
             let found = covered
                 .iter()
-                .find(|(at, _)| *at == offset)
+                .find(|(at, _)| at_offset(*at))
                 .map(|(_, name)| *name);
             bail!(
                 "the discriminator reads argument '{field}' at byte {offset}, where the arguments \

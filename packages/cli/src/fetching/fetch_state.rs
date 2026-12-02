@@ -16,6 +16,10 @@ use crate::chain_buffer::ChainBuffer;
 
 /// The JS `x | 0` a ReScript `Float.toInt` compiles to: truncation, wrapped
 /// into the int32 range, with NaN and the infinities reading 0.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "wrapped into the int32 range first"
+)]
 pub(crate) fn float_to_int(value: f64) -> i64 {
     if !value.is_finite() {
         return 0;
@@ -30,6 +34,10 @@ pub(crate) fn float_to_int(value: f64) -> i64 {
 }
 
 /// ReScript's `Js.Math.ceil_int`: `Math.ceil`, clamped to the int32 range.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "clamped to the int32 range first"
+)]
 fn ceil_int(value: f64) -> i64 {
     if value > f64::from(i32::MAX) {
         i64::from(i32::MAX)
@@ -130,10 +138,6 @@ pub(crate) struct Selection {
     // just the number is generated locally and never reaches a source.
     pub(crate) on_block_registrations: Vec<BlockRegistration>,
     pub(crate) on_transaction_registrations: Vec<TransactionRegistration>,
-    // Whether the partition's queries are built from its own address list
-    // (server-side address filtering). This is the *partition* property; not to
-    // be confused with the per-registration `EventRegistration::depends_on_addresses`.
-    pub(crate) depends_on_addresses: bool,
     // Contract names this query fetches address-free even though their
     // registrations depend on addresses. The source passes these to the client so
     // their log selections carry no server-side address filter; the client then
@@ -178,7 +182,6 @@ pub(crate) fn make_selection(
     on_event_registrations: Vec<EventRegistration>,
     on_block_registrations: Vec<BlockRegistration>,
     on_transaction_registrations: Vec<TransactionRegistration>,
-    depends_on_addresses: bool,
     client_filtered_contracts: Option<Vec<String>>,
 ) -> Selection {
     let start_blocks: Vec<Option<i64>> = on_event_registrations
@@ -191,17 +194,8 @@ pub(crate) fn make_selection(
         on_event_registrations,
         on_block_registrations,
         on_transaction_registrations,
-        depends_on_addresses,
         client_filtered_contracts,
     }
-}
-
-/// Whether the partition reads blocks or transactions at a pace of its own,
-/// apart from the log partitions: it never merges with them nor takes part in
-/// client-side filtering.
-fn is_own_lane(selection: &Selection) -> bool {
-    !selection.on_block_registrations.is_empty()
-        || !selection.on_transaction_registrations.is_empty()
 }
 
 /// A partition's frontier never sits below the block before its selection can
@@ -235,6 +229,30 @@ pub(crate) struct PendingQuery {
     pub(crate) fetched_block: Option<i64>,
 }
 
+/// What a partition is for, which decides how it is merged, folded and rolled
+/// back. Any of them can carry a `merge_block`, past which it is done.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum PartitionRole {
+    /// Asks for its own addresses only. Ones of the same dynamic contract
+    /// merge as they catch up to each other; `addresses` then holds only that
+    /// contract's addresses.
+    ByAddress { dynamic_contract: Option<String> },
+    /// Asks address-free for the wildcard events and the client-filtered
+    /// contracts. Without a `merge_block` it is the chain's one open-ended
+    /// partition, which near the head also asks by address for the contracts
+    /// config.yaml lists; with one it re-reads a range of its past for
+    /// contracts that joined it since.
+    ChainWide,
+    /// Asks for addresses registered in blocks the open-ended ChainWide
+    /// partition had already fetched without them, every contract of one
+    /// registration batch together, up to the last block that partition could
+    /// have missed them on.
+    RegistrationCatchUp,
+    /// Reads blocks or transactions at a pace of its own, apart from the log
+    /// partitions: RPC pays a request per block. Never merged or folded.
+    BlocksOrTransactions,
+}
+
 /// A state that holds a queue of events and data regarding what to fetch next
 /// for specific contract events with a given contract address.
 /// When partitions for the same events are caught up to each other
@@ -242,6 +260,7 @@ pub(crate) struct PendingQuery {
 #[derive(Clone)]
 pub(crate) struct Partition {
     pub(crate) id: String,
+    pub(crate) role: PartitionRole,
     // The block number of the latest fetched query
     // which added all its events to the queue
     pub(crate) latest_fetched_block: i64,
@@ -251,9 +270,6 @@ pub(crate) struct Partition {
     // a pure function of which addresses it holds, not of the order they arrived in.
     pub(crate) addresses: AddressSet,
     pub(crate) merge_block: Option<i64>,
-    // When set, partition indexes a single dynamic contract type.
-    // `addresses` must then contain only addresses for this contract.
-    pub(crate) dynamic_contract: Option<String>,
     // Mutated in place: start_fetching_queries inserts, handle_query_response
     // marks fetched and consumes. Invariant: any path that invalidates the fetch
     // frontier (reorg/rollback) must go through reset_pending_queries, otherwise
@@ -339,7 +355,6 @@ pub(crate) fn is_fetching(p: &Partition) -> bool {
 pub(crate) fn get_min_query_range<'a>(partitions: impl IntoIterator<Item = &'a Partition>) -> i64 {
     let mut min = 0;
     for p in partitions {
-        // Even if it's fetching, set dynamic_contract field
         let a = p.source_range_capacity;
         let b = p.prev_source_range_capacity;
         if a > 0 && (min == 0 || a < min) {
@@ -350,18 +365,6 @@ pub(crate) fn get_min_query_range<'a>(partitions: impl IntoIterator<Item = &'a P
         }
     }
     min
-}
-
-/// When a contract's addresses leave the server-side filter. A switched contract
-/// is fetched by the single address-free partition and gated against the address
-/// store on our side. The switch is sticky for the run.
-#[derive(Clone)]
-pub(crate) struct ClientFilterPolicy {
-    // Past this many registered addresses. None never switches on count alone.
-    pub(crate) address_threshold: Option<i64>,
-    // Every dynamic contract, whatever its address count. Keeps a chain at one
-    // query per block, of one shape, however many contracts it registers.
-    pub(crate) all_dynamic_contracts: bool,
 }
 
 #[derive(Clone)]
@@ -380,7 +383,17 @@ pub(crate) struct FetchState {
     pub(crate) on_block_registrations: Vec<BlockRegistration>,
     pub(crate) known_height: i64,
     pub(crate) first_event_block: Option<i64>,
-    pub(crate) client_filter_policy: ClientFilterPolicy,
+    // A contract's addresses leave the server-side filter past this many
+    // registered addresses: the contract is fetched by the ChainWide partition
+    // and gated against the address store on our side, for the rest of the run.
+    // None never switches on count alone.
+    pub(crate) client_filter_address_threshold: Option<i64>,
+    // Set once every partition came near the head, for the rest of the run: one
+    // query per new block, of a shape that stays the same while contracts keep
+    // being registered. Every dynamic contract is client-filtered, and the
+    // ChainWide partition also asks by address for the contracts config.yaml
+    // lists (see `enter_head_fetching`).
+    pub(crate) is_head_fetching: bool,
     // Blocks holding an event a contractRegister runs on that hasn't run yet,
     // ascending and unique. A registration at one of them can make rows of that
     // block and later ones match, so nothing at or above the lowest is ready.
@@ -409,12 +422,14 @@ pub(crate) enum Notice {
     },
 }
 
-/// The client-filtered set once `policy` has judged `contract_names`. A copy, so
-/// the caller decides when the switch takes effect.
+/// The client-filtered set once `contract_names` are judged: every dynamic one
+/// while fetching at the head, else those past the address threshold. A copy,
+/// so the caller decides when the switch takes effect.
 fn switch_to_client_side_filtering(
     client_filtered_contracts: &IndexSet<String>,
     contract_names: &[String],
-    policy: &ClientFilterPolicy,
+    address_threshold: Option<i64>,
+    is_head_fetching: bool,
     dynamic_contracts: &IndexSet<String>,
     address_store: &AddressStore,
     on_notice: &mut dyn FnMut(Notice),
@@ -425,9 +440,9 @@ fn switch_to_client_side_filtering(
     let mut switched = client_filtered_contracts.clone();
     for contract_name in contract_names {
         if !switched.contains(contract_name) {
-            if policy.all_dynamic_contracts && dynamic_contracts.contains(contract_name) {
+            if is_head_fetching && dynamic_contracts.contains(contract_name) {
                 switched.insert(contract_name.clone());
-            } else if let Some(threshold) = policy.address_threshold {
+            } else if let Some(threshold) = address_threshold {
                 let address_count = address_store.contract_count(contract_name.clone());
                 if address_count > threshold {
                     switched.insert(contract_name.clone());
@@ -463,41 +478,51 @@ fn claimed_fetched_block(p: &Partition, known_height: i64) -> i64 {
         })
 }
 
-/// Fold every client-filtered contract's server-side partitions into client-side
-/// fetching without tearing down established state:
-/// - The standing address-free partition (no merge_block) keeps its id, frontier,
-///   in-flight queries and learned density. Only when a newly-switched contract
-///   must be added does its selection change, under a fresh id, so responses
-///   built from the old selection can't advance the frontier past ranges the new
-///   contract wasn't fetched for. The old generation is retired beside it,
-///   keeping the queue those responses belong to.
-/// - Partitions absorbed below the standing partition's claimed block
-///   (single-contract dynamic partitions and config partitions all of whose
-///   contracts are client-filtered, plus any prior backfill) become one bounded
-///   backfill partition covering [their min frontier, that claimed block]:
-///   get_next_query caps its queries at merge_block and handle_query_response
-///   deletes it on arrival. The overlap it re-delivers is deduped when the buffer
-///   merges it, and the re-fetch doubles as history for freshly registered
-///   addresses: events dropped before the address was registered now pass the
-///   address gate.
-/// - A dynamic partition for a contract the standing partition already covers is
-///   left alone: it is a catch-up for addresses registered after that partition
-///   passed them, and OptimizedPartitions::make bounds it against the standing
-///   partition's own claims instead.
-/// - A partition mixing client-filtered and server-side contracts stays,
-///   stripped of the client-filtered contracts' addresses: the address-free
-///   partition covers those logs, so fetching them server-side too would only
-///   produce duplicates. Its frontier bounds the backfill from below so the
-///   stripped contracts lose no range.
+/// Fold partitions into the open-ended ChainWide partition without tearing
+/// down established state. Two kinds of contracts are folded:
+/// - Client-filtered ones (past the address threshold, or every dynamic one at
+///   the head), which ChainWide asks for address-free.
+/// - At the head, the contracts config.yaml lists, which ChainWide asks for by
+///   their addresses in the same query, up to max_addr_in_partition of them.
 ///
-/// Registrations come from the address-free partitions plus `normal_selection`
-/// filtered to client-filtered contracts, so coverage never depends on which
+/// How each partition goes:
+/// - The open-ended ChainWide partition keeps its id, frontier, in-flight
+///   queries and learned density. Only when what it asks for changes does it
+///   take a fresh id, so responses built from the old selection can't advance
+///   the frontier past ranges the new one wasn't fetched for. The old
+///   generation is retired beside it, keeping the queue those responses belong
+///   to.
+/// - Partitions of client-filtered contracts absorbed below ChainWide's claimed
+///   block (single-contract dynamic partitions and config partitions all of
+///   whose contracts are client-filtered, plus any prior bounded ChainWide)
+///   become one bounded ChainWide partition covering [their min frontier, that
+///   claimed block]: get_next_query caps its queries at merge_block and
+///   handle_query_response deletes it on arrival. The overlap it re-delivers is
+///   deduped when the buffer merges it, and the re-fetch doubles as history for
+///   freshly registered addresses: events dropped before the address was
+///   registered now pass the address gate.
+/// - A partition mixing client-filtered and server-side contracts stays,
+///   stripped of the client-filtered contracts' addresses: ChainWide covers
+///   those logs, so fetching them server-side too would only produce
+///   duplicates. Its frontier bounds the backfill from below so the stripped
+///   contracts lose no range.
+/// - A folded config partition behind ChainWide's frontier keeps asking by its
+///   addresses up to that frontier, then goes; ChainWide asks for them from
+///   there on.
+/// - RegistrationCatchUp partitions stay: each is the correctness barrier for
+///   its addresses until it catches up, and OptimizedPartitions::make bounds it.
+///
+/// ChainWide's registrations are the address-free ones it and the absorbed
+/// partitions had, plus `normal_selection`'s for the client-filtered contracts
+/// and for the contracts it asks by address, so coverage never depends on which
 /// partitions happened to be absorbed (a stripped contract may have no
 /// absorbable partition at all).
-fn collapse_client_filtered_contracts(
+fn fold_into_chain_wide(
     partitions: Vec<Partition>,
     client_filtered_contracts: &IndexSet<String>,
+    is_head_fetching: bool,
     normal_selection: &Selection,
+    max_addr_in_partition: i64,
     next_partition_index: &mut i64,
     address_store: &AddressStore,
     // Frontiers of the addresses that were never given a server-side partition
@@ -506,7 +531,7 @@ fn collapse_client_filtered_contracts(
     client_filtered_frontiers: &[i64],
     known_height: i64,
 ) -> Vec<Partition> {
-    if client_filtered_contracts.is_empty() {
+    if client_filtered_contracts.is_empty() && !is_head_fetching {
         return partitions;
     }
     let mut kept: Vec<Partition> = Vec::new();
@@ -514,7 +539,7 @@ fn collapse_client_filtered_contracts(
     let mut backfills: Vec<&Partition> = Vec::new();
     let mut absorbed_partitions: Vec<&Partition> = Vec::new();
     let mut stripped_frontiers: Vec<i64> = Vec::new();
-    let anchored_contracts = optimized_partitions::anchored_contracts(&partitions);
+    let mut foldable_config_partitions: Vec<Partition> = Vec::new();
 
     // Retire a partition in place of removing it: same id and selection, same
     // pending queue, capped at its own frontier so it issues nothing more. It
@@ -525,83 +550,71 @@ fn collapse_client_filtered_contracts(
         ..p.clone()
     };
 
-    let absorb = |p: &Partition, kept: &mut Vec<Partition>| {
-        if is_fetching(p) {
-            kept.push(retire(p));
-        }
-    };
+    let keep_or_fold =
+        |p: Partition, kept: &mut Vec<Partition>, foldable: &mut Vec<Partition>| match p {
+            Partition {
+                role:
+                    PartitionRole::ByAddress {
+                        dynamic_contract: None,
+                    },
+                merge_block: None,
+                ..
+            } if is_head_fetching => foldable.push(p),
+            _ => kept.push(p),
+        };
 
     for p in &partitions {
-        // The block and transaction partitions read no logs, so no client
-        // filtering touches them.
-        if is_own_lane(&p.selection) {
-            kept.push(p.clone());
-        } else if !p.selection.depends_on_addresses && p.merge_block.is_none() && standing.is_none()
-        {
-            standing = Some(p);
-        } else if !p.selection.depends_on_addresses && p.merge_block.is_some() {
-            backfills.push(p);
-
-            // The backfill this call builds covers its remaining range from the
-            // same min frontier, so it is superseded, but not before the response
-            // it is waiting on lands.
-            if is_fetching(p) {
-                kept.push(retire(p));
+        match (&p.role, p.merge_block) {
+            // At its merge block a partition asks for nothing more and only
+            // awaits the responses in flight: what it covered was folded when it
+            // got there.
+            (_, Some(merge_block)) if p.latest_fetched_block >= merge_block => {
+                kept.push(p.clone());
             }
-        } else if !p.selection.depends_on_addresses {
-            absorbed_partitions.push(p);
-            absorb(p, &mut kept);
-        } else {
-            let contract_names = p.addresses.contract_names();
-            let server_side_names: Vec<String> = contract_names
-                .iter()
-                .filter(|c| !client_filtered_contracts.contains(*c))
-                .cloned()
-                .collect();
-            if server_side_names.len() == contract_names.len() {
+            (PartitionRole::BlocksOrTransactions | PartitionRole::RegistrationCatchUp, _) => {
                 kept.push(p.clone());
-            } else if match &p.dynamic_contract {
-                Some(contract_name) => anchored_contracts.contains(contract_name),
-                None => false,
-            } {
-                // A catch-up partition for addresses registered after the
-                // address-free partition already covered their contract. It is
-                // the correctness barrier for those addresses until it catches
-                // up: absorbing it would hand that job back to a guessed ceiling.
-                kept.push(p.clone());
-            } else if server_side_names.is_empty() {
+            }
+            (PartitionRole::ChainWide, None) if standing.is_none() => standing = Some(p),
+            (PartitionRole::ChainWide, Some(_)) => {
+                backfills.push(p);
+
+                // The backfill this call builds covers its remaining range from
+                // the same min frontier, so it is superseded, but not before the
+                // response it is waiting on lands.
+                if is_fetching(p) {
+                    kept.push(retire(p));
+                }
+            }
+            (PartitionRole::ChainWide, None) => {
                 absorbed_partitions.push(p);
-                absorb(p, &mut kept);
-            } else {
-                stripped_frontiers.push(p.latest_fetched_block);
-                kept.push(with_addresses(
-                    p,
-                    p.addresses.filter_by_contracts(server_side_names),
-                ));
+                if is_fetching(p) {
+                    kept.push(retire(p));
+                }
+            }
+            (PartitionRole::ByAddress { .. }, _) => {
+                let contract_names = p.addresses.contract_names();
+                let server_side_names: Vec<String> = contract_names
+                    .iter()
+                    .filter(|c| !client_filtered_contracts.contains(*c))
+                    .cloned()
+                    .collect();
+                if server_side_names.len() == contract_names.len() {
+                    keep_or_fold(p.clone(), &mut kept, &mut foldable_config_partitions);
+                } else if server_side_names.is_empty() {
+                    absorbed_partitions.push(p);
+                    if is_fetching(p) {
+                        kept.push(retire(p));
+                    }
+                } else {
+                    stripped_frontiers.push(p.latest_fetched_block);
+                    keep_or_fold(
+                        with_addresses(p, p.addresses.filter_by_contracts(server_side_names)),
+                        &mut kept,
+                        &mut foldable_config_partitions,
+                    );
+                }
             }
         }
-    }
-
-    let selection_changed = match standing {
-        Some(standing) => {
-            standing
-                .selection
-                .client_filtered_contracts
-                .as_ref()
-                .map_or(0, Vec::len)
-                != client_filtered_contracts.len()
-        }
-        None => true,
-    };
-
-    if absorbed_partitions.is_empty()
-        && stripped_frontiers.is_empty()
-        && client_filtered_frontiers.is_empty()
-        && !selection_changed
-    {
-        // Nothing to fold in and no newly-switched contract: leave the standing
-        // partition (and any in-progress backfill) untouched.
-        return partitions;
     }
 
     let mut min_frontier: Option<i64> = None;
@@ -622,6 +635,76 @@ fn collapse_client_filtered_contracts(
         .iter()
         .for_each(|&b| consider_frontier(b));
 
+    // Where the open-ended ChainWide partition asks from after this call: its
+    // own frontier, or the min frontier it is created at.
+    let chain_wide_frontier = match standing {
+        Some(standing) => Some(standing.latest_fetched_block),
+        None => min_frontier,
+    };
+
+    // The addresses ChainWide asks by: its own, less the contracts now
+    // client-filtered, plus the config partitions folded in whole while they
+    // fit under max_addr_in_partition.
+    let own_addresses = match standing {
+        Some(standing) => standing.addresses.clone(),
+        None => address_store.empty_set(),
+    };
+    let kept_own_addresses = own_addresses.filter_by_contracts(
+        own_addresses
+            .contract_names()
+            .into_iter()
+            .filter(|c| !client_filtered_contracts.contains(c))
+            .collect(),
+    );
+    let mut chain_wide_addresses = kept_own_addresses.clone();
+    let mut folded_config_partition = false;
+    for p in foldable_config_partitions {
+        match chain_wide_frontier {
+            Some(frontier)
+                if chain_wide_addresses.size() + p.addresses.size() <= max_addr_in_partition =>
+            {
+                chain_wide_addresses = chain_wide_addresses.merge(&p.addresses);
+                folded_config_partition = true;
+                if p.latest_fetched_block < frontier {
+                    kept.push(Partition {
+                        merge_block: Some(frontier),
+                        ..p
+                    });
+                } else if is_fetching(&p) {
+                    kept.push(retire(&p));
+                }
+            }
+            _ => kept.push(p),
+        }
+    }
+
+    // Merging dedupes, so a config partition recreated with addresses ChainWide
+    // already asks for (after a rollback) changes nothing.
+    let selection_changed = match standing {
+        Some(standing) => {
+            standing
+                .selection
+                .client_filtered_contracts
+                .as_ref()
+                .map_or(0, Vec::len)
+                != client_filtered_contracts.len()
+                || kept_own_addresses.size() != own_addresses.size()
+                || chain_wide_addresses.size() != kept_own_addresses.size()
+        }
+        None => true,
+    };
+
+    if absorbed_partitions.is_empty()
+        && stripped_frontiers.is_empty()
+        && client_filtered_frontiers.is_empty()
+        && !folded_config_partition
+        && !selection_changed
+    {
+        // Nothing to fold in and nothing ChainWide asks for changed: leave it
+        // (and any in-progress backfill) untouched.
+        return partitions;
+    }
+
     // Keyed like the JS dict it ports, whose integer keys iterate ascending.
     let mut reg_by_index: BTreeMap<u32, EventRegistration> = BTreeMap::new();
     let mut add_regs = |regs: &mut dyn Iterator<Item = &EventRegistration>| {
@@ -629,72 +712,88 @@ fn collapse_client_filtered_contracts(
             reg_by_index.insert(reg.index, reg.clone());
         }
     };
+    let address_free = |p: &Partition| {
+        p.selection
+            .on_event_registrations
+            .iter()
+            .filter(|reg| !reg.depends_on_addresses)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
     if let Some(standing) = standing {
-        add_regs(&mut standing.selection.on_event_registrations.iter());
+        add_regs(&mut address_free(standing).iter());
     }
     for p in &absorbed_partitions {
-        if !p.selection.depends_on_addresses {
-            add_regs(&mut p.selection.on_event_registrations.iter());
+        if p.role == PartitionRole::ChainWide {
+            add_regs(&mut address_free(p).iter());
         }
     }
+    let by_address_contracts = chain_wide_addresses.contract_names();
     add_regs(
         &mut normal_selection
             .on_event_registrations
             .iter()
-            .filter(|reg| client_filtered_contracts.contains(&reg.contract_name)),
+            .filter(|reg| {
+                client_filtered_contracts.contains(&reg.contract_name)
+                    || by_address_contracts.contains(&reg.contract_name)
+            }),
     );
+    let client_filtered_list = (!client_filtered_contracts.is_empty()).then(|| {
+        client_filtered_contracts
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+    });
     let new_selection = Arc::new(make_selection(
         reg_by_index.into_values().collect(),
         Vec::new(),
         Vec::new(),
-        false,
-        Some(client_filtered_contracts.iter().cloned().collect()),
+        client_filtered_list,
     ));
 
-    match standing {
-        None => {
-            // First switch: no standing partition to preserve, so create it at the
-            // min frontier directly: the whole range above is unfetched for the
-            // client-filtered side anyway.
-            match min_frontier {
-                None => kept,
-                Some(min_frontier) => {
-                    let min_range = get_min_query_range(absorbed_partitions.iter().copied());
-                    let id = next_partition_index.to_string();
-                    *next_partition_index += 1;
-                    kept.push(Partition {
-                        id,
-                        latest_fetched_block: min_frontier,
-                        selection: new_selection,
-                        addresses: address_store.empty_set(),
-                        merge_block: None,
-                        dynamic_contract: None,
-                        mut_pending_queries: Vec::new(),
-                        source_range_capacity: min_range,
-                        prev_source_range_capacity: min_range,
-                        event_density: None,
-                        latest_source_range_capacity_update_block: 0,
-                    });
-                    kept
-                }
-            }
+    match (standing, min_frontier) {
+        // Nothing to fold into: no ChainWide partition, and none to create.
+        (None, None) => kept,
+        (None, Some(min_frontier)) => {
+            // First switch: no standing partition to preserve, so create it at
+            // the min frontier directly: the whole range above is unfetched for
+            // the client-filtered side anyway.
+            let min_range = get_min_query_range(absorbed_partitions.iter().copied());
+            let id = next_partition_index.to_string();
+            *next_partition_index += 1;
+            kept.push(Partition {
+                id,
+                role: PartitionRole::ChainWide,
+                latest_fetched_block: min_frontier,
+                selection: new_selection,
+                addresses: chain_wide_addresses,
+                merge_block: None,
+                mut_pending_queries: Vec::new(),
+                source_range_capacity: min_range,
+                prev_source_range_capacity: min_range,
+                event_density: None,
+                latest_source_range_capacity_update_block: 0,
+            });
+            kept
         }
-        Some(standing) => {
+        (Some(standing), _) => {
             let standing_out = if selection_changed {
                 let id = next_partition_index.to_string();
                 *next_partition_index += 1;
 
-                // A response built from the old selection must not advance the new
-                // one's frontier over ranges the newly-switched contract wasn't
-                // fetched for, so the continuing partition takes a fresh id and an
-                // empty queue. The old generation is retired beside it rather than
-                // dropped: it keeps the queue those responses belong to.
+                // A response built from the old selection must not advance the
+                // new one's frontier over ranges the newly-switched contract
+                // wasn't fetched for, so the continuing partition takes a fresh
+                // id and an empty queue. The old generation is retired beside it
+                // rather than dropped: it keeps the queue those responses belong
+                // to.
                 if is_fetching(standing) {
                     kept.push(retire(standing));
                 }
                 Partition {
                     id,
                     selection: new_selection.clone(),
+                    addresses: chain_wide_addresses,
                     mut_pending_queries: Vec::new(),
                     ..standing.clone()
                 }
@@ -712,23 +811,40 @@ fn collapse_client_filtered_contracts(
                     *next_partition_index += 1;
                     kept.push(Partition {
                         id,
+                        role: PartitionRole::ChainWide,
                         latest_fetched_block: min_frontier,
-                        selection: new_selection,
+                        // Only what the absorbed partitions lost: the contracts
+                        // ChainWide asks for by address were never fetched by
+                        // them.
+                        selection: Arc::new(make_selection(
+                            new_selection
+                                .on_event_registrations
+                                .iter()
+                                .filter(|reg| {
+                                    !reg.depends_on_addresses
+                                        || client_filtered_contracts.contains(&reg.contract_name)
+                                })
+                                .cloned()
+                                .collect(),
+                            Vec::new(),
+                            Vec::new(),
+                            new_selection.client_filtered_contracts.clone(),
+                        )),
                         addresses: address_store.empty_set(),
                         merge_block: Some(catch_up_to_block),
-                        dynamic_contract: None,
                         mut_pending_queries: Vec::new(),
-                        // Same query shape as the standing partition, so inherit its
-                        // learned range and density instead of probing from scratch.
+                        // Same query shape as the standing partition, so inherit
+                        // its learned range and density instead of probing from
+                        // scratch.
                         source_range_capacity: standing.source_range_capacity,
                         prev_source_range_capacity: standing.prev_source_range_capacity,
                         event_density: standing.event_density,
                         latest_source_range_capacity_update_block: 0,
                     });
                 }
-                // An absorbed frontier at/above the claimed block needs no backfill:
-                // nothing has fetched past there yet, so the standing partition still
-                // covers it going forward.
+                // An absorbed frontier at/above the claimed block needs no
+                // backfill: nothing has fetched past there yet, so the standing
+                // partition still covers it going forward.
                 _ => {}
             }
             kept
@@ -748,6 +864,7 @@ fn create_partitions(
     address_store: &AddressStore,
     dynamic_contracts: IndexSet<String>,
     client_filtered_contracts: IndexSet<String>,
+    is_head_fetching: bool,
     normal_selection: &Arc<Selection>,
     max_addr_in_partition: i64,
     next_partition_index: i64,
@@ -764,20 +881,32 @@ fn create_partitions(
     let mut non_dynamic_partitions: Vec<Partition> = Vec::new();
     let mut client_filtered_frontiers: Vec<i64> = Vec::new();
 
-    // Contracts an address-free partition already fetches. Their new addresses
-    // need a partition of their own: the address-free partition passed the blocks
-    // they were registered at without them in the store.
+    // Contracts the ChainWide partition already fetches. Their new addresses
+    // need a partition of their own: ChainWide passed the blocks they were
+    // registered at without them in the store.
     let anchored_contracts = optimized_partitions::anchored_contracts(&existing_partitions);
 
     for (contract_name, contract_set) in &registering_sets_by_contract {
         let is_anchored = anchored_contracts.contains(contract_name);
-        // A catch-up partition must go through the dynamic merge logic: that's
-        // what bounds it against its anchor and removes it once it catches up.
-        let is_dynamic = dynamic_contracts.contains(contract_name) || is_anchored;
-        let partitions = if is_dynamic {
-            &mut dynamic_partitions
+        // A catch-up partition must go through the merge logic like a dynamic
+        // one: that's what merges one batch's catch-ups across contracts, bounds
+        // them against ChainWide and removes them once they catch up.
+        let role = if is_anchored {
+            PartitionRole::RegistrationCatchUp
+        } else if dynamic_contracts.contains(contract_name) {
+            PartitionRole::ByAddress {
+                dynamic_contract: Some(contract_name.clone()),
+            }
         } else {
-            &mut non_dynamic_partitions
+            PartitionRole::ByAddress {
+                dynamic_contract: None,
+            }
+        };
+        let partitions = match role {
+            PartitionRole::ByAddress {
+                dynamic_contract: None,
+            } => &mut non_dynamic_partitions,
+            _ => &mut dynamic_partitions,
         };
 
         // A set is ordered by effective_start_block, so its start-block groups are
@@ -786,12 +915,12 @@ fn create_partitions(
 
         if client_filtered_contracts.contains(contract_name) && !is_anchored {
             // The contract is switching to client-side filtering in this very call, so
-            // the collapse below folds everything it has into the address-free
-            // partition anyway. Chunking these addresses by max_addr_in_partition would
-            // only build partitions for it to absorb - hundreds of them for a contract
-            // big enough to be client-filtered in the first place. All the collapse
-            // needs is the earliest block the addresses aren't covered from, which is
-            // the first group's since groups are ascending.
+            // the fold below takes everything it has into the ChainWide partition
+            // anyway. Chunking these addresses by max_addr_in_partition would only
+            // build partitions for it to absorb - hundreds of them for a contract big
+            // enough to be client-filtered in the first place. All the fold needs is
+            // the earliest block the addresses aren't covered from, which is the
+            // first group's since groups are ascending.
             if let Some(group) = groups.first() {
                 client_filtered_frontiers.push((group.start_block - 1).max(progress_block_number));
             }
@@ -824,13 +953,9 @@ fn create_partitions(
                     let p_addresses = contract_set.slice(chunk_offset, Some(take));
                     partitions.push(Partition {
                         id: next_partition_index.to_string(),
+                        role: role.clone(),
                         latest_fetched_block,
                         selection: normal_selection.clone(),
-                        dynamic_contract: if is_dynamic {
-                            Some(contract_name.clone())
-                        } else {
-                            None
-                        },
                         addresses: p_addresses,
                         merge_block: None,
                         mut_pending_queries: Vec::new(),
@@ -906,12 +1031,14 @@ fn create_partitions(
     all_partitions.extend(merged_non_dynamic);
     all_partitions.extend(dynamic_partitions);
 
-    // Final step: concat existing partitions with phase 1+2 result, collapse any
-    // client-filtered contracts into the single address-free partition, and optimize.
-    let all_partitions = collapse_client_filtered_contracts(
+    // Final step: concat existing partitions with phase 1+2 result, fold what
+    // belongs to the ChainWide partition into it, and optimize.
+    let all_partitions = fold_into_chain_wide(
         all_partitions,
         &client_filtered_contracts,
+        is_head_fetching,
         normal_selection,
+        max_addr_in_partition,
         &mut next_partition_index,
         address_store,
         &client_filtered_frontiers,
@@ -1126,7 +1253,8 @@ fn walk_partition_pending<'a>(
                 &p.selection,
                 &p.addresses,
             );
-            chunks_used_this_call += (candidates.len() - before_len) as i64;
+            chunks_used_this_call +=
+                i64::try_from(candidates.len() - before_len).unwrap_or(i64::MAX);
         }
         match pq {
             PendingQuery {
@@ -1335,7 +1463,7 @@ fn accept_candidates(
     // In-flight queries count against the chain's concurrency cap alongside the
     // ones accepted this tick; once the cap is reached no later candidate can be
     // accepted (they're only later in from_block order), so the walk stops.
-    let mut used_concurrency = reservations.len() as i64;
+    let mut used_concurrency = i64::try_from(reservations.len()).unwrap_or(i64::MAX);
     for (_, items_est, maybe_query) in acceptance_stream {
         if !(remaining_budget > 0. && used_concurrency < MAX_CHAIN_CONCURRENCY) {
             break;
@@ -1349,10 +1477,11 @@ fn accept_candidates(
     }
 }
 
-/// Counted in blocks whatever the chain's block time: the chain still fetches
-/// block by block near the head, and an address-free query must never reach back
-/// into a range a partition is still backfilling.
-pub(crate) const HEAD_CLIENT_FILTERING_DISTANCE: i64 = 200;
+/// How many blocks behind the head still count as at the head, whatever the
+/// chain's block time: the chain fetches block by block there, and an
+/// address-free query must never reach back into a range a partition is still
+/// backfilling.
+pub(crate) const HEAD_FETCHING_DISTANCE: i64 = 200;
 
 /// The registrations and settings a chain's fetch state starts from.
 pub(crate) struct MakeParams {
@@ -1426,32 +1555,28 @@ impl FetchState {
                 .partition(|reg| reg.is_fetched);
 
         let mut partitions: Vec<Partition> = Vec::new();
-        let push_address_free_partition = |partitions: &mut Vec<Partition>, selection| {
-            partitions.push(Partition {
-                id: partitions.len().to_string(),
-                latest_fetched_block,
-                selection: Arc::new(selection),
-                addresses: address_store.empty_set(),
-                merge_block: None,
-                dynamic_contract: None,
-                mut_pending_queries: Vec::new(),
-                source_range_capacity: 0,
-                prev_source_range_capacity: 0,
-                event_density: None,
-                latest_source_range_capacity_update_block: 0,
-            });
-        };
+        let push_address_free_partition =
+            |partitions: &mut Vec<Partition>, selection, role: PartitionRole| {
+                partitions.push(Partition {
+                    id: partitions.len().to_string(),
+                    role,
+                    latest_fetched_block,
+                    selection: Arc::new(selection),
+                    addresses: address_store.empty_set(),
+                    merge_block: None,
+                    mut_pending_queries: Vec::new(),
+                    source_range_capacity: 0,
+                    prev_source_range_capacity: 0,
+                    event_density: None,
+                    latest_source_range_capacity_update_block: 0,
+                });
+            };
 
         if !not_depending_on_addresses.is_empty() {
             push_address_free_partition(
                 &mut partitions,
-                make_selection(
-                    not_depending_on_addresses,
-                    Vec::new(),
-                    Vec::new(),
-                    false,
-                    None,
-                ),
+                make_selection(not_depending_on_addresses, Vec::new(), Vec::new(), None),
+                PartitionRole::ChainWide,
             );
         }
 
@@ -1460,13 +1585,8 @@ impl FetchState {
         if !fetched_on_block_registrations.is_empty() {
             push_address_free_partition(
                 &mut partitions,
-                make_selection(
-                    Vec::new(),
-                    fetched_on_block_registrations,
-                    Vec::new(),
-                    false,
-                    None,
-                ),
+                make_selection(Vec::new(), fetched_on_block_registrations, Vec::new(), None),
+                PartitionRole::BlocksOrTransactions,
             );
         }
 
@@ -1475,13 +1595,8 @@ impl FetchState {
         if !on_transaction_registrations.is_empty() {
             push_address_free_partition(
                 &mut partitions,
-                make_selection(
-                    Vec::new(),
-                    Vec::new(),
-                    on_transaction_registrations,
-                    false,
-                    None,
-                ),
+                make_selection(Vec::new(), Vec::new(), on_transaction_registrations, None),
+                PartitionRole::BlocksOrTransactions,
             );
         }
 
@@ -1490,7 +1605,6 @@ impl FetchState {
             normal_registrations,
             Vec::new(),
             Vec::new(),
-            true,
             None,
         ));
 
@@ -1538,11 +1652,6 @@ impl FetchState {
             }
         }
 
-        let client_filter_policy = ClientFilterPolicy {
-            address_threshold: client_filter_address_threshold,
-            all_dynamic_contracts: false,
-        };
-
         // Switch at creation whatever the threshold already covers: a config
         // contract with a large static address list, or a dynamic contract restored
         // from a large persisted set.
@@ -1553,19 +1662,21 @@ impl FetchState {
         let client_filtered_contracts = switch_to_client_side_filtering(
             &IndexSet::new(),
             &registering_contract_names,
-            &client_filter_policy,
+            client_filter_address_threshold,
+            false,
             &dynamic_contracts,
             address_store,
             on_notice,
             is_resumed,
         );
 
-        let next_partition_index = partitions.len() as i64;
+        let next_partition_index = i64::try_from(partitions.len()).unwrap_or(i64::MAX);
         let optimized_partitions = create_partitions(
             registering_sets_by_contract,
             address_store,
             dynamic_contracts,
             client_filtered_contracts,
+            false,
             &normal_selection,
             max_addr_in_partition,
             next_partition_index,
@@ -1596,7 +1707,8 @@ impl FetchState {
             on_block_registrations,
             known_height,
             first_event_block,
-            client_filter_policy,
+            client_filter_address_threshold,
+            is_head_fetching: false,
             contract_register_backlog: Vec::new(),
         })
     }
@@ -1729,8 +1841,8 @@ impl FetchState {
 
         for contract_name in &registering_contract_names {
             // When a new contract name is added as a dynamic contract for the first time (not in dynamic_contracts set):
-            // Walks through existing partitions that have addresses for this contract name
-            // - If partition has ONLY this contract's addresses -> sets dynamic_contract field
+            // Walks through existing ByAddress partitions that have addresses for this contract name
+            // - If partition has ONLY this contract's addresses -> marks it dynamic
             // - If partition has this contract's addresses AND other contracts -> splits them
             // For the sake of merging simplicity we want to make sure that
             // partition has addresses of only one contract
@@ -1742,23 +1854,28 @@ impl FetchState {
                         // Skip partitions which don't have our contract
                         continue;
                     }
-                    // Also filter out partitions which are 100% not mergable
-                    if p.selection.depends_on_addresses && p.merge_block.is_none() {
+                    // Also filter out partitions which are 100% not mergable. The
+                    // ChainWide partition at the head drops the contract's addresses
+                    // itself, once the contract is client-filtered.
+                    if matches!(p.role, PartitionRole::ByAddress { .. }) && p.merge_block.is_none()
+                    {
                         let all_partition_contract_names = p.addresses.contract_names();
                         if all_partition_contract_names.len() == 1 {
-                            p.dynamic_contract = Some(contract_name.clone());
+                            p.role = PartitionRole::ByAddress {
+                                dynamic_contract: Some(contract_name.clone()),
+                            };
                         } else {
                             let is_fetching = !p.mut_pending_queries.is_empty();
                             if is_fetching {
-                                // The partition won't be split and won't get a dynamic_contract field
+                                // The partition won't be split and won't be marked dynamic
                                 // This won't allow to optimize the partitions to the potential max
                                 // Not super critical - at least we won't have a burden of
                                 // splitting a fetching partition and then handing the response
                             } else {
                                 let new_partition_id =
                                     (self.optimized_partitions.next_partition_index
-                                        + new_partitions.len() as i64)
-                                        .to_string();
+                                        + i64::try_from(new_partitions.len()).unwrap_or(i64::MAX))
+                                    .to_string();
 
                                 let rest_names: Vec<String> = all_partition_contract_names
                                     .into_iter()
@@ -1770,9 +1887,11 @@ impl FetchState {
 
                                 new_partitions.push(Partition {
                                     id: new_partition_id,
+                                    role: PartitionRole::ByAddress {
+                                        dynamic_contract: Some(contract_name.clone()),
+                                    },
                                     latest_fetched_block: p.latest_fetched_block,
                                     selection: self.normal_selection.clone(),
-                                    dynamic_contract: Some(contract_name.clone()),
                                     addresses: split_addresses,
                                     merge_block: None,
                                     // Must be a fresh queue: sharing p's (empty) queue
@@ -1793,13 +1912,14 @@ impl FetchState {
             }
         }
 
-        // Collapse in create_partitions folds a switched contract's partitions
-        // into the single address-free partition.
+        // The fold in create_partitions takes a switched contract's partitions
+        // into the ChainWide partition.
         let dynamic_contract_names: Vec<String> = dynamic_contracts.iter().cloned().collect();
         let client_filtered_contracts = switch_to_client_side_filtering(
             &self.optimized_partitions.client_filtered_contracts,
             &dynamic_contract_names,
-            &self.client_filter_policy,
+            self.client_filter_address_threshold,
+            self.is_head_fetching,
             &dynamic_contracts,
             address_store,
             on_notice,
@@ -1824,14 +1944,15 @@ impl FetchState {
             })
             .collect();
 
-        let next_partition_index =
-            self.optimized_partitions.next_partition_index + new_partitions.len() as i64;
+        let next_partition_index = self.optimized_partitions.next_partition_index
+            + i64::try_from(new_partitions.len()).unwrap_or(i64::MAX);
         mut_existing_partitions.extend(new_partitions);
         self.optimized_partitions = create_partitions(
             registering_sets_by_contract,
             address_store,
             dynamic_contracts,
             client_filtered_contracts,
+            self.is_head_fetching,
             &self.normal_selection,
             self.optimized_partitions.max_addr_in_partition,
             next_partition_index,
@@ -1842,17 +1963,17 @@ impl FetchState {
         Ok(())
     }
 
-    /// Every dynamic contract, the ones registered from now on included, is fetched
-    /// address-free and filtered on our side. Its partitions fold into the single
-    /// address-free partition through the same collapse the address threshold uses.
-    pub(crate) fn switch_dynamic_contracts_to_client_side_filtering(
-        &mut self,
-        address_store: &AddressStore,
-    ) {
-        if self.client_filter_policy.all_dynamic_contracts {
+    /// From now on the chain asks about each new block in one query: every
+    /// dynamic contract, the ones registered from now on included, is fetched
+    /// address-free and filtered on our side, and the contracts config.yaml
+    /// lists are asked for by address in the same ChainWide query. Their
+    /// partitions fold into it through the same fold the address threshold
+    /// uses.
+    pub(crate) fn enter_head_fetching(&mut self, address_store: &AddressStore) {
+        if self.is_head_fetching {
             return;
         }
-        self.client_filter_policy.all_dynamic_contracts = true;
+        self.is_head_fetching = true;
         let OptimizedPartitions {
             dynamic_contracts,
             client_filtered_contracts,
@@ -1865,14 +1986,12 @@ impl FetchState {
             .chain(dynamic_contracts.iter())
             .cloned()
             .collect();
-        if switched.len() == client_filtered_contracts.len() {
-            return;
-        }
         self.optimized_partitions = create_partitions(
             Vec::new(),
             address_store,
             dynamic_contracts.clone(),
             switched,
+            true,
             &self.normal_selection,
             *max_addr_in_partition,
             *next_partition_index,
@@ -2058,7 +2177,8 @@ impl FetchState {
         }
 
         // Fresh queries the acceptance pass can still admit this tick.
-        let available_concurrency = MAX_CHAIN_CONCURRENCY - reservations.len() as i64;
+        let available_concurrency =
+            MAX_CHAIN_CONCURRENCY - i64::try_from(reservations.len()).unwrap_or(i64::MAX);
 
         // A zero budget is an admission check: preserve the wait-state scan above,
         // but make every query-generation pass below empty. Caught-up chains also
@@ -2149,7 +2269,7 @@ impl FetchState {
 
         let mut in_range_states: Vec<PartitionFillState<'_>> =
             fill_states.into_iter().filter(is_in_range).collect();
-        let in_range_count = in_range_states.len() as i64;
+        let in_range_count = i64::try_from(in_range_states.len()).unwrap_or(i64::MAX);
         // The acceptance pass admits at most available_concurrency fresh queries, in
         // from_block order, and every kept partition contributes a candidate at its
         // own cursor, so a partition past the first available_concurrency in cursor
@@ -2160,7 +2280,7 @@ impl FetchState {
         // probe keeps its honest per-partition share of the budget.
         if in_range_count > available_concurrency {
             in_range_states.sort_by_key(|fs| fs.cursor);
-            in_range_states.truncate(available_concurrency as usize);
+            in_range_states.truncate(usize::try_from(available_concurrency).unwrap_or(0));
         }
 
         push_forward_candidates(
@@ -2239,8 +2359,14 @@ impl FetchState {
         };
 
         for p in self.optimized_partitions.entities() {
-            if !p.selection.depends_on_addresses {
-                // Wildcard: rollback latest_fetched_block and adjust pending queries
+            if matches!(
+                p.role,
+                PartitionRole::ChainWide | PartitionRole::BlocksOrTransactions
+            ) {
+                // Not tied to registered addresses: rollback latest_fetched_block and
+                // adjust pending queries. A ChainWide partition at the head asks by
+                // address only for the contracts config.yaml lists, which no rollback
+                // removes.
                 let id = next_kept_id.to_string();
                 next_kept_id += 1;
                 kept_partitions.push(Partition {
@@ -2310,6 +2436,7 @@ impl FetchState {
             rolled_back_address_store,
             self.optimized_partitions.dynamic_contracts.clone(),
             self.optimized_partitions.client_filtered_contracts.clone(),
+            self.is_head_fetching,
             &self.normal_selection,
             self.optimized_partitions.max_addr_in_partition,
             next_kept_id,
@@ -2327,15 +2454,29 @@ impl FetchState {
     /// Reset pending queries by removing in-flight queries (ones without fetched_block).
     /// Completed queries (with fetched_block) are kept so rollback can handle them.
     /// Since we can continue fetching partitions with holes, this works correctly.
+    /// A retired partition was kept only for the response now dropped, so the
+    /// partitions are rebuilt the way a landing response rebuilds them, which
+    /// drops it: a chain the rollback leaves untouched is not rebuilt otherwise.
     pub(crate) fn reset_pending_queries(&mut self) {
-        self.optimized_partitions.for_each_mut(|partition| {
-            if !partition.mut_pending_queries.is_empty() {
-                // Keep only completed queries (with fetched_block)
+        let optimized_partitions = &self.optimized_partitions;
+        let partitions = optimized_partitions
+            .ids_in_asc_order
+            .iter()
+            .map(|partition_id| {
+                let mut partition = optimized_partitions.get_unsafe(partition_id).clone();
                 partition
                     .mut_pending_queries
                     .retain(|pq| pq.fetched_block.is_some());
-            }
-        });
+                partition
+            })
+            .collect();
+        self.optimized_partitions = OptimizedPartitions::make(
+            partitions,
+            optimized_partitions.max_addr_in_partition,
+            optimized_partitions.next_partition_index,
+            optimized_partitions.dynamic_contracts.clone(),
+            optimized_partitions.client_filtered_contracts.clone(),
+        );
     }
 
     /// Returns a boolean indicating whether the fetch state is actively indexing
@@ -2372,10 +2513,10 @@ impl FetchState {
             }
     }
 
-    /// Every partition is within `HEAD_CLIENT_FILTERING_DISTANCE` of the fetch target. A
+    /// Every partition is within `HEAD_FETCHING_DISTANCE` of the fetch target. A
     /// chain with no head to follow never is: no known height yet, or an end block it
     /// stops at before the head.
-    pub(crate) fn is_within_head_client_filtering_distance(&self) -> bool {
+    pub(crate) fn is_within_head_fetching_distance(&self) -> bool {
         self.known_height != 0
             && match self.end_block {
                 Some(end_block) => end_block > self.known_height - self.block_lag,
@@ -2383,8 +2524,7 @@ impl FetchState {
             }
             && match self.optimized_partitions.get_latest_fully_fetched_block() {
                 Some(latest_fetched_block) => {
-                    self.head_fetch_target() - latest_fetched_block
-                        <= HEAD_CLIENT_FILTERING_DISTANCE
+                    self.head_fetch_target() - latest_fetched_block <= HEAD_FETCHING_DISTANCE
                 }
                 None => true,
             }

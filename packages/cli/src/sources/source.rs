@@ -122,9 +122,9 @@ pub struct ItemsQuery {
     pub retry: u32,
     pub reorgable_from: Option<u32>,
     pub known_height: u32,
-    /// Whether the partition's queries are built from its own addresses. Read
-    /// by a JavaScript source, which rebuilds the selection it queries.
-    pub depends_on_addresses: Option<bool>,
+    /// The planner's decision that the chain fetches at the head, where each
+    /// request is the cost.
+    pub is_head_fetching: bool,
 }
 
 impl ItemsQuery {
@@ -443,6 +443,7 @@ async fn fetch_items(
                     retry: i64::from(query.retry),
                     reorgable_from: query.reorgable_from.map(u64::from),
                     known_height,
+                    is_head_fetching: query.is_head_fetching,
                 };
                 let (result, page) = client
                     .get_next_page(params, address_set, buffer)

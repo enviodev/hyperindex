@@ -4,6 +4,7 @@ use serde::Serialize;
 use std::fmt::Display;
 
 use super::human_config::ColumnNameFormat;
+use super::numeric::{Precision, Scale};
 use crate::utils::text::Capitalize;
 
 #[derive(Debug, PartialEq, Clone)]
@@ -12,8 +13,8 @@ pub(crate) enum Primitive {
     String,
     Bytes,
     Int32,
-    BigInt { precision: Option<u32> },
-    BigDecimal(Option<(u32, u32)>), // (precision, scale)
+    BigInt { precision: Option<Precision> },
+    BigDecimal(Option<(Precision, Scale)>),
     Number,
     Json,
     Date,

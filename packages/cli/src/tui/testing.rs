@@ -139,14 +139,14 @@ impl Emulator {
                 if let Some(dots) = braille {
                     // Braille and line glyphs as shapes, the way terminals
                     // that draw them themselves show them.
-                    for (dy, bits) in logo::DOTS.iter().enumerate() {
-                        for (dx, bit) in bits.iter().enumerate() {
+                    for (dy, bits) in (0u32..).zip(logo::DOTS.iter()) {
+                        for (dx, bit) in (0u32..).zip(bits.iter()) {
                             if (dots - 0x2800) & bit != 0 {
                                 let _ = writeln!(
                                     shapes,
                                     r#"<circle cx="{}" cy="{}" r="1.4" fill="{fg}"/>"#,
-                                    x + 3 + dx as u32 * 4,
-                                    y + 3 + dy as u32 * 4 + dy as u32 / 2,
+                                    x + 3 + dx * 4,
+                                    y + 3 + dy * 4 + dy / 2,
                                 );
                             }
                         }

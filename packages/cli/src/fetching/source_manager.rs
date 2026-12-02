@@ -26,6 +26,7 @@ use tokio::sync::oneshot;
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
 use crate::clock::{jitter, Clock};
+use crate::js_number::count_to_js;
 use crate::logger::{BoundLogger, Level};
 use crate::sources::data_source::DataSource;
 use crate::sources::failure::SourceFailure;
@@ -35,7 +36,7 @@ use crate::sources::heights::feed::{
 use crate::sources::request_stats::RequestStat;
 use crate::sources::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
 
-use super::fetch_state::HEAD_CLIENT_FILTERING_DISTANCE;
+use super::fetch_state::HEAD_FETCHING_DISTANCE;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Status {
@@ -755,7 +756,7 @@ impl SourceManager {
                 // admitted; here we just execute them.
                 {
                     let mut inner = self.inner();
-                    inner.fetching_partitions_count += queries.len() as u32;
+                    inner.fetching_partitions_count += count_to_js(queries.len());
                     self.track_new_status(&mut inner, Status::Querying);
                 }
                 join_all(queries.into_iter().map(|query| {
@@ -872,8 +873,8 @@ impl SourceManager {
     }
 
     fn on_hold_answered(&self, index: usize, generation: u64, failed_at: Option<f64>, height: u64) {
-        let near_head =
-            self.highest_known_height() as i64 - height as i64 <= HEAD_CLIENT_FILTERING_DISTANCE;
+        let near_head = self.highest_known_height().saturating_sub(height)
+            <= HEAD_FETCHING_DISTANCE.unsigned_abs();
         let failed_at = {
             let mut inner = self.inner();
             let state = &mut inner.states[index];

@@ -434,7 +434,6 @@ let makeInternal = (
         ~onEventRegistrationIndexes,
         ~onBlockRegistrationIndexes,
         ~onTransactionRegistrationIndexes,
-        ~dependsOnAddresses,
         ~clientFilteredContracts,
       ) =>
         FetchState.makeSelection(
@@ -443,7 +442,6 @@ let makeInternal = (
           ~onTransactionRegistrations=onTransactionRegistrationIndexes->Array.map(
             onTransactionRegistrationAt,
           ),
-          ~dependsOnAddresses,
           ~clientFilteredContracts?,
         ),
     ),

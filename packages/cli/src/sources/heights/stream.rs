@@ -274,6 +274,11 @@ async fn drive(
         // making, whatever ended it, so the backoff starts over. The bar rises
         // with the backoff, so an endpoint that always dies at the same age
         // keeps escalating rather than settling into a loop at a fixed delay.
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a non-negative span of milliseconds, far below 2^53"
+        )]
         let served_millis = live_at.map_or(0, |since| (clock.now_ms() - since).max(0.) as u64);
         // Against the schedule, not the jittered wait actually served, which
         // would put a coin flip in the rotated/closed split an operator reads.

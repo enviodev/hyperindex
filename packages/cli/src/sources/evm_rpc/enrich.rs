@@ -784,7 +784,7 @@ mod tests {
             for transaction in transactions {
                 let key = (
                     u64::from(transaction.block_number.unwrap()),
-                    u64::from(transaction.transaction_index.unwrap()) as u32,
+                    u32::try_from(u64::from(transaction.transaction_index.unwrap())).unwrap(),
                 );
                 *self.transactions.lock().unwrap().entry(key).or_default() |= covering;
             }
@@ -1042,7 +1042,7 @@ mod tests {
                 50,
                 index,
                 &hash(0xbb),
-                &hash(0xc0 + index as u8),
+                &hash(0xc0 + u8::try_from(index).unwrap()),
                 SelectedFields {
                     block_mask: 0,
                     tx_mask: mask,

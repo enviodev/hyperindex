@@ -75,6 +75,7 @@ let getItems = async (
       ~toBlock=Some(toBlock),
       ~addressSet,
       ~knownHeight=1000,
+      ~isHeadFetching=false,
       ~partitionId="0",
       ~selection,
       ~retry=0,
@@ -120,7 +121,6 @@ describe("SimulateSource routing", () => {
       ],
     )
     let selection: FetchState.selection = {
-      dependsOnAddresses: true,
       onEventRegistrations: [regA],
       onBlockRegistrations: [],
       onTransactionRegistrations: [],
@@ -156,7 +156,6 @@ describe("SimulateSource routing", () => {
       ~addresses=[contract(~address=addr(0), ~contractName="A", ~registrationBlock=50)],
     )
     let selection: FetchState.selection = {
-      dependsOnAddresses: true,
       onEventRegistrations: [regA],
       onBlockRegistrations: [],
       onTransactionRegistrations: [],
@@ -195,7 +194,6 @@ describe("SimulateSource routing", () => {
       ~store,
       ~addressSet,
       ~selection={
-        dependsOnAddresses: true,
         onEventRegistrations: [regA],
         onBlockRegistrations: [],
         onTransactionRegistrations: [],
@@ -209,7 +207,6 @@ describe("SimulateSource routing", () => {
       ~store,
       ~addressSet,
       ~selection={
-        dependsOnAddresses: true,
         onBlockRegistrations: [],
         onTransactionRegistrations: [],
         onEventRegistrations: [regA],
@@ -245,7 +242,6 @@ describe("SimulateSource routing", () => {
       ],
     )
     let selection: FetchState.selection = {
-      dependsOnAddresses: true,
       onEventRegistrations: [regWildcard],
       onBlockRegistrations: [],
       onTransactionRegistrations: [],
@@ -309,7 +305,6 @@ describe("SimulateSource routing", () => {
       ],
       ~addressSet=TestAddresses.setOf(~store, [addr(0)]),
       ~selection={
-        dependsOnAddresses: true,
         onBlockRegistrations: [],
         onTransactionRegistrations: [],
         onEventRegistrations: [regOpen, regRestricted],
@@ -339,7 +334,6 @@ describe("SimulateSource routing", () => {
       ~store,
       ~addressSet,
       ~selection={
-        dependsOnAddresses: true,
         onBlockRegistrations: [],
         onTransactionRegistrations: [],
         onEventRegistrations: [regFirst],
@@ -350,7 +344,6 @@ describe("SimulateSource routing", () => {
       ~store,
       ~addressSet,
       ~selection={
-        dependsOnAddresses: true,
         onBlockRegistrations: [],
         onTransactionRegistrations: [],
         onEventRegistrations: [regFirst, regSecond],

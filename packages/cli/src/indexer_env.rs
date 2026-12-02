@@ -243,9 +243,7 @@ impl Reader<'_> {
 /// An integer as JavaScript's `+value` reads one: surrounding whitespace,
 /// `5000.0` and `1e3` included.
 fn javascript_integer(value: &str) -> Option<i64> {
-    let number = value.trim().parse::<f64>().ok()?;
-    (number.is_finite() && number.fract() == 0.0 && number.abs() < 2f64.powi(53))
-        .then_some(number as i64)
+    crate::js_number::exact_integer(value.trim().parse::<f64>().ok()?)
 }
 
 pub(crate) fn parse_bool(value: &str) -> Option<bool> {

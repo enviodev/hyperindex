@@ -239,6 +239,10 @@ fn finite(value: f64) -> Option<f64> {
 }
 
 /// `value` as little-endian 64-bit words.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the low word is the value's low 64 bits"
+)]
 fn words(value: u128) -> [u64; 2] {
     [value as u64, (value >> 64) as u64]
 }

@@ -681,7 +681,7 @@ mod tests {
         session
             .render(Some("\x1b[31mERROR\x1b[39m: boom"), &state(), 0., 0, SIZE)
             .unwrap();
-        let row = SIZE.height - 1 - frame().len() as u16 - 1;
+        let row = SIZE.height - 1 - u16::try_from(frame().len()).unwrap() - 1;
         let parser = emulator.parser.lock().unwrap();
         let cell = |col| parser.screen().cell(row, col).unwrap().fgcolor();
         assert_eq!(
@@ -749,7 +749,11 @@ mod tests {
         let hidden = emulator.parser.lock().unwrap().screen().hide_cursor();
         assert_eq!(
             (emulator.lines(), emulator.cursor(), hidden),
-            (with_frame(&[]), (frame().len() as u16, 0), false)
+            (
+                with_frame(&[]),
+                (u16::try_from(frame().len()).unwrap(), 0),
+                false
+            )
         );
     }
 }

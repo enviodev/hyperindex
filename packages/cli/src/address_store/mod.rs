@@ -12,6 +12,7 @@ use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
 
 use crate::chain_buffer::Ecosystem;
+use crate::js_number::u64_to_js;
 use columns::{Entries, Id, KeyIndex};
 
 /// Binary form of an address, the identity the store keys on.
@@ -304,8 +305,11 @@ impl StoreInner {
     }
 
     /// Live ids from `min_id` up that `keep` accepts, in set order.
-    fn sorted_live_ids(&self, min_id: Id, keep: impl Fn(&Entry) -> bool) -> Vec<Id> {
-        let ids = (min_id..self.entries.len() as Id)
+    fn sorted_live_ids(&self, min_id: usize, keep: impl Fn(&Entry) -> bool) -> Vec<Id> {
+        let ids = self
+            .entries
+            .ids()
+            .skip(min_id)
             .filter(|&id| !self.entries.is_dead(id) && keep(&self.entry(id)))
             .collect();
         self.sorted_ids(ids)
@@ -391,6 +395,11 @@ impl StoreInner {
         None
     }
 
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "`with_ecosystem` holds at most u16::MAX contracts, and every caller checks the \
+                  block with `check_registration_block` first"
+    )]
     fn insert(&mut self, key: &[u8], contract_idx: u32, registration_block: i64) -> Id {
         let id = self
             .entries
@@ -523,7 +532,7 @@ impl AddressStore {
     /// becomes the `minId` that selects exactly that batch's additions.
     #[napi]
     pub fn next_id(&self) -> i64 {
-        self.read().entries.len() as i64
+        u64_to_js(self.read().entries.len() as u64)
     }
 
     /// Registers a batch of dynamic registrations, resolving each address
@@ -572,12 +581,10 @@ impl AddressStore {
         checkpoint_block_numbers: Vec<i64>,
     ) -> napi::Result<Vec<DrainedAddress>> {
         let mut store = self.inner.write().unwrap();
-        let checkpoint_by_block: HashMap<i64, u32> = checkpoint_block_numbers
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(idx, &block)| (block, idx as u32))
-            .collect();
+        let mut checkpoint_by_block: HashMap<i64, u32> = HashMap::new();
+        for (idx, &block) in (0u32..).zip(&checkpoint_block_numbers) {
+            checkpoint_by_block.entry(block).or_insert(idx);
+        }
         let mut drained = Vec::new();
         let mut pending = Vec::new();
         for &id in store.unwritten.iter() {
@@ -608,7 +615,7 @@ impl AddressStore {
     /// How many registrations await persistence.
     #[napi]
     pub fn pending_count(&self) -> i64 {
-        self.read().unwritten.len() as i64
+        u64_to_js(self.read().unwritten.len() as u64)
     }
 
     /// An ordered snapshot of one contract's addresses. Empty selections are
@@ -620,7 +627,7 @@ impl AddressStore {
         let ids = match store.contract_idx(&contract_name) {
             None => Vec::new(),
             Some(contract_idx) => {
-                let min_id = options.min_id.unwrap_or(0).clamp(0, i64::from(Id::MAX)) as Id;
+                let min_id = non_negative_usize(options.min_id.unwrap_or(0));
                 let ids = store.sorted_live_ids(min_id, |entry| {
                     entry.contract_idx == contract_idx
                         && options
@@ -723,7 +730,7 @@ impl AddressStore {
         let store = &mut *guard;
         let pending_insert: HashSet<Id> = store.unwritten.iter().copied().collect();
         let mut rolled_back = Vec::new();
-        for id in 0..store.entries.len() as Id {
+        for id in store.entries.ids() {
             if store.entries.is_dead(id) || store.entries.registration_block(id) <= target_block {
                 continue;
             }
@@ -749,7 +756,7 @@ impl AddressStore {
     pub fn dynamic_contract_names(&self) -> Vec<String> {
         let store = self.read();
         let mut seen = vec![false; store.contract_names.len()];
-        for id in 0..store.entries.len() as Id {
+        for id in store.entries.ids() {
             if !store.entries.is_dead(id) && store.entries.registration_block(id) != -1 {
                 seen[store.entries.contract_idx(id) as usize] = true;
             }
@@ -796,14 +803,14 @@ impl AddressStore {
         let mut contract_start_blocks = Vec::with_capacity(contracts.len());
         let mut contract_idx_by_name = HashMap::with_capacity(contracts.len());
         let mut contract_depends_on_addresses = Vec::with_capacity(contracts.len());
-        for contract in contracts {
+        for (contract_idx, contract) in (0..=u16::MAX).zip(contracts) {
             if contract_idx_by_name.contains_key(&contract.name) {
                 return Err(napi::Error::from_reason(format!(
                     "Contract \"{}\" is listed twice in the address store's contract list.",
                     contract.name,
                 )));
             }
-            contract_idx_by_name.insert(contract.name.clone(), contract_names.len() as u32);
+            contract_idx_by_name.insert(contract.name.clone(), u32::from(contract_idx));
             contract_names.push(contract.name);
             contract_start_blocks.push(contract.start_block.unwrap_or(0).max(0));
             contract_depends_on_addresses.push(contract.depends_on_addresses);
@@ -906,14 +913,20 @@ impl AddressStore {
     }
 }
 
+/// A position or count from JavaScript, a negative one read as 0.
+fn non_negative_usize(value: i64) -> usize {
+    usize::try_from(value.max(0)).unwrap_or(usize::MAX)
+}
+
 fn apply_window(ids: &[Id], offset: Option<i64>, limit: Option<i64>) -> Vec<Id> {
-    let start = offset.unwrap_or(0).max(0) as usize;
+    let start = non_negative_usize(offset.unwrap_or(0));
     if start >= ids.len() {
         return Vec::new();
     }
     let end = match limit {
-        Some(limit) if limit <= 0 => start,
-        Some(limit) => start.saturating_add(limit as usize).min(ids.len()),
+        Some(limit) => start
+            .saturating_add(non_negative_usize(limit))
+            .min(ids.len()),
         None => ids.len(),
     };
     ids[start..end].to_vec()
@@ -981,7 +994,7 @@ pub struct AddressSet {
 impl AddressSet {
     #[napi]
     pub fn size(&self) -> i64 {
-        self.ids.len() as i64
+        u64_to_js(self.ids.len() as u64)
     }
 
     /// Whether this set holds the address under `contract_name` and it has
@@ -1166,7 +1179,9 @@ impl AddressSet {
             .iter()
             .filter_map(|name| store.contract_idx(name))
             .map(|contract_idx| {
-                (0..store.entries.len() as Id)
+                store
+                    .entries
+                    .ids()
                     .filter(|&id| {
                         !store.entries.is_dead(id) && store.entries.contract_idx(id) == contract_idx
                     })

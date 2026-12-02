@@ -71,6 +71,7 @@ let runQuery = async (
     ~addressSet=usdcSet,
     ~reorgableFrom=None,
     ~knownHeight=toBlock,
+    ~isHeadFetching=false,
     ~partitionId="0",
     ~selection=LogDecoding.selectionOf(registrationIndexes),
     ~retry=0,

@@ -118,6 +118,11 @@ impl Palette {
 }
 
 /// The xterm 256-colour cube.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a grey step rounds into 0..=24 and a cube level into 0..=5"
+)]
 fn ansi256(r: u8, g: u8, b: u8) -> u8 {
     if r == g && g == b {
         return match r {
@@ -131,6 +136,11 @@ fn ansi256(r: u8, g: u8, b: u8) -> u8 {
 }
 
 /// The closest of the 16 standard colours to a 256-colour code.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "each channel lies in [0, 1], so it rounds to 0 or 1"
+)]
 fn basic(code: u8) -> Color {
     let (r, g, b) = if code >= 232 {
         let level = ((code - 232) as f64 * 10. + 8.) / 255.;
@@ -332,6 +342,11 @@ fn events(chain: &Chain, palette: Palette) -> Spans {
 }
 
 fn bar(chain: &Chain, width: usize, palette: Palette) -> Spans {
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "`fraction` lies in [0, 1], so the cells lie in 0..=width"
+    )]
     let cells = |block: i64| ((fraction(chain, block) * width as f64).round() as usize).min(width);
     let (lit, buffered) = match chain.progress {
         Progress::Synced { .. } => (width, width),

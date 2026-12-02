@@ -186,9 +186,9 @@ describe("RpcSource - field selection end to end", () => {
         ~contractName=registration.eventConfig.contractName,
       ),
       ~knownHeight=100,
+      ~isHeadFetching=false,
       ~partitionId="0",
       ~selection={
-        dependsOnAddresses: true,
         onBlockRegistrations: [],
         onTransactionRegistrations: [],
         onEventRegistrations: [(registration :> Internal.onEventRegistration)],
@@ -720,9 +720,9 @@ describe("RpcSource - getItems on response-too-large", () => {
             ~contractName=eventConfig.eventConfig.contractName,
           ),
           ~knownHeight=1_000_000,
+          ~isHeadFetching=false,
           ~partitionId="0",
           ~selection={
-            dependsOnAddresses: true,
             onBlockRegistrations: [],
             onTransactionRegistrations: [],
             onEventRegistrations: [(eventConfig :> Internal.onEventRegistration)],
@@ -844,9 +844,9 @@ describe("RpcSource - getItems classifies real provider block-range errors", () 
             ~contractName=eventConfig.eventConfig.contractName,
           ),
           ~knownHeight=1_000_000,
+          ~isHeadFetching=false,
           ~partitionId="0",
           ~selection={
-            dependsOnAddresses: true,
             onBlockRegistrations: [],
             onTransactionRegistrations: [],
             onEventRegistrations: [(eventConfig :> Internal.onEventRegistration)],
@@ -967,9 +967,9 @@ describe("RpcSource - builds partition log selections end to end", () => {
         ),
         // Far below the head, where a page's blocks aren't checked one by one.
         ~knownHeight=1_100,
+        ~isHeadFetching=false,
         ~partitionId="selection-e2e",
         ~selection={
-          dependsOnAddresses: true,
           onBlockRegistrations: [],
           onTransactionRegistrations: [],
           onEventRegistrations: selectedRegistrations->Array.map(

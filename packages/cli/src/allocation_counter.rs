@@ -28,15 +28,21 @@ fn is_counted() -> bool {
     COUNTED.try_with(Cell::get).unwrap_or(false)
 }
 
+/// A `Layout` size is at most `isize::MAX`, which fits an i64.
+fn signed_size(size: usize) -> i64 {
+    i64::try_from(size).unwrap_or(i64::MAX)
+}
+
 fn record_allocation(size: usize) {
     ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
     ALLOCATED_BYTES.fetch_add(size as u64, Ordering::Relaxed);
-    let live = LIVE_BYTES.fetch_add(size as i64, Ordering::Relaxed) + size as i64;
+    let signed = signed_size(size);
+    let live = LIVE_BYTES.fetch_add(signed, Ordering::Relaxed) + signed;
     PEAK_LIVE_BYTES.fetch_max(live, Ordering::Relaxed);
 }
 
 fn record_free(size: usize) {
-    LIVE_BYTES.fetch_sub(size as i64, Ordering::Relaxed);
+    LIVE_BYTES.fetch_sub(signed_size(size), Ordering::Relaxed);
 }
 
 unsafe impl GlobalAlloc for CountingAllocator {
@@ -129,6 +135,6 @@ pub(crate) fn totals() -> AllocationTotals {
     AllocationTotals {
         allocations: ALLOCATIONS.load(Ordering::Relaxed),
         allocated_bytes: ALLOCATED_BYTES.load(Ordering::Relaxed),
-        peak_live_bytes: PEAK_LIVE_BYTES.load(Ordering::Relaxed).max(0) as u64,
+        peak_live_bytes: u64::try_from(PEAK_LIVE_BYTES.load(Ordering::Relaxed)).unwrap_or(0),
     }
 }

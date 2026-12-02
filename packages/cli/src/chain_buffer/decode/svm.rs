@@ -70,7 +70,7 @@ pub(crate) fn instruction_items(
             slot: call.slot,
             transaction_index: call.transaction_index,
             path: path.clone(),
-            registration: registration.index as u32,
+            registration: registration.index,
             program_id: call.program_id.to_string(),
             accounts: call.accounts.clone(),
             data: call.data.to_vec(),

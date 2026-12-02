@@ -111,6 +111,10 @@ impl Batch {
             // the batch rather than being reported.
             let Some((level, millis, msg)) = (|| {
                 let level = Level::from_value(u32::from(*cursor.take(1)?.first()?))?;
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "`Date.now()` and `push` write whole milliseconds since 1970"
+                )]
                 let millis = f64::from_le_bytes(cursor.take(8)?.try_into().ok()?) as i64;
                 let msg = cursor.text()?;
                 for _ in 0..*cursor.take(1)?.first()? {
@@ -139,13 +143,20 @@ impl Batch {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |since| since.as_millis() as f64);
         fn push_text(bytes: &mut Vec<u8>, text: &str) {
-            bytes.extend_from_slice(&(text.len() as u32).to_le_bytes());
-            bytes.extend_from_slice(text.as_bytes());
+            let len = u32::try_from(text.len()).unwrap_or(ABSENT - 1);
+            bytes.extend_from_slice(&len.to_le_bytes());
+            bytes.extend_from_slice(&text.as_bytes()[..len as usize]);
         }
-        self.bytes.push(level.value() as u8);
+        let Ok(level) = u8::try_from(level.value()) else {
+            return;
+        };
+        // Later bound fields win, so the outermost are the ones to drop.
+        let bindings = &bindings[bindings.len().saturating_sub(usize::from(u8::MAX))..];
+        self.bytes.push(level);
         self.bytes.extend_from_slice(&millis.to_le_bytes());
         push_text(&mut self.bytes, msg);
-        self.bytes.push(bindings.len() as u8);
+        self.bytes
+            .push(u8::try_from(bindings.len()).unwrap_or(u8::MAX));
         for bindings in bindings {
             push_text(&mut self.bytes, bindings);
         }

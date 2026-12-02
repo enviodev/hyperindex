@@ -167,7 +167,7 @@ describe("FetchState partitions across a rollback", () => {
           toBlock: Unbounded,
           addresses: [staticAddress, address1, address2],
         },
-        {partitionId: "0", fromBlock: 9803, toBlock: Unbounded, addresses: [address3]},
+        {partitionId: "2", fromBlock: 9803, toBlock: Unbounded, addresses: [address3]},
       ])
     },
   )

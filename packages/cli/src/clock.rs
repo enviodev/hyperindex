@@ -80,6 +80,10 @@ pub(crate) struct SystemClock {
 impl SystemClock {
     pub(crate) fn new() -> Self {
         // A fresh hasher key is the standard library's own entropy.
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "any 32 bits of a random key make a seed"
+        )]
         let seed = std::collections::hash_map::RandomState::new()
             .build_hasher()
             .finish() as u32;
@@ -169,7 +173,13 @@ impl ClockHandle {
 /// indexer pointed at one provider loses its stream in the same instant, and
 /// putting them all back on one schedule is how a blip becomes a stampede.
 pub(crate) fn jitter(clock: &dyn Clock, delay: u64) -> u64 {
-    delay / 2 + (clock.random() * (delay / 2) as f64) as u64
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "random() is in [0, 1), so the product lies in [0, delay / 2)"
+    )]
+    let spread = (clock.random() * (delay / 2) as f64) as u64;
+    delay / 2 + spread
 }
 
 /// mulberry32: small, and the same sequence on every platform, so a seed means
@@ -209,6 +219,10 @@ struct State {
     activity: u32,
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "a time in a message, shown in whole milliseconds"
+)]
 fn format_ms(ms: f64) -> String {
     format!("{}ms", ms as i64)
 }
@@ -339,7 +353,7 @@ impl VirtualClock {
     }
 
     pub(crate) fn busy_count(&self) -> u32 {
-        self.busy.load(Ordering::SeqCst) as u32
+        u32::try_from(self.busy.load(Ordering::SeqCst)).unwrap_or(u32::MAX)
     }
 
     pub(crate) fn describe(&self) -> String {
@@ -370,9 +384,13 @@ impl VirtualClock {
         let hint = match state.next_due(f64::INFINITY) {
             Some(position) => {
                 let timer = &state.timers[position];
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "a time in a message, shown in whole milliseconds"
+                )]
+                let wait = (timer.due - state.now).ceil() as i64;
                 format!(
-                    "\n  Nothing the indexer schedules runs until the test advances time: `await indexer.advanceTime({})` fires the next timer ({}).",
-                    (timer.due - state.now).ceil() as i64,
+                    "\n  Nothing the indexer schedules runs until the test advances time: `await indexer.advanceTime({wait})` fires the next timer ({}).",
                     timer.label
                 )
             }

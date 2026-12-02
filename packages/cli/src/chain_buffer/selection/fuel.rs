@@ -83,7 +83,7 @@ pub struct FuelOnEventRegistrationInput {
 }
 
 pub(crate) struct Registration {
-    pub index: i64,
+    pub index: u32,
     pub contract_name: String,
     /// This registration's contract in the chain's address store, resolved once
     /// at construction so the per-receipt gate is an index compare.
@@ -174,14 +174,22 @@ pub(crate) fn parse_registrations(
                 reg.contract_name
             )
         })?;
+        let index = u32::try_from(reg.index).with_context(|| {
+            format!(
+                "Registration index {} for event {} is outside 0 to {}",
+                reg.index,
+                reg.event_name,
+                u32::MAX
+            )
+        })?;
         anyhow::ensure!(
-            parsed.iter().all(|seen| seen.index != reg.index),
+            parsed.iter().all(|seen| seen.index != index),
             "Duplicate registration index {} for event {}",
             reg.index,
             reg.event_name,
         );
         parsed.push(Registration {
-            index: reg.index,
+            index,
             contract_name: reg.contract_name.clone(),
             contract_idx,
             is_wildcard: reg.is_wildcard,
@@ -233,7 +241,7 @@ impl SelectionBuilder {
         Ok(Self {
             registrations: parse_registrations(registrations, store)?
                 .into_iter()
-                .map(|reg| (reg.index, std::sync::Arc::new(reg)))
+                .map(|reg| (i64::from(reg.index), std::sync::Arc::new(reg)))
                 .collect(),
         })
     }
@@ -416,7 +424,7 @@ mod tests {
         rb: Option<u64>,
         emitter: &[u8],
         block: i64,
-    ) -> Vec<i64> {
+    ) -> Vec<u32> {
         let guard = store.handle();
         let guard = guard.read().unwrap();
         regs.iter()

@@ -648,7 +648,7 @@ fn mutated_fixtures_never_panic() {
                 4 => Value::String("\u{1F600}".into()),
                 _ => Value::Array(vec![]),
             };
-            let target = (next(&mut state) % 4000) as i64;
+            let target = i64::try_from(next(&mut state) % 4000).unwrap();
 
             let mut replaced = None;
             replace_nth(

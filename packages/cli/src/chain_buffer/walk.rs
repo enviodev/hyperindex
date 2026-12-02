@@ -266,13 +266,14 @@ impl Walker<'_> {
             .filter(|event| !event.is_block)
             .peekable();
         for row in rows {
-            while let Some(event) = decoded_events.next_if(|event| event.log_index < row.position())
+            while let Some(event) =
+                decoded_events.next_if(|event| event.log_index < u64::from(row.position()))
             {
                 self.push_transactions_through(&mut transactions, event.transaction_index);
                 self.push_decoded(event, contract_register_only);
             }
             if transactions.peek().is_some() {
-                let index = row.u64_at(log_column::TRANSACTION_INDEX).map(|i| i as u32);
+                let index = row.u32_at(log_column::TRANSACTION_INDEX);
                 self.push_transactions_through(&mut transactions, index);
             }
             self.push_row(row, contract_register_only);
@@ -324,7 +325,7 @@ impl Walker<'_> {
         let Some(through) = transaction_index else {
             return;
         };
-        while let Some(row) = transactions.next_if(|row| row.position() <= through as u64) {
+        while let Some(row) = transactions.next_if(|row| row.position() <= through) {
             let shared = self.shared;
             let items = &mut self.items;
             shared.transaction_matcher.for_each_match(
@@ -332,7 +333,7 @@ impl Walker<'_> {
                 |registration| {
                     items.push(Item::Transaction {
                         block_number: row.block_number(),
-                        transaction_index: row.position() as u32,
+                        transaction_index: row.position(),
                         registration: registration.index,
                     })
                 },
@@ -381,8 +382,7 @@ impl Walker<'_> {
             &call,
             &matched,
             |registration| {
-                !contract_register_only
-                    || self.shared.has_contract_register(registration.index as u32)
+                !contract_register_only || self.shared.has_contract_register(registration.index)
             },
             &mut self.items,
         );
@@ -426,7 +426,7 @@ impl Walker<'_> {
             return;
         };
         let data = row.bytes_at(log_column::DATA).unwrap_or(&[]);
-        let transaction_index = row.u64_at(log_column::TRANSACTION_INDEX).unwrap_or(0) as u32;
+        let transaction_index = row.u32_at(log_column::TRANSACTION_INDEX).unwrap_or(0);
         let store = evm.matcher.read_store();
         let mut src_address = None;
         evm.matcher.for_each_match(&log, &store, |registration| {
@@ -441,7 +441,7 @@ impl Walker<'_> {
                 .clone();
             self.items.push(Item::EvmLog {
                 block_number: log.block_number,
-                log_index: row.position(),
+                log_index: u64::from(row.position()),
                 transaction_index,
                 registration: registration.index,
                 src_address,

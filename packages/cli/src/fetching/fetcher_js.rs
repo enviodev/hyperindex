@@ -17,6 +17,7 @@ use super::source_manager_js::SourceManagerHandle;
 use crate::address_store::{AddressRegistration, AddressStore, RolledBackAddress};
 use crate::chain_buffer::ChainBuffer;
 use crate::clock::ClockHandle;
+use crate::js_number::count_to_js;
 use crate::js_thread::{run_woken, JsThread};
 use crate::logger::Logger;
 
@@ -56,7 +57,6 @@ impl ChainFetchHandle {
     /// stored `addresses` into `address_store`; what it notices on the way
     /// goes to `on_notice`.
     #[napi(factory)]
-    #[allow(clippy::too_many_arguments, reason = "napi factory arguments")]
     pub fn make(
         params: ChainFetchParams,
         fetch_state: FetchStateParams,
@@ -143,10 +143,9 @@ impl ChainFetchHandle {
         self.chain.fetch_state().buffer_block_number()
     }
 
-    /// The furthest any partition has fetched.
     #[napi]
     pub fn partitions_count(&self) -> u32 {
-        self.chain.fetch_state().partitions_count() as u32
+        count_to_js(self.chain.fetch_state().partitions_count())
     }
 
     #[napi]

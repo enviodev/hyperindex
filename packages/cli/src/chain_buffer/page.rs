@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use napi_derive::napi;
 
 use super::to_napi;
+use crate::js_number::u64_to_js;
 
 use super::decoded::{DecodedEvent, DecodedEventInput, DecodedEvents};
 use super::merge::{first_hash_mismatch, HashMismatch};
@@ -195,13 +196,13 @@ impl Page {
                 .map(|hash| ecosystem.parse_hash(hash))
                 .transpose()
                 .map_err(to_napi)?;
+            let timestamp = block
+                .block_timestamp
+                .map(u64::try_from)
+                .transpose()
+                .map_err(|_| napi::Error::from_reason("block timestamp can't be negative"))?;
             let mut builder = data.blocks.builder();
-            ecosystem.push_observed_block(
-                &mut builder,
-                number,
-                hash.as_deref(),
-                block.block_timestamp.map(|time| time as u64),
-            );
+            ecosystem.push_observed_block(&mut builder, number, hash.as_deref(), timestamp);
             data.add_blocks(builder.finish());
         }
         for input in decoded_events.unwrap_or_default() {
@@ -263,7 +264,7 @@ impl Page {
             .lock()
             .unwrap()
             .first_row_block_number()
-            .map(|block| block as i64)
+            .map(u64_to_js)
     }
 
     /// Moves another page's rows into this one.

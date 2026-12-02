@@ -13,6 +13,7 @@ use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
 use crate::ecosystems::evm::format::{
     encode_address, map_i64, AccessList as AccessListItem, Authorization as AuthorizationItem,
 };
+use crate::js_number::u64_to_js;
 
 pub(crate) mod log_column {
     pub(crate) const TRANSACTION_INDEX: usize = 0;
@@ -67,7 +68,7 @@ impl<'a> LogView<'a> {
 pub(crate) struct LogRow<'a> {
     pub(crate) block_number: u64,
     pub(crate) log_index: Option<u64>,
-    pub(crate) transaction_index: u64,
+    pub(crate) transaction_index: u32,
     pub(crate) address: &'a [u8],
     pub(crate) topics: [Option<&'a [u8]>; 4],
     pub(crate) data: &'a [u8],
@@ -81,7 +82,10 @@ pub(crate) fn push_log_row(builder: &mut ChunkBuilder, log: &LogRow) -> Result<(
         "log.logIndex {log_index} is past what the buffer keys hold"
     );
     builder.push_row(make_key(log.block_number, log_index), 0, 0);
-    builder.set_u64(log_column::TRANSACTION_INDEX, log.transaction_index);
+    builder.set_u64(
+        log_column::TRANSACTION_INDEX,
+        u64::from(log.transaction_index),
+    );
     builder.set_bytes(log_column::ADDRESS, log.address);
     for (position, topic) in log.topics.iter().enumerate() {
         builder.set_optional_bytes(log_column::TOPIC0 + position, *topic);
@@ -304,7 +308,7 @@ fn block_column(
             numbers
                 .iter()
                 .zip(masks)
-                .map(|(number, mask)| (mask & bit != 0).then_some(*number as i64))
+                .map(|(number, mask)| (mask & bit != 0).then_some(u64_to_js(*number)))
                 .collect(),
         ),
         Timestamp => Column::I64(cells(rows, masks, bit, |row| {
@@ -544,7 +548,7 @@ fn transaction_column(
             Ok(row.bytes_at(column).map(hex_quantity))
         })?),
         Status | Type => Column::I64(cells(rows, masks, bit, |row| {
-            Ok(row.u64_at(column).map(|v| v as i64))
+            Ok(row.u64_at(column).map(u64_to_js))
         })?),
         BlobVersionedHashes => Column::StrVec(cells(rows, masks, bit, |row| {
             Ok(row

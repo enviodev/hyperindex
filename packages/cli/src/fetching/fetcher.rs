@@ -15,6 +15,7 @@ use super::chain::ChainFetch;
 use super::fetch_state::{NextQuery, Query};
 use super::source_manager::{Action, BlockRangeFetchResponse, Fatal};
 use crate::clock::Task;
+use crate::js_number::u64_to_js;
 use crate::logger::Level;
 
 /// How far past the alignment anchor's frontier progress a follower may
@@ -369,7 +370,7 @@ impl Fetcher {
                     }
                 },
                 |known_height| {
-                    self.finish_waiting_for_new_block(&chain, known_height as i64, state_id)
+                    self.finish_waiting_for_new_block(&chain, u64_to_js(known_height), state_id)
                 },
             )
             .await;
@@ -396,7 +397,7 @@ impl Fetcher {
                 |to_block, retry| {
                     chain.items_query(
                         &query,
-                        to_block.map(|to_block| to_block as i64),
+                        to_block.map(u64_to_js),
                         retry,
                         reorgable_from,
                         known_height,
@@ -442,8 +443,8 @@ impl Fetcher {
         } else {
             None
         };
-        let latest_fetched_block_number = response.latest_fetched_block_number as i64;
-        let known_height = response.known_height as i64;
+        let latest_fetched_block_number = u64_to_js(response.latest_fetched_block_number);
+        let known_height = u64_to_js(response.known_height);
         let merged = chain.merge_page(&response);
 
         chain.record_block_range_fetch(

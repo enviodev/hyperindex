@@ -13,10 +13,6 @@ type selection = {
   // just the number is generated locally and never reaches a source.
   onBlockRegistrations: array<Internal.onBlockRegistration>,
   onTransactionRegistrations: array<Internal.onTransactionRegistration>,
-  // Whether the partition's queries are built from its own address list
-  // (server-side address filtering). This is the *partition* property; not to
-  // be confused with the per-registration `Internal.onEventRegistration.dependsOnAddresses`.
-  dependsOnAddresses: bool,
   // Contract names this query fetches address-free even though their
   // registrations depend on addresses. The source passes these to the client so
   // their log selections carry no server-side address filter; the client then
@@ -54,13 +50,11 @@ let makeSelection = (
   ~onEventRegistrations: array<Internal.onEventRegistration>,
   ~onBlockRegistrations: array<Internal.onBlockRegistration>=[],
   ~onTransactionRegistrations: array<Internal.onTransactionRegistration>=[],
-  ~dependsOnAddresses,
   ~clientFilteredContracts=?,
 ) => {
   onEventRegistrations,
   onBlockRegistrations,
   onTransactionRegistrations,
-  dependsOnAddresses,
   ?clientFilteredContracts,
   startBlock: ?deriveSelectionStartBlock(
     Array.concat(

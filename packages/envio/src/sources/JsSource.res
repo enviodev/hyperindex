@@ -16,7 +16,7 @@ type itemsQuery = {
   retry: int,
   reorgableFrom?: int,
   knownHeight: int,
-  dependsOnAddresses?: bool,
+  isHeadFetching: bool,
 }
 
 // Every kind arrives as an object, so `OnReorg` carries a payload ReScript
@@ -75,7 +75,6 @@ type resolveSelection = (
   ~onEventRegistrationIndexes: array<int>,
   ~onBlockRegistrationIndexes: array<int>,
   ~onTransactionRegistrationIndexes: array<int>,
-  ~dependsOnAddresses: bool,
   ~clientFilteredContracts: option<array<string>>,
 ) => FetchState.selection
 
@@ -83,7 +82,6 @@ let unresolvable: resolveSelection = (
   ~onEventRegistrationIndexes as _,
   ~onBlockRegistrationIndexes as _,
   ~onTransactionRegistrationIndexes as _,
-  ~dependsOnAddresses as _,
   ~clientFilteredContracts as _,
 ) => JsError.throwWithMessage("This source answers heights only, not items.")
 
@@ -123,12 +121,12 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
         ~addressSet,
         ~reorgableFrom=query.reorgableFrom,
         ~knownHeight=query.knownHeight,
+        ~isHeadFetching=query.isHeadFetching,
         ~partitionId=query.partitionId,
         ~selection=resolveSelection(
           ~onEventRegistrationIndexes=query.onEventRegistrationIndexes,
           ~onBlockRegistrationIndexes=query.onBlockRegistrationIndexes,
           ~onTransactionRegistrationIndexes=query.onTransactionRegistrationIndexes,
-          ~dependsOnAddresses=query.dependsOnAddresses->Option.getOr(false),
           ~clientFilteredContracts=query.clientFilteredContracts,
         ),
         ~retry=query.retry,

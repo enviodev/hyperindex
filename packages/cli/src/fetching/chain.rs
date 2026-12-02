@@ -13,6 +13,7 @@ use super::fetch_state::{float_to_int, make_selection, FetchState, NextQuery, Qu
 use super::source_manager::{BlockRangeFetchResponse, SourceManager};
 use crate::address_store::AddressStore;
 use crate::chain_buffer::{ChainBuffer, MergedPage};
+use crate::js_number::u64_to_js;
 use crate::logger::{BoundLogger, Level};
 use crate::sources::source::ItemsQuery;
 
@@ -360,15 +361,13 @@ impl ChainFetch {
             .then(|| 0.max(self.known_height() - self.config.max_reorg_depth))
     }
 
-    /// Near the head: each new block in as few queries as possible, of a shape
-    /// that stays the same while contracts keep being registered. Judged only
-    /// when the chain learns a newer head.
-    fn switch_dynamic_contracts_to_client_side_filtering_near_head(&self) {
+    /// Once every partition has come close enough, the chain fetches at the
+    /// head for the rest of the run (see `FetchState::enter_head_fetching`).
+    /// Judged only when the chain learns a newer head.
+    fn enter_head_fetching_near_head(&self) {
         let mut fetch_state = self.fetch_state();
-        if !fetch_state.client_filter_policy.all_dynamic_contracts
-            && fetch_state.is_within_head_client_filtering_distance()
-        {
-            fetch_state.switch_dynamic_contracts_to_client_side_filtering(&self.address_store);
+        if !fetch_state.is_head_fetching && fetch_state.is_within_head_fetching_distance() {
+            fetch_state.enter_head_fetching(&self.address_store);
             if self.config.has_contract_register {
                 let contract_names: Vec<String> = fetch_state
                     .optimized_partitions
@@ -378,8 +377,9 @@ impl ChainFetch {
                     .collect();
                 self.logger.log(
                     Level::TRACE,
-                    "Near the head: dynamic contracts are fetched without their addresses for \
-                     the rest of the run, and filtered on our side.",
+                    "Near the head: each new block is fetched in one query for the rest of the \
+                     run. Dynamic contracts are fetched without their addresses and filtered on \
+                     our side.",
                     &json!({ "contractNames": contract_names }),
                 );
             }
@@ -434,7 +434,7 @@ impl ChainFetch {
             state.pending_budget = 0f64.max(state.pending_budget - query.items_est as f64);
         }
         if knows_newer_head {
-            self.switch_dynamic_contracts_to_client_side_filtering_near_head();
+            self.enter_head_fetching_near_head();
         }
         Ok(())
     }
@@ -482,7 +482,7 @@ impl ChainFetch {
             registering_block_numbers,
         } = self.chain_buffer.merge_page(
             &response.page,
-            0.max(response.known_height as i64 - self.config.max_reorg_depth),
+            0.max(u64_to_js(response.known_height) - self.config.max_reorg_depth),
             !self.config.should_rollback_on_reorg,
         );
         MergeResult {
@@ -496,11 +496,11 @@ impl ChainFetch {
         }
     }
 
-    /// A chain waiting at its head goes address-free before querying the new
+    /// A chain waiting at its head enters head fetching before querying the new
     /// block.
     pub(crate) fn update_known_height(&self, known_height: i64) {
         self.fetch_state().update_known_height(known_height);
-        self.switch_dynamic_contracts_to_client_side_filtering_near_head();
+        self.enter_head_fetching_near_head();
     }
 
     /// In auto-exit mode, pin the end block to the earliest observed event
@@ -546,7 +546,7 @@ impl ChainFetch {
             retry,
             reorgable_from: reorgable_from.map(block_u32),
             known_height: block_u32(known_height),
-            depends_on_addresses: Some(selection.depends_on_addresses),
+            is_head_fetching: self.fetch_state().is_head_fetching,
         }
     }
 }
@@ -589,7 +589,6 @@ pub(crate) fn narrow_selection_to_range(
         in_range,
         selection.on_block_registrations.clone(),
         selection.on_transaction_registrations.clone(),
-        selection.depends_on_addresses,
         selection.client_filtered_contracts.clone(),
     ))
 }
