@@ -167,7 +167,7 @@ impl SourceManagerHandle {
         self.manager.enable_streams();
     }
 
-    /// Closes every source's height stream.
+    /// Closes every source's height stream and asks nothing more of them.
     #[napi]
     pub fn stop(&self) {
         self.manager.stop();

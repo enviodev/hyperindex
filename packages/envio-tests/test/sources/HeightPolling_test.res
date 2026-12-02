@@ -205,6 +205,9 @@ describe("Polling behind a stream", () => {
       polled.setAutoHeight(102)
       await indexer.advanceTime(10)
       await polled->answerQuery(~fromBlock=102, ~toBlock=102)
+      // The next wait's first poll included: the height feed's work settles
+      // first.
+      await indexer.advanceTime(0)
       await polled.expectNewHeightCallsAtLeast(1)
       // The answer ended the wait, and with it the distrusted stream's polling.
       await streamed.expectNewHeightCalls(0)

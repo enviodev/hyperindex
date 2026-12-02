@@ -691,6 +691,7 @@ impl SourceManager {
     pub(crate) fn stop(&self) {
         for managed in &self.sources {
             managed.feed.stop();
+            managed.source.stop();
         }
     }
 

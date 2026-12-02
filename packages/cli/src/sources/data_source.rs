@@ -23,6 +23,8 @@ pub(crate) trait DataSource: Send + Sync {
     fn can_read_block_hashes(&self) -> bool;
     /// Local state may point at an orphaned chain: forget what was cached.
     fn on_reorg(&self);
+    /// The indexer stopped: nothing more is asked of the source.
+    fn stop(&self) {}
     fn get_items(
         &self,
         query: ItemsQuery,

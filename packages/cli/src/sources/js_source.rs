@@ -6,7 +6,7 @@
 //! call's id. A production source never comes through here.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
@@ -76,6 +76,9 @@ struct Inner {
     next_call: AtomicU32,
     /// The open stream's sink, while one is open.
     stream: Mutex<Option<Arc<dyn StreamSink>>>,
+    /// Its indexer stopped: a call still on its way is dropped, so it can't
+    /// reach a source the next run asks of.
+    stopped: Arc<AtomicBool>,
 }
 
 impl Inner {
@@ -88,8 +91,13 @@ impl Inner {
             call,
             SourceCall::GetHeight { .. } | SourceCall::SetStream { .. }
         );
+        let is_closing = matches!(call, SourceCall::SetStream { enabled: false });
+        let stopped = self.stopped.clone();
         let dispatch = self.dispatch.clone();
         let delivery: Delivery = Box::new(move |env| {
+            if stopped.load(Ordering::SeqCst) && !is_closing {
+                return;
+            }
             if let Ok(dispatch) = dispatch.borrow_back(env) {
                 // A throw stays pending on the JavaScript call this runs in.
                 let _ = dispatch.call(call);
@@ -143,6 +151,7 @@ impl JsSource {
                 pending: Mutex::new(HashMap::new()),
                 next_call: AtomicU32::new(0),
                 stream: Mutex::new(None),
+                stopped: Arc::default(),
             }),
         })
     }
@@ -314,6 +323,10 @@ impl DataSource for JsSource {
 
     fn on_reorg(&self) {
         self.inner.send(SourceCall::OnReorg);
+    }
+
+    fn stop(&self) {
+        self.inner.stopped.store(true, Ordering::SeqCst);
     }
 
     fn get_items(

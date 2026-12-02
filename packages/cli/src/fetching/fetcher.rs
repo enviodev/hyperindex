@@ -116,8 +116,13 @@ impl Fetcher {
         self.run().resolving_reorg = resolving_reorg;
     }
 
+    /// Stops fetching, and the chains' sources with it: their height streams
+    /// close, and nothing more is asked of them.
     pub(crate) fn stop(&self) {
         self.run().stopped = true;
+        for chain in &self.chains {
+            chain.source_manager.stop();
+        }
     }
 
     /// Invalidate in-flight fetches and waiters, dropping the pending queries
