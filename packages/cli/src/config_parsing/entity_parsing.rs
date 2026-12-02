@@ -1,5 +1,6 @@
 use super::{
     field_types::{Field as PGField, Primitive as PGPrimitive},
+    numeric::{Precision, Scale},
     validation::{check_names_from_schema_for_reserved_words, is_valid_postgres_db_name},
 };
 use crate::{
@@ -2147,16 +2148,17 @@ fn non_negative_int32(value: i64) -> Option<u32> {
         .and_then(|value| u32::try_from(value).ok())
 }
 
-fn get_positive_integer(arg_value: &Value<String>) -> anyhow::Result<u32> {
+fn directive_integer(argument: &str, arg_value: &Value<String>) -> anyhow::Result<i64> {
     match arg_value {
-        Value::Int(i) => {
-            let val = i.as_i64().context("Failed to convert value to i64")?;
-            non_negative_int32(val).ok_or_else(|| {
-                anyhow!("Value must be an integer from 0 to {}, got {val}", i32::MAX)
-            })
-        }
-        _ => Err(anyhow!("Value must be an integer")),
+        Value::Int(i) => i.as_i64(),
+        _ => None,
     }
+    .with_context(|| {
+        format!(
+            "`@config` {argument} must be an integer, got {arg_value}. Write it as a \
+             whole number without quotes."
+        )
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -2269,34 +2271,28 @@ impl Field {
                             field.name
                         ));
                     }
-                    let precision = get_positive_integer(arg_value).context(format!(
-                        "Parsing precision.digits directive on BigInt field with field name {}",
-                        field.name
-                    ))?;
-                    pg_type_modifications.big_int_precision = Some(precision);
+                    pg_type_modifications.big_int_precision = Some(Precision::from_directive(
+                        directive_integer("precision", arg_value)?,
+                    )?);
                 }
                 GqlScalar::BigDecimal(_) => {
                     // Process precision and scale for BigDecimal
-                    let mut precision: Option<u32> = None;
-                    let mut scale: Option<u32> = None;
+                    let mut precision: Option<Precision> = None;
+                    let mut scale: Option<Scale> = None;
                     let mut unknown_params = Vec::new();
 
                     for (arg_name, arg_value) in &config_directive.arguments {
                         match arg_name.as_str() {
                             "precision" => {
-                                precision =
-                                    Some(get_positive_integer(arg_value).context(format!(
-                                        "Parsing numeric.precision directive on BigDecimal with \
-                                         field name {}",
-                                        field.name
-                                    ))?);
+                                precision = Some(Precision::from_directive(directive_integer(
+                                    "precision",
+                                    arg_value,
+                                )?)?);
                             }
                             "scale" => {
-                                scale = Some(get_positive_integer(arg_value).context(format!(
-                                    "Parsing numeric.scale directive on BigDecimal with field \
-                                     name {}",
-                                    field.name
-                                ))?);
+                                scale = Some(Scale::from_directive(directive_integer(
+                                    "scale", arg_value,
+                                )?)?);
                             }
                             unknown_param => {
                                 unknown_params.push(unknown_param);
@@ -2837,8 +2833,8 @@ impl Serialize for UserDefinedFieldType {
 
 #[derive(Default)]
 pub(crate) struct PgTypeModifications {
-    pub big_int_precision: Option<u32>,
-    pub big_decimal_precision_scale: Option<(u32, u32)>,
+    pub big_int_precision: Option<Precision>,
+    pub big_decimal_precision_scale: Option<(Precision, Scale)>,
 }
 
 pub(crate) struct FieldTypeParams {
@@ -3001,9 +2997,9 @@ pub(crate) enum GqlScalar {
     #[subenum(BuiltInGqlScalar)]
     Boolean,
     #[subenum(AdditionalGqlScalar)]
-    BigInt(Option<u32>), // Optional argument, max digits (base 10) this number can have.
+    BigInt(Option<Precision>),
     #[subenum(AdditionalGqlScalar)]
-    BigDecimal(Option<(u32, u32)>),
+    BigDecimal(Option<(Precision, Scale)>),
     #[subenum(AdditionalGqlScalar)]
     Timestamp,
     #[subenum(AdditionalGqlScalar)]
@@ -3848,9 +3844,12 @@ type post { id: ID! }
                             (GqlScalar::BigInt(Some(precision)), "BigInt") => {
                                 if let Some(expected_precision) = expected_precision {
                                     assert_eq!(
-                                        *precision, expected_precision,
+                                        precision.get(),
+                                        expected_precision,
                                         "Field '{}' has precision {}, expected {}",
-                                        field.name, precision, expected_precision
+                                        field.name,
+                                        precision,
+                                        expected_precision
                                     );
                                 } else {
                                     panic!("Expected precision for BigInt field '{}'", field.name);
@@ -3861,7 +3860,7 @@ type post { id: ID! }
                                     (expected_precision, expected_scale)
                                 {
                                     assert_eq!(
-                                        (*precision, *scale),
+                                        (precision.get(), scale.get()),
                                         (expected_precision, expected_scale),
                                         "Field '{}' has precision {}, scale {}, expected \
                                          precision {}, scale {}",

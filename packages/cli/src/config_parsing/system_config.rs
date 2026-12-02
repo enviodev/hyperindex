@@ -15,6 +15,7 @@ use super::{
         svm, BytesType, HumanConfig,
     },
     hypersync_endpoints,
+    numeric::Precision,
     validation::{self, validate_names_valid_rescript},
 };
 use crate::address_store::normalize_evm_address;
@@ -684,9 +685,11 @@ pub(crate) fn validate_clickhouse_sorting_key_scalars(
 ) -> anyhow::Result<()> {
     let clickhouse_default = storage.clickhouse.is_some_and(|b| b.entity_default);
     let stored_as_string = |scalar: &GqlScalar| match scalar {
-        GqlScalar::BigInt(precision) => ch_type::stored_as_string(*precision, 0),
+        GqlScalar::BigInt(precision) => ch_type::stored_as_string(precision.map(Precision::get), 0),
         GqlScalar::BigDecimal(config) => match config {
-            Some((precision, scale)) => ch_type::stored_as_string(Some(*precision), *scale),
+            Some((precision, scale)) => {
+                ch_type::stored_as_string(Some(precision.get()), scale.get())
+            }
             None => true,
         },
         _ => false,
