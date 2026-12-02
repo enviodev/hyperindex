@@ -60,23 +60,15 @@ let toClock = (clock: t): Clock.t => {
     clock.events = clock.events + 1
     if millis <= 0 {
       // No time passes, only a turn of the event loop, so there is nothing for
-      // a test to advance: waiting on it would be noise in every retry, and a
-      // line on the timeline would be noise in every processing burst. The turn
-      // also takes in the Rust work on this clock: a source's height answer
-      // still reaches the fetch loop through a Rust task, and a turn that ran
-      // ahead of it would see a state no real run orders.
+      // a test to advance: waiting on it would be noise in every retry.
       clock.nextTurn = clock.nextTurn - 1
       let id = clock.nextTurn
-      let rec turn = () => clock.turns->Map.set(id, setTimeout(() =>
-            if clock.native->Native.busy > 0 {
-              turn()
-            } else {
-              clock.turns->Map.delete(id)->ignore
-              clock.events = clock.events + 1
-              callback()
-            }
-          , 0))
-      turn()
+      clock.turns->Map.set(id, setTimeout(() => {
+          clock.turns->Map.delete(id)->ignore
+          clock.events = clock.events + 1
+          clock.native->Native.note(`ran ${label} with no delay`)
+          callback()
+        }, 0))
       id->(Utils.magic: int => Clock.timer)
     } else {
       let id = clock.native->Native.arm(label, millis->Int.toFloat)

@@ -176,9 +176,6 @@ describe("FetchState next query order", () => {
       await sync.expectNewHeightCalls(1)
       let atHead = sync->pendingShapes(~indexer)
 
-      // Caught up: the indexes build in real time, and the switch to realtime
-      // after them drops what is in flight. Let it land before the new head.
-      await indexer.waitUntilIdle()
       sync.resolveGetHeightOrThrow(20)
       await sync.expectItemsQueries([
         {partitionId: "0", reply: LeavePending},

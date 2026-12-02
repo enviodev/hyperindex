@@ -77,9 +77,6 @@ type rec t = {
   // A contractRegister run is in flight: its handlers run off the clock, and
   // the registrations it makes reach fetching only once it ends.
   isRegisteringContracts: unit => bool,
-  // Rust work on the run's virtual clock is runnable, or a call it queued to
-  // JavaScript hasn't run. Never on real time.
-  isClockBusy: unit => bool,
   // Whether the chain indexes the address for the contract at the block: the
   // gate a real source applies to every item it matches.
   isIndexedAt: (~chainId: int, Address.t, ~contractName: string, ~blockNumber: int) => bool,
@@ -733,7 +730,6 @@ let run = async (
       },
       waitUntilIdle,
       isRegisteringContracts: () => state->IndexerState.isRegisteringContracts,
-      isClockBusy: () => clock->Option.mapOr(false, VirtualClock.isBusy),
       isIndexedAt: (~chainId, address, ~contractName, ~blockNumber) =>
         state
         ->IndexerState.getChainState(~chainId=chainId->ChainId.fromInt)

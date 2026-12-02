@@ -3,8 +3,7 @@
 //! sets, and one `Fetcher`, which runs the loop and tells ReScript what it
 //! sets off through one `dispatch` function.
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use napi::bindgen_prelude::Function;
 use napi::Env;
@@ -218,33 +217,33 @@ impl FetcherHandle {
         dispatch: Function<FetchEventJs, ()>,
         env: Env,
     ) -> napi::Result<FetcherHandle> {
-        // Raised on the JavaScript thread, where the loop runs, and handed to
-        // `dispatch` between two polls: ReScript sees what a response set off
-        // before anything else runs, as when the loop was its own.
-        let raised: Arc<Mutex<VecDeque<FetchEvent>>> = Arc::default();
-        let undelivered = raised.clone();
-        let dispatch = dispatch.create_ref()?;
-        let js_thread = JsThread::new(
-            &env,
-            clock.clock(),
-            Box::new(move |env| loop {
-                let Some(event) = undelivered.lock().unwrap().pop_front() else {
-                    break;
-                };
-                if let Ok(dispatch) = dispatch.borrow_back(env) {
-                    // A throw stays pending on the JavaScript call this runs in.
-                    let _ = dispatch.call(FetchEventJs::from(event));
-                }
-            }),
-        )?;
+        let clock = clock.clock();
+        let busy_clock = clock.clone();
+        let js_thread = JsThread::of(&env)?;
+        let delivering = js_thread.clone();
+        // ReScript sees what a step set off before the next step runs, as
+        // when the loop was its own.
+        let dispatch = Arc::new(dispatch.create_ref()?);
         Ok(FetcherHandle {
             fetcher: Fetcher::new(
                 chains.iter().map(|chain| chain.chain.clone()).collect(),
                 target_buffer_size,
                 exit_after_first_event_block,
                 is_realtime,
-                Box::new(move |task| js_thread.spawn(task)),
-                Box::new(move |event| raised.lock().unwrap().push_back(event)),
+                Box::new(move |task| js_thread.spawn(clock.clone(), task)),
+                Box::new(move |event| {
+                    let dispatch = dispatch.clone();
+                    delivering.deliver(
+                        busy_clock.busy(),
+                        Box::new(move |env| {
+                            if let Ok(dispatch) = dispatch.borrow_back(env) {
+                                // A throw stays pending on the JavaScript call
+                                // this runs in.
+                                let _ = dispatch.call(FetchEventJs::from(event));
+                            }
+                        }),
+                    );
+                }),
             ),
         })
     }

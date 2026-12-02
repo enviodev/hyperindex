@@ -40,6 +40,16 @@ threshold. `IndexerState` tells `Fetcher` the run's state: stop, reorg,
 realtime. On a reorg that rolls back, Rust pauses fetching and drops in-flight
 queries as it detects it, before ReScript hears of it.
 
+While ReScript still changes that shared state in steps of its own (a batch,
+a rollback, a contractRegister run), the loop runs on the JavaScript thread
+(`cli/src/js_thread.rs`): its tasks are polled there one at a time, in the
+order they woke, and what a step hands to JavaScript (a fetch event, a call to
+a JavaScript source) is delivered right after it. A response is handled whole
+between two JavaScript steps, as when the loop was ReScript's. The I/O a task
+awaits, a production source's request included, runs on the tokio runtime. A
+call from JavaScript that wakes the loop (a source's answer, a fetch tick)
+runs what it woke before it returns.
+
 ## The source contract
 
 Every production source is one Rust `Source`, built for a chain by
@@ -64,7 +74,8 @@ An exception escaping a source is a bug, and stops the indexer.
 
 A source written in JavaScript (a test's `MockSource`, the `simulate` source)
 reaches Rust through `JsSource`: every call crosses as a tagged object through
-one dispatch function, and the answer comes back with the call's id.
+one dispatch function, on the JavaScript thread in the order the loop made
+it, and the answer comes back with the call's id.
 
 Clients never retry or sleep themselves: every wait runs on SourceManager's
 clock, which tests move by hand.

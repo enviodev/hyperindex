@@ -195,8 +195,8 @@ Virtual time at the failure: t=0ms, seed 1 (ENVIO_TEST_SEED=1 replays it)
     t=0ms armed height poll timeout for t=60000ms
     t=0ms armed stall poke for t=48812ms
     t=0ms armed stall timeout for t=60000ms
+    t=0ms source(1): height call 1 (pending)
     t=0ms source(1): test answered heights with 300
-    t=0ms source(1): height call 1 (answered 300)
     t=0ms armed height poll cadence for t=1000ms
     t=0ms cleared height poll timeout
     t=0ms cleared height poll cadence

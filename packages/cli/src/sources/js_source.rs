@@ -1,16 +1,17 @@
 //! A source implemented in JavaScript, which tests and `simulate` use: the
 //! fetch loop calls it like any other source, and every call crosses to
 //! JavaScript as a [`SourceCall`] through the one `dispatch` function it was
-//! made with. JavaScript answers through the methods below with the call's
-//! id. A production source never comes through here.
+//! made with, on the JavaScript thread in the order it was made
+//! ([`JsThread`]). JavaScript answers through the methods below with the
+//! call's id. A production source never comes through here.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
-use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
-use napi::{Env, Status};
+use napi::bindgen_prelude::{Function, FunctionRef};
+use napi::Env;
 use napi_derive::napi;
 use tokio::sync::oneshot;
 
@@ -23,7 +24,7 @@ use super::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
 use crate::clock::{Clock, ClockHandle};
-use crate::js_thread::run_woken;
+use crate::js_thread::{run_woken, JsThread};
 
 /// What the fetch loop asks of a JavaScript source. Each call but the last
 /// three is answered through the source's `answer*` methods with its `call`.
@@ -49,10 +50,6 @@ pub enum SourceCall {
     OnReorg,
 }
 
-/// `dispatch`, reachable from any thread. Weak, so a source nobody asks
-/// anything of doesn't keep the process alive.
-type Dispatch = ThreadsafeFunction<SourceCall, (), SourceCall, Status, false, true>;
-
 #[napi(object)]
 pub struct JsSourceInfo {
     pub name: String,
@@ -72,7 +69,8 @@ enum Pending {
 
 struct Inner {
     info: JsSourceInfo,
-    dispatch: Dispatch,
+    dispatch: Arc<FunctionRef<SourceCall, ()>>,
+    js_thread: Arc<JsThread>,
     clock: Arc<dyn Clock>,
     pending: Mutex<HashMap<u32, Pending>>,
     next_call: AtomicU32,
@@ -81,17 +79,17 @@ struct Inner {
 }
 
 impl Inner {
-    /// Sends `call` to JavaScript's next turn, counted busy on the clock
-    /// until it ran.
+    /// Hands `call` to JavaScript, counted busy on the clock until it ran.
     fn send(&self, call: SourceCall) {
-        let busy = self.clock.busy();
-        self.dispatch.call_with_return_value(
-            call,
-            ThreadsafeFunctionCallMode::NonBlocking,
-            move |_, _| {
-                drop(busy);
-                Ok(())
-            },
+        let dispatch = self.dispatch.clone();
+        self.js_thread.deliver(
+            self.clock.busy(),
+            Box::new(move |env| {
+                if let Ok(dispatch) = dispatch.borrow_back(env) {
+                    // A throw stays pending on the JavaScript call this runs in.
+                    let _ = dispatch.call(call);
+                }
+            }),
         );
     }
 
@@ -120,17 +118,23 @@ fn sink(inner: &Inner) -> Option<Arc<dyn StreamSink>> {
 #[napi]
 impl JsSource {
     #[napi(factory)]
-    pub fn make(info: JsSourceInfo, clock: &ClockHandle, dispatch: Dispatch) -> JsSource {
-        JsSource {
+    pub fn make(
+        env: Env,
+        info: JsSourceInfo,
+        clock: &ClockHandle,
+        dispatch: Function<SourceCall, ()>,
+    ) -> napi::Result<JsSource> {
+        Ok(JsSource {
             inner: Arc::new(Inner {
                 info,
-                dispatch,
+                dispatch: Arc::new(dispatch.create_ref()?),
+                js_thread: JsThread::of(&env)?,
                 clock: clock.clock(),
                 pending: Mutex::new(HashMap::new()),
                 next_call: AtomicU32::new(0),
                 stream: Mutex::new(None),
             }),
-        }
+        })
     }
 
     #[napi]

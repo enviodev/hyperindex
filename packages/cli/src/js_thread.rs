@@ -1,18 +1,19 @@
-//! Runs the fetch loop's tasks on the JavaScript thread, one at a time, in the
-//! order they woke.
+//! The JavaScript thread, as Rust code that works with JavaScript reaches it:
+//! the fetch loop's tasks run here, and everything Rust hands to JavaScript
+//! (a call to a JavaScript source, a fetch event) is delivered here, all in
+//! one order.
 //!
 //! The loop shares its chains' fetch state, buffer and address store with
 //! ReScript, which reads and changes them between its own steps. Polled here,
-//! a response is handled whole between two JavaScript turns, never inside one,
-//! and responses are handled in the order their sources answered: the same
-//! guarantees the loop had when it ran in ReScript. The I/O a task awaits
-//! still runs on the tokio runtime, whose context each poll enters.
+//! one task at a time and in the order they woke, a response is handled whole
+//! between two JavaScript steps, and what it hands to JavaScript arrives right
+//! after it, before anything else runs: the guarantees the loop had when it
+//! ran in ReScript. The I/O a task awaits still runs on the tokio runtime,
+//! whose context each poll enters.
 //!
-//! A call from JavaScript that wakes the loop (a source's answer, a fetch
-//! tick) holds no lock when it is done, so it drains the queue right there
-//! ([`run_woken`]): what it set off runs before control returns to
-//! JavaScript, as it did in ReScript, where the loop ran until its first
-//! await.
+//! A call from JavaScript that wakes Rust (a source's answer, a fetch tick)
+//! holds no lock when it is done, so it runs what it woke right there
+//! ([`run_woken`]). Work woken on another thread asks JavaScript for a turn.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -25,64 +26,59 @@ use napi::{Env, Status};
 
 use crate::clock::{Busy, Clock, Task};
 
-/// Asks JavaScript for a turn that polls the queue. Weak, so a loop with
-/// nothing queued doesn't keep the process alive.
+/// Asks JavaScript for a turn that runs what is queued. Weak, so nothing
+/// queued keeps the process alive.
 type Turn = ThreadsafeFunction<(), (), (), Status, false, true>;
 
+/// Something Rust hands to JavaScript, run on its thread.
+pub(crate) type Delivery = Box<dyn FnOnce(&Env) + Send>;
+
 thread_local! {
-    /// Every loop made on this thread, for a call from JavaScript to drain.
-    static LOOPS: RefCell<Vec<Weak<JsThread>>> = const { RefCell::new(Vec::new()) };
+    static THIS_THREAD: RefCell<Option<Arc<JsThread>>> = const { RefCell::new(None) };
 }
 
-/// Runs what a call from JavaScript woke. Called on the JavaScript thread, at
-/// the end of that call, holding no lock.
+/// Runs what a call from JavaScript woke. Called at the end of that call,
+/// holding no lock.
 pub(crate) fn run_woken(env: &Env) {
-    let loops: Vec<Arc<JsThread>> = LOOPS.with(|loops| {
-        let mut loops = loops.borrow_mut();
-        loops.retain(|executor| executor.strong_count() > 0);
-        loops.iter().filter_map(Weak::upgrade).collect()
-    });
-    for executor in loops {
-        executor.drain(env);
+    let this_thread = THIS_THREAD.with(|this_thread| this_thread.borrow().clone());
+    if let Some(js_thread) = this_thread {
+        js_thread.run(env);
     }
 }
 
 pub(crate) struct JsThread {
-    queue: Mutex<VecDeque<Arc<JsTask>>>,
-    /// Draining now: a drain asked for meanwhile is this one's to finish.
-    draining: AtomicBool,
-    /// A turn is asked for and hasn't started draining the queue.
+    tasks: Mutex<VecDeque<Arc<JsTask>>>,
+    deliveries: Mutex<VecDeque<(Delivery, Busy)>>,
+    /// Running the queues now: a run asked for meanwhile is this one's to
+    /// finish.
+    running: AtomicBool,
+    /// A turn is asked for and hasn't started running the queues.
     turn_asked: AtomicBool,
     turn: Turn,
-    clock: Arc<dyn Clock>,
-    /// Hands JavaScript what the polls set off, right after each one.
-    deliver: Deliver,
 }
-
-/// Called on the JavaScript thread between polls, holding no lock.
-pub(crate) type Deliver = Box<dyn Fn(&Env) + Send + Sync>;
 
 struct JsTask {
     future: Mutex<Option<Task>>,
     queued: AtomicBool,
+    clock: Arc<dyn Clock>,
     /// Held from the wake until the poll it asked for has run, so a test
     /// settling on virtual time waits for it.
     busy: Mutex<Option<Busy>>,
-    executor: Weak<JsThread>,
+    js_thread: Weak<JsThread>,
 }
 
 impl JsThread {
-    pub(crate) fn new(
-        env: &Env,
-        clock: Arc<dyn Clock>,
-        deliver: Deliver,
-    ) -> napi::Result<Arc<JsThread>> {
+    /// The JavaScript thread `env` belongs to. Called on it.
+    pub(crate) fn of(env: &Env) -> napi::Result<Arc<JsThread>> {
+        if let Some(js_thread) = THIS_THREAD.with(|this_thread| this_thread.borrow().clone()) {
+            return Ok(js_thread);
+        }
         let me: Arc<OnceLock<Weak<JsThread>>> = Arc::new(OnceLock::new());
         let turn_me = me.clone();
         let turn = env
-            .create_function_from_closure::<(), (), _>("fetchLoopTurn", move |context| {
-                if let Some(executor) = turn_me.get().and_then(Weak::upgrade) {
-                    executor.drain(context.env);
+            .create_function_from_closure::<(), (), _>("jsThreadTurn", move |context| {
+                if let Some(js_thread) = turn_me.get().and_then(Weak::upgrade) {
+                    js_thread.run(context.env);
                 }
                 Ok(())
             })?
@@ -90,54 +86,70 @@ impl JsThread {
             .callee_handled::<false>()
             .weak::<true>()
             .build()?;
-        let executor = Arc::new(JsThread {
-            queue: Mutex::new(VecDeque::new()),
-            draining: AtomicBool::new(false),
+        let js_thread = Arc::new(JsThread {
+            tasks: Mutex::new(VecDeque::new()),
+            deliveries: Mutex::new(VecDeque::new()),
+            running: AtomicBool::new(false),
             turn_asked: AtomicBool::new(false),
             turn,
-            clock,
-            deliver,
         });
-        let _ = me.set(Arc::downgrade(&executor));
-        LOOPS.with(|loops| loops.borrow_mut().push(Arc::downgrade(&executor)));
-        Ok(executor)
+        let _ = me.set(Arc::downgrade(&js_thread));
+        THIS_THREAD.with(|this_thread| *this_thread.borrow_mut() = Some(js_thread.clone()));
+        Ok(js_thread)
     }
 
-    pub(crate) fn spawn(self: &Arc<Self>, future: Task) {
+    /// Runs `future` here, counted busy on `clock` whenever it is runnable.
+    pub(crate) fn spawn(self: &Arc<Self>, clock: Arc<dyn Clock>, future: Task) {
         let task = Arc::new(JsTask {
             future: Mutex::new(Some(future)),
             queued: AtomicBool::new(false),
+            clock,
             busy: Mutex::new(None),
-            executor: Arc::downgrade(self),
+            js_thread: Arc::downgrade(self),
         });
         task.wake_by_ref();
     }
 
+    /// Hands `delivery` to JavaScript, after what is already queued. `busy`
+    /// is held until it ran.
+    pub(crate) fn deliver(&self, busy: Busy, delivery: Delivery) {
+        self.deliveries.lock().unwrap().push_back((delivery, busy));
+        self.ask_turn();
+    }
+
     fn push(&self, task: Arc<JsTask>) {
-        self.queue.lock().unwrap().push_back(task);
+        self.tasks.lock().unwrap().push_back(task);
+        self.ask_turn();
+    }
+
+    fn ask_turn(&self) {
         if !self.turn_asked.swap(true, Ordering::SeqCst) {
             self.turn.call((), ThreadsafeFunctionCallMode::NonBlocking);
         }
     }
 
-    /// Polls every queued task, and those they wake, until none is left,
-    /// delivering what each set off before the next. JavaScript the delivery
-    /// runs may wake more; this drain polls them too.
-    fn drain(&self, env: &Env) {
-        if self.draining.swap(true, Ordering::SeqCst) {
+    /// Runs what is queued, and what that queues, until nothing is left:
+    /// every delivery before the next poll, so what a step handed to
+    /// JavaScript arrives before the next step runs.
+    fn run(&self, env: &Env) {
+        if self.running.swap(true, Ordering::SeqCst) {
             return;
         }
         self.turn_asked.store(false, Ordering::SeqCst);
-        (self.deliver)(env);
         loop {
-            let next = self.queue.lock().unwrap().pop_front();
-            let Some(task) = next else {
-                break;
-            };
-            task.poll();
-            (self.deliver)(env);
+            let delivery = self.deliveries.lock().unwrap().pop_front();
+            if let Some((delivery, busy)) = delivery {
+                delivery(env);
+                drop(busy);
+                continue;
+            }
+            let task = self.tasks.lock().unwrap().pop_front();
+            match task {
+                Some(task) => task.poll(),
+                None => break,
+            }
         }
-        self.draining.store(false, Ordering::SeqCst);
+        self.running.store(false, Ordering::SeqCst);
     }
 }
 
@@ -167,12 +179,12 @@ impl Wake for JsTask {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        let Some(executor) = self.executor.upgrade() else {
+        let Some(js_thread) = self.js_thread.upgrade() else {
             return;
         };
         if !self.queued.swap(true, Ordering::SeqCst) {
-            *self.busy.lock().unwrap() = Some(executor.clock.busy());
-            executor.push(self.clone());
+            *self.busy.lock().unwrap() = Some(self.clock.busy());
+            js_thread.push(self.clone());
         }
     }
 }
