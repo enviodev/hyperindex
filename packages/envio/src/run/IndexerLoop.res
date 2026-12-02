@@ -18,10 +18,7 @@ let launch = (state: IndexerState.t, work: unit => promise<unit>) =>
 // one `let rec` block and threaded into the operations as the only way back in.
 let start = (state: IndexerState.t) => {
   let runtime = HandlerRuntime.make(state)
-  let rec scheduleFetch = () =>
-    if !(state->IndexerState.isStopped) {
-      state->IndexerState.scheduleFetch
-    }
+  let rec scheduleFetch = () => state->IndexerState.scheduleFetch
   and scheduleProcessing = () =>
     launch(state, () =>
       BatchProcessing.startProcessing(state, ~runtime, ~scheduleFetch, ~scheduleRollback)

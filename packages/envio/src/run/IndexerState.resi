@@ -118,7 +118,7 @@ let shouldFinalizeIndexes: t => bool
 let bindScheduleProcessing: (t, unit => unit) => unit
 // IndexerLoop's answer to what the fetch loop sets off.
 let bindFetchEvents: (t, Fetcher.event => unit) => unit
-// Kicks a fetch tick unless the indexer stopped.
+// Kicks a fetch tick unless the indexer stopped or a reorg is resolving.
 let scheduleFetch: t => unit
 let isHoldingRealtime: t => bool
 let reportArrivalAtHead: t => unit

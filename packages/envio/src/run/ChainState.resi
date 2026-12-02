@@ -108,7 +108,6 @@ let registerContracts: (
   ~builtBlockNumbers: array<int>,
 ) => unit
 let prepareReorg: (t, ~eventsProcessedDiff: option<float>) => unit
-let resetPendingQueries: t => unit
 let enterReorgThreshold: t => unit
 let isInReorgThreshold: t => bool
 let shouldSaveHistory: t => bool

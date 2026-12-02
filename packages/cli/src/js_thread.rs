@@ -33,8 +33,9 @@ use crate::clock::{Busy, Clock, Task};
 /// queued keeps the process alive.
 type Turn = ThreadsafeFunction<(), (), (), Status, false, true>;
 
-/// Something Rust hands to JavaScript, run on its thread.
-pub(crate) type Delivery = Box<dyn FnOnce(&Env) + Send>;
+/// Something Rust hands to JavaScript, run on its thread. An error is the
+/// JavaScript it called throwing, left pending on the call it runs in.
+pub(crate) type Delivery = Box<dyn FnOnce(&Env) -> napi::Result<()> + Send>;
 
 thread_local! {
     static THIS_THREAD: RefCell<Option<Arc<JsThread>>> = const { RefCell::new(None) };
@@ -171,11 +172,22 @@ impl JsThread {
     /// Runs what is queued, and what that queues, until nothing is left:
     /// every delivery before the next poll, so what a step handed to
     /// JavaScript arrives before the next step runs. A turn also takes up
-    /// what other threads queued since the last one.
+    /// what other threads queued since the last one. A delivery that throws
+    /// ends the run, and what is left waits for the next turn: JavaScript
+    /// refuses every call while the exception is pending.
     fn run(&self, env: &Env, is_turn: bool) {
         if self.running.swap(true, Ordering::SeqCst) {
             return;
         }
+        // Reset however the run ends, a panic included, or no run would start
+        // again.
+        struct Running<'a>(&'a AtomicBool);
+        impl Drop for Running<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let _running = Running(&self.running);
         if is_turn {
             self.turn_asked.store(false, Ordering::SeqCst);
             let elsewhere = std::mem::take(&mut *self.elsewhere.lock().unwrap());
@@ -186,8 +198,12 @@ impl JsThread {
         loop {
             let delivery = self.here.lock().unwrap().deliveries.pop_front();
             if let Some((delivery, busy)) = delivery {
-                delivery(env);
+                let threw = delivery(env).is_err();
                 drop(busy);
+                if threw {
+                    self.ask_turn();
+                    break;
+                }
                 continue;
             }
             let task = self.here.lock().unwrap().tasks.pop_front();
@@ -196,7 +212,6 @@ impl JsThread {
                 None => break,
             }
         }
-        self.running.store(false, Ordering::SeqCst);
     }
 }
 

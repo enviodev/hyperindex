@@ -16,6 +16,9 @@ module ChainFetch = {
     processingBlockNumber: int,
     chainDensity?: float,
     isInReorgThreshold: bool,
+    // How close to the head the frontier counts as ready to enter the reorg
+    // threshold.
+    reorgThresholdReadyTolerance: int,
   }
 
   @send
@@ -74,36 +77,29 @@ module ChainFetch = {
   // frontier, capped at the head, and below the lowest block whose
   // contractRegister hasn't run.
   @send external bufferBlockNumber: t => int = "bufferBlockNumber"
-  // The furthest any partition has fetched.
-  @send external highestFetchedBlock: t => int = "highestFetchedBlock"
   @send external partitionsCount: t => int = "partitionsCount"
-  @send external hasReadyItem: (t, ~processingBlockNumber: int) => bool = "hasReadyItem"
-  @send
-  external isActivelyIndexing: (t, ~processingBlockNumber: int) => bool = "isActivelyIndexing"
+  // The chain is indexing and has an item past the processing block number.
+  @send external hasReadyItem: t => bool = "hasReadyItem"
   // The fetch frontier has reached the (lagged) head or the end block,
   // whether or not the buffer has been consumed yet.
   @send external isFetchingAtHead: t => bool = "isFetchingAtHead"
-  // Frontier at (or within `tolerance` of) the lagged head with no
-  // processable items left: the moment the chain can cross into the reorg
-  // threshold.
+  // Frontier at (or within `reorgThresholdReadyTolerance` of) the lagged
+  // head with no processable items left: the moment the chain can cross into
+  // the reorg threshold.
   @send
-  external isReadyToEnterReorgThreshold: (t, ~tolerance: int, ~processingBlockNumber: int) => bool =
+  external isReadyToEnterReorgThreshold: (t, ~processingBlockNumber: int) => bool =
     "isReadyToEnterReorgThreshold"
   // Lower progress = further behind = higher priority for a batch.
+  @send external progressPercentage: t => float = "progressPercentage"
+  // Takes in what a contractRegister run over `builtBlockNumbers` added, and
+  // takes the blocks it covered out of the backlog. Registrations may repeat:
+  // the address store keeps each address's earliest.
   @send
-  external progressPercentage: (t, ~processingBlockNumber: int) => float = "progressPercentage"
-  // Registers what a contractRegister run added; an in-flight open-ended query
-  // may claim up to `claimCeiling`. Registrations may repeat: the address
-  // store keeps each address's earliest.
-  @send
-  external registerDynamicContracts: (
+  external registerContracts: (
     t,
-    ~claimCeiling: option<int>,
     array<AddressStore.registration>,
-    ~onNotice: FetchState.notice => unit,
-  ) => unit = "registerDynamicContracts"
-  // The blocks a contractRegister run covered leave the backlog.
-  @send external popContractRegisterBacklog: (t, array<int>) => unit = "popContractRegisterBacklog"
+    ~builtBlockNumbers: array<int>,
+  ) => array<FetchState.notice> = "registerContracts"
   // Rolls back to `targetBlockNumber`, pruning the address store first;
   // returns the registrations the prune dropped, for storage to delete.
   @send
@@ -114,15 +110,12 @@ module ChainFetch = {
   @send external setChainDensity: (t, option<float>) => unit = "setChainDensity"
   // Shrinks the fetch lag to the configured one on entering the reorg threshold.
   @send external enterReorgThreshold: t => unit = "enterReorgThreshold"
-  @send external pendingBudget: t => float = "pendingBudget"
   @send external bufferReadyCount: t => int = "bufferReadyCount"
-  @send external resetPendingQueries: t => unit = "resetPendingQueries"
   @send external isRegisteringContracts: t => bool = "isRegisteringContracts"
   // Starts a contractRegister run, returning the backlog it reads.
   @send external beginContractRegisterRun: t => array<int> = "beginContractRegisterRun"
   @send external endContractRegisterRun: t => unit = "endContractRegisterRun"
   // The backlog blocks a run covered that no response re-added while it ran.
-  @send external coveredByRun: (t, array<int>) => array<int> = "coveredByRun"
 
   type counters = {
     blockRangeFetchSeconds: float,
@@ -205,7 +198,8 @@ let make = (
 
 @send external scheduleFetch: t => unit = "scheduleFetch"
 @send external setRealtime: (t, bool) => unit = "setRealtime"
-@send external setResolvingReorg: (t, bool) => unit = "setResolvingReorg"
+// Resumes fetching, paused since a reorg was detected.
+@send external endReorg: t => unit = "endReorg"
 @send external stop: t => unit = "stop"
 // Invalidates in-flight fetches and waiters, dropping the pending queries.
 @send external invalidateInflight: t => unit = "invalidateInflight"

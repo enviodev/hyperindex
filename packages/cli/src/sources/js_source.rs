@@ -96,12 +96,9 @@ impl Inner {
         let dispatch = self.dispatch.clone();
         let delivery: Delivery = Box::new(move |env| {
             if stopped.load(Ordering::SeqCst) && !is_closing {
-                return;
+                return Ok(());
             }
-            if let Ok(dispatch) = dispatch.borrow_back(env) {
-                // A throw stays pending on the JavaScript call this runs in.
-                let _ = dispatch.call(call);
-            }
+            dispatch.borrow_back(env)?.call(call)
         });
         if is_feeds {
             self.js_thread

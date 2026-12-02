@@ -112,8 +112,9 @@ impl Fetcher {
         self.run().is_realtime = is_realtime;
     }
 
-    pub(crate) fn set_resolving_reorg(&self, resolving_reorg: bool) {
-        self.run().resolving_reorg = resolving_reorg;
+    /// Resumes fetching paused at a reorg's detection.
+    pub(crate) fn end_reorg(&self) {
+        self.run().resolving_reorg = false;
     }
 
     /// Stops fetching, and the chains' sources with it: their height streams
@@ -170,16 +171,21 @@ impl Fetcher {
         self.chains.iter().map(|chain| chain.pending_budget()).sum()
     }
 
-    /// Kicks a fetch tick, as IndexerLoop's `scheduleFetch` launched one.
+    /// Kicks a fetch tick. Plans nothing while a reorg is resolving: a query
+    /// planned then is never sent, and the rollback would find it in flight.
     pub(crate) fn schedule_fetch(&self) {
-        if self.run().stopped {
-            return;
-        }
-        let state_id = self.run().epoch;
-        for (chain, action) in self.check_and_fetch() {
-            let Some(fetcher) = self.me.upgrade() else {
+        let state_id = {
+            let run = self.run();
+            if run.stopped || run.resolving_reorg {
                 return;
-            };
+            }
+            run.epoch
+        };
+        let Some(fetcher) = self.me.upgrade() else {
+            return;
+        };
+        for (chain, action) in self.check_and_fetch() {
+            let fetcher = fetcher.clone();
             (self.spawn)(Box::pin(async move {
                 fetcher.fetch_chain(chain, action, state_id).await;
             }));
@@ -378,7 +384,6 @@ impl Fetcher {
     ) {
         let known_height = chain.known_height();
         let reorgable_from = chain.reorgable_from(is_realtime);
-        let fetcher = self.me.clone();
         let result = chain
             .source_manager
             .execute_query(
@@ -399,11 +404,7 @@ impl Fetcher {
                 },
                 u64::try_from(known_height).unwrap_or(0),
                 is_realtime,
-                || {
-                    fetcher
-                        .upgrade()
-                        .is_none_or(|fetcher| fetcher.is_stale(state_id))
-                },
+                || self.is_stale(state_id),
             )
             .await;
         match result {

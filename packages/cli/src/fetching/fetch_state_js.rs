@@ -111,7 +111,7 @@ impl From<Notice> for FetchStateNotice {
 pub(crate) type OnNotice<'a> = Function<'a, FetchStateNotice, ()>;
 
 /// Runs `f`, handing each notice it raises to `on_notice` as it is raised.
-pub(crate) fn with_notices<T>(
+fn with_notices<T>(
     on_notice: &OnNotice<'_>,
     f: impl FnOnce(&mut dyn FnMut(Notice)) -> Result<T, String>,
 ) -> napi::Result<T> {

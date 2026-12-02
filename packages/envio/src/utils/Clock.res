@@ -83,14 +83,3 @@ let delay = (clock: t, ~label, millis) =>
 // blip becomes a stampede.
 let jitter = (clock: t, delay) =>
   delay / 2 + (clock.random() *. (delay / 2)->Int.toFloat)->Float.toInt
-
-// Clearing a pending timer and forgetting it are one action. A ref left holding
-// a spent timer reads as one still pending, and the next clear looks like it
-// did something.
-let clearRef = (clock: t, timer: ref<option<timer>>) => {
-  switch timer.contents {
-  | Some(timer) => clock.clearTimeout(timer)
-  | None => ()
-  }
-  timer := None
-}

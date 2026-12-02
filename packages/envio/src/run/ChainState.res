@@ -60,7 +60,6 @@ type t = {
   mutable prebuilt: option<prebuiltItems>,
   // How this chain spells addresses, from `lowercaseAddresses`.
   shouldChecksum: bool,
-  reorgThresholdReadyTolerance: int,
   // --- Per-chain metric counters, rendered by Metrics at scrape time.
   // Floats: cumulative counters outgrow int32. The block-range ones are kept
   // by the fetch loop. ---
@@ -182,6 +181,7 @@ let make = (
         processingBlockNumber: committedProgressBlockNumber,
         ?chainDensity,
         isInReorgThreshold,
+        reorgThresholdReadyTolerance,
       },
       ~fetchState,
       ~onNotice=onFetchStateNotice,
@@ -203,7 +203,6 @@ let make = (
     isInReorgThreshold,
     prebuilt: None,
     shouldChecksum,
-    reorgThresholdReadyTolerance,
     parseSeconds: 0.,
     reportedFinished: false,
     reorgCount: 0,
@@ -526,8 +525,7 @@ let chainBuffer = (cs: t) => cs.chainBuffer
 let itemContext = (cs: t) => cs.itemContext
 let processingBlockNumber = (cs: t) => cs.processingBlockNumber
 let bufferBlockNumber = (cs: t) => cs.fetch->Fetcher.ChainFetch.bufferBlockNumber
-let progressPercentage = (cs: t) =>
-  cs.fetch->Fetcher.ChainFetch.progressPercentage(~processingBlockNumber=cs.processingBlockNumber)
+let progressPercentage = (cs: t) => cs.fetch->Fetcher.ChainFetch.progressPercentage
 let addressStore = (cs: t) => cs.addressStore
 let shouldChecksum = (cs: t) => cs.shouldChecksum
 let entities = (cs: t) => cs.entities
@@ -588,13 +586,7 @@ let bufferSize = (cs: t) => cs.chainBuffer->ChainBuffer.rowCount
 // Items ready to build: the buffered rows and block handler runs past the
 // processing position up to the ready frontier.
 let bufferReadyCount = (cs: t) => cs.fetch->Fetcher.ChainFetch.bufferReadyCount
-let hasReadyItem = (cs: t) =>
-  cs.fetch->Fetcher.ChainFetch.isActivelyIndexing(
-    ~processingBlockNumber=cs.processingBlockNumber,
-  ) && cs.fetch->Fetcher.ChainFetch.hasReadyItem(~processingBlockNumber=cs.processingBlockNumber)
-
-// Drop every in-flight query and release their reservations together.
-let resetPendingQueries = (cs: t) => cs.fetch->Fetcher.ChainFetch.resetPendingQueries
+let hasReadyItem = (cs: t) => cs.fetch->Fetcher.ChainFetch.hasReadyItem
 
 // The processing facts fetching reads, set on both sides at once.
 let setProcessingBlockNumber = (cs: t, processingBlockNumber) => {
@@ -715,28 +707,15 @@ let beginContractRegisterRun = (cs: t) => cs.fetch->Fetcher.ChainFetch.beginCont
 let endContractRegisterRun = (cs: t) => cs.fetch->Fetcher.ChainFetch.endContractRegisterRun
 
 // Registers what a contractRegister run added, and takes the backlog blocks it
-// covered out of the backlog. A run comes out of no response, so a query can
-// claim no further than the chain has fetched or knows of.
+// covered out of the backlog.
 let registerContracts = (
   cs: t,
   ~registrations: array<AddressStore.registration>,
   ~builtBlockNumbers: array<int>,
 ) => {
-  if registrations->Utils.Array.notEmpty {
-    cs.fetch->Fetcher.ChainFetch.registerDynamicContracts(
-      ~claimCeiling=Some(
-        Pervasives.max(
-          cs.fetch->Fetcher.ChainFetch.knownHeight,
-          cs.fetch->Fetcher.ChainFetch.highestFetchedBlock,
-        ),
-      ),
-      registrations,
-      ~onNotice=notice => cs.logger->logFetchStateNotice(notice),
-    )
-  }
-  cs.fetch->Fetcher.ChainFetch.popContractRegisterBacklog(
-    cs.fetch->Fetcher.ChainFetch.coveredByRun(builtBlockNumbers),
-  )
+  cs.fetch
+  ->Fetcher.ChainFetch.registerContracts(registrations, ~builtBlockNumbers)
+  ->Array.forEach(notice => cs.logger->logFetchStateNotice(notice))
   cs.logger->Logger.trace(
     "Registered contracts",
     ~params={
@@ -749,15 +728,12 @@ let registerContracts = (
 }
 
 // Prepare for a reorg rollback: restore the events-processed counter to its
-// pre-rollback value when an uncommitted rollback diff is being redone, and drop
-// pending queries bound to the about-to-be-invalidated chain state.
-let prepareReorg = (cs: t, ~eventsProcessedDiff) => {
+// pre-rollback value when an uncommitted rollback diff is being redone.
+let prepareReorg = (cs: t, ~eventsProcessedDiff) =>
   switch eventsProcessedDiff {
   | Some(diff) => cs.numEventsProcessed = cs.numEventsProcessed +. diff
   | None => ()
   }
-  cs->resetPendingQueries
-}
 
 // Shrink the fetch buffer by the configured blockLag on entering the reorg threshold.
 let enterReorgThreshold = (cs: t) => {
@@ -921,9 +897,7 @@ let toChainBeforeBatch = (cs: t, ~isRealtime): Batch.chainBeforeBatch => {
     // Read now: the batch works from the frontier as it stood when the batch
     // began, while responses keep advancing the chain's own fetch state.
     bufferBlockNumber: cs.fetch->Fetcher.ChainFetch.bufferBlockNumber,
-    progressPercentage: cs.fetch->Fetcher.ChainFetch.progressPercentage(
-      ~processingBlockNumber=cs.processingBlockNumber,
-    ),
+    progressPercentage: cs.fetch->Fetcher.ChainFetch.progressPercentage,
     buffer: cs.chainBuffer,
     buildItems: (~fromBlock, ~maxBlock, ~targetItems) =>
       cs->buildItems(~fromBlock, ~maxBlock, ~targetItems),
@@ -952,7 +926,6 @@ let toChainBeforeBatch = (cs: t, ~isRealtime): Batch.chainBeforeBatch => {
 let isReadyToEnterReorgThreshold = (cs: t) =>
   cs.fetch->Fetcher.ChainFetch.isReadyToEnterReorgThreshold(
     ~processingBlockNumber=cs.processingBlockNumber,
-    ~tolerance=cs.reorgThresholdReadyTolerance,
   )
 
 let isReadyToEnterReorgThresholdAfterBatch = (cs: t, ~batch: Batch.t) =>
@@ -963,7 +936,6 @@ let isReadyToEnterReorgThresholdAfterBatch = (cs: t, ~batch: Batch.t) =>
     | Some(chainAfterBatch) => chainAfterBatch.progressBlockNumber
     | None => cs.processingBlockNumber
     },
-    ~tolerance=cs.reorgThresholdReadyTolerance,
   )
 
 // Moves the read position past the batch's items.

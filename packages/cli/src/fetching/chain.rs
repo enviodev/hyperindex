@@ -67,6 +67,9 @@ pub(crate) struct ChainFetchConfig {
     /// Whether any of its registrations runs a contractRegister, which is
     /// when going address-free near the head is worth a line.
     pub has_contract_register: bool,
+    /// How close to the head the frontier counts as ready to enter the reorg
+    /// threshold.
+    pub reorg_threshold_ready_tolerance: i64,
 }
 
 pub(crate) struct ChainFetch {

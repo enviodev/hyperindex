@@ -1277,7 +1277,7 @@ impl SourceManager {
             self.timing.new_block_stall_timeout
         };
 
-        let (answer, answered) = oneshot::channel();
+        let (answer, mut answered) = oneshot::channel();
         let wait = Arc::new(Wait {
             manager: self.me.clone(),
             known_height,
@@ -1310,7 +1310,6 @@ impl SourceManager {
             // warning is worth saying once per wait, and a fallback stays
             // recruited.
             let mut stall = Some(self.clock.sleep("stall timeout", stall_timeout));
-            let mut answered = answered;
             loop {
                 tokio::select! {
                     biased;
@@ -1324,15 +1323,18 @@ impl SourceManager {
                         }
                     }
                     () = &mut poke => {
-                        if !wait.settled.load(Ordering::SeqCst) {
-                            for waiter in wait.watched.lock().unwrap().iter() {
-                                waiter.distrust_stream();
-                            }
-                            poke = self.clock.sleep(
-                                "stall poke",
-                                jitter(self.clock.as_ref(), stall_timeout),
-                            );
+                        // Settled: the answer is on its way, and a fired poke
+                        // must not be polled again.
+                        if wait.settled.load(Ordering::SeqCst) {
+                            break;
                         }
+                        for waiter in wait.watched.lock().unwrap().iter() {
+                            waiter.distrust_stream();
+                        }
+                        poke = self.clock.sleep(
+                            "stall poke",
+                            jitter(self.clock.as_ref(), stall_timeout),
+                        );
                         // A zero stall window pokes at once every time: let
                         // the answer it waits for in.
                         tokio::task::yield_now().await;

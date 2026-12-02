@@ -134,10 +134,9 @@ type t = {
   // Set once on any fatal error. Every loop checks it to stop iterating and
   // every launch skips when it's set, so a single failure quiesces the indexer.
   mutable isStopped: bool,
-  // Bumped when in-flight fetch work must be invalidated: on a reorg (responses
-  // requested against pre-reorg state) and on the realtime transition (the
-  // waitForNewBlock waiter is bound to the old, pre-realtime source). A fetch
-  // response or waiter carrying an older epoch than this is discarded.
+  // Bumped on a reorg and on the realtime transition. Batch processing and a
+  // contractRegister run carrying an older epoch than this drop their result.
+  // Fetching keeps an epoch of its own in Rust.
   mutable epoch: int,
   // The loop's one door in from outside it: IndexerLoop owns scheduling and
   // wires this when it starts, so an event the loop can't see for itself can
@@ -362,8 +361,8 @@ let makeFromDbState = (
   state
 }
 
-// A fetch response or new-block waiter is stale once the indexer stopped or the
-// epoch moved on (reorg / realtime transition) since the work was scheduled.
+// Work is stale once the indexer stopped or the epoch moved on (reorg /
+// realtime transition) since it started.
 @inline
 let isStale = (state: t, ~stateId) => state.isStopped || stateId !== state.epoch
 
@@ -457,17 +456,17 @@ let prebuildNextBatch = (state: t) =>
 
 let enterReorgThreshold = (state: t) => state.crossChainState->CrossChainState.enterReorgThreshold
 
-// Begin a reorg rollback. Invalidates in-flight fetches and enters the
-// ReorgDetected state as one step, so the epoch bump can never be left out. The
-// caller has already mutated the chain states (restored counters, reset pending
-// queries). isResolvingReorg derives from rollbackState.
+// Begin a reorg rollback, which fetching already paused for as it detected the
+// reorg. Discards batch and contractRegister work started on the state the
+// rollback is about to change, and enters the ReorgDetected state as one step,
+// so the epoch bump can never be left out. The caller has already restored the
+// chain states' counters. isResolvingReorg derives from rollbackState.
 let beginReorg = (state: t, ~chainId, ~blockNumber) => {
   // Settle here, or the rollback that follows would be folded into the stall on
   // the next beginProcessing — time envio_rollback_seconds already counts.
   state->settleStalledOnFetch
   state.epoch = state.epoch + 1
   state.rollbackState = ReorgDetected({chainId, blockNumber})
-  state.fetcher->Fetcher.setResolvingReorg(true)
 }
 
 let enterFindingReorgDepth = (state: t) => state.rollbackState = FindingReorgDepth
@@ -480,19 +479,17 @@ let foundReorgDepth = (state: t, ~chainId, ~rollbackTargetBlockNumber) =>
 // RollbackReady makes isResolvingReorg false, so processing resumes to apply it.
 let completeRollback = (state: t, ~eventsProcessedDiffByChain) => {
   state.rollbackState = RollbackReady({eventsProcessedDiffByChain: eventsProcessedDiffByChain})
-  state.fetcher->Fetcher.setResolvingReorg(false)
+  state.fetcher->Fetcher.endReorg
 }
 
 let clearRollback = (state: t) => {
   state.rollbackState = NoRollback
-  state.fetcher->Fetcher.setResolvingReorg(false)
+  state.fetcher->Fetcher.endReorg
 }
 
 // Invalidate in-flight fetches/waiters without starting a rollback, eg on the
 // realtime transition where the parked waiter is bound to the pre-realtime source.
-// Drops the pending queries with it, the way the reorg path does: a response
-// carrying the old epoch is discarded before handleQueryResult can retire its
-// query, and a partition that still holds one never asks for another range.
+// Rust drops the pending queries with them, the way the reorg path does.
 let invalidateInflight = (state: t) => {
   state.epoch = state.epoch + 1
   state.fetcher->Fetcher.invalidateInflight

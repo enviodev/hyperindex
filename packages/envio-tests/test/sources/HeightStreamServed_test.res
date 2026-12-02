@@ -48,13 +48,15 @@ module WsServer = {
   @send external onConnection: (t, @as("connection") _, socket => unit) => unit = "on"
   @send external close: (t, unit => unit) => unit = "close"
   @send external onMessage: (socket, @as("message") _, 'data => unit) => unit = "on"
+  @send external onClose: (socket, @as("close") _, unit => unit) => unit = "on"
   @send external send: (socket, string) => unit = "send"
   @send external terminate: socket => unit = "terminate"
   @send external toString: 'data => string = "toString"
 }
 
-// Every socket that has subscribed to `newHeads`.
+// Every socket that has subscribed to `newHeads`, and how many have closed.
 let subscribers: array<WsServer.socket> = []
+let closedSubscribers = ref(0)
 let wsServer: ref<option<WsServer.t>> = ref(None)
 Async.beforeAll(async () => {
   let server = WsServer.make({"port": wsPort})
@@ -63,6 +65,7 @@ Async.beforeAll(async () => {
       data =>
         if data->WsServer.toString->String.includes("eth_subscribe") {
           socket->WsServer.send(`{"jsonrpc":"2.0","id":1,"result":"0xsub"}`)
+          socket->WsServer.onClose(() => closedSubscribers := closedSubscribers.contents + 1)
           subscribers->Array.push(socket)->ignore
         },
     )
@@ -72,8 +75,8 @@ Async.beforeAll(async () => {
 Async.afterAll(async () =>
   switch wsServer.contents {
   | Some(server) =>
-    // A stopped indexer doesn't close its streams, and the server waits for
-    // every connection to end before it closes.
+    // The server waits for every connection to end before it closes, and a
+    // test that failed may have left its indexer's open.
     subscribers->Array.forEach(WsServer.terminate)
     await Promise.make((resolve, _) => server->WsServer.close(() => resolve()))
   | None => ()
@@ -229,5 +232,27 @@ describe("A pushed height, end to end", () => {
         t.expect(await indexer->streamMetrics).toEqual((["1"], [], ["1"]))
       },
     )
+  })
+
+  // https://github.com/enviodev/hyperindex/pull/1904
+  Async.it("Closes the newHeads stream when the indexer stops", async t => {
+    let subscribedBefore = subscribers->Array.length
+    await rpcScenario->Scenario.run(
+      ~yamlSources=true,
+      // A real RPC source and its stream against local servers: real I/O.
+      ~virtualTime=false,
+      async (~indexer, ~source as _) => {
+        await indexer.waitUntilReady()
+        await Scenario.waitUntil(
+          () => subscribers->Array.length > subscribedBefore,
+          ~message="the newHeads subscription",
+        )
+      },
+    )
+    await Scenario.waitUntil(
+      () => closedSubscribers.contents === subscribers->Array.length,
+      ~message="the stopped indexer to close its newHeads stream",
+    )
+    t.expect(closedSubscribers.contents).toBe(subscribers->Array.length)
   })
 })

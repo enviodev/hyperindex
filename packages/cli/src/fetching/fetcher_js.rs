@@ -11,7 +11,7 @@ use napi_derive::napi;
 
 use super::chain::{ChainFetch, ChainFetchConfig, ProcessingFacts};
 use super::fetch_state::MAX_CHAIN_CONCURRENCY;
-use super::fetch_state_js::{make_fetch_state, with_notices, FetchStateParams, OnNotice};
+use super::fetch_state_js::{make_fetch_state, FetchStateNotice, FetchStateParams, OnNotice};
 use super::fetcher::{FetchEvent, Fetcher};
 use super::source_manager_js::SourceManagerHandle;
 use crate::address_store::{AddressRegistration, AddressStore, RolledBackAddress};
@@ -31,6 +31,7 @@ pub struct ChainFetchParams {
     pub processing_block_number: i64,
     pub chain_density: Option<f64>,
     pub is_in_reorg_threshold: bool,
+    pub reorg_threshold_ready_tolerance: i64,
 }
 
 #[napi(object)]
@@ -76,6 +77,7 @@ impl ChainFetchHandle {
                     should_rollback_on_reorg: params.should_rollback_on_reorg,
                     max_reorg_depth: params.max_reorg_depth,
                     has_contract_register: params.has_contract_register,
+                    reorg_threshold_ready_tolerance: params.reorg_threshold_ready_tolerance,
                 },
                 logger.bind(bound_fields_json),
                 fetch_state,
@@ -143,27 +145,16 @@ impl ChainFetchHandle {
 
     /// The furthest any partition has fetched.
     #[napi]
-    pub fn highest_fetched_block(&self) -> i64 {
-        self.chain.fetch_state().highest_fetched_block()
-    }
-
-    #[napi]
     pub fn partitions_count(&self) -> u32 {
         self.chain.fetch_state().partitions_count() as u32
     }
 
     #[napi]
-    pub fn has_ready_item(&self, processing_block_number: i64) -> bool {
-        self.chain
-            .fetch_state()
-            .has_ready_item(&self.chain.chain_buffer, processing_block_number)
-    }
-
-    #[napi]
-    pub fn is_actively_indexing(&self, processing_block_number: i64) -> bool {
-        self.chain
-            .fetch_state()
-            .is_actively_indexing(&self.chain.chain_buffer, processing_block_number)
+    pub fn has_ready_item(&self) -> bool {
+        let processing_block_number = self.chain.facts().processing_block_number;
+        let fetch_state = self.chain.fetch_state();
+        fetch_state.is_actively_indexing(&self.chain.chain_buffer, processing_block_number)
+            && fetch_state.has_ready_item(&self.chain.chain_buffer, processing_block_number)
     }
 
     /// The fetch frontier has reached the (lagged) head or the end block.
@@ -176,13 +167,9 @@ impl ChainFetchHandle {
     /// processable items left: the moment the chain can cross into the reorg
     /// threshold.
     #[napi]
-    pub fn is_ready_to_enter_reorg_threshold(
-        &self,
-        tolerance: i64,
-        processing_block_number: i64,
-    ) -> bool {
+    pub fn is_ready_to_enter_reorg_threshold(&self, processing_block_number: i64) -> bool {
         self.chain.fetch_state().is_ready_to_enter_reorg_threshold(
-            tolerance,
+            self.chain.config.reorg_threshold_ready_tolerance,
             &self.chain.chain_buffer,
             processing_block_number,
         )
@@ -190,39 +177,43 @@ impl ChainFetchHandle {
 
     /// Lower progress = further behind = higher priority for a batch.
     #[napi]
-    pub fn progress_percentage(&self, processing_block_number: i64) -> f64 {
+    pub fn progress_percentage(&self) -> f64 {
+        let processing_block_number = self.chain.facts().processing_block_number;
         self.chain
             .fetch_state()
             .get_progress_percentage(&self.chain.chain_buffer, processing_block_number)
     }
 
-    /// Registers what a contractRegister run added, the address store keeping
-    /// each address's earliest registration. An in-flight open-ended query
-    /// may claim up to `claim_ceiling`.
+    /// Takes in what a contractRegister run over `built_block_numbers`
+    /// added, the address store keeping each address's earliest
+    /// registration, and takes the blocks it covered out of the backlog.
+    /// Returns the notices that raised.
     #[napi]
-    pub fn register_dynamic_contracts(
+    pub fn register_contracts(
         &self,
-        claim_ceiling: Option<i64>,
         registrations: Vec<AddressRegistration>,
-        on_notice: OnNotice<'_>,
-    ) -> napi::Result<()> {
+        built_block_numbers: Vec<i64>,
+    ) -> napi::Result<Vec<FetchStateNotice>> {
+        let covered = self.chain.covered_by_run(&built_block_numbers);
         let mut fetch_state = self.chain.fetch_state();
-        with_notices(&on_notice, |on_notice| {
-            fetch_state.register_dynamic_contracts(
-                &self.chain.address_store,
-                on_notice,
-                claim_ceiling,
-                registrations,
-            )
-        })
-    }
-
-    /// The blocks a contractRegister run covered leave the backlog.
-    #[napi]
-    pub fn pop_contract_register_backlog(&self, blocks: Vec<i64>) {
-        self.chain
-            .fetch_state()
-            .pop_contract_register_backlog(&blocks);
+        let mut notices = Vec::new();
+        if !registrations.is_empty() {
+            // A run comes out of no response, so a query can claim no further
+            // than the chain has fetched or knows of.
+            let claim_ceiling = fetch_state
+                .known_height
+                .max(fetch_state.highest_fetched_block());
+            fetch_state
+                .register_dynamic_contracts(
+                    &self.chain.address_store,
+                    &mut |notice| notices.push(FetchStateNotice::from(notice)),
+                    Some(claim_ceiling),
+                    registrations,
+                )
+                .map_err(napi::Error::from_reason)?;
+        }
+        fetch_state.pop_contract_register_backlog(&covered);
+        Ok(notices)
     }
 
     /// Rolls the fetch state back to `target_block_number`, pruning the
@@ -257,23 +248,8 @@ impl ChainFetchHandle {
     }
 
     #[napi]
-    pub fn pending_budget(&self) -> f64 {
-        self.chain.pending_budget()
-    }
-
-    #[napi]
     pub fn buffer_ready_count(&self) -> i64 {
         self.chain.buffer_ready_count()
-    }
-
-    #[napi]
-    pub fn effective_density(&self) -> Option<f64> {
-        self.chain.effective_density()
-    }
-
-    #[napi]
-    pub fn reset_pending_queries(&self) {
-        self.chain.reset_pending_queries();
     }
 
     #[napi]
@@ -290,12 +266,6 @@ impl ChainFetchHandle {
     #[napi]
     pub fn end_contract_register_run(&self) {
         self.chain.end_contract_register_run();
-    }
-
-    /// The backlog blocks a run covered that no response re-added while it ran.
-    #[napi]
-    pub fn covered_by_run(&self, built_block_numbers: Vec<i64>) -> Vec<i64> {
-        self.chain.covered_by_run(&built_block_numbers)
     }
 
     #[napi]
@@ -390,11 +360,7 @@ impl FetcherHandle {
                     delivering.deliver(
                         busy_clock.busy(),
                         Box::new(move |env| {
-                            if let Ok(dispatch) = dispatch.borrow_back(env) {
-                                // A throw stays pending on the JavaScript call
-                                // this runs in.
-                                let _ = dispatch.call(FetchEventJs::from(event));
-                            }
+                            dispatch.borrow_back(env)?.call(FetchEventJs::from(event))
                         }),
                     );
                 }),
@@ -414,8 +380,8 @@ impl FetcherHandle {
     }
 
     #[napi]
-    pub fn set_resolving_reorg(&self, resolving_reorg: bool) {
-        self.fetcher.set_resolving_reorg(resolving_reorg);
+    pub fn end_reorg(&self) {
+        self.fetcher.end_reorg();
     }
 
     #[napi]

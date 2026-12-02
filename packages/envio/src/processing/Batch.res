@@ -245,34 +245,35 @@ let sortForBatch = {
     ~processingBlockNumberOf: 'chain => int,
     ~batchSizeTarget: int,
   ) => {
-    let hasFullBatch = chain =>
-      hasFullBatch(
-        ~bufferBlockNumber=chain->bufferBlockNumberOf,
-        ~buffer=chain->bufferOf,
-        ~processingBlockNumber=chain->processingBlockNumberOf,
-        ~batchSizeTarget,
-      )
-    let getProgressPercentage = progressPercentageOf
-    let copied = chains->Array.copy
-    copied->Array.sort((a, b) => {
-      switch (a->hasFullBatch, b->hasFullBatch) {
+    // Each chain's keys read once: they cross into Rust, and a comparator
+    // runs O(n log n) times.
+    let keyed =
+      chains->Array.map(chain => (
+        hasFullBatch(
+          ~bufferBlockNumber=chain->bufferBlockNumberOf,
+          ~buffer=chain->bufferOf,
+          ~processingBlockNumber=chain->processingBlockNumberOf,
+          ~batchSizeTarget,
+        ),
+        chain->progressPercentageOf,
+        chain,
+      ))
+    keyed->Array.sort(((aFull, aProgress, _), (bFull, bProgress, _)) =>
+      switch (aFull, bFull) {
       | (true, true)
-      | (false, false) => {
-          let aProgress = a->getProgressPercentage
-          let bProgress = b->getProgressPercentage
-          if aProgress < bProgress {
-            Ordering.less
-          } else if aProgress > bProgress {
-            Ordering.greater
-          } else {
-            Ordering.equal
-          }
+      | (false, false) =>
+        if aProgress < bProgress {
+          Ordering.less
+        } else if aProgress > bProgress {
+          Ordering.greater
+        } else {
+          Ordering.equal
         }
       | (true, false) => Ordering.less
       | (false, true) => Ordering.greater
       }
-    })
-    copied
+    )
+    keyed->Array.map(((_, _, chain)) => chain)
   }
 }
 
