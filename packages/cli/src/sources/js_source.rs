@@ -24,7 +24,7 @@ use super::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
 use crate::clock::{Clock, ClockHandle};
-use crate::js_thread::{run_woken, JsThread};
+use crate::js_thread::{run_woken, Delivery, JsThread};
 
 /// What the fetch loop asks of a JavaScript source. Each call but the last
 /// three is answered through the source's `answer*` methods with its `call`.
@@ -80,17 +80,27 @@ struct Inner {
 
 impl Inner {
     /// Hands `call` to JavaScript, counted busy on the clock until it ran.
+    /// The fetch loop's calls arrive right after the step that made them; the
+    /// height feed's (a poll, the stream) on JavaScript's next turn, as the
+    /// feed's own work.
     fn send(&self, call: SourceCall) {
-        let dispatch = self.dispatch.clone();
-        self.js_thread.deliver(
-            self.clock.busy(),
-            Box::new(move |env| {
-                if let Ok(dispatch) = dispatch.borrow_back(env) {
-                    // A throw stays pending on the JavaScript call this runs in.
-                    let _ = dispatch.call(call);
-                }
-            }),
+        let is_feeds = matches!(
+            call,
+            SourceCall::GetHeight { .. } | SourceCall::SetStream { .. }
         );
+        let dispatch = self.dispatch.clone();
+        let delivery: Delivery = Box::new(move |env| {
+            if let Ok(dispatch) = dispatch.borrow_back(env) {
+                // A throw stays pending on the JavaScript call this runs in.
+                let _ = dispatch.call(call);
+            }
+        });
+        if is_feeds {
+            self.js_thread
+                .deliver_next_turn(self.clock.busy(), delivery);
+        } else {
+            self.js_thread.deliver(self.clock.busy(), delivery);
+        }
     }
 
     fn park(&self, pending: Pending) -> u32 {

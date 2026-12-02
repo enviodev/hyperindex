@@ -1322,6 +1322,14 @@ impl SourceManager {
                 tokio::select! {
                     biased;
                     height = &mut answered => return height.unwrap_or(known_height),
+                    // Ahead of the poke, which re-arms: a poke due at once
+                    // every time would otherwise keep the stall from firing.
+                    () = async { stall.as_mut().unwrap().await }, if stall.is_some() => {
+                        stall = None;
+                        if !wait.settled.load(Ordering::SeqCst) {
+                            self.on_stall(&wait, is_realtime, reduced_polling, stall_timeout);
+                        }
+                    }
                     () = &mut poke => {
                         if !wait.settled.load(Ordering::SeqCst) {
                             for waiter in wait.watched.lock().unwrap().iter() {
@@ -1332,12 +1340,9 @@ impl SourceManager {
                                 jitter(self.clock.as_ref(), stall_timeout),
                             );
                         }
-                    }
-                    () = async { stall.as_mut().unwrap().await }, if stall.is_some() => {
-                        stall = None;
-                        if !wait.settled.load(Ordering::SeqCst) {
-                            self.on_stall(&wait, is_realtime, reduced_polling, stall_timeout);
-                        }
+                        // A zero stall window pokes at once every time: let
+                        // the answer it waits for in.
+                        tokio::task::yield_now().await;
                     }
                 }
             }

@@ -437,7 +437,8 @@ describe("FetchState client-side filtering catch-up partitions", () => {
       ])
       // Partition 0's query comes back past that head, registering address 3
       // at 60. Partition 2's query from 51 goes out before the contractRegister
-      // run registers it, so address 3 gets a catch-up of its own.
+      // run registers it, so address 3 gets a catch-up of its own, in the same
+      // burst.
       await sourceMock.expectItemsQueries([
         {
           partitionId: "0",
@@ -449,7 +450,10 @@ describe("FetchState client-side filtering catch-up partitions", () => {
           }),
         },
       ])
-      await sourceMock.expectItemsQueries([{partitionId: "2", fromBlock: 51, reply: LeavePending}])
+      await sourceMock.expectItemsQueries([
+        {partitionId: "2", fromBlock: 51, reply: LeavePending},
+        {partitionId: "3", fromBlock: 60, reply: LeavePending},
+      ])
       await indexer.waitUntilIdle()
 
       t.expect(sourceMock->pendingQueries).toEqual([

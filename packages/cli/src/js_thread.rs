@@ -13,13 +13,16 @@
 //!
 //! A call from JavaScript that wakes Rust (a source's answer, a fetch tick)
 //! holds no lock when it is done, so it runs what it woke right there
-//! ([`run_woken`]). Work woken on another thread asks JavaScript for a turn.
+//! ([`run_woken`]). Work woken on another thread (a height poll, a production
+//! source's response) waits for a turn of its own, as a promise settled there
+//! did: it never lands inside a JavaScript step.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::{Context, Wake, Waker};
+use std::thread::{self, ThreadId};
 
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, Status};
@@ -42,13 +45,22 @@ thread_local! {
 pub(crate) fn run_woken(env: &Env) {
     let this_thread = THIS_THREAD.with(|this_thread| this_thread.borrow().clone());
     if let Some(js_thread) = this_thread {
-        js_thread.run(env);
+        js_thread.run(env, false);
     }
 }
 
+#[derive(Default)]
+struct Queues {
+    tasks: VecDeque<Arc<JsTask>>,
+    deliveries: VecDeque<(Delivery, Busy)>,
+}
+
 pub(crate) struct JsThread {
-    tasks: Mutex<VecDeque<Arc<JsTask>>>,
-    deliveries: Mutex<VecDeque<(Delivery, Busy)>>,
+    thread: ThreadId,
+    /// Queued on the JavaScript thread itself.
+    here: Mutex<Queues>,
+    /// Queued on another thread, for the next turn.
+    elsewhere: Mutex<Queues>,
     /// Running the queues now: a run asked for meanwhile is this one's to
     /// finish.
     running: AtomicBool,
@@ -60,6 +72,9 @@ pub(crate) struct JsThread {
 struct JsTask {
     future: Mutex<Option<Task>>,
     queued: AtomicBool,
+    /// Being polled: a wake now is the task yielding, and waits for the next
+    /// turn, so no task keeps JavaScript from running.
+    polling: AtomicBool,
     clock: Arc<dyn Clock>,
     /// Held from the wake until the poll it asked for has run, so a test
     /// settling on virtual time waits for it.
@@ -78,7 +93,7 @@ impl JsThread {
         let turn = env
             .create_function_from_closure::<(), (), _>("jsThreadTurn", move |context| {
                 if let Some(js_thread) = turn_me.get().and_then(Weak::upgrade) {
-                    js_thread.run(context.env);
+                    js_thread.run(context.env, true);
                 }
                 Ok(())
             })?
@@ -87,8 +102,9 @@ impl JsThread {
             .weak::<true>()
             .build()?;
         let js_thread = Arc::new(JsThread {
-            tasks: Mutex::new(VecDeque::new()),
-            deliveries: Mutex::new(VecDeque::new()),
+            thread: thread::current().id(),
+            here: Mutex::default(),
+            elsewhere: Mutex::default(),
             running: AtomicBool::new(false),
             turn_asked: AtomicBool::new(false),
             turn,
@@ -103,6 +119,7 @@ impl JsThread {
         let task = Arc::new(JsTask {
             future: Mutex::new(Some(future)),
             queued: AtomicBool::new(false),
+            polling: AtomicBool::new(false),
             clock,
             busy: Mutex::new(None),
             js_thread: Arc::downgrade(self),
@@ -113,13 +130,36 @@ impl JsThread {
     /// Hands `delivery` to JavaScript, after what is already queued. `busy`
     /// is held until it ran.
     pub(crate) fn deliver(&self, busy: Busy, delivery: Delivery) {
-        self.deliveries.lock().unwrap().push_back((delivery, busy));
+        self.queues().deliveries.push_back((delivery, busy));
         self.ask_turn();
     }
 
-    fn push(&self, task: Arc<JsTask>) {
-        self.tasks.lock().unwrap().push_back(task);
+    /// Hands `delivery` to JavaScript on its next turn, wherever it was made,
+    /// as a promise settled there would be. `busy` is held until it ran.
+    pub(crate) fn deliver_next_turn(&self, busy: Busy, delivery: Delivery) {
+        self.elsewhere
+            .lock()
+            .unwrap()
+            .deliveries
+            .push_back((delivery, busy));
         self.ask_turn();
+    }
+
+    fn push(&self, task: Arc<JsTask>, next_turn: bool) {
+        if next_turn {
+            self.elsewhere.lock().unwrap().tasks.push_back(task);
+        } else {
+            self.queues().tasks.push_back(task);
+        }
+        self.ask_turn();
+    }
+
+    fn queues(&self) -> std::sync::MutexGuard<'_, Queues> {
+        if thread::current().id() == self.thread {
+            self.here.lock().unwrap()
+        } else {
+            self.elsewhere.lock().unwrap()
+        }
     }
 
     fn ask_turn(&self) {
@@ -130,20 +170,27 @@ impl JsThread {
 
     /// Runs what is queued, and what that queues, until nothing is left:
     /// every delivery before the next poll, so what a step handed to
-    /// JavaScript arrives before the next step runs.
-    fn run(&self, env: &Env) {
+    /// JavaScript arrives before the next step runs. A turn also takes up
+    /// what other threads queued since the last one.
+    fn run(&self, env: &Env, is_turn: bool) {
         if self.running.swap(true, Ordering::SeqCst) {
             return;
         }
-        self.turn_asked.store(false, Ordering::SeqCst);
+        if is_turn {
+            self.turn_asked.store(false, Ordering::SeqCst);
+            let elsewhere = std::mem::take(&mut *self.elsewhere.lock().unwrap());
+            let mut here = self.here.lock().unwrap();
+            here.tasks.extend(elsewhere.tasks);
+            here.deliveries.extend(elsewhere.deliveries);
+        }
         loop {
-            let delivery = self.deliveries.lock().unwrap().pop_front();
+            let delivery = self.here.lock().unwrap().deliveries.pop_front();
             if let Some((delivery, busy)) = delivery {
                 delivery(env);
                 drop(busy);
                 continue;
             }
-            let task = self.tasks.lock().unwrap().pop_front();
+            let task = self.here.lock().unwrap().tasks.pop_front();
             match task {
                 Some(task) => task.poll(),
                 None => break,
@@ -156,6 +203,7 @@ impl JsThread {
 impl JsTask {
     fn poll(self: &Arc<Self>) {
         self.queued.store(false, Ordering::SeqCst);
+        self.polling.store(true, Ordering::SeqCst);
         let busy = self.busy.lock().unwrap().take();
         let mut slot = self.future.lock().unwrap();
         if let Some(future) = slot.as_mut() {
@@ -168,6 +216,7 @@ impl JsTask {
                 *slot = None;
             }
         }
+        self.polling.store(false, Ordering::SeqCst);
         drop(slot);
         drop(busy);
     }
@@ -184,7 +233,7 @@ impl Wake for JsTask {
         };
         if !self.queued.swap(true, Ordering::SeqCst) {
             *self.busy.lock().unwrap() = Some(self.clock.busy());
-            js_thread.push(self.clone());
+            js_thread.push(self.clone(), self.polling.load(Ordering::SeqCst));
         }
     }
 }
