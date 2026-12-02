@@ -2815,26 +2815,30 @@ let rollback = (
 // Reset pending queries by removing in-flight queries (ones without fetchedBlock).
 // Completed queries (with fetchedBlock) are kept so rollback can handle them.
 // Since we can continue fetching partitions with holes, this works correctly.
+// A retired partition was kept only for the response now dropped, so the
+// partitions are rebuilt the way a landing response rebuilds them, which drops
+// it: a chain the rollback leaves untouched is not rebuilt otherwise.
 let resetPendingQueries = (fetchState: t) => {
-  let newEntities = fetchState.optimizedPartitions.entities->Utils.Dict.shallowCopy
-
-  for idx in 0 to fetchState.optimizedPartitions.idsInAscOrder->Array.length - 1 {
-    let partitionId = fetchState.optimizedPartitions.idsInAscOrder->Array.getUnsafe(idx)
-    let partition = fetchState.optimizedPartitions.entities->Dict.getUnsafe(partitionId)
-
-    if partition.mutPendingQueries->Array.length > 0 {
-      // Keep only completed queries (with fetchedBlock)
-      let kept = partition.mutPendingQueries->Array.filter(pq => pq.fetchedBlock !== None)
-      newEntities->Dict.set(partitionId, {...partition, mutPendingQueries: kept})
+  let {optimizedPartitions} = fetchState
+  let partitions = optimizedPartitions.idsInAscOrder->Array.map(partitionId => {
+    let partition = optimizedPartitions.entities->Dict.getUnsafe(partitionId)
+    switch partition.mutPendingQueries {
+    | [] => partition
+    | pendingQueries => {
+        ...partition,
+        mutPendingQueries: pendingQueries->Array.filter(pq => pq.fetchedBlock !== None),
+      }
     }
-  }
-
+  })
   {
     ...fetchState,
-    optimizedPartitions: {
-      ...fetchState.optimizedPartitions,
-      entities: newEntities,
-    },
+    optimizedPartitions: OptimizedPartitions.make(
+      ~partitions,
+      ~maxAddrInPartition=optimizedPartitions.maxAddrInPartition,
+      ~nextPartitionIndex=optimizedPartitions.nextPartitionIndex,
+      ~dynamicContracts=optimizedPartitions.dynamicContracts,
+      ~clientFilteredContracts=optimizedPartitions.clientFilteredContracts,
+    ),
   }
 }
 

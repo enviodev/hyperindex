@@ -157,7 +157,7 @@ let fetchChain = async (
   ~scheduleContractRegister,
 ) => {
   let chainState = state->IndexerState.getChainState(~chainId)
-  if !(state->IndexerState.isResolvingReorg) && !(state->IndexerState.isStopped) {
+  if !(state->IndexerState.isStopped) {
     let isRealtime = state->IndexerState.isRealtime
     let sourceManager = chainState->ChainState.sourceManager
 
