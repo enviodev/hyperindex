@@ -384,7 +384,7 @@ let makeInternal = (
 
   // Seed chain density from whatever progress this chain already has (from a
   // resumed DB state, or 0 on a fresh chain) - refined per-batch afterwards.
-  let chainDensity = switch fetchState.firstEventBlock {
+  let chainDensity = switch fetchState->FetchState.firstEventBlock {
   | Some(firstEventBlock) if progressBlockNumber > firstEventBlock && numEventsProcessed > 0. =>
     Some(numEventsProcessed /. (progressBlockNumber - firstEventBlock)->Int.toFloat)
   | _ => None
@@ -493,7 +493,7 @@ let shouldRollbackOnReorg = (cs: t) => cs.shouldRollbackOnReorg
 let getReorgThresholdBlockNumbersBelow = (cs: t, ~blockNumber) =>
   (
     cs.chainBuffer->ChainBuffer.getBlockHashes(
-      ~fromBlock=Pervasives.max(cs.fetchState.knownHeight - cs.maxReorgDepth, 0),
+      ~fromBlock=Pervasives.max(cs.fetchState->FetchState.knownHeight - cs.maxReorgDepth, 0),
       ~belowBlock=blockNumber,
     )
   ).blockNumbers
@@ -529,7 +529,7 @@ let setRollbackTargetBlock = (cs: t, ~blockNumber) => cs.rollbackTargetBlock = S
 
 // Fetch-frontier reads. The FetchState is owned here; callers go through these
 // rather than reaching into it.
-let knownHeight = (cs: t) => cs.fetchState.knownHeight
+let knownHeight = (cs: t) => cs.fetchState->FetchState.knownHeight
 let contractAddresses = (cs: t, ~contractName) =>
   cs.addressStore->AddressStore.contractAddresses(contractName, ~shouldChecksum=cs.shouldChecksum)
 
@@ -588,8 +588,8 @@ let densityBlendWindow = 100.
 // 100% progress instead of looking behind against blocks it can't fetch.
 let fetchCeiling = (cs: t) => {
   let fetchState = cs.fetchState
-  let head = Pervasives.max(0, fetchState.knownHeight - fetchState.blockLag)
-  switch fetchState.endBlock {
+  let head = Pervasives.max(0, fetchState->FetchState.knownHeight - fetchState->FetchState.blockLag)
+  switch fetchState->FetchState.endBlock {
   | Some(endBlock) => Pervasives.min(endBlock, head)
   | None => head
   }
@@ -654,7 +654,7 @@ let targetBlock = (cs: t, ~chainTargetItems: float) => {
 // anchor's line could map below a follower's own frontier and stall it.
 let progressRange = (cs: t) => {
   let fetchState = cs.fetchState
-  (fetchState.startBlock, cs->fetchCeiling)
+  (fetchState->FetchState.startBlock, cs->fetchCeiling)
 }
 
 // A degenerate range (chain already at or past its last block) maps to 1 so it
@@ -739,7 +739,7 @@ let dispatch = (
 
 let hasProcessedToEndblock = (cs: t) => {
   let {committedProgressBlockNumber, fetchState} = cs
-  switch fetchState.endBlock {
+  switch fetchState->FetchState.endBlock {
   | Some(endBlock) => committedProgressBlockNumber >= endBlock
   | None => false
   }
@@ -753,7 +753,9 @@ let hasProcessedToEndblock = (cs: t) => {
 let isDurablyCaughtUp = (cs: t) => {
   let {committedProgressBlockNumber, fetchState} = cs
   let atEndBlock =
-    fetchState.endBlock->Option.mapOr(false, endBlock => committedProgressBlockNumber >= endBlock)
+    fetchState
+    ->FetchState.endBlock
+    ->Option.mapOr(false, endBlock => committedProgressBlockNumber >= endBlock)
   // Either one, like `isFetchingAtHead`: an `end_block` above the head is never
   // reached, and testing only for it would leave such a chain reading as behind
   // however long it sits at the head.
@@ -763,9 +765,9 @@ let isDurablyCaughtUp = (cs: t) => {
   // the head as caught up. Clamped at zero: the -1 a run that has processed
   // nothing carries would otherwise clear a chain younger than its own lag.
   let atHead =
-    fetchState.knownHeight > 0 &&
+    fetchState->FetchState.knownHeight > 0 &&
       committedProgressBlockNumber >=
-      Pervasives.max(0, fetchState.knownHeight - cs.chainConfig.blockLag)
+      Pervasives.max(0, fetchState->FetchState.knownHeight - cs.chainConfig.blockLag)
   atEndBlock || atHead
 }
 
@@ -792,7 +794,7 @@ let takeFinished = (cs: t) =>
   if cs.reportedFinished {
     None
   } else {
-    switch (cs.fetchState.endBlock, cs->hasProcessedToEndblock, cs->hasCaughtUp) {
+    switch (cs.fetchState->FetchState.endBlock, cs->hasProcessedToEndblock, cs->hasCaughtUp) {
     | (Some(endBlock), true, _) => {
         cs.reportedFinished = true
         Some(EndBlock(endBlock))
@@ -811,7 +813,7 @@ let takeFinished = (cs: t) =>
 // The block reorg detection compares from is itself in the window, so the
 // highest block below it is the one before, where catch-up stops.
 let getHighestBlockBelowThreshold = (cs: t): int =>
-  Pervasives.max(cs.fetchState.knownHeight - cs.maxReorgDepth - 1, 0)
+  Pervasives.max(cs.fetchState->FetchState.knownHeight - cs.maxReorgDepth - 1, 0)
 
 // True once the fetch frontier has reached the head/endBlock for this chain.
 let isFetchingAtHead = (cs: t) => cs.fetchState->FetchState.isFetchingAtHead
@@ -819,7 +821,7 @@ let isFetchingAtHead = (cs: t) => cs.fetchState->FetchState.isFetchingAtHead
 // Reached head on a chain with no configured endBlock - used by auto-exit to
 // detect that no events were found in the start..head range.
 let isAtHeadWithoutEndBlock = (cs: t) =>
-  cs.isProgressAtHead && cs.fetchState.endBlock->Option.isNone
+  cs.isProgressAtHead && cs.fetchState->FetchState.endBlock->Option.isNone
 
 // --- State transitions. The chain state is mutated only through these; each
 // owns a cohesive update so callers don't juggle individual fields. ---
@@ -835,7 +837,7 @@ let isAtHeadWithoutEndBlock = (cs: t) =>
 // address-free.
 let switchDynamicContractsToClientSideFilteringNearHead = (cs: t) =>
   if (
-    !cs.fetchState.clientFilterPolicy.allDynamicContracts &&
+    !(cs.fetchState->FetchState.clientFilterPolicy).allDynamicContracts &&
     cs.fetchState->FetchState.isWithinHeadClientFilteringDistance
   ) {
     cs.fetchState =
@@ -850,7 +852,7 @@ let switchDynamicContractsToClientSideFilteringNearHead = (cs: t) =>
       cs.logger->Logger.trace(
         "Near the head: dynamic contracts are fetched without their addresses for the rest of the run, and filtered on our side.",
         ~params={
-          "contractNames": cs.fetchState.optimizedPartitions.dynamicContracts->Utils.Set.toArray,
+          "contractNames": cs.fetchState->FetchState.dynamicContracts,
         },
       )
     }
@@ -869,7 +871,7 @@ let handleQueryResult = (
     registeringBlockNumbers->Array.forEach(block => readded->Utils.Set.add(block)->ignore)
   | None => ()
   }
-  let previousKnownHeight = cs.fetchState.knownHeight
+  let previousKnownHeight = cs.fetchState->FetchState.knownHeight
   // A source returns the blocks of the handlers its query selects, not their
   // runs, so the runs are counted here: the density the next queries are
   // priced by includes them.
@@ -894,19 +896,19 @@ let handleQueryResult = (
 
   // The query is no longer in flight, so release its reservation.
   cs.pendingBudget = Pervasives.max(0., cs.pendingBudget -. query.itemsEst->Int.toFloat)
-  if cs.fetchState.knownHeight > previousKnownHeight {
+  if cs.fetchState->FetchState.knownHeight > previousKnownHeight {
     cs->switchDynamicContractsToClientSideFilteringNearHead
   }
 }
 
 let hasContractRegisterBacklog = (cs: t) =>
-  cs.fetchState.contractRegisterBacklog->Utils.Array.notEmpty
+  cs.fetchState->FetchState.contractRegisterBacklog->Utils.Array.notEmpty
 let isRegisteringContracts = (cs: t) => cs.contractRegisterRun !== None
 
 // Starts a contractRegister run, returning the backlog it reads.
 let beginContractRegisterRun = (cs: t) => {
   cs.contractRegisterRun = Some(Utils.Set.make())
-  cs.fetchState.contractRegisterBacklog->Array.copy
+  cs.fetchState->FetchState.contractRegisterBacklog->Array.copy
 }
 
 let endContractRegisterRun = (cs: t) => cs.contractRegisterRun = None
@@ -926,7 +928,7 @@ let registerContracts = (
       ~addressStore=cs.addressStore,
       ~onNotice=notice => cs.logger->logFetchStateNotice(notice),
       ~claimCeiling=Pervasives.max(
-        cs.fetchState.knownHeight,
+        cs.fetchState->FetchState.knownHeight,
         cs.fetchState->FetchState.highestFetchedBlock,
       ),
       registrations,
@@ -942,7 +944,7 @@ let registerContracts = (
     ~params={
       "registrations": registrations->Array.length,
       "partitions": cs.fetchState->FetchState.partitionsCount,
-      "backlog": cs.fetchState.contractRegisterBacklog,
+      "backlog": cs.fetchState->FetchState.contractRegisterBacklog,
       "addresses": cs.addressStore->AddressStore.size,
     },
   )
@@ -990,17 +992,17 @@ let updateKnownHeight = (cs: t, ~knownHeight) => {
 
 // In auto-exit mode, pin the endBlock to the earliest observed event block.
 let setEndBlockToFirstEvent = (cs: t, ~blockNumber) =>
-  switch cs.fetchState.endBlock {
-  | None => cs.fetchState = {...cs.fetchState, endBlock: Some(blockNumber)}
+  switch cs.fetchState->FetchState.endBlock {
+  | None => cs.fetchState = cs.fetchState->FetchState.setEndBlock(~endBlock=Some(blockNumber))
   | Some(currentEndBlock) if blockNumber < currentEndBlock =>
-    cs.fetchState = {...cs.fetchState, endBlock: Some(blockNumber)}
+    cs.fetchState = cs.fetchState->FetchState.setEndBlock(~endBlock=Some(blockNumber))
   | Some(_) => ()
   }
 
 // Shrink the fetch buffer by the configured blockLag on entering the reorg threshold.
 let enterReorgThreshold = (cs: t) => {
   cs.isInReorgThreshold = true
-  cs.fetchState = cs.fetchState->FetchState.updateInternal(~blockLag=cs.chainConfig.blockLag)
+  cs.fetchState = cs.fetchState->FetchState.setBlockLag(~blockLag=cs.chainConfig.blockLag)
 }
 
 let isInReorgThreshold = (cs: t) => cs.isInReorgThreshold
@@ -1011,7 +1013,7 @@ let isInReorgThreshold = (cs: t) => cs.isInReorgThreshold
 // where reorgs are still detected and reported.
 let reorgableFrom = (cs: t, ~isRealtime) =>
   if cs.isInReorgThreshold || isRealtime {
-    Some(Pervasives.max(cs.fetchState.knownHeight - cs.maxReorgDepth, 0))
+    Some(Pervasives.max(cs.fetchState->FetchState.knownHeight - cs.maxReorgDepth, 0))
   } else {
     None
   }
@@ -1036,13 +1038,13 @@ let shouldSaveHistory = (cs: t) =>
 // which will never reach one of them.
 let reorgThresholdLiftsCeiling = (cs: t) => {
   let ceiling = (~blockLag) => {
-    let head = Pervasives.max(0, cs.fetchState.knownHeight - blockLag)
-    switch cs.fetchState.endBlock {
+    let head = Pervasives.max(0, cs.fetchState->FetchState.knownHeight - blockLag)
+    switch cs.fetchState->FetchState.endBlock {
     | Some(endBlock) => Pervasives.min(endBlock, head)
     | None => head
     }
   }
-  ceiling(~blockLag=cs.chainConfig.blockLag) > ceiling(~blockLag=cs.fetchState.blockLag)
+  ceiling(~blockLag=cs.chainConfig.blockLag) > ceiling(~blockLag=cs.fetchState->FetchState.blockLag)
 }
 
 // Only ever said by a chain the crossing lifts, and lifting it takes a reorg
@@ -1052,7 +1054,7 @@ let reorgThresholdEntryMessage = "Indexing the latest blocks now. These can be r
 
 // Snapshot the chain's metadata fields for staging into the chains table.
 let toChainMetadata = (cs: t): InternalTable.Chains.metaFields => {
-  firstEventBlockNumber: cs.fetchState.firstEventBlock->Null.fromOption,
+  firstEventBlockNumber: cs.fetchState->FetchState.firstEventBlock->Null.fromOption,
   isHyperSync: (cs.sourceManager->SourceManager.getActiveSource).poweredByHyperSync,
   latestFetchedBlockNumber: cs.fetchState->FetchState.bufferBlockNumber,
   timestampCaughtUpToHeadOrEndblock: cs.timestampCaughtUpToHeadOrEndblock->Null.fromOption,
@@ -1061,7 +1063,7 @@ let toChainMetadata = (cs: t): InternalTable.Chains.metaFields => {
 let toMetrics = (cs: t): Metrics.chainMetrics => {
   chainId: cs.chainConfig.id,
   poweredByHyperSync: (cs.sourceManager->SourceManager.getActiveSource).poweredByHyperSync,
-  firstEventBlockNumber: cs.fetchState.firstEventBlock,
+  firstEventBlockNumber: cs.fetchState->FetchState.firstEventBlock,
   latestProcessedBlock: cs.committedProgressBlockNumber === -1
     ? None
     : Some(cs.committedProgressBlockNumber),
@@ -1069,17 +1071,17 @@ let toMetrics = (cs: t): Metrics.chainMetrics => {
   numEventsProcessed: cs.numEventsProcessed,
   latestFetchedBlockNumber: Pervasives.max(cs.fetchState->FetchState.bufferBlockNumber, 0),
   knownHeight: cs->hasProcessedToEndblock
-    ? cs.fetchState.endBlock->Option.getOr(cs.fetchState.knownHeight)
-    : cs.fetchState.knownHeight,
+    ? cs.fetchState->FetchState.endBlock->Option.getOr(cs.fetchState->FetchState.knownHeight)
+    : cs.fetchState->FetchState.knownHeight,
   numBatchesFetched: 0,
-  startBlock: cs.fetchState.startBlock,
-  endBlock: cs.fetchState.endBlock,
+  startBlock: cs.fetchState->FetchState.startBlock,
+  endBlock: cs.fetchState->FetchState.endBlock,
   numAddresses: cs.addressStore->AddressStore.size,
   addressesByContract: cs.addressStore
   ->AddressStore.contractCounts
   ->Array.map(({contractName, count}) => (contractName, count)),
   isReady: cs->isReady,
-  sourceBlockNumber: cs.fetchState.knownHeight,
+  sourceBlockNumber: cs.fetchState->FetchState.knownHeight,
   progressBlockNumber: cs.committedProgressBlockNumber,
   progressLatencyMs: cs.progressLatencyMs,
   progressBlockTime: cs.committedProgressBlockTime,
@@ -1153,22 +1155,24 @@ let prebuildItems = (cs: t, ~targetItems) => {
 let toChainBeforeBatch = (cs: t, ~isRealtime): Batch.chainBeforeBatch => {
   let {blockNumbers, hashes} =
     cs.chainBuffer->ChainBuffer.getBlockHashes(
-      ~fromBlock=Pervasives.max(cs.fetchState.knownHeight - cs.maxReorgDepth, 0),
-      ~belowBlock=cs.fetchState.knownHeight + 1,
+      ~fromBlock=Pervasives.max(cs.fetchState->FetchState.knownHeight - cs.maxReorgDepth, 0),
+      ~belowBlock=cs.fetchState->FetchState.knownHeight + 1,
     )
   let hashByBlockNumber = Dict.make()
   blockNumbers->Array.forEachWithIndex((blockNumber, idx) =>
     hashByBlockNumber->Utils.Dict.setByInt(blockNumber, hashes->Array.getUnsafe(idx))
   )
   {
-    fetchState: cs.fetchState,
+    // A copy: the batch reads the frontier as it stood when the batch began,
+    // while responses keep advancing the chain's own fetch state.
+    fetchState: cs.fetchState->FetchState.snapshot,
     buffer: cs.chainBuffer,
     buildItems: (~fromBlock, ~maxBlock, ~targetItems) =>
       cs->buildItems(~fromBlock, ~maxBlock, ~targetItems),
     recordParse: milliseconds => cs->recordParse(~milliseconds),
     progressBlockNumber: cs.processingBlockNumber,
     totalEventsProcessed: cs.numEventsProcessed,
-    sourceBlockNumber: cs.fetchState.knownHeight,
+    sourceBlockNumber: cs.fetchState->FetchState.knownHeight,
     scannedHashes: {blockNumbers, hashByBlockNumber},
     // A slot that produced no block only counts as skipped where the query
     // covered every slot in its range, which is what a chain at the head asks
@@ -1210,7 +1214,7 @@ let isReadyToEnterReorgThresholdAfterBatch = (cs: t, ~batch: Batch.t) =>
 // this batch also crosses into the reorg threshold.
 let advanceAfterBatch = (cs: t, ~batch: Batch.t, ~enteringReorgThreshold) => {
   if enteringReorgThreshold {
-    cs.fetchState = cs.fetchState->FetchState.updateInternal(~blockLag=cs.chainConfig.blockLag)
+    cs.fetchState = cs.fetchState->FetchState.setBlockLag(~blockLag=cs.chainConfig.blockLag)
   }
   switch batch.progressedChainsById->ChainId.Dict.dangerouslyGetNonOption(cs.fetchState.chainId) {
   | Some(chainAfterBatch) => cs.processingBlockNumber = chainAfterBatch.progressBlockNumber
@@ -1246,11 +1250,12 @@ let applyBatchProgress = (cs: t, ~batch: Batch.t, ~blockTimestampName: string) =
 
       // Since we process per chain always in order, calculate firstEventBlock
       // once, from the first item in a batch.
-      switch cs.fetchState.firstEventBlock {
+      switch cs.fetchState->FetchState.firstEventBlock {
       | Some(_) => ()
       | None =>
         switch batch->Batch.findFirstEventBlockNumber(~chainId) {
-        | Some(_) as firstEventBlock => cs.fetchState = {...cs.fetchState, firstEventBlock}
+        | Some(_) as firstEventBlock =>
+          cs.fetchState = cs.fetchState->FetchState.setFirstEventBlock(~firstEventBlock)
         | None => ()
         }
       }
@@ -1299,7 +1304,7 @@ let applyBatchProgress = (cs: t, ~batch: Batch.t, ~blockTimestampName: string) =
         ~fromBlock=0,
         ~toBlock=Pervasives.min(
           chainAfterBatch.progressBlockNumber,
-          cs.fetchState.knownHeight - cs.maxReorgDepth - 1,
+          cs.fetchState->FetchState.knownHeight - cs.maxReorgDepth - 1,
         ),
       )
       cs.isProgressAtHead = cs.isProgressAtHead || chainAfterBatch.isProgressAtHeadWhenBatchCreated
@@ -1307,7 +1312,7 @@ let applyBatchProgress = (cs: t, ~batch: Batch.t, ~blockTimestampName: string) =
       | Some(safeCheckpointTracking) =>
         cs.safeCheckpointTracking = Some(
           safeCheckpointTracking->SafeCheckpointTracking.updateOnNewBatch(
-            ~sourceBlockNumber=cs.fetchState.knownHeight,
+            ~sourceBlockNumber=cs.fetchState->FetchState.knownHeight,
             ~chainId,
             ~batchCheckpointIds=batch.checkpointIds,
             ~batchCheckpointBlockNumbers=batch.checkpointBlockNumbers,

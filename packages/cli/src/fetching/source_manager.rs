@@ -862,7 +862,7 @@ impl SourceManager {
 
     fn on_hold_answered(&self, index: usize, generation: u64, failed_at: Option<f64>, height: u64) {
         let near_head =
-            self.highest_known_height().saturating_sub(height) <= HEAD_CLIENT_FILTERING_DISTANCE;
+            self.highest_known_height() as i64 - height as i64 <= HEAD_CLIENT_FILTERING_DISTANCE;
         let failed_at = {
             let mut inner = self.inner();
             let state = &mut inner.states[index];

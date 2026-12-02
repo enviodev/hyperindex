@@ -551,35 +551,7 @@ impl AddressStore {
         contract_ids: Vec<u32>,
         registration_blocks: Vec<i64>,
     ) -> napi::Result<Vec<RejectedRow>> {
-        let mut store = self.inner.write().unwrap();
-        let count = contract_ids.len();
-        if lengths.len() != count || registration_blocks.len() != count {
-            return Err(napi::Error::from_reason(format!(
-                "Seeded address columns disagree: {count} contract ids, {} address lengths, {} \
-                 registration blocks.",
-                lengths.len(),
-                registration_blocks.len()
-            )));
-        }
-        for &contract_idx in &contract_ids {
-            if contract_idx as usize >= store.contract_names.len() {
-                return Err(napi::Error::from_reason(format!(
-                    "Seeded address row names contract id {contract_idx}, which the chain's \
-                     store doesn't hold."
-                )));
-            }
-        }
-        for &registration_block in &registration_blocks {
-            check_registration_block(registration_block)?;
-        }
-        let keys = key_slices(store.ecosystem, &addresses, &lengths)?;
-        Ok(keys
-            .into_iter()
-            .enumerate()
-            .filter_map(|(row, key)| {
-                store.seed_one(key, contract_ids[row], registration_blocks[row])
-            })
-            .collect())
+        self.seed_columns(&addresses, &lengths, &contract_ids, &registration_blocks)
     }
 
     /// Drains the registrations awaiting persistence whose registration block is
@@ -852,6 +824,45 @@ impl AddressStore {
 
     fn read(&self) -> RwLockReadGuard<'_, StoreInner> {
         self.inner.read().unwrap()
+    }
+
+    /// `seed_rows` over borrowed columns, for a caller already in Rust.
+    pub(crate) fn seed_columns(
+        &self,
+        addresses: &[u8],
+        lengths: &[u32],
+        contract_ids: &[u32],
+        registration_blocks: &[i64],
+    ) -> napi::Result<Vec<RejectedRow>> {
+        let mut store = self.inner.write().unwrap();
+        let count = contract_ids.len();
+        if lengths.len() != count || registration_blocks.len() != count {
+            return Err(napi::Error::from_reason(format!(
+                "Seeded address columns disagree: {count} contract ids, {} address lengths, {} \
+                 registration blocks.",
+                lengths.len(),
+                registration_blocks.len()
+            )));
+        }
+        for &contract_idx in contract_ids {
+            if contract_idx as usize >= store.contract_names.len() {
+                return Err(napi::Error::from_reason(format!(
+                    "Seeded address row names contract id {contract_idx}, which the chain's \
+                     store doesn't hold."
+                )));
+            }
+        }
+        for &registration_block in registration_blocks {
+            check_registration_block(registration_block)?;
+        }
+        let keys = key_slices(store.ecosystem, addresses, lengths)?;
+        Ok(keys
+            .into_iter()
+            .enumerate()
+            .filter_map(|(row, key)| {
+                store.seed_one(key, contract_ids[row], registration_blocks[row])
+            })
+            .collect())
     }
 
     /// Shared handle for the matchers, which hold the store for the lifetime

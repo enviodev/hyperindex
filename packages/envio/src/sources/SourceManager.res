@@ -461,7 +461,7 @@ let dispatch = async (
     | None =>
       sourceManager->trackNewStatus(~newStatus=WaitingForNewBlock)
       sourceManager.waitingForNewBlockStateId = Some(stateId)
-      let knownHeight = await waitForNewBlock(~knownHeight=fetchState.knownHeight)
+      let knownHeight = await waitForNewBlock(~knownHeight=fetchState->FetchState.knownHeight)
       switch sourceManager.waitingForNewBlockStateId {
       | Some(waitingStateId) if waitingStateId === stateId => {
           sourceManager->trackNewStatus(~newStatus=Idle)
@@ -556,7 +556,7 @@ let holdUntilCaughtUp = (sourceManager: t, sourceState: sourceState) => {
         ~pollsBehindStream=true,
         ~onHeight=height => {
           answered := true
-          if sourceManager->highestKnownHeight - height <= FetchState.headClientFilteringDistance {
+          if sourceManager->highestKnownHeight - height <= FetchState.headClientFilteringDistance() {
             sourceState.health = Working
           } else {
             // Still held, and still the failure it had: losing it would rank the

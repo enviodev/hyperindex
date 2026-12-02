@@ -1,268 +1,546 @@
-//! The fetch loop as JavaScript sees it.
+//! The napi surface `FetchState.res` binds while the fetch loop still runs in
+//! ReScript. Registrations cross as the plain records fetch state reads, and
+//! queries come back naming them by index for the binding to resolve.
 
-use std::sync::Arc;
-
+use napi::bindgen_prelude::{Buffer, Function};
 use napi_derive::napi;
 
-use super::source_manager::{SourceManager, Timing};
-use crate::chain_buffer::page::Page;
-use crate::clock::ClockHandle;
-use crate::logger::Logger;
-use crate::sources::data_source::DataSource;
-use crate::sources::heights::feed::RetrySchedule;
-use crate::sources::js_source::JsSource;
-use crate::sources::source::Source;
+use super::fetch_state::{
+    BlockRegistration, EventRegistration, FetchState, MakeParams, NextQuery, Notice, Query,
+    SeedRows, TransactionRegistration, HEAD_CLIENT_FILTERING_DISTANCE, MAX_CHAIN_CONCURRENCY,
+};
+use crate::address_store::{AddressRegistration, AddressSet, AddressStore, RolledBackAddress};
+use crate::chain_buffer::ChainBuffer;
 
-/// One of a chain's sources, whichever side implements it.
-#[napi]
-pub struct ChainSource {
-    pub(crate) source: Arc<dyn DataSource>,
+#[napi(object, object_to_js = false)]
+pub struct FetchStateEventRegistration {
+    pub index: u32,
+    pub contract_name: String,
+    pub depends_on_addresses: bool,
+    pub start_block: Option<i64>,
 }
 
-#[napi]
-impl ChainSource {
-    #[napi(factory)]
-    pub fn of_addon(source: &Source) -> ChainSource {
-        ChainSource {
-            source: Arc::new(source.clone()),
+#[napi(object, object_to_js = false)]
+pub struct FetchStateBlockRegistration {
+    pub index: u32,
+    pub start_block: Option<i64>,
+    pub is_fetched: bool,
+}
+
+#[napi(object, object_to_js = false)]
+pub struct FetchStateTransactionRegistration {
+    pub index: u32,
+}
+
+#[napi(object, object_to_js = false)]
+pub struct FetchStateParams {
+    pub start_block: i64,
+    pub end_block: Option<i64>,
+    pub on_event_registrations: Vec<FetchStateEventRegistration>,
+    pub max_addr_in_partition: i64,
+    pub chain_id: f64,
+    pub known_height: i64,
+    pub progress_block_number: i64,
+    pub on_block_registrations: Vec<FetchStateBlockRegistration>,
+    pub on_transaction_registrations: Vec<FetchStateTransactionRegistration>,
+    pub block_lag: i64,
+    pub block_throttle: i64,
+    pub first_event_block: Option<i64>,
+    pub client_filter_address_threshold: Option<i64>,
+    pub is_resumed: bool,
+    pub address_lengths: Vec<u32>,
+    pub address_contract_ids: Vec<u32>,
+    pub address_registration_blocks: Vec<i64>,
+}
+
+/// A notice in the shape of the ReScript `FetchState.notice` variant.
+#[napi(object, object_from_js = false)]
+pub struct FetchStateNotice {
+    #[napi(js_name = "TAG")]
+    pub tag: String,
+    pub contract_name: String,
+    pub address_count: Option<i64>,
+    pub threshold: Option<i64>,
+    pub contract_address: Option<String>,
+    pub registered_from_block: Option<i64>,
+    pub requested_from_block: Option<i64>,
+}
+
+impl From<Notice> for FetchStateNotice {
+    fn from(notice: Notice) -> Self {
+        let empty = |tag: &str, contract_name: String| FetchStateNotice {
+            tag: tag.to_string(),
+            contract_name,
+            address_count: None,
+            threshold: None,
+            contract_address: None,
+            registered_from_block: None,
+            requested_from_block: None,
+        };
+        match notice {
+            Notice::SwitchedToClientSideFiltering {
+                contract_name,
+                address_count,
+                threshold,
+            } => FetchStateNotice {
+                address_count: Some(address_count),
+                threshold: Some(threshold),
+                ..empty("SwitchedToClientSideFiltering", contract_name)
+            },
+            Notice::SkippedInvalidAddress {
+                contract_name,
+                contract_address,
+            } => FetchStateNotice {
+                contract_address: Some(contract_address),
+                ..empty("SkippedInvalidAddress", contract_name)
+            },
+            Notice::SkippedStoredDuplicate {
+                contract_name,
+                contract_address,
+                registered_from_block,
+                requested_from_block,
+            } => FetchStateNotice {
+                contract_address: Some(contract_address),
+                registered_from_block: Some(registered_from_block),
+                requested_from_block: Some(requested_from_block),
+                ..empty("SkippedStoredDuplicate", contract_name)
+            },
         }
     }
+}
 
-    #[napi(factory)]
-    pub fn of_js(source: &JsSource) -> ChainSource {
-        ChainSource {
-            source: source.data_source(),
+type OnNotice<'a> = Function<'a, FetchStateNotice, ()>;
+
+/// Runs `f`, handing each notice it raises to `on_notice` as it is raised.
+fn with_notices<T>(
+    on_notice: &OnNotice<'_>,
+    f: impl FnOnce(&mut dyn FnMut(Notice)) -> Result<T, String>,
+) -> napi::Result<T> {
+    let mut call_error = None;
+    let result = f(&mut |notice| {
+        if call_error.is_none() {
+            if let Err(error) = on_notice.call(notice.into()) {
+                call_error = Some(error);
+            }
+        }
+    });
+    if let Some(error) = call_error {
+        return Err(error);
+    }
+    result.map_err(napi::Error::from_reason)
+}
+
+/// A query's selection, naming its registrations by index.
+#[napi(object, object_from_js = false)]
+pub struct FetchStateSelection {
+    pub on_event_registration_indexes: Vec<u32>,
+    pub on_block_registration_indexes: Vec<u32>,
+    pub on_transaction_registration_indexes: Vec<u32>,
+    pub depends_on_addresses: bool,
+    pub client_filtered_contracts: Option<Vec<String>>,
+    pub start_block: Option<i64>,
+}
+
+/// A query `getNextQuery` planned, handed back as is to mark it in flight and
+/// to apply its response.
+#[napi]
+pub struct FetchStateQuery {
+    query: Query,
+}
+
+#[napi]
+impl FetchStateQuery {
+    #[napi(getter)]
+    pub fn partition_id(&self) -> String {
+        self.query.partition_id.clone()
+    }
+
+    #[napi(getter, js_name = "fromBlock")]
+    pub fn first_block(&self) -> i64 {
+        self.query.from_block
+    }
+
+    #[napi(getter)]
+    pub fn to_block(&self) -> Option<i64> {
+        self.query.to_block
+    }
+
+    #[napi(getter)]
+    pub fn is_chunk(&self) -> bool {
+        self.query.is_chunk
+    }
+
+    #[napi(getter)]
+    pub fn items_est(&self) -> i64 {
+        self.query.items_est
+    }
+
+    #[napi(getter)]
+    pub fn addresses(&self) -> AddressSet {
+        self.query.addresses.clone()
+    }
+
+    #[napi(getter)]
+    pub fn selection(&self) -> FetchStateSelection {
+        let selection = &self.query.selection;
+        FetchStateSelection {
+            on_event_registration_indexes: selection
+                .on_event_registrations
+                .iter()
+                .map(|reg| reg.index)
+                .collect(),
+            on_block_registration_indexes: selection
+                .on_block_registrations
+                .iter()
+                .map(|reg| reg.index)
+                .collect(),
+            on_transaction_registration_indexes: selection
+                .on_transaction_registrations
+                .iter()
+                .map(|reg| reg.index)
+                .collect(),
+            depends_on_addresses: selection.depends_on_addresses,
+            client_filtered_contracts: selection.client_filtered_contracts.clone(),
+            start_block: selection.start_block,
         }
     }
 }
 
-/// `SourceManager.timing`: every field defaults to the production value.
-#[napi(object)]
-pub struct SourceTiming {
-    pub new_block_stall_timeout: Option<u32>,
-    pub new_block_stall_timeout_realtime: Option<u32>,
-    pub stalled_polling_interval: Option<u32>,
-    pub reduced_polling_interval: Option<u32>,
-    pub recovery_timeout: Option<f64>,
-    pub height_retry_initial_millis: Option<u32>,
-    pub height_retry_backoff_multiplicative: Option<u32>,
-    pub height_retry_max_millis: Option<u32>,
-    pub height_poll_timeout: Option<u32>,
+/// `nextQuery` as a kind and, for `Ready`, its queries.
+#[napi(object, object_from_js = false)]
+pub struct FetchStateNextQuery {
+    pub kind: String,
+    pub queries: Vec<FetchStateQuery>,
 }
 
-pub(crate) fn timing(timing: Option<SourceTiming>) -> Timing {
-    let default = Timing::default();
-    let Some(timing) = timing else {
-        return default;
-    };
-    let millis = |value: Option<u32>, default: u64| value.map_or(default, u64::from);
-    Timing {
-        new_block_stall_timeout: millis(
-            timing.new_block_stall_timeout,
-            default.new_block_stall_timeout,
-        ),
-        new_block_stall_timeout_realtime: millis(
-            timing.new_block_stall_timeout_realtime,
-            default.new_block_stall_timeout_realtime,
-        ),
-        stalled_polling_interval: millis(
-            timing.stalled_polling_interval,
-            default.stalled_polling_interval,
-        ),
-        reduced_polling_interval: millis(
-            timing.reduced_polling_interval,
-            default.reduced_polling_interval,
-        ),
-        recovery_timeout: timing.recovery_timeout.unwrap_or(default.recovery_timeout),
-        height_retry: RetrySchedule {
-            initial_millis: millis(
-                timing.height_retry_initial_millis,
-                default.height_retry.initial_millis,
-            ),
-            backoff_multiplicative: millis(
-                timing.height_retry_backoff_multiplicative,
-                default.height_retry.backoff_multiplicative,
-            ),
-            max_millis: millis(
-                timing.height_retry_max_millis,
-                default.height_retry.max_millis,
-            ),
-        },
-        height_poll_timeout: millis(timing.height_poll_timeout, default.height_poll_timeout),
-    }
+#[napi(object, object_from_js = false)]
+pub struct FetchStateClientFilterPolicy {
+    pub address_threshold: Option<i64>,
+    pub all_dynamic_contracts: bool,
 }
 
-/// One method's requests on one source, summed.
-#[napi(object)]
-pub struct RequestStatSample {
-    pub source_name: String,
-    pub method: String,
-    pub count: u32,
-    pub seconds: f64,
-    pub response_blocks: Option<i64>,
-    pub empty_response_count: u32,
-}
-
-#[napi(object)]
-pub struct SourceHeightSample {
-    pub source_name: String,
-    pub height: f64,
-}
-
-#[napi(object)]
-pub struct StreamDisconnects {
-    pub reason: String,
-    pub count: u32,
-}
-
-#[napi(object)]
-pub struct HeightStreamSample {
-    pub source_name: String,
-    pub connect_count: u32,
-    pub disconnects: Vec<StreamDisconnects>,
-}
-
-/// A chain's sources, for what runs outside the fetch loop: resolving a
-/// `latest` start block, a rollback's block hashes, and the metrics.
-#[napi(js_name = "SourceManager")]
-pub struct SourceManagerHandle {
-    pub(crate) manager: Arc<SourceManager>,
+#[napi(js_name = "FetchState")]
+pub struct FetchStateHandle {
+    state: FetchState,
 }
 
 #[napi]
-impl SourceManagerHandle {
+impl FetchStateHandle {
     #[napi(factory)]
     pub fn make(
-        sources: Vec<&ChainSource>,
-        logger: &Logger,
-        bound_fields_json: Vec<String>,
-        is_realtime: bool,
-        clock: &ClockHandle,
-        timing: Option<SourceTiming>,
-    ) -> napi::Result<SourceManagerHandle> {
-        SourceManager::new(
-            sources.iter().map(|source| source.source.clone()).collect(),
-            logger.bind(bound_fields_json),
-            is_realtime,
-            self::timing(timing),
-            clock.clock(),
-        )
-        .map(|manager| SourceManagerHandle { manager })
-        .map_err(napi::Error::from_reason)
+        params: FetchStateParams,
+        address_store: &AddressStore,
+        addresses: Buffer,
+        on_notice: OnNotice<'_>,
+    ) -> napi::Result<Self> {
+        let FetchStateParams {
+            start_block,
+            end_block,
+            on_event_registrations,
+            max_addr_in_partition,
+            chain_id,
+            known_height,
+            progress_block_number,
+            on_block_registrations,
+            on_transaction_registrations,
+            block_lag,
+            block_throttle,
+            first_event_block,
+            client_filter_address_threshold,
+            is_resumed,
+            address_lengths,
+            address_contract_ids,
+            address_registration_blocks,
+        } = params;
+        let params = MakeParams {
+            start_block,
+            end_block,
+            on_event_registrations: on_event_registrations
+                .into_iter()
+                .map(|reg| EventRegistration {
+                    index: reg.index,
+                    contract_name: reg.contract_name,
+                    depends_on_addresses: reg.depends_on_addresses,
+                    start_block: reg.start_block,
+                })
+                .collect(),
+            max_addr_in_partition,
+            chain_id,
+            known_height,
+            progress_block_number,
+            on_block_registrations: on_block_registrations
+                .into_iter()
+                .map(|reg| BlockRegistration {
+                    index: reg.index,
+                    start_block: reg.start_block,
+                    is_fetched: reg.is_fetched,
+                })
+                .collect(),
+            on_transaction_registrations: on_transaction_registrations
+                .into_iter()
+                .map(|reg| TransactionRegistration { index: reg.index })
+                .collect(),
+            block_lag,
+            block_throttle,
+            first_event_block,
+            client_filter_address_threshold,
+            is_resumed,
+        };
+        let address_rows = SeedRows {
+            addresses: &addresses,
+            lengths: &address_lengths,
+            contract_ids: &address_contract_ids,
+            registration_blocks: &address_registration_blocks,
+        };
+        let state = with_notices(&on_notice, |on_notice| {
+            FetchState::make(params, address_store, address_rows, on_notice)
+        })?;
+        Ok(Self { state })
+    }
+
+    /// A copy that later changes to this one don't reach.
+    #[napi]
+    pub fn snapshot(&self) -> Self {
+        Self {
+            state: self.state.clone(),
+        }
+    }
+
+    #[napi(getter)]
+    pub fn known_height(&self) -> i64 {
+        self.state.known_height
+    }
+
+    #[napi(getter)]
+    pub fn block_lag(&self) -> i64 {
+        self.state.block_lag
+    }
+
+    #[napi(getter)]
+    pub fn start_block(&self) -> i64 {
+        self.state.start_block
+    }
+
+    #[napi(getter)]
+    pub fn end_block(&self) -> Option<i64> {
+        self.state.end_block
+    }
+
+    #[napi(getter)]
+    pub fn first_event_block(&self) -> Option<i64> {
+        self.state.first_event_block
+    }
+
+    #[napi(getter)]
+    pub fn contract_register_backlog(&self) -> Vec<i64> {
+        self.state.contract_register_backlog.clone()
+    }
+
+    #[napi(getter)]
+    pub fn client_filter_policy(&self) -> FetchStateClientFilterPolicy {
+        FetchStateClientFilterPolicy {
+            address_threshold: self.state.client_filter_policy.address_threshold,
+            all_dynamic_contracts: self.state.client_filter_policy.all_dynamic_contracts,
+        }
+    }
+
+    #[napi(getter)]
+    pub fn dynamic_contracts(&self) -> Vec<String> {
+        self.state
+            .optimized_partitions
+            .dynamic_contracts
+            .iter()
+            .cloned()
+            .collect()
     }
 
     #[napi]
-    pub fn powered_by_hyper_sync(&self) -> bool {
-        self.manager.active_source().powered_by_hyper_sync()
+    pub fn set_end_block(&mut self, end_block: Option<i64>) {
+        self.state.end_block = end_block;
     }
 
     #[napi]
-    pub fn on_reorg(&self) {
-        self.manager.on_reorg();
+    pub fn set_first_event_block(&mut self, first_event_block: Option<i64>) {
+        self.state.first_event_block = first_event_block;
     }
 
-    /// Resolves at the first height above `known_height` any eligible source
-    /// reports. Never gives up.
     #[napi]
-    pub async fn wait_for_new_block(
+    pub fn set_block_lag(&mut self, block_lag: i64) {
+        self.state.block_lag = block_lag;
+    }
+
+    #[napi]
+    pub fn buffer_block_number(&self) -> i64 {
+        self.state.buffer_block_number()
+    }
+
+    #[napi]
+    pub fn highest_fetched_block(&self) -> i64 {
+        self.state.highest_fetched_block()
+    }
+
+    #[napi]
+    pub fn buffer_ready_count(&self, buffer: &ChainBuffer, processing_block_number: i64) -> i64 {
+        self.state
+            .buffer_ready_count(buffer, processing_block_number)
+    }
+
+    #[napi]
+    pub fn has_ready_item(&self, buffer: &ChainBuffer, processing_block_number: i64) -> bool {
+        self.state.has_ready_item(buffer, processing_block_number)
+    }
+
+    #[napi]
+    pub fn register_dynamic_contracts(
+        &mut self,
+        address_store: &AddressStore,
+        claim_ceiling: Option<i64>,
+        registrations: Vec<AddressRegistration>,
+        on_notice: OnNotice<'_>,
+    ) -> napi::Result<()> {
+        let state = &mut self.state;
+        with_notices(&on_notice, |on_notice| {
+            state.register_dynamic_contracts(address_store, on_notice, claim_ceiling, registrations)
+        })
+    }
+
+    #[napi]
+    pub fn switch_dynamic_contracts_to_client_side_filtering(
+        &mut self,
+        address_store: &AddressStore,
+    ) {
+        self.state
+            .switch_dynamic_contracts_to_client_side_filtering(address_store);
+    }
+
+    #[napi]
+    pub fn handle_query_result(
+        &mut self,
+        query: &FetchStateQuery,
+        latest_fetched_block: i64,
+        items_count: i64,
+        registering_block_numbers: Vec<i64>,
+    ) -> napi::Result<()> {
+        self.state
+            .handle_query_result(
+                &query.query,
+                latest_fetched_block,
+                items_count,
+                &registering_block_numbers,
+            )
+            .map_err(napi::Error::from_reason)
+    }
+
+    #[napi]
+    pub fn pop_contract_register_backlog(&mut self, blocks: Vec<i64>) {
+        self.state.pop_contract_register_backlog(&blocks);
+    }
+
+    #[napi]
+    pub fn start_fetching_queries(&mut self, queries: Vec<&FetchStateQuery>) -> napi::Result<()> {
+        let queries: Vec<Query> = queries.into_iter().map(|q| q.query.clone()).collect();
+        self.state
+            .start_fetching_queries(&queries)
+            .map_err(napi::Error::from_reason)
+    }
+
+    #[napi]
+    pub fn get_next_query(
         &self,
-        known_height: u32,
-        is_realtime: bool,
-        reduced_polling: bool,
-    ) -> u32 {
-        let manager = self.manager.clone();
-        let height = manager
-            .wait_for_new_block(u64::from(known_height), is_realtime, reduced_polling)
-            .await;
-        u32::try_from(height).unwrap_or(u32::MAX)
+        processing_block_number: i64,
+        chain_target_block: i64,
+        chain_target_items: f64,
+        chain_density: Option<f64>,
+    ) -> FetchStateNextQuery {
+        let (kind, queries) = match self.state.get_next_query(
+            processing_block_number,
+            chain_target_block,
+            chain_target_items,
+            chain_density,
+        ) {
+            NextQuery::WaitingForNewBlock => ("WaitingForNewBlock", Vec::new()),
+            NextQuery::NothingToQuery => ("NothingToQuery", Vec::new()),
+            NextQuery::Ready(queries) => ("Ready", queries),
+        };
+        FetchStateNextQuery {
+            kind: kind.to_string(),
+            queries: queries
+                .into_iter()
+                .map(|query| FetchStateQuery { query })
+                .collect(),
+        }
     }
 
-    /// Rejects only on a failure nothing can retry, which it has logged.
     #[napi]
-    pub async fn get_block_hashes(
+    pub fn partitions_count(&self) -> u32 {
+        self.state.partitions_count() as u32
+    }
+
+    #[napi]
+    pub fn rollback(
+        &mut self,
+        rolled_back_address_store: &AddressStore,
+        target_block_number: i64,
+    ) -> napi::Result<Vec<RolledBackAddress>> {
+        self.state
+            .rollback(rolled_back_address_store, target_block_number)
+            .map_err(napi::Error::from_reason)
+    }
+
+    #[napi]
+    pub fn reset_pending_queries(&mut self) {
+        self.state.reset_pending_queries();
+    }
+
+    #[napi]
+    pub fn is_actively_indexing(&self, buffer: &ChainBuffer, processing_block_number: i64) -> bool {
+        self.state
+            .is_actively_indexing(buffer, processing_block_number)
+    }
+
+    #[napi]
+    pub fn is_fetching_at_head(&self) -> bool {
+        self.state.is_fetching_at_head()
+    }
+
+    #[napi]
+    pub fn is_within_head_client_filtering_distance(&self) -> bool {
+        self.state.is_within_head_client_filtering_distance()
+    }
+
+    #[napi]
+    pub fn is_ready_to_enter_reorg_threshold(
         &self,
-        block_numbers: Vec<u32>,
-        is_realtime: bool,
-    ) -> napi::Result<Page> {
-        let manager = self.manager.clone();
-        manager
-            .get_block_hashes(&block_numbers, is_realtime)
-            .await
-            .map_err(|fatal| napi::Error::from_reason(fatal.message))
+        tolerance: i64,
+        buffer: &ChainBuffer,
+        processing_block_number: i64,
+    ) -> bool {
+        self.state
+            .is_ready_to_enter_reorg_threshold(tolerance, buffer, processing_block_number)
     }
 
     #[napi]
-    pub fn request_stat_samples(&self) -> Vec<RequestStatSample> {
-        self.manager
-            .request_stat_samples()
-            .into_iter()
-            .map(|sample| RequestStatSample {
-                source_name: sample.source_name,
-                method: sample.method,
-                count: sample.agg.count,
-                seconds: sample.agg.seconds,
-                response_blocks: sample.agg.response_blocks,
-                empty_response_count: sample.agg.empty_response_count,
-            })
-            .collect()
+    pub fn get_progress_percentage(
+        &self,
+        buffer: &ChainBuffer,
+        processing_block_number: i64,
+    ) -> f64 {
+        self.state
+            .get_progress_percentage(buffer, processing_block_number)
     }
 
     #[napi]
-    pub fn source_height_samples(&self) -> Vec<SourceHeightSample> {
-        self.manager
-            .source_height_samples()
-            .into_iter()
-            .map(|(source_name, height)| SourceHeightSample {
-                source_name,
-                height: height as f64,
-            })
-            .collect()
+    pub fn update_known_height(&mut self, known_height: i64) {
+        self.state.update_known_height(known_height);
     }
 
     #[napi]
-    pub fn height_stream_samples(&self) -> Vec<HeightStreamSample> {
-        self.manager
-            .height_stream_samples()
-            .into_iter()
-            .map(|(source_name, sample)| HeightStreamSample {
-                source_name,
-                connect_count: sample.connect_count,
-                disconnects: sample
-                    .disconnects
-                    .into_iter()
-                    .map(|(reason, count)| StreamDisconnects { reason, count })
-                    .collect(),
-            })
-            .collect()
+    pub fn max_chain_concurrency() -> i64 {
+        MAX_CHAIN_CONCURRENCY
     }
 
     #[napi]
-    pub fn idle_seconds(&self) -> f64 {
-        self.manager.idle_seconds()
-    }
-
-    #[napi]
-    pub fn waiting_for_new_block_seconds(&self) -> f64 {
-        self.manager.waiting_for_new_block_seconds()
-    }
-
-    #[napi]
-    pub fn querying_seconds(&self) -> f64 {
-        self.manager.querying_seconds()
-    }
-
-    #[napi]
-    pub fn in_flight_count(&self) -> u32 {
-        self.manager.in_flight_count()
-    }
-
-    #[napi]
-    pub fn rate_limit_time_ms(&self) -> f64 {
-        self.manager.rate_limit_time_ms()
-    }
-
-    #[napi]
-    pub fn rate_limit_reset_in_ms(&self) -> Option<f64> {
-        self.manager.rate_limit_reset_in_ms()
+    pub fn head_client_filtering_distance() -> i64 {
+        HEAD_CLIENT_FILTERING_DISTANCE
     }
 }

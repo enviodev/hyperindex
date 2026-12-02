@@ -10,7 +10,8 @@ imports from a layer above it.
 
 | Layer | Rust (`cli/src/`) | ReScript (`envio/src/`) |
 | --- | --- | --- |
-| Loop and planning | | `run/IndexerLoop`, `run/ChainState`, `fetching/ChainFetching`, `fetching/FetchState` |
+| Loop | | `run/IndexerLoop`, `run/ChainState`, `fetching/ChainFetching` |
+| Fetch planning: partitions, next queries, frontier | `fetching/` (`fetch_state.rs`, `optimized_partitions.rs`; `js.rs` is the napi surface) | `fetching/FetchState` (binding) |
 | Source control: which source, retries | | `sources/SourceManager` |
 | Heights: polled, or pushed by a stream | `sources/heights/` (`feed`, `stream`, `hypersync_sse`, `rpc_ws`, napi in `js`) | `sources/HeightFeed` (binding) |
 | Source contract | `sources/failure.rs`, `sources/source.rs` | `sources/Source`, `sources/ChainSources`, `sources/SimulateSource` |
@@ -19,8 +20,8 @@ imports from a layer above it.
 | Ecosystems | `ecosystems/` (`evm/`, `fuel/`, `svm/`) | `ecosystems/` (`Evm`, `Fuel`, `Svm` and their `*EventItem` modules) |
 
 The ecosystem modules import nothing from the runtime above them; the chain
-data imports no source; nothing below the source contract reads the
-environment.
+data imports no source; nothing below fetch planning imports it; nothing below
+the loop reads the environment.
 
 ## The source contract
 
