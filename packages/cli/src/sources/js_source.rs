@@ -112,8 +112,11 @@ impl Inner {
     /// hears so at once.
     fn park(&self, pending: Pending) -> u32 {
         let call = self.next_call.fetch_add(1, Ordering::Relaxed);
+        // Checked under the lock `stop` clears the calls with, so a call can't
+        // be parked after that clear.
+        let mut calls = self.pending.lock().unwrap();
         if !self.stopped.load(Ordering::SeqCst) {
-            self.pending.lock().unwrap().insert(call, pending);
+            calls.insert(call, pending);
         }
         call
     }

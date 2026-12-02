@@ -4,10 +4,8 @@ open Vitest
 // a real source against local servers, its height stream (HyperSync's
 // `/height/sse`, an RPC's `newHeads` over its `ws` url) run in Rust, and the
 // chain's wait answered from a Rust thread. A live run against HyperSync is
-// HeightStreamLive_test.
-let hyperSyncPort = 18741
-let rpcPort = 18742
-let wsPort = 18743
+// HeightStreamLive_test. Every server listens on a port the OS picks, and each
+// test's config is built from the urls they report.
 
 let token = "0x1000000000000000000000000000000000000001"
 let transfer = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
@@ -26,7 +24,7 @@ let logs = [transferred(~blockNumber=3), transferred(~blockNumber=newBlock)]
 
 let hyperSync: ref<option<MockHyperSyncServer.t>> = ref(None)
 Async.beforeAll(async () => {
-  let server = MockHyperSyncServer.make(~height=backfillHead, ~port=hyperSyncPort)
+  let server = MockHyperSyncServer.make(~height=backfillHead)
   server->MockHyperSyncServer.serveChain(ServedEvmChain.hyperSyncChain(~logs, ~height=newBlock))
   hyperSync := Some(server)
 })
@@ -37,8 +35,8 @@ Async.afterAll(async () => hyperSync.contents->Option.forEach(MockHyperSyncServe
 let rpcHeight = ref(backfillHead)
 // Every eth_blockNumber the node has answered.
 let blockNumberRequests = ref(0)
-let _ = RpcE2eChain.serveDuringSuite(() =>
-  MockRpcServer.makeWithParams(~port=rpcPort, ~getResult=(~method, ~params) => {
+let rpcServer = RpcE2eChain.serveDuringSuite(() =>
+  MockRpcServer.makeWithParams(~getResult=(~method, ~params) => {
     if method === "eth_blockNumber" {
       blockNumberRequests := blockNumberRequests.contents + 1
     }
@@ -51,6 +49,7 @@ module WsServer = {
   type t
   @module("ws") @new external make: {"port": int} => t = "WebSocketServer"
   @send external onConnection: (t, @as("connection") _, socket => unit) => unit = "on"
+  @send external address: t => {"port": int} = "address"
   @send external close: (t, unit => unit) => unit = "close"
   @send external onMessage: (socket, @as("message") _, 'data => unit) => unit = "on"
   @send external onClose: (socket, @as("close") _, unit => unit) => unit = "on"
@@ -66,7 +65,7 @@ let subscribers: array<WsServer.socket> = []
 let closedSubscribers = ref(0)
 let wsServer: ref<option<WsServer.t>> = ref(None)
 Async.beforeAll(async () => {
-  let server = WsServer.make({"port": wsPort})
+  let server = WsServer.make({"port": 0})
   server->WsServer.onConnection(socket => {
     sockets->Array.push(socket)->ignore
     socket->WsServer.onMessage(
@@ -131,34 +130,39 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 `,
   )
 
-let hyperSyncScenario = scenario(
-  ~name="height-stream-served-hypersync",
-  ~source=`
+let hyperSyncScenario = () =>
+  scenario(
+    ~name="height-stream-served-hypersync",
+    ~source=`
     hypersync_config:
-      url: ${ServedEvmChain.url(hyperSyncPort)}`,
-)
+      url: ${hyperSync.contents->Option.getOrThrow->MockHyperSyncServer.url}`,
+  )
 
 // Polls a minute apart, so within the test only the stream can bring a head.
-let rpcScenario = scenario(
-  ~name="height-stream-served-rpc",
-  ~source=`
+let rpcScenario = () =>
+  scenario(
+    ~name="height-stream-served-rpc",
+    ~source=`
     rpc:
-      url: ${ServedEvmChain.url(rpcPort)}
-      ws: ws://127.0.0.1:${wsPort->Int.toString}
+      url: ${rpcServer().url}
+      ws: ws://127.0.0.1:${(
+        wsServer.contents->Option.getOrThrow->WsServer.address
+      )["port"]->Int.toString}
       for: sync
       polling_interval: 60000`,
-)
+  )
 
 // Polls a tenth of a second apart and has no stream, so polling is all that
 // carries its wait at the head.
-let rpcPollingScenario = scenario(
-  ~name="height-stream-served-rpc-polling",
-  ~source=`
+let rpcPollingScenario = () =>
+  scenario(
+    ~name="height-stream-served-rpc-polling",
+    ~source=`
     rpc:
-      url: ${ServedEvmChain.url(rpcPort)}
+      url: ${rpcServer().url}
       for: sync
       polling_interval: 100`,
-)
+  )
 
 type seen = {id: string}
 
@@ -211,7 +215,7 @@ let streamMetrics = async indexer => (
 
 describe("A pushed height, end to end", () => {
   Async.it("Indexes a new block as soon as HyperSync's stream pushes its height", async t => {
-    await hyperSyncScenario->Scenario.run(
+    await hyperSyncScenario()->Scenario.run(
       ~yamlSources=true,
       // A real source against a local server: it resolves on real I/O.
       ~virtualTime=false,
@@ -231,7 +235,7 @@ describe("A pushed height, end to end", () => {
   })
 
   Async.it("Indexes a new block as soon as an RPC's newHeads pushes it", async t => {
-    await rpcScenario->Scenario.run(
+    await rpcScenario()->Scenario.run(
       ~yamlSources=true,
       // A real RPC source and its stream against local servers: real I/O.
       ~virtualTime=false,
@@ -256,7 +260,7 @@ describe("A pushed height, end to end", () => {
   // https://github.com/enviodev/hyperindex/pull/1904
   Async.it("Closes the newHeads stream when the indexer stops", async t => {
     let subscribedBefore = subscribers->Array.length
-    await rpcScenario->Scenario.run(
+    await rpcScenario()->Scenario.run(
       ~yamlSources=true,
       // A real RPC source and its stream against local servers: real I/O.
       ~virtualTime=false,
@@ -277,7 +281,7 @@ describe("A pushed height, end to end", () => {
 
   // https://github.com/enviodev/hyperindex/pull/1904
   Async.it("Stops polling for a new block when the indexer stops", async t => {
-    await rpcPollingScenario->Scenario.run(
+    await rpcPollingScenario()->Scenario.run(
       ~yamlSources=true,
       // A real RPC source against a local server: it resolves on real I/O.
       ~virtualTime=false,
