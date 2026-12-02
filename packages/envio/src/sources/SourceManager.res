@@ -114,7 +114,6 @@ let make = (
 
 @send external nativePoweredByHyperSync: native => bool = "poweredByHyperSync"
 @send external nativeOnReorg: native => unit = "onReorg"
-@send external nativeStop: native => unit = "stop"
 @send
 external nativeWaitForNewBlock: (native, int, bool, bool) => promise<int> = "waitForNewBlock"
 @send
@@ -157,9 +156,6 @@ external nativeHeightStreamSamples: native => array<nativeHeightStreamSample> =
 let poweredByHyperSync = (sourceManager: t) => sourceManager.native->nativePoweredByHyperSync
 
 let onReorg = (sourceManager: t) => sourceManager.native->nativeOnReorg
-
-// Closes every source's height stream, for a test that is done with them.
-let stop = (sourceManager: t) => sourceManager.native->nativeStop
 
 // Resolves at the first height above `knownHeight` that any eligible source
 // reports. Never gives up.
@@ -249,9 +245,3 @@ let getRateLimitTimeMs = (sourceManager: t) => sourceManager.native->nativeRateL
 // None if not currently waiting.
 let getRateLimitResetInMs = (sourceManager: t) =>
   sourceManager.native->nativeRateLimitResetInMs->Nullable.toOption
-
-@send external nativeEnableStreams: native => unit = "enableStreams"
-
-// Opens every source's height stream with nobody waiting, for a test or tool
-// reading what the streams deliver on their own.
-let enableStreams = (sourceManager: t) => sourceManager.native->nativeEnableStreams

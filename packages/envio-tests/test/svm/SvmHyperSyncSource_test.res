@@ -323,53 +323,6 @@ describe("SvmHyperSyncSource reorgable range (live)", () => {
   )
 })
 
-describe("SvmHyperSyncSource height subscription", () => {
-  Async.it("Streams heights over HyperSync SSE the same way the EVM source does", async t => {
-    let (server, url) = await Promise.make(
-      (resolve, _reject) => {
-        let server = MockRpcServer.createServer(
-          (_req, res) => {
-            res->MockRpcServer.writeHead(
-              200,
-              dict{"Content-Type": "text/event-stream", "Cache-Control": "no-cache"},
-            )
-            res->MockRpcServer.write("event: height\ndata: 445073332\n\n")
-            res->MockRpcServer.write("event: ping\ndata: \n\n")
-            res->MockRpcServer.write("event: height\ndata: 445073335\n\n")
-          },
-        )
-        server->MockRpcServer.listenOnHost(
-          0,
-          "127.0.0.1",
-          () =>
-            resolve((
-              server,
-              `http://127.0.0.1:${(server->MockRpcServer.address).port->Int.toString}`,
-            )),
-        )
-      },
-    )
-
-    // The server answers every request with the stream, so the request a
-    // connect makes to catch up fails, and only the stream moves the height.
-    let sources =
-      makeSource(~url, ~apiToken=Some(MockHyperSyncServer.apiToken))->TestSources.streamHeights
-    await Scenario.waitUntil(
-      () => sources->TestSources.knownHeight === 445073335,
-      ~message="the SVM height stream",
-    )
-    let observed = (sources->TestSources.streamSample, sources->TestSources.pushedHeights)
-    sources->SourceManager.stop
-    server->MockRpcServer.closeAllConnections
-    await Promise.make((resolve, _reject) => server->MockRpcServer.close(() => resolve()))
-
-    t.expect(observed).toStrictEqual((
-      Some({SourceManager.connectCount: 1, disconnectsByReason: []}),
-      2,
-    ))
-  })
-})
-
 describe("SvmHyperSyncSource api token", () => {
   it("Throws the same actionable error as the EVM source when the token is missing", t => {
     t->toThrowErrorEqual(

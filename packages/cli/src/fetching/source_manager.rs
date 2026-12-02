@@ -679,15 +679,7 @@ impl SourceManager {
         self.stop_rate_limit_timeout();
     }
 
-    /// Opens every source's height stream with nobody waiting, for a test or
-    /// tool reading what the streams deliver on their own.
-    pub(crate) fn enable_streams(&self) {
-        for managed in &self.sources {
-            managed.feed.enable_stream();
-        }
-    }
-
-    /// Closes every source's height stream.
+    /// Closes every source's height stream and asks nothing more of them.
     pub(crate) fn stop(&self) {
         for managed in &self.sources {
             managed.feed.stop();

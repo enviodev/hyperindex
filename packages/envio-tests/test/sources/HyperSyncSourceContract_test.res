@@ -452,34 +452,6 @@ describe("HyperSync source contract", () => {
     t.expect(missingHashes).toEqual([21])
   })
 
-  Async.it("receives heights pushed over the height stream", async t => {
-    let streamed = await MockHyperSyncServer.withServer(
-      ~height=7,
-      async server => {
-        let (source, _) = makeSource(~url=server->MockHyperSyncServer.url)
-        let sources = TestSources.streamHeights(source)
-        let count = method => sources->TestSources.requestCount(method)
-        // The one catch-up request a connect makes is answered, so only the
-        // stream can move the height after this.
-        await Scenario.waitUntil(
-          () => sources->TestSources.knownHeight === 7 && count("getHeight") === 1,
-          ~message="the first height and the catch-up answer",
-        )
-        let pushedBefore = count("heightPush")
-        server->MockHyperSyncServer.setHeight(9)
-        await Scenario.waitUntil(
-          () => sources->TestSources.knownHeight === 9,
-          ~message="the pushed height",
-        )
-        let pushedAfter = count("heightPush")
-        sources->SourceManager.stop
-        (sources->TestSources.knownHeight, pushedAfter - pushedBefore, count("getHeight"))
-      },
-    )
-
-    t.expect(streamed).toEqual((9, 1, 1))
-  })
-
   Async.it("counts the blocks the server returned, before any routing drops them", async t => {
     let requestStats = await MockHyperSyncServer.withServer(
       ~height=100,

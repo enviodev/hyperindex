@@ -1,7 +1,9 @@
-// A chain's fetch planning runs in Rust (`cli/src/fetching/`). This module binds
-// it while the fetch loop is still ReScript: Rust holds the registrations as the
-// plain records it reads and names them by index, and the binding resolves those
-// indexes back to the chain's registrations for the sources that read them.
+// A chain's fetch state lives in Rust (`cli/src/fetching/`), where the fetch
+// loop plans and applies queries. This module binds what processing, rollback
+// and contractRegister still read and change of it from ReScript. Rust holds
+// the registrations as the plain records it reads and names them by index; the
+// binding keeps the chain's registrations by those indexes for the JavaScript
+// sources that read a query's selection.
 
 // What a partition fetches, one list per table a source can query: event
 // registrations select logs, block registrations select blocks, transaction
@@ -79,74 +81,7 @@ let sourceToBlock = (selection: selection, ~toBlock, ~knownHeight) =>
   | _ => toBlock
   }
 
-// The selection a query over [fromBlock, toBlock] actually needs: a registration
-// whose own start block sits past the range can't produce an item there, so
-// leaving it out keeps the source from asking the server for its logs at all.
-// The address gate can't express this — it's contract-wide, so an unrestricted
-// sibling holds it open from the chain start for every registration alike.
-//
-// Returns the selection as-is when nothing is dropped (the common case), and
-// for an open-ended query, which may reach any block and so can exclude nothing.
-// Also when every registration would be dropped: `selectionStartBlock` keeps a
-// partition's cursor at or above its earliest start block, so a query below all
-// of them shouldn't exist — and an empty selection is one no source can build.
-let narrowSelectionToRange = (selection: selection, ~toBlock) =>
-  switch toBlock {
-  | None => selection
-  | Some(toBlock) =>
-    let inRange = selection.onEventRegistrations->Array.filter(reg =>
-      switch reg.startBlock {
-      | Some(startBlock) => startBlock <= toBlock
-      | None => true
-      }
-    )
-    switch inRange->Array.length {
-    // Every registration starts above the range. Narrowing to nothing would
-    // build a selection with no log filters, which each source reads as
-    // "select everything" — the opposite of the intent. The partition is
-    // queried unnarrowed instead and the routers drop what hasn't started.
-    | 0 => selection
-    | length if length === selection.onEventRegistrations->Array.length => selection
-    | _ =>
-      makeSelection(
-        ~onEventRegistrations=inRange,
-        ~onBlockRegistrations=selection.onBlockRegistrations,
-        ~onTransactionRegistrations=selection.onTransactionRegistrations,
-        ~dependsOnAddresses=selection.dependsOnAddresses,
-        ~clientFilteredContracts=?selection.clientFilteredContracts,
-      )
-    }
-  }
-
 type native
-type nativeQuery
-
-// A query's selection as Rust plans it, naming its registrations by index.
-type nativeSelection = {
-  onEventRegistrationIndexes: array<int>,
-  onBlockRegistrationIndexes: array<int>,
-  onTransactionRegistrationIndexes: array<int>,
-  dependsOnAddresses: bool,
-  clientFilteredContracts: Nullable.t<array<string>>,
-  startBlock: Nullable.t<int>,
-}
-
-type query = {
-  partitionId: string,
-  fromBlock: int,
-  toBlock: option<int>,
-  isChunk: bool,
-  // Density × the query's block range for a known-density partition, the
-  // query's budget share for a probe, and a page for a probe on a chain where
-  // no density is known yet. This is the unit the chain's per-tick
-  // budget is reserved/consumed in and that sizes every query.
-  itemsEst: int,
-  selection: selection,
-  addresses: AddressSet.t,
-  // The query as Rust planned it, handed back to mark it in flight and to apply
-  // its response.
-  native: nativeQuery,
-}
 
 type t = {
   native: native,
@@ -171,22 +106,6 @@ type notice =
       registeredFromBlock: int,
       requestedFromBlock: int,
     })
-
-// When a contract's addresses leave the server-side filter. A switched contract
-// is fetched by the single address-free partition and gated against the address
-// store on our side. The switch is sticky for the run.
-type clientFilterPolicy = {
-  // Past this many registered addresses. None never switches on count alone.
-  addressThreshold: option<int>,
-  // Every dynamic contract, whatever its address count. Keeps a chain at one
-  // query per block, of one shape, however many contracts it registers.
-  allDynamicContracts: bool,
-}
-
-type nextQuery =
-  | WaitingForNewBlock
-  | NothingToQuery
-  | Ready(array<query>)
 
 type rollbackResult = {
   fetchState: t,
@@ -230,10 +149,6 @@ type makeParams = {
   addressRegistrationBlocks: array<int>,
 }
 
-type nativeNextQuery = {kind: string, queries: array<nativeQuery>}
-
-type nativeClientFilterPolicy = {addressThreshold: Nullable.t<int>, allDynamicContracts: bool}
-
 @send
 external makeNative: (
   Core.fetchStateCtor,
@@ -243,9 +158,6 @@ external makeNative: (
   notice => unit,
 ) => native = "make"
 @send external maxChainConcurrencyNative: Core.fetchStateCtor => int = "maxChainConcurrency"
-@send
-external headClientFilteringDistanceNative: Core.fetchStateCtor => int =
-  "headClientFilteringDistance"
 @send external snapshotNative: native => native = "snapshot"
 @get external knownHeightNative: native => int = "knownHeight"
 @get external blockLagNative: native => int = "blockLag"
@@ -253,10 +165,6 @@ external headClientFilteringDistanceNative: Core.fetchStateCtor => int =
 @get external endBlockNative: native => Nullable.t<int> = "endBlock"
 @get external firstEventBlockNative: native => Nullable.t<int> = "firstEventBlock"
 @get external contractRegisterBacklogNative: native => array<int> = "contractRegisterBacklog"
-@get
-external clientFilterPolicyNative: native => nativeClientFilterPolicy = "clientFilterPolicy"
-@get external dynamicContractsNative: native => array<string> = "dynamicContracts"
-@send external setEndBlockNative: (native, option<int>) => unit = "setEndBlock"
 @send external setFirstEventBlockNative: (native, option<int>) => unit = "setFirstEventBlock"
 @send external setBlockLagNative: (native, int) => unit = "setBlockLag"
 @send external bufferBlockNumberNative: native => int = "bufferBlockNumber"
@@ -272,55 +180,25 @@ external registerDynamicContractsNative: (
   notice => unit,
 ) => unit = "registerDynamicContracts"
 @send
-external switchDynamicContractsToClientSideFilteringNative: (native, AddressStore.t) => unit =
-  "switchDynamicContractsToClientSideFiltering"
-@send
-external handleQueryResultNative: (native, nativeQuery, int, int, array<int>) => unit =
-  "handleQueryResult"
-@send
 external popContractRegisterBacklogNative: (native, array<int>) => unit =
   "popContractRegisterBacklog"
-@send
-external startFetchingQueriesNative: (native, array<nativeQuery>) => unit = "startFetchingQueries"
-@send
-external getNextQueryNative: (native, int, int, float, option<float>) => nativeNextQuery =
-  "getNextQuery"
 @send external partitionsCountNative: native => int = "partitionsCount"
 @send
 external rollbackNative: (native, AddressStore.t, int) => array<AddressStore.rolledBackAddress> =
   "rollback"
-@send external resetPendingQueriesNative: native => unit = "resetPendingQueries"
 @send
 external isActivelyIndexingNative: (native, ChainBuffer.t, int) => bool = "isActivelyIndexing"
 @send external isFetchingAtHeadNative: native => bool = "isFetchingAtHead"
-@send
-external isWithinHeadClientFilteringDistanceNative: native => bool =
-  "isWithinHeadClientFilteringDistance"
 @send
 external isReadyToEnterReorgThresholdNative: (native, int, ChainBuffer.t, int) => bool =
   "isReadyToEnterReorgThreshold"
 @send
 external getProgressPercentageNative: (native, ChainBuffer.t, int) => float =
   "getProgressPercentage"
-@send external updateKnownHeightNative: (native, int) => unit = "updateKnownHeight"
-
-@get external queryPartitionId: nativeQuery => string = "partitionId"
-@get external queryFromBlock: nativeQuery => int = "fromBlock"
-@get external queryToBlock: nativeQuery => Nullable.t<int> = "toBlock"
-@get external queryIsChunk: nativeQuery => bool = "isChunk"
-@get external queryItemsEst: nativeQuery => int = "itemsEst"
-@get external queryAddresses: nativeQuery => AddressSet.t = "addresses"
-@get external querySelection: nativeQuery => nativeSelection = "selection"
 
 // Most parallel in-flight queries a single chain may have at once, across all
 // its partitions.
 let maxChainConcurrency = () => Core.getAddon().fetchState->maxChainConcurrencyNative
-
-// Counted in blocks whatever the chain's block time: the chain still fetches
-// block by block near the head, and an address-free query must never reach back
-// into a range a partition is still backfilling.
-let headClientFilteringDistance = () =>
-  Core.getAddon().fetchState->headClientFilteringDistanceNative
 
 let indexRegistrations = (registrations: array<'registration>, ~indexOf: 'registration => int) => {
   let byIndex = Utils.Map.make()
@@ -328,32 +206,6 @@ let indexRegistrations = (registrations: array<'registration>, ~indexOf: 'regist
     byIndex->Utils.Map.set(registration->indexOf, registration)->ignore
   )
   byIndex
-}
-
-let resolveSelection = (fetchState: t, selection: nativeSelection): selection => {
-  onEventRegistrations: selection.onEventRegistrationIndexes->Array.map(index =>
-    fetchState.onEventRegistrationsByIndex->Utils.Map.get(index)->Option.getUnsafe
-  ),
-  onBlockRegistrations: selection.onBlockRegistrationIndexes->Array.map(index =>
-    fetchState.onBlockRegistrationsByIndex->Utils.Map.get(index)->Option.getUnsafe
-  ),
-  onTransactionRegistrations: selection.onTransactionRegistrationIndexes->Array.map(index =>
-    fetchState.onTransactionRegistrationsByIndex->Utils.Map.get(index)->Option.getUnsafe
-  ),
-  dependsOnAddresses: selection.dependsOnAddresses,
-  clientFilteredContracts: ?(selection.clientFilteredContracts->Nullable.toOption),
-  startBlock: ?(selection.startBlock->Nullable.toOption),
-}
-
-let resolveQuery = (fetchState: t, native: nativeQuery): query => {
-  partitionId: native->queryPartitionId,
-  fromBlock: native->queryFromBlock,
-  toBlock: native->queryToBlock->Nullable.toOption,
-  isChunk: native->queryIsChunk,
-  itemsEst: native->queryItemsEst,
-  selection: fetchState->resolveSelection(native->querySelection),
-  addresses: native->queryAddresses,
-  native,
 }
 
 /**
@@ -440,17 +292,6 @@ let firstEventBlock = (fetchState: t) => fetchState.native->firstEventBlockNativ
 // Blocks holding an event a contractRegister runs on that hasn't run yet,
 // ascending and unique.
 let contractRegisterBacklog = (fetchState: t) => fetchState.native->contractRegisterBacklogNative
-let clientFilterPolicy = (fetchState: t): clientFilterPolicy => {
-  let {addressThreshold, allDynamicContracts} = fetchState.native->clientFilterPolicyNative
-  {addressThreshold: addressThreshold->Nullable.toOption, allDynamicContracts}
-}
-// Every contract name that has been dynamically added.
-let dynamicContracts = (fetchState: t) => fetchState.native->dynamicContractsNative
-
-let setEndBlock = (fetchState: t, ~endBlock) => {
-  fetchState.native->setEndBlockNative(endBlock)
-  fetchState
-}
 
 let setFirstEventBlock = (fetchState: t, ~firstEventBlock) => {
   fetchState.native->setFirstEventBlockNative(firstEventBlock)
@@ -498,67 +339,11 @@ let registerDynamicContracts = (
   fetchState
 }
 
-// Every dynamic contract, the ones registered from now on included, is fetched
-// address-free and filtered on our side.
-let switchDynamicContractsToClientSideFiltering = (
-  fetchState: t,
-  ~addressStore: AddressStore.t,
-) => {
-  fetchState.native->switchDynamicContractsToClientSideFilteringNative(addressStore)
-  fetchState
-}
-
-/*
-Updates fetchState with a response for a given query.
-Throws if the partition with given query cannot be found (unexpected)
-*/
-let handleQueryResult = (
-  fetchState: t,
-  ~query: query,
-  ~latestFetchedBlock: int,
-  // Rows the response added to the buffer.
-  ~itemsCount: int,
-  // Blocks of the response holding an event a contractRegister runs on.
-  ~registeringBlockNumbers: array<int>,
-): t => {
-  fetchState.native->handleQueryResultNative(
-    query.native,
-    latestFetchedBlock,
-    itemsCount,
-    registeringBlockNumbers,
-  )
-  fetchState
-}
-
 // The blocks a contractRegister run covered leave the backlog.
 let popContractRegisterBacklog = (fetchState: t, ~blocks: array<int>) => {
   fetchState.native->popContractRegisterBacklogNative(blocks)
   fetchState
 }
-
-let startFetchingQueries = (fetchState: t, ~queries: array<query>) =>
-  fetchState.native->startFetchingQueriesNative(queries->Array.map(query => query.native))
-
-let getNextQuery = (
-  fetchState: t,
-  // Where processing has read up to, which says whether the block handlers
-  // the buffer generates without fetching have blocks left before the head.
-  ~processingBlockNumber: int,
-  ~chainTargetBlock: int,
-  ~chainTargetItems: float,
-  // Items/block across the whole chain, when the chain has measured it.
-  ~chainDensity=?,
-) =>
-  switch fetchState.native->getNextQueryNative(
-    processingBlockNumber,
-    chainTargetBlock,
-    chainTargetItems,
-    chainDensity,
-  ) {
-  | {kind: "WaitingForNewBlock"} => WaitingForNewBlock
-  | {kind: "Ready", queries} => Ready(queries->Array.map(query => fetchState->resolveQuery(query)))
-  | _ => NothingToQuery
-  }
 
 let partitionsCount = (fetchState: t) => fetchState.native->partitionsCountNative
 
@@ -576,12 +361,6 @@ let rollback = (
   {fetchState, rolledBackAddresses}
 }
 
-// Reset pending queries by removing in-flight queries (ones without fetchedBlock).
-let resetPendingQueries = (fetchState: t) => {
-  fetchState.native->resetPendingQueriesNative
-  fetchState
-}
-
 /**
 * Returns a boolean indicating whether the fetch state is actively indexing
 * used for comparing event queues in the chain manager
@@ -592,10 +371,6 @@ let isActivelyIndexing = (fetchState: t, ~buffer: ChainBuffer.t, ~processingBloc
 // True once the fetch frontier has reached the (lagged) head or endBlock,
 // regardless of whether the buffer has been consumed yet.
 let isFetchingAtHead = (fetchState: t) => fetchState.native->isFetchingAtHeadNative
-
-// Every partition is within `headClientFilteringDistance` of the fetch target.
-let isWithinHeadClientFilteringDistance = (fetchState: t) =>
-  fetchState.native->isWithinHeadClientFilteringDistanceNative
 
 // Frontier at (or within `tolerance` of) the lagged head with no processable
 // items left: the moment the chain can cross into the reorg threshold.
@@ -609,8 +384,3 @@ let isReadyToEnterReorgThreshold = (
 // Lower progress percentage = further behind = higher priority.
 let getProgressPercentage = (fetchState: t, ~buffer: ChainBuffer.t, ~processingBlockNumber) =>
   fetchState.native->getProgressPercentageNative(buffer, processingBlockNumber)
-
-let updateKnownHeight = (fetchState: t, ~knownHeight) => {
-  fetchState.native->updateKnownHeightNative(knownHeight)
-  fetchState
-}

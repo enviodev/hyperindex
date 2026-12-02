@@ -161,18 +161,6 @@ impl SourceManagerHandle {
         self.manager.on_reorg();
     }
 
-    /// Opens every source's height stream with nobody waiting.
-    #[napi]
-    pub fn enable_streams(&self) {
-        self.manager.enable_streams();
-    }
-
-    /// Closes every source's height stream and asks nothing more of them.
-    #[napi]
-    pub fn stop(&self) {
-        self.manager.stop();
-    }
-
     /// Resolves at the first height above `known_height` any eligible source
     /// reports. Never gives up.
     #[napi]

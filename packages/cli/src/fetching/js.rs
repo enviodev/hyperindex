@@ -1,6 +1,6 @@
-//! The napi surface `FetchState.res` binds while the fetch loop still runs in
-//! ReScript. Registrations cross as the plain records fetch state reads, and
-//! queries come back naming them by index for the binding to resolve.
+//! The napi surface `FetchState.res` binds: what processing, rollback and
+//! contractRegister read and change of a chain's fetch state from ReScript.
+//! Registrations cross as the plain records fetch state reads.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -8,10 +8,10 @@ use napi::bindgen_prelude::{Buffer, Function};
 use napi_derive::napi;
 
 use super::fetch_state::{
-    BlockRegistration, EventRegistration, FetchState, MakeParams, NextQuery, Notice, Query,
-    SeedRows, TransactionRegistration, HEAD_CLIENT_FILTERING_DISTANCE, MAX_CHAIN_CONCURRENCY,
+    BlockRegistration, EventRegistration, FetchState, MakeParams, Notice, SeedRows,
+    TransactionRegistration, MAX_CHAIN_CONCURRENCY,
 };
-use crate::address_store::{AddressRegistration, AddressSet, AddressStore, RolledBackAddress};
+use crate::address_store::{AddressRegistration, AddressStore, RolledBackAddress};
 use crate::chain_buffer::ChainBuffer;
 
 #[napi(object, object_to_js = false)]
@@ -130,95 +130,6 @@ fn with_notices<T>(
         return Err(error);
     }
     result.map_err(napi::Error::from_reason)
-}
-
-/// A query's selection, naming its registrations by index.
-#[napi(object, object_from_js = false)]
-pub struct FetchStateSelection {
-    pub on_event_registration_indexes: Vec<u32>,
-    pub on_block_registration_indexes: Vec<u32>,
-    pub on_transaction_registration_indexes: Vec<u32>,
-    pub depends_on_addresses: bool,
-    pub client_filtered_contracts: Option<Vec<String>>,
-    pub start_block: Option<i64>,
-}
-
-/// A query `getNextQuery` planned, handed back as is to mark it in flight and
-/// to apply its response.
-#[napi]
-pub struct FetchStateQuery {
-    query: Query,
-}
-
-#[napi]
-impl FetchStateQuery {
-    #[napi(getter)]
-    pub fn partition_id(&self) -> String {
-        self.query.partition_id.clone()
-    }
-
-    #[napi(getter, js_name = "fromBlock")]
-    pub fn first_block(&self) -> i64 {
-        self.query.from_block
-    }
-
-    #[napi(getter)]
-    pub fn to_block(&self) -> Option<i64> {
-        self.query.to_block
-    }
-
-    #[napi(getter)]
-    pub fn is_chunk(&self) -> bool {
-        self.query.is_chunk
-    }
-
-    #[napi(getter)]
-    pub fn items_est(&self) -> i64 {
-        self.query.items_est
-    }
-
-    #[napi(getter)]
-    pub fn addresses(&self) -> AddressSet {
-        self.query.addresses.clone()
-    }
-
-    #[napi(getter)]
-    pub fn selection(&self) -> FetchStateSelection {
-        let selection = &self.query.selection;
-        FetchStateSelection {
-            on_event_registration_indexes: selection
-                .on_event_registrations
-                .iter()
-                .map(|reg| reg.index)
-                .collect(),
-            on_block_registration_indexes: selection
-                .on_block_registrations
-                .iter()
-                .map(|reg| reg.index)
-                .collect(),
-            on_transaction_registration_indexes: selection
-                .on_transaction_registrations
-                .iter()
-                .map(|reg| reg.index)
-                .collect(),
-            depends_on_addresses: selection.depends_on_addresses,
-            client_filtered_contracts: selection.client_filtered_contracts.clone(),
-            start_block: selection.start_block,
-        }
-    }
-}
-
-/// `nextQuery` as a kind and, for `Ready`, its queries.
-#[napi(object, object_from_js = false)]
-pub struct FetchStateNextQuery {
-    pub kind: String,
-    pub queries: Vec<FetchStateQuery>,
-}
-
-#[napi(object, object_from_js = false)]
-pub struct FetchStateClientFilterPolicy {
-    pub address_threshold: Option<i64>,
-    pub all_dynamic_contracts: bool,
 }
 
 /// Shared with the chain's fetch loop in Rust, which plans and records queries
@@ -348,30 +259,6 @@ impl FetchStateHandle {
         self.state().contract_register_backlog.clone()
     }
 
-    #[napi(getter)]
-    pub fn client_filter_policy(&self) -> FetchStateClientFilterPolicy {
-        let state = self.state();
-        FetchStateClientFilterPolicy {
-            address_threshold: state.client_filter_policy.address_threshold,
-            all_dynamic_contracts: state.client_filter_policy.all_dynamic_contracts,
-        }
-    }
-
-    #[napi(getter)]
-    pub fn dynamic_contracts(&self) -> Vec<String> {
-        self.state()
-            .optimized_partitions
-            .dynamic_contracts
-            .iter()
-            .cloned()
-            .collect()
-    }
-
-    #[napi]
-    pub fn set_end_block(&self, end_block: Option<i64>) {
-        self.state().end_block = end_block;
-    }
-
     #[napi]
     pub fn set_first_event_block(&self, first_event_block: Option<i64>) {
         self.state().first_event_block = first_event_block;
@@ -418,67 +305,8 @@ impl FetchStateHandle {
     }
 
     #[napi]
-    pub fn switch_dynamic_contracts_to_client_side_filtering(&self, address_store: &AddressStore) {
-        self.state()
-            .switch_dynamic_contracts_to_client_side_filtering(address_store);
-    }
-
-    #[napi]
-    pub fn handle_query_result(
-        &self,
-        query: &FetchStateQuery,
-        latest_fetched_block: i64,
-        items_count: i64,
-        registering_block_numbers: Vec<i64>,
-    ) -> napi::Result<()> {
-        self.state()
-            .handle_query_result(
-                &query.query,
-                latest_fetched_block,
-                items_count,
-                &registering_block_numbers,
-            )
-            .map_err(napi::Error::from_reason)
-    }
-
-    #[napi]
     pub fn pop_contract_register_backlog(&self, blocks: Vec<i64>) {
         self.state().pop_contract_register_backlog(&blocks);
-    }
-
-    #[napi]
-    pub fn start_fetching_queries(&self, queries: Vec<&FetchStateQuery>) -> napi::Result<()> {
-        let queries: Vec<Query> = queries.into_iter().map(|q| q.query.clone()).collect();
-        self.state()
-            .start_fetching_queries(&queries)
-            .map_err(napi::Error::from_reason)
-    }
-
-    #[napi]
-    pub fn get_next_query(
-        &self,
-        processing_block_number: i64,
-        chain_target_block: i64,
-        chain_target_items: f64,
-        chain_density: Option<f64>,
-    ) -> FetchStateNextQuery {
-        let (kind, queries) = match self.state().get_next_query(
-            processing_block_number,
-            chain_target_block,
-            chain_target_items,
-            chain_density,
-        ) {
-            NextQuery::WaitingForNewBlock => ("WaitingForNewBlock", Vec::new()),
-            NextQuery::NothingToQuery => ("NothingToQuery", Vec::new()),
-            NextQuery::Ready(queries) => ("Ready", queries),
-        };
-        FetchStateNextQuery {
-            kind: kind.to_string(),
-            queries: queries
-                .into_iter()
-                .map(|query| FetchStateQuery { query })
-                .collect(),
-        }
     }
 
     #[napi]
@@ -498,11 +326,6 @@ impl FetchStateHandle {
     }
 
     #[napi]
-    pub fn reset_pending_queries(&self) {
-        self.state().reset_pending_queries();
-    }
-
-    #[napi]
     pub fn is_actively_indexing(&self, buffer: &ChainBuffer, processing_block_number: i64) -> bool {
         self.state()
             .is_actively_indexing(buffer, processing_block_number)
@@ -511,11 +334,6 @@ impl FetchStateHandle {
     #[napi]
     pub fn is_fetching_at_head(&self) -> bool {
         self.state().is_fetching_at_head()
-    }
-
-    #[napi]
-    pub fn is_within_head_client_filtering_distance(&self) -> bool {
-        self.state().is_within_head_client_filtering_distance()
     }
 
     #[napi]
@@ -540,17 +358,7 @@ impl FetchStateHandle {
     }
 
     #[napi]
-    pub fn update_known_height(&self, known_height: i64) {
-        self.state().update_known_height(known_height);
-    }
-
-    #[napi]
     pub fn max_chain_concurrency() -> i64 {
         MAX_CHAIN_CONCURRENCY
-    }
-
-    #[napi]
-    pub fn head_client_filtering_distance() -> i64 {
-        HEAD_CLIENT_FILTERING_DISTANCE
     }
 }

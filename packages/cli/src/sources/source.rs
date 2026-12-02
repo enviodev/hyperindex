@@ -859,6 +859,91 @@ fn make_chain_sources(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chain_buffer::{ChainBufferConfig, RegistrationsInput};
+
+    /// Each source a chain's config makes, by name, and whether it has a
+    /// height stream to open.
+    fn streams(ecosystem: &str, hyper_sync: bool, rpc_ws: &[Option<&str>]) -> Vec<(String, bool)> {
+        let registrations = match ecosystem {
+            "svm" => RegistrationsInput::Svm { programs: vec![] },
+            "fuel" => RegistrationsInput::Fuel {
+                registrations: vec![],
+            },
+            _ => RegistrationsInput::Evm {
+                registrations: vec![],
+            },
+        };
+        let buffer = ChainBuffer::make(
+            ChainBufferConfig {
+                registrations,
+                should_checksum: false,
+                contract_register_indexes: vec![],
+                block_handlers: vec![],
+                transaction_masks: vec![],
+                event_block_masks: vec![],
+                transaction_registrations: vec![],
+            },
+            &crate::address_store::test_support::evm_store(&[]),
+        )
+        .unwrap();
+        let config = ChainSourcesConfig {
+            chain_id: 1,
+            ecosystem: ecosystem.to_string(),
+            hyper_sync: hyper_sync.then(|| HyperSyncOptions {
+                url: "https://hypersync.example.test".to_string(),
+                api_token: Some("token".to_string()),
+                http_req_timeout_millis: 10_000,
+                serialization_format: SerializationFormat::CapnProto,
+                enable_query_caching: true,
+                log_filter: "error".to_string(),
+            }),
+            rpcs: rpc_ws
+                .iter()
+                .map(|ws| RpcOptions {
+                    url: "https://rpc.example.test".to_string(),
+                    source_for: SourceFor::Sync,
+                    ws: ws.map(str::to_string),
+                    headers: None,
+                    sync_config: RpcSyncOptions {
+                        initial_block_interval: None,
+                        backoff_multiplicative: None,
+                        acceleration_additive: None,
+                        interval_ceiling: None,
+                        backoff_millis: None,
+                        query_timeout_millis: None,
+                        polling_interval: None,
+                    },
+                })
+                .collect(),
+            max_addresses_per_request: 1_000,
+            user_agent: "test".to_string(),
+        };
+        make_chain_sources(config, &buffer, &Logger::make_in_memory(), Vec::new())
+            .unwrap()
+            .iter()
+            .map(|source| (source.name.clone(), source.height_source().can_stream()))
+            .collect()
+    }
+
+    #[test]
+    fn a_source_streams_heights_where_its_server_pushes_them() {
+        assert_eq!(
+            [
+                streams("evm", true, &[None, Some("wss://rpc.example.test/ws")]),
+                streams("svm", true, &[]),
+                streams("fuel", true, &[]),
+            ],
+            [
+                vec![
+                    ("HyperSync".to_string(), true),
+                    ("RPC (rpc.example.test)".to_string(), false),
+                    ("RPC (rpc.example.test)".to_string(), true),
+                ],
+                vec![("SvmHyperSync".to_string(), true)],
+                vec![("HyperFuel".to_string(), false)],
+            ]
+        );
+    }
 
     #[test]
     fn an_rpc_source_is_named_by_its_host_alone() {

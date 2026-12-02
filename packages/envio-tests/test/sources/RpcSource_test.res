@@ -1012,31 +1012,3 @@ describe("RpcSource - builds partition log selections end to end", () => {
     )).toEqual((expectedFilters, 0, 100))
   })
 })
-
-describe("RpcSource - height subscription", () => {
-  let makeSource = (~url, ~ws=?, ~pollingInterval=10) =>
-    TestSources.rpc(
-      ~url,
-      ~syncConfig={pollingInterval: pollingInterval},
-      ~ws?,
-      ~maxAddressesPerRequest=IndexerEnv.read().maxPartitionSize,
-      ~chainBuffer=TestChainBuffer.forChain(
-        ~onEventRegistrations=[],
-        ~addressStore=TestAddresses.makeStore(),
-      ),
-    )
-
-  it("Opens a height stream only when a ws url is configured", t => {
-    // A feed that never asked for a stream has nothing to report about one.
-    let streams = source => {
-      let sources = TestSources.streamHeights(source)
-      let asked = sources->TestSources.streamSample->Option.isSome
-      sources->SourceManager.stop
-      asked
-    }
-    t.expect((
-      makeSource(~url="https://rpc.example.test")->streams,
-      makeSource(~url="https://rpc.example.test", ~ws="wss://rpc.example.test/ws")->streams,
-    )).toEqual((false, true))
-  })
-})
