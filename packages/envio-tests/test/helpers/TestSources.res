@@ -58,24 +58,39 @@ let rpc = (
     ~logger,
   )
 
-// A source's height feed on real time with its stream open and nobody waiting,
-// so what it learns comes from the stream, bar the one request a connect makes
-// to catch up.
+// A source on real time with its height stream open and nobody waiting, so
+// what it learns comes from the stream, bar the one request a connect makes to
+// catch up.
 let streamHeights = (source: Source.t) => {
-  let feed = HeightFeed.make(
-    ~source,
+  let manager = SourceManager.make(
+    ~sources=[source],
     ~logger=Logger.makeInMemory(),
-    ~retry={initialMillis: 1_000, backoffMultiplicative: 2, maxMillis: 60_000},
-    ~pollTimeoutMillis=60_000,
-    ~clock=Clock.real,
+    ~isRealtime=true,
   )
-  feed->HeightFeed.enableStream
-  feed
+  manager->SourceManager.enableStreams
+  manager
 }
 
-// Heights the feed's stream delivered that moved its height.
-let pushedHeights = (feed: HeightFeed.t) =>
-  feed
-  ->HeightFeed.takeRequestTotals
-  ->Array.find(({method}) => method === "heightPush")
+// The source's height, 0 until it has one.
+let knownHeight = (manager: SourceManager.t) =>
+  manager
+  ->SourceManager.getSourceHeightSamples
+  ->Array.get(0)
+  ->Option.mapOr(0, ({height}) => height)
+
+// Its stream's connects and disconnects, once a stream was asked for.
+let streamSample = (manager: SourceManager.t) =>
+  manager
+  ->SourceManager.getHeightStreamSamples
+  ->Array.get(0)
+  ->Option.map(({stream}) => stream)
+
+// The requests of `method` the source made so far.
+let requestCount = (manager: SourceManager.t, method) =>
+  manager
+  ->SourceManager.getRequestStatSamples
+  ->Array.find(sample => sample.method === method)
   ->Option.mapOr(0, ({count}) => count)
+
+// Heights the stream delivered that moved the source's height.
+let pushedHeights = (manager: SourceManager.t) => manager->requestCount("heightPush")

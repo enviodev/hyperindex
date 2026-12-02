@@ -10,18 +10,35 @@ imports from a layer above it.
 
 | Layer | Rust (`cli/src/`) | ReScript (`envio/src/`) |
 | --- | --- | --- |
-| Loop | | `run/IndexerLoop`, `run/ChainState`, `fetching/ChainFetching` |
-| Fetch planning: partitions, next queries, frontier | `fetching/` (`fetch_state.rs`, `optimized_partitions.rs`; `js.rs` is the napi surface) | `fetching/FetchState` (binding) |
-| Source control: which source, retries | | `sources/SourceManager` |
-| Heights: polled, or pushed by a stream | `sources/heights/` (`feed`, `stream`, `hypersync_sse`, `rpc_ws`, napi in `js`) | `sources/HeightFeed` (binding) |
-| Source contract | `sources/failure.rs`, `sources/source.rs` | `sources/Source`, `sources/ChainSources`, `sources/SimulateSource` |
+| Fetch loop: cross-chain budget, each chain's queries and responses | `fetching/` (`fetcher.rs`, `chain.rs`; napi in `fetcher_js.rs`) | `fetching/Fetcher` (binding), wired in `run/IndexerLoop` |
+| Fetch planning: partitions, next queries, frontier | `fetching/` (`fetch_state.rs`, `optimized_partitions.rs`; napi in `js.rs`) | `fetching/FetchState` (binding) |
+| Source control: which source, retries, new-block waits | `fetching/source_manager.rs` (napi in `source_manager_js.rs`) | `sources/SourceManager` (binding) |
+| Heights: polled, or pushed by a stream | `sources/heights/` (`feed`, `stream`, `hypersync_sse`, `rpc_ws`) | |
+| Source contract | `sources/data_source.rs`, `sources/failure.rs`, `sources/source.rs`, `sources/js_source.rs` | `sources/Source`, `sources/JsSource`, `sources/ChainSources`, `sources/SimulateSource` |
 | Clients | `sources/evm_hypersync/`, `sources/evm_rpc/`, `sources/fuel_hypersync/`, `sources/svm_hypersync/` | |
 | Chain data | `chain_buffer/` (`tables/`, `matching/`, `selection/`, `decode/`), `address_store/` | `chainBuffer/` (`ChainBuffer`, `BufferPage`, `ChainRegistrations`, `AddressStore`) |
 | Ecosystems | `ecosystems/` (`evm/`, `fuel/`, `svm/`) | `ecosystems/` (`Evm`, `Fuel`, `Svm` and their `*EventItem` modules) |
 
 The ecosystem modules import nothing from the runtime above them; the chain
-data imports no source; nothing below fetch planning imports it; nothing below
-the loop reads the environment.
+data imports no source; nothing below `fetching/` imports it; nothing in Rust
+reads the environment but `env.rs`.
+
+## The fetch loop
+
+The whole loop runs in Rust. `Fetcher` hands out the indexer-wide buffer
+budget each tick, furthest-behind chain first, and runs each chain's queries
+and new-block waits on its `SourceManager`. A response merges into the chain's
+buffer, updates its fetch state, and sets off what lies outside fetching as a
+`Fetcher.event` to ReScript: processing, a contractRegister run, a rollback,
+or a failure that stops the indexer.
+
+ReScript's `ChainState` keeps the chain's processing state and shares the
+chain's fetch state, buffer and address store with Rust's `ChainFetch`. It
+tells `ChainFetch` the three processing facts fetching reads as they move: the
+processing block number, the chain's density, and entry into the reorg
+threshold. `IndexerState` tells `Fetcher` the run's state: stop, reorg,
+realtime. On a reorg that rolls back, Rust pauses fetching and drops in-flight
+queries as it detects it, before ReScript hears of it.
 
 ## The source contract
 
@@ -45,6 +62,10 @@ ReScript variant's own shape:
 
 An exception escaping a source is a bug, and stops the indexer.
 
+A source written in JavaScript (a test's `MockSource`, the `simulate` source)
+reaches Rust through `JsSource`: every call crosses as a tagged object through
+one dispatch function, and the answer comes back with the call's id.
+
 Clients never retry or sleep themselves: every wait runs on SourceManager's
 clock, which tests move by hand.
 
@@ -56,14 +77,8 @@ and keeps the source's height stream (HyperSync SSE or an RPC's `ws`
 `newHeads`) connected through `stream.rs` once a realtime wait asks for one.
 A production source's polls and streams never leave Rust.
 
-The napi boundary is the `HeightFeed` class and its waiters. Everything the
-feed asks of JavaScript goes through one `dispatch` function per feed: answer a
-wait, ask a source implemented in JavaScript for its height, open or close that
-source's stream. A call from JavaScript passes `dispatch`, and what it sets off
-is dispatched before it returns, so JavaScript sees the same order it did when
-the feed was ReScript. What the feed sets off on a Rust thread reaches
-`dispatch` on a later turn, and the feed decides whether polling is still owed
-only once JavaScript has had the answer.
+The feed has no napi surface of its own: `SourceManager` holds one per source
+and waits on it directly.
 
 ## Time
 

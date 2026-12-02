@@ -101,6 +101,11 @@ type t = {
   // Whole-indexer view over every chain's runtime state plus the run-wide flags
   // derived from it. Mutated in place through CrossChainState.
   crossChainState: CrossChainState.t,
+  // The fetch loop, which runs in Rust. Told every change to the run state it
+  // reads (stop, reorg, realtime), and tells what it sets off through
+  // `onFetchEvent`, which IndexerLoop wires when it starts.
+  fetcher: Fetcher.t,
+  onFetchEvent: ref<Fetcher.event => unit>,
   mutable rollbackState: rollbackState,
   indexerStartTime: Date.t,
   // Monotonic peer of indexerStartTime, on the run's clock. Elapsed run time is
@@ -192,6 +197,7 @@ let make = (
     )
   }
 
+  let onFetchEvent = ref((_: Fetcher.event) => ())
   {
     config,
     logger,
@@ -222,6 +228,15 @@ let make = (
       ~targetBufferSize,
       ~holdRealtime,
     ),
+    fetcher: Fetcher.make(
+      ~chains=chainStates->Dict.valuesToArray->Array.map(ChainState.fetch),
+      ~targetBufferSize=targetBufferSize->Int.toFloat,
+      ~exitAfterFirstEventBlock,
+      ~isRealtime,
+      ~clock,
+      ~onEvent=event => onFetchEvent.contents(event),
+    ),
+    onFetchEvent,
     indexerStartTime: Date.make(),
     indexerStartTimeRef: clock->Clock.readTimeRef,
     rollbackState: NoRollback,
@@ -383,6 +398,7 @@ let errorExit = (state: t, errHandler) =>
   if !state.isStopped {
     state->settleStalledOnFetch
     state.isStopped = true
+    state.fetcher->Fetcher.stop
     state.onError(errHandler)
   }
 
@@ -393,6 +409,7 @@ let unexpectedErrorMsg = "Indexer has failed with an unexpected error"
 let stop = (state: t) => {
   state->settleStalledOnFetch
   state.isStopped = true
+  state.fetcher->Fetcher.stop
 }
 
 let getChainState = (state: t, ~chainId: ChainId.t): ChainState.t =>
@@ -450,6 +467,7 @@ let beginReorg = (state: t, ~chainId, ~blockNumber) => {
   state->settleStalledOnFetch
   state.epoch = state.epoch + 1
   state.rollbackState = ReorgDetected({chainId, blockNumber})
+  state.fetcher->Fetcher.setResolvingReorg(true)
 }
 
 let enterFindingReorgDepth = (state: t) => state.rollbackState = FindingReorgDepth
@@ -462,9 +480,13 @@ let foundReorgDepth = (state: t, ~chainId, ~rollbackTargetBlockNumber) =>
 // RollbackReady makes isResolvingReorg false, so processing resumes to apply it.
 let completeRollback = (state: t, ~eventsProcessedDiffByChain) => {
   state.rollbackState = RollbackReady({eventsProcessedDiffByChain: eventsProcessedDiffByChain})
+  state.fetcher->Fetcher.setResolvingReorg(false)
 }
 
-let clearRollback = (state: t) => state.rollbackState = NoRollback
+let clearRollback = (state: t) => {
+  state.rollbackState = NoRollback
+  state.fetcher->Fetcher.setResolvingReorg(false)
+}
 
 // Invalidate in-flight fetches/waiters without starting a rollback, eg on the
 // realtime transition where the parked waiter is bound to the pre-realtime source.
@@ -473,9 +495,7 @@ let clearRollback = (state: t) => state.rollbackState = NoRollback
 // query, and a partition that still holds one never asks for another range.
 let invalidateInflight = (state: t) => {
   state.epoch = state.epoch + 1
-  state.crossChainState
-  ->CrossChainState.chainStates
-  ->Utils.Dict.forEach(ChainState.resetPendingQueries)
+  state.fetcher->Fetcher.invalidateInflight
 }
 
 let applyBatchProgress = (state: t, ~batch: Batch.t) =>
@@ -603,6 +623,12 @@ let markCaughtUpIfSettled = (state: t) =>
 let isReadyToEnterReorgThreshold = (state: t, ~batch) =>
   state.crossChainState->CrossChainState.isReadyToEnterReorgThreshold(~batch)
 
+// IndexerLoop's answer to what the fetch loop sets off.
+let bindFetchEvents = (state: t, onFetchEvent) => state.onFetchEvent := onFetchEvent
+
+// Kicks a fetch tick unless the indexer stopped.
+let scheduleFetch = (state: t) => state.fetcher->Fetcher.scheduleFetch
+
 let bindScheduleProcessing = (state: t, scheduleProcessing) =>
   state.scheduleProcessing = scheduleProcessing
 
@@ -628,7 +654,10 @@ let releaseRealtime = (state: t) => {
   state.scheduleProcessing()
 }
 
-let markReady = (state: t, ~readyAt) => state.crossChainState->CrossChainState.markReady(~readyAt)
+let markReady = (state: t, ~readyAt) => {
+  state.crossChainState->CrossChainState.markReady(~readyAt)
+  state.fetcher->Fetcher.setRealtime(true)
+}
 
 let reportFinished = (state: t) => state.crossChainState->CrossChainState.reportFinished
 

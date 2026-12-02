@@ -1,0 +1,124 @@
+// The fetch loop runs in Rust (`cli/src/fetching/`): what each chain fetches
+// next, from which source, and what a response changes. ReScript builds a
+// `ChainFetch` per chain from the chain's pieces, tells it the facts processing
+// changes, and hears what fetching sets off through one dispatch.
+
+module ChainFetch = {
+  type t
+
+  type params = {
+    chainId: int,
+    // The configured lag, which entering the reorg threshold leaves in place.
+    blockLag: int,
+    shouldRollbackOnReorg: bool,
+    maxReorgDepth: int,
+    hasContractRegister: bool,
+    processingBlockNumber: int,
+    chainDensity?: float,
+    isInReorgThreshold: bool,
+  }
+
+  @send
+  external makeNative: (
+    Core.chainFetchCtor,
+    params,
+    FetchState.native,
+    ChainBuffer.t,
+    AddressStore.t,
+    SourceManager.native,
+    Logger.native,
+    array<string>,
+  ) => t = "make"
+
+  let make = (
+    params,
+    ~fetchState: FetchState.t,
+    ~chainBuffer,
+    ~addressStore,
+    ~sourceManager: SourceManager.t,
+    ~logger: Logger.t,
+  ) =>
+    Core.getAddon().chainFetch->makeNative(
+      params,
+      fetchState.native,
+      chainBuffer,
+      addressStore,
+      sourceManager.native,
+      logger.output.native,
+      logger.boundFieldsJson,
+    )
+
+  @send external setProcessingBlockNumber: (t, int) => unit = "setProcessingBlockNumber"
+  @send external setChainDensity: (t, option<float>) => unit = "setChainDensity"
+  // Shrinks the fetch lag to the configured one on entering the reorg threshold.
+  @send external enterReorgThreshold: t => unit = "enterReorgThreshold"
+  @send external pendingBudget: t => float = "pendingBudget"
+  @send external bufferReadyCount: t => int = "bufferReadyCount"
+  @send external resetPendingQueries: t => unit = "resetPendingQueries"
+  @send external isRegisteringContracts: t => bool = "isRegisteringContracts"
+  // Starts a contractRegister run, returning the backlog it reads.
+  @send external beginContractRegisterRun: t => array<int> = "beginContractRegisterRun"
+  @send external endContractRegisterRun: t => unit = "endContractRegisterRun"
+  // The backlog blocks a run covered that no response re-added while it ran.
+  @send external coveredByRun: (t, array<int>) => array<int> = "coveredByRun"
+
+  type counters = {
+    blockRangeFetchSeconds: float,
+    blockRangeFetchCount: float,
+    blockRangeFetchedEvents: float,
+    blockRangeFetchedBlocks: float,
+  }
+  @send external counters: t => counters = "counters"
+}
+
+// What fetching sets off outside it.
+@tag("kind")
+type event =
+  // Ready items may have arrived, or a wait ended.
+  | ScheduleProcessing
+  // A response brought blocks holding an event a contractRegister runs on.
+  | ScheduleContractRegister({chainId: int})
+  // The chains' metadata (fetched block, first event) moved.
+  | StageMetadata
+  // A response's hash differs from the stored one. With `rollback`, fetching has
+  // already paused and dropped every in-flight query.
+  | ReorgDetected({chainId: int, blockNumber: int, rollback: bool})
+  // A failure no source can retry, already logged: the indexer stops.
+  | Failed({message: string})
+
+type t
+
+@send
+external makeNative: (
+  Core.fetcherCtor,
+  array<ChainFetch.t>,
+  float,
+  bool,
+  bool,
+  Clock.native,
+  event => unit,
+) => t = "make"
+
+let make = (
+  ~chains,
+  ~targetBufferSize,
+  ~exitAfterFirstEventBlock,
+  ~isRealtime,
+  ~clock: Clock.t,
+  ~onEvent,
+) =>
+  Core.getAddon().fetcher->makeNative(
+    chains,
+    targetBufferSize,
+    exitAfterFirstEventBlock,
+    isRealtime,
+    clock->Clock.native,
+    onEvent,
+  )
+
+@send external scheduleFetch: t => unit = "scheduleFetch"
+@send external setRealtime: (t, bool) => unit = "setRealtime"
+@send external setResolvingReorg: (t, bool) => unit = "setResolvingReorg"
+@send external stop: t => unit = "stop"
+// Invalidates in-flight fetches and waiters, dropping the pending queries.
+@send external invalidateInflight: t => unit = "invalidateInflight"

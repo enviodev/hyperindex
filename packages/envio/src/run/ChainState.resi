@@ -51,16 +51,10 @@ let safeCheckpointTracking: t => option<SafeCheckpointTracking.t>
 let committedProgressBlockNumber: t => int
 let committedProgressBlockTime: t => option<int>
 let numEventsProcessed: t => float
-let pendingBudget: t => float
-let startFetchingQueries: (t, ~queries: array<FetchState.query>) => unit
+// The chain's fetching, which runs in Rust.
+let fetch: t => Fetcher.ChainFetch.t
 
 // Metric counters, rendered by Metrics at scrape time.
-let recordBlockRangeFetch: (
-  t,
-  ~totalTimeElapsed: float,
-  ~numEvents: int,
-  ~blockRangeSize: int,
-) => unit
 let recordReorgDetected: (t, ~blockNumber: int) => unit
 let setRollbackTargetBlock: (t, ~blockNumber: int) => unit
 
@@ -74,21 +68,7 @@ let drainAddressesForWrite: (
 ) => array<AddressStore.drainedAddress>
 let hasAddressesToWrite: t => bool
 let bufferReadyCount: t => int
-let effectiveDensity: t => option<float>
 let hasReadyItem: t => bool
-
-// Fetch control.
-let blockAtProgress: (t, ~progress: float) => int
-let frontierProgress: t => float
-let getNextQuery: (t, ~chainTargetItems: float, ~maxTargetBlock: int=?) => FetchState.nextQuery
-let dispatch: (
-  t,
-  ~executeQuery: FetchState.query => promise<unit>,
-  ~waitForNewBlock: (~knownHeight: int) => promise<int>,
-  ~onNewBlock: (~knownHeight: int) => unit,
-  ~action: FetchState.nextQuery,
-  ~stateId: int,
-) => promise<unit>
 
 // Views.
 let toMetrics: t => Metrics.chainMetrics
@@ -110,14 +90,6 @@ let isFetchingAtHead: t => bool
 let isAtHeadWithoutEndBlock: t => bool
 
 // State transitions. The chain state is mutated only through these.
-let handleQueryResult: (
-  t,
-  ~query: FetchState.query,
-  ~itemsCount: int,
-  ~registeringBlockNumbers: array<int>,
-  ~latestFetchedBlock: int,
-  ~knownHeight: int,
-) => unit
 let hasContractRegisterBacklog: t => bool
 let isRegisteringContracts: t => bool
 // Starts a contractRegister run, returning the backlog blocks it reads.
@@ -131,20 +103,10 @@ let registerContracts: (
   ~registrations: array<AddressStore.registration>,
   ~builtBlockNumbers: array<int>,
 ) => unit
-// Merges the response's page into the buffer unless a hash inside the reorg
-// threshold differs from the stored one (merged anyway in detect-only mode).
-let mergePage: (
-  t,
-  ~page: BufferPage.t,
-  ~knownHeight: int,
-) => (ReorgDetection.reorgResult, ChainBuffer.mergedPage)
 let prepareReorg: (t, ~eventsProcessedDiff: option<float>) => unit
 let resetPendingQueries: t => unit
-let updateKnownHeight: (t, ~knownHeight: int) => unit
-let setEndBlockToFirstEvent: (t, ~blockNumber: int) => unit
 let enterReorgThreshold: t => unit
 let isInReorgThreshold: t => bool
-let reorgableFrom: (t, ~isRealtime: bool) => option<int>
 let shouldSaveHistory: t => bool
 let advanceAfterBatch: (t, ~batch: Batch.t, ~enteringReorgThreshold: bool) => unit
 // Starts building the next batch's items while the current batch runs.

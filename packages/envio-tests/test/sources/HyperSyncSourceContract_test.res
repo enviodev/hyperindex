@@ -457,32 +457,23 @@ describe("HyperSync source contract", () => {
       ~height=7,
       async server => {
         let (source, _) = makeSource(~url=server->MockHyperSyncServer.url)
-        let feed = TestSources.streamHeights(source)
-        let counts = Dict.make()
-        let count = method => {
-          feed
-          ->HeightFeed.takeRequestTotals
-          ->Array.forEach(
-            ({method, count}) =>
-              counts->Dict.set(method, counts->Dict.get(method)->Option.getOr(0) + count),
-          )
-          counts->Dict.get(method)->Option.getOr(0)
-        }
+        let sources = TestSources.streamHeights(source)
+        let count = method => sources->TestSources.requestCount(method)
         // The one catch-up request a connect makes is answered, so only the
         // stream can move the height after this.
         await Scenario.waitUntil(
-          () => feed->HeightFeed.knownHeight === 7 && count("getHeight") === 1,
+          () => sources->TestSources.knownHeight === 7 && count("getHeight") === 1,
           ~message="the first height and the catch-up answer",
         )
         let pushedBefore = count("heightPush")
         server->MockHyperSyncServer.setHeight(9)
         await Scenario.waitUntil(
-          () => feed->HeightFeed.knownHeight === 9,
+          () => sources->TestSources.knownHeight === 9,
           ~message="the pushed height",
         )
         let pushedAfter = count("heightPush")
-        feed->HeightFeed.stop
-        (feed->HeightFeed.knownHeight, pushedAfter - pushedBefore, count("getHeight"))
+        sources->SourceManager.stop
+        (sources->TestSources.knownHeight, pushedAfter - pushedBefore, count("getHeight"))
       },
     )
 

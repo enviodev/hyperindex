@@ -352,19 +352,19 @@ describe("SvmHyperSyncSource height subscription", () => {
 
     // The server answers every request with the stream, so the request a
     // connect makes to catch up fails, and only the stream moves the height.
-    let feed =
+    let sources =
       makeSource(~url, ~apiToken=Some(MockHyperSyncServer.apiToken))->TestSources.streamHeights
     await Scenario.waitUntil(
-      () => feed->HeightFeed.knownHeight === 445073335,
+      () => sources->TestSources.knownHeight === 445073335,
       ~message="the SVM height stream",
     )
-    let observed = (feed->HeightFeed.sample, feed->TestSources.pushedHeights)
-    feed->HeightFeed.stop
+    let observed = (sources->TestSources.streamSample, sources->TestSources.pushedHeights)
+    sources->SourceManager.stop
     server->MockRpcServer.closeAllConnections
     await Promise.make((resolve, _reject) => server->MockRpcServer.close(() => resolve()))
 
     t.expect(observed).toStrictEqual((
-      Some({HeightFeed.connectCount: 1, disconnectsByReason: []}),
+      Some({SourceManager.connectCount: 1, disconnectsByReason: []}),
       2,
     ))
   })
