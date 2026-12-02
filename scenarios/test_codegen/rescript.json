@@ -16,10 +16,9 @@
     "in-source": true
   },
   "dependencies": [
-    "rescript-schema",
+    "sury",
     "envio"
   ],
-  "compiler-flags": ["-open RescriptSchema"],
   "warnings": {
     "error": "+a"
   }
