@@ -405,7 +405,9 @@ let respond = (fuzz, query: MockSource.pendingItemsQuery, ~latest, ~prevRangeLas
     knownHeight: fuzz.height,
     ?prevRangeLastBlock,
   })
-  if !(fuzz.stale->Set.has(query)) && prevRangeLastBlock->Option.isNone {
+  // A reply carrying a reorg is recorded once it is known the indexer took it
+  // as an ordinary one.
+  let record = (~prevBlock) => {
     served->Array.forEach(log => {
       if fuzz.world->isHandled(log) {
         log.registers->Array.forEach(address => fuzz.servedRegistrations->Set.add(address))
@@ -413,7 +415,7 @@ let respond = (fuzz, query: MockSource.pendingItemsQuery, ~latest, ~prevRangeLas
       fuzz.observedBlocks->Set.add(log.blockNumber)
     })
     fuzz.observedBlocks->Set.add(latest)
-    fuzz.observedBlocks->Set.add(query.fromBlock - 1)
+    fuzz.observedBlocks->Set.add(prevBlock)
     let fetched = switch fuzz.fetchedByPartition->Dict.get(query.partitionId) {
     | Some(fetched) => fetched
     | None =>
@@ -423,7 +425,17 @@ let respond = (fuzz, query: MockSource.pendingItemsQuery, ~latest, ~prevRangeLas
     }
     fetched->Array.push((query.fromBlock, latest))
   }
+  switch (fuzz.stale->Set.has(query), prevRangeLastBlock) {
+  | (false, None) => record(~prevBlock=query.fromBlock - 1)
+  | _ => ()
+  }
+  record
 }
+
+// A block's hash on the fork the last injected reorg started, other than on
+// any earlier fork: a block forked twice must not look unchanged.
+let forkHash = (fuzz, blockNumber) =>
+  `0x${blockNumber->Int.toString}a${fuzz.reorgsInjected->Int.toString}`
 
 let answerBlockHashLookups = fuzz =>
   if fuzz.source.getBlockHashesCalls->Array.length > 0 {
@@ -434,7 +446,7 @@ let answerBlockHashLookups = fuzz =>
         blockNumber,
         blockHash: blockNumber <= fuzz.validUpTo
           ? `0x${blockNumber->Int.toString}`
-          : `0x${blockNumber->Int.toString}a`,
+          : fuzz->forkHash(blockNumber),
         blockTimestamp: blockNumber,
       }),
     )
@@ -564,7 +576,7 @@ let respondRandomly = fuzz =>
     let upper = fuzz->upperBound(query)
     let latest = fuzz.rng() < 0.4 ? upper : randomInt(fuzz.rng, ~min=query.fromBlock, ~max=upper)
     fuzz->note(`reply ${query->describeQuery} up to ${latest->Int.toString}`)
-    fuzz->respond(query, ~latest)
+    fuzz->respond(query, ~latest)->ignore
   | _ => ()
   }
 
@@ -628,19 +640,26 @@ let injectReorg = async (fuzz, ~seed) => {
     fuzz.injectedValidUpTo = Some(validUpTo)
     fuzz.reorgsInjected = fuzz.reorgsInjected + 1
     let before = fuzz->reorgsDetected
-    fuzz->respond(
-      query,
-      ~latest=query.fromBlock,
-      ~prevRangeLastBlock={blockNumber: reorged, blockHash: `0x${reorged->Int.toString}a`},
-    )
+    let record =
+      fuzz->respond(
+        query,
+        ~latest=query.fromBlock,
+        ~prevRangeLastBlock={blockNumber: reorged, blockHash: fuzz->forkHash(reorged)},
+      )
     let rounds = ref(0)
     while fuzz->reorgsDetected === before && rounds.contents < 2000 {
       rounds := rounds.contents + 1
       // Real time: the reply is checked against the block store off the clock.
       await Utils.delay(1)
     }
+
+    // Unnoticed, as for a block the indexer holds no hash of: the reply is
+    // merged as an ordinary one, its registrations included.
     if fuzz->reorgsDetected === before {
       fuzz.injectedValidUpTo = None
+      if !(fuzz.stale->Set.has(query)) {
+        record(~prevBlock=reorged)
+      }
       fuzz->note("reorg went unnoticed")
     }
     await fuzz->settle(~seed)
@@ -691,7 +710,7 @@ let drainHonestly = async (fuzz, ~seed) => {
     rounds := rounds.contents + 1
     fuzz.source.pendingItemsQueries
     ->Array.copy
-    ->Array.forEach(query => fuzz->respond(query, ~latest=fuzz->upperBound(query)))
+    ->Array.forEach(query => fuzz->respond(query, ~latest=fuzz->upperBound(query))->ignore)
     await fuzz.indexer.advanceTime(1000)
     await fuzz->settle(~seed)
     reached := (await fuzz->reachedTheHead)
@@ -756,7 +775,9 @@ describe("Fetching through random replies, registrations, height changes and reo
   // Seeds 106 and 121 deliver an address's later registration before its
   // earlier one. https://github.com/enviodev/hyperindex/issues/1810
   // Seed 1130 has a contractRegister run go stale under a reorg and schedule
-  // a fetch before the rollback. https://github.com/enviodev/hyperindex/pull/1907
+  // a fetch before the rollback. Seeds 2061 and 2253 fork a block twice, and
+  // 2288 has the indexer take a reorg's reply as an ordinary one, which the
+  // source's model has to follow. https://github.com/enviodev/hyperindex/pull/1907
   [
     (1, 1, 3),
     (2, 2, 5),
@@ -765,6 +786,9 @@ describe("Fetching through random replies, registrations, height changes and reo
     (106, 1, 3),
     (121, 1, 1000),
     (1130, 3, 3),
+    (2061, 2, 3),
+    (2253, 2, 3),
+    (2288, 1, 1),
   ]->Array.forEach(((seed, maxAddrInPartition, clientFilterAddressThreshold)) =>
     scenario->Scenario.it(
       `handles every registered address's logs once and reaches the head (seed ${seed->Int.toString})`,
