@@ -2005,6 +2005,16 @@ type Token {
       "schema.graphql:4:3: Failed parsing field value on entity Token: The config directive on a BigDecimal should only have 'precision' and 'scale' parameters. Unknown parameter(s) 'rounding'. Field 'value'",
     ),
     (
+      "rejects a precision that is not an integer",
+      `
+type Token {
+  id: ID!
+  value: BigInt @config(precision: "20")
+}
+`,
+      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer, got \"20\". Write it as a whole number without quotes.",
+    ),
+    (
       "requires both BigDecimal config arguments",
       `
 type Token {

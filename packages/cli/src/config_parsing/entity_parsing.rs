@@ -2150,11 +2150,15 @@ fn non_negative_int32(value: i64) -> Option<u32> {
 
 fn directive_integer(argument: &str, arg_value: &Value<String>) -> anyhow::Result<i64> {
     match arg_value {
-        Value::Int(i) => i
-            .as_i64()
-            .with_context(|| format!("`@config` {argument} must be an integer")),
-        _ => Err(anyhow!("`@config` {argument} must be an integer")),
+        Value::Int(i) => i.as_i64(),
+        _ => None,
     }
+    .with_context(|| {
+        format!(
+            "`@config` {argument} must be an integer, got {arg_value}. Write it as a \
+             whole number without quotes."
+        )
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
