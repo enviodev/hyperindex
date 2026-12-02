@@ -79,6 +79,7 @@ type nativeEvent = {
   blockNumber?: int,
   rollback?: bool,
   message?: string,
+  cause?: string,
 }
 
 type event =
@@ -91,8 +92,9 @@ type event =
   // A response's hash differs from the stored one. With `rollback`, fetching has
   // already paused and dropped every in-flight query.
   | ReorgDetected({chainId: int, blockNumber: int, rollback: bool})
-  // A failure no source can retry, already logged: the indexer stops.
-  | Failed({message: string})
+  // A failure no source can retry, already logged: the indexer stops with
+  // `cause`, what a source threw, when there is one.
+  | Failed({message: string, cause: option<string>})
 
 let decode = (event: nativeEvent) =>
   switch event.kind {
@@ -105,7 +107,7 @@ let decode = (event: nativeEvent) =>
       blockNumber: event.blockNumber->Option.getUnsafe,
       rollback: event.rollback->Option.getUnsafe,
     })
-  | "Failed" => Failed({message: event.message->Option.getUnsafe})
+  | "Failed" => Failed({message: event.message->Option.getUnsafe, cause: event.cause})
   | _ => ScheduleProcessing
   }
 

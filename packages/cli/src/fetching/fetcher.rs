@@ -38,8 +38,12 @@ pub(crate) enum FetchEvent {
         block_number: i64,
         rollback: bool,
     },
-    /// A failure nothing can retry: the indexer stops.
-    Failed { message: String },
+    /// A failure nothing can retry, already logged: the indexer stops with
+    /// `cause`, what a source threw, when there is one.
+    Failed {
+        message: String,
+        cause: Option<String>,
+    },
 }
 
 pub(crate) type Notify = Box<dyn Fn(FetchEvent) + Send + Sync>;
@@ -136,7 +140,7 @@ impl Fetcher {
 
     /// The single fatal-error path: stops fetching before reporting, and only
     /// the first error is reported.
-    fn error_exit(&self, message: String) {
+    fn error_exit(&self, message: String, cause: Option<String>) {
         {
             let mut run = self.run();
             if run.stopped {
@@ -144,7 +148,7 @@ impl Fetcher {
             }
             run.stopped = true;
         }
-        (self.notify)(FetchEvent::Failed { message });
+        (self.notify)(FetchEvent::Failed { message, cause });
     }
 
     /// Ready-to-process items across every chain: the live draw against
@@ -292,7 +296,7 @@ impl Fetcher {
                         // against the shared budget; released as each response
                         // lands.
                         if let Err(message) = chain.start_fetching_queries(&queries) {
-                            self.error_exit(message);
+                            self.error_exit(message, None);
                             return Vec::new();
                         }
                         actions.push((chain_id, Action::Ready(queries)));
@@ -400,11 +404,11 @@ impl Fetcher {
         match result {
             Ok(Some(response)) => {
                 if let Err(message) = self.on_query_response(&chain, response, &query, state_id) {
-                    self.error_exit(message);
+                    self.error_exit(message, None);
                 }
             }
             Ok(None) => {}
-            Err(Fatal { message }) => self.error_exit(message),
+            Err(Fatal { message, cause }) => self.error_exit(message, cause),
         }
     }
 

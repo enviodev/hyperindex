@@ -174,6 +174,9 @@ pub(crate) struct SourceManager {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Fatal {
     pub message: String,
+    /// What the source threw, when it did: the error the indexer stops with,
+    /// `message` being what it was doing.
+    pub cause: Option<String>,
 }
 
 /// A source's answer to a block range, as the chain merges it.
@@ -1462,7 +1465,7 @@ impl SourceManager {
                             .to_string(),
                     };
                     drop(inner);
-                    return Err(self.fatal(&self.logger, message, Value::Null));
+                    return Err(self.fatal(&self.logger, message, None));
                 };
                 if index != inner.queried_source {
                     self.logger.log(
@@ -1501,7 +1504,7 @@ impl SourceManager {
                     return Err(self.fatal(
                         &logger,
                         "Failed to fetch block Range".to_string(),
-                        cause_error(&bug),
+                        Some(bug),
                     ))
                 }
             };
@@ -1696,7 +1699,7 @@ impl SourceManager {
                     return Err(self.fatal(
                         &self.logger,
                         "No data-sources available for fetching block hashes.".to_string(),
-                        Value::Null,
+                        None,
                     ));
                 };
                 inner.active_source = index;
@@ -1715,7 +1718,7 @@ impl SourceManager {
                     return Err(self.fatal(
                         &logger,
                         "Failed to fetch block hashes".to_string(),
-                        cause_error(&bug),
+                        Some(bug),
                     ))
                 }
             };
@@ -1797,9 +1800,10 @@ impl SourceManager {
     /// Logs a failure nothing can retry at error level, as
     /// `ErrorHandling.mkLogAndRaise` did, and hands it to the caller to stop
     /// the indexer on.
-    fn fatal(&self, logger: &BoundLogger, message: String, err: Value) -> Fatal {
+    fn fatal(&self, logger: &BoundLogger, message: String, cause: Option<String>) -> Fatal {
+        let err = cause.as_deref().map_or(Value::Null, cause_error);
         logger.log(Level::ERROR, &message, &json!({ "err": err }));
-        Fatal { message }
+        Fatal { message, cause }
     }
 }
 

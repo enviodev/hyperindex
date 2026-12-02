@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
-use napi::Status;
+use napi::{Env, Status};
 use napi_derive::napi;
 use tokio::sync::oneshot;
 
@@ -23,7 +23,7 @@ use super::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
 use crate::clock::{Clock, ClockHandle};
-use crate::js_thread::drain_after_answer;
+use crate::js_thread::run_woken;
 
 /// What the fetch loop asks of a JavaScript source. Each call but the last
 /// three is answered through the source's `answer*` methods with its `call`.
@@ -136,6 +136,7 @@ impl JsSource {
     #[napi]
     pub fn answer_height(
         &self,
+        env: Env,
         call: u32,
         height: Option<u32>,
         failure: Option<SourceFailure>,
@@ -150,12 +151,13 @@ impl JsSource {
                 request_stats,
             }));
         }
-        drain_after_answer();
+        run_woken(&env);
     }
 
     #[napi]
     pub fn answer_items(
         &self,
+        env: Env,
         call: u32,
         page: Option<&Page>,
         latest_fetched_block_number: Option<u32>,
@@ -181,12 +183,13 @@ impl JsSource {
                 },
             }));
         }
-        drain_after_answer();
+        run_woken(&env);
     }
 
     #[napi]
     pub fn answer_block_hashes(
         &self,
+        env: Env,
         call: u32,
         page: Option<&Page>,
         failure: Option<SourceFailure>,
@@ -208,13 +211,13 @@ impl JsSource {
                 },
             }));
         }
-        drain_after_answer();
+        run_woken(&env);
     }
 
     /// The call threw instead of answering: a bug in the source, which stops
     /// the indexer.
     #[napi]
-    pub fn threw(&self, call: u32, message: String) {
+    pub fn threw(&self, env: Env, call: u32, message: String) {
         match self.inner.take(call) {
             Some(Pending::Height(done)) => done(Err(message)),
             Some(Pending::Items(answer)) => {
@@ -225,15 +228,15 @@ impl JsSource {
             }
             None => {}
         }
-        drain_after_answer();
+        run_woken(&env);
     }
 
     #[napi]
-    pub fn push_height(&self, height: u32) {
+    pub fn push_height(&self, env: Env, height: u32) {
         if let Some(sink) = sink(&self.inner) {
             sink.on_height(u64::from(height));
         }
-        drain_after_answer();
+        run_woken(&env);
     }
 
     #[napi]

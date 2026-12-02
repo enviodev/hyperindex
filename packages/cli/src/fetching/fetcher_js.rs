@@ -3,10 +3,11 @@
 //! sets, and one `Fetcher`, which runs the loop and tells ReScript what it
 //! sets off through one `dispatch` function.
 
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
-use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
-use napi::{Env, Status};
+use napi::bindgen_prelude::Function;
+use napi::Env;
 use napi_derive::napi;
 
 use super::chain::{ChainFetch, ChainFetchConfig, ProcessingFacts};
@@ -16,7 +17,7 @@ use super::source_manager_js::SourceManagerHandle;
 use crate::address_store::AddressStore;
 use crate::chain_buffer::ChainBuffer;
 use crate::clock::ClockHandle;
-use crate::js_thread::JsThread;
+use crate::js_thread::{run_woken, JsThread};
 use crate::logger::Logger;
 
 #[napi(object)]
@@ -171,6 +172,7 @@ pub enum FetchEventJs {
     },
     Failed {
         message: String,
+        cause: Option<String>,
     },
 }
 
@@ -194,14 +196,10 @@ impl From<FetchEvent> for FetchEventJs {
                 block_number,
                 rollback,
             },
-            FetchEvent::Failed { message } => FetchEventJs::Failed { message },
+            FetchEvent::Failed { message, cause } => FetchEventJs::Failed { message, cause },
         }
     }
 }
-
-/// `dispatch`, reachable from any thread. Weak, so an indexer nobody runs
-/// doesn't keep the process alive.
-type Dispatch = ThreadsafeFunction<FetchEventJs, (), FetchEventJs, Status, false, true>;
 
 #[napi(js_name = "Fetcher")]
 pub struct FetcherHandle {
@@ -217,13 +215,28 @@ impl FetcherHandle {
         exit_after_first_event_block: bool,
         is_realtime: bool,
         clock: &ClockHandle,
-        dispatch: Dispatch,
+        dispatch: Function<FetchEventJs, ()>,
         env: Env,
     ) -> napi::Result<FetcherHandle> {
-        let clock = clock.clock();
-        let busy_clock = clock.clone();
-        let js_thread = JsThread::new(&env, clock)?;
-        let dispatch = Arc::new(dispatch);
+        // Raised on the JavaScript thread, where the loop runs, and handed to
+        // `dispatch` between two polls: ReScript sees what a response set off
+        // before anything else runs, as when the loop was its own.
+        let raised: Arc<Mutex<VecDeque<FetchEvent>>> = Arc::default();
+        let undelivered = raised.clone();
+        let dispatch = dispatch.create_ref()?;
+        let js_thread = JsThread::new(
+            &env,
+            clock.clock(),
+            Box::new(move |env| loop {
+                let Some(event) = undelivered.lock().unwrap().pop_front() else {
+                    break;
+                };
+                if let Ok(dispatch) = dispatch.borrow_back(env) {
+                    // A throw stays pending on the JavaScript call this runs in.
+                    let _ = dispatch.call(FetchEventJs::from(event));
+                }
+            }),
+        )?;
         Ok(FetcherHandle {
             fetcher: Fetcher::new(
                 chains.iter().map(|chain| chain.chain.clone()).collect(),
@@ -231,25 +244,15 @@ impl FetcherHandle {
                 exit_after_first_event_block,
                 is_realtime,
                 Box::new(move |task| js_thread.spawn(task)),
-                Box::new(move |event| {
-                    // Counted busy on the clock until JavaScript ran it.
-                    let busy = busy_clock.busy();
-                    dispatch.call_with_return_value(
-                        FetchEventJs::from(event),
-                        ThreadsafeFunctionCallMode::NonBlocking,
-                        move |_, _| {
-                            drop(busy);
-                            Ok(())
-                        },
-                    );
-                }),
+                Box::new(move |event| raised.lock().unwrap().push_back(event)),
             ),
         })
     }
 
     #[napi]
-    pub fn schedule_fetch(&self) {
+    pub fn schedule_fetch(&self, env: Env) {
         self.fetcher.schedule_fetch();
+        run_woken(&env);
     }
 
     #[napi]

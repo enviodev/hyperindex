@@ -8,10 +8,11 @@
 //! guarantees the loop had when it ran in ReScript. The I/O a task awaits
 //! still runs on the tokio runtime, whose context each poll enters.
 //!
-//! A JavaScript source's answer is a call on this thread that holds no lock,
-//! so the source drains the queue right there ([`drain_after_answer`]): the
-//! answer is handled before control returns to JavaScript, as it was when the
-//! loop awaited the source's promise.
+//! A call from JavaScript that wakes the loop (a source's answer, a fetch
+//! tick) holds no lock when it is done, so it drains the queue right there
+//! ([`run_woken`]): what it set off runs before control returns to
+//! JavaScript, as it did in ReScript, where the loop ran until its first
+//! await.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -29,20 +30,20 @@ use crate::clock::{Busy, Clock, Task};
 type Turn = ThreadsafeFunction<(), (), (), Status, false, true>;
 
 thread_local! {
-    /// Every loop made on this thread, for a source's answer to drain.
+    /// Every loop made on this thread, for a call from JavaScript to drain.
     static LOOPS: RefCell<Vec<Weak<JsThread>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Runs what a JavaScript source's answer woke. Called on the JavaScript
-/// thread, holding no lock.
-pub(crate) fn drain_after_answer() {
+/// Runs what a call from JavaScript woke. Called on the JavaScript thread, at
+/// the end of that call, holding no lock.
+pub(crate) fn run_woken(env: &Env) {
     let loops: Vec<Arc<JsThread>> = LOOPS.with(|loops| {
         let mut loops = loops.borrow_mut();
         loops.retain(|executor| executor.strong_count() > 0);
         loops.iter().filter_map(Weak::upgrade).collect()
     });
     for executor in loops {
-        executor.drain();
+        executor.drain(env);
     }
 }
 
@@ -54,7 +55,12 @@ pub(crate) struct JsThread {
     turn_asked: AtomicBool,
     turn: Turn,
     clock: Arc<dyn Clock>,
+    /// Hands JavaScript what the polls set off, right after each one.
+    deliver: Deliver,
 }
+
+/// Called on the JavaScript thread between polls, holding no lock.
+pub(crate) type Deliver = Box<dyn Fn(&Env) + Send + Sync>;
 
 struct JsTask {
     future: Mutex<Option<Task>>,
@@ -66,13 +72,17 @@ struct JsTask {
 }
 
 impl JsThread {
-    pub(crate) fn new(env: &Env, clock: Arc<dyn Clock>) -> napi::Result<Arc<JsThread>> {
+    pub(crate) fn new(
+        env: &Env,
+        clock: Arc<dyn Clock>,
+        deliver: Deliver,
+    ) -> napi::Result<Arc<JsThread>> {
         let me: Arc<OnceLock<Weak<JsThread>>> = Arc::new(OnceLock::new());
         let turn_me = me.clone();
         let turn = env
-            .create_function_from_closure::<(), (), _>("fetchLoopTurn", move |_| {
+            .create_function_from_closure::<(), (), _>("fetchLoopTurn", move |context| {
                 if let Some(executor) = turn_me.get().and_then(Weak::upgrade) {
-                    executor.drain();
+                    executor.drain(context.env);
                 }
                 Ok(())
             })?
@@ -86,6 +96,7 @@ impl JsThread {
             turn_asked: AtomicBool::new(false),
             turn,
             clock,
+            deliver,
         });
         let _ = me.set(Arc::downgrade(&executor));
         LOOPS.with(|loops| loops.borrow_mut().push(Arc::downgrade(&executor)));
@@ -109,18 +120,22 @@ impl JsThread {
         }
     }
 
-    /// Polls every queued task, and those they wake, until none is left.
-    fn drain(&self) {
+    /// Polls every queued task, and those they wake, until none is left,
+    /// delivering what each set off before the next. JavaScript the delivery
+    /// runs may wake more; this drain polls them too.
+    fn drain(&self, env: &Env) {
         if self.draining.swap(true, Ordering::SeqCst) {
             return;
         }
         self.turn_asked.store(false, Ordering::SeqCst);
+        (self.deliver)(env);
         loop {
             let next = self.queue.lock().unwrap().pop_front();
             let Some(task) = next else {
                 break;
             };
             task.poll();
+            (self.deliver)(env);
         }
         self.draining.store(false, Ordering::SeqCst);
     }

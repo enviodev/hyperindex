@@ -90,12 +90,12 @@ let start = (state: IndexerState.t) => {
         // kick (eg from the processing loop quiescing) collapses into this one.
         scheduleRollback()
       }
-    | Failed({message}) =>
+    | Failed({message, cause}) =>
       IndexerState.errorExit(
         state,
-        JsError.make(message)
+        JsError.make(cause->Option.getOr(message))
         ->(Utils.magic: JsError.t => exn)
-        ->ErrorHandling.make(~logger=state->IndexerState.logger),
+        ->ErrorHandling.make(~logger=state->IndexerState.logger, ~msg=message),
       )
     }
   )

@@ -710,8 +710,9 @@ let make = (
   // which can make more calls when it is done.
   let rec awaitSettled = async (~deadline) =>
     if settling.contents {
+      // Once: a burst stays open while a contractRegister run is in flight,
+      // which a test can hold for as long as it likes.
       let _ = await nextArrival(~deadline)
-      await awaitSettled(~deadline)
     } else if isClockBusy.contents() && Date.now() < deadline {
       await Utils.delay(0)
       await awaitSettled(~deadline)
