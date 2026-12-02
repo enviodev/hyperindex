@@ -72,7 +72,7 @@ pub(crate) struct ChainFetchConfig {
 pub(crate) struct ChainFetch {
     pub(crate) config: ChainFetchConfig,
     pub(crate) logger: BoundLogger,
-    pub(crate) fetch_state: Arc<Mutex<FetchState>>,
+    fetch_state: Mutex<FetchState>,
     pub(crate) chain_buffer: ChainBuffer,
     pub(crate) address_store: AddressStore,
     pub(crate) source_manager: Arc<SourceManager>,
@@ -99,7 +99,7 @@ impl ChainFetch {
     pub(crate) fn new(
         config: ChainFetchConfig,
         logger: BoundLogger,
-        fetch_state: Arc<Mutex<FetchState>>,
+        fetch_state: FetchState,
         chain_buffer: ChainBuffer,
         address_store: AddressStore,
         source_manager: Arc<SourceManager>,
@@ -108,7 +108,7 @@ impl ChainFetch {
         ChainFetch {
             config,
             logger,
-            fetch_state,
+            fetch_state: Mutex::new(fetch_state),
             chain_buffer,
             address_store,
             source_manager,

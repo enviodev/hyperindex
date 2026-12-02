@@ -65,8 +65,7 @@ let storeOf = (
 }
 
 // A store built from a chain's registrations, the way `ChainState.makeInternal`
-// does. A test that builds a fetch state over the store leaves `addresses`
-// empty and lets `FetchState.make` do the seeding.
+// does.
 let makeStore = (
   ~onEventRegistrations: array<Internal.onEventRegistration>=[],
   ~addresses: array<Internal.indexingAddress>=[],

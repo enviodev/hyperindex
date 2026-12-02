@@ -11,7 +11,7 @@ imports from a layer above it.
 | Layer | Rust (`cli/src/`) | ReScript (`envio/src/`) |
 | --- | --- | --- |
 | Fetch loop: cross-chain budget, each chain's queries and responses | `fetching/` (`fetcher.rs`, `chain.rs`; napi in `fetcher_js.rs`) | `fetching/Fetcher` (binding), wired in `run/IndexerLoop` |
-| Fetch planning: partitions, next queries, frontier | `fetching/` (`fetch_state.rs`, `optimized_partitions.rs`; napi in `js.rs`) | `fetching/FetchState` (binding) |
+| Fetch planning: partitions, next queries, frontier | `fetching/` (`fetch_state.rs`, `optimized_partitions.rs`; its parameters cross in `fetch_state_js.rs`) | `fetching/FetchState` (selection types, parameters) |
 | Source control: which source, retries, new-block waits | `fetching/source_manager.rs` (napi in `source_manager_js.rs`) | `sources/SourceManager` (binding) |
 | Heights: polled, or pushed by a stream | `sources/heights/` (`feed`, `stream`, `hypersync_sse`, `rpc_ws`) | |
 | Source contract | `sources/data_source.rs`, `sources/failure.rs`, `sources/source.rs`, `sources/js_source.rs` | `sources/Source`, `sources/JsSource`, `sources/ChainSources`, `sources/SimulateSource` |
@@ -32,9 +32,11 @@ buffer, updates its fetch state, and sets off what lies outside fetching as a
 `Fetcher.event` to ReScript: processing, a contractRegister run, a rollback,
 or a failure that stops the indexer.
 
-ReScript's `ChainState` keeps the chain's processing state and shares the
-chain's fetch state, buffer and address store with Rust's `ChainFetch`. It
-tells `ChainFetch` the three processing facts fetching reads as they move: the
+ReScript's `ChainState` keeps the chain's processing state and holds one
+handle for its fetching: Rust's `ChainFetch`, which owns the chain's fetch
+state and shares its buffer and address store. Processing, rollback and
+contractRegister read and change the fetch state through it. `ChainState`
+tells it the three processing facts fetching reads as they move: the
 processing block number, the chain's density, and entry into the reorg
 threshold. `IndexerState` tells `Fetcher` the run's state: stop, reorg,
 realtime. On a reorg that rolls back, Rust pauses fetching and drops in-flight

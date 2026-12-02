@@ -1,9 +1,8 @@
-// A chain's fetch state lives in Rust (`cli/src/fetching/`), where the fetch
-// loop plans and applies queries. This module binds what processing, rollback
-// and contractRegister still read and change of it from ReScript. Rust holds
-// the registrations as the plain records it reads and names them by index; the
-// binding keeps the chain's registrations by those indexes for the JavaScript
-// sources that read a query's selection.
+// A chain's fetch state lives in Rust (`cli/src/fetching/`), inside the chain's
+// `ChainFetch`. This module keeps what ReScript still spells out about it: the
+// selection a query hands a source, the notices it raises, and the parameters
+// it is made from. Rust holds the registrations as the plain records it reads
+// and names them by index.
 
 // What a partition fetches, one list per table a source can query: event
 // registrations select logs, block registrations select blocks, transaction
@@ -81,17 +80,11 @@ let sourceToBlock = (selection: selection, ~toBlock, ~knownHeight) =>
   | _ => toBlock
   }
 
-type native
+@send external maxChainConcurrencyNative: Core.chainFetchCtor => int = "maxChainConcurrency"
 
-type t = {
-  native: native,
-  // Not used for logic - only metadata
-  chainId: ChainId.t,
-  // The registrations Rust names by index, resolved for the queries' selections.
-  onEventRegistrationsByIndex: Utils.Map.t<int, Internal.onEventRegistration>,
-  onBlockRegistrationsByIndex: Utils.Map.t<int, Internal.onBlockRegistration>,
-  onTransactionRegistrationsByIndex: Utils.Map.t<int, Internal.onTransactionRegistration>,
-}
+// Most parallel in-flight queries a single chain may have at once, across all
+// its partitions.
+let maxChainConcurrency = () => Core.getAddon().chainFetch->maxChainConcurrencyNative
 
 // What fetch state has to tell an operator. It decides nothing from these; the
 // chain that owns it turns them into log lines.
@@ -106,12 +99,6 @@ type notice =
       registeredFromBlock: int,
       requestedFromBlock: int,
     })
-
-type rollbackResult = {
-  fetchState: t,
-  // The registrations the prune dropped, for the storage that deletes their rows.
-  rolledBackAddresses: array<AddressStore.rolledBackAddress>,
-}
 
 type eventRegistrationRecord = {
   index: int,
@@ -129,7 +116,7 @@ type blockRegistrationRecord = {
 
 type transactionRegistrationRecord = {index: int}
 
-type makeParams = {
+type params = {
   startBlock: int,
   endBlock: option<int>,
   onEventRegistrations: array<eventRegistrationRecord>,
@@ -149,89 +136,27 @@ type makeParams = {
   addressRegistrationBlocks: array<int>,
 }
 
-@send
-external makeNative: (
-  Core.fetchStateCtor,
-  makeParams,
-  AddressStore.t,
-  NodeJs.Buffer.t,
-  notice => unit,
-) => native = "make"
-@send external maxChainConcurrencyNative: Core.fetchStateCtor => int = "maxChainConcurrency"
-@send external snapshotNative: native => native = "snapshot"
-@get external knownHeightNative: native => int = "knownHeight"
-@get external blockLagNative: native => int = "blockLag"
-@get external startBlockNative: native => int = "startBlock"
-@get external endBlockNative: native => Nullable.t<int> = "endBlock"
-@get external firstEventBlockNative: native => Nullable.t<int> = "firstEventBlock"
-@get external contractRegisterBacklogNative: native => array<int> = "contractRegisterBacklog"
-@send external setFirstEventBlockNative: (native, option<int>) => unit = "setFirstEventBlock"
-@send external setBlockLagNative: (native, int) => unit = "setBlockLag"
-@send external bufferBlockNumberNative: native => int = "bufferBlockNumber"
-@send external highestFetchedBlockNative: native => int = "highestFetchedBlock"
-@send external bufferReadyCountNative: (native, ChainBuffer.t, int) => int = "bufferReadyCount"
-@send external hasReadyItemNative: (native, ChainBuffer.t, int) => bool = "hasReadyItem"
-@send
-external registerDynamicContractsNative: (
-  native,
-  AddressStore.t,
-  option<int>,
-  array<AddressStore.registration>,
-  notice => unit,
-) => unit = "registerDynamicContracts"
-@send
-external popContractRegisterBacklogNative: (native, array<int>) => unit =
-  "popContractRegisterBacklog"
-@send external partitionsCountNative: native => int = "partitionsCount"
-@send
-external rollbackNative: (native, AddressStore.t, int) => array<AddressStore.rolledBackAddress> =
-  "rollback"
-@send
-external isActivelyIndexingNative: (native, ChainBuffer.t, int) => bool = "isActivelyIndexing"
-@send external isFetchingAtHeadNative: native => bool = "isFetchingAtHead"
-@send
-external isReadyToEnterReorgThresholdNative: (native, int, ChainBuffer.t, int) => bool =
-  "isReadyToEnterReorgThreshold"
-@send
-external getProgressPercentageNative: (native, ChainBuffer.t, int) => float =
-  "getProgressPercentage"
-
-// Most parallel in-flight queries a single chain may have at once, across all
-// its partitions.
-let maxChainConcurrency = () => Core.getAddon().fetchState->maxChainConcurrencyNative
-
-let indexRegistrations = (registrations: array<'registration>, ~indexOf: 'registration => int) => {
-  let byIndex = Utils.Map.make()
-  registrations->Array.forEach(registration =>
-    byIndex->Utils.Map.set(registration->indexOf, registration)->ignore
-  )
-  byIndex
-}
-
-/**
-Instantiates a fetch state with partitions for initial addresses
-*/
-let make = (
+// What a chain's fetch state is made from, and the chain's stored addresses
+// packed into one buffer for Rust to seed the address store with.
+let params = (
   ~startBlock,
   ~endBlock,
   ~onEventRegistrations: array<Internal.onEventRegistration>,
-  ~addressStore: AddressStore.t,
   ~addressRows: AddressRows.seedRows,
   ~maxAddrInPartition,
   ~chainId: ChainId.t,
-  ~onNotice: notice => unit,
   ~knownHeight,
-  ~progressBlockNumber=startBlock - 1,
-  ~onBlockRegistrations: array<Internal.onBlockRegistration>=[],
-  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>=[],
-  ~blockLag=0,
-  ~blockThrottle=0,
-  ~firstEventBlock=None,
-  ~clientFilterAddressThreshold=None,
-  ~isResumed=false,
-): t => {
+  ~progressBlockNumber,
+  ~onBlockRegistrations: array<Internal.onBlockRegistration>,
+  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
+  ~blockLag,
+  ~blockThrottle,
+  ~firstEventBlock,
+  ~clientFilterAddressThreshold,
+  ~isResumed,
+): (params, NodeJs.Buffer.t) => {
   let (addressBytes, addressLengths) = AddressRows.packBuffers(addressRows.addresses)
-  let native = Core.getAddon().fetchState->makeNative(
+  (
     {
       startBlock,
       endBlock,
@@ -262,125 +187,6 @@ let make = (
       addressContractIds: addressRows.contractIds,
       addressRegistrationBlocks: addressRows.registrationBlocks,
     },
-    addressStore,
     addressBytes,
-    onNotice,
   )
-  {
-    native,
-    chainId,
-    onEventRegistrationsByIndex: onEventRegistrations->indexRegistrations(~indexOf=(
-      reg: Internal.onEventRegistration,
-    ) => reg.index),
-    onBlockRegistrationsByIndex: onBlockRegistrations->indexRegistrations(~indexOf=(
-      reg: Internal.onBlockRegistration,
-    ) => reg.index),
-    onTransactionRegistrationsByIndex: onTransactionRegistrations->indexRegistrations(~indexOf=(
-      reg: Internal.onTransactionRegistration,
-    ) => reg.index),
-  }
 }
-
-// A copy that later changes to this fetch state don't reach.
-let snapshot = (fetchState: t) => {...fetchState, native: fetchState.native->snapshotNative}
-
-let knownHeight = (fetchState: t) => fetchState.native->knownHeightNative
-let blockLag = (fetchState: t) => fetchState.native->blockLagNative
-let startBlock = (fetchState: t) => fetchState.native->startBlockNative
-let endBlock = (fetchState: t) => fetchState.native->endBlockNative->Nullable.toOption
-let firstEventBlock = (fetchState: t) => fetchState.native->firstEventBlockNative->Nullable.toOption
-// Blocks holding an event a contractRegister runs on that hasn't run yet,
-// ascending and unique.
-let contractRegisterBacklog = (fetchState: t) => fetchState.native->contractRegisterBacklogNative
-
-let setFirstEventBlock = (fetchState: t, ~firstEventBlock) => {
-  fetchState.native->setFirstEventBlockNative(firstEventBlock)
-  fetchState
-}
-
-let setBlockLag = (fetchState: t, ~blockLag) => {
-  fetchState.native->setBlockLagNative(blockLag)
-  fetchState
-}
-
-// The latest block whose items are all in the buffer: the lowest partition
-// frontier, capped at the head, and below the lowest block whose
-// contractRegister hasn't run.
-let bufferBlockNumber = (fetchState: t) => fetchState.native->bufferBlockNumberNative
-
-// The furthest any partition has fetched.
-let highestFetchedBlock = (fetchState: t) => fetchState.native->highestFetchedBlockNative
-
-// Items ready to build: the buffered rows and the block handler runs from the
-// block after the processing position up to the ready frontier.
-let bufferReadyCount = (fetchState: t, ~buffer: ChainBuffer.t, ~processingBlockNumber) =>
-  fetchState.native->bufferReadyCountNative(buffer, processingBlockNumber)
-
-let hasReadyItem = (fetchState: t, ~buffer, ~processingBlockNumber) =>
-  fetchState.native->hasReadyItemNative(buffer, processingBlockNumber)
-
-let registerDynamicContracts = (
-  fetchState: t,
-  ~addressStore: AddressStore.t,
-  ~onNotice: notice => unit,
-  // How far an in-flight open-ended query may end up claiming. Defaults to what
-  // the fetch state knows.
-  ~claimCeiling=?,
-  // Registrations collected from contractRegister calls, in any order. May
-  // contain duplicates: the store keeps each address's earliest registration.
-  registrations: array<AddressStore.registration>,
-) => {
-  fetchState.native->registerDynamicContractsNative(
-    addressStore,
-    claimCeiling,
-    registrations,
-    onNotice,
-  )
-  fetchState
-}
-
-// The blocks a contractRegister run covered leave the backlog.
-let popContractRegisterBacklog = (fetchState: t, ~blocks: array<int>) => {
-  fetchState.native->popContractRegisterBacklogNative(blocks)
-  fetchState
-}
-
-let partitionsCount = (fetchState: t) => fetchState.native->partitionsCountNative
-
-/**
-Rolls back fetch state to the given valid block.
-Prunes the store first, then rebuilds partitions from it.
-*/
-let rollback = (
-  fetchState: t,
-  ~rolledBackAddressStore: AddressStore.t,
-  ~targetBlockNumber,
-): rollbackResult => {
-  let rolledBackAddresses =
-    fetchState.native->rollbackNative(rolledBackAddressStore, targetBlockNumber)
-  {fetchState, rolledBackAddresses}
-}
-
-/**
-* Returns a boolean indicating whether the fetch state is actively indexing
-* used for comparing event queues in the chain manager
-*/
-let isActivelyIndexing = (fetchState: t, ~buffer: ChainBuffer.t, ~processingBlockNumber) =>
-  fetchState.native->isActivelyIndexingNative(buffer, processingBlockNumber)
-
-// True once the fetch frontier has reached the (lagged) head or endBlock,
-// regardless of whether the buffer has been consumed yet.
-let isFetchingAtHead = (fetchState: t) => fetchState.native->isFetchingAtHeadNative
-
-// Frontier at (or within `tolerance` of) the lagged head with no processable
-// items left: the moment the chain can cross into the reorg threshold.
-let isReadyToEnterReorgThreshold = (
-  ~tolerance,
-  ~buffer: ChainBuffer.t,
-  ~processingBlockNumber,
-  fetchState: t,
-) => fetchState.native->isReadyToEnterReorgThresholdNative(tolerance, buffer, processingBlockNumber)
-
-// Lower progress percentage = further behind = higher priority.
-let getProgressPercentage = (fetchState: t, ~buffer: ChainBuffer.t, ~processingBlockNumber) =>
-  fetchState.native->getProgressPercentageNative(buffer, processingBlockNumber)

@@ -141,7 +141,8 @@ let prebuildNextBatch = (crossChainState: t, ~batchSizeTarget) =>
   switch crossChainState.chainStates
   ->Dict.valuesToArray
   ->Batch.sortForBatch(
-    ~fetchStateOf=ChainState.fetchStateOf,
+    ~bufferBlockNumberOf=ChainState.bufferBlockNumber,
+    ~progressPercentageOf=ChainState.progressPercentage,
     ~bufferOf=ChainState.chainBuffer,
     ~processingBlockNumberOf=ChainState.processingBlockNumber,
     ~batchSizeTarget,

@@ -36,7 +36,11 @@ let chainBuffer: t => ChainBuffer.t
 let itemContext: t => StoredItems.context
 // Where builds read from: the last block a batch has taken.
 let processingBlockNumber: t => int
-let fetchStateOf: t => FetchState.t
+// The latest block whose items are all in the buffer.
+let bufferBlockNumber: t => int
+// How far the next item to process sits along the chain's range, for a batch's
+// priority: lower is further behind.
+let progressPercentage: t => float
 let addressStore: t => AddressStore.t
 let shouldChecksum: t => bool
 let entities: t => EntityTables.t
@@ -108,7 +112,7 @@ let resetPendingQueries: t => unit
 let enterReorgThreshold: t => unit
 let isInReorgThreshold: t => bool
 let shouldSaveHistory: t => bool
-let advanceAfterBatch: (t, ~batch: Batch.t, ~enteringReorgThreshold: bool) => unit
+let advanceAfterBatch: (t, ~batch: Batch.t) => unit
 // Starts building the next batch's items while the current batch runs.
 let prebuildItems: (t, ~targetItems: int) => unit
 let applyBatchProgress: (t, ~batch: Batch.t, ~blockTimestampName: string) => unit

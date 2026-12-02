@@ -5,15 +5,16 @@
 
 use std::sync::Arc;
 
-use napi::bindgen_prelude::Function;
+use napi::bindgen_prelude::{Buffer, Function};
 use napi::Env;
 use napi_derive::napi;
 
 use super::chain::{ChainFetch, ChainFetchConfig, ProcessingFacts};
+use super::fetch_state::MAX_CHAIN_CONCURRENCY;
+use super::fetch_state_js::{make_fetch_state, with_notices, FetchStateParams, OnNotice};
 use super::fetcher::{FetchEvent, Fetcher};
-use super::js::FetchStateHandle;
 use super::source_manager_js::SourceManagerHandle;
-use crate::address_store::AddressStore;
+use crate::address_store::{AddressRegistration, AddressStore, RolledBackAddress};
 use crate::chain_buffer::ChainBuffer;
 use crate::clock::ClockHandle;
 use crate::js_thread::{run_woken, JsThread};
@@ -40,7 +41,9 @@ pub struct ChainFetchCounters {
     pub block_range_fetched_blocks: f64,
 }
 
-/// One chain's fetching, shared with the `Fetcher` that runs it.
+/// One chain's fetching and its fetch state, shared with the `Fetcher` that
+/// runs it. The one handle ReScript holds for a chain's fetching: processing,
+/// rollback and contractRegister read and change the fetch state through it.
 #[napi(js_name = "ChainFetch")]
 pub struct ChainFetchHandle {
     chain: Arc<ChainFetch>,
@@ -48,17 +51,24 @@ pub struct ChainFetchHandle {
 
 #[napi]
 impl ChainFetchHandle {
+    /// Makes the chain's fetch state from `fetch_state`, seeding the chain's
+    /// stored `addresses` into `address_store`; what it notices on the way
+    /// goes to `on_notice`.
     #[napi(factory)]
+    #[allow(clippy::too_many_arguments, reason = "napi factory arguments")]
     pub fn make(
         params: ChainFetchParams,
-        fetch_state: &FetchStateHandle,
+        fetch_state: FetchStateParams,
+        addresses: Buffer,
+        on_notice: OnNotice<'_>,
         chain_buffer: &ChainBuffer,
         address_store: &AddressStore,
         source_manager: &SourceManagerHandle,
         logger: &Logger,
         bound_fields_json: Vec<String>,
-    ) -> ChainFetchHandle {
-        ChainFetchHandle {
+    ) -> napi::Result<ChainFetchHandle> {
+        let fetch_state = make_fetch_state(fetch_state, address_store, &addresses, &on_notice)?;
+        Ok(ChainFetchHandle {
             chain: Arc::new(ChainFetch::new(
                 ChainFetchConfig {
                     chain_id: u64::from(params.chain_id),
@@ -68,7 +78,7 @@ impl ChainFetchHandle {
                     has_contract_register: params.has_contract_register,
                 },
                 logger.bind(bound_fields_json),
-                fetch_state.state.clone(),
+                fetch_state,
                 chain_buffer.clone(),
                 address_store.clone(),
                 source_manager.manager.clone(),
@@ -78,7 +88,151 @@ impl ChainFetchHandle {
                     is_in_reorg_threshold: params.is_in_reorg_threshold,
                 },
             )),
-        }
+        })
+    }
+
+    /// Most parallel in-flight queries a single chain may have at once,
+    /// across all its partitions.
+    #[napi]
+    pub fn max_chain_concurrency() -> i64 {
+        MAX_CHAIN_CONCURRENCY
+    }
+
+    #[napi]
+    pub fn known_height(&self) -> i64 {
+        self.chain.fetch_state().known_height
+    }
+
+    #[napi]
+    pub fn block_lag(&self) -> i64 {
+        self.chain.fetch_state().block_lag
+    }
+
+    #[napi]
+    pub fn start_block(&self) -> i64 {
+        self.chain.fetch_state().start_block
+    }
+
+    #[napi]
+    pub fn end_block(&self) -> Option<i64> {
+        self.chain.fetch_state().end_block
+    }
+
+    #[napi]
+    pub fn first_event_block(&self) -> Option<i64> {
+        self.chain.fetch_state().first_event_block
+    }
+
+    #[napi]
+    pub fn set_first_event_block(&self, first_event_block: Option<i64>) {
+        self.chain.fetch_state().first_event_block = first_event_block;
+    }
+
+    /// Blocks holding an event a contractRegister runs on that hasn't run
+    /// yet, ascending and unique.
+    #[napi]
+    pub fn contract_register_backlog(&self) -> Vec<i64> {
+        self.chain.fetch_state().contract_register_backlog.clone()
+    }
+
+    /// The latest block whose items are all in the buffer.
+    #[napi]
+    pub fn buffer_block_number(&self) -> i64 {
+        self.chain.fetch_state().buffer_block_number()
+    }
+
+    /// The furthest any partition has fetched.
+    #[napi]
+    pub fn highest_fetched_block(&self) -> i64 {
+        self.chain.fetch_state().highest_fetched_block()
+    }
+
+    #[napi]
+    pub fn partitions_count(&self) -> u32 {
+        self.chain.fetch_state().partitions_count() as u32
+    }
+
+    #[napi]
+    pub fn has_ready_item(&self, processing_block_number: i64) -> bool {
+        self.chain
+            .fetch_state()
+            .has_ready_item(&self.chain.chain_buffer, processing_block_number)
+    }
+
+    #[napi]
+    pub fn is_actively_indexing(&self, processing_block_number: i64) -> bool {
+        self.chain
+            .fetch_state()
+            .is_actively_indexing(&self.chain.chain_buffer, processing_block_number)
+    }
+
+    /// The fetch frontier has reached the (lagged) head or the end block.
+    #[napi]
+    pub fn is_fetching_at_head(&self) -> bool {
+        self.chain.fetch_state().is_fetching_at_head()
+    }
+
+    /// Frontier at (or within `tolerance` of) the lagged head with no
+    /// processable items left: the moment the chain can cross into the reorg
+    /// threshold.
+    #[napi]
+    pub fn is_ready_to_enter_reorg_threshold(
+        &self,
+        tolerance: i64,
+        processing_block_number: i64,
+    ) -> bool {
+        self.chain.fetch_state().is_ready_to_enter_reorg_threshold(
+            tolerance,
+            &self.chain.chain_buffer,
+            processing_block_number,
+        )
+    }
+
+    /// Lower progress = further behind = higher priority for a batch.
+    #[napi]
+    pub fn progress_percentage(&self, processing_block_number: i64) -> f64 {
+        self.chain
+            .fetch_state()
+            .get_progress_percentage(&self.chain.chain_buffer, processing_block_number)
+    }
+
+    /// Registers what a contractRegister run added, the address store keeping
+    /// each address's earliest registration. An in-flight open-ended query
+    /// may claim up to `claim_ceiling`.
+    #[napi]
+    pub fn register_dynamic_contracts(
+        &self,
+        claim_ceiling: Option<i64>,
+        registrations: Vec<AddressRegistration>,
+        on_notice: OnNotice<'_>,
+    ) -> napi::Result<()> {
+        let mut fetch_state = self.chain.fetch_state();
+        with_notices(&on_notice, |on_notice| {
+            fetch_state.register_dynamic_contracts(
+                &self.chain.address_store,
+                on_notice,
+                claim_ceiling,
+                registrations,
+            )
+        })
+    }
+
+    /// The blocks a contractRegister run covered leave the backlog.
+    #[napi]
+    pub fn pop_contract_register_backlog(&self, blocks: Vec<i64>) {
+        self.chain
+            .fetch_state()
+            .pop_contract_register_backlog(&blocks);
+    }
+
+    /// Rolls the fetch state back to `target_block_number`, pruning the
+    /// address store first; returns the registrations the prune dropped.
+    #[napi]
+    pub fn rollback(&self, target_block_number: i64) -> napi::Result<Vec<RolledBackAddress>> {
+        self.chain
+            .fetch_state()
+            .rollback(&self.chain.address_store, target_block_number)
+            .map_err(napi::Error::from_reason)
     }
 
     #[napi]

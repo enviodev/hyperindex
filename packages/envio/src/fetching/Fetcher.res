@@ -22,7 +22,9 @@ module ChainFetch = {
   external makeNative: (
     Core.chainFetchCtor,
     params,
-    FetchState.native,
+    FetchState.params,
+    NodeJs.Buffer.t,
+    FetchState.notice => unit,
     ChainBuffer.t,
     AddressStore.t,
     SourceManager.native,
@@ -30,23 +32,83 @@ module ChainFetch = {
     array<string>,
   ) => t = "make"
 
+  // Makes the chain's fetch state too, seeding its stored addresses into
+  // `addressStore`.
   let make = (
     params,
-    ~fetchState: FetchState.t,
+    ~fetchState: (FetchState.params, NodeJs.Buffer.t),
+    ~onNotice,
     ~chainBuffer,
     ~addressStore,
     ~sourceManager: SourceManager.t,
     ~logger: Logger.t,
-  ) =>
+  ) => {
+    let (fetchStateParams, addresses) = fetchState
     Core.getAddon().chainFetch->makeNative(
       params,
-      fetchState.native,
+      fetchStateParams,
+      addresses,
+      onNotice,
       chainBuffer,
       addressStore,
       sourceManager.native,
       logger.output.native,
       logger.boundFieldsJson,
     )
+  }
+
+  // The chain's fetch state, as processing, rollback and contractRegister
+  // read and change it.
+  @send external knownHeight: t => int = "knownHeight"
+  @send external blockLag: t => int = "blockLag"
+  @send external startBlock: t => int = "startBlock"
+  @send external endBlockNative: t => Nullable.t<int> = "endBlock"
+  let endBlock = chainFetch => chainFetch->endBlockNative->Nullable.toOption
+  @send external firstEventBlockNative: t => Nullable.t<int> = "firstEventBlock"
+  let firstEventBlock = chainFetch => chainFetch->firstEventBlockNative->Nullable.toOption
+  @send external setFirstEventBlock: (t, option<int>) => unit = "setFirstEventBlock"
+  // Blocks holding an event a contractRegister runs on that hasn't run yet,
+  // ascending and unique.
+  @send external contractRegisterBacklog: t => array<int> = "contractRegisterBacklog"
+  // The latest block whose items are all in the buffer: the lowest partition
+  // frontier, capped at the head, and below the lowest block whose
+  // contractRegister hasn't run.
+  @send external bufferBlockNumber: t => int = "bufferBlockNumber"
+  // The furthest any partition has fetched.
+  @send external highestFetchedBlock: t => int = "highestFetchedBlock"
+  @send external partitionsCount: t => int = "partitionsCount"
+  @send external hasReadyItem: (t, ~processingBlockNumber: int) => bool = "hasReadyItem"
+  @send
+  external isActivelyIndexing: (t, ~processingBlockNumber: int) => bool = "isActivelyIndexing"
+  // The fetch frontier has reached the (lagged) head or the end block,
+  // whether or not the buffer has been consumed yet.
+  @send external isFetchingAtHead: t => bool = "isFetchingAtHead"
+  // Frontier at (or within `tolerance` of) the lagged head with no
+  // processable items left: the moment the chain can cross into the reorg
+  // threshold.
+  @send
+  external isReadyToEnterReorgThreshold: (t, ~tolerance: int, ~processingBlockNumber: int) => bool =
+    "isReadyToEnterReorgThreshold"
+  // Lower progress = further behind = higher priority for a batch.
+  @send
+  external progressPercentage: (t, ~processingBlockNumber: int) => float = "progressPercentage"
+  // Registers what a contractRegister run added; an in-flight open-ended query
+  // may claim up to `claimCeiling`. Registrations may repeat: the address
+  // store keeps each address's earliest.
+  @send
+  external registerDynamicContracts: (
+    t,
+    ~claimCeiling: option<int>,
+    array<AddressStore.registration>,
+    ~onNotice: FetchState.notice => unit,
+  ) => unit = "registerDynamicContracts"
+  // The blocks a contractRegister run covered leave the backlog.
+  @send external popContractRegisterBacklog: (t, array<int>) => unit = "popContractRegisterBacklog"
+  // Rolls back to `targetBlockNumber`, pruning the address store first;
+  // returns the registrations the prune dropped, for storage to delete.
+  @send
+  external rollback: (t, ~targetBlockNumber: int) => array<AddressStore.rolledBackAddress> =
+    "rollback"
 
   @send external setProcessingBlockNumber: (t, int) => unit = "setProcessingBlockNumber"
   @send external setChainDensity: (t, option<float>) => unit = "setChainDensity"
