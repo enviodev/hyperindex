@@ -57,7 +57,10 @@ pub(crate) fn timing(timing: Option<SourceTiming>) -> Timing {
     };
     let millis = |value: Option<u32>, default: u64| value.map_or(default, u64::from);
     Timing {
-        new_block_stall_timeout: millis(timing.new_block_stall_timeout, default.new_block_stall_timeout),
+        new_block_stall_timeout: millis(
+            timing.new_block_stall_timeout,
+            default.new_block_stall_timeout,
+        ),
         new_block_stall_timeout_realtime: millis(
             timing.new_block_stall_timeout_realtime,
             default.new_block_stall_timeout_realtime,
@@ -80,7 +83,10 @@ pub(crate) fn timing(timing: Option<SourceTiming>) -> Timing {
                 timing.height_retry_backoff_multiplicative,
                 default.height_retry.backoff_multiplicative,
             ),
-            max_millis: millis(timing.height_retry_max_millis, default.height_retry.max_millis),
+            max_millis: millis(
+                timing.height_retry_max_millis,
+                default.height_retry.max_millis,
+            ),
         },
         height_poll_timeout: millis(timing.height_poll_timeout, default.height_poll_timeout),
     }

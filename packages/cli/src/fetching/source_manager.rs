@@ -336,7 +336,7 @@ fn validate_response_page(
         }),
         None => {
             let missing = page.missing_hashes(required_block_numbers.to_vec());
-            (!missing.is_empty()).then(|| Inconsistency {
+            (!missing.is_empty()).then_some(Inconsistency {
                 method,
                 block_number: None,
                 stored_hash: None,
@@ -1039,18 +1039,19 @@ impl SourceManager {
     ) {
         // Give the source a few attempts before demoting it, then re-try a
         // failover every second attempt.
-        let switched_to_working_source =
-            if retry >= failover_after_retries && (retry - failover_after_retries) % 2 == 0 {
-                let now = self.clock.now_ms();
-                let mut inner = self.inner();
-                self.mark_failed(&mut inner, index, now);
-                match self.get_next_source(&inner, is_realtime, excluded) {
-                    Some(next) => self.is_working(&inner.states[next], now),
-                    None => false,
-                }
-            } else {
-                false
-            };
+        let switched_to_working_source = if retry >= failover_after_retries
+            && (retry - failover_after_retries).is_multiple_of(2)
+        {
+            let now = self.clock.now_ms();
+            let mut inner = self.inner();
+            self.mark_failed(&mut inner, index, now);
+            match self.get_next_source(&inner, is_realtime, excluded) {
+                Some(next) => self.is_working(&inner.states[next], now),
+                None => false,
+            }
+        } else {
+            false
+        };
         if switched_to_working_source {
             // The next attempt goes to a different source, which is progress
             // on its own: only pace it when the caller asked for a floor.
