@@ -140,3 +140,202 @@ describe("Fetching at the head", () => {
     },
   )
 })
+
+// Pair is listed in config.yaml beside a static Oracle, sharing a partition
+// that is still in flight when the factory first registers a Pair: that
+// partition isn't split, and keeps both contracts' addresses.
+let mixedScenario = Scenario.make(
+  ~configYaml=`
+name: head-fetching-mixed
+rollback_on_reorg: false
+contracts:
+  - name: Pair
+    events:
+      - event: "Swap()"
+  - name: Oracle
+    events:
+      - event: "Updated()"
+  - name: Factory
+    events:
+      - event: "Created()"
+  - name: Token
+    events:
+      - event: "Minted()"
+chains:
+  - id: 1337
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 0
+    contracts:
+      - name: Pair
+        address: "0x00000000000000000000000000000000000000ee"
+      - name: Oracle
+        address: "0x00000000000000000000000000000000000000aa"
+      - name: Factory
+        address: "0x00000000000000000000000000000000000000ff"
+`,
+  ~schema=`
+type Seen {
+  id: ID!
+}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+indexer.onEvent({ contract: "Pair", event: "Swap" }, async () => {});
+indexer.onEvent({ contract: "Oracle", event: "Updated" }, async () => {});
+indexer.onEvent({ contract: "Factory", event: "Created" }, async () => {});
+indexer.onEvent({ contract: "Token", event: "Minted" }, async () => {});
+`,
+)
+
+let oracle = "0x00000000000000000000000000000000000000aa"
+
+describe("Fetching at the head with a config partition that shares a dynamic contract", () => {
+  mixedScenario->Scenario.it(
+    "asks about a new block in one query",
+    ~sources=[{chain: 1337}],
+    ~maxAddrInPartition=2,
+    async (~t, ~indexer, ~source) => {
+      let sourceMock = source(1337)
+      sourceMock.resolveGetHeightOrThrow(300)
+      await sourceMock.expectItemsQueries([
+        {
+          fromBlock: 1,
+          address: factory,
+          reply: upTo(~items=[createdAt(10, ~pair=address(1), ~token=address(2))], 300),
+        },
+        {fromBlock: 1, address: oracle, reply: LeavePending},
+      ])
+      await sourceMock.expectItemsQueries([
+        {fromBlock: 1, address: oracle, reply: upTo(300)},
+        {fromBlock: 10, address: address(1), reply: upTo(300)},
+        {fromBlock: 10, address: address(2), reply: upTo(300)},
+      ])
+
+      let asked = []
+      sourceMock.resolveGetHeightOrThrow(301)
+      await sourceMock.expectItemsQueries([
+        {fromBlock: 301, where: record(asked), reply: upTo(~knownHeight=301, 301)},
+      ])
+      await indexer.getBatchWritePromise()
+
+      t.expect(
+        (asked, sourceMock.pendingItemsQueries->Array.length),
+        ~message="the factory's and the oracle's addresses go in the head query, Pair and Token are fetched address-free, and nothing else is asked",
+      ).toEqual(([(301, MockSource.Unbounded, [oracle, factory], Some(["Pair", "Token"]))], 0))
+    },
+  )
+})
+
+// A wildcard event gives the chain its address-free partition from the start,
+// so a dynamic partition behind it at the head leaves a backfill to re-read.
+let backfillScenario = Scenario.make(
+  ~configYaml=`
+name: head-fetching-backfill
+rollback_on_reorg: false
+contracts:
+  - name: Factory
+    events:
+      - event: "Created()"
+  - name: Oracle
+    events:
+      - event: "Updated()"
+  - name: Pair
+    events:
+      - event: "Swap()"
+  - name: Token
+    events:
+      - event: "Transfer()"
+chains:
+  - id: 1337
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 0
+    contracts:
+      - name: Factory
+        address: "0x00000000000000000000000000000000000000ff"
+      - name: Oracle
+        address: "0x00000000000000000000000000000000000000aa"
+`,
+  ~schema=`
+type Seen {
+  id: ID!
+}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+indexer.onEvent({ contract: "Factory", event: "Created" }, async () => {});
+indexer.onEvent({ contract: "Oracle", event: "Updated" }, async () => {});
+indexer.onEvent({ contract: "Pair", event: "Swap" }, async () => {});
+indexer.onEvent({ contract: "Token", event: "Transfer", wildcard: true }, async () => {});
+`,
+)
+
+let pairCreatedAt = (blockNumber, pair): MockSource.itemMock => {
+  blockNumber,
+  logIndex: 0,
+  contractRegister: async args => {
+    let context = args.context->(Utils.magic: Internal.contractRegisterContext => registerContext)
+    context.chain["Pair"].add(pair->Address.unsafeFromString)
+  },
+}
+
+describe("Fetching at the head with a config partition over the address cap", () => {
+  backfillScenario->Scenario.it(
+    "keeps the address-free backfill running when the factory registers at the head",
+    ~sources=[{chain: 1337}],
+    ~maxAddrInPartition=1,
+    async (~t, ~indexer, ~source) => {
+      let sourceMock = source(1337)
+      sourceMock.resolveGetHeightOrThrow(300)
+      await sourceMock.expectItemsQueries([
+        {fromBlock: 1, address: factory, reply: upTo(~items=[pairCreatedAt(10, address(1))], 300)},
+        {fromBlock: 1, address: oracle, reply: upTo(300)},
+        {fromBlock: 1, reply: upTo(300)},
+      ])
+      await sourceMock.expectItemsQueries([{fromBlock: 10, address: address(1), reply: upTo(250)}])
+      await sourceMock.expectItemsQueries([
+        {fromBlock: 251, address: address(1), reply: LeavePending},
+      ])
+
+      // At the head the factory folds into ChainWide, which then holds its one
+      // address; the oracle's partition doesn't fit and keeps its own query.
+      // Pair's partition is retired with its query in flight, leaving 251 to
+      // 300 to re-read address-free.
+      sourceMock.resolveGetHeightOrThrow(301)
+      await sourceMock.expectItemsQueries([
+        {
+          fromBlock: 301,
+          address: factory,
+          reply: upTo(~items=[pairCreatedAt(301, address(2))], 301),
+        },
+        {fromBlock: 301, address: oracle, reply: LeavePending},
+        {fromBlock: 251, toBlock: Bounded(300), reply: LeavePending},
+        {fromBlock: 251, address: address(1), reply: LeavePending},
+      ])
+      await sourceMock.expectItemsQueries([
+        {fromBlock: 301, toBlock: Bounded(301), address: address(2), reply: LeavePending},
+        {fromBlock: 301, address: oracle, reply: LeavePending},
+        {fromBlock: 251, toBlock: Bounded(300), reply: LeavePending},
+        {fromBlock: 251, address: address(1), reply: LeavePending},
+      ])
+      await indexer.getBatchWritePromise()
+
+      t.expect(
+        sourceMock.pendingItemsQueries->Array.map(query => (query.fromBlock, query.toBlock)),
+        ~message="the registration at 301 adds its catch-up and asks for 251 to 300 no second time",
+      ).toEqual([
+        (251, MockSource.Unbounded),
+        (251, MockSource.Bounded(300)),
+        (301, MockSource.Unbounded),
+        (301, MockSource.Bounded(301)),
+      ])
+    },
+  )
+})

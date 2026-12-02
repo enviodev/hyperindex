@@ -1105,8 +1105,19 @@ let foldIntoChainWide = (
       }
     }
 
+    let keepOrFold = (p: partition) =>
+      switch p {
+      | {role: ByAddress({dynamicContract: None}), mergeBlock: None} if isHeadFetching =>
+        foldableConfigPartitions->Array.push(p)->ignore
+      | _ => kept->Array.push(p)->ignore
+      }
+
     partitions->Array.forEach(p =>
       switch p {
+      // At its merge block a partition asks for nothing more and only awaits
+      // the responses in flight: what it covered was folded when it got there.
+      | {mergeBlock: Some(mergeBlock)} if p.latestFetchedBlock >= mergeBlock =>
+        kept->Array.push(p)->ignore
       | {role: BlocksOrTransactions | RegistrationCatchUp} => kept->Array.push(p)->ignore
       | {role: ChainWide, mergeBlock: None} if standingRef.contents->Option.isNone =>
         standingRef := Some(p)
@@ -1120,22 +1131,17 @@ let foldIntoChainWide = (
           kept->Array.push(p->retire)->ignore
         }
       | {role: ChainWide} => p->absorb
-      | {role: ByAddress({dynamicContract})} =>
+      | {role: ByAddress(_)} =>
         let contractNames = p.addresses->AddressSet.contractNames
         let serverSideNames =
           contractNames->Array.filter(c => !(clientFilteredContracts->Utils.Set.has(c)))
         if serverSideNames->Array.length === contractNames->Array.length {
-          switch (dynamicContract, p.mergeBlock) {
-          | (None, None) if isHeadFetching => foldableConfigPartitions->Array.push(p)->ignore
-          | _ => kept->Array.push(p)->ignore
-          }
+          p->keepOrFold
         } else if serverSideNames->Utils.Array.isEmpty {
           p->absorb
         } else {
           strippedFrontiers->Array.push(p.latestFetchedBlock)->ignore
-          kept
-          ->Array.push(p->withAddresses(p.addresses->AddressSet.filterByContracts(serverSideNames)))
-          ->ignore
+          p->withAddresses(p.addresses->AddressSet.filterByContracts(serverSideNames))->keepOrFold
         }
       }
     )
@@ -1171,12 +1177,14 @@ let foldIntoChainWide = (
       ->Array.filter(c => !(clientFilteredContracts->Utils.Set.has(c))),
     )
     let chainWideAddressesRef = ref(keptOwnAddresses)
+    let foldedConfigPartitionRef = ref(false)
     foldableConfigPartitions->Array.forEach(p =>
       switch chainWideFrontier {
       | Some(frontier)
         if chainWideAddressesRef.contents->AddressSet.size + p.addresses->AddressSet.size <=
           maxAddrInPartition =>
         chainWideAddressesRef := chainWideAddressesRef.contents->AddressSet.merge(p.addresses)
+        foldedConfigPartitionRef := true
         if p.latestFetchedBlock < frontier {
           kept->Array.push({...p, mergeBlock: Some(frontier)})->ignore
         } else if p->isFetching {
@@ -1202,7 +1210,7 @@ let foldIntoChainWide = (
       absorbedPartitions->Utils.Array.isEmpty &&
       strippedFrontiers->Utils.Array.isEmpty &&
       clientFilteredFrontiers->Utils.Array.isEmpty &&
-      foldableConfigPartitions->Utils.Array.isEmpty &&
+      !foldedConfigPartitionRef.contents &&
       !selectionChanged
     ) {
       // Nothing to fold in and nothing ChainWide asks for changed: leave it

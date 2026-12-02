@@ -423,25 +423,24 @@ describe("FetchState client-side filtering catch-up partitions", () => {
   )
 
   scenario->Scenario.it(
-    "re-reads an address registered past where an address-free query already went out at the head",
+    "catches up an address registered past where an address-free query already went out at the head",
     ~sources=[{chain: 1337}],
     ~clientFilterAddressThreshold=1,
     ~maxAddrInPartition=10,
     async (~t, ~indexer, ~source) => {
       let sourceMock = source(1337)
-      // Partition 2 fetches to the head it knows, 50, and waits there. The
-      // chain is within 200 blocks of it, so it fetches at the head.
+      // The chain is within 200 blocks of the head it knows, 50, so it fetches
+      // at the head: when Gravatar switches, NftFactory's config address,
+      // stripped from partition 0, folds into the new address-free partition 2.
+      // Partition 0 is retired with the query it still owes.
       await sourceMock->collapseGravatar(~height=50)
       await sourceMock.expectItemsQueries([
         {partitionId: "2", fromBlock: 3, reply: upTo(50)},
         {partitionId: "0", fromBlock: 6, reply: LeavePending},
       ])
       // Partition 0's query comes back past that head, registering address 3
-      // at 60, after partition 2's query from 51 went out. At the head,
-      // NftFactory's address moves into a new ChainWide partition in the same
-      // step: it reads again from 51 with address 3 in the store, so address 3
-      // needs no catch-up of its own. The old partitions are retired with the
-      // queries they still owe.
+      // at 60, after partition 2's query from 51 went out: address 3 is caught
+      // up on its own, as it is away from the head.
       await sourceMock.expectItemsQueries([
         {
           partitionId: "0",
@@ -455,16 +454,16 @@ describe("FetchState client-side filtering catch-up partitions", () => {
       ])
       await sourceMock.expectItemsQueries([
         {partitionId: "2", fromBlock: 51, reply: LeavePending},
-        {partitionId: "4", fromBlock: 51, reply: LeavePending},
+        {partitionId: "3", fromBlock: 60, reply: LeavePending},
       ])
       await indexer.waitUntilIdle()
 
       t.expect(sourceMock->pendingQueries).toEqual([
-        addressFree(51, Unbounded),
         {
-          ...addressFree(~partitionId="4", 51, Unbounded),
+          ...addressFree(51, Unbounded),
           addresses: ["0x00000000000000000000000000000000000000ff"],
         },
+        catchUp(60, Unbounded),
       ])
     },
   )
