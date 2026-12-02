@@ -24,15 +24,43 @@ let randomSteps = 150
 
 let addressOf = (prefix, n) => `0x${prefix}${n->Int.toString->String.padStart(38, "0")}`
 let staticAddress = addressOf("aa", 0)
-let dynamicAddresses = Array.fromInitializer(~length=8, n => addressOf("d0", n))
+// Oracle is only ever listed in config.yaml: at the head its addresses fold
+// into the address-free partition, as many as fit under maxAddrInPartition.
+let oracleAddresses = Array.fromInitializer(~length=2, n => addressOf("bb", n))
+let staticAddresses = [staticAddress]->Array.concat(oracleAddresses)
+// Gravatar's and Pool's, registered by handlers: two dynamic contracts, so a
+// block's registrations can need catch-ups of both.
+let dynamicAddresses =
+  Array.fromInitializer(~length=6, n => addressOf("d0", n))->Array.concat(
+    Array.fromInitializer(~length=3, n => addressOf("c0", n)),
+  )
 // Never registered, so no query may name them and no log of theirs is handled.
 let strayAddresses = Array.fromInitializer(~length=2, n => addressOf("e0", n))
-let loggingAddresses = [staticAddress]->Array.concat(dynamicAddresses)->Array.concat(strayAddresses)
+let loggingAddresses = staticAddresses->Array.concat(dynamicAddresses)->Array.concat(strayAddresses)
+
+let contractOf = address =>
+  if address->String.startsWith("0xbb") {
+    "Oracle"
+  } else if address->String.startsWith("0xc0") {
+    "Pool"
+  } else {
+    "Gravatar"
+  }
 
 let scenario = Scenario.make(
   ~configYaml=`
 name: fetch-state-fuzz
 rollback_on_reorg: true
+contracts:
+  - name: Gravatar
+    events:
+      - event: "TestEvent(address[] addresses)"
+  - name: Pool
+    events:
+      - event: "TestEvent(address[] addresses)"
+  - name: Oracle
+    events:
+      - event: "TestEvent(address[] addresses)"
 chains:
   - id: 1337
     rpc:
@@ -43,8 +71,9 @@ chains:
     contracts:
       - name: Gravatar
         address: "${staticAddress}"
-        events:
-          - event: "TestEvent(address[] addresses)"
+      - name: Oracle
+        address:
+${oracleAddresses->Array.map(address => `          - "${address}"`)->Array.join("\n")}
 `,
   ~schema=`
 type Handled {
@@ -56,17 +85,24 @@ type Handled {
   ~handlers=`
 import { indexer } from "envio";
 
-indexer.contractRegister({ contract: "Gravatar", event: "TestEvent" }, async ({ event, context }) => {
-  for (const address of event.params.addresses) {
-    context.chain.Gravatar.add(address);
-  }
-});
+for (const contract of ["Gravatar", "Pool", "Oracle"] as const) {
+  // A 0xc0 address is a Pool, any other a Gravatar.
+  indexer.contractRegister({ contract, event: "TestEvent" }, async ({ event, context }) => {
+    for (const address of event.params.addresses) {
+      if (address.toLowerCase().startsWith("0xc0")) {
+        context.chain.Pool.add(address);
+      } else {
+        context.chain.Gravatar.add(address);
+      }
+    }
+  });
 
-indexer.onEvent({ contract: "Gravatar", event: "TestEvent" }, async ({ event, context }) => {
-  const id = \`\${event.block.number}-\${event.logIndex}\`;
-  const existing = await context.Handled.get(id);
-  context.Handled.set({ id, address: event.srcAddress.toLowerCase(), times: (existing?.times ?? 0) + 1 });
-});
+  indexer.onEvent({ contract, event: "TestEvent" }, async ({ event, context }) => {
+    const id = \`\${event.block.number}-\${event.logIndex}\`;
+    const existing = await context.Handled.get(id);
+    context.Handled.set({ id, address: event.srcAddress.toLowerCase(), times: (existing?.times ?? 0) + 1 });
+  });
+}
 `,
 )
 
@@ -91,7 +127,7 @@ let pick = (rng, values) =>
   values->Array.getUnsafe(randomInt(rng, ~min=0, ~max=values->Array.length - 1))
 
 let isHandled = (world, log) =>
-  log.address === staticAddress ||
+  staticAddresses->Array.includes(log.address) ||
     switch world.registrationBlocks->Dict.get(log.address) {
     | Some(registrationBlock) => registrationBlock < log.blockNumber
     | None => false
@@ -126,7 +162,7 @@ let regenerateAbove = (world, ~rng, ~keepUpTo) => {
         registering.registers->Array.push(address)
         world.registrationBlocks->Dict.set(address, registering.blockNumber)
       | _ =>
-        let emitters = [staticAddress]->Array.concat(
+        let emitters = staticAddresses->Array.concat(
           dynamicAddresses->Array.filter(emitter =>
             world.registrationBlocks
             ->Dict.get(emitter)
@@ -152,7 +188,7 @@ let regenerateAbove = (world, ~rng, ~keepUpTo) => {
       let registeredAt = world.registrationBlocks->Dict.getUnsafe(address)
       if rng() < 0.3 && registeredAt < lastRegistrable {
         let blockNumber = randomInt(rng, ~min=registeredAt + 1, ~max=lastRegistrable)
-        let emitters = [staticAddress]->Array.concat(
+        let emitters = staticAddresses->Array.concat(
           dynamicAddresses->Array.filter(emitter =>
             world.registrationBlocks
             ->Dict.get(emitter)
@@ -287,17 +323,15 @@ let inspectNewQueries = fuzz =>
       | _ => ()
       }
 
-      // Gravatar is fetched by address, so a query naming none must tell the
-      // source to gate it on the address store; else it reads as wildcard.
+      // Every contract is fetched by address, so a query naming none must tell
+      // the source to gate it on the address store; else it reads as wildcard.
       if (
         query->MockSource.addresses->Array.length === 0 &&
-          !(
-            (query->MockSource.selection).clientFilteredContracts
-            ->Option.getOr([])
-            ->Array.includes("Gravatar")
-          )
+          (query->MockSource.selection).clientFilteredContracts
+          ->Option.getOr([])
+          ->Array.length === 0
       ) {
-        fuzz->violate(`${described} names no address and doesn't client-filter Gravatar`)
+        fuzz->violate(`${described} names no address and client-filters no contract`)
       }
 
       // A stale query was planned on the orphaned chain, so it answers only
@@ -307,7 +341,10 @@ let inspectNewQueries = fuzz =>
         ->MockSource.addresses
         ->Array.map(address => address->Address.toString->String.toLowerCase)
         ->Array.forEach(address =>
-          if address !== staticAddress && !(fuzz.servedRegistrations->Set.has(address)) {
+          if (
+            !(staticAddresses->Array.includes(address)) &&
+            !(fuzz.servedRegistrations->Set.has(address))
+          ) {
             fuzz->violate(`${described} names ${address}, which no handled log registered`)
           }
         )
@@ -338,24 +375,27 @@ let upperBound = (fuzz, query: MockSource.pendingItemsQuery) =>
   }
 
 let passesAddressStoreGate = (fuzz, log) =>
-  log.address === staticAddress ||
+  staticAddresses->Array.includes(log.address) ||
     (fuzz.servedRegistrations->Set.has(log.address) && fuzz.world->isHandled(log))
 
 let respond = (fuzz, query: MockSource.pendingItemsQuery, ~latest, ~prevRangeLastBlock=?) => {
   let addresses =
     query->MockSource.addresses->Array.map(address => address->Address.toString->String.toLowerCase)
+  let clientFilteredContracts =
+    (query->MockSource.selection).clientFilteredContracts->Option.getOr([])
   let served = fuzz.world.logs->Array.filter(log =>
     log.blockNumber >= query.fromBlock &&
     log.blockNumber <= latest &&
-    (// A client-filtered query names no address. Either way the source's
-    // client gates each log on the indexer's address store, dropping one
-    // emitted before its address was registered.
-    addresses->Array.length === 0 || addresses->Array.includes(log.address)) &&
+    (// A client-filtered contract is asked for without addresses. Either way
+    // the source's client gates each log on the indexer's address store,
+    // dropping one emitted before its address was registered.
+    addresses->Array.includes(log.address) ||
+      clientFilteredContracts->Array.includes(contractOf(log.address))) &&
     fuzz->passesAddressStoreGate(log)
   )
   (query->MockSource.control).respond({
     items: served->Array.map((log): MockSource.itemMock => {
-      event: "Gravatar.TestEvent",
+      event: `${contractOf(log.address)}.TestEvent`,
       blockNumber: log.blockNumber,
       logIndex: log.logIndex,
       srcAddress: log.address,
@@ -715,11 +755,17 @@ let fuzzSeed = async (~t: Vitest.testContext, ~indexer, ~source: MockSource.t, ~
 describe("Fetching through random replies, registrations, height changes and reorgs", () => {
   // Seeds 106 and 121 deliver an address's later registration before its
   // earlier one. https://github.com/enviodev/hyperindex/issues/1810
-  [(1, 1, 3), (2, 2, 5), (3, 3, 1000), (4, 1, 5), (106, 1, 3), (121, 1, 1000)]->Array.forEach(((
-    seed,
-    maxAddrInPartition,
-    clientFilterAddressThreshold,
-  )) =>
+  // Seed 1130 has a contractRegister run go stale under a reorg and schedule
+  // a fetch before the rollback. https://github.com/enviodev/hyperindex/pull/1907
+  [
+    (1, 1, 3),
+    (2, 2, 5),
+    (3, 3, 1000),
+    (4, 1, 5),
+    (106, 1, 3),
+    (121, 1, 1000),
+    (1130, 3, 3),
+  ]->Array.forEach(((seed, maxAddrInPartition, clientFilterAddressThreshold)) =>
     scenario->Scenario.it(
       `handles every registered address's logs once and reaches the head (seed ${seed->Int.toString})`,
       ~sources=[{chain: 1337, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
