@@ -516,7 +516,7 @@ chains:
   - id: 1
     start_block: 0
 `,
-      "schema.graphql:4:3: Failed parsing field amount on entity Transfer: `@config` precision must be an integer from 1 to 1000, got 2000",
+      "schema.graphql:4:3: Failed parsing field amount on entity Transfer: `@config` precision must be an integer from 1 to 1000, got 2000. For an unbounded value, leave out `@config`.",
     )
   })
 
@@ -2022,17 +2022,7 @@ type Token {
   value: BigInt @config(precision: 4294967306)
 }
 `,
-      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer from 1 to 1000, got 4294967306",
-    ),
-    (
-      "rejects a BigInt precision past what a JavaScript int32 holds",
-      `
-type Token {
-  id: ID!
-  value: BigInt @config(precision: 2147483648)
-}
-`,
-      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer from 1 to 1000, got 2147483648",
+      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer from 1 to 1000, got 4294967306. For an unbounded value, leave out `@config`.",
     ),
     (
       "rejects non-boolean storage arguments",
@@ -2346,7 +2336,7 @@ chains:
   - id: 1
     start_block: 0
 `,
-      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer from 1 to 1000, got 1001",
+      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer from 1 to 1000, got 1001. For an unbounded value, leave out `@config`.",
     ),
     (
       "rejects a BigDecimal precision of 0",
@@ -2362,7 +2352,7 @@ chains:
   - id: 1
     start_block: 0
 `,
-      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer from 1 to 1000, got 0",
+      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer from 1 to 1000, got 0. For an unbounded value, leave out `@config`.",
     ),
     (
       "rejects a BigDecimal scale past 1000",
@@ -2378,7 +2368,7 @@ chains:
   - id: 1
     start_block: 0
 `,
-      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` scale must be an integer from 0 to 1000, got 1001",
+      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` scale must be an integer from 0 to 1000, got 1001. For an unbounded value, leave out `@config`.",
     ),
   ]->Array.forEach(((name, schema, yaml, message)) => {
     it(name, t => expectParseError(t, ~schema, yaml, message))

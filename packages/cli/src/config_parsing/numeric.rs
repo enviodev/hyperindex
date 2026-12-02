@@ -23,7 +23,8 @@ fn digits_from(argument: &str, min: u16, value: i64) -> anyhow::Result<u16> {
         .filter(|digits| (min..=MAX_DIGITS).contains(digits))
         .ok_or_else(|| {
             anyhow::anyhow!(
-                "`@config` {argument} must be an integer from {min} to {MAX_DIGITS}, got {value}"
+                "`@config` {argument} must be an integer from {min} to {MAX_DIGITS}, got {value}. \
+                 For an unbounded value, leave out `@config`."
             )
         })
 }
