@@ -11,6 +11,7 @@ use crate::chain_buffer::selection::fuel::{
     parse_registrations, FuelOnEventRegistrationInput, Registration,
 };
 use crate::chain_buffer::tables::fuel::ReceiptView;
+use crate::js_number::u64_to_js;
 
 pub(crate) struct FuelRegistration {
     pub(crate) registration: Registration,
@@ -18,7 +19,7 @@ pub(crate) struct FuelRegistration {
 
 impl FuelRegistration {
     pub(crate) fn index(&self) -> u32 {
-        self.registration.index as u32
+        self.registration.index
     }
 }
 
@@ -43,12 +44,6 @@ impl FuelMatcher {
         .into_iter()
         .map(|registration| FuelRegistration { registration })
         .collect();
-        anyhow::ensure!(
-            registrations
-                .iter()
-                .all(|registration| registration.registration.index >= 0),
-            "registration index is negative"
-        );
         registrations.sort_unstable_by_key(|registration| registration.registration.index);
         Ok(FuelMatcher {
             registrations,
@@ -84,7 +79,7 @@ impl FuelMatcher {
                 receipt.receipt_type,
                 receipt.rb,
                 receipt.root_contract_id,
-                receipt.block_height as i64,
+                u64_to_js(receipt.block_height),
                 store,
             ) {
                 f(registration);

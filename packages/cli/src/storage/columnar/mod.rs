@@ -123,6 +123,16 @@ pub(crate) struct RowWidths(Vec<usize>);
 /// Small batches would otherwise start with a capacity that every row grows.
 const MIN_VARIABLE_CAPACITY: usize = 1024;
 
+/// Where a row of a variable or list column ends, as the `Uint32Array`
+/// JavaScript reads the offsets through.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "one column of one batch's arena stays far below 4 GiB"
+)]
+fn arena_offset(position: usize) -> u32 {
+    position as u32
+}
+
 enum Storage {
     /// One 8-byte slot per row. `f64`, `u64` and `i64` all live here as raw
     /// bits, which is exactly what the matching JS typed array writes.
@@ -249,7 +259,7 @@ impl Column {
 
     #[inline]
     pub(crate) fn i64_at(&self, row: usize) -> i64 {
-        self.words()[row] as i64
+        self.words()[row].cast_signed()
     }
 
     #[inline]
@@ -575,7 +585,7 @@ impl Column {
             data.resize(end.next_power_of_two(), 0);
         }
         data[start..end].copy_from_slice(value);
-        ends[row] = end as u32;
+        ends[row] = arena_offset(end);
     }
 
     fn write_null(&mut self, row: usize) {
@@ -631,7 +641,7 @@ impl Arena {
     /// row's own elements begin.
     pub(crate) fn end_list_row(&mut self, column: usize, row: usize, elements: usize) {
         match &mut self.columns[column].storage {
-            Storage::List { row_ends, .. } => row_ends[row] = elements as u32,
+            Storage::List { row_ends, .. } => row_ends[row] = arena_offset(elements),
             _ => panic!("column {column} is not a list"),
         }
     }
@@ -643,7 +653,7 @@ impl Arena {
 
     #[cfg(test)]
     pub(crate) fn set_i64(&mut self, column: usize, row: usize, value: i64) {
-        self.columns[column].write_word(row, value as u64);
+        self.columns[column].write_word(row, value.cast_unsigned());
     }
 
     /// Nothing was lent out — the values came from Rust, not from an isolate —
@@ -752,7 +762,7 @@ mod tests {
         let Storage::Variable { data, ends } = &mut arena.columns[0].storage else {
             unreachable!()
         };
-        ends[0] = data.len() as u32 + 1;
+        ends[0] = u32::try_from(data.len()).unwrap() + 1;
         assert_eq!(
             arena.seal_for_test().unwrap_err().to_string(),
             format!(

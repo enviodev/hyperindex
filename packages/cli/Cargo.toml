@@ -115,6 +115,11 @@ dbg_macro = "deny"
 # module schedules on a `clock::Clock` without having to opt in. Modules with
 # real time of their own say so with an `allow` and its reason.
 disallowed_methods = "deny"
+# Block numbers, chain ids, log indexes and counts cross between u64, i64, u32,
+# usize and JavaScript numbers; a wrong `as` cast corrupts them silently.
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
 
 [features]
 hypersync_health = []

@@ -98,7 +98,7 @@ impl Tuning {
         if self.retries < 2 {
             return Duration::ZERO;
         }
-        let span = self.max_retry_delay.as_millis() as u64;
+        let span = u64::try_from(self.max_retry_delay.as_millis()).unwrap_or(u64::MAX);
         Duration::from_millis(
             (span / 10
                 + (span - span / 10) * u64::from(self.retries - retries_left)

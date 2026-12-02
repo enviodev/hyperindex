@@ -450,7 +450,7 @@ mod tests {
         let footer = builder.finished_data();
         let mut out = b"ARROW1\0\0".to_vec();
         out.extend_from_slice(footer);
-        out.extend((footer.len() as i32).to_le_bytes());
+        out.extend(i32::try_from(footer.len()).unwrap().to_le_bytes());
         out.extend(b"ARROW1");
         out
     }

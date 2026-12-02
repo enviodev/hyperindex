@@ -26,6 +26,7 @@ use super::schema_indexes;
 use super::select;
 use super::write::{self, Render, Source, UnnestArray};
 use crate::entity_filter::Condition;
+use crate::js_number::count_to_js;
 use crate::storage::changes::ChangeSet;
 use crate::storage::columnar::{Arena, Column, ColumnKind};
 use crate::storage::effect_cache::{CacheFile, EffectCache, StoredCache};
@@ -803,7 +804,7 @@ impl Storage {
         // and the stamp on its own is not one anybody waited through.
         if built > 0 {
             self.indexes.report(IndexEvent::Committed {
-                count: built as u32,
+                count: count_to_js(built),
                 seconds: start.elapsed().as_secs_f64(),
             });
         }

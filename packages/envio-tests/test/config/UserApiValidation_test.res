@@ -495,6 +495,32 @@ chains:
       },
     })
   })
+
+  it("rejects a skipping index granularity past what a JavaScript int32 holds", t => {
+    expectParseError(
+      t,
+      ~schema=`
+type Transfer @storage(clickhouse: {
+  skippingIndexes: [{ name: "idx_amount", expr: "amount", type: "minmax", granularity: 2147483648 }]
+}) {
+  id: ID!
+  amount: BigInt!
+}
+`,
+      `
+name: clickhouse-granularity
+storage:
+  postgres:
+    default: true
+  clickhouse:
+    default: true
+chains:
+  - id: 1
+    start_block: 0
+`,
+      "schema.graphql:2:15: Invalid @storage directive on \`Transfer\`. \`clickhouse.skippingIndexes\` entry field \`granularity\` must be an integer from 1 to 2147483647, e.g. clickhouse: {skippingIndexes: [{name: \"idx_from\", expr: \"fromAddress\", type: \"bloom_filter(0.01)\", granularity: 4}]}.",
+    )
+  })
 })
 
 describe("config YAML interpolation errors", () => {
@@ -1963,6 +1989,26 @@ type Token {
 }
 `,
       "schema.graphql:4:3: Failed parsing field value on entity Token: The config directive on a BigDecimal must have both 'precision' and 'scale' parameters. Field 'value'",
+    ),
+    (
+      "rejects a BigInt precision past 32 bits",
+      `
+type Token {
+  id: ID!
+  value: BigInt @config(precision: 4294967306)
+}
+`,
+      "schema.graphql:4:3: Failed parsing field value on entity Token: Parsing precision.digits directive on BigInt field with field name value: Value must be an integer from 0 to 2147483647, got 4294967306",
+    ),
+    (
+      "rejects a BigInt precision past what a JavaScript int32 holds",
+      `
+type Token {
+  id: ID!
+  value: BigInt @config(precision: 2147483648)
+}
+`,
+      "schema.graphql:4:3: Failed parsing field value on entity Token: Parsing precision.digits directive on BigInt field with field name value: Value must be an integer from 0 to 2147483647, got 2147483648",
     ),
     (
       "rejects non-boolean storage arguments",

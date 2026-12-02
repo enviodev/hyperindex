@@ -124,6 +124,11 @@ fn list_literal(into: &mut BytesMut, list: &[Value], element: Encoding) -> Resul
 /// backslash still mean anything. A number goes through Rust's `Display`,
 /// which never switches to exponent notation: Postgres refuses that for an
 /// integer column.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "a JavaScript Date holds whole milliseconds within ±8.64e15, and staging refuses an \
+              Invalid Date's NaN before the write"
+)]
 fn write_cell(into: &mut BytesMut, column: &Column, render: Render, row: usize) -> Result<()> {
     match (render, column.kind()) {
         (Render::Date, ColumnKind::F64) => {

@@ -72,6 +72,10 @@ struct State {
     timeline: Vec<String>,
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "a time in a message, shown in whole milliseconds"
+)]
 fn format_ms(ms: f64) -> String {
     format!("{}ms", ms as i64)
 }
@@ -220,9 +224,13 @@ impl VirtualClock {
         let hint = match state.next_due(f64::INFINITY) {
             Some(position) => {
                 let timer = &state.timers[position];
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "a time in a message, shown in whole milliseconds"
+                )]
+                let wait = (timer.due - state.now).ceil() as i64;
                 format!(
-                    "\n  Nothing the indexer schedules runs until the test advances time: `await indexer.advanceTime({})` fires the next timer ({}).",
-                    (timer.due - state.now).ceil() as i64,
+                    "\n  Nothing the indexer schedules runs until the test advances time: `await indexer.advanceTime({wait})` fires the next timer ({}).",
                     timer.label
                 )
             }

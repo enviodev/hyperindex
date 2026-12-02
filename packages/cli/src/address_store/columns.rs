@@ -12,7 +12,7 @@ pub(crate) struct Entries {
     key_width: Option<usize>,
     key_bytes: Vec<u8>,
     /// Where each key ends in `key_bytes`, for keys of varying width only.
-    key_ends: Vec<u64>,
+    key_ends: Vec<usize>,
     contract_idx: Vec<u16>,
     /// -1 for a config address.
     registration_block: Vec<i32>,
@@ -37,12 +37,17 @@ impl Entries {
         self.contract_idx.len()
     }
 
+    /// Every id, dead ones included, in order.
+    pub(crate) fn ids(&self) -> impl Iterator<Item = Id> + use<> {
+        (0..=Id::MAX).take(self.len())
+    }
+
     pub(crate) fn push(&mut self, key: &[u8], contract_idx: u16, registration_block: i32) -> Id {
         let id = Id::try_from(self.len()).expect("the address store holds at most u32::MAX rows");
         debug_assert!(self.key_width.is_none_or(|width| width == key.len()));
         self.key_bytes.extend_from_slice(key);
         if self.key_width.is_none() {
-            self.key_ends.push(self.key_bytes.len() as u64);
+            self.key_ends.push(self.key_bytes.len());
         }
         self.contract_idx.push(contract_idx);
         self.registration_block.push(registration_block);
@@ -57,12 +62,8 @@ impl Entries {
         match self.key_width {
             Some(width) => &self.key_bytes[row * width..(row + 1) * width],
             None => {
-                let start = if row == 0 {
-                    0
-                } else {
-                    self.key_ends[row - 1] as usize
-                };
-                &self.key_bytes[start..self.key_ends[row] as usize]
+                let start = if row == 0 { 0 } else { self.key_ends[row - 1] };
+                &self.key_bytes[start..self.key_ends[row]]
             }
         }
     }
@@ -85,7 +86,7 @@ impl Entries {
 
     pub(crate) fn heap_bytes(&self) -> usize {
         self.key_bytes.capacity()
-            + self.key_ends.capacity() * 8
+            + self.key_ends.capacity() * size_of::<usize>()
             + self.contract_idx.capacity() * 2
             + self.registration_block.capacity() * 4
             + self.dead.capacity() * 8
@@ -140,15 +141,23 @@ impl KeyIndex {
         self.slots.len() - 1
     }
 
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the hash's low bits pick the slot"
+    )]
+    fn slot_of(&self, hash: u64) -> usize {
+        hash as usize & self.mask()
+    }
+
     fn home(&self, key: &[u8]) -> usize {
-        hash_key(key) as usize & self.mask()
+        self.slot_of(hash_key(key))
     }
 
     /// The slot holding `key`, or the empty slot it would take.
     fn find(&self, key: &[u8], entries: &Entries) -> Result<usize, usize> {
         let hash = hash_key(key);
         let tag = tag_of(hash);
-        let mut slot = hash as usize & self.mask();
+        let mut slot = self.slot_of(hash);
         loop {
             match self.tags[slot] {
                 0 => return Err(slot),

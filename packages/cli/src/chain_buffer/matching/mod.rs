@@ -17,6 +17,7 @@ use super::tables::evm::LogView;
 use crate::address_store::{AddressStore, StoreInner};
 use crate::ecosystems::evm::registration::OnEventRegistrationInput;
 use crate::ecosystems::evm::topic_filter::TopicFilterInput;
+use crate::js_number::u64_to_js;
 use crate::registration_start_block::has_started;
 
 enum TopicConstraint {
@@ -93,7 +94,7 @@ pub(crate) struct EvmRegistration {
 
 impl EvmRegistration {
     fn matches(&self, log: &LogView, store: &StoreInner) -> bool {
-        let block_number = log.block_number as i64;
+        let block_number = u64_to_js(log.block_number);
         log.topic_count() == self.topic_count
             && has_started(self.start_block, block_number)
             && self.filters.iter().any(|filter| {
@@ -111,7 +112,7 @@ struct Topic0Index {
     prefixes: Vec<u64>,
     topics: Vec<[u8; 32]>,
     /// `ids[offsets[i]..offsets[i + 1]]` are the registrations of `topics[i]`.
-    offsets: Vec<u32>,
+    offsets: Vec<usize>,
     ids: Vec<u32>,
     /// Registrations some alternative of which leaves topic0 open.
     unindexed: Vec<u32>,
@@ -125,8 +126,7 @@ impl Topic0Index {
     fn build(registrations: &[EvmRegistration]) -> Self {
         let mut pairs: Vec<([u8; 32], u32)> = Vec::new();
         let mut unindexed = Vec::new();
-        for (position, registration) in registrations.iter().enumerate() {
-            let position = position as u32;
+        for (position, registration) in (0u32..).zip(registrations) {
             let mut topics = Vec::new();
             let mut open = false;
             for filter in &registration.filters {
@@ -154,14 +154,14 @@ impl Topic0Index {
         for (topic, position) in pairs {
             if index.topics.last() != Some(&topic) {
                 if !index.topics.is_empty() {
-                    index.offsets.push(index.ids.len() as u32);
+                    index.offsets.push(index.ids.len());
                 }
                 index.prefixes.push(topic_prefix(&topic));
                 index.topics.push(topic);
             }
             index.ids.push(position);
         }
-        index.offsets.push(index.ids.len() as u32);
+        index.offsets.push(index.ids.len());
         if index.topics.is_empty() {
             index.offsets = vec![0, 0];
         }
@@ -178,7 +178,7 @@ impl Topic0Index {
             .partition_point(|candidate| *candidate < prefix);
         while at < self.prefixes.len() && self.prefixes[at] == prefix {
             if self.topics[at].as_slice() == topic0 {
-                return &self.ids[self.offsets[at] as usize..self.offsets[at + 1] as usize];
+                return &self.ids[self.offsets[at]..self.offsets[at + 1]];
             }
             at += 1;
         }
@@ -466,7 +466,7 @@ mod tests {
             log(OTHER, TOKEN, 5, None),
             log(TOKEN, SENDER, 5, Some(vec![1, 2, 3])),
         ];
-        let matched: Vec<Vec<(i64, JsValue)>> = logs
+        let matched: Vec<Vec<(u32, JsValue)>> = logs
             .iter()
             .map(|log| {
                 let address = bytes(log.address);
@@ -486,7 +486,7 @@ mod tests {
                     if let Some(params) =
                         decoder.decode(registration.index, &view.topics, &log.data)
                     {
-                        matched.push((registration.index as i64, JsValue::of(&params.to_tape())));
+                        matched.push((registration.index, JsValue::of(&params.to_tape())));
                     }
                 });
                 matched

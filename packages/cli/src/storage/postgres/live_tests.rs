@@ -626,7 +626,7 @@ async fn a_staged_batch_unnests_into_its_table() {
     for (row, text) in ["a,b", "{\"x\"}\\", ""].iter().enumerate() {
         arena.set_bytes(0, row, text.as_bytes());
         arena.set_f64(1, row, row as f64);
-        arena.set_bytes(2, row, &[0xde, row as u8]);
+        arena.set_bytes(2, row, &[0xde, u8::try_from(row).unwrap()]);
         arena.set_bytes(3, row, b"1.50");
     }
     arena.mark_null(3, 2);
@@ -1602,7 +1602,11 @@ async fn more_statements_than_the_cache_holds_all_answer() {
 
     assert_eq!(
         (
-            answers.iter().take(shapes).copied().eq(0..shapes as i32),
+            answers
+                .iter()
+                .take(shapes)
+                .copied()
+                .eq(0..i32::try_from(shapes).unwrap()),
             answers.last().copied()
         ),
         (true, Some(0))

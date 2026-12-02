@@ -317,17 +317,18 @@ impl EvmRpcClient {
     ) -> anyhow::Result<EvmRpcClient> {
         // A zero value would make `fromBlock + interval - 1` underflow, and a
         // zero timeout would cancel every request before it left.
-        let positive_u64 = |value: u32, name: &str| {
+        let positive = |value: u32, name: &str| {
             anyhow::ensure!(value > 0, "{name} must be positive, got {value}");
-            Ok(u64::from(value))
+            Ok(value)
         };
         // `queryTimeoutMillis` is documented as how long to wait before
         // cancelling an RPC request, so it bounds each one. Bounding the page
         // instead would cancel reads the provider was answering fine, over a
         // total the caller's only lever — the block range — does not decide.
-        let request_timeout_millis = positive_u64(cfg.query_timeout_millis, "queryTimeoutMillis")?;
+        let request_timeout_millis =
+            u64::from(positive(cfg.query_timeout_millis, "queryTimeoutMillis")?);
         let max_addresses_per_request =
-            positive_u64(cfg.max_addresses_per_request, "maxAddressesPerRequest")? as usize;
+            positive(cfg.max_addresses_per_request, "maxAddressesPerRequest")? as usize;
         let inner = JsonRpcClient::new(
             cfg.url,
             request_timeout_millis,
@@ -346,14 +347,14 @@ impl EvmRpcClient {
             );
         }
         let sync_config = SyncConfig {
-            initial_block_interval: positive_u64(
+            initial_block_interval: u64::from(positive(
                 cfg.initial_block_interval,
                 "initialBlockInterval",
-            )?,
+            )?),
             backoff_multiplicative: cfg.backoff_multiplicative,
             acceleration_additive: u64::from(cfg.acceleration_additive),
-            interval_ceiling: positive_u64(cfg.interval_ceiling, "intervalCeiling")?,
-            backoff_millis: u64::from(cfg.backoff_millis),
+            interval_ceiling: u64::from(positive(cfg.interval_ceiling, "intervalCeiling")?),
+            backoff_millis: cfg.backoff_millis,
         };
         let registration_fields: HashMap<i64, SelectedFields> = event_registrations
             .iter()
@@ -634,7 +635,7 @@ impl EvmRpcClient {
                         RpcError::RateLimited {
                             retry_after_millis, ..
                         } => self.rate_limit_backoff_millis(retry_after_millis),
-                        _ => self.sync_config.backoff_millis as i64,
+                        _ => i64::from(self.sync_config.backoff_millis),
                     },
                     Some(err.to_string()),
                     to_block,
@@ -775,9 +776,8 @@ impl EvmRpcClient {
     fn rate_limit_backoff_millis(&self, retry_after_millis: Option<u64>) -> i64 {
         // ReScript reads this as a 32-bit int; the source manager caps the wait
         // far below that anyway.
-        retry_after_millis
-            .unwrap_or(self.sync_config.backoff_millis)
-            .min(i32::MAX as u64) as i64
+        let millis = retry_after_millis.unwrap_or(u64::from(self.sync_config.backoff_millis));
+        i64::from(i32::try_from(millis).unwrap_or(i32::MAX))
     }
 
     /// Builds the retry decision for a page that could not be read, updating
@@ -838,7 +838,7 @@ impl EvmRpcClient {
                     "Failed getting data for the block range. Will try smaller block range \
                      for the next attempt."
                         .to_string(),
-                    self.sync_config.backoff_millis as i64,
+                    i64::from(self.sync_config.backoff_millis),
                     Some(logged_message),
                     to_block,
                     request_stats,
