@@ -199,6 +199,91 @@ let addReorgCheckpoints = (
   }
 }
 
+%%private(
+  let pathsEqual = (a: array<int>, b: array<int>) =>
+    a->Array.length === b->Array.length &&
+      a->Array.everyWithIndex((step, index) => step === b->Array.getUnsafe(index))
+)
+
+// Whether two adjacent built items came from one log matching two
+// registrations: everything a build orders on except the registration index is
+// equal. Only meaningful on neighbours in build order, where such items sit
+// next to each other.
+let isSameLog = (a: Internal.item, b: Internal.item): bool =>
+  a->Internal.getItemKind === 0 &&
+  b->Internal.getItemKind === 0 &&
+  a->Internal.getItemBlockNumber === b->Internal.getItemBlockNumber &&
+  a->Internal.getItemLogIndex === b->Internal.getItemLogIndex &&
+  switch (a->Internal.getItemOrderPath, b->Internal.getItemOrderPath) {
+  | (Value(pa), Value(pb)) => pathsEqual(pa, pb)
+  | _ => true
+  }
+
+// Orders a batch's chains: those with a full batch ready first, then the
+// furthest behind.
+let sortForBatch = {
+  let hasFullBatch = (
+    fetchState: FetchState.t,
+    ~buffer,
+    ~processingBlockNumber,
+    ~batchSizeTarget,
+  ) => {
+    switch buffer
+    ->ChainBuffer.getBlockNumberOfRowAt(
+      ~fromBlock=processingBlockNumber + 1,
+      ~rowOffset=batchSizeTarget - 1,
+    )
+    ->Null.toOption {
+    | Some(blockNumber) => blockNumber <= fetchState->FetchState.bufferBlockNumber
+    | None => false
+    }
+  }
+
+  (
+    chains: array<'chain>,
+    ~fetchStateOf: 'chain => FetchState.t,
+    ~bufferOf: 'chain => ChainBuffer.t,
+    ~processingBlockNumberOf: 'chain => int,
+    ~batchSizeTarget: int,
+  ) => {
+    let hasFullBatch = chain =>
+      chain
+      ->fetchStateOf
+      ->hasFullBatch(
+        ~buffer=chain->bufferOf,
+        ~processingBlockNumber=chain->processingBlockNumberOf,
+        ~batchSizeTarget,
+      )
+    let getProgressPercentage = chain =>
+      chain
+      ->fetchStateOf
+      ->FetchState.getProgressPercentage(
+        ~buffer=chain->bufferOf,
+        ~processingBlockNumber=chain->processingBlockNumberOf,
+      )
+    let copied = chains->Array.copy
+    copied->Array.sort((a, b) => {
+      switch (a->hasFullBatch, b->hasFullBatch) {
+      | (true, true)
+      | (false, false) => {
+          let aProgress = a->getProgressPercentage
+          let bProgress = b->getProgressPercentage
+          if aProgress < bProgress {
+            Ordering.less
+          } else if aProgress > bProgress {
+            Ordering.greater
+          } else {
+            Ordering.equal
+          }
+        }
+      | (true, false) => Ordering.less
+      | (false, true) => Ordering.greater
+      }
+    })
+    copied
+  }
+}
+
 // Within a chain, ids ascend with block order, and rollback preserves that by
 // deleting the chain's ids above its target before any higher one is allocated.
 // Every rollback deletes by `id > target`, which is only the stale suffix while
@@ -213,7 +298,7 @@ let make = async (
   let preparedChains =
     chainsBeforeBatch
     ->Dict.valuesToArray
-    ->FetchState.sortForBatch(
+    ->sortForBatch(
       ~fetchStateOf=chain => chain.fetchState,
       ~bufferOf=chain => chain.buffer,
       ~processingBlockNumberOf=chain => chain.progressBlockNumber,
@@ -269,8 +354,7 @@ let make = async (
         let blockNumber = item->Internal.getItemBlockNumber
         // Items are built in order, so a log's items are consecutive: the first
         // of them is the only one that counts as an event.
-        let isNewEvent =
-          idx === 0 || !(chainItems->Array.getUnsafe(idx - 1)->FetchState.isSameLog(item))
+        let isNewEvent = idx === 0 || !(chainItems->Array.getUnsafe(idx - 1)->isSameLog(item))
         if isNewEvent {
           chainEventsProcessed := chainEventsProcessed.contents + 1
         }

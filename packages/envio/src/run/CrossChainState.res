@@ -152,7 +152,7 @@ let createBatch = (
 let prebuildNextBatch = (crossChainState: t, ~batchSizeTarget) =>
   switch crossChainState.chainStates
   ->Dict.valuesToArray
-  ->FetchState.sortForBatch(
+  ->Batch.sortForBatch(
     ~fetchStateOf=ChainState.fetchStateOf,
     ~bufferOf=ChainState.chainBuffer,
     ~processingBlockNumberOf=ChainState.processingBlockNumber,

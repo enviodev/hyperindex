@@ -70,7 +70,7 @@ let runChain = async (state: IndexerState.t, ~chainId, ~runtime, ~stateId) => {
       "items": items->Array.length,
       "registrations": registrations->Array.length,
       "stale": state->IndexerState.isStale(~stateId),
-      "backlog": (chainState->ChainState.fetchStateOf).contractRegisterBacklog,
+      "backlog": chainState->ChainState.fetchStateOf->FetchState.contractRegisterBacklog,
     },
   )
   if !(state->IndexerState.isStale(~stateId)) {

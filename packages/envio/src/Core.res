@@ -9,6 +9,7 @@ type chainBufferCtor
 type pageCtor
 type storageCtor
 type addressStoreCtor
+type fetchStateCtor
 type tuiCtor
 type loggerCtor
 // Test-only: a local HyperSync server, bound by MockHyperSyncServer in envio-tests.
@@ -49,6 +50,8 @@ type addon = {
   page: pageCtor,
   @as("AddressStore")
   addressStore: addressStoreCtor,
+  @as("FetchState")
+  fetchState: fetchStateCtor,
   @as("Storage")
   storage: storageCtor,
   @as("Tui")
