@@ -239,6 +239,9 @@ async fn drive(
         let (reason, detail) = loop {
             tokio::select! {
                 biased;
+                // A drop that lands while an iteration is running can still
+                // let its reports through: the sink ignores a stream its feed
+                // no longer has open.
                 _ = cancelled.changed() => return,
                 Some(event) = received.recv() => {
                     handle(event, &mut stale);

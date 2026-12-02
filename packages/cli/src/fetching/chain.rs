@@ -246,14 +246,13 @@ impl ChainFetch {
     /// target block: via density, or frontier + COLD_TARGET_RANGE when there's
     /// no density signal yet.
     fn target_block(
-        &self,
         fetch_state: &FetchState,
-        facts: &ProcessingFacts,
+        effective_density: Option<f64>,
         chain_target_items: f64,
     ) -> i64 {
         let fetch_ceiling = Self::fetch_ceiling(fetch_state);
         let buffer_block_number = fetch_state.buffer_block_number();
-        match self.effective_density_of(fetch_state, facts) {
+        match effective_density {
             // Decided by comparison so no unbounded value is ever converted to
             // int: at low densities chain_target_items / density exceeds the int
             // range. The division only runs when its result is provably below
@@ -322,12 +321,13 @@ impl ChainFetch {
         let facts = self.facts();
         let pending_budget = self.pending_budget();
         let fetch_state = self.fetch_state();
-        let chain_target_block = self.target_block(&fetch_state, &facts, chain_target_items);
+        let effective_density = self.effective_density_of(&fetch_state, &facts);
+        let chain_target_block =
+            Self::target_block(&fetch_state, effective_density, chain_target_items);
         let chain_target_block = match max_target_block {
             Some(max_target_block) => chain_target_block.min(max_target_block),
             None => chain_target_block,
         };
-        let effective_density = self.effective_density_of(&fetch_state, &facts);
         // When the target block is clamped (head/endBlock/cross-chain
         // alignment) a known-density chain can't use the whole handed budget:
         // cap the fresh part at what the clamped range actually costs

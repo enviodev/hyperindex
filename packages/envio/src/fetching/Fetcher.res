@@ -7,7 +7,7 @@ module ChainFetch = {
   type t
 
   type params = {
-    chainId: int,
+    chainId: ChainId.t,
     // The configured lag, which entering the reorg threshold leaves in place.
     blockLag: int,
     shouldRollbackOnReorg: bool,
@@ -70,9 +70,8 @@ module ChainFetch = {
   @send external firstEventBlockNative: t => Nullable.t<int> = "firstEventBlock"
   let firstEventBlock = chainFetch => chainFetch->firstEventBlockNative->Nullable.toOption
   @send external setFirstEventBlock: (t, option<int>) => unit = "setFirstEventBlock"
-  // Blocks holding an event a contractRegister runs on that hasn't run yet,
-  // ascending and unique.
-  @send external contractRegisterBacklog: t => array<int> = "contractRegisterBacklog"
+  // Blocks with a contractRegister event that hasn't run yet.
+  @send external contractRegisterBacklogSize: t => int = "contractRegisterBacklogSize"
   // The latest block whose items are all in the buffer: the lowest partition
   // frontier, capped at the head, and below the lowest block whose
   // contractRegister hasn't run.
@@ -130,7 +129,7 @@ module ChainFetch = {
 // fields per kind.
 type nativeEvent = {
   kind: string,
-  chainId?: int,
+  chainId?: ChainId.t,
   blockNumber?: int,
   rollback?: bool,
   message?: string,
@@ -141,12 +140,12 @@ type event =
   // Ready items may have arrived, or a wait ended.
   | ScheduleProcessing
   // A response brought blocks holding an event a contractRegister runs on.
-  | ScheduleContractRegister({chainId: int})
+  | ScheduleContractRegister({chainId: ChainId.t})
   // The chains' metadata (fetched block, first event) moved.
   | StageMetadata
   // A response's hash differs from the stored one. With `rollback`, fetching has
   // already paused and dropped every in-flight query.
-  | ReorgDetected({chainId: int, blockNumber: int, rollback: bool})
+  | ReorgDetected({chainId: ChainId.t, blockNumber: int, rollback: bool})
   // A failure no source can retry, already logged: the indexer stops with
   // `cause`, what a source threw, when there is one.
   | Failed({message: string, cause: option<string>})

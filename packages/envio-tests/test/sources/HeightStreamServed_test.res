@@ -35,10 +35,15 @@ Async.afterAll(async () => hyperSync.contents->Option.forEach(MockHyperSyncServe
 // The RPC node: JSON-RPC over HTTP at `rpcHeight`, and `newHeads` over a
 // WebSocket that the test pushes heads on.
 let rpcHeight = ref(backfillHead)
+// Every eth_blockNumber the node has answered.
+let blockNumberRequests = ref(0)
 let _ = RpcE2eChain.serveDuringSuite(() =>
-  MockRpcServer.makeWithParams(~port=rpcPort, ~getResult=(~method, ~params) =>
+  MockRpcServer.makeWithParams(~port=rpcPort, ~getResult=(~method, ~params) => {
+    if method === "eth_blockNumber" {
+      blockNumberRequests := blockNumberRequests.contents + 1
+    }
     ServedEvmChain.rpcResult(~logs, ~height=rpcHeight.contents, ~method, ~params)
-  )
+  })
 )
 
 module WsServer = {
@@ -54,13 +59,16 @@ module WsServer = {
   @send external toString: 'data => string = "toString"
 }
 
-// Every socket that has subscribed to `newHeads`, and how many have closed.
+// Every socket the server accepted, those that subscribed to `newHeads`, and
+// how many of those have closed.
+let sockets: array<WsServer.socket> = []
 let subscribers: array<WsServer.socket> = []
 let closedSubscribers = ref(0)
 let wsServer: ref<option<WsServer.t>> = ref(None)
 Async.beforeAll(async () => {
   let server = WsServer.make({"port": wsPort})
-  server->WsServer.onConnection(socket =>
+  server->WsServer.onConnection(socket => {
+    sockets->Array.push(socket)->ignore
     socket->WsServer.onMessage(
       data =>
         if data->WsServer.toString->String.includes("eth_subscribe") {
@@ -69,15 +77,15 @@ Async.beforeAll(async () => {
           subscribers->Array.push(socket)->ignore
         },
     )
-  )
+  })
   wsServer := Some(server)
 })
 Async.afterAll(async () =>
   switch wsServer.contents {
   | Some(server) =>
     // The server waits for every connection to end before it closes, and a
-    // test that failed may have left its indexer's open.
-    subscribers->Array.forEach(WsServer.terminate)
+    // test that failed may have left its indexer's open, subscribed or not.
+    sockets->Array.forEach(WsServer.terminate)
     await Promise.make((resolve, _) => server->WsServer.close(() => resolve()))
   | None => ()
   }
@@ -139,6 +147,17 @@ let rpcScenario = scenario(
       ws: ws://127.0.0.1:${wsPort->Int.toString}
       for: sync
       polling_interval: 60000`,
+)
+
+// Polls a tenth of a second apart and has no stream, so polling is all that
+// carries its wait at the head.
+let rpcPollingScenario = scenario(
+  ~name="height-stream-served-rpc-polling",
+  ~source=`
+    rpc:
+      url: ${ServedEvmChain.url(rpcPort)}
+      for: sync
+      polling_interval: 100`,
 )
 
 type seen = {id: string}
@@ -254,5 +273,27 @@ describe("A pushed height, end to end", () => {
       ~message="the stopped indexer to close its newHeads stream",
     )
     t.expect(closedSubscribers.contents).toBe(subscribers->Array.length)
+  })
+
+  // https://github.com/enviodev/hyperindex/pull/1904
+  Async.it("Stops polling for a new block when the indexer stops", async t => {
+    await rpcPollingScenario->Scenario.run(
+      ~yamlSources=true,
+      // A real RPC source against a local server: it resolves on real I/O.
+      ~virtualTime=false,
+      async (~indexer, ~source as _) => {
+        await indexer.waitUntilReady()
+        let polledBefore = blockNumberRequests.contents
+        await Scenario.waitUntil(
+          () => blockNumberRequests.contents > polledBefore,
+          ~message="the wait at the head to poll",
+        )
+      },
+    )
+    // A poll already on its way may still land.
+    await Utils.delay(200)
+    let polledAtStop = blockNumberRequests.contents
+    await Utils.delay(1_000)
+    t.expect(blockNumberRequests.contents).toBe(polledAtStop)
   })
 })

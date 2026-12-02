@@ -57,10 +57,9 @@ let start = (state: IndexerState.t) => {
   state->IndexerState.bindFetchEvents(event =>
     switch event {
     | ScheduleProcessing => scheduleProcessing()
-    | ScheduleContractRegister({chainId}) => scheduleContractRegister(chainId->ChainId.fromInt)
+    | ScheduleContractRegister({chainId}) => scheduleContractRegister(chainId)
     | StageMetadata => ChainMetadata.stage(state)
     | ReorgDetected({chainId, blockNumber, rollback}) =>
-      let chainId = chainId->ChainId.fromInt
       state->IndexerState.getChainState(~chainId)->ChainState.recordReorgDetected(~blockNumber)
       if rollback {
         // Fetching already paused and dropped its in-flight queries. Restore

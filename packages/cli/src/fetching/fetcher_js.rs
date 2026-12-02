@@ -16,14 +16,15 @@ use super::fetcher::{FetchEvent, Fetcher};
 use super::source_manager_js::SourceManagerHandle;
 use crate::address_store::{AddressRegistration, AddressStore, RolledBackAddress};
 use crate::chain_buffer::ChainBuffer;
-use crate::clock::ClockHandle;
-use crate::js_number::count_to_js;
-use crate::js_thread::{run_woken, JsThread};
+use crate::clock::{Clock, ClockHandle};
+use crate::js_number::{count_to_js, u64_to_js};
+use crate::js_thread::{run_woken, JsCallback, JsThread};
 use crate::logger::Logger;
 
 #[napi(object)]
 pub struct ChainFetchParams {
-    pub chain_id: u32,
+    /// Any safe integer: config.yaml accepts chain ids past 32 bits.
+    pub chain_id: i64,
     /// The configured lag, which entering the reorg threshold leaves in place.
     pub block_lag: i64,
     pub should_rollback_on_reorg: bool,
@@ -72,7 +73,12 @@ impl ChainFetchHandle {
         Ok(ChainFetchHandle {
             chain: Arc::new(ChainFetch::new(
                 ChainFetchConfig {
-                    chain_id: u64::from(params.chain_id),
+                    chain_id: u64::try_from(params.chain_id).map_err(|_| {
+                        napi::Error::from_reason(format!(
+                            "Invalid chain id {}: it must be a non-negative integer.",
+                            params.chain_id
+                        ))
+                    })?,
                     block_lag: params.block_lag,
                     should_rollback_on_reorg: params.should_rollback_on_reorg,
                     max_reorg_depth: params.max_reorg_depth,
@@ -130,11 +136,11 @@ impl ChainFetchHandle {
         self.chain.fetch_state().first_event_block = first_event_block;
     }
 
-    /// Blocks holding an event a contractRegister runs on that hasn't run
-    /// yet, ascending and unique.
+    /// How many blocks hold an event a contractRegister runs on that hasn't
+    /// run yet.
     #[napi]
-    pub fn contract_register_backlog(&self) -> Vec<i64> {
-        self.chain.fetch_state().contract_register_backlog.clone()
+    pub fn contract_register_backlog_size(&self) -> u32 {
+        u32::try_from(self.chain.fetch_state().contract_register_backlog.len()).unwrap_or(u32::MAX)
     }
 
     /// The latest block whose items are all in the buffer.
@@ -284,11 +290,11 @@ impl ChainFetchHandle {
 pub enum FetchEventJs {
     ScheduleProcessing,
     ScheduleContractRegister {
-        chain_id: u32,
+        chain_id: i64,
     },
     StageMetadata,
     ReorgDetected {
-        chain_id: u32,
+        chain_id: i64,
         block_number: i64,
         rollback: bool,
     },
@@ -300,12 +306,11 @@ pub enum FetchEventJs {
 
 impl From<FetchEvent> for FetchEventJs {
     fn from(event: FetchEvent) -> Self {
-        let chain_id = |chain_id: u64| u32::try_from(chain_id).unwrap_or(u32::MAX);
         match event {
             FetchEvent::ScheduleProcessing => FetchEventJs::ScheduleProcessing,
             FetchEvent::ScheduleContractRegister { chain_id: id } => {
                 FetchEventJs::ScheduleContractRegister {
-                    chain_id: chain_id(id),
+                    chain_id: u64_to_js(id),
                 }
             }
             FetchEvent::StageMetadata => FetchEventJs::StageMetadata,
@@ -314,7 +319,7 @@ impl From<FetchEvent> for FetchEventJs {
                 block_number,
                 rollback,
             } => FetchEventJs::ReorgDetected {
-                chain_id: chain_id(id),
+                chain_id: u64_to_js(id),
                 block_number,
                 rollback,
             },
@@ -326,6 +331,9 @@ impl From<FetchEvent> for FetchEventJs {
 #[napi(js_name = "Fetcher")]
 pub struct FetcherHandle {
     fetcher: Arc<Fetcher>,
+    dispatch: JsCallback<FetchEventJs>,
+    js_thread: Arc<JsThread>,
+    clock: Arc<dyn Clock>,
 }
 
 #[napi]
@@ -341,29 +349,31 @@ impl FetcherHandle {
         env: Env,
     ) -> napi::Result<FetcherHandle> {
         let clock = clock.clock();
-        let busy_clock = clock.clone();
         let js_thread = JsThread::of(&env)?;
-        let delivering = js_thread.clone();
         // ReScript sees what a step set off before the next step runs, as
         // when the loop was its own.
-        let dispatch = Arc::new(dispatch.create_ref()?);
+        let dispatch = JsCallback::new(dispatch.create_ref()?);
+        let (spawning, spawn_clock) = (js_thread.clone(), clock.clone());
+        let (delivering, busy_clock, delivered) =
+            (js_thread.clone(), clock.clone(), dispatch.clone());
         Ok(FetcherHandle {
             fetcher: Fetcher::new(
                 chains.iter().map(|chain| chain.chain.clone()).collect(),
                 target_buffer_size,
                 exit_after_first_event_block,
                 is_realtime,
-                Box::new(move |task| js_thread.spawn(clock.clone(), task)),
+                Box::new(move |task| spawning.spawn(spawn_clock.clone(), task)),
                 Box::new(move |event| {
-                    let dispatch = dispatch.clone();
+                    let dispatch = delivered.clone();
                     delivering.deliver(
                         busy_clock.busy(),
-                        Box::new(move |env| {
-                            dispatch.borrow_back(env)?.call(FetchEventJs::from(event))
-                        }),
+                        Box::new(move |env| dispatch.call(env, FetchEventJs::from(event))),
                     );
                 }),
             ),
+            dispatch,
+            js_thread,
+            clock,
         })
     }
 
@@ -383,9 +393,13 @@ impl FetcherHandle {
         self.fetcher.end_reorg();
     }
 
+    /// Stops fetching for good, and releases the event callback once what it
+    /// already raised, a failure included, has been delivered.
     #[napi]
     pub fn stop(&self) {
         self.fetcher.stop();
+        self.dispatch
+            .release(&self.js_thread, self.clock.busy(), false);
     }
 
     #[napi]

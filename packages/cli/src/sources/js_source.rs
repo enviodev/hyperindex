@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
-use napi::bindgen_prelude::{Function, FunctionRef};
+use napi::bindgen_prelude::Function;
 use napi::Env;
 use napi_derive::napi;
 use tokio::sync::oneshot;
@@ -24,7 +24,7 @@ use super::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
 use crate::clock::{Clock, ClockHandle};
-use crate::js_thread::{run_woken, Delivery, JsThread};
+use crate::js_thread::{run_woken, Delivery, JsCallback, JsThread};
 
 /// What the fetch loop asks of a JavaScript source. Each call but the last
 /// three is answered through the source's `answer*` methods with its `call`.
@@ -69,7 +69,7 @@ enum Pending {
 
 struct Inner {
     info: JsSourceInfo,
-    dispatch: Arc<FunctionRef<SourceCall, ()>>,
+    dispatch: JsCallback<SourceCall>,
     js_thread: Arc<JsThread>,
     clock: Arc<dyn Clock>,
     pending: Mutex<HashMap<u32, Pending>>,
@@ -98,7 +98,7 @@ impl Inner {
             if stopped.load(Ordering::SeqCst) && !is_closing {
                 return Ok(());
             }
-            dispatch.borrow_back(env)?.call(call)
+            dispatch.call(env, call)
         });
         if is_feeds {
             self.js_thread
@@ -108,9 +108,13 @@ impl Inner {
         }
     }
 
+    /// A call made after its indexer stopped is dropped here, and its caller
+    /// hears so at once.
     fn park(&self, pending: Pending) -> u32 {
         let call = self.next_call.fetch_add(1, Ordering::Relaxed);
-        self.pending.lock().unwrap().insert(call, pending);
+        if !self.stopped.load(Ordering::SeqCst) {
+            self.pending.lock().unwrap().insert(call, pending);
+        }
         call
     }
 
@@ -142,7 +146,7 @@ impl JsSource {
         Ok(JsSource {
             inner: Arc::new(Inner {
                 info,
-                dispatch: Arc::new(dispatch.create_ref()?),
+                dispatch: JsCallback::new(dispatch.create_ref()?),
                 js_thread: JsThread::of(&env)?,
                 clock: clock.clock(),
                 pending: Mutex::new(HashMap::new()),
@@ -322,8 +326,16 @@ impl DataSource for JsSource {
         self.inner.send(SourceCall::OnReorg);
     }
 
+    /// Calls still waiting for JavaScript end unanswered, and the dispatch
+    /// function is released after the stream's closing call, on the turn that
+    /// carries it.
     fn stop(&self) {
         self.inner.stopped.store(true, Ordering::SeqCst);
+        let pending = std::mem::take(&mut *self.inner.pending.lock().unwrap());
+        drop(pending);
+        self.inner
+            .dispatch
+            .release(&self.inner.js_thread, self.inner.clock.busy(), true);
     }
 
     fn get_items(

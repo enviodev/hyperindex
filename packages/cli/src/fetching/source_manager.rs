@@ -21,7 +21,7 @@ use std::time::Instant;
 use futures_util::future::join_all;
 use indexmap::IndexMap;
 use serde_json::{json, Map, Value};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
@@ -167,6 +167,9 @@ pub(crate) struct SourceManager {
     clock: Arc<dyn Clock>,
     timing: Timing,
     inner: Mutex<Inner>,
+    /// The indexer stopped: a new-block wait still running returns.
+    stopped: AtomicBool,
+    on_stop: Notify,
     me: Weak<SourceManager>,
 }
 
@@ -488,6 +491,8 @@ impl SourceManager {
             sources: managed,
             logger,
             timing,
+            stopped: AtomicBool::new(false),
+            on_stop: Notify::new(),
             inner: Mutex::new(Inner {
                 states,
                 status_start: now,
@@ -680,12 +685,26 @@ impl SourceManager {
         self.stop_rate_limit_timeout();
     }
 
-    /// Closes every source's height stream and asks nothing more of them.
+    /// Closes every source's height stream and asks nothing more of them: a
+    /// new-block wait still running returns, recruiting no fallback.
     pub(crate) fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        self.on_stop.notify_waiters();
         for managed in &self.sources {
-            managed.feed.stop();
+            managed.feed.shut_down();
             managed.source.stop();
         }
+    }
+
+    /// Resolves once the indexer stopped, at once if it already has.
+    async fn stopped(&self) {
+        let notified = self.on_stop.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if self.stopped.load(Ordering::SeqCst) {
+            return;
+        }
+        notified.await;
     }
 
     pub(crate) fn on_reorg(&self) {
@@ -860,11 +879,16 @@ impl SourceManager {
         );
         // The feed's height moves on other threads, so it can pass the height
         // read here before the wait registers, and then the wait is answered
-        // inside the registration. The answer's health stands: holding a spent
-        // waiter would bench the source with nothing left to release it.
+        // inside the registration, which may already have started a newer
+        // hold. The answer's health stands: holding a spent waiter would bench
+        // the source with nothing left to release it. A source disabled
+        // meanwhile is not held again.
         let mut inner = self.inner();
         let state = &mut inner.states[index];
-        if state.answered_hold != Some(generation) {
+        if state.disabled {
+            drop(inner);
+            waiter.unsubscribe();
+        } else if state.hold_generation == generation && state.answered_hold != Some(generation) {
             state.health = Health::Held {
                 release: waiter,
                 failed_at,
@@ -878,6 +902,10 @@ impl SourceManager {
         let failed_at = {
             let mut inner = self.inner();
             let state = &mut inner.states[index];
+            // A disabled source's hold was taken with it.
+            if state.disabled || state.hold_generation != generation {
+                return;
+            }
             state.answered_hold = Some(generation);
             if near_head {
                 state.health = Health::Working;
@@ -1315,6 +1343,7 @@ impl SourceManager {
                 tokio::select! {
                     biased;
                     height = &mut answered => return height.unwrap_or(known_height),
+                    () = self.stopped() => return known_height,
                     // Ahead of the poke, which re-arms: a poke due at once
                     // every time would otherwise keep the stall from firing.
                     () = async { stall.as_mut().unwrap().await }, if stall.is_some() => {
@@ -1869,10 +1898,14 @@ impl Wait {
                 drop(answered);
             }),
         );
+        // Checked under the lock settling drains: a waiter pushed after the
+        // drain would poll on for a wait that already returned.
+        let mut watched = self.watched.lock().unwrap();
         if self.settled.load(Ordering::SeqCst) {
+            drop(watched);
             waiter.unsubscribe();
         } else {
-            self.watched.lock().unwrap().push(waiter);
+            watched.push(waiter);
         }
     }
 

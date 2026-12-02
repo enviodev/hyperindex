@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::{Context, Wake, Waker};
 use std::thread::{self, ThreadId};
 
+use napi::bindgen_prelude::{FunctionRef, JsValuesTupleIntoVec};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, Status};
 
@@ -72,14 +73,14 @@ pub(crate) struct JsThread {
 
 struct JsTask {
     future: Mutex<Option<Task>>,
-    queued: AtomicBool,
+    /// Queued for a poll, holding the clock busy from the wake until that
+    /// poll has run, so a test settling on virtual time waits for it. One
+    /// lock, so a wake during a poll keeps a guard of its own for the next.
+    queued: Mutex<Option<Busy>>,
     /// Being polled: a wake now is the task yielding, and waits for the next
     /// turn, so no task keeps JavaScript from running.
     polling: AtomicBool,
     clock: Arc<dyn Clock>,
-    /// Held from the wake until the poll it asked for has run, so a test
-    /// settling on virtual time waits for it.
-    busy: Mutex<Option<Busy>>,
     js_thread: Weak<JsThread>,
 }
 
@@ -119,10 +120,9 @@ impl JsThread {
     pub(crate) fn spawn(self: &Arc<Self>, clock: Arc<dyn Clock>, future: Task) {
         let task = Arc::new(JsTask {
             future: Mutex::new(Some(future)),
-            queued: AtomicBool::new(false),
+            queued: Mutex::new(None),
             polling: AtomicBool::new(false),
             clock,
-            busy: Mutex::new(None),
             js_thread: Arc::downgrade(self),
         });
         task.wake_by_ref();
@@ -215,11 +215,52 @@ impl JsThread {
     }
 }
 
+/// A JavaScript function deliveries call. Its reference keeps the function,
+/// and what it closes over, alive, so it is released once the work it served
+/// stopped: by a delivery of its own, which deletes it on the JavaScript
+/// thread after what was handed to JavaScript before. A call after that does
+/// nothing.
+pub(crate) struct JsCallback<Args: JsValuesTupleIntoVec>(Arc<Mutex<Option<FunctionRef<Args, ()>>>>);
+
+impl<Args: JsValuesTupleIntoVec> Clone for JsCallback<Args> {
+    fn clone(&self) -> Self {
+        JsCallback(self.0.clone())
+    }
+}
+
+impl<Args: JsValuesTupleIntoVec + Send + 'static> JsCallback<Args> {
+    pub(crate) fn new(function: FunctionRef<Args, ()>) -> Self {
+        JsCallback(Arc::new(Mutex::new(Some(function))))
+    }
+
+    /// An error is the function throwing, left pending on the call it runs in.
+    pub(crate) fn call(&self, env: &Env, args: Args) -> napi::Result<()> {
+        match self.0.lock().unwrap().as_ref() {
+            Some(function) => function.borrow_back(env)?.call(args),
+            None => Ok(()),
+        }
+    }
+
+    /// After what `js_thread` already queued, on the same turn (`next_turn`
+    /// false) or the next one.
+    pub(crate) fn release(&self, js_thread: &JsThread, busy: Busy, next_turn: bool) {
+        let callback = self.0.clone();
+        let delivery: Delivery = Box::new(move |_| {
+            callback.lock().unwrap().take();
+            Ok(())
+        });
+        if next_turn {
+            js_thread.deliver_next_turn(busy, delivery);
+        } else {
+            js_thread.deliver(busy, delivery);
+        }
+    }
+}
+
 impl JsTask {
     fn poll(self: &Arc<Self>) {
-        self.queued.store(false, Ordering::SeqCst);
         self.polling.store(true, Ordering::SeqCst);
-        let busy = self.busy.lock().unwrap().take();
+        let busy = self.queued.lock().unwrap().take();
         let mut slot = self.future.lock().unwrap();
         if let Some(future) = slot.as_mut() {
             let waker = Waker::from(self.clone());
@@ -246,8 +287,18 @@ impl Wake for JsTask {
         let Some(js_thread) = self.js_thread.upgrade() else {
             return;
         };
-        if !self.queued.swap(true, Ordering::SeqCst) {
-            *self.busy.lock().unwrap() = Some(self.clock.busy());
+        // Taken outside the lock: the clock may wake tasks under its own.
+        let busy = self.clock.busy();
+        let newly_queued = {
+            let mut queued = self.queued.lock().unwrap();
+            if queued.is_none() {
+                *queued = Some(busy);
+                true
+            } else {
+                false
+            }
+        };
+        if newly_queued {
             js_thread.push(self.clone(), self.polling.load(Ordering::SeqCst));
         }
     }

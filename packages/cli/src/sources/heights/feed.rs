@@ -234,6 +234,8 @@ struct State {
     subscribe_rejected_warned: bool,
     /// Per method, since the last time they were taken.
     request_totals: BTreeMap<String, RequestTotal>,
+    /// The indexer stopped: no waiter is kept, so nothing polls again.
+    shut_down: bool,
     /// What a change asked of the source, done once the lock is released: a
     /// source may be JavaScript, which is free to call straight back in.
     outbound: Vec<Outbound>,
@@ -390,6 +392,7 @@ impl Feed {
                 unreadable_warned: false,
                 subscribe_rejected_warned: false,
                 request_totals: BTreeMap::new(),
+                shut_down: false,
                 outbound: Vec::new(),
             }),
         })
@@ -784,6 +787,12 @@ impl Feed {
         on_height: OnHeight,
     ) -> WaiterHandle {
         self.change(|state, fired| {
+            if state.shut_down {
+                return WaiterHandle {
+                    feed: Weak::new(),
+                    id: 0,
+                };
+            }
             if state.known_height > known_height {
                 fired.push(FiredWaiter {
                     on_height,
@@ -847,6 +856,18 @@ impl Feed {
             state.stream_handle.take()
         });
         drop(handle);
+    }
+
+    /// For an indexer that stopped, unlike a benched source: the stream
+    /// closes, the waiters are dropped unanswered, and no new one registers,
+    /// so the source is never asked again. A poll already sent may still land.
+    pub(crate) fn shut_down(&self) {
+        self.stop();
+        self.change(|state, _| {
+            state.shut_down = true;
+            state.waiters.clear();
+            self.wake_cadence(state);
+        });
     }
 
     /// `None` for a stream a JavaScript source pushes: it reports to whatever

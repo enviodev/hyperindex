@@ -171,7 +171,7 @@ let make = (
     sourceManager,
     fetch: Fetcher.ChainFetch.make(
       {
-        chainId: chainConfig.id->ChainId.toInt,
+        chainId: chainConfig.id,
         blockLag: chainConfig.blockLag,
         shouldRollbackOnReorg,
         maxReorgDepth,
@@ -696,7 +696,7 @@ let isAtHeadWithoutEndBlock = (cs: t) =>
 // owns a cohesive update so callers don't juggle individual fields. ---
 
 let hasContractRegisterBacklog = (cs: t) =>
-  cs.fetch->Fetcher.ChainFetch.contractRegisterBacklog->Utils.Array.notEmpty
+  cs.fetch->Fetcher.ChainFetch.contractRegisterBacklogSize > 0
 let isRegisteringContracts = (cs: t) => cs.fetch->Fetcher.ChainFetch.isRegisteringContracts
 
 // Starts a contractRegister run, returning the backlog it reads.
@@ -719,7 +719,7 @@ let registerContracts = (
     ~params={
       "registrations": registrations->Array.length,
       "partitions": cs.fetch->Fetcher.ChainFetch.partitionsCount,
-      "backlog": cs.fetch->Fetcher.ChainFetch.contractRegisterBacklog,
+      "backlog": cs.fetch->Fetcher.ChainFetch.contractRegisterBacklogSize,
       "addresses": cs.addressStore->AddressStore.size,
     },
   )

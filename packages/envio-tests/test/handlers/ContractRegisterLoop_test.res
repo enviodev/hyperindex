@@ -23,6 +23,30 @@ chains:
 `,
 )
 
+// Past 32 bits: a chain id the config accepts, as any safe integer.
+let wideChainId: int = %raw(`4294967297`)
+
+let wideChainScenario = Scenario.make(
+  ~configYaml=`
+name: contract-register-loop-wide-chain-id
+rollback_on_reorg: true
+contracts:
+  - name: Gravatar
+    events:
+      - event: "TestEvent()"
+chains:
+  - id: 4294967297
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 1500
+    contracts:
+      - name: Gravatar
+        address: "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
+`,
+)
+
 let methods = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 let address = n => `0x${n->Int.toString->String.padStart(40, "0")}`->Address.unsafeFromString
@@ -278,6 +302,52 @@ describe("contractRegister loop", () => {
       t.expect(
         sourceMock.pendingItemsQueries->Array.map(query => (query.partitionId, query.fromBlock)),
       ).toEqual([("0", 551), ("1", 652)])
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/pull/1904
+  wideChainScenario->Scenario.it(
+    "registers contracts on a chain whose id is past 32 bits",
+    ~sources=[{chain: wideChainId, methods}],
+    async (~t, ~indexer as _, ~source) => {
+      let sourceMock = source(wideChainId)
+      sourceMock.resolveGetHeightOrThrow(2000)
+      await sourceMock.expectItemsQueries([
+        {
+          partitionId: "0",
+          fromBlock: 1,
+          reply: Respond({items: [], latestFetchedBlockNumber: 499}),
+        },
+      ])
+      await sourceMock.expectItemsQueries([
+        {
+          partitionId: "0",
+          fromBlock: 500,
+          reply: Respond({
+            items: [
+              {
+                blockNumber: 550,
+                logIndex: 0,
+                contractRegister: async args => {
+                  let context =
+                    args.context->(Utils.magic: Internal.contractRegisterContext => registerContext)
+                  context.chain["Gravatar"].add(address(1))
+                },
+              },
+            ],
+            latestFetchedBlockNumber: 650,
+          }),
+        },
+      ])
+      await sourceMock.expectItemsQueries([
+        {partitionId: "0", reply: LeavePending},
+        {partitionId: "1", reply: LeavePending},
+      ])
+      t.expect(
+        sourceMock.pendingItemsQueries
+        ->Array.filter(query => query.partitionId === "1")
+        ->Array.map(query => query->MockSource.addresses->Array.map(Address.toString)),
+      ).toEqual([[address(1)->Address.toString]])
     },
   )
 })
