@@ -8,6 +8,7 @@ mod arrow_columns;
 mod chain_buffer;
 mod cli_args;
 mod clock;
+mod js_thread;
 mod ecosystems;
 mod entity_filter;
 mod env;

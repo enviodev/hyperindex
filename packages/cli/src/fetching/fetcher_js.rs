@@ -12,7 +12,7 @@ use napi_derive::napi;
 use super::chain::{ChainFetch, ChainFetchConfig, ProcessingFacts};
 use super::fetcher::{FetchEvent, Fetcher};
 use super::js::FetchStateHandle;
-use super::js_thread::JsThread;
+use crate::js_thread::JsThread;
 use super::source_manager_js::SourceManagerHandle;
 use crate::address_store::AddressStore;
 use crate::chain_buffer::ChainBuffer;

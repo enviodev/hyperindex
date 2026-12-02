@@ -7,7 +7,13 @@
 //! and responses are handled in the order their sources answered: the same
 //! guarantees the loop had when it ran in ReScript. The I/O a task awaits
 //! still runs on the tokio runtime, whose context each poll enters.
+//!
+//! A JavaScript source's answer is a call on this thread that holds no lock,
+//! so the source drains the queue right there ([`drain_after_answer`]): the
+//! answer is handled before control returns to JavaScript, as it was when the
+//! loop awaited the source's promise.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -22,8 +28,28 @@ use crate::clock::{Busy, Clock, Task};
 /// nothing queued doesn't keep the process alive.
 type Turn = ThreadsafeFunction<(), (), (), Status, false, true>;
 
+thread_local! {
+    /// Every loop made on this thread, for a source's answer to drain.
+    static LOOPS: RefCell<Vec<Weak<JsThread>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Runs what a JavaScript source's answer woke. Called on the JavaScript
+/// thread, holding no lock.
+pub(crate) fn drain_after_answer() {
+    let loops: Vec<Arc<JsThread>> = LOOPS.with(|loops| {
+        let mut loops = loops.borrow_mut();
+        loops.retain(|executor| executor.strong_count() > 0);
+        loops.iter().filter_map(Weak::upgrade).collect()
+    });
+    for executor in loops {
+        executor.drain();
+    }
+}
+
 pub(crate) struct JsThread {
     queue: Mutex<VecDeque<Arc<JsTask>>>,
+    /// Draining now: a drain asked for meanwhile is this one's to finish.
+    draining: AtomicBool,
     /// A turn is asked for and hasn't started draining the queue.
     turn_asked: AtomicBool,
     turn: Turn,
@@ -56,11 +82,13 @@ impl JsThread {
             .build()?;
         let executor = Arc::new(JsThread {
             queue: Mutex::new(VecDeque::new()),
+            draining: AtomicBool::new(false),
             turn_asked: AtomicBool::new(false),
             turn,
             clock,
         });
         let _ = me.set(Arc::downgrade(&executor));
+        LOOPS.with(|loops| loops.borrow_mut().push(Arc::downgrade(&executor)));
         Ok(executor)
     }
 
@@ -83,6 +111,9 @@ impl JsThread {
 
     /// Polls every queued task, and those they wake, until none is left.
     fn drain(&self) {
+        if self.draining.swap(true, Ordering::SeqCst) {
+            return;
+        }
         self.turn_asked.store(false, Ordering::SeqCst);
         loop {
             let next = self.queue.lock().unwrap().pop_front();
@@ -91,6 +122,7 @@ impl JsThread {
             };
             task.poll();
         }
+        self.draining.store(false, Ordering::SeqCst);
     }
 }
 

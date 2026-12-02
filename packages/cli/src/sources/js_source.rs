@@ -23,6 +23,7 @@ use super::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
 use crate::clock::{Clock, ClockHandle};
+use crate::js_thread::drain_after_answer;
 
 /// What the fetch loop asks of a JavaScript source. Each call but the last
 /// three is answered through the source's `answer*` methods with its `call`.
@@ -149,6 +150,7 @@ impl JsSource {
                 request_stats,
             }));
         }
+        drain_after_answer();
     }
 
     #[napi]
@@ -179,6 +181,7 @@ impl JsSource {
                 },
             }));
         }
+        drain_after_answer();
     }
 
     #[napi]
@@ -205,6 +208,7 @@ impl JsSource {
                 },
             }));
         }
+        drain_after_answer();
     }
 
     /// The call threw instead of answering: a bug in the source, which stops
@@ -221,6 +225,7 @@ impl JsSource {
             }
             None => {}
         }
+        drain_after_answer();
     }
 
     #[napi]
@@ -228,6 +233,7 @@ impl JsSource {
         if let Some(sink) = sink(&self.inner) {
             sink.on_height(u64::from(height));
         }
+        drain_after_answer();
     }
 
     #[napi]

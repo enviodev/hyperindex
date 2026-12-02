@@ -87,18 +87,6 @@ let targetBufferSize = (crossChainState: t) => crossChainState.targetBufferSize
 let shouldSaveHistory = (crossChainState: t) =>
   crossChainState.chainStates->Utils.Dict.mapValues(ChainState.shouldSaveHistory)
 
-// Ready-to-process items across every chain — the live draw against
-// targetBufferSize, which is a budget of processable events (items stuck behind
-// a gap don't count toward the goal of keeping ~targetBufferSize ready).
-let totalReadyCount = (crossChainState: t) => {
-  let total = ref(0)
-  for i in 0 to crossChainState.chainIds->Array.length - 1 {
-    let cs = crossChainState->getChainState(crossChainState.chainIds->Array.getUnsafe(i))
-    total := total.contents + cs->ChainState.bufferReadyCount
-  }
-  total.contents
-}
-
 // --- Derived (pure). ---
 
 let nextItemIsNone = (crossChainState: t): bool =>
