@@ -8,9 +8,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
+use futures_util::future::BoxFuture;
 use napi_derive::napi;
 use serde_json::json;
 
+use super::data_source::{DataSource, SourceBug};
 use super::evm_hypersync::{self, config::SerializationFormat, EvmHyperSyncClient};
 use super::evm_rpc::{EvmRpcClient, EvmRpcClientConfig, NextPageParams};
 use super::failure::{block_u32, ClientError, SourceFailure};
@@ -184,6 +186,9 @@ pub struct Source {
     /// A rejected token is said once per source, not on every retry for the
     /// life of the process.
     warned_unauthorized: Arc<AtomicBool>,
+    /// The chain's buffer, which a client reads to know the blocks and
+    /// transactions it already holds.
+    buffer: ChainBuffer,
 }
 
 fn indexes(indexes: &[u32]) -> Vec<i64> {
@@ -263,6 +268,32 @@ impl Source {
         address_set: &AddressSet,
         buffer: &ChainBuffer,
     ) -> napi::Result<ItemsAnswer> {
+        fetch_items(
+            self.client.clone(),
+            buffer.clone(),
+            query,
+            address_set.clone(),
+        )
+        .await
+        .map_err(napi::Error::from_reason)
+    }
+
+    #[napi]
+    pub async fn get_block_hashes(&self, block_numbers: Vec<u32>) -> BlockHashesAnswer {
+        fetch_block_hashes(self.client.clone(), block_numbers).await
+    }
+}
+
+/// A page of items for `query`. An error is one no caller can handle: a bug,
+/// which stops the indexer.
+async fn fetch_items(
+    client: Arc<SourceClient>,
+    buffer: ChainBuffer,
+    query: ItemsQuery,
+    address_set: AddressSet,
+) -> Result<ItemsAnswer, String> {
+    let (address_set, buffer) = (&address_set, &buffer);
+    {
         let started = Instant::now();
         let from_block = i64::from(query.from_block);
         // A page that ends where it began came from a replica that hasn't
@@ -295,7 +326,7 @@ impl Source {
                 }
             }
         };
-        Ok(match &*self.client {
+        Ok(match &*client {
             SourceClient::EvmHyperSync(client) => {
                 let params = evm_hypersync::ItemsQuery {
                     from_block,
@@ -396,7 +427,7 @@ impl Source {
                 let (result, page) = client
                     .get_next_page(params, address_set, buffer)
                     .await
-                    .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?;
+                    .map_err(|error| format!("{error:#}"))?;
                 match result.result {
                     Ok(()) => ItemsAnswer::Fetched {
                         page,
@@ -412,10 +443,14 @@ impl Source {
             }
         })
     }
+}
 
-    #[napi]
-    pub async fn get_block_hashes(&self, block_numbers: Vec<u32>) -> BlockHashesAnswer {
-        let (result, request_stats) = match &*self.client {
+async fn fetch_block_hashes(
+    client: Arc<SourceClient>,
+    block_numbers: Vec<u32>,
+) -> BlockHashesAnswer {
+    {
+        let (result, request_stats) = match &*client {
             SourceClient::EvmHyperSync(client) => client.get_block_hashes(&block_numbers).await,
             SourceClient::SvmHyperSync(client) => client.get_block_hashes(&block_numbers).await,
             SourceClient::EvmRpc(client) => client.get_block_hashes(&block_numbers).await,
@@ -436,6 +471,57 @@ impl Source {
                 request_stats,
             },
         }
+    }
+}
+
+impl DataSource for Source {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn source_for(&self) -> SourceFor {
+        self.source_for
+    }
+
+    fn polling_interval(&self) -> u32 {
+        self.polling_interval
+    }
+
+    fn powered_by_hyper_sync(&self) -> bool {
+        Source::powered_by_hyper_sync(self)
+    }
+
+    fn can_read_block_hashes(&self) -> bool {
+        Source::can_read_block_hashes(self)
+    }
+
+    fn on_reorg(&self) {
+        Source::on_reorg(self)
+    }
+
+    fn get_items(
+        &self,
+        query: ItemsQuery,
+        address_set: AddressSet,
+    ) -> BoxFuture<'static, Result<ItemsAnswer, SourceBug>> {
+        Box::pin(fetch_items(
+            self.client.clone(),
+            self.buffer.clone(),
+            query,
+            address_set,
+        ))
+    }
+
+    fn get_block_hashes(
+        &self,
+        block_numbers: Vec<u32>,
+    ) -> BoxFuture<'static, Result<BlockHashesAnswer, SourceBug>> {
+        let client = self.client.clone();
+        Box::pin(async move { Ok(fetch_block_hashes(client, block_numbers).await) })
+    }
+
+    fn height_source(&self) -> Arc<dyn HeightSource> {
+        Arc::new(Source::height_source(self))
     }
 }
 
@@ -688,6 +774,7 @@ fn make_chain_sources(
             }),
             logger: bind(name),
             warned_unauthorized: Arc::new(AtomicBool::new(false)),
+            buffer: buffer.clone(),
         });
     }
     if ecosystem == Ecosystem::Evm {
@@ -725,6 +812,7 @@ fn make_chain_sources(
                 logger: bind(&name),
                 name,
                 warned_unauthorized: Arc::new(AtomicBool::new(false)),
+                buffer: buffer.clone(),
             });
         }
     }

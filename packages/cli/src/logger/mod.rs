@@ -476,6 +476,17 @@ pub struct BoundLogger {
 }
 
 impl BoundLogger {
+    /// A child carrying `fields` on every line too, as JavaScript's
+    /// `Logger.withFields` makes one.
+    pub fn with_fields(&self, fields: &Value) -> BoundLogger {
+        let mut fields_json = self.fields_json.to_vec();
+        fields_json.push(fields.to_string());
+        BoundLogger {
+            logger: self.logger.clone(),
+            fields_json: fields_json.into(),
+        }
+    }
+
     pub fn log(&self, level: Level, msg: &str, params: &Value) {
         if level.severity() < self.logger.min_level.severity() {
             return;

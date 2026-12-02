@@ -1,0 +1,369 @@
+//! A source implemented in JavaScript, which tests and `simulate` use: the
+//! fetch loop calls it like any other source, and every call crosses to
+//! JavaScript as a [`SourceCall`] through the one `dispatch` function it was
+//! made with. JavaScript answers through the methods below with the call's
+//! id. A production source never comes through here.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use futures_util::future::BoxFuture;
+use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
+use napi::Status;
+use napi_derive::napi;
+use tokio::sync::oneshot;
+
+use super::data_source::{DataSource, SourceBug};
+use super::failure::SourceFailure;
+use super::heights::feed::{HeightDone, HeightOutcome, HeightSource, StreamHandle};
+use super::heights::stream::{DownReason, StreamSink, StreamStatus};
+use super::request_stats::RequestStat;
+use super::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
+use crate::address_store::AddressSet;
+use crate::chain_buffer::page::Page;
+use crate::clock::{Clock, ClockHandle};
+
+/// What the fetch loop asks of a JavaScript source. Each call but the last
+/// three is answered through the source's `answer*` methods with its `call`.
+#[napi(discriminant = "kind", object_from_js = false)]
+pub enum SourceCall {
+    GetHeight {
+        call: u32,
+    },
+    GetItems {
+        call: u32,
+        query: ItemsQuery,
+        address_set: AddressSet,
+    },
+    GetBlockHashes {
+        call: u32,
+        block_numbers: Vec<u32>,
+    },
+    /// Open or close the source's height stream, which reports through
+    /// `pushHeight` and `pushStatus`.
+    SetStream {
+        enabled: bool,
+    },
+    OnReorg,
+}
+
+/// `dispatch`, reachable from any thread. Weak, so a source nobody asks
+/// anything of doesn't keep the process alive.
+type Dispatch = ThreadsafeFunction<SourceCall, (), SourceCall, Status, false, true>;
+
+#[napi(object)]
+pub struct JsSourceInfo {
+    pub name: String,
+    pub source_for: SourceFor,
+    pub polling_interval: u32,
+    pub powered_by_hyper_sync: bool,
+    pub can_read_block_hashes: bool,
+    /// Whether it has a height stream to open.
+    pub can_stream: bool,
+}
+
+enum Pending {
+    Height(HeightDone),
+    Items(oneshot::Sender<Result<ItemsAnswer, SourceBug>>),
+    BlockHashes(oneshot::Sender<Result<BlockHashesAnswer, SourceBug>>),
+}
+
+struct Inner {
+    info: JsSourceInfo,
+    dispatch: Dispatch,
+    clock: Arc<dyn Clock>,
+    pending: Mutex<HashMap<u32, Pending>>,
+    next_call: AtomicU32,
+    /// The open stream's sink, while one is open.
+    stream: Mutex<Option<Arc<dyn StreamSink>>>,
+}
+
+impl Inner {
+    /// Sends `call` to JavaScript's next turn, counted busy on the clock
+    /// until it ran.
+    fn send(&self, call: SourceCall) {
+        let busy = self.clock.busy();
+        self.dispatch.call_with_return_value(
+            call,
+            ThreadsafeFunctionCallMode::NonBlocking,
+            move |_, _| {
+                drop(busy);
+                Ok(())
+            },
+        );
+    }
+
+    fn park(&self, pending: Pending) -> u32 {
+        let call = self.next_call.fetch_add(1, Ordering::Relaxed);
+        self.pending.lock().unwrap().insert(call, pending);
+        call
+    }
+
+    fn take(&self, call: u32) -> Option<Pending> {
+        self.pending.lock().unwrap().remove(&call)
+    }
+}
+
+/// A JavaScript source, as the fetch loop holds it.
+#[napi]
+#[derive(Clone)]
+pub struct JsSource {
+    inner: Arc<Inner>,
+}
+
+fn sink(inner: &Inner) -> Option<Arc<dyn StreamSink>> {
+    inner.stream.lock().unwrap().clone()
+}
+
+#[napi]
+impl JsSource {
+    #[napi(factory)]
+    pub fn make(info: JsSourceInfo, clock: &ClockHandle, dispatch: Dispatch) -> JsSource {
+        JsSource {
+            inner: Arc::new(Inner {
+                info,
+                dispatch,
+                clock: clock.clock(),
+                pending: Mutex::new(HashMap::new()),
+                next_call: AtomicU32::new(0),
+                stream: Mutex::new(None),
+            }),
+        }
+    }
+
+    #[napi]
+    pub fn answer_height(
+        &self,
+        call: u32,
+        height: Option<u32>,
+        failure: Option<SourceFailure>,
+        request_stats: Vec<RequestStat>,
+    ) {
+        if let Some(Pending::Height(done)) = self.inner.take(call) {
+            done(Ok(HeightOutcome {
+                result: match failure {
+                    Some(failure) => Err(failure),
+                    None => Ok(u64::from(height.unwrap_or(0))),
+                },
+                request_stats,
+            }));
+        }
+    }
+
+    #[napi]
+    pub fn answer_items(
+        &self,
+        call: u32,
+        page: Option<&Page>,
+        latest_fetched_block_number: Option<u32>,
+        known_height: Option<u32>,
+        failure: Option<SourceFailure>,
+        request_stats: Vec<RequestStat>,
+    ) {
+        if let Some(Pending::Items(answer)) = self.inner.take(call) {
+            let _ = answer.send(Ok(match (failure, page) {
+                (failure, None) | (failure @ Some(_), _) => ItemsAnswer::Failed {
+                    failure: failure.unwrap_or(SourceFailure::Backoff {
+                        message: "A JavaScript source answered without a page".to_string(),
+                        backoff_millis: None,
+                        cause: None,
+                    }),
+                    request_stats,
+                },
+                (None, Some(page)) => ItemsAnswer::Fetched {
+                    page: Page::from_data(page.take()),
+                    latest_fetched_block_number: latest_fetched_block_number.unwrap_or(0),
+                    known_height,
+                    request_stats,
+                },
+            }));
+        }
+    }
+
+    #[napi]
+    pub fn answer_block_hashes(
+        &self,
+        call: u32,
+        page: Option<&Page>,
+        failure: Option<SourceFailure>,
+        request_stats: Vec<RequestStat>,
+    ) {
+        if let Some(Pending::BlockHashes(answer)) = self.inner.take(call) {
+            let _ = answer.send(Ok(match (failure, page) {
+                (None, Some(page)) => BlockHashesAnswer::Hashes {
+                    page: Page::from_data(page.take()),
+                    request_stats,
+                },
+                (failure, _) => BlockHashesAnswer::Failed {
+                    failure: failure.unwrap_or(SourceFailure::Backoff {
+                        message: "A JavaScript source answered without a page".to_string(),
+                        backoff_millis: None,
+                        cause: None,
+                    }),
+                    request_stats,
+                },
+            }));
+        }
+    }
+
+    /// The call threw instead of answering: a bug in the source, which stops
+    /// the indexer.
+    #[napi]
+    pub fn threw(&self, call: u32, message: String) {
+        match self.inner.take(call) {
+            Some(Pending::Height(done)) => done(Err(message)),
+            Some(Pending::Items(answer)) => {
+                let _ = answer.send(Err(message));
+            }
+            Some(Pending::BlockHashes(answer)) => {
+                let _ = answer.send(Err(message));
+            }
+            None => {}
+        }
+    }
+
+    #[napi]
+    pub fn push_height(&self, height: u32) {
+        if let Some(sink) = sink(&self.inner) {
+            sink.on_height(u64::from(height));
+        }
+    }
+
+    #[napi]
+    pub fn push_live(&self) {
+        if let Some(sink) = sink(&self.inner) {
+            sink.on_status(StreamStatus::Live);
+        }
+    }
+
+    /// `label` is the reason's metric label (`closed`, `http-401`).
+    #[napi]
+    pub fn push_down(&self, label: String, detail: Option<String>) -> napi::Result<()> {
+        let reason = DownReason::from_label(&label).ok_or_else(|| {
+            napi::Error::from_reason(format!("No height stream down reason is labelled {label}."))
+        })?;
+        if let Some(sink) = sink(&self.inner) {
+            sink.on_status(StreamStatus::Down { reason, detail });
+        }
+        Ok(())
+    }
+}
+
+impl JsSource {
+    pub(crate) fn data_source(&self) -> Arc<dyn DataSource> {
+        Arc::new(self.clone())
+    }
+}
+
+/// Closes the stream when dropped.
+struct JsStream {
+    inner: Arc<Inner>,
+}
+
+impl Drop for JsStream {
+    fn drop(&mut self) {
+        *self.inner.stream.lock().unwrap() = None;
+        self.inner.send(SourceCall::SetStream { enabled: false });
+    }
+}
+
+impl DataSource for JsSource {
+    fn name(&self) -> &str {
+        &self.inner.info.name
+    }
+
+    fn source_for(&self) -> SourceFor {
+        self.inner.info.source_for
+    }
+
+    fn polling_interval(&self) -> u32 {
+        self.inner.info.polling_interval
+    }
+
+    fn powered_by_hyper_sync(&self) -> bool {
+        self.inner.info.powered_by_hyper_sync
+    }
+
+    fn can_read_block_hashes(&self) -> bool {
+        self.inner.info.can_read_block_hashes
+    }
+
+    fn on_reorg(&self) {
+        self.inner.send(SourceCall::OnReorg);
+    }
+
+    fn get_items(
+        &self,
+        query: ItemsQuery,
+        address_set: AddressSet,
+    ) -> BoxFuture<'static, Result<ItemsAnswer, SourceBug>> {
+        let (answer, answered) = oneshot::channel();
+        let call = self.inner.park(Pending::Items(answer));
+        self.inner.send(SourceCall::GetItems {
+            call,
+            query,
+            address_set,
+        });
+        Box::pin(async move {
+            answered
+                .await
+                .unwrap_or_else(|_| Err("The source dropped a call unanswered".to_string()))
+        })
+    }
+
+    fn get_block_hashes(
+        &self,
+        block_numbers: Vec<u32>,
+    ) -> BoxFuture<'static, Result<BlockHashesAnswer, SourceBug>> {
+        let (answer, answered) = oneshot::channel();
+        let call = self.inner.park(Pending::BlockHashes(answer));
+        self.inner.send(SourceCall::GetBlockHashes {
+            call,
+            block_numbers,
+        });
+        Box::pin(async move {
+            answered
+                .await
+                .unwrap_or_else(|_| Err("The source dropped a call unanswered".to_string()))
+        })
+    }
+
+    fn height_source(&self) -> Arc<dyn HeightSource> {
+        Arc::new(self.clone())
+    }
+}
+
+impl HeightSource for JsSource {
+    fn name(&self) -> &str {
+        &self.inner.info.name
+    }
+
+    fn polling_interval_millis(&self) -> u32 {
+        self.inner.info.polling_interval
+    }
+
+    fn request_height(&self, _clock: &Arc<dyn Clock>, done: HeightDone) {
+        let call = self.inner.park(Pending::Height(done));
+        self.inner.send(SourceCall::GetHeight { call });
+    }
+
+    fn can_stream(&self) -> bool {
+        self.inner.info.can_stream
+    }
+
+    fn open_stream(
+        &self,
+        _clock: Arc<dyn Clock>,
+        sink: Arc<dyn StreamSink>,
+    ) -> Option<StreamHandle> {
+        if !self.inner.info.can_stream {
+            return None;
+        }
+        *self.inner.stream.lock().unwrap() = Some(sink);
+        self.inner.send(SourceCall::SetStream { enabled: true });
+        Some(Box::new(JsStream {
+            inner: self.inner.clone(),
+        }))
+    }
+}
