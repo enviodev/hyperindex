@@ -102,9 +102,9 @@ let invoke = (
     ),
     // Far below the head, where a page's blocks aren't checked one by one.
     ~knownHeight=1_100,
+    ~isHeadFetching=false,
     ~partitionId="pin-partition",
     ~selection={
-      dependsOnAddresses: true,
       onBlockRegistrations: [],
       onTransactionRegistrations: [],
       onEventRegistrations: [(registration :> Internal.onEventRegistration)],
@@ -606,9 +606,9 @@ describe("RPC source public contract", () => {
                   ~contractName=registration.eventConfig.contractName,
                 ),
                 ~knownHeight=1_000_000,
+                ~isHeadFetching=false,
                 ~partitionId="pin-partition",
                 ~selection={
-                  dependsOnAddresses: true,
                   onBlockRegistrations: [],
                   onTransactionRegistrations: [],
                   onEventRegistrations: [(registration :> Internal.onEventRegistration)],
@@ -720,9 +720,9 @@ describe("RPC source public contract", () => {
               // Far below the head, where a page's blocks aren't checked one
               // by one.
               ~knownHeight=1_100,
+              ~isHeadFetching=false,
               ~partitionId="skip-all",
               ~selection={
-                dependsOnAddresses: false,
                 onBlockRegistrations: [],
                 onTransactionRegistrations: [],
                 onEventRegistrations: [(registration :> Internal.onEventRegistration)],
@@ -846,9 +846,9 @@ describe("RPC source public contract", () => {
               ->AddressStore.makeSet(~contractName="ContractA")
               ->AddressSet.merge(addressStore->AddressStore.makeSet(~contractName="ContractB")),
               ~knownHeight=100,
+              ~isHeadFetching=false,
               ~partitionId="contract-scope",
               ~selection={
-                dependsOnAddresses: true,
                 onBlockRegistrations: [],
                 onTransactionRegistrations: [],
                 onEventRegistrations: [
@@ -949,9 +949,9 @@ describe("RPC source public contract", () => {
                 // Far below the head, where a page's blocks aren't checked one
                 // by one.
                 ~knownHeight=1_100,
+                ~isHeadFetching=false,
                 ~partitionId="address-free",
                 ~selection={
-                  dependsOnAddresses: false,
                   onBlockRegistrations: [],
                   onTransactionRegistrations: [],
                   onEventRegistrations: [

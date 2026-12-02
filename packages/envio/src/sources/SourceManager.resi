@@ -84,6 +84,7 @@ let executeQuery: (
   t,
   ~query: FetchState.query,
   ~knownHeight: int,
+  ~isHeadFetching: bool,
   ~isRealtime: bool,
   ~reorgableFrom: option<int>,
   ~isStale: unit => bool,

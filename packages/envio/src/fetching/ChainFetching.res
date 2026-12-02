@@ -157,7 +157,7 @@ let fetchChain = async (
   ~scheduleContractRegister,
 ) => {
   let chainState = state->IndexerState.getChainState(~chainId)
-  if !(state->IndexerState.isResolvingReorg) && !(state->IndexerState.isStopped) {
+  if !(state->IndexerState.isStopped) {
     let isRealtime = state->IndexerState.isRealtime
     let sourceManager = chainState->ChainState.sourceManager
 
@@ -192,6 +192,7 @@ let fetchChain = async (
             switch await sourceManager->SourceManager.executeQuery(
               ~query,
               ~knownHeight=chainState->ChainState.knownHeight,
+              ~isHeadFetching=chainState->ChainState.isHeadFetching,
               ~isRealtime,
               ~reorgableFrom=chainState->ChainState.reorgableFrom(~isRealtime),
               ~isStale=() => state->IndexerState.isStale(~stateId),

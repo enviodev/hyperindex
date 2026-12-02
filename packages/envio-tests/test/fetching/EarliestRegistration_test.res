@@ -9,7 +9,7 @@ let hub = "0x00000000000000000000000000000000000000b1"
 // the wildcard `Created.Born`. Either registers the child, from different
 // partitions, so they can arrive in any order. `Factory` can also open a `Hub`,
 // a dynamic factory of children.
-let configYaml = (~childOptions) =>
+let configYaml = (~childOptions, ~factoryAddresses=`"${factory}"`) =>
   `
 name: earliest-registration
 rollback_on_reorg: true
@@ -22,7 +22,7 @@ chains:
     max_reorg_depth: 200
     contracts:
       - name: Factory
-        address: "${factory}"
+        address: ${factoryAddresses}
         events:
           - event: "Pointed(address child)"
           - event: "Spawned(address child)"
@@ -82,8 +82,25 @@ let scenario = Scenario.make(~configYaml=configYaml(~childOptions=""), ~schema, 
 
 // `Child` starts at block 200, so every registration below it is effective
 // from 200.
+// Near the head a chain asks for its config addresses in the ChainWide query
+// with the wildcard events, as many as a partition holds. The reorg tests run
+// near the head and need the factory in a partition of its own, so its
+// registrations can arrive before an earlier one the wildcard event makes: a
+// second factory address, sorted first, fills the ChainWide partition when a
+// partition holds one address.
+let secondFactory = "0x00000000000000000000000000000000000000f0"
+let factoryAddresses = `
+          - "${secondFactory}"
+          - "${factory}"`
+
 let lateStartScenario = Scenario.make(
-  ~configYaml=configYaml(~childOptions="\n        start_block: 200"),
+  ~configYaml=configYaml(~childOptions="\n        start_block: 200", ~factoryAddresses),
+  ~schema,
+  ~handlers,
+)
+
+let twoFactoriesScenario = Scenario.make(
+  ~configYaml=configYaml(~childOptions="", ~factoryAddresses),
   ~schema,
   ~handlers,
 )
@@ -160,7 +177,12 @@ let registeredChildren = async (indexer: IndexerRunner.t) =>
 let isFetchingFor = (address, query) =>
   query->MockSource.addresses->Array.some(queried => queried->Address.toString === address)
 
-let isAddressFree = query => !(query->MockSource.selection).dependsOnAddresses
+// The ChainWide query, which asks for the wildcard `Created.Born` whatever its
+// addresses.
+let asksAddressFree = query =>
+  (query->MockSource.selection).onEventRegistrations->Array.some(registration =>
+    !registration.dependsOnAddresses
+  )
 
 // The factory's first response points at `child` from block 50 while the
 // wildcard partition, which holds its birth, is still fetching.
@@ -272,7 +294,7 @@ describe("An address registered for one contract from two blocks", () => {
       // the grandchild from a later block.
       await source.expectItemsQueries([
         {
-          where: isAddressFree,
+          where: asksAddressFree,
           reply: Respond({items: [born(~blockNumber=80, child)], latestFetchedBlockNumber: 100}),
         },
         {where: isFetchingFor(hub, ...), reply: LeavePending},
@@ -380,7 +402,7 @@ describe("An address registered for one contract from two blocks", () => {
       await pointAtChildFirst(~indexer, ~source)
       await source.expectItemsQueries([
         {
-          where: isAddressFree,
+          where: asksAddressFree,
           reply: Respond({items: [born(~blockNumber=10, child)], latestFetchedBlockNumber: 100}),
         },
         {where: isFetchingFor(child, ...), reply: LeavePending},
@@ -436,7 +458,7 @@ describe("A rollback after an address moved to an earlier registration", () => {
     let beforeReorg = (await pingedBlocks(indexer), await registeredChildren(indexer))
     await source.expectItemsQueries([
       {
-        where: isAddressFree,
+        where: asksAddressFree,
         reply: Respond({
           items: [],
           latestFetchedBlockNumber: 251,
@@ -456,20 +478,22 @@ describe("A rollback after an address moved to an earlier registration", () => {
   ]
   let beforeReorg = ([110, 120, 160, 240], [(child, 110)])
 
-  scenario->Scenario.it("to before both registrations drops the address", ~sources, async (
-    ~t,
-    ~indexer,
-    ~source,
-  ) => {
-    t.expect(await replaceThenReorg(~indexer, ~source=source(1337), ~validUpTo=100)).toEqual((
-      beforeReorg,
-      ([], []),
-    ))
-  })
+  twoFactoriesScenario->Scenario.it(
+    "to before both registrations drops the address",
+    ~sources,
+    ~maxAddrInPartition=1,
+    async (~t, ~indexer, ~source) => {
+      t.expect(await replaceThenReorg(~indexer, ~source=source(1337), ~validUpTo=100)).toEqual((
+        beforeReorg,
+        ([], []),
+      ))
+    },
+  )
 
-  scenario->Scenario.it(
+  twoFactoriesScenario->Scenario.it(
     "to between the registrations keeps it from the earlier one",
     ~sources,
+    ~maxAddrInPartition=1,
     async (~t, ~indexer, ~source) => {
       t.expect(await replaceThenReorg(~indexer, ~source=source(1337), ~validUpTo=130)).toEqual((
         beforeReorg,
@@ -478,9 +502,10 @@ describe("A rollback after an address moved to an earlier registration", () => {
     },
   )
 
-  scenario->Scenario.it(
+  twoFactoriesScenario->Scenario.it(
     "to after both registrations keeps it from the earlier one",
     ~sources,
+    ~maxAddrInPartition=1,
     async (~t, ~indexer, ~source) => {
       t.expect(await replaceThenReorg(~indexer, ~source=source(1337), ~validUpTo=200)).toEqual((
         beforeReorg,
@@ -505,6 +530,7 @@ describe("An address registered twice below its contract's start block", () => {
         mockEventContract: "Factory",
       },
     ],
+    ~maxAddrInPartition=1,
     async (~t, ~indexer, ~source) => {
       let source = source(1337)
       source.resolveGetHeightOrThrow(300)
@@ -526,7 +552,7 @@ describe("An address registered twice below its contract's start block", () => {
       )
       await source.expectItemsQueries([
         {
-          where: isAddressFree,
+          where: asksAddressFree,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 251,

@@ -55,8 +55,8 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 
 // Registers a dynamic Pool address, like the factory events the incident
 // chain indexed. Re-runs when the block is re-fetched after a rollback. A
-// contract of its own, so the config Token addresses stay in their partitions
-// once the chain fetches its dynamic contracts address-free at the head.
+// contract of its own, so at the head it is fetched address-free in the
+// ChainWide partition beside the config Token addresses that fit there.
 indexer.contractRegister({ contract: "Token", event: "Deployed" }, async ({ context }) => {
   context.chain.Pool.add("0x0000000000000000000000000000000000000003");
 });
@@ -156,7 +156,10 @@ describe("Sibling-chain rollback with an in-flight query", () => {
     ])
     await indexer.getBatchWritePromise()
 
-    // The dynamic partition catches up to the head.
+    // At the head, the Pool contract is fetched address-free in the ChainWide
+    // partition, which also takes the first Token address: one address per
+    // partition leaves the second in its own. It re-reads from the Pool's
+    // registration block up to the head.
     await victim.expectItemsQueries([
       {
         partitionId: "2",
@@ -175,12 +178,12 @@ describe("Sibling-chain rollback with an in-flight query", () => {
     victim.setAutoHeight(301)
     await victim.expectItemsQueries([
       {
-        partitionId: "0",
+        partitionId: "1",
         fromBlock: 301,
         reply: Respond({items: [], latestFetchedBlockNumber: 301}),
       },
     ])
-    await victim.expectItemsQueries([{partitionId: "1", fromBlock: 301, reply: LeavePending}])
+    await victim.expectItemsQueries([{partitionId: "2", fromBlock: 301, reply: LeavePending}])
 
     // Reorg on the sibling chain: block 300 comes back with a different hash.
     sibling.setAutoHeight(301)
@@ -199,14 +202,9 @@ describe("Sibling-chain rollback with an in-flight query", () => {
       () => sibling.reorgCallCount() > reorgsBefore,
       ~message="the sibling's reorg to be detected",
     )
-    // The victim's in-flight responses land inside the rollback window —
+    // The victim's in-flight response lands inside the rollback window —
     // after the reorg was detected but before the rollback applied.
     await victim.expectItemsQueries([
-      {
-        partitionId: "1",
-        fromBlock: 301,
-        reply: Respond({items: [], latestFetchedBlockNumber: 301}),
-      },
       {
         partitionId: "2",
         fromBlock: 301,
@@ -264,16 +262,10 @@ describe("Sibling-chain rollback with an in-flight query", () => {
           fromBlock: 250,
           reply: Respond({items: [registerPool(~block=250)], latestFetchedBlockNumber: 302}),
         },
-        // The address-free partition the Pool contract is fetched in.
+        // The re-registered Pool address catches up on its own, since the
+        // ChainWide partition's query went out before it was registered.
         {
           partitionId: "2",
-          fromBlock: 250,
-          reply: Respond({items: [], latestFetchedBlockNumber: 302}),
-        },
-        // The re-registered Pool address catches up on its own, since the
-        // address-free partition's query went out before it was registered.
-        {
-          partitionId: "3",
           fromBlock: 250,
           reply: Respond({items: [], latestFetchedBlockNumber: 302}),
         },
@@ -304,13 +296,8 @@ describe("Sibling-chain rollback with an in-flight query", () => {
           reply: Respond({items: [], latestFetchedBlockNumber: 302}),
         },
       ])
-      // Only the queries the rollback dropped are re-issued.
+      // Only the query the rollback dropped is re-issued.
       await victim.expectItemsQueries([
-        {
-          partitionId: "1",
-          fromBlock: 301,
-          reply: Respond({items: [], latestFetchedBlockNumber: 302}),
-        },
         {
           partitionId: "2",
           fromBlock: 301,
@@ -319,7 +306,7 @@ describe("Sibling-chain rollback with an in-flight query", () => {
       ])
       await victim.expectItemsQueries([
         {
-          partitionId: "0",
+          partitionId: "1",
           fromBlock: 302,
           reply: Respond({items: [], latestFetchedBlockNumber: 302}),
         },
@@ -330,6 +317,145 @@ describe("Sibling-chain rollback with an in-flight query", () => {
         (progressAfterRollback, await victimProgress(indexer)),
         ~message="the victim chain keeps its progress and only re-issues the query the rollback dropped",
       ).toEqual((Some("300"), Some("302")))
+    },
+  )
+})
+
+// https://github.com/enviodev/hyperindex/pull/1907#discussion_r4768909867
+// A chain with no dynamic contract: a wildcard event gives it an address-free
+// partition from the start, beside its config Oracle partition. At the head
+// the Oracle folds in, and is retired while its query is in flight.
+let retiredScenario = Scenario.make(
+  ~configYaml=`
+name: sibling-rollback-retired
+disable_default_cross_chain: true
+contracts:
+  - name: Token
+    events:
+      - event: Transfer(uint256 value)
+  - name: Oracle
+    events:
+      - event: Updated()
+chains:
+  - id: 1
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 199
+    contracts:
+      - name: Oracle
+        address: "0x00000000000000000000000000000000000000aa"
+  - id: 137
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 199
+    contracts:
+      - name: Token
+        address: "0x0000000000000000000000000000000000000001"
+`,
+  ~schema,
+  ~handlers=`
+import { indexer } from "envio";
+
+indexer.onEvent({ contract: "Token", event: "Transfer", wildcard: true }, async () => {});
+indexer.onEvent({ contract: "Oracle", event: "Updated" }, async () => {});
+`,
+)
+
+describe("Sibling-chain rollback with a retired partition in flight", () => {
+  retiredScenario->Scenario.it(
+    "keeps the chain fetching past where the retired partition stopped",
+    ~sources,
+    ~sourceTiming={reducedPollingInterval: 1},
+    async (~t, ~indexer, ~source) => {
+      let victim = source(1)
+      let sibling = source(137)
+      let oracle = "0x00000000000000000000000000000000000000aa"
+      let byOracle = (query: MockSource.pendingItemsQuery) =>
+        query->MockSource.addresses->Array.map(Address.toString) == [oracle]
+      let addressFree = (query: MockSource.pendingItemsQuery) =>
+        query->MockSource.addresses->Array.length === 0
+      victim.resolveGetHeightOrThrow(1000)
+      sibling.resolveGetHeightOrThrow(1000)
+      // Below the reorg window both chains read to 800.
+      await victim.expectItemsQueries([
+        {fromBlock: 1, where: byOracle, reply: Respond({items: []})},
+        {fromBlock: 1, where: addressFree, reply: Respond({items: []})},
+      ])
+      await sibling.expectItemsQueries([{fromBlock: 1, reply: Respond({items: []})}])
+      await indexer.getBatchWritePromise()
+
+      // The Oracle partition gets ahead of the address-free one, and both
+      // have their next query out when the next head arrives.
+      await victim.expectItemsQueries([
+        {
+          fromBlock: 801,
+          where: byOracle,
+          reply: Respond({items: [], latestFetchedBlockNumber: 900}),
+        },
+        {
+          fromBlock: 801,
+          where: addressFree,
+          reply: Respond({items: [], latestFetchedBlockNumber: 850}),
+        },
+      ])
+      await sibling.expectItemsQueries([
+        {fromBlock: 801, reply: Respond({items: [], latestFetchedBlockNumber: 1000})},
+      ])
+      await victim.expectItemsQueries([
+        {fromBlock: 901, where: byOracle, reply: LeavePending},
+        {fromBlock: 851, where: addressFree, reply: LeavePending},
+      ])
+
+      // The next head: the Oracle folds into the address-free partition, which
+      // asks from 851 with the Oracle's address. The two old partitions are
+      // retired with their queries in flight.
+      victim.setAutoHeight(1001)
+      await victim.expectItemsQueries([
+        {fromBlock: 901, where: byOracle, reply: LeavePending},
+        {fromBlock: 851, where: addressFree, reply: LeavePending},
+        {fromBlock: 851, where: byOracle, reply: LeavePending},
+      ])
+
+      // A reorg on the sibling drops every chain's queries in flight. The
+      // victim's own progress is untouched.
+      let dropped = victim.pendingItemsQueries->Array.copy
+      sibling.setAutoHeight(1001)
+      let reorgsBefore = sibling.reorgCallCount()
+      await sibling.expectItemsQueries([
+        {
+          fromBlock: 1001,
+          reply: Respond({
+            items: [],
+            latestFetchedBlockNumber: 1001,
+            prevRangeLastBlock: {blockNumber: 1000, blockHash: "0x1000a"},
+          }),
+        },
+      ])
+      await Scenario.waitUntil(
+        () => sibling.reorgCallCount() > reorgsBefore,
+        ~message="the sibling's reorg to be detected",
+      )
+      await indexer.getRollbackReadyPromise()
+
+      victim.setAutoHeight(1002)
+      await victim.expectItemsQueries([
+        {
+          fromBlock: 851,
+          where: query => query->byOracle && !(dropped->Array.includes(query)),
+          reply: Respond({items: [], latestFetchedBlockNumber: 1002}),
+        },
+        {where: query => dropped->Array.includes(query), reply: LeavePending},
+      ])
+      await indexer.waitUntilIdle()
+
+      t.expect(
+        await victimProgress(indexer),
+        ~message="the victim chain gets past block 850, where the retired partitions stopped",
+      ).toEqual(Some("1002"))
     },
   )
 })
