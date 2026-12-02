@@ -51,6 +51,10 @@ let logs = [
 
 let rpcHeight = ref(firstHead)
 
+// Whether the minter's own read of block 301, once the folded block is read
+// per contract, is answered by a node that doesn't have the block yet.
+let minterReadLags = ref(false)
+
 // Every eth_getLogs the provider was asked, as `from-to events addresses
 // outcome`, or `block N ...` for a head block asked again by hash.
 let getLogsCalls: array<string> = []
@@ -106,6 +110,15 @@ let _ = RpcE2eChain.serveDuringSuite(() =>
         ->JSON.Decode.object
         ->Option.getOrThrow
       let matched = logs->Array.filter(log => ServedEvmChain.rpcFilterMatches(filter, log))
+      let laggingRead =
+        minterReadLags.contents &&
+        filter->Dict.get("fromBlock")->Option.map(ServedEvmChain.quantity) === Some(301) &&
+        filter->Dict.get("toBlock")->Option.map(ServedEvmChain.quantity) === Some(301) &&
+        (filter->ServedEvmChain.logFilter).address == [minter]
+      if laggingRead {
+        minterReadLags := false
+      }
+      let matched = laggingRead ? [] : matched
       let capped = matched->Array.length > resultCap
       // A served block's hash is its number.
       let blocks = switch filter->Dict.get("blockHash") {
@@ -272,6 +285,42 @@ describe("An RPC source at the head", () => {
               lastBlock("Burn"),
             ]->ServedEvmChain.sorted,
           ))
+        },
+      )
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/pull/1907#discussion_r4768909839
+  Async.it(
+    "asks a contract's read again by hash when a lagging node answered it after the folded block was split",
+    async t => {
+      getLogsCalls->Utils.Array.clearInPlace
+      rpcHeight := firstHead
+      minterReadLags := true
+      await scenario->Scenario.run(
+        ~yamlSources=true,
+        // A real RPC source against a local server: its requests resolve on real I/O.
+        ~virtualTime=false,
+        async (~indexer, ~source as _) => {
+          await indexer->waitForRouted(ServedEvmChain.routed(~chainId=1, ~blockNumber=290, "Burn"))
+          await indexer.waitUntilReady()
+          getLogsCalls->Utils.Array.clearInPlace
+
+          rpcHeight := nextHead
+          await indexer->waitForRouted(
+            ServedEvmChain.routed(~chainId=1, ~blockNumber=nextHead, ~logIndex=1, "Burn"),
+          )
+          let rechecks = getLogsCalls->Array.filter(call => call->String.startsWith("block 301 "))
+
+          t.expect(
+            (
+              rechecks,
+              (await indexer->ServedEvmChain.readRouted)->Array.includes(
+                ServedEvmChain.routed(~chainId=1, ~blockNumber=301, ~logIndex=1, "Mint"),
+              ),
+            ),
+            ~message="the minter's own read of 301 came back empty from a lagging node while the pool's and the burner's held logs, so 301 is asked again by hash for the minter alone, and its Mint is indexed",
+          ).toEqual((["block 301 Mint minter ok"], true))
         },
       )
     },

@@ -3,6 +3,8 @@
 //! step: everything here stays in the provider's own terms, `blockHash`
 //! included.
 
+use std::borrow::Cow;
+
 use serde_json::{json, Value};
 
 use super::classify::is_result_cap_message;
@@ -12,6 +14,19 @@ use crate::chain_buffer::selection::evm::{
     AddressFreeOrigin, BuiltLogSelection, Emitters, SelectionByAddress,
 };
 use crate::logger::{BoundLogger, Level};
+
+/// What one `eth_getLogs` asked for and the logs it got. A load-balanced
+/// provider serves each request from its own node, so the head checks judge
+/// every answer on its own: one request's logs say nothing of a block's logs
+/// another request left out.
+pub(super) struct LogsAnswer<'a> {
+    pub(super) selection: Cow<'a, BuiltLogSelection>,
+    pub(super) logs: Vec<RawLog>,
+}
+
+pub(super) fn answered_logs(answers: Vec<LogsAnswer<'_>>) -> Vec<RawLog> {
+    answers.into_iter().flat_map(|answer| answer.logs).collect()
+}
 
 /// The blocks one `eth_getLogs` asks about.
 #[derive(Clone, Copy, Debug)]
@@ -103,22 +118,27 @@ fn is_answer_too_large(error: &RpcError) -> bool {
 
 /// Every request is awaited even once one has failed, so each is made and
 /// billed; the first failure then decides.
-async fn request_all(
+async fn request_all<'a>(
     client: &JsonRpcClient,
     blocks: LogBlocks<'_>,
-    selections: &[BuiltLogSelection],
-) -> Result<Vec<RawLog>, RpcError> {
+    selections: Vec<Cow<'a, BuiltLogSelection>>,
+) -> Result<Vec<LogsAnswer<'a>>, RpcError> {
     let results = futures_util::future::join_all(
         selections
             .iter()
             .map(|selection| request(client, blocks, selection)),
     )
     .await;
-    let mut logs = Vec::new();
-    for result in results {
-        logs.extend(result?);
-    }
-    Ok(logs)
+    selections
+        .into_iter()
+        .zip(results)
+        .map(|(selection, logs)| {
+            Ok(LogsAnswer {
+                selection,
+                logs: logs?,
+            })
+        })
+        .collect()
 }
 
 async fn request(
@@ -141,15 +161,20 @@ async fn request(
 /// way `by_address` rebuilds it, a folded one as its parts. A wider range goes
 /// back to the caller, whose retry shrinks it first. Nothing is remembered:
 /// the next range is asked the same way again.
-pub(super) async fn request_selection_logs(
+pub(super) async fn request_selection_logs<'a>(
     client: &JsonRpcClient,
     logger: &BoundLogger,
     blocks: LogBlocks<'_>,
-    selection: &BuiltLogSelection,
+    selection: &'a BuiltLogSelection,
     by_address: impl FnOnce(&AddressFreeOrigin) -> anyhow::Result<SelectionByAddress>,
-) -> Result<Vec<RawLog>, RpcError> {
+) -> Result<Vec<LogsAnswer<'a>>, RpcError> {
     let error = match request(client, blocks, selection).await {
-        Ok(logs) => return Ok(logs),
+        Ok(logs) => {
+            return Ok(vec![LogsAnswer {
+                selection: Cow::Borrowed(selection),
+                logs,
+            }])
+        }
         Err(error) => error,
     };
     let (from_block, to_block) = blocks.bounds();
@@ -159,7 +184,8 @@ pub(super) async fn request_selection_logs(
     let origin = match &selection.emitters {
         Emitters::Any(origin) if !origin.client_filtered_registrations.is_empty() => origin,
         Emitters::Folded { parts, .. } => {
-            let logs = request_all(client, blocks, parts).await?;
+            let answers =
+                request_all(client, blocks, parts.iter().map(Cow::Borrowed).collect()).await?;
             logger.log(
                 Level::TRACE,
                 "The RPC provider couldn't answer the contracts' logs in one query, so the block was read again one query per contract.",
@@ -169,7 +195,7 @@ pub(super) async fn request_selection_logs(
                     "reason": error.to_string(),
                 }),
             );
-            return Ok(logs);
+            return Ok(answers);
         }
         Emitters::Any(_) | Emitters::Listed(_) => return Err(error),
     };
@@ -178,10 +204,23 @@ pub(super) async fn request_selection_logs(
         address_free,
         by_address,
     } = by_address(origin).map_err(RpcError::Other)?;
+    let requests = address_free.len() + by_address.len();
     // The topic-only part first: when it is what's too large, no address
     // request is spent on a read that fails anyway.
-    let mut logs = request_all(client, blocks, &address_free).await?;
-    logs.extend(request_all(client, blocks, &by_address).await?);
+    let mut answers = request_all(
+        client,
+        blocks,
+        address_free.into_iter().map(Cow::Owned).collect(),
+    )
+    .await?;
+    answers.extend(
+        request_all(
+            client,
+            blocks,
+            by_address.into_iter().map(Cow::Owned).collect(),
+        )
+        .await?,
+    );
     logger.log(
         Level::TRACE,
         "The RPC provider couldn't answer an address-free query, so its range was read again by the contracts' registered addresses.",
@@ -189,11 +228,11 @@ pub(super) async fn request_selection_logs(
             "fromBlock": from_block,
             "toBlock": to_block,
             "contractNames": contract_names,
-            "requests": address_free.len() + by_address.len(),
+            "requests": requests,
             "reason": error.to_string(),
         }),
     );
-    Ok(logs)
+    Ok(answers)
 }
 
 #[cfg(test)]

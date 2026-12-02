@@ -684,11 +684,11 @@ impl EvmRpcClient {
             ),
         )
         .await;
-        let mut logs = logs.map_err(PageError::Logs)?;
+        let mut answers = logs.map_err(PageError::Logs)?;
         let headers = headers?;
-        self.recheck_head_blocks(query, &checked_blocks, &headers, &mut logs)
+        self.recheck_head_blocks(query, &checked_blocks, &headers, &mut answers)
             .await?;
-        let matched = Self::match_logs(logs.into_iter().flatten().collect(), self.evm.clone())
+        let matched = Self::match_logs(logs::answered_logs(answers), self.evm.clone())
             .await
             .map_err(PageError::Logs)?;
 
@@ -857,14 +857,14 @@ impl EvmRpcClient {
         }
     }
 
-    /// Reads `selection` over `blocks`, falling back to its addresses where
-    /// one address-free block is too large for the provider.
-    async fn request_logs(
+    /// Reads `selection` over `blocks`, in smaller requests where one block is
+    /// too large for the provider, one answer per request.
+    async fn request_logs<'s>(
         &self,
         query: &PageQuery<'_>,
         blocks: logs::LogBlocks<'_>,
-        selection: &BuiltLogSelection,
-    ) -> Result<Vec<RawLog>, RpcError> {
+        selection: &'s BuiltLogSelection,
+    ) -> Result<Vec<logs::LogsAnswer<'s>>, RpcError> {
         logs::request_selection_logs(&self.inner, &self.logger, blocks, selection, |origin| {
             self.evm
                 .selection
@@ -877,40 +877,42 @@ impl EvmRpcClient {
         .await
     }
 
-    /// Reads every selection concurrently, each selection's logs kept apart in
-    /// the order of `query.selections`. Every selection is awaited even once
-    /// one has failed, so each request is made and billed; the first failure
-    /// then decides the page.
-    async fn fetch_selection_logs(
+    /// Reads every selection concurrently, every request's answer kept apart.
+    /// Every selection is awaited even once one has failed, so each request is
+    /// made and billed; the first failure then decides the page.
+    async fn fetch_selection_logs<'q>(
         &self,
-        query: &PageQuery<'_>,
-    ) -> Result<Vec<Vec<RawLog>>, RpcError> {
+        query: &PageQuery<'q>,
+    ) -> Result<Vec<logs::LogsAnswer<'q>>, RpcError> {
         let blocks = logs::LogBlocks::Range {
             from_block: query.from_block,
             to_block: query.to_block,
         };
-        futures_util::future::join_all(
+        let results = futures_util::future::join_all(
             query
                 .selections
                 .iter()
                 .map(|selection| self.request_logs(query, blocks, selection)),
         )
-        .await
-        .into_iter()
-        .collect()
+        .await;
+        let mut answers = Vec::new();
+        for result in results {
+            answers.extend(result?);
+        }
+        Ok(answers)
     }
 
-    /// Asks again, by hash, for every checked block a selection's answer held
-    /// none of its logs for while the block's header can't rule them out, and
-    /// adds what comes back to that selection's logs. A node that doesn't have
-    /// the block yet must refuse a hash it doesn't know, so a refusal is the
-    /// node being behind it, which the source manager retries and fails over.
+    /// Asks again, by hash, for every checked block an answer held none of its
+    /// logs for while the block's header can't rule them out, and adds what
+    /// comes back to that answer's logs. A node that doesn't have the block yet
+    /// must refuse a hash it doesn't know, so a refusal is the node being
+    /// behind it, which the source manager retries and fails over.
     async fn recheck_head_blocks(
         &self,
         query: &PageQuery<'_>,
         checked_blocks: &[u64],
         headers: &HashMap<u64, Arc<serde_json::Value>>,
-        logs: &mut [Vec<RawLog>],
+        answers: &mut [logs::LogsAnswer<'_>],
     ) -> Result<(), EnrichError> {
         if checked_blocks.is_empty() {
             return Ok(());
@@ -919,13 +921,12 @@ impl EvmRpcClient {
             .iter()
             .map(|(&block, header)| (block, head_checks::CheckedHeader::read(header)))
             .collect();
-        let rechecks: Vec<(usize, u64, head_checks::RecheckReason)> = query
-            .selections
+        let rechecks: Vec<(usize, u64, head_checks::RecheckReason)> = answers
             .iter()
-            .zip(logs.iter())
             .enumerate()
-            .flat_map(|(index, (selection, selection_logs))| {
-                let answered: HashSet<u64> = selection_logs
+            .flat_map(|(index, answer)| {
+                let answered: HashSet<u64> = answer
+                    .logs
                     .iter()
                     .filter_map(|log| parse_hex_u64(&log.block_number).ok())
                     .collect();
@@ -933,13 +934,14 @@ impl EvmRpcClient {
                     checked_blocks,
                     &answered,
                     &checked_headers,
-                    selection,
+                    &answer.selection,
                 )
                 .into_iter()
                 .map(move |(block, reason)| (index, block, reason))
             })
             .collect();
 
+        let answered: &[logs::LogsAnswer<'_>] = answers;
         let results =
             futures_util::future::join_all(rechecks.iter().map(|&(index, block, reason)| {
                 let hash = checked_headers
@@ -952,7 +954,7 @@ impl EvmRpcClient {
                         ))
                     })?;
                     let found = self
-                        .recheck_block(query, &query.selections[index], block, hash)
+                        .recheck_block(query, &answered[index].selection, block, hash)
                         .await?;
                     self.logger.log(
                         Level::TRACE,
@@ -968,7 +970,7 @@ impl EvmRpcClient {
             }))
             .await;
         for (index, found) in enrich::collect_worst(results)? {
-            logs[index].extend(found);
+            answers[index].logs.extend(found);
         }
         Ok(())
     }
@@ -997,7 +999,7 @@ impl EvmRpcClient {
         let refusal = match self.request_logs(query, by_hash, selection).await {
             Ok(found) => {
                 self.answered_block_hash_read.store(true, Ordering::Relaxed);
-                return Ok(found);
+                return Ok(logs::answered_logs(found));
             }
             Err(RpcError::JsonRpc { code, message })
                 if is_unsupported_request(code, &message)
@@ -1028,6 +1030,7 @@ impl EvmRpcClient {
             selection,
         )
         .await
+        .map(logs::answered_logs)
         .map_err(|error| EnrichError::Rpc(Arc::new(error)))
     }
 
