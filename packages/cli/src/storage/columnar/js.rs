@@ -124,13 +124,21 @@ pub(crate) fn lend_for_reading<'env>(
     expose(env, arena).inspect_err(|_| arena.finish_lending())
 }
 
+/// What a staged batch holds, for sizing the next batch like it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum StagedLayout {
+    /// An entity's changes, by its index in the schema.
+    Changes(u32),
+    RawEvents,
+    EffectCache,
+}
+
 /// A batch lent to JavaScript to fill, and the names its columns are sealed
 /// under.
 pub(crate) struct Staged {
     pub names: Vec<String>,
     pub arena: Arena,
-    /// Which layout the batch is, so its widths size the next one like it.
-    pub layout: String,
+    pub layout: StagedLayout,
 }
 
 /// The batches lent out, by handle, from `begin` until a store takes them to
@@ -139,7 +147,7 @@ pub(crate) struct Staged {
 pub(crate) struct Stages {
     batches: Mutex<HashMap<u32, Staged>>,
     /// By layout, the row widths its last committed batch sealed with.
-    widths: Mutex<HashMap<String, RowWidths>>,
+    widths: Mutex<HashMap<StagedLayout, RowWidths>>,
 }
 
 impl Stages {
@@ -152,7 +160,7 @@ impl Stages {
         rows: u32,
         kinds: &[ColumnKind],
         names: Vec<String>,
-        layout: String,
+        layout: StagedLayout,
     ) -> napi::Result<Object<'env>> {
         let widths = self
             .widths
@@ -207,7 +215,7 @@ impl Stages {
         self.widths
             .lock()
             .unwrap()
-            .insert(staged.layout.clone(), staged.arena.row_widths());
+            .insert(staged.layout, staged.arena.row_widths());
         Ok(())
     }
 
@@ -288,7 +296,7 @@ mod tests {
             Staged {
                 names: vec![],
                 arena,
-                layout: String::new(),
+                layout: StagedLayout::RawEvents,
             },
         );
         let refused = stages

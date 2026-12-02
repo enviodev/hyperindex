@@ -279,7 +279,7 @@ pub(crate) fn unnest_params(sources: &[Source], rows: &[usize]) -> Result<Vec<Pa
         .map(|source| {
             let mut literal = BytesMut::new();
             UnnestArray { source, rows }.render(&mut literal)?;
-            Ok(Param::Text(String::from_utf8(literal.to_vec())?))
+            Ok(Param::Text(String::from_utf8(Vec::from(literal))?))
         })
         .collect()
 }

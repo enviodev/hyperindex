@@ -114,14 +114,15 @@ fn sized<T: Clone + Default>(len: usize) -> Vec<T> {
 /// filled without a single reallocation.
 const VARIABLE_GUESS_PER_ROW: usize = 64;
 
+/// Small batches would otherwise start with a capacity that every row grows.
+const MIN_VARIABLE_CAPACITY: usize = 1024;
+
 /// How many bytes a row of each column took, as a sealed batch held them: zero
 /// for a fixed-width column. The next batch of the same layout reserves this
 /// much and a quarter more, rather than growing from a guess while JavaScript
 /// waits on every copy.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RowWidths(Vec<usize>);
-/// Small batches would otherwise start with a capacity that every row grows.
-const MIN_VARIABLE_CAPACITY: usize = 1024;
 
 /// Where a row of a variable or list column ends, as the `Uint32Array`
 /// JavaScript reads the offsets through.

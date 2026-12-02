@@ -24,6 +24,7 @@ use crate::js_number::{count_to_js, exact_integer};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::storage::clickhouse;
 use crate::storage::clickhouse::client::{Connection, Tuning};
+use crate::storage::columnar::js::StagedLayout;
 use crate::storage::columnar::{self, Arena, ColumnKind};
 use crate::storage::postgres;
 use crate::storage::postgres::client::{self, PgConnectionOptions, SslSetting};
@@ -466,15 +467,8 @@ impl JsStorage {
         entity: u32,
         rows: u32,
     ) -> napi::Result<Object<'env>> {
-        let entity = self.inner.schema.entity(entity).map_err(to_napi)?;
-        let (names, kinds) = changes::layout(entity);
-        self.begin(
-            env,
-            rows,
-            &kinds,
-            names,
-            format!("changes of {}", entity.name),
-        )
+        let (names, kinds) = changes::layout(self.inner.schema.entity(entity).map_err(to_napi)?);
+        self.begin(env, rows, &kinds, names, StagedLayout::Changes(entity))
     }
 
     #[napi]
@@ -485,14 +479,14 @@ impl JsStorage {
         rows: u32,
     ) -> napi::Result<Object<'env>> {
         let (fields, layout) = match table {
-            StagedTable::RawEvents => (raw_event_fields(), "raw events"),
-            StagedTable::EffectCache => (effect_cache_fields(), "effect cache"),
+            StagedTable::RawEvents => (raw_event_fields(), StagedLayout::RawEvents),
+            StagedTable::EffectCache => (effect_cache_fields(), StagedLayout::EffectCache),
         };
         let (names, kinds): (Vec<String>, Vec<ColumnKind>) = fields
             .iter()
             .map(|field| (field.name.clone(), field.encoding().kind()))
             .unzip();
-        self.begin(env, rows, &kinds, names, layout.to_string())
+        self.begin(env, rows, &kinds, names, layout)
     }
 
     #[napi]
@@ -938,7 +932,7 @@ impl JsStorage {
         rows: u32,
         kinds: &[ColumnKind],
         names: Vec<String>,
-        layout: String,
+        layout: StagedLayout,
     ) -> napi::Result<Object<'env>> {
         let handle = self.next_handle.fetch_add(1, Ordering::Relaxed);
         self.staged.begin(env, handle, rows, kinds, names, layout)
