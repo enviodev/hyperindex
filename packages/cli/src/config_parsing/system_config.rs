@@ -5,7 +5,6 @@ use super::{
         GqlScalar, GraphQLEnum, Schema, MAX_PG_IDENTIFIER_LENGTH, RESERVED_CHAIN_ID_FIELD_NAMES,
     },
     env_interpolation::interpolate_config_variables,
-    field_types::Primitive as PGPrimitive,
     human_config::{
         self,
         evm::{
@@ -16,6 +15,7 @@ use super::{
         svm, BytesType, HumanConfig,
     },
     hypersync_endpoints,
+    numeric::Precision,
     validation::{self, validate_names_valid_rescript},
 };
 use crate::address_store::normalize_evm_address;
@@ -531,58 +531,6 @@ pub(crate) fn validate_relationship_storage(
     ))
 }
 
-/// Postgres refuses a NUMERIC column whose precision is outside 1 to 1000 or
-/// whose scale is past 1000, but only when it creates the table, with an error
-/// that names neither entity nor field. ClickHouse stores any precision, a
-/// larger one as a String, so only entities in Postgres are held to this.
-pub(crate) fn validate_postgres_numeric_bounds(
-    storage: &Storage,
-    schema: &Schema,
-) -> anyhow::Result<()> {
-    const MAX: u32 = 1000;
-    let mut invalid: Vec<String> = Vec::new();
-    for entity in schema.entities_by_name() {
-        if !is_stored_in_postgres(entity, storage) {
-            continue;
-        }
-        for field in &entity.fields {
-            // The column's type, not the field's scalar: a reference stores the
-            // referenced entity's id, which may sit in ClickHouse only.
-            let Some(column) = field.get_postgres_field(schema, entity)? else {
-                continue;
-            };
-            let (precision, scale) = match column.field_type {
-                PGPrimitive::BigInt {
-                    precision: Some(precision),
-                } => (precision, None),
-                PGPrimitive::BigDecimal(Some((precision, scale))) => (precision, Some(scale)),
-                _ => continue,
-            };
-            let at = format!("`{}`.`{}`", entity.name, field.name);
-            if !(1..=MAX).contains(&precision) {
-                invalid.push(format!(
-                    "  - {at} has precision {precision}, and postgres takes 1 to {MAX}."
-                ));
-            }
-            if let Some(scale) = scale.filter(|scale| *scale > MAX) {
-                invalid.push(format!(
-                    "  - {at} has scale {scale}, and postgres takes 0 to {MAX}."
-                ));
-            }
-        }
-    }
-    if invalid.is_empty() {
-        return Ok(());
-    }
-    let listed = invalid.join("\n");
-    Err(anyhow!(
-        "Schema validation failed:\n\nNumeric fields postgres can't hold:\n{listed}\n\nFixes:\n  \
-         - Set the precision from 1 to {MAX} and the scale from 0 to {MAX}, or\n  - Store the \
-         entity in clickhouse only, with @storage(clickhouse: true), which keeps a larger value \
-         as a String."
-    ))
-}
-
 /// Resolved column names can break table creation in ways schema.graphql
 /// validation can't see: distinct fields may collide on the same column
 /// (`tokenId` and an entity reference `token` both become `token_id`), shadow
@@ -737,9 +685,11 @@ pub(crate) fn validate_clickhouse_sorting_key_scalars(
 ) -> anyhow::Result<()> {
     let clickhouse_default = storage.clickhouse.is_some_and(|b| b.entity_default);
     let stored_as_string = |scalar: &GqlScalar| match scalar {
-        GqlScalar::BigInt(precision) => ch_type::stored_as_string(*precision, 0),
+        GqlScalar::BigInt(precision) => ch_type::stored_as_string(precision.map(Precision::get), 0),
         GqlScalar::BigDecimal(config) => match config {
-            Some((precision, scale)) => ch_type::stored_as_string(Some(*precision), *scale),
+            Some((precision, scale)) => {
+                ch_type::stored_as_string(Some(precision.get()), scale.get())
+            }
             None => true,
         },
         _ => false,
@@ -1032,7 +982,6 @@ impl SystemConfig {
         let storage = Storage::resolve(base_config.storage.as_ref())?;
         validate_entity_storage(&storage, &schema)?;
         validate_relationship_storage(&storage, &schema)?;
-        validate_postgres_numeric_bounds(&storage, &schema)?;
         validate_cross_chain_directives(default_scope, &schema)?;
         validate_chain_id_field_names(&schema, default_scope)?;
         validate_cross_chain_relationships(&schema, default_scope)?;

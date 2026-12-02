@@ -1,3 +1,4 @@
+use super::numeric::Precision;
 use super::{
     entity_parsing, field_types,
     human_config::{self, evm::For, svm::AccountSlot, ColumnNameFormat},
@@ -791,12 +792,16 @@ impl SystemConfig {
                                 Primitive::String => ("string".into(), None, None, None, None),
                                 Primitive::Bytes => ("bytes".into(), None, None, None, None),
                                 Primitive::Int32 => ("int".into(), None, None, None, None),
-                                Primitive::BigInt { precision } => {
-                                    ("bigint".into(), None, None, *precision, None)
-                                }
+                                Primitive::BigInt { precision } => (
+                                    "bigint".into(),
+                                    None,
+                                    None,
+                                    precision.map(Precision::get),
+                                    None,
+                                ),
                                 Primitive::BigDecimal(config) => {
                                     let (p, s) = match config {
-                                        Some((p, s)) => (Some(*p), Some(*s)),
+                                        Some((p, s)) => (Some(p.get()), Some(s.get())),
                                         None => (None, None),
                                     };
                                     ("bigdecimal".into(), None, None, p, s)

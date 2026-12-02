@@ -496,15 +496,16 @@ chains:
     })
   })
 
-  it("keeps a precision postgres can't hold on an entity stored only in clickhouse", t => {
-    let {config} = InternalTestIndexer.fromUserApi(
+  it("rejects a precision outside 1 to 1000 on an entity stored only in clickhouse", t => {
+    expectParseError(
+      t,
       ~schema=`
 type Transfer @storage(clickhouse: true) {
   id: ID!
   amount: BigInt! @config(precision: 2000)
 }
 `,
-      ~configYaml=`
+      `
 name: clickhouse-only-precision
 storage:
   postgres:
@@ -515,9 +516,8 @@ chains:
   - id: 1
     start_block: 0
 `,
+      "schema.graphql:4:3: Failed parsing field amount on entity Transfer: `@config` precision must be an integer from 1 to 1000, got 2000",
     )
-    let transfer = config.userEntitiesByName->Dict.getUnsafe("Transfer")
-    t.expect(transfer.storage).toEqual({Internal.postgres: false, clickhouse: true})
   })
 
   it("rejects a skipping index granularity past what a JavaScript int32 holds", t => {
@@ -2022,7 +2022,7 @@ type Token {
   value: BigInt @config(precision: 4294967306)
 }
 `,
-      "schema.graphql:4:3: Failed parsing field value on entity Token: Parsing precision.digits directive on BigInt field with field name value: Value must be an integer from 0 to 2147483647, got 4294967306",
+      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer from 1 to 1000, got 4294967306",
     ),
     (
       "rejects a BigInt precision past what a JavaScript int32 holds",
@@ -2032,7 +2032,7 @@ type Token {
   value: BigInt @config(precision: 2147483648)
 }
 `,
-      "schema.graphql:4:3: Failed parsing field value on entity Token: Parsing precision.digits directive on BigInt field with field name value: Value must be an integer from 0 to 2147483647, got 2147483648",
+      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer from 1 to 1000, got 2147483648",
     ),
     (
       "rejects non-boolean storage arguments",
@@ -2333,13 +2333,11 @@ chains:
       "Schema validation failed:\n\n@derivedFrom relationships between entities that don't share the postgres storage:\n  - \`Trader\`.\`orders\` derives from \`Order\`, which is not stored in postgres.\n\nFixes:\n  - Add postgres to the @storage directive of the referenced entities, or\n  - Remove the @derivedFrom fields listed above.",
     ),
     (
-      "rejects a precision or scale postgres can't hold",
+      "rejects a BigInt precision past 1000",
       `
 type Token {
   id: ID!
-  supply: BigInt! @config(precision: 2000)
-  price: BigDecimal! @config(precision: 0, scale: 0)
-  rate: BigDecimal! @config(precision: 10, scale: 1001)
+  value: BigInt! @config(precision: 1001)
 }
 `,
       `
@@ -2348,33 +2346,39 @@ chains:
   - id: 1
     start_block: 0
 `,
-      "Schema validation failed:\n\nNumeric fields postgres can't hold:\n  - \`Token\`.\`supply\` has precision 2000, and postgres takes 1 to 1000.\n  - \`Token\`.\`price\` has precision 0, and postgres takes 1 to 1000.\n  - \`Token\`.\`rate\` has scale 1001, and postgres takes 0 to 1000.\n\nFixes:\n  - Set the precision from 1 to 1000 and the scale from 0 to 1000, or\n  - Store the entity in clickhouse only, with @storage(clickhouse: true), which keeps a larger value as a String.",
+      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer from 1 to 1000, got 1001",
     ),
     (
-      "rejects a reference whose column takes an id postgres can't hold",
+      "rejects a BigDecimal precision of 0",
       `
-type Holder @storage(postgres: true) {
+type Token {
   id: ID!
-  token: Token!
-}
-
-type Token @storage(clickhouse: {orderBy: ["name"]}) {
-  id: BigInt! @config(precision: 2000)
-  name: String!
+  value: BigDecimal! @config(precision: 0, scale: 0)
 }
 `,
       `
-name: postgres-reference-precision
-storage:
-  postgres:
-    default: true
-  clickhouse:
-    default: true
+name: postgres-precision
 chains:
   - id: 1
     start_block: 0
 `,
-      "Schema validation failed:\n\nNumeric fields postgres can't hold:\n  - \`Holder\`.\`token\` has precision 2000, and postgres takes 1 to 1000.\n\nFixes:\n  - Set the precision from 1 to 1000 and the scale from 0 to 1000, or\n  - Store the entity in clickhouse only, with @storage(clickhouse: true), which keeps a larger value as a String.",
+      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer from 1 to 1000, got 0",
+    ),
+    (
+      "rejects a BigDecimal scale past 1000",
+      `
+type Token {
+  id: ID!
+  value: BigDecimal! @config(precision: 10, scale: 1001)
+}
+`,
+      `
+name: postgres-precision
+chains:
+  - id: 1
+    start_block: 0
+`,
+      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` scale must be an integer from 0 to 1000, got 1001",
     ),
   ]->Array.forEach(((name, schema, yaml, message)) => {
     it(name, t => expectParseError(t, ~schema, yaml, message))
