@@ -2,6 +2,8 @@
 //! ReScript. Registrations cross as the plain records fetch state reads, and
 //! queries come back naming them by index for the binding to resolve.
 
+use std::sync::{Arc, Mutex, MutexGuard};
+
 use napi::bindgen_prelude::{Buffer, Function};
 use napi_derive::napi;
 
@@ -219,9 +221,17 @@ pub struct FetchStateClientFilterPolicy {
     pub all_dynamic_contracts: bool,
 }
 
+/// Shared with the chain's fetch loop in Rust, which plans and records queries
+/// on the same state ReScript registers contracts and rolls back on.
 #[napi(js_name = "FetchState")]
 pub struct FetchStateHandle {
-    state: FetchState,
+    pub(crate) state: Arc<Mutex<FetchState>>,
+}
+
+impl FetchStateHandle {
+    fn state(&self) -> MutexGuard<'_, FetchState> {
+        self.state.lock().unwrap()
+    }
 }
 
 #[napi]
@@ -295,58 +305,60 @@ impl FetchStateHandle {
         let state = with_notices(&on_notice, |on_notice| {
             FetchState::make(params, address_store, address_rows, on_notice)
         })?;
-        Ok(Self { state })
+        Ok(Self {
+            state: Arc::new(Mutex::new(state)),
+        })
     }
 
     /// A copy that later changes to this one don't reach.
     #[napi]
     pub fn snapshot(&self) -> Self {
         Self {
-            state: self.state.clone(),
+            state: Arc::new(Mutex::new(self.state().clone())),
         }
     }
 
     #[napi(getter)]
     pub fn known_height(&self) -> i64 {
-        self.state.known_height
+        self.state().known_height
     }
 
     #[napi(getter)]
     pub fn block_lag(&self) -> i64 {
-        self.state.block_lag
+        self.state().block_lag
     }
 
     #[napi(getter)]
     pub fn start_block(&self) -> i64 {
-        self.state.start_block
+        self.state().start_block
     }
 
     #[napi(getter)]
     pub fn end_block(&self) -> Option<i64> {
-        self.state.end_block
+        self.state().end_block
     }
 
     #[napi(getter)]
     pub fn first_event_block(&self) -> Option<i64> {
-        self.state.first_event_block
+        self.state().first_event_block
     }
 
     #[napi(getter)]
     pub fn contract_register_backlog(&self) -> Vec<i64> {
-        self.state.contract_register_backlog.clone()
+        self.state().contract_register_backlog.clone()
     }
 
     #[napi(getter)]
     pub fn client_filter_policy(&self) -> FetchStateClientFilterPolicy {
         FetchStateClientFilterPolicy {
-            address_threshold: self.state.client_filter_policy.address_threshold,
-            all_dynamic_contracts: self.state.client_filter_policy.all_dynamic_contracts,
+            address_threshold: self.state().client_filter_policy.address_threshold,
+            all_dynamic_contracts: self.state().client_filter_policy.all_dynamic_contracts,
         }
     }
 
     #[napi(getter)]
     pub fn dynamic_contracts(&self) -> Vec<String> {
-        self.state
+        self.state()
             .optimized_partitions
             .dynamic_contracts
             .iter()
@@ -355,73 +367,70 @@ impl FetchStateHandle {
     }
 
     #[napi]
-    pub fn set_end_block(&mut self, end_block: Option<i64>) {
-        self.state.end_block = end_block;
+    pub fn set_end_block(&self, end_block: Option<i64>) {
+        self.state().end_block = end_block;
     }
 
     #[napi]
-    pub fn set_first_event_block(&mut self, first_event_block: Option<i64>) {
-        self.state.first_event_block = first_event_block;
+    pub fn set_first_event_block(&self, first_event_block: Option<i64>) {
+        self.state().first_event_block = first_event_block;
     }
 
     #[napi]
-    pub fn set_block_lag(&mut self, block_lag: i64) {
-        self.state.block_lag = block_lag;
+    pub fn set_block_lag(&self, block_lag: i64) {
+        self.state().block_lag = block_lag;
     }
 
     #[napi]
     pub fn buffer_block_number(&self) -> i64 {
-        self.state.buffer_block_number()
+        self.state().buffer_block_number()
     }
 
     #[napi]
     pub fn highest_fetched_block(&self) -> i64 {
-        self.state.highest_fetched_block()
+        self.state().highest_fetched_block()
     }
 
     #[napi]
     pub fn buffer_ready_count(&self, buffer: &ChainBuffer, processing_block_number: i64) -> i64 {
-        self.state
+        self.state()
             .buffer_ready_count(buffer, processing_block_number)
     }
 
     #[napi]
     pub fn has_ready_item(&self, buffer: &ChainBuffer, processing_block_number: i64) -> bool {
-        self.state.has_ready_item(buffer, processing_block_number)
+        self.state().has_ready_item(buffer, processing_block_number)
     }
 
     #[napi]
     pub fn register_dynamic_contracts(
-        &mut self,
+        &self,
         address_store: &AddressStore,
         claim_ceiling: Option<i64>,
         registrations: Vec<AddressRegistration>,
         on_notice: OnNotice<'_>,
     ) -> napi::Result<()> {
-        let state = &mut self.state;
+        let mut state = self.state();
         with_notices(&on_notice, |on_notice| {
             state.register_dynamic_contracts(address_store, on_notice, claim_ceiling, registrations)
         })
     }
 
     #[napi]
-    pub fn switch_dynamic_contracts_to_client_side_filtering(
-        &mut self,
-        address_store: &AddressStore,
-    ) {
-        self.state
+    pub fn switch_dynamic_contracts_to_client_side_filtering(&self, address_store: &AddressStore) {
+        self.state()
             .switch_dynamic_contracts_to_client_side_filtering(address_store);
     }
 
     #[napi]
     pub fn handle_query_result(
-        &mut self,
+        &self,
         query: &FetchStateQuery,
         latest_fetched_block: i64,
         items_count: i64,
         registering_block_numbers: Vec<i64>,
     ) -> napi::Result<()> {
-        self.state
+        self.state()
             .handle_query_result(
                 &query.query,
                 latest_fetched_block,
@@ -432,14 +441,14 @@ impl FetchStateHandle {
     }
 
     #[napi]
-    pub fn pop_contract_register_backlog(&mut self, blocks: Vec<i64>) {
-        self.state.pop_contract_register_backlog(&blocks);
+    pub fn pop_contract_register_backlog(&self, blocks: Vec<i64>) {
+        self.state().pop_contract_register_backlog(&blocks);
     }
 
     #[napi]
-    pub fn start_fetching_queries(&mut self, queries: Vec<&FetchStateQuery>) -> napi::Result<()> {
+    pub fn start_fetching_queries(&self, queries: Vec<&FetchStateQuery>) -> napi::Result<()> {
         let queries: Vec<Query> = queries.into_iter().map(|q| q.query.clone()).collect();
-        self.state
+        self.state()
             .start_fetching_queries(&queries)
             .map_err(napi::Error::from_reason)
     }
@@ -452,7 +461,7 @@ impl FetchStateHandle {
         chain_target_items: f64,
         chain_density: Option<f64>,
     ) -> FetchStateNextQuery {
-        let (kind, queries) = match self.state.get_next_query(
+        let (kind, queries) = match self.state().get_next_query(
             processing_block_number,
             chain_target_block,
             chain_target_items,
@@ -473,39 +482,39 @@ impl FetchStateHandle {
 
     #[napi]
     pub fn partitions_count(&self) -> u32 {
-        self.state.partitions_count() as u32
+        self.state().partitions_count() as u32
     }
 
     #[napi]
     pub fn rollback(
-        &mut self,
+        &self,
         rolled_back_address_store: &AddressStore,
         target_block_number: i64,
     ) -> napi::Result<Vec<RolledBackAddress>> {
-        self.state
+        self.state()
             .rollback(rolled_back_address_store, target_block_number)
             .map_err(napi::Error::from_reason)
     }
 
     #[napi]
-    pub fn reset_pending_queries(&mut self) {
-        self.state.reset_pending_queries();
+    pub fn reset_pending_queries(&self) {
+        self.state().reset_pending_queries();
     }
 
     #[napi]
     pub fn is_actively_indexing(&self, buffer: &ChainBuffer, processing_block_number: i64) -> bool {
-        self.state
+        self.state()
             .is_actively_indexing(buffer, processing_block_number)
     }
 
     #[napi]
     pub fn is_fetching_at_head(&self) -> bool {
-        self.state.is_fetching_at_head()
+        self.state().is_fetching_at_head()
     }
 
     #[napi]
     pub fn is_within_head_client_filtering_distance(&self) -> bool {
-        self.state.is_within_head_client_filtering_distance()
+        self.state().is_within_head_client_filtering_distance()
     }
 
     #[napi]
@@ -515,7 +524,7 @@ impl FetchStateHandle {
         buffer: &ChainBuffer,
         processing_block_number: i64,
     ) -> bool {
-        self.state
+        self.state()
             .is_ready_to_enter_reorg_threshold(tolerance, buffer, processing_block_number)
     }
 
@@ -525,13 +534,13 @@ impl FetchStateHandle {
         buffer: &ChainBuffer,
         processing_block_number: i64,
     ) -> f64 {
-        self.state
+        self.state()
             .get_progress_percentage(buffer, processing_block_number)
     }
 
     #[napi]
-    pub fn update_known_height(&mut self, known_height: i64) {
-        self.state.update_known_height(known_height);
+    pub fn update_known_height(&self, known_height: i64) {
+        self.state().update_known_height(known_height);
     }
 
     #[napi]
