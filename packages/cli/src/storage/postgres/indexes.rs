@@ -18,6 +18,7 @@ use super::error::{message_of, sql_state, Explained};
 use super::index_definition::{drop_query, IndexColumn, IndexDefinition, BTREE};
 use super::index_row;
 use super::param::Param;
+use crate::js_number::count_to_js;
 use crate::logger::{BoundLogger, Level};
 use crate::storage::schema::Direction;
 
@@ -858,7 +859,7 @@ impl<D: Db> Indexes<D> {
         };
         if !definitions.is_empty() {
             (self.report)(IndexEvent::Planned {
-                declared: definitions.len() as u32,
+                declared: count_to_js(definitions.len()),
                 missing: missing
                     .iter()
                     .map(|prepared| prepared.name.clone())

@@ -198,7 +198,7 @@ impl SvmHyperSyncClient {
         if let Some(next_slot) = block_query.unread_until() {
             return Ok((
                 ItemsResponse {
-                    next_slot: next_slot as i64,
+                    next_slot: i64::try_from(next_slot).context("next_slot overflow")?,
                 },
                 Page::from_data(PageData::new(Ecosystem::Svm)),
             ));
@@ -337,7 +337,7 @@ fn block_hash_page(response: simple::SolanaResponse) -> Result<(u64, Option<u64>
     let mut page = PageData::new(Ecosystem::Svm);
     let mut rows = page.blocks.builder();
     for block in &response.blocks {
-        push_block(&mut rows, block, None);
+        push_block(&mut rows, block, None)?;
     }
     page.add_blocks(rows.finish());
     Ok((next_slot, last_slot, page))
@@ -520,7 +520,7 @@ fn build_page(
             let counts = transaction_counts
                 .filter(|_| handler_slots.binary_search(&slot).is_ok())
                 .map(|counts| counts.get(&slot).copied().unwrap_or_default());
-            push_block(&mut rows, block, counts);
+            push_block(&mut rows, block, counts)?;
         } else {
             let observed = simple::Block {
                 slot: block.slot,
@@ -528,7 +528,7 @@ fn build_page(
                 block_time: block.block_time,
                 ..Default::default()
             };
-            push_block(&mut rows, &observed, None);
+            push_block(&mut rows, &observed, None)?;
         }
     }
     page.add_blocks(rows.finish());
@@ -618,13 +618,13 @@ mod tests {
     async fn live_query_token_metadata() {
         let client = client_at("https://solana.hypersync.xyz".to_string());
 
-        let height = client.get_height().await.expect("get_height") as i64;
+        let height = client.get_height().await.expect("get_height");
         eprintln!("current slot: {}", height);
-        let from = height.saturating_sub(10_000).max(0);
+        let from = height.saturating_sub(10_000);
 
         let q = SolanaQuery {
-            from_slot: from as u64,
-            to_slot: Some(height as u64),
+            from_slot: from,
+            to_slot: Some(height),
             instruction_calls: vec![InstructionSelection {
                 executing_account: vec![TOKEN_METADATA_PROGRAM.parse().unwrap()],
                 ..Default::default()
@@ -1182,7 +1182,7 @@ mod tests {
     /// roles apart and the low byte carries the slot.
     fn key(tag: u8, slot: u64) -> [u8; 32] {
         let mut bytes = [tag; 32];
-        bytes[31] = slot as u8;
+        bytes[31] = slot.to_le_bytes()[0];
         bytes
     }
 

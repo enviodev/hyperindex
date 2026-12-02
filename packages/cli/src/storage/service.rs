@@ -491,7 +491,8 @@ fn waited_on(word: tokio::sync::oneshot::Receiver<bool>) -> (Gate, Arc<AtomicU64
         async move {
             let started = Instant::now();
             let go = word.await.unwrap_or(false);
-            waited.store(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            let waited_nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            waited.store(waited_nanos, Ordering::Relaxed);
             go
         }
     });

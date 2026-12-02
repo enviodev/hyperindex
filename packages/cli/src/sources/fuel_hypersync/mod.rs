@@ -599,7 +599,7 @@ mod tests {
     }
 
     struct Matched {
-        on_event_registration_index: i64,
+        on_event_registration_index: u32,
         params: crate::js_value::JsTape,
     }
 

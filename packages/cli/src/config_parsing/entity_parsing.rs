@@ -1,5 +1,6 @@
 use super::{
     field_types::{Field as PGField, Primitive as PGPrimitive},
+    numeric::{Precision, Scale},
     validation::{check_names_from_schema_for_reserved_words, is_valid_postgres_db_name},
 };
 use crate::{
@@ -2084,16 +2085,17 @@ fn parse_clickhouse_skipping_index(
             "type" => index_type = Some(string_value(key, value)?),
             "granularity" => {
                 let parsed = match value {
-                    Value::Int(i) => i.as_i64().filter(|v| (1..=i64::from(u32::MAX)).contains(v)),
+                    Value::Int(i) => i.as_i64().and_then(non_negative_int32).filter(|v| *v >= 1),
                     _ => None,
                 };
                 match parsed {
-                    Some(v) => granularity = Some(v as u32),
+                    Some(v) => granularity = Some(v),
                     None => {
                         return Err(anyhow!(
                             "Invalid @storage directive on `{entity_name}`. `clickhouse.skippingIndexes` \
-                             entry field `granularity` must be a positive integer, \
-                             {CLICKHOUSE_SKIPPING_INDEX_HINT}."
+                             entry field `granularity` must be an integer from 1 to {}, \
+                             {CLICKHOUSE_SKIPPING_INDEX_HINT}.",
+                            i32::MAX
                         ));
                     }
                 }
@@ -2138,18 +2140,25 @@ fn parse_clickhouse_skipping_index(
     })
 }
 
-///  used to get the positive integers in the directives from the GraphQL schema.
-fn get_positive_integer(arg_value: &Value<String>) -> anyhow::Result<u32> {
+/// A directive's integer argument as the u32 it configures, when it also fits
+/// the int32 JavaScript reads it as from the config.
+fn non_negative_int32(value: i64) -> Option<u32> {
+    i32::try_from(value)
+        .ok()
+        .and_then(|value| u32::try_from(value).ok())
+}
+
+fn directive_integer(argument: &str, arg_value: &Value<String>) -> anyhow::Result<i64> {
     match arg_value {
-        Value::Int(i) => {
-            let val = i.as_i64().context("Failed to convert value to i64")?;
-            if val < 0 {
-                return Err(anyhow!("Value must be a positive integer"));
-            }
-            Ok(val as u32)
-        }
-        _ => Err(anyhow!("Value must be an integer")),
+        Value::Int(i) => i.as_i64(),
+        _ => None,
     }
+    .with_context(|| {
+        format!(
+            "`@config` {argument} must be an integer, got {arg_value}. Write it as a \
+             whole number without quotes."
+        )
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -2262,34 +2271,28 @@ impl Field {
                             field.name
                         ));
                     }
-                    let precision = get_positive_integer(arg_value).context(format!(
-                        "Parsing precision.digits directive on BigInt field with field name {}",
-                        field.name
-                    ))?;
-                    pg_type_modifications.big_int_precision = Some(precision);
+                    pg_type_modifications.big_int_precision = Some(Precision::from_directive(
+                        directive_integer("precision", arg_value)?,
+                    )?);
                 }
                 GqlScalar::BigDecimal(_) => {
                     // Process precision and scale for BigDecimal
-                    let mut precision: Option<u32> = None;
-                    let mut scale: Option<u32> = None;
+                    let mut precision: Option<Precision> = None;
+                    let mut scale: Option<Scale> = None;
                     let mut unknown_params = Vec::new();
 
                     for (arg_name, arg_value) in &config_directive.arguments {
                         match arg_name.as_str() {
                             "precision" => {
-                                precision =
-                                    Some(get_positive_integer(arg_value).context(format!(
-                                        "Parsing numeric.precision directive on BigDecimal with \
-                                         field name {}",
-                                        field.name
-                                    ))?);
+                                precision = Some(Precision::from_directive(directive_integer(
+                                    "precision",
+                                    arg_value,
+                                )?)?);
                             }
                             "scale" => {
-                                scale = Some(get_positive_integer(arg_value).context(format!(
-                                    "Parsing numeric.scale directive on BigDecimal with field \
-                                     name {}",
-                                    field.name
-                                ))?);
+                                scale = Some(Scale::from_directive(directive_integer(
+                                    "scale", arg_value,
+                                )?)?);
                             }
                             unknown_param => {
                                 unknown_params.push(unknown_param);
@@ -2830,8 +2833,8 @@ impl Serialize for UserDefinedFieldType {
 
 #[derive(Default)]
 pub(crate) struct PgTypeModifications {
-    pub big_int_precision: Option<u32>,
-    pub big_decimal_precision_scale: Option<(u32, u32)>,
+    pub big_int_precision: Option<Precision>,
+    pub big_decimal_precision_scale: Option<(Precision, Scale)>,
 }
 
 pub(crate) struct FieldTypeParams {
@@ -2994,9 +2997,9 @@ pub(crate) enum GqlScalar {
     #[subenum(BuiltInGqlScalar)]
     Boolean,
     #[subenum(AdditionalGqlScalar)]
-    BigInt(Option<u32>), // Optional argument, max digits (base 10) this number can have.
+    BigInt(Option<Precision>),
     #[subenum(AdditionalGqlScalar)]
-    BigDecimal(Option<(u32, u32)>),
+    BigDecimal(Option<(Precision, Scale)>),
     #[subenum(AdditionalGqlScalar)]
     Timestamp,
     #[subenum(AdditionalGqlScalar)]
@@ -3841,9 +3844,12 @@ type post { id: ID! }
                             (GqlScalar::BigInt(Some(precision)), "BigInt") => {
                                 if let Some(expected_precision) = expected_precision {
                                     assert_eq!(
-                                        *precision, expected_precision,
+                                        precision.get(),
+                                        expected_precision,
                                         "Field '{}' has precision {}, expected {}",
-                                        field.name, precision, expected_precision
+                                        field.name,
+                                        precision,
+                                        expected_precision
                                     );
                                 } else {
                                     panic!("Expected precision for BigInt field '{}'", field.name);
@@ -3854,7 +3860,7 @@ type post { id: ID! }
                                     (expected_precision, expected_scale)
                                 {
                                     assert_eq!(
-                                        (*precision, *scale),
+                                        (precision.get(), scale.get()),
                                         (expected_precision, expected_scale),
                                         "Field '{}' has precision {}, scale {}, expected \
                                          precision {}, scale {}",
@@ -4373,7 +4379,7 @@ type TestEntity @storage(clickhouse: {skippingIndexes: [
         );
         assert_error_contains(
             r#"type TestEntity @storage(clickhouse: {skippingIndexes: [{name: "idx", expr: "id", type: "minmax", granularity: 0}]}) { id: ID! }"#,
-            "`granularity` must be a positive integer",
+            "`granularity` must be an integer from 1 to 2147483647",
         );
         assert_error_contains(
             r#"type TestEntity @storage(clickhouse: {skippingIndexes: [{name: "bad name", expr: "id", type: "minmax"}]}) { id: ID! }"#,

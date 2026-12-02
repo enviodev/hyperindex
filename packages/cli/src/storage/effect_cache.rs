@@ -76,7 +76,9 @@ impl EffectCache {
     pub(crate) fn serves(&self, chain_ids: &[i64]) -> bool {
         match self.scope {
             Scope::CrossChain => true,
-            Scope::Chain(chain_id) => chain_ids.iter().any(|id| *id as u64 == chain_id),
+            Scope::Chain(chain_id) => chain_ids
+                .iter()
+                .any(|id| u64::try_from(*id) == Ok(chain_id)),
         }
     }
 

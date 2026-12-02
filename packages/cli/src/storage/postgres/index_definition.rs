@@ -136,8 +136,8 @@ impl IndexDefinition {
     /// 32-bit arithmetic.
     fn identity_hash(&self) -> String {
         let key = self.key();
-        let low = (fnv1a(&key, FNV_OFFSET_BASIS) as u32) >> 2;
-        let high = (fnv1a(&key, FNV_OFFSET_BASIS ^ 0x27d4eb2f) as u32) >> 12;
+        let low = fnv1a(&key, FNV_OFFSET_BASIS).cast_unsigned() >> 2;
+        let high = fnv1a(&key, FNV_OFFSET_BASIS ^ 0x27d4eb2f).cast_unsigned() >> 12;
         format!("{}{}", to_base36(low, 6), to_base36(high, 4))
     }
 

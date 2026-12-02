@@ -16,6 +16,7 @@ use crate::ecosystems::evm::format::{
     AccessList as AccessListItem, Authorization as AuthorizationItem,
 };
 use crate::ecosystems::evm::registration::{ParamCell, ParamSchema};
+use crate::js_number::{count_to_js, u64_to_js};
 use crate::js_value::JsTape;
 use crate::storage::columnar::{js as columnar_js, Arena, ColumnSpec};
 use crate::storage::rows::{ColumnRead, ReadKind};
@@ -39,7 +40,7 @@ impl ArenaShape {
                 .iter()
                 .map(|column| column.element.map(|kind| kind as u8))
                 .collect(),
-            rows: rows as u32,
+            rows: count_to_js(rows),
         }
     }
 }
@@ -525,7 +526,7 @@ pub(crate) fn lay_out(built: Built) -> Result<BuiltItems> {
     for (registration_index, group) in params.into_iter().enumerate() {
         if let Some((columns, mut group)) = group {
             params_shapes.push(ParamsShape {
-                registration_index: registration_index as i64,
+                registration_index: u64_to_js(registration_index as u64),
                 shape: seal(&columns, &mut group.arena)?,
             });
             arenas.push(group.arena);
@@ -565,7 +566,7 @@ pub(crate) fn lay_out(built: Built) -> Result<BuiltItems> {
         transactions,
         blocks,
         tapes,
-        last_block: last_block.map(|block| block as i64),
+        last_block: last_block.map(u64_to_js),
     })
 }
 
@@ -767,13 +768,17 @@ impl Results {
         let slot = match self.free.pop() {
             Some(slot) => slot,
             None => {
-                anyhow::ensure!(
-                    self.slots.len() < 1 << SLOT_BITS,
-                    "{} results are waiting to be read, more than handles can address",
-                    self.slots.len()
-                );
+                let slot = u32::try_from(self.slots.len())
+                    .ok()
+                    .filter(|slot| *slot < 1 << SLOT_BITS)
+                    .with_context(|| {
+                        format!(
+                            "{} results are waiting to be read, more than handles can address",
+                            self.slots.len()
+                        )
+                    })?;
                 self.slots.push((0, None));
-                (self.slots.len() - 1) as u32
+                slot
             }
         };
         let (generation, entry) = &mut self.slots[slot as usize];

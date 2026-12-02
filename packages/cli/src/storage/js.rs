@@ -20,6 +20,7 @@ use super::types::{
 use super::{AddChain, Holding, Initialize, Store, WriteError};
 use crate::config_parsing::system_config::ChainIdMode;
 use crate::entity_filter::Condition;
+use crate::js_number::{count_to_js, exact_integer};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::storage::clickhouse;
 use crate::storage::clickhouse::client::{Connection, Tuning};
@@ -950,7 +951,7 @@ impl JsStorage {
                 .iter()
                 .map(|column| column.element.map(|kind| kind as u8))
                 .collect(),
-            rows: arena.rows() as u32,
+            rows: count_to_js(arena.rows()),
         };
         self.results.lock().unwrap().insert(result.handle, arena);
         result
@@ -1060,8 +1061,15 @@ impl JsStorage {
                     .checkpoints
                     .events_processed
                     .into_iter()
-                    .map(|count| count as i64)
-                    .collect(),
+                    .map(|count| {
+                        exact_integer(count).ok_or_else(|| {
+                            napi::Error::from_reason(format!(
+                                "A checkpoint's events processed count {count} is not a whole \
+                                 number below 2^53."
+                            ))
+                        })
+                    })
+                    .collect::<napi::Result<_>>()?,
                 keeps_history: batch.checkpoints.keeps_history,
             },
             effect_caches,

@@ -192,8 +192,8 @@ fn serve_scenario(scenario: &Scenario) -> (Arc<Indexer>, usize) {
 
 fn items_query(scenario: &Scenario) -> ItemsQuery {
     ItemsQuery {
-        from_block: FIRST_BLOCK as i64,
-        to_block: Some((FIRST_BLOCK + scenario.blocks as u64) as i64 - 1),
+        from_block: i64::try_from(FIRST_BLOCK).unwrap(),
+        to_block: Some(i64::try_from(FIRST_BLOCK + scenario.blocks as u64).unwrap() - 1),
         on_event_registration_indexes: vec![0],
         on_block_registration_indexes: vec![],
         on_transaction_registration_indexes: vec![],
@@ -373,7 +373,8 @@ async fn a_failed_cached_query_falls_back_to_the_full_query() {
         kept_one_in: 1,
         client_filtered: false,
     };
-    let server = MockHyperSyncServer::new(Some(FIRST_BLOCK as i64 + 1), None).unwrap();
+    let server =
+        MockHyperSyncServer::new(Some(i64::try_from(FIRST_BLOCK).unwrap() + 1), None).unwrap();
     // The first query isn't cached yet, so it's uploaded and answered by the
     // first page. The second goes by its id, which the server fails.
     server

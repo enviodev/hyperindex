@@ -77,8 +77,8 @@ pub(super) fn decimal_at_scale(text: &str, scale: u32, rounding: Rounding) -> Re
         Some((i, f)) => (i, f),
         None => (mantissa, ""),
     };
-    let kept_frac =
-        (i64::from(scale) + i64::from(exponent)).clamp(0, frac_part.len() as i64) as usize;
+    let wanted_frac = i64::from(scale) + i64::from(exponent);
+    let kept_frac = usize::try_from(wanted_frac).map_or(0, |wanted| wanted.min(frac_part.len()));
     let overflow = || anyhow!("decimal `{text}` overflows Int256");
     // Digits are gathered in a u64 and folded into the 256-bit magnitude 19 at
     // a time: a 256-bit multiply per digit costs several times the whole parse
@@ -112,7 +112,7 @@ pub(super) fn decimal_at_scale(text: &str, scale: u32, rounding: Rounding) -> Re
     if digits == 0 {
         bail!("`{text}` is not a decimal");
     }
-    let shift = i64::from(scale) + i64::from(exponent) - kept_frac as i64;
+    let shift = wanted_frac - i64::try_from(kept_frac).map_err(|_| overflow())?;
     // Half away from zero looks at the first dropped digit alone; a floor or a
     // ceiling at whether any dropped digit is other than zero.
     let mut half_or_more = frac_part
@@ -272,10 +272,20 @@ fn json_integer(number: &serde_json::Number, ch_type: &ChType) -> Result<i128> {
     let float = number
         .as_f64()
         .with_context(|| format!("`{number}` is not a number a {ch_type:?} column can hold"))?;
-    if !float.is_finite() || float.fract() != 0.0 {
-        bail!("{float} is not an integer, which a {ch_type:?} column requires");
+    float_integer(float, ch_type)
+}
+
+/// A whole float as the integer an integer column takes.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "one past i128 saturates, and `put_int` refuses it with every other value past \
+              the column's bounds"
+)]
+fn float_integer(value: f64, ch_type: &ChType) -> Result<i128> {
+    if !value.is_finite() || value.fract() != 0.0 {
+        bail!("{value} is not an integer, which a {ch_type:?} column requires");
     }
-    Ok(float as i128)
+    Ok(value as i128)
 }
 
 fn encode_json_value(out: &mut Vec<u8>, ch_type: &ChType, value: &serde_json::Value) -> Result<()> {
@@ -402,13 +412,7 @@ fn encode_cell(
             }
             out.extend_from_slice(&value.to_le_bytes())
         }
-        (ColumnKind::F64, other) => {
-            let value = values.f64_at(row);
-            if value.fract() != 0.0 || !value.is_finite() {
-                bail!("{value} is not an integer, which a {other:?} column requires");
-            }
-            put_int(out, value as i128, other)?
-        }
+        (ColumnKind::F64, other) => put_int(out, float_integer(values.f64_at(row), other)?, other)?,
         (ColumnKind::U64, ChType::Float64) => {
             out.extend_from_slice(&(values.u64_at(row) as f64).to_le_bytes())
         }
@@ -642,7 +646,8 @@ fn decode_value<'a>(reader: &mut Reader<'a>, ch_type: &ChType, kind: ReadKind) -
             }
         }
         ChType::Array(inner) => {
-            let length = reader.varint()? as usize;
+            let length =
+                usize::try_from(reader.varint()?).context("an array longer than memory")?;
             let mut items = Vec::with_capacity(length.min(4096));
             for _ in 0..length {
                 items.push(decode_value(reader, inner, kind)?);
@@ -652,8 +657,8 @@ fn decode_value<'a>(reader: &mut Reader<'a>, ch_type: &ChType, kind: ReadKind) -
         ChType::Bool => Cell::Bool(reader.byte()? != 0),
         ChType::Int32 => integer_cell(reader.signed(4)?, kind),
         ChType::Int64 => integer_cell(reader.signed(8)?, kind),
-        ChType::UInt32 => integer_cell(reader.unsigned(4)? as i128, kind),
-        ChType::UInt64 => integer_cell(reader.unsigned(8)? as i128, kind),
+        ChType::UInt32 => integer_cell(i128::try_from(reader.unsigned(4)?)?, kind),
+        ChType::UInt64 => integer_cell(i128::try_from(reader.unsigned(8)?)?, kind),
         ChType::Float64 => Cell::Num(f64::from_le_bytes(
             reader.take(8)?.try_into().expect("took eight bytes"),
         )),
@@ -671,7 +676,8 @@ fn decode_value<'a>(reader: &mut Reader<'a>, ch_type: &ChType, kind: ReadKind) -
             Cell::Str(Cow::Owned(variant.clone()))
         }
         ChType::String | ChType::Bytes => {
-            let length = reader.varint()? as usize;
+            let length =
+                usize::try_from(reader.varint()?).context("a string longer than memory")?;
             let bytes = reader.take(length)?;
             match kind {
                 ReadKind::Bytes => Cell::Bytes(Cow::Borrowed(bytes)),
@@ -1275,7 +1281,7 @@ mod tests {
         .unwrap();
         let mut expected = vec![4];
         for value in [r#"{"a":1}"#, "2", "true", "s"] {
-            expected.push(value.len() as u8);
+            expected.push(u8::try_from(value.len()).unwrap());
             expected.extend_from_slice(value.as_bytes());
         }
         assert_eq!(encoded.body, expected);
