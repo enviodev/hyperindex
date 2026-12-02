@@ -362,7 +362,7 @@ mod tests {
     #[test]
     fn rows_split_into_runs_of_about_the_budget_and_none_is_empty() {
         let (short, long) = ("x".repeat(10), "y".repeat(100));
-        let arena = text_column(&[Some(&short), Some(&long), Some("z"), Some("w")]);
+        let arena = text_column(&[Some(&long), Some(&short), Some("z"), Some("w")]);
         let sources = [Source::Staged {
             column: &arena.columns()[0],
             render: Render::Plain,
@@ -370,7 +370,7 @@ mod tests {
         let rows = [0, 1, 2, 3];
         assert_eq!(
             runs(&sources, &rows, 20),
-            vec![&rows[0..1], &rows[1..2], &rows[2..4]]
+            vec![&rows[0..1], &rows[1..3], &rows[3..4]]
         );
     }
 
