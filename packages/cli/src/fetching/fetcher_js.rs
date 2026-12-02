@@ -6,12 +6,13 @@
 use std::sync::Arc;
 
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
-use napi::Status;
+use napi::{Env, Status};
 use napi_derive::napi;
 
 use super::chain::{ChainFetch, ChainFetchConfig, ProcessingFacts};
 use super::fetcher::{FetchEvent, Fetcher};
 use super::js::FetchStateHandle;
+use super::js_thread::JsThread;
 use super::source_manager_js::SourceManagerHandle;
 use crate::address_store::AddressStore;
 use crate::chain_buffer::ChainBuffer;
@@ -217,17 +218,19 @@ impl FetcherHandle {
         is_realtime: bool,
         clock: &ClockHandle,
         dispatch: Dispatch,
-    ) -> FetcherHandle {
+        env: Env,
+    ) -> napi::Result<FetcherHandle> {
         let clock = clock.clock();
         let busy_clock = clock.clone();
+        let js_thread = JsThread::new(&env, clock)?;
         let dispatch = Arc::new(dispatch);
-        FetcherHandle {
+        Ok(FetcherHandle {
             fetcher: Fetcher::new(
                 chains.iter().map(|chain| chain.chain.clone()).collect(),
                 target_buffer_size,
                 exit_after_first_event_block,
                 is_realtime,
-                clock,
+                Box::new(move |task| js_thread.spawn(task)),
                 Box::new(move |event| {
                     // Counted busy on the clock until JavaScript ran it.
                     let busy = busy_clock.busy();
@@ -241,7 +244,7 @@ impl FetcherHandle {
                     );
                 }),
             ),
-        }
+        })
     }
 
     #[napi]

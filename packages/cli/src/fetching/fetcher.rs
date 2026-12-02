@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value};
 use super::chain::ChainFetch;
 use super::fetch_state::{NextQuery, Query};
 use super::source_manager::{Action, BlockRangeFetchResponse, Fatal};
-use crate::clock::Clock;
+use crate::clock::Task;
 use crate::logger::Level;
 
 /// How far past the alignment anchor's frontier progress a follower may
@@ -44,9 +44,13 @@ pub(crate) enum FetchEvent {
 
 pub(crate) type Notify = Box<dyn Fn(FetchEvent) + Send + Sync>;
 
-/// The run's state as fetching sees it: kept here so a decision on a Rust
-/// thread reads it without asking JavaScript, and set by JavaScript wherever
-/// the run changes it.
+/// Where a chain's queries and waits run: one at a time, as the loop did in
+/// ReScript (see `js_thread`).
+pub(crate) type Spawn = Box<dyn Fn(Task) + Send + Sync>;
+
+/// The run's state as fetching sees it: kept here so a decision in Rust reads
+/// it without asking JavaScript, and set by JavaScript wherever the run
+/// changes it.
 #[derive(Clone, Copy, Debug)]
 struct Run {
     /// A response or new-block wait carrying an older epoch than this is
@@ -65,10 +69,7 @@ pub(crate) struct Fetcher {
     target_buffer_size: f64,
     exit_after_first_event_block: bool,
     run: Mutex<Run>,
-    /// Held across a tick: ticks come from JavaScript and from responses
-    /// landing on Rust threads, and two at once would hand out the same query.
-    tick: Mutex<()>,
-    clock: Arc<dyn Clock>,
+    spawn: Spawn,
     notify: Notify,
     me: Weak<Fetcher>,
 }
@@ -79,7 +80,7 @@ impl Fetcher {
         target_buffer_size: f64,
         exit_after_first_event_block: bool,
         is_realtime: bool,
-        clock: Arc<dyn Clock>,
+        spawn: Spawn,
         notify: Notify,
     ) -> Arc<Fetcher> {
         chains.sort_by_key(|chain| chain.config.chain_id);
@@ -93,8 +94,7 @@ impl Fetcher {
                 resolving_reorg: false,
                 is_realtime,
             }),
-            tick: Mutex::new(()),
-            clock,
+            spawn,
             notify,
             me: me.clone(),
         })
@@ -166,15 +166,12 @@ impl Fetcher {
         if self.run().stopped {
             return;
         }
-        let tick = self.tick.lock().unwrap();
         let state_id = self.run().epoch;
-        let actions = self.check_and_fetch();
-        drop(tick);
-        for (chain, action) in actions {
+        for (chain, action) in self.check_and_fetch() {
             let Some(fetcher) = self.me.upgrade() else {
                 return;
             };
-            self.clock.spawn(Box::pin(async move {
+            (self.spawn)(Box::pin(async move {
                 fetcher.fetch_chain(chain, action, state_id).await;
             }));
         }

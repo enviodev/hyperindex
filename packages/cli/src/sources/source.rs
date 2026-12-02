@@ -528,7 +528,7 @@ impl DataSource for Source {
             to_block: query.source_to_block(),
             ..query
         };
-        Box::pin(fetch_items(
+        on_runtime(fetch_items(
             self.client.clone(),
             self.buffer.clone(),
             query,
@@ -541,12 +541,25 @@ impl DataSource for Source {
         block_numbers: Vec<u32>,
     ) -> BoxFuture<'static, Result<BlockHashesAnswer, SourceBug>> {
         let client = self.client.clone();
-        Box::pin(async move { Ok(fetch_block_hashes(client, block_numbers).await) })
+        on_runtime(async move { Ok(fetch_block_hashes(client, block_numbers).await) })
     }
 
     fn height_source(&self) -> Arc<dyn HeightSource> {
         Arc::new(Source::height_source(self))
     }
+}
+
+/// Runs a request on the tokio runtime, whoever polls the answer: the fetch
+/// loop polls on the JavaScript thread, which mustn't decode pages.
+fn on_runtime<T: Send + 'static>(
+    request: impl std::future::Future<Output = Result<T, SourceBug>> + Send + 'static,
+) -> BoxFuture<'static, Result<T, SourceBug>> {
+    let running = napi::bindgen_prelude::within_runtime_if_available(|| tokio::spawn(request));
+    Box::pin(async move {
+        running
+            .await
+            .unwrap_or_else(|error| Err(format!("The source request panicked: {error}")))
+    })
 }
 
 impl Source {

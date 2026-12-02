@@ -1,11 +1,6 @@
 // The single batch-processing loop. Re-enters fetch/rollback through the
 // injected schedule* effects.
 
-// Yield to the end of the current tick so fetch responses that resolved this
-// tick land before the processing loop builds its first batch (coalescing).
-@inline
-let yieldTick = () => Promise.make((resolve, _) => NodeJs.setImmediate(() => resolve()))
-
 // The single processing loop. Runs batches back-to-back while there's work and
 // no reorg is being resolved; exits when idle so producers (fetch, rollback) can
 // re-kick it. `state.isProcessing` guarantees one instance. The loop
@@ -22,12 +17,12 @@ let rec startProcessing = async (
   } else if !(state->IndexerState.isStopped) {
     state->IndexerState.beginProcessing
     // FIXME: Needed only for test determinism. The mocks resolve several fetch
-    // responses synchronously in one tick; this yield lets them all land before
-    // the first createBatch so they coalesce into one batch (matching the old
-    // setImmediate model). In production responses arrive on separate network
-    // ticks and never co-arrive, so this never coalesces anything real — remove
-    // it later to avoid an unnecessary setImmediate per processing burst.
-    await yieldTick()
+    // responses in one tick; this turn of the run's clock lets them all land
+    // before the first createBatch so they coalesce into one batch. In
+    // production responses arrive on separate network ticks and never
+    // co-arrive, so this never coalesces anything real. Remove it later to
+    // avoid an unnecessary turn per processing burst.
+    await state->IndexerState.clock->Clock.delay(~label="processing turn", 0)
     // Seeded true so the first batch always runs (it handles the caught-up exit
     // even when there's nothing to process, eg resuming fully-synced state).
     // Keep looping only while the last batch actually processed something or

@@ -9,6 +9,7 @@ pub(crate) mod fetch_state;
 pub(crate) mod fetcher;
 mod fetcher_js;
 mod js;
+mod js_thread;
 pub(crate) mod optimized_partitions;
 pub(crate) mod source_manager;
 mod source_manager_js;
