@@ -2870,9 +2870,8 @@ let isFetchingAtHead = ({endBlock, knownHeight} as fetchState: t) => {
 // How many blocks behind the head still count as at the head, whatever the
 // chain's block time: the chain fetches block by block there, and an
 // address-free query must never reach back into a range a partition is still
-// backfilling. Defined in Rust, whose RPC source folds requests within the same
-// distance.
-let headFetchingDistance = () => Core.getAddon().headFetchingDistance()
+// backfilling.
+let headFetchingDistance = 200
 
 // Every partition is within `headFetchingDistance` of the fetch target. A chain
 // with no head to follow never is: no known height yet, or an end block it
@@ -2887,7 +2886,7 @@ let isWithinHeadFetchingDistance = (
   } &&
   switch optimizedPartitions->OptimizedPartitions.getLatestFullyFetchedBlock {
   | Some(latestFetchedBlock) =>
-    fetchState->headFetchTarget - latestFetchedBlock <= headFetchingDistance()
+    fetchState->headFetchTarget - latestFetchedBlock <= headFetchingDistance
   | None => true
   }
 

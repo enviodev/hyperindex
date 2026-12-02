@@ -90,6 +90,7 @@ let decodeLogs = async (
         ~reorgableFrom=None,
         // Far below the head, where a page's blocks aren't checked one by one.
         ~knownHeight=1_000,
+        ~isHeadFetching=false,
         ~partitionId="0",
         ~selection=selectionOf(eventRegistrations->Array.map(reg => reg.index)),
         ~retry=0,

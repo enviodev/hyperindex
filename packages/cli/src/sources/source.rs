@@ -110,6 +110,9 @@ pub struct ItemsQuery {
     pub retry: u32,
     pub reorgable_from: Option<u32>,
     pub known_height: u32,
+    /// The planner's decision that the chain fetches at the head, where each
+    /// request is the cost.
+    pub is_head_fetching: bool,
 }
 
 #[napi(discriminant = "kind")]
@@ -172,14 +175,6 @@ pub struct Source {
     /// A rejected token is said once per source, not on every retry for the
     /// life of the process.
     warned_unauthorized: AtomicBool,
-}
-
-/// `HEAD_FETCHING_DISTANCE`, for the planner's switch to head fetching, so the
-/// two can't drift apart.
-#[napi]
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) fn head_fetching_distance() -> u32 {
-    super::HEAD_FETCHING_DISTANCE as u32
 }
 
 fn indexes(indexes: &[u32]) -> Vec<i64> {
@@ -418,6 +413,7 @@ impl Source {
                     retry: i64::from(query.retry),
                     reorgable_from: query.reorgable_from.map(u64::from),
                     known_height,
+                    is_head_fetching: query.is_head_fetching,
                 };
                 let (result, page) = client
                     .get_next_page(params, address_set, buffer)

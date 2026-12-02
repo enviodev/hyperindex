@@ -137,6 +137,7 @@ let fetch = (
     ~addressSet,
     ~reorgableFrom,
     ~knownHeight=100,
+    ~isHeadFetching=false,
     ~partitionId="mock-partition",
     ~selection={
       onEventRegistrations: onEventRegistrations()->(

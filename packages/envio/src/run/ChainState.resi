@@ -66,6 +66,7 @@ let setRollbackTargetBlock: (t, ~blockNumber: int) => unit
 
 // Fetch-frontier reads.
 let knownHeight: t => int
+let isHeadFetching: t => bool
 let contractAddresses: (t, ~contractName: string) => array<Address.t>
 let drainAddressesForWrite: (
   t,

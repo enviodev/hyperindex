@@ -75,6 +75,7 @@ let getItems = async (
       ~toBlock=Some(toBlock),
       ~addressSet,
       ~knownHeight=1000,
+      ~isHeadFetching=false,
       ~partitionId="0",
       ~selection,
       ~retry=0,

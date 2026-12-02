@@ -25,7 +25,6 @@ use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::sources::failure::{block_u32, ClientError, SourceFailure};
 use crate::sources::request_stats::RequestStat;
-use crate::sources::HEAD_FETCHING_DISTANCE;
 use classify::{
     is_response_too_large_message, is_unsupported_request, suggested_block_interval_from_message,
 };
@@ -157,6 +156,9 @@ pub(crate) struct NextPageParams {
     pub reorgable_from: Option<u64>,
     /// The chain's height as last seen, which the head checks reach down from.
     pub known_height: u64,
+    /// Whether the chain fetches at the head: a page then covers a block or
+    /// two, so each request is the cost, and its contracts are asked for at once.
+    pub is_head_fetching: bool,
 }
 
 /// The outcome of a page read.
@@ -520,10 +522,9 @@ impl EvmRpcClient {
             address_set,
             &client_filtered,
         )?;
-        // Near the head a page covers a block or two, so each request is the
-        // cost: the contracts are asked for at once. Further back, separate
+        // At the head the contracts are asked for at once. Further back, separate
         // requests per contract answer long ranges with fewer stray logs.
-        let log_selections = if from_block + HEAD_FETCHING_DISTANCE >= params.known_height {
+        let log_selections = if params.is_head_fetching {
             fold_listed_selections(built.log_selections, self.max_addresses_per_request)
         } else {
             built.log_selections

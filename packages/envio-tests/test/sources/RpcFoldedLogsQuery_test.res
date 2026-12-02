@@ -1,11 +1,11 @@
 open Vitest
 
-// Near the head, an RPC source asks for the contracts listed in config.yaml in
-// one eth_getLogs: every address and every event at once, instead of one
-// request per contract. The answer can hold one contract's event from another
+// Once the chain fetches at the head, an RPC source asks for the contracts
+// listed in config.yaml in one eth_getLogs: every address and every event at
+// once, instead of one request per contract. It switches when the planner
+// does, on a new head. The answer can hold one contract's event from another
 // contract's address; matching drops it. A block whose folded answer is over
-// the provider's result cap is read again one request per contract. Further
-// than 200 blocks from the head, each contract keeps its own request.
+// the provider's result cap is read again one request per contract.
 
 let rpcPort = 18795
 
@@ -25,8 +25,11 @@ let log = (~blockNumber, ~logIndex=0, ~address, sighash): ServedEvmChain.log => 
   topics: [sighash, zero->ServedEvmChain.addressTopic],
 }
 
-let height = 300
-// The first page reads blocks 1 to 150: more than 200 blocks from the head.
+// The backfill ends at the first head. Its second page, 151 to 300, is within
+// 200 blocks of it, but the chain only fetches at the head once it learns the
+// next head, 302.
+let firstHead = 300
+let nextHead = 302
 let intervalCeiling = 150
 // More logs than this in one answer and the provider refuses it, the way
 // providers cap eth_getLogs at 10,000 results.
@@ -35,18 +38,21 @@ let resultCap = 2
 let logs = [
   log(~blockNumber=3, ~address=pool, swap),
   log(~blockNumber=5, ~address=minter, mint),
-  log(~blockNumber=8, ~address=burner, burn),
-  // A Swap from the minter's address: a folded request returns it, and no
-  // handler may see it.
-  log(~blockNumber=290, ~address=minter, swap),
+  log(~blockNumber=290, ~address=burner, burn),
   // Over the cap together, under it one contract at a time.
-  log(~blockNumber=299, ~address=pool, swap),
-  log(~blockNumber=299, ~logIndex=1, ~address=minter, mint),
-  log(~blockNumber=299, ~logIndex=2, ~address=burner, burn),
+  log(~blockNumber=301, ~address=pool, swap),
+  log(~blockNumber=301, ~logIndex=1, ~address=minter, mint),
+  log(~blockNumber=301, ~logIndex=2, ~address=burner, burn),
+  // A Swap from the minter's address: the folded request returns it, and no
+  // handler may see it.
+  log(~blockNumber=302, ~address=minter, swap),
+  log(~blockNumber=302, ~logIndex=1, ~address=burner, burn),
 ]
 
+let rpcHeight = ref(firstHead)
+
 // Every eth_getLogs the provider was asked, as `from-to events addresses
-// outcome`.
+// outcome`, or `block N ...` for a head block asked again by hash.
 let getLogsCalls: array<string> = []
 
 let eventName = topic0 =>
@@ -101,7 +107,7 @@ let _ = RpcE2eChain.serveDuringSuite(() =>
         ->Option.getOrThrow
       let matched = logs->Array.filter(log => ServedEvmChain.rpcFilterMatches(filter, log))
       let capped = matched->Array.length > resultCap
-      // A head block asked again by hash; a served block's hash is its number.
+      // A served block's hash is its number.
       let blocks = switch filter->Dict.get("blockHash") {
       | Some(hash) => `block ${hash->ServedEvmChain.quantity->Int.toString}`
       | None =>
@@ -139,7 +145,11 @@ let _ = RpcE2eChain.serveDuringSuite(() =>
       )
     | method => (
         200,
-        envelope(request, "result", ServedEvmChain.rpcResult(~logs, ~height, ~method, ~params)),
+        envelope(
+          request,
+          "result",
+          ServedEvmChain.rpcResult(~logs, ~height=rpcHeight.contents, ~method, ~params),
+        ),
       )
     }
   })
@@ -165,8 +175,8 @@ chains:
       url: ${ServedEvmChain.url(rpcPort)}
       for: sync
       interval_ceiling: ${intervalCeiling->Int.toString}
+      polling_interval: 10
     start_block: 1
-    end_block: ${height->Int.toString}
     max_reorg_depth: 0
     contracts:
       - name: Pool
@@ -190,74 +200,76 @@ indexer.onEvent({ contract: "Burner", event: "Burn" }, async ({ event, context }
 `,
 )
 
-let startsAt = (call, block) => call->String.startsWith(`${block->Int.toString}-`)
-let readsOnly299 = call => call->String.startsWith("299-299 ")
+let waitForRouted = async (indexer, id) => {
+  let deadline = Date.now() +. 10_000.
+  while !((await indexer->ServedEvmChain.readRouted)->Array.includes(id)) {
+    if Date.now() > deadline {
+      JsError.throwWithMessage(`Timed out waiting for ${id} to be indexed`)
+    }
+    await Utils.delay(10)
+  }
+}
 
-describe("An RPC source near the head", () => {
+// The eth_getLogs ranges asked since the last take, sorted: a block's reads go
+// out at once. Head blocks asked again by hash are left out.
+let takeRangeCalls = () => {
+  let calls =
+    getLogsCalls
+    ->Array.filter(call => !(call->String.startsWith("block ")))
+    ->Array.toSorted(String.compare)
+  getLogsCalls->Utils.Array.clearInPlace
+  calls
+}
+
+describe("An RPC source at the head", () => {
   Async.it(
-    "asks for every listed contract in one eth_getLogs, one per contract further back or over the result cap",
+    "asks for every listed contract in one eth_getLogs once the chain fetches at the head",
     async t => {
       getLogsCalls->Utils.Array.clearInPlace
-      let exited = ref(false)
+      rpcHeight := firstHead
       await scenario->Scenario.run(
         ~yamlSources=true,
         // A real RPC source against a local server: its requests resolve on real I/O.
         ~virtualTime=false,
-        ~onExit=() => exited := true,
         async (~indexer, ~source as _) => {
-          await Scenario.waitUntil(
-            () => exited.contents,
-            ~message="the chain to reach its end block",
-            ~timeoutMs=20000.,
-          )
-          // A block asked again by hash, as `block N`, apart from the range reads.
-          let (rechecks, calls) =
-            getLogsCalls
-            ->Array.toSorted(String.compare)
-            ->Belt.Array.partition(call => call->String.startsWith("block "))
-          let selectionOf = call =>
-            call->String.split(" ")->Array.slice(~start=-3, ~end=-1)->Array.join(" ")
+          let lastBlock = id =>
+            ServedEvmChain.routed(~chainId=1, ~blockNumber=nextHead, ~logIndex=1, id)
+          await indexer->waitForRouted(ServedEvmChain.routed(~chainId=1, ~blockNumber=290, "Burn"))
+          await indexer.waitUntilReady()
+          let backfill = takeRangeCalls()
+
+          rpcHeight := nextHead
+          await indexer->waitForRouted(lastBlock("Burn"))
+          let head = takeRangeCalls()
+
           t.expect(
-            (
-              rechecks
-              ->Array.filter(
-                call =>
-                  call
-                  ->String.split(" ")
-                  ->Array.getUnsafe(1)
-                  ->Int.fromString
-                  ->Option.getOr(0) > intervalCeiling,
-              )
-              ->Array.map(selectionOf)
-              ->Utils.Set.fromArray
-              ->Utils.Set.toArray,
-              calls->Array.filter(call => call->startsAt(1)),
-              calls
-              ->Array.filter(call => !(call->startsAt(1)) && !(call->readsOnly299))
-              ->Array.map(selectionOf)
-              ->Utils.Set.fromArray
-              ->Utils.Set.toArray,
-              calls->Array.filter(readsOnly299),
-              await indexer->ServedEvmChain.readRouted,
-            ),
-            ~message="a head block is asked again by hash once for all three; the backfill page asks per contract; every page near the head asks once for all three; the capped block is asked again per contract; each handler sees only its own contract's logs",
+            (backfill, head, await indexer->ServedEvmChain.readRouted),
+            ~message="the backfill asks per contract, its last page within 200 blocks of the head included; from the next head on, one request for all three, read again per contract on the capped block; each handler sees only its own contract's logs",
           ).toEqual((
-            ["Burn,Mint,Swap burner,minter,pool"],
-            ["1-150 Burn burner ok", "1-150 Mint minter ok", "1-150 Swap pool ok"],
-            ["Burn,Mint,Swap burner,minter,pool"],
             [
-              "299-299 Burn burner ok",
-              "299-299 Burn,Mint,Swap burner,minter,pool capped",
-              "299-299 Mint minter ok",
-              "299-299 Swap pool ok",
+              "1-150 Burn burner ok",
+              "1-150 Mint minter ok",
+              "1-150 Swap pool ok",
+              "151-300 Burn burner ok",
+              "151-300 Mint minter ok",
+              "151-300 Swap pool ok",
+            ],
+            [
+              "301-301 Burn burner ok",
+              "301-301 Burn,Mint,Swap burner,minter,pool capped",
+              "301-301 Mint minter ok",
+              "301-301 Swap pool ok",
+              "301-302 Burn,Mint,Swap burner,minter,pool capped",
+              "302-302 Burn,Mint,Swap burner,minter,pool ok",
             ],
             [
               ServedEvmChain.routed(~chainId=1, ~blockNumber=3, "Swap"),
               ServedEvmChain.routed(~chainId=1, ~blockNumber=5, "Mint"),
-              ServedEvmChain.routed(~chainId=1, ~blockNumber=8, "Burn"),
-              ServedEvmChain.routed(~chainId=1, ~blockNumber=299, "Swap"),
-              ServedEvmChain.routed(~chainId=1, ~blockNumber=299, ~logIndex=1, "Mint"),
-              ServedEvmChain.routed(~chainId=1, ~blockNumber=299, ~logIndex=2, "Burn"),
+              ServedEvmChain.routed(~chainId=1, ~blockNumber=290, "Burn"),
+              ServedEvmChain.routed(~chainId=1, ~blockNumber=301, "Swap"),
+              ServedEvmChain.routed(~chainId=1, ~blockNumber=301, ~logIndex=1, "Mint"),
+              ServedEvmChain.routed(~chainId=1, ~blockNumber=301, ~logIndex=2, "Burn"),
+              lastBlock("Burn"),
             ]->ServedEvmChain.sorted,
           ))
         },

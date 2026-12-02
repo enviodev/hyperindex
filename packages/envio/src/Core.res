@@ -80,7 +80,6 @@ type addon = {
     ~contractId: int,
   ) => array<Address.t>,
   canonicalContractNames: array<string> => array<string>,
-  headFetchingDistance: unit => int,
   // Ordered transaction-field names exposed for the field-code contract test
   // (the ReScript `transactionFields` arrays must match the Rust ordinals).
   evmTransactionFieldNames: unit => array<string>,

@@ -556,7 +556,7 @@ let holdUntilCaughtUp = (sourceManager: t, sourceState: sourceState) => {
       ~pollsBehindStream=true,
       ~onHeight=height =>
         sourceState.health = if (
-          sourceManager->highestKnownHeight - height <= FetchState.headFetchingDistance()
+          sourceManager->highestKnownHeight - height <= FetchState.headFetchingDistance
         ) {
           Working
         } else {
@@ -1126,6 +1126,7 @@ let executeQuery = async (
   sourceManager: t,
   ~query: FetchState.query,
   ~knownHeight,
+  ~isHeadFetching,
   ~isRealtime,
   ~reorgableFrom,
   ~isStale,
@@ -1195,6 +1196,7 @@ let executeQuery = async (
       ~reorgableFrom,
       ~partitionId=query.partitionId,
       ~knownHeight,
+      ~isHeadFetching,
       ~selection=query.selection->FetchState.narrowSelectionToRange(~toBlock),
       ~retry,
     ) {

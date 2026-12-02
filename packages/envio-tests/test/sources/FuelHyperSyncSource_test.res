@@ -10,6 +10,7 @@ let fetch = (source: Source.t, ~addressSet) =>
     ~addressSet,
     ~reorgableFrom=None,
     ~knownHeight=100,
+    ~isHeadFetching=false,
     ~partitionId="mock-partition",
     ~selection={
       onEventRegistrations: [],

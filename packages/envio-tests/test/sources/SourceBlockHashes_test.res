@@ -120,6 +120,7 @@ let invoke = async (source: Source.t, ~fromBlock, ~toBlock) =>
       ~toBlock=Some(toBlock),
       ~addressSet=factorySet,
       ~knownHeight=toBlock + 1000,
+      ~isHeadFetching=false,
       ~partitionId="0",
       ~selection=makeSelection(),
       ~retry=0,
