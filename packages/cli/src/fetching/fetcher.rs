@@ -65,6 +65,9 @@ pub(crate) struct Fetcher {
     target_buffer_size: f64,
     exit_after_first_event_block: bool,
     run: Mutex<Run>,
+    /// Held across a tick: ticks come from JavaScript and from responses
+    /// landing on Rust threads, and two at once would hand out the same query.
+    tick: Mutex<()>,
     clock: Arc<dyn Clock>,
     notify: Notify,
     me: Weak<Fetcher>,
@@ -90,6 +93,7 @@ impl Fetcher {
                 resolving_reorg: false,
                 is_realtime,
             }),
+            tick: Mutex::new(()),
             clock,
             notify,
             me: me.clone(),
@@ -98,16 +102,6 @@ impl Fetcher {
 
     fn run(&self) -> MutexGuard<'_, Run> {
         self.run.lock().unwrap()
-    }
-
-    pub(crate) fn chain(&self, chain_id: u64) -> Option<&Arc<ChainFetch>> {
-        self.chains
-            .iter()
-            .find(|chain| chain.config.chain_id == chain_id)
-    }
-
-    pub(crate) fn chains(&self) -> &[Arc<ChainFetch>] {
-        &self.chains
     }
 
     pub(crate) fn set_realtime(&self, is_realtime: bool) {
@@ -172,8 +166,11 @@ impl Fetcher {
         if self.run().stopped {
             return;
         }
+        let tick = self.tick.lock().unwrap();
         let state_id = self.run().epoch;
-        for (chain, action) in self.check_and_fetch() {
+        let actions = self.check_and_fetch();
+        drop(tick);
+        for (chain, action) in actions {
             let Some(fetcher) = self.me.upgrade() else {
                 return;
             };
@@ -277,7 +274,8 @@ impl Fetcher {
                         actions.push((chain_id, Self::idle_or_wait_action(chain)))
                     }
                     NextQuery::Ready(queries) => {
-                        let consumed: f64 = queries.iter().map(|query| query.items_est as f64).sum();
+                        let consumed: f64 =
+                            queries.iter().map(|query| query.items_est as f64).sum();
                         let mut partitions = Map::new();
                         for query in &queries {
                             let mut started = Map::new();
@@ -320,7 +318,12 @@ impl Fetcher {
     }
 
     /// Runs a chain's action against its sources.
-    async fn fetch_chain(self: Arc<Self>, chain: Arc<ChainFetch>, action: Action<Query>, state_id: u64) {
+    async fn fetch_chain(
+        self: Arc<Self>,
+        chain: Arc<ChainFetch>,
+        action: Action<Query>,
+        state_id: u64,
+    ) {
         let (is_realtime, proceed) = {
             let run = self.run();
             (run.is_realtime, !run.resolving_reorg && !run.stopped)
@@ -339,7 +342,11 @@ impl Fetcher {
                 |query: Query| {
                     let fetcher = self.clone();
                     let chain = chain.clone();
-                    async move { fetcher.execute_query(chain, query, is_realtime, state_id).await }
+                    async move {
+                        fetcher
+                            .execute_query(chain, query, is_realtime, state_id)
+                            .await
+                    }
                 },
                 |known_height| {
                     let source_manager = chain.source_manager.clone();
@@ -356,7 +363,13 @@ impl Fetcher {
             .await;
     }
 
-    async fn execute_query(&self, chain: Arc<ChainFetch>, query: Query, is_realtime: bool, state_id: u64) {
+    async fn execute_query(
+        &self,
+        chain: Arc<ChainFetch>,
+        query: Query,
+        is_realtime: bool,
+        state_id: u64,
+    ) {
         let known_height = chain.known_height();
         let reorgable_from = chain.reorgable_from(is_realtime);
         let fetcher = self.me.clone();
@@ -364,7 +377,9 @@ impl Fetcher {
             .source_manager
             .execute_query(
                 u64::try_from(query.from_block).unwrap_or(0),
-                query.to_block.map(|to_block| u64::try_from(to_block).unwrap_or(0)),
+                query
+                    .to_block
+                    .map(|to_block| u64::try_from(to_block).unwrap_or(0)),
                 &query.partition_id,
                 &query.addresses,
                 |to_block, retry| {
@@ -378,7 +393,11 @@ impl Fetcher {
                 },
                 u64::try_from(known_height).unwrap_or(0),
                 is_realtime,
-                || fetcher.upgrade().is_none_or(|fetcher| fetcher.is_stale(state_id)),
+                || {
+                    fetcher
+                        .upgrade()
+                        .is_none_or(|fetcher| fetcher.is_stale(state_id))
+                },
             )
             .await;
         match result {

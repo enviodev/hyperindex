@@ -122,6 +122,25 @@ pub struct ItemsQuery {
     pub retry: u32,
     pub reorgable_from: Option<u32>,
     pub known_height: u32,
+    /// Whether the partition's queries are built from its own addresses. Read
+    /// by a JavaScript source, which rebuilds the selection it queries.
+    pub depends_on_addresses: Option<bool>,
+}
+
+impl ItemsQuery {
+    /// The end an addon source asks its backend for: a query that selects no
+    /// logs or transactions selects blocks only, and is bounded at the head.
+    fn source_to_block(&self) -> Option<u32> {
+        if self.on_event_registration_indexes.is_empty()
+            && self.on_transaction_registration_indexes.is_empty()
+        {
+            Some(self.to_block.map_or(self.known_height, |to_block| {
+                to_block.min(self.known_height)
+            }))
+        } else {
+            self.to_block
+        }
+    }
 }
 
 #[napi(discriminant = "kind")]
@@ -505,6 +524,10 @@ impl DataSource for Source {
         query: ItemsQuery,
         address_set: AddressSet,
     ) -> BoxFuture<'static, Result<ItemsAnswer, SourceBug>> {
+        let query = ItemsQuery {
+            to_block: query.source_to_block(),
+            ..query
+        };
         Box::pin(fetch_items(
             self.client.clone(),
             self.buffer.clone(),

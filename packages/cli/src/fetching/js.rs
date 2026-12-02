@@ -350,9 +350,10 @@ impl FetchStateHandle {
 
     #[napi(getter)]
     pub fn client_filter_policy(&self) -> FetchStateClientFilterPolicy {
+        let state = self.state();
         FetchStateClientFilterPolicy {
-            address_threshold: self.state().client_filter_policy.address_threshold,
-            all_dynamic_contracts: self.state().client_filter_policy.all_dynamic_contracts,
+            address_threshold: state.client_filter_policy.address_threshold,
+            all_dynamic_contracts: state.client_filter_policy.all_dynamic_contracts,
         }
     }
 

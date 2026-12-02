@@ -90,7 +90,7 @@ let make = (
       logger.output.native,
       logger.boundFieldsJson,
       isRealtime,
-      clock->Clock.native,
+      clock.native(),
       {
         newBlockStallTimeout: ?timing.newBlockStallTimeout,
         newBlockStallTimeoutRealtime: ?timing.newBlockStallTimeoutRealtime,

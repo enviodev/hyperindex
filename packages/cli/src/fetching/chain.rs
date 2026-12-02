@@ -203,7 +203,11 @@ impl ChainFetch {
     /// Events/block over the ready part of the buffer: a live signal that
     /// reacts to what fetching just found, unlike the processing EMA which only
     /// moves as batches commit.
-    fn ready_buffer_density(&self, fetch_state: &FetchState, facts: &ProcessingFacts) -> Option<f64> {
+    fn ready_buffer_density(
+        &self,
+        fetch_state: &FetchState,
+        facts: &ProcessingFacts,
+    ) -> Option<f64> {
         let ready_count =
             fetch_state.buffer_ready_count(&self.chain_buffer, facts.processing_block_number);
         let span = fetch_state.buffer_block_number() - facts.processing_block_number;
@@ -214,7 +218,11 @@ impl ChainFetch {
     /// ready-buffer density, so a stale-low EMA can't undersize queries while
     /// the buffer proves the range is dense. None means the chain is cold: no
     /// density signal at all.
-    fn effective_density_of(&self, fetch_state: &FetchState, facts: &ProcessingFacts) -> Option<f64> {
+    fn effective_density_of(
+        &self,
+        fetch_state: &FetchState,
+        facts: &ProcessingFacts,
+    ) -> Option<f64> {
         match (
             facts.chain_density,
             self.ready_buffer_density(fetch_state, facts),
@@ -233,7 +241,12 @@ impl ChainFetch {
     /// This chain's share of the indexer-wide buffer budget turned into a soft
     /// target block: via density, or frontier + COLD_TARGET_RANGE when there's
     /// no density signal yet.
-    fn target_block(&self, fetch_state: &FetchState, facts: &ProcessingFacts, chain_target_items: f64) -> i64 {
+    fn target_block(
+        &self,
+        fetch_state: &FetchState,
+        facts: &ProcessingFacts,
+        chain_target_items: f64,
+    ) -> i64 {
         let fetch_ceiling = Self::fetch_ceiling(fetch_state);
         let buffer_block_number = fetch_state.buffer_block_number();
         match self.effective_density_of(fetch_state, facts) {
@@ -387,16 +400,18 @@ impl ChainFetch {
         let block_handler_runs = if query.selection.on_block_registrations.is_empty() {
             0
         } else {
-            i64::from(self.chain_buffer.count_block_handler_runs_in_block_range(
-                query.from_block,
-                latest_fetched_block,
-                query
-                    .selection
-                    .on_block_registrations
-                    .iter()
-                    .map(|registration| registration.index)
-                    .collect(),
-            ))
+            i64::from(
+                self.chain_buffer.count_block_handler_runs_in_block_range(
+                    query.from_block,
+                    latest_fetched_block,
+                    query
+                        .selection
+                        .on_block_registrations
+                        .iter()
+                        .map(|registration| registration.index)
+                        .collect(),
+                ),
+            )
         };
         let knows_newer_head = {
             let mut fetch_state = self.fetch_state();
@@ -557,7 +572,11 @@ pub(crate) fn narrow_selection_to_range(
     let in_range: Vec<_> = selection
         .on_event_registrations
         .iter()
-        .filter(|registration| registration.start_block.is_none_or(|start| start <= to_block))
+        .filter(|registration| {
+            registration
+                .start_block
+                .is_none_or(|start| start <= to_block)
+        })
         .cloned()
         .collect();
     if in_range.is_empty() || in_range.len() == selection.on_event_registrations.len() {
@@ -570,20 +589,4 @@ pub(crate) fn narrow_selection_to_range(
         selection.depends_on_addresses,
         selection.client_filtered_contracts.clone(),
     ))
-}
-
-/// What an addon source asks its backend for: a query that selects no logs
-/// or transactions selects blocks only, and is bounded at the head.
-pub(crate) fn source_to_block(query: &ItemsQuery) -> Option<u32> {
-    if query.on_event_registration_indexes.is_empty()
-        && query.on_transaction_registration_indexes.is_empty()
-    {
-        Some(
-            query
-                .to_block
-                .map_or(query.known_height, |to_block| to_block.min(query.known_height)),
-        )
-    } else {
-        query.to_block
-    }
 }

@@ -44,9 +44,3 @@ let markCaughtUpIfSettled: t => unit
 let markCaughtUpOnResume: t => unit
 let markReady: (t, ~readyAt: Date.t) => unit
 let reportFinished: t => unit
-
-// Fetch control.
-let checkAndFetch: (
-  t,
-  ~dispatchChain: (~chainId: ChainId.t, ~action: FetchState.nextQuery) => promise<unit>,
-) => promise<unit>

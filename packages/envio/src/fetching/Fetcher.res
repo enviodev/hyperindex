@@ -71,8 +71,16 @@ module ChainFetch = {
   @send external counters: t => counters = "counters"
 }
 
-// What fetching sets off outside it.
-@tag("kind")
+// What fetching sets off outside it, as napi sends it: every kind an object,
+// fields per kind.
+type nativeEvent = {
+  kind: string,
+  chainId?: int,
+  blockNumber?: int,
+  rollback?: bool,
+  message?: string,
+}
+
 type event =
   // Ready items may have arrived, or a wait ended.
   | ScheduleProcessing
@@ -86,6 +94,21 @@ type event =
   // A failure no source can retry, already logged: the indexer stops.
   | Failed({message: string})
 
+let decode = (event: nativeEvent) =>
+  switch event.kind {
+  | "ScheduleContractRegister" =>
+    ScheduleContractRegister({chainId: event.chainId->Option.getUnsafe})
+  | "StageMetadata" => StageMetadata
+  | "ReorgDetected" =>
+    ReorgDetected({
+      chainId: event.chainId->Option.getUnsafe,
+      blockNumber: event.blockNumber->Option.getUnsafe,
+      rollback: event.rollback->Option.getUnsafe,
+    })
+  | "Failed" => Failed({message: event.message->Option.getUnsafe})
+  | _ => ScheduleProcessing
+  }
+
 type t
 
 @send
@@ -96,7 +119,7 @@ external makeNative: (
   bool,
   bool,
   Clock.native,
-  event => unit,
+  nativeEvent => unit,
 ) => t = "make"
 
 let make = (
@@ -112,8 +135,8 @@ let make = (
     targetBufferSize,
     exitAfterFirstEventBlock,
     isRealtime,
-    clock->Clock.native,
-    onEvent,
+    clock.native(),
+    event => onEvent(event->decode),
   )
 
 @send external scheduleFetch: t => unit = "scheduleFetch"

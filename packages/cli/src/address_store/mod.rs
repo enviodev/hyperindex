@@ -492,7 +492,9 @@ pub struct MakeSetOptions {
     pub limit: Option<i64>,
 }
 
+/// Cloning shares the store, as the chain's sources and fetch loop do.
 #[napi]
+#[derive(Clone)]
 pub struct AddressStore {
     inner: Arc<RwLock<StoreInner>>,
 }

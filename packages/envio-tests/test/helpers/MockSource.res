@@ -407,6 +407,9 @@ type t = {
     ~progressBlock: unit => promise<option<int>>,
     ~isRegisteringContracts: unit => bool,
     ~isIndexedAt: (Address.t, ~contractName: string, ~blockNumber: int) => bool,
+    // Rust work the indexer runs on its virtual clock is still runnable, or a
+    // call it queued to JavaScript hasn't run.
+    ~isClockBusy: unit => bool,
   ) => unit,
   // Empty-responds every pending query, up to its own toBlock unless
   // `~latestFetchedBlockNumber` says otherwise. Never waits, and throws with none.
@@ -659,6 +662,7 @@ let make = (
   let arrivalGeneration = ref(0)
   let settling = ref(false)
   let isRegisteringContracts = ref(() => false)
+  let isClockBusy = ref(() => false)
   // The chain's own address gate, once a scenario attaches its indexer. A mock
   // outside one can't see the chain's store, so it lets every item through.
   let isIndexedAt = ref((_, ~contractName as _, ~blockNumber as _) => true)
@@ -701,9 +705,16 @@ let make = (
       ->ignore
     })
   // A burst still landing would have its first call taken for all of it.
-  let awaitSettled = async (~deadline) =>
+  // What a test's last step set off lands before the next expectation counts:
+  // a burst of calls still arriving, and the work the fetch loop runs in Rust,
+  // which can make more calls when it is done.
+  let rec awaitSettled = async (~deadline) =>
     if settling.contents {
       let _ = await nextArrival(~deadline)
+      await awaitSettled(~deadline)
+    } else if isClockBusy.contents() && Date.now() < deadline {
+      await Utils.delay(0)
+      await awaitSettled(~deadline)
     }
 
   let toLedgerExpected = (entry: expectedItemsQuery): Ledger.expected => {
@@ -1180,11 +1191,13 @@ let make = (
       ~progressBlock as progress,
       ~isRegisteringContracts as registering,
       ~isIndexedAt as gate,
+      ~isClockBusy as clockBusy,
     ) => {
       waitUntilIdle := wait
       progressBlock := progress
       isRegisteringContracts := registering
       isIndexedAt := gate
+      isClockBusy := clockBusy
     },
     drainPendingItemsQueries: (~latestFetchedBlockNumber=?) =>
       ledger

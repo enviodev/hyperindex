@@ -338,6 +338,7 @@ let run = async (
           ~waitUntilIdle=indexer.waitUntilIdle,
           ~isRegisteringContracts=indexer.isRegisteringContracts,
           ~isIndexedAt=indexer.isIndexedAt(~chainId=chain, ...),
+          ~isClockBusy=indexer.isClockBusy,
           ~progressBlock=async () =>
             (await indexer.metric("envio_progress_block"))
             ->Array.find(({labels}) => labels->Dict.get("chainId") === Some(chain->Int.toString))

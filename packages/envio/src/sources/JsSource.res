@@ -19,13 +19,15 @@ type itemsQuery = {
   dependsOnAddresses?: bool,
 }
 
+// Every kind arrives as an object, so `OnReorg` carries a payload ReScript
+// would otherwise spell as a bare string.
 @tag("kind")
 type call =
   | GetHeight({call: int})
   | GetItems({call: int, query: itemsQuery, addressSet: AddressSet.t})
   | GetBlockHashes({call: int, blockNumbers: array<int>})
   | SetStream({enabled: bool})
-  | OnReorg
+  | OnReorg({})
 
 type info = {
   name: string,
@@ -201,7 +203,7 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
         stop()
       | None => ()
       }
-    | OnReorg => source.onReorg->Option.forEach(onReorg => onReorg())
+    | OnReorg(_) => source.onReorg->Option.forEach(onReorg => onReorg())
     }
   let made = Core.getAddon().jsSource->makeNative(
     {
@@ -212,7 +214,7 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
       canReadBlockHashes: source.getBlockHashes->Option.isSome,
       canStream: source.createHeightSubscription->Option.isSome,
     },
-    clock->Clock.native,
+    clock.native(),
     dispatch,
   )
   nativeRef := Some(made)
