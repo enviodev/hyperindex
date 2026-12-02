@@ -467,7 +467,13 @@ impl JsStorage {
     ) -> napi::Result<Object<'env>> {
         let entity = self.inner.schema.entity(entity).map_err(to_napi)?;
         let (names, kinds) = changes::layout(entity);
-        self.begin(env, rows, &kinds, names)
+        self.begin(
+            env,
+            rows,
+            &kinds,
+            names,
+            format!("changes of {}", entity.name),
+        )
     }
 
     #[napi]
@@ -477,15 +483,15 @@ impl JsStorage {
         table: StagedTable,
         rows: u32,
     ) -> napi::Result<Object<'env>> {
-        let fields = match table {
-            StagedTable::RawEvents => raw_event_fields(),
-            StagedTable::EffectCache => effect_cache_fields(),
+        let (fields, layout) = match table {
+            StagedTable::RawEvents => (raw_event_fields(), "raw events"),
+            StagedTable::EffectCache => (effect_cache_fields(), "effect cache"),
         };
         let (names, kinds): (Vec<String>, Vec<ColumnKind>) = fields
             .iter()
             .map(|field| (field.name.clone(), field.encoding().kind()))
             .unzip();
-        self.begin(env, rows, &kinds, names)
+        self.begin(env, rows, &kinds, names, layout.to_string())
     }
 
     #[napi]
@@ -931,9 +937,10 @@ impl JsStorage {
         rows: u32,
         kinds: &[ColumnKind],
         names: Vec<String>,
+        layout: String,
     ) -> napi::Result<Object<'env>> {
         let handle = self.next_handle.fetch_add(1, Ordering::Relaxed);
-        self.staged.begin(env, handle, rows, kinds, names)
+        self.staged.begin(env, handle, rows, kinds, names, layout)
     }
 
     fn entity(&self, index: u32) -> napi::Result<Arc<super::schema::Entity>> {

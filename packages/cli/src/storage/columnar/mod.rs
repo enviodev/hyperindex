@@ -99,9 +99,13 @@ pub(crate) enum ColumnSpec {
 /// allocation. An empty `Vec` has no pointer to lend, and a result matching
 /// nothing — or an array with no elements — would otherwise have nothing to
 /// hand JavaScript.
+///
+/// Allocated zeroed rather than filled: a large allocation then comes as pages
+/// the system has already zeroed, and the part nothing writes to costs neither
+/// the time to fill it nor resident memory.
 fn sized<T: Clone + Default>(len: usize) -> Vec<T> {
-    let mut values = Vec::with_capacity(len.max(1));
-    values.resize(len, T::default());
+    let mut values = vec![T::default(); len.max(1)];
+    values.truncate(len);
     values
 }
 
@@ -109,6 +113,13 @@ fn sized<T: Clone + Default>(len: usize) -> Vec<T> {
 /// address renders to 42 bytes and an id to a little more, so most batches are
 /// filled without a single reallocation.
 const VARIABLE_GUESS_PER_ROW: usize = 64;
+
+/// How many bytes a row of each column took, as a sealed batch held them: zero
+/// for a fixed-width column. The next batch of the same layout reserves this
+/// much and a quarter more, rather than growing from a guess while JavaScript
+/// waits on every copy.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RowWidths(Vec<usize>);
 /// Small batches would otherwise start with a capacity that every row grows.
 const MIN_VARIABLE_CAPACITY: usize = 1024;
 
@@ -148,9 +159,14 @@ pub(crate) struct Column {
 
 impl Column {
     fn new(kind: ColumnKind, rows: usize) -> Self {
+        Self::reserving(kind, rows, VARIABLE_GUESS_PER_ROW)
+    }
+
+    /// `per_row` is what a variable-width column reserves for each row.
+    fn reserving(kind: ColumnKind, rows: usize, per_row: usize) -> Self {
         let storage = if kind.is_variable() {
             Storage::Variable {
-                data: sized((rows * VARIABLE_GUESS_PER_ROW).max(MIN_VARIABLE_CAPACITY)),
+                data: sized((rows * per_row).max(MIN_VARIABLE_CAPACITY)),
                 ends: sized(rows),
             }
         } else {
@@ -367,19 +383,45 @@ pub(crate) struct Arena {
 }
 
 impl Arena {
+    #[cfg(test)]
     pub(crate) fn new(rows: usize, kinds: &[ColumnKind]) -> Result<Self> {
+        Self::sized_for(rows, kinds, &RowWidths::default())
+    }
+
+    /// A batch whose variable-width columns reserve what `widths`, taken from
+    /// an earlier batch of the same layout, says their rows need.
+    pub(crate) fn sized_for(rows: usize, kinds: &[ColumnKind], widths: &RowWidths) -> Result<Self> {
         if rows == 0 {
             bail!("a staged batch needs at least one row");
         }
-        Ok(Self::with_rows(rows, kinds))
+        let per_row = |column: usize| match widths.0.get(column) {
+            Some(&width) if width > 0 => width + width / 4,
+            _ => VARIABLE_GUESS_PER_ROW,
+        };
+        Ok(Self {
+            rows,
+            columns: kinds
+                .iter()
+                .enumerate()
+                .map(|(column, &kind)| Column::reserving(kind, rows, per_row(column)))
+                .collect(),
+            phase: Phase::Filling,
+        })
     }
 
-    fn with_rows(rows: usize, kinds: &[ColumnKind]) -> Self {
-        Self {
-            rows,
-            columns: kinds.iter().map(|&kind| Column::new(kind, rows)).collect(),
-            phase: Phase::Filling,
-        }
+    /// What a row of each column took, once the batch is sealed.
+    pub(crate) fn row_widths(&self) -> RowWidths {
+        RowWidths(
+            self.columns
+                .iter()
+                .map(|column| match &column.storage {
+                    Storage::Variable { ends, .. } => ends
+                        .last()
+                        .map_or(0, |&end| (end as usize).div_ceil(self.rows)),
+                    Storage::Fixed(_) | Storage::List { .. } => 0,
+                })
+                .collect(),
+        )
     }
 
     /// An arena Rust fills and JavaScript reads — a result set on its way out,
@@ -791,6 +833,49 @@ mod tests {
         assert_eq!(
             (before_sealing, first, second, arena.is_lent()),
             (false, true, false, true)
+        );
+    }
+
+    /// What each column reserved, as JavaScript is lent it.
+    fn payload_capacities(arena: &Arena) -> Vec<usize> {
+        arena
+            .columns
+            .iter()
+            .map(|column| match &column.storage {
+                Storage::Variable { data, .. } => data.len(),
+                Storage::Fixed(_) | Storage::List { .. } => 0,
+            })
+            .collect()
+    }
+
+    /// A batch sized from the widths an earlier batch of its layout sealed
+    /// with takes rows of that size, in any number, without growing: growing
+    /// copies the whole payload while JavaScript waits.
+    #[test]
+    fn a_batch_sized_from_an_earlier_one_fills_without_growing() {
+        let kinds = [ColumnKind::Text, ColumnKind::F64, ColumnKind::Bytes];
+        let fill = |arena: &mut Arena| {
+            for row in 0..arena.rows() {
+                arena.set_bytes(0, row, "x".repeat(2_000).as_bytes());
+                arena.set_f64(1, row, 1.0);
+                arena.set_bytes(2, row, &[0xab; 20]);
+            }
+        };
+        let mut earlier = Arena::new(100, &kinds).unwrap();
+        fill(&mut earlier);
+        earlier.seal_for_test().unwrap();
+
+        let mut later = Arena::sized_for(1_000, &kinds, &earlier.row_widths()).unwrap();
+        let reserved = payload_capacities(&later);
+        fill(&mut later);
+        later.seal_for_test().unwrap();
+
+        assert_eq!(
+            (
+                reserved[0] >= 2_000_000 && reserved[2] >= 20_000,
+                payload_capacities(&later)
+            ),
+            (true, reserved)
         );
     }
 
