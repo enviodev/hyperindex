@@ -174,6 +174,7 @@ enum SourceClient {
 }
 
 #[napi]
+#[derive(Clone)]
 pub struct Source {
     /// Shared with the source's height feed, which asks it for the height
     /// from tasks of its own.
