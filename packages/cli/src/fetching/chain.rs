@@ -21,6 +21,19 @@ use crate::sources::source::ItemsQuery;
 /// takes its first measurements.
 const COLD_TARGET_RANGE: i64 = 20_000;
 
+/// A chain as one fetch tick sees it.
+pub(crate) struct TickView {
+    /// Items ready to process, counted over the buffer.
+    pub ready_count: i64,
+    /// None while the chain is cold: no density signal yet.
+    pub effective_density: Option<f64>,
+    /// The fetch frontier as a fraction of the alignable range: what the
+    /// cross-chain waterfall aligns other chains against. Based on blocks
+    /// actually fetched, so it holds up while queries are in flight.
+    pub frontier_progress: f64,
+    pub known_height: i64,
+}
+
 /// What processing tells fetching. Set by ReScript wherever the chain's
 /// processing state changes them.
 #[derive(Clone, Copy, Debug, Default)]
@@ -208,12 +221,10 @@ impl ChainFetch {
     /// reacts to what fetching just found, unlike the processing EMA which only
     /// moves as batches commit.
     fn ready_buffer_density(
-        &self,
         fetch_state: &FetchState,
         facts: &ProcessingFacts,
+        ready_count: i64,
     ) -> Option<f64> {
-        let ready_count =
-            fetch_state.buffer_ready_count(&self.chain_buffer, facts.processing_block_number);
         let span = fetch_state.buffer_block_number() - facts.processing_block_number;
         (ready_count > 0 && span > 0).then(|| ready_count as f64 / span as f64)
     }
@@ -222,14 +233,14 @@ impl ChainFetch {
     /// ready-buffer density, so a stale-low EMA can't undersize queries while
     /// the buffer proves the range is dense. None means the chain is cold: no
     /// density signal at all.
-    fn effective_density_of(
-        &self,
+    fn effective_density(
         fetch_state: &FetchState,
         facts: &ProcessingFacts,
+        ready_count: i64,
     ) -> Option<f64> {
         match (
             facts.chain_density,
-            self.ready_buffer_density(fetch_state, facts),
+            Self::ready_buffer_density(fetch_state, facts, ready_count),
         ) {
             (Some(ema), Some(buffer)) => Some(ema.max(buffer)),
             (Some(density), None) | (None, Some(density)) => Some(density),
@@ -237,9 +248,23 @@ impl ChainFetch {
         }
     }
 
-    pub(crate) fn effective_density(&self) -> Option<f64> {
+    /// What a fetch tick reads of the chain, read once per tick under one lock:
+    /// nothing in a tick changes it but this chain's own queries starting,
+    /// which moves none of it.
+    pub(crate) fn tick_view(&self) -> TickView {
         let facts = self.facts();
-        self.effective_density_of(&self.fetch_state(), &facts)
+        let fetch_state = self.fetch_state();
+        let ready_count =
+            fetch_state.buffer_ready_count(&self.chain_buffer, facts.processing_block_number);
+        TickView {
+            ready_count,
+            effective_density: Self::effective_density(&fetch_state, &facts, ready_count),
+            frontier_progress: Self::progress_at_block(
+                &fetch_state,
+                fetch_state.buffer_block_number(),
+            ),
+            known_height: fetch_state.known_height,
+        }
     }
 
     /// This chain's share of the indexer-wide buffer budget turned into a soft
@@ -296,15 +321,6 @@ impl ChainFetch {
         lower + float_to_int((progress * (upper - lower) as f64).ceil())
     }
 
-    /// The fetch frontier as a fraction of the alignable range: what the
-    /// cross-chain waterfall aligns other chains against. Based on blocks
-    /// actually fetched, so it holds up even while this chain's queries are in
-    /// flight.
-    pub(crate) fn frontier_progress(&self) -> f64 {
-        let fetch_state = self.fetch_state();
-        Self::progress_at_block(&fetch_state, fetch_state.buffer_block_number())
-    }
-
     pub(crate) fn is_fetching_at_head(&self) -> bool {
         self.fetch_state().is_fetching_at_head()
     }
@@ -312,16 +328,16 @@ impl ChainFetch {
     /// Propose queries sized against this chain's target block, with
     /// `chain_target_items` set to whatever budget remains at that point and
     /// `max_target_block` set to the most-behind chain's progress mapped onto
-    /// this chain.
+    /// this chain, and `effective_density` the tick's reading.
     pub(crate) fn get_next_query(
         &self,
         chain_target_items: f64,
         max_target_block: Option<i64>,
+        effective_density: Option<f64>,
     ) -> NextQuery {
         let facts = self.facts();
         let pending_budget = self.pending_budget();
         let fetch_state = self.fetch_state();
-        let effective_density = self.effective_density_of(&fetch_state, &facts);
         let chain_target_block =
             Self::target_block(&fetch_state, effective_density, chain_target_items);
         let chain_target_block = match max_target_block {

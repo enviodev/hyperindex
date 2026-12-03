@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use serde_json::{json, Map, Value};
 
-use super::chain::ChainFetch;
+use super::chain::{ChainFetch, TickView};
 use super::fetch_state::{NextQuery, Query};
 use super::source_manager::{Action, BlockRangeFetchResponse, Fatal};
 use crate::clock::Task;
@@ -158,15 +158,6 @@ impl Fetcher {
         (self.notify)(FetchEvent::Failed { message, cause });
     }
 
-    /// Ready-to-process items across every chain: the live draw against
-    /// `target_buffer_size`.
-    fn total_ready_count(&self) -> f64 {
-        self.chains
-            .iter()
-            .map(|chain| chain.buffer_ready_count() as f64)
-            .sum()
-    }
-
     /// In-flight estimated items across every chain.
     fn total_reserved_size(&self) -> f64 {
         self.chains.iter().map(|chain| chain.pending_budget()).sum()
@@ -198,11 +189,8 @@ impl Fetcher {
     /// to its head/end block, still draining in-flight queries, or holding
     /// ready items that batch processing will drain and re-schedule from. Any
     /// other chain must keep polling for new blocks instead of going silent.
-    fn idle_or_wait_action(chain: &ChainFetch) -> Action<Query> {
-        if chain.is_fetching_at_head()
-            || chain.pending_budget() > 0.
-            || chain.buffer_ready_count() > 0
-        {
+    fn idle_or_wait_action(chain: &ChainFetch, view: &TickView) -> Action<Query> {
+        if chain.is_fetching_at_head() || chain.pending_budget() > 0. || view.ready_count > 0 {
             Action::NothingToQuery
         } else {
             Action::WaitingForNewBlock
@@ -220,8 +208,12 @@ impl Fetcher {
     /// own range, until the whole indexer has caught up.
     fn check_and_fetch(&self) -> Vec<(Arc<ChainFetch>, Action<Query>)> {
         let target_budget = self.target_buffer_size;
+        let views: Vec<TickView> = self.chains.iter().map(|chain| chain.tick_view()).collect();
+        // Ready-to-process items across every chain: the live draw against
+        // `target_buffer_size`.
+        let total_ready_count: f64 = views.iter().map(|view| view.ready_count as f64).sum();
         let mut remaining =
-            0f64.max(target_budget - self.total_ready_count() - self.total_reserved_size());
+            0f64.max(target_budget - total_ready_count - self.total_reserved_size());
 
         // New fetch work is admitted in units of 10% of the target pool.
         let minimum_admission_budget = target_budget * 0.1;
@@ -232,12 +224,12 @@ impl Fetcher {
 
         // Furthest-behind first by fetch-frontier progress. Stable, as
         // `Array.toSorted` is.
-        let mut prioritized: Vec<(Arc<ChainFetch>, f64)> = self
-            .chains
-            .iter()
-            .map(|chain| (chain.clone(), chain.frontier_progress()))
-            .collect();
-        prioritized.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let mut prioritized: Vec<usize> = (0..self.chains.len()).collect();
+        prioritized.sort_by(|a, b| {
+            views[*a]
+                .frontier_progress
+                .total_cmp(&views[*b].frontier_progress)
+        });
 
         // Alignment anchor: the first known-height chain in priority order.
         let alignment = if self.run().is_realtime {
@@ -245,24 +237,33 @@ impl Fetcher {
         } else {
             prioritized
                 .iter()
-                .find(|(chain, _)| chain.known_height() != 0)
-                .map(|(chain, progress)| (chain.config.chain_id, *progress))
+                .find(|index| views[**index].known_height != 0)
+                .map(|index| {
+                    (
+                        self.chains[*index].config.chain_id,
+                        views[*index].frontier_progress,
+                    )
+                })
         };
 
-        let mut actions: Vec<(u64, Action<Query>)> = Vec::new();
-        for (chain, _) in &prioritized {
+        // Indexed like `self.chains`.
+        let mut actions: Vec<Option<Action<Query>>> =
+            (0..self.chains.len()).map(|_| None).collect();
+        for index in prioritized {
+            let chain = &self.chains[index];
+            let view = &views[index];
             let chain_id = chain.config.chain_id;
-            if chain.known_height() == 0 {
+            let action = if view.known_height == 0 {
                 // No height yet: there's nothing to size a query against, only
                 // height tracking to start.
-                actions.push((chain_id, Action::WaitingForNewBlock));
+                Action::WaitingForNewBlock
             } else if remaining < minimum_admission_budget {
                 // More than 90% of the target pool is ready or reserved: a
                 // batch completion or a landing response schedules the next
                 // tick.
-                actions.push((chain_id, Action::NothingToQuery));
+                Action::NothingToQuery
             } else {
-                let is_cold = chain.effective_density().is_none();
+                let is_cold = view.effective_density.is_none();
                 let chain_target_items = if is_cold {
                     remaining.min(cold_chain_budget)
                 } else {
@@ -276,16 +277,16 @@ impl Fetcher {
                     }
                     _ => None,
                 };
-                match chain.get_next_query(chain_target_items, max_target_block) {
-                    NextQuery::WaitingForNewBlock => {
-                        actions.push((chain_id, Action::WaitingForNewBlock))
-                    }
+                match chain.get_next_query(
+                    chain_target_items,
+                    max_target_block,
+                    view.effective_density,
+                ) {
+                    NextQuery::WaitingForNewBlock => Action::WaitingForNewBlock,
                     // A chain below its head can emit no query when its budget
                     // went to more-behind chains or the alignment clamped its
                     // range to nothing: keep it polling for new blocks.
-                    NextQuery::NothingToQuery => {
-                        actions.push((chain_id, Self::idle_or_wait_action(chain)))
-                    }
+                    NextQuery::NothingToQuery => Self::idle_or_wait_action(chain, view),
                     NextQuery::Ready(queries) => {
                         let consumed: f64 =
                             queries.iter().map(|query| query.items_est as f64).sum();
@@ -311,21 +312,20 @@ impl Fetcher {
                             self.error_exit(message, None);
                             return Vec::new();
                         }
-                        actions.push((chain_id, Action::Ready(queries)));
                         remaining = 0f64.max(remaining - consumed);
+                        Action::Ready(queries)
                     }
                 }
-            }
+            };
+            actions[index] = Some(action);
         }
 
         self.chains
             .iter()
-            .filter_map(|chain| {
-                let index = actions
-                    .iter()
-                    .position(|(chain_id, _)| *chain_id == chain.config.chain_id)?;
-                let (_, action) = actions.swap_remove(index);
-                (!matches!(action, Action::NothingToQuery)).then(|| (chain.clone(), action))
+            .zip(actions)
+            .filter_map(|(chain, action)| match action {
+                Some(Action::NothingToQuery) | None => None,
+                Some(action) => Some((chain.clone(), action)),
             })
             .collect()
     }
