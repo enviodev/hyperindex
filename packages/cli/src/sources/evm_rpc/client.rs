@@ -300,13 +300,8 @@ impl JsonRpcClient {
     }
 }
 
-/// What every request of an RPC source is sent through, before the source's
-/// own timeout and headers.
-///
-/// HTTP/1.1 only: over HTTP/2 every in-flight request shares one TCP
-/// connection, and against HyperRPC that connection served block reads about
-/// three times slower than a pool of HTTP/1.1 connections, with some requests
-/// stalling for 20s.
+/// HTTP/1.1 only: HyperRPC serves each HTTP/2 connection with limited
+/// parallelism, so one connection read blocks about three times slower.
 fn http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder().http1_only()
 }
