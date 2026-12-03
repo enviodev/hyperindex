@@ -14,6 +14,9 @@ pub struct TuiInfo {
     pub graphql_password: Option<String>,
     pub dev_console_url: Option<String>,
     pub clickhouse_url: Option<String>,
+    /// Where the messages shown under the chains are asked for.
+    pub envio_app_url: String,
+    pub envio_api_token: Option<String>,
 }
 
 #[napi_derive::napi(object)]
@@ -39,12 +42,23 @@ pub struct TuiChain {
     pub rate_limit_reset_in_ms: Option<f64>,
 }
 
-#[napi_derive::napi(object)]
-#[derive(Clone, Debug, PartialEq)]
-pub struct TuiMessage {
-    /// One of primary, secondary, info, danger, success, white, gray.
-    pub color: String,
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub(super) struct TuiMessage {
+    pub color: MessageColor,
     pub content: String,
+}
+
+/// The colours envio's server names its messages by.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum MessageColor {
+    Primary,
+    Secondary,
+    Info,
+    Danger,
+    Success,
+    White,
+    Gray,
 }
 
 #[derive(Clone, Debug, PartialEq)]

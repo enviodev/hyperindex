@@ -46,7 +46,6 @@ describe("Announcing a resume", () => {
         ~config=resumed.config,
         ~logger=supervisorLogger,
         ~pgSchema=resumed.pgSchema,
-        ~isHasuraEnabled=false,
       )
       let _ = await storage->Persistence.initForSupervisor(
         ~logger=supervisorLogger,

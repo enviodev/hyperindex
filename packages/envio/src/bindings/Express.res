@@ -4,9 +4,19 @@ type app
 
 @module("express") external make: unit => app = "default"
 
+type method =
+  | @as("GET") Get
+  | @as("POST") Post
+  | @as("PUT") Put
+  | @as("PATCH") Patch
+  | @as("DELETE") Delete
+  | @as("HEAD") Head
+  | @as("OPTIONS") Options
+  | @as("TRACE") Trace
+
 type req = private {
   headers: dict<string>,
-  method: Rest.method,
+  method: method,
   query: dict<string>,
 }
 type res

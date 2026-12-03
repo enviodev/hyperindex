@@ -9,6 +9,9 @@ type info = {
   graphqlPassword: option<string>,
   devConsoleUrl: option<string>,
   clickhouseUrl: option<string>,
+  // Where the messages shown under the chains are asked for.
+  envioAppUrl: string,
+  envioApiToken: option<string>,
 }
 
 type chain = {
@@ -28,9 +31,9 @@ type chain = {
   processedToEndblock: bool,
 }
 
-@send external make: (Core.tuiCtor, info) => t = "start"
+// The display logs what it can't load through `logger`.
+@send external make: (Core.tuiCtor, info, Logger.native, array<string>) => t = "start"
 @send external update: (t, array<chain>) => unit = "update"
-@send external setMessages: (t, Null.t<array<InitApi.message>>) => unit = "setMessages"
 @send external stop: t => unit = "stop"
 
 // A supervisor asks the same question its workers would have, since it is the
@@ -66,7 +69,7 @@ let drive = (tui: t, ~getMetrics: unit => Metrics.t) => {
   }
 }
 
-let start = (~config: Config.t, ~logger, ~getMetrics: unit => Metrics.t) => {
+let start = (~config: Config.t, ~logger: Logger.t, ~getMetrics: unit => Metrics.t) => {
   let metrics = getMetrics()
   let info = {
     ecosystem: (config.ecosystem.name :> string),
@@ -80,8 +83,10 @@ let start = (~config: Config.t, ~logger, ~getMetrics: unit => Metrics.t) => {
     | (true, Some(host)) => Some(`${host}/play`)
     | _ => None
     },
+    envioAppUrl: config.env.envioAppUrl,
+    envioApiToken: config.env.envioApiToken,
   }
-  switch Core.getAddon().tui->make(info) {
+  switch Core.getAddon().tui->make(info, logger.output.native, logger.boundFieldsJson) {
   | exception exn =>
     logger->Logger.warn(
       "Failed to start the TUI. Continuing without it.",
@@ -102,18 +107,5 @@ let start = (~config: Config.t, ~logger, ~getMetrics: unit => Metrics.t) => {
         }
       NodeJs.Process.onSignal(signal, onSignal)
     })
-    InitApi.getMessages(~config)
-    ->Promise.thenResolve(result =>
-      switch result {
-      | Ok(messages) => tui->setMessages(Null.Value(messages))
-      | Error(exn) =>
-        logger->Logger.error(
-          "Failed to load messages from envio server",
-          ~params={"err": exn->Utils.prettifyExn},
-        )
-        tui->setMessages(Null.Null)
-      }
-    )
-    ->ignore
   }
 }

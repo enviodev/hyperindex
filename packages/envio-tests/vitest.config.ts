@@ -21,6 +21,9 @@ export default defineConfig({
     globalSetup: ["test/helpers/globalSetup.ts", "test/helpers/GlobalSetup.res.mjs"],
     env: {
       ENVIO_DEV_ADDON: devAddon,
+      // Tracking tables in Hasura costs ~1.9 seconds per indexer. A test that
+      // covers it turns it on in its own config.
+      ENVIO_HASURA: "false",
     },
     passWithNoTests: true,
     server: {

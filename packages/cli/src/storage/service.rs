@@ -28,6 +28,7 @@ pub(crate) struct Storage {
     pub schema: Arc<Schema>,
     pub postgres: Arc<postgres::storage::Storage>,
     pub clickhouse: Option<Arc<clickhouse::storage::Storage>>,
+    pub hasura: Option<postgres::hasura::Hasura>,
 }
 
 /// One initialize's instance, written to both stores so a ClickHouse database
@@ -105,6 +106,8 @@ impl Storage {
     /// Postgres untouched. Its pairing record last, once Postgres committed:
     /// a ClickHouse built for a Postgres that then failed is left unpaired,
     /// which the next start sets up again.
+    ///
+    /// Hasura tracks the schema once both are built.
     pub(crate) async fn initialize(&self, input: Initialize) -> Result<()> {
         let is_empty_schema = self.postgres.check_schema_for_initialize().await?;
         if let Some(clickhouse) = &self.clickhouse {
@@ -115,10 +118,13 @@ impl Storage {
         self.postgres
             .initialize(&input, &instance, is_empty_schema)
             .await?;
-        match &self.clickhouse {
-            Some(clickhouse) => clickhouse.seal(&instance).await,
-            None => Ok(()),
+        if let Some(clickhouse) = &self.clickhouse {
+            clickhouse.seal(&instance).await?;
         }
+        if let Some(hasura) = &self.hasura {
+            hasura.track(&self.schema).await;
+        }
+        Ok(())
     }
 
     pub(crate) async fn add_chain(&self, input: AddChain) -> Result<()> {

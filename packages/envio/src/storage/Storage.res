@@ -9,7 +9,7 @@ let postgresName = Postgres->storeName
 let postgresOptions = (
   ~db: IndexerEnv.db,
   ~pgSchema=db.schema,
-  ~isHasuraEnabled=false,
+  ~hasura=?,
   ~maxConnections=db.maxConnections,
   ~isolated=false,
   ~port=db.port,
@@ -26,9 +26,7 @@ let postgresOptions = (
     // connected, shows the indexer's connections as.
     applicationName: `hyperindex/${Utils.EnvioPackage.value.version}`,
     pgSchema,
-    // Hasura cannot read a `numeric[]`, so a schema it tracks stores those as
-    // `text[]` (issue #788).
-    isHasuraEnabled,
+    ?hasura,
     isolated,
   }
 }
@@ -227,7 +225,6 @@ let make = (
   // Decides how wide an address key is, both when the config's addresses are
   // encoded at initialize and when stored rows are grouped on resume.
   ~ecosystem: Ecosystem.name,
-  ~onInitialize=?,
 ): Persistence.storage => {
   let cacheDirPath = switch cacheDir {
   | Some(cacheDir) => cacheDir
@@ -295,12 +292,6 @@ let make = (
           chainConfigs->Array.map(chain => chain.id),
         )
       )->effectCacheRecordsByTableOfStored
-
-    // Integration with other tools like Hasura
-    switch onInitialize {
-    | Some(onInitialize) => await onInitialize()
-    | None => ()
-    }
 
     {
       cleanRun: true,
@@ -810,7 +801,6 @@ let clientFromEnv = (
   ~config: Config.t,
   ~logger,
   ~pgSchema=config.env.db.schema,
-  ~isHasuraEnabled,
   ~maxConnections=?,
   ~port=?,
 ) =>
@@ -820,7 +810,7 @@ let clientFromEnv = (
     ~postgres=postgresOptions(
       ~db=config.env.db,
       ~pgSchema,
-      ~isHasuraEnabled,
+      ~hasura=config.env.hasura,
       ~maxConnections?,
       ~isolated=config.isolated,
       ~port?,
@@ -834,30 +824,11 @@ let makeStorageFromEnv = (
   ~config: Config.t,
   ~logger,
   ~pgSchema=config.env.db.schema,
-  ~isHasuraEnabled=config.env.hasura.enabled,
   ~maxConnections=?,
   ~cacheDir=?,
-) => {
+) =>
   make(
-    ~client=clientFromEnv(~config, ~logger, ~pgSchema, ~isHasuraEnabled, ~maxConnections?),
+    ~client=clientFromEnv(~config, ~logger, ~pgSchema, ~maxConnections?),
     ~cacheDir?,
     ~ecosystem=config.ecosystem.name,
-    ~onInitialize=?isHasuraEnabled
-      ? Some(
-          () =>
-            Hasura.trackDatabase(
-              ~logger,
-              ~endpoint=config.env.hasura.graphqlEndpoint,
-              ~auth={role: config.env.hasura.role, secret: config.env.hasura.secret},
-              ~pgSchema,
-              ~userEntities=config->Config.getPgUserEntities,
-              ~responseLimit=config.env.hasura.responseLimit,
-              ~schema=Schema.make(config.userEntities->Array.map(e => e.table)),
-              ~aggregateEntities=config.env.hasura.aggregateEntities,
-            )->Promise.catch(err => {
-              logger->Logger.errorWithExn(`Error tracking tables`, err)->Promise.resolve
-            }),
-        )
-      : None,
   )
-}
