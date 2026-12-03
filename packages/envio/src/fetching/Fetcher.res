@@ -205,7 +205,6 @@ module ChainFetch = {
   @send external setChainDensity: (t, option<float>) => unit = "setChainDensity"
   // Shrinks the fetch lag to the configured one on entering the reorg threshold.
   @send external enterReorgThreshold: t => unit = "enterReorgThreshold"
-  @send external bufferReadyCount: t => int = "bufferReadyCount"
   @send external isRegisteringContracts: t => bool = "isRegisteringContracts"
   // Starts a contractRegister run, returning the backlog it reads.
   @send external beginContractRegisterRun: t => array<int> = "beginContractRegisterRun"

@@ -515,7 +515,6 @@ let resetEntities = (cs: t, ~perChainEntities) => cs.entities = EntityTables.mak
 let sourceManager = (cs: t) => cs.sourceManager
 let fetch = (cs: t) => cs.fetch
 let chainConfig = (cs: t) => cs.chainConfig
-let shouldRollbackOnReorg = (cs: t) => cs.shouldRollbackOnReorg
 // Reorg-scan reads over the buffer's blocks, for the rollback flow: the scanned
 // block numbers still inside the reorg threshold, and the highest of them whose
 // re-fetched hash still matches.
@@ -562,9 +561,6 @@ let drainAddressesForWrite = (cs: t, ~toBlockInclusive, ~checkpointBlockNumbers)
   cs.addressStore->AddressStore.drainForWrite(toBlockInclusive, checkpointBlockNumbers)
 let hasAddressesToWrite = (cs: t) => cs.addressStore->AddressStore.pendingCount > 0
 let bufferSize = (cs: t) => cs.chainBuffer->ChainBuffer.rowCount
-// Items ready to build: the buffered rows and block handler runs past the
-// processing position up to the ready frontier.
-let bufferReadyCount = (cs: t) => cs.fetch->Fetcher.ChainFetch.bufferReadyCount
 let hasReadyItem = (cs: t) => cs.fetch->Fetcher.ChainFetch.hasReadyItem
 
 // The processing facts fetching reads, set on both sides at once.

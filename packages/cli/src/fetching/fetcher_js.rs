@@ -222,11 +222,6 @@ impl ChainFetchHandle {
     }
 
     #[napi]
-    pub fn buffer_ready_count(&self) -> i64 {
-        self.chain.buffer_ready_count()
-    }
-
-    #[napi]
     pub fn is_registering_contracts(&self) -> bool {
         self.chain.is_registering_contracts()
     }

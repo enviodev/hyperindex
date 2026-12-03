@@ -168,12 +168,6 @@ impl ChainFetch {
         self.fetch_state().known_height
     }
 
-    pub(crate) fn buffer_ready_count(&self) -> i64 {
-        let processing_block_number = self.facts().processing_block_number;
-        self.fetch_state()
-            .buffer_ready_count(&self.chain_buffer, processing_block_number)
-    }
-
     pub(crate) fn record_block_range_fetch(
         &self,
         total_time_elapsed: f64,

@@ -47,7 +47,6 @@ let entities: t => EntityTables.t
 let resetEntities: (t, ~perChainEntities: array<Internal.entityConfig>) => unit
 let sourceManager: t => SourceManager.t
 let chainConfig: t => Config.chain
-let shouldRollbackOnReorg: t => bool
 // Reorg-scan reads over the chain's buffered blocks, for the rollback flow.
 let getReorgThresholdBlockNumbersBelow: (t, ~blockNumber: int) => array<int>
 let getLatestValidScannedBlock: (t, ~page: BufferPage.t, ~blockNumbers: array<int>) => option<int>
@@ -71,7 +70,6 @@ let drainAddressesForWrite: (
   ~checkpointBlockNumbers: array<int>,
 ) => array<AddressStore.drainedAddress>
 let hasAddressesToWrite: t => bool
-let bufferReadyCount: t => int
 let hasReadyItem: t => bool
 
 // Views.
