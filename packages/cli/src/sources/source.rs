@@ -530,9 +530,20 @@ fn make_chain_sources(
     };
     let mut sources = Vec::new();
     if let Some(hyper_sync) = config.hyper_sync {
-        let api_token = hyper_sync
-            .api_token
-            .ok_or_else(|| anyhow::anyhow!(MISSING_API_TOKEN))?;
+        let api_token = hyper_sync.api_token.ok_or_else(|| {
+            if ecosystem == Ecosystem::Evm && !config.rpcs.is_empty() {
+                anyhow::anyhow!(
+                    "{MISSING_API_TOKEN}\n\nChain {} uses HyperSync for historical sync because \
+                     none of its RPCs is set to `for: sync` (an RPC without `for` is a fallback \
+                     on this chain). To use RPC only, set `for: sync` on an RPC for every chain \
+                     that would otherwise use HyperSync, and remove `hypersync_config` from those \
+                     chains.",
+                    config.chain_id
+                )
+            } else {
+                anyhow::anyhow!(MISSING_API_TOKEN)
+            }
+        })?;
         let http_req_timeout_millis = u64::from(hyper_sync.http_req_timeout_millis);
         let (name, client, streams) = match ecosystem {
             Ecosystem::Evm => (
