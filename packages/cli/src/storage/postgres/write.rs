@@ -60,7 +60,7 @@ fn push_escaped(into: &mut BytesMut, text: &[u8]) {
     into.extend_from_slice(&text[start..]);
 }
 
-fn push_hex(into: &mut impl Write, bytes: impl IntoIterator<Item = u8>) {
+fn push_hex(into: &mut BytesMut, bytes: impl IntoIterator<Item = u8>) {
     for byte in bytes {
         let _ = write!(into, "{byte:02x}");
     }

@@ -125,7 +125,6 @@ const MAX_RESERVED_BYTES: usize = 256 * 1024 * 1024;
 /// for a fixed-width column. The next batch of the same layout reserves this
 /// much and a quarter more, rather than growing from a guess while JavaScript
 /// waits on every copy.
-#[derive(Clone, Default)]
 pub(crate) struct RowWidths(Vec<usize>);
 
 /// Where a row of a variable or list column ends, as the `Uint32Array`
@@ -403,16 +402,21 @@ pub(crate) struct Arena {
 impl Arena {
     #[cfg(test)]
     pub(crate) fn new(rows: usize, kinds: &[ColumnKind]) -> Result<Self> {
-        Self::sized_for(rows, kinds, &RowWidths::default())
+        Self::sized_for(rows, kinds, None)
     }
 
     /// A batch whose variable-width columns reserve what `widths`, taken from
-    /// an earlier batch of the same layout, says their rows need.
-    pub(crate) fn sized_for(rows: usize, kinds: &[ColumnKind], widths: &RowWidths) -> Result<Self> {
+    /// an earlier batch of the same layout, says their rows need. With none,
+    /// they start from a guess.
+    pub(crate) fn sized_for(
+        rows: usize,
+        kinds: &[ColumnKind],
+        widths: Option<&RowWidths>,
+    ) -> Result<Self> {
         if rows == 0 {
             bail!("a staged batch needs at least one row");
         }
-        let per_row = |column: usize| match widths.0.get(column) {
+        let per_row = |column: usize| match widths.and_then(|widths| widths.0.get(column)) {
             Some(&width) if width > 0 => width + width / 4,
             _ => VARIABLE_GUESS_PER_ROW,
         };
@@ -883,7 +887,7 @@ mod tests {
         fill(&mut earlier);
         earlier.seal_for_test().unwrap();
 
-        let mut later = Arena::sized_for(1_000, &kinds, &earlier.row_widths()).unwrap();
+        let mut later = Arena::sized_for(1_000, &kinds, Some(&earlier.row_widths())).unwrap();
         let reserved = payload_capacities(&later);
         fill(&mut later);
         later.seal_for_test().unwrap();
@@ -907,7 +911,7 @@ mod tests {
         wide.set_bytes(0, 0, &vec![b'x'; 1 << 20]);
         wide.seal_for_test().unwrap();
 
-        let long = Arena::sized_for(1_000, &[ColumnKind::Text], &wide.row_widths()).unwrap();
+        let long = Arena::sized_for(1_000, &[ColumnKind::Text], Some(&wide.row_widths())).unwrap();
 
         assert_eq!(payload_capacities(&long), vec![MAX_RESERVED_BYTES]);
     }

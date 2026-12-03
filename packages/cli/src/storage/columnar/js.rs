@@ -162,14 +162,12 @@ impl Stages {
         names: Vec<String>,
         layout: StagedLayout,
     ) -> napi::Result<Object<'env>> {
-        let widths = self
-            .widths
-            .lock()
-            .unwrap()
-            .get(&layout)
-            .cloned()
-            .unwrap_or_default();
-        let mut arena = Arena::sized_for(rows as usize, kinds, &widths).map_err(to_napi)?;
+        let mut arena = Arena::sized_for(
+            rows as usize,
+            kinds,
+            self.widths.lock().unwrap().get(&layout),
+        )
+        .map_err(to_napi)?;
         let buffers = expose(env, &mut arena)?;
         // Storing the arena moves its `Vec` headers, not the allocations the
         // buffers above point into, so the lending survives the move.
