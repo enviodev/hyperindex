@@ -280,6 +280,9 @@ pub(crate) struct EvmRpcClient {
     /// Whether the provider has ever answered a read by block hash, which
     /// makes any later refusal one of a hash it doesn't know yet.
     answered_block_hash_read: AtomicBool,
+    /// Whether the chain's headers have shown they fill `logsBloom`, which lets
+    /// an all-zero bloom rule a head block out without asking for it again.
+    chain_blooms: head_checks::ChainBloomsSeen,
 }
 
 /// How many times a page is retried, a node behind the head taking about a
@@ -394,6 +397,7 @@ impl EvmRpcClient {
             chain_tx_mask: chain_fields.tx_mask,
             warned_block_hash_refusal: AtomicBool::new(false),
             answered_block_hash_read: AtomicBool::new(false),
+            chain_blooms: head_checks::ChainBloomsSeen::default(),
         })
     }
 
@@ -921,20 +925,31 @@ impl EvmRpcClient {
             .iter()
             .map(|(&block, header)| (block, head_checks::CheckedHeader::read(header)))
             .collect();
-        let rechecks: Vec<(usize, u64, head_checks::RecheckReason)> = answers
+        let blocks_answered: Vec<HashSet<u64>> = answers
             .iter()
-            .enumerate()
-            .flat_map(|(index, answer)| {
-                let answered: HashSet<u64> = answer
+            .map(|answer| {
+                answer
                     .logs
                     .iter()
                     .filter_map(|log| parse_hex_u64(&log.block_number).ok())
-                    .collect();
+                    .collect()
+            })
+            .collect();
+        let chain_blooms = self.chain_blooms.observe(
+            &checked_headers,
+            &blocks_answered.iter().flatten().copied().collect(),
+        );
+        let rechecks: Vec<(usize, u64, head_checks::RecheckReason)> = answers
+            .iter()
+            .zip(&blocks_answered)
+            .enumerate()
+            .flat_map(|(index, (answer, blocks_answered))| {
                 head_checks::blocks_to_recheck(
                     checked_blocks,
-                    &answered,
+                    blocks_answered,
                     &checked_headers,
                     &answer.selection,
+                    chain_blooms,
                 )
                 .into_iter()
                 .map(move |(block, reason)| (index, block, reason))

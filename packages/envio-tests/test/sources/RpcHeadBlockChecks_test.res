@@ -55,8 +55,15 @@ type fault =
   // Throttles the next reads of `block` by hash with a JSON-RPC error.
   | RateLimitedBlockHashReads({block: int, mutable answers: int})
 
-type chain = {mutable height: int, mutable logs: array<ServedEvmChain.log>, mutable fault: fault}
-let chain = {height: backfillHeight, logs: [], fault: Honest}
+type chain = {
+  mutable height: int,
+  mutable logs: array<ServedEvmChain.log>,
+  mutable fault: fault,
+  // Headers carry an all-zero logsBloom whatever the block holds, the way
+  // some chains serve them.
+  mutable zeroBlooms: bool,
+}
+let chain = {height: backfillHeight, logs: [], fault: Honest, zeroBlooms: false}
 
 // Every eth_getLogs and eth_getBlockByNumber the provider was asked, as
 // `getLogs from-to`, `getLogs block N` for a read by hash, or `header N`.
@@ -216,7 +223,13 @@ let serve = (~port, ~fault, ~calls) =>
     | "eth_getBlockByNumber" =>
       let blockNumber = params->Array.getUnsafe(0)->ServedEvmChain.quantity
       calls->Array.push(`header ${blockNumber->Int.toString}`)->ignore
-      (200, envelope(request, "result", blockNumber->ServedEvmChain.rpcBlock(~logs=chain.logs)))
+      let block = blockNumber->ServedEvmChain.rpcBlock(~logs=chain.logs)
+      switch (block, chain.zeroBlooms) {
+      | (JSON.Object(fields), true) =>
+        fields->Dict.set("logsBloom", JSON.String("0x" ++ String.repeat("0", 512)))
+      | _ => ()
+      }
+      (200, envelope(request, "result", block))
     | "eth_blockNumber" => (
         200,
         envelope(request, "result", JSON.String(chain.height->ServedEvmChain.hex)),
@@ -345,6 +358,7 @@ let runAtHead = async (
   ~scenario=scenario,
   ~backfillHeight=backfillHeight,
   ~startupFault=Honest,
+  ~zeroBlooms=false,
   ~logs,
   ~height,
   ~fault,
@@ -357,6 +371,7 @@ let runAtHead = async (
   chain.height = backfillHeight
   chain.logs = [event(~blockNumber=3), ...logs]
   chain.fault = startupFault
+  chain.zeroBlooms = zeroBlooms
   calls->Utils.Array.clearInPlace
   fallbackCalls->Utils.Array.clearInPlace
   await scenario->Scenario.run(~yamlSources=true, async (~indexer, ~source as _) => {
@@ -408,15 +423,63 @@ describe("RPC head block checks", () => {
             [
               "getLogs 21-24",
               "getLogs block 23",
-              // An empty block has an all-zero bloom, which some chains serve
-              // whatever the block holds, so it says nothing.
-              "getLogs block 24",
+              // Block 24 holds no logs: its all-zero bloom rules it out, as
+              // block 21's set bloom shows the chain fills them.
               "header 21",
               "header 22",
               "header 23",
               "header 24",
             ],
             "24",
+          ))
+        },
+      )
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1884
+  Async.it(
+    "doesn't ask again for empty head blocks once a header shows the chain fills its blooms",
+    async t => {
+      await runAtHead(
+        ~logs=[event(~blockNumber=24)],
+        ~height=24,
+        ~fault=Honest,
+        ~waitFor="24-0-24",
+        async (~indexer, ~backfill as _, ~head) => {
+          t.expect((await indexer->seenIds, head)).toEqual((
+            ["24-0-24", "3-0-3"],
+            // Block 3's header, read during the backfill, has bits set, so an
+            // all-zero bloom at the head means a block without logs.
+            ["getLogs 21-24", "header 21", "header 22", "header 23", "header 24"],
+          ))
+        },
+      )
+    },
+  )
+
+  Async.it(
+    "keeps asking again for empty head blocks on a chain that leaves its blooms zero",
+    async t => {
+      await runAtHead(
+        ~zeroBlooms=true,
+        ~logs=[event(~blockNumber=24)],
+        ~height=24,
+        ~fault=Honest,
+        ~waitFor="24-0-24",
+        async (~indexer, ~backfill as _, ~head) => {
+          t.expect((await indexer->seenIds, head)).toEqual((
+            ["24-0-24", "3-0-3"],
+            [
+              "getLogs 21-24",
+              "getLogs block 21",
+              "getLogs block 22",
+              "getLogs block 23",
+              "header 21",
+              "header 22",
+              "header 23",
+              "header 24",
+            ],
           ))
         },
       )
@@ -449,10 +512,6 @@ describe("RPC head block checks", () => {
               "getLogs 21-23",
               // The range again, once the source has retried.
               "getLogs 21-23",
-              // Block 21 holds no logs at all, and its zero bloom rules nothing
-              // out, so each attempt asks for it again.
-              "getLogs block 21",
-              "getLogs block 21",
               // The replica doesn't know 22, which is the source being behind.
               "getLogs block 22",
               "getLogs block 23",
@@ -588,14 +647,11 @@ describe("RPC head block checks", () => {
         async (~indexer, ~backfill as _, ~head) => {
           t.expect((
             await indexer->seenIds,
-            // Each block is refused by hash on every attempt, and read by
+            // The block is refused by hash on every attempt, and read by
             // number once the page has been retried long enough.
-            [
-              "getLogs 21-21",
-              "getLogs 23-23",
-              "getLogs block 21",
-              "getLogs block 23",
-            ]->Array.filter(call => !(head->Array.includes(call))),
+            ["getLogs 23-23", "getLogs block 23"]->Array.filter(
+              call => !(head->Array.includes(call)),
+            ),
             indexer.allLogsAsJson()->Array.filterMap(
               line =>
                 switch (line->Dict.get("level"), line->Dict.get("msg")) {
