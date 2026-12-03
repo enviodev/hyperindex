@@ -675,6 +675,52 @@ mod tests {
         fired
     }
 
+    /// The waker a sleep is woken through. When woken it polls the sleep, as
+    /// a poll already on its way would, and records whether it saw it ready
+    /// and what the clock's busy count read at that moment.
+    struct PollOnWake {
+        clock: VirtualClock,
+        sleep: Mutex<Option<Sleep>>,
+        seen: Mutex<Option<(bool, u32)>>,
+    }
+
+    impl Wake for PollOnWake {
+        fn wake(self: Arc<Self>) {
+            self.wake_by_ref();
+        }
+
+        fn wake_by_ref(self: &Arc<Self>) {
+            if let Some(sleep) = self.sleep.lock().unwrap().as_mut() {
+                let waker = futures_util::task::noop_waker();
+                let ready = sleep
+                    .as_mut()
+                    .poll(&mut Context::from_waker(&waker))
+                    .is_ready();
+                *self.seen.lock().unwrap() = Some((ready, self.clock.busy_count()));
+            }
+        }
+    }
+
+    // https://github.com/enviodev/hyperindex/pull/1904
+    #[test]
+    fn a_fired_sleep_is_never_ready_while_the_clock_reads_idle() {
+        let clock = VirtualClock::new(1);
+        let mut sleep = clock.sleep("nap", 100);
+        let observer = Arc::new(PollOnWake {
+            clock: clock.clone(),
+            sleep: Mutex::new(None),
+            seen: Mutex::new(None),
+        });
+        let waker = Waker::from(observer.clone());
+        assert!(sleep
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending());
+        *observer.sleep.lock().unwrap() = Some(sleep);
+        fire_all(&clock, 100.);
+        assert_eq!(*observer.seen.lock().unwrap(), Some((true, 1)));
+    }
+
     #[test]
     fn fires_due_timers_in_order_and_nothing_past_the_window() {
         let clock = VirtualClock::new(1);
