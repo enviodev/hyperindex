@@ -118,8 +118,8 @@ impl JsonRpcClient {
         max_concurrent_requests: usize,
         headers: Option<HashMap<String, String>>,
     ) -> Result<Self> {
-        let mut builder = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_millis(request_timeout_millis));
+        let mut builder =
+            http_client_builder().timeout(std::time::Duration::from_millis(request_timeout_millis));
         if let Some(headers) = headers {
             let mut header_map = HeaderMap::with_capacity(headers.len());
             for (name, value) in headers {
@@ -297,5 +297,29 @@ impl JsonRpcClient {
     pub(crate) async fn get_height(&self) -> Result<u64, RpcError> {
         let result: String = self.request("eth_blockNumber", json!([])).await?;
         parse_hex_u64(&result).map_err(RpcError::Other)
+    }
+}
+
+/// What every request of an RPC source is sent through, before the source's
+/// own timeout and headers.
+///
+/// HTTP/1.1 only: over HTTP/2 every in-flight request shares one TCP
+/// connection, and against HyperRPC that connection served block reads about
+/// three times slower than a pool of HTTP/1.1 connections, with some requests
+/// stalling for 20s.
+fn http_client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().http1_only()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_rpc_source_speaks_http1_to_a_server_offering_http2() {
+        assert_eq!(
+            crate::test_tls::protocol_negotiated_by(http_client_builder()).await,
+            Some(b"http/1.1".to_vec())
+        );
     }
 }
