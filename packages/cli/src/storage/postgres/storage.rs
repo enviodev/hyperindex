@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, bail, Context, Result};
 use futures_util::future::join_all;
+use futures_util::StreamExt;
 use tokio_postgres::Row;
 
 use super::client::{PgClient, Transaction};
@@ -51,6 +52,10 @@ use crate::storage::{
 /// it is sent, and keeps buffers as large as the largest it sent on every
 /// connection.
 const STATEMENT_BYTES: usize = 8 * 1024 * 1024;
+
+/// How many of one insert's statements are sent before the first answers:
+/// enough that the server always has the next one queued.
+const RUNS_IN_FLIGHT: usize = 2;
 
 pub(crate) struct Settings {
     pub pg_schema: String,
@@ -1401,17 +1406,18 @@ impl Storage {
             self.settings.numeric_array_as_text,
             self.chain_id_mode(),
         );
-        // One after another: run concurrently, every run's message would be
-        // encoded before the first is sent.
-        for run in write::runs(&sources, rows, STATEMENT_BYTES) {
-            let params = sources
-                .iter()
-                .map(|source| UnnestArray { source, rows: run })
-                .collect::<Vec<_>>();
-            let outcome = match transaction {
-                Some(transaction) => transaction.execute(&sql, &params).await,
-                None => self.client.execute(&sql, &params).await,
-            };
+        // A few at a time: all at once, every run's message would be encoded
+        // before the first is sent; one at a time, the server would wait while
+        // the next is encoded. Outcomes arrive in order, so the first failure
+        // is the cause and not the aborted-transaction cascade after it.
+        let runs = write::runs(&sources, rows, STATEMENT_BYTES);
+        // Built up front, a statement is still encoded only when it is polled.
+        let statements = runs
+            .iter()
+            .map(|run| self.insert_run(transaction, &sql, &sources, run))
+            .collect::<Vec<_>>();
+        let mut outcomes = futures_util::stream::iter(statements).buffered(RUNS_IN_FLIGHT);
+        while let Some((run, outcome)) = outcomes.next().await {
             outcome.map_err(|error| {
                 if sql_state(&error) == Some(index_row::PROGRAM_LIMIT_EXCEEDED) {
                     let oversized = self.oversized_value(table, staged, run);
@@ -1422,6 +1428,25 @@ impl Storage {
             })?;
         }
         Ok(())
+    }
+
+    /// One run of an insert's rows, as a statement of its own.
+    async fn insert_run<'r>(
+        &self,
+        transaction: Option<&Transaction>,
+        sql: &str,
+        sources: &[Source<'_>],
+        run: &'r [usize],
+    ) -> (&'r [usize], Result<u64>) {
+        let params = sources
+            .iter()
+            .map(|source| UnnestArray { source, rows: run })
+            .collect::<Vec<_>>();
+        let outcome = match transaction {
+            Some(transaction) => transaction.execute(sql, &params).await,
+            None => self.client.execute(sql, &params).await,
+        };
+        (run, outcome)
     }
 
     /// The first indexed value among the rows over the btree limit.
