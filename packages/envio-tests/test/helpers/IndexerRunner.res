@@ -751,15 +751,17 @@ let run = async (
             let idle = ref(0)
             let still = ref(0)
             let events = ref(clock->VirtualClock.activity)
-            // A write or storage call in flight gets a far longer quiet spell
-            // before it counts as held: a real one on a loaded runner can
+            // A batch, write or storage call in flight gets a far longer quiet
+            // spell before it counts as held: a real one on a loaded runner can
             // outlast the short one, and returning mid-flight would let the next
             // step read stale rows.
             // A write parked on its retry timer is waiting on this clock, not
             // on the database, so it gets the short spell.
             let quietLimit = () =>
-              (state->IndexerState.writeFiber->Option.isSome &&
-                state->IndexerState.waitingOnDatabase === 0) || storageCallsInFlight.contents > 0
+              state->IndexerState.isProcessing ||
+              state->IndexerState.writeFiber->Option.isSome &&
+                state->IndexerState.waitingOnDatabase === 0 ||
+              storageCallsInFlight.contents > 0
                 ? 500
                 : 50
             // Never returns with Rust work runnable, read after the last yield

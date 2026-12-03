@@ -320,6 +320,10 @@ impl VirtualClock {
     /// A Rust sleep is woken here; a ReScript timer comes back for its caller to
     /// run, since only that side holds the callback.
     pub(crate) fn fire_next(&self, until: f64) -> Option<FiredTimer> {
+        // Held until the wake below has counted the sleeping task: between the
+        // timer leaving the queue and that wake, a poll already on its way sees
+        // the sleep ready, and the clock must not read idle meanwhile.
+        let _busy = Busy::on(&self.busy);
         let timer = {
             let mut state = self.state();
             let position = state.next_due(until)?;
