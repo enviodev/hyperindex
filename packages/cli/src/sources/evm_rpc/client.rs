@@ -118,8 +118,8 @@ impl JsonRpcClient {
         max_concurrent_requests: usize,
         headers: Option<HashMap<String, String>>,
     ) -> Result<Self> {
-        let mut builder = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_millis(request_timeout_millis));
+        let mut builder =
+            http_client_builder().timeout(std::time::Duration::from_millis(request_timeout_millis));
         if let Some(headers) = headers {
             let mut header_map = HeaderMap::with_capacity(headers.len());
             for (name, value) in headers {
@@ -297,5 +297,24 @@ impl JsonRpcClient {
     pub(crate) async fn get_height(&self) -> Result<u64, RpcError> {
         let result: String = self.request("eth_blockNumber", json!([])).await?;
         parse_hex_u64(&result).map_err(RpcError::Other)
+    }
+}
+
+/// HTTP/1.1 only: HyperRPC serves each HTTP/2 connection with limited
+/// parallelism, so one connection read blocks about three times slower.
+fn http_client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().http1_only()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_rpc_source_speaks_http1_to_a_server_offering_http2() {
+        assert_eq!(
+            crate::test_tls::protocol_negotiated_by(http_client_builder()).await,
+            Some(b"http/1.1".to_vec())
+        );
     }
 }
