@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::json;
 
-use super::fetch_state::{float_to_int, make_selection, FetchState, NextQuery, Query, Selection};
+use super::fetch_state::{
+    float_to_int, make_selection, EventRegistration, FetchState, NextQuery, Query, Selection,
+};
 use super::source_manager::{BlockRangeFetchResponse, SourceManager};
 use crate::address_store::AddressStore;
 use crate::chain_buffer::{ChainBuffer, MergedPage};
@@ -588,19 +590,26 @@ pub(crate) fn narrow_selection_to_range(
     let Some(to_block) = to_block else {
         return selection.clone();
     };
+    let is_in_range = |registration: &&EventRegistration| {
+        registration
+            .start_block
+            .is_none_or(|start| start <= to_block)
+    };
+    // Counted first, so the common case clones no registration.
+    let in_range_count = selection
+        .on_event_registrations
+        .iter()
+        .filter(is_in_range)
+        .count();
+    if in_range_count == 0 || in_range_count == selection.on_event_registrations.len() {
+        return selection.clone();
+    }
     let in_range: Vec<_> = selection
         .on_event_registrations
         .iter()
-        .filter(|registration| {
-            registration
-                .start_block
-                .is_none_or(|start| start <= to_block)
-        })
+        .filter(is_in_range)
         .cloned()
         .collect();
-    if in_range.is_empty() || in_range.len() == selection.on_event_registrations.len() {
-        return selection.clone();
-    }
     Arc::new(make_selection(
         in_range,
         selection.on_block_registrations.clone(),
