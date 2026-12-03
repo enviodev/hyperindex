@@ -105,10 +105,10 @@ let fetch = async (
       ~toBlock=Some(toBlock),
       ~addressSet=programSet,
       ~knownHeight=toBlock + 1000,
+      ~isHeadFetching=false,
       ~partitionId="0",
       ~selection={
         onEventRegistrations: [(reg :> Internal.onEventRegistration)],
-        dependsOnAddresses: true,
         onBlockRegistrations: [],
         onTransactionRegistrations: [],
       },

@@ -796,8 +796,9 @@ describe("MockSource waits for a burst to fully arrive", () => {
         ~addressSet=TestAddresses.setOf([]),
         ~reorgableFrom=None,
         ~knownHeight=100,
+        ~isHeadFetching=false,
         ~partitionId,
-        ~selection=FetchState.makeSelection(~dependsOnAddresses=false, ~onEventRegistrations=[]),
+        ~selection=FetchState.makeSelection(~onEventRegistrations=[]),
         ~retry=0,
       )->ignore
     query("0")

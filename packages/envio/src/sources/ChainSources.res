@@ -43,6 +43,7 @@ type itemsQuery = {
   retry: int,
   reorgableFrom?: int,
   knownHeight: int,
+  isHeadFetching: bool,
 }
 
 @tag("kind")
@@ -108,6 +109,7 @@ let fromAddonSource = (
     ~addressSet,
     ~reorgableFrom,
     ~knownHeight,
+    ~isHeadFetching,
     ~partitionId,
     ~selection: FetchState.selection,
     ~retry,
@@ -125,6 +127,7 @@ let fromAddonSource = (
       retry,
       ?reorgableFrom,
       knownHeight,
+      isHeadFetching,
     }
     switch await addonSource.getItems(query, addressSet, chainBuffer) {
     | Fetched({page, latestFetchedBlockNumber, ?knownHeight, requestStats}) => {

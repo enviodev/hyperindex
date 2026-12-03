@@ -9,10 +9,6 @@ type selection = {
   // just the number is generated locally and never reaches a source.
   onBlockRegistrations: array<Internal.onBlockRegistration>,
   onTransactionRegistrations: array<Internal.onTransactionRegistration>,
-  // Whether the partition's queries are built from its own address list
-  // (server-side address filtering). This is the *partition* property; not to
-  // be confused with the per-registration `Internal.onEventRegistration.dependsOnAddresses`.
-  dependsOnAddresses: bool,
   // Contract names this query fetches address-free even though their
   // registrations depend on addresses. The source passes these to the client so
   // their log selections carry no server-side address filter; the client then
@@ -54,13 +50,11 @@ let makeSelection = (
   ~onEventRegistrations: array<Internal.onEventRegistration>,
   ~onBlockRegistrations: array<Internal.onBlockRegistration>=[],
   ~onTransactionRegistrations: array<Internal.onTransactionRegistration>=[],
-  ~dependsOnAddresses,
   ~clientFilteredContracts=?,
 ) => {
   onEventRegistrations,
   onBlockRegistrations,
   onTransactionRegistrations,
-  dependsOnAddresses,
   ?clientFilteredContracts,
   startBlock: ?deriveSelectionStartBlock(
     Array.concat(
@@ -69,13 +63,6 @@ let makeSelection = (
     ),
   ),
 }
-
-// Whether the partition reads blocks or transactions at a pace of its own,
-// apart from the log partitions: it never merges with them nor takes part in
-// client-side filtering.
-let isOwnLane = (selection: selection) =>
-  selection.onBlockRegistrations->Utils.Array.notEmpty ||
-    selection.onTransactionRegistrations->Utils.Array.notEmpty
 
 // A query for blocks alone reads no further than the height the chain knows:
 // the source picks the blocks to read within its range and answers for the
@@ -116,6 +103,28 @@ type pendingQuery = {
   mutable fetchedBlock: option<int>,
 }
 
+// What a partition is for, which decides how it is merged, folded and rolled
+// back. Any of them can carry a `mergeBlock`, past which it is done.
+type partitionRole =
+  // Asks for its own addresses only. Ones of the same dynamic contract merge
+  // as they catch up to each other; `addresses` then holds only that
+  // contract's addresses.
+  | ByAddress({dynamicContract: option<string>})
+  // Asks address-free for the wildcard events and the client-filtered
+  // contracts. Without a `mergeBlock` it is the chain's one open-ended
+  // partition, which near the head also asks by address for the contracts
+  // config.yaml lists; with one it re-reads a range of its past for contracts
+  // that joined it since.
+  | ChainWide
+  // Asks for addresses registered in blocks the open-ended ChainWide partition
+  // had already fetched without them, every contract of one registration
+  // batch together, up to the last block that partition could have missed
+  // them on.
+  | RegistrationCatchUp
+  // Reads blocks or transactions at a pace of its own, apart from the log
+  // partitions: RPC pays a request per block. Never merged or folded.
+  | BlocksOrTransactions
+
 /**
 A state that holds a queue of events and data regarding what to fetch next
 for specific contract events with a given contract address.
@@ -124,6 +133,7 @@ the are getting merged until the maxAddrInPartition is reached.
 */
 type partition = {
   id: string,
+  role: partitionRole,
   // The block number of the latest fetched query
   // which added all its events to the queue
   latestFetchedBlock: int,
@@ -133,9 +143,6 @@ type partition = {
   // function of which addresses it holds — not of the order they arrived in.
   addresses: AddressSet.t,
   mergeBlock: option<int>,
-  // When set, partition indexes a single dynamic contract type.
-  // `addresses` must then contain only addresses for this contract.
-  dynamicContract: option<string>,
   // Mutated in place and shared across fetchState versions (updateInternal
   // copies the record, not this array): startFetchingQueries inserts,
   // handleQueryResponse marks fetched and consumes, and the same array object
@@ -206,7 +213,6 @@ let narrowSelectionToRange = (selection: selection, ~toBlock) =>
         ~onEventRegistrations=inRange,
         ~onBlockRegistrations=selection.onBlockRegistrations,
         ~onTransactionRegistrations=selection.onTransactionRegistrations,
-        ~dependsOnAddresses=selection.dependsOnAddresses,
         ~clientFilteredContracts=?selection.clientFilteredContracts,
       )
     }
@@ -249,8 +255,6 @@ let getMinQueryRange = (partitions: array<partition>) => {
   let min = ref(0)
   for i in 0 to partitions->Array.length - 1 {
     let p = partitions->Array.getUnsafe(i)
-
-    // Even if it's fetching, set dynamicContract field
     let a = p.sourceRangeCapacity
     let b = p.prevSourceRangeCapacity
     if a > 0 && (min.contents == 0 || a < min.contents) {
@@ -296,12 +300,11 @@ module OptimizedPartitions = {
   // Merges two partitions at a given potentialMergeBlock.
   // Returns array<partition> where the last element is the continuing partition
   // and all preceding elements are completed (have mergeBlock set).
-  // Handles address overflow splitting inline.
+  // Handles address overflow splitting inline. Both partitions share a role.
   let mergePartitionsAtBlock = (
     ~p1: partition,
     ~p2: partition,
     ~potentialMergeBlock: int,
-    ~contractName: string,
     ~maxAddrInPartition: int,
     ~nextPartitionIndexRef: ref<int>,
   ) => {
@@ -338,7 +341,7 @@ module OptimizedPartitions = {
       }
       {
         id: newId,
-        dynamicContract: Some(contractName),
+        role: p1.role,
         selection: p1.selection,
         latestFetchedBlock: potentialMergeBlock,
         mergeBlock: None,
@@ -387,21 +390,24 @@ module OptimizedPartitions = {
 
   let ascSortFn = (a, b) => Int.compare(a.latestFetchedBlock, b.latestFetchedBlock)
 
-  // Contracts a standing address-free partition already fetches client-side.
-  // Addresses registered for them after that partition passed get a normal
-  // address-bound partition which dies once it catches up (see make), instead
-  // of being folded into the address-free one.
-  let anchoredContracts = (partitions: array<partition>) => {
-    let set = Utils.Set.make()
-    partitions->Array.forEach(p =>
-      switch (p.mergeBlock, p.selection.clientFilteredContracts) {
-      | (None, Some(contractNames)) =>
-        contractNames->Array.forEach(name => set->Utils.Set.add(name)->ignore)
-      | _ => ()
+  // The chain's open-ended ChainWide partition, if it has one yet.
+  let findOpenEndedChainWide = (partitions: array<partition>) =>
+    partitions->Array.find(p =>
+      switch p {
+      | {role: ChainWide, mergeBlock: None} => true
+      | _ => false
       }
     )
-    set
-  }
+
+  // Contracts the open-ended ChainWide partition already fetches client-side.
+  // Addresses registered for them after that partition passed get a
+  // RegistrationCatchUp partition which dies once it catches up (see make),
+  // instead of being folded into the ChainWide one.
+  let anchoredContracts = (partitions: array<partition>) =>
+    switch partitions->findOpenEndedChainWide {
+    | Some({selection: {clientFilteredContracts}}) => clientFilteredContracts->Utils.Set.fromArray
+    | _ => Utils.Set.make()
+    }
 
   // The furthest block an address-free partition's already-dispatched queries
   // can deliver without the addresses registered from now on. A settled query
@@ -432,8 +438,9 @@ module OptimizedPartitions = {
    * Optimizes partitions by finding opportunities to merge partitions that
    * are behind other partitions with same/superset of contract names.
    *
-   * Only partitions with dynamicContract set are eligible for optimization.
-   * This way we don't have optimization overhead when partitions are stable.
+   * Only ByAddress partitions of a dynamic contract and RegistrationCatchUp
+   * partitions merge. This way we don't have optimization overhead when
+   * partitions are stable.
    */
   let make = (
     ~partitions: array<partition>,
@@ -447,100 +454,86 @@ module OptimizedPartitions = {
       floored === p.latestFetchedBlock ? p : {...p, latestFetchedBlock: floored}
     })
     let newPartitions = []
-    let mergingPartitions = Dict.make()
+    // One group per dynamic contract, plus one for every catch-up: partitions
+    // merge only within their group, keyed by the block they can merge at.
+    let mergingByContract: dict<dict<partition>> = Dict.make()
+    let mergingCatchUps: dict<partition> = Dict.make()
     let nextPartitionIndexRef = ref(nextPartitionIndex)
 
-    // Where a catch-up partition for a client-filtered contract may stop, keyed
-    // by contract name. A contract absent from the dict while present in
-    // anchoredContractsSet has an unbounded query in flight on its address-free
-    // partition — its catch-up can't be bounded yet, and a later call will bound it.
-    let anchorSafeBlocks = Dict.make()
-    let anchoredContractsSet = Utils.Set.make()
-    if clientFilteredContracts->Utils.Set.size > 0 {
-      partitions->Array.forEach(p =>
-        switch (p.mergeBlock, p.selection.clientFilteredContracts) {
-        | (None, Some(contractNames)) =>
-          let safeBlock = p->getAnchorSafeBlock
-          contractNames->Array.forEach(name => {
-            anchoredContractsSet->Utils.Set.add(name)->ignore
-            switch safeBlock {
-            | Some(safeBlock) => anchorSafeBlocks->Dict.set(name, safeBlock)
-            | None => ()
-            }
-          })
-        | _ => ()
-        }
-      )
+    // Where a RegistrationCatchUp partition may stop. None while the
+    // open-ended ChainWide partition has an unbounded query in flight: the
+    // catch-up can't be bounded yet, and a later call will bound it.
+    let anchorSafeBlock = switch partitions->findOpenEndedChainWide {
+    | Some(chainWide) => chainWide->getAnchorSafeBlock
+    | None => None
     }
 
     for idx in 0 to partitions->Array.length - 1 {
       let p = partitions->Array.getUnsafe(idx)
-      switch p {
-      // For now don't merge partitions with mergeBlock,
-      // assuming they are already merged,
-      // TODO: Although there might be cases with too far away mergeBlock,
-      // which is worth merging.
-      // A partition already at or past its merge block is done — normally
-      // handleQueryResponse removes it when the response lands, but a rollback
-      // can cap the merge block at the rolled-back frontier, leaving no
-      // response to ever remove it on. A retired partition still awaiting a
-      // response stays until it lands.
-      | {mergeBlock: Some(mergeBlock)} =>
-        if p.latestFetchedBlock < mergeBlock || p->isFetching {
-          newPartitions->Array.push(p)->ignore
+      // The group a partition merges in (a dynamic contract's name, or None
+      // for the catch-ups), and the addresses that count towards its size.
+      let mergeGroup = switch p {
+      // A partition with a merge block is already on its way out.
+      | {mergeBlock: Some(_)} => None
+      | {role: ByAddress({dynamicContract: Some(contractName)})} =>
+        Some(Some(contractName), p.addresses->AddressSet.countFor(contractName))
+      | {role: RegistrationCatchUp} => Some(None, p.addresses->AddressSet.size)
+      | {role: ByAddress({dynamicContract: None}) | ChainWide | BlocksOrTransactions} => None
+      }
+      // The block it can merge at: the last pending query's toBlock, or its
+      // frontier when idle. An unbounded query in flight can't merge.
+      let potentialMergeBlock = switch p.mutPendingQueries->Utils.Array.last {
+      | Some({isChunk: true, toBlock: Some(toBlock)}) => Some(toBlock)
+      | Some(_) => None
+      | None => Some(p.latestFetchedBlock)
+      }
+      switch (mergeGroup, potentialMergeBlock) {
+      | (Some((group, addressCount)), Some(potentialMergeBlock))
+        if addressCount < maxAddrInPartition =>
+        let partitionsByMergeBlock = switch group {
+        | Some(contractName) => mergingByContract->Utils.Dict.getOrInsertEmptyDict(contractName)
+        | None => mergingCatchUps
         }
-      // Since it's not a dynamic contract partition,
-      // there's no need for merge logic
-      | {dynamicContract: None}
-      | // Wildcard doesn't need merging
-      {selection: {dependsOnAddresses: false}} =>
-        newPartitions->Array.push(p)->ignore
-      | {dynamicContract: Some(contractName)} =>
-        let pAddressesCount = p.addresses->AddressSet.countFor(contractName)
-        // Compute merge block: last pending query's toBlock, or lfb if idle
-        let potentialMergeBlock = switch p.mutPendingQueries->Utils.Array.last {
-        | Some({isChunk: true, toBlock: Some(toBlock)}) => Some(toBlock)
-        | Some(_) => None // unbounded query -- can't merge
-        | None => Some(p.latestFetchedBlock)
-        }
-        switch potentialMergeBlock {
-        | None => newPartitions->Array.push(p)->ignore
-        | Some(potentialMergeBlock) =>
-          if pAddressesCount >= maxAddrInPartition {
-            newPartitions->Array.push(p)->ignore
-          } else {
-            let partitionsByMergeBlock =
-              mergingPartitions->Utils.Dict.getOrInsertEmptyDict(contractName)
-            switch partitionsByMergeBlock->Utils.Dict.dangerouslyGetByIntNonOption(
-              potentialMergeBlock,
-            ) {
-            | Some(existingPartition) =>
-              let result = mergePartitionsAtBlock(
-                ~p1=existingPartition,
-                ~p2=p,
-                ~potentialMergeBlock,
-                ~contractName,
-                ~maxAddrInPartition,
-                ~nextPartitionIndexRef,
-              )
-              for i in 0 to result->Array.length - 2 {
-                newPartitions->Array.push(result->Array.getUnsafe(i))->ignore
-              }
-              partitionsByMergeBlock->Utils.Dict.setByInt(
-                potentialMergeBlock,
-                result->Utils.Array.lastUnsafe,
-              )
-            | None => partitionsByMergeBlock->Utils.Dict.setByInt(potentialMergeBlock, p)
-            }
+        switch partitionsByMergeBlock->Utils.Dict.dangerouslyGetByIntNonOption(
+          potentialMergeBlock,
+        ) {
+        | Some(existingPartition) =>
+          let result = mergePartitionsAtBlock(
+            ~p1=existingPartition,
+            ~p2=p,
+            ~potentialMergeBlock,
+            ~maxAddrInPartition,
+            ~nextPartitionIndexRef,
+          )
+          for i in 0 to result->Array.length - 2 {
+            newPartitions->Array.push(result->Array.getUnsafe(i))->ignore
           }
+          partitionsByMergeBlock->Utils.Dict.setByInt(
+            potentialMergeBlock,
+            result->Utils.Array.lastUnsafe,
+          )
+        | None => partitionsByMergeBlock->Utils.Dict.setByInt(potentialMergeBlock, p)
+        }
+      | _ =>
+        switch p {
+        // A partition already at or past its merge block is done: normally
+        // handleQueryResponse removes it when the response lands, but a
+        // rollback can cap the merge block at the rolled-back frontier, leaving
+        // no response to ever remove it on. A retired partition still awaiting
+        // a response stays until it lands.
+        | {mergeBlock: Some(mergeBlock)}
+          if p.latestFetchedBlock >= mergeBlock && !(p->isFetching) => ()
+        | _ => newPartitions->Array.push(p)->ignore
         }
       }
     }
 
-    let merginDynamicContracts = mergingPartitions->Dict.keysToArray
-    for idx in 0 to merginDynamicContracts->Array.length - 1 {
-      let contractName = merginDynamicContracts->Array.getUnsafe(idx)
-      let partitionsByMergeBlock = mergingPartitions->Dict.getUnsafe(contractName)
+    let mergeGroups = mergingByContract->Dict.valuesToArray
+    if mergingCatchUps->Dict.keysToArray->Utils.Array.notEmpty {
+      mergeGroups->Array.push(mergingCatchUps)->ignore
+    }
+    for idx in 0 to mergeGroups->Array.length - 1 {
+      let partitionsByMergeBlock = mergeGroups->Array.getUnsafe(idx)
       // JS engine automatically sorts number keys in objects
       let ascPartitionKeys = partitionsByMergeBlock->Dict.keysToArray
 
@@ -574,7 +567,6 @@ module OptimizedPartitions = {
             ~p1=nextP,
             ~p2=currentP,
             ~potentialMergeBlock=nextPMergeBlock,
-            ~contractName,
             ~maxAddrInPartition,
             ~nextPartitionIndexRef,
           )
@@ -591,36 +583,28 @@ module OptimizedPartitions = {
       newPartitions->Array.push(currentPRef.contents)->ignore
     }
 
-    // A dynamic partition for a contract the address-free partition already
-    // fetches is a catch-up for addresses registered after that partition
-    // passed them. It merges by disappearing once it reaches the last block
-    // that partition's dispatched queries could have missed them on — its
-    // addresses are in the chain's store, so there is nothing to hand over.
-    let finalPartitions = if anchoredContractsSet->Utils.Set.size === 0 {
-      newPartitions
-    } else {
-      let anchored = []
-      newPartitions->Array.forEach(p =>
+    // A RegistrationCatchUp partition merges by disappearing once it reaches
+    // the last block the open-ended ChainWide partition's dispatched queries
+    // could have missed its addresses on: they are in the chain's store, so
+    // there is nothing to hand over.
+    let finalPartitions = switch anchorSafeBlock {
+    | None => newPartitions
+    | Some(anchorSafeBlock) =>
+      newPartitions->Array.filterMap(p =>
         switch p {
-        | {dynamicContract: Some(contractName), mergeBlock: None}
-          if anchoredContractsSet->Utils.Set.has(contractName) =>
-          switch anchorSafeBlocks->Utils.Dict.dangerouslyGetNonOption(contractName) {
-          | None => anchored->Array.push(p)->ignore
-          | Some(anchorSafeBlock) =>
-            if p.latestFetchedBlock < anchorSafeBlock {
-              anchored->Array.push({...p, mergeBlock: Some(anchorSafeBlock)})->ignore
-            } else if p->isFetching {
-              // Caught up, but a response is still owed: keep it until that
-              // lands rather than dropping the range it owns.
-              anchored
-              ->Array.push({...p, mergeBlock: Some(p.latestFetchedBlock)})
-              ->ignore
-            }
+        | {role: RegistrationCatchUp, mergeBlock: None} =>
+          if p.latestFetchedBlock < anchorSafeBlock {
+            Some({...p, mergeBlock: Some(anchorSafeBlock)})
+          } else if p->isFetching {
+            // Caught up, but a response is still owed: keep it until that
+            // lands rather than dropping the range it owns.
+            Some({...p, mergeBlock: Some(p.latestFetchedBlock)})
+          } else {
+            None
           }
-        | _ => anchored->Array.push(p)->ignore
+        | _ => Some(p)
         }
       )
-      anchored
     }
 
     // Sort partitions by latestFetchedBlock ascending
@@ -859,17 +843,6 @@ module OptimizedPartitions = {
   }
 }
 
-// When a contract's addresses leave the server-side filter. A switched contract
-// is fetched by the single address-free partition and gated against the address
-// store on our side. The switch is sticky for the run.
-type clientFilterPolicy = {
-  // Past this many registered addresses. None never switches on count alone.
-  addressThreshold: option<int>,
-  // Every dynamic contract, whatever its address count. Keeps a chain at one
-  // query per block, of one shape, however many contracts it registers.
-  allDynamicContracts: bool,
-}
-
 type t = {
   optimizedPartitions: OptimizedPartitions.t,
   startBlock: int,
@@ -887,7 +860,17 @@ type t = {
   onBlockRegistrations: array<Internal.onBlockRegistration>,
   knownHeight: int,
   firstEventBlock: option<int>,
-  clientFilterPolicy: clientFilterPolicy,
+  // A contract's addresses leave the server-side filter past this many
+  // registered addresses: the contract is fetched by the ChainWide partition
+  // and gated against the address store on our side, for the rest of the run.
+  // None never switches on count alone.
+  clientFilterAddressThreshold: option<int>,
+  // Set once every partition came near the head, for the rest of the run: one
+  // query per new block, of a shape that stays the same while contracts keep
+  // being registered. Every dynamic contract is client-filtered, and the
+  // ChainWide partition also asks by address for the contracts config.yaml
+  // lists (see enterHeadFetching).
+  isHeadFetching: bool,
   // Blocks holding an event a contractRegister runs on that hasn't run yet,
   // ascending and unique. A registration at one of them can make rows of that
   // block and later ones match, so nothing at or above the lowest is ready.
@@ -969,7 +952,8 @@ let updateInternal = (
   blockThrottle: fetchState.blockThrottle,
   knownHeight,
   firstEventBlock: fetchState.firstEventBlock,
-  clientFilterPolicy: fetchState.clientFilterPolicy,
+  clientFilterAddressThreshold: fetchState.clientFilterAddressThreshold,
+  isHeadFetching: fetchState.isHeadFetching,
   contractRegisterBacklog,
 }
 
@@ -987,12 +971,14 @@ type notice =
       requestedFromBlock: int,
     })
 
-// The client-filtered set once `policy` has judged `contractNames`. A copy, so
-// older fetch state snapshots keep theirs: Utils.Set.add mutates in place.
+// The client-filtered set once `contractNames` are judged: every dynamic one
+// while fetching at the head, else those past the address threshold. A copy,
+// so older fetch state snapshots keep theirs: Utils.Set.add mutates in place.
 let switchToClientSideFiltering = (
   clientFilteredContracts: Utils.Set.t<string>,
   ~contractNames: array<string>,
-  ~policy: clientFilterPolicy,
+  ~addressThreshold: option<int>,
+  ~isHeadFetching: bool,
   ~dynamicContracts: Utils.Set.t<string>,
   ~addressStore: AddressStore.t,
   ~onNotice,
@@ -1003,10 +989,10 @@ let switchToClientSideFiltering = (
   let switched = clientFilteredContracts->Utils.Set.toArray->Utils.Set.fromArray
   contractNames->Array.forEach(contractName =>
     if !(switched->Utils.Set.has(contractName)) {
-      if policy.allDynamicContracts && dynamicContracts->Utils.Set.has(contractName) {
+      if isHeadFetching && dynamicContracts->Utils.Set.has(contractName) {
         switched->Utils.Set.add(contractName)->ignore
       } else {
-        switch policy.addressThreshold {
+        switch addressThreshold {
         | Some(threshold) =>
           let addressCount = addressStore->AddressStore.contractCount(contractName)
           if addressCount > threshold {
@@ -1041,40 +1027,51 @@ let claimedFetchedBlock = (p: partition, ~knownHeight) =>
     )
   )
 
-// Fold every client-filtered contract's server-side partitions into client-side
-// fetching without tearing down established state:
-// - The standing address-free partition (no mergeBlock) keeps its id, frontier,
-//   in-flight queries and learned density. Only when a newly-switched contract
-//   must be added does its selection change — under a fresh id, so responses
-//   built from the old selection can't advance the frontier past ranges the new
-//   contract wasn't fetched for. The old generation is retired beside it,
-//   keeping the queue those responses belong to.
-// - Partitions absorbed below the standing partition's claimed block
-//   (single-contract dynamic partitions and config partitions all of whose
-//   contracts are client-filtered, plus any prior backfill) become one bounded
-//   backfill partition covering [their min frontier, that claimed block]:
-//   getNextQuery caps its queries at mergeBlock and handleQueryResponse deletes
-//   it on arrival. The overlap it re-delivers is deduped when the buffer merges it, and
-//   the re-fetch doubles as history for freshly registered addresses: events
-//   dropped before the address was registered now pass the address gate.
-// - A dynamic partition for a contract the standing partition already covers is
-//   left alone: it is a catch-up for addresses registered after that partition
-//   passed them, and OptimizedPartitions.make bounds it against the standing
-//   partition's own claims instead.
-// - A partition mixing client-filtered and server-side contracts stays,
-//   stripped of the client-filtered contracts' addresses — the address-free
-//   partition covers those logs, so fetching them server-side too would only
-//   produce duplicates. Its frontier bounds the backfill from below so the
-//   stripped contracts lose no range.
+// Fold partitions into the open-ended ChainWide partition without tearing
+// down established state. Two kinds of contracts are folded:
+// - Client-filtered ones (past the address threshold, or every dynamic one at
+//   the head), which ChainWide asks for address-free.
+// - At the head, the contracts config.yaml lists, which ChainWide asks for by
+//   their addresses in the same query, up to maxAddrInPartition of them.
 //
-// Registrations come from the address-free partitions plus `normalSelection`
-// filtered to client-filtered contracts, so coverage never depends on which
+// How each partition goes:
+// - The open-ended ChainWide partition keeps its id, frontier, in-flight
+//   queries and learned density. Only when what it asks for changes does it
+//   take a fresh id, so responses built from the old selection can't advance
+//   the frontier past ranges the new one wasn't fetched for. The old
+//   generation is retired beside it, keeping the queue those responses belong
+//   to.
+// - Partitions of client-filtered contracts absorbed below ChainWide's claimed
+//   block (single-contract dynamic partitions and config partitions all of
+//   whose contracts are client-filtered, plus any prior bounded ChainWide)
+//   become one bounded ChainWide partition covering [their min frontier, that
+//   claimed block]: getNextQuery caps its queries at mergeBlock and
+//   handleQueryResponse deletes it on arrival. The overlap it re-delivers is
+//   deduped when the buffer merges it, and the re-fetch doubles as history for
+//   freshly registered addresses: events dropped before the address was
+//   registered now pass the address gate.
+// - A partition mixing client-filtered and server-side contracts stays,
+//   stripped of the client-filtered contracts' addresses: ChainWide covers
+//   those logs, so fetching them server-side too would only produce
+//   duplicates. Its frontier bounds the backfill from below so the stripped
+//   contracts lose no range.
+// - A folded config partition behind ChainWide's frontier keeps asking by its
+//   addresses up to that frontier, then goes; ChainWide asks for them from
+//   there on.
+// - RegistrationCatchUp partitions stay: each is the correctness barrier for
+//   its addresses until it catches up, and OptimizedPartitions.make bounds it.
+//
+// ChainWide's registrations are the address-free ones it and the absorbed
+// partitions had, plus `normalSelection`'s for the client-filtered contracts
+// and for the contracts it asks by address, so coverage never depends on which
 // partitions happened to be absorbed (a stripped contract may have no
 // absorbable partition at all).
-let collapseClientFilteredContracts = (
+let foldIntoChainWide = (
   partitions: array<partition>,
   ~clientFilteredContracts: Utils.Set.t<string>,
+  ~isHeadFetching: bool,
   ~normalSelection: selection,
+  ~maxAddrInPartition: int,
   ~nextPartitionIndexRef: ref<int>,
   ~addressStore: AddressStore.t,
   // Frontiers of the addresses that were never given a server-side partition
@@ -1083,7 +1080,7 @@ let collapseClientFilteredContracts = (
   ~clientFilteredFrontiers: array<int>=[],
   ~knownHeight: int,
 ) => {
-  if clientFilteredContracts->Utils.Set.size === 0 {
+  if clientFilteredContracts->Utils.Set.size === 0 && !isHeadFetching {
     partitions
   } else {
     let kept = []
@@ -1091,7 +1088,7 @@ let collapseClientFilteredContracts = (
     let backfills = []
     let absorbedPartitions = []
     let strippedFrontiers = []
-    let anchoredContracts = partitions->OptimizedPartitions.anchoredContracts
+    let foldableConfigPartitions = []
 
     // Retire a partition in place of removing it: same id and selection, same
     // pending queue, capped at its own frontier so it issues nothing more. It
@@ -1108,15 +1105,23 @@ let collapseClientFilteredContracts = (
       }
     }
 
+    let keepOrFold = (p: partition) =>
+      switch p {
+      | {role: ByAddress({dynamicContract: None}), mergeBlock: None} if isHeadFetching =>
+        foldableConfigPartitions->Array.push(p)->ignore
+      | _ => kept->Array.push(p)->ignore
+      }
+
     partitions->Array.forEach(p =>
       switch p {
-      // The block and transaction partitions read no logs, so no client
-      // filtering touches them.
-      | {selection} if selection->isOwnLane => kept->Array.push(p)->ignore
-      | {selection: {dependsOnAddresses: false}, mergeBlock: None}
-        if standingRef.contents->Option.isNone =>
+      // At its merge block a partition asks for nothing more and only awaits
+      // the responses in flight: what it covered was folded when it got there.
+      | {mergeBlock: Some(mergeBlock)} if p.latestFetchedBlock >= mergeBlock =>
+        kept->Array.push(p)->ignore
+      | {role: BlocksOrTransactions | RegistrationCatchUp} => kept->Array.push(p)->ignore
+      | {role: ChainWide, mergeBlock: None} if standingRef.contents->Option.isNone =>
         standingRef := Some(p)
-      | {selection: {dependsOnAddresses: false}, mergeBlock: Some(_)} =>
+      | {role: ChainWide, mergeBlock: Some(_)} =>
         backfills->Array.push(p)->ignore
 
         // The backfill this call builds covers its remaining range from the
@@ -1125,39 +1130,79 @@ let collapseClientFilteredContracts = (
         if p->isFetching {
           kept->Array.push(p->retire)->ignore
         }
-      | {selection: {dependsOnAddresses: false}} => p->absorb
-      | _ =>
+      | {role: ChainWide} => p->absorb
+      | {role: ByAddress(_)} =>
         let contractNames = p.addresses->AddressSet.contractNames
         let serverSideNames =
           contractNames->Array.filter(c => !(clientFilteredContracts->Utils.Set.has(c)))
         if serverSideNames->Array.length === contractNames->Array.length {
-          kept->Array.push(p)->ignore
-        } else if (
-          switch p.dynamicContract {
-          | Some(contractName) => anchoredContracts->Utils.Set.has(contractName)
-          | None => false
-          }
-        ) {
-          // A catch-up partition for addresses registered after the address-free
-          // partition already covered their contract. It is the correctness
-          // barrier for those addresses until it catches up — absorbing it would
-          // hand that job back to a guessed ceiling.
-          kept->Array.push(p)->ignore
+          p->keepOrFold
         } else if serverSideNames->Utils.Array.isEmpty {
           p->absorb
         } else {
           strippedFrontiers->Array.push(p.latestFetchedBlock)->ignore
-          kept
-          ->Array.push(p->withAddresses(p.addresses->AddressSet.filterByContracts(serverSideNames)))
-          ->ignore
+          p->withAddresses(p.addresses->AddressSet.filterByContracts(serverSideNames))->keepOrFold
         }
       }
     )
 
+    let minFrontierRef: ref<option<int>> = ref(None)
+    let considerFrontier = (b: int) =>
+      switch minFrontierRef.contents {
+      | Some(m) if m <= b => ()
+      | _ => minFrontierRef := Some(b)
+      }
+    absorbedPartitions->Array.forEach(p => considerFrontier(p.latestFetchedBlock))
+    backfills->Array.forEach(p => considerFrontier(p.latestFetchedBlock))
+    strippedFrontiers->Array.forEach(considerFrontier)
+    clientFilteredFrontiers->Array.forEach(considerFrontier)
+
+    // Where the open-ended ChainWide partition asks from after this call: its
+    // own frontier, or the min frontier it is created at.
+    let chainWideFrontier = switch standingRef.contents {
+    | Some(standing) => Some(standing.latestFetchedBlock)
+    | None => minFrontierRef.contents
+    }
+
+    // The addresses ChainWide asks by: its own, less the contracts now
+    // client-filtered, plus the config partitions folded in whole while they
+    // fit under maxAddrInPartition.
+    let ownAddresses = switch standingRef.contents {
+    | Some(standing) => standing.addresses
+    | None => addressStore->AddressStore.emptySet
+    }
+    let keptOwnAddresses = ownAddresses->AddressSet.filterByContracts(
+      ownAddresses
+      ->AddressSet.contractNames
+      ->Array.filter(c => !(clientFilteredContracts->Utils.Set.has(c))),
+    )
+    let chainWideAddressesRef = ref(keptOwnAddresses)
+    let foldedConfigPartitionRef = ref(false)
+    foldableConfigPartitions->Array.forEach(p =>
+      switch chainWideFrontier {
+      | Some(frontier)
+        if chainWideAddressesRef.contents->AddressSet.size + p.addresses->AddressSet.size <=
+          maxAddrInPartition =>
+        chainWideAddressesRef := chainWideAddressesRef.contents->AddressSet.merge(p.addresses)
+        foldedConfigPartitionRef := true
+        if p.latestFetchedBlock < frontier {
+          kept->Array.push({...p, mergeBlock: Some(frontier)})->ignore
+        } else if p->isFetching {
+          kept->Array.push(p->retire)->ignore
+        }
+      | _ => kept->Array.push(p)->ignore
+      }
+    )
+    let chainWideAddresses = chainWideAddressesRef.contents
+
+    // Merging dedupes, so a config partition recreated with addresses ChainWide
+    // already asks for (after a rollback) changes nothing.
     let selectionChanged = switch standingRef.contents {
     | Some(standing) =>
       standing.selection.clientFilteredContracts->Option.mapOr(0, Array.length) !==
-        clientFilteredContracts->Utils.Set.size
+        clientFilteredContracts->Utils.Set.size ||
+      keptOwnAddresses->AddressSet.size !== ownAddresses->AddressSet.size ||
+      chainWideAddresses->AddressSet.size !== keptOwnAddresses->AddressSet.size
     | None => true
     }
 
@@ -1165,75 +1210,67 @@ let collapseClientFilteredContracts = (
       absorbedPartitions->Utils.Array.isEmpty &&
       strippedFrontiers->Utils.Array.isEmpty &&
       clientFilteredFrontiers->Utils.Array.isEmpty &&
+      !foldedConfigPartitionRef.contents &&
       !selectionChanged
     ) {
-      // Nothing to fold in and no newly-switched contract: leave the standing
-      // partition (and any in-progress backfill) untouched.
+      // Nothing to fold in and nothing ChainWide asks for changed: leave it
+      // (and any in-progress backfill) untouched.
       partitions
     } else {
-      let minFrontierRef: ref<option<int>> = ref(None)
-      let considerFrontier = (b: int) =>
-        switch minFrontierRef.contents {
-        | Some(m) if m <= b => ()
-        | _ => minFrontierRef := Some(b)
-        }
-      absorbedPartitions->Array.forEach(p => considerFrontier(p.latestFetchedBlock))
-      backfills->Array.forEach(p => considerFrontier(p.latestFetchedBlock))
-      strippedFrontiers->Array.forEach(considerFrontier)
-      clientFilteredFrontiers->Array.forEach(considerFrontier)
-
       let regByIndex = Dict.make()
       let addRegs = (regs: array<Internal.onEventRegistration>) =>
         regs->Array.forEach(reg => regByIndex->Dict.set(reg.index->Int.toString, reg))
-      switch standingRef.contents {
-      | Some(standing) => addRegs(standing.selection.onEventRegistrations)
-      | None => ()
-      }
+      let addAddressFreeRegs = (p: partition) =>
+        addRegs(p.selection.onEventRegistrations->Array.filter(reg => !reg.dependsOnAddresses))
+      standingRef.contents->Option.forEach(addAddressFreeRegs)
       absorbedPartitions->Array.forEach(p =>
-        if !p.selection.dependsOnAddresses {
-          addRegs(p.selection.onEventRegistrations)
+        switch p.role {
+        | ChainWide => p->addAddressFreeRegs
+        | ByAddress(_) | RegistrationCatchUp | BlocksOrTransactions => ()
         }
       )
+      let byAddressContracts = chainWideAddresses->AddressSet.contractNames
       addRegs(
         normalSelection.onEventRegistrations->Array.filter(reg =>
-          clientFilteredContracts->Utils.Set.has(reg.eventConfig.contractName)
+          clientFilteredContracts->Utils.Set.has(reg.eventConfig.contractName) ||
+            byAddressContracts->Array.includes(reg.eventConfig.contractName)
         ),
       )
       let newSelection = makeSelection(
-        ~dependsOnAddresses=false,
         ~onEventRegistrations=regByIndex->Dict.valuesToArray,
-        ~clientFilteredContracts=clientFilteredContracts->Utils.Set.toArray,
+        ~clientFilteredContracts=?switch clientFilteredContracts->Utils.Set.size {
+        | 0 => None
+        | _ => Some(clientFilteredContracts->Utils.Set.toArray)
+        },
       )
 
-      switch standingRef.contents {
-      | None =>
+      switch (standingRef.contents, minFrontierRef.contents) {
+      // Nothing to fold into: no ChainWide partition, and none to create.
+      | (None, None) => kept
+      | (None, Some(minFrontier)) =>
         // First switch: no standing partition to preserve, so create it at the
         // min frontier directly — the whole range above is unfetched for the
         // client-filtered side anyway.
-        switch minFrontierRef.contents {
-        | None => kept
-        | Some(minFrontier) =>
-          let minRange = getMinQueryRange(absorbedPartitions)
-          let id = nextPartitionIndexRef.contents->Int.toString
-          nextPartitionIndexRef := nextPartitionIndexRef.contents + 1
-          kept
-          ->Array.push({
-            id,
-            latestFetchedBlock: minFrontier,
-            selection: newSelection,
-            addresses: addressStore->AddressStore.emptySet,
-            mergeBlock: None,
-            dynamicContract: None,
-            mutPendingQueries: [],
-            sourceRangeCapacity: minRange,
-            prevSourceRangeCapacity: minRange,
-            eventDensity: None,
-            latestSourceRangeCapacityUpdateBlock: 0,
-          })
-          ->ignore
-          kept
-        }
-      | Some(standing) =>
+        let minRange = getMinQueryRange(absorbedPartitions)
+        let id = nextPartitionIndexRef.contents->Int.toString
+        nextPartitionIndexRef := nextPartitionIndexRef.contents + 1
+        kept
+        ->Array.push({
+          id,
+          role: ChainWide,
+          latestFetchedBlock: minFrontier,
+          selection: newSelection,
+          addresses: chainWideAddresses,
+          mergeBlock: None,
+          mutPendingQueries: [],
+          sourceRangeCapacity: minRange,
+          prevSourceRangeCapacity: minRange,
+          eventDensity: None,
+          latestSourceRangeCapacityUpdateBlock: 0,
+        })
+        ->ignore
+        kept
+      | (Some(standing), _) =>
         let standingOut = if selectionChanged {
           let id = nextPartitionIndexRef.contents->Int.toString
           nextPartitionIndexRef := nextPartitionIndexRef.contents + 1
@@ -1246,7 +1283,13 @@ let collapseClientFilteredContracts = (
           if standing->isFetching {
             kept->Array.push(standing->retire)->ignore
           }
-          {...standing, id, selection: newSelection, mutPendingQueries: []}
+          {
+            ...standing,
+            id,
+            selection: newSelection,
+            addresses: chainWideAddresses,
+            mutPendingQueries: [],
+          }
         } else {
           standing
         }
@@ -1262,11 +1305,19 @@ let collapseClientFilteredContracts = (
           kept
           ->Array.push({
             id,
+            role: ChainWide,
             latestFetchedBlock: minFrontier,
-            selection: newSelection,
+            // Only what the absorbed partitions lost: the contracts ChainWide
+            // asks for by address were never fetched by them.
+            selection: makeSelection(
+              ~onEventRegistrations=newSelection.onEventRegistrations->Array.filter(reg =>
+                !reg.dependsOnAddresses ||
+                clientFilteredContracts->Utils.Set.has(reg.eventConfig.contractName)
+              ),
+              ~clientFilteredContracts=?newSelection.clientFilteredContracts,
+            ),
             addresses: addressStore->AddressStore.emptySet,
             mergeBlock: Some(catchUpToBlock),
-            dynamicContract: None,
             mutPendingQueries: [],
             // Same query shape as the standing partition, so inherit its
             // learned range and density instead of probing from scratch.
@@ -1301,6 +1352,7 @@ let createPartitions = (
   ~addressStore: AddressStore.t,
   ~dynamicContracts: Utils.Set.t<string>,
   ~clientFilteredContracts: Utils.Set.t<string>,
+  ~isHeadFetching: bool,
   ~normalSelection: selection,
   ~maxAddrInPartition: int,
   ~nextPartitionIndex: int,
@@ -1317,9 +1369,9 @@ let createPartitions = (
   let nonDynamicPartitions = []
   let clientFilteredFrontiers = []
 
-  // Contracts an address-free partition already fetches. Their new addresses
-  // need a partition of their own: the address-free partition passed the blocks
-  // they were registered at without them in the store.
+  // Contracts the ChainWide partition already fetches. Their new addresses
+  // need a partition of their own: ChainWide passed the blocks they were
+  // registered at without them in the store.
   let anchoredContracts = existingPartitions->OptimizedPartitions.anchoredContracts
 
   let contractNames = registeringSetsByContract->Dict.keysToArray
@@ -1328,10 +1380,20 @@ let createPartitions = (
     let contractSet = registeringSetsByContract->Dict.getUnsafe(contractName)
 
     let isAnchored = anchoredContracts->Utils.Set.has(contractName)
-    // A catch-up partition must go through the dynamic merge logic — that's
-    // what bounds it against its anchor and removes it once it catches up.
-    let isDynamic = dynamicContracts->Utils.Set.has(contractName) || isAnchored
-    let partitions = isDynamic ? dynamicPartitions : nonDynamicPartitions
+    // A catch-up partition must go through the merge logic like a dynamic one:
+    // that's what merges one batch's catch-ups across contracts, bounds them
+    // against ChainWide and removes them once they catch up.
+    let role = if isAnchored {
+      RegistrationCatchUp
+    } else if dynamicContracts->Utils.Set.has(contractName) {
+      ByAddress({dynamicContract: Some(contractName)})
+    } else {
+      ByAddress({dynamicContract: None})
+    }
+    let partitions = switch role {
+    | ByAddress({dynamicContract: None}) => nonDynamicPartitions
+    | _ => dynamicPartitions
+    }
 
     // A set is ordered by effectiveStartBlock, so its start-block groups are
     // ascending and each group's addresses are a contiguous slice.
@@ -1339,12 +1401,12 @@ let createPartitions = (
 
     if clientFilteredContracts->Utils.Set.has(contractName) && !isAnchored {
       // The contract is switching to client-side filtering in this very call, so
-      // the collapse below folds everything it has into the address-free
-      // partition anyway. Chunking these addresses by maxAddrInPartition would
-      // only build partitions for it to absorb - hundreds of them for a contract
-      // big enough to be client-filtered in the first place. All the collapse
-      // needs is the earliest block the addresses aren't covered from, which is
-      // the first group's since groups are ascending.
+      // the fold below takes everything it has into the ChainWide partition
+      // anyway. Chunking these addresses by maxAddrInPartition would only build
+      // partitions for it to absorb - hundreds of them for a contract big enough
+      // to be client-filtered in the first place. All the fold needs is the
+      // earliest block the addresses aren't covered from, which is the first
+      // group's since groups are ascending.
       switch groups->Array.get(0) {
       | Some({startBlock}) =>
         clientFilteredFrontiers->Array.push(Pervasives.max(startBlock - 1, progressBlockNumber))
@@ -1380,9 +1442,9 @@ let createPartitions = (
             contractSet->AddressSet.slice(~offset=chunkOffsetRef.contents, ~limit=Some(take))
           partitions->Array.push({
             id: nextPartitionIndexRef.contents->Int.toString,
+            role,
             latestFetchedBlock,
             selection: normalSelection,
-            dynamicContract: isDynamic ? Some(contractName) : None,
             addresses: pAddresses,
             mergeBlock: None,
             mutPendingQueries: [],
@@ -1452,14 +1514,16 @@ let createPartitions = (
 
   let mergedPartitions = mergedNonDynamic->Array.concat(dynamicPartitions)
 
-  // Final step: concat existing partitions with phase 1+2 result, collapse any
-  // client-filtered contracts into the single address-free partition, and optimize.
+  // Final step: concat existing partitions with phase 1+2 result, fold what
+  // belongs to the ChainWide partition into it, and optimize.
   let allPartitions =
     existingPartitions
     ->Array.concat(mergedPartitions)
-    ->collapseClientFilteredContracts(
+    ->foldIntoChainWide(
       ~clientFilteredContracts,
+      ~isHeadFetching,
       ~normalSelection,
+      ~maxAddrInPartition,
       ~nextPartitionIndexRef,
       ~addressStore,
       ~clientFilteredFrontiers,
@@ -1544,8 +1608,8 @@ let registerDynamicContracts = (
         let contractName = registeringContractNames->Array.getUnsafe(idx)
 
         // When a new contract name is added as a dynamic contract for the first time (not in dynamicContracts set):
-        // Walks through existing partitions that have addresses for this contract name
-        // - If partition has ONLY this contract's addresses -> sets dynamicContract field
+        // Walks through existing ByAddress partitions that have addresses for this contract name
+        // - If partition has ONLY this contract's addresses -> marks it dynamic
         // - If partition has this contract's addresses AND other contracts -> splits them
         // For the sake of merging simplicity we want to make sure that
         // partition has addresses of only one contract
@@ -1554,74 +1618,76 @@ let registerDynamicContracts = (
 
           for idx in 0 to mutExistingPartitions->Array.length - 1 {
             let p = mutExistingPartitions->Array.getUnsafe(idx)
-            switch p.addresses->AddressSet.countFor(contractName) {
-            | 0 => () // Skip partitions which don't have our contract
-            | _ =>
-              // Also filter out partitions which are 100% not mergable
-              if p.selection.dependsOnAddresses && p.mergeBlock === None {
-                let allPartitionContractNames = p.addresses->AddressSet.contractNames
-                switch allPartitionContractNames {
-                | [_] =>
-                  mutExistingPartitions->Array.setUnsafe(
-                    idx,
-                    {
-                      ...p,
-                      dynamicContract: Some(contractName),
-                    },
-                  )
-                | _ => {
-                    let isFetching = p.mutPendingQueries->Array.length > 0
-                    if isFetching {
-                      // The partition won't be split and won't get a dynamicContract field
-                      // This won't allow to optimize the partitions to the potential max
-                      // Not super critical - at least we won't have a burden of
-                      // splitting a fetching partition and then handing the response
-                      ()
-                    } else {
-                      let newPartitionId =
-                        (fetchState.optimizedPartitions.nextPartitionIndex +
-                        newPartitions->Array.length)->Int.toString
+            switch (p.addresses->AddressSet.countFor(contractName), p) {
+            | (0, _) => () // Skip partitions which don't have our contract
+            // Also filter out partitions which are 100% not mergable. The
+            // ChainWide partition at the head drops the contract's addresses
+            // itself, once the contract is client-filtered.
+            | (_, {role: ByAddress(_), mergeBlock: None}) =>
+              let allPartitionContractNames = p.addresses->AddressSet.contractNames
+              switch allPartitionContractNames {
+              | [_] =>
+                mutExistingPartitions->Array.setUnsafe(
+                  idx,
+                  {
+                    ...p,
+                    role: ByAddress({dynamicContract: Some(contractName)}),
+                  },
+                )
+              | _ => {
+                  let isFetching = p.mutPendingQueries->Array.length > 0
+                  if isFetching {
+                    // The partition won't be split and won't be marked dynamic
+                    // This won't allow to optimize the partitions to the potential max
+                    // Not super critical - at least we won't have a burden of
+                    // splitting a fetching partition and then handing the response
+                    ()
+                  } else {
+                    let newPartitionId =
+                      (fetchState.optimizedPartitions.nextPartitionIndex +
+                      newPartitions->Array.length)->Int.toString
 
-                      let restNames =
-                        allPartitionContractNames->Array.filter(name => name !== contractName)
-                      mutExistingPartitions->Array.setUnsafe(
-                        idx,
-                        p->withAddresses(p.addresses->AddressSet.filterByContracts(restNames)),
-                      )
+                    let restNames =
+                      allPartitionContractNames->Array.filter(name => name !== contractName)
+                    mutExistingPartitions->Array.setUnsafe(
+                      idx,
+                      p->withAddresses(p.addresses->AddressSet.filterByContracts(restNames)),
+                    )
 
-                      let splitAddresses = p.addresses->AddressSet.filterByContracts([contractName])
-                      newPartitions->Array.push({
-                        id: newPartitionId,
-                        latestFetchedBlock: p.latestFetchedBlock,
-                        selection: fetchState.normalSelection,
-                        dynamicContract: Some(contractName),
-                        addresses: splitAddresses,
-                        mergeBlock: None,
-                        // Must be a fresh array: sharing p's (empty) queue by
-                        // reference lets both split halves push and consume in
-                        // one array, so one half can consume the other's
-                        // fetched range and skip it for its own addresses.
-                        mutPendingQueries: [],
-                        sourceRangeCapacity: p.sourceRangeCapacity,
-                        prevSourceRangeCapacity: p.prevSourceRangeCapacity,
-                        eventDensity: p.eventDensity,
-                        latestSourceRangeCapacityUpdateBlock: p.latestSourceRangeCapacityUpdateBlock,
-                      })
-                    }
+                    let splitAddresses = p.addresses->AddressSet.filterByContracts([contractName])
+                    newPartitions->Array.push({
+                      id: newPartitionId,
+                      latestFetchedBlock: p.latestFetchedBlock,
+                      role: ByAddress({dynamicContract: Some(contractName)}),
+                      selection: fetchState.normalSelection,
+                      addresses: splitAddresses,
+                      mergeBlock: None,
+                      // Must be a fresh array: sharing p's (empty) queue by
+                      // reference lets both split halves push and consume in
+                      // one array, so one half can consume the other's
+                      // fetched range and skip it for its own addresses.
+                      mutPendingQueries: [],
+                      sourceRangeCapacity: p.sourceRangeCapacity,
+                      prevSourceRangeCapacity: p.prevSourceRangeCapacity,
+                      eventDensity: p.eventDensity,
+                      latestSourceRangeCapacityUpdateBlock: p.latestSourceRangeCapacityUpdateBlock,
+                    })
                   }
                 }
               }
+            | _ => ()
             }
           }
         }
       }
 
-      // Collapse in createPartitions folds a switched contract's partitions
-      // into the single address-free partition.
+      // The fold in createPartitions takes a switched contract's partitions
+      // into the ChainWide partition.
       let clientFilteredContracts =
         fetchState.optimizedPartitions.clientFilteredContracts->switchToClientSideFiltering(
           ~contractNames=dynamicContractsRef.contents->Utils.Set.toArray,
-          ~policy=fetchState.clientFilterPolicy,
+          ~addressThreshold=fetchState.clientFilterAddressThreshold,
+          ~isHeadFetching=fetchState.isHeadFetching,
           ~dynamicContracts=dynamicContractsRef.contents,
           ~addressStore,
           ~onNotice,
@@ -1642,6 +1708,7 @@ let registerDynamicContracts = (
         ~addressStore,
         ~dynamicContracts=dynamicContractsRef.contents,
         ~clientFilteredContracts,
+        ~isHeadFetching=fetchState.isHeadFetching,
         ~normalSelection=fetchState.normalSelection,
         ~maxAddrInPartition=fetchState.optimizedPartitions.maxAddrInPartition,
         ~nextPartitionIndex=fetchState.optimizedPartitions.nextPartitionIndex +
@@ -1656,46 +1723,39 @@ let registerDynamicContracts = (
   }
 }
 
-// Every dynamic contract, the ones registered from now on included, is fetched
-// address-free and filtered on our side. Its partitions fold into the single
-// address-free partition through the same collapse the address threshold uses.
-let switchDynamicContractsToClientSideFiltering = (fetchState: t, ~addressStore: AddressStore.t) =>
-  if fetchState.clientFilterPolicy.allDynamicContracts {
+// From now on the chain asks about each new block in one query: every dynamic
+// contract, the ones registered from now on included, is fetched address-free
+// and filtered on our side, and the contracts config.yaml lists are asked for
+// by address in the same ChainWide query. Their partitions fold into it through
+// the same fold the address threshold uses.
+let enterHeadFetching = (fetchState: t, ~addressStore: AddressStore.t) =>
+  if fetchState.isHeadFetching {
     fetchState
   } else {
-    let fetchState = {
-      ...fetchState,
-      clientFilterPolicy: {...fetchState.clientFilterPolicy, allDynamicContracts: true},
-    }
     let {
       dynamicContracts,
       clientFilteredContracts,
       maxAddrInPartition,
       nextPartitionIndex,
     } = fetchState.optimizedPartitions
-    let switched =
-      clientFilteredContracts
-      ->Utils.Set.toArray
-      ->Array.concat(dynamicContracts->Utils.Set.toArray)
-      ->Utils.Set.fromArray
-    if switched->Utils.Set.size === clientFilteredContracts->Utils.Set.size {
-      fetchState
-    } else {
-      fetchState->updateInternal(
-        ~optimizedPartitions=createPartitions(
-          ~registeringSetsByContract=Dict.make(),
-          ~addressStore,
-          ~dynamicContracts,
-          ~clientFilteredContracts=switched,
-          ~normalSelection=fetchState.normalSelection,
-          ~maxAddrInPartition,
-          ~nextPartitionIndex,
-          ~existingPartitions=fetchState.optimizedPartitions.entities->Dict.valuesToArray,
-          ~progressBlockNumber=-1,
-          ~knownHeight=fetchState.knownHeight,
-        ),
-      )
-    }
+    {...fetchState, isHeadFetching: true}->updateInternal(
+      ~optimizedPartitions=createPartitions(
+        ~registeringSetsByContract=Dict.make(),
+        ~addressStore,
+        ~dynamicContracts,
+        ~clientFilteredContracts=clientFilteredContracts
+        ->Utils.Set.toArray
+        ->Array.concat(dynamicContracts->Utils.Set.toArray)
+        ->Utils.Set.fromArray,
+        ~isHeadFetching=true,
+        ~normalSelection=fetchState.normalSelection,
+        ~maxAddrInPartition,
+        ~nextPartitionIndex,
+        ~existingPartitions=fetchState.optimizedPartitions.entities->Dict.valuesToArray,
+        ~progressBlockNumber=-1,
+        ~knownHeight=fetchState.knownHeight,
+      ),
+    )
   }
 
 /*
@@ -2455,14 +2515,14 @@ let make = (
     onBlockRegistrations->Belt.Array.partition(BlockItem.isFetched)
 
   let partitions = []
-  let pushAddressFreePartition = selection =>
+  let pushAddressFreePartition = (selection, ~role) =>
     partitions->Array.push({
       id: partitions->Array.length->Int.toString,
+      role,
       latestFetchedBlock,
       selection,
       addresses: addressStore->AddressStore.emptySet,
       mergeBlock: None,
-      dynamicContract: None,
       mutPendingQueries: [],
       sourceRangeCapacity: 0,
       prevSourceRangeCapacity: 0,
@@ -2472,7 +2532,8 @@ let make = (
 
   if notDependingOnAddresses->Utils.Array.notEmpty {
     pushAddressFreePartition(
-      makeSelection(~dependsOnAddresses=false, ~onEventRegistrations=notDependingOnAddresses),
+      makeSelection(~onEventRegistrations=notDependingOnAddresses),
+      ~role=ChainWide,
     )
   }
 
@@ -2480,11 +2541,8 @@ let make = (
   // (RPC pays a request per block), which would hold the log pages to it.
   if fetchedOnBlockRegistrations->Utils.Array.notEmpty {
     pushAddressFreePartition(
-      makeSelection(
-        ~dependsOnAddresses=false,
-        ~onEventRegistrations=[],
-        ~onBlockRegistrations=fetchedOnBlockRegistrations,
-      ),
+      makeSelection(~onEventRegistrations=[], ~onBlockRegistrations=fetchedOnBlockRegistrations),
+      ~role=BlocksOrTransactions,
     )
   }
 
@@ -2492,18 +2550,12 @@ let make = (
   // transaction page in full.
   if onTransactionRegistrations->Utils.Array.notEmpty {
     pushAddressFreePartition(
-      makeSelection(
-        ~dependsOnAddresses=false,
-        ~onEventRegistrations=[],
-        ~onTransactionRegistrations,
-      ),
+      makeSelection(~onEventRegistrations=[], ~onTransactionRegistrations),
+      ~role=BlocksOrTransactions,
     )
   }
 
-  let normalSelection = makeSelection(
-    ~dependsOnAddresses=true,
-    ~onEventRegistrations=normalRegistrations,
-  )
+  let normalSelection = makeSelection(~onEventRegistrations=normalRegistrations)
 
   // Every address the chain indexes goes into the store — including ones whose
   // contract has no address-dependent events, so the address is still persisted
@@ -2549,18 +2601,14 @@ let make = (
     }
   })
 
-  let clientFilterPolicy = {
-    addressThreshold: clientFilterAddressThreshold,
-    allDynamicContracts: false,
-  }
-
   // Switch at creation whatever the threshold already covers: a config
   // contract with a large static address list, or a dynamic contract restored
   // from a large persisted set.
   let clientFilteredContracts =
     Utils.Set.make()->switchToClientSideFiltering(
       ~contractNames=registeringSetsByContract->Dict.keysToArray,
-      ~policy=clientFilterPolicy,
+      ~addressThreshold=clientFilterAddressThreshold,
+      ~isHeadFetching=false,
       ~dynamicContracts,
       ~addressStore,
       ~onNotice,
@@ -2572,6 +2620,7 @@ let make = (
     ~addressStore,
     ~dynamicContracts,
     ~clientFilteredContracts,
+    ~isHeadFetching=false,
     ~normalSelection,
     ~maxAddrInPartition,
     ~nextPartitionIndex=partitions->Array.length,
@@ -2605,7 +2654,8 @@ let make = (
     onBlockRegistrations,
     knownHeight,
     firstEventBlock,
-    clientFilterPolicy,
+    clientFilterAddressThreshold,
+    isHeadFetching: false,
     contractRegisterBacklog: [],
   }
 
@@ -2681,8 +2731,10 @@ let rollback = (
   for idx in 0 to partitions->Array.length - 1 {
     let p = partitions->Array.getUnsafe(idx)
     switch p {
-    // Wildcard: rollback latestFetchedBlock and adjust pending queries
-    | {selection: {dependsOnAddresses: false}} =>
+    // Not tied to registered addresses: rollback latestFetchedBlock and adjust
+    // pending queries. A ChainWide partition at the head asks by address only
+    // for the contracts config.yaml lists, which no rollback removes.
+    | {role: ChainWide | BlocksOrTransactions} =>
       let id = nextKeptIdRef.contents->Int.toString
       nextKeptIdRef := nextKeptIdRef.contents + 1
       keptPartitions
@@ -2741,6 +2793,7 @@ let rollback = (
     ~addressStore=rolledBackAddressStore,
     ~dynamicContracts=fetchState.optimizedPartitions.dynamicContracts,
     ~clientFilteredContracts=fetchState.optimizedPartitions.clientFilteredContracts,
+    ~isHeadFetching=fetchState.isHeadFetching,
     ~normalSelection=fetchState.normalSelection,
     ~maxAddrInPartition=fetchState.optimizedPartitions.maxAddrInPartition,
     ~nextPartitionIndex=nextKeptIdRef.contents,
@@ -2762,26 +2815,30 @@ let rollback = (
 // Reset pending queries by removing in-flight queries (ones without fetchedBlock).
 // Completed queries (with fetchedBlock) are kept so rollback can handle them.
 // Since we can continue fetching partitions with holes, this works correctly.
+// A retired partition was kept only for the response now dropped, so the
+// partitions are rebuilt the way a landing response rebuilds them, which drops
+// it: a chain the rollback leaves untouched is not rebuilt otherwise.
 let resetPendingQueries = (fetchState: t) => {
-  let newEntities = fetchState.optimizedPartitions.entities->Utils.Dict.shallowCopy
-
-  for idx in 0 to fetchState.optimizedPartitions.idsInAscOrder->Array.length - 1 {
-    let partitionId = fetchState.optimizedPartitions.idsInAscOrder->Array.getUnsafe(idx)
-    let partition = fetchState.optimizedPartitions.entities->Dict.getUnsafe(partitionId)
-
-    if partition.mutPendingQueries->Array.length > 0 {
-      // Keep only completed queries (with fetchedBlock)
-      let kept = partition.mutPendingQueries->Array.filter(pq => pq.fetchedBlock !== None)
-      newEntities->Dict.set(partitionId, {...partition, mutPendingQueries: kept})
+  let {optimizedPartitions} = fetchState
+  let partitions = optimizedPartitions.idsInAscOrder->Array.map(partitionId => {
+    let partition = optimizedPartitions.entities->Dict.getUnsafe(partitionId)
+    switch partition.mutPendingQueries {
+    | [] => partition
+    | pendingQueries => {
+        ...partition,
+        mutPendingQueries: pendingQueries->Array.filter(pq => pq.fetchedBlock !== None),
+      }
     }
-  }
-
+  })
   {
     ...fetchState,
-    optimizedPartitions: {
-      ...fetchState.optimizedPartitions,
-      entities: newEntities,
-    },
+    optimizedPartitions: OptimizedPartitions.make(
+      ~partitions,
+      ~maxAddrInPartition=optimizedPartitions.maxAddrInPartition,
+      ~nextPartitionIndex=optimizedPartitions.nextPartitionIndex,
+      ~dynamicContracts=optimizedPartitions.dynamicContracts,
+      ~clientFilteredContracts=optimizedPartitions.clientFilteredContracts,
+    ),
   }
 }
 
@@ -2822,15 +2879,16 @@ let isFetchingAtHead = ({endBlock, knownHeight} as fetchState: t) => {
     }
 }
 
-// Counted in blocks whatever the chain's block time: the chain still fetches
-// block by block near the head, and an address-free query must never reach back
-// into a range a partition is still backfilling.
-let headClientFilteringDistance = 200
+// How many blocks behind the head still count as at the head, whatever the
+// chain's block time: the chain fetches block by block there, and an
+// address-free query must never reach back into a range a partition is still
+// backfilling.
+let headFetchingDistance = 200
 
-// Every partition is within `headClientFilteringDistance` of the fetch target. A
-// chain with no head to follow never is: no known height yet, or an end block it
+// Every partition is within `headFetchingDistance` of the fetch target. A chain
+// with no head to follow never is: no known height yet, or an end block it
 // stops at before the head.
-let isWithinHeadClientFilteringDistance = (
+let isWithinHeadFetchingDistance = (
   {endBlock, blockLag, knownHeight, optimizedPartitions} as fetchState: t,
 ) =>
   knownHeight !== 0 &&
@@ -2840,7 +2898,7 @@ let isWithinHeadClientFilteringDistance = (
   } &&
   switch optimizedPartitions->OptimizedPartitions.getLatestFullyFetchedBlock {
   | Some(latestFetchedBlock) =>
-    fetchState->headFetchTarget - latestFetchedBlock <= headClientFilteringDistance
+    fetchState->headFetchTarget - latestFetchedBlock <= headFetchingDistance
   | None => true
   }
 

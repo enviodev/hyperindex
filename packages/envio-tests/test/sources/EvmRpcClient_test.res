@@ -265,6 +265,7 @@ describe("EvmRpcClient - getNextPage via napi", () => {
       ~reorgableFrom=None,
       // Far below the head, where a page's blocks aren't checked one by one.
       ~knownHeight=toBlockCeiling + 1_000,
+      ~isHeadFetching=false,
       ~partitionId="0",
       ~selection=LogDecoding.selectionOf(indexes),
       ~retry=0,

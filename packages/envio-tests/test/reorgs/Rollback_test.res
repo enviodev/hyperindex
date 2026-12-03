@@ -1265,11 +1265,13 @@ describe("E2E rollback tests", () => {
         ~message="Shouldn't store dynamic contracts at this point",
       ).toEqual([])
 
-      // Creates a new partition for DCs and queries it in parallel with the
-      // original partition without blocking.
+      // Near the head, the dynamic contracts are fetched address-free in a
+      // ChainWide partition that also asks for the config address, from the
+      // registration block. The original partition's query, sent before, is
+      // left to land without blocking.
       await sourceMock.expectItemsQueries([
         {
-          // New partition for DCs
+          // The ChainWide partition
           partitionId: "1",
           fromBlock: 102,
           toBlock: Unbounded,
@@ -1286,8 +1288,7 @@ describe("E2E rollback tests", () => {
           }),
         },
         {
-          // Continue fetching original partition
-          // without blocking
+          // The original partition's query from before
           partitionId: "0",
           fromBlock: 105,
           toBlock: Unbounded,
@@ -1298,7 +1299,7 @@ describe("E2E rollback tests", () => {
       await indexer.getBatchWritePromise()
       t.expect(
         calls,
-        ~message=`Should process the block 102 after DC partition finished fetching it`,
+        ~message=`Should process the block 102 after the ChainWide partition fetched it`,
       ).toEqual(["101-0", "102-0", "102-1", "102-2"])
       t.expect(
         await queryDynamicAddresses(indexer),
@@ -1381,11 +1382,12 @@ describe("E2E rollback tests", () => {
   This might be wrong after we start exposing a block hash for progress block.`,
       ).toEqual(2)
 
-      // The fetch state is rolled back and both the base and the
-      // dynamic-contract partition re-request from 103.
+      // The fetch state is rolled back and the ChainWide partition, which
+      // asks for the config address and the dynamic contracts together,
+      // re-requests from 103 in the chunks its history sizes. The config
+      // partition the rollback rebuilds is folded back into it.
       await sourceMock.expectItemsQueries([
         {
-          // Normal partition, re-requested in the chunks its history sizes.
           partitionId: "0",
           fromBlock: 103,
           toBlock: Bounded(104),
@@ -1401,17 +1403,7 @@ describe("E2E rollback tests", () => {
             latestFetchedBlockNumber: 104,
           }),
         },
-        {
-          // The address-free partition the dynamic contracts are fetched in
-          // near the head.
-          partitionId: "1",
-          fromBlock: 103,
-          toBlock: Unbounded,
-          retryCount: 0,
-          reply: Respond({items: [], latestFetchedBlockNumber: 104}),
-        },
-        // The base partition's later chunks, and the address-free partition's
-        // chunks voided by the rollback.
+        // Its later chunks, and the chunks the rollback voided.
         {partitionId: "0", reply: LeavePending},
         {partitionId: "1", reply: LeavePending},
       ])
@@ -1429,9 +1421,9 @@ describe("E2E rollback tests", () => {
           contractName: "SimpleNft",
         },
       ])
-      // After the db rollback, the address-free partition continues from block 105.
+      // After the db rollback, the ChainWide partition continues from block 105.
       await sourceMock.expectItemsQueries([
-        {partitionId: "1", fromBlock: 105, reply: LeavePending},
+        {partitionId: "0", fromBlock: 105, reply: LeavePending},
         {partitionId: "0", reply: LeavePending},
         {partitionId: "1", reply: LeavePending},
       ])
@@ -2467,7 +2459,8 @@ describe("E2E rollback tests", () => {
 
       // Second reorg before any batch is written: the store has already
       // tombstoned the registration, so it reports nothing this time round.
-      // The address-free partition stays, though no address is left for it.
+      // The ChainWide partition stays, though only the config address is left
+      // for it.
       let reorgsBefore = sourceMock.reorgCallCount()
       await sourceMock.expectItemsQueries([
         {
@@ -2478,7 +2471,8 @@ describe("E2E rollback tests", () => {
             prevRangeLastBlock: {blockNumber: 101, blockHash: "0x101a"},
           }),
         },
-        {partitionId: "1", reply: LeavePending},
+        // The chunks the first rollback voided.
+        {partitionId: "0", reply: LeavePending},
       ])
       // Nothing scanned is left below block 101, so the depth search asks for no
       // hash and rolls back to the threshold's lower edge.
@@ -2490,7 +2484,7 @@ describe("E2E rollback tests", () => {
 
       await sourceMock.expectItemsQueries([
         {partitionId: "0", coversBlock: 101, reply: Respond({items: []})},
-        {partitionId: "1", coversBlock: 101, reply: Respond({items: []})},
+        {partitionId: "0", reply: LeavePending},
       ])
       await indexer.getBatchWritePromise()
 

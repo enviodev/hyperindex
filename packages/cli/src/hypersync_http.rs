@@ -603,39 +603,13 @@ mod tests {
         assert_eq!(body.unwrap(), r#"{"height":7}"#);
     }
 
-    /// The protocol a client of `version` settles on with a server offering
-    /// both, as HyperSync's servers do.
-    async fn protocol_negotiated_by(version: HttpVersion) -> Option<Vec<u8>> {
-        let (ca_pem, mut config) = crate::test_tls::localhost_server_config();
-        config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let negotiated = tokio::spawn(async move {
-            let (socket, _) = listener.accept().await.unwrap();
-            let stream = acceptor.accept(socket).await.unwrap();
-            stream.get_ref().1.alpn_protocol().map(<[u8]>::to_vec)
-        });
-
-        let client = http_client_builder("test", version)
-            .add_root_certificate(reqwest::Certificate::from_pem(ca_pem.as_bytes()).unwrap())
-            .timeout(Duration::from_secs(1))
-            .build()
-            .unwrap();
-        // The server hangs up once the handshake has settled the protocol.
-        let _ = client
-            .get(format!("https://localhost:{port}/height"))
-            .send()
-            .await;
-        negotiated.await.unwrap()
-    }
-
     #[tokio::test]
     async fn each_http_version_negotiates_its_protocol() {
+        use crate::test_tls::protocol_negotiated_by;
         assert_eq!(
             [
-                protocol_negotiated_by(HttpVersion::Http1).await,
-                protocol_negotiated_by(HttpVersion::Http2).await,
+                protocol_negotiated_by(http_client_builder("test", HttpVersion::Http1)).await,
+                protocol_negotiated_by(http_client_builder("test", HttpVersion::Http2)).await,
             ],
             [Some(b"http/1.1".to_vec()), Some(b"h2".to_vec())]
         );

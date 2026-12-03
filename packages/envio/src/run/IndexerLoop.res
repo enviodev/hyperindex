@@ -16,23 +16,29 @@ let launch = (state: IndexerState.t, work: unit => promise<unit>) =>
 // one `let rec` block and threaded into the operations as the only way back in.
 let start = (state: IndexerState.t) => {
   let runtime = HandlerRuntime.make(state)
+
+  // Planning marks queries in flight, so nothing is planned while a reorg is
+  // resolved: a query planned then would never be sent, and the rollback
+  // would find it still in flight. The rollback schedules a fetch once done.
   let rec scheduleFetch = () =>
-    launch(state, () =>
-      state
-      ->IndexerState.crossChainState
-      ->CrossChainState.checkAndFetch(~dispatchChain=(~chainId, ~action) =>
-        ChainFetching.fetchChain(
-          state,
-          chainId,
-          ~action,
-          ~stateId=state->IndexerState.epoch,
-          ~scheduleFetch,
-          ~scheduleProcessing,
-          ~scheduleRollback,
-          ~scheduleContractRegister,
+    if !(state->IndexerState.isResolvingReorg) {
+      launch(state, () =>
+        state
+        ->IndexerState.crossChainState
+        ->CrossChainState.checkAndFetch(~dispatchChain=(~chainId, ~action) =>
+          ChainFetching.fetchChain(
+            state,
+            chainId,
+            ~action,
+            ~stateId=state->IndexerState.epoch,
+            ~scheduleFetch,
+            ~scheduleProcessing,
+            ~scheduleRollback,
+            ~scheduleContractRegister,
+          )
         )
       )
-    )
+    }
   and scheduleProcessing = () =>
     launch(state, () =>
       BatchProcessing.startProcessing(state, ~runtime, ~scheduleFetch, ~scheduleRollback)

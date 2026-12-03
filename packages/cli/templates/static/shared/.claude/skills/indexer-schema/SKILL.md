@@ -134,6 +134,7 @@ type Trade @index(fields: ["poolId"], where: { isSettled: { _eq: false }, volume
 | Decimal of unknown size or decimals | `BigDecimal!` |
 | Small integer: fee in bps, token decimals, tick | `Int!`, not `BigInt` |
 
+- `precision` takes 1 to 1000 and `scale` 0 to 1000, whatever the entity is stored in; codegen refuses anything else. For a value too large for that, leave out `@config`.
 - **Postgres** rounds a bounded value to `scale` decimals and stops the indexer on one with more than `precision − scale` whole digits.
 - **ClickHouse** stores precision ≤ 76 (with scale ≤ precision) as a numeric `Decimal(P, S)`. Anything else is a `String`: cast it in SQL (`toUInt256(x)`, `toInt256(x)`, `toDecimal256(x, 18)`), keep it out of `clickhouse.orderBy`, and give an entity whose `BigInt` id is unbounded an `orderBy` of other fields.
 

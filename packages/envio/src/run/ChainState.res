@@ -530,6 +530,7 @@ let setRollbackTargetBlock = (cs: t, ~blockNumber) => cs.rollbackTargetBlock = S
 // Fetch-frontier reads. The FetchState is owned here; callers go through these
 // rather than reaching into it.
 let knownHeight = (cs: t) => cs.fetchState.knownHeight
+let isHeadFetching = (cs: t) => cs.fetchState.isHeadFetching
 let contractAddresses = (cs: t, ~contractName) =>
   cs.addressStore->AddressStore.contractAddresses(contractName, ~shouldChecksum=cs.shouldChecksum)
 
@@ -826,29 +827,23 @@ let isAtHeadWithoutEndBlock = (cs: t) =>
 
 // Near the head: each new block in as few queries as possible, of a shape that
 // stays the same while contracts keep being registered. Once every partition is
-// close enough, the chain's dynamic contracts leave the server-side address
-// filter for the rest of the run.
+// close enough, the chain fetches at the head for the rest of the run (see
+// FetchState.enterHeadFetching).
 //
 // Judged only when the chain learns a newer head. An RPC response repeats the
 // height its query went out with, which can be hours old by the end of a
 // backfill: judged against it, every block produced since would be fetched
 // address-free.
-let switchDynamicContractsToClientSideFilteringNearHead = (cs: t) =>
-  if (
-    !cs.fetchState.clientFilterPolicy.allDynamicContracts &&
-    cs.fetchState->FetchState.isWithinHeadClientFilteringDistance
-  ) {
-    cs.fetchState =
-      cs.fetchState->FetchState.switchDynamicContractsToClientSideFiltering(
-        ~addressStore=cs.addressStore,
-      )
+let enterHeadFetchingNearHead = (cs: t) =>
+  if !cs.fetchState.isHeadFetching && cs.fetchState->FetchState.isWithinHeadFetchingDistance {
+    cs.fetchState = cs.fetchState->FetchState.enterHeadFetching(~addressStore=cs.addressStore)
     if (
       cs.itemContext.onEventRegistrations->Array.some(registration =>
         registration.contractRegister !== None
       )
     ) {
       cs.logger->Logger.trace(
-        "Near the head: dynamic contracts are fetched without their addresses for the rest of the run, and filtered on our side.",
+        "Near the head: each new block is fetched in one query for the rest of the run. Dynamic contracts are fetched without their addresses and filtered on our side.",
         ~params={
           "contractNames": cs.fetchState.optimizedPartitions.dynamicContracts->Utils.Set.toArray,
         },
@@ -895,7 +890,7 @@ let handleQueryResult = (
   // The query is no longer in flight, so release its reservation.
   cs.pendingBudget = Pervasives.max(0., cs.pendingBudget -. query.itemsEst->Int.toFloat)
   if cs.fetchState.knownHeight > previousKnownHeight {
-    cs->switchDynamicContractsToClientSideFilteringNearHead
+    cs->enterHeadFetchingNearHead
   }
 }
 
@@ -982,10 +977,10 @@ let prepareReorg = (cs: t, ~eventsProcessedDiff) => {
   cs->resetPendingQueries
 }
 
-// A chain waiting at its head goes address-free before querying the new block.
+// A chain waiting at its head enters head fetching before querying the new block.
 let updateKnownHeight = (cs: t, ~knownHeight) => {
   cs.fetchState = cs.fetchState->FetchState.updateKnownHeight(~knownHeight)
-  cs->switchDynamicContractsToClientSideFilteringNearHead
+  cs->enterHeadFetchingNearHead
 }
 
 // In auto-exit mode, pin the endBlock to the earliest observed event block.

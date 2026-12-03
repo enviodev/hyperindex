@@ -110,6 +110,9 @@ pub struct ItemsQuery {
     pub retry: u32,
     pub reorgable_from: Option<u32>,
     pub known_height: u32,
+    /// The planner's decision that the chain fetches at the head, where each
+    /// request is the cost.
+    pub is_head_fetching: bool,
 }
 
 #[napi(discriminant = "kind")]
@@ -410,6 +413,7 @@ impl Source {
                     retry: i64::from(query.retry),
                     reorgable_from: query.reorgable_from.map(u64::from),
                     known_height,
+                    is_head_fetching: query.is_head_fetching,
                 };
                 let (result, page) = client
                     .get_next_page(params, address_set, buffer)

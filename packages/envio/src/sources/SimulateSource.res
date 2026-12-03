@@ -88,6 +88,7 @@ let make = (
       ~addressSet,
       ~reorgableFrom as _,
       ~knownHeight as _,
+      ~isHeadFetching as _,
       ~partitionId as _,
       ~selection: FetchState.selection,
       ~retry as _,
