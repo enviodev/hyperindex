@@ -117,11 +117,15 @@ const VARIABLE_GUESS_PER_ROW: usize = 64;
 /// Small batches would otherwise start with a capacity that every row grows.
 const MIN_VARIABLE_CAPACITY: usize = 1024;
 
+/// The most a column reserves from an earlier batch's widths. Past it the
+/// column grows as it fills, a doubling or two for the largest batches.
+const MAX_RESERVED_BYTES: usize = 256 * 1024 * 1024;
+
 /// How many bytes a row of each column took, as a sealed batch held them: zero
 /// for a fixed-width column. The next batch of the same layout reserves this
 /// much and a quarter more, rather than growing from a guess while JavaScript
 /// waits on every copy.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub(crate) struct RowWidths(Vec<usize>);
 
 /// Where a row of a variable or list column ends, as the `Uint32Array`
@@ -177,7 +181,10 @@ impl Column {
     fn reserving(kind: ColumnKind, rows: usize, per_row: usize) -> Self {
         let storage = if kind.is_variable() {
             Storage::Variable {
-                data: sized((rows * per_row).max(MIN_VARIABLE_CAPACITY)),
+                data: sized(
+                    rows.saturating_mul(per_row)
+                        .clamp(MIN_VARIABLE_CAPACITY, MAX_RESERVED_BYTES),
+                ),
                 ends: sized(rows),
             }
         } else {
@@ -888,6 +895,21 @@ mod tests {
             ),
             (true, reserved)
         );
+    }
+
+    /// One batch of a few huge rows says nothing about how many the next
+    /// one brings: reserving its width for every row of a large batch would
+    /// ask the system for more memory than it may give, and Rust aborts the
+    /// process when an allocation fails.
+    #[test]
+    fn a_wide_batch_does_not_size_a_long_one_past_the_reservation_cap() {
+        let mut wide = Arena::new(1, &[ColumnKind::Text]).unwrap();
+        wide.set_bytes(0, 0, &vec![b'x'; 1 << 20]);
+        wide.seal_for_test().unwrap();
+
+        let long = Arena::sized_for(1_000, &[ColumnKind::Text], &wide.row_widths()).unwrap();
+
+        assert_eq!(payload_capacities(&long), vec![MAX_RESERVED_BYTES]);
     }
 
     #[test]

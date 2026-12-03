@@ -2052,10 +2052,6 @@ fn a_large_write_holds_a_bounded_share_of_its_rows() {
             .collect::<Vec<_>>()
     });
 
-    eprintln!(
-        "staged {staged_bytes} bytes, peak live {} bytes",
-        peak_live_bytes
-    );
     assert_eq!(
         (
             stored == ids.into_iter().zip(docs).collect::<Vec<_>>(),
