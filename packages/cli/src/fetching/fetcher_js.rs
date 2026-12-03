@@ -9,9 +9,9 @@ use napi::bindgen_prelude::{Buffer, Function};
 use napi::Env;
 use napi_derive::napi;
 
-use super::chain::{ChainFetch, ChainFetchConfig, ProcessingFacts};
+use super::chain::ChainFetch;
 use super::fetch_state::MAX_CHAIN_CONCURRENCY;
-use super::fetch_state_js::{make_fetch_state, FetchStateNotice, FetchStateParams, OnNotice};
+use super::fetch_state_js::{make_chain_parts, ChainFetchParams, FetchStateNotice, OnNotice};
 use super::fetcher::{FetchEvent, Fetcher};
 use super::source_manager_js::SourceManagerHandle;
 use crate::address_store::{AddressRegistration, AddressStore, RolledBackAddress};
@@ -20,21 +20,6 @@ use crate::clock::{Clock, ClockHandle};
 use crate::js_number::{count_to_js, u64_to_js};
 use crate::js_thread::{run_woken, JsCallback, JsThread};
 use crate::logger::Logger;
-
-#[napi(object)]
-pub struct ChainFetchParams {
-    /// Any safe integer: config.yaml accepts chain ids past 32 bits.
-    pub chain_id: i64,
-    /// The configured lag, which entering the reorg threshold leaves in place.
-    pub block_lag: i64,
-    pub should_rollback_on_reorg: bool,
-    pub max_reorg_depth: i64,
-    pub has_contract_register: bool,
-    pub processing_block_number: i64,
-    pub chain_density: Option<f64>,
-    pub is_in_reorg_threshold: bool,
-    pub reorg_threshold_ready_tolerance: i64,
-}
 
 #[napi(object)]
 pub struct ChainFetchCounters {
@@ -54,13 +39,12 @@ pub struct ChainFetchHandle {
 
 #[napi]
 impl ChainFetchHandle {
-    /// Makes the chain's fetch state from `fetch_state`, seeding the chain's
-    /// stored `addresses` into `address_store`; what it notices on the way
-    /// goes to `on_notice`.
+    /// Makes the chain's fetching and its fetch state from `params`, seeding
+    /// the chain's stored `addresses` into `address_store`; what it notices on
+    /// the way goes to `on_notice`.
     #[napi(factory)]
     pub fn make(
         params: ChainFetchParams,
-        fetch_state: FetchStateParams,
         addresses: Buffer,
         on_notice: OnNotice<'_>,
         chain_buffer: &ChainBuffer,
@@ -69,32 +53,17 @@ impl ChainFetchHandle {
         logger: &Logger,
         bound_fields_json: Vec<String>,
     ) -> napi::Result<ChainFetchHandle> {
-        let fetch_state = make_fetch_state(fetch_state, address_store, &addresses, &on_notice)?;
+        let (config, facts, fetch_state) =
+            make_chain_parts(params, address_store, &addresses, &on_notice)?;
         Ok(ChainFetchHandle {
             chain: Arc::new(ChainFetch::new(
-                ChainFetchConfig {
-                    chain_id: u64::try_from(params.chain_id).map_err(|_| {
-                        napi::Error::from_reason(format!(
-                            "Invalid chain id {}: it must be a non-negative integer.",
-                            params.chain_id
-                        ))
-                    })?,
-                    block_lag: params.block_lag,
-                    should_rollback_on_reorg: params.should_rollback_on_reorg,
-                    max_reorg_depth: params.max_reorg_depth,
-                    has_contract_register: params.has_contract_register,
-                    reorg_threshold_ready_tolerance: params.reorg_threshold_ready_tolerance,
-                },
+                config,
                 logger.bind(bound_fields_json),
                 fetch_state,
                 chain_buffer.clone(),
                 address_store.clone(),
                 source_manager.manager.clone(),
-                ProcessingFacts {
-                    processing_block_number: params.processing_block_number,
-                    chain_density: params.chain_density,
-                    is_in_reorg_threshold: params.is_in_reorg_threshold,
-                },
+                facts,
             )),
         })
     }

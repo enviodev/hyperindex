@@ -1489,7 +1489,7 @@ pub(crate) struct MakeParams {
     pub(crate) end_block: Option<i64>,
     pub(crate) on_event_registrations: Vec<EventRegistration>,
     pub(crate) max_addr_in_partition: i64,
-    pub(crate) chain_id: f64,
+    pub(crate) chain_id: u64,
     pub(crate) known_height: i64,
     pub(crate) progress_block_number: i64,
     pub(crate) on_block_registrations: Vec<BlockRegistration>,

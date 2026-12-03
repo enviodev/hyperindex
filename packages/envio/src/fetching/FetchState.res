@@ -1,8 +1,7 @@
 // A chain's fetch state lives in Rust (`cli/src/fetching/`), inside the chain's
 // `ChainFetch`. This module keeps what ReScript still spells out about it: the
-// selection a query hands a source, the notices it raises, and the parameters
-// it is made from. Rust holds the registrations as the plain records it reads
-// and names them by index.
+// selection a query hands a source and the notices it raises. Rust holds the
+// registrations as the plain records it reads and names them by index.
 
 // What a partition fetches, one list per table a source can query: event
 // registrations select logs, block registrations select blocks, transaction
@@ -93,94 +92,3 @@ type notice =
       registeredFromBlock: int,
       requestedFromBlock: int,
     })
-
-type eventRegistrationRecord = {
-  index: int,
-  contractName: string,
-  dependsOnAddresses: bool,
-  startBlock: option<int>,
-}
-
-type blockRegistrationRecord = {
-  index: int,
-  startBlock: option<int>,
-  // Whether the handler reads block fields, which a source has to fetch.
-  isFetched: bool,
-}
-
-type transactionRegistrationRecord = {index: int}
-
-type params = {
-  startBlock: int,
-  endBlock: option<int>,
-  onEventRegistrations: array<eventRegistrationRecord>,
-  maxAddrInPartition: int,
-  chainId: ChainId.t,
-  knownHeight: int,
-  progressBlockNumber: int,
-  onBlockRegistrations: array<blockRegistrationRecord>,
-  onTransactionRegistrations: array<transactionRegistrationRecord>,
-  blockLag: int,
-  blockThrottle: int,
-  firstEventBlock: option<int>,
-  clientFilterAddressThreshold: option<int>,
-  isResumed: bool,
-  addressLengths: array<int>,
-  addressContractIds: array<int>,
-  addressRegistrationBlocks: array<int>,
-}
-
-// What a chain's fetch state is made from, and the chain's stored addresses
-// packed into one buffer for Rust to seed the address store with.
-let params = (
-  ~startBlock,
-  ~endBlock,
-  ~onEventRegistrations: array<Internal.onEventRegistration>,
-  ~addressRows: AddressRows.seedRows,
-  ~maxAddrInPartition,
-  ~chainId: ChainId.t,
-  ~knownHeight,
-  ~progressBlockNumber,
-  ~onBlockRegistrations: array<Internal.onBlockRegistration>,
-  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
-  ~blockLag,
-  ~blockThrottle,
-  ~firstEventBlock,
-  ~clientFilterAddressThreshold,
-  ~isResumed,
-): (params, NodeJs.Buffer.t) => {
-  let (addressBytes, addressLengths) = AddressRows.packBuffers(addressRows.addresses)
-  (
-    {
-      startBlock,
-      endBlock,
-      onEventRegistrations: onEventRegistrations->Array.map((reg): eventRegistrationRecord => {
-        index: reg.index,
-        contractName: reg.eventConfig.contractName,
-        dependsOnAddresses: reg.dependsOnAddresses,
-        startBlock: reg.startBlock,
-      }),
-      maxAddrInPartition,
-      chainId,
-      knownHeight,
-      progressBlockNumber,
-      onBlockRegistrations: onBlockRegistrations->Array.map((reg): blockRegistrationRecord => {
-        index: reg.index,
-        startBlock: reg.startBlock,
-        isFetched: reg->BlockItem.isFetched,
-      }),
-      onTransactionRegistrations: onTransactionRegistrations->Array.map((
-        reg
-      ): transactionRegistrationRecord => {index: reg.index}),
-      blockLag,
-      blockThrottle,
-      firstEventBlock,
-      clientFilterAddressThreshold,
-      isResumed,
-      addressLengths,
-      addressContractIds: addressRows.contractIds,
-      addressRegistrationBlocks: addressRows.registrationBlocks,
-    },
-    addressBytes,
-  )
-}

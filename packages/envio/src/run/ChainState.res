@@ -133,7 +133,7 @@ let validateOnEventRegistrations = (
 
 let make = (
   ~chainConfig: Config.chain,
-  ~fetchState: (FetchState.params, NodeJs.Buffer.t),
+  ~fetchParams: (Fetcher.ChainFetch.params, NodeJs.Buffer.t),
   ~onFetchStateNotice: FetchState.notice => unit,
   ~chainBuffer: ChainBuffer.t,
   ~onEventRegistrations,
@@ -151,7 +151,6 @@ let make = (
   ~timestampCaughtUpToHeadOrEndblock,
   ~chainDensity,
   ~shouldChecksum,
-  ~reorgThresholdReadyTolerance,
   ~perChainEntities: array<Internal.entityConfig>,
   ~logger: Logger.t,
 ): t => {
@@ -170,20 +169,7 @@ let make = (
     addressStore,
     sourceManager,
     fetch: Fetcher.ChainFetch.make(
-      {
-        chainId: chainConfig.id,
-        blockLag: chainConfig.blockLag,
-        shouldRollbackOnReorg,
-        maxReorgDepth,
-        hasContractRegister: onEventRegistrations->Array.some((
-          registration: Internal.onEventRegistration,
-        ) => registration.contractRegister !== None),
-        processingBlockNumber: committedProgressBlockNumber,
-        ?chainDensity,
-        isInReorgThreshold,
-        reorgThresholdReadyTolerance,
-      },
-      ~fetchState,
+      fetchParams,
       ~onNotice=onFetchStateNotice,
       ~chainBuffer,
       ~addressStore,
@@ -314,7 +300,15 @@ let makeInternal = (
     ~contracts=AddressStore.contractsOf(~onEventRegistrations, ~contractMapping),
   )
 
-  let fetchState = FetchState.params(
+  // Seed chain density from whatever progress this chain already has (from a
+  // resumed DB state, or 0 on a fresh chain) - refined per-batch afterwards.
+  let chainDensity = switch firstEventBlock {
+  | Some(firstEventBlock) if progressBlockNumber > firstEventBlock && numEventsProcessed > 0. =>
+    Some(numEventsProcessed /. (progressBlockNumber - firstEventBlock)->Int.toFloat)
+  | _ => None
+  }
+
+  let fetchParams = Fetcher.ChainFetch.params(
     ~maxAddrInPartition=config.maxAddrInPartition,
     ~addressRows,
     ~progressBlockNumber,
@@ -323,18 +317,14 @@ let makeInternal = (
     ~onEventRegistrations,
     ~knownHeight,
     ~chainId=chainConfig.id,
-    // FIXME: Shouldn't set with full history
-    // The resumed depth, not the config one: the pre-threshold lag must match
-    // the window reorg detection compares, or a reduced config depth would let
-    // fetching enter the stored rollback window without history. One block
-    // more than the window, so the last pre-threshold page ends below it and
-    // the window's first block is read by a page that knows it is reorgable.
-    ~blockLag=Pervasives.max(
-      !config.shouldRollbackOnReorg || isInReorgThreshold || maxReorgDepth == 0
-        ? 0
-        : maxReorgDepth + 1,
-      chainConfig.blockLag,
-    ),
+    ~blockLag=chainConfig.blockLag,
+    ~shouldRollbackOnReorg=config.shouldRollbackOnReorg,
+    // The resumed depth, not the config one: the pre-threshold lag Rust keeps
+    // must match the window reorg detection compares.
+    ~maxReorgDepth,
+    ~isInReorgThreshold,
+    ~chainDensity,
+    ~reorgThresholdReadyTolerance=config.reorgThresholdReadyTolerance,
     ~blockThrottle=chainConfig.blockThrottle,
     ~onBlockRegistrations,
     ~onTransactionRegistrations,
@@ -393,14 +383,6 @@ let makeInternal = (
     ->ignore
   }
 
-  // Seed chain density from whatever progress this chain already has (from a
-  // resumed DB state, or 0 on a fresh chain) - refined per-batch afterwards.
-  let chainDensity = switch firstEventBlock {
-  | Some(firstEventBlock) if progressBlockNumber > firstEventBlock && numEventsProcessed > 0. =>
-    Some(numEventsProcessed /. (progressBlockNumber - firstEventBlock)->Int.toFloat)
-  | _ => None
-  }
-
   // The registrations Rust names by index, for a JavaScript source reading a
   // query's selection.
   let onEventRegistrationAt =
@@ -418,7 +400,7 @@ let makeInternal = (
 
   make(
     ~chainConfig,
-    ~fetchState,
+    ~fetchParams,
     ~onFetchStateNotice=notice => logger->logFetchStateNotice(notice),
     ~chainBuffer,
     ~onEventRegistrations,
@@ -460,7 +442,6 @@ let makeInternal = (
     ~numEventsProcessed,
     ~chainDensity,
     ~shouldChecksum=!lowercaseAddresses,
-    ~reorgThresholdReadyTolerance=config.reorgThresholdReadyTolerance,
     ~logger,
   )
 }

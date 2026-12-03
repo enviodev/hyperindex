@@ -6,26 +6,126 @@
 module ChainFetch = {
   type t
 
+  type eventRegistrationRecord = {
+    index: int,
+    contractName: string,
+    dependsOnAddresses: bool,
+    startBlock: option<int>,
+  }
+
+  type blockRegistrationRecord = {
+    index: int,
+    startBlock: option<int>,
+    // Whether the handler reads block fields, which a source has to fetch.
+    isFetched: bool,
+  }
+
+  type transactionRegistrationRecord = {index: int}
+
+  // What a chain's fetching is made from.
   type params = {
     chainId: ChainId.t,
-    // The configured lag, which entering the reorg threshold leaves in place.
+    startBlock: int,
+    endBlock: option<int>,
+    onEventRegistrations: array<eventRegistrationRecord>,
+    maxAddrInPartition: int,
+    knownHeight: int,
+    // The last block processing committed; fetching resumes past it.
+    progressBlockNumber: int,
+    onBlockRegistrations: array<blockRegistrationRecord>,
+    onTransactionRegistrations: array<transactionRegistrationRecord>,
+    // The configured lag. Rust keeps a larger one before the reorg threshold.
     blockLag: int,
+    blockThrottle: int,
+    firstEventBlock: option<int>,
+    clientFilterAddressThreshold: option<int>,
+    isResumed: bool,
     shouldRollbackOnReorg: bool,
+    // The resumed depth, not the config one.
     maxReorgDepth: int,
-    hasContractRegister: bool,
-    processingBlockNumber: int,
-    chainDensity?: float,
     isInReorgThreshold: bool,
+    hasContractRegister: bool,
+    chainDensity?: float,
     // How close to the head the frontier counts as ready to enter the reorg
     // threshold.
     reorgThresholdReadyTolerance: int,
+    addressLengths: array<int>,
+    addressContractIds: array<int>,
+    addressRegistrationBlocks: array<int>,
+  }
+
+  // The chain's params, and its stored addresses packed into one buffer for
+  // Rust to seed the address store with.
+  let params = (
+    ~chainId: ChainId.t,
+    ~startBlock,
+    ~endBlock,
+    ~onEventRegistrations: array<Internal.onEventRegistration>,
+    ~addressRows: AddressRows.seedRows,
+    ~maxAddrInPartition,
+    ~knownHeight,
+    ~progressBlockNumber,
+    ~onBlockRegistrations: array<Internal.onBlockRegistration>,
+    ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
+    ~blockLag,
+    ~blockThrottle,
+    ~firstEventBlock,
+    ~clientFilterAddressThreshold,
+    ~isResumed,
+    ~shouldRollbackOnReorg,
+    ~maxReorgDepth,
+    ~isInReorgThreshold,
+    ~chainDensity,
+    ~reorgThresholdReadyTolerance,
+  ): (params, NodeJs.Buffer.t) => {
+    let (addressBytes, addressLengths) = AddressRows.packBuffers(addressRows.addresses)
+    (
+      {
+        chainId,
+        startBlock,
+        endBlock,
+        onEventRegistrations: onEventRegistrations->Array.map((reg): eventRegistrationRecord => {
+          index: reg.index,
+          contractName: reg.eventConfig.contractName,
+          dependsOnAddresses: reg.dependsOnAddresses,
+          startBlock: reg.startBlock,
+        }),
+        maxAddrInPartition,
+        knownHeight,
+        progressBlockNumber,
+        onBlockRegistrations: onBlockRegistrations->Array.map((reg): blockRegistrationRecord => {
+          index: reg.index,
+          startBlock: reg.startBlock,
+          isFetched: reg->BlockItem.isFetched,
+        }),
+        onTransactionRegistrations: onTransactionRegistrations->Array.map((
+          reg
+        ): transactionRegistrationRecord => {index: reg.index}),
+        blockLag,
+        blockThrottle,
+        firstEventBlock,
+        clientFilterAddressThreshold,
+        isResumed,
+        shouldRollbackOnReorg,
+        maxReorgDepth,
+        isInReorgThreshold,
+        hasContractRegister: onEventRegistrations->Array.some(registration =>
+          registration.contractRegister !== None
+        ),
+        ?chainDensity,
+        reorgThresholdReadyTolerance,
+        addressLengths,
+        addressContractIds: addressRows.contractIds,
+        addressRegistrationBlocks: addressRows.registrationBlocks,
+      },
+      addressBytes,
+    )
   }
 
   @send
   external makeNative: (
     Core.chainFetchCtor,
     params,
-    FetchState.params,
     NodeJs.Buffer.t,
     FetchState.notice => unit,
     ChainBuffer.t,
@@ -38,18 +138,15 @@ module ChainFetch = {
   // Makes the chain's fetch state too, seeding its stored addresses into
   // `addressStore`.
   let make = (
-    params,
-    ~fetchState: (FetchState.params, NodeJs.Buffer.t),
+    (params, addresses): (params, NodeJs.Buffer.t),
     ~onNotice,
     ~chainBuffer,
     ~addressStore,
     ~sourceManager: SourceManager.t,
     ~logger: Logger.t,
-  ) => {
-    let (fetchStateParams, addresses) = fetchState
+  ) =>
     Core.getAddon().chainFetch->makeNative(
       params,
-      fetchStateParams,
       addresses,
       onNotice,
       chainBuffer,
@@ -58,7 +155,6 @@ module ChainFetch = {
       logger.output.native,
       logger.boundFieldsJson,
     )
-  }
 
   // The chain's fetch state, as processing, rollback and contractRegister
   // read and change it.

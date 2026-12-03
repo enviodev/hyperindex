@@ -11,7 +11,7 @@ imports from a layer above it.
 | Layer | Rust (`cli/src/`) | ReScript (`envio/src/`) |
 | --- | --- | --- |
 | Fetch loop: cross-chain budget, each chain's queries and responses | `fetching/` (`fetcher.rs`, `chain.rs`; napi in `fetcher_js.rs`) | `fetching/Fetcher` (binding), wired in `run/IndexerLoop` |
-| Fetch planning: partitions, next queries, frontier | `fetching/` (`fetch_state.rs`, `optimized_partitions.rs`; its parameters cross in `fetch_state_js.rs`) | `fetching/FetchState` (selection types, parameters) |
+| Fetch planning: partitions, next queries, frontier | `fetching/` (`fetch_state.rs`, `optimized_partitions.rs`; a chain's parameters cross in `fetch_state_js.rs`) | `fetching/FetchState` (selection types, notices) |
 | Source control: which source, retries, new-block waits | `fetching/source_manager.rs` (napi in `source_manager_js.rs`) | `sources/SourceManager` (binding) |
 | Heights: polled, or pushed by a stream | `sources/heights/` (`feed`, `stream`, `hypersync_sse`, `rpc_ws`) | |
 | Source contract | `sources/data_source.rs`, `sources/failure.rs`, `sources/source.rs`, `sources/js_source.rs` | `sources/Source`, `sources/JsSource`, `sources/ChainSources`, `sources/SimulateSource` |
