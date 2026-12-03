@@ -677,7 +677,10 @@ mod tests {
 
     /// The waker a sleep is woken through. When woken it polls the sleep, as
     /// a poll already on its way would, and records whether it saw it ready
-    /// and what the clock's busy count read at that moment.
+    /// and what the clock's busy count read at that moment. That is the
+    /// earliest point a test can observe: nothing runs between the timer
+    /// leaving the queue and its wake but a poll racing in from another
+    /// thread, so `fire_next` takes its guard before it touches the queue.
     struct PollOnWake {
         clock: VirtualClock,
         sleep: Mutex<Option<Sleep>>,
