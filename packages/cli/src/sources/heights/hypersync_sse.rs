@@ -25,12 +25,22 @@ pub(crate) struct HyperSyncSse {
 impl HyperSyncSse {
     pub(crate) fn new(url: String, api_token: String, user_agent: String) -> HyperSyncSse {
         HyperSyncSse {
-            client: reqwest::Client::new(),
+            // Fails only where `reqwest::Client::new` would panic: no TLS
+            // backend.
+            client: http_client_builder()
+                .build()
+                .expect("an HTTP client for the height stream"),
             url,
             api_token,
             user_agent,
         }
     }
+}
+
+/// HTTP/1.1 only, as the stream was when JavaScript's `eventsource` held it:
+/// one long-lived response per connection, with nothing to multiplex.
+fn http_client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().http1_only()
 }
 
 impl Transport for HyperSyncSse {
@@ -172,6 +182,14 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
+
+    #[tokio::test]
+    async fn the_stream_speaks_http1_to_a_server_offering_http2() {
+        assert_eq!(
+            crate::test_tls::protocol_negotiated_by(http_client_builder()).await,
+            Some(b"http/1.1".to_vec())
+        );
+    }
 
     /// Serves `response` verbatim to one request and closes, returning the url
     /// and the request it got.
