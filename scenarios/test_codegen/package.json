@@ -22,7 +22,7 @@
     "@types/node": "24.12.2",
     "rescript": "12.3.1",
     "@rescript/runtime": "12.3.1",
-    "sury": "11.1.0"
+    "rescript-schema": "9.5.1"
   },
   "dependencies": {
     "bignumber.js": "^9.1.2",

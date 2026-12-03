@@ -12,7 +12,8 @@
     "module": "esmodule",
     "in-source": true
   },
-  "dependencies": ["sury", "envio"],
+  "dependencies": ["rescript-schema", "envio"],
+  "compiler-flags": ["-open RescriptSchema"],
   "warnings": {
     "error": "+a"
   }
