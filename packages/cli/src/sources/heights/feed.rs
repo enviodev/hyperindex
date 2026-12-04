@@ -471,6 +471,10 @@ impl Feed {
     fn send(&self, outbound: Outbound) {
         match outbound {
             Outbound::Poll { request } => {
+                // Queued before a shutdown that ran while the lock was free.
+                if self.state().shut_down {
+                    return;
+                }
                 self.request(move |feed, outcome| feed.on_poll_answer(request, outcome));
                 let timer = self.arm(
                     "height poll timeout",
@@ -875,7 +879,9 @@ impl Feed {
             // Before the stream closes, so its close has no one to poll for.
             state.waiters.clear();
             let handle = self.close_stream(state);
-            self.wake_cadence(state);
+            // Drops the poll's timeout or sleep. A poll already sent lands as
+            // a late answer.
+            state.poll = Poll::Idle;
             handle
         });
         drop(handle);
@@ -1232,6 +1238,30 @@ mod tests {
         let before = source.height_requests.load(Ordering::SeqCst);
         feed.shut_down();
         assert_eq!(source.height_requests.load(Ordering::SeqCst), before);
+    }
+
+    #[test]
+    fn shutting_down_a_feed_with_a_poll_in_flight_leaves_no_timer() {
+        let clock = VirtualClock::new(1);
+        let feed = Feed::new(
+            Arc::new(Counts::default()),
+            Arc::new(clock.clone()),
+            Logger::make_in_memory().bind(Vec::new()),
+            FeedOptions {
+                retry: RetrySchedule {
+                    initial_millis: 1_000,
+                    backoff_multiplicative: 2,
+                    max_millis: 60_000,
+                },
+                poll_timeout_millis: 60_000,
+            },
+        );
+        let _waiter = feed.on_height_above(0, 1_000, false, Box::new(|_, _| {}));
+        feed.shut_down();
+        assert_eq!(
+            clock.fire_next(f64::INFINITY).map(|timer| timer.label),
+            None
+        );
     }
 
     #[test]

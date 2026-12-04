@@ -1760,6 +1760,11 @@ impl SourceManager {
         let required: Vec<i64> = block_numbers.iter().copied().map(i64::from).collect();
 
         loop {
+            // A stop leaves no rollback to take the hashes, so a retry would
+            // only load the source.
+            if self.stopped.load(Ordering::SeqCst) {
+                return Err(self.fatal(&self.logger, "The indexer stopped".to_string(), None));
+            }
             let index = {
                 let mut inner = self.inner();
                 let Some(index) =
