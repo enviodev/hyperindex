@@ -188,7 +188,7 @@ impl SourceManagerHandle {
         manager
             .get_block_hashes(&block_numbers, is_realtime)
             .await
-            .map_err(|fatal| napi::Error::from_reason(fatal.message))
+            .map_err(|fatal| napi::Error::from_reason(fatal.cause.unwrap_or(fatal.message)))
     }
 
     #[napi]

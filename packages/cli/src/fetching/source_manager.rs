@@ -854,11 +854,13 @@ impl SourceManager {
             matches!(state.health, Health::Working | Health::Recovering { .. }) && !state.disabled
         };
         if holds {
-            self.hold(index, None);
+            let known_height = self.sources[index].feed.known_height();
+            self.hold(index, None, known_height);
         }
     }
 
-    fn hold(&self, index: usize, failed_at: Option<f64>) {
+    /// Holds the source until its height moves above `above`.
+    fn hold(&self, index: usize, failed_at: Option<f64>, above: u64) {
         let generation = {
             let mut inner = self.inner();
             inner.states[index].hold_generation += 1;
@@ -867,7 +869,7 @@ impl SourceManager {
         let feed = &self.sources[index].feed;
         let me = self.me.clone();
         let waiter = feed.on_height_above(
-            feed.known_height(),
+            above,
             self.timing.reduced_polling_interval,
             true,
             Box::new(move |height, answered| {
@@ -882,17 +884,21 @@ impl SourceManager {
         // inside the registration, which may already have started a newer
         // hold. The answer's health stands: holding a spent waiter would bench
         // the source with nothing left to release it. A source disabled
-        // meanwhile is not held again.
+        // meanwhile is not held again, and a waiter not installed stops
+        // polling.
         let mut inner = self.inner();
         let state = &mut inner.states[index];
-        if state.disabled {
-            drop(inner);
-            waiter.unsubscribe();
-        } else if state.hold_generation == generation && state.answered_hold != Some(generation) {
+        if !state.disabled
+            && state.hold_generation == generation
+            && state.answered_hold != Some(generation)
+        {
             state.health = Health::Held {
                 release: waiter,
                 failed_at,
             };
+        } else {
+            drop(inner);
+            waiter.unsubscribe();
         }
     }
 
@@ -918,7 +924,9 @@ impl SourceManager {
                 Health::Working | Health::Recovering { .. } => failed_at,
             }
         };
-        self.hold(index, failed_at);
+        // Above the height just judged, not the feed's current one: a height
+        // that arrived since is judged at once instead of waiting for the next.
+        self.hold(index, failed_at, height);
     }
 
     /// Stops the held source's height poll.
