@@ -1,0 +1,14 @@
+# cargo-deny: run by .github/workflows/supply-chain.yml.
+# Locally: cargo install --locked cargo-deny, then cargo deny check sources advisories
+
+[sources]
+# Every crate comes from crates.io. A git or other-registry dependency is
+# fetched from wherever it points at build time, so adding one is a decision,
+# made here.
+unknown-registry = "deny"
+unknown-git = "deny"
+
+[advisories]
+# Unmaintained-crate notices fail only for crates we depend on directly; one
+# deep in the tree is not ours to replace.
+unmaintained = "workspace"

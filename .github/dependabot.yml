@@ -1,0 +1,18 @@
+# Keeps the commit SHAs that workflows pin actions to current. Crate and npm
+# versions are bumped on purpose, in their own pull requests; their advisories
+# come from the Supply chain workflow and Dependabot alerts.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    schedule:
+      interval: weekly
+    # A release that turns out to be compromised is usually pulled within days.
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns:
+          - "*"
