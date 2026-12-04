@@ -471,10 +471,6 @@ impl Feed {
     fn send(&self, outbound: Outbound) {
         match outbound {
             Outbound::Poll { request } => {
-                // Queued before a shutdown that ran while the lock was free.
-                if self.state().shut_down {
-                    return;
-                }
                 self.request(move |feed, outcome| feed.on_poll_answer(request, outcome));
                 let timer = self.arm(
                     "height poll timeout",
@@ -872,7 +868,10 @@ impl Feed {
 
     /// For an indexer that stopped, unlike a benched source: the stream
     /// closes, the waiters are dropped unanswered, and no new one registers,
-    /// so the source is never asked again. A poll already sent may still land.
+    /// so the feed starts no poll after it. A poll it started just before,
+    /// still on its way out with the lock released, may reach the source: a
+    /// source can answer inside its request, so the request is never made
+    /// under the lock. Its answer lands as a late one and reaches no waiter.
     pub(crate) fn shut_down(&self) {
         let handle = self.change(|state, _| {
             state.shut_down = true;
