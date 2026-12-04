@@ -482,10 +482,8 @@ let completeRollback = (state: t, ~eventsProcessedDiffByChain) => {
   state.fetcher->Fetcher.endReorg
 }
 
-let clearRollback = (state: t) => {
-  state.rollbackState = NoRollback
-  state.fetcher->Fetcher.endReorg
-}
+// Fetching already resumed when the rollback completed: only that resumes it.
+let clearRollback = (state: t) => state.rollbackState = NoRollback
 
 // Invalidate in-flight fetches/waiters without starting a rollback, eg on the
 // realtime transition where the parked waiter is bound to the pre-realtime source.

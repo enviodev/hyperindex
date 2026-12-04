@@ -1871,8 +1871,12 @@ impl SourceManager {
     /// `ErrorHandling.mkLogAndRaise` did, and hands it to the caller to stop
     /// the indexer on.
     fn fatal(&self, logger: &BoundLogger, message: String, cause: Option<String>) -> Fatal {
-        let err = cause.as_deref().map_or(Value::Null, cause_error);
-        logger.log(Level::ERROR, &message, &json!({ "err": err }));
+        // A stop ends a JavaScript source's calls unanswered, which fails the
+        // calls in flight. The run is over and drops the failure unreported.
+        if !self.stopped.load(Ordering::SeqCst) {
+            let err = cause.as_deref().map_or(Value::Null, cause_error);
+            logger.log(Level::ERROR, &message, &json!({ "err": err }));
+        }
         Fatal { message, cause }
     }
 }

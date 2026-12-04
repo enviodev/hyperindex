@@ -209,7 +209,6 @@ module ChainFetch = {
   // Starts a contractRegister run, returning the backlog it reads.
   @send external beginContractRegisterRun: t => array<int> = "beginContractRegisterRun"
   @send external endContractRegisterRun: t => unit = "endContractRegisterRun"
-  // The backlog blocks a run covered that no response re-added while it ran.
 
   type counters = {
     blockRangeFetchSeconds: float,
@@ -257,7 +256,8 @@ let decode = (event: nativeEvent) =>
       rollback: event.rollback->Option.getUnsafe,
     })
   | "Failed" => Failed({message: event.message->Option.getUnsafe, cause: event.cause})
-  | _ => ScheduleProcessing
+  | "ScheduleProcessing" => ScheduleProcessing
+  | kind => JsError.throwWithMessage(`Unknown fetch event kind ${kind}`)
   }
 
 type t

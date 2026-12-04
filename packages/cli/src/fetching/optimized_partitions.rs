@@ -46,6 +46,25 @@ fn array_index(key: &str) -> Option<u32> {
     (index != u32::MAX && index.to_string() == key).then_some(index)
 }
 
+/// Values in the order a JS dict iterates them: integer-like keys ascending,
+/// then the rest in insertion order.
+fn in_dict_order<K: AsRef<str>, V>(entries: impl IntoIterator<Item = (K, V)>) -> Vec<V> {
+    let mut indexed: Vec<(u32, V)> = Vec::new();
+    let mut rest: Vec<V> = Vec::new();
+    for (key, value) in entries {
+        match array_index(key.as_ref()) {
+            Some(index) => indexed.push((index, value)),
+            None => rest.push(value),
+        }
+    }
+    indexed.sort_by_key(|(index, _)| *index);
+    indexed
+        .into_iter()
+        .map(|(_, value)| value)
+        .chain(rest)
+        .collect()
+}
+
 pub(crate) fn asc_sort_fn(a: &Partition, b: &Partition) -> Ordering {
     a.latest_fetched_block.cmp(&b.latest_fetched_block)
 }
@@ -478,20 +497,17 @@ impl OptimizedPartitions {
     /// integer-like ids ascending, then the rest in insertion order. Merging and
     /// rollback walk partitions in it, so it decides their outcome.
     pub(crate) fn entities(&self) -> impl Iterator<Item = &Partition> {
-        let mut indexed: Vec<(u32, &Partition)> = Vec::with_capacity(self.entities.len());
-        let mut rest: Vec<&Partition> = Vec::new();
-        for (id, p) in &self.entities {
-            match array_index(id) {
-                Some(index) => indexed.push((index, p)),
-                None => rest.push(p),
-            }
-        }
-        indexed.sort_by_key(|(index, _)| *index);
-        indexed.into_iter().map(|(_, p)| p).chain(rest)
+        in_dict_order(&self.entities).into_iter()
     }
 
     pub(crate) fn values_to_array(&self) -> Vec<Partition> {
         self.entities().cloned().collect()
+    }
+
+    /// Moves every partition out, in the order [`Self::entities`] walks them,
+    /// for a rebuild that replaces `self`.
+    fn take_entities(&mut self) -> Vec<Partition> {
+        in_dict_order(std::mem::take(&mut self.entities))
     }
 
     // Every path that stops a partition from fetching keeps it until its last
@@ -579,7 +595,7 @@ impl OptimizedPartitions {
 
             // Re-optimize to maintain sorted order and apply optimizations
             *self = Self::make(
-                self.values_to_array(),
+                self.take_entities(),
                 self.max_addr_in_partition,
                 self.next_partition_index,
                 std::mem::take(&mut self.dynamic_contracts),
@@ -628,7 +644,7 @@ impl OptimizedPartitions {
             } else {
                 // Re-optimize to check for merge opportunities and maintain sorted order
                 *self = Self::make(
-                    self.values_to_array(),
+                    self.take_entities(),
                     self.max_addr_in_partition,
                     self.next_partition_index,
                     std::mem::take(&mut self.dynamic_contracts),
