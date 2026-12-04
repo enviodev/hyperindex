@@ -110,6 +110,9 @@ struct EventParser {
     pending: Vec<u8>,
     /// How much of `pending` is known to hold no line end.
     scanned: usize,
+    /// The last line ended in a CR, so an LF opening the next chunk belongs
+    /// to it.
+    after_cr: bool,
     /// Every byte consumed since the last dispatch, blank and comment lines
     /// included: an event made of many empty lines grows as surely as one long
     /// line does.
@@ -123,27 +126,42 @@ impl EventParser {
     fn feed(&mut self, bytes: &[u8]) -> Vec<TransportEvent> {
         self.pending.extend_from_slice(bytes);
         let mut events = Vec::new();
-        while let Some(offset) = self.pending[self.scanned..]
-            .iter()
-            .position(|byte| *byte == b'\n')
-        {
-            let end = self.scanned + offset;
-            self.scanned = 0;
+        // Lines are read in place and the buffer compacted once, so a chunk of
+        // many short lines is not moved once per line.
+        let mut start = 0;
+        loop {
+            // A line ends at CR, LF or CRLF, the pair possibly split across
+            // chunks.
+            if self.after_cr && start < self.pending.len() {
+                self.after_cr = false;
+                if self.pending[start] == b'\n' {
+                    start += 1;
+                    self.event_bytes += 1;
+                }
+            }
+            let from = start.max(self.scanned);
+            let Some(offset) = self.pending[from..]
+                .iter()
+                .position(|byte| matches!(byte, b'\n' | b'\r'))
+            else {
+                break;
+            };
+            let end = from + offset;
             // Checked before the line is parsed, so an oversized event never
             // reaches dispatch even when it completes within one chunk.
-            self.event_bytes += end + 1;
+            self.event_bytes += end + 1 - start;
             if self.event_bytes > MAX_EVENT_BYTES {
                 self.overflowed = true;
                 return events;
             }
-            let line: Vec<u8> = self.pending.drain(..=end).collect();
-            let line = String::from_utf8_lossy(&line);
-            let line = line.trim_end_matches(['\n', '\r']);
+            self.after_cr = self.pending[end] == b'\r';
+            let line = String::from_utf8_lossy(&self.pending[start..end]).into_owned();
+            start = end + 1;
             if line.is_empty() {
                 events.extend(self.dispatch());
                 continue;
             }
-            let (field, value) = line.split_once(':').unwrap_or((line, ""));
+            let (field, value) = line.split_once(':').unwrap_or((&line, ""));
             let value = value.strip_prefix(' ').unwrap_or(value);
             match field {
                 "event" => self.event = value.to_string(),
@@ -151,6 +169,7 @@ impl EventParser {
                 _ => {}
             }
         }
+        self.pending.drain(..start);
         self.scanned = self.pending.len();
         self.overflowed = self.event_bytes + self.pending.len() > MAX_EVENT_BYTES;
         events
@@ -198,11 +217,21 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let served = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let mut request = vec![0; 4096];
-            let read = socket.read(&mut request).await.unwrap();
+            // A request can arrive over several reads: the reply waits for
+            // the blank line that ends its headers.
+            let mut request = Vec::new();
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let mut chunk = [0; 4096];
+                let read = socket.read(&mut chunk).await.unwrap();
+                assert!(
+                    read > 0 && request.len() + read <= 64 * 1024,
+                    "the client closed or overran before ending its headers"
+                );
+                request.extend_from_slice(&chunk[..read]);
+            }
             socket.write_all(response.as_bytes()).await.unwrap();
             socket.shutdown().await.unwrap();
-            String::from_utf8_lossy(&request[..read]).to_string()
+            String::from_utf8_lossy(&request).to_string()
         });
         (url, served)
     }
@@ -304,6 +333,18 @@ mod tests {
                 vec![],
                 true
             )
+        );
+    }
+
+    #[test]
+    fn reads_lines_ended_by_a_lone_cr_and_a_crlf_split_across_chunks() {
+        let mut parser = EventParser::default();
+        let mut events = parser.feed(b"event: height\r");
+        events.extend(parser.feed(b"\ndata: 1\r\revent: height\rdata: 2\r"));
+        events.extend(parser.feed(b"\r"));
+        assert_eq!(
+            events,
+            vec![TransportEvent::Height(1), TransportEvent::Height(2)]
         );
     }
 

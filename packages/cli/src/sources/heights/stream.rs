@@ -252,7 +252,15 @@ async fn drive(
                     while let Ok(event) = received.try_recv() {
                         handle(event, &mut stale);
                     }
-                    break ending;
+                    // A clean end is no reason of its own while an unreadable
+                    // frame is unanswered: that frame is what an operator
+                    // needs to see.
+                    break match (ending, unreadable.take()) {
+                        ((DownReason::Closed, _), Some(detail)) => {
+                            (DownReason::Unreadable, Some(detail))
+                        }
+                        (ending, _) => ending,
+                    };
                 }
                 _ = &mut stale => {
                     // Likewise an event queued as the deadline passed still
@@ -580,6 +588,18 @@ mod tests {
             harness.reported(),
             vec!["live", "down:stale", "live", "down:unreadable:{bad"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_clean_end_after_an_unreadable_frame_reports_it_unreadable() {
+        let harness = Harness::new(1_000, None);
+        harness.settle().await;
+        harness.send(0, TransportEvent::Connected);
+        harness.send(0, TransportEvent::Unreadable("{bad".to_string()));
+        harness.settle().await;
+        harness.end(0, DownReason::Closed);
+        harness.settle().await;
+        assert_eq!(harness.reported(), vec!["live", "down:unreadable:{bad"]);
     }
 
     #[tokio::test]

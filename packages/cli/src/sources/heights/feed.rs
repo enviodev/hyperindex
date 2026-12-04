@@ -613,9 +613,10 @@ impl Feed {
 
     /// The wait a poll that did not answer earns, and the line that says why.
     /// It is usually the endpoint whose stream just dropped, so asking again at
-    /// the polling interval would lean on something already in trouble.
-    fn back_off(&self, state: &mut State, what: &str, err: serde_json::Value) {
-        let retry_interval = self.options.retry.interval(state.poll_retry);
+    /// the polling interval would lean on something already in trouble. Never
+    /// shorter than `at_least`, the wait a provider asked for.
+    fn back_off(&self, state: &mut State, what: &str, err: serde_json::Value, at_least: u64) {
+        let retry_interval = self.options.retry.interval(state.poll_retry).max(at_least);
         state.poll_retry += 1;
         self.logger.log(
             Level::TRACE,
@@ -666,9 +667,13 @@ impl Feed {
                 }) => {
                     // The request reached the endpoint and is billed either way.
                     state.count_requests(request_stats);
-                    self.back_off(state, "failed", json!(format!("{failure:?}")));
+                    let at_least = match failure {
+                        SourceFailure::RateLimited { reset_ms } => u64::from(reset_ms),
+                        _ => 0,
+                    };
+                    self.back_off(state, "failed", json!(format!("{failure:?}")), at_least);
                 }
-                Err(message) => self.back_off(state, "failed", json!(message)),
+                Err(message) => self.back_off(state, "failed", json!(message), 0),
             }
         });
     }
@@ -681,7 +686,7 @@ impl Feed {
                     "did not answer within {}s",
                     self.options.poll_timeout_millis / 1000
                 );
-                self.back_off(state, &what, serde_json::Value::Null);
+                self.back_off(state, &what, serde_json::Value::Null, 0);
             }
         });
     }
@@ -833,7 +838,7 @@ impl Feed {
     /// same source and both reach this.
     pub(crate) fn enable_stream(&self) {
         self.change(|state, _| {
-            if state.stream_open || !self.source.can_stream() {
+            if state.shut_down || state.stream_open || !self.source.can_stream() {
                 return;
             }
             // Before connecting, so a transport that fails at once reports
@@ -855,25 +860,30 @@ impl Feed {
     /// the process. Whoever is still waiting keeps being polled for: the
     /// source can still answer a height poll.
     pub(crate) fn stop(&self) {
-        let handle = self.change(|state, _| {
-            if std::mem::take(&mut state.stream_open) {
-                self.mark_stream_down(state, DownReason::Unsubscribed);
-            }
-            state.stream_handle.take()
-        });
+        let handle = self.change(|state, _| self.close_stream(state));
         drop(handle);
+    }
+
+    fn close_stream(&self, state: &mut State) -> Option<StreamHandle> {
+        if std::mem::take(&mut state.stream_open) {
+            self.mark_stream_down(state, DownReason::Unsubscribed);
+        }
+        state.stream_handle.take()
     }
 
     /// For an indexer that stopped, unlike a benched source: the stream
     /// closes, the waiters are dropped unanswered, and no new one registers,
     /// so the source is never asked again. A poll already sent may still land.
     pub(crate) fn shut_down(&self) {
-        self.stop();
-        self.change(|state, _| {
+        let handle = self.change(|state, _| {
             state.shut_down = true;
+            // Before the stream closes, so its close has no one to poll for.
             state.waiters.clear();
+            let handle = self.close_stream(state);
             self.wake_cadence(state);
+            handle
         });
+        drop(handle);
     }
 
     /// `None` for a stream a JavaScript source pushes: it reports to whatever
@@ -1160,5 +1170,116 @@ mod tests {
                 true
             )
         );
+    }
+
+    /// A streaming source that counts what it is asked for, and answers a
+    /// height request only with `failure`, when there is one.
+    #[derive(Default)]
+    struct Counts {
+        height_requests: AtomicU64,
+        stream_opens: AtomicU64,
+        failure: Option<SourceFailure>,
+    }
+
+    impl HeightSource for Counts {
+        fn name(&self) -> &str {
+            "counts"
+        }
+
+        fn polling_interval_millis(&self) -> u32 {
+            1_000
+        }
+
+        fn request_height(&self, _clock: &Arc<dyn Clock>, done: HeightDone) {
+            self.height_requests.fetch_add(1, Ordering::SeqCst);
+            if let Some(failure) = &self.failure {
+                done(Ok(HeightOutcome {
+                    result: Err(failure.clone()),
+                    request_stats: Vec::new(),
+                }));
+            }
+        }
+
+        fn can_stream(&self) -> bool {
+            true
+        }
+
+        fn open_stream(
+            &self,
+            _clock: Arc<dyn Clock>,
+            _sink: Arc<dyn StreamSink>,
+        ) -> Option<StreamHandle> {
+            self.stream_opens.fetch_add(1, Ordering::SeqCst);
+            None
+        }
+    }
+
+    #[test]
+    fn a_rate_limited_height_poll_waits_out_the_reset_the_provider_asked_for() {
+        let clock = VirtualClock::new(1);
+        let feed = Feed::new(
+            Arc::new(Counts {
+                failure: Some(SourceFailure::RateLimited { reset_ms: 30_000 }),
+                ..Counts::default()
+            }),
+            Arc::new(clock.clone()),
+            Logger::make_in_memory().bind(Vec::new()),
+            FeedOptions {
+                retry: RetrySchedule {
+                    initial_millis: 1_000,
+                    backoff_multiplicative: 2,
+                    max_millis: 60_000,
+                },
+                poll_timeout_millis: 60_000,
+            },
+        );
+        let _waiter = feed.on_height_above(0, 1_000, false, Box::new(|_, _| {}));
+        assert!(
+            clock
+                .describe()
+                .contains("height poll backoff due t=30000ms"),
+            "{}",
+            clock.describe()
+        );
+    }
+
+    /// A feed whose stream proved itself by pushing height 5, with a waiter
+    /// above it that the stream alone carries.
+    fn feed_on_a_proven_stream() -> (Arc<Feed>, Arc<Counts>, WaiterHandle) {
+        let source = Arc::new(Counts::default());
+        let feed = Feed::new(
+            source.clone(),
+            Arc::new(VirtualClock::new(1)),
+            Logger::make_in_memory().bind(Vec::new()),
+            FeedOptions {
+                retry: RetrySchedule {
+                    initial_millis: 1_000,
+                    backoff_multiplicative: 2,
+                    max_millis: 60_000,
+                },
+                poll_timeout_millis: 60_000,
+            },
+        );
+        feed.enable_stream();
+        feed.handle_status(None, StreamStatus::Live);
+        feed.handle_pushed_height(None, 5);
+        let waiter = feed.on_height_above(5, 1_000, false, Box::new(|_, _| {}));
+        (feed, source, waiter)
+    }
+
+    #[test]
+    fn shutting_down_a_feed_its_stream_carries_sends_no_height_request() {
+        let (feed, source, _waiter) = feed_on_a_proven_stream();
+        let before = source.height_requests.load(Ordering::SeqCst);
+        feed.shut_down();
+        assert_eq!(source.height_requests.load(Ordering::SeqCst), before);
+    }
+
+    #[test]
+    fn a_shut_down_feed_opens_no_stream() {
+        let (feed, source, _waiter) = feed_on_a_proven_stream();
+        feed.shut_down();
+        feed.enable_stream();
+        assert_eq!(source.stream_opens.load(Ordering::SeqCst), 1);
     }
 }
