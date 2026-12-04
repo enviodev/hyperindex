@@ -160,11 +160,13 @@ enum Stream {
 /// short. A cadence is a choice about how often to ask a working endpoint; a
 /// backoff is the wait a failing endpoint earned, and ending it early is how a
 /// provider in trouble gets asked harder by the very events its trouble
-/// causes.
+/// causes. A rate limit's reset is the provider's own word on when to ask
+/// again, so not even the source answering ends it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SleepKind {
     Cadence,
     Backoff,
+    RateLimited,
 }
 
 /// A timer on the feed's clock. Dropping it cancels it, and takes it off the
@@ -316,11 +318,13 @@ impl State {
     }
 
     /// The source answered, so the wait its failures earned is no longer owed,
-    /// including one already being slept.
+    /// including one already being slept. A rate limit's reset still is.
     fn clear_backoff(&mut self) {
         self.poll_retry = 0;
         if let Poll::Sleeping { kind, .. } = &mut self.poll {
-            *kind = SleepKind::Cadence;
+            if *kind == SleepKind::Backoff {
+                *kind = SleepKind::Cadence;
+            }
         }
     }
 
@@ -589,7 +593,7 @@ impl Feed {
         let sleep = state.next_sleep;
         let label = match kind {
             SleepKind::Cadence => "height poll cadence",
-            SleepKind::Backoff => "height poll backoff",
+            SleepKind::Backoff | SleepKind::RateLimited => "height poll backoff",
         };
         state.poll = Poll::Sleeping {
             kind,
@@ -626,7 +630,12 @@ impl Feed {
             ),
             &json!({ "err": err }),
         );
-        self.after_poll(state, retry_interval, SleepKind::Backoff, false);
+        let kind = if at_least > 0 {
+            SleepKind::RateLimited
+        } else {
+            SleepKind::Backoff
+        };
+        self.after_poll(state, retry_interval, kind, false);
     }
 
     fn on_poll_answer(&self, request: u64, outcome: Result<HeightOutcome, String>) {
@@ -1241,6 +1250,34 @@ mod tests {
             "{}",
             clock.describe()
         );
+    }
+
+    #[test]
+    fn a_stream_push_does_not_cut_short_the_reset_a_rate_limit_asked_for() {
+        let source = Arc::new(Counts {
+            failure: Some(SourceFailure::RateLimited { reset_ms: 30_000 }),
+            ..Counts::default()
+        });
+        let feed = Feed::new(
+            source.clone(),
+            Arc::new(VirtualClock::new(1)),
+            Logger::make_in_memory().bind(Vec::new()),
+            FeedOptions {
+                retry: RetrySchedule {
+                    initial_millis: 1_000,
+                    backoff_multiplicative: 2,
+                    max_millis: 60_000,
+                },
+                poll_timeout_millis: 60_000,
+            },
+        );
+        feed.enable_stream();
+        feed.handle_status(None, StreamStatus::Live);
+        // The stream is not proven yet, so the wait polls, and is rate limited.
+        let _waiter = feed.on_height_above(0, 1_000, false, Box::new(|_, _| {}));
+        let before = source.height_requests.load(Ordering::SeqCst);
+        feed.handle_pushed_height(None, 0);
+        assert_eq!(source.height_requests.load(Ordering::SeqCst), before);
     }
 
     /// A feed whose stream proved itself by pushing height 5, with a waiter
