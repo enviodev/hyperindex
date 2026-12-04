@@ -81,7 +81,7 @@ jobs:
 
       - uses: pnpm/action-setup@v5
         with:
-          version: 11
+          version: 11.29.0
           run_install: false
 
       - name: Setup Node.js
@@ -93,7 +93,7 @@ jobs:
       - name: Build envio NAPI addon
         env:
           SVM_TARGET_PLATFORM: linux-amd64
-        run: cargo build --release --lib
+        run: cargo build --release --lib --locked
 
       - name: Install dependencies
         run: pnpm install
@@ -149,10 +149,10 @@ jobs:
 
       # Severity is set by [lints] in packages/cli/Cargo.toml, not here.
       - name: Clippy
-        run: cargo clippy --all-targets --all-features
+        run: cargo clippy --all-targets --all-features --locked
 
       - name: Cargo Test
-        run: cargo test
+        run: cargo test --locked
 
       # What the Postgres client does when a connection dies, a statement fails
       # mid-transaction or the server cancels one, which no indexer run can
@@ -161,7 +161,7 @@ jobs:
       # Serially: some of these terminate a backend by pid, and a pid the
       # server has just freed is one it can hand to another test's connection.
       - name: Live storage tests
-        run: cargo test --lib -- --ignored --test-threads=1 postgres::live clickhouse::live storage::live test_servers::tests
+        run: cargo test --locked --lib -- --ignored --test-threads=1 postgres::live clickhouse::live storage::live test_servers::tests
 
   # Its own job rather than a step of build-envio-package: a failure there
   # skips every test job, and an unformatted file should not hide test results.
@@ -178,7 +178,7 @@ jobs:
 
       - uses: pnpm/action-setup@v5
         with:
-          version: 11
+          version: 11.29.0
           run_install: false
 
       - name: Setup Node.js
@@ -219,7 +219,7 @@ jobs:
       - uses: ./.github/actions/cargo-cache
 
       - name: Hypersync Health Test
-        run: cargo test --features hypersync_health --test hypersync_health
+        run: cargo test --locked --features hypersync_health --test hypersync_health
 
   # Template tests - verify envio templates can be initialized and built
   template-tests:
