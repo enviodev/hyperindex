@@ -7,8 +7,9 @@ let mock = LogBlockTimestampChain.indexWith(
   ~logBlockTimestamp=LogBlockTimestampChain.correct,
 )
 
-// Block 105's page trusts the provider by reading its header. The pages after
-// it read no header below the checked head blocks.
+// The first page reads block 105's header alone to trust the provider, then
+// reads no other header below the checked head blocks, its own block 150's
+// included.
 Vitest.it("reads below the checked head blocks only the header that earns trust", t => {
   t.expect(mock()->RpcE2eChain.distinctBlocksRead).toEqual(
     [105]->Array.concat(LogBlockTimestampChain.checkedHeadBlocks),

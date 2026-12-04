@@ -479,9 +479,29 @@ pub(crate) async fn page(
         log_timestamps,
     } = request;
 
+    // A source not yet judged reads one header its logs gave a timestamp for
+    // before the page is planned, so the page that first trusts the source
+    // does not read every other header too.
+    let verifying = match first_block_with_log_timestamp(&refs) {
+        Some(number) if log_timestamps.verdict() == LogTimestampVerdict::Unverified => {
+            let header =
+                fetch_blocks(client, fetches, block_read, &[number], prefetched_blocks).await?;
+            judge_log_timestamps(
+                &refs,
+                &header,
+                log_timestamps,
+                LogTimestampVerdict::Unverified,
+            )?;
+            header
+        }
+        _ => Vec::new(),
+    };
+
     // Read once, so the page plans and fills under the same verdict.
     let verdict = log_timestamps.verdict();
-    let block_numbers = plan_blocks(&refs, checked_blocks, known, verdict);
+    let mut block_numbers = plan_blocks(&refs, checked_blocks, known, verdict);
+    // Its response holds every field the chain selects.
+    block_numbers.retain(|&number| verifying.iter().all(|header| header.number != Some(number)));
     let tx_plan = plan_transactions(&refs, known, chain_tx_mask);
 
     // Both sides are awaited, then judged together. Taking whichever failed
@@ -501,7 +521,7 @@ pub(crate) async fn page(
         fetch_transactions(client, fetches, &tx_plan),
     )
     .await;
-    let (blocks, transactions) = match (blocks, transactions) {
+    let (mut blocks, transactions) = match (blocks, transactions) {
         (Ok(blocks), Ok(transactions)) => (blocks, transactions),
         (blocks, transactions) => {
             return Err(
@@ -511,6 +531,7 @@ pub(crate) async fn page(
         }
     };
 
+    blocks.extend(verifying);
     judge_log_timestamps(&refs, &blocks, log_timestamps, verdict)?;
 
     // What the logs themselves observed of each block, which the fetched blocks
@@ -548,6 +569,16 @@ pub(crate) async fn page(
         add_transactions(page, &txs, covering)?;
     }
     Ok(())
+}
+
+/// The lowest block whose logs agree on a timestamp, so that which header
+/// judges a source does not depend on map order.
+fn first_block_with_log_timestamp(refs: &PageRefs) -> Option<u64> {
+    refs.blocks
+        .iter()
+        .filter(|(_, block)| matches!(block.log_timestamp, LogTimestamp::Agreed(_)))
+        .map(|(&number, _)| number)
+        .min()
 }
 
 /// Compare the logs' timestamps with the headers the page read anyway. The

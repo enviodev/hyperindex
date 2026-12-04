@@ -9,6 +9,6 @@ let mock = LogBlockTimestampChain.indexWith(
 
 Vitest.it("reads every event's header", t => {
   t.expect(mock()->RpcE2eChain.distinctBlocksRead).toEqual(
-    [105, 250, 350]->Array.concat(LogBlockTimestampChain.checkedHeadBlocks),
+    [105, 150, 250, 350]->Array.concat(LogBlockTimestampChain.checkedHeadBlocks),
   )
 })

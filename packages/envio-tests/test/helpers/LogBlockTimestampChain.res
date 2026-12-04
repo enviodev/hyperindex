@@ -4,9 +4,10 @@
 //
 // The run's head is its end block, 600, so blocks 400 to 600 are always read
 // as checked head blocks. Below them the pages are 100-199, 200-299 and
-// 300-399, read in that order.
+// 300-399, read in that order. The first page's events are in blocks 105
+// and 150.
 
-let transfers: array<RpcE2eChain.transfer> = [105, 250, 350, 450]->Array.map(blockNumber => {
+let transfers: array<RpcE2eChain.transfer> = [105, 150, 250, 350, 450]->Array.map(blockNumber => {
   RpcE2eChain.blockNumber,
   value: 1,
   logIndex: 0,
@@ -58,6 +59,7 @@ describe("${name}", () => {
 
     t.expect(await indexer.Transfer.getAll()).toEqual([
       { id: "105", timestamp: 105 },
+      { id: "150", timestamp: 150 },
       { id: "250", timestamp: 250 },
       { id: "350", timestamp: 350 },
       { id: "450", timestamp: 450 },
