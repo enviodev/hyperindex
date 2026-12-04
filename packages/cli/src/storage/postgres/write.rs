@@ -229,23 +229,84 @@ impl ToSql for UnnestArray<'_> {
     to_sql_checked!();
 }
 
-/// About what one row adds to its statement's message: each cell's bytes and
-/// its quotes, without the escapes, which JSON text has few of.
+/// What one row adds to its statement's message, never less than it renders
+/// to: each cell, its quotes and the comma after it.
 fn row_bytes(sources: &[Source], row: usize) -> usize {
     sources
         .iter()
         .map(|source| {
             3 + match source {
-                Source::Repeated(value) => value.len(),
-                Source::Staged { column, .. } => match column.kind() {
-                    ColumnKind::Text | ColumnKind::List => column.bytes_at(row).len(),
-                    ColumnKind::Bytes => 4 + 2 * column.bytes_at(row).len(),
-                    // The longest a number or an ISO instant renders to.
-                    ColumnKind::F64 | ColumnKind::U64 | ColumnKind::I64 => 24,
-                },
+                Source::Repeated(value) => escaped_bytes(value.as_bytes()),
+                Source::Staged { column, .. } if column.is_null(row) => "NULL".len(),
+                Source::Staged { column, render } => cell_bytes(column, *render, row),
             }
         })
         .sum()
+}
+
+/// Text once `push_escaped` has put a backslash before each quote and
+/// backslash.
+fn escaped_bytes(text: &[u8]) -> usize {
+    // This runs over every text byte a write carries. Counted in `u8` over
+    // chunks of 255, which the compiler vectorizes (a `usize` count runs about
+    // four times slower); a byte matches at most one of the two, so a chunk's
+    // count fits.
+    text.len()
+        + text
+            .chunks(usize::from(u8::MAX))
+            .map(|chunk| {
+                usize::from(chunk.iter().fold(0u8, |count, &byte| {
+                    count + u8::from(byte == b'"') + u8::from(byte == b'\\')
+                }))
+            })
+            .sum::<usize>()
+}
+
+/// The most an ISO instant renders to: a signed 19-digit year and the rest.
+const MAX_DATE_BYTES: usize = 40;
+
+/// What `write_cell` writes for one cell, or more.
+fn cell_bytes(column: &Column, render: Render, row: usize) -> usize {
+    match (render, column.kind()) {
+        (Render::Date, ColumnKind::F64) => MAX_DATE_BYTES,
+        // A list's elements are quoted and escaped twice, so its JSON says
+        // little about its size: a date list renders at several times it.
+        // Measured by rendering, which only lists pay.
+        (Render::List(_), ColumnKind::Text) => {
+            let mut rendered = BytesMut::new();
+            match write_cell(&mut rendered, column, render, row) {
+                Ok(()) => rendered.len(),
+                // Refused again when the statement is bound, with the reason.
+                Err(_) => 0,
+            }
+        }
+        (_, ColumnKind::F64) => float_bytes(column.f64_at(row)),
+        // `u64::MAX` and `i64::MIN` both take 20.
+        (_, ColumnKind::U64 | ColumnKind::I64) => 20,
+        (_, ColumnKind::Text) => escaped_bytes(column.bytes_at(row)),
+        // `\\x` then two hex digits a byte.
+        (_, ColumnKind::Bytes) => 3 + 2 * column.bytes_at(row).len(),
+        (_, ColumnKind::List) => 0,
+    }
+}
+
+/// What `Display` writes for a float. It never uses an exponent, so a very
+/// large or very small one takes hundreds of digits; between those, 17
+/// significant digits, a sign, a point and a few leading zeros fit in 26.
+fn float_bytes(value: f64) -> usize {
+    if value == 0.0 || (1e-6..1e16).contains(&value.abs()) {
+        return 26;
+    }
+    struct Counter(usize);
+    impl Write for Counter {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0 += text.len();
+            Ok(())
+        }
+    }
+    let mut counter = Counter(0);
+    let _ = write!(counter, "{value}");
+    counter.0
 }
 
 /// `rows` in runs whose statements carry about `budget` bytes each, in order.
@@ -355,6 +416,109 @@ mod tests {
                 Param::Text("{\"SET\",\"SET\"}".to_string()),
             ]
         );
+    }
+
+    /// What a run is split by never comes out smaller than what the row
+    /// renders to, so a run holds no more than the budget unless one row alone
+    /// is larger: escaping doubles quotes and backslashes, a list's are escaped
+    /// twice, and a float can render to hundreds of digits.
+    #[test]
+    fn a_rows_estimate_covers_what_it_renders_to() {
+        let text = text_column(&[
+            Some(r#""""""""""#),
+            Some(r#"\\\\\\\\"#),
+            Some(r#"{"k":"a \"b\" \\c","n":[1,2]}"#),
+        ]);
+        let lists = text_column(&[
+            Some("[1,2,3,4,5,6,7,8,9]"),
+            Some(r#"["\"","\\","a\"b"]"#),
+            Some("[[1],[2,3]]"),
+        ]);
+        let dates = text_column(&[Some("[1700000000123,0,-1]")]);
+        let bytes = text_column(&[Some("[[0,1],[255]]")]);
+        let floats = arena_of(
+            ColumnKind::F64,
+            |arena| {
+                for (row, value) in [1e300, -1e-300, 0.1, -123456.789, f64::MAX]
+                    .iter()
+                    .enumerate()
+                {
+                    arena.set_f64(0, row, *value);
+                }
+            },
+            5,
+        );
+        let cases: Vec<(&str, Source, usize)> = vec![
+            (
+                "text",
+                Source::Staged {
+                    column: &text.columns()[0],
+                    render: Render::Plain,
+                },
+                3,
+            ),
+            (
+                "list",
+                Source::Staged {
+                    column: &lists.columns()[0],
+                    render: Render::List(Encoding::Number),
+                },
+                3,
+            ),
+            (
+                "strings",
+                Source::Staged {
+                    column: &lists.columns()[0],
+                    render: Render::List(Encoding::Text),
+                },
+                3,
+            ),
+            (
+                "dates",
+                Source::Staged {
+                    column: &dates.columns()[0],
+                    render: Render::List(Encoding::Date),
+                },
+                1,
+            ),
+            (
+                "bytes",
+                Source::Staged {
+                    column: &bytes.columns()[0],
+                    render: Render::List(Encoding::Bytes),
+                },
+                1,
+            ),
+            (
+                "floats",
+                Source::Staged {
+                    column: &floats.columns()[0],
+                    render: Render::Plain,
+                },
+                5,
+            ),
+            ("repeated", Source::Repeated(r#"a"b\c"#), 1),
+        ];
+        let under = cases
+            .iter()
+            .flat_map(|(name, source, rows)| {
+                (0..*rows).filter_map(move |row| {
+                    let mut rendered = BytesMut::new();
+                    UnnestArray {
+                        source,
+                        rows: &[row],
+                    }
+                    .render(&mut rendered)
+                    .unwrap();
+                    // The array's own braces are the statement's, not the row's.
+                    let rendered = rendered.len() - 2;
+                    let estimated = row_bytes(std::slice::from_ref(source), row);
+                    (rendered > estimated)
+                        .then(|| format!("{name} row {row}: {rendered} > {estimated}"))
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(under, Vec::<String>::new());
     }
 
     /// A row past the budget still goes, alone, rather than being dropped or
