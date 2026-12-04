@@ -34,14 +34,19 @@ let blockJson = (blockNumber, ~extraFields="") =>
         ->blockHash}"${extraFields}}`,
   )
 
-let logJson = ({blockNumber, value, logIndex, ?sighash}) =>
+// `logBlockTimestamp` is the `blockTimestamp` a log of the block carries, as
+// most nodes since geth 1.16 add it; without one the log has none.
+let logJson = ({blockNumber, value, logIndex, ?sighash}, ~logBlockTimestamp=_ => None) =>
   JSON.parseOrThrow(
     `{"address":"${contractAddress}","topics":["${sighash->Option.getOr(
         transferSighash,
       )}","${sender->addressTopic}","${recipient->addressTopic}"],"data":"${value
       ->hex
       ->dropPrefix
-      ->padded}","blockNumber":"${blockNumber->hex}","transactionHash":"${blockNumber->transactionHash}","transactionIndex":"0x0","blockHash":"${blockNumber->blockHash}","logIndex":"${logIndex->hex}","removed":false}`,
+      ->padded}","blockNumber":"${blockNumber->hex}","transactionHash":"${blockNumber->transactionHash}","transactionIndex":"0x0","blockHash":"${blockNumber->blockHash}","logIndex":"${logIndex->hex}"${switch blockNumber->logBlockTimestamp {
+      | Some(timestamp) => `,"blockTimestamp":"${timestamp}"`
+      | None => ""
+      }},"removed":false}`,
   )
 
 let hexParam = json => {
@@ -55,7 +60,15 @@ let hexParam = json => {
 // The `result` this chain answers a JSON-RPC method with. `receiptFor` is the
 // chain's receipt for a transaction hash; without one the chain serves no
 // receipts, which is what a selection reading only log-derived fields expects.
-let resultFor = (~transfers, ~height, ~blockFields=_ => "", ~receiptFor=?, ~method, ~params) => {
+let resultFor = (
+  ~transfers,
+  ~height,
+  ~blockFields=_ => "",
+  ~logBlockTimestamp=?,
+  ~receiptFor=?,
+  ~method,
+  ~params,
+) => {
   let arg = i => params->JSON.Decode.array->Option.getOrThrow->Array.getUnsafe(i)
   switch method {
   | "eth_blockNumber" => JSON.String(height->hex)
@@ -81,7 +94,7 @@ let resultFor = (~transfers, ~height, ~blockFields=_ => "", ~receiptFor=?, ~meth
     JSON.Array(
       transfers
       ->Array.filter(({blockNumber}) => blockNumber >= fromBlock && blockNumber <= toBlock)
-      ->Array.map(logJson),
+      ->Array.map(transfer => transfer->logJson(~logBlockTimestamp?)),
     )
   | _ => JsError.throwWithMessage(`Unexpected RPC method ${method}`)
   }

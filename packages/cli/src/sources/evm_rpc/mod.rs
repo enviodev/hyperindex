@@ -29,7 +29,9 @@ use classify::{
     is_response_too_large_message, is_unsupported_request, suggested_block_interval_from_message,
 };
 use client::{JsonRpcClient, RpcError};
-use enrich::{BlockRead, EnrichError, EnrichRequest, Fetches, PageRefs, SelectedFields};
+use enrich::{
+    BlockRead, EnrichError, EnrichRequest, Fetches, LogTimestampTrust, PageRefs, SelectedFields,
+};
 use hypersync_client::format::{self, Hex};
 use interval::{IntervalState, SyncConfig};
 use transactions::TransactionRead;
@@ -62,6 +64,9 @@ struct RawLog {
     transaction_index: String,
     block_hash: String,
     log_index: String,
+    /// Not every node sends it (geth added it in 1.16), and some send null.
+    #[serde(default)]
+    block_timestamp: Option<String>,
 }
 
 /// A log some registration matches, with the two hashes the page needs from
@@ -78,6 +83,9 @@ struct MatchedLog {
     registrations: Vec<u32>,
     registers: bool,
     block_hash: format::Hash,
+    /// The block's timestamp as the log carried it, which the page trusts only
+    /// once the provider's log timestamps agreed with a header.
+    block_timestamp: Option<u64>,
     transaction_hash: format::Hash,
 }
 
@@ -109,6 +117,13 @@ impl RawLog {
             registrations: Vec::new(),
             registers: false,
             block_hash: format::Hash::decode_hex(&self.block_hash).context("log.blockHash")?,
+            // A value that won't parse, or Arbitrum's 0, is no timestamp: the
+            // header is read for it instead, so it never fails the page.
+            block_timestamp: self
+                .block_timestamp
+                .as_deref()
+                .and_then(|timestamp| parse_hex_u64(timestamp).ok())
+                .filter(|&timestamp| timestamp != 0),
             transaction_hash: format::Hash::decode_hex(&self.transaction_hash)
                 .context("log.transactionHash")?,
         })
@@ -280,6 +295,7 @@ pub(crate) struct EvmRpcClient {
     /// Whether the provider has ever answered a read by block hash, which
     /// makes any later refusal one of a hash it doesn't know yet.
     answered_block_hash_read: AtomicBool,
+    log_timestamps: LogTimestampTrust,
 }
 
 /// How many times a page is retried, a node behind the head taking about a
@@ -394,6 +410,7 @@ impl EvmRpcClient {
             chain_tx_mask: chain_fields.tx_mask,
             warned_block_hash_refusal: AtomicBool::new(false),
             answered_block_hash_read: AtomicBool::new(false),
+            log_timestamps: LogTimestampTrust::default(),
         })
     }
 
@@ -724,6 +741,7 @@ impl EvmRpcClient {
                 log.block_number,
                 log.transaction_index,
                 &log.block_hash,
+                log.block_timestamp,
                 &log.transaction_hash,
                 fields,
             );
@@ -776,6 +794,7 @@ impl EvmRpcClient {
                 known: query.known,
                 block_read: query.block_read,
                 chain_tx_mask: self.chain_tx_mask,
+                log_timestamps: &self.log_timestamps,
             },
             &mut page,
         )
