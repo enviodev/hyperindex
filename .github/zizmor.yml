@@ -1,0 +1,10 @@
+rules:
+  # Build & Verify runs pull requests' code with secrets on purpose: fork pull
+  # requests wait for a reviewer in the `fork-ci` environment (see the comment
+  # at the top of the workflow), and no job there can publish.
+  dangerous-triggers:
+    ignore:
+      - build_and_verify.yml
+  unsafe-checkout:
+    ignore:
+      - build_and_verify.yml
