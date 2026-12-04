@@ -7,7 +7,7 @@
 //! What a response sets off outside fetching (processing, a contractRegister
 //! run, a rollback) is told to JavaScript as a [`FetchEvent`].
 
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{json, Map, Value};
 
@@ -76,7 +76,6 @@ pub(crate) struct Fetcher {
     run: Mutex<Run>,
     spawn: Spawn,
     notify: Notify,
-    me: Weak<Fetcher>,
 }
 
 impl Fetcher {
@@ -89,7 +88,7 @@ impl Fetcher {
         notify: Notify,
     ) -> Arc<Fetcher> {
         chains.sort_by_key(|chain| chain.config.chain_id);
-        Arc::new_cyclic(|me| Fetcher {
+        Arc::new(Fetcher {
             chains,
             target_buffer_size,
             exit_after_first_event_block,
@@ -101,7 +100,6 @@ impl Fetcher {
             }),
             spawn,
             notify,
-            me: me.clone(),
         })
     }
 
@@ -165,7 +163,7 @@ impl Fetcher {
 
     /// Kicks a fetch tick. Plans nothing while a reorg is resolving: a query
     /// planned then is never sent, and the rollback would find it in flight.
-    pub(crate) fn schedule_fetch(&self) {
+    pub(crate) fn schedule_fetch(self: &Arc<Self>) {
         let state_id = {
             let run = self.run();
             if run.stopped || run.resolving_reorg {
@@ -173,11 +171,8 @@ impl Fetcher {
             }
             run.epoch
         };
-        let Some(fetcher) = self.me.upgrade() else {
-            return;
-        };
         for (chain, action) in self.check_and_fetch() {
-            let fetcher = fetcher.clone();
+            let fetcher = self.clone();
             (self.spawn)(Box::pin(async move {
                 fetcher.fetch_chain(chain, action, state_id).await;
             }));
@@ -337,17 +332,15 @@ impl Fetcher {
         action: Action<Query>,
         state_id: u64,
     ) {
-        let (is_realtime, proceed) = {
-            let run = self.run();
-            (run.is_realtime, !run.resolving_reorg && !run.stopped)
-        };
-        if !proceed {
+        // A reorg or a stop since this was planned moved the epoch on.
+        if self.is_stale(state_id) {
             return;
         }
-        let reduced_polling = !is_realtime && chain.known_height() > 0;
-        let source_manager = chain.source_manager.clone();
+        let is_realtime = self.run().is_realtime;
         let known_height = chain.known_height();
-        source_manager
+        let reduced_polling = !is_realtime && known_height > 0;
+        chain
+            .source_manager
             .dispatch(
                 action,
                 u64::try_from(known_height).unwrap_or(0),
@@ -377,7 +370,7 @@ impl Fetcher {
     }
 
     async fn execute_query(
-        &self,
+        self: &Arc<Self>,
         chain: Arc<ChainFetch>,
         query: Query,
         is_realtime: bool,
@@ -419,7 +412,12 @@ impl Fetcher {
         }
     }
 
-    fn finish_waiting_for_new_block(&self, chain: &ChainFetch, known_height: i64, state_id: u64) {
+    fn finish_waiting_for_new_block(
+        self: &Arc<Self>,
+        chain: &ChainFetch,
+        known_height: i64,
+        state_id: u64,
+    ) {
         if self.is_stale(state_id) {
             return;
         }
@@ -429,7 +427,7 @@ impl Fetcher {
     }
 
     fn on_query_response(
-        &self,
+        self: &Arc<Self>,
         chain: &ChainFetch,
         response: BlockRangeFetchResponse,
         query: &Query,
@@ -446,10 +444,11 @@ impl Fetcher {
         let latest_fetched_block_number = u64_to_js(response.latest_fetched_block_number);
         let known_height = u64_to_js(response.known_height);
         let merged = chain.merge_page(&response);
+        let rows_kept = i64::from(merged.rows_kept);
 
         chain.record_block_range_fetch(
             response.total_time_elapsed,
-            merged.rows_kept,
+            rows_kept,
             latest_fetched_block_number - query.from_block + 1,
         );
         chain.logger.log(
@@ -459,12 +458,12 @@ impl Fetcher {
                 "partitionId": query.partition_id,
                 "fromBlock": query.from_block,
                 "toBlock": latest_fetched_block_number,
-                "numEvents": merged.rows_kept,
+                "numEvents": rows_kept,
                 "numContractRegisterBlocks": merged.registering_block_numbers.len(),
             }),
         );
 
-        if let Some(reorg) = &merged.reorg {
+        if let Some(reorg) = &merged.mismatch {
             let rollback = chain.config.should_rollback_on_reorg;
             chain.logger.log(
                 Level::INFO,
@@ -483,34 +482,25 @@ impl Fetcher {
                 }),
             );
             if rollback {
-                // Paused and invalidated in the same step as the detection:
-                // nothing fetched for the chain state about to be rolled back
-                // may land in between.
-                {
-                    let mut run = self.run();
-                    run.epoch += 1;
-                    run.resolving_reorg = true;
-                }
-                for chain in &self.chains {
-                    chain.reset_pending_queries();
-                }
-                (self.notify)(FetchEvent::ReorgDetected {
-                    chain_id: chain.config.chain_id,
-                    block_number: reorg.block_number,
-                    rollback: true,
-                });
-                return Ok(());
+                // Paused and invalidated before ReScript hears of it: nothing
+                // fetched for the chain state about to be rolled back may land
+                // in between.
+                self.run().resolving_reorg = true;
+                self.invalidate_inflight();
             }
             (self.notify)(FetchEvent::ReorgDetected {
                 chain_id: chain.config.chain_id,
                 block_number: reorg.block_number,
-                rollback: false,
+                rollback,
             });
+            if rollback {
+                return Ok(());
+            }
         }
 
         chain.handle_query_result(
             query,
-            merged.rows_kept,
+            rows_kept,
             &merged.registering_block_numbers,
             latest_fetched_block_number,
             known_height,

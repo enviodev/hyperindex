@@ -98,22 +98,6 @@ pub(crate) struct ChainFetch {
     state: Mutex<State>,
 }
 
-/// A reorg a response showed: the block whose stored hash differs from the
-/// one received.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct DetectedReorg {
-    pub block_number: i64,
-    pub stored_hash: String,
-    pub received_hash: String,
-}
-
-/// What a response merged.
-pub(crate) struct MergeResult {
-    pub reorg: Option<DetectedReorg>,
-    pub rows_kept: i64,
-    pub registering_block_numbers: Vec<i64>,
-}
-
 impl ChainFetch {
     pub(crate) fn new(
         config: ChainFetchConfig,
@@ -244,9 +228,9 @@ impl ChainFetch {
         }
     }
 
-    /// What a fetch tick reads of the chain, read once per tick under one lock:
-    /// nothing in a tick changes it but this chain's own queries starting,
-    /// which moves none of it.
+    /// What a fetch tick reads of the chain, read once per tick: nothing in a
+    /// tick changes it but this chain's own queries starting, which moves none
+    /// of it.
     pub(crate) fn tick_view(&self) -> TickView {
         let facts = self.facts();
         let fetch_state = self.fetch_state();
@@ -331,8 +315,10 @@ impl ChainFetch {
         max_target_block: Option<i64>,
         effective_density: Option<f64>,
     ) -> NextQuery {
-        let facts = self.facts();
-        let pending_budget = self.pending_budget();
+        let (facts, pending_budget) = {
+            let state = self.state();
+            (state.facts, state.pending_budget)
+        };
         let fetch_state = self.fetch_state();
         let chain_target_block =
             Self::target_block(&fetch_state, effective_density, chain_target_items);
@@ -487,25 +473,12 @@ impl ChainFetch {
     /// merges (the stored hashes stay for the rollback comparison); in
     /// detect-only mode the page still merges, so the overwritten hash doesn't
     /// re-report on every response.
-    pub(crate) fn merge_page(&self, response: &BlockRangeFetchResponse) -> MergeResult {
-        let MergedPage {
-            mismatch,
-            rows_kept,
-            registering_block_numbers,
-        } = self.chain_buffer.merge_page(
+    pub(crate) fn merge_page(&self, response: &BlockRangeFetchResponse) -> MergedPage {
+        self.chain_buffer.merge_page(
             &response.page,
             0.max(u64_to_js(response.known_height) - self.config.max_reorg_depth),
             !self.config.should_rollback_on_reorg,
-        );
-        MergeResult {
-            reorg: mismatch.map(|mismatch| DetectedReorg {
-                block_number: mismatch.block_number,
-                stored_hash: mismatch.stored_hash,
-                received_hash: mismatch.received_hash,
-            }),
-            rows_kept: i64::from(rows_kept),
-            registering_block_numbers,
-        }
+        )
     }
 
     /// A chain waiting at its head enters head fetching before querying the new
