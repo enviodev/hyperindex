@@ -345,14 +345,12 @@ let rec awaitCapacityLoop = async (state: IndexerState.t) => {
 // Only the over-limit path is a real stall. Timing every call would charge each
 // batch the microtask hop of awaiting an already-resolved promise, which reads
 // as storage backpressure that isn't there.
-// EXPERIMENT: with committed entities kept in Rust (ENVIO_EXPERIMENT_ENTITY_CACHE),
-// the store keeps only what isn't written yet.
-%%private(
-  let entityCacheExperiment: bool = %raw(`process.env.ENVIO_EXPERIMENT_ENTITY_CACHE === "1"`)
-)
+// EXPERIMENT: with committed entities kept in Rust (ENVIO_EXPERIMENT_ENTITY_STORE),
+// the JS store keeps only what isn't written yet.
+%%private(let rustEntityStore: bool = %raw(`process.env.ENVIO_EXPERIMENT_ENTITY_STORE === "1"`))
 
 let awaitCapacity = async (state: IndexerState.t) => {
-  if entityCacheExperiment {
+  if rustEntityStore {
     state->dropCommitted(~keepLoadedFromDb=false)
   }
   if state->isAtChangesLimit {
