@@ -291,6 +291,9 @@ struct Table {
     /// Bumped by every commit, so a load that read Postgres before it can't put
     /// back what the commit replaced.
     generation: u64,
+    /// The table was empty when the run started and every row since went
+    /// through the store, so a key it doesn't hold names no entity.
+    complete: bool,
 }
 
 /// A value on its way into a column.
@@ -375,6 +378,7 @@ impl Table {
             slots: vec![0; INITIAL_SLOTS],
             rows: 0,
             generation: 0,
+            complete: false,
         })
     }
 
@@ -521,6 +525,7 @@ impl Table {
         self.slots = vec![0; INITIAL_SLOTS];
         self.rows = 0;
         self.generation += 1;
+        self.complete = false;
     }
 
     fn bytes(&self) -> usize {
@@ -785,6 +790,9 @@ impl EntityStore {
         };
         let mut missing = Vec::new();
         let rows = table.resolve(keys, &mut missing);
+        if table.complete {
+            missing.clear();
+        }
         MISSES.fetch_add(missing.len() as u64, Ordering::Relaxed);
         HITS.fetch_add((keys.spans.len() - missing.len()) as u64, Ordering::Relaxed);
         if missing.is_empty() {
@@ -834,6 +842,23 @@ impl EntityStore {
         let answer = table.gather(&rows)?;
         Self::bound(&mut tables);
         Ok(Some((answer, rows)))
+    }
+
+    /// Starts a run's view of a table from what Postgres holds: kept and
+    /// complete when the table is empty, so the store alone answers it from
+    /// then on; otherwise filled in by loads as they miss.
+    pub(crate) fn begin(&self, entity: &Entity, index: usize, probe: &Decoded<'_>) {
+        let mut tables = self.tables.lock().unwrap();
+        if tables.len() <= index {
+            tables.resize_with(index + 1, || Slot::Unseen);
+        }
+        tables[index] = match Table::new(entity, &probe.columns) {
+            Some(mut table) => {
+                table.complete = probe.cells.is_empty();
+                Slot::Kept(Box::new(table))
+            }
+            None => Slot::Unsupported,
+        };
     }
 
     pub(crate) fn describe(&self, entity: usize, rows: &[usize]) -> Vec<String> {

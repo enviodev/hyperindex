@@ -585,7 +585,29 @@ impl Storage {
         }
         .await;
         finish(transaction, outcome).await?;
-        self.indexes.reload().await
+        self.indexes.reload().await?;
+        self.begin_entity_store().await
+    }
+
+    /// EXPERIMENT: probes every entity table once at the start of a run, so
+    /// the store knows each one's columns and which hold nothing yet.
+    async fn begin_entity_store(&self) -> Result<()> {
+        let Some(store) = &self.entity_store else {
+            return Ok(());
+        };
+        for (index, entity) in self.schema.entities.iter().enumerate() {
+            if !entity.postgres {
+                continue;
+            }
+            let sql = format!(
+                "SELECT * FROM {}.{} LIMIT 1",
+                internal::quote_ident(self.schema()),
+                internal::quote_ident(&entity.name)
+            );
+            let (rows, columns) = self.client.query(&sql, &[]).await?;
+            store.begin(entity, index, &decode_rows(&rows, &columns)?);
+        }
+        Ok(())
     }
 
     async fn insert_addresses(
@@ -747,6 +769,7 @@ impl Storage {
             self.effect_caches(|cache| cache.serves(chain_ids)),
             self.indexes.reload(),
         )?;
+        self.begin_entity_store().await?;
         Ok(Resumed {
             chains,
             addresses: into_result(&addresses, &address_columns)?,
@@ -1197,6 +1220,11 @@ impl Storage {
                         if never_sent {
                             WriteError::Unwritten(failure)
                         } else if lost {
+                            // EXPERIMENT: the batch may have landed, which only
+                            // Postgres knows now.
+                            if let Some(store) = &self.entity_store {
+                                store.clear();
+                            }
                             WriteError::Uncertain(failure)
                         } else {
                             failure.into()
