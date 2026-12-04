@@ -459,6 +459,23 @@ describe("RPC head block checks", () => {
   )
 
   Async.it(
+    "keeps an event a lagging replica hides behind an archive refusal when no empty block was asked by hash",
+    async t => {
+      await runAtHead(
+        ~logs=[event(~blockNumber=22)],
+        ~height=22,
+        // Longer than a few retries, so giving up on reads by hash would
+        // accept the replica's empty answer by number.
+        ~fault=LaggingReplicaRefusingAsArchive({block: 22, answers: 12}),
+        ~waitFor="22-0-22",
+        async (~indexer, ~backfill as _, ~head as _) => {
+          t.expect(await indexer->seenIds).toEqual(["22-0-22", "3-0-3"])
+        },
+      )
+    },
+  )
+
+  Async.it(
     "keeps asking again for empty head blocks on a chain that leaves its blooms zero",
     async t => {
       await runAtHead(
@@ -647,11 +664,16 @@ describe("RPC head block checks", () => {
         async (~indexer, ~backfill as _, ~head) => {
           t.expect((
             await indexer->seenIds,
-            // The block is refused by hash on every attempt, and read by
-            // number once the page has been retried long enough.
-            ["getLogs 23-23", "getLogs block 23"]->Array.filter(
-              call => !(head->Array.includes(call)),
-            ),
+            // Each block is refused by hash on every attempt, and read by
+            // number once the page has been retried long enough. Empty block
+            // 21 is among them: a provider never seen answering a read by hash
+            // keeps every empty block checked.
+            [
+              "getLogs 21-21",
+              "getLogs 23-23",
+              "getLogs block 21",
+              "getLogs block 23",
+            ]->Array.filter(call => !(head->Array.includes(call))),
             indexer.allLogsAsJson()->Array.filterMap(
               line =>
                 switch (line->Dict.get("level"), line->Dict.get("msg")) {

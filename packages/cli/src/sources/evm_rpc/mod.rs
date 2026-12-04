@@ -935,10 +935,21 @@ impl EvmRpcClient {
                     .collect()
             })
             .collect();
-        let chain_blooms = self.chain_blooms.observe(
+        let chain_blooms = match self.chain_blooms.observe(
             &checked_headers,
             &blocks_answered.iter().flatten().copied().collect(),
-        );
+        ) {
+            // Asking an empty block by hash is also how the source learns the
+            // provider serves reads by hash, which tells a lagging replica's
+            // refusal of a hash it doesn't know from a provider that refuses
+            // them all. So empty blocks are skipped only once that is known.
+            head_checks::ChainBlooms::Filled
+                if !self.answered_block_hash_read.load(Ordering::Relaxed) =>
+            {
+                head_checks::ChainBlooms::Unknown
+            }
+            chain_blooms => chain_blooms,
+        };
         let rechecks: Vec<(usize, u64, head_checks::RecheckReason)> = answers
             .iter()
             .zip(&blocks_answered)
