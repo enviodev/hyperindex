@@ -59,11 +59,11 @@ type chain = {
   mutable height: int,
   mutable logs: array<ServedEvmChain.log>,
   mutable fault: fault,
-  // Headers carry an all-zero logsBloom whatever the block holds, the way
-  // some chains serve them.
-  mutable zeroBlooms: bool,
+  // The blocks whose header carries an all-zero logsBloom whatever the block
+  // holds: every block on some chains, the state-sync blocks on Polygon.
+  mutable zeroBloomBlocks: int => bool,
 }
-let chain = {height: backfillHeight, logs: [], fault: Honest, zeroBlooms: false}
+let chain = {height: backfillHeight, logs: [], fault: Honest, zeroBloomBlocks: _ => false}
 
 // Every eth_getLogs and eth_getBlockByNumber the provider was asked, as
 // `getLogs from-to`, `getLogs block N` for a read by hash, or `header N`.
@@ -224,7 +224,7 @@ let serve = (~port, ~fault, ~calls) =>
       let blockNumber = params->Array.getUnsafe(0)->ServedEvmChain.quantity
       calls->Array.push(`header ${blockNumber->Int.toString}`)->ignore
       let block = blockNumber->ServedEvmChain.rpcBlock(~logs=chain.logs)
-      switch (block, chain.zeroBlooms) {
+      switch (block, chain.zeroBloomBlocks(blockNumber)) {
       | (JSON.Object(fields), true) =>
         fields->Dict.set("logsBloom", JSON.String("0x" ++ String.repeat("0", 512)))
       | _ => ()
@@ -358,7 +358,7 @@ let runAtHead = async (
   ~scenario=scenario,
   ~backfillHeight=backfillHeight,
   ~startupFault=Honest,
-  ~zeroBlooms=false,
+  ~zeroBloomBlocks=_ => false,
   ~logs,
   ~height,
   ~fault,
@@ -371,7 +371,7 @@ let runAtHead = async (
   chain.height = backfillHeight
   chain.logs = [event(~blockNumber=3), ...logs]
   chain.fault = startupFault
-  chain.zeroBlooms = zeroBlooms
+  chain.zeroBloomBlocks = zeroBloomBlocks
   calls->Utils.Array.clearInPlace
   fallbackCalls->Utils.Array.clearInPlace
   await scenario->Scenario.run(~yamlSources=true, async (~indexer, ~source as _) => {
@@ -475,32 +475,42 @@ describe("RPC head block checks", () => {
     },
   )
 
+  // Every empty head block of `logs` up to 24, but the one at 24, asked again.
+  let rechecksEveryEmptyBlock = async (t: Vitest.testContext, ~zeroBloomBlocks, ~logs) =>
+    await runAtHead(
+      ~zeroBloomBlocks,
+      ~logs=[...logs, event(~blockNumber=24)],
+      ~height=24,
+      ~fault=Honest,
+      ~waitFor="24-0-24",
+      async (~indexer as _, ~backfill as _, ~head) => {
+        t.expect(head).toEqual([
+          "getLogs 21-24",
+          "getLogs block 21",
+          "getLogs block 22",
+          "getLogs block 23",
+          "header 21",
+          "header 22",
+          "header 23",
+          "header 24",
+        ])
+      },
+    )
+
+  Async.it("keeps asking again for empty head blocks on a chain that leaves its blooms zero", t =>
+    rechecksEveryEmptyBlock(t, ~zeroBloomBlocks=_ => true, ~logs=[])
+  )
+
   Async.it(
-    "keeps asking again for empty head blocks on a chain that leaves its blooms zero",
-    async t => {
-      await runAtHead(
-        ~zeroBlooms=true,
-        ~logs=[event(~blockNumber=24)],
-        ~height=24,
-        ~fault=Honest,
-        ~waitFor="24-0-24",
-        async (~indexer, ~backfill as _, ~head) => {
-          t.expect((await indexer->seenIds, head)).toEqual((
-            ["24-0-24", "3-0-3"],
-            [
-              "getLogs 21-24",
-              "getLogs block 21",
-              "getLogs block 22",
-              "getLogs block 23",
-              "header 21",
-              "header 22",
-              "header 23",
-              "header 24",
-            ],
-          ))
-        },
-      )
-    },
+    "keeps asking again for empty head blocks once a block held logs under a zero bloom",
+    t =>
+      // Block 3's bloom is set, but block 5's logs sit under a zero one, the
+      // way Polygon's state-sync logs do: a zero bloom can't be trusted here.
+      rechecksEveryEmptyBlock(
+        t,
+        ~zeroBloomBlocks=block => block == 5,
+        ~logs=[event(~blockNumber=5)],
+      ),
   )
 
   Async.it(

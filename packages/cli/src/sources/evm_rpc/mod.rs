@@ -282,7 +282,7 @@ pub(crate) struct EvmRpcClient {
     answered_block_hash_read: AtomicBool,
     /// Whether the chain's headers have shown they fill `logsBloom`, which lets
     /// an all-zero bloom rule a head block out without asking for it again.
-    chain_blooms: head_checks::ChainBloomsSeen,
+    chain_blooms: head_checks::ChainBlooms,
 }
 
 /// How many times a page is retried, a node behind the head taking about a
@@ -397,7 +397,7 @@ impl EvmRpcClient {
             chain_tx_mask: chain_fields.tx_mask,
             warned_block_hash_refusal: AtomicBool::new(false),
             answered_block_hash_read: AtomicBool::new(false),
-            chain_blooms: head_checks::ChainBloomsSeen::default(),
+            chain_blooms: head_checks::ChainBlooms::default(),
         })
     }
 
@@ -935,21 +935,16 @@ impl EvmRpcClient {
                     .collect()
             })
             .collect();
-        let chain_blooms = match self.chain_blooms.observe(
+        let chain_fills_blooms = self.chain_blooms.observe(
             &checked_headers,
             &blocks_answered.iter().flatten().copied().collect(),
-        ) {
-            // Asking an empty block by hash is also how the source learns the
-            // provider serves reads by hash, which tells a lagging replica's
-            // refusal of a hash it doesn't know from a provider that refuses
-            // them all. So empty blocks are skipped only once that is known.
-            head_checks::ChainBlooms::Filled
-                if !self.answered_block_hash_read.load(Ordering::Relaxed) =>
-            {
-                head_checks::ChainBlooms::Unknown
-            }
-            chain_blooms => chain_blooms,
-        };
+        );
+        // Asking an empty block by hash is also how the source learns the
+        // provider serves reads by hash, which tells a lagging replica's
+        // refusal of a hash it doesn't know from a provider that refuses them
+        // all. So empty blocks are skipped only once that is known.
+        let zero_bloom_means_no_logs =
+            chain_fills_blooms && self.answered_block_hash_read.load(Ordering::Relaxed);
         let rechecks: Vec<(usize, u64, head_checks::RecheckReason)> = answers
             .iter()
             .zip(&blocks_answered)
@@ -960,7 +955,7 @@ impl EvmRpcClient {
                     blocks_answered,
                     &checked_headers,
                     &answer.selection,
-                    chain_blooms,
+                    zero_bloom_means_no_logs,
                 )
                 .into_iter()
                 .map(move |(block, reason)| (index, block, reason))
