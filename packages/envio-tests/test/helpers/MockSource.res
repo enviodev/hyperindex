@@ -418,6 +418,9 @@ type t = {
   // reported, and throws when there is none. `requestStats` are the requests
   // the failed lookup made, reported on the response as a real source does.
   failGetBlockHashes: (Source.failure, ~requestStats: array<Source.requestStat>=?) => unit,
+  // Rejects every block-hash lookup in flight with an error thrown, as a source
+  // with a bug does, and throws when there is none.
+  throwGetBlockHashes: string => unit,
   // Waits for the rollback's block-hash lookup of exactly `blockNumbers`, then
   // replies with `reply`. A lookup of other blocks, or more than one pending,
   // fails at once naming what was asked. A rollback only looks up hashes when
@@ -617,13 +620,16 @@ let make = (
   let answerHeight = height =>
     caller => caller["resolve"]({Source.result: Ok(height), requestStats: []})
   let getBlockHashesCalls = []
-  let blockHashCallers: Map.t<int, Source.outcome<BufferPage.t> => unit> = Map.make()
-  let settleBlockHashLookups = (ids, response) =>
+  let blockHashCallers: Map.t<
+    int,
+    (Source.outcome<BufferPage.t> => unit, JsError.t => unit),
+  > = Map.make()
+  let settleBlockHashLookups = (ids, settle) =>
     ids->Array.forEach(id =>
       switch blockHashCallers->Map.get(id) {
-      | Some(resolve) =>
+      | Some(caller) =>
         blockHashCallers->Map.delete(id)->ignore
-        resolve(response)
+        settle(caller)
       | None => ()
       }
     )
@@ -1203,11 +1209,17 @@ let make = (
     resolveGetBlockHashes: blockHashes =>
       ledger
       ->Ledger.settleAllBlockHashLookups("resolveGetBlockHashes")
-      ->settleBlockHashLookups(blockHashes->blockHashesResponse),
+      ->settleBlockHashLookups(((resolve, _)) => resolve(blockHashes->blockHashesResponse)),
     failGetBlockHashes: (failure, ~requestStats=[]) =>
       ledger
       ->Ledger.settleAllBlockHashLookups("failGetBlockHashes")
-      ->settleBlockHashLookups({Source.result: Error(failure), requestStats}),
+      ->settleBlockHashLookups(((resolve, _)) =>
+        resolve({Source.result: Error(failure), requestStats})
+      ),
+    throwGetBlockHashes: message =>
+      ledger
+      ->Ledger.settleAllBlockHashLookups("throwGetBlockHashes")
+      ->settleBlockHashLookups(((_, reject)) => reject(JsError.make(message))),
     expectBlockHashLookup: async ({blockNumbers, reply}, ~within=2000.) => {
       let deadline = Date.now() +. within
       let rec awaitLookup = async () => {
@@ -1226,7 +1238,7 @@ let make = (
         }
       }
       let id = await awaitLookup()
-      [id]->settleBlockHashLookups(reply->blockHashesResponse)
+      [id]->settleBlockHashLookups(((resolve, _)) => resolve(reply->blockHashesResponse))
     },
     validateAnswersClaimed: () => {
       switch ledger->Ledger.unclaimedAnswersMessage->Nullable.toOption {
@@ -1288,8 +1300,8 @@ let make = (
               blockNumbers => {
                 getBlockHashesCalls->Array.push(blockNumbers)->ignore
                 let id = ledger->Ledger.takeBlockHashLookup(blockNumbers)
-                let promise = Promise.make((resolve, _reject) =>
-                  blockHashCallers->Map.set(id, resolve)
+                let promise = Promise.make((resolve, reject) =>
+                  blockHashCallers->Map.set(id, (resolve, reject))
                 )
                 notifyArrival()
                 promise
