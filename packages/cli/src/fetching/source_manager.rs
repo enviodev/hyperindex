@@ -70,6 +70,8 @@ enum Health {
     /// resort.
     Held {
         release: WaiterHandle,
+        /// The hold `release` waits for, compared with `answered_hold`.
+        generation: u64,
         failed_at: Option<f64>,
     },
 }
@@ -885,20 +887,37 @@ impl SourceManager {
         // hold. The answer's health stands: holding a spent waiter would bench
         // the source with nothing left to release it. A source disabled
         // meanwhile is not held again, and a waiter not installed stops
-        // polling.
+        // polling. Two holds can pass `hold_until_caught_up`'s check before
+        // either installs, so the newer one replaces the older and stops it,
+        // unless it was answered: its waiter is already spent.
         let mut inner = self.inner();
         let state = &mut inner.states[index];
-        if !state.disabled
+        let stopped = if !state.disabled
             && state.hold_generation == generation
             && state.answered_hold != Some(generation)
         {
-            state.health = Health::Held {
-                release: waiter,
-                failed_at,
-            };
+            let replaced = std::mem::replace(
+                &mut state.health,
+                Health::Held {
+                    release: waiter,
+                    generation,
+                    failed_at,
+                },
+            );
+            match replaced {
+                Health::Held {
+                    release,
+                    generation: replaced_generation,
+                    ..
+                } if state.answered_hold != Some(replaced_generation) => Some(release),
+                Health::Held { .. } | Health::Working | Health::Recovering { .. } => None,
+            }
         } else {
-            drop(inner);
-            waiter.unsubscribe();
+            Some(waiter)
+        };
+        drop(inner);
+        if let Some(stopped) = stopped {
+            stopped.unsubscribe();
         }
     }
 
