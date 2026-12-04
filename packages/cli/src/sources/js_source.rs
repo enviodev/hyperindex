@@ -168,7 +168,7 @@ impl JsSource {
         height: Option<u32>,
         failure: Option<SourceFailure>,
         request_stats: Vec<RequestStat>,
-    ) {
+    ) -> napi::Result<()> {
         if let Some(Pending::Height(done)) = self.inner.take(call) {
             done(Ok(HeightOutcome {
                 result: match failure {
@@ -178,7 +178,7 @@ impl JsSource {
                 request_stats,
             }));
         }
-        run_woken(&env);
+        run_woken(&env)
     }
 
     #[napi]
@@ -191,7 +191,7 @@ impl JsSource {
         known_height: Option<u32>,
         failure: Option<SourceFailure>,
         request_stats: Vec<RequestStat>,
-    ) {
+    ) -> napi::Result<()> {
         if let Some(Pending::Items(answer)) = self.inner.take(call) {
             let _ = answer.send(Ok(match (failure, page) {
                 (None, Some(page)) => ItemsAnswer::Fetched {
@@ -206,7 +206,7 @@ impl JsSource {
                 },
             }));
         }
-        run_woken(&env);
+        run_woken(&env)
     }
 
     #[napi]
@@ -217,7 +217,7 @@ impl JsSource {
         page: Option<&Page>,
         failure: Option<SourceFailure>,
         request_stats: Vec<RequestStat>,
-    ) {
+    ) -> napi::Result<()> {
         if let Some(Pending::BlockHashes(answer)) = self.inner.take(call) {
             let _ = answer.send(Ok(match (failure, page) {
                 (None, Some(page)) => BlockHashesAnswer::Hashes {
@@ -230,13 +230,13 @@ impl JsSource {
                 },
             }));
         }
-        run_woken(&env);
+        run_woken(&env)
     }
 
     /// The call threw instead of answering: a bug in the source, which stops
     /// the indexer.
     #[napi]
-    pub fn threw(&self, env: Env, call: u32, message: String) {
+    pub fn threw(&self, env: Env, call: u32, message: String) -> napi::Result<()> {
         match self.inner.take(call) {
             Some(Pending::Height(done)) => done(Err(message)),
             Some(Pending::Items(answer)) => {
@@ -247,15 +247,15 @@ impl JsSource {
             }
             None => {}
         }
-        run_woken(&env);
+        run_woken(&env)
     }
 
     #[napi]
-    pub fn push_height(&self, env: Env, height: u32) {
+    pub fn push_height(&self, env: Env, height: u32) -> napi::Result<()> {
         if let Some(sink) = sink(&self.inner) {
             sink.on_height(u64::from(height));
         }
-        run_woken(&env);
+        run_woken(&env)
     }
 
     #[napi]

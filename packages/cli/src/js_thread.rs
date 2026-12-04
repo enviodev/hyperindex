@@ -35,7 +35,7 @@ use crate::clock::{Busy, Clock, Task};
 type Turn = ThreadsafeFunction<(), (), (), Status, false, true>;
 
 /// Something Rust hands to JavaScript, run on its thread. An error is the
-/// JavaScript it called throwing, left pending on the call it runs in.
+/// JavaScript it called throwing, thrown again by the call it runs in.
 pub(crate) type Delivery = Box<dyn FnOnce(&Env) -> napi::Result<()> + Send>;
 
 thread_local! {
@@ -43,11 +43,12 @@ thread_local! {
 }
 
 /// Runs what a call from JavaScript woke. Called at the end of that call,
-/// holding no lock.
-pub(crate) fn run_woken(env: &Env) {
+/// holding no lock. An error is a delivery throwing, for that call to throw.
+pub(crate) fn run_woken(env: &Env) -> napi::Result<()> {
     let this_thread = THIS_THREAD.with(|this_thread| this_thread.borrow().clone());
-    if let Some(js_thread) = this_thread {
-        js_thread.run(env, false);
+    match this_thread {
+        Some(js_thread) => js_thread.run(env, false),
+        None => Ok(()),
     }
 }
 
@@ -92,12 +93,12 @@ impl JsThread {
         }
         let me: Arc<OnceLock<Weak<JsThread>>> = Arc::new(OnceLock::new());
         let turn_me = me.clone();
-        let turn = env
-            .create_function_from_closure::<(), (), _>("jsThreadTurn", move |context| {
-                if let Some(js_thread) = turn_me.get().and_then(Weak::upgrade) {
-                    js_thread.run(context.env, true);
+        let turn =
+            env.create_function_from_closure::<(), (), _>("jsThreadTurn", move |context| {
+                match turn_me.get().and_then(Weak::upgrade) {
+                    Some(js_thread) => js_thread.run(context.env, true),
+                    None => Ok(()),
                 }
-                Ok(())
             })?
             .build_threadsafe_function::<()>()
             .callee_handled::<false>()
@@ -173,11 +174,12 @@ impl JsThread {
     /// every delivery before the next poll, so what a step handed to
     /// JavaScript arrives before the next step runs. A turn also takes up
     /// what other threads queued since the last one. A delivery that throws
-    /// ends the run, and what is left waits for the next turn: JavaScript
-    /// refuses every call while the exception is pending.
-    fn run(&self, env: &Env, is_turn: bool) {
+    /// ends the run with its error, for the caller to throw, and what is left
+    /// waits for the next turn: napi took the exception off the call, and
+    /// JavaScript refuses every call while it is thrown again.
+    fn run(&self, env: &Env, is_turn: bool) -> napi::Result<()> {
         if self.running.swap(true, Ordering::SeqCst) {
-            return;
+            return Ok(());
         }
         // Reset however the run ends, a panic included, or no run would start
         // again.
@@ -198,18 +200,18 @@ impl JsThread {
         loop {
             let delivery = self.here.lock().unwrap().deliveries.pop_front();
             if let Some((delivery, busy)) = delivery {
-                let threw = delivery(env).is_err();
+                let delivered = delivery(env);
                 drop(busy);
-                if threw {
+                if delivered.is_err() {
                     self.ask_turn();
-                    break;
+                    return delivered;
                 }
                 continue;
             }
             let task = self.here.lock().unwrap().tasks.pop_front();
             match task {
                 Some(task) => task.poll(),
-                None => break,
+                None => return Ok(()),
             }
         }
     }
@@ -233,7 +235,7 @@ impl<Args: JsValuesTupleIntoVec + Send + 'static> JsCallback<Args> {
         JsCallback(Arc::new(Mutex::new(Some(function))))
     }
 
-    /// An error is the function throwing, left pending on the call it runs in.
+    /// An error is the function throwing.
     pub(crate) fn call(&self, env: &Env, args: Args) -> napi::Result<()> {
         match self.0.lock().unwrap().as_ref() {
             Some(function) => function.borrow_back(env)?.call(args),

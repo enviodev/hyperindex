@@ -342,9 +342,9 @@ impl FetcherHandle {
     }
 
     #[napi]
-    pub fn schedule_fetch(&self, env: Env) {
+    pub fn schedule_fetch(&self, env: Env) -> napi::Result<()> {
         self.fetcher.schedule_fetch();
-        run_woken(&env);
+        run_woken(&env)
     }
 
     #[napi]
