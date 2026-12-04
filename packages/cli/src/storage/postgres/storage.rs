@@ -1081,7 +1081,7 @@ impl Storage {
             return self.load_from_postgres(table_name, conditions).await;
         };
         let answered = match store.answer(index, &keys)? {
-            Answer::Answered(result, rows) => Some((result, rows)),
+            Answer::Answered(result, described) => Some((result, described)),
             Answer::Unsupported => None,
             Answer::Missing {
                 missing,
@@ -1094,15 +1094,14 @@ impl Storage {
                 store.fill(entity, index, generation, &keys, &missing, &decoded)?
             }
         };
-        let Some((result, rows)) = answered else {
+        let Some((result, described)) = answered else {
             return self.load_from_postgres(table_name, conditions).await;
         };
-        if std::env::var("ENVIO_EXPERIMENT_ENTITY_STORE_VERIFY").as_deref() == Ok("1") {
+        if let Some(mut kept) = described {
             let (sql, params) = select::load_query(self.schema(), table_name, conditions)?;
             let (db_rows, db_columns) = self.client.query(&sql, &params).await?;
             let decoded = decode_rows(&db_rows, &db_columns)?;
             let mut stored = EntityStore::describe_decoded(&decoded);
-            let mut kept = store.describe(index, &rows);
             stored.sort();
             kept.sort();
             if stored != kept || decoded.columns != result.columns {
@@ -1131,23 +1130,20 @@ impl Storage {
         let Some(store) = &self.entity_store else {
             return;
         };
-        if batch.rollback.is_some() {
-            store.clear();
-            return;
-        }
-        for changes in &batch.changes {
-            let Some(index) = self
+        store.commit(batch.changes.iter().filter_map(|changes| {
+            let index = self
                 .schema
                 .entities
                 .iter()
-                .position(|entity| entity.postgres && entity.name == changes.entity.name)
-            else {
-                continue;
-            };
-            store.commit(index, changes, batch.diff_checkpoint(changes.chain_id));
-        }
+                .position(|entity| entity.postgres && entity.name == changes.entity.name)?;
+            Some((
+                index,
+                changes.as_ref(),
+                batch.diff_checkpoint(changes.chain_id),
+            ))
+        }));
         if let Ok(path) = std::env::var("ENVIO_EXPERIMENT_ENTITY_STORE_STATS") {
-            let _ = std::fs::write(path, EntityStore::stats());
+            let _ = std::fs::write(path, store.stats());
         }
     }
 

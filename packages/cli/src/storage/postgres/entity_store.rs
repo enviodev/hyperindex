@@ -14,6 +14,11 @@
 //!   a number's `f64` bits, raw bytes).
 //! - A commit writes straight from the staged columns, and a load copies
 //!   straight from these arrays into the result arena JavaScript reads.
+//! - Keys and values are apart: every key the store has seen stays, with
+//!   whether it names an entity and the batch that last used it, so a table
+//!   that started empty answers a missing id without Postgres. Values are kept
+//!   only for tables loads read, and under the byte budget the least recently
+//!   used go first, never one the current or next batch uses.
 
 // Packing indices and spans into words is the point of this module; every cast
 // is bounded by the checks against `MAX_LEN`, `MAX_OFFSET` and `u32::MAX`.
@@ -33,8 +38,16 @@ use crate::storage::columnar::{Arena, ColumnSpec};
 use crate::storage::rows::{Cell, ColumnRead, Decoded, ReadKind, ResultSet};
 use crate::storage::schema::{Encoding, Entity};
 
-/// The most the store holds before it starts over.
-const MAX_BYTES: usize = 512 * 1024 * 1024;
+/// The most the store holds, unless `ENVIO_EXPERIMENT_ENTITY_STORE_BYTES` says
+/// otherwise. Past it the least recently used values go first.
+const DEFAULT_MAX_BYTES: usize = 512 * 1024 * 1024;
+
+/// Rows a load or a write used in this many latest batches are never evicted:
+/// the batch being processed and the one being preloaded.
+const PROTECTED_BATCHES: u32 = 2;
+
+/// A row whose values the store doesn't hold.
+const NO_VALUES: u32 = u32::MAX;
 
 /// A power of two, as the slot mask needs.
 const INITIAL_SLOTS: usize = 1024;
@@ -42,6 +55,8 @@ const INITIAL_SLOTS: usize = 1024;
 pub(crate) static HITS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static MISSES: AtomicU64 = AtomicU64::new(0);
 pub(crate) static MISMATCHES: AtomicU64 = AtomicU64::new(0);
+pub(crate) static EVICTED_VALUES: AtomicU64 = AtomicU64::new(0);
+pub(crate) static FORGOTTEN_TABLES: AtomicU64 = AtomicU64::new(0);
 
 // A span packs a value's offset in its heap above its length.
 const LEN_BITS: u32 = 24;
@@ -175,8 +190,9 @@ fn push_chain_cell(key: &mut Vec<u8>, cell: &Cell<'_>) -> Option<()> {
 pub(crate) struct Keys {
     heap: Vec<u8>,
     spans: Vec<u64>,
-    /// Each key's value as the filter spelled it, to ask Postgres for misses.
-    values: Vec<Vec<Option<String>>>,
+    /// Where each key is among the id condition's values, to ask Postgres for
+    /// the misses alone.
+    positions: Vec<u32>,
     id_condition: usize,
 }
 
@@ -190,7 +206,10 @@ impl Keys {
         let mut query = conditions.to_vec();
         query[self.id_condition].values = indices
             .iter()
-            .map(|&index| self.values[index as usize].clone())
+            .map(|&index| {
+                conditions[self.id_condition].values[self.positions[index as usize] as usize]
+                    .clone()
+            })
             .collect();
         query
     }
@@ -225,17 +244,17 @@ pub(crate) fn keys(entity: &Entity, conditions: &[Condition]) -> Option<Keys> {
     let mut keys = Keys {
         heap: Vec::with_capacity(values.len() * 48),
         spans: Vec::with_capacity(values.len()),
-        values: Vec::with_capacity(values.len()),
+        positions: Vec::with_capacity(values.len()),
         id_condition,
     };
-    for value in values {
+    for (position, value) in values.iter().enumerate() {
         let start = keys.heap.len();
         if let Some(chain) = chain {
             push_chain(&mut keys.heap, chain);
         }
         kind.push_spelled(&mut keys.heap, value.first()?.as_deref()?)?;
         keys.spans.push(span(start, keys.heap.len() - start));
-        keys.values.push(value.clone());
+        keys.positions.push(u32::try_from(position).ok()?);
     }
     Some(keys)
 }
@@ -245,14 +264,53 @@ enum Values {
     Bytes {
         heap: Vec<u8>,
         spans: Vec<u64>,
-        /// Bytes of values since replaced, reclaimed once they are half the heap.
+        /// Bytes of values since replaced or dropped.
         garbage: usize,
     },
 }
 
+/// One column's values, indexed by value slot.
 struct Column {
     values: Values,
     nulls: Vec<u64>,
+}
+
+impl Column {
+    fn empty_like(&self) -> Self {
+        Column {
+            values: match self.values {
+                Values::Words(_) => Values::Words(Vec::new()),
+                Values::Bytes { .. } => Values::Bytes {
+                    heap: Vec::new(),
+                    spans: Vec::new(),
+                    garbage: 0,
+                },
+            },
+            nulls: Vec::new(),
+        }
+    }
+
+    fn garbage(&self) -> usize {
+        match &self.values {
+            Values::Words(_) => 0,
+            Values::Bytes { garbage, .. } => *garbage,
+        }
+    }
+
+    fn heap_len(&self) -> usize {
+        match &self.values {
+            Values::Words(_) => 0,
+            Values::Bytes { heap, .. } => heap.len(),
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        self.nulls.capacity() * 8
+            + match &self.values {
+                Values::Words(words) => words.capacity() * 8,
+                Values::Bytes { heap, spans, .. } => heap.capacity() + spans.capacity() * 8,
+            }
+    }
 }
 
 /// Where a commit takes a column's value from.
@@ -271,6 +329,14 @@ enum Convert {
     Copy,
 }
 
+/// A value on its way into a column.
+enum Value<'a> {
+    Null,
+    Word(u64),
+    Bytes(&'a [u8]),
+    Text(&'a [u8]),
+}
+
 struct Table {
     /// How Postgres reads the table back, which every answer repeats.
     columns: Vec<ColumnRead>,
@@ -280,28 +346,33 @@ struct Table {
     id_kind: IdKind,
     id_column: usize,
     chain_column: Option<usize>,
-    values: Vec<Column>,
-    /// Whether a row holds an entity, rather than the store knowing there is
-    /// none under its key.
-    present: Vec<u64>,
+
+    // Per key, indexed by row.
     key_heap: Vec<u8>,
     key_spans: Vec<u64>,
+    /// Whether a row's key names an entity, rather than the store knowing
+    /// there is none under it.
+    present: Vec<u64>,
+    /// The batch that last read or wrote the row.
+    used: Vec<u32>,
+    /// Where the row's values are, or `NO_VALUES`.
+    value_of: Vec<u32>,
     slots: Vec<u64>,
     rows: usize,
+
+    // Per value slot.
+    values: Vec<Column>,
+    value_slots: usize,
+    free: Vec<u32>,
+
     /// Bumped by every commit, so a load that read Postgres before it can't put
     /// back what the commit replaced.
     generation: u64,
     /// The table was empty when the run started and every row since went
     /// through the store, so a key it doesn't hold names no entity.
     complete: bool,
-}
-
-/// A value on its way into a column.
-enum Value<'a> {
-    Null,
-    Word(u64),
-    Bytes(&'a [u8]),
-    Text(&'a [u8]),
+    /// A load has read the table, so commits keep values and not only keys.
+    read: bool,
 }
 
 impl Table {
@@ -372,13 +443,18 @@ impl Table {
             id_kind,
             id_column,
             chain_column,
-            present: Vec::new(),
             key_heap: Vec::new(),
             key_spans: Vec::new(),
+            present: Vec::new(),
+            used: Vec::new(),
+            value_of: Vec::new(),
             slots: vec![0; INITIAL_SLOTS],
             rows: 0,
+            value_slots: 0,
+            free: Vec::new(),
             generation: 0,
             complete: false,
+            read: false,
         })
     }
 
@@ -433,26 +509,63 @@ impl Table {
         self.key_heap.extend_from_slice(key);
         self.key_spans.push(span(start, key.len()));
         Self::place(&mut self.slots, hash(key), row);
-        let words = self.rows.div_ceil(64);
-        self.present.resize(words, 0);
-        for column in &mut self.values {
-            column.nulls.resize(words, 0);
-            match &mut column.values {
-                Values::Words(words) => words.push(0),
-                Values::Bytes { spans, .. } => spans.push(0),
-            }
-        }
+        self.present.resize(self.rows.div_ceil(64), 0);
+        self.used.push(0);
+        self.value_of.push(NO_VALUES);
         Some(row)
     }
 
+    /// The row's value slot, taking a free one or growing every column.
+    fn values_for(&mut self, row: usize) -> usize {
+        if self.value_of[row] != NO_VALUES {
+            return self.value_of[row] as usize;
+        }
+        let slot = match self.free.pop() {
+            Some(slot) => slot as usize,
+            None => {
+                let slot = self.value_slots;
+                self.value_slots += 1;
+                for column in &mut self.values {
+                    column.nulls.resize(self.value_slots.div_ceil(64), 0);
+                    match &mut column.values {
+                        Values::Words(words) => words.push(0),
+                        Values::Bytes { spans, .. } => spans.push(0),
+                    }
+                }
+                slot
+            }
+        };
+        self.value_of[row] = slot as u32;
+        slot
+    }
+
+    fn drop_values(&mut self, row: usize) {
+        let slot = self.value_of[row];
+        if slot == NO_VALUES {
+            return;
+        }
+        for column in &mut self.values {
+            if let Values::Bytes { spans, garbage, .. } = &mut column.values {
+                *garbage += span_range(spans[slot as usize]).len();
+                spans[slot as usize] = 0;
+            }
+        }
+        self.free.push(slot);
+        self.value_of[row] = NO_VALUES;
+    }
+
     /// Writes a value. `false` when it doesn't fit a span.
-    fn set(&mut self, column: usize, row: usize, value: Value<'_>) -> bool {
+    fn set(&mut self, column: usize, slot: usize, value: Value<'_>) -> bool {
         let column = &mut self.values[column];
-        set_bit(&mut column.nulls, row, matches!(value, Value::Null));
+        set_bit(&mut column.nulls, slot, matches!(value, Value::Null));
         let text = matches!(value, Value::Text(_));
         match (&mut column.values, value) {
+            (Values::Bytes { spans, garbage, .. }, Value::Null) => {
+                *garbage += span_range(spans[slot]).len();
+                spans[slot] = 0;
+            }
             (_, Value::Null) => {}
-            (Values::Words(words), Value::Word(word)) => words[row] = word,
+            (Values::Words(words), Value::Word(word)) => words[slot] = word,
             (
                 Values::Bytes {
                     heap,
@@ -461,7 +574,7 @@ impl Table {
                 },
                 Value::Bytes(bytes) | Value::Text(bytes),
             ) => {
-                *garbage += span_range(spans[row]).len();
+                *garbage += span_range(spans[slot]).len();
                 let start = heap.len();
                 if text {
                     push_text(heap, bytes);
@@ -471,57 +584,99 @@ impl Table {
                 let len = heap.len() - start;
                 if len > MAX_LEN || heap.len() > MAX_OFFSET {
                     heap.truncate(start);
+                    spans[slot] = 0;
                     return false;
                 }
-                spans[row] = span(start, len);
+                spans[slot] = span(start, len);
             }
             _ => return false,
         }
         true
     }
 
-    /// Reclaims the bytes of replaced values once they are half a heap.
-    fn compact(&mut self) {
-        for column in &mut self.values {
-            let Values::Bytes {
-                heap,
-                spans,
-                garbage,
-            } = &mut column.values
-            else {
-                continue;
-            };
-            if *garbage < 1 << 20 || *garbage * 2 < heap.len() {
-                continue;
-            }
-            let mut packed = Vec::with_capacity(heap.len() - *garbage);
-            for value in spans.iter_mut() {
-                let range = span_range(*value);
-                let start = packed.len();
-                packed.extend_from_slice(&heap[range.clone()]);
-                *value = span(start, range.len());
-            }
-            *heap = packed;
-            *garbage = 0;
+    /// Rebuilds the values densely, giving back what dropped and replaced
+    /// values held, once that is half of them.
+    fn compact(&mut self, force: bool) {
+        let wasted_slots = self.free.len() * 2 > self.value_slots;
+        let wasted_bytes = self
+            .values
+            .iter()
+            .any(|column| column.garbage() > (1 << 20) && column.garbage() * 2 > column.heap_len());
+        if !force && !wasted_slots && !wasted_bytes {
+            return;
         }
+        let live = self.value_slots - self.free.len();
+        let mut values = self
+            .values
+            .iter()
+            .map(Column::empty_like)
+            .collect::<Vec<_>>();
+        for (old, new) in self.values.iter().zip(&mut values) {
+            new.nulls = vec![0; live.div_ceil(64)];
+            match (&old.values, &mut new.values) {
+                (Values::Words(_), Values::Words(words)) => *words = Vec::with_capacity(live),
+                (
+                    Values::Bytes { heap, garbage, .. },
+                    Values::Bytes {
+                        heap: new_heap,
+                        spans,
+                        ..
+                    },
+                ) => {
+                    *new_heap = Vec::with_capacity(heap.len() - garbage);
+                    *spans = Vec::with_capacity(live);
+                }
+                _ => unreachable!(),
+            }
+        }
+        let mut next = 0;
+        for row in 0..self.rows {
+            let old_slot = self.value_of[row];
+            if old_slot == NO_VALUES {
+                continue;
+            }
+            let old_slot = old_slot as usize;
+            for (old, new) in self.values.iter().zip(&mut values) {
+                set_bit(&mut new.nulls, next, bit(&old.nulls, old_slot));
+                match (&old.values, &mut new.values) {
+                    (Values::Words(old_words), Values::Words(words)) => {
+                        words.push(old_words[old_slot])
+                    }
+                    (
+                        Values::Bytes { heap, spans, .. },
+                        Values::Bytes {
+                            heap: new_heap,
+                            spans: new_spans,
+                            ..
+                        },
+                    ) => {
+                        let range = span_range(spans[old_slot]);
+                        let start = new_heap.len();
+                        new_heap.extend_from_slice(&heap[range.clone()]);
+                        new_spans.push(span(start, range.len()));
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            self.value_of[row] = next as u32;
+            next += 1;
+        }
+        self.values = values;
+        self.value_slots = next;
+        self.free = Vec::new();
     }
 
-    /// Drops every row and gives their memory back.
+    /// Drops every key and value and gives their memory back. The table stops
+    /// being complete: what it forgot, only Postgres knows now.
     fn forget(&mut self) {
-        for column in &mut self.values {
-            column.nulls = Vec::new();
-            column.values = match column.values {
-                Values::Words(_) => Values::Words(Vec::new()),
-                Values::Bytes { .. } => Values::Bytes {
-                    heap: Vec::new(),
-                    spans: Vec::new(),
-                    garbage: 0,
-                },
-            };
-        }
-        self.present = Vec::new();
+        self.values = self.values.iter().map(Column::empty_like).collect();
+        self.value_slots = 0;
+        self.free = Vec::new();
         self.key_heap = Vec::new();
         self.key_spans = Vec::new();
+        self.present = Vec::new();
+        self.used = Vec::new();
+        self.value_of = Vec::new();
         self.slots = vec![0; INITIAL_SLOTS];
         self.rows = 0;
         self.generation += 1;
@@ -529,25 +684,17 @@ impl Table {
     }
 
     fn bytes(&self) -> usize {
-        let per_column: usize = self
-            .values
-            .iter()
-            .map(|column| {
-                column.nulls.capacity() * 8
-                    + match &column.values {
-                        Values::Words(words) => words.capacity() * 8,
-                        Values::Bytes { heap, spans, .. } => heap.capacity() + spans.capacity() * 8,
-                    }
-            })
-            .sum();
-        per_column
+        self.values.iter().map(Column::bytes).sum::<usize>()
+            + self.free.capacity() * 4
             + self.key_heap.capacity()
             + self.key_spans.capacity() * 8
-            + self.slots.capacity() * 8
             + self.present.capacity() * 8
+            + self.used.capacity() * 4
+            + self.value_of.capacity() * 4
+            + self.slots.capacity() * 8
     }
 
-    /// Copies the rows into an arena shaped as Postgres would answer.
+    /// Copies the rows' values into an arena shaped as Postgres would answer.
     fn gather(&self, rows: &[usize]) -> Result<ResultSet> {
         let specs = self
             .columns
@@ -556,23 +703,16 @@ impl Table {
             .collect::<Vec<_>>();
         let mut arena = Arena::new_filled(rows.len(), &specs);
         for (index, column) in self.values.iter().enumerate() {
-            match &column.values {
-                Values::Words(words) => {
-                    for (out, &row) in rows.iter().enumerate() {
-                        if bit(&column.nulls, row) {
-                            arena.mark_null(index, out);
-                        } else {
-                            arena.set_f64(index, out, f64::from_bits(words[row]));
-                        }
-                    }
+            for (out, &row) in rows.iter().enumerate() {
+                let slot = self.value_of[row] as usize;
+                if bit(&column.nulls, slot) {
+                    arena.mark_null(index, out);
+                    continue;
                 }
-                Values::Bytes { heap, spans, .. } => {
-                    for (out, &row) in rows.iter().enumerate() {
-                        if bit(&column.nulls, row) {
-                            arena.mark_null(index, out);
-                        } else {
-                            arena.set_bytes(index, out, &heap[span_range(spans[row])]);
-                        }
+                match &column.values {
+                    Values::Words(words) => arena.set_f64(index, out, f64::from_bits(words[slot])),
+                    Values::Bytes { heap, spans, .. } => {
+                        arena.set_bytes(index, out, &heap[span_range(spans[slot])])
                     }
                 }
             }
@@ -588,16 +728,17 @@ impl Table {
     fn describe(&self, rows: &[usize]) -> Vec<String> {
         rows.iter()
             .map(|&row| {
+                let slot = self.value_of[row] as usize;
                 let mut line = String::new();
                 for column in &self.values {
-                    if bit(&column.nulls, row) {
+                    if bit(&column.nulls, slot) {
                         line.push_str("null|");
                         continue;
                     }
                     match &column.values {
-                        Values::Words(words) => write!(line, "{}|", words[row]).unwrap(),
+                        Values::Words(words) => write!(line, "{}|", words[slot]).unwrap(),
                         Values::Bytes { heap, spans, .. } => {
-                            write!(line, "{:?}|", &heap[span_range(spans[row])]).unwrap()
+                            write!(line, "{:?}|", &heap[span_range(spans[slot])]).unwrap()
                         }
                     }
                 }
@@ -606,10 +747,32 @@ impl Table {
             .collect()
     }
 
-    /// Adds what a query returned, and marks the keys it didn't return as
-    /// absent. `false` when a row can't be kept, after which the table is
-    /// forgotten.
-    fn fill(&mut self, decoded: &Decoded<'_>, keys: &Keys, missing: &[u32]) -> bool {
+    /// The rows the keys name, each once, marked used in `batch`. A key goes
+    /// to `missing` when its values have to come from Postgres: an entity whose
+    /// values were dropped, or a key the store never saw in a table it doesn't
+    /// hold whole.
+    fn resolve(&mut self, keys: &Keys, batch: u32, missing: &mut Vec<u32>) -> Vec<usize> {
+        let mut rows = Vec::with_capacity(keys.spans.len());
+        for index in 0..keys.spans.len() {
+            match self.find(keys.key(index)) {
+                Some(row) if !bit(&self.present, row) => self.used[row] = batch,
+                Some(row) if self.value_of[row] == NO_VALUES => missing.push(index as u32),
+                Some(row) => {
+                    self.used[row] = batch;
+                    rows.push(row);
+                }
+                None if self.complete => {}
+                None => missing.push(index as u32),
+            }
+        }
+        rows.sort_unstable();
+        rows.dedup();
+        rows
+    }
+
+    /// Keeps what a query returned and marks the keys it didn't return as
+    /// naming no entity. `false` when a row can't be kept.
+    fn fill(&mut self, decoded: &Decoded<'_>, keys: &Keys, missing: &[u32], batch: u32) -> bool {
         let width = self.columns.len();
         let mut key = Vec::with_capacity(64);
         for cells in decoded.cells.chunks(width.max(1)) {
@@ -630,6 +793,8 @@ impl Table {
                 return false;
             };
             set_bit(&mut self.present, row, true);
+            self.used[row] = batch;
+            let slot = self.values_for(row);
             for (column, cell) in cells.iter().enumerate() {
                 let value = match cell {
                     Cell::Null => Value::Null,
@@ -639,38 +804,27 @@ impl Table {
                     Cell::Bytes(bytes) => Value::Bytes(bytes),
                     Cell::Arr(_) => return false,
                 };
-                if !self.set(column, row, value) {
+                if !self.set(column, slot, value) {
                     return false;
                 }
             }
         }
         for &index in missing {
             let key = keys.key(index as usize);
-            if self.find(key).is_none() && self.find_or_add(key).is_none() {
+            let Some(row) = self.find_or_add(key) else {
                 return false;
+            };
+            if self.value_of[row] == NO_VALUES {
+                set_bit(&mut self.present, row, false);
+                self.used[row] = batch;
             }
         }
         true
     }
 
-    /// The rows the keys name, each once. `None` where a key isn't known yet.
-    fn resolve(&self, keys: &Keys, missing: &mut Vec<u32>) -> Vec<usize> {
-        let mut rows = Vec::with_capacity(keys.spans.len());
-        for index in 0..keys.spans.len() {
-            match self.find(keys.key(index)) {
-                Some(row) if bit(&self.present, row) => rows.push(row),
-                Some(_) => {}
-                None => missing.push(index as u32),
-            }
-        }
-        rows.sort_unstable();
-        rows.dedup();
-        rows
-    }
-
     /// What a commit leaves: each set row written from its staged columns, and
     /// each deleted one marked absent. `false` when a value can't be kept.
-    fn commit(&mut self, changes: &ChangeSet, diff: Option<i64>) -> bool {
+    fn commit(&mut self, changes: &ChangeSet, diff: Option<i64>, batch: u32) -> bool {
         let staged = changes.fields();
         let chain = changes.chain_id;
         let id = &staged[self.id_field];
@@ -695,6 +849,7 @@ impl Table {
                 return false;
             };
             set_bit(&mut self.present, stored, false);
+            self.drop_values(stored);
         }
         for &row in &projection.sets {
             key_of(row, &mut key);
@@ -702,6 +857,11 @@ impl Table {
                 return false;
             };
             set_bit(&mut self.present, stored, true);
+            if !self.read {
+                continue;
+            }
+            self.used[stored] = batch;
+            let slot = self.values_for(stored);
             for column in 0..self.plan.len() {
                 let value = match self.plan[column] {
                     Source::Chain { as_text } => {
@@ -742,7 +902,7 @@ impl Table {
                         }
                     }
                 };
-                if !self.set(column, stored, value) {
+                if !self.set(column, slot, value) {
                     return false;
                 }
             }
@@ -760,24 +920,49 @@ enum Slot {
 
 /// What the store made of a load.
 pub(crate) enum Answer {
-    /// Every key was known: the rows, laid out, and which they were.
-    Answered(ResultSet, Vec<usize>),
+    /// Every key was known: the rows laid out, and in verify mode described.
+    Answered(ResultSet, Option<Vec<String>>),
     /// The keys at these indices weren't known; ask Postgres for them.
     Missing { missing: Vec<u32>, generation: u64 },
     /// Not a table the store keeps.
     Unsupported,
 }
 
-#[derive(Default)]
-pub(crate) struct EntityStore {
+struct State {
     /// Indexed by the entity's position in the schema.
-    tables: Mutex<Vec<Slot>>,
+    tables: Vec<Slot>,
+    /// Counts committed batches; what a row was last used in.
+    batch: u32,
+    max_bytes: usize,
+}
+
+pub(crate) struct EntityStore {
+    state: Mutex<State>,
+    /// Each answer also described, to compare with Postgres's.
+    pub(crate) verify: bool,
+}
+
+impl Default for EntityStore {
+    fn default() -> Self {
+        Self {
+            verify: std::env::var("ENVIO_EXPERIMENT_ENTITY_STORE_VERIFY").as_deref() == Ok("1"),
+            state: Mutex::new(State {
+                tables: Vec::new(),
+                batch: PROTECTED_BATCHES,
+                max_bytes: std::env::var("ENVIO_EXPERIMENT_ENTITY_STORE_BYTES")
+                    .ok()
+                    .and_then(|bytes| bytes.parse().ok())
+                    .unwrap_or(DEFAULT_MAX_BYTES),
+            }),
+        }
+    }
 }
 
 impl EntityStore {
     pub(crate) fn answer(&self, entity: usize, keys: &Keys) -> Result<Answer> {
-        let tables = self.tables.lock().unwrap();
-        let table = match tables.get(entity) {
+        let mut state = self.state.lock().unwrap();
+        let batch = state.batch;
+        let table = match state.tables.get_mut(entity) {
             Some(Slot::Kept(table)) => table,
             Some(Slot::Unsupported) => return Ok(Answer::Unsupported),
             Some(Slot::Unseen) | None => {
@@ -788,15 +973,14 @@ impl EntityStore {
                 });
             }
         };
+        table.read = true;
         let mut missing = Vec::new();
-        let rows = table.resolve(keys, &mut missing);
-        if table.complete {
-            missing.clear();
-        }
+        let rows = table.resolve(keys, batch, &mut missing);
         MISSES.fetch_add(missing.len() as u64, Ordering::Relaxed);
         HITS.fetch_add((keys.spans.len() - missing.len()) as u64, Ordering::Relaxed);
         if missing.is_empty() {
-            Ok(Answer::Answered(table.gather(&rows)?, rows))
+            let described = self.verify.then(|| table.describe(&rows));
+            Ok(Answer::Answered(table.gather(&rows)?, described))
         } else {
             Ok(Answer::Missing {
                 missing,
@@ -816,8 +1000,10 @@ impl EntityStore {
         keys: &Keys,
         missing: &[u32],
         decoded: &Decoded<'_>,
-    ) -> Result<Option<(ResultSet, Vec<usize>)>> {
-        let mut tables = self.tables.lock().unwrap();
+    ) -> Result<Option<(ResultSet, Option<Vec<String>>)>> {
+        let mut state = self.state.lock().unwrap();
+        let batch = state.batch;
+        let tables = &mut state.tables;
         if tables.len() <= index {
             tables.resize_with(index + 1, || Slot::Unseen);
         }
@@ -833,22 +1019,24 @@ impl EntityStore {
         if table.generation != generation || table.columns != decoded.columns {
             return Ok(None);
         }
-        if !table.fill(decoded, keys, missing) {
+        table.read = true;
+        if !table.fill(decoded, keys, missing, batch) {
             tables[index] = Slot::Unsupported;
             return Ok(None);
         }
         let mut still_missing = Vec::new();
-        let rows = table.resolve(keys, &mut still_missing);
+        let rows = table.resolve(keys, batch, &mut still_missing);
         let answer = table.gather(&rows)?;
-        Self::bound(&mut tables);
-        Ok(Some((answer, rows)))
+        let described = self.verify.then(|| table.describe(&rows));
+        Self::bound(&mut state);
+        Ok(Some((answer, described)))
     }
 
-    /// Starts a run's view of a table from what Postgres holds: kept and
-    /// complete when the table is empty, so the store alone answers it from
-    /// then on; otherwise filled in by loads as they miss.
+    /// Starts a run's view of a table from what Postgres holds: complete when
+    /// the table is empty, so the store alone answers it from then on;
+    /// otherwise filled in by loads as they miss.
     pub(crate) fn begin(&self, entity: &Entity, index: usize, probe: &Decoded<'_>) {
-        let mut tables = self.tables.lock().unwrap();
+        let tables = &mut self.state.lock().unwrap().tables;
         if tables.len() <= index {
             tables.resize_with(index + 1, || Slot::Unseen);
         }
@@ -859,13 +1047,6 @@ impl EntityStore {
             }
             None => Slot::Unsupported,
         };
-    }
-
-    pub(crate) fn describe(&self, entity: usize, rows: &[usize]) -> Vec<String> {
-        match self.tables.lock().unwrap().get(entity) {
-            Some(Slot::Kept(table)) => table.describe(rows),
-            _ => Vec::new(),
-        }
     }
 
     /// Postgres's rows described the way [`Table::describe`] does.
@@ -895,53 +1076,131 @@ impl EntityStore {
             .collect()
     }
 
-    /// What a commit made of the rows the store keeps.
-    pub(crate) fn commit(&self, index: usize, changes: &ChangeSet, diff: Option<i64>) {
-        let mut tables = self.tables.lock().unwrap();
-        let Some(Slot::Kept(table)) = tables.get_mut(index) else {
-            return;
-        };
-        table.generation += 1;
-        if !table.commit(changes, diff) {
-            tables[index] = Slot::Unsupported;
-            return;
+    /// What a committed batch made of the rows the store keeps, a rollback's
+    /// restored and removed rows included, which arrive as its changes.
+    pub(crate) fn commit<'a>(
+        &self,
+        changes: impl IntoIterator<Item = (usize, &'a ChangeSet, Option<i64>)>,
+    ) {
+        let mut state = self.state.lock().unwrap();
+        let batch = state.batch;
+        for (index, changes, diff) in changes {
+            let Some(Slot::Kept(table)) = state.tables.get_mut(index) else {
+                continue;
+            };
+            table.generation += 1;
+            if !table.commit(changes, diff, batch) {
+                state.tables[index] = Slot::Unsupported;
+                continue;
+            }
+            table.compact(false);
         }
-        table.compact();
-        Self::bound(&mut tables);
+        state.batch += 1;
+        Self::bound(&mut state);
     }
 
-    /// Forgets every row, for a write the store can't follow (a rollback).
+    /// Forgets every row, for a write whose outcome only Postgres knows.
     pub(crate) fn clear(&self) {
-        Self::forget_all(&mut self.tables.lock().unwrap());
-    }
-
-    fn forget_all(tables: &mut [Slot]) {
-        for slot in tables.iter_mut() {
+        for slot in &mut self.state.lock().unwrap().tables {
             if let Slot::Kept(table) = slot {
                 table.forget();
             }
         }
     }
 
-    fn bound(tables: &mut [Slot]) {
-        let total: usize = tables
+    fn bytes(tables: &[Slot]) -> usize {
+        tables
             .iter()
             .map(|slot| match slot {
                 Slot::Kept(table) => table.bytes(),
                 _ => 0,
             })
-            .sum();
-        if total > MAX_BYTES {
-            Self::forget_all(tables);
-        }
+            .sum()
     }
 
-    pub(crate) fn stats() -> String {
+    /// Brings the store under its budget, down to three quarters of it so the
+    /// next batches don't land back here. The least recently used values go
+    /// first, oldest first, never one the latest batches used. Then the keys of
+    /// tables no load reads, and only then whole tables, largest first.
+    fn bound(state: &mut State) {
+        let max = state.max_bytes;
+        let total = Self::bytes(&state.tables);
+        if total <= max {
+            return;
+        }
+        let target = max / 4 * 3;
+        let protected_from = state.batch.saturating_sub(PROTECTED_BATCHES);
+
+        let (mut value_rows, mut value_bytes) = (0usize, 0usize);
+        let mut candidates = Vec::new();
+        for slot in &state.tables {
+            let Slot::Kept(table) = slot else { continue };
+            value_rows += table.value_slots - table.free.len();
+            value_bytes += table.values.iter().map(Column::bytes).sum::<usize>();
+            candidates.extend(
+                (0..table.rows)
+                    .filter(|&row| table.value_of[row] != NO_VALUES)
+                    .map(|row| table.used[row])
+                    .filter(|&used| used < protected_from),
+            );
+        }
+        if !candidates.is_empty() && value_rows > 0 {
+            let per_row = value_bytes.div_ceil(value_rows).max(1);
+            let wanted = (total - target).div_ceil(per_row).min(candidates.len());
+            let cutoff = if wanted == candidates.len() {
+                protected_from
+            } else {
+                *candidates.select_nth_unstable(wanted).1
+            };
+            for slot in &mut state.tables {
+                let Slot::Kept(table) = slot else { continue };
+                let mut evicted = 0u64;
+                for row in 0..table.rows {
+                    if table.value_of[row] != NO_VALUES && table.used[row] < cutoff.max(1) {
+                        table.drop_values(row);
+                        evicted += 1;
+                    }
+                }
+                if evicted > 0 {
+                    EVICTED_VALUES.fetch_add(evicted, Ordering::Relaxed);
+                    table.compact(true);
+                }
+            }
+        }
+
+        let forget_largest = |unread_only: bool, tables: &mut Vec<Slot>| -> bool {
+            let largest = tables
+                .iter_mut()
+                .filter_map(|slot| match slot {
+                    Slot::Kept(table) if table.rows > 0 && (!unread_only || !table.read) => {
+                        Some(table)
+                    }
+                    _ => None,
+                })
+                .max_by_key(|table| table.bytes());
+            match largest {
+                Some(table) => {
+                    table.forget();
+                    FORGOTTEN_TABLES.fetch_add(1, Ordering::Relaxed);
+                    true
+                }
+                None => false,
+            }
+        };
+        while Self::bytes(&state.tables) > target && forget_largest(true, &mut state.tables) {}
+        while Self::bytes(&state.tables) > max && forget_largest(false, &mut state.tables) {}
+    }
+
+    pub(crate) fn stats(&self) -> String {
+        let bytes = Self::bytes(&self.state.lock().unwrap().tables);
         format!(
-            "hits={} misses={} mismatches={}\n",
+            "hits={} misses={} mismatches={} bytes={} evicted_values={} forgotten_tables={}\n",
             HITS.load(Ordering::Relaxed),
             MISSES.load(Ordering::Relaxed),
             MISMATCHES.load(Ordering::Relaxed),
+            bytes,
+            EVICTED_VALUES.load(Ordering::Relaxed),
+            FORGOTTEN_TABLES.load(Ordering::Relaxed),
         )
     }
 }
