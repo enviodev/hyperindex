@@ -68,7 +68,7 @@ type addonSource = {
   poweredByHyperSync: bool,
   canReadBlockHashes: bool,
   getHeight: unit => promise<heightAnswer>,
-  getItems: (itemsQuery, AddressSet.t, BufferPage.buffer) => promise<itemsAnswer>,
+  getItems: (itemsQuery, AddressSet.t) => promise<itemsAnswer>,
   getBlockHashes: array<int> => promise<blockHashesAnswer>,
   onReorg: unit => unit,
 }
@@ -82,11 +82,7 @@ external makeAddonSources: (
   array<string>,
 ) => array<addonSource> = "makeChainSources"
 
-let fromAddonSource = (
-  addonSource: addonSource,
-  ~chainId,
-  ~chainBuffer: BufferPage.buffer,
-): Source.t => {
+let fromAddonSource = (addonSource: addonSource, ~chainId): Source.t => {
   name: addonSource.name,
   sourceFor: addonSource.sourceFor,
   chainId,
@@ -123,7 +119,7 @@ let fromAddonSource = (
       knownHeight,
       isHeadFetching,
     }
-    switch await addonSource.getItems(query, addressSet, chainBuffer) {
+    switch await addonSource.getItems(query, addressSet) {
     | Fetched({page, latestFetchedBlockNumber, ?knownHeight, requestStats}) => {
         result: Ok({page, latestFetchedBlockNumber, knownHeight}),
         requestStats,
@@ -152,7 +148,7 @@ let fromConfig = (
 ): array<Source.t> =>
   Core.getAddon().source
   ->makeAddonSources(config, chainBuffer, logger.output.native, logger.boundFieldsJson)
-  ->Array.map(addonSource => addonSource->fromAddonSource(~chainId, ~chainBuffer))
+  ->Array.map(addonSource => addonSource->fromAddonSource(~chainId))
 
 let make = (
   ~chainConfig: Config.chain,

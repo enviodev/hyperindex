@@ -471,7 +471,7 @@ impl SourceManager {
                     source.height_source(),
                     clock.clone(),
                     logger.clone(),
-                    FeedOptions { ..feed_options },
+                    feed_options,
                 ),
                 source,
             })
@@ -1886,7 +1886,7 @@ impl Wait {
         } else if self.stalled.load(Ordering::SeqCst) {
             manager.timing.stalled_polling_interval
         } else {
-            u64::from(manager.sources[index].source.polling_interval())
+            feed.polling_interval_millis()
         };
         let wait = self.clone();
         let waiter = feed.on_height_above(

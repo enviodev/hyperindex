@@ -31,7 +31,7 @@ impl ChainSource {
     #[napi(factory)]
     pub fn of_js(source: &JsSource) -> ChainSource {
         ChainSource {
-            source: source.data_source(),
+            source: Arc::new(source.clone()),
         }
     }
 }

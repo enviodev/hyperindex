@@ -79,6 +79,7 @@ impl RetrySchedule {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct FeedOptions {
     pub retry: RetrySchedule,
     /// A source that has not answered in this long is not going to. Far longer
@@ -820,6 +821,11 @@ impl Feed {
                 id,
             }
         })
+    }
+
+    /// How often the source is polled while nothing pushes a height.
+    pub(crate) fn polling_interval_millis(&self) -> u64 {
+        u64::from(self.source.polling_interval_millis())
     }
 
     /// Explicit and lazy: the caller subscribes when it starts wanting heights

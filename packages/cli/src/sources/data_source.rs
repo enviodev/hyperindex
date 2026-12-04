@@ -17,8 +17,6 @@ pub(crate) type SourceBug = String;
 pub(crate) trait DataSource: Send + Sync {
     fn name(&self) -> &str;
     fn source_for(&self) -> SourceFor;
-    /// How often its height is polled while nothing pushes one.
-    fn polling_interval(&self) -> u32;
     fn powered_by_hyper_sync(&self) -> bool;
     fn can_read_block_hashes(&self) -> bool;
     /// Local state may point at an orphaned chain: forget what was cached.

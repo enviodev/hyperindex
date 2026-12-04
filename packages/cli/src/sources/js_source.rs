@@ -194,18 +194,14 @@ impl JsSource {
     ) {
         if let Some(Pending::Items(answer)) = self.inner.take(call) {
             let _ = answer.send(Ok(match (failure, page) {
-                (failure, None) | (failure @ Some(_), _) => ItemsAnswer::Failed {
-                    failure: failure.unwrap_or(SourceFailure::Backoff {
-                        message: "A JavaScript source answered without a page".to_string(),
-                        backoff_millis: None,
-                        cause: None,
-                    }),
-                    request_stats,
-                },
                 (None, Some(page)) => ItemsAnswer::Fetched {
                     page: Page::from_data(page.take()),
                     latest_fetched_block_number: latest_fetched_block_number.unwrap_or(0),
                     known_height,
+                    request_stats,
+                },
+                (failure, _) => ItemsAnswer::Failed {
+                    failure: failure.unwrap_or_else(answered_without_a_page),
                     request_stats,
                 },
             }));
@@ -229,11 +225,7 @@ impl JsSource {
                     request_stats,
                 },
                 (failure, _) => BlockHashesAnswer::Failed {
-                    failure: failure.unwrap_or(SourceFailure::Backoff {
-                        message: "A JavaScript source answered without a page".to_string(),
-                        backoff_millis: None,
-                        cause: None,
-                    }),
+                    failure: failure.unwrap_or_else(answered_without_a_page),
                     request_stats,
                 },
             }));
@@ -286,9 +278,13 @@ impl JsSource {
     }
 }
 
-impl JsSource {
-    pub(crate) fn data_source(&self) -> Arc<dyn DataSource> {
-        Arc::new(self.clone())
+/// What a JavaScript source answered with neither a page nor a failure counts
+/// as: one more retry.
+fn answered_without_a_page() -> SourceFailure {
+    SourceFailure::Backoff {
+        message: "A JavaScript source answered without a page".to_string(),
+        backoff_millis: None,
+        cause: None,
     }
 }
 
@@ -311,10 +307,6 @@ impl DataSource for JsSource {
 
     fn source_for(&self) -> SourceFor {
         self.inner.info.source_for
-    }
-
-    fn polling_interval(&self) -> u32 {
-        self.inner.info.polling_interval
     }
 
     fn powered_by_hyper_sync(&self) -> bool {

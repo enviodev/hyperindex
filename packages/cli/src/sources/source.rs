@@ -286,11 +286,10 @@ impl Source {
         &self,
         query: ItemsQuery,
         address_set: &AddressSet,
-        buffer: &ChainBuffer,
     ) -> napi::Result<ItemsAnswer> {
         fetch_items(
             self.client.clone(),
-            buffer.clone(),
+            self.buffer.clone(),
             query,
             address_set.clone(),
         )
@@ -504,10 +503,6 @@ impl DataSource for Source {
         self.source_for
     }
 
-    fn polling_interval(&self) -> u32 {
-        self.polling_interval
-    }
-
     fn powered_by_hyper_sync(&self) -> bool {
         Source::powered_by_hyper_sync(self)
     }
@@ -587,27 +582,6 @@ impl From<HeightOutcome> for HeightAnswer {
             Err(failure) => HeightAnswer::Failed {
                 failure,
                 request_stats: outcome.request_stats,
-            },
-        }
-    }
-}
-
-impl From<HeightAnswer> for HeightOutcome {
-    fn from(answer: HeightAnswer) -> Self {
-        match answer {
-            HeightAnswer::Height {
-                height,
-                request_stats,
-            } => HeightOutcome {
-                result: Ok(u64::from(height)),
-                request_stats,
-            },
-            HeightAnswer::Failed {
-                failure,
-                request_stats,
-            } => HeightOutcome {
-                result: Err(failure),
-                request_stats,
             },
         }
     }
