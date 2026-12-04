@@ -27,7 +27,7 @@ use tokio::sync::watch;
 use super::stream::{DownReason, StreamSink, StreamStatus};
 use crate::clock::{Clock, Sleep};
 use crate::logger::{BoundLogger, Level};
-use crate::sources::failure::SourceFailure;
+use crate::sources::failure::{SourceFailure, MAX_RATE_LIMIT_RESET_MILLIS};
 use crate::sources::request_stats::RequestStat;
 
 /// A height request's answer with the requests it made, which count towards
@@ -677,7 +677,9 @@ impl Feed {
                     // The request reached the endpoint and is billed either way.
                     state.count_requests(request_stats);
                     let at_least = match failure {
-                        SourceFailure::RateLimited { reset_ms } => u64::from(reset_ms),
+                        SourceFailure::RateLimited { reset_ms } => {
+                            u64::from(reset_ms).min(MAX_RATE_LIMIT_RESET_MILLIS)
+                        }
                         _ => 0,
                     };
                     self.back_off(state, "failed", json!(format!("{failure:?}")), at_least);
@@ -1247,6 +1249,37 @@ mod tests {
             clock
                 .describe()
                 .contains("height poll backoff due t=30000ms"),
+            "{}",
+            clock.describe()
+        );
+    }
+
+    #[test]
+    fn a_rate_limit_reset_past_five_minutes_waits_five_minutes() {
+        let clock = VirtualClock::new(1);
+        let feed = Feed::new(
+            Arc::new(Counts {
+                failure: Some(SourceFailure::RateLimited {
+                    reset_ms: 4_000_000_000,
+                }),
+                ..Counts::default()
+            }),
+            Arc::new(clock.clone()),
+            Logger::make_in_memory().bind(Vec::new()),
+            FeedOptions {
+                retry: RetrySchedule {
+                    initial_millis: 1_000,
+                    backoff_multiplicative: 2,
+                    max_millis: 60_000,
+                },
+                poll_timeout_millis: 60_000,
+            },
+        );
+        let _waiter = feed.on_height_above(0, 1_000, false, Box::new(|_, _| {}));
+        assert!(
+            clock
+                .describe()
+                .contains("height poll backoff due t=300000ms"),
             "{}",
             clock.describe()
         );
