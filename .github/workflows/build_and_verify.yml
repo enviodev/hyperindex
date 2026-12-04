@@ -66,10 +66,11 @@ jobs:
     needs: authorize
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
 
       # Installs only the toolchain pinned in rust-toolchain.toml. Installing
       # `stable` as well would put it in rust-cache's key, so every Rust
@@ -79,21 +80,12 @@ jobs:
 
       - uses: ./.github/actions/cargo-cache
 
-      - uses: pnpm/action-setup@v5
-        with:
-          version: 11
-          run_install: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: "pnpm"
+      - uses: ./.github/actions/setup-pnpm
 
       - name: Build envio NAPI addon
         env:
           SVM_TARGET_PLATFORM: linux-amd64
-        run: cargo build --release --lib
+        run: cargo build --release --lib --locked
 
       - name: Install dependencies
         run: pnpm install
@@ -112,13 +104,13 @@ jobs:
         run: node packages/build-envio/src/verify-artifact.ts envio-dist
 
       - name: Upload linux-x64 platform npm package
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-pkg-envio-linux-x64
           path: envio-linux-x64
 
       - name: Upload envio npm package artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-pkg-envio
           path: envio-dist
@@ -133,10 +125,11 @@ jobs:
     needs: authorize
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
 
       # Components come from rust-toolchain.toml, which also pins the version.
       - name: Install toolchain
@@ -149,10 +142,10 @@ jobs:
 
       # Severity is set by [lints] in packages/cli/Cargo.toml, not here.
       - name: Clippy
-        run: cargo clippy --all-targets --all-features
+        run: cargo clippy --all-targets --all-features --locked
 
       - name: Cargo Test
-        run: cargo test
+        run: cargo test --locked
 
       # What the Postgres client does when a connection dies, a statement fails
       # mid-transaction or the server cancels one, which no indexer run can
@@ -161,7 +154,7 @@ jobs:
       # Serially: some of these terminate a backend by pid, and a pid the
       # server has just freed is one it can hand to another test's connection.
       - name: Live storage tests
-        run: cargo test --lib -- --ignored --test-threads=1 postgres::live clickhouse::live storage::live test_servers::tests
+        run: cargo test --locked --lib -- --ignored --test-threads=1 postgres::live clickhouse::live storage::live test_servers::tests
 
   # Its own job rather than a step of build-envio-package: a failure there
   # skips every test job, and an unformatted file should not hide test results.
@@ -171,21 +164,13 @@ jobs:
     needs: authorize
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
 
-      - uses: pnpm/action-setup@v5
-        with:
-          version: 11
-          run_install: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: "pnpm"
+      - uses: ./.github/actions/setup-pnpm
 
       - name: Install dependencies
         run: pnpm install
@@ -208,10 +193,11 @@ jobs:
     needs: authorize
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
 
       - name: Install toolchain
         run: rustup toolchain install
@@ -219,7 +205,7 @@ jobs:
       - uses: ./.github/actions/cargo-cache
 
       - name: Hypersync Health Test
-        run: cargo test --features hypersync_health --test hypersync_health
+        run: cargo test --locked --features hypersync_health --test hypersync_health
 
   # Template tests - verify envio templates can be initialized and built
   template-tests:
@@ -228,10 +214,11 @@ jobs:
     timeout-minutes: 9
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
       - uses: ./.github/actions/prepare-envio-artifacts
 
       - name: Run template tests
@@ -284,10 +271,11 @@ jobs:
           - 8123:8123
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
       - uses: ./.github/actions/prepare-envio-artifacts
 
       - name: Lint test inputs
@@ -304,7 +292,7 @@ jobs:
       # A failing test names its logs file in its failure message.
       - name: Upload test logs
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: envio-tests-logs-${{ matrix.storage }}
           path: packages/envio-tests/.test-logs
@@ -350,10 +338,11 @@ jobs:
           - 5433:5432
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
       - uses: ./.github/actions/prepare-envio-artifacts
 
       - name: CLI subprocess tests
@@ -449,10 +438,11 @@ jobs:
           - 8123:8123
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
       - uses: ./.github/actions/prepare-envio-artifacts
 
       - name: Wait for Hasura
@@ -478,7 +468,7 @@ jobs:
 
       - name: Upload TUI screens
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tui-screens
           path: packages/e2e-tests/.artifacts/tui

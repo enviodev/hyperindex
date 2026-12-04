@@ -1,0 +1,67 @@
+name: Supply chain
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  # RustSec publishes advisories against crates already in Cargo.lock, so the
+  # advisory check runs on a schedule rather than on the pull request that
+  # happens to come next.
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  # Workflow security: unpinned actions, template injection, cache poisoning,
+  # credentials left on disk, overly broad permissions. Accepted findings are
+  # listed with their reason in .github/zizmor.yml.
+  zizmor:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: zizmor
+        env:
+          # Lets zizmor check that each pinned SHA belongs to the action's own
+          # repository and that no pinned version has a known advisory.
+          GH_TOKEN: ${{ github.token }}
+        run: pipx run zizmor==1.33.1 --min-severity medium --format github .github
+
+  # Every crate comes from crates.io (deny.toml).
+  cargo-sources:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check sources
+
+  # RustSec advisories against Cargo.lock.
+  cargo-advisories:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check advisories
