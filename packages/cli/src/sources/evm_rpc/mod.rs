@@ -117,8 +117,10 @@ impl RawLog {
             registrations: Vec::new(),
             registers: false,
             block_hash: format::Hash::decode_hex(&self.block_hash).context("log.blockHash")?,
-            // A value that won't parse, or Arbitrum's 0, is no timestamp: the
-            // header is read for it instead, so it never fails the page.
+            // A value that won't parse is no timestamp, so it never fails the
+            // page. Nor is 0, which Arbitrum's node sends on every log: a source
+            // already trusted would otherwise store it for a block whose header
+            // it doesn't read.
             block_timestamp: self
                 .block_timestamp
                 .as_deref()

@@ -220,7 +220,7 @@ pub(crate) struct SelectedFields {
 pub(crate) struct LogTimestampTrust(AtomicU8);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum LogTimestampVerdict {
+enum LogTimestampVerdict {
     Unverified,
     Trusted,
     Distrusted,
@@ -231,7 +231,7 @@ impl LogTimestampTrust {
     const TRUSTED: u8 = 1;
     const DISTRUSTED: u8 = 2;
 
-    pub(crate) fn verdict(&self) -> LogTimestampVerdict {
+    fn verdict(&self) -> LogTimestampVerdict {
         match self.0.load(Ordering::Relaxed) {
             Self::UNVERIFIED => LogTimestampVerdict::Unverified,
             Self::TRUSTED => LogTimestampVerdict::Trusted,
@@ -255,7 +255,7 @@ impl LogTimestampTrust {
 }
 
 /// What the logs of one block say its timestamp is.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum LogTimestamp {
     /// No log references the block: a block handler runs on it.
     NoLogs,
@@ -614,7 +614,7 @@ fn add_transactions(
 }
 
 /// Merge a plan's results into a page: the observations first, each covering
-/// the hash and timestamp it holds, then the fetched blocks under the fields
+/// its hash and any timestamp it holds, then the fetched blocks under the fields
 /// they were read for. Every fetched block contributes its parent as one more
 /// observation — this response's own view of the block below, which
 /// cross-validates against the stored chain at no extra request.
@@ -637,17 +637,12 @@ fn fill_block_page(
     }));
     let mut rows = page.blocks.builder();
     for block in &observations {
-        let hash = if block.hash.is_some() {
-            BLOCK_HASH_MASK
-        } else {
-            0
-        };
         let timestamp = if block.timestamp.is_some() {
             BLOCK_TIMESTAMP_MASK
         } else {
             0
         };
-        push_block(&mut rows, block, hash | timestamp);
+        push_block(&mut rows, block, BLOCK_HASH_MASK | timestamp);
     }
     page.add_blocks(rows.finish());
     let mut rows = page.blocks.builder();
@@ -1226,6 +1221,33 @@ mod tests {
             );
         }
         assert_eq!(refs.blocks[&50].log_hashes, vec![hash(0xaa), hash(0xbb)]);
+    }
+
+    #[test]
+    fn a_block_takes_its_timestamp_from_its_logs_only_when_every_log_agrees() {
+        // Each selection's `eth_getLogs` can be answered by a different node,
+        // and one may not send the field or send another value.
+        let fold = |carried: &[Option<u64>]| {
+            carried
+                .iter()
+                .fold(LogTimestamp::NoLogs, |folded, &timestamp| {
+                    folded.with(timestamp)
+                })
+        };
+        assert_eq!(
+            [
+                fold(&[Some(7), Some(7)]),
+                fold(&[Some(7), None]),
+                fold(&[None, Some(7)]),
+                fold(&[Some(7), Some(8)]),
+            ],
+            [
+                LogTimestamp::Agreed(7),
+                LogTimestamp::Unknown,
+                LogTimestamp::Unknown,
+                LogTimestamp::Unknown,
+            ]
+        );
     }
 
     #[test]
