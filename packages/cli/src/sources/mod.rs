@@ -3,10 +3,13 @@
 //! svm), clock and logger; none of those may import sources.
 
 pub(crate) mod block_hash_pagination;
+pub(crate) mod data_source;
 pub(crate) mod evm_hypersync;
 pub(crate) mod evm_rpc;
 pub(crate) mod failure;
 pub(crate) mod fuel_hypersync;
+pub(crate) mod heights;
+pub(crate) mod js_source;
 pub(crate) mod request_stats;
 pub(crate) mod source;
 pub(crate) mod svm_hypersync;

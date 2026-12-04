@@ -27,7 +27,11 @@ type reorgHashSnapshot = {
 }
 
 type chainBeforeBatch = {
-  fetchState: FetchState.t,
+  // The latest block whose items are all in the buffer, when the batch began.
+  bufferBlockNumber: int,
+  // How far the chain's next item sits along its range when the batch began:
+  // lower is further behind, and goes first.
+  progressPercentage: float,
   // The chain's own buffer, which the batch builds its items from.
   buffer: ChainBuffer.t,
   // Builds the chain's items of `[fromBlock, maxBlock]`, up to about
@@ -88,7 +92,7 @@ let getProgressedChainsById = {
       Some(
         (
           {
-            chainId: chainBeforeBatch.fetchState.chainId,
+            chainId: chainBeforeBatch.chainConfig.id,
             batchSize: counts.size,
             progressBlockNumber: progressBlockNumberAfterBatch,
             progressBlockTime: chainBeforeBatch.blockTimeAt(progressBlockNumberAfterBatch),
@@ -115,10 +119,10 @@ let getProgressedChainsById = {
     chainsBeforeBatch
     ->Dict.valuesToArray
     ->Array.forEach(chainBeforeBatch => {
-      let fetchState = chainBeforeBatch.fetchState
+      let chainId = chainBeforeBatch.chainConfig.id
 
       let progressBlockNumberAfterBatch = switch progressBlockNumberPerChain->Utils.Dict.dangerouslyGetNonOption(
-        fetchState.chainId->ChainId.toString,
+        chainId->ChainId.toString,
       ) {
       | Some(progressBlockNumber) => progressBlockNumber
       | None => chainBeforeBatch.progressBlockNumber
@@ -127,12 +131,11 @@ let getProgressedChainsById = {
       switch getChainAfterBatchIfProgressed(
         ~chainBeforeBatch,
         ~counts=countsPerChain
-        ->Utils.Dict.dangerouslyGetNonOption(fetchState.chainId->ChainId.toString)
+        ->Utils.Dict.dangerouslyGetNonOption(chainId->ChainId.toString)
         ->Option.getOr({size: 0, eventsProcessed: 0}),
         ~progressBlockNumberAfterBatch,
       ) {
-      | Some(progressedChain) =>
-        progressedChainsById->ChainId.Dict.set(chainBeforeBatch.fetchState.chainId, progressedChain)
+      | Some(progressedChain) => progressedChainsById->ChainId.Dict.set(chainId, progressedChain)
       | None => ()
       }
     })
@@ -199,6 +202,81 @@ let addReorgCheckpoints = (
   }
 }
 
+%%private(
+  let pathsEqual = (a: array<int>, b: array<int>) =>
+    a->Array.length === b->Array.length &&
+      a->Array.everyWithIndex((step, index) => step === b->Array.getUnsafe(index))
+)
+
+// Whether two adjacent built items came from one log matching two
+// registrations: everything a build orders on except the registration index is
+// equal. Only meaningful on neighbours in build order, where such items sit
+// next to each other.
+let isSameLog = (a: Internal.item, b: Internal.item): bool =>
+  a->Internal.getItemKind === 0 &&
+  b->Internal.getItemKind === 0 &&
+  a->Internal.getItemBlockNumber === b->Internal.getItemBlockNumber &&
+  a->Internal.getItemLogIndex === b->Internal.getItemLogIndex &&
+  switch (a->Internal.getItemOrderPath, b->Internal.getItemOrderPath) {
+  | (Value(pa), Value(pb)) => pathsEqual(pa, pb)
+  | _ => true
+  }
+
+// Orders a batch's chains: those with a full batch ready first, then the
+// furthest behind.
+let sortForBatch = {
+  let hasFullBatch = (~bufferBlockNumber, ~buffer, ~processingBlockNumber, ~batchSizeTarget) => {
+    switch buffer
+    ->ChainBuffer.getBlockNumberOfRowAt(
+      ~fromBlock=processingBlockNumber + 1,
+      ~rowOffset=batchSizeTarget - 1,
+    )
+    ->Null.toOption {
+    | Some(blockNumber) => blockNumber <= bufferBlockNumber
+    | None => false
+    }
+  }
+
+  (
+    chains: array<'chain>,
+    ~bufferBlockNumberOf: 'chain => int,
+    ~progressPercentageOf: 'chain => float,
+    ~bufferOf: 'chain => ChainBuffer.t,
+    ~processingBlockNumberOf: 'chain => int,
+    ~batchSizeTarget: int,
+  ) => {
+    // Each chain's keys read once: they cross into Rust, and a comparator
+    // runs O(n log n) times.
+    let keyed =
+      chains->Array.map(chain => (
+        hasFullBatch(
+          ~bufferBlockNumber=chain->bufferBlockNumberOf,
+          ~buffer=chain->bufferOf,
+          ~processingBlockNumber=chain->processingBlockNumberOf,
+          ~batchSizeTarget,
+        ),
+        chain->progressPercentageOf,
+        chain,
+      ))
+    keyed->Array.sort(((aFull, aProgress, _), (bFull, bProgress, _)) =>
+      switch (aFull, bFull) {
+      | (true, true)
+      | (false, false) =>
+        if aProgress < bProgress {
+          Ordering.less
+        } else if aProgress > bProgress {
+          Ordering.greater
+        } else {
+          Ordering.equal
+        }
+      | (true, false) => Ordering.less
+      | (false, true) => Ordering.greater
+      }
+    )
+    keyed->Array.map(((_, _, chain)) => chain)
+  }
+}
+
 // Within a chain, ids ascend with block order, and rollback preserves that by
 // deleting the chain's ids above its target before any higher one is allocated.
 // Every rollback deletes by `id > target`, which is only the stale suffix while
@@ -213,8 +291,9 @@ let make = async (
   let preparedChains =
     chainsBeforeBatch
     ->Dict.valuesToArray
-    ->FetchState.sortForBatch(
-      ~fetchStateOf=chain => chain.fetchState,
+    ->sortForBatch(
+      ~bufferBlockNumberOf=chain => chain.bufferBlockNumber,
+      ~progressPercentageOf=chain => chain.progressPercentage,
       ~bufferOf=chain => chain.buffer,
       ~processingBlockNumberOf=chain => chain.progressBlockNumber,
       ~batchSizeTarget,
@@ -240,9 +319,10 @@ let make = async (
   // see as many items of one chain together as possible.
   while totalBatchSize.contents < batchSizeTarget && chainIdx.contents < preparedNumber {
     let chainBeforeBatch = preparedChains->Array.getUnsafe(chainIdx.contents)
-    let {fetchState, buffer} = chainBeforeBatch
+    let {buffer, chainConfig} = chainBeforeBatch
+    let chainId = chainConfig.id
     let fromBlock = chainBeforeBatch.progressBlockNumber + 1
-    let maxBlock = fetchState->FetchState.bufferBlockNumber
+    let maxBlock = chainBeforeBatch.bufferBlockNumber
 
     let (chainItems, progressBlockNumberAfterBatch) = if maxBlock < fromBlock {
       ([], chainBeforeBatch.progressBlockNumber)
@@ -269,8 +349,7 @@ let make = async (
         let blockNumber = item->Internal.getItemBlockNumber
         // Items are built in order, so a log's items are consecutive: the first
         // of them is the only one that counts as an event.
-        let isNewEvent =
-          idx === 0 || !(chainItems->Array.getUnsafe(idx - 1)->FetchState.isSameLog(item))
+        let isNewEvent = idx === 0 || !(chainItems->Array.getUnsafe(idx - 1)->isSameLog(item))
         if isNewEvent {
           chainEventsProcessed := chainEventsProcessed.contents + 1
         }
@@ -278,7 +357,7 @@ let make = async (
         // Every new block we should create a new checkpoint
         if blockNumber !== prevBlockNumber.contents {
           addReorgCheckpoints(
-            ~chainId=fetchState.chainId,
+            ~chainId,
             ~scannedHashes=chainBeforeBatch.scannedHashes,
             ~shouldRollbackOnReorg=chainBeforeBatch.shouldRollbackOnReorg,
             ~cursor,
@@ -292,10 +371,10 @@ let make = async (
             ~mutCheckpointEventsProcessed=checkpointEventsProcessed,
           )
 
-          let checkpointId = cursor->CheckpointSequence.next(~chainId=fetchState.chainId)
+          let checkpointId = cursor->CheckpointSequence.next(~chainId)
 
           checkpointIds->Array.push(checkpointId)->ignore
-          checkpointChainIds->Array.push(fetchState.chainId)->ignore
+          checkpointChainIds->Array.push(chainId)->ignore
           checkpointBlockNumbers->Array.push(blockNumber)->ignore
           checkpointBlockHashes
           ->Array.push(
@@ -328,13 +407,13 @@ let make = async (
 
       totalBatchSize := totalBatchSize.contents + chainBatchSize
       mutCountsPerChain->ChainId.Dict.set(
-        fetchState.chainId,
+        chainId,
         {size: chainBatchSize, eventsProcessed: chainEventsProcessed.contents},
       )
     }
 
     addReorgCheckpoints(
-      ~chainId=fetchState.chainId,
+      ~chainId,
       ~scannedHashes=chainBeforeBatch.scannedHashes,
       ~shouldRollbackOnReorg=chainBeforeBatch.shouldRollbackOnReorg,
       ~cursor,
@@ -348,10 +427,7 @@ let make = async (
       ~mutCheckpointEventsProcessed=checkpointEventsProcessed,
     )
 
-    mutProgressBlockNumberPerChain->ChainId.Dict.set(
-      fetchState.chainId,
-      progressBlockNumberAfterBatch,
-    )
+    mutProgressBlockNumberPerChain->ChainId.Dict.set(chainId, progressBlockNumberAfterBatch)
 
     chainIdx := chainIdx.contents + 1
   }

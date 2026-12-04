@@ -67,10 +67,9 @@ describe("Polling while the chain waits for new blocks", () => {
     ~sourceTiming={reducedPollingInterval: reducedPollingInterval},
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
-      await mock.expectNewHeightCalls(1)
-      // The cadence the first wait slept on, chosen before any height landed.
-      await indexer.advanceTime(1)
-      await mock.expectNewHeightCalls(1)
+      // The first wait's poll, then the next wait's, which polls at once like
+      // any new wait.
+      await mock.expectNewHeightCalls(2)
       // Pre-threshold the lag is the whole reorg depth, so a chain 50 blocks
       // long can't fetch anything - but it does know its head, and asking for it
       // faster would buy nothing.

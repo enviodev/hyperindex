@@ -11,6 +11,8 @@ mod clock;
 mod ecosystems;
 mod entity_filter;
 mod env;
+mod fetching;
+mod js_thread;
 pub(crate) use cli_args::clap_definitions;
 pub(crate) use cli_args::init_config;
 mod codegen;

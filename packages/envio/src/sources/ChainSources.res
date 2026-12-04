@@ -27,11 +27,6 @@ type config = {
 
 let userAgent = `hyperindex/${Utils.EnvioPackage.value.version}`
 
-@tag("kind")
-type heightSubscriptionTarget =
-  | HyperSyncSse({url: string, apiToken: string})
-  | RpcWs({url: string})
-
 type itemsQuery = {
   fromBlock: int,
   toBlock?: int,
@@ -72,9 +67,8 @@ type addonSource = {
   pollingInterval: int,
   poweredByHyperSync: bool,
   canReadBlockHashes: bool,
-  heightSubscription: Null.t<heightSubscriptionTarget>,
   getHeight: unit => promise<heightAnswer>,
-  getItems: (itemsQuery, AddressSet.t, BufferPage.buffer) => promise<itemsAnswer>,
+  getItems: (itemsQuery, AddressSet.t) => promise<itemsAnswer>,
   getBlockHashes: array<int> => promise<blockHashesAnswer>,
   onReorg: unit => unit,
 }
@@ -88,11 +82,7 @@ external makeAddonSources: (
   array<string>,
 ) => array<addonSource> = "makeChainSources"
 
-let fromAddonSource = (
-  addonSource: addonSource,
-  ~chainId,
-  ~chainBuffer: BufferPage.buffer,
-): Source.t => {
+let fromAddonSource = (addonSource: addonSource, ~chainId): Source.t => {
   name: addonSource.name,
   sourceFor: addonSource.sourceFor,
   chainId,
@@ -129,7 +119,7 @@ let fromAddonSource = (
       knownHeight,
       isHeadFetching,
     }
-    switch await addonSource.getItems(query, addressSet, chainBuffer) {
+    switch await addonSource.getItems(query, addressSet) {
     | Fetched({page, latestFetchedBlockNumber, ?knownHeight, requestStats}) => {
         result: Ok({page, latestFetchedBlockNumber, knownHeight}),
         requestStats,
@@ -146,20 +136,8 @@ let fromAddonSource = (
           },
       )
     : None,
-  createHeightSubscription: ?switch addonSource.heightSubscription->Null.toOption {
-  | Some(HyperSyncSse({url, apiToken})) =>
-    Some(
-      (~clock, ~onHeight, ~onStatus) =>
-        HyperSyncSSE.subscribe(~clock, ~hyperSyncUrl=url, ~apiToken, ~onHeight, ~onStatus),
-    )
-  | Some(RpcWs({url})) =>
-    Some(
-      (~clock, ~onHeight, ~onStatus) =>
-        EvmRpcWs.subscribe(~clock, ~wsUrl=url, ~onHeight, ~onStatus),
-    )
-  | None => None
-  },
   onReorg: () => addonSource.onReorg(),
+  native: addonSource->(Utils.magic: addonSource => Source.native),
 }
 
 let fromConfig = (
@@ -170,7 +148,7 @@ let fromConfig = (
 ): array<Source.t> =>
   Core.getAddon().source
   ->makeAddonSources(config, chainBuffer, logger.output.native, logger.boundFieldsJson)
-  ->Array.map(addonSource => addonSource->fromAddonSource(~chainId, ~chainBuffer))
+  ->Array.map(addonSource => addonSource->fromAddonSource(~chainId))
 
 let make = (
   ~chainConfig: Config.chain,

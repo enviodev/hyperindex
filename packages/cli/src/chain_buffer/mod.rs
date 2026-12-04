@@ -355,10 +355,13 @@ pub struct HashedBlocks {
     pub hashes: Vec<String>,
 }
 
+/// Cloning shares the buffer: the fetch loop in Rust and the chain's state in
+/// ReScript read and write the same tables.
 #[napi]
+#[derive(Clone)]
 pub struct ChainBuffer {
     shared: Arc<Shared>,
-    tables: Mutex<Tables>,
+    tables: Arc<Mutex<Tables>>,
 }
 
 pub(crate) fn to_napi(error: anyhow::Error) -> napi::Error {
@@ -504,12 +507,12 @@ impl ChainBuffer {
                 event_block_masks: field_masks_from_js(&config.event_block_masks)?,
                 contract_registers,
             }),
-            tables: Mutex::new(Tables {
+            tables: Arc::new(Mutex::new(Tables {
                 events: Table::new(events),
                 transactions: Table::new(transactions),
                 blocks: Table::new(blocks),
                 decoded: DecodedEvents::default(),
-            }),
+            })),
         })
     }
 

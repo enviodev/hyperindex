@@ -750,27 +750,52 @@ let run = async (
             state->Writing.schedule
             let idle = ref(0)
             let still = ref(0)
-            let events = ref(clock.events)
-            // A write or storage call in flight gets a far longer quiet spell
-            // before it counts as held: a real one on a loaded runner can
+            let events = ref(clock->VirtualClock.activity)
+            // A batch, write or storage call in flight gets a far longer quiet
+            // spell before it counts as held: a real one on a loaded runner can
             // outlast the short one, and returning mid-flight would let the next
             // step read stale rows.
             // A write parked on its retry timer is waiting on this clock, not
             // on the database, so it gets the short spell.
             let quietLimit = () =>
-              (state->IndexerState.writeFiber->Option.isSome &&
-                state->IndexerState.waitingOnDatabase === 0) || storageCallsInFlight.contents > 0
+              state->IndexerState.isProcessing ||
+              state->IndexerState.writeFiber->Option.isSome &&
+                state->IndexerState.waitingOnDatabase === 0 ||
+              storageCallsInFlight.contents > 0
                 ? 500
                 : 50
-            while idle.contents < 5 && still.contents < quietLimit() {
-              idle := if isQuiet() {
+            // Each observation follows a yield, so the one that ends the wait
+            // is read after the last yield: a batch started or Rust work woken
+            // during it keeps the wait going, and the next timer never fires
+            // under it.
+            let busyTurns = ref(0)
+            let settling = ref(true)
+            while settling.contents {
+              await Utils.delay(0)
+              // Rust work on the clock is the indexer still moving, the same as
+              // JavaScript work is.
+              let busy = clock->VirtualClock.isBusy
+              busyTurns := if busy {
+                  busyTurns.contents + 1
+                } else {
+                  0
+                }
+              if busyTurns.contents > 5000 {
+                JsError.throwWithMessage(
+                  `advanceTime: Rust work on the virtual clock never settled. It may wake itself on every poll or hold a busy count it never releases. Busy: ${clock
+                    ->VirtualClock.busyCount
+                    ->Int.toString}.\n${clock->VirtualClock.describe}`,
+                )
+              }
+              idle := if isQuiet() && !busy {
                   idle.contents + 1
                 } else {
                   0
                 }
-              still := (clock.events === events.contents ? still.contents + 1 : 0)
-              events := clock.events
-              await Utils.delay(0)
+              let activity = clock->VirtualClock.activity
+              still := (activity === events.contents && !busy ? still.contents + 1 : 0)
+              events := activity
+              settling := busy || (idle.contents < 5 && still.contents < quietLimit())
             }
           }
           clock->VirtualClock.advance(millis, ~settle)

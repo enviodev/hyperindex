@@ -101,6 +101,11 @@ type t = {
   // Whole-indexer view over every chain's runtime state plus the run-wide flags
   // derived from it. Mutated in place through CrossChainState.
   crossChainState: CrossChainState.t,
+  // The fetch loop, which runs in Rust. Told every change to the run state it
+  // reads (stop, reorg, realtime), and tells what it sets off through
+  // `onFetchEvent`, which IndexerLoop wires when it starts.
+  fetcher: Fetcher.t,
+  onFetchEvent: ref<Fetcher.event => unit>,
   mutable rollbackState: rollbackState,
   indexerStartTime: Date.t,
   // Monotonic peer of indexerStartTime, on the run's clock. Elapsed run time is
@@ -129,10 +134,9 @@ type t = {
   // Set once on any fatal error. Every loop checks it to stop iterating and
   // every launch skips when it's set, so a single failure quiesces the indexer.
   mutable isStopped: bool,
-  // Bumped when in-flight fetch work must be invalidated: on a reorg (responses
-  // requested against pre-reorg state) and on the realtime transition (the
-  // waitForNewBlock waiter is bound to the old, pre-realtime source). A fetch
-  // response or waiter carrying an older epoch than this is discarded.
+  // Bumped on a reorg and on the realtime transition. Batch processing and a
+  // contractRegister run carrying an older epoch than this drop their result.
+  // Fetching keeps an epoch of its own in Rust.
   mutable epoch: int,
   // The loop's one door in from outside it: IndexerLoop owns scheduling and
   // wires this when it starts, so an event the loop can't see for itself can
@@ -192,6 +196,7 @@ let make = (
     )
   }
 
+  let onFetchEvent = ref((_: Fetcher.event) => ())
   {
     config,
     logger,
@@ -222,6 +227,15 @@ let make = (
       ~targetBufferSize,
       ~holdRealtime,
     ),
+    fetcher: Fetcher.make(
+      ~chains=chainStates->Dict.valuesToArray->Array.map(ChainState.fetch),
+      ~targetBufferSize=targetBufferSize->Int.toFloat,
+      ~exitAfterFirstEventBlock,
+      ~isRealtime,
+      ~clock,
+      ~onEvent=event => onFetchEvent.contents(event),
+    ),
+    onFetchEvent,
     indexerStartTime: Date.make(),
     indexerStartTimeRef: clock->Clock.readTimeRef,
     rollbackState: NoRollback,
@@ -347,8 +361,8 @@ let makeFromDbState = (
   state
 }
 
-// A fetch response or new-block waiter is stale once the indexer stopped or the
-// epoch moved on (reorg / realtime transition) since the work was scheduled.
+// Work is stale once the indexer stopped or the epoch moved on (reorg /
+// realtime transition) since it started.
 @inline
 let isStale = (state: t, ~stateId) => state.isStopped || stateId !== state.epoch
 
@@ -383,6 +397,7 @@ let errorExit = (state: t, errHandler) =>
   if !state.isStopped {
     state->settleStalledOnFetch
     state.isStopped = true
+    state.fetcher->Fetcher.stop
     state.onError(errHandler)
   }
 
@@ -393,6 +408,7 @@ let unexpectedErrorMsg = "Indexer has failed with an unexpected error"
 let stop = (state: t) => {
   state->settleStalledOnFetch
   state.isStopped = true
+  state.fetcher->Fetcher.stop
 }
 
 let getChainState = (state: t, ~chainId: ChainId.t): ChainState.t =>
@@ -440,10 +456,11 @@ let prebuildNextBatch = (state: t) =>
 
 let enterReorgThreshold = (state: t) => state.crossChainState->CrossChainState.enterReorgThreshold
 
-// Begin a reorg rollback. Invalidates in-flight fetches and enters the
-// ReorgDetected state as one step, so the epoch bump can never be left out. The
-// caller has already mutated the chain states (restored counters, reset pending
-// queries). isResolvingReorg derives from rollbackState.
+// Begin a reorg rollback, which fetching already paused for as it detected the
+// reorg. Discards batch and contractRegister work started on the state the
+// rollback is about to change, and enters the ReorgDetected state as one step,
+// so the epoch bump can never be left out. The caller has already restored the
+// chain states' counters. isResolvingReorg derives from rollbackState.
 let beginReorg = (state: t, ~chainId, ~blockNumber) => {
   // Settle here, or the rollback that follows would be folded into the stall on
   // the next beginProcessing — time envio_rollback_seconds already counts.
@@ -462,20 +479,18 @@ let foundReorgDepth = (state: t, ~chainId, ~rollbackTargetBlockNumber) =>
 // RollbackReady makes isResolvingReorg false, so processing resumes to apply it.
 let completeRollback = (state: t, ~eventsProcessedDiffByChain) => {
   state.rollbackState = RollbackReady({eventsProcessedDiffByChain: eventsProcessedDiffByChain})
+  state.fetcher->Fetcher.endReorg
 }
 
+// Fetching already resumed when the rollback completed: only that resumes it.
 let clearRollback = (state: t) => state.rollbackState = NoRollback
 
 // Invalidate in-flight fetches/waiters without starting a rollback, eg on the
 // realtime transition where the parked waiter is bound to the pre-realtime source.
-// Drops the pending queries with it, the way the reorg path does: a response
-// carrying the old epoch is discarded before handleQueryResult can retire its
-// query, and a partition that still holds one never asks for another range.
+// Rust drops the pending queries with them, the way the reorg path does.
 let invalidateInflight = (state: t) => {
   state.epoch = state.epoch + 1
-  state.crossChainState
-  ->CrossChainState.chainStates
-  ->Utils.Dict.forEach(ChainState.resetPendingQueries)
+  state.fetcher->Fetcher.invalidateInflight
 }
 
 let applyBatchProgress = (state: t, ~batch: Batch.t) =>
@@ -565,7 +580,6 @@ let eachEntityTable = (
 let effectState = (state: t) => state.effectState
 let storedEffectCaches = (state: t) => state.storedEffectCaches
 let committedFrontier = (state: t) => state.committedFrontier
-let processedFrontier = (state: t) => state.processedFrontier
 
 // The committed id a scope's in-memory rows compare against.
 let committedCheckpointIdFor = (state: t, ~scope) =>
@@ -603,6 +617,12 @@ let markCaughtUpIfSettled = (state: t) =>
 let isReadyToEnterReorgThreshold = (state: t, ~batch) =>
   state.crossChainState->CrossChainState.isReadyToEnterReorgThreshold(~batch)
 
+// IndexerLoop's answer to what the fetch loop sets off.
+let bindFetchEvents = (state: t, onFetchEvent) => state.onFetchEvent := onFetchEvent
+
+// Kicks a fetch tick unless the indexer stopped.
+let scheduleFetch = (state: t) => state.fetcher->Fetcher.scheduleFetch
+
 let bindScheduleProcessing = (state: t, scheduleProcessing) =>
   state.scheduleProcessing = scheduleProcessing
 
@@ -628,7 +648,10 @@ let releaseRealtime = (state: t) => {
   state.scheduleProcessing()
 }
 
-let markReady = (state: t, ~readyAt) => state.crossChainState->CrossChainState.markReady(~readyAt)
+let markReady = (state: t, ~readyAt) => {
+  state.crossChainState->CrossChainState.markReady(~readyAt)
+  state.fetcher->Fetcher.setRealtime(true)
+}
 
 let reportFinished = (state: t) => state.crossChainState->CrossChainState.reportFinished
 

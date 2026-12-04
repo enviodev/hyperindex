@@ -97,7 +97,6 @@ let eachEntityTable: (
 let effectState: t => EffectState.t
 let storedEffectCaches: t => dict<Persistence.effectCacheRecord>
 let committedFrontier: t => Frontier.t
-let processedFrontier: t => Frontier.t
 let committedCheckpointIdFor: (t, ~scope: Internal.chainScope) => Internal.checkpointId
 let processedBatches: t => array<Batch.t>
 let processedBatchesCount: t => int
@@ -116,6 +115,10 @@ let isReadyToEnterReorgThreshold: (t, ~batch: Batch.t) => bool
 let shouldFinalizeIndexes: t => bool
 // Wires the loop's way back in. IndexerLoop calls this as it starts.
 let bindScheduleProcessing: (t, unit => unit) => unit
+// IndexerLoop's answer to what the fetch loop sets off.
+let bindFetchEvents: (t, Fetcher.event => unit) => unit
+// Kicks a fetch tick unless the indexer stopped or a reorg is resolving.
+let scheduleFetch: t => unit
 let isHoldingRealtime: t => bool
 let reportArrivalAtHead: t => unit
 // The supervisor's go-ahead for a process driving part of a split run.

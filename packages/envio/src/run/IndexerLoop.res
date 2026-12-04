@@ -1,7 +1,9 @@
 // The indexer run loop: it owns scheduling and wires the operation modules
-// together. Each operation (ChainFetching, BatchProcessing, Rollback) is handed
-// the schedule* effects it needs to re-enter the loop; this is the only module
-// that knows how they connect. State and its transitions live in IndexerState.
+// together. Each operation (BatchProcessing, Rollback, ContractRegistration) is
+// handed the schedule* effects it needs to re-enter the loop, and the fetch loop,
+// which runs in Rust, says what it sets off through the events handled below;
+// this is the only module that knows how they connect. State and its
+// transitions live in IndexerState.
 
 // Fire-and-forget an async step. Every launchable owns a try/catch that routes
 // failures to errorExit, so there's no rejection to swallow here.
@@ -16,29 +18,7 @@ let launch = (state: IndexerState.t, work: unit => promise<unit>) =>
 // one `let rec` block and threaded into the operations as the only way back in.
 let start = (state: IndexerState.t) => {
   let runtime = HandlerRuntime.make(state)
-
-  // Planning marks queries in flight, so nothing is planned while a reorg is
-  // resolved: a query planned then would never be sent, and the rollback
-  // would find it still in flight. The rollback schedules a fetch once done.
-  let rec scheduleFetch = () =>
-    if !(state->IndexerState.isResolvingReorg) {
-      launch(state, () =>
-        state
-        ->IndexerState.crossChainState
-        ->CrossChainState.checkAndFetch(~dispatchChain=(~chainId, ~action) =>
-          ChainFetching.fetchChain(
-            state,
-            chainId,
-            ~action,
-            ~stateId=state->IndexerState.epoch,
-            ~scheduleFetch,
-            ~scheduleProcessing,
-            ~scheduleRollback,
-            ~scheduleContractRegister,
-          )
-        )
-      )
-    }
+  let rec scheduleFetch = () => state->IndexerState.scheduleFetch
   and scheduleProcessing = () =>
     launch(state, () =>
       BatchProcessing.startProcessing(state, ~runtime, ~scheduleFetch, ~scheduleRollback)
@@ -74,6 +54,47 @@ let start = (state: IndexerState.t) => {
   }
 
   state->IndexerState.bindScheduleProcessing(scheduleProcessing)
+  state->IndexerState.bindFetchEvents(event =>
+    switch event {
+    | ScheduleProcessing => scheduleProcessing()
+    | ScheduleContractRegister({chainId}) => scheduleContractRegister(chainId)
+    | StageMetadata => ChainMetadata.stage(state)
+    | ReorgDetected({chainId, blockNumber, rollback}) =>
+      state->IndexerState.getChainState(~chainId)->ChainState.recordReorgDetected(~blockNumber)
+      if rollback {
+        // Fetching already paused and dropped its in-flight queries. Restore
+        // each events-processed counter: the previous, uncommitted rollback
+        // subtracted from all chains, so undo that before the new rollback
+        // subtracts again.
+        let eventsProcessedDiffByChain = switch state->IndexerState.rollbackState {
+        | RollbackReady({eventsProcessedDiffByChain}) => Some(eventsProcessedDiffByChain)
+        | _ => None
+        }
+        state
+        ->IndexerState.chainStates
+        ->Utils.Dict.forEach(cs =>
+          cs->ChainState.prepareReorg(
+            ~eventsProcessedDiff=switch eventsProcessedDiffByChain {
+            | Some(byChain) =>
+              byChain->ChainId.Dict.dangerouslyGetNonOption((cs->ChainState.chainConfig).id)
+            | None => None
+            },
+          )
+        )
+        state->IndexerState.beginReorg(~chainId, ~blockNumber)
+        // Advances synchronously to FindingReorgDepth, so a concurrent rollback
+        // kick (eg from the processing loop quiescing) collapses into this one.
+        scheduleRollback()
+      }
+    | Failed({message, cause}) =>
+      IndexerState.errorExit(
+        state,
+        JsError.make(cause->Option.getOr(message))
+        ->(Utils.magic: JsError.t => exn)
+        ->ErrorHandling.make(~logger=state->IndexerState.logger, ~msg=message),
+      )
+    }
+  )
 
   scheduleFetch()
   scheduleProcessing()

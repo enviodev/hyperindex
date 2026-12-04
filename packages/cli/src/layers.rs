@@ -2,8 +2,9 @@ use std::path::{Path, PathBuf};
 
 /// Which `crate::` paths files under each directory must not name, so that
 /// imports point down: ecosystem modules, then the address store and the chain
-/// buffer, then the sources. None of them reads the environment: the indexer
-/// reads it where it starts and passes values in as config.
+/// buffer, then the sources, then fetch planning. None of them reads the
+/// environment: the indexer reads it where it starts and passes values in as
+/// config.
 const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
     (
         "ecosystems/",
@@ -11,12 +12,20 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
             "crate::chain_buffer",
             "crate::address_store",
             "crate::sources",
+            "crate::fetching",
             "crate::env",
         ],
     ),
-    ("chain_buffer/", &["crate::sources", "crate::env"]),
-    ("address_store/", &["crate::sources", "crate::env"]),
-    ("sources/", &["crate::env"]),
+    (
+        "chain_buffer/",
+        &["crate::sources", "crate::fetching", "crate::env"],
+    ),
+    (
+        "address_store/",
+        &["crate::sources", "crate::fetching", "crate::env"],
+    ),
+    ("sources/", &["crate::fetching", "crate::env"]),
+    ("fetching/", &["crate::env"]),
 ];
 
 fn rust_files_under(directory: &Path) -> Vec<PathBuf> {

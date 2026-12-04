@@ -1012,27 +1012,3 @@ describe("RpcSource - builds partition log selections end to end", () => {
     )).toEqual((expectedFilters, 0, 100))
   })
 })
-
-describe("RpcSource - height subscription", () => {
-  let makeSource = (~url, ~ws=?, ~pollingInterval=10) =>
-    TestSources.rpc(
-      ~url,
-      ~syncConfig={pollingInterval: pollingInterval},
-      ~ws?,
-      ~maxAddressesPerRequest=IndexerEnv.read().maxPartitionSize,
-      ~chainBuffer=TestChainBuffer.forChain(
-        ~onEventRegistrations=[],
-        ~addressStore=TestAddresses.makeStore(),
-      ),
-    )
-
-  it("Creates a height subscription only when a ws url is configured", t => {
-    t.expect((
-      makeSource(~url="https://rpc.example.test").createHeightSubscription->Option.isSome,
-      makeSource(
-        ~url="https://rpc.example.test",
-        ~ws="wss://rpc.example.test/ws",
-      ).createHeightSubscription->Option.isSome,
-    )).toEqual((false, true))
-  })
-})
