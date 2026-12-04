@@ -214,8 +214,8 @@ pub(crate) struct SelectedFields {
 
 /// Whether this provider's `blockTimestamp` on logs can stand in for a header
 /// read. Not every node's can: Arbitrum's own sends 0 on every log. A provider
-/// is trusted once a header read anyway agrees with its logs, and distrusted
-/// for good once one disagrees.
+/// is judged by the first header a page needs that its logs gave a timestamp
+/// for, and distrusted for good once any header disagrees with its logs.
 #[derive(Default)]
 pub(crate) struct LogTimestampTrust(AtomicU8);
 
@@ -492,12 +492,11 @@ pub(crate) async fn page(
         if let Some(number) = first_block_with_log_timestamp(&refs, &unverified) {
             let header =
                 fetch_blocks(client, fetches, block_read, &[number], prefetched_blocks).await?;
-            judge_log_timestamps(
-                &refs,
-                &header,
-                log_timestamps,
-                LogTimestampVerdict::Unverified,
-            )?;
+            if log_timestamps_disagree(&refs, &header) {
+                log_timestamps.distrust();
+            } else {
+                log_timestamps.trust();
+            }
         }
     }
 
@@ -533,7 +532,7 @@ pub(crate) async fn page(
         }
     };
 
-    judge_log_timestamps(&refs, &blocks, log_timestamps, verdict)?;
+    check_trusted_log_timestamps(&refs, &blocks, log_timestamps, verdict)?;
 
     // What the logs themselves observed of each block, which the fetched blocks
     // and the stored chain are then cross-validated against.
@@ -586,47 +585,45 @@ fn first_block_with_log_timestamp(refs: &PageRefs, planned: &[u64]) -> Option<u6
         .min()
 }
 
-/// Compare the logs' timestamps with the headers the page read anyway. The
-/// first agreement trusts the provider. A disagreement distrusts it, and fails
-/// a page that took timestamps from its logs, so that the retry reads headers;
-/// as does a disagreement another page saw while this one was in flight.
-fn judge_log_timestamps(
+/// Whether a header disagrees with the timestamp its block's logs agreed on.
+fn log_timestamps_disagree(refs: &PageRefs, headers: &[Block]) -> bool {
+    headers.iter().any(|header| {
+        let logs = header
+            .number
+            .and_then(|number| refs.blocks.get(&number))
+            .map(|block| block.log_timestamp);
+        match (logs, header.timestamp.as_ref()) {
+            (Some(LogTimestamp::Agreed(from_logs)), Some(timestamp)) => {
+                *timestamp != from_logs.into()
+            }
+            _ => false,
+        }
+    })
+}
+
+/// A page that took timestamps from its logs fails when a header it read
+/// anyway disagrees with them, so that the retry reads headers; as it does when
+/// another page saw a disagreement while this one was in flight.
+fn check_trusted_log_timestamps(
     refs: &PageRefs,
     headers: &[Block],
     trust: &LogTimestampTrust,
     verdict: LogTimestampVerdict,
 ) -> Result<(), EnrichError> {
-    let mut agreed = false;
-    for header in headers {
-        let (Some(number), Some(timestamp)) = (header.number, header.timestamp.as_ref()) else {
-            continue;
-        };
-        let Some(LogTimestamp::Agreed(from_logs)) =
-            refs.blocks.get(&number).map(|block| block.log_timestamp)
-        else {
-            continue;
-        };
-        if *timestamp != from_logs.into() {
-            trust.distrust();
-            break;
-        }
-        agreed = true;
+    if verdict != LogTimestampVerdict::Trusted {
+        return Ok(());
     }
-    match (verdict, trust.verdict()) {
-        (LogTimestampVerdict::Trusted, LogTimestampVerdict::Distrusted) => {
-            Err(EnrichError::Transient(
-                "The RPC sent block timestamps on its logs that disagree with its block headers, \
-                 so block timestamps are read from the headers from now on. Retrying the block \
-                 range."
-                    .to_string(),
-            ))
-        }
-        _ => {
-            if agreed {
-                trust.trust();
-            }
-            Ok(())
-        }
+    if log_timestamps_disagree(refs, headers) {
+        trust.distrust();
+    }
+    match trust.verdict() {
+        LogTimestampVerdict::Distrusted => Err(EnrichError::Transient(
+            "The RPC sent block timestamps on its logs that disagree with its block headers, \
+             so block timestamps are read from the headers from now on. Retrying the block \
+             range."
+                .to_string(),
+        )),
+        _ => Ok(()),
     }
 }
 
