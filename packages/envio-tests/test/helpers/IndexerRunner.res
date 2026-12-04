@@ -764,12 +764,14 @@ let run = async (
               storageCallsInFlight.contents > 0
                 ? 500
                 : 50
-            // Never returns with Rust work runnable, read after the last yield
-            // too: the next timer would fire under it.
+            // Each observation follows a yield, so the one that ends the wait
+            // is read after the last yield: a batch started or Rust work woken
+            // during it keeps the wait going, and the next timer never fires
+            // under it.
             let busyTurns = ref(0)
-            while (
-              (idle.contents < 5 && still.contents < quietLimit()) || clock->VirtualClock.isBusy
-            ) {
+            let settling = ref(true)
+            while settling.contents {
+              await Utils.delay(0)
               // Rust work on the clock is the indexer still moving, the same as
               // JavaScript work is.
               let busy = clock->VirtualClock.isBusy
@@ -793,7 +795,7 @@ let run = async (
               let activity = clock->VirtualClock.activity
               still := (activity === events.contents && !busy ? still.contents + 1 : 0)
               events := activity
-              await Utils.delay(0)
+              settling := busy || (idle.contents < 5 && still.contents < quietLimit())
             }
           }
           clock->VirtualClock.advance(millis, ~settle)
