@@ -27,7 +27,7 @@ use tokio::sync::watch;
 use super::stream::{DownReason, StreamSink, StreamStatus};
 use crate::clock::{Clock, Sleep};
 use crate::logger::{BoundLogger, Level};
-use crate::sources::failure::{SourceFailure, MAX_RATE_LIMIT_RESET_MILLIS};
+use crate::sources::failure::SourceFailure;
 use crate::sources::request_stats::RequestStat;
 
 /// A height request's answer with the requests it made, which count towards
@@ -160,13 +160,11 @@ enum Stream {
 /// short. A cadence is a choice about how often to ask a working endpoint; a
 /// backoff is the wait a failing endpoint earned, and ending it early is how a
 /// provider in trouble gets asked harder by the very events its trouble
-/// causes. A rate limit's reset is the provider's own word on when to ask
-/// again, so not even the source answering ends it.
+/// causes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SleepKind {
     Cadence,
     Backoff,
-    RateLimited,
 }
 
 /// A timer on the feed's clock. Dropping it cancels it, and takes it off the
@@ -318,13 +316,11 @@ impl State {
     }
 
     /// The source answered, so the wait its failures earned is no longer owed,
-    /// including one already being slept. A rate limit's reset still is.
+    /// including one already being slept.
     fn clear_backoff(&mut self) {
         self.poll_retry = 0;
         if let Poll::Sleeping { kind, .. } = &mut self.poll {
-            if *kind == SleepKind::Backoff {
-                *kind = SleepKind::Cadence;
-            }
+            *kind = SleepKind::Cadence;
         }
     }
 
@@ -593,7 +589,7 @@ impl Feed {
         let sleep = state.next_sleep;
         let label = match kind {
             SleepKind::Cadence => "height poll cadence",
-            SleepKind::Backoff | SleepKind::RateLimited => "height poll backoff",
+            SleepKind::Backoff => "height poll backoff",
         };
         state.poll = Poll::Sleeping {
             kind,
@@ -617,10 +613,9 @@ impl Feed {
 
     /// The wait a poll that did not answer earns, and the line that says why.
     /// It is usually the endpoint whose stream just dropped, so asking again at
-    /// the polling interval would lean on something already in trouble. Never
-    /// shorter than `at_least`, the wait a provider asked for.
-    fn back_off(&self, state: &mut State, what: &str, err: serde_json::Value, at_least: u64) {
-        let retry_interval = self.options.retry.interval(state.poll_retry).max(at_least);
+    /// the polling interval would lean on something already in trouble.
+    fn back_off(&self, state: &mut State, what: &str, err: serde_json::Value) {
+        let retry_interval = self.options.retry.interval(state.poll_retry);
         state.poll_retry += 1;
         self.logger.log(
             Level::TRACE,
@@ -630,12 +625,7 @@ impl Feed {
             ),
             &json!({ "err": err }),
         );
-        let kind = if at_least > 0 {
-            SleepKind::RateLimited
-        } else {
-            SleepKind::Backoff
-        };
-        self.after_poll(state, retry_interval, kind, false);
+        self.after_poll(state, retry_interval, SleepKind::Backoff, false);
     }
 
     fn on_poll_answer(&self, request: u64, outcome: Result<HeightOutcome, String>) {
@@ -676,15 +666,9 @@ impl Feed {
                 }) => {
                     // The request reached the endpoint and is billed either way.
                     state.count_requests(request_stats);
-                    let at_least = match failure {
-                        SourceFailure::RateLimited { reset_ms } => {
-                            u64::from(reset_ms).min(MAX_RATE_LIMIT_RESET_MILLIS)
-                        }
-                        _ => 0,
-                    };
-                    self.back_off(state, "failed", json!(format!("{failure:?}")), at_least);
+                    self.back_off(state, "failed", json!(format!("{failure:?}")));
                 }
-                Err(message) => self.back_off(state, "failed", json!(message), 0),
+                Err(message) => self.back_off(state, "failed", json!(message)),
             }
         });
     }
@@ -697,7 +681,7 @@ impl Feed {
                     "did not answer within {}s",
                     self.options.poll_timeout_millis / 1000
                 );
-                self.back_off(state, &what, serde_json::Value::Null, 0);
+                self.back_off(state, &what, serde_json::Value::Null);
             }
         });
     }
@@ -1183,13 +1167,12 @@ mod tests {
         );
     }
 
-    /// A streaming source that counts what it is asked for, and answers a
-    /// height request only with `failure`, when there is one.
+    /// A streaming source that counts what it is asked for and never answers a
+    /// height request.
     #[derive(Default)]
     struct Counts {
         height_requests: AtomicU64,
         stream_opens: AtomicU64,
-        failure: Option<SourceFailure>,
     }
 
     impl HeightSource for Counts {
@@ -1201,14 +1184,8 @@ mod tests {
             1_000
         }
 
-        fn request_height(&self, _clock: &Arc<dyn Clock>, done: HeightDone) {
+        fn request_height(&self, _clock: &Arc<dyn Clock>, _done: HeightDone) {
             self.height_requests.fetch_add(1, Ordering::SeqCst);
-            if let Some(failure) = &self.failure {
-                done(Ok(HeightOutcome {
-                    result: Err(failure.clone()),
-                    request_stats: Vec::new(),
-                }));
-            }
         }
 
         fn can_stream(&self) -> bool {
@@ -1223,94 +1200,6 @@ mod tests {
             self.stream_opens.fetch_add(1, Ordering::SeqCst);
             None
         }
-    }
-
-    #[test]
-    fn a_rate_limited_height_poll_waits_out_the_reset_the_provider_asked_for() {
-        let clock = VirtualClock::new(1);
-        let feed = Feed::new(
-            Arc::new(Counts {
-                failure: Some(SourceFailure::RateLimited { reset_ms: 30_000 }),
-                ..Counts::default()
-            }),
-            Arc::new(clock.clone()),
-            Logger::make_in_memory().bind(Vec::new()),
-            FeedOptions {
-                retry: RetrySchedule {
-                    initial_millis: 1_000,
-                    backoff_multiplicative: 2,
-                    max_millis: 60_000,
-                },
-                poll_timeout_millis: 60_000,
-            },
-        );
-        let _waiter = feed.on_height_above(0, 1_000, false, Box::new(|_, _| {}));
-        assert!(
-            clock
-                .describe()
-                .contains("height poll backoff due t=30000ms"),
-            "{}",
-            clock.describe()
-        );
-    }
-
-    #[test]
-    fn a_rate_limit_reset_past_five_minutes_waits_five_minutes() {
-        let clock = VirtualClock::new(1);
-        let feed = Feed::new(
-            Arc::new(Counts {
-                failure: Some(SourceFailure::RateLimited {
-                    reset_ms: 4_000_000_000,
-                }),
-                ..Counts::default()
-            }),
-            Arc::new(clock.clone()),
-            Logger::make_in_memory().bind(Vec::new()),
-            FeedOptions {
-                retry: RetrySchedule {
-                    initial_millis: 1_000,
-                    backoff_multiplicative: 2,
-                    max_millis: 60_000,
-                },
-                poll_timeout_millis: 60_000,
-            },
-        );
-        let _waiter = feed.on_height_above(0, 1_000, false, Box::new(|_, _| {}));
-        assert!(
-            clock
-                .describe()
-                .contains("height poll backoff due t=300000ms"),
-            "{}",
-            clock.describe()
-        );
-    }
-
-    #[test]
-    fn a_stream_push_does_not_cut_short_the_reset_a_rate_limit_asked_for() {
-        let source = Arc::new(Counts {
-            failure: Some(SourceFailure::RateLimited { reset_ms: 30_000 }),
-            ..Counts::default()
-        });
-        let feed = Feed::new(
-            source.clone(),
-            Arc::new(VirtualClock::new(1)),
-            Logger::make_in_memory().bind(Vec::new()),
-            FeedOptions {
-                retry: RetrySchedule {
-                    initial_millis: 1_000,
-                    backoff_multiplicative: 2,
-                    max_millis: 60_000,
-                },
-                poll_timeout_millis: 60_000,
-            },
-        );
-        feed.enable_stream();
-        feed.handle_status(None, StreamStatus::Live);
-        // The stream is not proven yet, so the wait polls, and is rate limited.
-        let _waiter = feed.on_height_above(0, 1_000, false, Box::new(|_, _| {}));
-        let before = source.height_requests.load(Ordering::SeqCst);
-        feed.handle_pushed_height(None, 0);
-        assert_eq!(source.height_requests.load(Ordering::SeqCst), before);
     }
 
     /// A feed whose stream proved itself by pushing height 5, with a waiter

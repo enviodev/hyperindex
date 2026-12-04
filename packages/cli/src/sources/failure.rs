@@ -3,10 +3,6 @@
 
 use napi_derive::napi;
 
-/// The longest rate-limit reset honoured, against pathologically large server
-/// values.
-pub(crate) const MAX_RATE_LIMIT_RESET_MILLIS: u64 = 300_000;
-
 /// Crosses napi as `{kind, ...fields}`, which is the runtime shape of the
 /// ReScript `Source.failure` variant, so nothing decodes it.
 #[napi(discriminant = "kind")]

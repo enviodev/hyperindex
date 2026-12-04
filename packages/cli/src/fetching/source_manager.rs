@@ -29,7 +29,7 @@ use crate::clock::{jitter, Clock};
 use crate::js_number::count_to_js;
 use crate::logger::{BoundLogger, Level};
 use crate::sources::data_source::DataSource;
-use crate::sources::failure::{SourceFailure, MAX_RATE_LIMIT_RESET_MILLIS};
+use crate::sources::failure::SourceFailure;
 use crate::sources::heights::feed::{
     Feed, FeedOptions, RequestTotal, RetrySchedule, StreamSample, WaiterHandle,
 };
@@ -662,11 +662,12 @@ impl SourceManager {
     }
 
     /// Shared between execute_query and get_block_hashes: wait out the
-    /// server's suggested reset window, capped. Escalates the log from trace
-    /// to warn after the second consecutive retry so the indexer doesn't go
+    /// server's suggested reset window. Capped at 5 minutes against
+    /// pathologically large server values. Escalates the log from trace to
+    /// warn after the second consecutive retry so the indexer doesn't go
     /// silent under chronic throttling.
     async fn wait_for_rate_limit_reset(&self, reset_ms: u64, retry: u32, logger: &BoundLogger) {
-        let wait_ms = reset_ms.min(MAX_RATE_LIMIT_RESET_MILLIS);
+        let wait_ms = reset_ms.min(300_000);
         let level = if retry >= 2 {
             Level::WARN
         } else {
