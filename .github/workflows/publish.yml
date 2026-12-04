@@ -26,9 +26,10 @@ jobs:
     steps:
       - name: Determine npm tag
         id: tag
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          TAG="${{ github.ref_name }}"
-          VERSION=$(echo "$TAG" | sed 's/^v//')
+          VERSION="${TAG#v}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
           # Valid semver or semver with -alpha/-rc prerelease → next
@@ -70,13 +71,13 @@ jobs:
         pkg: [envio-linux-x64, envio-linux-x64-musl, envio-linux-arm64, envio-darwin-x64, envio-darwin-arm64]
     steps:
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
           registry-url: "https://registry.npmjs.org"
 
       - name: Download platform package
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-pkg-${{ matrix.pkg }}
           path: ./pkg
@@ -105,13 +106,13 @@ jobs:
     needs: [prepare, publish-platform-packages]
     steps:
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
           registry-url: "https://registry.npmjs.org"
 
       - name: Download envio base package from Build & Verify
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-pkg-envio
           path: ./pkg
