@@ -2,8 +2,10 @@
 //! literal per column, for an insert that unnests them.
 
 use anyhow::{bail, Context, Result};
+use bytes::BytesMut;
 use serde_json::Value;
 use std::fmt::Write;
+use tokio_postgres::types::{to_sql_checked, Format, IsNull, ToSql, Type};
 
 use super::param::Param;
 use crate::storage::columnar::{Column, ColumnKind};
@@ -40,16 +42,25 @@ pub(crate) enum Source<'a> {
     Repeated(&'a str),
 }
 
-fn push_escaped(into: &mut String, text: &str) {
-    for character in text.chars() {
-        if character == '"' || character == '\\' {
-            into.push('\\');
+/// Text as it reads inside a quoted array element, where only the quote and
+/// the backslash mean anything. A NUL byte is left out: Postgres takes none in
+/// a text-format value, and one arrives whenever a contract's bytes are read as
+/// text.
+fn push_escaped(into: &mut BytesMut, text: &[u8]) {
+    let mut start = 0;
+    for (index, &byte) in text.iter().enumerate() {
+        if matches!(byte, b'"' | b'\\' | 0) {
+            into.extend_from_slice(&text[start..index]);
+            if byte != 0 {
+                into.extend_from_slice(&[b'\\', byte]);
+            }
+            start = index + 1;
         }
-        into.push(character);
     }
+    into.extend_from_slice(&text[start..]);
 }
 
-fn push_hex(into: &mut String, bytes: impl IntoIterator<Item = u8>) {
+fn push_hex(into: &mut BytesMut, bytes: impl IntoIterator<Item = u8>) {
     for byte in bytes {
         let _ = write!(into, "{byte:02x}");
     }
@@ -59,18 +70,18 @@ fn push_hex(into: &mut String, bytes: impl IntoIterator<Item = u8>) {
 /// the quote and the backslash mean anything, so nothing here has to know what
 /// the element type treats as special. A sub-list is written unquoted, which is
 /// how Postgres spells a further dimension.
-fn list_literal(into: &mut String, list: &[Value], element: Encoding) -> Result<()> {
-    into.push('{');
+fn list_literal(into: &mut BytesMut, list: &[Value], element: Encoding) -> Result<()> {
+    into.extend_from_slice(b"{");
     for (index, item) in list.iter().enumerate() {
         if index > 0 {
-            into.push(',');
+            into.extend_from_slice(b",");
         }
         match item {
-            Value::Null => into.push_str("NULL"),
+            Value::Null => into.extend_from_slice(b"NULL"),
             Value::Array(bytes)
                 if element == Encoding::Bytes && bytes.iter().all(Value::is_number) =>
             {
-                into.push_str("\"\\\\x");
+                into.extend_from_slice(b"\"\\\\x");
                 push_hex(
                     into,
                     bytes
@@ -82,10 +93,10 @@ fn list_literal(into: &mut String, list: &[Value], element: Encoding) -> Result<
                         })
                         .collect::<Result<Vec<u8>>>()?,
                 );
-                into.push('"');
+                into.extend_from_slice(b"\"");
             }
             Value::Array(items) => list_literal(into, items, element)?,
-            Value::Bool(flag) => into.push_str(if *flag { "\"t\"" } else { "\"f\"" }),
+            Value::Bool(flag) => into.extend_from_slice(if *flag { b"\"t\"" } else { b"\"f\"" }),
             Value::Number(number) if element == Encoding::Date => {
                 let ms = number
                     .as_i64()
@@ -96,14 +107,14 @@ fn list_literal(into: &mut String, list: &[Value], element: Encoding) -> Result<
                 let _ = write!(into, "\"{number}\"");
             }
             Value::String(text) => {
-                into.push('"');
-                push_escaped(into, text);
-                into.push('"');
+                into.extend_from_slice(b"\"");
+                push_escaped(into, text.as_bytes());
+                into.extend_from_slice(b"\"");
             }
             Value::Object(_) => bail!("a list element can't be an object"),
         }
     }
-    into.push('}');
+    into.extend_from_slice(b"}");
     Ok(())
 }
 
@@ -118,13 +129,15 @@ fn list_literal(into: &mut String, list: &[Value], element: Encoding) -> Result<
     reason = "a JavaScript Date holds whole milliseconds within ±8.64e15, and staging refuses an \
               Invalid Date's NaN before the write"
 )]
-fn write_cell(into: &mut String, column: &Column, render: Render, row: usize) -> Result<()> {
+fn write_cell(into: &mut BytesMut, column: &Column, render: Render, row: usize) -> Result<()> {
     match (render, column.kind()) {
-        (Render::Date, ColumnKind::F64) => into.push_str(&iso_millis(column.f64_at(row) as i64)),
+        (Render::Date, ColumnKind::F64) => {
+            into.extend_from_slice(iso_millis(column.f64_at(row) as i64).as_bytes())
+        }
         (Render::List(element), ColumnKind::Text) => {
             let list: Vec<Value> = serde_json::from_slice(column.bytes_at(row))
                 .context("a list's value is not a JSON array")?;
-            let mut literal = String::new();
+            let mut literal = BytesMut::new();
             list_literal(&mut literal, &list, element)?;
             push_escaped(into, &literal);
         }
@@ -137,11 +150,11 @@ fn write_cell(into: &mut String, column: &Column, render: Render, row: usize) ->
         (_, ColumnKind::I64) => {
             let _ = write!(into, "{}", column.i64_at(row));
         }
-        (_, ColumnKind::Text) => push_escaped(into, column.str_at(row)?),
+        (_, ColumnKind::Text) => push_escaped(into, column.str_at(row)?.as_bytes()),
         // `\x` then the bytes in hex, with the backslash escaped because the
         // element is inside quotes.
         (_, ColumnKind::Bytes) => {
-            into.push_str("\\\\x");
+            into.extend_from_slice(b"\\\\x");
             push_hex(into, column.bytes_at(row).iter().copied());
         }
         (_, ColumnKind::List) => bail!("a list column has no single value to render"),
@@ -149,42 +162,124 @@ fn write_cell(into: &mut String, column: &Column, render: Render, row: usize) ->
     Ok(())
 }
 
-/// The parameters for an insert that unnests one array per column, taking the
-/// `rows` of the staged columns in that order.
+/// One column's values over `rows`, as the array literal an insert unnests.
 ///
-/// Each column becomes one array literal, built in a single pass: a cell is
-/// written where it will be read from rather than rendered to a string of its
-/// own first, which for a batch is one allocation instead of one per cell.
+/// Rendered as the statement is bound, straight into the message that carries
+/// it: a column is never held as a literal of its own beside that message.
+pub(crate) struct UnnestArray<'a> {
+    pub source: &'a Source<'a>,
+    pub rows: &'a [usize],
+}
+
+impl UnnestArray<'_> {
+    fn render(&self, into: &mut BytesMut) -> Result<()> {
+        into.extend_from_slice(b"{");
+        for (index, &row) in self.rows.iter().enumerate() {
+            if index > 0 {
+                into.extend_from_slice(b",");
+            }
+            match self.source {
+                Source::Repeated(value) => {
+                    into.extend_from_slice(b"\"");
+                    push_escaped(into, value.as_bytes());
+                    into.extend_from_slice(b"\"");
+                }
+                // Quoted, it would be the four-character string instead
+                // of the absence of a value.
+                Source::Staged { column, .. } if column.is_null(row) => {
+                    into.extend_from_slice(b"NULL")
+                }
+                Source::Staged { column, render } => {
+                    into.extend_from_slice(b"\"");
+                    write_cell(into, column, *render, row)?;
+                    into.extend_from_slice(b"\"");
+                }
+            }
+        }
+        into.extend_from_slice(b"}");
+        Ok(())
+    }
+}
+
+impl std::fmt::Debug for UnnestArray<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "an array of {} rows", self.rows.len())
+    }
+}
+
+/// Text format, typed by the statement's own cast, as [`Param`] is.
+impl ToSql for UnnestArray<'_> {
+    fn to_sql(
+        &self,
+        _ty: &Type,
+        out: &mut BytesMut,
+    ) -> Result<IsNull, Box<dyn std::error::Error + Sync + Send>> {
+        self.render(out)?;
+        Ok(IsNull::No)
+    }
+
+    fn accepts(_ty: &Type) -> bool {
+        true
+    }
+
+    fn encode_format(&self, _ty: &Type) -> Format {
+        Format::Text
+    }
+
+    to_sql_checked!();
+}
+
+/// About what one row adds to its statement's message: each cell's bytes and
+/// its quotes, without the escapes, which JSON text has few of.
+fn row_bytes(sources: &[Source], row: usize) -> usize {
+    sources
+        .iter()
+        .map(|source| {
+            3 + match source {
+                Source::Repeated(value) => value.len(),
+                Source::Staged { column, .. } => match column.kind() {
+                    ColumnKind::Text | ColumnKind::List => column.bytes_at(row).len(),
+                    ColumnKind::Bytes => 4 + 2 * column.bytes_at(row).len(),
+                    // The longest a number or an ISO instant renders to.
+                    ColumnKind::F64 | ColumnKind::U64 | ColumnKind::I64 => 24,
+                },
+            }
+        })
+        .sum()
+}
+
+/// `rows` in runs whose statements carry about `budget` bytes each, in order.
+/// Each run holds at least one row, however large.
+///
+/// The statement is encoded whole before it is sent, and each copy of it the
+/// client keeps (the bind message, the connection's write buffer) is as large
+/// as the largest statement it has sent: splitting is what bounds them.
+pub(crate) fn runs<'r>(sources: &[Source], rows: &'r [usize], budget: usize) -> Vec<&'r [usize]> {
+    let mut runs = Vec::new();
+    let (mut start, mut bytes) = (0, 0);
+    for (index, &row) in rows.iter().enumerate() {
+        let size = row_bytes(sources, row);
+        if index > start && bytes + size > budget {
+            runs.push(&rows[start..index]);
+            (start, bytes) = (index, 0);
+        }
+        bytes += size;
+    }
+    if start < rows.len() {
+        runs.push(&rows[start..]);
+    }
+    runs
+}
+
+/// The parameters for an insert that unnests one array per column, taking the
+/// `rows` of the staged columns in that order, as text.
 pub(crate) fn unnest_params(sources: &[Source], rows: &[usize]) -> Result<Vec<Param>> {
     sources
         .iter()
         .map(|source| {
-            let mut literal = String::with_capacity(rows.len() * 24 + 2);
-            literal.push('{');
-            for (index, &row) in rows.iter().enumerate() {
-                if index > 0 {
-                    literal.push(',');
-                }
-                match source {
-                    Source::Repeated(value) => {
-                        literal.push('"');
-                        push_escaped(&mut literal, value);
-                        literal.push('"');
-                    }
-                    // Quoted, it would be the four-character string instead
-                    // of the absence of a value.
-                    Source::Staged { column, .. } if column.is_null(row) => {
-                        literal.push_str("NULL")
-                    }
-                    Source::Staged { column, render } => {
-                        literal.push('"');
-                        write_cell(&mut literal, column, *render, row)?;
-                        literal.push('"');
-                    }
-                }
-            }
-            literal.push('}');
-            Ok(Param::Text(literal))
+            let mut literal = BytesMut::new();
+            UnnestArray { source, rows }.render(&mut literal)?;
+            Ok(Param::Text(String::from_utf8(Vec::from(literal))?))
         })
         .collect()
 }
@@ -259,6 +354,23 @@ mod tests {
                 Param::Text("{\"c\",\"a\"}".to_string()),
                 Param::Text("{\"SET\",\"SET\"}".to_string()),
             ]
+        );
+    }
+
+    /// A row past the budget still goes, alone, rather than being dropped or
+    /// holding up the rows after it.
+    #[test]
+    fn rows_split_into_runs_of_about_the_budget_and_none_is_empty() {
+        let (short, long) = ("x".repeat(10), "y".repeat(100));
+        let arena = text_column(&[Some(&long), Some(&short), Some("z"), Some("w")]);
+        let sources = [Source::Staged {
+            column: &arena.columns()[0],
+            render: Render::Plain,
+        }];
+        let rows = [0, 1, 2, 3];
+        assert_eq!(
+            runs(&sources, &rows, 20),
+            vec![&rows[0..1], &rows[1..3], &rows[3..4]]
         );
     }
 
