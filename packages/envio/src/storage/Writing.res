@@ -345,13 +345,23 @@ let rec awaitCapacityLoop = async (state: IndexerState.t) => {
 // Only the over-limit path is a real stall. Timing every call would charge each
 // batch the microtask hop of awaiting an already-resolved promise, which reads
 // as storage backpressure that isn't there.
-let awaitCapacity = async (state: IndexerState.t) =>
+// EXPERIMENT: with committed entities kept in Rust (ENVIO_EXPERIMENT_ENTITY_CACHE),
+// the store keeps only what isn't written yet.
+%%private(
+  let entityCacheExperiment: bool = %raw(`process.env.ENVIO_EXPERIMENT_ENTITY_CACHE === "1"`)
+)
+
+let awaitCapacity = async (state: IndexerState.t) => {
+  if entityCacheExperiment {
+    state->dropCommitted(~keepLoadedFromDb=false)
+  }
   if state->isAtChangesLimit {
     let clock = state->IndexerState.clock
     let timeRef = clock->Clock.readTimeRef
     await state->awaitCapacityLoop
     state->IndexerState.recordStalledOnStorageWrite(~seconds=clock->Clock.secondsSince(timeRef))
   }
+}
 
 // Awaits until everything processed is persisted. On a failed write we stop
 // draining (onError already surfaced it) rather than throw.

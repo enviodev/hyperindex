@@ -13,6 +13,7 @@ use tokio_postgres::Row;
 
 use super::client::{PgClient, Transaction};
 use super::ddl::{create_partition_query, create_table_query, ColumnSpec, TableSpec};
+use super::entity_cache::{self, RowKey};
 use super::error::{is_connection_lost, sql_state, was_never_sent};
 use super::history::{History, CHANGE_TYPE};
 use super::index_definition::{IndexColumn, IndexDefinition, BTREE};
@@ -26,13 +27,15 @@ use super::rows::{decode_rows, into_result};
 use super::schema_indexes;
 use super::select;
 use super::write::{self, Render, Source, UnnestArray};
-use crate::entity_filter::Condition;
+use crate::entity_filter::{Condition, Operator, ValueKind};
 use crate::js_number::count_to_js;
 use crate::storage::changes::ChangeSet;
 use crate::storage::columnar::{Arena, Column, ColumnKind};
 use crate::storage::effect_cache::{CacheFile, EffectCache, StoredCache};
 use crate::storage::rows::{self, ResultSet};
+use crate::storage::rows::{lay_out, Cell, ColumnRead, ReadKind};
 use crate::storage::schema::Direction;
+use crate::storage::schema::Encoding;
 use crate::storage::schema::FieldType;
 use crate::storage::schema::{
     self, effect_cache_fields, raw_event_fields, raw_events_key, Entity, Field, Schema,
@@ -298,6 +301,9 @@ pub(crate) struct Storage {
     raw_events: Table,
     /// An effect's cache is written and read before anything else names it.
     caches: Mutex<HashMap<String, Arc<Table>>>,
+    /// EXPERIMENT: committed entity rows, when `ENVIO_EXPERIMENT_ENTITY_CACHE`
+    /// turns it on.
+    entity_cache: Option<entity_cache::EntityCache>,
 }
 
 /// The failure worth reporting out of a transaction's: the first one that is
@@ -358,6 +364,7 @@ impl Storage {
         schema: Arc<Schema>,
         report: Report,
     ) -> Result<Self> {
+        let settings_isolated = settings.isolated;
         let entities = schema
             .entities
             .iter()
@@ -380,6 +387,9 @@ impl Storage {
             entities,
             raw_events: Table::raw_events(),
             caches: Mutex::new(HashMap::new()),
+            entity_cache: (std::env::var("ENVIO_EXPERIMENT_ENTITY_CACHE").as_deref() == Ok("1")
+                && !settings_isolated)
+                .then(entity_cache::EntityCache::default),
         })
     }
 
@@ -1032,9 +1042,145 @@ impl Storage {
         table_name: &str,
         conditions: Vec<Condition>,
     ) -> Result<ResultSet> {
+        let cached = self.entity_cache.as_ref().and_then(|cache| {
+            let entity = self
+                .schema
+                .entities
+                .iter()
+                .find(|entity| entity.postgres && entity.name == table_name)?;
+            Some((cache, entity, by_ids(entity, &conditions)?))
+        });
+        let Some((cache, entity, request)) = cached else {
+            let (sql, params) = select::load_query(self.schema(), table_name, conditions)?;
+            let (rows, columns) = self.client.query(&sql, &params).await?;
+            return into_result(&rows, &columns);
+        };
+        let lookup = cache.lookup(table_name, &request.keys);
+        let mut cells: Vec<Cell<'static>> = lookup.found.into_iter().flatten().collect();
+        let columns = match (lookup.columns, lookup.missing.is_empty()) {
+            (Some(columns), true) => columns,
+            (_, _) => {
+                let missing = lookup
+                    .missing
+                    .iter()
+                    .filter_map(|key| request.values.get(key).cloned())
+                    .collect::<Vec<_>>();
+                let mut query = conditions.clone();
+                query[request.id_condition].values = missing;
+                let (sql, params) = select::load_query(self.schema(), table_name, query)?;
+                let (rows, columns) = self.client.query(&sql, &params).await?;
+                let decoded = decode_rows(&rows, &columns)?;
+                let width = decoded.columns.len();
+                let id_column = column_index(&decoded.columns, &request.id_column);
+                let chain_column = request
+                    .chain_column
+                    .as_deref()
+                    .and_then(|name| column_index(&decoded.columns, name));
+                let mut loaded = Vec::new();
+                let mut returned = std::collections::HashSet::new();
+                for row in decoded.cells.chunks(width.max(1)) {
+                    let owned_row = row.iter().map(entity_cache::owned).collect::<Vec<_>>();
+                    if let Some(key) = id_column.and_then(|id| {
+                        Some((
+                            chain_column.and_then(|chain| entity_cache::cell_key(&row[chain])),
+                            entity_cache::cell_key(&row[id])?,
+                        ))
+                    }) {
+                        returned.insert(key.clone());
+                        loaded.push((key, owned_row.clone()));
+                    }
+                    cells.extend(owned_row);
+                }
+                let absent = lookup
+                    .missing
+                    .into_iter()
+                    .filter(|key| !returned.contains(key))
+                    .collect();
+                if id_column.is_some() && (entity.chain_id.is_none() || chain_column.is_some()) {
+                    cache.fill(
+                        table_name,
+                        &decoded.columns,
+                        lookup.generation,
+                        loaded,
+                        absent,
+                    );
+                }
+                decoded.columns
+            }
+        };
+        if std::env::var("ENVIO_EXPERIMENT_ENTITY_CACHE_VERIFY").as_deref() == Ok("1") {
+            self.verify_cached(table_name, conditions, &cells, &columns)
+                .await?;
+        }
+        lay_out(&cells, columns)
+    }
+
+    /// EXPERIMENT: answers the same load from Postgres and counts every row the
+    /// cache answered differently.
+    async fn verify_cached(
+        &self,
+        table_name: &str,
+        conditions: Vec<Condition>,
+        cells: &[Cell<'static>],
+        columns: &[ColumnRead],
+    ) -> Result<()> {
         let (sql, params) = select::load_query(self.schema(), table_name, conditions)?;
-        let (rows, columns) = self.client.query(&sql, &params).await?;
-        into_result(&rows, &columns)
+        let (rows, db_columns) = self.client.query(&sql, &params).await?;
+        let decoded = decode_rows(&rows, &db_columns)?;
+        let width = columns.len().max(1);
+        let sorted = |cells: &[Cell<'_>]| {
+            let mut rows = cells
+                .chunks(width)
+                .map(|row| format!("{row:?}"))
+                .collect::<Vec<_>>();
+            rows.sort();
+            rows
+        };
+        let (cached, stored) = (sorted(cells), sorted(&decoded.cells));
+        if cached != stored || decoded.columns != columns {
+            let total = entity_cache::MISMATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if total < 5 {
+                eprintln!(
+                    "ENTITY CACHE MISMATCH on {table_name}:\n  cached: {cached:?}\n  stored: {stored:?}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// EXPERIMENT: what a commit made of the rows the cache keeps.
+    fn cache_committed(&self, batch: &Batch) {
+        let Some(cache) = &self.entity_cache else {
+            return;
+        };
+        if batch.rollback.is_some() {
+            cache.clear();
+            return;
+        }
+        for changes in &batch.changes {
+            if !changes.entity.postgres {
+                continue;
+            }
+            let Some(columns) = cache.columns(&changes.entity.name) else {
+                continue;
+            };
+            if let Some(rows) =
+                committed_rows(changes, &columns, batch.diff_checkpoint(changes.chain_id))
+            {
+                cache.commit(&changes.entity.name, rows);
+            }
+        }
+        if let Ok(path) = std::env::var("ENVIO_EXPERIMENT_ENTITY_CACHE_STATS") {
+            let _ = std::fs::write(
+                path,
+                format!(
+                    "hits={} misses={} mismatches={}\n",
+                    entity_cache::HITS.load(std::sync::atomic::Ordering::Relaxed),
+                    entity_cache::MISSES.load(std::sync::atomic::Ordering::Relaxed),
+                    entity_cache::MISMATCHES.load(std::sync::atomic::Ordering::Relaxed),
+                ),
+            );
+        }
     }
 
     pub(crate) async fn reset(&self) -> Result<()> {
@@ -1095,6 +1241,9 @@ impl Storage {
             match outcome {
                 Ok(()) => {
                     let committed = transaction.commit().await;
+                    if committed.is_ok() {
+                        self.cache_committed(batch);
+                    }
                     handoff.report_commit(committed.is_ok());
                     committed.map_err(|error| {
                         let never_sent = was_never_sent(&error);
@@ -1494,6 +1643,155 @@ pub(super) fn cell<'a, T: tokio_postgres::types::FromSql<'a>>(
         let column = row.columns().get(index).map_or("?", |column| column.name());
         format!("Failed reading the stored \"{column}\" column")
     })
+}
+
+/// EXPERIMENT: a load by ids, as the cache reads it.
+struct ByIds {
+    keys: Vec<RowKey>,
+    /// Each key's value as the filter spelled it, to ask Postgres for the
+    /// misses.
+    values: HashMap<RowKey, Vec<Option<String>>>,
+    id_condition: usize,
+    id_column: String,
+    chain_column: Option<String>,
+}
+
+/// The filter of a load by ids: one `In` on the id column, and the chain for a
+/// per-chain entity. Anything else isn't answered from the cache.
+fn by_ids(entity: &Entity, conditions: &[Condition]) -> Option<ByIds> {
+    let (_, id_field) = entity.id().ok()?;
+    let chain_column = entity
+        .chain_id
+        .as_ref()
+        .map(|chain| chain.pg_column.clone());
+    let mut chain = None;
+    let mut id_condition = None;
+    for (index, condition) in conditions.iter().enumerate() {
+        match condition.operator {
+            Operator::Eq if condition.is_chain_id => {
+                chain = condition.values.first()?.first()?.clone();
+            }
+            Operator::In if condition.column == id_field.pg_column && !condition.is_list => {
+                id_condition = Some(index);
+            }
+            _ => return None,
+        }
+    }
+    let id_condition = id_condition?;
+    if chain_column.is_some() != chain.is_some() {
+        return None;
+    }
+    let kind = conditions[id_condition].kind;
+    let mut keys = Vec::new();
+    let mut values = HashMap::new();
+    for value in &conditions[id_condition].values {
+        let text = value.first()?.as_deref()?;
+        let id = match kind {
+            ValueKind::Bytes => text.to_ascii_lowercase(),
+            _ => entity_cache::text_key(text),
+        };
+        let key = (chain.clone(), id);
+        if values.insert(key.clone(), value.clone()).is_none() {
+            keys.push(key);
+        }
+    }
+    Some(ByIds {
+        keys,
+        values,
+        id_condition,
+        id_column: id_field.pg_column.clone(),
+        chain_column,
+    })
+}
+
+fn column_index(columns: &[ColumnRead], name: &str) -> Option<usize> {
+    columns.iter().position(|column| column.name == name)
+}
+
+/// EXPERIMENT: the rows a committed change set leaves, as the cells a
+/// `SELECT *` would decode them to; `None` where a column's value can't be
+/// derived from what was staged.
+fn committed_rows(
+    changes: &ChangeSet,
+    columns: &[ColumnRead],
+    diff: Option<i64>,
+) -> Option<Vec<(RowKey, entity_cache::CachedRow)>> {
+    let entity = &changes.entity;
+    let chain = changes.chain_id.map(|chain_id| chain_id.to_string());
+    let chain_column = entity
+        .chain_id
+        .as_ref()
+        .map(|chain| chain.pg_column.as_str());
+    let staged = changes.fields();
+    let (id, id_field) = entity.id().ok()?;
+    let key_of = |row: usize| -> Option<RowKey> {
+        let column = &staged[id];
+        let id = match id_field.encoding() {
+            Encoding::Text | Encoding::Digits => entity_cache::text_key(column.str_at(row).ok()?),
+            Encoding::Number => format!("{}", column.f64_at(row)),
+            Encoding::Bytes => format!("0x{}", entity_cache::hex(column.bytes_at(row))),
+            _ => return None,
+        };
+        Some((chain.clone(), id))
+    };
+    let plan = columns
+        .iter()
+        .map(|column| {
+            if !entity_cache::cacheable(column.kind) {
+                return None;
+            }
+            if Some(column.name.as_str()) == chain_column {
+                return Some(None);
+            }
+            entity
+                .fields
+                .iter()
+                .position(|field| field.pg_column == column.name)
+                .map(Some)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let cell = |field: usize, kind: ReadKind, row: usize| -> Option<Cell<'static>> {
+        let column = &staged[field];
+        if column.is_null(row) {
+            return Some(Cell::Null);
+        }
+        Some(match (entity.fields[field].encoding(), kind) {
+            (Encoding::Number, ReadKind::Float) => Cell::Num(column.f64_at(row)),
+            (Encoding::Number, ReadKind::Text) => {
+                Cell::Str(format!("{}", column.f64_at(row)).into())
+            }
+            (Encoding::Bool, ReadKind::Bool) => Cell::Bool(column.f64_at(row) != 0.0),
+            (Encoding::Date, ReadKind::Timestamp) => Cell::Timestamp(column.f64_at(row)),
+            (Encoding::Text, ReadKind::Text) => {
+                Cell::Str(entity_cache::text_key(column.str_at(row).ok()?).into())
+            }
+            (Encoding::Digits, ReadKind::Text) => {
+                Cell::Str(column.str_at(row).ok()?.to_string().into())
+            }
+            (Encoding::Bytes, ReadKind::Bytes) => Cell::Bytes(column.bytes_at(row).to_vec().into()),
+            _ => return None,
+        })
+    };
+    let projection = changes.project(diff);
+    let mut rows = Vec::with_capacity(projection.sets.len() + projection.deletes.len());
+    for &row in &projection.sets {
+        let cells = plan
+            .iter()
+            .zip(columns)
+            .map(|(field, column)| match field {
+                Some(field) => cell(*field, column.kind, row),
+                None => chain.as_ref().map(|chain| match column.kind {
+                    ReadKind::Float => Cell::Num(chain.parse().unwrap_or_default()),
+                    _ => Cell::Str(chain.clone().into()),
+                }),
+            })
+            .collect::<Option<Vec<_>>>()?;
+        rows.push((key_of(row)?, Some(cells)));
+    }
+    for &row in &projection.deletes {
+        rows.push((key_of(row)?, None));
+    }
+    Some(rows)
 }
 
 fn insert_context(table_name: &str) -> String {

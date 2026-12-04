@@ -1,5 +1,6 @@
 pub(crate) mod client;
 pub(crate) mod ddl;
+pub(crate) mod entity_cache;
 pub(crate) mod error;
 pub(crate) mod history;
 pub(crate) mod index_definition;
