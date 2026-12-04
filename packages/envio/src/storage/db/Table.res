@@ -171,7 +171,13 @@ type table = {
   entityIdToKey: EntityId.t => string,
 }
 
-let stringEntityIdToKey = (Utils.magic: EntityId.t => string)
+// Postgres keeps no NUL in text, so an id holding one is stored without it.
+// Keyed the same way, the id a handler gives finds the row storage returns,
+// and two ids that differ only by NUL bytes are the one entity they are there.
+let stringEntityIdToKey = (id: EntityId.t) => {
+  let id = id->(Utils.magic: EntityId.t => string)
+  id->String.includes("\x00") ? id->String.replaceAll("\x00", "") : id
+}
 // Always a string, never the raw number: a Set tells 7 from "7".
 let numericEntityIdToKey = (String.make: EntityId.t => string)
 // Hex rather than `String`, which decodes a Buffer as UTF-8 and so collides
