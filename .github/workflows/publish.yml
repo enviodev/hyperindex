@@ -8,10 +8,12 @@ on:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+# Every package published here is built in this run, from the tag, with no
+# cache, so nothing another workflow run left behind can reach npm. Only the
+# two publish jobs can mint the npm trusted-publishing token: the build jobs
+# run third-party code (build.rs, the ReScript compiler) and must not get it.
 permissions:
-  actions: read
   contents: read
-  id-token: write
 
 jobs:
   # Determine npm tag from release tag name:
@@ -19,10 +21,12 @@ jobs:
   #   anything else → dev
   prepare:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     outputs:
       npm_tag: ${{ steps.tag.outputs.npm_tag }}
       version: ${{ steps.tag.outputs.version }}
-      build_run_id: ${{ steps.find_build.outputs.run_id }}
     steps:
       - name: Determine npm tag
         id: tag
@@ -40,31 +44,74 @@ jobs:
             echo "Tag: dev"
           fi
 
-      - name: Find successful Build & Verify run for this commit
-        id: find_build
+      # Releases only a commit the tests passed on.
+      - name: Require a successful Build & Verify run for this commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          run_id=$(gh api "repos/${{ github.repository }}/actions/workflows/build_and_verify.yml/runs?head_sha=${{ github.sha }}&status=success&per_page=1" \
+          run_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/build_and_verify.yml/runs?head_sha=${GITHUB_SHA}&status=success&per_page=1" \
             --jq '.workflow_runs[0].id')
           if [ -z "$run_id" ] || [ "$run_id" = "null" ]; then
-            echo "No successful Build & Verify run found for ${{ github.sha }}"
+            echo "No successful Build & Verify run found for ${GITHUB_SHA}"
             exit 1
           fi
-          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
           echo "Found run: $run_id"
 
-  # Build all 4 platform packages with the release version baked into the binary
+  # Build all 5 platform packages with the release version baked into the binary
   build-platforms:
     needs: prepare
+    permissions:
+      contents: read
     uses: ./.github/workflows/build-platforms.yml
     with:
       version: ${{ needs.prepare.outputs.version }}
 
-  # Publish all 4 platform packages to npm
+  # Build the base envio package (ReScript output + package.json) from the tag.
+  build-envio-package:
+    runs-on: ubuntu-latest
+    needs: prepare
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v5
+        with:
+          version: 11
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # Only what the build needs: envio's own dependencies (the ReScript
+      # compiler and the packages it compiles against).
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --filter envio
+
+      - name: Build envio package
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: node packages/build-envio/src/build-artifact.ts --version "$VERSION" --out envio-dist
+
+      - name: Verify envio artifact
+        run: node packages/build-envio/src/verify-artifact.ts envio-dist
+
+      - name: Upload envio npm package artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: npm-pkg-envio
+          path: envio-dist
+
+  # Publish all 5 platform packages to npm
   publish-platform-packages:
     runs-on: ubuntu-latest
     needs: [prepare, build-platforms]
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       matrix:
         pkg: [envio-linux-x64, envio-linux-x64-musl, envio-linux-arm64, envio-darwin-x64, envio-darwin-arm64]
@@ -74,6 +121,7 @@ jobs:
         with:
           node-version: 24
           registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
 
       - name: Download platform package
         uses: actions/download-artifact@v8
@@ -81,60 +129,41 @@ jobs:
           name: npm-pkg-${{ matrix.pkg }}
           path: ./pkg
 
-      - name: Patch version and publish
+      - name: Publish
         working-directory: ./pkg
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           if [ ! -f envio.node ]; then
             echo "ERROR: envio.node not found in platform package"
             exit 1
           fi
-          node -e "
-            const fs = require('fs');
-            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf-8'));
-            pkg.version = process.env.VERSION;
-            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
-          "
-          echo "Publishing $(node -p "require('./package.json').name")@${VERSION}"
+          echo "Publishing $(node -p "require('./package.json').name")@$(node -p "require('./package.json').version")"
           npm publish --access public --tag latest
 
   # Publish the base envio package to npm
   publish-envio-package:
     runs-on: ubuntu-latest
-    needs: [prepare, publish-platform-packages]
+    needs: [prepare, build-envio-package, publish-platform-packages]
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: 24
           registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
 
-      - name: Download envio base package from Build & Verify
+      - name: Download envio package
         uses: actions/download-artifact@v8
         with:
           name: npm-pkg-envio
           path: ./pkg
-          run-id: ${{ needs.prepare.outputs.build_run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Patch version and publish
+      - name: Publish
         working-directory: ./pkg
         env:
-          VERSION: ${{ needs.prepare.outputs.version }}
           NPM_TAG: ${{ needs.prepare.outputs.npm_tag }}
         run: |
-          # Patch version and optionalDependencies versions
-          node -e "
-            const fs = require('fs');
-            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf-8'));
-            pkg.version = process.env.VERSION;
-            if (pkg.optionalDependencies) {
-              for (const dep of Object.keys(pkg.optionalDependencies)) {
-                pkg.optionalDependencies[dep] = process.env.VERSION;
-              }
-            }
-            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
-          "
-          echo "Publishing envio@${VERSION} with tag ${NPM_TAG}"
+          echo "Publishing envio@$(node -p "require('./package.json').version") with tag ${NPM_TAG}"
           npm publish --access public --tag "$NPM_TAG"
