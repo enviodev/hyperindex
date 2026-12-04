@@ -85,6 +85,11 @@ let unresolvable: resolveSelection = (
   ~clientFilteredContracts as _,
 ) => JsError.throwWithMessage("This source answers heights only, not items.")
 
+// `then` with both handlers: a throw from `onFulfilled` rejects the promise it
+// returns instead of reaching `onRejected`.
+@send
+external thenOrCatch: (promise<'a>, 'a => unit, exn => unit) => promise<unit> = "then"
+
 let message = exn =>
   switch exn->Utils.exnMessage {
   | Some(message) => message
@@ -95,23 +100,22 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
   let nativeRef: ref<option<native>> = ref(None)
   let native = () => nativeRef.contents->Option.getUnsafe
   let unsubscribe = ref(None)
+  // Only what the source's promise threw is the call's failure. An answer can
+  // throw too, for a delivery it ran that threw, and that stays an unhandled
+  // rejection rather than a failure of a call already answered.
+  let answerWhenSettled = (promise, ~call, answer) =>
+    promise->thenOrCatch(answer, exn => native()->threw(call, exn->message))->ignore
   let dispatch = (call: call) =>
     switch call {
     | GetHeight({call}) =>
       switch source.getHeight() {
       | promise =>
-        promise
-        ->Promise.thenResolve(({result, requestStats}) =>
+        promise->answerWhenSettled(~call, ({result, requestStats}) =>
           switch result {
           | Ok(height) => native()->answerHeight(call, Some(height), None, requestStats)
           | Error(failure) => native()->answerHeight(call, None, Some(failure), requestStats)
           }
         )
-        ->Promise.catch(exn => {
-          native()->threw(call, exn->message)
-          Promise.resolve()
-        })
-        ->ignore
       | exception exn => native()->threw(call, exn->message)
       }
     | GetItems({call, query, addressSet}) =>
@@ -132,8 +136,7 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
         ~retry=query.retry,
       ) {
       | promise =>
-        promise
-        ->Promise.thenResolve(({result, requestStats}) =>
+        promise->answerWhenSettled(~call, ({result, requestStats}) =>
           switch result {
           | Ok({page, latestFetchedBlockNumber, knownHeight}) =>
             native()->answerItems(
@@ -148,11 +151,6 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
             native()->answerItems(call, None, None, None, Some(failure), requestStats)
           }
         )
-        ->Promise.catch(exn => {
-          native()->threw(call, exn->message)
-          Promise.resolve()
-        })
-        ->ignore
       | exception exn => native()->threw(call, exn->message)
       }
     | GetBlockHashes({call, blockNumbers}) =>
@@ -160,18 +158,12 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
       | Some(getBlockHashes) =>
         switch getBlockHashes(blockNumbers) {
         | promise =>
-          promise
-          ->Promise.thenResolve(({result, requestStats}) =>
+          promise->answerWhenSettled(~call, ({result, requestStats}) =>
             switch result {
             | Ok(page) => native()->answerBlockHashes(call, Some(page), None, requestStats)
             | Error(failure) => native()->answerBlockHashes(call, None, Some(failure), requestStats)
             }
           )
-          ->Promise.catch(exn => {
-            native()->threw(call, exn->message)
-            Promise.resolve()
-          })
-          ->ignore
         | exception exn => native()->threw(call, exn->message)
         }
       | None => native()->threw(call, "The source can't read block hashes")
