@@ -582,7 +582,6 @@ let eachEntityTable = (
 let effectState = (state: t) => state.effectState
 let storedEffectCaches = (state: t) => state.storedEffectCaches
 let committedFrontier = (state: t) => state.committedFrontier
-let processedFrontier = (state: t) => state.processedFrontier
 
 // The committed id a scope's in-memory rows compare against.
 let committedCheckpointIdFor = (state: t, ~scope) =>

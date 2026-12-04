@@ -97,7 +97,6 @@ let eachEntityTable: (
 let effectState: t => EffectState.t
 let storedEffectCaches: t => dict<Persistence.effectCacheRecord>
 let committedFrontier: t => Frontier.t
-let processedFrontier: t => Frontier.t
 let committedCheckpointIdFor: (t, ~scope: Internal.chainScope) => Internal.checkpointId
 let processedBatches: t => array<Batch.t>
 let processedBatchesCount: t => int
