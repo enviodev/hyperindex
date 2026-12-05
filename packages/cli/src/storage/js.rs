@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -359,9 +359,6 @@ pub struct JsStorage {
     /// Batches lent to JavaScript to fill, and then waiting to be written.
     staged: columnar::js::Stages,
     next_handle: AtomicU32,
-    /// EXPERIMENT: what each stage the entity store holds ahead of Postgres
-    /// changed, by entity index, until a write settles it.
-    pending: Mutex<BTreeMap<u32, Vec<(u32, ChangeSet)>>>,
 }
 
 #[napi]
@@ -454,7 +451,6 @@ impl JsStorage {
             results: Mutex::new(HashMap::new()),
             staged: Default::default(),
             next_handle: AtomicU32::new(0),
-            pending: Mutex::new(BTreeMap::new()),
         })
     }
 
@@ -572,7 +568,7 @@ impl JsStorage {
                     .map_err(|error| problems.push(error))
                     .ok()?;
                 ChangeSet::new(entity, input.chain_id, false, rows)
-                    .map(|changes| (input.entity, changes))
+                    .map(|changes| (input.entity as usize, changes))
                     .map_err(|error| problems.push(to_napi(error)))
                     .ok()
             })
@@ -580,27 +576,12 @@ impl JsStorage {
         if let Some(problem) = problems.into_iter().next() {
             return Err(problem);
         }
-        let store = self.inner.postgres.entity_store().ok_or_else(|| {
-            napi::Error::from_reason("The entity store is off, so there is nothing to pend to")
-        })?;
-        let stage = store
-            .pend(
-                change_sets
-                    .iter()
-                    .map(|(entity, changes)| (*entity as usize, changes)),
-            )
-            .map_err(to_napi)?;
-        self.pending.lock().unwrap().insert(stage, change_sets);
-        Ok(stage)
+        self.entity_store()?.pend(change_sets).map_err(to_napi)
     }
 
     /// EXPERIMENT: Postgres holds every stage up to `stage`.
     #[napi]
     pub fn settle_pending(&self, stage: u32) {
-        let mut pending = self.pending.lock().unwrap();
-        let kept = pending.split_off(&(stage + 1));
-        *pending = kept;
-        drop(pending);
         if let Some(store) = self.inner.postgres.entity_store() {
             store.settle(stage);
             if let Ok(path) = std::env::var("ENVIO_EXPERIMENT_ENTITY_STORE_STATS") {
@@ -625,14 +606,10 @@ impl JsStorage {
             .ok()
             .and_then(|bytes| bytes.parse().ok())
             .unwrap_or(256 * 1024 * 1024usize);
-        self.pending
-            .lock()
-            .unwrap()
-            .values()
-            .flatten()
-            .map(|(_, changes)| changes.rows.allocated_bytes())
-            .sum::<usize>()
-            >= budget
+        self.inner
+            .postgres
+            .entity_store()
+            .is_some_and(|store| store.pending_bytes() >= budget)
     }
 
     /// Any statement at all against Postgres, for tests to set a database up
@@ -1087,30 +1064,22 @@ impl JsStorage {
         }
     }
 
+    fn entity_store(&self) -> napi::Result<&postgres::entity_store::EntityStore> {
+        self.inner
+            .postgres
+            .entity_store()
+            .ok_or_else(|| napi::Error::from_reason("The entity store is off"))
+    }
+
     /// EXPERIMENT: one entity's pending changes in one chain scope across the
-    /// stages a write takes, joined in stage order. They stay registered until
-    /// the write settles, so a write that has to run again finds them.
+    /// stages a write takes. The store keeps them until the write settles, so
+    /// a write that has to run again finds them.
     fn pending_change_set(&self, input: PendingChangesInput) -> napi::Result<ChangeSet> {
         let entity = self.entity(input.entity)?;
-        let pending = self.pending.lock().unwrap();
-        let mut parts = Vec::new();
-        for stage in &input.stages {
-            let Some(changes) = pending.get(stage) else {
-                return Err(napi::Error::from_reason(format!(
-                    "The entity store holds no stage {stage} to write"
-                )));
-            };
-            parts.extend(
-                changes
-                    .iter()
-                    .filter(|(index, changes)| {
-                        *index == input.entity && changes.chain_id == input.chain_id
-                    })
-                    .map(|(_, changes)| &changes.rows),
-            );
-        }
-        let rows = Arena::concat(&parts).map_err(to_napi)?;
-        drop(pending);
+        let rows = self
+            .entity_store()?
+            .pending_rows(input.entity as usize, input.chain_id, &input.stages)
+            .map_err(to_napi)?;
         ChangeSet::new(entity, input.chain_id, input.keeps_history, rows).map_err(to_napi)
     }
 

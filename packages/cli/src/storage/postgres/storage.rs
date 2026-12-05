@@ -1068,12 +1068,12 @@ impl Storage {
         };
         let entity = &self.schema.entities[index];
         let Some(keys) = entity_store::keys(entity, &conditions) else {
-            // Rows the store holds ahead of Postgres could match too.
-            store.await_settled(index).await;
-            return self.load_from_postgres(table_name, conditions).await;
+            return self
+                .load_overlaid(store, index, table_name, conditions)
+                .await;
         };
         let answered = match store.answer(index, &keys)? {
-            Answer::Answered(result, described) => Some((result, described)),
+            Answer::Answered(result) => Some(result),
             Answer::Unsupported => None,
             Answer::Missing {
                 missing,
@@ -1086,26 +1086,79 @@ impl Storage {
                 store.fill(entity, index, generation, &keys, &missing, &decoded)?
             }
         };
-        let Some((result, described)) = answered else {
+        let Some(result) = answered else {
             store.await_settled(index).await;
             return self.load_from_postgres(table_name, conditions).await;
         };
-        if let Some(mut kept) = described {
-            let (sql, params) = select::load_query(self.schema(), table_name, conditions)?;
-            let (db_rows, db_columns) = self.client.query(&sql, &params).await?;
-            let decoded = decode_rows(&db_rows, &db_columns)?;
-            let mut stored = EntityStore::describe_decoded(&decoded);
-            stored.sort();
-            kept.sort();
-            if stored != kept || decoded.columns != result.columns {
-                let total =
-                    entity_store::MISMATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if total < 5 {
-                    eprintln!("ENTITY STORE MISMATCH on {table_name}:\n  kept:   {kept:?}\n  stored: {stored:?}");
-                }
+        self.verify_answer(store, index, table_name, conditions, &result)
+            .await?;
+        Ok(result)
+    }
+
+    /// EXPERIMENT: in verify mode, compares what the entity store answered with
+    /// what Postgres answers once it holds every row the store held ahead of
+    /// it. No batch pends while a load runs, so that is the same state.
+    async fn verify_answer(
+        &self,
+        store: &EntityStore,
+        index: usize,
+        table_name: &str,
+        conditions: Vec<Condition>,
+        result: &ResultSet,
+    ) -> Result<()> {
+        if !store.verify {
+            return Ok(());
+        }
+        store.await_settled(index).await;
+        let (sql, params) = select::load_query(self.schema(), table_name, conditions)?;
+        let (db_rows, db_columns) = self.client.query(&sql, &params).await?;
+        let decoded = decode_rows(&db_rows, &db_columns)?;
+        let mut stored = EntityStore::describe_decoded(&decoded);
+        let mut kept = EntityStore::describe_result(result);
+        stored.sort();
+        kept.sort();
+        if stored != kept || decoded.columns != result.columns {
+            let total = entity_store::MISMATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if total < 5 {
+                eprintln!(
+                    "ENTITY STORE MISMATCH on {table_name}:\n  kept:   {kept:?}\n  stored: {stored:?}"
+                );
             }
         }
-        Ok(result)
+        Ok(())
+    }
+
+    /// EXPERIMENT: a filter that isn't by ids, on a table the entity store
+    /// may hold rows of ahead of Postgres. Postgres answers for the rest, and
+    /// the store tests its pending rows. A filter the store can't test waits
+    /// for the write, as does one a write settled under, which is asked again.
+    async fn load_overlaid(
+        &self,
+        store: &EntityStore,
+        index: usize,
+        table_name: &str,
+        conditions: Vec<Condition>,
+    ) -> Result<ResultSet> {
+        let entity = &self.schema.entities[index];
+        for _ in 0..3 {
+            let overlay = match store.overlay(entity, index, &conditions) {
+                None => return self.load_from_postgres(table_name, conditions).await,
+                Some(Err(())) => break,
+                Some(Ok(overlay)) => overlay,
+            };
+            let (sql, params) = select::load_query(self.schema(), table_name, conditions.clone())?;
+            let (rows, columns) = self.client.query(&sql, &params).await?;
+            let decoded = decode_rows(&rows, &columns)?;
+            if let Some(answer) = store.answer_where(index, &overlay, &decoded)? {
+                entity_store::OVERLAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                self.verify_answer(store, index, table_name, conditions, &answer)
+                    .await?;
+                return Ok(answer);
+            }
+        }
+        entity_store::WAITED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        store.await_settled(index).await;
+        self.load_from_postgres(table_name, conditions).await
     }
 
     async fn load_from_postgres(

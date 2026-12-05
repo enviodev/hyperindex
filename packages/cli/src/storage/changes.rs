@@ -32,7 +32,9 @@ pub(crate) struct ChangeSet {
     pub chain_id: Option<i64>,
     /// Whether the scope's chains keep history for this batch.
     pub keeps_history: bool,
-    pub rows: Arena,
+    /// Shared with the entity store, which holds a processed batch's changes
+    /// until the write that takes them settles.
+    pub rows: Arc<Arena>,
     id: usize,
 }
 
@@ -64,8 +66,9 @@ impl ChangeSet {
         entity: Arc<Entity>,
         chain_id: Option<i64>,
         keeps_history: bool,
-        rows: Arena,
+        rows: impl Into<Arc<Arena>>,
     ) -> Result<Self> {
+        let rows = rows.into();
         let (_, kinds) = layout(&entity);
         let staged = rows.columns().iter().map(Column::kind).collect::<Vec<_>>();
         if staged != kinds {

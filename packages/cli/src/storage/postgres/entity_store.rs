@@ -24,17 +24,18 @@
 // is bounded by the checks against `MAX_LEN`, `MAX_OFFSET` and `u32::MAX`.
 #![allow(clippy::cast_possible_truncation)]
 
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 
 use crate::entity_filter::{Condition, Operator, ValueKind};
 use crate::storage::changes::ChangeSet;
-use crate::storage::columnar::{Arena, ColumnSpec};
+use crate::storage::columnar::{Arena, ColumnKind, ColumnSpec};
 use crate::storage::rows::{Cell, ColumnRead, Decoded, ReadKind, ResultSet};
 use crate::storage::schema::{Encoding, Entity};
 
@@ -57,6 +58,10 @@ pub(crate) static MISSES: AtomicU64 = AtomicU64::new(0);
 pub(crate) static MISMATCHES: AtomicU64 = AtomicU64::new(0);
 pub(crate) static EVICTED_VALUES: AtomicU64 = AtomicU64::new(0);
 pub(crate) static FORGOTTEN_TABLES: AtomicU64 = AtomicU64::new(0);
+/// Filters answered from Postgres and the pending rows together.
+pub(crate) static OVERLAID: AtomicU64 = AtomicU64::new(0);
+/// Filters that waited for a write instead.
+pub(crate) static WAITED: AtomicU64 = AtomicU64::new(0);
 
 // A span packs a value's offset in its heap above its length.
 const LEN_BITS: u32 = 24;
@@ -259,6 +264,214 @@ pub(crate) fn keys(entity: &Entity, conditions: &[Condition]) -> Option<Keys> {
     Some(keys)
 }
 
+/// A filter that isn't by ids, as the store tests a pending row against it.
+pub(crate) struct Overlay {
+    filter: Filter,
+    /// What the store stood at when the load asked, which its answer must
+    /// still stand at.
+    settled: u32,
+    generation: u64,
+}
+
+/// Every condition of a filter, each tested on a staged change the way
+/// Postgres tests the row it becomes. A null never matches, as in SQL.
+struct Filter {
+    chain: Option<i64>,
+    tests: Vec<Test>,
+}
+
+struct Test {
+    field: usize,
+    operator: Operator,
+    /// What the field is compared with; any of them for `In`.
+    targets: Targets,
+}
+
+enum Targets {
+    /// Numbers, booleans as 1 or 0, and timestamps as milliseconds.
+    Numbers(Vec<f64>),
+    /// Text without NUL, for equality only: Postgres orders text by collation.
+    Text(Vec<Vec<u8>>),
+    /// A bigint's canonical digits.
+    Digits(Vec<Vec<u8>>),
+    /// Raw bytes, ordered as Postgres orders `bytea`.
+    Bytes(Vec<Vec<u8>>),
+}
+
+impl Filter {
+    /// `None` when a condition is one the store can't test.
+    fn of(entity: &Entity, conditions: &[Condition]) -> Option<Self> {
+        let mut filter = Filter {
+            chain: None,
+            tests: Vec::with_capacity(conditions.len()),
+        };
+        for condition in conditions {
+            if condition.is_list {
+                return None;
+            }
+            // Each value is one element; a null one matches nothing.
+            let spelled = condition
+                .values
+                .iter()
+                .map(|value| match value.as_slice() {
+                    [element] => Some(element.as_deref()),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()?
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>();
+            if condition.operator != Operator::In && condition.values.len() != 1 {
+                return None;
+            }
+            if condition.is_chain_id {
+                if condition.operator != Operator::Eq || filter.chain.is_some() {
+                    return None;
+                }
+                // A null chain matches nothing, which no chain id is.
+                filter.chain = Some(match spelled.first() {
+                    Some(chain) => chain.parse().ok()?,
+                    None => i64::MIN,
+                });
+                continue;
+            }
+            let field = entity
+                .fields
+                .iter()
+                .position(|field| field.pg_column == condition.column)?;
+            let equality = matches!(condition.operator, Operator::Eq | Operator::In);
+            let targets = match (entity.fields[field].encoding(), condition.kind) {
+                (Encoding::Number, ValueKind::Number) => Targets::Numbers(
+                    spelled
+                        .iter()
+                        .map(|text| text.parse().ok())
+                        .collect::<Option<_>>()?,
+                ),
+                (Encoding::Bool, ValueKind::Boolean) => Targets::Numbers(
+                    spelled
+                        .iter()
+                        .map(|text| match *text {
+                            "true" => Some(1.0),
+                            "false" => Some(0.0),
+                            _ => None,
+                        })
+                        .collect::<Option<_>>()?,
+                ),
+                (Encoding::Date, ValueKind::Timestamp) => Targets::Numbers(
+                    spelled
+                        .iter()
+                        .map(|text| {
+                            chrono::DateTime::parse_from_rfc3339(text)
+                                .ok()
+                                .map(|time| time.timestamp_millis() as f64)
+                        })
+                        .collect::<Option<_>>()?,
+                ),
+                (Encoding::Text, ValueKind::Text | ValueKind::Enum) if equality => Targets::Text(
+                    spelled
+                        .iter()
+                        .map(|text| {
+                            let mut stripped = Vec::with_capacity(text.len());
+                            push_text(&mut stripped, text.as_bytes());
+                            stripped
+                        })
+                        .collect(),
+                ),
+                (Encoding::Digits, ValueKind::Number) => Targets::Digits(
+                    spelled
+                        .iter()
+                        .map(|text| is_canonical_integer(text).then(|| text.as_bytes().to_vec()))
+                        .collect::<Option<_>>()?,
+                ),
+                (Encoding::Bytes, ValueKind::Bytes) => Targets::Bytes(
+                    spelled
+                        .iter()
+                        .map(|text| {
+                            let mut bytes = Vec::new();
+                            IdKind::Bytes.push_spelled(&mut bytes, text)?;
+                            Some(bytes)
+                        })
+                        .collect::<Option<_>>()?,
+                ),
+                _ => return None,
+            };
+            filter.tests.push(Test {
+                field,
+                operator: condition.operator,
+                targets,
+            });
+        }
+        Some(filter)
+    }
+
+    fn matches(&self, changes: &ChangeSet, row: usize) -> bool {
+        if self.chain.is_some() && self.chain != changes.chain_id {
+            return false;
+        }
+        self.tests.iter().all(|test| {
+            let staged = &changes.fields()[test.field];
+            if staged.is_null(row) {
+                return false;
+            }
+            let holds = |ordering: std::cmp::Ordering| match test.operator {
+                Operator::Eq | Operator::In => ordering.is_eq(),
+                Operator::Gt => ordering.is_gt(),
+                Operator::Gte => ordering.is_ge(),
+                Operator::Lt => ordering.is_lt(),
+                Operator::Lte => ordering.is_le(),
+            };
+            match &test.targets {
+                Targets::Numbers(targets) => {
+                    let value = staged.f64_at(row);
+                    targets
+                        .iter()
+                        .any(|target| value.partial_cmp(target).is_some_and(holds))
+                }
+                Targets::Text(targets) => {
+                    let value = staged.bytes_at(row);
+                    targets
+                        .iter()
+                        .any(|target| value.iter().filter(|&&byte| byte != 0).eq(target.iter()))
+                }
+                Targets::Digits(targets) => {
+                    let value = staged.bytes_at(row);
+                    targets
+                        .iter()
+                        .any(|target| holds(compare_integers(value, target)))
+                }
+                Targets::Bytes(targets) => {
+                    let value = staged.bytes_at(row);
+                    targets
+                        .iter()
+                        .any(|target| holds(value.cmp(target.as_slice())))
+                }
+            }
+        })
+    }
+}
+
+/// Digits with an optional minus sign and no leading zero, as a bigint
+/// spells itself.
+fn is_canonical_integer(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && (digits == "0" || !digits.starts_with('0'))
+        && text != "-0"
+}
+
+/// Two canonical integers compared by value.
+fn compare_integers(left: &[u8], right: &[u8]) -> std::cmp::Ordering {
+    let (left_negative, right_negative) =
+        (left.first() == Some(&b'-'), right.first() == Some(&b'-'));
+    match (left_negative, right_negative) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        (false, false) => left.len().cmp(&right.len()).then_with(|| left.cmp(right)),
+        (true, true) => right.len().cmp(&left.len()).then_with(|| right.cmp(left)),
+    }
+}
+
 enum Values {
     Words(Vec<u64>),
     Bytes {
@@ -363,6 +576,15 @@ struct Table {
     pinned: Vec<u32>,
     /// Rows a pending stage wrote, released once it settles.
     pinned_rows: Vec<u32>,
+    /// Where a pinned row's values are while its stage is pending: the part
+    /// plus one in the upper 32 bits and the row in the part's changes in the
+    /// lower, or `0`. They are read from the staged changes in place, and kept
+    /// in `values` only once the stage settles, so a pending row is held once.
+    staged: Vec<u64>,
+    /// The stage and its position among the stage's changes of each part the
+    /// table's pinned rows point into, by part id less `parts_base`.
+    parts: VecDeque<(u32, u32)>,
+    parts_base: u32,
     /// The latest stage that wrote the table.
     last_stage: u32,
     slots: Vec<u64>,
@@ -458,6 +680,9 @@ impl Table {
             value_of: Vec::new(),
             pinned: Vec::new(),
             pinned_rows: Vec::new(),
+            staged: Vec::new(),
+            parts: VecDeque::new(),
+            parts_base: 0,
             last_stage: 0,
             slots: vec![0; INITIAL_SLOTS],
             rows: 0,
@@ -524,6 +749,7 @@ impl Table {
         self.used.push(0);
         self.value_of.push(NO_VALUES);
         self.pinned.push(0);
+        self.staged.push(0);
         Some(row)
     }
 
@@ -691,6 +917,8 @@ impl Table {
         self.value_of = Vec::new();
         self.pinned = Vec::new();
         self.pinned_rows = Vec::new();
+        self.staged = Vec::new();
+        self.parts = VecDeque::new();
         self.slots = vec![0; INITIAL_SLOTS];
         self.rows = 0;
         self.generation += 1;
@@ -707,19 +935,28 @@ impl Table {
             + self.value_of.capacity() * 4
             + self.pinned.capacity() * 4
             + self.pinned_rows.capacity() * 4
+            + self.staged.capacity() * 8
+            + self.parts.capacity() * 8
             + self.slots.capacity() * 8
     }
 
-    /// Copies the rows' values into an arena shaped as Postgres would answer.
-    fn gather(&self, rows: &[usize]) -> Result<ResultSet> {
+    /// Copies the rows' values into an arena shaped as Postgres would answer,
+    /// a pending row's from its staged change.
+    fn gather(&self, rows: &[usize], pending: &Pending) -> Result<ResultSet> {
         let specs = self
             .columns
             .iter()
             .map(|column| ColumnSpec::Scalar(column.kind.slot()))
             .collect::<Vec<_>>();
         let mut arena = Arena::new_filled(rows.len(), &specs);
+        let (mut text, mut scratch) = (String::new(), Vec::new());
         for (index, column) in self.values.iter().enumerate() {
             for (out, &row) in rows.iter().enumerate() {
+                if let Some((changes, at)) = self.staged_change(row, pending) {
+                    let value = staged_value(self.plan[index], changes, at, &mut text);
+                    put(&mut arena, index, out, value, &mut scratch);
+                    continue;
+                }
                 let slot = self.value_of[row] as usize;
                 if bit(&column.nulls, slot) {
                     arena.mark_null(index, out);
@@ -740,29 +977,6 @@ impl Table {
         })
     }
 
-    /// Each row as a string to compare with what Postgres returns.
-    fn describe(&self, rows: &[usize]) -> Vec<String> {
-        rows.iter()
-            .map(|&row| {
-                let slot = self.value_of[row] as usize;
-                let mut line = String::new();
-                for column in &self.values {
-                    if bit(&column.nulls, slot) {
-                        line.push_str("null|");
-                        continue;
-                    }
-                    match &column.values {
-                        Values::Words(words) => write!(line, "{}|", words[slot]).unwrap(),
-                        Values::Bytes { heap, spans, .. } => {
-                            write!(line, "{:?}|", &heap[span_range(spans[slot])]).unwrap()
-                        }
-                    }
-                }
-                line
-            })
-            .collect()
-    }
-
     /// The rows the keys name, each once, marked used in `batch`. A key goes
     /// to `missing` when its values have to come from Postgres: an entity whose
     /// values were dropped, or a key the store never saw in a table it doesn't
@@ -772,7 +986,9 @@ impl Table {
         for index in 0..keys.spans.len() {
             match self.find(keys.key(index)) {
                 Some(row) if !bit(&self.present, row) => self.used[row] = batch,
-                Some(row) if self.value_of[row] == NO_VALUES => missing.push(index as u32),
+                Some(row) if self.value_of[row] == NO_VALUES && self.staged[row] == 0 => {
+                    missing.push(index as u32)
+                }
                 Some(row) => {
                     self.used[row] = batch;
                     rows.push(row);
@@ -848,17 +1064,17 @@ impl Table {
         true
     }
 
-    /// What a processed batch left, ahead of its write: each set row written
-    /// from its staged columns, each deleted one marked absent, and both
-    /// pinned to `stage`. `false` when a value can't be kept.
-    fn pend(&mut self, changes: &ChangeSet, stage: u32) -> bool {
+    /// What a processed batch left, ahead of its write: each set row pointed
+    /// at its staged change, each deleted one marked absent, and both pinned
+    /// to `stage`. The changes are the `position`th of the stage's. `false`
+    /// when a key can't be kept.
+    fn pend(&mut self, changes: &ChangeSet, stage: u32, position: u32) -> bool {
         let staged = changes.fields();
         let chain = changes.chain_id;
         let id = &staged[self.id_field];
         let projection = changes.project(None);
         self.last_stage = stage;
         let mut key = Vec::with_capacity(64);
-        let mut text = String::new();
         let id_kind = self.id_kind;
         let key_of = |row: usize, key: &mut Vec<u8>| {
             key.clear();
@@ -880,64 +1096,146 @@ impl Table {
             self.drop_values(stored);
             self.pinned[stored] = stage;
             self.used[stored] = stage;
+            self.staged[stored] = 0;
             self.pinned_rows.push(stored as u32);
         }
+        let part = self.parts_base + self.parts.len() as u32;
+        self.parts.push_back((stage, position));
         for &row in &projection.sets {
             key_of(row, &mut key);
             let Some(stored) = self.find_or_add(&key) else {
                 return false;
             };
             set_bit(&mut self.present, stored, true);
+            // The staged change is the row now; what the store held is stale.
+            self.drop_values(stored);
             self.pinned[stored] = stage;
             self.used[stored] = stage;
+            self.staged[stored] = u64::from(part + 1) << 32 | row as u64;
             self.pinned_rows.push(stored as u32);
-            let slot = self.values_for(stored);
+        }
+        true
+    }
+
+    /// The staged change a pending row's values are read from.
+    fn staged_change<'p>(
+        &self,
+        row: usize,
+        pending: &'p Pending,
+    ) -> Option<(&'p ChangeSet, usize)> {
+        let staged = self.staged[row];
+        if staged == 0 {
+            return None;
+        }
+        let part = (staged >> 32) as u32 - 1;
+        let (stage, position) = self.parts[(part - self.parts_base) as usize];
+        let changes = &pending.get(&stage)?.get(position as usize)?.1;
+        Some((changes, staged as u32 as usize))
+    }
+
+    /// Releases the rows of every stage up to `stage`, which Postgres holds
+    /// now. A table loads read keeps their values, copied out of the staged
+    /// changes; any other keeps only their keys.
+    fn settle(&mut self, stage: u32, pending: &Pending) {
+        let mut text = String::new();
+        let mut still = Vec::new();
+        for row in std::mem::take(&mut self.pinned_rows) {
+            let row = row as usize;
+            if self.pinned[row] > stage {
+                still.push(row as u32);
+                continue;
+            }
+            let staged = self.staged_change(row, pending);
+            self.staged[row] = 0;
+            let Some((changes, at)) = staged else {
+                continue;
+            };
+            if !self.read {
+                continue;
+            }
+            let slot = self.values_for(row);
             for column in 0..self.plan.len() {
-                let value = match self.plan[column] {
-                    Source::Chain { as_text } => {
-                        let Some(chain) = chain else {
-                            return false;
-                        };
-                        if as_text {
-                            text.clear();
-                            write!(text, "{chain}").unwrap();
-                            Value::Bytes(text.as_bytes())
-                        } else {
-                            Value::Word((chain as f64).to_bits())
-                        }
-                    }
-                    Source::Field { field, convert } => {
-                        let staged = &staged[field];
-                        if staged.is_null(row) {
-                            Value::Null
-                        } else {
-                            match convert {
-                                Convert::Word => Value::Word(staged.u64_at(row)),
-                                Convert::Bool => Value::Word(
-                                    if staged.f64_at(row) != 0.0 {
-                                        1f64
-                                    } else {
-                                        0f64
-                                    }
-                                    .to_bits(),
-                                ),
-                                Convert::NumberText => {
-                                    text.clear();
-                                    write!(text, "{}", staged.f64_at(row)).unwrap();
-                                    Value::Bytes(text.as_bytes())
-                                }
-                                Convert::Text => Value::Text(staged.bytes_at(row)),
-                                Convert::Copy => Value::Bytes(staged.bytes_at(row)),
-                            }
-                        }
-                    }
-                };
+                let value = staged_value(self.plan[column], changes, at, &mut text);
                 if !self.set(column, slot, value) {
-                    return false;
+                    // Too large to keep: Postgres answers it from now on.
+                    self.drop_values(row);
+                    break;
                 }
             }
         }
-        true
+        self.pinned_rows = still;
+        while let Some(&(part_stage, _)) = self.parts.front() {
+            if part_stage > stage {
+                break;
+            }
+            self.parts.pop_front();
+            self.parts_base += 1;
+        }
+        self.compact(false);
+    }
+}
+
+/// What the store holds ahead of Postgres: each pending stage's changes, with
+/// the entity each is for.
+type Pending = BTreeMap<u32, Vec<(usize, ChangeSet)>>;
+
+/// A column's value for a staged change, as the table keeps and answers it.
+fn staged_value<'a>(
+    source: Source,
+    changes: &'a ChangeSet,
+    row: usize,
+    text: &'a mut String,
+) -> Value<'a> {
+    match source {
+        Source::Chain { as_text } => {
+            // `ChangeSet::new` refuses a per-chain entity's changes without one.
+            let chain = changes.chain_id.unwrap_or_default();
+            if as_text {
+                text.clear();
+                write!(text, "{chain}").unwrap();
+                Value::Bytes(text.as_bytes())
+            } else {
+                Value::Word((chain as f64).to_bits())
+            }
+        }
+        Source::Field { field, convert } => {
+            let staged = &changes.fields()[field];
+            if staged.is_null(row) {
+                return Value::Null;
+            }
+            match convert {
+                Convert::Word => Value::Word(staged.u64_at(row)),
+                Convert::Bool => Value::Word(
+                    if staged.f64_at(row) != 0.0 {
+                        1f64
+                    } else {
+                        0f64
+                    }
+                    .to_bits(),
+                ),
+                Convert::NumberText => {
+                    text.clear();
+                    write!(text, "{}", staged.f64_at(row)).unwrap();
+                    Value::Bytes(text.as_bytes())
+                }
+                Convert::Text => Value::Text(staged.bytes_at(row)),
+                Convert::Copy => Value::Bytes(staged.bytes_at(row)),
+            }
+        }
+    }
+}
+
+/// Puts a value into an answer's arena, text without NUL as Postgres has it.
+fn put(arena: &mut Arena, column: usize, row: usize, value: Value<'_>, scratch: &mut Vec<u8>) {
+    match value {
+        Value::Null => arena.mark_null(column, row),
+        Value::Word(word) => arena.set_f64(column, row, f64::from_bits(word)),
+        Value::Bytes(bytes) => arena.set_bytes(column, row, bytes),
+        Value::Text(bytes) => {
+            scratch.clear();
+            push_text(scratch, bytes);
+            arena.set_bytes(column, row, scratch);
+        }
     }
 }
 
@@ -950,8 +1248,8 @@ enum Slot {
 
 /// What the store made of a load.
 pub(crate) enum Answer {
-    /// Every key was known: the rows laid out, and in verify mode described.
-    Answered(ResultSet, Option<Vec<String>>),
+    /// Every key was known: the rows laid out.
+    Answered(ResultSet),
     /// The keys at these indices weren't known; ask Postgres for them.
     Missing { missing: Vec<u32>, generation: u64 },
     /// Not a table the store keeps.
@@ -966,6 +1264,8 @@ struct State {
     batch: u32,
     /// Postgres holds every stage up to this one.
     settled: u32,
+    /// The changes of every stage past `settled`.
+    pending: Pending,
     max_bytes: usize,
 }
 
@@ -985,6 +1285,7 @@ impl Default for EntityStore {
                 tables: Vec::new(),
                 batch: PROTECTED_BATCHES,
                 settled: PROTECTED_BATCHES,
+                pending: BTreeMap::new(),
                 max_bytes: std::env::var("ENVIO_EXPERIMENT_ENTITY_STORE_BYTES")
                     .ok()
                     .and_then(|bytes| bytes.parse().ok())
@@ -997,9 +1298,14 @@ impl Default for EntityStore {
 impl EntityStore {
     pub(crate) fn answer(&self, entity: usize, keys: &Keys) -> Result<Answer> {
         let mut state = self.state.lock().unwrap();
-        let batch = state.batch;
-        let settled = state.settled;
-        let table = match state.tables.get_mut(entity) {
+        let State {
+            tables,
+            pending,
+            batch,
+            ..
+        } = &mut *state;
+        let batch = *batch;
+        let table = match tables.get_mut(entity) {
             Some(Slot::Kept(table)) => table,
             Some(Slot::Unsupported) => return Ok(Answer::Unsupported),
             Some(Slot::Unseen) | None => {
@@ -1016,9 +1322,7 @@ impl EntityStore {
         MISSES.fetch_add(missing.len() as u64, Ordering::Relaxed);
         HITS.fetch_add((keys.spans.len() - missing.len()) as u64, Ordering::Relaxed);
         if missing.is_empty() {
-            let described =
-                (self.verify && table.last_stage <= settled).then(|| table.describe(&rows));
-            Ok(Answer::Answered(table.gather(&rows)?, described))
+            Ok(Answer::Answered(table.gather(&rows, pending)?))
         } else {
             Ok(Answer::Missing {
                 missing,
@@ -1038,11 +1342,16 @@ impl EntityStore {
         keys: &Keys,
         missing: &[u32],
         decoded: &Decoded<'_>,
-    ) -> Result<Option<(ResultSet, Option<Vec<String>>)>> {
+    ) -> Result<Option<ResultSet>> {
         let mut state = self.state.lock().unwrap();
-        let batch = state.batch;
-        let settled = state.settled;
-        let tables = &mut state.tables;
+        let State {
+            tables,
+            pending,
+            batch,
+            settled,
+            ..
+        } = &mut *state;
+        let (batch, settled) = (*batch, *settled);
         if tables.len() <= index {
             tables.resize_with(index + 1, || Slot::Unseen);
         }
@@ -1068,10 +1377,117 @@ impl EntityStore {
         }
         let mut still_missing = Vec::new();
         let rows = table.resolve(keys, batch, &mut still_missing);
-        let answer = table.gather(&rows)?;
-        let described = (self.verify && table.last_stage <= settled).then(|| table.describe(&rows));
+        let answer = table.gather(&rows, pending)?;
         Self::bound(&mut state);
-        Ok(Some((answer, described)))
+        Ok(Some(answer))
+    }
+
+    /// Where a filter that isn't by ids stands with the table's pending rows.
+    /// `None` when nothing is pending, so Postgres alone answers it. Otherwise
+    /// the filter as the store tests a pending row, or `Err` when it can't, and
+    /// the load waits for the write instead.
+    pub(crate) fn overlay(
+        &self,
+        entity: &Entity,
+        index: usize,
+        conditions: &[Condition],
+    ) -> Option<Result<Overlay, ()>> {
+        let state = self.state.lock().unwrap();
+        let Some(Slot::Kept(table)) = state.tables.get(index) else {
+            return None;
+        };
+        if table.last_stage <= state.settled {
+            return None;
+        }
+        Some(
+            Filter::of(entity, conditions)
+                .map(|filter| Overlay {
+                    filter,
+                    settled: state.settled,
+                    generation: table.generation,
+                })
+                .ok_or(()),
+        )
+    }
+
+    /// Answers a filter from what Postgres returned for it and the table's
+    /// pending rows: Postgres's rows but those a pending stage wrote, which
+    /// the store keeps, and the pending rows the filter matches. `None` when a
+    /// write settled or a batch pended since `overlay`, so the query may have
+    /// read a row the store no longer counts as pending.
+    pub(crate) fn answer_where(
+        &self,
+        index: usize,
+        overlay: &Overlay,
+        decoded: &Decoded<'_>,
+    ) -> Result<Option<ResultSet>> {
+        let mut state = self.state.lock().unwrap();
+        let State {
+            tables,
+            pending,
+            batch,
+            settled,
+            ..
+        } = &mut *state;
+        let (batch, settled) = (*batch, *settled);
+        let Some(Slot::Kept(table)) = tables.get_mut(index) else {
+            return Ok(None);
+        };
+        if settled != overlay.settled
+            || table.generation != overlay.generation
+            || table.columns != decoded.columns
+        {
+            return Ok(None);
+        }
+        table.read = true;
+        let no_keys = Keys {
+            heap: Vec::new(),
+            spans: Vec::new(),
+            positions: Vec::new(),
+            id_condition: 0,
+        };
+        if !table.fill(decoded, &no_keys, &[], batch, settled) {
+            return Ok(None);
+        }
+        let mut rows = Vec::new();
+        let mut key = Vec::with_capacity(64);
+        for cells in decoded.cells.chunks(decoded.columns.len().max(1)) {
+            key.clear();
+            if let Some(chain) = table.chain_column {
+                if push_chain_cell(&mut key, &cells[chain]).is_none() {
+                    return Ok(None);
+                }
+            }
+            if table
+                .id_kind
+                .push_cell(&mut key, &cells[table.id_column])
+                .is_none()
+            {
+                return Ok(None);
+            }
+            match table.find(&key) {
+                Some(row) if table.pinned[row] <= settled => rows.push(row),
+                // A pending stage wrote it: the store tests it below.
+                Some(_) => {}
+                None => return Ok(None),
+            }
+        }
+        for &row in &table.pinned_rows {
+            let row = row as usize;
+            if table.pinned[row] > settled && bit(&table.present, row) {
+                if let Some((changes, at)) = table.staged_change(row, pending) {
+                    if overlay.filter.matches(changes, at) {
+                        table.used[row] = batch;
+                        rows.push(row);
+                    }
+                }
+            }
+        }
+        rows.sort_unstable();
+        rows.dedup();
+        let answer = table.gather(&rows, pending)?;
+        Self::bound(&mut state);
+        Ok(Some(answer))
     }
 
     /// Starts a run's view of a table from what Postgres holds: complete when
@@ -1091,7 +1507,27 @@ impl EntityStore {
         };
     }
 
-    /// Postgres's rows described the way [`Table::describe`] does.
+    /// An answer's rows, each as a line to compare with Postgres's.
+    pub(crate) fn describe_result(result: &ResultSet) -> Vec<String> {
+        let columns = result.arena.columns();
+        (0..result.arena.rows())
+            .map(|row| {
+                let mut line = String::new();
+                for column in columns {
+                    if column.is_null(row) {
+                        line.push_str("null|");
+                    } else if column.kind() == ColumnKind::F64 {
+                        write!(line, "{}|", column.u64_at(row)).unwrap();
+                    } else {
+                        write!(line, "{:?}|", column.bytes_at(row)).unwrap();
+                    }
+                }
+                line
+            })
+            .collect()
+    }
+
+    /// Postgres's rows described the way [`Self::describe_result`] does.
     pub(crate) fn describe_decoded(decoded: &Decoded<'_>) -> Vec<String> {
         let width = decoded.columns.len().max(1);
         decoded
@@ -1131,22 +1567,19 @@ impl EntityStore {
     /// rollback's restored and removed rows included, which arrive as its
     /// changes. Its rows answer loads at once and stay pinned until
     /// [`Self::settle`] says Postgres holds them. Returns the batch's stage.
-    pub(crate) fn pend<'a>(
-        &self,
-        changes: impl IntoIterator<Item = (usize, &'a ChangeSet)>,
-    ) -> Result<u32> {
+    pub(crate) fn pend(&self, changes: Vec<(usize, ChangeSet)>) -> Result<u32> {
         let mut state = self.state.lock().unwrap();
         state.batch += 1;
         let stage = state.batch;
-        for (index, changes) in changes {
-            let Some(Slot::Kept(table)) = state.tables.get_mut(index) else {
+        for (position, (index, changes)) in changes.iter().enumerate() {
+            let Some(Slot::Kept(table)) = state.tables.get_mut(*index) else {
                 anyhow::bail!(
                     "The entity store was handed changes to {}, a table it doesn't keep",
                     changes.entity.name
                 );
             };
             table.generation += 1;
-            if !table.pend(changes, stage) {
+            if !table.pend(changes, stage, position as u32) {
                 anyhow::bail!(
                     "The entity store couldn't keep a change to {}",
                     changes.entity.name
@@ -1154,38 +1587,74 @@ impl EntityStore {
             }
             table.compact(false);
         }
+        state.pending.insert(stage, changes);
         Self::bound(&mut state);
         Ok(stage)
     }
 
     /// Postgres holds every stage up to `stage`: their rows are no longer
-    /// pinned, and loads waiting on them go ahead.
+    /// pinned, their changes are let go, and loads waiting on them go ahead.
     pub(crate) fn settle(&self, stage: u32) {
         let mut state = self.state.lock().unwrap();
         if stage <= state.settled {
             return;
         }
         state.settled = stage;
-        for slot in &mut state.tables {
-            let Slot::Kept(table) = slot else { continue };
-            let read = table.read;
-            let mut still = Vec::new();
-            for row in std::mem::take(&mut table.pinned_rows) {
-                let row = row as usize;
-                if table.pinned[row] > stage {
-                    still.push(row as u32);
-                } else if !read {
-                    // Nothing reads the table: knowing the key is enough.
-                    table.drop_values(row);
-                }
-            }
-            table.pinned_rows = still;
-            if !read {
-                table.compact(false);
+        let State {
+            tables, pending, ..
+        } = &mut *state;
+        for slot in tables.iter_mut() {
+            if let Slot::Kept(table) = slot {
+                table.settle(stage, pending);
             }
         }
+        *pending = pending.split_off(&(stage + 1));
+        Self::bound(&mut state);
         drop(state);
         self.settled.notify_waiters();
+    }
+
+    /// One entity's pending changes in one chain scope across the stages a
+    /// write takes, oldest first: shared when one stage holds them all,
+    /// joined otherwise.
+    pub(crate) fn pending_rows(
+        &self,
+        index: usize,
+        chain_id: Option<i64>,
+        stages: &[u32],
+    ) -> Result<Arc<Arena>> {
+        let state = self.state.lock().unwrap();
+        let mut parts = Vec::new();
+        for stage in stages {
+            let Some(changes) = state.pending.get(stage) else {
+                anyhow::bail!("The entity store holds no stage {stage} to write");
+            };
+            parts.extend(
+                changes
+                    .iter()
+                    .filter(|(entity, changes)| *entity == index && changes.chain_id == chain_id)
+                    .map(|(_, changes)| &changes.rows),
+            );
+        }
+        match parts.as_slice() {
+            [] => anyhow::bail!("The entity store holds none of the changes a write names"),
+            [only] => Ok(Arc::clone(only)),
+            parts => Ok(Arc::new(Arena::concat(
+                &parts.iter().map(|rows| rows.as_ref()).collect::<Vec<_>>(),
+            )?)),
+        }
+    }
+
+    /// The bytes of the changes no write has settled.
+    pub(crate) fn pending_bytes(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap()
+            .pending
+            .values()
+            .flatten()
+            .map(|(_, changes)| changes.rows.allocated_bytes())
+            .sum()
     }
 
     /// Waits until Postgres holds every row a pending stage wrote to the
@@ -1301,13 +1770,16 @@ impl EntityStore {
     pub(crate) fn stats(&self) -> String {
         let bytes = Self::bytes(&self.state.lock().unwrap().tables);
         format!(
-            "hits={} misses={} mismatches={} bytes={} evicted_values={} forgotten_tables={}\n",
+            "hits={} misses={} mismatches={} bytes={} evicted_values={} forgotten_tables={} \
+             overlaid={} waited={}\n",
             HITS.load(Ordering::Relaxed),
             MISSES.load(Ordering::Relaxed),
             MISMATCHES.load(Ordering::Relaxed),
             bytes,
             EVICTED_VALUES.load(Ordering::Relaxed),
             FORGOTTEN_TABLES.load(Ordering::Relaxed),
+            OVERLAID.load(Ordering::Relaxed),
+            WAITED.load(Ordering::Relaxed),
         )
     }
 }
