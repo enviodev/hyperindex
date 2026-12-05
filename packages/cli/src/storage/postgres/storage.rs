@@ -301,7 +301,7 @@ pub(crate) struct Storage {
     caches: Mutex<HashMap<String, Arc<Table>>>,
     /// EXPERIMENT: committed entity rows, when `ENVIO_EXPERIMENT_ENTITY_STORE`
     /// turns it on.
-    entity_store: Option<EntityStore>,
+    entity_store: Option<Arc<EntityStore>>,
 }
 
 /// The failure worth reporting out of a transaction's: the first one that is
@@ -387,7 +387,7 @@ impl Storage {
             caches: Mutex::new(HashMap::new()),
             entity_store: (std::env::var("ENVIO_EXPERIMENT_ENTITY_STORE").as_deref() == Ok("1")
                 && !settings_isolated)
-                .then(EntityStore::default),
+                .then(Arc::default),
         })
     }
 
@@ -1090,41 +1090,56 @@ impl Storage {
             store.await_settled(index).await;
             return self.load_from_postgres(table_name, conditions).await;
         };
-        self.verify_answer(store, index, table_name, conditions, &result)
-            .await?;
+        self.verify_answer(index, table_name, conditions, &result)?;
         Ok(result)
     }
 
     /// EXPERIMENT: in verify mode, compares what the entity store answered with
-    /// what Postgres answers once it holds every row the store held ahead of
-    /// it. No batch pends while a load runs, so that is the same state.
-    async fn verify_answer(
+    /// what Postgres answers once it holds every stage the table had then.
+    /// Off the load's path, so a load never waits on a write. A stage that
+    /// changed the table since leaves Postgres past what the store answered
+    /// from, and the answer goes unchecked.
+    fn verify_answer(
         &self,
-        store: &EntityStore,
         index: usize,
         table_name: &str,
         conditions: Vec<Condition>,
         result: &ResultSet,
     ) -> Result<()> {
-        if !store.verify {
+        let Some(store) = self.entity_store.clone().filter(|store| store.verify) else {
             return Ok(());
-        }
-        store.await_settled(index).await;
+        };
         let (sql, params) = select::load_query(self.schema(), table_name, conditions)?;
-        let (db_rows, db_columns) = self.client.query(&sql, &params).await?;
-        let decoded = decode_rows(&db_rows, &db_columns)?;
-        let mut stored = EntityStore::describe_decoded(&decoded);
         let mut kept = EntityStore::describe_result(result);
-        stored.sort();
-        kept.sort();
-        if stored != kept || decoded.columns != result.columns {
-            let total = entity_store::MISMATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if total < 5 {
-                eprintln!(
-                    "ENTITY STORE MISMATCH on {table_name}:\n  kept:   {kept:?}\n  stored: {stored:?}"
-                );
+        let columns = result.columns.clone();
+        let client = self.client.clone();
+        let table_name = table_name.to_string();
+        let stage = store.last_stage(index);
+        tokio::spawn(async move {
+            store.await_stage(stage).await;
+            let Ok((db_rows, db_columns)) = client.query(&sql, &params).await else {
+                return;
+            };
+            if store.last_stage(index) != stage {
+                entity_store::UNCHECKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return;
             }
-        }
+            let Ok(decoded) = decode_rows(&db_rows, &db_columns) else {
+                return;
+            };
+            let mut stored = EntityStore::describe_decoded(&decoded);
+            stored.sort();
+            kept.sort();
+            if stored != kept || decoded.columns != columns {
+                let total =
+                    entity_store::MISMATCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if total < 5 {
+                    eprintln!(
+                        "ENTITY STORE MISMATCH on {table_name}:\n  kept:   {kept:?}\n  stored: {stored:?}"
+                    );
+                }
+            }
+        });
         Ok(())
     }
 
@@ -1151,8 +1166,7 @@ impl Storage {
             let decoded = decode_rows(&rows, &columns)?;
             if let Some(answer) = store.answer_where(index, &overlay, &decoded)? {
                 entity_store::OVERLAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                self.verify_answer(store, index, table_name, conditions, &answer)
-                    .await?;
+                self.verify_answer(index, table_name, conditions, &answer)?;
                 return Ok(answer);
             }
         }
@@ -1173,7 +1187,7 @@ impl Storage {
 
     /// EXPERIMENT: the store that holds entity rows ahead of Postgres.
     pub(crate) fn entity_store(&self) -> Option<&EntityStore> {
-        self.entity_store.as_ref()
+        self.entity_store.as_deref()
     }
 
     /// The entity's position in the schema, as the entity store indexes it.

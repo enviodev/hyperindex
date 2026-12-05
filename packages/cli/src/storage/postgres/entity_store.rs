@@ -62,6 +62,8 @@ pub(crate) static FORGOTTEN_TABLES: AtomicU64 = AtomicU64::new(0);
 pub(crate) static OVERLAID: AtomicU64 = AtomicU64::new(0);
 /// Filters that waited for a write instead.
 pub(crate) static WAITED: AtomicU64 = AtomicU64::new(0);
+/// Answers verify mode couldn't compare: a later stage changed the table first.
+pub(crate) static UNCHECKED: AtomicU64 = AtomicU64::new(0);
 
 // A span packs a value's offset in its heap above its length.
 const LEN_BITS: u32 = 24;
@@ -1657,6 +1659,25 @@ impl EntityStore {
             .sum()
     }
 
+    /// The latest stage that changed the table.
+    pub(crate) fn last_stage(&self, index: usize) -> u32 {
+        match self.state.lock().unwrap().tables.get(index) {
+            Some(Slot::Kept(table)) => table.last_stage,
+            _ => 0,
+        }
+    }
+
+    /// Waits until Postgres holds every stage up to `stage`.
+    pub(crate) async fn await_stage(&self, stage: u32) {
+        loop {
+            let notified = self.settled.notified();
+            if self.state.lock().unwrap().settled >= stage {
+                return;
+            }
+            notified.await;
+        }
+    }
+
     /// Waits until Postgres holds every row a pending stage wrote to the
     /// table, for a load the store can't answer alone.
     pub(crate) async fn await_settled(&self, index: usize) {
@@ -1771,7 +1792,7 @@ impl EntityStore {
         let bytes = Self::bytes(&self.state.lock().unwrap().tables);
         format!(
             "hits={} misses={} mismatches={} bytes={} evicted_values={} forgotten_tables={} \
-             overlaid={} waited={}\n",
+             overlaid={} waited={} unchecked={}\n",
             HITS.load(Ordering::Relaxed),
             MISSES.load(Ordering::Relaxed),
             MISMATCHES.load(Ordering::Relaxed),
@@ -1780,6 +1801,7 @@ impl EntityStore {
             FORGOTTEN_TABLES.load(Ordering::Relaxed),
             OVERLAID.load(Ordering::Relaxed),
             WAITED.load(Ordering::Relaxed),
+            UNCHECKED.load(Ordering::Relaxed),
         )
     }
 }
