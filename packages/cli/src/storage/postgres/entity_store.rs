@@ -906,9 +906,26 @@ impl Table {
         self.free = Vec::new();
     }
 
-    /// Drops every key and value and gives their memory back. The table stops
-    /// being complete: what it forgot, only Postgres knows now.
-    fn forget(&mut self) {
+    /// Drops every key and value but the rows a stage above `settled` wrote,
+    /// and gives their memory back. Those stay, as they are what the entities
+    /// are ahead of Postgres; their values are read from the staged changes.
+    /// The table stops being complete: what it forgot, only Postgres knows now.
+    fn forget(&mut self, settled: u32) {
+        let kept = self
+            .pinned_rows
+            .iter()
+            .map(|&row| row as usize)
+            .filter(|&row| self.pinned[row] > settled)
+            .map(|row| {
+                (
+                    self.key(row).to_vec(),
+                    bit(&self.present, row),
+                    self.used[row],
+                    self.pinned[row],
+                    self.staged[row],
+                )
+            })
+            .collect::<Vec<_>>();
         self.values = self.values.iter().map(Column::empty_like).collect();
         self.value_slots = 0;
         self.free = Vec::new();
@@ -920,9 +937,20 @@ impl Table {
         self.pinned = Vec::new();
         self.pinned_rows = Vec::new();
         self.staged = Vec::new();
-        self.parts = VecDeque::new();
         self.slots = vec![0; INITIAL_SLOTS];
         self.rows = 0;
+        for (key, present, used, pinned, staged) in kept {
+            // The key was in the table, so it fits.
+            let row = self.find_or_add(&key).unwrap();
+            set_bit(&mut self.present, row, present);
+            self.used[row] = used;
+            self.pinned[row] = pinned;
+            self.staged[row] = staged;
+            self.pinned_rows.push(row as u32);
+        }
+        if self.pinned_rows.is_empty() {
+            self.parts = VecDeque::new();
+        }
         self.generation += 1;
         self.complete = false;
     }
@@ -1766,8 +1794,7 @@ impl EntityStore {
                 .iter_mut()
                 .filter_map(|slot| match slot {
                     Slot::Kept(table)
-                        if table.rows > 0
-                            && table.last_stage <= settled
+                        if table.rows > table.pinned_rows.len()
                             && (!unread_only || !table.read) =>
                     {
                         Some(table)
@@ -1777,7 +1804,7 @@ impl EntityStore {
                 .max_by_key(|table| table.bytes());
             match largest {
                 Some(table) => {
-                    table.forget();
+                    table.forget(settled);
                     FORGOTTEN_TABLES.fetch_add(1, Ordering::Relaxed);
                     true
                 }
