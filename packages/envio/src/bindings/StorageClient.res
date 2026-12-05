@@ -298,7 +298,9 @@ external commitStage: (t, ~handle: int, ~buffers: array<ArrayBuffer.t>) => unit 
 
 @send external settlePending: (t, int) => unit = "settlePending"
 
-@send external pendingBytes: t => float = "pendingBytes"
+@send external hasEntityStore: t => bool = "hasEntityStore"
+
+@send external isPendingFull: t => bool = "isPendingFull"
 
 let arena = (client, begin): Staging.arena => {
   beginStage: (~rows) => begin(~rows),

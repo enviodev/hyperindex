@@ -22,19 +22,12 @@ let getChangesCount = (state: IndexerState.t) => {
   total.contents
 }
 
-// EXPERIMENT: bytes of changes the entity store holds unwritten at which
-// processing waits for a write, unless ENVIO_EXPERIMENT_PENDING_BYTES says
-// otherwise.
-%%private(
-  let pendingBytesTarget: float = %raw(`Number(process.env.ENVIO_EXPERIMENT_PENDING_BYTES) || 256 * 1024 * 1024`)
-)
-
 // Uncommitted entity/effect changes plus unwritten batch items at which
 // processing must wait for the cycle to free capacity.
 let isAtChangesLimit = (state: IndexerState.t) =>
   state->getChangesCount >= state->IndexerState.inMemoryObjectsTarget ||
     switch (state->IndexerState.storage).entityStore {
-    | Some(entityStore) => entityStore.pendingBytes() >= pendingBytesTarget
+    | Some(entityStore) => entityStore.isPendingFull()
     | None => false
     }
 

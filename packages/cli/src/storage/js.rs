@@ -609,17 +609,30 @@ impl JsStorage {
         }
     }
 
-    /// EXPERIMENT: the bytes of changes the entity store holds that no write
-    /// has settled, for processing to wait on.
+    /// EXPERIMENT: whether the entity store is on, which
+    /// `ENVIO_EXPERIMENT_ENTITY_STORE` decides.
     #[napi]
-    pub fn pending_bytes(&self) -> f64 {
+    pub fn has_entity_store(&self) -> bool {
+        self.inner.postgres.entity_store().is_some()
+    }
+
+    /// EXPERIMENT: whether the changes the entity store holds that no write
+    /// has settled reach `ENVIO_EXPERIMENT_PENDING_BYTES` (256 MiB unless
+    /// set), for processing to wait on a write.
+    #[napi]
+    pub fn is_pending_full(&self) -> bool {
+        let budget = std::env::var("ENVIO_EXPERIMENT_PENDING_BYTES")
+            .ok()
+            .and_then(|bytes| bytes.parse().ok())
+            .unwrap_or(256 * 1024 * 1024usize);
         self.pending
             .lock()
             .unwrap()
             .values()
             .flatten()
             .map(|(_, changes)| changes.rows.allocated_bytes())
-            .sum::<usize>() as f64
+            .sum::<usize>()
+            >= budget
     }
 
     /// Any statement at all against Postgres, for tests to set a database up

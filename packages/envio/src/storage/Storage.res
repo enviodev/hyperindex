@@ -1,6 +1,3 @@
-// EXPERIMENT: entity rows held in Rust ahead of Postgres.
-%%private(let rustEntityStore: bool = %raw(`process.env.ENVIO_EXPERIMENT_ENTITY_STORE === "1"`))
-
 let storeName = (store: StorageClient.store) =>
   switch store {
   | Postgres => "postgres"
@@ -807,12 +804,12 @@ let make = (
       client->StorageClient.pendBatch(inputs)
     },
     settle: stage => client->StorageClient.settlePending(stage),
-    pendingBytes: () => client->StorageClient.pendingBytes,
+    isPendingFull: () => client->StorageClient.isPendingFull,
   }
 
   {
     name: postgresName,
-    entityStore: ?(rustEntityStore ? Some(entityStore) : None),
+    entityStore: ?(client->StorageClient.hasEntityStore ? Some(entityStore) : None),
     entityStoreName: entityConfig =>
       (layouts.entities->Array.getUnsafe(entityConfig.index)).home->Option.mapOr(
         postgresName,

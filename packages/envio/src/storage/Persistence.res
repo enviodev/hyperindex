@@ -120,8 +120,8 @@ type entityStore = {
   pend: array<updatedEntity> => int,
   // The store of record holds every stage up to this one.
   settle: int => unit,
-  // Bytes of changes no write has settled.
-  pendingBytes: unit => float,
+  // Whether the changes no write has settled fill the store's budget for them.
+  isPendingFull: unit => bool,
 }
 
 // An id the rollback must delete, together with the scope its row lives in.
@@ -135,7 +135,7 @@ type holding = StorageClient.holding = Nothing | Initialized | Stranded | Diverg
 type storage = {
   // Identifier used as the `storage` label on Prometheus metrics.
   name: string,
-  // EXPERIMENT: set when ENVIO_EXPERIMENT_ENTITY_STORE turns it on.
+  // EXPERIMENT: set when the entity store is on.
   entityStore?: entityStore,
   // The `storage` label for an entity's loads: one Postgres doesn't keep is
   // served by ClickHouse.
