@@ -51,6 +51,13 @@ type chainBeforeBatch = {
   chainConfig: Config.chain,
 }
 
+// EXPERIMENT: one processed batch's changes the entity store holds, and the
+// entity and chain scope of each group in it.
+type pendingStage = {
+  stage: int,
+  groups: array<(Internal.entityConfig, Internal.chainScope)>,
+}
+
 type t = {
   totalBatchSize: int,
   items: array<Internal.item>,
@@ -69,6 +76,9 @@ type t = {
   // event, however many items it made.
   checkpointEventsProcessed: array<int>,
   registeredAddresses: array<AddressRows.staged>,
+  // EXPERIMENT: the changes the entity store holds for the batch until its
+  // write, oldest first.
+  pendingStages?: array<pendingStage>,
 }
 
 // What a chain contributed to the batch: items built from its buffer, and the

@@ -1063,21 +1063,13 @@ impl Storage {
         table_name: &str,
         conditions: Vec<Condition>,
     ) -> Result<ResultSet> {
-        let by_ids = self.entity_store.as_ref().and_then(|store| {
-            let (index, entity) = self
-                .schema
-                .entities
-                .iter()
-                .enumerate()
-                .find(|(_, entity)| entity.postgres && entity.name == table_name)?;
-            Some((
-                store,
-                index,
-                entity,
-                entity_store::keys(entity, &conditions)?,
-            ))
-        });
-        let Some((store, index, entity, keys)) = by_ids else {
+        let (Some(store), Some(index)) = (&self.entity_store, self.entity_index(table_name)) else {
+            return self.load_from_postgres(table_name, conditions).await;
+        };
+        let entity = &self.schema.entities[index];
+        let Some(keys) = entity_store::keys(entity, &conditions) else {
+            // Rows the store holds ahead of Postgres could match too.
+            store.await_settled(index).await;
             return self.load_from_postgres(table_name, conditions).await;
         };
         let answered = match store.answer(index, &keys)? {
@@ -1095,6 +1087,7 @@ impl Storage {
             }
         };
         let Some((result, described)) = answered else {
+            store.await_settled(index).await;
             return self.load_from_postgres(table_name, conditions).await;
         };
         if let Some(mut kept) = described {
@@ -1125,26 +1118,17 @@ impl Storage {
         into_result(&rows, &columns)
     }
 
-    /// EXPERIMENT: what a commit made of the rows the entity store keeps.
-    fn keep_committed(&self, batch: &Batch) {
-        let Some(store) = &self.entity_store else {
-            return;
-        };
-        store.commit(batch.changes.iter().filter_map(|changes| {
-            let index = self
-                .schema
-                .entities
-                .iter()
-                .position(|entity| entity.postgres && entity.name == changes.entity.name)?;
-            Some((
-                index,
-                changes.as_ref(),
-                batch.diff_checkpoint(changes.chain_id),
-            ))
-        }));
-        if let Ok(path) = std::env::var("ENVIO_EXPERIMENT_ENTITY_STORE_STATS") {
-            let _ = std::fs::write(path, store.stats());
-        }
+    /// EXPERIMENT: the store that holds entity rows ahead of Postgres.
+    pub(crate) fn entity_store(&self) -> Option<&EntityStore> {
+        self.entity_store.as_ref()
+    }
+
+    /// The entity's position in the schema, as the entity store indexes it.
+    pub(crate) fn entity_index(&self, name: &str) -> Option<usize> {
+        self.schema
+            .entities
+            .iter()
+            .position(|entity| entity.postgres && entity.name == name)
     }
 
     pub(crate) async fn reset(&self) -> Result<()> {
@@ -1205,9 +1189,6 @@ impl Storage {
             match outcome {
                 Ok(()) => {
                     let committed = transaction.commit().await;
-                    if committed.is_ok() {
-                        self.keep_committed(batch);
-                    }
                     handoff.report_commit(committed.is_ok());
                     committed.map_err(|error| {
                         let never_sent = was_never_sent(&error);
@@ -1216,11 +1197,6 @@ impl Storage {
                         if never_sent {
                             WriteError::Unwritten(failure)
                         } else if lost {
-                            // EXPERIMENT: the batch may have landed, which only
-                            // Postgres knows now.
-                            if let Some(store) = &self.entity_store {
-                                store.clear();
-                            }
                             WriteError::Uncertain(failure)
                         } else {
                             failure.into()

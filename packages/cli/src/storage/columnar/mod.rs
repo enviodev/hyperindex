@@ -668,6 +668,94 @@ impl Arena {
         self.columns[column].write_word(row, value.cast_unsigned());
     }
 
+    /// Sealed arenas of one layout, one after another, as one sealed arena:
+    /// changes staged batch by batch and written together.
+    pub(crate) fn concat(parts: &[&Arena]) -> Result<Arena> {
+        let Some(first) = parts.first() else {
+            bail!("there are no arenas to join");
+        };
+        if parts.iter().any(|part| {
+            part.phase != Phase::Sealed
+                || part.columns.len() != first.columns.len()
+                || part
+                    .columns
+                    .iter()
+                    .zip(&first.columns)
+                    .any(|(column, other)| column.kind != other.kind)
+        }) {
+            bail!("only sealed arenas of one layout can be joined");
+        }
+        let rows = parts.iter().map(|part| part.rows).sum::<usize>();
+        let mut columns = Vec::with_capacity(first.columns.len());
+        for index in 0..first.columns.len() {
+            let mut nulls = Vec::with_capacity(rows);
+            let mut any_null = false;
+            for part in parts {
+                let column = &part.columns[index];
+                nulls.extend_from_slice(&column.nulls[..part.rows]);
+                any_null |= column.any_null;
+            }
+            let storage = match &first.columns[index].storage {
+                Storage::Fixed(_) => {
+                    let mut joined = Vec::with_capacity(rows);
+                    for part in parts {
+                        if let Storage::Fixed(words) = &part.columns[index].storage {
+                            joined.extend_from_slice(&words[..part.rows]);
+                        }
+                    }
+                    Storage::Fixed(joined)
+                }
+                Storage::Variable { .. } => {
+                    let mut joined = Vec::new();
+                    let mut joined_ends = Vec::with_capacity(rows);
+                    for part in parts {
+                        if let Storage::Variable { data, ends } = &part.columns[index].storage {
+                            let base = joined.len();
+                            let used = ends.last().map_or(0, |&end| end as usize);
+                            if base + used > u32::MAX as usize {
+                                bail!("the joined changes hold more than 4 GiB in one column");
+                            }
+                            joined.extend_from_slice(&data[..used]);
+                            joined_ends
+                                .extend(ends.iter().map(|&end| arena_offset(base + end as usize)));
+                        }
+                    }
+                    Storage::Variable {
+                        data: joined,
+                        ends: joined_ends,
+                    }
+                }
+                Storage::List { .. } => bail!("arenas holding lists are not joined"),
+            };
+            columns.push(Column {
+                kind: first.columns[index].kind,
+                storage,
+                nulls,
+                any_null,
+            });
+        }
+        Ok(Arena {
+            rows,
+            columns,
+            phase: Phase::Sealed,
+        })
+    }
+
+    /// The memory the arena holds, reserved room included.
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        fn column_bytes(column: &Column) -> usize {
+            column.nulls.capacity()
+                + match &column.storage {
+                    Storage::Fixed(words) => words.capacity() * 8,
+                    Storage::Variable { data, ends } => data.capacity() + ends.capacity() * 4,
+                    Storage::List { elements, row_ends } => {
+                        column_bytes(elements) + row_ends.capacity() * 4
+                    }
+                }
+        }
+        self.columns.iter().map(column_bytes).sum()
+    }
+
     /// Nothing was lent out — the values came from Rust, not from an isolate —
     /// so there is no buffer to detach before sealing.
     #[cfg(test)]

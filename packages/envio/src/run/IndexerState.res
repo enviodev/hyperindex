@@ -915,9 +915,14 @@ let drainBatchRun = (state: t): Batch.t => {
   let checkpointItemsCount = []
   let checkpointEventsProcessed = []
   let registeredAddresses = []
+  let pendingStages = []
   all->Array.forEach(batch => {
     // Once one batch lands in rest, all later ones follow it, preserving order.
     if rest->Utils.Array.isEmpty && batch.history == history {
+      switch batch.pendingStages {
+      | Some(stages) => pendingStages->Array.pushMany(stages)
+      | None => ()
+      }
       batch.progressedChainsById->Utils.Dict.forEachWithKey((chainAfterBatch, key) =>
         progressedChainsById->Dict.set(key, chainAfterBatch)
       )
@@ -948,6 +953,7 @@ let drainBatchRun = (state: t): Batch.t => {
     checkpointItemsCount,
     checkpointEventsProcessed,
     registeredAddresses,
+    pendingStages,
     // Read already: a run is drained from batches that were processed.
   }
 }

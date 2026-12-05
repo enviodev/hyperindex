@@ -106,6 +106,22 @@ type updatedEntity = {
   scope: Internal.chainScope,
   changes: array<Change.t<Internal.entity>>,
   shouldSaveHistory: bool,
+  // EXPERIMENT: the entity store's stages that hold more of the group's
+  // changes, oldest first, written after `changes`.
+  pendingStages?: array<int>,
+}
+
+// EXPERIMENT: entity rows held in Rust ahead of the store of record, which
+// answer loads at once and are written by stage.
+type entityStore = {
+  keeps: Internal.entityConfig => bool,
+  // Hands the store a processed batch's changes, by entity and chain scope, and
+  // returns the stage that holds them.
+  pend: array<updatedEntity> => int,
+  // The store of record holds every stage up to this one.
+  settle: int => unit,
+  // Bytes of changes no write has settled.
+  pendingBytes: unit => float,
 }
 
 // An id the rollback must delete, together with the scope its row lives in.
@@ -119,6 +135,8 @@ type holding = StorageClient.holding = Nothing | Initialized | Stranded | Diverg
 type storage = {
   // Identifier used as the `storage` label on Prometheus metrics.
   name: string,
+  // EXPERIMENT: set when ENVIO_EXPERIMENT_ENTITY_STORE turns it on.
+  entityStore?: entityStore,
   // The `storage` label for an entity's loads: one Postgres doesn't keep is
   // served by ClickHouse.
   entityStoreName: Internal.entityConfig => string,

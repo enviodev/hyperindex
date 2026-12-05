@@ -357,6 +357,14 @@ struct Table {
     used: Vec<u32>,
     /// Where the row's values are, or `NO_VALUES`.
     value_of: Vec<u32>,
+    /// The stage that last wrote the row and isn't written to Postgres yet,
+    /// or one at or below the store's settled stage. A pinned row is what
+    /// the entity is now, ahead of Postgres, so it is never evicted.
+    pinned: Vec<u32>,
+    /// Rows a pending stage wrote, released once it settles.
+    pinned_rows: Vec<u32>,
+    /// The latest stage that wrote the table.
+    last_stage: u32,
     slots: Vec<u64>,
     rows: usize,
 
@@ -448,6 +456,9 @@ impl Table {
             present: Vec::new(),
             used: Vec::new(),
             value_of: Vec::new(),
+            pinned: Vec::new(),
+            pinned_rows: Vec::new(),
+            last_stage: 0,
             slots: vec![0; INITIAL_SLOTS],
             rows: 0,
             value_slots: 0,
@@ -512,6 +523,7 @@ impl Table {
         self.present.resize(self.rows.div_ceil(64), 0);
         self.used.push(0);
         self.value_of.push(NO_VALUES);
+        self.pinned.push(0);
         Some(row)
     }
 
@@ -677,6 +689,8 @@ impl Table {
         self.present = Vec::new();
         self.used = Vec::new();
         self.value_of = Vec::new();
+        self.pinned = Vec::new();
+        self.pinned_rows = Vec::new();
         self.slots = vec![0; INITIAL_SLOTS];
         self.rows = 0;
         self.generation += 1;
@@ -691,6 +705,8 @@ impl Table {
             + self.present.capacity() * 8
             + self.used.capacity() * 4
             + self.value_of.capacity() * 4
+            + self.pinned.capacity() * 4
+            + self.pinned_rows.capacity() * 4
             + self.slots.capacity() * 8
     }
 
@@ -772,7 +788,14 @@ impl Table {
 
     /// Keeps what a query returned and marks the keys it didn't return as
     /// naming no entity. `false` when a row can't be kept.
-    fn fill(&mut self, decoded: &Decoded<'_>, keys: &Keys, missing: &[u32], batch: u32) -> bool {
+    fn fill(
+        &mut self,
+        decoded: &Decoded<'_>,
+        keys: &Keys,
+        missing: &[u32],
+        batch: u32,
+        settled: u32,
+    ) -> bool {
         let width = self.columns.len();
         let mut key = Vec::with_capacity(64);
         for cells in decoded.cells.chunks(width.max(1)) {
@@ -792,8 +815,11 @@ impl Table {
             let Some(row) = self.find_or_add(&key) else {
                 return false;
             };
-            set_bit(&mut self.present, row, true);
             self.used[row] = batch;
+            if self.pinned[row] > settled {
+                continue;
+            }
+            set_bit(&mut self.present, row, true);
             let slot = self.values_for(row);
             for (column, cell) in cells.iter().enumerate() {
                 let value = match cell {
@@ -814,7 +840,7 @@ impl Table {
             let Some(row) = self.find_or_add(key) else {
                 return false;
             };
-            if self.value_of[row] == NO_VALUES {
+            if self.value_of[row] == NO_VALUES && self.pinned[row] <= settled {
                 set_bit(&mut self.present, row, false);
                 self.used[row] = batch;
             }
@@ -822,13 +848,15 @@ impl Table {
         true
     }
 
-    /// What a commit leaves: each set row written from its staged columns, and
-    /// each deleted one marked absent. `false` when a value can't be kept.
-    fn commit(&mut self, changes: &ChangeSet, diff: Option<i64>, batch: u32) -> bool {
+    /// What a processed batch left, ahead of its write: each set row written
+    /// from its staged columns, each deleted one marked absent, and both
+    /// pinned to `stage`. `false` when a value can't be kept.
+    fn pend(&mut self, changes: &ChangeSet, stage: u32) -> bool {
         let staged = changes.fields();
         let chain = changes.chain_id;
         let id = &staged[self.id_field];
-        let projection = changes.project(diff);
+        let projection = changes.project(None);
+        self.last_stage = stage;
         let mut key = Vec::with_capacity(64);
         let mut text = String::new();
         let id_kind = self.id_kind;
@@ -850,6 +878,9 @@ impl Table {
             };
             set_bit(&mut self.present, stored, false);
             self.drop_values(stored);
+            self.pinned[stored] = stage;
+            self.used[stored] = stage;
+            self.pinned_rows.push(stored as u32);
         }
         for &row in &projection.sets {
             key_of(row, &mut key);
@@ -857,10 +888,9 @@ impl Table {
                 return false;
             };
             set_bit(&mut self.present, stored, true);
-            if !self.read {
-                continue;
-            }
-            self.used[stored] = batch;
+            self.pinned[stored] = stage;
+            self.used[stored] = stage;
+            self.pinned_rows.push(stored as u32);
             let slot = self.values_for(stored);
             for column in 0..self.plan.len() {
                 let value = match self.plan[column] {
@@ -931,13 +961,17 @@ pub(crate) enum Answer {
 struct State {
     /// Indexed by the entity's position in the schema.
     tables: Vec<Slot>,
-    /// Counts committed batches; what a row was last used in.
+    /// The latest stage: each processed batch the store took is one. What a
+    /// row was last used in.
     batch: u32,
+    /// Postgres holds every stage up to this one.
+    settled: u32,
     max_bytes: usize,
 }
 
 pub(crate) struct EntityStore {
     state: Mutex<State>,
+    settled: tokio::sync::Notify,
     /// Each answer also described, to compare with Postgres's.
     pub(crate) verify: bool,
 }
@@ -946,9 +980,11 @@ impl Default for EntityStore {
     fn default() -> Self {
         Self {
             verify: std::env::var("ENVIO_EXPERIMENT_ENTITY_STORE_VERIFY").as_deref() == Ok("1"),
+            settled: tokio::sync::Notify::new(),
             state: Mutex::new(State {
                 tables: Vec::new(),
                 batch: PROTECTED_BATCHES,
+                settled: PROTECTED_BATCHES,
                 max_bytes: std::env::var("ENVIO_EXPERIMENT_ENTITY_STORE_BYTES")
                     .ok()
                     .and_then(|bytes| bytes.parse().ok())
@@ -962,6 +998,7 @@ impl EntityStore {
     pub(crate) fn answer(&self, entity: usize, keys: &Keys) -> Result<Answer> {
         let mut state = self.state.lock().unwrap();
         let batch = state.batch;
+        let settled = state.settled;
         let table = match state.tables.get_mut(entity) {
             Some(Slot::Kept(table)) => table,
             Some(Slot::Unsupported) => return Ok(Answer::Unsupported),
@@ -979,7 +1016,8 @@ impl EntityStore {
         MISSES.fetch_add(missing.len() as u64, Ordering::Relaxed);
         HITS.fetch_add((keys.spans.len() - missing.len()) as u64, Ordering::Relaxed);
         if missing.is_empty() {
-            let described = self.verify.then(|| table.describe(&rows));
+            let described =
+                (self.verify && table.last_stage <= settled).then(|| table.describe(&rows));
             Ok(Answer::Answered(table.gather(&rows)?, described))
         } else {
             Ok(Answer::Missing {
@@ -1003,6 +1041,7 @@ impl EntityStore {
     ) -> Result<Option<(ResultSet, Option<Vec<String>>)>> {
         let mut state = self.state.lock().unwrap();
         let batch = state.batch;
+        let settled = state.settled;
         let tables = &mut state.tables;
         if tables.len() <= index {
             tables.resize_with(index + 1, || Slot::Unseen);
@@ -1020,14 +1059,17 @@ impl EntityStore {
             return Ok(None);
         }
         table.read = true;
-        if !table.fill(decoded, keys, missing, batch) {
-            tables[index] = Slot::Unsupported;
-            return Ok(None);
+        if !table.fill(decoded, keys, missing, batch, settled) {
+            // Pinned rows exist nowhere else, so the table can't be let go.
+            anyhow::bail!(
+                "The entity store couldn't keep a row of {} read from Postgres",
+                entity.name
+            );
         }
         let mut still_missing = Vec::new();
         let rows = table.resolve(keys, batch, &mut still_missing);
         let answer = table.gather(&rows)?;
-        let described = self.verify.then(|| table.describe(&rows));
+        let described = (self.verify && table.last_stage <= settled).then(|| table.describe(&rows));
         Self::bound(&mut state);
         Ok(Some((answer, described)))
     }
@@ -1076,35 +1118,92 @@ impl EntityStore {
             .collect()
     }
 
-    /// What a committed batch made of the rows the store keeps, a rollback's
-    /// restored and removed rows included, which arrive as its changes.
-    pub(crate) fn commit<'a>(
+    /// Whether the store keeps the table, so a processed batch's changes to it
+    /// go to [`Self::pend`] rather than stay in JavaScript.
+    pub(crate) fn keeps(&self, index: usize) -> bool {
+        matches!(
+            self.state.lock().unwrap().tables.get(index),
+            Some(Slot::Kept(_))
+        )
+    }
+
+    /// Takes what a processed batch made of the tables the store keeps, a
+    /// rollback's restored and removed rows included, which arrive as its
+    /// changes. Its rows answer loads at once and stay pinned until
+    /// [`Self::settle`] says Postgres holds them. Returns the batch's stage.
+    pub(crate) fn pend<'a>(
         &self,
-        changes: impl IntoIterator<Item = (usize, &'a ChangeSet, Option<i64>)>,
-    ) {
+        changes: impl IntoIterator<Item = (usize, &'a ChangeSet)>,
+    ) -> Result<u32> {
         let mut state = self.state.lock().unwrap();
-        let batch = state.batch;
-        for (index, changes, diff) in changes {
+        state.batch += 1;
+        let stage = state.batch;
+        for (index, changes) in changes {
             let Some(Slot::Kept(table)) = state.tables.get_mut(index) else {
-                continue;
+                anyhow::bail!(
+                    "The entity store was handed changes to {}, a table it doesn't keep",
+                    changes.entity.name
+                );
             };
             table.generation += 1;
-            if !table.commit(changes, diff, batch) {
-                state.tables[index] = Slot::Unsupported;
-                continue;
+            if !table.pend(changes, stage) {
+                anyhow::bail!(
+                    "The entity store couldn't keep a change to {}",
+                    changes.entity.name
+                );
             }
             table.compact(false);
         }
-        state.batch += 1;
         Self::bound(&mut state);
+        Ok(stage)
     }
 
-    /// Forgets every row, for a write whose outcome only Postgres knows.
-    pub(crate) fn clear(&self) {
-        for slot in &mut self.state.lock().unwrap().tables {
-            if let Slot::Kept(table) = slot {
-                table.forget();
+    /// Postgres holds every stage up to `stage`: their rows are no longer
+    /// pinned, and loads waiting on them go ahead.
+    pub(crate) fn settle(&self, stage: u32) {
+        let mut state = self.state.lock().unwrap();
+        if stage <= state.settled {
+            return;
+        }
+        state.settled = stage;
+        for slot in &mut state.tables {
+            let Slot::Kept(table) = slot else { continue };
+            let read = table.read;
+            let mut still = Vec::new();
+            for row in std::mem::take(&mut table.pinned_rows) {
+                let row = row as usize;
+                if table.pinned[row] > stage {
+                    still.push(row as u32);
+                } else if !read {
+                    // Nothing reads the table: knowing the key is enough.
+                    table.drop_values(row);
+                }
             }
+            table.pinned_rows = still;
+            if !read {
+                table.compact(false);
+            }
+        }
+        drop(state);
+        self.settled.notify_waiters();
+    }
+
+    /// Waits until Postgres holds every row a pending stage wrote to the
+    /// table, for a load the store can't answer alone.
+    pub(crate) async fn await_settled(&self, index: usize) {
+        loop {
+            let notified = self.settled.notified();
+            {
+                let state = self.state.lock().unwrap();
+                let pending = match state.tables.get(index) {
+                    Some(Slot::Kept(table)) => table.last_stage > state.settled,
+                    _ => false,
+                };
+                if !pending {
+                    return;
+                }
+            }
+            notified.await;
         }
     }
 
@@ -1130,6 +1229,7 @@ impl EntityStore {
         }
         let target = max / 4 * 3;
         let protected_from = state.batch.saturating_sub(PROTECTED_BATCHES);
+        let settled = state.settled;
 
         let (mut value_rows, mut value_bytes) = (0usize, 0usize);
         let mut candidates = Vec::new();
@@ -1139,7 +1239,7 @@ impl EntityStore {
             value_bytes += table.values.iter().map(Column::bytes).sum::<usize>();
             candidates.extend(
                 (0..table.rows)
-                    .filter(|&row| table.value_of[row] != NO_VALUES)
+                    .filter(|&row| table.value_of[row] != NO_VALUES && table.pinned[row] <= settled)
                     .map(|row| table.used[row])
                     .filter(|&used| used < protected_from),
             );
@@ -1156,7 +1256,10 @@ impl EntityStore {
                 let Slot::Kept(table) = slot else { continue };
                 let mut evicted = 0u64;
                 for row in 0..table.rows {
-                    if table.value_of[row] != NO_VALUES && table.used[row] < cutoff.max(1) {
+                    if table.value_of[row] != NO_VALUES
+                        && table.used[row] < cutoff.max(1)
+                        && table.pinned[row] <= settled
+                    {
                         table.drop_values(row);
                         evicted += 1;
                     }
@@ -1172,7 +1275,11 @@ impl EntityStore {
             let largest = tables
                 .iter_mut()
                 .filter_map(|slot| match slot {
-                    Slot::Kept(table) if table.rows > 0 && (!unread_only || !table.read) => {
+                    Slot::Kept(table)
+                        if table.rows > 0
+                            && table.last_stage <= settled
+                            && (!unread_only || !table.read) =>
+                    {
                         Some(table)
                     }
                     _ => None,

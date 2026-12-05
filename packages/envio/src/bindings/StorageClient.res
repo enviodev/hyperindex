@@ -191,6 +191,23 @@ type changes = {
   changes: int,
 }
 
+// EXPERIMENT: one entity's changes within one chain scope from one processed
+// batch, staged for the entity store.
+type pend = {
+  entity: int,
+  chainId?: ChainId.t,
+  changes: int,
+}
+
+// EXPERIMENT: one entity's changes within one chain scope that the entity store
+// holds, from the stages that wrote them, oldest first.
+type pendingChanges = {
+  entity: int,
+  chainId?: ChainId.t,
+  keepsHistory: bool,
+  stages: array<int>,
+}
+
 type diffCheckpoint = {
   chainId: ChainId.t,
   checkpointId: bigint,
@@ -222,6 +239,7 @@ type batch = {
   progress: array<progress>,
   rawEvents?: int,
   changes: array<changes>,
+  pendingChanges?: array<pendingChanges>,
   chainMeta: array<chainMeta>,
   addresses: addresses,
   frontier: frontier,
@@ -272,6 +290,15 @@ external commitStage: (t, ~handle: int, ~buffers: array<ArrayBuffer.t>) => unit 
 @send external abortStage: (t, ~handle: int, ~buffers: array<ArrayBuffer.t>) => unit = "abortStage"
 
 @send external discardStaged: (t, array<int>) => unit = "discardStaged"
+
+@send external entityStoreKeeps: (t, int) => bool = "entityStoreKeeps"
+
+// Returns the stage the entity store holds the changes under.
+@send external pendBatch: (t, array<pend>) => int = "pendBatch"
+
+@send external settlePending: (t, int) => unit = "settlePending"
+
+@send external pendingBytes: t => float = "pendingBytes"
 
 let arena = (client, begin): Staging.arena => {
   beginStage: (~rows) => begin(~rows),

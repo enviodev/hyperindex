@@ -22,10 +22,21 @@ let getChangesCount = (state: IndexerState.t) => {
   total.contents
 }
 
+// EXPERIMENT: bytes of changes the entity store holds unwritten at which
+// processing waits for a write, unless ENVIO_EXPERIMENT_PENDING_BYTES says
+// otherwise.
+%%private(
+  let pendingBytesTarget: float = %raw(`Number(process.env.ENVIO_EXPERIMENT_PENDING_BYTES) || 256 * 1024 * 1024`)
+)
+
 // Uncommitted entity/effect changes plus unwritten batch items at which
 // processing must wait for the cycle to free capacity.
 let isAtChangesLimit = (state: IndexerState.t) =>
-  state->getChangesCount >= state->IndexerState.inMemoryObjectsTarget
+  state->getChangesCount >= state->IndexerState.inMemoryObjectsTarget ||
+    switch (state->IndexerState.storage).entityStore {
+    | Some(entityStore) => entityStore.pendingBytes() >= pendingBytesTarget
+    | None => false
+    }
 
 let waitForCommit = (state: IndexerState.t): promise<unit> =>
   Promise.make((resolve, _) => {
@@ -145,16 +156,46 @@ let runOneWrite = async (state: IndexerState.t) => {
     // Entity changes above it stay queued for the next write.
     let writtenFrontier = Persistence.writtenFrontier(~batch, ~rollback)
 
+    let entityStore = storage.entityStore
+    let pendingStages = batch.pendingStages->Option.getOr([])
     let updatedEntities = []
+    // EXPERIMENT: the groups the entity store holds, each with its stages.
+    let pendingGroups: dict<Persistence.updatedEntity> = Dict.make()
+    pendingStages->Array.forEach(({stage, groups}) =>
+      groups->Array.forEach(((entityConfig, scope)) => {
+        let key = `${entityConfig.name}:${scope
+          ->Internal.chainScopeChainId
+          ->Option.mapOr("", ChainId.toString)}`
+        switch pendingGroups->Utils.Dict.dangerouslyGetNonOption(key) {
+        | Some({pendingStages: stages}) => stages->Array.push(stage)
+        | _ =>
+          let update: Persistence.updatedEntity = {
+            entityConfig,
+            scope,
+            changes: [],
+            shouldSaveHistory: batch.history->HistoryPolicy.forScope(~scope),
+            pendingStages: [stage],
+          }
+          pendingGroups->Dict.set(key, update)
+          updatedEntities->Array.push(update)
+        }
+      })
+    )
     state->IndexerState.eachEntityTable((~entityConfig, ~scope, ~table) => {
-      let changes =
-        table->InMemoryTable.Entity.snapshotChanges(
-          ~committedCheckpointId=state->IndexerState.committedCheckpointIdFor(~scope),
-          ~upToCheckpointId=config.checkpointSequence->CheckpointSequence.forScope(
-            writtenFrontier,
-            ~scope,
-          ),
-        )
+      // What the entity store keeps waits in the table for its batch to pend.
+      let kept = switch entityStore {
+      | Some(entityStore) => entityStore.keeps(entityConfig)
+      | None => false
+      }
+      let changes = kept
+        ? []
+        : table->InMemoryTable.Entity.snapshotChanges(
+            ~committedCheckpointId=state->IndexerState.committedCheckpointIdFor(~scope),
+            ~upToCheckpointId=config.checkpointSequence->CheckpointSequence.forScope(
+              writtenFrontier,
+              ~scope,
+            ),
+          )
       if changes->Utils.Array.notEmpty {
         updatedEntities->Array.push(
           (
@@ -234,6 +275,10 @@ let runOneWrite = async (state: IndexerState.t) => {
 
     if isCommitted {
       state->IndexerState.markCommitted(~writtenFrontier)
+      switch (entityStore, pendingStages->Array.at(-1)) {
+      | (Some(entityStore), Some({stage})) => entityStore.settle(stage)
+      | _ => ()
+      }
 
       switch rollback {
       | Some({progressedChains}) if RollbackCommit.callbacks->Utils.Array.notEmpty =>
@@ -290,11 +335,59 @@ let setChainMeta = (state: IndexerState.t, chainsData: dict<InternalTable.Chains
   }
 }
 
+// Above every checkpoint id, to take a table's changes whole.
+%%private(let everyCheckpointId: Internal.checkpointId = %raw(`1n << 62n`))
+
+// EXPERIMENT: hands everything the batch left in the tables the entity store
+// keeps to it, a rollback's diff included, and empties them: the store answers
+// their loads from then on, and the write takes the changes by stage.
+let pendBatch = (state: IndexerState.t, ~entityStore: Persistence.entityStore, ~batch: Batch.t) => {
+  let updates = []
+  state->IndexerState.eachEntityTable((~entityConfig, ~scope, ~table) =>
+    if entityStore.keeps(entityConfig) {
+      let changes =
+        table->InMemoryTable.Entity.snapshotChanges(
+          ~committedCheckpointId=state->IndexerState.committedCheckpointIdFor(~scope),
+          ~upToCheckpointId=everyCheckpointId,
+        )
+      table->InMemoryTable.Entity.dropCommittedChanges(
+        ~committedCheckpointId=everyCheckpointId,
+        ~keepLoadedFromDb=false,
+      )
+      if changes->Utils.Array.notEmpty {
+        updates->Array.push(
+          ({entityConfig, scope, changes, shouldSaveHistory: false}: Persistence.updatedEntity),
+        )
+      }
+    }
+  )
+  switch updates {
+  | [] => batch
+  | _ =>
+    let stage = entityStore.pend(updates)
+    {
+      ...batch,
+      pendingStages: [
+        {stage, groups: updates->Array.map(({entityConfig, scope}) => (entityConfig, scope))},
+      ],
+    }
+  }
+}
+
 // Queues a processed batch and kicks the cycle. Returns immediately; the write
 // happens off the processing path.
 let commitBatch = (state: IndexerState.t, ~batch: Batch.t) => {
-  state->IndexerState.queueProcessedBatch(~batch)
-  state->schedule
+  switch switch (state->IndexerState.storage).entityStore {
+  | Some(entityStore) => state->pendBatch(~entityStore, ~batch)
+  | None => batch
+  } {
+  | batch =>
+    state->IndexerState.queueProcessedBatch(~batch)
+    state->schedule
+  // A change the store refuses fails the batch's write, as it would have when
+  // staged for it.
+  | exception exn => state->IndexerState.recordWriteFailure(exn)
+  }
 }
 
 // Drops committed entity and effect entries across all tables. With
@@ -345,14 +438,7 @@ let rec awaitCapacityLoop = async (state: IndexerState.t) => {
 // Only the over-limit path is a real stall. Timing every call would charge each
 // batch the microtask hop of awaiting an already-resolved promise, which reads
 // as storage backpressure that isn't there.
-// EXPERIMENT: with committed entities kept in Rust (ENVIO_EXPERIMENT_ENTITY_STORE),
-// the JS store keeps only what isn't written yet.
-%%private(let rustEntityStore: bool = %raw(`process.env.ENVIO_EXPERIMENT_ENTITY_STORE === "1"`))
-
 let awaitCapacity = async (state: IndexerState.t) => {
-  if rustEntityStore {
-    state->dropCommitted(~keepLoadedFromDb=false)
-  }
   if state->isAtChangesLimit {
     let clock = state->IndexerState.clock
     let timeRef = clock->Clock.readTimeRef

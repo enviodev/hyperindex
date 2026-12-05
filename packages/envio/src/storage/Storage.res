@@ -1,3 +1,6 @@
+// EXPERIMENT: entity rows held in Rust ahead of Postgres.
+%%private(let rustEntityStore: bool = %raw(`process.env.ENVIO_EXPERIMENT_ENTITY_STORE === "1"`))
+
 let storeName = (store: StorageClient.store) =>
   switch store {
   | Postgres => "postgres"
@@ -663,6 +666,14 @@ let make = (
             )
           : None
       ),
+      pendingChanges: updatedEntities->Array.filterMap(update =>
+        update.pendingStages->Option.map((stages): StorageClient.pendingChanges => {
+          entity: update.entityConfig.index,
+          chainId: ?(update.scope->Internal.chainScopeChainId),
+          keepsHistory: update.shouldSaveHistory,
+          stages,
+        })
+      ),
       changes: updatedEntities->Array.filterMap(update =>
         switch update.changes {
         | [] => None
@@ -774,8 +785,34 @@ let make = (
 
   let close = () => client->StorageClient.close
 
+  let entityStore: Persistence.entityStore = {
+    keeps: entityConfig => client->StorageClient.entityStoreKeeps(entityConfig.index),
+    pend: updatedEntities => {
+      let handles = []
+      let inputs = try updatedEntities->Array.map((update): StorageClient.pend => {
+        let handle = try update->stageChanges catch {
+        | exn => throw(changesErrorOf(update.entityConfig, exn))
+        }
+        handles->Array.push(handle)
+        {
+          entity: update.entityConfig.index,
+          chainId: ?(update.scope->Internal.chainScopeChainId),
+          changes: handle,
+        }
+      }) catch {
+      | exn =>
+        client->StorageClient.discardStaged(handles)
+        throw(exn)
+      }
+      client->StorageClient.pendBatch(inputs)
+    },
+    settle: stage => client->StorageClient.settlePending(stage),
+    pendingBytes: () => client->StorageClient.pendingBytes,
+  }
+
   {
     name: postgresName,
+    entityStore: ?(rustEntityStore ? Some(entityStore) : None),
     entityStoreName: entityConfig =>
       (layouts.entities->Array.getUnsafe(entityConfig.index)).home->Option.mapOr(
         postgresName,
