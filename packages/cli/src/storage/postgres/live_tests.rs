@@ -419,7 +419,10 @@ async fn a_transaction_commits_what_it_did() {
         .await
         .expect("the table is made");
     transaction
-        .execute("INSERT INTO committed_rows VALUES (1), (2)", &[])
+        .execute(
+            "INSERT INTO committed_rows VALUES (1), (2)",
+            &[] as &[Param],
+        )
         .await
         .expect("the rows go in");
     let (rows, _) = transaction
@@ -446,7 +449,7 @@ async fn a_rollback_undoes_what_it_did() {
         .await
         .expect("the table is made");
     transaction
-        .execute("INSERT INTO rolled_back_rows VALUES (1)", &[])
+        .execute("INSERT INTO rolled_back_rows VALUES (1)", &[] as &[Param])
         .await
         .expect("the row goes in");
     transaction
@@ -510,7 +513,7 @@ async fn a_failed_statement_leaves_a_transaction_that_can_still_be_rolled_back()
     let client = client();
     let transaction = client.begin().await.expect("the transaction opens");
     let failure = transaction
-        .execute("SELECT 1 FROM nothing_is_here", &[])
+        .execute("SELECT 1 FROM nothing_is_here", &[] as &[Param])
         .await;
     assert!(failure.is_err(), "the statement names no table");
     transaction
@@ -532,11 +535,11 @@ async fn a_commit_after_a_failed_statement_is_refused() {
         .expect("the table is made");
     let transaction = client.begin().await.expect("the transaction opens");
     transaction
-        .execute("INSERT INTO failed_commit VALUES (1)", &[])
+        .execute("INSERT INTO failed_commit VALUES (1)", &[] as &[Param])
         .await
         .expect("the row is written");
     let _ = transaction
-        .execute("SELECT 1 FROM nothing_is_here", &[])
+        .execute("SELECT 1 FROM nothing_is_here", &[] as &[Param])
         .await;
 
     let outcome = transaction
@@ -573,7 +576,7 @@ async fn a_statement_arriving_after_the_rollback_is_refused() {
         .expect("the transaction rolls back");
 
     let outcome = late
-        .execute("INSERT INTO late_rows VALUES (1)", &[])
+        .execute("INSERT INTO late_rows VALUES (1)", &[] as &[Param])
         .await
         .map(|_| ())
         .map_err(|error| super::error::message_of(&error));
@@ -694,7 +697,7 @@ async fn a_failure_reports_the_message_the_server_gave() {
         .await
         .expect_err("nothing divides by zero");
     let missing = client
-        .execute("SELECT 1 FROM nothing_is_here", &[])
+        .execute("SELECT 1 FROM nothing_is_here", &[] as &[Param])
         .await
         .expect_err("the table does not exist");
 
@@ -1457,7 +1460,7 @@ async fn a_transaction_whose_connection_dies_gives_its_slot_back() {
 
     terminate(pid).await;
     let inside = transaction
-        .execute("SELECT 1", &[])
+        .execute("SELECT 1", &[] as &[Param])
         .await
         .err()
         .map(|error| super::error::message_of(&error));
@@ -1900,5 +1903,162 @@ async fn every_list_type_is_written_as_the_handler_set_it() {
                 "1700000000123".to_string(),
             ]
         )
+    );
+}
+
+/// A write of large rows holds a bounded share of them at once, not several
+/// copies of the whole write: the literal, the bind message and the
+/// connection's write buffer each grow with what one statement carries.
+#[test]
+#[ignore = "needs a Postgres server"]
+fn a_large_write_holds_a_bounded_share_of_its_rows() {
+    use crate::allocation_counter::{count_this_thread, measure_exclusively, reset, totals};
+    use crate::storage::changes::test_support::{change_set, Change};
+    use crate::storage::changes::ChangeSet;
+    use crate::storage::schema::test_support::{entity, id};
+    use crate::storage::schema::{Field, FieldType, Schema};
+    use crate::storage::types::{ChainConfig, Sequence};
+    use crate::storage::{Batch, Handoff, Initialize};
+    use std::sync::Arc;
+
+    const ROWS: usize = 4_000;
+    let pg_schema = "live_large_write";
+    let doc = |row: usize| {
+        let item = format!(r#"{{"row":{row},"hash":"0x{row:064x}","quoted":"a \"b\" \\c"}},"#);
+        format!("[{}null]", item.repeat(32 * 1024 / item.len()))
+    };
+    let ids = (0..ROWS).map(|row| format!("{row:05}")).collect::<Vec<_>>();
+    let docs = (0..ROWS).map(doc).collect::<Vec<_>>();
+    let staged_bytes = docs.iter().map(String::len).sum::<usize>() as u64;
+
+    let schema = Arc::new(Schema {
+        entities: vec![Arc::new(entity(
+            "Doc",
+            vec![id(), Field::new("doc", FieldType::String)],
+            None,
+        ))],
+        enums: Vec::new(),
+        sequence: Sequence::SharedAcrossChains,
+        chain_id_mode: super::pg_type::ChainIdMode::Int32,
+    });
+    let values = ids
+        .iter()
+        .zip(&docs)
+        .map(|(id, doc)| [Some(id.as_str()), Some(doc.as_str())])
+        .collect::<Vec<_>>();
+    let changes = Arc::new(change_set(
+        schema.entities[0].clone(),
+        None,
+        false,
+        &values
+            .iter()
+            .map(|values| Change::Set(values, 1))
+            .collect::<Vec<_>>(),
+    ));
+    let storage = Arc::new(
+        super::storage::Storage::new(
+            client(),
+            super::storage::Settings {
+                pg_schema: pg_schema.to_string(),
+                pg_user: "postgres".to_string(),
+                numeric_array_as_text: false,
+                isolated: false,
+            },
+            schema.clone(),
+            Arc::new(|_| ()),
+        )
+        .unwrap(),
+    );
+    let write = {
+        let storage = storage.clone();
+        move |changes: Arc<ChangeSet>| {
+            let storage = storage.clone();
+            async move {
+                storage
+                    .write_batch(
+                        &Batch {
+                            changes: vec![changes],
+                            ..Batch::default()
+                        },
+                        Handoff::default(),
+                    )
+                    .await
+                    .unwrap_or_else(|_| panic!("the write failed"));
+            }
+        }
+    };
+
+    // Warmed up by a write of one row, not of the same rows: a connection
+    // keeps the buffers its largest message grew, so a second large write
+    // would find them already allocated.
+    let _exclusive = measure_exclusively();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .on_thread_start(count_this_thread)
+        .build()
+        .unwrap();
+    let warm_up = Arc::new(change_set(
+        schema.entities[0].clone(),
+        None,
+        false,
+        &[Change::Set(&values[0], 1)],
+    ));
+    runtime
+        .block_on(runtime.spawn({
+            let (storage, write) = (storage.clone(), write.clone());
+            async move {
+                storage
+                    .initialize(
+                        &Initialize {
+                            chains: vec![ChainConfig {
+                                id: 1,
+                                ecosystem: "evm".to_string(),
+                                start_block: 0,
+                                end_block: None,
+                                max_reorg_depth: 0,
+                            }],
+                            envio_info: "{}".to_string(),
+                            contract_names: Vec::new(),
+                            addresses: Default::default(),
+                        },
+                        "instance",
+                        false,
+                    )
+                    .await
+                    .unwrap();
+                write(warm_up).await;
+            }
+        }))
+        .unwrap();
+    reset();
+    runtime.block_on(runtime.spawn(write(changes))).unwrap();
+    let peak_live_bytes = totals().peak_live_bytes;
+
+    let stored = runtime.block_on(async {
+        let client = client();
+        let (rows, _) = client
+            .query(
+                &format!("SELECT id, doc FROM \"{pg_schema}\".\"Doc\" ORDER BY id"),
+                &[],
+            )
+            .await
+            .unwrap();
+        client
+            .batch(&format!("DROP SCHEMA \"{pg_schema}\" CASCADE"))
+            .await
+            .unwrap();
+        rows.iter()
+            .map(|row| (row.get::<_, String>(0), row.get::<_, String>(1)))
+            .collect::<Vec<_>>()
+    });
+
+    assert_eq!(
+        (
+            stored == ids.into_iter().zip(docs).collect::<Vec<_>>(),
+            peak_live_bytes < staged_bytes / 3
+        ),
+        (true, true),
+        "peak live {} bytes for {staged_bytes} staged",
+        peak_live_bytes
     );
 }

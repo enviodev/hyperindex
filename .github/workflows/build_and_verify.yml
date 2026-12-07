@@ -66,10 +66,11 @@ jobs:
     needs: authorize
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
 
       # Installs only the toolchain pinned in rust-toolchain.toml. Installing
       # `stable` as well would put it in rust-cache's key, so every Rust
@@ -103,13 +104,13 @@ jobs:
         run: node packages/build-envio/src/verify-artifact.ts envio-dist
 
       - name: Upload linux-x64 platform npm package
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-pkg-envio-linux-x64
           path: envio-linux-x64
 
       - name: Upload envio npm package artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-pkg-envio
           path: envio-dist
@@ -124,10 +125,11 @@ jobs:
     needs: authorize
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
 
       # Components come from rust-toolchain.toml, which also pins the version.
       - name: Install toolchain
@@ -162,10 +164,11 @@ jobs:
     needs: authorize
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
 
       - uses: ./.github/actions/setup-pnpm
 
@@ -190,10 +193,11 @@ jobs:
     needs: authorize
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
 
       - name: Install toolchain
         run: rustup toolchain install
@@ -210,10 +214,11 @@ jobs:
     timeout-minutes: 9
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
       - uses: ./.github/actions/prepare-envio-artifacts
 
       - name: Run template tests
@@ -266,10 +271,11 @@ jobs:
           - 8123:8123
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
       - uses: ./.github/actions/prepare-envio-artifacts
 
       - name: Lint test inputs
@@ -286,7 +292,7 @@ jobs:
       # A failing test names its logs file in its failure message.
       - name: Upload test logs
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: envio-tests-logs-${{ matrix.storage }}
           path: packages/envio-tests/.test-logs
@@ -295,7 +301,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Test Failure Notification
-        uses: rjstone/discord-webhook-notify@c2597273488aeda841dd1e891321952b51f7996f # v2.2.1
+        uses: rjstone/discord-webhook-notify@132f73d6641aefdf9e0a1612c8a0ff237b9590d2 # v2.3.1
         if: failure() && github.event_name == 'push'
         with:
           severity: error
@@ -332,10 +338,11 @@ jobs:
           - 5433:5432
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
       - uses: ./.github/actions/prepare-envio-artifacts
 
       - name: CLI subprocess tests
@@ -369,7 +376,7 @@ jobs:
           pnpm test
 
       - name: Test Failure Notification
-        uses: rjstone/discord-webhook-notify@c2597273488aeda841dd1e891321952b51f7996f # v2.2.1
+        uses: rjstone/discord-webhook-notify@132f73d6641aefdf9e0a1612c8a0ff237b9590d2 # v2.3.1
         if: failure() && github.event_name == 'push'
         with:
           severity: error
@@ -431,10 +438,11 @@ jobs:
           - 8123:8123
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: true
+          persist-credentials: false
       - uses: ./.github/actions/prepare-envio-artifacts
 
       - name: Wait for Hasura
@@ -460,7 +468,7 @@ jobs:
 
       - name: Upload TUI screens
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tui-screens
           path: packages/e2e-tests/.artifacts/tui
@@ -473,7 +481,7 @@ jobs:
           ENVIO_API_TOKEN: ${{ secrets.ENVIO_API_TOKEN }}
 
       - name: E2E Test Failure Notification
-        uses: rjstone/discord-webhook-notify@c2597273488aeda841dd1e891321952b51f7996f # v2.2.1
+        uses: rjstone/discord-webhook-notify@132f73d6641aefdf9e0a1612c8a0ff237b9590d2 # v2.3.1
         if: failure() && github.event_name == 'push'
         with:
           severity: error
