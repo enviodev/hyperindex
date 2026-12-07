@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use alloy_primitives::{hex, Bloom, BloomInput};
 use serde_json::Value as Json;
@@ -101,12 +102,47 @@ impl CheckedHeader {
     }
 }
 
+/// What a source's checked headers have shown about the chain's `logsBloom`.
+/// Some chains serve an all-zero bloom whatever the block holds, so a zero
+/// bloom says nothing until a header with bits set shows the chain fills them.
+/// A block that held logs under a zero bloom shows the opposite, for good.
+#[derive(Default)]
+pub(crate) struct ChainBlooms {
+    set_bloom_seen: AtomicBool,
+    logs_under_zero_bloom_seen: AtomicBool,
+}
+
+impl ChainBlooms {
+    /// Adds what the checked `headers` show, given the blocks the page's
+    /// answers held logs for, and says whether the chain has shown it fills
+    /// its blooms.
+    pub(crate) fn observe(
+        &self,
+        headers: &HashMap<u64, CheckedHeader>,
+        blocks_with_logs: &HashSet<u64>,
+    ) -> bool {
+        for (block, header) in headers {
+            match header.bloom {
+                Some(bloom) if bloom != Bloom::ZERO => {
+                    self.set_bloom_seen.store(true, Ordering::Relaxed)
+                }
+                Some(_) if blocks_with_logs.contains(block) => self
+                    .logs_under_zero_bloom_seen
+                    .store(true, Ordering::Relaxed),
+                _ => {}
+            }
+        }
+        self.set_bloom_seen.load(Ordering::Relaxed)
+            && !self.logs_under_zero_bloom_seen.load(Ordering::Relaxed)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RecheckReason {
     /// The bloom has the selection's bits set.
     BloomMatches,
-    /// The bloom is missing or all zero, which some chains serve whatever
-    /// the block holds.
+    /// The bloom is missing, or all zero where that can't mean a block
+    /// without logs.
     BloomSaysNothing,
 }
 
@@ -121,11 +157,13 @@ impl RecheckReason {
 
 /// The checked blocks a selection's answer held none of its logs for, and
 /// whose header can't rule them out, so they are asked for again by hash.
+/// `zero_bloom_means_no_logs` lets an all-zero bloom rule a block out.
 pub(crate) fn blocks_to_recheck(
     checked: &[u64],
     answered: &HashSet<u64>,
     headers: &HashMap<u64, CheckedHeader>,
     selection: &BuiltLogSelection,
+    zero_bloom_means_no_logs: bool,
 ) -> Vec<(u64, RecheckReason)> {
     // Hashing a selection costs a keccak per address, which only a block whose
     // bloom has something to say is worth paying for.
@@ -135,11 +173,13 @@ pub(crate) fn blocks_to_recheck(
         if answered.contains(&block) {
             continue;
         }
-        let bloom = headers
-            .get(&block)
-            .and_then(|header| header.bloom)
-            .filter(|bloom| *bloom != Bloom::ZERO);
-        let reason = match bloom {
+        let reason = match headers.get(&block).and_then(|header| header.bloom) {
+            Some(bloom) if bloom == Bloom::ZERO => {
+                if zero_bloom_means_no_logs {
+                    continue;
+                }
+                RecheckReason::BloomSaysNothing
+            }
             Some(bloom) => {
                 match selection_bloom.get_or_insert_with(|| SelectionBloom::new(selection)) {
                     Some(selection_bloom) if !selection_bloom.may_match(&bloom) => continue,
@@ -254,13 +294,24 @@ mod tests {
         let by_address = selection(Emitters::Listed(vec![TOKEN.to_string()]), &[&[TRANSFER]]);
         let address_free = selection(Emitters::Any(AddressFreeOrigin::default()), &[&[TRANSFER]]);
         let not_hex = selection(Emitters::Listed(vec!["token".to_string()]), &[&[TRANSFER]]);
-        let recheck = |selection| blocks_to_recheck(&checked, &answered, &headers, selection);
+        let recheck = |selection, zero_bloom_means_no_logs| {
+            blocks_to_recheck(
+                &checked,
+                &answered,
+                &headers,
+                selection,
+                zero_bloom_means_no_logs,
+            )
+        };
         use RecheckReason::*;
         assert_eq!(
             (
-                recheck(&by_address),
-                recheck(&address_free),
-                recheck(&not_hex),
+                recheck(&by_address, false),
+                recheck(&address_free, false),
+                recheck(&not_hex, false),
+                // A zero bloom now rules block 24 out; a missing one still
+                // says nothing.
+                recheck(&by_address, true),
             ),
             (
                 vec![
@@ -276,7 +327,42 @@ mod tests {
                     (27, BloomSaysNothing),
                 ],
                 (22..=27).map(|block| (block, BloomSaysNothing)).collect(),
+                vec![
+                    (23, BloomMatches),
+                    (25, BloomSaysNothing),
+                    (27, BloomSaysNothing),
+                ],
             ),
+        );
+    }
+
+    #[test]
+    fn a_set_bloom_shows_the_chain_fills_them_until_a_block_holds_logs_under_a_zero_one() {
+        let filled = header(&[(TOKEN, &[TRANSFER])]);
+        let zero = || header(&[]);
+        let missing = || CheckedHeader {
+            hash: Some("0xaa".to_string()),
+            bloom: None,
+        };
+        let chain_blooms = ChainBlooms::default();
+        let observe = |headers: Vec<(u64, CheckedHeader)>, blocks_with_logs: &[u64]| {
+            chain_blooms.observe(
+                &headers.into_iter().collect(),
+                &blocks_with_logs.iter().copied().collect(),
+            )
+        };
+        assert_eq!(
+            [
+                // Zero blooms of blocks without logs, and missing ones, show
+                // nothing.
+                observe(vec![(1, zero()), (2, missing())], &[2]),
+                observe(vec![(3, filled), (4, zero())], &[3]),
+                observe(vec![(5, zero())], &[]),
+                observe(vec![(6, zero())], &[6]),
+                // Once a zero bloom held logs, a set one doesn't undo it.
+                observe(vec![(7, header(&[(TOKEN, &[TRANSFER])]))], &[7]),
+            ],
+            [false, true, true, false, false],
         );
     }
 
