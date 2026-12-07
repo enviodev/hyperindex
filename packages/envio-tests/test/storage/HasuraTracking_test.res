@@ -186,8 +186,13 @@ let downHasura = await MockHasura.start(~reply=_ => {
   status: 503,
   body: %raw(`{"error": "unavailable"}`),
 })
+// What Hasura answers a wrong `HASURA_GRAPHQL_ADMIN_SECRET`.
+let denyingHasura = await MockHasura.start(~reply=_ => {
+  status: 400,
+  body: %raw(`{"code": "access-denied", "error": "invalid x-hasura-admin-secret/x-hasura-access-key", "path": "$"}`),
+})
 afterAll(() =>
-  [answeredHasura, refusingHasura, resettingHasura, unusedHasura, downHasura]
+  [answeredHasura, refusingHasura, resettingHasura, unusedHasura, downHasura, denyingHasura]
   ->Array.map(h => h.close())
   ->ignore
 )
@@ -330,11 +335,36 @@ describe("Hasura tracking", () => {
         await database(),
       )).toEqual((
         Some(
-          `Couldn't reach Hasura at ${downHasura.endpoint}, so the GraphQL API can't be set up: Hasura responded with 503 Service Unavailable: {"error":"unavailable"}. Start Hasura, or set ENVIO_HASURA=false to run without it, then start the indexer again.`,
+          `Hasura at ${downHasura.endpoint} didn't answer the indexer's metadata request, so the GraphQL API can't be set up: Hasura responded with 503 Service Unavailable: {"error":"unavailable"}. Check that Hasura is running and that HASURA_GRAPHQL_ADMIN_SECRET is its admin secret, or set ENVIO_HASURA=false to run without it, then start the indexer again.`,
         ),
         // One try and three retries.
         Array.make(~length=4, %raw(`{"type": "export_metadata", "args": {}}`)),
         databaseBefore,
+      ))
+    },
+  )
+
+  scenarioTrackedBy(
+    ~enabled=false,
+    unusedHasura,
+  )->Scenario.it(
+    "doesn't start when Hasura refuses the admin secret",
+    ~sources=[{chain: 1}],
+    ~timeout=20_000,
+    async (~t, ~indexer, ~source) => {
+      let config =
+        scenarioTrackedBy(denyingHasura).config->Scenario.withMockSources(~sources=[(1, source(1))])
+      let refusal = switch await indexer.restart(~config, ~reset=true, ()) {
+      | _ => None
+      | exception JsExn(e) => e->JsExn.message
+      | exception Persistence.StorageError({message}) => Some(message)
+      }
+      t.expect((refusal, denyingHasura.requests->Array.length)).toEqual((
+        Some(
+          `Hasura at ${denyingHasura.endpoint} didn't answer the indexer's metadata request, so the GraphQL API can't be set up: Hasura responded with 400 Bad Request: {"code":"access-denied","error":"invalid x-hasura-admin-secret/x-hasura-access-key","path":"$"}. Check that Hasura is running and that HASURA_GRAPHQL_ADMIN_SECRET is its admin secret, or set ENVIO_HASURA=false to run without it, then start the indexer again.`,
+        ),
+        // One try and three retries.
+        4,
       ))
     },
   )

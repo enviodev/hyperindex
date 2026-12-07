@@ -62,17 +62,19 @@ impl Hasura {
         })
     }
 
-    /// Fails when Hasura doesn't answer a metadata request, so the run stops
-    /// before it creates anything Hasura would then never track.
+    /// Fails unless Hasura answers a metadata request with a 200, which a
+    /// wrong admin secret also prevents, so the run stops before it creates
+    /// anything Hasura would then never track.
     pub(crate) async fn check_live(&self) -> anyhow::Result<()> {
         self.send_with_retries(&json!({"type": "export_metadata", "args": {}}))
             .await
             .map(|_| ())
             .map_err(|err| {
                 anyhow::anyhow!(
-                    "Couldn't reach Hasura at {}, so the GraphQL API can't be set up: {err}. \
-                     Start Hasura, or set ENVIO_HASURA=false to run without it, then start \
-                     the indexer again.",
+                    "Hasura at {} didn't answer the indexer's metadata request, so the GraphQL \
+                     API can't be set up: {err}. Check that Hasura is running and that \
+                     HASURA_GRAPHQL_ADMIN_SECRET is its admin secret, or set ENVIO_HASURA=false \
+                     to run without it, then start the indexer again.",
                     self.settings.graphql_endpoint
                 )
             })
