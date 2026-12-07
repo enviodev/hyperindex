@@ -36,8 +36,8 @@ pub(crate) struct TickView {
     pub known_height: i64,
 }
 
-/// What processing tells fetching. Set by ReScript wherever the chain's
-/// processing state changes them.
+/// What processing tells fetching. Set by `processing::chain` wherever the
+/// chain's processing state changes them.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ProcessingFacts {
     /// Where builds read from: the last block a batch has taken.
