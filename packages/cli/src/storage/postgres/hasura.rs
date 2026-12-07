@@ -3,6 +3,8 @@
 //! entities and the indexer's public tables, read permissions for the
 //! anonymous role, and the relationships between the entities.
 //!
+//! Only a fresh initialize contacts Hasura.
+//!
 //! A run that can't reach Hasura doesn't start, since it couldn't serve the
 //! API. Once it is reached, what Hasura doesn't take is logged and indexing
 //! goes on.

@@ -28,6 +28,8 @@ pub(crate) struct Storage {
     pub schema: Arc<Schema>,
     pub postgres: Arc<postgres::storage::Storage>,
     pub clickhouse: Option<Arc<clickhouse::storage::Storage>>,
+    /// Used by `initialize` alone: the admin rights it needs may only be
+    /// granted while a schema is set up, so a resume never contacts Hasura.
     pub hasura: Option<postgres::hasura::Hasura>,
 }
 
