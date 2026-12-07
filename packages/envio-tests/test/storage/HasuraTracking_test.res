@@ -130,10 +130,24 @@ let tracking = (~pgSchema) => [
   ),
 ]
 
-let warnings = (indexer: IndexerRunner.t) =>
-  indexer.infoAndAboveLogs()->Array.filter(entry =>
-    entry.msg->String.toLowerCase->String.includes("hasura")
+// Every line the tracking logged, trace included, with its level.
+let hasuraLogs = (indexer: IndexerRunner.t) =>
+  indexer.allLogsAsJson()->Array.filterMap(line =>
+    switch (line->Dict.get("level"), line->Dict.get("msg")) {
+    | (Some(String(level)), Some(String(msg)))
+      if msg->String.toLowerCase->String.includes("hasura") =>
+      Some((
+        level,
+        msg,
+        line
+        ->Dict.toArray
+        ->Array.filter(((key, _)) => key !== "msg" && key !== "level")
+        ->Dict.fromArray,
+      ))
+    | _ => None
+    }
   )
+let tableNames: JSON.t = %raw(`["raw_events", "_meta", "chain_metadata", "Account", "Holder", "Registry"]`)
 
 let answeredHasura = await MockHasura.start()
 let jsonType = body =>
@@ -179,11 +193,14 @@ describe("Hasura tracking", () => {
     async (~t, ~indexer, ~source) => {
       source(1).setAutoHeight(10)
       let resumed = await indexer.restart()
-      t.expect((answeredHasura.requests, resumed->warnings)).toEqual((
+      t.expect((answeredHasura.requests, resumed->hasuraLogs)).toEqual((
         tracking(~pgSchema=indexer.pgSchema),
         [
-          {msg: "Tracking tables in Hasura", params: dict{}},
-          {msg: "Hasura configuration completed", params: dict{}},
+          ("info", "Tracking tables in Hasura", dict{}),
+          ("trace", "Hasura metadata cleared", dict{}),
+          ("trace", "Hasura metadata reloaded", dict{}),
+          ("trace", "Hasura finished tracking tables", dict{"tableNames": tableNames}),
+          ("info", "Hasura configuration completed", dict{}),
         ],
       ))
     },
@@ -198,18 +215,22 @@ describe("Hasura tracking", () => {
     async (~t, ~indexer, ~source as _) => {
       let tracking = tracking(~pgSchema=indexer.pgSchema)
       let registry = tracking->Array.getUnsafe(tracking->Array.length - 1)
-      t.expect((refusingHasura.requests, indexer->warnings)).toEqual((
+      t.expect((refusingHasura.requests, indexer->hasuraLogs)).toEqual((
         // One try and three retries.
         tracking->Array.concat([registry, registry, registry]),
         [
-          {msg: "Tracking tables in Hasura", params: dict{}},
-          {
-            msg: "Hasura configuration request failed. Indexing will still work - but you may have issues querying data via GraphQL.",
-            params: dict{
+          ("info", "Tracking tables in Hasura", dict{}),
+          ("trace", "Hasura metadata cleared", dict{}),
+          ("trace", "Hasura metadata reloaded", dict{}),
+          ("trace", "Hasura tables already tracked", dict{"tableNames": tableNames}),
+          (
+            "warn",
+            "Hasura configuration request failed. Indexing will still work - but you may have issues querying data via GraphQL.",
+            dict{
               "err": JSON.String(`Hasura responded with 400 Bad Request: {"code":"invalid-configuration","error":"inconsistent"}`),
             },
-          },
-          {msg: "Hasura configuration completed", params: dict{}},
+          ),
+          ("info", "Hasura configuration completed", dict{}),
         ],
       ))
     },
@@ -223,26 +244,29 @@ describe("Hasura tracking", () => {
     ~source as _,
   ) => {
     let err = JSON.String(`Hasura responded with 503 Service Unavailable: {"error":"unavailable"}`)
-    t.expect((resettingHasura.requests, indexer->warnings)).toEqual((
+    t.expect((resettingHasura.requests, indexer->hasuraLogs)).toEqual((
       tracking(~pgSchema=indexer.pgSchema),
       [
-        {msg: "Tracking tables in Hasura", params: dict{}},
-        {
-          msg: "There was an issue clearing metadata in hasura - indexing may still work - but you may have issues querying the data in hasura.",
-          params: dict{"err": err},
-        },
-        {
-          msg: "There was an issue reloading hasura metadata - table tracking may race with schema creation.",
-          params: dict{"err": err},
-        },
-        {
-          msg: "There was an issue tracking tables in hasura - indexing may still work - but you may have issues querying the data in hasura.",
-          params: dict{
-            "tableNames": %raw(`["raw_events", "_meta", "chain_metadata", "Account", "Holder", "Registry"]`),
+        ("info", "Tracking tables in Hasura", dict{}),
+        (
+          "error",
+          "There was an issue clearing metadata in hasura - indexing may still work - but you may have issues querying the data in hasura.",
+          dict{"err": err},
+        ),
+        (
+          "error",
+          "There was an issue reloading hasura metadata - table tracking may race with schema creation.",
+          dict{"err": err},
+        ),
+        (
+          "error",
+          "There was an issue tracking tables in hasura - indexing may still work - but you may have issues querying the data in hasura.",
+          dict{
+            "tableNames": tableNames,
             "err": err,
           },
-        },
-        {msg: "Hasura configuration completed", params: dict{}},
+        ),
+        ("info", "Hasura configuration completed", dict{}),
       ],
     ))
   })
@@ -255,6 +279,6 @@ describe("Hasura tracking", () => {
     ~indexer,
     ~source as _,
   ) => {
-    t.expect((unusedHasura.requests, indexer->warnings)).toEqual(([], []))
+    t.expect((unusedHasura.requests, indexer->hasuraLogs)).toEqual(([], []))
   })
 })
