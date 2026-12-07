@@ -282,21 +282,22 @@ let makeFromDbState = (
     initialState.chains->Array.length > 0 &&
       initialState.chains->Array.every(c => c.timestampCaughtUpToHeadOrEndblock->Option.isSome)
 
-  let chains = initialState.chains->Array.map((resumedChainState: Persistence.initialChainState) => {
-    let chainId = Config.getChain(config, ~chainId=resumedChainState.id)
-    let chainConfig = config.chainMap->ChainMap.get(chainId)
-    chainConfig->ChainState.makeFromDbState(
-      ~resumedChainState,
-      ~reorgCheckpoints=initialState.reorgCheckpoints,
-      ~isInReorgThreshold,
-      ~isRealtime,
-      ~config,
-      ~contractMapping=initialState.contractMapping,
-      ~registrationsByChainId,
-      ~logger,
-      ~sourceTiming?,
-    )
-  })
+  let chains =
+    initialState.chains->Array.map((resumedChainState: Persistence.initialChainState) => {
+      let chainId = Config.getChain(config, ~chainId=resumedChainState.id)
+      let chainConfig = config.chainMap->ChainMap.get(chainId)
+      chainConfig->ChainState.makeFromDbState(
+        ~resumedChainState,
+        ~reorgCheckpoints=initialState.reorgCheckpoints,
+        ~isInReorgThreshold,
+        ~isRealtime,
+        ~config,
+        ~contractMapping=initialState.contractMapping,
+        ~registrationsByChainId,
+        ~logger,
+        ~sourceTiming?,
+      )
+    })
 
   let state = make(
     ~config,
