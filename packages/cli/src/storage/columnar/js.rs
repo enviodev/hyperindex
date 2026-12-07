@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use napi::bindgen_prelude::{ArrayBuffer, FromNapiValue, Object};
 use napi::{Env, JsValue};
 
-use super::{Arena, ColumnKind};
+use super::{Arena, ColumnKind, RowWidths};
 
 /// Wraps arena memory in an `ArrayBuffer` JavaScript can write through.
 ///
@@ -124,11 +124,21 @@ pub(crate) fn lend_for_reading<'env>(
     expose(env, arena).inspect_err(|_| arena.finish_lending())
 }
 
+/// What a staged batch holds, for sizing the next batch like it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum StagedLayout {
+    /// An entity's changes, by its index in the schema.
+    Changes(u32),
+    RawEvents,
+    EffectCache,
+}
+
 /// A batch lent to JavaScript to fill, and the names its columns are sealed
 /// under.
 pub(crate) struct Staged {
     pub names: Vec<String>,
     pub arena: Arena,
+    pub layout: StagedLayout,
 }
 
 /// The batches lent out, by handle, from `begin` until a store takes them to
@@ -136,6 +146,8 @@ pub(crate) struct Staged {
 #[derive(Default)]
 pub(crate) struct Stages {
     batches: Mutex<HashMap<u32, Staged>>,
+    /// By layout, the row widths its last committed batch sealed with.
+    widths: Mutex<HashMap<StagedLayout, RowWidths>>,
 }
 
 impl Stages {
@@ -148,15 +160,25 @@ impl Stages {
         rows: u32,
         kinds: &[ColumnKind],
         names: Vec<String>,
+        layout: StagedLayout,
     ) -> napi::Result<Object<'env>> {
-        let mut arena = Arena::new(rows as usize, kinds).map_err(to_napi)?;
+        let mut arena = Arena::sized_for(
+            rows as usize,
+            kinds,
+            self.widths.lock().unwrap().get(&layout),
+        )
+        .map_err(to_napi)?;
         let buffers = expose(env, &mut arena)?;
         // Storing the arena moves its `Vec` headers, not the allocations the
         // buffers above point into, so the lending survives the move.
-        self.batches
-            .lock()
-            .unwrap()
-            .insert(handle, Staged { names, arena });
+        self.batches.lock().unwrap().insert(
+            handle,
+            Staged {
+                names,
+                arena,
+                layout,
+            },
+        );
         let mut result = Object::new(env)?;
         result.set("handle", handle)?;
         result.set("buffers", buffers)?;
@@ -187,7 +209,12 @@ impl Stages {
         let mut batches = self.batches.lock().unwrap();
         detach_or_abandon(&mut batches, handle, buffers)?;
         let staged = batches.get_mut(&handle).ok_or_else(|| unknown(handle))?;
-        staged.arena.seal(&staged.names).map_err(to_napi)
+        staged.arena.seal(&staged.names).map_err(to_napi)?;
+        self.widths
+            .lock()
+            .unwrap()
+            .insert(staged.layout, staged.arena.row_widths());
+        Ok(())
     }
 
     /// Drops a batch that threw while it was being filled, detaching its
@@ -267,6 +294,7 @@ mod tests {
             Staged {
                 names: vec![],
                 arena,
+                layout: StagedLayout::RawEvents,
             },
         );
         let refused = stages
