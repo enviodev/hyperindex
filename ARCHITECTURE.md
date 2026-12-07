@@ -63,9 +63,11 @@ reorg that rolls back, fetching pauses and drops in-flight queries as it
 detects it.
 
 Both loops run on the JavaScript thread (`cli/src/js_thread.rs`): their tasks
-are polled there one at a time, in the order they woke, and what a step hands
-to JavaScript (a request, a call to a JavaScript source) is delivered right
-after it. The I/O a task awaits, a production source's request included, runs
+are polled there one at a time, and what a step hands to JavaScript (a request,
+a call to a JavaScript source) is delivered right after it. A task woken on the
+JavaScript thread runs in that run, in wake order; one woken on another thread
+waits for the next JavaScript turn, which runs them in their own wake order
+after what the thread itself queued. The I/O a task awaits, a production source's request included, runs
 on the tokio runtime, and a batch's items are built off the thread. A call from
 JavaScript that wakes a loop (an answer, a source's answer) runs what it woke
 before it returns.

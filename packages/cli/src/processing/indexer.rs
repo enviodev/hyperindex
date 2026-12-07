@@ -56,6 +56,9 @@ enum RollbackState {
         chain_id: u64,
         target_block_number: i64,
     },
+    /// Taken by the one pass that runs the rollback, so another pass the
+    /// same reorg scheduled finds it taken.
+    Executing,
     /// The diff is armed for the next write. What the rollback took from each
     /// chain's events counter, which a rollback redone before that write
     /// gives back first.
@@ -303,6 +306,7 @@ impl Indexer {
             RollbackState::ReorgDetected { .. }
                 | RollbackState::FindingReorgDepth
                 | RollbackState::FoundReorgDepth { .. }
+                | RollbackState::Executing
         )
     }
 
@@ -676,18 +680,15 @@ impl Indexer {
             history,
         } = batch;
         let mut kept = Vec::with_capacity(chains.len());
-        let mut handed = Vec::with_capacity(chains.len());
+        let mut held = Vec::with_capacity(chains.len());
         for mut chain_items in chains {
             let meta = std::mem::take(&mut chain_items.items.meta);
-            handed.push(ChainItems {
-                chain_id: u64_to_js(chain_items.chain_id),
-                items: chain_items.items.hand_over(),
-            });
+            held.push((u64_to_js(chain_items.chain_id), chain_items.items));
             kept.push((chain_items.chain_id, meta));
         }
         let to_run = BatchToRun {
             total_batch_size,
-            chains: handed,
+            chains: Vec::new(),
             progressed_chains: progressed_chains.iter().map(progressed_to_js).collect(),
             checkpoint_ids: checkpoints.ids.iter().copied().map(BigInt::from).collect(),
             checkpoint_chain_ids: checkpoints
@@ -710,10 +711,21 @@ impl Indexer {
                 .collect(),
             is_realtime,
         };
+        // Handed over only once the request is made: a request a stopped host
+        // never makes leaves the rows held, and dropping them frees them.
         self.host
             .ask(|request| HostRequest::RunBatch {
                 request,
-                batch: to_run,
+                batch: BatchToRun {
+                    chains: held
+                        .into_iter()
+                        .map(|(chain_id, items)| ChainItems {
+                            chain_id,
+                            items: items.hand_over(),
+                        })
+                        .collect(),
+                    ..to_run
+                },
             })
             .await?;
         Ok(Batch {
@@ -858,7 +870,11 @@ impl Indexer {
                 every_chain_caught_up = false;
             }
         }
-        let caught_up = every_chain_caught_up && self.next_item_is_none();
+        // A batch applied while a reorg resolves catches nothing up: the
+        // rollback rewinds it, and finalizing then would enter realtime
+        // before the rolled back blocks are indexed again.
+        let caught_up =
+            every_chain_caught_up && self.next_item_is_none() && !self.is_resolving_reorg();
         let mut run = self.run();
         run.is_caught_up = run.is_caught_up || (!run.hold_realtime && caught_up);
     }
@@ -1055,8 +1071,8 @@ impl Indexer {
                     Next::FindDepth(chain_id, block_number)
                 }
                 // A batch finished while the depth wasn't found yet: finding
-                // it kicks the rollback again.
-                RollbackState::FindingReorgDepth => Next::Wait,
+                // it kicks the rollback again. Or another pass runs it.
+                RollbackState::FindingReorgDepth | RollbackState::Executing => Next::Wait,
                 RollbackState::FoundReorgDepth { .. } if run.is_processing => {
                     self.logger.log(
                         Level::TRACE,
@@ -1068,7 +1084,10 @@ impl Indexer {
                 RollbackState::FoundReorgDepth {
                     chain_id,
                     target_block_number,
-                } => Next::Execute(chain_id, target_block_number),
+                } => {
+                    run.rollback = RollbackState::Executing;
+                    Next::Execute(chain_id, target_block_number)
+                }
             }
         };
         match next {

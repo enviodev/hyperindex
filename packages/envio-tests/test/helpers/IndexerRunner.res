@@ -707,7 +707,14 @@ let run = async (
             // Catching up hands off to the FinalizingIndexes phase, which is
             // where readiness is decided — so a batch isn't settled until that
             // phase is over. The idle fallback below still bounds the wait.
-            if before < activity().processedBatchesCount && !activity().shouldFinalizeIndexes {
+            // A batch processed after the flush above is still unwritten: the
+            // next round flushes it.
+            if (
+              before < activity().processedBatchesCount &&
+              !activity().shouldFinalizeIndexes &&
+              !hasUnwrittenBatches() &&
+              state->IndexerState.writeFiber->Option.isNone
+            ) {
               ()
             } else if isIdle && idleChecks.contents >= 5 {
               ()

@@ -228,21 +228,18 @@ type request = {
 
 // --- What ReScript answers. ---
 
-type answer
-
 type progressDiff = {chainId: ChainId.t, blockNumber: int, eventsProcessed: float}
 
-external toAnswer: {..} => answer = "%identity"
-
-let done = () => toAnswer({"kind": "Done"})
-let registrations = (registrations: array<AddressStore.registration>) =>
-  toAnswer({"kind": "Registrations", "registrations": registrations})
-let rollbackPrepared = (~progressDiffs: array<progressDiff>, ~forkBlocks: array<chainBlock>) =>
-  toAnswer({"kind": "RollbackPrepared", "progressDiffs": progressDiffs, "forkBlocks": forkBlocks})
-let rollbackCommitted = (~diffFrontier: array<chainCheckpoint>) =>
-  toAnswer({"kind": "RollbackCommitted", "diffFrontier": diffFrontier})
-let finalized = (~readyAt: option<float>) =>
-  toAnswer({"kind": "Finalized", "readyAt": readyAt->Null.fromOption})
+// `HostAnswer`. A missing optional field compiles to undefined, the only
+// spelling napi reads as None. `Done(unit)` keeps Done an object, as napi
+// reads every answer by its `kind`.
+@tag("kind")
+type answer =
+  | Done(unit)
+  | Registrations({registrations: array<AddressStore.registration>})
+  | RollbackPrepared({progressDiffs: array<progressDiff>, forkBlocks: array<chainBlock>})
+  | RollbackCommitted({diffFrontier: array<chainCheckpoint>})
+  | Finalized({readyAt?: float})
 
 // --- The class. ---
 

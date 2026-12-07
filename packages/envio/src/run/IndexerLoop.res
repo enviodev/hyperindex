@@ -70,7 +70,7 @@ let runBatch = async (state: IndexerState.t, ~handlerRuntime, ~batch: Runtime.ba
     | Some(tracker) => tracker->SimulateDeadInputTracker.recordProcessed(~batch)
     | None => ()
     }
-    Some(Runtime.done())
+    Some(Runtime.Done())
   }
 }
 
@@ -87,7 +87,7 @@ let runContractRegister = async (
     ~runtime=handlerRuntime,
     ~chainLogger=chainState.logger,
   ) {
-  | registrations => Some(Runtime.registrations(registrations))
+  | registrations => Some(Runtime.Registrations({registrations: registrations}))
   | exception exn =>
     state->IndexerState.errorExit(exn->ErrorHandling.make(~logger=chainState.logger))
     None
@@ -142,7 +142,7 @@ let prepareRollback = async (state: IndexerState.t, ~reorgChainId, ~targetBlockN
       ->RollbackFloors.forkBlockNumber(chainId)
       ->Option.map((blockNumber): Runtime.chainBlock => {chainId, blockNumber})
     )
-  (floors, Runtime.rollbackPrepared(~progressDiffs, ~forkBlocks))
+  (floors, Runtime.RollbackPrepared({progressDiffs, forkBlocks}))
 }
 
 let commitRollback = async (
@@ -174,11 +174,11 @@ let commitRollback = async (
     "Rollback entity changes",
     ~params={"deleted": diff["deletedEntities"], "upserted": diff["setEntities"]},
   )
-  Runtime.rollbackCommitted(
-    ~diffFrontier=diff["diffFrontier"]
+  Runtime.RollbackCommitted({
+    diffFrontier: diff["diffFrontier"]
     ->Frontier.entries
     ->Array.map(((chainId, checkpointId)): Runtime.chainCheckpoint => {chainId, checkpointId}),
-  )
+  })
 }
 
 let stageChainMeta = (state: IndexerState.t, chains: array<Runtime.chainMeta>) => {
@@ -271,12 +271,12 @@ let start = (state: IndexerState.t) => {
           state,
           ~chainIds=request.chainIds->Option.getUnsafe,
         )
-        Some(Runtime.finalized(~readyAt=readyAt->Option.map(Date.getTime)))
+        Some(Runtime.Finalized({readyAt: ?(readyAt->Option.map(Date.getTime))}))
       })
     | "Exit" =>
       answerWith(requestId, async () => {
         await ExitOnCaughtUp.run(state)
-        Some(Runtime.done())
+        Some(Runtime.Done())
       })
     | "StageChainMeta" => state->stageChainMeta(request.chains->Option.getUnsafe)
     | "ArrivedAtHead" =>

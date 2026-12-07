@@ -899,10 +899,11 @@ let beginRollbackDiff = (
   diffFrontier
 }
 
-// Stop the write loop and surface the failure; the error itself goes to onError.
+// Stops the write loop and the indexer: the runtime asks nothing more of a run
+// whose writes no longer land. Only the first failure is reported.
 let recordWriteFailure = (state: t, exn) => {
   state.hasFailedWrite = true
-  state.onError(
+  state->errorExit(
     exn->ErrorHandling.make(~logger=state.logger, ~msg="Failed writing batch to the database"),
   )
 }

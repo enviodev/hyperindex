@@ -329,6 +329,10 @@ impl Chain {
     /// The chain as a batch begins: the frontier as it stood, while responses
     /// keep advancing the fetch state.
     pub(crate) fn before_batch(&self) -> ChainBeforeBatch {
+        // The bound before the height: a response landing between the reads
+        // raises both, and the hashes below must cover every block the batch
+        // takes.
+        let buffer_block_number = self.buffer_block_number();
         let known_height = self.known_height();
         let hashed = self.fetch.chain_buffer.get_block_hashes(
             0.max(known_height - self.max_reorg_depth()),
@@ -344,7 +348,7 @@ impl Chain {
         ChainBeforeBatch {
             chain_id: self.id,
             buffer: self.fetch.chain_buffer.clone(),
-            buffer_block_number: self.buffer_block_number(),
+            buffer_block_number,
             progress_percentage: self.progress_percentage(),
             progress_block_number: self.processing_block_number(),
             scanned_hashes,
