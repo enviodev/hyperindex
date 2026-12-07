@@ -34,14 +34,20 @@ let blockJson = (blockNumber, ~extraFields="") =>
         ->blockHash}"${extraFields}}`,
   )
 
-let logJson = ({blockNumber, value, logIndex, ?sighash}) =>
+// `logBlockTimestamp` is the `blockTimestamp` a log of the block carries, as
+// most nodes since geth 1.16 add it; without one the log has none. It is JSON,
+// so a chain can send a value of the wrong type.
+let logJson = ({blockNumber, value, logIndex, ?sighash}, ~logBlockTimestamp=_ => None) =>
   JSON.parseOrThrow(
     `{"address":"${contractAddress}","topics":["${sighash->Option.getOr(
         transferSighash,
       )}","${sender->addressTopic}","${recipient->addressTopic}"],"data":"${value
       ->hex
       ->dropPrefix
-      ->padded}","blockNumber":"${blockNumber->hex}","transactionHash":"${blockNumber->transactionHash}","transactionIndex":"0x0","blockHash":"${blockNumber->blockHash}","logIndex":"${logIndex->hex}","removed":false}`,
+      ->padded}","blockNumber":"${blockNumber->hex}","transactionHash":"${blockNumber->transactionHash}","transactionIndex":"0x0","blockHash":"${blockNumber->blockHash}","logIndex":"${logIndex->hex}"${switch blockNumber->logBlockTimestamp {
+      | Some(timestamp) => `,"blockTimestamp":${timestamp->JSON.stringify}`
+      | None => ""
+      }},"removed":false}`,
   )
 
 let hexParam = json => {
@@ -55,7 +61,15 @@ let hexParam = json => {
 // The `result` this chain answers a JSON-RPC method with. `receiptFor` is the
 // chain's receipt for a transaction hash; without one the chain serves no
 // receipts, which is what a selection reading only log-derived fields expects.
-let resultFor = (~transfers, ~height, ~blockFields=_ => "", ~receiptFor=?, ~method, ~params) => {
+let resultFor = (
+  ~transfers,
+  ~height,
+  ~blockFields=_ => "",
+  ~logBlockTimestamp=?,
+  ~receiptFor=?,
+  ~method,
+  ~params,
+) => {
   let arg = i => params->JSON.Decode.array->Option.getOrThrow->Array.getUnsafe(i)
   switch method {
   | "eth_blockNumber" => JSON.String(height->hex)
@@ -81,7 +95,7 @@ let resultFor = (~transfers, ~height, ~blockFields=_ => "", ~receiptFor=?, ~meth
     JSON.Array(
       transfers
       ->Array.filter(({blockNumber}) => blockNumber >= fromBlock && blockNumber <= toBlock)
-      ->Array.map(logJson),
+      ->Array.map(transfer => transfer->logJson(~logBlockTimestamp?)),
     )
   | _ => JsError.throwWithMessage(`Unexpected RPC method ${method}`)
   }
@@ -200,10 +214,11 @@ let logRanges = (mock: MockRpcServer.t) =>
     }
   })
 
-// The blocks read with eth_getBlockByNumber, each once and ascending. Pages are
-// read concurrently and a slow one can be retried, so the request order and
-// repeats depend on timing; which blocks are read does not.
-let distinctBlocksRead = (mock: MockRpcServer.t) =>
+// The blocks read with eth_getBlockByNumber, ascending, a block read twice
+// listed twice. Pages are read concurrently, so the request order depends on
+// timing. A slow page can be retried, so only a run whose pages all answer at
+// once can assert on repeats.
+let blocksRead = (mock: MockRpcServer.t) =>
   mock.requests
   ->Array.filterMap(body => {
     let request = body->JSON.parseOrThrow->JSON.Decode.object->Option.getOrThrow
@@ -219,7 +234,9 @@ let distinctBlocksRead = (mock: MockRpcServer.t) =>
     | _ => None
     }
   })
-  ->Set.fromArray
-  ->Set.values
-  ->Iterator.toArray
   ->Array.toSorted(Int.compare)
+
+// The blocks read with eth_getBlockByNumber, each once and ascending: which
+// blocks are read does not depend on timing.
+let distinctBlocksRead = (mock: MockRpcServer.t) =>
+  mock->blocksRead->Set.fromArray->Set.values->Iterator.toArray->Array.toSorted(Int.compare)
