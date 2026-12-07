@@ -74,14 +74,29 @@ let make = (
   ~firstEventBlockNumber,
   ~timestampCaughtUpToHeadOrEndblock=None,
   ~sourceBlockNumber=1000,
-): Metrics.chainMetrics =>
-  makeChainState(
-    ~endBlock,
-    ~progressBlockNumber,
-    ~firstEventBlockNumber,
-    ~timestampCaughtUpToHeadOrEndblock,
-    ~sourceBlockNumber,
-  )->ChainState.toMetrics
+): Metrics.chainMetrics => {
+  let chainStates = Dict.make()
+  chainStates->ChainId.Dict.set(
+    chainId,
+    makeChainState(
+      ~endBlock,
+      ~progressBlockNumber,
+      ~firstEventBlockNumber,
+      ~timestampCaughtUpToHeadOrEndblock,
+      ~sourceBlockNumber,
+    ),
+  )
+  let metrics =
+    IndexerState.make(
+      ~logger=Logger.makeInMemory(),
+      ~config=TestConfig.default,
+      ~storage=TestIndexerState.defaultStorage(),
+      ~chainStates,
+      ~isRealtime=false,
+      ~onError=errHandler => errHandler->ErrorHandling.toExn->throw,
+    )->IndexerState.toMetrics
+  metrics.chains->Utils.Array.firstUnsafe
+}
 
 // The snapshot a run reports when nothing has happened yet. Tests spread this
 // and name only the chains they assert on.

@@ -8,8 +8,7 @@ type sourceCtor
 type jsSourceCtor
 type chainSourceCtor
 type sourceManagerCtor
-type chainFetchCtor
-type fetcherCtor
+type runtimeCtor
 type clockCtor
 type chainBufferCtor
 type pageCtor
@@ -55,10 +54,8 @@ type addon = {
   chainSource: chainSourceCtor,
   @as("SourceManager")
   sourceManager: sourceManagerCtor,
-  @as("ChainFetch")
-  chainFetch: chainFetchCtor,
-  @as("Fetcher")
-  fetcher: fetcherCtor,
+  @as("Runtime")
+  runtime: runtimeCtor,
   @as("Clock")
   clock: clockCtor,
   @as("ChainBuffer")

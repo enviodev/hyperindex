@@ -1,9 +1,8 @@
-//! How a chain crosses napi into `ChainFetch.make`: one record of what the
-//! chain is made from, the registrations as the plain records fetch state
-//! reads, and the notices it raises in the shape of the ReScript
-//! `FetchState.notice` variant.
+//! How a chain's fetching crosses napi into `Runtime.make`: one record of what
+//! the chain is made from, with the registrations as the plain records fetch
+//! state reads.
 
-use napi::bindgen_prelude::{Buffer, Function};
+use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
 
 use super::chain::{ChainFetchConfig, ProcessingFacts};
@@ -85,90 +84,14 @@ fn pre_threshold_block_lag(params: &ChainFetchParams) -> i64 {
     reorg_window_lag.max(params.block_lag)
 }
 
-/// A notice in the shape of the ReScript `FetchState.notice` variant.
-#[napi(object, object_from_js = false)]
-pub struct FetchStateNotice {
-    #[napi(js_name = "TAG")]
-    pub tag: String,
-    pub contract_name: String,
-    pub address_count: Option<i64>,
-    pub threshold: Option<i64>,
-    pub contract_address: Option<String>,
-    pub registered_from_block: Option<i64>,
-    pub requested_from_block: Option<i64>,
-}
-
-impl From<Notice> for FetchStateNotice {
-    fn from(notice: Notice) -> Self {
-        let empty = |tag: &str, contract_name: String| FetchStateNotice {
-            tag: tag.to_string(),
-            contract_name,
-            address_count: None,
-            threshold: None,
-            contract_address: None,
-            registered_from_block: None,
-            requested_from_block: None,
-        };
-        match notice {
-            Notice::SwitchedToClientSideFiltering {
-                contract_name,
-                address_count,
-                threshold,
-            } => FetchStateNotice {
-                address_count: Some(address_count),
-                threshold: Some(threshold),
-                ..empty("SwitchedToClientSideFiltering", contract_name)
-            },
-            Notice::SkippedInvalidAddress {
-                contract_name,
-                contract_address,
-            } => FetchStateNotice {
-                contract_address: Some(contract_address),
-                ..empty("SkippedInvalidAddress", contract_name)
-            },
-            Notice::SkippedStoredDuplicate {
-                contract_name,
-                contract_address,
-                registered_from_block,
-                requested_from_block,
-            } => FetchStateNotice {
-                contract_address: Some(contract_address),
-                registered_from_block: Some(registered_from_block),
-                requested_from_block: Some(requested_from_block),
-                ..empty("SkippedStoredDuplicate", contract_name)
-            },
-        }
-    }
-}
-
-pub(crate) type OnNotice<'a> = Function<'a, FetchStateNotice, ()>;
-
-/// Runs `f`, handing each notice it raises to `on_notice` as it is raised.
-fn with_notices<T>(
-    on_notice: &OnNotice<'_>,
-    f: impl FnOnce(&mut dyn FnMut(Notice)) -> Result<T, String>,
-) -> napi::Result<T> {
-    let mut call_error = None;
-    let result = f(&mut |notice| {
-        if call_error.is_none() {
-            if let Err(error) = on_notice.call(notice.into()) {
-                call_error = Some(error);
-            }
-        }
-    });
-    if let Some(error) = call_error {
-        return Err(error);
-    }
-    result.map_err(napi::Error::from_reason)
-}
-
 /// The chain's fetching settings, the processing facts it starts from, and its
-/// fetch state, with the chain's stored addresses seeded into `address_store`.
+/// fetch state, with the chain's stored addresses seeded into `address_store`;
+/// what that raises goes to `on_notice`.
 pub(crate) fn make_chain_parts(
     params: ChainFetchParams,
     address_store: &AddressStore,
     addresses: &Buffer,
-    on_notice: &OnNotice<'_>,
+    on_notice: &mut dyn FnMut(Notice),
 ) -> napi::Result<(ChainFetchConfig, ProcessingFacts, FetchState)> {
     let chain_id = u64::try_from(params.chain_id).map_err(|_| {
         napi::Error::from_reason(format!(
@@ -255,8 +178,7 @@ pub(crate) fn make_chain_parts(
         contract_ids: &address_contract_ids,
         registration_blocks: &address_registration_blocks,
     };
-    let fetch_state = with_notices(on_notice, |on_notice| {
-        FetchState::make(params, address_store, address_rows, on_notice)
-    })?;
+    let fetch_state = FetchState::make(params, address_store, address_rows, on_notice)
+        .map_err(napi::Error::from_reason)?;
     Ok((config, facts, fetch_state))
 }

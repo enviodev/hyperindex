@@ -1,0 +1,389 @@
+//! What one batch holds: each chain's items, built in the order the batch
+//! takes the chains, and a checkpoint per block they cover, as columns.
+//! `Batch.make` as it was in ReScript.
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::time::Instant;
+
+use anyhow::Result;
+
+use super::checkpoints::CheckpointCursor;
+use crate::chain_buffer::{ChainBuffer, HeldItems};
+use crate::js_number::u64_to_js;
+
+/// One checkpoint per block a chain's items cover, plus one per scanned
+/// block between them while the chain can roll back, so a reorg finds the
+/// hash of every block it could fork at.
+#[derive(Default, Debug, PartialEq)]
+pub(crate) struct Checkpoints {
+    pub(crate) ids: Vec<i64>,
+    pub(crate) chain_ids: Vec<u64>,
+    pub(crate) block_numbers: Vec<i64>,
+    pub(crate) block_hashes: Vec<Option<String>>,
+    /// The items each carries, which is what indexes the batch's items.
+    pub(crate) items_count: Vec<u32>,
+    /// The logs each carries: one log matched to several registrations is
+    /// one event, however many items it made.
+    pub(crate) events_processed: Vec<u32>,
+}
+
+impl Checkpoints {
+    fn push(&mut self, id: i64, chain_id: u64, block_number: i64, hash: Option<String>) {
+        self.ids.push(id);
+        self.chain_ids.push(chain_id);
+        self.block_numbers.push(block_number);
+        self.block_hashes.push(hash);
+        self.items_count.push(0);
+        self.events_processed.push(0);
+    }
+
+    /// The block of the chain's first checkpoint carrying an item.
+    pub(crate) fn first_item_block(&self, chain_id: u64) -> Option<i64> {
+        (0..self.ids.len())
+            .find(|&index| self.chain_ids[index] == chain_id && self.items_count[index] > 0)
+            .map(|index| self.block_numbers[index])
+    }
+
+    /// Where the batch leaves each chain it handed ids to. Ids ascend within
+    /// a chain, so the last one per chain is its highest.
+    pub(crate) fn frontier(&self) -> impl Iterator<Item = (u64, i64)> + '_ {
+        self.chain_ids.iter().copied().zip(self.ids.iter().copied())
+    }
+}
+
+/// The scanned block hashes still inside the reorg threshold, ascending,
+/// taken when the batch begins: a merge meanwhile can't shift them.
+pub(crate) struct ScannedHashes {
+    pub(crate) block_numbers: Vec<i64>,
+    pub(crate) hashes: Vec<String>,
+    /// Whether a scanned block with no items still gets a checkpoint: only
+    /// on a chain that rolls back on a reorg.
+    pub(crate) checkpoint_every_block: bool,
+}
+
+impl ScannedHashes {
+    pub(crate) fn empty() -> ScannedHashes {
+        ScannedHashes {
+            block_numbers: Vec::new(),
+            hashes: Vec::new(),
+            checkpoint_every_block: false,
+        }
+    }
+
+    fn hash_of(&self, block_number: i64) -> Option<String> {
+        self.block_numbers
+            .binary_search(&block_number)
+            .ok()
+            .map(|index| self.hashes[index].clone())
+    }
+
+    /// Adds a checkpoint for each scanned block in `(from_exclusive,
+    /// to_exclusive)`.
+    fn add_checkpoints(
+        &self,
+        cursor: &mut CheckpointCursor,
+        checkpoints: &mut Checkpoints,
+        chain_id: u64,
+        from_exclusive: i64,
+        to_exclusive: i64,
+    ) {
+        if !self.checkpoint_every_block {
+            return;
+        }
+        let start = self
+            .block_numbers
+            .partition_point(|block| *block <= from_exclusive);
+        for index in start..self.block_numbers.len() {
+            let block_number = self.block_numbers[index];
+            if block_number >= to_exclusive {
+                break;
+            }
+            checkpoints.push(
+                cursor.next(chain_id),
+                chain_id,
+                block_number,
+                Some(self.hashes[index].clone()),
+            );
+        }
+    }
+}
+
+/// A chain as the batch begins.
+pub(crate) struct ChainBeforeBatch {
+    pub(crate) chain_id: u64,
+    pub(crate) buffer: ChainBuffer,
+    /// The latest block whose items are all in the buffer.
+    pub(crate) buffer_block_number: i64,
+    /// How far the chain's next item sits along its range: lower goes first.
+    pub(crate) progress_percentage: f64,
+    /// The last block a batch has taken.
+    pub(crate) progress_block_number: i64,
+    pub(crate) scanned_hashes: ScannedHashes,
+    pub(crate) source_block_number: i64,
+    pub(crate) total_events_processed: f64,
+    pub(crate) block_lag: i64,
+    /// Whether the chain's writes keep history, as the batch begins: entering
+    /// the reorg threshold after this batch leaves its decision as it was.
+    pub(crate) should_save_history: bool,
+    /// Items built ahead for this batch, taken when they answer its build.
+    pub(crate) prebuilt: Option<Prebuilt>,
+}
+
+/// Items built ahead from `from_block` for `target_items`, reading no further
+/// than `max_block`.
+pub(crate) struct Prebuilt {
+    pub(crate) from_block: i64,
+    pub(crate) max_block: i64,
+    pub(crate) target_items: u32,
+    pub(crate) items: tokio::sync::oneshot::Receiver<Result<HeldItems>>,
+}
+
+/// Where a batch leaves a chain it moved.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ChainAfterBatch {
+    pub(crate) chain_id: u64,
+    pub(crate) batch_size: u32,
+    pub(crate) progress_block_number: i64,
+    /// The time of `progress_block_number` itself, never of a lower block, so
+    /// it measures how far behind chain time the progress is. None when the
+    /// source returned no header for it: a backfill returns only blocks with
+    /// items, and an SVM slot may have no block.
+    pub(crate) progress_block_time: Option<i64>,
+    pub(crate) source_block_number: i64,
+    pub(crate) total_events_processed: f64,
+    pub(crate) is_progress_at_head_when_batch_created: bool,
+}
+
+pub(crate) struct ChainItems {
+    pub(crate) chain_id: u64,
+    pub(crate) items: HeldItems,
+    /// Seconds spent building them.
+    pub(crate) parse_seconds: f64,
+}
+
+pub(crate) struct Batch {
+    pub(crate) total_batch_size: u32,
+    /// In the order the batch took the chains.
+    pub(crate) chains: Vec<ChainItems>,
+    pub(crate) progressed_chains: Vec<ChainAfterBatch>,
+    pub(crate) checkpoints: Checkpoints,
+    /// Every chain's id with whether its writes keep history, by chain id.
+    pub(crate) history: Vec<(u64, bool)>,
+}
+
+impl Batch {
+    pub(crate) fn progressed(&self, chain_id: u64) -> Option<&ChainAfterBatch> {
+        self.progressed_chains
+            .iter()
+            .find(|chain| chain.chain_id == chain_id)
+    }
+
+    /// The block of the chain's last item a handler of an event or a
+    /// transaction runs on, for the latency metric.
+    pub(crate) fn last_item_block(&self, chain_id: u64) -> Option<i64> {
+        self.chains
+            .iter()
+            .filter(|chain| chain.chain_id == chain_id)
+            .flat_map(|chain| chain.items.meta.iter().rev())
+            .find(|meta| !meta.is_block)
+            .map(|meta| u64_to_js(meta.block_number))
+    }
+}
+
+/// Whether the chain's next `target_items` rows all sit in its ready range.
+fn has_full_batch(chain: &ChainBeforeBatch, target_items: u32) -> bool {
+    chain
+        .buffer
+        .get_block_number_of_row_at(
+            chain.progress_block_number + 1,
+            target_items.saturating_sub(1),
+        )
+        .is_some_and(|block| block <= chain.buffer_block_number)
+}
+
+/// Orders a batch's chains: those with a full batch ready first, then the
+/// furthest behind. Returns indexes into `chains`.
+pub(crate) fn sort_for_batch(chains: &[&ChainBeforeBatch], target_items: u32) -> Vec<usize> {
+    let keys: Vec<(bool, f64)> = chains
+        .iter()
+        .map(|chain| {
+            (
+                has_full_batch(chain, target_items),
+                chain.progress_percentage,
+            )
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..chains.len()).collect();
+    order.sort_by(|&a, &b| {
+        let ((a_full, a_progress), (b_full, b_progress)) = (keys[a], keys[b]);
+        b_full.cmp(&a_full).then(
+            a_progress
+                .partial_cmp(&b_progress)
+                .unwrap_or(Ordering::Equal),
+        )
+    });
+    order
+}
+
+async fn build_items(chain: &mut ChainBeforeBatch, target_items: u32) -> Result<HeldItems> {
+    let from_block = chain.progress_block_number + 1;
+    let max_block = chain.buffer_block_number;
+    if let Some(prebuilt) = chain.prebuilt.take() {
+        if prebuilt.from_block == from_block
+            && prebuilt.max_block <= max_block
+            && prebuilt.target_items == target_items
+        {
+            if let Ok(built) = prebuilt.items.await {
+                return built;
+            }
+        }
+    }
+    chain
+        .buffer
+        .build_handlers(from_block, max_block, target_items)
+        .await
+}
+
+/// Builds a batch from `chains`, by chain id. Within a chain, checkpoint ids
+/// ascend with block order, and a rollback keeps that by deleting the chain's
+/// ids above its target before any higher one is handed out.
+pub(crate) async fn make(
+    mut chains: Vec<ChainBeforeBatch>,
+    mut cursor: CheckpointCursor,
+    target_items: u32,
+    is_realtime: bool,
+) -> Result<Batch> {
+    let order = sort_for_batch(&chains.iter().collect::<Vec<_>>(), target_items);
+    let mut total_batch_size: u32 = 0;
+    let mut checkpoints = Checkpoints::default();
+    let mut built_chains = Vec::new();
+    let mut progress_after: HashMap<u64, (i64, u32, u32)> = HashMap::new();
+
+    // Chain by chain, each built for what is left of the target, so the
+    // loaders see as many items of one chain together as possible.
+    for index in order {
+        if total_batch_size >= target_items {
+            break;
+        }
+        let chain = &mut chains[index];
+        let chain_id = chain.chain_id;
+        let from_block = chain.progress_block_number + 1;
+        let max_block = chain.buffer_block_number;
+
+        let (items, progress_block_number) = if max_block < from_block {
+            (None, chain.progress_block_number)
+        } else if chain
+            .buffer
+            .count_items_in_block_range(from_block, max_block)
+            == 0
+        {
+            // Nothing to build: the whole ready range is processed as it is.
+            (None, max_block)
+        } else {
+            let started = Instant::now();
+            let items = build_items(chain, target_items - total_batch_size).await?;
+            let last_block = items.last_block().unwrap_or(max_block);
+            (Some((items, started.elapsed().as_secs_f64())), last_block)
+        };
+
+        let mut previous_block = chain.progress_block_number;
+        let mut batch_size = 0;
+        let mut events_processed = 0;
+        if let Some((items, parse_seconds)) = items {
+            let mut previous_log = None;
+            for meta in &items.meta {
+                let block_number = u64_to_js(meta.block_number);
+                // Items are built in order, so a log's items are consecutive:
+                // the first of them is the only one that counts as an event.
+                let is_new_event = match (&previous_log, &meta.log) {
+                    (Some(previous), Some(log)) => {
+                        previous_block != block_number || !log.is_same_log(previous)
+                    }
+                    _ => true,
+                };
+                if is_new_event {
+                    events_processed += 1;
+                }
+                if block_number != previous_block {
+                    chain.scanned_hashes.add_checkpoints(
+                        &mut cursor,
+                        &mut checkpoints,
+                        chain_id,
+                        previous_block,
+                        block_number,
+                    );
+                    let hash = chain.scanned_hashes.hash_of(block_number);
+                    checkpoints.push(cursor.next(chain_id), chain_id, block_number, hash);
+                    previous_block = block_number;
+                }
+                let last = checkpoints.ids.len() - 1;
+                checkpoints.items_count[last] += 1;
+                if is_new_event {
+                    checkpoints.events_processed[last] += 1;
+                }
+                previous_log = meta.log.clone();
+            }
+            batch_size = u32::try_from(items.meta.len()).unwrap_or(u32::MAX);
+            total_batch_size = total_batch_size.saturating_add(batch_size);
+            if batch_size > 0 {
+                built_chains.push(ChainItems {
+                    chain_id,
+                    items,
+                    parse_seconds,
+                });
+            }
+        }
+
+        chain.scanned_hashes.add_checkpoints(
+            &mut cursor,
+            &mut checkpoints,
+            chain_id,
+            previous_block,
+            progress_block_number + 1,
+        );
+        progress_after.insert(
+            chain_id,
+            (progress_block_number, batch_size, events_processed),
+        );
+    }
+
+    // A chain progresses whenever its progress block moves, which a batch
+    // with no items of the chain does at the head too: a batch always takes
+    // whole blocks.
+    let mut progressed_chains: Vec<ChainAfterBatch> = chains
+        .iter()
+        .filter_map(|chain| {
+            let &(progress_block_number, batch_size, events_processed) =
+                progress_after.get(&chain.chain_id)?;
+            (chain.progress_block_number < progress_block_number).then(|| ChainAfterBatch {
+                chain_id: chain.chain_id,
+                batch_size,
+                progress_block_number,
+                // A slot with no block counts as skipped only where the query
+                // covered every slot of its range, as one at the head does.
+                progress_block_time: chain
+                    .buffer
+                    .get_block_timestamp(progress_block_number, is_realtime),
+                source_block_number: chain.source_block_number,
+                total_events_processed: chain.total_events_processed + f64::from(events_processed),
+                is_progress_at_head_when_batch_created: progress_block_number
+                    >= chain.source_block_number - chain.block_lag,
+            })
+        })
+        .collect();
+    progressed_chains.sort_by_key(|chain| chain.chain_id);
+    let mut history: Vec<(u64, bool)> = chains
+        .iter()
+        .map(|chain| (chain.chain_id, chain.should_save_history))
+        .collect();
+    history.sort_by_key(|&(chain_id, _)| chain_id);
+
+    Ok(Batch {
+        total_batch_size,
+        chains: built_chains,
+        progressed_chains,
+        checkpoints,
+        history,
+    })
+}

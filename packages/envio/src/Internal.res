@@ -275,7 +275,6 @@ type eventPayload
 // store-backed ecosystems (HyperSync) and present inline otherwise.
 @get external getPayloadTransaction: eventPayload => Nullable.t<eventTransaction> = "transaction"
 @set external setPayloadTransaction: (eventPayload, eventTransaction) => unit = "transaction"
-@get external getTransactionBlock: eventTransaction => Nullable.t<eventBlock> = "block"
 
 // Generic access to the payload's `block`: written/enriched at batch prep for
 // store-backed ecosystems (EVM/SVM HyperSync) and present inline otherwise.
@@ -718,14 +717,6 @@ external itemBlockHolder: item => blockHolder = "%identity"
 
 @get
 external getItemBlockNumber: item => int = "blockNumber"
-// Only meaningful on an `Event`: other items have no log index, and
-// `Batch.isSameLog` reads this only after checking the kind.
-@get
-external getItemLogIndex: item => int = "logIndex"
-@get
-external getItemOrderPath: item => Nullable.t<array<int>> = "orderPath"
-@get
-external getItemKind: item => int = "kind"
 
 let getItemChainId = item =>
   switch item {

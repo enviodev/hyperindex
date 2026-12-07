@@ -31,6 +31,7 @@ mod layers;
 mod logger;
 #[cfg_attr(test, allow(dead_code))]
 mod napi;
+mod processing;
 mod project_paths;
 mod registration_start_block;
 mod scripts;

@@ -1,10 +1,3 @@
-type rollbackState =
-  | NoRollback
-  | ReorgDetected({chainId: ChainId.t, blockNumber: int})
-  | FindingReorgDepth
-  | FoundReorgDepth({chainId: ChainId.t, rollbackTargetBlockNumber: int})
-  | RollbackReady({eventsProcessedDiffByChain: dict<float>})
-
 // Per-(contract, event) handler counters rendered into the
 // envio_processing_handler_* and envio_preload_handler_* metrics.
 type handlerStat = {
@@ -56,6 +49,11 @@ type t = {
   storage: Persistence.storage,
   // Processing waits for writes once the store holds this many changes.
   inMemoryObjectsTarget: float,
+  chainStates: dict<ChainState.t>,
+  // Fetching, batching, rollback and the run's phases, in Rust. Asks what it
+  // needs through `dispatch`, which IndexerLoop wires when it starts.
+  runtime: Runtime.t,
+  dispatch: ref<Runtime.request => unit>,
   // --- In-memory store: entity/effect tables and the pending-write queue. ---
   // Cross-chain entities only; each ChainState holds its own partition for the
   // per-chain ones.
@@ -67,19 +65,11 @@ type t = {
   mutable rollback: option<Persistence.rollback>,
   // Last checkpoint each chain has persisted to the db.
   mutable committedFrontier: Frontier.t,
-  // Processing frontier; runs ahead of committedFrontier while writes lag.
-  mutable processedFrontier: Frontier.t,
   // Processed but unwritten. The cycle drains them, splitting each write at a
   // change in the history policy so it never mixes history-saving modes.
   mutable processedBatches: array<Batch.t>,
-  // Count of processed batches; version-independent progress counter.
-  mutable processedBatchesCount: int,
   // The single in-flight write loop, None when idle.
   mutable writeFiber: option<promise<unit>>,
-  // The single in-flight finalization, None when none is running. Every path
-  // that reaches the FinalizingIndexes phase awaits this one instead of
-  // starting a second pass over the same indexes.
-  mutable finalizeFiber: option<promise<unit>>,
   // Set once a write throws, to stop the loop. The error itself goes to onError.
   mutable hasFailedWrite: bool,
   // Storage calls parked on their retry timer after losing the connection.
@@ -93,20 +83,7 @@ type t = {
   mutable chainMetaDirty: bool,
   // Throttles metadata-only writes when no batches flow.
   chainMetaThrottler: Throttler.t,
-  // True while a batch is being processed; guards ProcessEventBatch re-entry.
-  mutable isProcessing: bool,
-  // Processing was asked for while a batch was in flight. That batch was built
-  // before whatever asked, so the loop runs another round for it.
-  mutable isProcessingRequested: bool,
-  // Whole-indexer view over every chain's runtime state plus the run-wide flags
-  // derived from it. Mutated in place through CrossChainState.
-  crossChainState: CrossChainState.t,
-  // The fetch loop, which runs in Rust. Told every change to the run state it
-  // reads (stop, reorg, realtime), and tells what it sets off through
-  // `onFetchEvent`, which IndexerLoop wires when it starts.
-  fetcher: Fetcher.t,
-  onFetchEvent: ref<Fetcher.event => unit>,
-  mutable rollbackState: rollbackState,
+  targetBufferSize: int,
   indexerStartTime: Date.t,
   // Monotonic peer of indexerStartTime, on the run's clock. Elapsed run time is
   // derived from this so an NTP correction can't move it out of step with the
@@ -116,8 +93,6 @@ type t = {
   // which counts as overdue.
   lastPrunedAtMillis: dict<float>,
   loadManager: LoadManager.t,
-  keepProcessAlive: bool,
-  exitAfterFirstEventBlock: bool,
   // The single fatal-error handler.
   onError: ErrorHandling.t => unit,
   // Invoked once when the indexer catches up and would otherwise exit the
@@ -130,28 +105,16 @@ type t = {
   // runner's stand-in supervisor releases from it, so the release lands at a
   // point in the indexer's own progress rather than on a timer.
   onArrivedAtHead: option<unit => unit>,
-  mutable reportedArrivalAtHead: bool,
-  // Set once on any fatal error. Every loop checks it to stop iterating and
-  // every launch skips when it's set, so a single failure quiesces the indexer.
+  // Set once on any fatal error, so a single failure quiesces the indexer.
   mutable isStopped: bool,
-  // Bumped on a reorg and on the realtime transition. Batch processing and a
-  // contractRegister run carrying an older epoch than this drop their result.
-  // Fetching keeps an epoch of its own in Rust.
-  mutable epoch: int,
-  // The loop's one door in from outside it: IndexerLoop owns scheduling and
-  // wires this when it starts, so an event the loop can't see for itself can
-  // still make it re-evaluate. A no-op before then.
-  mutable scheduleProcessing: unit => unit,
+  // A batch's handlers are running. They run on after a stop, until their
+  // work settles.
+  mutable isRunningHandlers: bool,
   // None off the simulate path.
   simulateDeadInputTracker: option<SimulateDeadInputTracker.t>,
   // --- Metric counters, rendered by Metrics at scrape time. ---
   mutable preloadSeconds: float,
   mutable processingSeconds: float,
-  mutable processingStalledOnFetchSeconds: float,
-  // Set while the processing loop is idle after starving on an empty buffer;
-  // None while processing or when the loop stopped for a reorg/shutdown. The
-  // getter folds the in-progress interval in so a scrape mid-stall isn't stale.
-  mutable processingStalledOnFetchSince: option<Clock.timeRef>,
   mutable processingStalledOnStorageWriteSeconds: float,
   // One stat per contract/event metric series. Per-chain event configs share a
   // series, so the by-config map only spares a run from building the key.
@@ -160,9 +123,6 @@ type t = {
   storageLoadStats: dict<storageLoadStat>,
   storageWriteStats: dict<storageWriteStat>,
   historyPruneStats: dict<historyPruneStat>,
-  mutable rollbackSeconds: float,
-  mutable rollbackCount: int,
-  mutable rollbackEventsCount: float,
 }
 
 let make = (
@@ -196,74 +156,74 @@ let make = (
     )
   }
 
-  let onFetchEvent = ref((_: Fetcher.event) => ())
+  let dispatch = ref((_: Runtime.request) => ())
+  let chains = chainStates->Dict.valuesToArray
+  let runtime = Runtime.make(
+    ~config={
+      targetBufferSize: targetBufferSize->Int.toFloat,
+      batchSize: config.batchSize,
+      exitAfterFirstEventBlock,
+      isRealtime,
+      holdRealtime,
+      keepProcessAlive: isDevelopmentMode || shouldUseTui,
+      sharesCheckpointsAcrossChains: switch config.checkpointSequence {
+      | SharedAcrossChains => true
+      | PerChain => false
+      },
+      shouldRollbackOnReorg: config.shouldRollbackOnReorg,
+      committedFrontier: committedFrontier
+      ->Frontier.entries
+      ->Array.map(((chainId, checkpointId)): Runtime.chainCheckpoint => {chainId, checkpointId}),
+    },
+    ~chains=chains->Array.map(cs => cs.runtimeChain),
+    ~chainBuffers=chains->Array.map(cs => cs.chainBuffer),
+    ~addressStores=chains->Array.map(cs => cs.addressStore),
+    ~sourceManagers=chains->Array.map(cs => cs.sourceManager),
+    ~logger,
+    ~clock,
+    ~dispatch=request => dispatch.contents(request),
+  )
   {
     config,
     logger,
     clock,
     storage,
     inMemoryObjectsTarget,
+    chainStates,
+    runtime,
+    dispatch,
     entities: EntityTables.make(config.userEntities->EntityTables.crossChain),
     effectState: EffectState.make(~clock, ()),
     storedEffectCaches,
     rollback: None,
     committedFrontier,
-    processedFrontier: committedFrontier->Frontier.copy,
     processedBatches: [],
-    processedBatchesCount: 0,
     writeFiber: None,
-    finalizeFiber: None,
     hasFailedWrite: false,
     waitingOnDatabase: 0,
     commitWaiters: [],
     chainMeta: Dict.make(),
     chainMetaDirty: false,
     chainMetaThrottler,
-    isProcessing: false,
-    isProcessingRequested: false,
-    crossChainState: CrossChainState.make(
-      ~chainStates,
-      ~isRealtime,
-      ~targetBufferSize,
-      ~holdRealtime,
-    ),
-    fetcher: Fetcher.make(
-      ~chains=chainStates->Dict.valuesToArray->Array.map(ChainState.fetch),
-      ~targetBufferSize=targetBufferSize->Int.toFloat,
-      ~exitAfterFirstEventBlock,
-      ~isRealtime,
-      ~clock,
-      ~onEvent=event => onFetchEvent.contents(event),
-    ),
-    onFetchEvent,
+    targetBufferSize,
     indexerStartTime: Date.make(),
     indexerStartTimeRef: clock->Clock.readTimeRef,
-    rollbackState: NoRollback,
     lastPrunedAtMillis: Dict.make(),
-    scheduleProcessing: () => (),
     loadManager: LoadManager.make(),
-    keepProcessAlive: isDevelopmentMode || shouldUseTui,
-    exitAfterFirstEventBlock,
     onError,
     onExit,
     onArrivedAtHead,
-    reportedArrivalAtHead: false,
     isStopped: false,
-    epoch: 0,
+    isRunningHandlers: false,
     simulateDeadInputTracker: SimulateDeadInputTracker.makeFromConfig(config),
     preloadSeconds: 0.,
     processingSeconds: 0.,
-    processingStalledOnFetchSeconds: 0.,
-    processingStalledOnFetchSince: None,
     processingStalledOnStorageWriteSeconds: 0.,
     handlerStatBySeries: Dict.make(),
     handlerStatByEventConfig: Utils.Map.make(),
     storageLoadStats: Dict.make(),
     storageWriteStats: Dict.make(),
     historyPruneStats: Dict.make(),
-    rollbackSeconds: 0.,
-    rollbackCount: 0,
-    rollbackEventsCount: 0.,
   }
 }
 
@@ -354,50 +314,21 @@ let makeFromDbState = (
     ~onArrivedAtHead?,
     ~clock=?sourceTiming->Option.flatMap(timing => timing.clock),
   )
-  state.crossChainState->CrossChainState.markCaughtUpOnResume
   initialState.cache->Utils.Dict.forEach(({effectName, count, scope}) => {
     state.effectState->EffectState.setUnregisteredCacheCount(~effectName, ~scope, ~count)
   })
   state
 }
 
-// Work is stale once the indexer stopped or the epoch moved on (reorg /
-// realtime transition) since it started.
-@inline
-let isStale = (state: t, ~stateId) => state.isStopped || stateId !== state.epoch
-
-// True from when a reorg is detected until its rollback target is resolved.
-// Fetching and batch processing pause while it holds so they don't act on chain
-// state that's about to be rolled back. Once RollbackReady, processing resumes to
-// apply the diff, so this reads false there.
-let isResolvingReorg = (state: t) =>
-  switch state.rollbackState {
-  | ReorgDetected(_) | FindingReorgDepth | FoundReorgDepth(_) => true
-  | NoRollback | RollbackReady(_) => false
-  }
+let isResolvingReorg = (state: t) => state.runtime->Runtime.isResolvingReorg
 
 // The single fatal-error handler. Stops every loop before reporting, and only
 // reports the first error so redundant handlers (eg an error caught in two
 // nested scopes) don't double-report.
-@inline
-let // Close an open fetch-stall interval, accruing it into the counter. Called
-// whenever the reason for the idle changes, so the interval never spans into
-// time another counter owns — or, at shutdown, past the point where the loops
-// stop and nothing would ever close it.
-settleStalledOnFetch = (state: t) =>
-  switch state.processingStalledOnFetchSince {
-  | Some(since) =>
-    state.processingStalledOnFetchSeconds =
-      state.processingStalledOnFetchSeconds +. state.clock->Clock.secondsSince(since)
-    state.processingStalledOnFetchSince = None
-  | None => ()
-  }
-
 let errorExit = (state: t, errHandler) =>
   if !state.isStopped {
-    state->settleStalledOnFetch
     state.isStopped = true
-    state.fetcher->Fetcher.stop
+    state.runtime->Runtime.stop
     state.onError(errHandler)
   }
 
@@ -406,15 +337,12 @@ let unexpectedErrorMsg = "Indexer has failed with an unexpected error"
 // Halt the loops without reporting an error, eg to hand the shared db over to a
 // resumed indexer in tests.
 let stop = (state: t) => {
-  state->settleStalledOnFetch
   state.isStopped = true
-  state.fetcher->Fetcher.stop
+  state.runtime->Runtime.stop
 }
 
 let getChainState = (state: t, ~chainId: ChainId.t): ChainState.t =>
-  switch state.crossChainState
-  ->CrossChainState.chainStates
-  ->ChainId.Dict.dangerouslyGetNonOption(chainId) {
+  switch state.chainStates->ChainId.Dict.dangerouslyGetNonOption(chainId) {
   | Some(cs) => cs
   | None =>
     // Should be unreachable: every configured chain gets a state at startup
@@ -427,118 +355,38 @@ let getChainState = (state: t, ~chainId: ChainId.t): ChainState.t =>
 let loggerForItem = (state: t, item: Internal.item) =>
   item->Ecosystem.loggerForItem(
     ~ecosystem=state.config.ecosystem,
-    ~logger=state->getChainState(~chainId=item->Internal.getItemChainId)->ChainState.logger,
+    ~logger=(state->getChainState(~chainId=item->Internal.getItemChainId)).logger,
   )
 
 // A load groups calls from many items, so its lines name the chain it reads,
 // not an item.
 let loggerForScope = (state: t, scope: Internal.chainScope) =>
   switch scope {
-  | Chain(chainId) => state->getChainState(~chainId)->ChainState.logger
+  | Chain(chainId) => (state->getChainState(~chainId)).logger
   | CrossChain => state.logger
   }
 
+// A chain that can't roll back tracks no safe checkpoint: everything it
+// committed is safe.
 let getSafeCheckpointIdByChain = (state: t) =>
-  state.crossChainState->CrossChainState.getSafeCheckpointIdByChain(
-    ~sequence=state.config.checkpointSequence,
-    ~committedFrontier=state.committedFrontier,
-  )
-
-let createBatch = (state: t, ~batchSizeTarget: int): promise<Batch.t> =>
-  state.crossChainState->CrossChainState.createBatch(
-    ~config=state.config,
-    ~frontier=state.processedFrontier,
-    ~batchSizeTarget,
-  )
-
-let prebuildNextBatch = (state: t) =>
-  state.crossChainState->CrossChainState.prebuildNextBatch(~batchSizeTarget=state.config.batchSize)
-
-let enterReorgThreshold = (state: t) => state.crossChainState->CrossChainState.enterReorgThreshold
-
-// Begin a reorg rollback, which fetching already paused for as it detected the
-// reorg. Discards batch and contractRegister work started on the state the
-// rollback is about to change, and enters the ReorgDetected state as one step,
-// so the epoch bump can never be left out. The caller has already restored the
-// chain states' counters. isResolvingReorg derives from rollbackState.
-let beginReorg = (state: t, ~chainId, ~blockNumber) => {
-  // Settle here, or the rollback that follows would be folded into the stall on
-  // the next beginProcessing — time envio_rollback_seconds already counts.
-  state->settleStalledOnFetch
-  state.epoch = state.epoch + 1
-  state.rollbackState = ReorgDetected({chainId, blockNumber})
-}
-
-let enterFindingReorgDepth = (state: t) => state.rollbackState = FindingReorgDepth
-
-let foundReorgDepth = (state: t, ~chainId, ~rollbackTargetBlockNumber) =>
-  state.rollbackState = FoundReorgDepth({chainId, rollbackTargetBlockNumber})
-
-// Finish a rollback. The caller has already rolled the chain states back in
-// place; this leaves the diff ready for the next batch to consume.
-// RollbackReady makes isResolvingReorg false, so processing resumes to apply it.
-let completeRollback = (state: t, ~eventsProcessedDiffByChain) => {
-  state.rollbackState = RollbackReady({eventsProcessedDiffByChain: eventsProcessedDiffByChain})
-  state.fetcher->Fetcher.endReorg
-}
-
-// Fetching already resumed when the rollback completed: only that resumes it.
-let clearRollback = (state: t) => state.rollbackState = NoRollback
-
-// Invalidate in-flight fetches/waiters without starting a rollback, eg on the
-// realtime transition where the parked waiter is bound to the pre-realtime source.
-// Rust drops the pending queries with them, the way the reorg path does.
-let invalidateInflight = (state: t) => {
-  state.epoch = state.epoch + 1
-  state.fetcher->Fetcher.invalidateInflight
-}
-
-let applyBatchProgress = (state: t, ~batch: Batch.t) =>
-  state.crossChainState->CrossChainState.applyBatchProgress(
-    ~batch,
-    ~blockTimestampName=state.config.ecosystem.blockTimestampName,
-  )
-
-// Processing-loop mutex. Guards ProcessEventBatch re-entry so only one
-// processing loop runs at a time.
-let isProcessing = (state: t) => state.isProcessing
-// Whether some chain is running its contractRegister handlers.
-let isRegisteringContracts = (state: t) =>
-  state.crossChainState
-  ->CrossChainState.chainStates
-  ->Dict.valuesToArray
-  ->Array.some(ChainState.isRegisteringContracts)
-let beginProcessing = (state: t) => {
-  state->settleStalledOnFetch
-  state.isProcessing = true
-}
-let endProcessing = (state: t) => state.isProcessing = false
-let requestProcessing = (state: t) => state.isProcessingRequested = true
-let takeProcessingRequest = (state: t) => {
-  let isRequested = state.isProcessingRequested
-  state.isProcessingRequested = false
-  isRequested
-}
-
-// Start attributing idle time to fetch starvation. Called when the processing
-// loop exits with no work left; skipped when it exits for a reorg or shutdown,
-// so only genuine buffer starvation is counted.
-let markProcessingStalledOnFetch = (state: t) =>
-  if state.processingStalledOnFetchSince->Option.isNone {
-    state.processingStalledOnFetchSince = Some(state.clock->Clock.readTimeRef)
-  }
-
-let recordStalledOnStorageWrite = (state: t, ~seconds) =>
-  state.processingStalledOnStorageWriteSeconds =
-    state.processingStalledOnStorageWriteSeconds +. seconds
-
-let recordProcessedBatch = (state: t) =>
-  state.processedBatchesCount = state.processedBatchesCount + 1
+  state.runtime
+  ->Runtime.safeCheckpoints
+  ->Array.map(({chainId, isTracked, checkpointId}) => (
+    chainId,
+    isTracked
+      ? checkpointId
+      : Some(
+          state.config.checkpointSequence->CheckpointSequence.position(
+            state.committedFrontier,
+            ~chainId,
+          ),
+        ),
+  ))
 
 // --- Read accessors. The type is abstract in the interface; modules read state
-// through these and change it only through the transitions above and the domain
-// operations below. Accessors returning a mutable dict/array let callers mutate
-// the container in place (eg insert an entity table). ---
+// through these and change it only through the operations below. Accessors
+// returning a mutable dict/array let callers mutate the container in place (eg
+// insert an entity table). ---
 
 let config = (state: t) => state.config
 let logger = (state: t) => state.logger
@@ -546,6 +394,10 @@ let clock = (state: t) => state.clock
 let inMemoryObjectsTarget = (state: t) => state.inMemoryObjectsTarget
 let storage = (state: t) => state.storage
 let entities = (state: t) => state.entities
+let runtime = (state: t) => state.runtime
+let chainStates = (state: t) => state.chainStates
+let chainIds = (state: t) =>
+  state.chainStates->Dict.valuesToArray->Array.map(cs => cs.chainConfig.id)
 
 // Every in-memory entity table across all scopes, cross-chain first. The size,
 // drop and flush passes walk the whole store this way instead of assuming a
@@ -558,7 +410,6 @@ let eachEntityTable = (
     ~table: InMemoryTable.Entity.t,
   ) => unit,
 ) => {
-  let chainStates = state.crossChainState->CrossChainState.chainStates
   state.config.userEntities->Array.forEach(entityConfig =>
     if entityConfig.crossChain {
       fn(
@@ -567,11 +418,11 @@ let eachEntityTable = (
         ~table=state.entities->EntityTables.get(~entityName=entityConfig.name),
       )
     } else {
-      chainStates->Utils.Dict.forEach(chainState => {
+      state.chainStates->Utils.Dict.forEach(chainState => {
         fn(
           ~entityConfig,
-          ~scope=Internal.Chain((chainState->ChainState.chainConfig).id),
-          ~table=chainState->ChainState.entities->EntityTables.get(~entityName=entityConfig.name),
+          ~scope=Internal.Chain(chainState.chainConfig.id),
+          ~table=chainState.entities->EntityTables.get(~entityName=entityConfig.name),
         )
       })
     }
@@ -586,94 +437,49 @@ let committedCheckpointIdFor = (state: t, ~scope) =>
   state.config.checkpointSequence->CheckpointSequence.forScope(state.committedFrontier, ~scope)
 
 let processedBatches = (state: t) => state.processedBatches
-let processedBatchesCount = (state: t) => state.processedBatchesCount
 let writeFiber = (state: t) => state.writeFiber
-let finalizeFiber = (state: t) => state.finalizeFiber
 let hasFailedWrite = (state: t) => state.hasFailedWrite
 let chainMetaDirty = (state: t) => state.chainMetaDirty
 let chainMetaThrottler = (state: t) => state.chainMetaThrottler
-let crossChainState = (state: t) => state.crossChainState
-let chainStates = (state: t) => state.crossChainState->CrossChainState.chainStates
-let isInReorgThreshold = (state: t) => state.crossChainState->CrossChainState.isInReorgThreshold
-let shouldSaveHistory = (state: t) => state.crossChainState->CrossChainState.shouldSaveHistory
-let isRealtime = (state: t) => state.crossChainState->CrossChainState.isRealtime
+let isRealtime = (state: t) => state.runtime->Runtime.isRealtime
 
-// The indexer runs Backfilling → FinalizingIndexes → Ready. This is true only
-// in the middle phase: the chains this process drives have caught up, but the
-// indexes the schema promises them and their `ready_at` haven't been committed
-// yet.
-let isFinalizingIndexes = (state: t) =>
-  state.crossChainState->CrossChainState.isCaughtUp &&
-    !(state.crossChainState->CrossChainState.isRealtime)
-
-// The FinalizingIndexes phase is the transition a held process waits on: it
-// ends with `ready_at` committed and the indexer realtime.
-let shouldFinalizeIndexes = (state: t) =>
-  state->isFinalizingIndexes && !(state.crossChainState->CrossChainState.isHoldingRealtime)
-
-let markCaughtUpIfSettled = (state: t) =>
-  state.crossChainState->CrossChainState.markCaughtUpIfSettled
-
-let isReadyToEnterReorgThreshold = (state: t, ~batch) =>
-  state.crossChainState->CrossChainState.isReadyToEnterReorgThreshold(~batch)
-
-// IndexerLoop's answer to what the fetch loop sets off.
-let bindFetchEvents = (state: t, onFetchEvent) => state.onFetchEvent := onFetchEvent
-
-// Kicks a fetch tick unless the indexer stopped.
-let scheduleFetch = (state: t) => state.fetcher->Fetcher.scheduleFetch
-
-let bindScheduleProcessing = (state: t, scheduleProcessing) =>
-  state.scheduleProcessing = scheduleProcessing
-
-// A process still waiting on its supervisor owes the schema the indexes its
-// chains deferred, so reaching every end block doesn't make it done.
-let isHoldingRealtime = (state: t) => state.crossChainState->CrossChainState.isHoldingRealtime
-
-let hasArrivedAtHead = (state: t) => state.crossChainState->CrossChainState.hasArrivedAtHead
-
-let reportArrivalAtHead = (state: t) =>
-  switch state.onArrivedAtHead {
-  | Some(onArrivedAtHead)
-    if !state.reportedArrivalAtHead && state->isHoldingRealtime && state->hasArrivedAtHead =>
-    state.reportedArrivalAtHead = true
-    onArrivedAtHead()
-  | _ => ()
-  }
-
-let releaseRealtime = (state: t) => {
-  state.crossChainState->CrossChainState.releaseRealtime
-  // Every chain is parked at the head with no batch coming, so nothing would
-  // notice the hold is gone without a pass through processing.
-  state.scheduleProcessing()
+// Whether each chain's writes keep history now, by chain id.
+let shouldSaveHistory = (state: t) => {
+  let byChain = Dict.make()
+  state.runtime
+  ->Runtime.shouldSaveHistory
+  ->Array.forEach(({chainId, shouldSaveHistory}) =>
+    byChain->ChainId.Dict.set(chainId, shouldSaveHistory)
+  )
+  byChain
 }
 
-let markReady = (state: t, ~readyAt) => {
-  state.crossChainState->CrossChainState.markReady(~readyAt)
-  state.fetcher->Fetcher.setRealtime(true)
-}
+// IndexerLoop's answer to what the runtime asks.
+let bindDispatch = (state: t, dispatch) => state.dispatch := dispatch
 
-let reportFinished = (state: t) => state.crossChainState->CrossChainState.reportFinished
+// The supervisor's go-ahead for a process driving part of a split run.
+let releaseRealtime = (state: t) => state.runtime->Runtime.releaseRealtime
 
-let rollbackState = (state: t) => state.rollbackState
 let loadManager = (state: t) => state.loadManager
-let keepProcessAlive = (state: t) => state.keepProcessAlive
-let exitAfterFirstEventBlock = (state: t) => state.exitAfterFirstEventBlock
 let onExit = (state: t) => state.onExit
+let onArrivedAtHead = (state: t) => state.onArrivedAtHead
 let isStopped = (state: t) => state.isStopped
-let epoch = (state: t) => state.epoch
+let isRunningHandlers = (state: t) => state.isRunningHandlers
+let setRunningHandlers = (state: t, isRunningHandlers) =>
+  state.isRunningHandlers = isRunningHandlers
+let activity = (state: t) => state.runtime->Runtime.activity
 let lastPrunedAtMillis = (state: t) => state.lastPrunedAtMillis
 let simulateDeadInputTracker = (state: t) => state.simulateDeadInputTracker
 
 // Read-only snapshot of every metric; the single window into the mutable
 // counters for the /metrics endpoint, the TUI and the console API.
 let toMetrics = (state: t): Metrics.t => {
-  let chainStates = state.crossChainState->CrossChainState.chainStates
+  let runtimeMetrics = state.runtime->Runtime.metrics
   let sourceRequests = []
   let sourceHeights = []
   let sourceHeightStreams = []
-  chainStates->Utils.Dict.forEach(cs => {
-    let sourceManager = cs->ChainState.sourceManager
+  state.chainStates->Utils.Dict.forEach(cs => {
+    let sourceManager = cs.sourceManager
     sourceManager
     ->SourceManager.getRequestStatSamples
     ->Array.forEach(s =>
@@ -719,23 +525,65 @@ let toMetrics = (state: t): Metrics.t => {
     startTime: state.indexerStartTime,
     metricTime: Date.make(),
     elapsedSeconds: state.clock->Clock.secondsSince(state.indexerStartTimeRef),
-    targetBufferSize: state.crossChainState->CrossChainState.targetBufferSize,
-    isInReorgThreshold: state.crossChainState->CrossChainState.isInReorgThreshold,
-    hasArrivedAtHead: state.crossChainState->CrossChainState.hasArrivedAtHead,
+    targetBufferSize: state.targetBufferSize,
+    isInReorgThreshold: runtimeMetrics.isInReorgThreshold,
+    hasArrivedAtHead: runtimeMetrics.hasArrivedAtHead,
     rollbackEnabled: state.config.shouldRollbackOnReorg,
     maxBatchSize: state.config.batchSize,
     preloadSeconds: state.preloadSeconds,
     processingSeconds: state.processingSeconds,
-    processingStalledOnFetchSeconds: state.processingStalledOnFetchSeconds +.
-    switch state.processingStalledOnFetchSince {
-    | Some(since) => state.clock->Clock.secondsSince(since)
-    | None => 0.
-    },
+    processingStalledOnFetchSeconds: runtimeMetrics.processingStalledOnFetchSeconds,
     processingStalledOnStorageWriteSeconds: state.processingStalledOnStorageWriteSeconds,
-    rollbackSeconds: state.rollbackSeconds,
-    rollbackCount: state.rollbackCount,
-    rollbackEventsCount: state.rollbackEventsCount,
-    chains: chainStates->Dict.valuesToArray->Array.map(ChainState.toMetrics),
+    rollbackSeconds: runtimeMetrics.rollbackSeconds,
+    rollbackCount: runtimeMetrics.rollbackCount,
+    rollbackEventsCount: runtimeMetrics.rollbackEventsCount,
+    chains: runtimeMetrics.chains->Array.map((chain): Metrics.chainMetrics => {
+      let cs = state->getChainState(~chainId=chain.chainId)
+      let readyAt = chain.readyAt
+      {
+        chainId: chain.chainId,
+        poweredByHyperSync: cs.sourceManager->SourceManager.poweredByHyperSync,
+        firstEventBlockNumber: chain.firstEventBlockNumber,
+        latestProcessedBlock: chain.committedProgressBlockNumber === -1
+          ? None
+          : Some(chain.committedProgressBlockNumber),
+        timestampCaughtUpToHeadOrEndblock: readyAt->Option.map(Date.fromTime),
+        numEventsProcessed: chain.numEventsProcessed,
+        latestFetchedBlockNumber: Pervasives.max(chain.bufferBlockNumber, 0),
+        knownHeight: chain.knownHeight,
+        numBatchesFetched: 0,
+        startBlock: chain.startBlock,
+        endBlock: chain.endBlock,
+        numAddresses: cs.addressStore->AddressStore.size,
+        addressesByContract: cs.addressStore
+        ->AddressStore.contractCounts
+        ->Array.map(({contractName, count}) => (contractName, count)),
+        isReady: readyAt->Option.isSome,
+        sourceBlockNumber: chain.sourceBlockNumber,
+        progressBlockNumber: chain.committedProgressBlockNumber,
+        progressLatencyMs: chain.progressLatencyMs,
+        progressBlockTime: chain.committedProgressBlockTime,
+        concurrency: cs.sourceManager->SourceManager.inFlightCount,
+        partitionsCount: chain.partitionsCount,
+        bufferSize: cs.chainBuffer->ChainBuffer.rowCount,
+        bufferBytes: cs.chainBuffer->ChainBuffer.heapBytes,
+        addressStoreBytes: cs.addressStore->AddressStore.heapBytes,
+        bufferBlockNumber: chain.bufferBlockNumber,
+        idleSeconds: cs.sourceManager->SourceManager.idleSeconds,
+        waitingForNewBlockSeconds: cs.sourceManager->SourceManager.waitingForNewBlockSeconds,
+        queryingSeconds: cs.sourceManager->SourceManager.queryingSeconds,
+        blockRangeFetchSeconds: chain.blockRangeFetchSeconds,
+        parseSeconds: chain.parseSeconds,
+        blockRangeFetchCount: chain.blockRangeFetchCount,
+        blockRangeFetchedEvents: chain.blockRangeFetchedEvents,
+        blockRangeFetchedBlocks: chain.blockRangeFetchedBlocks,
+        reorgCount: chain.reorgCount,
+        reorgDetectedBlock: chain.reorgDetectedBlock,
+        rollbackTargetBlock: chain.rollbackTargetBlock,
+        rateLimitTimeMs: cs.sourceManager->SourceManager.getRateLimitTimeMs,
+        rateLimitResetInMs: cs.sourceManager->SourceManager.getRateLimitResetInMs,
+      }
+    }),
     handlers: state.handlerStatBySeries
     ->Dict.valuesToArray
     ->Array.map(s => {
@@ -772,7 +620,6 @@ let toMetrics = (state: t): Metrics.t => {
     sourceHeightStreams,
   }
 }
-
 // --- Metric counters. ---
 
 let recordBatchDurations = (state: t, ~loadDuration, ~handlerDuration) => {
@@ -903,22 +750,15 @@ let recordHistoryPrune = (state: t, ~entityName, ~timeSeconds) => {
   stat.count = stat.count + 1
 }
 
-let recordRollbackSuccess = (state: t, ~timeSeconds, ~rollbackedProcessedEvents) => {
-  state.rollbackSeconds = state.rollbackSeconds +. timeSeconds
-  state.rollbackCount = state.rollbackCount + 1
-  state.rollbackEventsCount = state.rollbackEventsCount +. rollbackedProcessedEvents
-}
+let recordStalledOnStorageWrite = (state: t, ~seconds) =>
+  state.processingStalledOnStorageWriteSeconds =
+    state.processingStalledOnStorageWriteSeconds +. seconds
 
 // --- Store domain operations. ---
 
-// Queue a processed batch for writing and advance the processing frontier.
-let queueProcessedBatch = (state: t, ~batch: Batch.t) => {
+// Queue a processed batch for writing.
+let queueProcessedBatch = (state: t, ~batch: Batch.t) =>
   state.processedBatches->Array.push(batch)->ignore
-  state.processedFrontier = Frontier.mergeMax(
-    state.processedFrontier,
-    batch->Batch.checkpointFrontier,
-  )
-}
 
 // Take the leading run of queued batches sharing a history policy as one merged
 // batch, leaving the rest queued for the next write. Caller guarantees the queue
@@ -1003,6 +843,8 @@ let beginRollbackDiff = (
   ~floors: RollbackFloors.t,
   ~progressedChains: array<InternalTable.Chains.progressedChain>,
   ~rolledBackAddresses,
+  // Every chain's committed progress block after the rollback.
+  ~committedProgress: array<Runtime.chainBlock>,
 ): Frontier.t => {
   let diffFrontier = {
     let cursor =
@@ -1012,10 +854,13 @@ let beginRollbackDiff = (
     ->Array.map(chainId => (chainId, cursor->CheckpointSequence.next(~chainId)))
     ->Frontier.fromEntries
   }
-  state.processedFrontier = Frontier.mergeMax(state.processedFrontier, diffFrontier)
+  let committedProgressBlockNumber = chainId =>
+    (
+      committedProgress->Array.find(chain => chain.chainId === chainId)->Option.getOrThrow
+    ).blockNumber
   let perChainEntities = state.config.userEntities->EntityTables.perChain
   state.entities = EntityTables.make(state.config.userEntities->EntityTables.crossChain)
-  state->chainStates->Utils.Dict.forEach(cs => cs->ChainState.resetEntities(~perChainEntities))
+  state.chainStates->Utils.Dict.forEach(cs => cs->ChainState.resetEntities(~perChainEntities))
   state.effectState->EffectState.resetForRollback
   // The address store reports only what each rollback killed, and never
   // re-reports a registration it already tombstoned. A rollback that lands
@@ -1045,7 +890,7 @@ let beginRollbackDiff = (
     ->Array.map(((chainId, checkpointId)): InternalTable.Checkpoints.diffCheckpoint => {
       chainId,
       checkpointId,
-      blockNumber: state->getChainState(~chainId)->ChainState.committedProgressBlockNumber,
+      blockNumber: committedProgressBlockNumber(chainId),
     }),
     floors,
     progressedChains,
@@ -1079,9 +924,6 @@ let waitForDatabase = async (state: t, wait) => {
 
 let beginWriteFiber = (state: t, fiber) => state.writeFiber = Some(fiber)
 let endWriteFiber = (state: t) => state.writeFiber = None
-
-let beginFinalizeFiber = (state: t, fiber) => state.finalizeFiber = Some(fiber)
-let endFinalizeFiber = (state: t) => state.finalizeFiber = None
 
 // Resolve and clear everyone waiting on a commit so they can re-evaluate.
 let wakeCommitWaiters = (state: t) => {
