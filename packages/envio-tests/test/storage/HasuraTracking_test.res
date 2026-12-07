@@ -335,7 +335,7 @@ describe("Hasura tracking", () => {
         await database(),
       )).toEqual((
         Some(
-          `Hasura at ${downHasura.endpoint} didn't answer the indexer's metadata request, so the GraphQL API can't be set up: Hasura responded with 503 Service Unavailable: {"error":"unavailable"}. Check that Hasura is running and that HASURA_GRAPHQL_ADMIN_SECRET is its admin secret, or set ENVIO_HASURA=false to run without it, then start the indexer again.`,
+          `The indexer's metadata request to Hasura at ${downHasura.endpoint} failed, so the GraphQL API can't be set up: Hasura responded with 503 Service Unavailable: {"error":"unavailable"}. Check that Hasura is running and that HASURA_GRAPHQL_ADMIN_SECRET is its admin secret, or set ENVIO_HASURA=false to run without it, then start the indexer again.`,
         ),
         // One try and three retries.
         Array.make(~length=4, %raw(`{"type": "export_metadata", "args": {}}`)),
@@ -361,7 +361,7 @@ describe("Hasura tracking", () => {
       }
       t.expect((refusal, denyingHasura.requests->Array.length)).toEqual((
         Some(
-          `Hasura at ${denyingHasura.endpoint} didn't answer the indexer's metadata request, so the GraphQL API can't be set up: Hasura responded with 400 Bad Request: {"code":"access-denied","error":"invalid x-hasura-admin-secret/x-hasura-access-key","path":"$"}. Check that Hasura is running and that HASURA_GRAPHQL_ADMIN_SECRET is its admin secret, or set ENVIO_HASURA=false to run without it, then start the indexer again.`,
+          `The indexer's metadata request to Hasura at ${denyingHasura.endpoint} failed, so the GraphQL API can't be set up: Hasura responded with 400 Bad Request: {"code":"access-denied","error":"invalid x-hasura-admin-secret/x-hasura-access-key","path":"$"}. Check that Hasura is running and that HASURA_GRAPHQL_ADMIN_SECRET is its admin secret, or set ENVIO_HASURA=false to run without it, then start the indexer again.`,
         ),
         // One try and three retries.
         4,

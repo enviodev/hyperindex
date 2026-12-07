@@ -28,6 +28,8 @@ const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(2),
     Duration::from_secs(4),
 ];
+/// The indexer's own tables and views Hasura serves beside the entities.
+const PUBLIC_INTERNAL_TABLES: [&str; 3] = [RAW_EVENTS_TABLE, META_VIEW, CHAIN_METADATA_VIEW];
 /// Node's `fetch` defaults, which the JavaScript client this replaced ran on.
 pub(crate) const FETCH_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const FETCH_READ_TIMEOUT: Duration = Duration::from_secs(300);
@@ -71,8 +73,8 @@ impl Hasura {
             .map(|_| ())
             .map_err(|err| {
                 anyhow::anyhow!(
-                    "Hasura at {} didn't answer the indexer's metadata request, so the GraphQL \
-                     API can't be set up: {err}. Check that Hasura is running and that \
+                    "The indexer's metadata request to Hasura at {} failed, so the GraphQL API \
+                     can't be set up: {err}. Check that Hasura is running and that \
                      HASURA_GRAPHQL_ADMIN_SECRET is its admin secret, or set ENVIO_HASURA=false \
                      to run without it, then start the indexer again.",
                     self.settings.graphql_endpoint
@@ -221,12 +223,12 @@ fn operations(schema: &Schema, pg_schema: &str, settings: &HasuraEnv) -> Operati
         .iter()
         .filter(|entity| entity.postgres && !entity.internal)
         .collect::<Vec<_>>();
-    let table_names = [RAW_EVENTS_TABLE, META_VIEW, CHAIN_METADATA_VIEW]
+    let table_names = PUBLIC_INTERNAL_TABLES
         .into_iter()
         .chain(exposed.iter().map(|entity| entity.name.as_str()))
         .collect::<Vec<_>>();
 
-    let tables = [RAW_EVENTS_TABLE, META_VIEW, CHAIN_METADATA_VIEW]
+    let tables = PUBLIC_INTERNAL_TABLES
         .into_iter()
         .map(|name| json!({"table": table(name), "configuration": {"custom_name": name}}))
         .chain(exposed.iter().map(
