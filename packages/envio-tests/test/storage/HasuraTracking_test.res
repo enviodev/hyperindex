@@ -108,6 +108,8 @@ let trackTables = (~pgSchema) =>
 // Holder's reference to Token has no relationship: Token is kept in
 // ClickHouse alone. Secret is @internal, so no table of its own either.
 let tracking = (~pgSchema) => [
+  // Whether Hasura is live, before the schema is created.
+  request(`{"type": "export_metadata", "args": {}}`),
   request(`{"type": "clear_metadata", "args": {}}`),
   request(`{"type": "reload_metadata", "args": {"reload_sources": ["default"]}}`),
   trackTables(~pgSchema),
@@ -180,8 +182,14 @@ let resettingHasura = await MockHasura.start(~reply=body =>
   }
 )
 let unusedHasura = await MockHasura.start()
+let downHasura = await MockHasura.start(~reply=_ => {
+  status: 503,
+  body: %raw(`{"error": "unavailable"}`),
+})
 afterAll(() =>
-  [answeredHasura, refusingHasura, resettingHasura, unusedHasura]->Array.map(h => h.close())->ignore
+  [answeredHasura, refusingHasura, resettingHasura, unusedHasura, downHasura]
+  ->Array.map(h => h.close())
+  ->ignore
 )
 
 describe("Hasura tracking", () => {
@@ -281,4 +289,53 @@ describe("Hasura tracking", () => {
   ) => {
     t.expect((unusedHasura.requests, indexer->hasuraLogs)).toEqual(([], []))
   })
+
+  // A fresh start against it, from a run that had Hasura off.
+  scenarioTrackedBy(
+    ~enabled=false,
+    unusedHasura,
+  )->Scenario.it(
+    "doesn't start when Hasura isn't live, and leaves the database as it was",
+    ~sources=[{chain: 1}],
+    ~timeout=20_000,
+    async (~t, ~indexer, ~source) => {
+      let config =
+        scenarioTrackedBy(downHasura).config->Scenario.withMockSources(~sources=[(1, source(1))])
+      // The tables, and the row naming the instance each initialize writes.
+      let database = async () => {
+        let database = ref(([], []))
+        await indexer.usePostgresSql(
+          async sql => {
+            let pgSchema = indexer.pgSchema
+            let info: array<{
+              "row": string,
+            }> = await sql->Sql.queryForTests(
+              `SELECT row_to_json(info)::text AS "row" FROM "${pgSchema}".envio_info info;`,
+            )
+            database :=
+              (await sql->PgCatalog.tables(~pgSchema), info->Array.map(info => info["row"]))
+          },
+        )
+        database.contents
+      }
+      let databaseBefore = await database()
+      let refusal = switch await indexer.restart(~config, ~reset=true, ()) {
+      | _ => None
+      | exception JsExn(e) => e->JsExn.message
+      | exception Persistence.StorageError({message}) => Some(message)
+      }
+      t.expect((
+        refusal,
+        downHasura.requests->Array.map(request => request.body),
+        await database(),
+      )).toEqual((
+        Some(
+          `Couldn't reach Hasura at ${downHasura.endpoint}, so the GraphQL API can't be set up: Hasura responded with 503 Service Unavailable: {"error":"unavailable"}. Start Hasura, or set ENVIO_HASURA=false to run without it, then start the indexer again.`,
+        ),
+        // One try and three retries.
+        Array.make(~length=4, %raw(`{"type": "export_metadata", "args": {}}`)),
+        databaseBefore,
+      ))
+    },
+  )
 })

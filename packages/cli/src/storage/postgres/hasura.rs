@@ -3,7 +3,9 @@
 //! entities and the indexer's public tables, read permissions for the
 //! anonymous role, and the relationships between the entities.
 //!
-//! Indexing never depends on it: what Hasura doesn't take is logged.
+//! A run that can't reach Hasura doesn't start, since it couldn't serve the
+//! API. Once it is reached, what Hasura doesn't take is logged and indexing
+//! goes on.
 
 use std::time::Duration;
 
@@ -17,7 +19,8 @@ use crate::storage::schema::{Entity, Schema, RAW_EVENTS_TABLE};
 
 /// Hasura's answer to a request repeating what its metadata already holds.
 const ALREADY_DONE_CODES: [&str; 2] = ["already-exists", "already-tracked"];
-/// Delays before each retry of a permission or relationship request.
+/// Delays before each retry of the liveness check, a permission or a
+/// relationship request.
 const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
@@ -55,6 +58,22 @@ impl Hasura {
             pg_schema,
             logger,
         })
+    }
+
+    /// Fails when Hasura doesn't answer a metadata request, so the run stops
+    /// before it creates anything Hasura would then never track.
+    pub(crate) async fn check_live(&self) -> anyhow::Result<()> {
+        self.send_with_retries(&json!({"type": "export_metadata", "args": {}}))
+            .await
+            .map(|_| ())
+            .map_err(|err| {
+                anyhow::anyhow!(
+                    "Couldn't reach Hasura at {}, so the GraphQL API can't be set up: {err}. \
+                     Start Hasura, or set ENVIO_HASURA=false to run without it, then start \
+                     the indexer again.",
+                    self.settings.graphql_endpoint
+                )
+            })
     }
 
     /// Tracks a schema Postgres has just created. Never fails: what Hasura
