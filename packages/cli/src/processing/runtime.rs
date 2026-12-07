@@ -10,9 +10,7 @@ use napi_derive::napi;
 
 use super::chain::{log_notice, Chain, ChainStart};
 use super::checkpoints::{CheckpointSequence, SafeCheckpointTracking};
-use super::host::{
-    frontier_from_js, ChainCheckpoint, ChainHistory, ChainMeta, Host, HostAnswer, HostRequest,
-};
+use super::host::{frontier_from_js, ChainCheckpoint, ChainHistory, Host, HostAnswer, HostRequest};
 use super::indexer::{Indexer, IndexerParts, RunConfig};
 use crate::address_store::AddressStore;
 use crate::chain_buffer::ChainBuffer;
@@ -271,11 +269,6 @@ impl Runtime {
         self.indexer.is_resolving_reorg()
     }
 
-    #[napi]
-    pub fn is_stopped(&self) -> bool {
-        self.indexer.is_stopped()
-    }
-
     /// What the loops are doing now, for a caller waiting on them to settle.
     #[napi]
     pub fn activity(&self) -> RuntimeActivity {
@@ -286,12 +279,6 @@ impl Runtime {
             should_finalize_indexes: activity.should_finalize_indexes,
             processed_batches_count: activity.processed_batches_count as f64,
         }
-    }
-
-    /// Each chain's metadata as the chains table stores it.
-    #[napi]
-    pub fn chain_meta(&self) -> Vec<ChainMeta> {
-        self.indexer.chain_meta()
     }
 
     /// Whether each chain's writes keep history now.

@@ -13,20 +13,7 @@ let toBatch = (state: IndexerState.t, batch: Runtime.batch): Batch.t => {
   )
   let progressedChainsById = Dict.make()
   batch.progressedChains->Array.forEach(chain =>
-    progressedChainsById->ChainId.Dict.set(
-      chain.chainId,
-      (
-        {
-          chainId: chain.chainId,
-          batchSize: chain.batchSize,
-          progressBlockNumber: chain.progressBlockNumber,
-          progressBlockTime: chain.progressBlockTime,
-          sourceBlockNumber: chain.sourceBlockNumber,
-          totalEventsProcessed: chain.totalEventsProcessed,
-          isProgressAtHeadWhenBatchCreated: chain.isProgressAtHeadWhenBatchCreated,
-        }: Batch.chainAfterBatch
-      ),
-    )
+    progressedChainsById->ChainId.Dict.set(chain.chainId, chain)
   )
   let shouldSaveHistory = Dict.make()
   batch.history->Array.forEach(({chainId, shouldSaveHistory: saves}) =>
@@ -271,7 +258,7 @@ let start = (state: IndexerState.t) => {
           state,
           ~chainIds=request.chainIds->Option.getUnsafe,
         )
-        Some(Runtime.Finalized({readyAt: ?(readyAt->Option.map(Date.getTime))}))
+        readyAt->Option.map(readyAt => Runtime.Finalized({readyAt: readyAt->Date.getTime}))
       })
     | "Exit" =>
       answerWith(requestId, async () => {

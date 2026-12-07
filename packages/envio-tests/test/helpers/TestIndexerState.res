@@ -45,8 +45,8 @@ let make = (~config=config, ~storage=?, ~entities=[]) => {
     | Some(storage) => storage
     | None => defaultStorage(~config)
     },
-    // A trivial chain state map for store-only tests that never run the loop.
-    ~chainStates=Dict.make(),
+    // No chains, for store-only tests that never run the loop.
+    ~chains=[],
     ~isRealtime=false,
     // The cycle never runs here, so a write only means a test is wired wrong.
     ~onError=errHandler => errHandler->ErrorHandling.toExn->throw,

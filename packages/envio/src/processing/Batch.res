@@ -1,19 +1,6 @@
 // A batch the runtime built in Rust, as handlers run it and storage writes it.
 
-type chainAfterBatch = {
-  chainId: ChainId.t,
-  batchSize: int,
-  progressBlockNumber: int,
-  // Timestamp of `progressBlockNumber` itself, never of a lower block, so it
-  // measures how far behind chain time the committed progress is. `None` when
-  // the source didn't return that block's header - during backfill it only
-  // returns blocks carrying items, and an SVM slot may have produced no block
-  // at all.
-  progressBlockTime: option<int>,
-  sourceBlockNumber: int,
-  totalEventsProcessed: float,
-  isProgressAtHeadWhenBatchCreated: bool,
-}
+type chainAfterBatch = Runtime.progressedChain
 
 type t = {
   totalBatchSize: int,

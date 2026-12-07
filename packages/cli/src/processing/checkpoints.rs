@@ -74,11 +74,8 @@ pub(crate) struct CheckpointCursor {
 }
 
 impl CheckpointCursor {
-    pub(crate) fn new(sequence: CheckpointSequence, frontier: &Frontier) -> CheckpointCursor {
-        CheckpointCursor {
-            sequence,
-            frontier: frontier.clone(),
-        }
+    pub(crate) fn new(sequence: CheckpointSequence, frontier: Frontier) -> CheckpointCursor {
+        CheckpointCursor { sequence, frontier }
     }
 
     pub(crate) fn next(&mut self, chain_id: u64) -> i64 {
@@ -184,7 +181,7 @@ mod tests {
     fn a_shared_cursor_interleaves_ids_across_chains() {
         let mut cursor = CheckpointCursor::new(
             CheckpointSequence::SharedAcrossChains,
-            &Frontier::from_entries([(1, 5), (2, 3)]),
+            Frontier::from_entries([(1, 5), (2, 3)]),
         );
         assert_eq!([cursor.next(2), cursor.next(1), cursor.next(2)], [6, 7, 8]);
     }
@@ -193,7 +190,7 @@ mod tests {
     fn a_per_chain_cursor_continues_each_chain() {
         let mut cursor = CheckpointCursor::new(
             CheckpointSequence::PerChain,
-            &Frontier::from_entries([(1, 5)]),
+            Frontier::from_entries([(1, 5)]),
         );
         assert_eq!([cursor.next(2), cursor.next(1), cursor.next(2)], [1, 6, 2]);
     }

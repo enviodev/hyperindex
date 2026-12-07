@@ -20,8 +20,6 @@ type t = {
   // In-memory tables for the entities whose rows belong to a single chain.
   // Empty in the default cross-chain mode.
   mutable entities: EntityTables.t,
-  // What the runtime starts the chain from.
-  runtimeChain: Runtime.chain,
 }
 
 // The chain's config-declared addresses as storage rows: what a clean run
@@ -110,7 +108,7 @@ let makeInternal = (
   ~knownHeight=0,
   ~isResumed=false,
   ~sourceTiming=?,
-): t => {
+) => {
   // Handler binding + `where`-derived fetch state, and onBlock registrations,
   // are already collected by `HandlerRegister.finishRegistration`, keyed by
   // chain - this just looks up this chain's slice.
@@ -244,7 +242,7 @@ let makeInternal = (
       reg: Internal.onTransactionRegistration,
     ) => reg.index)
 
-  {
+  let chainState = {
     logger,
     entities: EntityTables.make(config.userEntities->EntityTables.perChain),
     chainBuffer,
@@ -278,22 +276,23 @@ let makeInternal = (
     ),
     chainConfig,
     shouldChecksum: !lowercaseAddresses,
-    runtimeChain: {
-      fetch,
-      addresses,
-      boundFieldsJson: logger.boundFieldsJson,
-      committedProgressBlockTime,
-      numEventsProcessed,
-      readyAt: timestampCaughtUpToHeadOrEndblock->Option.map(Date.getTime),
-      reorgCheckpointIds: chainReorgCheckpoints->Array.map(cp => cp.checkpointId),
-      reorgCheckpointBlockNumbers: chainReorgCheckpoints->Array.map(cp => cp.blockNumber),
-    },
   }
+  let runtimeChain: Runtime.chain = {
+    fetch,
+    addresses,
+    boundFieldsJson: logger.boundFieldsJson,
+    committedProgressBlockTime,
+    numEventsProcessed,
+    readyAt: timestampCaughtUpToHeadOrEndblock->Option.map(Date.getTime),
+    reorgCheckpointIds: chainReorgCheckpoints->Array.map(cp => cp.checkpointId),
+    reorgCheckpointBlockNumbers: chainReorgCheckpoints->Array.map(cp => cp.blockNumber),
+  }
+  (chainState, runtimeChain)
 }
 
-/**
- * This function allows a chain state to be created from metadata, in particular this is useful for restarting an indexer and making sure it fetches blocks from the same place.
- */
+// The chain state resumed from storage, and what the runtime starts the chain
+// from. The latter carries the packed addresses, so nothing keeps it past
+// `Runtime.make`.
 let makeFromDbState = (
   chainConfig: Config.chain,
   ~resumedChainState: Persistence.initialChainState,

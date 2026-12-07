@@ -26,7 +26,6 @@ pub struct ProgressedChain {
     pub progress_block_time: Option<i64>,
     pub source_block_number: i64,
     pub total_events_processed: f64,
-    pub is_progress_at_head_when_batch_created: bool,
 }
 
 #[napi(object, object_from_js = false)]
@@ -188,8 +187,8 @@ pub enum HostAnswer {
         diff_frontier: Vec<ChainCheckpoint>,
     },
     Finalized {
-        /// None when a failed write kept `ready_at` from being committed.
-        ready_at: Option<f64>,
+        /// Milliseconds since the epoch of the committed `ready_at`.
+        ready_at: f64,
     },
 }
 

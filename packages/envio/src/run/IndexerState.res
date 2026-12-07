@@ -129,7 +129,7 @@ let make = (
   ~config: Config.t,
   ~logger: Logger.t,
   ~storage: Persistence.storage,
-  ~chainStates: dict<ChainState.t>,
+  ~chains: array<(ChainState.t, Runtime.chain)>,
   ~isRealtime: bool,
   ~targetBufferSize=config.env.indexingMaxBufferSize,
   ~inMemoryObjectsTarget=config.env.inMemoryObjectsTarget->Int.toFloat,
@@ -157,7 +157,14 @@ let make = (
   }
 
   let dispatch = ref((_: Runtime.request) => ())
+  let chainStates = Dict.make()
+  let runtimeChainsById = Dict.make()
+  chains->Array.forEach(((chainState: ChainState.t, runtimeChain)) => {
+    chainStates->ChainId.Dict.set(chainState.chainConfig.id, chainState)
+    runtimeChainsById->ChainId.Dict.set(chainState.chainConfig.id, runtimeChain)
+  })
   let chains = chainStates->Dict.valuesToArray
+  let runtimeChains = runtimeChainsById->Dict.valuesToArray
   let runtime = Runtime.make(
     ~config={
       targetBufferSize: targetBufferSize->Int.toFloat,
@@ -175,7 +182,7 @@ let make = (
       ->Frontier.entries
       ->Array.map(((chainId, checkpointId)): Runtime.chainCheckpoint => {chainId, checkpointId}),
     },
-    ~chains=chains->Array.map(cs => cs.runtimeChain),
+    ~chains=runtimeChains,
     ~chainBuffers=chains->Array.map(cs => cs.chainBuffer),
     ~addressStores=chains->Array.map(cs => cs.addressStore),
     ~sourceManagers=chains->Array.map(cs => cs.sourceManager),
@@ -275,23 +282,19 @@ let makeFromDbState = (
     initialState.chains->Array.length > 0 &&
       initialState.chains->Array.every(c => c.timestampCaughtUpToHeadOrEndblock->Option.isSome)
 
-  let chainStates = Dict.make()
-  initialState.chains->Array.forEach((resumedChainState: Persistence.initialChainState) => {
+  let chains = initialState.chains->Array.map((resumedChainState: Persistence.initialChainState) => {
     let chainId = Config.getChain(config, ~chainId=resumedChainState.id)
     let chainConfig = config.chainMap->ChainMap.get(chainId)
-    chainStates->ChainId.Dict.set(
-      resumedChainState.id,
-      chainConfig->ChainState.makeFromDbState(
-        ~resumedChainState,
-        ~reorgCheckpoints=initialState.reorgCheckpoints,
-        ~isInReorgThreshold,
-        ~isRealtime,
-        ~config,
-        ~contractMapping=initialState.contractMapping,
-        ~registrationsByChainId,
-        ~logger,
-        ~sourceTiming?,
-      ),
+    chainConfig->ChainState.makeFromDbState(
+      ~resumedChainState,
+      ~reorgCheckpoints=initialState.reorgCheckpoints,
+      ~isInReorgThreshold,
+      ~isRealtime,
+      ~config,
+      ~contractMapping=initialState.contractMapping,
+      ~registrationsByChainId,
+      ~logger,
+      ~sourceTiming?,
     )
   })
 
@@ -299,7 +302,7 @@ let makeFromDbState = (
     ~config,
     ~logger,
     ~storage,
-    ~chainStates,
+    ~chains,
     ~isRealtime,
     ~targetBufferSize,
     ~inMemoryObjectsTarget?,
@@ -383,8 +386,8 @@ let getSafeCheckpointIdByChain = (state: t) =>
         ),
   ))
 
-// --- Read accessors. The type is abstract in the interface; modules read state
-// through these and change it only through the operations below. Accessors
+// --- Read accessors. Modules read state through these and change it only
+// through the operations below. Accessors
 // returning a mutable dict/array let callers mutate the container in place (eg
 // insert an entity table). ---
 

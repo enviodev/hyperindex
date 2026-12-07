@@ -158,10 +158,14 @@ type progressedChain = {
   chainId: ChainId.t,
   batchSize: int,
   progressBlockNumber: int,
+  // Timestamp of `progressBlockNumber` itself, never of a lower block, so it
+  // measures how far behind chain time the committed progress is. `None` when
+  // the source didn't return that block's header - during backfill it only
+  // returns blocks carrying items, and an SVM slot may have produced no block
+  // at all.
   progressBlockTime: option<int>,
   sourceBlockNumber: int,
   totalEventsProcessed: float,
-  isProgressAtHeadWhenBatchCreated: bool,
 }
 
 type chainItems = {chainId: ChainId.t, items: ChainBuffer.builtItems}
@@ -230,16 +234,15 @@ type request = {
 
 type progressDiff = {chainId: ChainId.t, blockNumber: int, eventsProcessed: float}
 
-// `HostAnswer`. A missing optional field compiles to undefined, the only
-// spelling napi reads as None. `Done(unit)` keeps Done an object, as napi
-// reads every answer by its `kind`.
+// `HostAnswer`. `Done(unit)` keeps Done an object, as napi reads every answer
+// by its `kind`.
 @tag("kind")
 type answer =
   | Done(unit)
   | Registrations({registrations: array<AddressStore.registration>})
   | RollbackPrepared({progressDiffs: array<progressDiff>, forkBlocks: array<chainBlock>})
   | RollbackCommitted({diffFrontier: array<chainCheckpoint>})
-  | Finalized({readyAt?: float})
+  | Finalized({readyAt: float})
 
 // --- The class. ---
 
@@ -277,12 +280,6 @@ let make = (
     dispatch,
   )
 
-@send external maxChainConcurrencyNative: Core.runtimeCtor => int = "maxChainConcurrency"
-
-// Most parallel in-flight queries a single chain may have at once, across all
-// its partitions.
-let maxChainConcurrency = () => Core.getAddon().runtime->maxChainConcurrencyNative
-
 @send external start: t => unit = "start"
 @send external answer: (t, int, answer) => unit = "answer"
 // Stops every loop for good, dropping what waits for an answer.
@@ -303,7 +300,6 @@ type activity = {
   processedBatchesCount: float,
 }
 @send external activity: t => activity = "activity"
-@send external chainMeta: t => array<chainMeta> = "chainMeta"
 @send external shouldSaveHistory: t => array<chainHistory> = "shouldSaveHistory"
 
 type safeCheckpoint = {

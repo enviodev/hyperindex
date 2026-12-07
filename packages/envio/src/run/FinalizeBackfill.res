@@ -11,7 +11,8 @@
 
 // The committed `ready_at`, or None when a failed write kept it from being
 // committed: that would claim progress that isn't durable. The failure
-// already surfaced through onError.
+// already surfaced through onError and stopped the indexer, which takes no
+// answer.
 let run = async (state: IndexerState.t, ~chainIds) => {
   await Writing.flush(state)
   if !(state->IndexerState.hasFailedWrite) {

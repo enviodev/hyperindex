@@ -1,9 +1,8 @@
 //! The indexer's loops: processing batches, rolling back on a reorg, running
 //! contractRegister handlers, and the transitions across them (entering the
-//! reorg threshold, finalizing the backfill, exiting). `BatchProcessing`,
-//! `IndexerLoop`, `CrossChainState`, `Rollback` and `ContractRegistration`,
-//! ported as they were. Every step runs as a task on the JavaScript thread,
-//! one at a time, between JavaScript's own steps (see `js_thread`).
+//! reorg threshold, finalizing the backfill, exiting). Every step runs as a
+//! task on the JavaScript thread, one at a time, between JavaScript's own
+//! steps (see `js_thread`).
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -407,6 +406,9 @@ impl Indexer {
             message: message.to_string(),
             cause,
         });
+        // A step already past its last check asks nothing after the failure:
+        // JavaScript would run it against a stopped indexer.
+        self.host.stop();
     }
 
     fn fail_step(&self, message: &str, error: StepError) {
@@ -544,7 +546,7 @@ impl Indexer {
             };
             let batch = batch::make(
                 self.chains.iter().map(Chain::before_batch).collect(),
-                CheckpointCursor::new(self.config.sequence, &frontier),
+                CheckpointCursor::new(self.config.sequence, frontier),
                 self.config.batch_size,
                 is_realtime_before,
             )
@@ -676,7 +678,7 @@ impl Indexer {
             total_batch_size,
             chains,
             progressed_chains,
-            checkpoints,
+            mut checkpoints,
             history,
         } = batch;
         let mut kept = Vec::with_capacity(chains.len());
@@ -698,9 +700,10 @@ impl Indexer {
                 .map(u64_to_js)
                 .collect(),
             checkpoint_block_numbers: checkpoints.block_numbers.clone(),
-            checkpoint_block_hashes: checkpoints.block_hashes.clone(),
+            // Only storage reads the hashes and event counts.
+            checkpoint_block_hashes: std::mem::take(&mut checkpoints.block_hashes),
             checkpoint_items_count: checkpoints.items_count.clone(),
-            checkpoint_events_processed: checkpoints.events_processed.clone(),
+            checkpoint_events_processed: std::mem::take(&mut checkpoints.events_processed),
             registered_addresses,
             history: history
                 .iter()
@@ -966,7 +969,7 @@ impl Indexer {
         }
     }
 
-    pub(crate) fn chain_meta(&self) -> Vec<ChainMeta> {
+    fn chain_meta(&self) -> Vec<ChainMeta> {
         self.chains
             .iter()
             .map(|chain| {
@@ -1014,18 +1017,16 @@ impl Indexer {
             chain_ids => json!({"chainIds": chain_ids}),
         };
         self.logger.log(Level::INFO, message, &params);
-        let answer = self
+        let HostAnswer::Finalized { ready_at } = self
             .host
             .ask(|request| HostRequest::FinalizeBackfill { request, chain_ids })
-            .await?;
+            .await?
+        else {
+            return Err(anyhow::anyhow!("Expected the committed ready_at").into());
+        };
         // Only after the commit: readiness never runs ahead of the
         // `ready_at` a restart reads back.
-        if let HostAnswer::Finalized {
-            ready_at: Some(ready_at),
-        } = answer
-        {
-            self.mark_ready(ready_at);
-        }
+        self.mark_ready(ready_at);
         Ok(())
     }
 
@@ -1213,7 +1214,6 @@ impl Indexer {
                     progress_block_time: state.committed_progress_block_time,
                     source_block_number: chain.known_height(),
                     total_events_processed: state.num_events_processed,
-                    is_progress_at_head_when_batch_created: false,
                 });
                 logger.log(
                     Level::INFO,
@@ -1437,7 +1437,6 @@ fn progressed_to_js(after: &batch::ChainAfterBatch) -> ProgressedChain {
         progress_block_time: after.progress_block_time,
         source_block_number: after.source_block_number,
         total_events_processed: after.total_events_processed,
-        is_progress_at_head_when_batch_created: after.is_progress_at_head_when_batch_created,
     }
 }
 

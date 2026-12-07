@@ -43,7 +43,7 @@ let makeChainState = (
   ~isInReorgThreshold=false,
   ~maxReorgDepth=200,
   ~config=TestConfig.default,
-): ChainState.t =>
+) =>
   ChainState.makeFromDbState(
     ~logger=Logger.makeInMemory(),
     chainConfig,
@@ -75,23 +75,20 @@ let make = (
   ~timestampCaughtUpToHeadOrEndblock=None,
   ~sourceBlockNumber=1000,
 ): Metrics.chainMetrics => {
-  let chainStates = Dict.make()
-  chainStates->ChainId.Dict.set(
-    chainId,
-    makeChainState(
-      ~endBlock,
-      ~progressBlockNumber,
-      ~firstEventBlockNumber,
-      ~timestampCaughtUpToHeadOrEndblock,
-      ~sourceBlockNumber,
-    ),
-  )
   let metrics =
     IndexerState.make(
       ~logger=Logger.makeInMemory(),
       ~config=TestConfig.default,
       ~storage=TestIndexerState.defaultStorage(),
-      ~chainStates,
+      ~chains=[
+        makeChainState(
+          ~endBlock,
+          ~progressBlockNumber,
+          ~firstEventBlockNumber,
+          ~timestampCaughtUpToHeadOrEndblock,
+          ~sourceBlockNumber,
+        ),
+      ],
       ~isRealtime=false,
       ~onError=errHandler => errHandler->ErrorHandling.toExn->throw,
     )->IndexerState.toMetrics
