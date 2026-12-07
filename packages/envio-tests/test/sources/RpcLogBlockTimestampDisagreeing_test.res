@@ -8,7 +8,7 @@ let mock = LogBlockTimestampChain.indexWith(
   ~port=18557,
   ~logBlockTimestamp=blockNumber =>
     blockNumber == 450
-      ? Some((blockNumber + 1000)->RpcE2eChain.hex)
+      ? Some(JSON.String((blockNumber + 1000)->RpcE2eChain.hex))
       : LogBlockTimestampChain.correct(blockNumber),
 )
 

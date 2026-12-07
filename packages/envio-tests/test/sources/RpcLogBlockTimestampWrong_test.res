@@ -4,11 +4,13 @@
 let mock = LogBlockTimestampChain.indexWith(
   ~name="log timestamps that disagree from the start",
   ~port=18558,
-  ~logBlockTimestamp=blockNumber => Some((blockNumber + 1000)->RpcE2eChain.hex),
+  ~logBlockTimestamp=blockNumber => Some(JSON.String((blockNumber + 1000)->RpcE2eChain.hex)),
 )
 
-Vitest.it("reads every event's header", t => {
-  t.expect(mock()->RpcE2eChain.distinctBlocksRead).toEqual(
+// Block 105's header, read to judge the provider, is the page's own read of it:
+// the block is not asked for again.
+Vitest.it("reads every event's header once", t => {
+  t.expect(mock()->RpcE2eChain.blocksRead).toEqual(
     [105, 150, 250, 350]->Array.concat(LogBlockTimestampChain.checkedHeadBlocks),
   )
 })

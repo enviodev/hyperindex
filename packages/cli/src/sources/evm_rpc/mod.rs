@@ -65,8 +65,10 @@ struct RawLog {
     block_hash: String,
     log_index: String,
     /// Not every node sends it (geth added it in 1.16), and some send null.
+    /// Any JSON, so a value of the wrong type is no timestamp rather than an
+    /// undecodable response.
     #[serde(default)]
-    block_timestamp: Option<String>,
+    block_timestamp: Option<serde_json::Value>,
 }
 
 /// A log some registration matches, with the two hashes the page needs from
@@ -123,7 +125,8 @@ impl RawLog {
             // it doesn't read.
             block_timestamp: self
                 .block_timestamp
-                .as_deref()
+                .as_ref()
+                .and_then(serde_json::Value::as_str)
                 .and_then(|timestamp| parse_hex_u64(timestamp).ok())
                 .filter(|&timestamp| timestamp != 0),
             transaction_hash: format::Hash::decode_hex(&self.transaction_hash)

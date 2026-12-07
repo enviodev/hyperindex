@@ -481,7 +481,9 @@ pub(crate) async fn page(
 
     // A source not yet judged first reads one header the page needs and whose
     // logs gave a timestamp, so the page that trusts the source reads no other
-    // header for a timestamp.
+    // header for a timestamp. That header is one of the page's reads, filled
+    // and checked with the rest.
+    let mut verification_header = Vec::new();
     if log_timestamps.verdict() == LogTimestampVerdict::Unverified {
         let unverified = plan_blocks(
             &refs,
@@ -490,9 +492,9 @@ pub(crate) async fn page(
             LogTimestampVerdict::Unverified,
         );
         if let Some(number) = first_block_with_log_timestamp(&refs, &unverified) {
-            let header =
+            verification_header =
                 fetch_blocks(client, fetches, block_read, &[number], prefetched_blocks).await?;
-            if log_timestamps_disagree(&refs, &header) {
+            if log_timestamps_disagree(&refs, &verification_header) {
                 log_timestamps.distrust();
             } else {
                 log_timestamps.trust();
@@ -502,7 +504,12 @@ pub(crate) async fn page(
 
     // Read once, so the page plans and fills under the same verdict.
     let verdict = log_timestamps.verdict();
-    let block_numbers = plan_blocks(&refs, checked_blocks, known, verdict);
+    let mut block_numbers = plan_blocks(&refs, checked_blocks, known, verdict);
+    block_numbers.retain(|&number| {
+        !verification_header
+            .iter()
+            .any(|header| header.number == Some(number))
+    });
     let tx_plan = plan_transactions(&refs, known, chain_tx_mask);
 
     // Both sides are awaited, then judged together. Taking whichever failed
@@ -523,7 +530,10 @@ pub(crate) async fn page(
     )
     .await;
     let (blocks, transactions) = match (blocks, transactions) {
-        (Ok(blocks), Ok(transactions)) => (blocks, transactions),
+        (Ok(mut blocks), Ok(transactions)) => {
+            blocks.extend(verification_header);
+            (blocks, transactions)
+        }
         (blocks, transactions) => {
             return Err(
                 worst_of([blocks.err(), transactions.err()].into_iter().flatten())

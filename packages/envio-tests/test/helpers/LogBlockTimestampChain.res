@@ -16,7 +16,7 @@ let transfers: array<RpcE2eChain.transfer> = [105, 150, 250, 350, 450]->Array.ma
 let checkedHeadBlocks = Array.fromInitializer(~length=201, i => 400 + i)
 
 // A served header's timestamp is its block number.
-let correct = blockNumber => Some(blockNumber->RpcE2eChain.hex)
+let correct = blockNumber => Some(JSON.String(blockNumber->RpcE2eChain.hex))
 
 // Serves the chain and runs the indexer over it, checking every event gets its
 // block's timestamp. Returns the server, for the reads it was asked.
