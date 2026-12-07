@@ -199,7 +199,7 @@ impl Transaction {
         }
     }
 
-    pub(crate) async fn execute(&self, sql: &str, params: &[Param]) -> Result<u64> {
+    pub(crate) async fn execute(&self, sql: &str, params: &[impl ToSql + Sync]) -> Result<u64> {
         let _open = self.connection.open().await?;
         self.connection
             .note(execute_on(self.connection.client(), sql, params).await)
@@ -285,7 +285,7 @@ async fn prepared(client: &deadpool_postgres::Object, sql: &str) -> Result<State
 async fn execute_on(
     client: &deadpool_postgres::Object,
     sql: &str,
-    params: &[Param],
+    params: &[impl ToSql + Sync],
 ) -> Result<u64> {
     let statement = prepared(client, sql).await?;
     let params = params.iter().map(|param| param as &(dyn ToSql + Sync));
@@ -390,7 +390,7 @@ impl PgClient {
         Ok(())
     }
 
-    pub(crate) async fn execute(&self, sql: &str, params: &[Param]) -> Result<u64> {
+    pub(crate) async fn execute(&self, sql: &str, params: &[impl ToSql + Sync]) -> Result<u64> {
         let client = self.client().await?;
         execute_on(&client, sql, params).await
     }
