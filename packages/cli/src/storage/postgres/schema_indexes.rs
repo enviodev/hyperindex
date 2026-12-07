@@ -228,8 +228,10 @@ mod tests {
         let mut owner = entity("Owner", vec![id()], None);
         owner.index = 1;
         owner.derived_from = vec![DerivedFrom {
+            name: "accounts".to_string(),
             entity: "Account".to_string(),
             field: "owner".to_string(),
+            description: None,
         }];
         Schema {
             entities: vec![Arc::new(account), Arc::new(owner)],

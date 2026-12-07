@@ -344,7 +344,7 @@ impl Schema {
                                             GqlScalar::Custom(related)
                                                 if related == &entity.name => {}
                                             // Hasura maps this entity's `id` onto the derived column
-                                            // (see the `"id": relationalKey` mapping in Hasura.res),
+                                            // (see `relationships` in storage/postgres/hasura.rs),
                                             // so a scalar column has to hold the same kind of id.
                                             _ => {
                                                 let entity_id_scalar = entity.get_id_scalar()?;

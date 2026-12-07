@@ -13,7 +13,6 @@ let defaultStorage = (~config=config) =>
       ~logger=Logger.makeInMemory(),
       ~config,
       ~pgSchema=TestPgSchema.make(),
-      ~isHasuraEnabled=false,
     )
     defaultStorageRef := Some((config, storage))
     storage
