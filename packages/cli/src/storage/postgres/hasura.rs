@@ -5,9 +5,9 @@
 //!
 //! Only a fresh initialize contacts Hasura.
 //!
-//! A run that can't reach Hasura doesn't start, since it couldn't serve the
-//! API. Once it is reached, what Hasura doesn't take is logged and indexing
-//! goes on.
+//! A run whose first request Hasura doesn't take doesn't start, since it
+//! couldn't serve the API. After it, what Hasura doesn't take is logged and
+//! indexing goes on.
 
 use std::time::Duration;
 
@@ -21,7 +21,7 @@ use crate::storage::schema::{Entity, Schema, RAW_EVENTS_TABLE};
 
 /// Hasura's answer to a request repeating what its metadata already holds.
 const ALREADY_DONE_CODES: [&str; 2] = ["already-exists", "already-tracked"];
-/// Delays before each retry of the liveness check, a permission or a
+/// Delays before each retry of the metadata clear, a permission or a
 /// relationship request.
 const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
@@ -64,52 +64,46 @@ impl Hasura {
         })
     }
 
-    /// Fails unless Hasura answers a metadata request with a 200, which a
-    /// wrong admin secret also prevents, so the run stops before it creates
-    /// anything Hasura would then never track.
-    pub(crate) async fn check_live(&self) -> anyhow::Result<()> {
-        self.send_with_retries(&json!({"type": "export_metadata", "args": {}}))
+    /// Tracking's first request, sent before the schema is created. It fails
+    /// the start unless Hasura takes it, which a wrong admin secret also
+    /// prevents, so the run stops before it creates anything Hasura would
+    /// then never track.
+    pub(crate) async fn clear_metadata(&self) -> anyhow::Result<()> {
+        self.logger
+            .log(Level::INFO, "Tracking tables in Hasura", &json!({}));
+        let answer = self
+            .send_with_retries(&json!({"type": "clear_metadata", "args": {}}))
             .await
-            .map(|_| ())
             .map_err(|err| {
                 anyhow::anyhow!(
-                    "The indexer's metadata request to Hasura at {} failed, so the GraphQL API \
-                     can't be set up: {err}. Check that Hasura is running and that \
+                    "The indexer's request to clear Hasura's metadata at {} failed, so the \
+                     GraphQL API can't be set up: {err}. Check that Hasura is running and that \
                      HASURA_GRAPHQL_ADMIN_SECRET is its admin secret, or set ENVIO_HASURA=false \
                      to run without it, then start the indexer again.",
                     self.settings.graphql_endpoint
                 )
-            })
+            })?;
+        self.trace(
+            answer,
+            "Hasura metadata cleared",
+            "Hasura metadata already cleared",
+            json!({}),
+        );
+        Ok(())
     }
 
-    /// Tracks a schema Postgres has just created. Never fails: what Hasura
-    /// doesn't take is logged, and the requests after it still go.
+    /// Tracks a schema Postgres has just created, on metadata
+    /// `clear_metadata` emptied. Never fails: what Hasura doesn't take is
+    /// logged, and the requests after it still go.
     pub(crate) async fn track(&self, schema: &Schema) {
         let Operations {
             table_names,
-            clear,
             reload,
             track,
             permissions,
             relationships,
         } = operations(schema, &self.pg_schema, &self.settings);
-        self.logger
-            .log(Level::INFO, "Tracking tables in Hasura", &json!({}));
 
-        match self.send(&clear).await {
-            Ok(answer) => self.trace(
-                answer,
-                "Hasura metadata cleared",
-                "Hasura metadata already cleared",
-                json!({}),
-            ),
-            Err(err) => self.logger.log(
-                Level::ERROR,
-                "There was an issue clearing metadata in hasura - indexing may still work - \
-                 but you may have issues querying the data in hasura.",
-                &json!({"err": err}),
-            ),
-        }
         match self.send(&reload).await {
             Ok(answer) => self.trace(
                 answer,
@@ -206,7 +200,6 @@ fn is_already_done(body: &str) -> bool {
 struct Operations {
     /// The tables tracked, as the track request's log names them.
     table_names: Vec<String>,
-    clear: Value,
     reload: Value,
     track: Value,
     permissions: Vec<Value>,
@@ -260,7 +253,6 @@ fn operations(schema: &Schema, pg_schema: &str, settings: &HasuraEnv) -> Operati
         .collect();
     Operations {
         table_names: table_names.iter().map(|name| name.to_string()).collect(),
-        clear: json!({"type": "clear_metadata", "args": {}}),
         // Without it Hasura may not have seen the tables just created, and
         // tracking them fails with `metadata-warnings`.
         reload: json!({"type": "reload_metadata", "args": {"reload_sources": ["default"]}}),

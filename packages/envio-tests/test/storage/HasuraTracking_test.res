@@ -108,8 +108,7 @@ let trackTables = (~pgSchema) =>
 // Holder's reference to Token has no relationship: Token is kept in
 // ClickHouse alone. Secret is @internal, so no table of its own either.
 let tracking = (~pgSchema) => [
-  // Whether Hasura is live, before the schema is created.
-  request(`{"type": "export_metadata", "args": {}}`),
+  // Sent before the schema is created, so it also checks Hasura is live.
   request(`{"type": "clear_metadata", "args": {}}`),
   request(`{"type": "reload_metadata", "args": {"reload_sources": ["default"]}}`),
   trackTables(~pgSchema),
@@ -174,7 +173,7 @@ let refusingHasura = await MockHasura.start(~reply=body =>
 )
 let resettingHasura = await MockHasura.start(~reply=body =>
   switch body->jsonType {
-  | "clear_metadata" | "reload_metadata" | "pg_track_tables" => {
+  | "reload_metadata" | "pg_track_tables" => {
       status: 503,
       body: %raw(`{"error": "unavailable"}`),
     }
@@ -182,6 +181,7 @@ let resettingHasura = await MockHasura.start(~reply=body =>
   }
 )
 let unusedHasura = await MockHasura.start()
+let keptHasura = await MockHasura.start()
 let downHasura = await MockHasura.start(~reply=_ => {
   status: 503,
   body: %raw(`{"error": "unavailable"}`),
@@ -192,7 +192,15 @@ let denyingHasura = await MockHasura.start(~reply=_ => {
   body: %raw(`{"code": "access-denied", "error": "invalid x-hasura-admin-secret/x-hasura-access-key", "path": "$"}`),
 })
 afterAll(() =>
-  [answeredHasura, refusingHasura, resettingHasura, unusedHasura, downHasura, denyingHasura]
+  [
+    answeredHasura,
+    refusingHasura,
+    resettingHasura,
+    unusedHasura,
+    keptHasura,
+    downHasura,
+    denyingHasura,
+  ]
   ->Array.map(h => h.close())
   ->ignore
 )
@@ -251,38 +259,34 @@ describe("Hasura tracking", () => {
 
   scenarioTrackedBy(
     resettingHasura,
-  )->Scenario.it("logs a failed reset once each, and sends the rest", ~sources=[{chain: 1}], async (
-    ~t,
-    ~indexer,
-    ~source as _,
-  ) => {
-    let err = JSON.String(`Hasura responded with 503 Service Unavailable: {"error":"unavailable"}`)
-    t.expect((resettingHasura.requests, indexer->hasuraLogs)).toEqual((
-      tracking(~pgSchema=indexer.pgSchema),
-      [
-        ("info", "Tracking tables in Hasura", dict{}),
-        (
-          "error",
-          "There was an issue clearing metadata in hasura - indexing may still work - but you may have issues querying the data in hasura.",
-          dict{"err": err},
-        ),
-        (
-          "error",
-          "There was an issue reloading hasura metadata - table tracking may race with schema creation.",
-          dict{"err": err},
-        ),
-        (
-          "error",
-          "There was an issue tracking tables in hasura - indexing may still work - but you may have issues querying the data in hasura.",
-          dict{
-            "tableNames": tableNames,
-            "err": err,
-          },
-        ),
-        ("info", "Hasura configuration completed", dict{}),
-      ],
-    ))
-  })
+  )->Scenario.it(
+    "logs a failed reload and track once each, and sends the rest",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source as _) => {
+      let err = JSON.String(`Hasura responded with 503 Service Unavailable: {"error":"unavailable"}`)
+      t.expect((resettingHasura.requests, indexer->hasuraLogs)).toEqual((
+        tracking(~pgSchema=indexer.pgSchema),
+        [
+          ("info", "Tracking tables in Hasura", dict{}),
+          ("trace", "Hasura metadata cleared", dict{}),
+          (
+            "error",
+            "There was an issue reloading hasura metadata - table tracking may race with schema creation.",
+            dict{"err": err},
+          ),
+          (
+            "error",
+            "There was an issue tracking tables in hasura - indexing may still work - but you may have issues querying the data in hasura.",
+            dict{
+              "tableNames": tableNames,
+              "err": err,
+            },
+          ),
+          ("info", "Hasura configuration completed", dict{}),
+        ],
+      ))
+    },
+  )
 
   scenarioTrackedBy(
     ~enabled=false,
@@ -335,11 +339,51 @@ describe("Hasura tracking", () => {
         await database(),
       )).toEqual((
         Some(
-          `The indexer's metadata request to Hasura at ${downHasura.endpoint} failed, so the GraphQL API can't be set up: Hasura responded with 503 Service Unavailable: {"error":"unavailable"}. Check that Hasura is running and that HASURA_GRAPHQL_ADMIN_SECRET is its admin secret, or set ENVIO_HASURA=false to run without it, then start the indexer again.`,
+          `The indexer's request to clear Hasura's metadata at ${downHasura.endpoint} failed, so the GraphQL API can't be set up: Hasura responded with 503 Service Unavailable: {"error":"unavailable"}. Check that Hasura is running and that HASURA_GRAPHQL_ADMIN_SECRET is its admin secret, or set ENVIO_HASURA=false to run without it, then start the indexer again.`,
         ),
         // One try and three retries.
-        Array.make(~length=4, %raw(`{"type": "export_metadata", "args": {}}`)),
+        Array.make(~length=4, %raw(`{"type": "clear_metadata", "args": {}}`)),
         databaseBefore,
+      ))
+    },
+  )
+
+  // Clearing Hasura's metadata waits for the stores' checks, so a start they
+  // refuse leaves Hasura serving what it served.
+  scenarioTrackedBy(
+    ~enabled=false,
+    unusedHasura,
+  )->Scenario.it(
+    "leaves Hasura alone when Postgres refuses the start",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      let config =
+        scenarioTrackedBy(keptHasura).config->Scenario.withMockSources(~sources=[(1, source(1))])
+      // Without its chains table the schema reads as someone else's, and an
+      // empty ClickHouse leaves the refusal to Postgres.
+      await indexer.usePostgresSql(
+        async sql => {
+          let _: array<unknown> = await sql->Sql.queryForTests(
+            `ALTER TABLE "${indexer.pgSchema}".envio_chains RENAME TO user_chains;`,
+          )
+        },
+      )
+      await TestClickHouse.drop(~database=TestClickHouse.currentDatabase())
+      let refusal = switch await indexer.restart(~config, ()) {
+      | _ => None
+      | exception JsExn(e) => e->JsExn.message
+      | exception Persistence.StorageError({message}) => Some(message)
+      }
+      t.expect((refusal, keptHasura.requests)).toEqual((
+        Some(
+          `Cannot run Envio migrations on PostgreSQL schema "${indexer.pgSchema}" because it contains non-Envio tables. Running migrations would delete all data in this schema.
+
+To resolve this:
+1. If you want to use this schema, first backup any important data, then drop it with: "pnpm envio local db-migrate down"
+2. Or specify a different schema name by setting the "ENVIO_PG_SCHEMA" environment variable
+3. Or manually drop the schema in your database if you're certain the data is not needed.`,
+        ),
+        [],
       ))
     },
   )
@@ -361,7 +405,7 @@ describe("Hasura tracking", () => {
       }
       t.expect((refusal, denyingHasura.requests->Array.length)).toEqual((
         Some(
-          `The indexer's metadata request to Hasura at ${denyingHasura.endpoint} failed, so the GraphQL API can't be set up: Hasura responded with 400 Bad Request: {"code":"access-denied","error":"invalid x-hasura-admin-secret/x-hasura-access-key","path":"$"}. Check that Hasura is running and that HASURA_GRAPHQL_ADMIN_SECRET is its admin secret, or set ENVIO_HASURA=false to run without it, then start the indexer again.`,
+          `The indexer's request to clear Hasura's metadata at ${denyingHasura.endpoint} failed, so the GraphQL API can't be set up: Hasura responded with 400 Bad Request: {"code":"access-denied","error":"invalid x-hasura-admin-secret/x-hasura-access-key","path":"$"}. Check that Hasura is running and that HASURA_GRAPHQL_ADMIN_SECRET is its admin secret, or set ENVIO_HASURA=false to run without it, then start the indexer again.`,
         ),
         // One try and three retries.
         4,

@@ -109,15 +109,19 @@ impl Storage {
     /// a ClickHouse built for a Postgres that then failed is left unpaired,
     /// which the next start sets up again.
     ///
-    /// Hasura, when it is on, is checked first and tracks the schema once both
-    /// are built.
+    /// Hasura, when it is on, has its metadata cleared once both stores pass
+    /// their checks, so a start Hasura refuses creates nothing, while one the
+    /// stores refuse leaves Hasura serving what it served. It tracks the
+    /// schema once both are built.
     pub(crate) async fn initialize(&self, input: Initialize) -> Result<()> {
-        if let Some(hasura) = &self.hasura {
-            hasura.check_live().await?;
-        }
         let is_empty_schema = self.postgres.check_schema_for_initialize().await?;
         if let Some(clickhouse) = &self.clickhouse {
             clickhouse.check_for_initialize().await?;
+        }
+        if let Some(hasura) = &self.hasura {
+            hasura.clear_metadata().await?;
+        }
+        if let Some(clickhouse) = &self.clickhouse {
             clickhouse.build(&input).await?;
         }
         let instance = new_instance();
