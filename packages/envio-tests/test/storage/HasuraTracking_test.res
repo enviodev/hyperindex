@@ -131,30 +131,43 @@ let tracking = (~pgSchema) => [
 ]
 
 let warnings = (indexer: IndexerRunner.t) =>
-  indexer.infoAndAboveLogs()->Array.filter(entry => entry.msg->String.includes("Hasura"))
+  indexer.infoAndAboveLogs()->Array.filter(entry =>
+    entry.msg->String.toLowerCase->String.includes("hasura")
+  )
 
 let answeredHasura = await MockHasura.start()
-let refusingHasura = await MockHasura.start(~reply=body =>
+let jsonType = body =>
   switch body->JSON.Decode.object->Option.flatMap(body => body->Dict.get("type")) {
+  | Some(String(type_)) => type_
+  | _ => ""
+  }
+let refusingHasura = await MockHasura.start(~reply=body =>
+  switch body->jsonType {
   // What Hasura answers when the metadata already has it.
-  | Some(String("pg_track_tables")) => {
+  | "pg_track_tables" => {
       status: 400,
       body: %raw(`{"code": "already-tracked", "error": "view/table already tracked"}`),
     }
-  | Some(String("pg_create_object_relationship")) => {
+  | "pg_create_object_relationship"
+    if body->JSON.stringify->String.includes(`"name":"registry"`) => {
       status: 400,
       body: %raw(`{"code": "invalid-configuration", "error": "inconsistent"}`),
     }
   | _ => MockHasura.succeeded
   }
 )
-let downHasura = await MockHasura.start(~reply=_ => {
-  status: 503,
-  body: %raw(`{"error": "unavailable"}`),
-})
+let resettingHasura = await MockHasura.start(~reply=body =>
+  switch body->jsonType {
+  | "clear_metadata" | "reload_metadata" | "pg_track_tables" => {
+      status: 503,
+      body: %raw(`{"error": "unavailable"}`),
+    }
+  | _ => MockHasura.succeeded
+  }
+)
 let unusedHasura = await MockHasura.start()
 afterAll(() =>
-  [answeredHasura, refusingHasura, downHasura, unusedHasura]->Array.map(h => h.close())->ignore
+  [answeredHasura, refusingHasura, resettingHasura, unusedHasura]->Array.map(h => h.close())->ignore
 )
 
 describe("Hasura tracking", () => {
@@ -176,34 +189,26 @@ describe("Hasura tracking", () => {
     },
   )
 
-  scenarioTrackedBy(refusingHasura)->Scenario.it(
-    "logs what Hasura refuses and sends the rest",
+  scenarioTrackedBy(
+    refusingHasura,
+  )->Scenario.it(
+    "retries what Hasura refuses, logs it and sends the rest",
     ~sources=[{chain: 1}],
+    ~timeout=20_000,
     async (~t, ~indexer, ~source as _) => {
-      let pgSchema = indexer.pgSchema
-      let refused = (~relationship) =>
-        tracking(~pgSchema)
-        ->Array.find(
-          request =>
-            request.body
-            ->JSON.stringify
-            ->String.includes(`"name":"${relationship}","source"`),
-        )
-        ->Option.getOrThrow
-      let warning = (~relationship): IndexerRunner.logEntry => {
-        msg: "Hasura refused a request to set up the GraphQL API. Indexing continues, but GraphQL may not serve what the request was for.",
-        params: dict{
-          "request": refused(~relationship).body,
-          "status": JSON.Number(400.),
-          "response": JSON.String(`{"code":"invalid-configuration","error":"inconsistent"}`),
-        },
-      }
+      let tracking = tracking(~pgSchema=indexer.pgSchema)
+      let registry = tracking->Array.getUnsafe(tracking->Array.length - 1)
       t.expect((refusingHasura.requests, indexer->warnings)).toEqual((
-        tracking(~pgSchema),
+        // One try and three retries.
+        tracking->Array.concat([registry, registry, registry]),
         [
           {msg: "Tracking tables in Hasura", params: dict{}},
-          warning(~relationship="account"),
-          warning(~relationship="registry"),
+          {
+            msg: "Hasura configuration request failed. Indexing will still work - but you may have issues querying data via GraphQL.",
+            params: dict{
+              "err": JSON.String(`Hasura responded with 400 Bad Request: {"code":"invalid-configuration","error":"inconsistent"}`),
+            },
+          },
           {msg: "Hasura configuration completed", params: dict{}},
         ],
       ))
@@ -211,31 +216,36 @@ describe("Hasura tracking", () => {
   )
 
   scenarioTrackedBy(
-    downHasura,
-  )->Scenario.it(
-    "stops once Hasura can't be reached, and indexing goes on",
-    ~sources=[{chain: 1}],
-    ~timeout=20_000,
-    async (~t, ~indexer, ~source as _) => {
-      t.expect((
-        downHasura.requests->Array.map(request => request.body),
-        indexer->warnings,
-      )).toEqual((
-        // One try and three retries.
-        Array.make(~length=4, %raw(`{"type": "clear_metadata", "args": {}}`)),
-        [
-          {msg: "Tracking tables in Hasura", params: dict{}},
-          {
-            msg: "Couldn't reach Hasura, so the GraphQL API isn't set up. Indexing continues. Check HASURA_GRAPHQL_ENDPOINT and that Hasura is running, then start the indexer from scratch to track the tables.",
-            params: dict{
-              "endpoint": JSON.String(downHasura.endpoint),
-              "err": JSON.String(`503 Service Unavailable: {"error":"unavailable"}`),
-            },
+    resettingHasura,
+  )->Scenario.it("logs a failed reset once each, and sends the rest", ~sources=[{chain: 1}], async (
+    ~t,
+    ~indexer,
+    ~source as _,
+  ) => {
+    let err = JSON.String(`Hasura responded with 503 Service Unavailable: {"error":"unavailable"}`)
+    t.expect((resettingHasura.requests, indexer->warnings)).toEqual((
+      tracking(~pgSchema=indexer.pgSchema),
+      [
+        {msg: "Tracking tables in Hasura", params: dict{}},
+        {
+          msg: "There was an issue clearing metadata in hasura - indexing may still work - but you may have issues querying the data in hasura.",
+          params: dict{"err": err},
+        },
+        {
+          msg: "There was an issue reloading hasura metadata - table tracking may race with schema creation.",
+          params: dict{"err": err},
+        },
+        {
+          msg: "There was an issue tracking tables in hasura - indexing may still work - but you may have issues querying the data in hasura.",
+          params: dict{
+            "tableNames": %raw(`["raw_events", "_meta", "chain_metadata", "Account", "Holder", "Registry"]`),
+            "err": err,
           },
-        ],
-      ))
-    },
-  )
+        },
+        {msg: "Hasura configuration completed", params: dict{}},
+      ],
+    ))
+  })
 
   scenarioTrackedBy(
     ~enabled=false,

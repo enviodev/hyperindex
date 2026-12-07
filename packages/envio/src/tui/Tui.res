@@ -9,9 +9,36 @@ type info = {
   graphqlPassword: option<string>,
   devConsoleUrl: option<string>,
   clickhouseUrl: option<string>,
-  // Where the messages shown under the chains are asked for.
+  // Where the messages shown under the chains are asked for, and what with.
   envioAppUrl: string,
   envioApiToken: option<string>,
+  hyperSyncNetworks: array<ChainId.t>,
+  rpcNetworks: array<ChainId.t>,
+}
+
+// The chains config.yaml has on HyperSync, and the rest.
+let networksBySource = (config: Config.t) => {
+  let hyperSyncNetworks = []
+  let rpcNetworks = []
+  config.chainMap
+  ->ChainMap.values
+  ->Array.forEach(({sourceConfig, id}) => {
+    let usesHyperSync = switch sourceConfig {
+    | Config.EvmSourceConfig({hypersync: Some(_)}) => true
+    | Config.EvmSourceConfig({hypersync: None}) => false
+    | Config.FuelSourceConfig(_) => true // Fuel always uses HyperFuel
+    | Config.SvmSourceConfig(_) => false
+    | Config.SimulateSourceConfig(_) => false
+    | Config.CustomSources(sources) => sources->Array.some(s => s.poweredByHyperSync)
+    }
+    switch usesHyperSync {
+    | true => hyperSyncNetworks
+    | false => rpcNetworks
+    }
+    ->Array.push(id)
+    ->ignore
+  })
+  (hyperSyncNetworks, rpcNetworks)
 }
 
 type chain = {
@@ -71,6 +98,7 @@ let drive = (tui: t, ~getMetrics: unit => Metrics.t) => {
 
 let start = (~config: Config.t, ~logger: Logger.t, ~getMetrics: unit => Metrics.t) => {
   let metrics = getMetrics()
+  let (hyperSyncNetworks, rpcNetworks) = networksBySource(config)
   let info = {
     ecosystem: (config.ecosystem.name :> string),
     version: Utils.EnvioPackage.value.version,
@@ -85,6 +113,8 @@ let start = (~config: Config.t, ~logger: Logger.t, ~getMetrics: unit => Metrics.
     },
     envioAppUrl: config.env.envioAppUrl,
     envioApiToken: config.env.envioApiToken,
+    hyperSyncNetworks,
+    rpcNetworks,
   }
   switch Core.getAddon().tui->make(info, logger.output.native, logger.boundFieldsJson) {
   | exception exn =>

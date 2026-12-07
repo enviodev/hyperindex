@@ -13,7 +13,7 @@ mod state;
 mod testing;
 
 use crate::logger::Logger;
-use messages::Asker;
+use messages::{Asker, Question};
 use napi_derive::napi;
 use render::{ColorLevel, Palette, SPINNER_INTERVAL_MS};
 use session::{Session, Size};
@@ -279,8 +279,6 @@ impl Write for LogWriter {
 pub struct Tui {
     commands: mpsc::Sender<Command>,
     running: bool,
-    /// Asks for the messages with the first update's chains.
-    messages: Option<Asker>,
 }
 
 #[napi]
@@ -295,9 +293,13 @@ impl Tui {
     ) -> napi::Result<Self> {
         let messages = Asker {
             url: format!("{}/api/hyperindex/init", info.envio_app_url),
-            version: info.version.clone(),
-            api_token: info.envio_api_token.clone(),
-            ecosystem: info.ecosystem.clone(),
+            question: Question {
+                envio_version: info.version.clone(),
+                envio_api_token: info.envio_api_token.clone(),
+                ecosystem: info.ecosystem.clone(),
+                hyper_sync_networks: std::mem::take(&mut info.hyper_sync_networks),
+                rpc_networks: std::mem::take(&mut info.rpc_networks),
+            },
             logger: logger.bind(bound_fields_json),
         };
         if let Some(home) = crate::env::var("HOME") {
@@ -328,18 +330,15 @@ impl Tui {
         if let Ok(mut display) = DISPLAY.lock() {
             *display = Some(commands.clone());
         }
+        messages.ask(commands.clone());
         Ok(Tui {
             commands,
             running: true,
-            messages: Some(messages),
         })
     }
 
     #[napi]
-    pub fn update(&mut self, chains: Vec<TuiChain>) {
-        if let Some(messages) = self.messages.take() {
-            messages.ask(&chains, self.commands.clone());
-        }
+    pub fn update(&self, chains: Vec<TuiChain>) {
         let _ = self.commands.send(Command::Update(chains));
     }
 

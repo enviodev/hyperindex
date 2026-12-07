@@ -3,8 +3,7 @@
 //! entities and the indexer's public tables, read permissions for the
 //! anonymous role, and the relationships between the entities.
 //!
-//! Indexing never depends on it. A request Hasura refuses is logged and the
-//! rest still go; once Hasura can't be reached, the rest are skipped.
+//! Indexing never depends on it: what Hasura doesn't take is logged.
 
 use std::time::Duration;
 
@@ -18,13 +17,15 @@ use crate::storage::schema::{Entity, Schema, RAW_EVENTS_TABLE};
 
 /// Hasura's answer to a request repeating what its metadata already holds.
 const ALREADY_DONE_CODES: [&str; 2] = ["already-exists", "already-tracked"];
-/// Delays before each retry of a request Hasura didn't answer.
+/// Delays before each retry of a permission or relationship request.
 const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
     Duration::from_secs(4),
 ];
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Node's `fetch` defaults, which the JavaScript client this replaced ran on.
+pub(crate) const FETCH_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const FETCH_READ_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub(crate) struct Hasura {
     client: reqwest::Client,
@@ -33,11 +34,9 @@ pub(crate) struct Hasura {
     logger: BoundLogger,
 }
 
-enum Failure {
-    /// Hasura answered and refused the request.
-    Refused { status: u16, body: String },
-    /// No answer, or an answer that says Hasura can't serve any.
-    Unreachable(String),
+enum Answer {
+    Done,
+    AlreadyDone,
 }
 
 impl Hasura {
@@ -47,8 +46,8 @@ impl Hasura {
         logger: BoundLogger,
     ) -> anyhow::Result<Self> {
         let client = reqwest::Client::builder()
-            .connect_timeout(crate::hypersync_http::CONNECT_TIMEOUT)
-            .timeout(REQUEST_TIMEOUT)
+            .connect_timeout(FETCH_CONNECT_TIMEOUT)
+            .read_timeout(FETCH_READ_TIMEOUT)
             .build()?;
         Ok(Self {
             client,
@@ -59,52 +58,96 @@ impl Hasura {
     }
 
     /// Tracks a schema Postgres has just created. Never fails: what Hasura
-    /// doesn't take is logged.
+    /// doesn't take is logged, and the requests after it still go.
     pub(crate) async fn track(&self, schema: &Schema) {
+        let Operations {
+            table_names,
+            clear,
+            reload,
+            track,
+            permissions,
+            relationships,
+        } = operations(schema, &self.pg_schema, &self.settings);
         self.logger
             .log(Level::INFO, "Tracking tables in Hasura", &json!({}));
-        for operation in operations(schema, &self.pg_schema, &self.settings) {
-            match self.send(&operation).await {
-                Ok(()) => {}
-                Err(Failure::Refused { status, body }) => self.logger.log(
+
+        match self.send(&clear).await {
+            Ok(answer) => self.trace(
+                answer,
+                "Hasura metadata cleared",
+                "Hasura metadata already cleared",
+                json!({}),
+            ),
+            Err(err) => self.logger.log(
+                Level::ERROR,
+                "There was an issue clearing metadata in hasura - indexing may still work - \
+                 but you may have issues querying the data in hasura.",
+                &json!({"err": err}),
+            ),
+        }
+        match self.send(&reload).await {
+            Ok(answer) => self.trace(
+                answer,
+                "Hasura metadata reloaded",
+                "Hasura metadata reload acknowledged",
+                json!({}),
+            ),
+            Err(err) => self.logger.log(
+                Level::ERROR,
+                "There was an issue reloading hasura metadata - table tracking may race with \
+                 schema creation.",
+                &json!({"err": err}),
+            ),
+        }
+        match self.send(&track).await {
+            Ok(answer) => self.trace(
+                answer,
+                "Hasura finished tracking tables",
+                "Hasura tables already tracked",
+                json!({"tableNames": table_names}),
+            ),
+            Err(err) => self.logger.log(
+                Level::ERROR,
+                "There was an issue tracking tables in hasura - indexing may still work - but \
+                 you may have issues querying the data in hasura.",
+                &json!({"tableNames": table_names, "err": err}),
+            ),
+        }
+        for operation in permissions.iter().chain(&relationships) {
+            if let Err(err) = self.send_with_retries(operation).await {
+                self.logger.log(
                     Level::WARN,
-                    "Hasura refused a request to set up the GraphQL API. Indexing continues, \
-                     but GraphQL may not serve what the request was for.",
-                    &json!({"request": operation, "status": status, "response": body}),
-                ),
-                Err(Failure::Unreachable(err)) => {
-                    self.logger.log(
-                        Level::WARN,
-                        "Couldn't reach Hasura, so the GraphQL API isn't set up. Indexing \
-                         continues. Check HASURA_GRAPHQL_ENDPOINT and that Hasura is running, \
-                         then start the indexer from scratch to track the tables.",
-                        &json!({"endpoint": self.settings.graphql_endpoint, "err": err}),
-                    );
-                    return;
-                }
+                    "Hasura configuration request failed. Indexing will still work - but you \
+                     may have issues querying data via GraphQL.",
+                    &json!({"err": err}),
+                );
             }
         }
         self.logger
             .log(Level::INFO, "Hasura configuration completed", &json!({}));
     }
 
-    /// Retries only what Hasura didn't answer: a refusal says the same the
-    /// next time.
-    async fn send(&self, operation: &Value) -> Result<(), Failure> {
+    fn trace(&self, answer: Answer, done: &str, already_done: &str, params: Value) {
+        let msg = match answer {
+            Answer::Done => done,
+            Answer::AlreadyDone => already_done,
+        };
+        self.logger.log(Level::TRACE, msg, &params);
+    }
+
+    async fn send_with_retries(&self, operation: &Value) -> Result<Answer, String> {
         let mut delays = RETRY_DELAYS.iter();
         loop {
-            let failure = match self.send_once(operation).await {
-                Err(Failure::Unreachable(err)) => Failure::Unreachable(err),
-                settled => return settled,
-            };
-            match delays.next() {
-                Some(delay) => tokio::time::sleep(*delay).await,
-                None => return Err(failure),
+            match (self.send(operation).await, delays.next()) {
+                (Err(_), Some(delay)) => tokio::time::sleep(*delay).await,
+                (settled, _) => return settled,
             }
         }
     }
 
-    async fn send_once(&self, operation: &Value) -> Result<(), Failure> {
+    /// A 200 is done. Any other answer is done only when Hasura says its
+    /// metadata already holds what was asked.
+    async fn send(&self, operation: &Value) -> Result<Answer, String> {
         let response = self
             .client
             .post(&self.settings.graphql_endpoint)
@@ -113,21 +156,15 @@ impl Hasura {
             .json(operation)
             .send()
             .await
-            .map_err(|err| Failure::Unreachable(format!("{err:#}")))?;
+            .map_err(|err| format!("{err:#}"))?;
         let status = response.status();
-        let body = response
-            .text()
-            .await
-            .map_err(|err| Failure::Unreachable(format!("{err:#}")))?;
-        if status.is_success() || is_already_done(&body) {
-            Ok(())
-        } else if status.is_server_error() {
-            Err(Failure::Unreachable(format!("{status}: {body}")))
+        let body = response.text().await.map_err(|err| format!("{err:#}"))?;
+        if status == reqwest::StatusCode::OK {
+            Ok(Answer::Done)
+        } else if is_already_done(&body) {
+            Ok(Answer::AlreadyDone)
         } else {
-            Err(Failure::Refused {
-                status: status.as_u16(),
-                body,
-            })
+            Err(format!("Hasura responded with {status}: {body}"))
         }
     }
 }
@@ -141,9 +178,18 @@ fn is_already_done(body: &str) -> bool {
         .is_ok_and(|error| ALREADY_DONE_CODES.contains(&error.code.as_str()))
 }
 
-/// The metadata requests that track `schema` in `pg_schema`, in the order they
-/// have to be sent.
-fn operations(schema: &Schema, pg_schema: &str, settings: &HasuraEnv) -> Vec<Value> {
+struct Operations {
+    /// The tables tracked, as the track request's log names them.
+    table_names: Vec<String>,
+    clear: Value,
+    reload: Value,
+    track: Value,
+    permissions: Vec<Value>,
+    relationships: Vec<Value>,
+}
+
+/// The metadata requests that track `schema` in `pg_schema`.
+fn operations(schema: &Schema, pg_schema: &str, settings: &HasuraEnv) -> Operations {
     let table = |name: &str| json!({"schema": pg_schema, "name": name});
     // Hasura serves what Postgres keeps; `@internal` keeps an entity out of
     // the API.
@@ -165,34 +211,38 @@ fn operations(schema: &Schema, pg_schema: &str, settings: &HasuraEnv) -> Vec<Val
         ))
         .collect::<Vec<_>>();
 
-    let mut operations = vec![
-        json!({"type": "clear_metadata", "args": {}}),
+    let permissions = table_names
+        .iter()
+        .map(|name| {
+            let mut permission = json!({
+                "columns": "*",
+                "filter": {},
+                "allow_aggregations": settings.aggregate_entities.iter().any(|aggregated| aggregated == name),
+            });
+            if let Some(limit) = settings.response_limit {
+                permission["limit"] = json!(limit);
+            }
+            json!({
+                "type": "pg_create_select_permission",
+                "args": {"table": table(name), "role": "public", "source": "default", "permission": permission},
+            })
+        })
+        .collect();
+    let relationships = exposed
+        .iter()
+        .flat_map(|entity| relationships(entity, schema))
+        .map(|relationship| relationship.operation(&table))
+        .collect();
+    Operations {
+        table_names: table_names.iter().map(|name| name.to_string()).collect(),
+        clear: json!({"type": "clear_metadata", "args": {}}),
         // Without it Hasura may not have seen the tables just created, and
         // tracking them fails with `metadata-warnings`.
-        json!({"type": "reload_metadata", "args": {"reload_sources": ["default"]}}),
-        json!({"type": "pg_track_tables", "args": {"allow_warnings": false, "tables": tables}}),
-    ];
-    operations.extend(table_names.iter().map(|name| {
-        let mut permission = json!({
-            "columns": "*",
-            "filter": {},
-            "allow_aggregations": settings.aggregate_entities.iter().any(|aggregated| aggregated == name),
-        });
-        if let Some(limit) = settings.response_limit {
-            permission["limit"] = json!(limit);
-        }
-        json!({
-            "type": "pg_create_select_permission",
-            "args": {"table": table(name), "role": "public", "source": "default", "permission": permission},
-        })
-    }));
-    operations.extend(
-        exposed
-            .iter()
-            .flat_map(|entity| relationships(entity, schema))
-            .map(|relationship| relationship.operation(&table)),
-    );
-    operations
+        reload: json!({"type": "reload_metadata", "args": {"reload_sources": ["default"]}}),
+        track: json!({"type": "pg_track_tables", "args": {"allow_warnings": false, "tables": tables}}),
+        permissions,
+        relationships,
+    }
 }
 
 /// Each renamed column keeps the name schema.graphql gave its field in the

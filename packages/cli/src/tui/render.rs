@@ -905,6 +905,8 @@ mod tests {
             clickhouse_url: None,
             envio_app_url: "https://envio.dev".to_string(),
             envio_api_token: None,
+            hyper_sync_networks: vec![],
+            rpc_networks: vec![],
         }
     }
 

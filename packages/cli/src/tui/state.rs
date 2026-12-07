@@ -14,9 +14,13 @@ pub struct TuiInfo {
     pub graphql_password: Option<String>,
     pub dev_console_url: Option<String>,
     pub clickhouse_url: Option<String>,
-    /// Where the messages shown under the chains are asked for.
+    /// Where the messages shown under the chains are asked for, and what
+    /// with.
     pub envio_app_url: String,
     pub envio_api_token: Option<String>,
+    /// The chains config.yaml has on HyperSync, and the rest.
+    pub hyper_sync_networks: Vec<i64>,
+    pub rpc_networks: Vec<i64>,
 }
 
 #[napi_derive::napi(object)]
