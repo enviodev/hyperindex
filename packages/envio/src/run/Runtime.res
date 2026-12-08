@@ -325,7 +325,6 @@ type chainMetrics = {
   startBlock: int,
   endBlock: option<int>,
   partitionsCount: int,
-  isInReorgThreshold: bool,
   blockRangeFetchSeconds: float,
   blockRangeFetchCount: float,
   blockRangeFetchedEvents: float,

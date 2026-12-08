@@ -351,13 +351,13 @@ struct FeedSink {
 impl StreamSink for FeedSink {
     fn on_height(&self, height: u64) {
         if let Some(feed) = self.feed.upgrade() {
-            feed.handle_pushed_height(Some(self.stream_id), height);
+            feed.handle_pushed_height(self.stream_id, height);
         }
     }
 
     fn on_status(&self, status: StreamStatus) {
         if let Some(feed) = self.feed.upgrade() {
-            feed.handle_status(Some(self.stream_id), status);
+            feed.handle_status(self.stream_id, status);
         }
     }
 }
@@ -886,13 +886,12 @@ impl Feed {
         drop(handle);
     }
 
-    /// `None` for a stream a JavaScript source pushes: it reports to whatever
-    /// stream is open.
-    fn is_current_stream(state: &State, stream_id: Option<u64>) -> bool {
-        state.stream_open && stream_id.is_none_or(|id| id == state.stream_id)
+    /// A stream closed or replaced since reports nothing.
+    fn is_current_stream(state: &State, stream_id: u64) -> bool {
+        state.stream_open && stream_id == state.stream_id
     }
 
-    pub(crate) fn handle_pushed_height(&self, stream_id: Option<u64>, height: u64) {
+    pub(crate) fn handle_pushed_height(&self, stream_id: u64, height: u64) {
         self.change(|state, fired| {
             if !Self::is_current_stream(state, stream_id) {
                 return;
@@ -925,7 +924,7 @@ impl Feed {
         });
     }
 
-    pub(crate) fn handle_status(&self, stream_id: Option<u64>, status: StreamStatus) {
+    pub(crate) fn handle_status(&self, stream_id: u64, status: StreamStatus) {
         self.change(|state, _| {
             if !Self::is_current_stream(state, stream_id) {
                 return;
@@ -1226,8 +1225,9 @@ mod tests {
             },
         );
         feed.enable_stream();
-        feed.handle_status(None, StreamStatus::Live);
-        feed.handle_pushed_height(None, 5);
+        let stream_id = feed.state().stream_id;
+        feed.handle_status(stream_id, StreamStatus::Live);
+        feed.handle_pushed_height(stream_id, 5);
         let waiter = feed.on_height_above(5, 1_000, false, Box::new(|_, _| {}));
         (feed, source, waiter)
     }

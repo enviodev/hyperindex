@@ -213,10 +213,9 @@ struct State {
     next_id: u32,
     seed: u32,
     random_state: u32,
+    /// Every record ever made; its length tells a run still doing things from
+    /// one gone quiet.
     timeline: Vec<String>,
-    /// Every record ever made, so a test can tell a run still doing things
-    /// from one gone quiet, past the timeline's tail.
-    activity: u32,
 }
 
 #[allow(
@@ -231,7 +230,6 @@ impl State {
     fn record(&mut self, event: String) {
         let line = format!("t={} {event}", format_ms(self.now));
         self.timeline.push(line);
-        self.activity = self.activity.wrapping_add(1);
     }
 
     fn arm(&mut self, label: &str, millis: f64, owner: Owner) -> u32 {
@@ -288,7 +286,6 @@ impl VirtualClock {
                 seed,
                 random_state: seed,
                 timeline: Vec::new(),
-                activity: 0,
             })),
             busy: Arc::new(AtomicUsize::new(0)),
         }
@@ -353,7 +350,7 @@ impl VirtualClock {
     }
 
     pub(crate) fn activity(&self) -> u32 {
-        self.state().activity
+        u32::try_from(self.state().timeline.len()).unwrap_or(u32::MAX)
     }
 
     pub(crate) fn busy_count(&self) -> u32 {

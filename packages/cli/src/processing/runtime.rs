@@ -92,7 +92,6 @@ pub struct ChainMetrics {
     pub start_block: i64,
     pub end_block: Option<i64>,
     pub partitions_count: u32,
-    pub is_in_reorg_threshold: bool,
     pub block_range_fetch_seconds: f64,
     pub block_range_fetch_count: f64,
     pub block_range_fetched_events: f64,
@@ -331,7 +330,6 @@ impl Runtime {
                 .iter()
                 .map(|chain| {
                     let counters = chain.fetch.counters();
-                    let is_in_reorg_threshold = chain.is_in_reorg_threshold();
                     let (
                         first_event_block_number,
                         buffer_block_number,
@@ -372,7 +370,6 @@ impl Runtime {
                         start_block,
                         end_block,
                         partitions_count,
-                        is_in_reorg_threshold,
                         block_range_fetch_seconds: counters.block_range_fetch_seconds,
                         block_range_fetch_count: counters.block_range_fetch_count,
                         block_range_fetched_events: counters.block_range_fetched_events,
