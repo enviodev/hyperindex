@@ -169,6 +169,7 @@ pub(crate) fn default_sync_options() -> RpcSyncOptions {
         backoff_millis: None,
         query_timeout_millis: None,
         polling_interval: None,
+        merged_log_reads: None,
     }
 }
 

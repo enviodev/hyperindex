@@ -160,30 +160,14 @@ impl RangeGroupKey {
     }
 }
 
-/// The addresses of a merged group's members, deduplicated by decoded bytes so
-/// a casing alias is one address, in the order the selections named them.
-fn merged_addresses(members: &[&BuiltLogSelection]) -> Vec<String> {
-    let mut seen_bytes: HashSet<Vec<u8>> = HashSet::new();
-    let mut seen_values: HashSet<&str> = HashSet::new();
-    let mut addresses: Vec<String> = Vec::new();
-    for member in members {
-        for address in member.addresses() {
-            let newly_seen = match alloy_primitives::hex::decode(address) {
-                Ok(bytes) => seen_bytes.insert(bytes),
-                Err(_) => seen_values.insert(address),
-            };
-            if !newly_seen {
-                continue;
-            }
-            addresses.push(address.clone());
-        }
-    }
-    addresses
-}
-
-/// One merged read of `members`: the address union, the topic0 union, and the
-/// topic1..=3 values the group key says every member filters on.
-fn merged_filter(members: &[&BuiltLogSelection], key: &RangeGroupKey) -> BuiltLogSelection {
+/// One merged read of `members`, with `addresses` already collected and
+/// deduplicated by decoded bytes: the topic0 union, and the topic1..=3 values
+/// the group key says every member filters on.
+fn merged_filter(
+    members: &[&BuiltLogSelection],
+    addresses: Vec<String>,
+    key: &RangeGroupKey,
+) -> BuiltLogSelection {
     let mut topic0: Vec<String> = Vec::new();
     for member in members {
         if let Some(values) = member.topics.first() {
@@ -195,7 +179,7 @@ fn merged_filter(members: &[&BuiltLogSelection], key: &RangeGroupKey) -> BuiltLo
         }
     }
     BuiltLogSelection {
-        emitters: Emitters::Listed(merged_addresses(members)),
+        emitters: Emitters::Listed(addresses),
         topics: vec![
             topic0,
             key.topics[0].clone(),
@@ -265,10 +249,13 @@ pub(crate) fn merge_listed_selections(
         // The chunk being built: its members, the addresses its merged filter
         // would carry — which the cap counts — and how many it holds so far.
         let mut chunk: Vec<usize> = Vec::new();
+        let mut chunk_addresses: Vec<String> = Vec::new();
         let mut seen_bytes: HashSet<Vec<u8>> = HashSet::new();
         let mut seen_values: HashSet<&str> = HashSet::new();
         let mut addresses_of_chunk = 0usize;
-        let flush = |chunk: &mut Vec<usize>, reads: &mut Vec<ListedRangeRead>| {
+        let flush = |chunk: &mut Vec<usize>,
+                     chunk_addresses: &mut Vec<String>,
+                     reads: &mut Vec<ListedRangeRead>| {
             match chunk[..] {
                 [] => {}
                 [index] => reads.push(ListedRangeRead::Own(index)),
@@ -277,21 +264,22 @@ pub(crate) fn merge_listed_selections(
                         chunk.iter().map(|&index| &selections[index]).collect();
                     reads.push(ListedRangeRead::Merged {
                         selections: chunk.to_vec(),
-                        filter: merged_filter(&members, key),
+                        filter: merged_filter(&members, std::mem::take(chunk_addresses), key),
                     });
                 }
             }
             chunk.clear();
+            chunk_addresses.clear();
         };
         for &index in members {
             let member = &selections[index];
-            // Against the chunk so far, and against nothing: a member can be
-            // over the cap on its own, in which case only a request of its own
-            // carries all its addresses.
+            // Against the chunk so far, and on its own: a member can be over
+            // the cap alone, in which case only a request of its own carries
+            // all its addresses.
             let unseen_for_chunk = unseen_addresses(member, &seen_bytes, &seen_values);
-            let unseen_alone = unseen_addresses(member, &HashSet::new(), &HashSet::new());
-            if unseen_alone > max_addresses {
-                flush(&mut chunk, &mut reads);
+            let addresses_alone = member.addresses().len();
+            if addresses_alone > max_addresses {
+                flush(&mut chunk, &mut chunk_addresses, &mut reads);
                 seen_bytes.clear();
                 seen_values.clear();
                 addresses_of_chunk = 0;
@@ -299,28 +287,24 @@ pub(crate) fn merge_listed_selections(
                 continue;
             }
             if !chunk.is_empty() && addresses_of_chunk + unseen_for_chunk > max_addresses {
-                flush(&mut chunk, &mut reads);
+                flush(&mut chunk, &mut chunk_addresses, &mut reads);
                 seen_bytes.clear();
                 seen_values.clear();
                 addresses_of_chunk = 0;
             }
             for address in member.addresses() {
-                match alloy_primitives::hex::decode(address) {
-                    Ok(bytes) => {
-                        if seen_bytes.insert(bytes) {
-                            addresses_of_chunk += 1;
-                        }
-                    }
-                    Err(_) => {
-                        if seen_values.insert(address.as_str()) {
-                            addresses_of_chunk += 1;
-                        }
-                    }
+                let newly_seen = match alloy_primitives::hex::decode(address) {
+                    Ok(bytes) => seen_bytes.insert(bytes),
+                    Err(_) => seen_values.insert(address.as_str()),
+                };
+                if newly_seen {
+                    addresses_of_chunk += 1;
+                    chunk_addresses.push(address.clone());
                 }
             }
             chunk.push(index);
         }
-        flush(&mut chunk, &mut reads);
+        flush(&mut chunk, &mut chunk_addresses, &mut reads);
     }
     reads
 }

@@ -143,7 +143,11 @@ async fn request_all<'a>(
         .collect()
 }
 
-async fn request(
+/// Reads a filter over `blocks` with one request. A merged filter of several
+/// selections is read the same way: the answer covers each of their own
+/// filters as a superset, matching keeps each contract's logs to itself, and
+/// the page's head checks judge the answer as the one request it is.
+pub(super) async fn request(
     client: &JsonRpcClient,
     blocks: LogBlocks<'_>,
     selection: &BuiltLogSelection,
@@ -155,18 +159,6 @@ async fn request(
             json!([log_filter(blocks, &selection.topics, selection.addresses())]),
         )
         .await
-}
-
-/// Reads `blocks` with a filter already merged from several selections. The
-/// answer covers each of their own filters as a superset; matching keeps each
-/// contract's logs to itself, and the page's head checks judge the answer as
-/// the one request it is.
-pub(super) async fn request_range_logs(
-    client: &JsonRpcClient,
-    blocks: LogBlocks<'_>,
-    filter: &BuiltLogSelection,
-) -> Result<Vec<RawLog>, RpcError> {
-    request(client, blocks, filter).await
 }
 
 /// Reads every log of `blocks` unfiltered, for a head block whose logs several

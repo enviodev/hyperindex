@@ -31,8 +31,8 @@ use crate::logger::{BoundLogger, Level, Logger};
 use crate::sources::failure::{block_u32, ClientError, SourceFailure};
 use crate::sources::request_stats::RequestStat;
 use classify::{
-    is_filter_size_refusal_message, is_response_too_large_message, is_result_cap_message,
-    is_unsupported_request, suggested_block_interval_from_message,
+    is_response_too_large_message, is_unsupported_request, suggested_block_interval_from_message,
+    MergedRangeRefusal,
 };
 use client::{JsonRpcClient, RpcError};
 use enrich::{
@@ -1002,12 +1002,10 @@ impl EvmRpcClient {
 
     /// Reads one backfill range with the merged filter of a group, whose answer
     /// covers every member's own filter and is kept as the one request it is,
-    /// so the head checks judge it as one node's answer. A filter-size refusal
-    /// falls back to the members' own reads at any range. A result cap,
-    /// another refusal, a timeout or a damaged answer falls back only at a
-    /// single block, where the page's retry cannot narrow the range.
-    /// Throttling and an unreachable provider are returned unchanged, so the
-    /// page's retry shrinks the range and backs off.
+    /// so the head checks judge it as one node's answer. What a failed merged
+    /// read does next is `classify::merged_range_refusal`; this applies its
+    /// answer, with the sticky and counted refusals recorded only after a
+    /// fallback has succeeded.
     async fn read_merged_range<'q>(
         &self,
         query: &PageQuery<'q>,
@@ -1015,7 +1013,7 @@ impl EvmRpcClient {
         selections: &[usize],
         filter: &BuiltLogSelection,
     ) -> Result<Vec<logs::LogsAnswer<'q>>, RpcError> {
-        let error = match logs::request_range_logs(&self.inner, blocks, filter).await {
+        let error = match logs::request(&self.inner, blocks, filter).await {
             Ok(logs) => {
                 self.logger.log(
                     Level::TRACE,
@@ -1035,51 +1033,37 @@ impl EvmRpcClient {
             }
             Err(error) => error,
         };
-        let one_block = query.from_block == query.to_block;
-        let provider_message = match &error {
+        let provider_message = |error: &RpcError| match error {
             // The client classifies throttling itself, so an `eth_getLogs`
             // error here is about the request, not the caller.
             RpcError::JsonRpc { message, .. } => message.clone(),
-            // A merged answer can exceed the timeout, or arrive damaged,
-            // where each member's own answer fits. At one block the retry
-            // cannot narrow the range, so the members are read on their own;
-            // over several blocks the error goes back to the caller, whose
-            // retry narrows the range first.
-            RpcError::Timeout(_) | RpcError::MalformedResponse(_) if one_block => {
-                return self.merged_fallback(query, blocks, selections).await;
-            }
-            // Throttling and an unreachable provider: more requests would only
-            // make them worse.
-            _ => return Err(error),
+            _ => String::new(),
         };
-        if is_filter_size_refusal_message(&provider_message) {
-            // A failed fallback decides the page with its own error and
-            // changes no state.
-            let fallback = self.merged_fallback(query, blocks, selections).await?;
-            self.refuse_merged_reads(
-                &provider_message,
-                selections.len(),
-                filter.addresses().len(),
-            );
-            return Ok(fallback);
+        match classify::merged_range_refusal(&error, query.from_block == query.to_block) {
+            MergedRangeRefusal::WholeRange => Err(error),
+            MergedRangeRefusal::FilterSize => {
+                // A failed fallback decides the page with its own error and
+                // changes no state.
+                let fallback = self.merged_fallback(query, blocks, selections).await?;
+                self.refuse_merged_reads(
+                    &provider_message(&error),
+                    selections.len(),
+                    filter.addresses().len(),
+                );
+                Ok(fallback)
+            }
+            MergedRangeRefusal::SplitOneBlock { counted } => {
+                let fallback = self.merged_fallback(query, blocks, selections).await?;
+                if counted {
+                    self.count_merged_read_refusal(
+                        &provider_message(&error),
+                        selections.len(),
+                        filter.addresses().len(),
+                    );
+                }
+                Ok(fallback)
+            }
         }
-        // A result cap, a confirmed block-range limit or any other refusal over
-        // several blocks goes back to the caller: the page's retry narrows the
-        // range or applies the provider's own suggested one.
-        if !one_block {
-            return Err(error);
-        }
-        let fallback = self.merged_fallback(query, blocks, selections).await?;
-        // A one-block result cap is a dense block on its own and says nothing
-        // about merged reads; anything else, repeated, does.
-        if !is_result_cap_message(&provider_message) {
-            self.count_merged_read_refusal(
-                &provider_message,
-                selections.len(),
-                filter.addresses().len(),
-            );
-        }
-        Ok(fallback)
     }
 
     /// The own reads of each member of a group, all awaited, first failure

@@ -54,9 +54,6 @@ type fault =
   | LaggingReplicaRefusingAsArchive({block: int, mutable answers: int})
   // Throttles the next reads of `block` by hash with a JSON-RPC error.
   | RateLimitedBlockHashReads({block: int, mutable answers: int})
-  // Refuses the next unfiltered reads of `block` by hash with a cap on the
-  // answer, the way a provider limits reading a whole block.
-  | ResultCapUnfilteredBlockHashReads({block: int, mutable answers: int})
   // The next range answer leaves `block` out, while unfiltered hash reads of
   // it are capped at the same time.
   | RangeHoleCappingUnfiltered({block: int, mutable holeAnswers: int})
@@ -136,24 +133,6 @@ let getLogs = (request, filter, ~fault, ~calls) => {
     )
   switch fault {
   | NoBlockHashReads if filter->Dict.has("blockHash") => archiveRefusal()
-  | ResultCapUnfilteredBlockHashReads(cap)
-    if cap.answers > 0 &&
-    cap.block == fromBlock &&
-    filter->Dict.has("blockHash") &&
-    // The unfiltered read: neither addresses nor topics.
-    !(filter->Dict.has("address")) => {
-      cap.answers = cap.answers - 1
-      envelope(
-        request,
-        "error",
-        JSON.Object(
-          dict{
-            "code": JSON.Number(-32005.),
-            "message": JSON.String("query returned more than 10000 results"),
-          },
-        ),
-      )
-    }
   | RangeHoleCappingUnfiltered(hole)
     if hole.holeAnswers > 0 && touches(hole.block) && fromBlock < toBlock => {
       hole.holeAnswers = hole.holeAnswers - 1
