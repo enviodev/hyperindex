@@ -1,0 +1,9 @@
+enum type {
+  open
+  switch
+}
+type lazy {
+  id: ID!
+  balance: BigInt!
+  kind: type!
+}

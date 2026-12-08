@@ -1,8 +1,8 @@
 ---
 name: testing
 description: >-
-  Use when writing, running or debugging a test in `packages/envio-tests` or
-  `scenarios/`: which test rung to pick, the command for one test, virtual
+  Use when writing, running or debugging a test in `packages/black-box-tests`,
+  `packages/envio-tests` or `scenarios/`: which test rung to pick, the command for one test, virtual
   time, reading a run's captured logs.
 ---
 
@@ -12,11 +12,12 @@ Reproduce from outside in: real `config.yaml`, `schema.graphql` and handler sour
 
 ## Rungs
 
-1. **User API** (default). `InternalTestIndexer.fromUserApi(~configYaml, ~schema, ~handlers, ~test)`: user YAML, schema, handler and test source, type-checked and executed with the real `createTestIndexer()`. No codegen, no database. Copy `packages/envio-tests/test/testIndexer/TokenIndexer_test.res`.
-2. **Scenario**. `Scenario.make(~configYaml, ~schema, ~handlers)`, then `scenario->Scenario.it("name", ~sources=[...], async (~indexer, ~source) => ...)`: the real indexer loop and real storage over a `MockSource` per chain. For a bug in the loop itself: fetching, reorgs, batching, writes. Copy `packages/envio-tests/test/sources/NewBlockWait_test.res`. For the real Rust clients, serve the chain from local servers with `ServedEvmChain`, as in `packages/envio-tests/test/sources/SourceFailureMatrix_test.res`.
-3. **End to end**. `scenarios/e2e_test` and `packages/e2e-tests`, for what the rungs above can't mock: Hasura, Docker, the CLI itself. CI runs them against real services.
+1. **User project** (default). `packages/black-box-tests`, plain TypeScript against the installed `envio`, which CI points at the published artifact. A project fixture, `fixtures/<name>/` with `config.yaml`, `schema.graphql`, `src/handlers/*.ts` and `test/*.test.ts`, goes through `envio codegen`, `tsc` and `vitest run` with `runProject`: copy `fixtures/reserved-names` and its case in `test/config/projects.test.ts`. A config codegen rejects is a `runCodegen` case asserting all of its output: copy `test/config/ConfigValidation.test.ts`.
+2. **User API with internals**. `InternalTestIndexer.fromUserApi(~configYaml, ~schema, ~handlers, ~test)` in `packages/envio-tests`, only when the test also reads internal state, such as the parsed `Config.t`. No codegen, no database. Copy `packages/envio-tests/test/testIndexer/TokenIndexer_test.res`.
+3. **Scenario**. `Scenario.make(~configYaml, ~schema, ~handlers)`, then `scenario->Scenario.it("name", ~sources=[...], async (~indexer, ~source) => ...)`: the real indexer loop and real storage over a `MockSource` per chain. For a bug in the loop itself: fetching, reorgs, batching, writes. Copy `packages/envio-tests/test/sources/NewBlockWait_test.res`. For the real Rust clients, serve the chain from local servers with `ServedEvmChain`, as in `packages/envio-tests/test/sources/SourceFailureMatrix_test.res`.
+4. **End to end**. `scenarios/e2e_test` and `packages/e2e-tests`, for what the rungs above can't mock: Hasura, Docker, the CLI itself. CI runs them against real services.
 
-Tests live in `packages/envio-tests/test/<area>/` by what they exercise: `sources/`, `fetching/`, `handlers/`, `reorgs/`, `storage/`, `run/`, `testIndexer/`, `config/`, `svm/`, `fuel/`, `e2e/`, and `live/` for real endpoints that need `ENVIO_API_TOKEN`.
+Tests live in `packages/black-box-tests/test/<area>/` and `packages/envio-tests/test/<area>/` by what they exercise: `sources/`, `fetching/`, `handlers/`, `reorgs/`, `storage/`, `run/`, `testIndexer/`, `config/`, `svm/`, `fuel/`, `e2e/`, and `live/` for real endpoints that need `ENVIO_API_TOKEN`.
 
 ## Commands
 
@@ -26,6 +27,13 @@ pnpm rescript && pnpm vitest run test/sources/NewBlockWait_test.res.mjs
 pnpm rescript && pnpm vitest run test/sources/NewBlockWait_test.res.mjs -t "test name"
 ENVIO_TEST_STORAGE=clickhouse pnpm vitest run test/sources/NewBlockWait_test.res.mjs   # or `both`; Postgres is the default
 pnpm lint
+```
+
+```bash
+# from packages/black-box-tests
+pnpm vitest run test/config/ConfigValidation.test.ts
+pnpm vitest run test/config/ConfigValidation.test.ts -t "test name"
+pnpm test   # tsc, then every case
 ```
 
 ```bash

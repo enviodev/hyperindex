@@ -1,0 +1,11 @@
+# Names that are keywords in the generated languages reach codegen capitalized,
+# so they land in identifier positions as `Module`/`Lazy`/`Type`.
+name: reserved-names
+chains:
+  - id: 1
+    start_block: 0
+    contracts:
+      - name: Token
+        address: "0x1111111111111111111111111111111111111111"
+        events:
+          - event: module(address indexed to, uint256 value)
