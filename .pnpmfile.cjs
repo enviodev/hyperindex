@@ -20,8 +20,8 @@ if (fs.existsSync(ARTIFACT_DIR)) {
   hooks.readPackage = (pkg) => {
     // envio-tests compiles against envio's ReScript sources, which the
     // published package leaves out, so it keeps the workspace member and
-    // CI hands it the prebuilt addon through ENVIO_DEV_ADDON. scenarios/
-    // and e2e-tests run the artifact.
+    // its vitest.config.ts loads the prebuilt addon. scenarios/ and
+    // e2e-tests run the artifact.
     if (pkg.name === "envio-tests") {
       return pkg;
     }

@@ -6,10 +6,6 @@ import { fileURLToPath } from "node:url";
 // Build the addon once before worker forks exist. Each fork otherwise runs
 // `cargo build --lib` and can sit on cargo's lock through vitest's teardown.
 function buildDevAddon(): void {
-  // CI names the prebuilt addon, so compiling one would only cost time.
-  if (process.env.ENVIO_DEV_ADDON) {
-    return;
-  }
   const repoRoot = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     "..",
@@ -18,7 +14,12 @@ function buildDevAddon(): void {
     ".."
   );
   const cliDir = path.join(repoRoot, "packages", "cli");
-  if (!fs.existsSync(path.join(cliDir, "Cargo.toml"))) {
+  // CI tests the prebuilt addon (see vitest.config.ts), so compiling one
+  // here would only cost time.
+  if (
+    !fs.existsSync(path.join(cliDir, "Cargo.toml")) ||
+    fs.existsSync(path.join(repoRoot, ".envio-artifacts"))
+  ) {
     return;
   }
 

@@ -1,11 +1,15 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-// CI names the prebuilt addon; locally globalSetup builds this one.
-const devAddon =
-  process.env.ENVIO_DEV_ADDON ?? path.join(repoRoot, "target", "debug", "envio.node");
+// CI downloads the prebuilt addon there (see .pnpmfile.cjs); locally
+// globalSetup builds the debug one.
+const artifactAddon = path.join(repoRoot, ".envio-artifacts", "envio-linux-x64", "envio.node");
+const devAddon = fs.existsSync(artifactAddon)
+  ? artifactAddon
+  : path.join(repoRoot, "target", "debug", "envio.node");
 
 export default defineConfig({
   test: {
