@@ -284,7 +284,6 @@ mod tests {
             Some(graphql),
             &std::collections::HashMap::new(),
             &std::collections::HashMap::new(),
-            false,
         )
         .unwrap();
         let schema = crate::storage::schema::Schema::from_config_json(

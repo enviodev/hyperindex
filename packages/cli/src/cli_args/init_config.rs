@@ -372,15 +372,11 @@ impl Ecosystem {
     }
 }
 
-#[derive(
-    Clone, Debug, ValueEnum, Serialize, Deserialize, EnumIter, EnumString, PartialEq, Eq, Display,
-)]
+#[derive(Clone, Debug, ValueEnum)]
 ///Which language do you want to write in?
 pub(crate) enum Language {
     #[clap(name = "typescript")]
     TypeScript,
-    #[clap(name = "rescript")]
-    ReScript,
 }
 
 #[derive(
@@ -521,14 +517,13 @@ pub(crate) struct InitConfig {
     pub name: String,
     pub directory: String,
     pub ecosystem: Ecosystem,
-    pub language: Language,
     pub api_token: Option<String>,
     pub package_manager: PackageManager,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{evm, fuel, Ecosystem, InitConfig, Language, PackageManager};
+    use super::{evm, fuel, Ecosystem, InitConfig, PackageManager};
 
     #[test]
     fn contract_import_opts_into_strict_hex_type() {
@@ -536,7 +531,6 @@ mod tests {
             name: "t".to_string(),
             directory: ".".to_string(),
             ecosystem,
-            language: Language::TypeScript,
             api_token: None,
             package_manager: PackageManager::Pnpm,
         };

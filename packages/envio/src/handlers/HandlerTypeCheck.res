@@ -133,21 +133,13 @@ let failure = ({error, output}) =>
   }
 
 let check = async (~cwd, ~files) => {
-  // The ReScript compiler checks a ReScript project's handlers, so it has no
-  // reason to set up TypeScript, and the warning would only be noise there.
-  // `rescript.json` at the root is what makes codegen treat it as ReScript.
-  let skip = warning =>
-    NodeJs.Fs.existsSync(NodeJs.Path.resolve([cwd, "rescript.json"])->NodeJs.Path.toString)
-      ? Passed
-      : Skipped(warning)
-
   switch (resolveTsc(~cwd), findUp(cwd, "tsconfig.json")) {
   | (None, _) =>
-    skip(
+    Skipped(
       "Skipped the handler type check: typescript isn't installed. Add it to devDependencies to type-check handlers on start.",
     )
   | (_, None) =>
-    skip(
+    Skipped(
       "Skipped the handler type check: no tsconfig.json found. Add one, like the one envio init creates, to type-check handlers on start.",
     )
   | (Some(tsc), Some(tsconfig)) =>
