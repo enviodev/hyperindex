@@ -62,14 +62,6 @@ type itemsPage = {
   knownHeight: option<int>,
 }
 
-// A fetched range as SourceManager hands it on.
-type blockRangeFetchResponse = {
-  page: BufferPage.t,
-  latestFetchedBlockNumber: int,
-  knownHeight: int,
-  totalTimeElapsed: float,
-}
-
 type sourceFor = Sync | Fallback | Realtime
 
 // The addon `Source` a production source is, whose height feed runs in Rust.

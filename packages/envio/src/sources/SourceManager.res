@@ -113,12 +113,8 @@ let make = (
 }
 
 @send external nativePoweredByHyperSync: native => bool = "poweredByHyperSync"
-@send external nativeOnReorg: native => unit = "onReorg"
 @send
 external nativeWaitForNewBlock: (native, int, bool, bool) => promise<int> = "waitForNewBlock"
-@send
-external nativeGetBlockHashes: (native, array<int>, bool) => promise<BufferPage.t> =
-  "getBlockHashes"
 
 type nativeRequestStatSample = {
   sourceName: string,
@@ -155,16 +151,10 @@ external nativeHeightStreamSamples: native => array<nativeHeightStreamSample> =
 
 let poweredByHyperSync = (sourceManager: t) => sourceManager.native->nativePoweredByHyperSync
 
-let onReorg = (sourceManager: t) => sourceManager.native->nativeOnReorg
-
 // Resolves at the first height above `knownHeight` that any eligible source
 // reports. Never gives up.
 let waitForNewBlock = (sourceManager: t, ~knownHeight, ~isRealtime, ~reducedPolling) =>
   sourceManager.native->nativeWaitForNewBlock(knownHeight, isRealtime, reducedPolling)
-
-// Rejects only on a failure no source can retry, which it has logged.
-let getBlockHashes = (sourceManager: t, ~blockNumbers, ~isRealtime) =>
-  sourceManager.native->nativeGetBlockHashes(blockNumbers, isRealtime)
 
 // Flattened (source, method) aggregates for Metrics.renderSourceRequests to
 // inline into the /metrics response.

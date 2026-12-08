@@ -36,7 +36,7 @@ use crate::sources::heights::feed::{
 use crate::sources::request_stats::RequestStat;
 use crate::sources::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
 
-use super::fetch_state::HEAD_FETCHING_DISTANCE;
+use super::fetch_state::{PartitionId, HEAD_FETCHING_DISTANCE};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Status {
@@ -1398,7 +1398,7 @@ impl SourceManager {
                         if wait.settled.load(Ordering::SeqCst) {
                             break;
                         }
-                        for waiter in wait.watched.lock().unwrap().iter() {
+                        for waiter in wait.watched() {
                             waiter.distrust_stream();
                         }
                         poke = self.clock.sleep(
@@ -1426,7 +1426,7 @@ impl SourceManager {
 
         // The sources already watching slow down from their next poll.
         if !reduced_polling {
-            for waiter in wait.watched.lock().unwrap().iter() {
+            for waiter in wait.watched() {
                 waiter.set_interval(self.timing.stalled_polling_interval);
             }
         }
@@ -1484,7 +1484,7 @@ impl SourceManager {
         // sit silent behind that stream until the next spread poke.
         // Distrusting a waiter that already does so is a no-op, so this
         // reaches the new ones only.
-        for waiter in wait.watched.lock().unwrap().iter() {
+        for waiter in wait.watched() {
             waiter.distrust_stream();
         }
     }
@@ -1498,7 +1498,7 @@ impl SourceManager {
         &self,
         from_block: u64,
         to_block: Option<u64>,
-        partition_id: &str,
+        partition_id: PartitionId,
         addresses: &AddressSet,
         items_query: impl Fn(Option<u64>, u32) -> ItemsQuery,
         known_height: u64,
@@ -1905,6 +1905,12 @@ struct Wait {
 }
 
 impl Wait {
+    /// A copy of the waiters, to act on with the lock released: acting on one
+    /// can answer the wait, and settling takes the lock.
+    fn watched(&self) -> Vec<WaiterHandle> {
+        self.watched.lock().unwrap().clone()
+    }
+
     /// Registering can answer the wait on the spot, from a height the source
     /// already knew, so a source is only watched while the wait is still
     /// open. A waiter that answered as it registered is spent, and the

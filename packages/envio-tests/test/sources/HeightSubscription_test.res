@@ -44,6 +44,21 @@ let streamMetrics = async (indexer: IndexerRunner.t) => {
 
 describe("Height subscription", () => {
   scenario->Scenario.it(
+    "Keeps the chain polling when the source's height subscription throws",
+    ~sources=[{chain: 1337, methods: streaming}],
+    async (~t, ~indexer, ~source) => {
+      let mock = source(1337)
+      mock.throwOnNextHeightSubscription("subscribe exploded")
+      await reachRealtime(~sync=mock)
+      await indexer.waitUntilIdle()
+      mock.resolveGetHeightOrThrow(101)
+      await mock.expectItemsQueries([{fromBlock: 101, reply: LeavePending}])
+      // Never connected, so nothing connected or went down.
+      t.expect(await streamMetrics(indexer)).toEqual(([("-", "0")], []))
+    },
+  )
+
+  scenario->Scenario.it(
     "Subscribes once the chain reaches realtime and takes the height it pushes",
     ~sources=[{chain: 1337, methods: streaming}],
     async (~t, ~indexer as _, ~source) => {

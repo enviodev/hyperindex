@@ -311,6 +311,10 @@ async fn fetch_items(
     query: ItemsQuery,
     address_set: AddressSet,
 ) -> Result<ItemsAnswer, String> {
+    let query = ItemsQuery {
+        to_block: query.source_to_block(),
+        ..query
+    };
     let (address_set, buffer) = (&address_set, &buffer);
     {
         let started = Instant::now();
@@ -520,10 +524,6 @@ impl DataSource for Source {
         query: ItemsQuery,
         address_set: AddressSet,
     ) -> BoxFuture<'static, Result<ItemsAnswer, SourceBug>> {
-        let query = ItemsQuery {
-            to_block: query.source_to_block(),
-            ..query
-        };
         on_runtime(fetch_items(
             self.client.clone(),
             self.buffer.clone(),

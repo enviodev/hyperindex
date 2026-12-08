@@ -5,7 +5,6 @@ use std::sync::Arc;
 use napi_derive::napi;
 
 use super::source_manager::{SourceManager, Timing};
-use crate::chain_buffer::page::Page;
 use crate::clock::ClockHandle;
 use crate::logger::Logger;
 use crate::sources::data_source::DataSource;
@@ -156,11 +155,6 @@ impl SourceManagerHandle {
         self.manager.active_source().powered_by_hyper_sync()
     }
 
-    #[napi]
-    pub fn on_reorg(&self) {
-        self.manager.on_reorg();
-    }
-
     /// Resolves at the first height above `known_height` any eligible source
     /// reports. Never gives up.
     #[napi]
@@ -175,20 +169,6 @@ impl SourceManagerHandle {
             .wait_for_new_block(u64::from(known_height), is_realtime, reduced_polling)
             .await;
         u32::try_from(height).unwrap_or(u32::MAX)
-    }
-
-    /// Rejects only on a failure nothing can retry, which it has logged.
-    #[napi]
-    pub async fn get_block_hashes(
-        &self,
-        block_numbers: Vec<u32>,
-        is_realtime: bool,
-    ) -> napi::Result<Page> {
-        let manager = self.manager.clone();
-        manager
-            .get_block_hashes(&block_numbers, is_realtime)
-            .await
-            .map_err(|fatal| napi::Error::from_reason(fatal.cause.unwrap_or(fatal.message)))
     }
 
     #[napi]

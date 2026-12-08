@@ -8,7 +8,7 @@ use indexmap::{IndexMap, IndexSet};
 
 use super::fetch_state::{
     floor_at_selection_start, get_min_history_range, get_min_query_range, get_trusted_density,
-    is_fetching, Partition, PartitionRole, PendingQuery, Query,
+    is_fetching, Partition, PartitionId, PartitionRole, PendingQuery, Query,
 };
 
 /// Random number from my head
@@ -20,10 +20,8 @@ pub(crate) const TOO_FAR_BLOCK_RANGE: i64 = 20_000;
 
 #[derive(Clone)]
 pub(crate) struct OptimizedPartitions {
-    pub(crate) ids_in_asc_order: Vec<String>,
-    // Iterated in the order of the JS dict this ports: integer-like ids
-    // ascending, then any other id in insertion order (see `entities`).
-    entities: IndexMap<String, Partition>,
+    pub(crate) ids_in_asc_order: Vec<PartitionId>,
+    entities: BTreeMap<PartitionId, Partition>,
     pub(crate) max_addr_in_partition: i64,
     // Used for the incremental partition id. Can't use the partitions length,
     // since partitions might be deleted on merge or cleaned up
@@ -37,32 +35,6 @@ pub(crate) struct OptimizedPartitions {
     // by the single address-free partition, and new dynamic addresses get a
     // bounded backfill up to its frontier instead of a standing partition.
     pub(crate) client_filtered_contracts: IndexSet<String>,
-}
-
-/// The array index a JS object key names, which object key order puts first,
-/// ascending.
-fn array_index(key: &str) -> Option<u32> {
-    let index: u32 = key.parse().ok()?;
-    (index != u32::MAX && index.to_string() == key).then_some(index)
-}
-
-/// Values in the order a JS dict iterates them: integer-like keys ascending,
-/// then the rest in insertion order.
-fn in_dict_order<K: AsRef<str>, V>(entries: impl IntoIterator<Item = (K, V)>) -> Vec<V> {
-    let mut indexed: Vec<(u32, V)> = Vec::new();
-    let mut rest: Vec<V> = Vec::new();
-    for (key, value) in entries {
-        match array_index(key.as_ref()) {
-            Some(index) => indexed.push((index, value)),
-            None => rest.push(value),
-        }
-    }
-    indexed.sort_by_key(|(index, _)| *index);
-    indexed
-        .into_iter()
-        .map(|(_, value)| value)
-        .chain(rest)
-        .collect()
 }
 
 pub(crate) fn asc_sort_fn(a: &Partition, b: &Partition) -> Ordering {
@@ -169,8 +141,7 @@ fn merge_partitions_at_block(
             p2
         }
         (true, true) => {
-            let new_id = next_partition_index.to_string();
-            *next_partition_index += 1;
+            let new_id = PartitionId::take_next(next_partition_index);
             let min_range = get_min_query_range([&p1, &p2]);
             // The merged partition indexes both parents' addresses, so its expected
             // event rate is the sum of their densities. If neither parent has a
@@ -212,8 +183,7 @@ fn merge_partitions_at_block(
             addresses: combined_addresses.slice(0, Some(max_addr_in_partition)),
             ..continuing_base.clone()
         });
-        let rest_id = next_partition_index.to_string();
-        *next_partition_index += 1;
+        let rest_id = PartitionId::take_next(next_partition_index);
         completed.push(Partition {
             addresses: combined_addresses.slice(max_addr_in_partition, None),
             id: rest_id,
@@ -459,10 +429,10 @@ impl OptimizedPartitions {
         final_partitions.sort_by(asc_sort_fn);
 
         let mut ids_in_asc_order = Vec::with_capacity(final_partitions.len());
-        let mut entities = IndexMap::with_capacity(final_partitions.len());
+        let mut entities = BTreeMap::new();
         for p in final_partitions {
-            ids_in_asc_order.push(p.id.clone());
-            entities.insert(p.id.clone(), p);
+            ids_in_asc_order.push(p.id);
+            entities.insert(p.id, p);
         }
 
         OptimizedPartitions {
@@ -481,23 +451,22 @@ impl OptimizedPartitions {
 
     pub(crate) fn get_or_throw_mut(
         &mut self,
-        partition_id: &str,
+        partition_id: PartitionId,
     ) -> Result<&mut Partition, String> {
         self.entities
-            .get_mut(partition_id)
+            .get_mut(&partition_id)
             .ok_or_else(|| format!("Unexpected case: Couldn't find partition {partition_id}"))
     }
 
     /// A partition `ids_in_asc_order` names, which `entities` always holds.
-    pub(crate) fn get_unsafe(&self, partition_id: &str) -> &Partition {
-        &self.entities[partition_id]
+    pub(crate) fn get_unsafe(&self, partition_id: PartitionId) -> &Partition {
+        &self.entities[&partition_id]
     }
 
-    /// Every partition, in the order the JS dict this ports iterates its values:
-    /// integer-like ids ascending, then the rest in insertion order. Merging and
-    /// rollback walk partitions in it, so it decides their outcome.
+    /// Every partition, by id ascending. Merging and rollback walk partitions
+    /// in it, so it decides their outcome.
     pub(crate) fn entities(&self) -> impl Iterator<Item = &Partition> {
-        in_dict_order(&self.entities).into_iter()
+        self.entities.values()
     }
 
     pub(crate) fn values_to_array(&self) -> Vec<Partition> {
@@ -507,7 +476,7 @@ impl OptimizedPartitions {
     /// Moves every partition out, in the order [`Self::entities`] walks them,
     /// for a rebuild that replaces `self`.
     fn take_entities(&mut self) -> Vec<Partition> {
-        in_dict_order(std::mem::take(&mut self.entities))
+        std::mem::take(&mut self.entities).into_values().collect()
     }
 
     // Every path that stops a partition from fetching keeps it until its last
@@ -521,7 +490,7 @@ impl OptimizedPartitions {
         items_count: i64,
         latest_fetched_block: i64,
     ) -> Result<(), String> {
-        let p = self.get_or_throw_mut(&query.partition_id)?;
+        let p = self.get_or_throw_mut(query.partition_id)?;
 
         // Mark query as fetched
         let pending_query_idx = get_pending_query_or_throw(p, query.from_block)?;
@@ -591,7 +560,7 @@ impl OptimizedPartitions {
         } && !is_fetching(p);
 
         if partition_reached_merge_block {
-            self.entities.shift_remove(&query.partition_id);
+            self.entities.remove(&query.partition_id);
 
             // Re-optimize to maintain sorted order and apply optimizations
             *self = Self::make(
@@ -609,7 +578,7 @@ impl OptimizedPartitions {
             if should_update_source_range_capacity {
                 p.latest_source_range_capacity_update_block = latest_fetched_block;
             }
-            let partition_id = p.id.clone();
+            let partition_id = p.id;
 
             if self.dynamic_contracts.is_empty() {
                 // Fast path: merging only ever applies to dynamic-contract partitions,
@@ -618,7 +587,6 @@ impl OptimizedPartitions {
                 // it back), so restoring ids_in_asc_order is a single rightward walk of
                 // its id, and usually a no-op.
                 let ids = &self.ids_in_asc_order;
-                let count = ids.len();
                 let idx = ids
                     .iter()
                     .position(|id| *id == partition_id)
@@ -626,21 +594,13 @@ impl OptimizedPartitions {
                         format!("Unexpected case: Couldn't find partition {partition_id}")
                     })?;
                 let entities = &self.entities;
-                let is_after = |jdx: usize| {
-                    jdx < count
-                        && entities[ids[jdx].as_str()].latest_fetched_block
-                            < updated_latest_fetched_block
-                };
-                if is_after(idx + 1) {
-                    let mut reordered = ids.clone();
-                    let mut jdx = idx;
-                    while is_after(jdx + 1) {
-                        reordered[jdx] = ids[jdx + 1].clone();
-                        jdx += 1;
-                    }
-                    reordered[jdx] = partition_id;
-                    self.ids_in_asc_order = reordered;
-                }
+                let passed = ids[idx + 1..]
+                    .iter()
+                    .take_while(|id| {
+                        entities[id].latest_fetched_block < updated_latest_fetched_block
+                    })
+                    .count();
+                self.ids_in_asc_order[idx..=idx + passed].rotate_left(1);
             } else {
                 // Re-optimize to check for merge opportunities and maintain sorted order
                 *self = Self::make(
@@ -658,6 +618,6 @@ impl OptimizedPartitions {
     pub(crate) fn get_latest_fully_fetched_block(&self) -> Option<i64> {
         self.ids_in_asc_order
             .first()
-            .map(|id| self.entities[id.as_str()].latest_fetched_block)
+            .map(|id| self.entities[id].latest_fetched_block)
     }
 }

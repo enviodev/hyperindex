@@ -106,7 +106,7 @@ let fromAddonSource = (addonSource: addonSource, ~chainId): Source.t => {
   ) => {
     let query = {
       fromBlock,
-      toBlock: ?(selection->FetchState.sourceToBlock(~toBlock, ~knownHeight)),
+      ?toBlock,
       partitionId,
       onEventRegistrationIndexes: selection.onEventRegistrations->Array.map(reg => reg.index),
       onBlockRegistrationIndexes: selection.onBlockRegistrations->Array.map(reg => reg.index),

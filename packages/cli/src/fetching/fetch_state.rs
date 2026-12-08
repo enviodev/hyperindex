@@ -2,7 +2,7 @@
 //! how responses advance the partitions, and how registrations, rollbacks and
 //! client-side address filtering reshape them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use indexmap::IndexSet;
@@ -257,9 +257,40 @@ pub(crate) enum PartitionRole {
 /// for specific contract events with a given contract address.
 /// When partitions for the same events are caught up to each other
 /// the are getting merged until the max_addr_in_partition is reached.
+/// A partition's id: the chain's partition counter when it was made. Ids only
+/// grow, so ordering by id orders partitions by when they were made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct PartitionId(pub(crate) u32);
+
+impl PartitionId {
+    pub(crate) fn from_index(index: i64) -> PartitionId {
+        PartitionId(u32::try_from(index).unwrap_or(u32::MAX))
+    }
+
+    /// The next id off `counter`, which it advances.
+    pub(crate) fn take_next(counter: &mut i64) -> PartitionId {
+        let id = PartitionId::from_index(*counter);
+        *counter += 1;
+        id
+    }
+}
+
+impl std::fmt::Display for PartitionId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+/// A string in logs and to JavaScript, as the id has always been.
+impl serde::Serialize for PartitionId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Partition {
-    pub(crate) id: String,
+    pub(crate) id: PartitionId,
     pub(crate) role: PartitionRole,
     // The block number of the latest fetched query
     // which added all its events to the queue
@@ -291,7 +322,7 @@ pub(crate) struct Partition {
 
 #[derive(Clone)]
 pub(crate) struct Query {
-    pub(crate) partition_id: String,
+    pub(crate) partition_id: PartitionId,
     pub(crate) from_block: i64,
     pub(crate) to_block: Option<i64>,
     pub(crate) is_chunk: bool,
@@ -759,8 +790,7 @@ fn fold_into_chain_wide(
             // the min frontier directly: the whole range above is unfetched for
             // the client-filtered side anyway.
             let min_range = get_min_query_range(absorbed_partitions.iter().copied());
-            let id = next_partition_index.to_string();
-            *next_partition_index += 1;
+            let id = PartitionId::take_next(next_partition_index);
             kept.push(Partition {
                 id,
                 role: PartitionRole::ChainWide,
@@ -778,8 +808,7 @@ fn fold_into_chain_wide(
         }
         (Some(standing), _) => {
             let standing_out = if selection_changed {
-                let id = next_partition_index.to_string();
-                *next_partition_index += 1;
+                let id = PartitionId::take_next(next_partition_index);
 
                 // A response built from the old selection must not advance the
                 // new one's frontier over ranges the newly-switched contract
@@ -807,8 +836,7 @@ fn fold_into_chain_wide(
             kept.push(standing_out);
             match min_frontier {
                 Some(min_frontier) if min_frontier < catch_up_to_block => {
-                    let id = next_partition_index.to_string();
-                    *next_partition_index += 1;
+                    let id = PartitionId::take_next(next_partition_index);
                     kept.push(Partition {
                         id,
                         role: PartitionRole::ChainWide,
@@ -952,7 +980,7 @@ fn create_partitions(
                     let take = remaining.min(max_addr_in_partition);
                     let p_addresses = contract_set.slice(chunk_offset, Some(take));
                     partitions.push(Partition {
-                        id: next_partition_index.to_string(),
+                        id: PartitionId::take_next(&mut next_partition_index),
                         role: role.clone(),
                         latest_fetched_block,
                         selection: normal_selection.clone(),
@@ -964,7 +992,6 @@ fn create_partitions(
                         event_density: None,
                         latest_source_range_capacity_update_block: 0,
                     });
-                    next_partition_index += 1;
                     chunk_offset += take;
                     remaining -= take;
                 }
@@ -1083,7 +1110,7 @@ const CHUNK_RANGE_GROWTH_FACTOR: f64 = 1.8;
 /// that sizes the query and the chain's budget reservation.
 fn push_density_priced_query(
     queries: &mut Vec<Query>,
-    partition_id: &str,
+    partition_id: PartitionId,
     from_block: i64,
     to_block: Option<i64>,
     is_chunk: bool,
@@ -1094,7 +1121,7 @@ fn push_density_priced_query(
 ) -> i64 {
     let items_est = density_items_estimate(density, from_block, to_block, chain_target_block);
     queries.push(Query {
-        partition_id: partition_id.to_string(),
+        partition_id,
         from_block,
         to_block,
         selection: selection.clone(),
@@ -1117,7 +1144,6 @@ fn push_density_priced_query(
 /// zero density: that would reserve nothing for a gap that may be dense.
 fn push_gap_fill_queries(
     queries: &mut Vec<Query>,
-    partition_id: &str,
     range_from_block: i64,
     range_end_block: Option<i64>,
     head_block_number: i64,
@@ -1138,6 +1164,7 @@ fn push_gap_fill_queries(
             Some(end_block) if range_from_block > end_block => {}
             _ => {
                 let max_block = range_end_block.unwrap_or(chain_target_block);
+                let partition_id = partition.id;
                 let push_single_query = |queries: &mut Vec<Query>, density, is_chunk| {
                     push_density_priced_query(
                         queries,
@@ -1200,7 +1227,6 @@ fn push_gap_fill_queries(
 /// Per-partition state carried from the gap-fill/cursor walk to candidate
 /// generation.
 struct PartitionFillState<'a> {
-    partition_id: &'a str,
     p: &'a Partition,
     cursor: i64,
     // Chunks already generated for this partition during gap-fill: used with
@@ -1219,7 +1245,6 @@ struct PartitionFillState<'a> {
 /// the partition is blocked on an unresolved single-shot query.
 fn walk_partition_pending<'a>(
     p: &'a Partition,
-    partition_id: &'a str,
     in_flight_count: i64,
     candidates: &mut Vec<Query>,
     head_block_number: i64,
@@ -1241,7 +1266,6 @@ fn walk_partition_pending<'a>(
             let before_len = candidates.len();
             push_gap_fill_queries(
                 candidates,
-                partition_id,
                 cursor,
                 min_opt(Some(pq.from_block - 1), query_end_block),
                 head_block_number,
@@ -1275,7 +1299,6 @@ fn walk_partition_pending<'a>(
 
     if can_continue {
         Some(PartitionFillState {
-            partition_id,
             p,
             cursor,
             chunks_used_this_call,
@@ -1367,7 +1390,7 @@ fn push_forward_candidates(
                     let chunk_to_block = (chunk_from_block + chunk_size - 1).min(max_block);
                     let items_est = push_density_priced_query(
                         candidates,
-                        fs.partition_id,
+                        p.id,
                         chunk_from_block,
                         Some(chunk_to_block),
                         true,
@@ -1405,7 +1428,7 @@ fn push_forward_candidates(
                     _ => 1.max(float_to_int(js_round(probe_share))),
                 };
                 candidates.push(Query {
-                    partition_id: fs.partition_id.to_string(),
+                    partition_id: p.id,
                     from_block: fs.cursor,
                     to_block: fs.query_end_block,
                     is_chunk: false,
@@ -1433,7 +1456,7 @@ fn accept_candidates(
     candidates: Vec<Query>,
     reservations: &[(i64, i64)],
     chain_target_items: f64,
-    partition_index_by_id: &HashMap<&str, usize>,
+    partition_index_by_id: &[(PartitionId, usize)],
     queries_by_partition_index: &mut [Vec<Query>],
 ) {
     let mut acceptance_stream: Vec<(i64, i64, Option<Query>)> =
@@ -1469,8 +1492,10 @@ fn accept_candidates(
             break;
         }
         if let Some(query) = maybe_query {
-            let partition_idx = partition_index_by_id[query.partition_id.as_str()];
-            queries_by_partition_index[partition_idx].push(query);
+            let position = partition_index_by_id
+                .binary_search_by_key(&query.partition_id, |&(id, _)| id)
+                .expect("a candidate comes from a partition of this tick");
+            queries_by_partition_index[partition_index_by_id[position].1].push(query);
             used_concurrency += 1;
         }
         remaining_budget -= items_est as f64;
@@ -1558,7 +1583,9 @@ impl FetchState {
         let push_address_free_partition =
             |partitions: &mut Vec<Partition>, selection, role: PartitionRole| {
                 partitions.push(Partition {
-                    id: partitions.len().to_string(),
+                    id: PartitionId::from_index(
+                        i64::try_from(partitions.len()).unwrap_or(i64::MAX),
+                    ),
                     role,
                     latest_fetched_block,
                     selection: Arc::new(selection),
@@ -1872,10 +1899,10 @@ impl FetchState {
                                 // Not super critical - at least we won't have a burden of
                                 // splitting a fetching partition and then handing the response
                             } else {
-                                let new_partition_id =
-                                    (self.optimized_partitions.next_partition_index
-                                        + i64::try_from(new_partitions.len()).unwrap_or(i64::MAX))
-                                    .to_string();
+                                let new_partition_id = PartitionId::from_index(
+                                    self.optimized_partitions.next_partition_index
+                                        + i64::try_from(new_partitions.len()).unwrap_or(i64::MAX),
+                                );
 
                                 let rest_names: Vec<String> = all_partition_contract_names
                                     .into_iter()
@@ -2033,9 +2060,7 @@ impl FetchState {
 
     pub(crate) fn start_fetching_queries(&mut self, queries: &[Query]) -> Result<(), String> {
         for q in queries {
-            let p = self
-                .optimized_partitions
-                .get_or_throw_mut(&q.partition_id)?;
+            let p = self.optimized_partitions.get_or_throw_mut(q.partition_id)?;
 
             let pq = PendingQuery {
                 from_block: q.from_block,
@@ -2148,14 +2173,15 @@ impl FetchState {
         // In-flight items_est summed over the reservations. Sizes fresh forward
         // work below.
         let mut chain_reserved = 0.;
-        // Position of each partition in ids_in_asc_order, so an accepted query routes
-        // back to its bucket and the output stays in ids_in_asc_order.
-        let mut partition_index_by_id: HashMap<&str, usize> =
-            HashMap::with_capacity(partitions_count);
+        // Position of each partition in ids_in_asc_order, sorted by id, so an
+        // accepted query routes back to its bucket and the output stays in
+        // ids_in_asc_order.
+        let mut partition_index_by_id: Vec<(PartitionId, usize)> =
+            Vec::with_capacity(partitions_count);
         for idx in 0..partitions_count {
-            let partition_id = optimized_partitions.ids_in_asc_order[idx].as_str();
+            let partition_id = optimized_partitions.ids_in_asc_order[idx];
             let p = optimized_partitions.get_unsafe(partition_id);
-            partition_index_by_id.insert(partition_id, idx);
+            partition_index_by_id.push((partition_id, idx));
             let mut in_flight_count = 0;
             for pq in &p.mut_pending_queries {
                 if pq.fetched_block.is_none() {
@@ -2229,11 +2255,9 @@ impl FetchState {
 
         let mut fill_states: Vec<PartitionFillState<'_>> = Vec::new();
         for (idx, &in_flight_count) in in_flight_counts.iter().enumerate().take(partitions_count) {
-            let partition_id = optimized_partitions.ids_in_asc_order[idx].as_str();
-            let p = optimized_partitions.get_unsafe(partition_id);
+            let p = optimized_partitions.get_unsafe(optimized_partitions.ids_in_asc_order[idx]);
             if let Some(fill_state) = walk_partition_pending(
                 p,
-                partition_id,
                 in_flight_count,
                 &mut candidates,
                 head_block_number,
@@ -2292,6 +2316,7 @@ impl FetchState {
             chain_density,
         );
 
+        partition_index_by_id.sort_unstable();
         accept_candidates(
             candidates,
             &reservations,
@@ -2367,8 +2392,7 @@ impl FetchState {
                 // adjust pending queries. A ChainWide partition at the head asks by
                 // address only for the contracts config.yaml lists, which no rollback
                 // removes.
-                let id = next_kept_id.to_string();
-                next_kept_id += 1;
+                let id = PartitionId::take_next(&mut next_kept_id);
                 kept_partitions.push(Partition {
                     id,
                     latest_fetched_block: if p.latest_fetched_block > target_block_number {
@@ -2415,8 +2439,7 @@ impl FetchState {
                     .filter_by_registration_block(target_block_number);
 
                 if rollbacked_addresses.size() != 0 {
-                    let id = next_kept_id.to_string();
-                    next_kept_id += 1;
+                    let id = PartitionId::take_next(&mut next_kept_id);
                     kept_partitions.push(Partition {
                         addresses: rollbacked_addresses,
                         id,
@@ -2463,7 +2486,7 @@ impl FetchState {
             .ids_in_asc_order
             .iter()
             .map(|partition_id| {
-                let mut partition = optimized_partitions.get_unsafe(partition_id).clone();
+                let mut partition = optimized_partitions.get_unsafe(*partition_id).clone();
                 partition
                     .mut_pending_queries
                     .retain(|pq| pq.fetched_block.is_some());

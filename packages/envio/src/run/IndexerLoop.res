@@ -214,73 +214,54 @@ let start = (state: IndexerState.t) => {
     })
     ->Promise.ignore
 
-  state->IndexerState.bindDispatch((request: Runtime.request) => {
-    let requestId = request.request->Option.getUnsafe
-    switch request.kind {
-    | "RunBatch" =>
-      answerWith(requestId, () =>
-        runBatch(state, ~handlerRuntime, ~batch=request.batch->Option.getUnsafe)
-      )
-    | "RunContractRegister" =>
-      answerWith(requestId, () =>
-        runContractRegister(
-          state,
-          ~handlerRuntime,
-          ~chainId=request.chainId->Option.getUnsafe,
-          ~items=request.items->Option.getUnsafe,
-        )
-      )
-    | "RollbackPrepare" =>
-      answerWith(requestId, async () => {
-        let (floors, answer) = await prepareRollback(
-          state,
-          ~reorgChainId=request.reorgChainId->Option.getUnsafe,
-          ~targetBlockNumber=request.targetBlockNumber->Option.getUnsafe,
-        )
+  state->IndexerState.bindDispatch((request: Runtime.request) =>
+    switch request {
+    | RunBatch({request, batch}) =>
+      answerWith(request, () => runBatch(state, ~handlerRuntime, ~batch))
+    | RunContractRegister({request, chainId, items}) =>
+      answerWith(request, () => runContractRegister(state, ~handlerRuntime, ~chainId, ~items))
+    | RollbackPrepare({request, reorgChainId, targetBlockNumber}) =>
+      answerWith(request, async () => {
+        let (floors, answer) = await prepareRollback(state, ~reorgChainId, ~targetBlockNumber)
         rollbackFloors := Some(floors)
         Some(answer)
       })
-    | "RollbackCommit" =>
-      answerWith(requestId, async () => {
+    | RollbackCommit({request, progressedChains, rolledBackAddresses, committedProgress}) =>
+      answerWith(request, async () => {
         let answer = await commitRollback(
           state,
           ~floors=rollbackFloors.contents->Option.getOrThrow,
-          ~progressedChains=request.progressedChains->Option.getUnsafe,
-          ~rolledBackAddresses=request.rolledBackAddresses->Option.getUnsafe,
-          ~committedProgress=request.committedProgress->Option.getUnsafe,
+          ~progressedChains,
+          ~rolledBackAddresses,
+          ~committedProgress,
         )
         rollbackFloors := None
         Some(answer)
       })
-    | "FinalizeBackfill" =>
-      answerWith(requestId, async () => {
-        let readyAt = await FinalizeBackfill.run(
-          state,
-          ~chainIds=request.chainIds->Option.getUnsafe,
-        )
+    | FinalizeBackfill({request, chainIds}) =>
+      answerWith(request, async () => {
+        let readyAt = await FinalizeBackfill.run(state, ~chainIds)
         readyAt->Option.map(readyAt => Runtime.Finalized({readyAt: readyAt->Date.getTime}))
       })
-    | "Exit" =>
-      answerWith(requestId, async () => {
+    | Exit({request}) =>
+      answerWith(request, async () => {
         await ExitOnCaughtUp.run(state)
         Some(Runtime.Done())
       })
-    | "StageChainMeta" => state->stageChainMeta(request.chains->Option.getUnsafe)
-    | "ArrivedAtHead" =>
+    | StageChainMeta({chains}) => state->stageChainMeta(chains)
+    | ArrivedAtHead(_) =>
       switch state->IndexerState.onArrivedAtHead {
       | Some(onArrivedAtHead) => onArrivedAtHead()
       | None => ()
       }
-    | "Failed" =>
-      let message = request.message->Option.getUnsafe
+    | Failed({message, ?cause}) =>
       state->IndexerState.errorExit(
-        JsError.make(request.cause->Option.getOr(message))
+        JsError.make(cause->Option.getOr(message))
         ->(Utils.magic: JsError.t => exn)
         ->ErrorHandling.make(~logger=state->IndexerState.logger, ~msg=message),
       )
-    | kind => JsError.throwWithMessage(`Internal error: unknown runtime request "${kind}"`)
     }
-  })
+  )
 
   // Resuming already ready means the FinalizingIndexes phase is behind us and
   // won't run again, so this is the only pass that can restore an index the

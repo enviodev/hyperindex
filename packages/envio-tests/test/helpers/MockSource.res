@@ -443,6 +443,9 @@ type t = {
   heightSubscriptionCloseCalls: array<bool>,
   triggerHeightSubscription: int => unit,
   setHeightSubscriptionStatus: Source.heightSubscriptionStatus => unit,
+  // The next subscription throws this message instead of subscribing: a bug
+  // in the source.
+  throwOnNextHeightSubscription: string => unit,
 }
 
 // The pending item queries that aren't in `seen`, in arrival order, added to
@@ -639,6 +642,7 @@ let make = (
   let heightSubscriptionCallbacks: array<int => unit> = []
   let heightSubscriptionStatusCallbacks: array<Source.heightSubscriptionStatus => unit> = []
   let heightSubscriptionUnsubscribed = ref(false)
+  let heightSubscriptionThrows = ref(None)
   let state: mockSourceState = {
     onEventRegistrationRef: ref(None),
     chainRegistrationsRef: ref([]),
@@ -1277,6 +1281,7 @@ let make = (
         heightSubscriptionCallbacks->Array.forEach(callback => callback(height))
       }
     },
+    throwOnNextHeightSubscription: message => heightSubscriptionThrows := Some(message),
     setHeightSubscriptionStatus: status => {
       if !heightSubscriptionUnsubscribed.contents {
         note(
@@ -1435,6 +1440,12 @@ let make = (
           Some(
             (~clock as _, ~onHeight, ~onStatus) => {
               heightSubscriptionCalls->Array.push(true)->ignore
+              switch heightSubscriptionThrows.contents {
+              | Some(message) =>
+                heightSubscriptionThrows := None
+                JsError.throwWithMessage(message)
+              | None => ()
+              }
               heightSubscriptionCallbacks->Array.push(onHeight)->ignore
               heightSubscriptionStatusCallbacks->Array.push(onStatus)->ignore
               heightSubscriptionUnsubscribed := false

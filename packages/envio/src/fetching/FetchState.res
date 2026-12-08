@@ -18,31 +18,6 @@ type selection = {
   // gates each item against the chain's address store instead of the
   // partition's set. Absent for normal partitions.
   clientFilteredContracts?: array<string>,
-  // The earliest block any of these registrations can produce an item at.
-  // Absent when a registration is unrestricted and so can fire from the chain
-  // start. Build selections through `makeSelection` rather than as literals, or
-  // this goes stale.
-  startBlock?: int,
-}
-
-// The earliest block any of the registrations can produce an item at, or `None`
-// when one of them is unrestricted. Nothing below it is worth querying.
-let deriveSelectionStartBlock = (startBlocks: array<option<int>>) => {
-  let earliest = ref(None)
-  let idx = ref(0)
-  let unrestricted = ref(startBlocks->Utils.Array.isEmpty)
-  while !unrestricted.contents && idx.contents < startBlocks->Array.length {
-    switch startBlocks->Array.getUnsafe(idx.contents) {
-    | None => unrestricted := true
-    | Some(startBlock) =>
-      switch earliest.contents {
-      | Some(current) if current <= startBlock => ()
-      | _ => earliest := Some(startBlock)
-      }
-    }
-    idx := idx.contents + 1
-  }
-  unrestricted.contents ? None : earliest.contents
 }
 
 let makeSelection = (
@@ -55,23 +30,7 @@ let makeSelection = (
   onBlockRegistrations,
   onTransactionRegistrations,
   ?clientFilteredContracts,
-  startBlock: ?deriveSelectionStartBlock(
-    Array.concat(
-      onEventRegistrations->Array.map(reg => reg.startBlock),
-      onBlockRegistrations->Array.map(reg => reg.startBlock),
-    ),
-  ),
 }
-
-// A query for blocks alone reads no further than the height the chain knows:
-// the source picks the blocks to read within its range and answers for the
-// gaps between them, which can't run past the head.
-let sourceToBlock = (selection: selection, ~toBlock, ~knownHeight) =>
-  switch (selection.onEventRegistrations, selection.onTransactionRegistrations) {
-  | ([], []) =>
-    Some(toBlock->Option.mapOr(knownHeight, toBlock => Pervasives.min(toBlock, knownHeight)))
-  | _ => toBlock
-  }
 
 @send external maxChainConcurrencyNative: Core.runtimeCtor => int = "maxChainConcurrency"
 

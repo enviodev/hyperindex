@@ -1047,6 +1047,7 @@ impl Feed {
 
 /// Acts on one waiter alone, and does nothing once it has been answered or
 /// removed.
+#[derive(Clone)]
 pub(crate) struct WaiterHandle {
     feed: Weak<Feed>,
     id: u64,

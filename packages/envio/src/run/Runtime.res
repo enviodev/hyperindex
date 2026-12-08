@@ -211,24 +211,23 @@ type chainMeta = {
   readyAt: option<float>,
 }
 
-// As napi sends it: every kind an object, fields per kind. One with
-// `request` waits for `answer` with it.
-type request = {
-  kind: string,
-  request?: int,
-  batch?: batch,
-  chainId?: ChainId.t,
-  items?: ChainBuffer.builtItems,
-  reorgChainId?: ChainId.t,
-  targetBlockNumber?: int,
-  progressedChains?: array<progressedChain>,
-  rolledBackAddresses?: array<rolledBackAddressKey>,
-  committedProgress?: array<chainBlock>,
-  chainIds?: array<ChainId.t>,
-  chains?: array<chainMeta>,
-  message?: string,
-  cause?: string,
-}
+// `HostRequest`. One with `request` waits for `answer` with it.
+@tag("kind")
+type request =
+  | RunBatch({request: int, batch: batch})
+  | RunContractRegister({request: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
+  | RollbackPrepare({request: int, reorgChainId: ChainId.t, targetBlockNumber: int})
+  | RollbackCommit({
+      request: int,
+      progressedChains: array<progressedChain>,
+      rolledBackAddresses: array<rolledBackAddressKey>,
+      committedProgress: array<chainBlock>,
+    })
+  | FinalizeBackfill({request: int, chainIds: array<ChainId.t>})
+  | Exit({request: int})
+  | StageChainMeta({chains: array<chainMeta>})
+  | ArrivedAtHead({})
+  | Failed({message: string, cause?: string})
 
 // --- What ReScript answers. ---
 

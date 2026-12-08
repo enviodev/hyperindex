@@ -22,18 +22,40 @@ use super::host::{
     HostAnswer, HostRequest, ProgressedChain, RolledBackAddressKey, StagedAddress, Stopped,
 };
 use crate::address_store::AddressRegistration;
-use crate::clock::Clock;
+use crate::clock::{Clock, Task};
 use crate::fetching::fetcher::{FetchEvent, Fetcher};
 use crate::js_number::{chain_id_from_js, u64_to_js};
 use crate::js_thread::JsThread;
 use crate::logger::{BoundLogger, Level};
+use futures_util::FutureExt;
 use napi::bindgen_prelude::BigInt;
+use std::panic::AssertUnwindSafe;
 
 /// Items one contractRegister run builds at most; a run ends at the first
 /// block boundary past it.
 const CONTRACT_REGISTER_TARGET_ITEMS: u32 = 5_000;
 
 const UNEXPECTED_ERROR_MESSAGE: &str = "Indexer has failed with an unexpected error";
+
+/// A panic in a step fails the indexer, which JavaScript reports and exits on,
+/// instead of unwinding into the JavaScript thread that polls it.
+fn failing_on_panic(me: Weak<Indexer>, step: Task) -> Task {
+    Box::pin(async move {
+        if let Err(panic) = AssertUnwindSafe(step).catch_unwind().await {
+            let message = panic
+                .downcast_ref::<&str>()
+                .map(|message| (*message).to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_default();
+            if let Some(indexer) = me.upgrade() {
+                indexer.fail(
+                    UNEXPECTED_ERROR_MESSAGE,
+                    Some(format!("A step panicked: {message}")),
+                );
+            }
+        }
+    })
+}
 
 pub(crate) struct RunConfig {
     pub(crate) batch_size: u32,
@@ -214,14 +236,16 @@ impl Indexer {
         } = parts;
         chains.sort_by_key(|chain| chain.id);
         let indexer = Arc::new_cyclic(|me: &Weak<Indexer>| {
-            let (spawning, spawn_clock) = (js_thread.clone(), clock.clone());
+            let (spawning, spawn_clock, spawner) = (js_thread.clone(), clock.clone(), me.clone());
             let (delivering, busy_clock, notified) = (js_thread.clone(), clock.clone(), me.clone());
             let fetcher = Fetcher::new(
                 chains.iter().map(|chain| chain.fetch.clone()).collect(),
                 target_buffer_size,
                 config.exit_after_first_event_block,
                 is_realtime,
-                Box::new(move |task| spawning.spawn(spawn_clock.clone(), task)),
+                Box::new(move |task| {
+                    spawning.spawn(spawn_clock.clone(), failing_on_panic(spawner.clone(), task));
+                }),
                 // Handled as a delivery, after what is already queued for
                 // JavaScript and before the next task runs, as when
                 // JavaScript handled it.
@@ -279,7 +303,10 @@ impl Indexer {
 
     fn launch(self: &Arc<Self>, step: impl Future<Output = ()> + Send + 'static) {
         if !self.run().stopped {
-            self.js_thread.spawn(self.clock.clone(), Box::pin(step));
+            self.js_thread.spawn(
+                self.clock.clone(),
+                failing_on_panic(Arc::downgrade(self), Box::pin(step)),
+            );
         }
     }
 

@@ -293,7 +293,8 @@ impl Fetcher {
                                 started.insert("targetBlock".into(), json!(to_block));
                             }
                             started.insert("targetEvents".into(), json!(query.items_est));
-                            partitions.insert(query.partition_id.clone(), Value::Object(started));
+                            partitions
+                                .insert(query.partition_id.to_string(), Value::Object(started));
                         }
                         chain.logger.log(
                             Level::TRACE,
@@ -385,7 +386,7 @@ impl Fetcher {
                 query
                     .to_block
                     .map(|to_block| u64::try_from(to_block).unwrap_or(0)),
-                &query.partition_id,
+                query.partition_id,
                 &query.addresses,
                 |to_block, retry| {
                     chain.items_query(

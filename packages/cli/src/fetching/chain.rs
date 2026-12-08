@@ -511,7 +511,7 @@ impl ChainFetch {
         ItemsQuery {
             from_block: block_u32(query.from_block),
             to_block: to_block.map(block_u32),
-            partition_id: query.partition_id.clone(),
+            partition_id: query.partition_id.to_string(),
             on_event_registration_indexes: selection
                 .on_event_registrations
                 .iter()

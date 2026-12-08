@@ -105,6 +105,13 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
   // rejection rather than a failure of a call already answered.
   let answerWhenSettled = (promise, ~call, answer) =>
     promise->thenOrCatch(answer, exn => native()->threw(call, exn->message))->ignore
+  let closeStream = () =>
+    switch unsubscribe.contents {
+    | Some(stop) =>
+      unsubscribe := None
+      stop()
+    | None => ()
+    }
   let dispatch = (call: call) =>
     switch call {
     | GetHeight({call}) =>
@@ -169,30 +176,25 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
       | None => native()->threw(call, "The source can't read block hashes")
       }
     | SetStream({enabled: true}) =>
+      closeStream()
       switch source.createHeightSubscription {
       | Some(subscribe) =>
-        unsubscribe :=
-          Some(
-            subscribe(
-              ~clock,
-              ~onHeight=height => native()->pushHeight(height),
-              ~onStatus=status =>
-                switch status {
-                | Live => native()->pushLive
-                | Down({reason, ?detail}) =>
-                  native()->pushDown(reason->Source.downReasonLabel, detail)
-                },
-            ),
-          )
+        switch subscribe(
+          ~clock,
+          ~onHeight=height => native()->pushHeight(height),
+          ~onStatus=status =>
+            switch status {
+            | Live => native()->pushLive
+            | Down({reason, ?detail}) => native()->pushDown(reason->Source.downReasonLabel, detail)
+            },
+        ) {
+        | stop => unsubscribe := Some(stop)
+        | exception exn =>
+          native()->pushDown(Source.TransportError->Source.downReasonLabel, Some(exn->message))
+        }
       | None => ()
       }
-    | SetStream({enabled: false}) =>
-      switch unsubscribe.contents {
-      | Some(stop) =>
-        unsubscribe := None
-        stop()
-      | None => ()
-      }
+    | SetStream({enabled: false}) => closeStream()
     | OnReorg(_) => source.onReorg->Option.forEach(onReorg => onReorg())
     }
   let made = Core.getAddon().jsSource->makeNative(
