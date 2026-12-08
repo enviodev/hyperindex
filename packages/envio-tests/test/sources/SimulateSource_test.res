@@ -61,13 +61,7 @@ let getItems = async (
   ~fromBlock=0,
   ~toBlock=1000,
 ) => {
-  let source = SimulateSource.make(
-    ~items,
-    ~getBlock=_ => None,
-    ~endBlock=1000,
-    ~chainId,
-    ~addressStore=store,
-  )
+  let source = SimulateSource.make(~items, ~getBlock=_ => None, ~endBlock=1000, ~addressStore=store)
   let response = switch (
     await source.getItems(
       ~reorgableFrom=None,

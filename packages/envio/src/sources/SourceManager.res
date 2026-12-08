@@ -67,7 +67,7 @@ external makeNative: (
   nativeTiming,
 ) => native = "make"
 
-type t = {native: native, chainId: ChainId.t}
+type t = native
 
 let make = (
   ~sources: array<Source.t>,
@@ -84,39 +84,42 @@ let make = (
     | None => Core.getAddon().chainSource->ofJs(source->JsSource.make(~clock, ~resolveSelection))
     }
   )
-  {
-    native: Core.getAddon().sourceManager->makeNative(
-      chainSources,
-      logger.output.native,
-      logger.boundFieldsJson,
-      isRealtime,
-      clock.native(),
-      {
-        newBlockStallTimeout: ?timing.newBlockStallTimeout,
-        newBlockStallTimeoutRealtime: ?timing.newBlockStallTimeoutRealtime,
-        stalledPollingInterval: ?timing.stalledPollingInterval,
-        reducedPollingInterval: ?timing.reducedPollingInterval,
-        recoveryTimeout: ?timing.recoveryTimeout,
-        heightRetryInitialMillis: ?(timing.heightRetry->Option.map(retry => retry.initialMillis)),
-        heightRetryBackoffMultiplicative: ?(
-          timing.heightRetry->Option.map(retry => retry.backoffMultiplicative)
-        ),
-        heightRetryMaxMillis: ?(timing.heightRetry->Option.map(retry => retry.maxMillis)),
-        heightPollTimeout: ?timing.heightPollTimeout,
-      },
-    ),
-    chainId: switch sources->Array.get(0) {
-    | Some(source) => source.chainId
-    | None => ChainId.fromInt(0)
+  Core.getAddon().sourceManager->makeNative(
+    chainSources,
+    logger.output.native,
+    logger.boundFieldsJson,
+    isRealtime,
+    clock.native(),
+    {
+      newBlockStallTimeout: ?timing.newBlockStallTimeout,
+      newBlockStallTimeoutRealtime: ?timing.newBlockStallTimeoutRealtime,
+      stalledPollingInterval: ?timing.stalledPollingInterval,
+      reducedPollingInterval: ?timing.reducedPollingInterval,
+      recoveryTimeout: ?timing.recoveryTimeout,
+      heightRetryInitialMillis: ?(timing.heightRetry->Option.map(retry => retry.initialMillis)),
+      heightRetryBackoffMultiplicative: ?(
+        timing.heightRetry->Option.map(retry => retry.backoffMultiplicative)
+      ),
+      heightRetryMaxMillis: ?(timing.heightRetry->Option.map(retry => retry.maxMillis)),
+      heightPollTimeout: ?timing.heightPollTimeout,
     },
-  }
+  )
 }
 
-@send external nativePoweredByHyperSync: native => bool = "poweredByHyperSync"
-@send
-external nativeWaitForNewBlock: (native, int, bool, bool) => promise<int> = "waitForNewBlock"
+@send external poweredByHyperSync: t => bool = "poweredByHyperSync"
 
-type nativeRequestStatSample = {
+// Resolves at the first height above `knownHeight` that any eligible source
+// reports. Never gives up.
+@send
+external waitForNewBlock: (
+  t,
+  ~knownHeight: int,
+  ~isRealtime: bool,
+  ~reducedPolling: bool,
+) => promise<int> = "waitForNewBlock"
+
+// Flattened (source, method) aggregates for envio_source_request_*.
+type requestStatSample = {
   sourceName: string,
   method: string,
   count: int,
@@ -124,114 +127,38 @@ type nativeRequestStatSample = {
   responseBlocks?: int,
   emptyResponseCount: int,
 }
-@send
-external nativeRequestStatSamples: native => array<nativeRequestStatSample> = "requestStatSamples"
-
-type nativeSourceHeightSample = {sourceName: string, height: int}
-@send
-external nativeSourceHeightSamples: native => array<nativeSourceHeightSample> =
-  "sourceHeightSamples"
-
-type nativeStreamDisconnects = {reason: string, count: int}
-type nativeHeightStreamSample = {
-  sourceName: string,
-  connectCount: int,
-  disconnects: array<nativeStreamDisconnects>,
-}
-@send
-external nativeHeightStreamSamples: native => array<nativeHeightStreamSample> =
-  "heightStreamSamples"
-
-@send external nativeIdleSeconds: native => float = "idleSeconds"
-@send external nativeWaitingForNewBlockSeconds: native => float = "waitingForNewBlockSeconds"
-@send external nativeQueryingSeconds: native => float = "queryingSeconds"
-@send external nativeInFlightCount: native => int = "inFlightCount"
-@send external nativeRateLimitTimeMs: native => float = "rateLimitTimeMs"
-@send external nativeRateLimitResetInMs: native => Nullable.t<float> = "rateLimitResetInMs"
-
-let poweredByHyperSync = (sourceManager: t) => sourceManager.native->nativePoweredByHyperSync
-
-// Resolves at the first height above `knownHeight` that any eligible source
-// reports. Never gives up.
-let waitForNewBlock = (sourceManager: t, ~knownHeight, ~isRealtime, ~reducedPolling) =>
-  sourceManager.native->nativeWaitForNewBlock(knownHeight, isRealtime, reducedPolling)
-
-// Flattened (source, method) aggregates for Metrics.renderSourceRequests to
-// inline into the /metrics response.
-type requestStatSample = {
-  sourceName: string,
-  chainId: ChainId.t,
-  method: string,
-  count: int,
-  seconds: float,
-  responseBlocks: option<int>,
-  emptyResponseCount: int,
-}
-
-let getRequestStatSamples = (sourceManager: t): array<requestStatSample> =>
-  sourceManager.native
-  ->nativeRequestStatSamples
-  ->Array.map(({sourceName, method, count, seconds, ?responseBlocks, emptyResponseCount}) => {
-    sourceName,
-    chainId: sourceManager.chainId,
-    method,
-    count,
-    seconds,
-    responseBlocks,
-    emptyResponseCount,
-  })
+@send external requestStatSamples: t => array<requestStatSample> = "requestStatSamples"
 
 // Per-source known heights for envio_source_known_height. Sources with no
 // observed height yet are skipped.
-type sourceHeightSample = {
-  sourceName: string,
-  chainId: ChainId.t,
-  height: int,
-}
-
-let getSourceHeightSamples = (sourceManager: t): array<sourceHeightSample> =>
-  sourceManager.native
-  ->nativeSourceHeightSamples
-  ->Array.map(({sourceName, height}) => {sourceName, chainId: sourceManager.chainId, height})
-
-type streamSample = {connectCount: int, disconnectsByReason: array<(string, int)>}
+type sourceHeightSample = {sourceName: string, height: int}
+@send external sourceHeightSamples: t => array<sourceHeightSample> = "sourceHeightSamples"
 
 // Per-source height subscription health for envio_source_height_stream_*. Every
 // source a wait has asked for a stream is reported, including one whose stream
 // has never come up. A source never asked is skipped.
+type streamDisconnects = {reason: string, count: int}
 type heightStreamSample = {
   sourceName: string,
-  chainId: ChainId.t,
-  stream: streamSample,
+  connectCount: int,
+  disconnects: array<streamDisconnects>,
 }
-
-let getHeightStreamSamples = (sourceManager: t): array<heightStreamSample> =>
-  sourceManager.native
-  ->nativeHeightStreamSamples
-  ->Array.map(({sourceName, connectCount, disconnects}) => {
-    sourceName,
-    chainId: sourceManager.chainId,
-    stream: {
-      connectCount,
-      disconnectsByReason: disconnects->Array.map(({reason, count}) => (reason, count)),
-    },
-  })
+@send external heightStreamSamples: t => array<heightStreamSample> = "heightStreamSamples"
 
 // Each accessor adds the in-progress interval of the current status, so a
 // scrape during a long idle/wait/query isn't stale until the next transition.
-let idleSeconds = (sourceManager: t) => sourceManager.native->nativeIdleSeconds
-let waitingForNewBlockSeconds = (sourceManager: t) =>
-  sourceManager.native->nativeWaitingForNewBlockSeconds
-let queryingSeconds = (sourceManager: t) => sourceManager.native->nativeQueryingSeconds
+@send external idleSeconds: t => float = "idleSeconds"
+@send external waitingForNewBlockSeconds: t => float = "waitingForNewBlockSeconds"
+@send external queryingSeconds: t => float = "queryingSeconds"
 
 // Partition queries currently in flight on this chain's sources.
-let inFlightCount = (sourceManager: t) => sourceManager.native->nativeInFlightCount
+@send external inFlightCount: t => int = "inFlightCount"
 
 // Total time the indexer spent waiting on rate limits, including any
 // currently-in-progress window.
-let getRateLimitTimeMs = (sourceManager: t) => sourceManager.native->nativeRateLimitTimeMs
+@send external rateLimitTimeMs: t => float = "rateLimitTimeMs"
 
 // Milliseconds remaining until the longest active rate-limit window resets, or
 // None if not currently waiting.
-let getRateLimitResetInMs = (sourceManager: t) =>
-  sourceManager.native->nativeRateLimitResetInMs->Nullable.toOption
+@send @return(nullable)
+external rateLimitResetInMs: t => option<float> = "rateLimitResetInMs"

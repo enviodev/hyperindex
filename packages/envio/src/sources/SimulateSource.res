@@ -62,7 +62,6 @@ let make = (
   ~items: array<Internal.item>,
   ~getBlock: int => option<Internal.eventBlock>,
   ~endBlock: int,
-  ~chainId: ChainId.t,
   ~addressStore: AddressStore.t,
   ~ecosystem: Ecosystem.name=Evm,
   // Rows the items read from the buffer rather than carry: SVM transactions,
@@ -74,7 +73,6 @@ let make = (
   {
     name: "SimulateSource",
     sourceFor: Sync,
-    chainId,
     poweredByHyperSync: false,
     pollingInterval: 0,
     getBlockHashes: Some(

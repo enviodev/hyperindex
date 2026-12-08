@@ -3,12 +3,7 @@
 let chainId = 1
 
 let make = (config: ChainSources.config, ~chainBuffer, ~logger) =>
-  ChainSources.fromConfig(
-    config,
-    ~chainId=chainId->ChainId.fromInt,
-    ~chainBuffer,
-    ~logger,
-  )->Array.getUnsafe(0)
+  ChainSources.fromConfig(config, ~chainBuffer, ~logger)->Array.getUnsafe(0)
 
 let hyperSync = (
   ~url,

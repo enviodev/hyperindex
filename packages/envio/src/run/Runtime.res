@@ -273,7 +273,7 @@ let make = (
     chains,
     chainBuffers,
     addressStores,
-    sourceManagers->Array.map(sourceManager => sourceManager.native),
+    sourceManagers,
     logger.output.native,
     clock.native(),
     dispatch,

@@ -484,12 +484,13 @@ let toMetrics = (state: t): Metrics.t => {
   let sourceHeightStreams = []
   state.chainStates->Utils.Dict.forEach(cs => {
     let sourceManager = cs.sourceManager
+    let chainId = cs.chainConfig.id
     sourceManager
-    ->SourceManager.getRequestStatSamples
+    ->SourceManager.requestStatSamples
     ->Array.forEach(s =>
       sourceRequests->Array.push({
         Metrics.source: s.sourceName,
-        chainId: s.chainId,
+        chainId,
         method: s.method,
         count: s.count,
         seconds: s.seconds,
@@ -498,22 +499,22 @@ let toMetrics = (state: t): Metrics.t => {
       })
     )
     sourceManager
-    ->SourceManager.getSourceHeightSamples
+    ->SourceManager.sourceHeightSamples
     ->Array.forEach(s =>
       sourceHeights->Array.push({
         Metrics.source: s.sourceName,
-        chainId: s.chainId,
+        chainId,
         height: s.height,
       })
     )
     sourceManager
-    ->SourceManager.getHeightStreamSamples
+    ->SourceManager.heightStreamSamples
     ->Array.forEach(s =>
       sourceHeightStreams->Array.push({
         Metrics.source: s.sourceName,
-        chainId: s.chainId,
-        connectCount: s.stream.connectCount,
-        disconnectsByReason: s.stream.disconnectsByReason,
+        chainId,
+        connectCount: s.connectCount,
+        disconnectsByReason: s.disconnects->Array.map(({reason, count}) => (reason, count)),
       })
     )
   })
@@ -584,8 +585,8 @@ let toMetrics = (state: t): Metrics.t => {
         reorgCount: chain.reorgCount,
         reorgDetectedBlock: chain.reorgDetectedBlock,
         rollbackTargetBlock: chain.rollbackTargetBlock,
-        rateLimitTimeMs: cs.sourceManager->SourceManager.getRateLimitTimeMs,
-        rateLimitResetInMs: cs.sourceManager->SourceManager.getRateLimitResetInMs,
+        rateLimitTimeMs: cs.sourceManager->SourceManager.rateLimitTimeMs,
+        rateLimitResetInMs: cs.sourceManager->SourceManager.rateLimitResetInMs,
       }
     }),
     handlers: state.handlerStatBySeries

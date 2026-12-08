@@ -82,10 +82,9 @@ external makeAddonSources: (
   array<string>,
 ) => array<addonSource> = "makeChainSources"
 
-let fromAddonSource = (addonSource: addonSource, ~chainId): Source.t => {
+let fromAddonSource = (addonSource: addonSource): Source.t => {
   name: addonSource.name,
   sourceFor: addonSource.sourceFor,
-  chainId,
   poweredByHyperSync: addonSource.poweredByHyperSync,
   pollingInterval: addonSource.pollingInterval,
   getHeight: async () =>
@@ -140,15 +139,12 @@ let fromAddonSource = (addonSource: addonSource, ~chainId): Source.t => {
   native: addonSource->(Utils.magic: addonSource => Source.native),
 }
 
-let fromConfig = (
-  config: config,
-  ~chainId,
-  ~chainBuffer: BufferPage.buffer,
-  ~logger: Logger.t,
-): array<Source.t> =>
+let fromConfig = (config: config, ~chainBuffer: BufferPage.buffer, ~logger: Logger.t): array<
+  Source.t,
+> =>
   Core.getAddon().source
   ->makeAddonSources(config, chainBuffer, logger.output.native, logger.boundFieldsJson)
-  ->Array.map(addonSource => addonSource->fromAddonSource(~chainId))
+  ->Array.map(fromAddonSource)
 
 let make = (
   ~chainConfig: Config.chain,
@@ -168,7 +164,6 @@ let make = (
         maxAddressesPerRequest,
         userAgent,
       },
-      ~chainId,
       ~chainBuffer,
       ~logger,
     )
@@ -192,7 +187,6 @@ let make = (
         ~items,
         ~getBlock,
         ~endBlock,
-        ~chainId,
         ~addressStore,
         ~ecosystem=chainConfig.ecosystem,
         ~page,

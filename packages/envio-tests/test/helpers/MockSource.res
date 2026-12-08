@@ -1298,7 +1298,6 @@ let make = (
         name: "MockSource",
         sourceFor,
         poweredByHyperSync: false,
-        chainId,
         pollingInterval,
         getBlockHashes: methods->Array.includes(#getBlockHashes)
           ? Some(

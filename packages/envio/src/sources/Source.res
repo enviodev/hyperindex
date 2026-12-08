@@ -120,7 +120,6 @@ type heightSubscriptionStatus = Live | Down({reason: heightSubscriptionDownReaso
 type t = {
   name: string,
   sourceFor: sourceFor,
-  chainId: ChainId.t,
   poweredByHyperSync: bool,
   /* Frequency (in ms) used when polling for new events on this network. */
   pollingInterval: int,
