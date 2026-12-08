@@ -184,11 +184,12 @@ let cutText = (text, ~limit) =>
     text
   }
 
-// The thrown value as a user reads it: the error's name and message, and its
-// stack frames without the first line, which repeats them.
+// The thrown value as a user reads it: the message, after the error's name only
+// when that says more than "Error" (TypeError, ContractFunctionRevertedError),
+// and the stack frames without the first line, which repeats them.
 let describeError: exn => (string, option<string>) = %raw(`(error) => {
   if (error instanceof Error) {
-    const text = error.name + ": " + error.message;
+    const text = error.name === "Error" ? error.message : error.name + ": " + error.message;
     const lines = typeof error.stack === "string" ? error.stack.split("\n") : [];
     const firstFrame = lines.findIndex((line) => /^\s+at /.test(line));
     const frames = firstFrame === -1 ? "" : lines.slice(firstFrame).join("\n");

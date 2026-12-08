@@ -13,6 +13,36 @@ export const chainLabel = createEffect(
   async ({ input, context }) => `${input}@${context.chain.id}`,
 );
 
+// The same scope stated explicitly, as an effect with `mode` must.
+export const chainLabelRead = createEffect(
+  {
+    name: "chainLabelRead",
+    mode: "readWithSpeculativeInput",
+    input: S.string,
+    output: S.string,
+    rateLimit: false,
+    crossChain: false,
+    timeout: { seconds: 30 },
+    retry: {
+      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
+  },
+  async ({ input, context }) => `${input}@${context.chain.id}`,
+);
+
+// Without `mode`, opted back into a single cache shared by every chain.
+export const sharedLegacy = createEffect(
+  {
+    name: "sharedLegacy",
+    input: S.string,
+    output: S.string,
+    rateLimit: false,
+    crossChain: true,
+  },
+  async ({ input }) => input.toUpperCase(),
+);
+
 // Explicitly opted back into a single cache shared by every chain, so
 // `context.chain` is unavailable here.
 export const shared = createEffect(
@@ -48,8 +78,12 @@ indexer.onEvent(
     });
 
     context.Label.set({
-      id: await context.effect(chainLabel, "counter"),
-      value: await context.effect(shared, "counter"),
+      id: await context.effect(chainLabel, "legacy"),
+      value: await context.effect(sharedLegacy, "legacy"),
+    });
+    context.Label.set({
+      id: await context.effect(chainLabelRead, "read"),
+      value: await context.effect(shared, "read"),
     });
   },
 );

@@ -126,7 +126,9 @@ let rec callEffect = (
       if exn->PreloadAbort.is {
         params->callEffect(~run, ~caller, effect, input)
       } else {
-        Promise.reject(exn)
+        // `Promise.catch` hands over a JavaScript error wrapped; the handler
+        // must get the effect's own error.
+        Promise.reject(exn->Utils.prettifyExn)
       }
     )
   }

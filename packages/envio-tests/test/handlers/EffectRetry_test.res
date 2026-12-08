@@ -8,7 +8,7 @@ open Vitest
 let handlers = `
 import { indexer, createEffect, S } from "envio";
 
-type Step = "throw" | "return" | "hang" | "noCacheThrow" | "noCacheReturn" | "throwLarge";
+type Step = "throw" | "throwTypeError" | "return" | "hang" | "noCacheThrow" | "noCacheReturn" | "throwLarge";
 type Caught = { block: number; name: string; message: string; stack: string | undefined; sameAsFirst: boolean };
 type State = {
   effect: string;
@@ -28,6 +28,8 @@ const run = (name: string, input: string, context: { cache: boolean }): Promise<
   switch (step) {
     case "throw":
       return Promise.reject(new Error(name + " failed"));
+    case "throwTypeError":
+      return Promise.reject(new TypeError(name + " failed"));
     case "noCacheThrow":
       context.cache = false;
       return Promise.reject(new Error(name + " failed"));
@@ -286,25 +288,33 @@ let effectLogLines = (indexer: IndexerRunner.t) =>
 let metricValues = async (indexer: IndexerRunner.t, name) =>
   (await indexer.metric(name))->Array.map(({value, labels}) => (labels->Dict.get("effect"), value))
 
+// A case that applies to both runs for an effect in read mode and for one
+// without `mode`.
+let modes = [("read", "outerRead"), ("legacy", "outerLegacy")]
+
+let abortMessage = "Not a real error. Envio aborted this handler's preload run, and the handler still runs normally afterwards. Do not rely on catching this: `context` no longer works in the aborted run."
+
 describe("context.cache", () => {
   // Pins today's behaviour: a failed call's context.cache does not carry over.
-  scenario->Scenario.it(
-    "of a failed preload attempt does not reach the call that returns",
-    ~sources=[{chain: 1}],
-    async (~t, ~indexer, ~source) => {
-      start(~effect="legacy", ["noCacheThrow", "return"])
-      await deliver(source(1), ~blocks=[5])
-      await indexer.getBatchWritePromise()
-      t.expect((
-        readState().executions,
-        (await indexer.query("Result"): array<result>),
-        await cacheRows(indexer, "legacy"),
-      )).toEqual((
-        ["legacy:in-5", "legacy:in-5"],
-        [{id: "5", value: "legacy(in-5)"}],
-        [{"id": `"in-5"`, "output": JSON.Encode.string("legacy(in-5)")}],
-      ))
-    },
+  modes->Array.forEach(((effect, _)) =>
+    scenario->Scenario.it(
+      `(${effect}) of a failed preload attempt does not reach the call that returns`,
+      ~sources=[{chain: 1}],
+      async (~t, ~indexer, ~source) => {
+        start(~effect, ["noCacheThrow", "return"])
+        await deliver(source(1), ~blocks=[5])
+        await indexer.getBatchWritePromise()
+        t.expect((
+          readState().executions,
+          (await indexer.query("Result"): array<result>),
+          await cacheRows(indexer, effect),
+        )).toEqual((
+          [`${effect}:in-5`, `${effect}:in-5`],
+          [{id: "5", value: `${effect}(in-5)`}],
+          [{"id": `"in-5"`, "output": JSON.Encode.string(`${effect}(in-5)`)}],
+        ))
+      },
+    )
   )
 
   scenario->Scenario.it(
@@ -323,9 +333,6 @@ describe("context.cache", () => {
   )
 })
 
-// Every case below runs for an effect in read mode and for one without `mode`.
-let modes = [("read", "outerRead"), ("legacy", "outerLegacy")]
-
 describe("A read that fails in the preload pass", () => {
   modes->Array.forEach(((effect, outer)) => {
     scenario->Scenario.it(
@@ -335,11 +342,11 @@ describe("A read that fails in the preload pass", () => {
         start(~effect, ~handler="catch", ["throw"])
         await deliver(source(1), ~blocks=[5])
         await indexer.getBatchWritePromise()
-        let stack = "EnvioPreloadAbort: Not a real error. Envio aborted this handler's preload run, and the handler still runs normally afterwards. Do not rely on catching this: `context` no longer works in the aborted run."
+        let stack = `EnvioPreloadAbort: ${abortMessage}`
         let caught: caught = {
           block: 5,
           name: "EnvioPreloadAbort",
-          message: "Not a real error. Envio aborted this handler's preload run, and the handler still runs normally afterwards. Do not rely on catching this: `context` no longer works in the aborted run.",
+          message: abortMessage,
           stack: Some(stack),
           sameAsFirst: true,
         }
@@ -536,7 +543,7 @@ describe("A read in the handler's run", () => {
         [{"id": `"in-5"`, "output": JSON.Encode.string("read(in-5)")}],
         [
           Some(
-            JSON.Encode.string(`Error: Effect "read" did not finish within its timeout of 30 seconds.`),
+            JSON.Encode.string(`Effect "read" did not finish within its timeout of 30 seconds.`),
           ),
         ],
         [(Some("read"), "1")],
@@ -580,6 +587,63 @@ describe("A read in the handler's run", () => {
   })
 })
 
+describe("An effect without mode in the handler's run", () => {
+  scenario->Scenario.it(
+    "is not retried: the handler gets its error, and nothing is logged",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~effect="legacy", ~handler="catch", ["throw", "throw"])
+      await deliver(source(1), ~blocks=[5])
+      await indexer.getBatchWritePromise()
+      let state = readState()
+      t.expect((
+        state.caught->Array.map(c => (c.name, c.message)),
+        state.executions,
+        (await indexer.query("Result"): array<result>),
+        indexer->effectLogLines,
+        await metricValues(indexer, "envio_effect_retry_total"),
+      )).toEqual((
+        [
+          ("EnvioPreloadAbort", abortMessage),
+          ("EnvioPreloadAbort", abortMessage),
+          ("Error", "legacy failed"),
+        ],
+        // Preload, then the handler's run: one attempt each, and the accesses
+        // after the catch work in the handler's run.
+        ["legacy:in-5", "legacy:in-5", "legacy:in-5-again", "legacy:other"],
+        [{id: "5-again", value: "legacy(in-5-again)"}],
+        [],
+        [(Some("legacy"), "0")],
+      ))
+    },
+  )
+
+  scenario->Scenario.it(
+    "has no timeout: an attempt runs until it settles",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~effect="legacy", ["throw", "hang"])
+      await deliver(source(1), ~blocks=[5])
+      await indexer.advanceTime(120000)
+      let executionsWhileHanging = readState().executions
+      let resultWhileHanging: array<result> = await indexer.query("Result")
+      resolveHung("late")
+      await indexer.getBatchWritePromise()
+      t.expect((
+        executionsWhileHanging,
+        resultWhileHanging,
+        (await indexer.query("Result"): array<result>),
+        await metricValues(indexer, "envio_effect_timeout_total"),
+      )).toEqual((
+        ["legacy:in-5", "legacy:in-5"],
+        [],
+        [{id: "5", value: "late"}],
+        [(Some("legacy"), "0")],
+      ))
+    },
+  )
+})
+
 describe("The failure warning", () => {
   let handlerFields = Dict.fromArray([
     ("chainId", JSON.Encode.int(1)),
@@ -615,7 +679,7 @@ describe("The failure warning", () => {
           ("msg", JSON.Encode.string(message)),
           ("effect", JSON.Encode.string("slowRetry")),
           ("input", JSON.Encode.string(`"in-5"`)),
-          ("error", JSON.Encode.string("Error: slowRetry failed")),
+          ("error", JSON.Encode.string("slowRetry failed")),
           ("attempt", JSON.Encode.int(attempt)),
           ("failingForSeconds", JSON.Encode.int(failingForSeconds)),
           ("retryInMillis", JSON.Encode.int(retryInMillis)),
@@ -671,11 +735,25 @@ describe("The failure warning", () => {
     ).toEqual([
       (
         `"${"i"->String.repeat(999)}… (4002 more characters)`,
-        `Error: ${"m"->String.repeat(1993)}… (3007 more characters)`,
+        `${"m"->String.repeat(2000)}… (3000 more characters)`,
         `    at ${"s"->String.repeat(3993)}… (6007 more characters)`,
       ),
     ])
   })
+
+  scenario->Scenario.it(
+    "names the error only when it says more than Error",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~effect="read", ["throw", "throwTypeError", "return"])
+      await deliver(source(1), ~blocks=[5])
+      await indexer.advanceTime(1000)
+      await indexer.getBatchWritePromise()
+      t.expect(indexer->effectLogLines->Array.map(line => line->Dict.get("error"))).toEqual([
+        Some(JSON.Encode.string("TypeError: read failed")),
+      ])
+    },
+  )
 
   scenario->Scenario.it("has no stack for a timeout", ~sources=[{chain: 1}], async (
     ~t,
@@ -711,29 +789,30 @@ describe("Effects without mode", () => {
   })
 })
 
-// The two ways "Returning a failure" shows, written as a user would.
-let failureShapes = Scenario.make(
-  ~configYaml,
-  ~schema,
-  ~handlers=`
+// The two ways "Returning a failure" shows, written as a user would, for
+// effects in read mode and without `mode`.
+let readOptions = `mode: "readWithSpeculativeInput",
+    timeout: { seconds: 30 },
+    retry: {
+      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },`
+let failureShapes = modeOptions =>
+  Scenario.make(
+    ~configYaml,
+    ~schema,
+    ~handlers=`
 import { indexer, createEffect, S } from "envio";
-
-const policy = {
-  backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
-  giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
-} as const;
 
 const symbolOf = createEffect(
   {
     name: "symbolOf",
-    mode: "readWithSpeculativeInput",
+    ${modeOptions}
     crossChain: false,
     input: S.string,
     output: S.nullable(S.string),
     cache: true,
     rateLimit: false,
-    timeout: { seconds: 30 },
-    retry: policy,
   },
   async ({ input, context }) => {
     if (input === "notAToken") {
@@ -748,7 +827,7 @@ const symbolOf = createEffect(
 const metadataOf = createEffect(
   {
     name: "metadataOf",
-    mode: "readWithSpeculativeInput",
+    ${modeOptions}
     crossChain: false,
     input: S.string,
     output: S.union([
@@ -757,8 +836,6 @@ const metadataOf = createEffect(
     ]),
     cache: true,
     rateLimit: false,
-    timeout: { seconds: 30 },
-    retry: policy,
   },
   async ({ input, context }) => {
     if (input === "notAToken") {
@@ -778,62 +855,70 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
   }
 });
 `,
-)
+  )
 
 describe("A returned failure", () => {
-  failureShapes->Scenario.it(
-    "reaches the handler, and is cached unless context.cache was set to false",
-    ~sources=[{chain: 1}],
-    async (~t, ~indexer, ~source) => {
-      await deliver(source(1), ~blocks=[5])
-      await indexer.getBatchWritePromise()
-      let sorted = rows =>
-        rows->Array.toSorted(
-          (a: {"id": string, "output": JSON.t}, b) => String.compare(a["id"], b["id"]),
-        )
-      t.expect((
-        (await indexer.query("Result"): array<result>)->Array.toSorted(
-          (a, b) => String.compare(a.id, b.id),
-        ),
-        (
-          await indexer.queryEffectCache(byName("symbolOf"), ~scope=Chain(1->ChainId.fromInt))
-        )->sorted,
-        (
-          await indexer.queryEffectCache(byName("metadataOf"), ~scope=Chain(1->ChainId.fromInt))
-        )->sorted,
-        indexer.infoAndAboveLogs()->Array.filter(({msg}) => msg->String.startsWith("Deprecated")),
-      )).toEqual((
-        [
-          {id: "5-burned", value: "none TKN"},
-          {id: "5-notAToken", value: "none not an ERC-20 contract"},
-          {id: "5-token", value: "TKN TKN"},
-        ],
-        [
-          {"id": `"burned"`, "output": JSON.Encode.null},
-          {"id": `"token"`, "output": JSON.Encode.string("TKN")},
-        ],
-        [
-          {
-            "id": `"burned"`,
-            "output": JSON.Encode.object(
-              Dict.fromArray([
-                ("status", JSON.Encode.string("ok")),
-                ("symbol", JSON.Encode.string("TKN")),
-              ]),
-            ),
-          },
-          {
-            "id": `"token"`,
-            "output": JSON.Encode.object(
-              Dict.fromArray([
-                ("status", JSON.Encode.string("ok")),
-                ("symbol", JSON.Encode.string("TKN")),
-              ]),
-            ),
-          },
-        ],
-        [],
-      ))
-    },
+  [("read", readOptions, 0), ("legacy", "", 1)]->Array.forEach(((
+    effect,
+    modeOptions,
+    deprecationWarnings,
+  )) =>
+    failureShapes(modeOptions)->Scenario.it(
+      `(${effect}) reaches the handler, and is cached unless context.cache was set to false`,
+      ~sources=[{chain: 1}],
+      async (~t, ~indexer, ~source) => {
+        await deliver(source(1), ~blocks=[5])
+        await indexer.getBatchWritePromise()
+        let sorted = rows =>
+          rows->Array.toSorted(
+            (a: {"id": string, "output": JSON.t}, b) => String.compare(a["id"], b["id"]),
+          )
+        t.expect((
+          (await indexer.query("Result"): array<result>)->Array.toSorted(
+            (a, b) => String.compare(a.id, b.id),
+          ),
+          (
+            await indexer.queryEffectCache(byName("symbolOf"), ~scope=Chain(1->ChainId.fromInt))
+          )->sorted,
+          (
+            await indexer.queryEffectCache(byName("metadataOf"), ~scope=Chain(1->ChainId.fromInt))
+          )->sorted,
+          indexer.infoAndAboveLogs()
+          ->Array.filter(({msg}) => msg->String.startsWith("Deprecated"))
+          ->Array.length,
+        )).toEqual((
+          [
+            {id: "5-burned", value: "none TKN"},
+            {id: "5-notAToken", value: "none not an ERC-20 contract"},
+            {id: "5-token", value: "TKN TKN"},
+          ],
+          [
+            {"id": `"burned"`, "output": JSON.Encode.null},
+            {"id": `"token"`, "output": JSON.Encode.string("TKN")},
+          ],
+          [
+            {
+              "id": `"burned"`,
+              "output": JSON.Encode.object(
+                Dict.fromArray([
+                  ("status", JSON.Encode.string("ok")),
+                  ("symbol", JSON.Encode.string("TKN")),
+                ]),
+              ),
+            },
+            {
+              "id": `"token"`,
+              "output": JSON.Encode.object(
+                Dict.fromArray([
+                  ("status", JSON.Encode.string("ok")),
+                  ("symbol", JSON.Encode.string("TKN")),
+                ]),
+              ),
+            },
+          ],
+          deprecationWarnings,
+        ))
+      },
+    )
   )
 })
