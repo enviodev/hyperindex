@@ -715,9 +715,6 @@ external castUnsafeEventItem: item => eventItem = "%identity"
 external itemBlockHolder: item => blockHolder = "%identity"
 @set external setItemTransaction: (item, eventTransaction) => unit = "transaction"
 
-@get
-external getItemBlockNumber: item => int = "blockNumber"
-
 let getItemChainId = item =>
   switch item {
   | Event({chainId})

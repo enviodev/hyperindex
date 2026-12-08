@@ -128,23 +128,6 @@ external buildHandlerItems: (
   ~targetItems: int,
 ) => promise<builtItems> = "buildHandlerItems"
 
-// Removes block rows, hashes included.
-@send
-external removeBlocksInBlockRange: (t, ~fromBlock: int, ~toBlock: int) => unit =
-  "removeBlocksInBlockRange"
-
-// Rows and block handler runs of blocks `[fromBlock, toBlock]`: what a build
-// of the range produces at most.
-@send
-external countItemsInBlockRange: (t, ~fromBlock: int, ~toBlock: int) => int =
-  "countItemsInBlockRange"
-
-// The block of the row `rowOffset` rows past the first one at or above
-// `fromBlock`.
-@send
-external getBlockNumberOfRowAt: (t, ~fromBlock: int, ~rowOffset: int) => Null.t<int> =
-  "getBlockNumberOfRowAt"
-
 // Every stored event row.
 @send external rowCount: t => int = "rowCount"
 
@@ -156,19 +139,6 @@ type hashedBlocks = {blockNumbers: array<int>, hashes: array<string>}
 // Every stored hash of blocks `[fromBlock, belowBlock)`, ascending.
 @send
 external getBlockHashes: (t, ~fromBlock: int, ~belowBlock: int) => hashedBlocks = "getBlockHashes"
-
-// The highest of `blockNumbers`, taken ascending, up to which the page's
-// hashes all match the stored ones.
-@send
-external findLatestBlockWithMatchingHash: (t, Page.t, array<int>) => Null.t<int> =
-  "findLatestBlockWithMatchingHash"
-
-// The time of a stored block. With `allowSkippedSlot` an SVM slot that
-// produced no block reads the last slot below it that did: what chain time is
-// at a skipped slot. Only set it where the query covered every slot in its
-// range.
-@send
-external getBlockTimestamp: (t, int, ~allowSkippedSlot: bool) => Null.t<int> = "getBlockTimestamp"
 
 @send external lendRowsRaw: (Core.chainBufferCtor, int) => array<ArrayBuffer.t> = "lendRows"
 @send

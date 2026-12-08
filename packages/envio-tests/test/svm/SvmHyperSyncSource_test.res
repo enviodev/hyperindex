@@ -310,15 +310,19 @@ describe("SvmHyperSyncSource reorgable range (live)", () => {
       let reg = makeReg()
       let source = makeSource(~onEventRegistrations=[reg])
       let slots = [slot + 1, slot + 2, slot + 3]
-      let missingHashes = async reorgableFrom =>
-        (
-          await source->fetch(~reg, ~fromBlock=slot + 1, ~toBlock=slot + 3, ~reorgableFrom)
-        ).page->BufferPage.missingHashes(slots)
+      let hashedSlots = async reorgableFrom => {
+        let {page} = await source->fetch(
+          ~reg,
+          ~fromBlock=slot + 1,
+          ~toBlock=slot + 3,
+          ~reorgableFrom,
+        )
+        let buffer = TestChainBuffer.decodedBuffer(~onEventRegistrations=[], ~ecosystem=Svm)
+        let _ = buffer->ChainBuffer.mergePage(page, ~reorgThreshold=0, ~reportOnly=true)
+        (buffer->ChainBuffer.getBlockHashes(~fromBlock=slot + 1, ~belowBlock=slot + 4)).blockNumbers
+      }
 
-      t.expect((await missingHashes(None), await missingHashes(Some(slot + 1)))).toEqual((
-        slots,
-        [],
-      ))
+      t.expect((await hashedSlots(None), await hashedSlots(Some(slot + 1)))).toEqual(([], slots))
     },
   )
 })

@@ -1681,6 +1681,151 @@ mod tests {
         );
     }
 
+    fn hash_of(block_number: u64) -> String {
+        format!("0x{block_number:064x}")
+    }
+
+    fn items_query(from_block: i64, to_block: i64, reorgable_from: Option<i64>) -> ItemsQuery {
+        ItemsQuery {
+            from_block,
+            to_block: Some(to_block),
+            on_event_registration_indexes: vec![0],
+            on_block_registration_indexes: vec![],
+            on_transaction_registration_indexes: vec![],
+            client_filtered_contracts: None,
+            reorgable_from,
+        }
+    }
+
+    // The block the chain has processed up to usually carries no log of its
+    // own, and its time is what measures how far behind chain time the
+    // indexer is.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn keeps_the_timestamp_of_a_block_no_log_came_from() {
+        let (server, client, buffer, store) = served_client();
+        server
+            .push_response(
+                serde_json::json!({
+                    "nextBlock": 13,
+                    "blocks": [
+                        {"number": 10, "timestamp": 1_700_000_000, "hash": hash_of(10)},
+                        {"number": 12, "timestamp": 1_700_000_024, "hash": hash_of(12)},
+                    ],
+                    "transactions": [{
+                        "block_number": 10,
+                        "transaction_index": 3,
+                        "hash": hash_of(3),
+                        "from": SENDER,
+                        "status": 1,
+                    }],
+                    "logs": [{
+                        "block_number": 10,
+                        "log_index": 7,
+                        "transaction_index": 3,
+                        "address": TOKEN,
+                        "data": "0x",
+                        "topic0": format!("0x{}", "ab".repeat(32)),
+                        "topic1": format!("0x{:0>64}", &SENDER[2..]),
+                        "topic2": format!("0x{:0>64}", &TOKEN[2..]),
+                    }],
+                })
+                .to_string(),
+            )
+            .unwrap();
+        let (_response, page) = client
+            .get_items(
+                items_query(10, 12, Some(10)),
+                &crate::address_store::test_support::set_of(&store, &["Token"]),
+                &buffer,
+            )
+            .await
+            .unwrap();
+        buffer.merge_page(&page, 0, true);
+        assert_eq!(
+            [
+                buffer.get_block_timestamp(10, false),
+                buffer.get_block_timestamp(12, false)
+            ],
+            [Some(1_700_000_000), Some(1_700_000_024)]
+        );
+    }
+
+    // The guard's head block and the parent of the range's first block are
+    // reorg-detection inputs, so they come back hashed alongside the range.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn keeps_the_rollback_guards_blocks_in_the_page() {
+        let (server, client, buffer, store) = served_client();
+        server
+            .push_response(
+                serde_json::json!({
+                    "nextBlock": 12,
+                    "blocks": [
+                        {"number": 10, "timestamp": 1_700_000_000, "hash": hash_of(10)},
+                        {"number": 11, "timestamp": 1_700_000_012, "hash": hash_of(11)},
+                    ],
+                    "rollbackGuard": {
+                        "blockNumber": 20,
+                        "timestamp": 1_700_000_100,
+                        "hash": hash_of(20),
+                        "firstBlockNumber": 10,
+                        "firstParentHash": hash_of(9),
+                    },
+                })
+                .to_string(),
+            )
+            .unwrap();
+        let (_response, page) = client
+            .get_items(
+                items_query(10, 11, None),
+                &crate::address_store::test_support::set_of(&store, &["Token"]),
+                &buffer,
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.missing_hashes(vec![9, 10, 20, 21]), vec![21]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn paginates_the_block_hash_query() {
+        let (server, client, _buffer, _store) = served_client();
+        server
+            .push_response(
+                serde_json::json!({
+                    "nextBlock": 11,
+                    "blocks": [{"number": 10, "hash": hash_of(10)}],
+                })
+                .to_string(),
+            )
+            .unwrap();
+        server
+            .push_response(
+                serde_json::json!({
+                    "nextBlock": 13,
+                    "blocks": [
+                        {"number": 10, "hash": hash_of(10)},
+                        {"number": 11, "hash": hash_of(11)},
+                        {"number": 12, "hash": hash_of(12)},
+                    ],
+                })
+                .to_string(),
+            )
+            .unwrap();
+        let (result, _stats) = client.get_block_hashes(&[10, 12]).await;
+        let query = serde_json::json!({
+            "from_block": 10,
+            "to_block": 13,
+            "include_all_blocks": true,
+            "field_selection": {"block": ["hash", "number"]},
+        });
+        assert_eq!(
+            (
+                sent_queries(&server),
+                result.unwrap().missing_hashes(vec![10, 11, 12, 13])
+            ),
+            (vec![query.clone(), query], vec![13])
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_blocks_only_query_requests_only_the_handler_blocks_the_buffer_lacks() {
         assert_eq!(

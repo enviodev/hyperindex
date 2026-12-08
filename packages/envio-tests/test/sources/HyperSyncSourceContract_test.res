@@ -104,13 +104,6 @@ let joinedItems = async (page: BufferPage.t, ~shouldChecksum=false) =>
     ~shouldChecksum,
   )
 
-// A buffer holding only the page, for reading back the blocks it carried.
-let bufferOf = (page: BufferPage.t) => {
-  let buffer = TestChainBuffer.decodedBuffer(~onEventRegistrations=[])
-  let _ = buffer->ChainBuffer.mergePage(page, ~reorgThreshold=0, ~reportOnly=true)
-  buffer
-}
-
 let makeSource = (~url, ~lowercaseAddresses=true) => {
   let addressStore = makeAddressStore()
   let source = TestSources.hyperSync(
@@ -149,8 +142,8 @@ let fetch = (
     ~retry=0,
   )
 
-let fetchPage = async (source, ~addressSet, ~fromBlock=?, ~toBlock=?, ~reorgableFrom=?) =>
-  switch (await source->fetch(~addressSet, ~fromBlock?, ~toBlock?, ~reorgableFrom?)).result {
+let fetchPage = async (source, ~addressSet, ~fromBlock=?, ~toBlock=?) =>
+  switch (await source->fetch(~addressSet, ~fromBlock?, ~toBlock?)).result {
   | Ok(itemsPage) => itemsPage
   | Error(failure) => JsError.throwWithMessage(failure->Source.failureMessage)
   }
@@ -374,50 +367,6 @@ describe("HyperSync source contract", () => {
     ])
   })
 
-  // The whole point of asking for every block: the one the chain has processed
-  // up to usually carries no log of its own, and its timestamp is what measures
-  // how far behind chain time the indexer is.
-  Async.it("keeps the timestamp of a block no log came from", async t => {
-    let timestamps = await MockHyperSyncServer.withServer(
-      ~height=100,
-      async server => {
-        server->MockHyperSyncServer.pushResponse({
-          ...page,
-          blocks: page.blocks
-          ->Option.getOr([])
-          ->Array.concat([
-            JSON.parseOrThrow(
-              `{"number":12,"timestamp":1700000024,"hash":"${blockHash(
-                  12,
-                )}","parent_hash":"${blockHash(
-                  11,
-                )}","miner":"${minerAddress}","state_root":"${stateRoot}"}`,
-            ),
-          ]),
-        })
-        let (source, addressSet) = makeSource(~url=server->MockHyperSyncServer.url)
-        let {page} = await source->fetchPage(
-          ~addressSet,
-          ~toBlock=Some(12),
-          ~reorgableFrom=Some(10),
-        )
-        // Merging moves the page's rows, so it merges once.
-        let buffer = page->bufferOf
-        [10, 12]->Array.map(
-          blockNumber =>
-            buffer
-            ->ChainBuffer.getBlockTimestamp(blockNumber, ~allowSkippedSlot=false)
-            ->Null.toOption,
-        )
-      },
-    )
-
-    t.expect(
-      timestamps,
-      ~message="block 12 has no log, but the header the query asked for still carries its time",
-    ).toEqual([Some(1700000000), Some(1700000024)])
-  })
-
   Async.it("reads the height off the server", async t => {
     let height = await MockHyperSyncServer.withServer(
       ~height=42,
@@ -427,29 +376,6 @@ describe("HyperSync source contract", () => {
       },
     )
     t.expect(height).toEqual(Ok(42))
-  })
-
-  Async.it("keeps the rollback guard's blocks in the page store", async t => {
-    let missingHashes = await MockHyperSyncServer.withServer(
-      ~height=100,
-      async server => {
-        let (source, addressSet) = makeSource(~url=server->MockHyperSyncServer.url)
-        server->MockHyperSyncServer.pushResponse({
-          ...page,
-          rollbackGuard: JSON.parseOrThrow(
-            `{"blockNumber":20,"timestamp":1700000100,"hash":"${blockHash(
-                20,
-              )}","firstBlockNumber":10,"firstParentHash":"${blockHash(9)}"}`,
-          ),
-        })
-        let {page} = await source->fetchPage(~addressSet)
-        // The guard's head block and the parent of the range's first block are
-        // reorg-detection inputs, so they come back hashed alongside the range.
-        page->BufferPage.missingHashes([9, 10, 20, 21])
-      },
-    )
-
-    t.expect(missingHashes).toEqual([21])
   })
 
   Async.it("counts the blocks the server returned, before any routing drops them", async t => {
@@ -666,43 +592,10 @@ describe("HyperSync source responses", () => {
     })
   })
 
-  // Reorg rollback is the only caller of this path, and it went through a
-  // detached napi method reference until this test called it.
-  Async.it("paginates the block-hash query", async t => {
-    let queries = await MockHyperSyncServer.withServer(
-      ~height=100,
-      async server => {
-        let (source, _) = makeSource(~url=server->MockHyperSyncServer.url)
-        server->MockHyperSyncServer.pushResponse({
-          blocks: [JSON.parseOrThrow(`{"number":10,"hash":"${blockHash(10)}"}`)],
-          nextBlock: 11,
-        })
-        server->MockHyperSyncServer.pushResponse({
-          blocks: [
-            JSON.parseOrThrow(`{"number":10,"hash":"${blockHash(10)}"}`),
-            JSON.parseOrThrow(`{"number":11,"hash":"${blockHash(11)}"}`),
-            JSON.parseOrThrow(`{"number":12,"hash":"${blockHash(12)}"}`),
-          ],
-          nextBlock: 13,
-        })
-        let getBlockHashes =
-          source.getBlockHashes->Option.getOrThrow(~message="HyperSync must read block hashes")
-        let {result} = await getBlockHashes([10, 12])
-        let missing = result->Result.map(store => store->BufferPage.missingHashes([10, 11, 12, 13]))
-        (server->MockHyperSyncServer.takeQueries, missing)
-      },
-    )
-    t.expect(queries).toEqual((
-      [
-        JSON.parseOrThrow(`{"from_block":10,"to_block":13,"include_all_blocks":true,"field_selection":{"block":["hash","number"]}}`),
-        JSON.parseOrThrow(`{"from_block":10,"to_block":13,"include_all_blocks":true,"field_selection":{"block":["hash","number"]}}`),
-      ],
-      Ok([13]),
-    ))
-  })
-
   // A block-hash request that failed still made its request, which the
-  // outcome reports alongside the failure.
+  // outcome reports alongside the failure. Reorg rollback is the only caller
+  // of this path, and it went through a detached napi method reference until
+  // a test called it.
   Async.it("reports a block-hash request behind the head with the request it made", async t => {
     let reported = await MockHyperSyncServer.withServer(
       ~height=100,
@@ -713,10 +606,7 @@ describe("HyperSync source responses", () => {
         let getBlockHashes =
           source.getBlockHashes->Option.getOrThrow(~message="HyperSync must read block hashes")
         let {result, requestStats} = await getBlockHashes([10])
-        (
-          requestStats->Array.map(stat => stat.method),
-          result->Result.map(store => store->BufferPage.missingHashes([10])),
-        )
+        (requestStats->Array.map(stat => stat.method), result->Result.map(_ => ()))
       },
     )
     t.expect(reported).toEqual((["getBlockHashes"], Error(Source.BehindHead({blockNumber: 10}))))

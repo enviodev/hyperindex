@@ -398,7 +398,12 @@ describe("A block handler selecting fields, fetched from HyperSync", () => {
     t.expect((
       queries,
       page.latestFetchedBlockNumber,
-      items->Array.map(Internal.getItemBlockNumber),
+      items->Array.map(
+        item =>
+          switch item {
+          | Event({blockNumber}) | Block({blockNumber}) | Transaction({blockNumber}) => blockNumber
+          },
+      ),
     )).toEqual((
       [
         JSON.parseOrThrow(`{
