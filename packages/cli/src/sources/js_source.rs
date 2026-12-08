@@ -269,7 +269,9 @@ impl JsSource {
     #[napi]
     pub fn push_down(&self, label: String, detail: Option<String>) -> napi::Result<()> {
         let reason = DownReason::from_label(&label).ok_or_else(|| {
-            napi::Error::from_reason(format!("No height stream down reason is labelled {label}."))
+            napi::Error::from_reason(format!(
+                "No height stream down reason is labelled {label}. This is a bug in envio: report it at https://github.com/enviodev/hyperindex/issues."
+            ))
         })?;
         if let Some(sink) = sink(&self.inner) {
             sink.on_status(StreamStatus::Down { reason, detail });
@@ -282,7 +284,7 @@ impl JsSource {
 /// as: one more retry.
 fn answered_without_a_page() -> SourceFailure {
     SourceFailure::Backoff {
-        message: "A JavaScript source answered without a page".to_string(),
+        message: "A JavaScript source answered without a page. Retrying.".to_string(),
         backoff_millis: None,
         cause: None,
     }

@@ -50,7 +50,9 @@ fn failing_on_panic(me: Weak<Indexer>, step: Task) -> Task {
             if let Some(indexer) = me.upgrade() {
                 indexer.fail(
                     UNEXPECTED_ERROR_MESSAGE,
-                    Some(format!("A step panicked: {message}")),
+                    Some(format!(
+                        "A step panicked: {message}. This is a bug in envio: report it at https://github.com/enviodev/hyperindex/issues with these logs."
+                    )),
                 );
             }
         }

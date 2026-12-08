@@ -17,7 +17,7 @@ use crate::clock::{jitter, Clock, Sleep};
 
 /// Why a stream's connection ended. Closed, so a consumer decides what a
 /// failure means by matching on it rather than by recognising a string.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum DownReason {
     /// Ended cleanly after serving long enough to have been worth making: a
     /// load balancer moving a connection, and routine.
@@ -118,7 +118,8 @@ pub(crate) trait Transport: Send + Sync + 'static {
     /// How long a connection may deliver nothing before it counts as dead.
     fn stale_timeout_millis(&self) -> u64;
     /// Holds one connection, reporting what arrives on it, and resolves with
-    /// how it ended. Dropping the future closes the connection.
+    /// how it ended. Once the receiver of `events` is dropped it hangs up the
+    /// way its protocol asks and resolves soon after.
     fn connect(&self, events: mpsc::UnboundedSender<TransportEvent>) -> BoxFuture<'static, Ending>;
 }
 
@@ -242,7 +243,11 @@ async fn drive(
                 // A drop that lands while an iteration is running can still
                 // let its reports through: the sink ignores a stream its feed
                 // no longer has open.
-                _ = cancelled.changed() => return,
+                _ = cancelled.changed() => {
+                    drop(received);
+                    connection.await;
+                    return;
+                }
                 Some(event) = received.recv() => {
                     handle(event, &mut stale);
                 }
@@ -352,6 +357,7 @@ mod tests {
             events: mpsc::UnboundedSender<TransportEvent>,
         ) -> BoxFuture<'static, Ending> {
             let (end, ended) = tokio::sync::oneshot::channel();
+            let hung_up = events.clone();
             self.connections.lock().unwrap().push(Connection {
                 events,
                 end: Some(end),
@@ -359,7 +365,12 @@ mod tests {
             if let Some(reason) = self.fail_on_connect {
                 return Box::pin(async move { (reason, Some("Invalid URL".to_string())) });
             }
-            Box::pin(async move { ended.await.unwrap_or((DownReason::Closed, None)) })
+            Box::pin(async move {
+                tokio::select! {
+                    ending = ended => ending.unwrap_or((DownReason::Closed, None)),
+                    () = hung_up.closed() => (DownReason::Closed, None),
+                }
+            })
         }
     }
 

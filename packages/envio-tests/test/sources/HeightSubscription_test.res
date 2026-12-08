@@ -792,7 +792,7 @@ describe("Height subscription", () => {
         ([], []),
         ([("-", "1")], []),
         // Three connects against two disconnects: the stream is up.
-        ([("-", "3")], [("closed", "1"), ("rotated", "1")]),
+        ([("-", "3")], [("rotated", "1"), ("closed", "1")]),
       ))
     },
   )

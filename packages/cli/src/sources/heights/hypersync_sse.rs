@@ -55,7 +55,8 @@ impl Transport for HyperSyncSse {
             .bearer_auth(&self.api_token)
             .header(reqwest::header::USER_AGENT, &self.user_agent)
             .header(reqwest::header::ACCEPT, "text/event-stream");
-        Box::pin(async move {
+        let hung_up = events.clone();
+        let connection = async move {
             let mut response = match request.send().await {
                 Ok(response) => response,
                 Err(error) => return (DownReason::TransportError, Some(format!("{error:#}"))),
@@ -110,6 +111,13 @@ impl Transport for HyperSyncSse {
                     Ok(None) => return (DownReason::Closed, None),
                     Err(error) => return (DownReason::TransportError, Some(format!("{error:#}"))),
                 }
+            }
+        };
+        Box::pin(async move {
+            // HTTP has no goodbye: dropping the request closes it.
+            tokio::select! {
+                ending = connection => ending,
+                () = hung_up.closed() => (DownReason::Closed, None),
             }
         })
     }

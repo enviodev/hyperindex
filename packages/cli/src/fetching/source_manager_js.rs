@@ -210,7 +210,10 @@ impl SourceManagerHandle {
                 disconnects: sample
                     .disconnects
                     .into_iter()
-                    .map(|(reason, count)| StreamDisconnects { reason, count })
+                    .map(|(reason, count)| StreamDisconnects {
+                        reason: reason.label(),
+                        count,
+                    })
                     .collect(),
             })
             .collect()

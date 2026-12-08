@@ -228,7 +228,7 @@ struct State {
     /// would keep an endpoint that fails every time pinned near the base delay.
     poll_retry: u64,
     connects: u32,
-    disconnects: BTreeMap<String, u32>,
+    disconnects: BTreeMap<DownReason, u32>,
     /// Whether an operator has been told once about a stream condition that
     /// never heals on its own.
     unreadable_warned: bool,
@@ -287,7 +287,7 @@ type Fired = Vec<FiredWaiter>;
 pub(crate) struct StreamSample {
     pub connect_count: u32,
     /// Sorted by reason.
-    pub disconnects: Vec<(String, u32)>,
+    pub disconnects: Vec<(DownReason, u32)>,
 }
 
 pub(crate) struct Feed {
@@ -739,7 +739,7 @@ impl Feed {
         let had_connection = matches!(state.stream, Stream::Connected { .. });
         state.stream = Stream::Disconnected;
         if had_connection {
-            *state.disconnects.entry(reason.label()).or_default() += 1;
+            *state.disconnects.entry(reason).or_default() += 1;
             state.trust_stream_again();
             self.sync_polling(state);
         }
@@ -758,11 +758,7 @@ impl Feed {
             Stream::NeverEnabled => None,
             Stream::Disconnected | Stream::Connected { .. } => Some(StreamSample {
                 connect_count: state.connects,
-                disconnects: state
-                    .disconnects
-                    .iter()
-                    .map(|(reason, count)| (reason.clone(), *count))
-                    .collect(),
+                disconnects: state.disconnects.clone().into_iter().collect(),
             }),
         }
     }
