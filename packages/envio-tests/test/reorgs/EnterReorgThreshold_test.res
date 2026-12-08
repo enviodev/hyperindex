@@ -4,7 +4,7 @@ open Vitest
 //
 // Entry is a one-time whole-indexer transition that requires EVERY chain to
 // satisfy `isReadyToEnterReorgThreshold` at the same batch-completion check
-// (BatchProcessing.res `Array.every`). Without a tolerance, a chain that reached
+// (`has_arrived_at_head` in the runtime). Without a tolerance, a chain that reached
 // its lagged head is un-readied the moment its head advances by a block. With
 // more than one live chain the head of some chain is always advancing, so the
 // conjunction is never observed and the indexer sits below the threshold forever.

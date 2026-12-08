@@ -128,21 +128,6 @@ external buildHandlerItems: (
   ~targetItems: int,
 ) => promise<builtItems> = "buildHandlerItems"
 
-// The same for exactly these blocks and only registrations with a
-// contractRegister.
-@send
-external buildContractRegisterItems: (
-  t,
-  ~blockNumbers: array<int>,
-  ~targetItems: int,
-) => promise<builtItems> = "buildContractRegisterItems"
-
-// Removes transactions and everything inside them: logs, instructions,
-// receipts and decoded events.
-@send
-external removeTransactionDataInBlockRange: (t, ~fromBlock: int, ~toBlock: int) => unit =
-  "removeTransactionDataInBlockRange"
-
 // Removes block rows, hashes included.
 @send
 external removeBlocksInBlockRange: (t, ~fromBlock: int, ~toBlock: int) => unit =
@@ -153,14 +138,6 @@ external removeBlocksInBlockRange: (t, ~fromBlock: int, ~toBlock: int) => unit =
 @send
 external countItemsInBlockRange: (t, ~fromBlock: int, ~toBlock: int) => int =
   "countItemsInBlockRange"
-
-@send
-external countBlockHandlerRunsInBlockRange: (
-  t,
-  ~fromBlock: int,
-  ~toBlock: int,
-  ~registrationIndexes: array<int>,
-) => int = "countBlockHandlerRunsInBlockRange"
 
 // The block of the row `rowOffset` rows past the first one at or above
 // `fromBlock`.

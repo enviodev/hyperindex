@@ -12,9 +12,7 @@ const performanceRead = /\bPerformance\.(?:now|secondsSince)\b/;
 const realWork = "it times real I/O or CPU work, which virtual time would report as instant";
 export const performanceAllowed: Record<string, string> = {
   "utils/Clock.res": "it is the real clock",
-  "processing/Batch.res": realWork,
   "storage/Storage.res": realWork,
-  "processing/Rollback.res": realWork,
   "storage/PruneStaleHistory.res": realWork,
   "sources/SourceManager.res": realWork,
   "run/Supervisor.res": "it reports the process's uptime",

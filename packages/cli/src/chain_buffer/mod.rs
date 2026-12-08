@@ -355,8 +355,38 @@ pub struct HashedBlocks {
     pub hashes: Vec<String>,
 }
 
-/// Cloning shares the buffer: the fetch loop in Rust and the chain's state in
-/// ReScript read and write the same tables.
+/// Built items with what processing reads of each in Rust. Frees the rows on
+/// drop unless handed over to JavaScript, which then frees them on reading.
+pub(crate) struct HeldItems {
+    items: Option<BuiltItems>,
+    pub(crate) meta: Vec<walk::ItemMeta>,
+}
+
+impl HeldItems {
+    /// What Rust keeps of items already handed over.
+    pub(crate) fn meta_only(meta: Vec<walk::ItemMeta>) -> HeldItems {
+        HeldItems { items: None, meta }
+    }
+
+    pub(crate) fn last_block(&self) -> Option<i64> {
+        self.items.as_ref().and_then(|items| items.last_block)
+    }
+
+    pub(crate) fn hand_over(mut self) -> BuiltItems {
+        self.items.take().expect("held items are handed over once")
+    }
+}
+
+impl Drop for HeldItems {
+    fn drop(&mut self) {
+        if let Some(items) = &self.items {
+            deliver::discard(items.handle);
+        }
+    }
+}
+
+/// Cloning shares the buffer: the fetch loop and processing read and write
+/// the same tables.
 #[napi]
 #[derive(Clone)]
 pub struct ChainBuffer {
@@ -423,16 +453,64 @@ impl ChainBuffer {
         from_block: u64,
         to_block: u64,
         target_items: u32,
-    ) -> napi::Result<BuiltItems> {
+    ) -> Result<HeldItems> {
         let snapshots = self.snapshots(from_block, to_block);
         let shared = self.shared.clone();
         tokio::task::spawn_blocking(move || {
-            walk::build(&shared, &snapshots, range, target_items as usize)
-                .and_then(deliver::lay_out)
+            let built = walk::build(&shared, &snapshots, range, target_items as usize)?;
+            let meta = built.items.iter().map(walk::Item::meta).collect();
+            Ok(HeldItems {
+                items: Some(deliver::lay_out(built)?),
+                meta,
+            })
         })
         .await
-        .map_err(|error| napi::Error::from_reason(format!("build failed: {error}")))?
-        .map_err(to_napi)
+        .map_err(|error| anyhow::anyhow!("build failed: {error}"))?
+    }
+
+    /// Builds the items of blocks `[from_block, max_block]`, stopping at the
+    /// first block boundary at or past `target_items`.
+    pub(crate) async fn build_handlers(
+        &self,
+        from_block: i64,
+        max_block: i64,
+        target_items: u32,
+    ) -> Result<HeldItems> {
+        let (from_block, max_block) = (block(from_block), block(max_block));
+        self.build(
+            walk::Range::Handlers {
+                from_block,
+                max_block,
+            },
+            from_block,
+            max_block,
+            target_items,
+        )
+        .await
+    }
+
+    /// Builds the items of exactly these blocks for the registrations with a
+    /// `contractRegister`, stopping at the first block boundary at or past
+    /// `target_items`.
+    pub(crate) async fn build_contract_registers(
+        &self,
+        block_numbers: &[i64],
+        target_items: u32,
+    ) -> Result<HeldItems> {
+        let mut blocks: Vec<u64> = block_numbers.iter().copied().map(block).collect();
+        blocks.sort_unstable();
+        blocks.dedup();
+        let (from, to) = match (blocks.first(), blocks.last()) {
+            (Some(from), Some(to)) => (*from, *to),
+            _ => (1, 0),
+        };
+        self.build(
+            walk::Range::ContractRegister { blocks },
+            from,
+            to,
+            target_items,
+        )
+        .await
     }
 
     /// Whether transaction rows count as rows a build makes items from: with
@@ -540,8 +618,9 @@ impl ChainBuffer {
         }
     }
 
-    /// Builds the items of blocks `[from_block, max_block]`, stopping at the
-    /// first block boundary at or past `target_items`.
+    /// For tests reading what a batch would hold: the items of blocks
+    /// `[from_block, max_block]`, stopping at the first block boundary at or
+    /// past `target_items`.
     #[napi]
     pub async fn build_handler_items(
         &self,
@@ -549,49 +628,16 @@ impl ChainBuffer {
         max_block: i64,
         target_items: u32,
     ) -> napi::Result<BuiltItems> {
-        let (from_block, max_block) = (block(from_block), block(max_block));
-        self.build(
-            walk::Range::Handlers {
-                from_block,
-                max_block,
-            },
-            from_block,
-            max_block,
-            target_items,
-        )
-        .await
-    }
-
-    /// Builds the items of exactly these blocks for the registrations with a
-    /// `contractRegister`, stopping at the first block boundary at or past
-    /// `target_items`.
-    #[napi]
-    pub async fn build_contract_register_items(
-        &self,
-        block_numbers: Vec<i64>,
-        target_items: u32,
-    ) -> napi::Result<BuiltItems> {
-        let mut blocks: Vec<u64> = block_numbers.into_iter().map(block).collect();
-        blocks.sort_unstable();
-        blocks.dedup();
-        let (from, to) = match (blocks.first(), blocks.last()) {
-            (Some(from), Some(to)) => (*from, *to),
-            _ => (1, 0),
-        };
-        self.build(
-            walk::Range::ContractRegister { blocks },
-            from,
-            to,
-            target_items,
-        )
-        .await
+        self.build_handlers(from_block, max_block, target_items)
+            .await
+            .map(HeldItems::hand_over)
+            .map_err(to_napi)
     }
 
     /// Removes transactions and everything inside them in blocks
     /// `[from_block, to_block]`: logs, instructions, receipts and decoded
     /// events.
-    #[napi]
-    pub fn remove_transaction_data_in_block_range(&self, from_block: i64, to_block: i64) {
+    pub(crate) fn remove_transaction_data_in_block_range(&self, from_block: i64, to_block: i64) {
         let (from, to) = (block(from_block), block(to_block).min(LAST_BLOCK));
         let mut tables = self.tables();
         tables.transactions.remove_block_range(from, to);
@@ -621,8 +667,7 @@ impl ChainBuffer {
 
     /// Runs of the block handlers `registration_indexes` names on blocks
     /// `[from_block, to_block]`.
-    #[napi]
-    pub fn count_block_handler_runs_in_block_range(
+    pub(crate) fn count_block_handler_runs_in_block_range(
         &self,
         from_block: i64,
         to_block: i64,

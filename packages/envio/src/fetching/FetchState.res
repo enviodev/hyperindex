@@ -1,7 +1,7 @@
-// A chain's fetch state lives in Rust (`cli/src/fetching/`), inside the chain's
-// `ChainFetch`. This module keeps what ReScript still spells out about it: the
-// selection a query hands a source and the notices it raises. Rust holds the
-// registrations as the plain records it reads and names them by index.
+// A chain's fetch state lives in Rust (`cli/src/fetching/`), inside the
+// `Runtime`. This module keeps what ReScript still spells out about it: the
+// selection a query hands a source. Rust holds the registrations as the plain
+// records it reads and names them by index.
 
 // What a partition fetches, one list per table a source can query: event
 // registrations select logs, block registrations select blocks, transaction
@@ -73,22 +73,8 @@ let sourceToBlock = (selection: selection, ~toBlock, ~knownHeight) =>
   | _ => toBlock
   }
 
-@send external maxChainConcurrencyNative: Core.chainFetchCtor => int = "maxChainConcurrency"
+@send external maxChainConcurrencyNative: Core.runtimeCtor => int = "maxChainConcurrency"
 
 // Most parallel in-flight queries a single chain may have at once, across all
 // its partitions.
-let maxChainConcurrency = () => Core.getAddon().chainFetch->maxChainConcurrencyNative
-
-// What fetch state has to tell an operator. It decides nothing from these; the
-// chain that owns it turns them into log lines.
-type notice =
-  | SwitchedToClientSideFiltering({contractName: string, addressCount: int, threshold: int})
-  | SkippedInvalidAddress({contractName: string, contractAddress: Address.t})
-  // A stored address (from the config or a resume) the address store refused
-  // because the contract already has it.
-  | SkippedStoredDuplicate({
-      contractName: string,
-      contractAddress: Address.t,
-      registeredFromBlock: int,
-      requestedFromBlock: int,
-    })
+let maxChainConcurrency = () => Core.getAddon().runtime->maxChainConcurrencyNative

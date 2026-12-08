@@ -2,13 +2,13 @@
 //! (`fetch_state`, `optimized_partitions`), which source each request goes to
 //! (`source_manager`), what a response changes (`chain`), and the cross-chain
 //! budget each tick hands out (`fetcher`). May import every layer below it;
-//! none of them may import fetching. Must not read the environment.
+//! none of them may import fetching, and fetching may not import processing,
+//! which drives it. Must not read the environment.
 
 pub(crate) mod chain;
 pub(crate) mod fetch_state;
-mod fetch_state_js;
+pub(crate) mod fetch_state_js;
 pub(crate) mod fetcher;
-mod fetcher_js;
 pub(crate) mod optimized_partitions;
 pub(crate) mod source_manager;
-mod source_manager_js;
+pub(crate) mod source_manager_js;
