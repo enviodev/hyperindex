@@ -38,9 +38,19 @@ jobs:
         with:
           persist-credentials: false
 
+      # Parsed as TOML rather than matched by line: cargo accepts a Cargo.lock
+      # that is formatted differently from the one it writes.
       - name: Every crate in Cargo.lock comes from crates.io
         run: |
-          if grep -n '^source = ' Cargo.lock | grep -v '"registry+https://github.com/rust-lang/crates.io-index"$'; then
-            echo "::error file=Cargo.lock::The crates listed above do not come from crates.io. Depend on a crates.io release instead."
-            exit 1
-          fi
+          python3 - <<'EOF'
+          import sys, tomllib
+
+          crates_io = "registry+https://github.com/rust-lang/crates.io-index"
+          with open("Cargo.lock", "rb") as lockfile:
+              packages = tomllib.load(lockfile)["package"]
+          # A workspace crate has no source.
+          foreign = [p for p in packages if p.get("source", crates_io) != crates_io]
+          for p in foreign:
+              print(f"::error file=Cargo.lock::{p['name']} {p['version']} comes from {p['source']}, not crates.io. Depend on a crates.io release instead.")
+          sys.exit(1 if foreign else 0)
+          EOF
