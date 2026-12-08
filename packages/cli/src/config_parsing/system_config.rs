@@ -16,7 +16,7 @@ use super::{
     },
     hypersync_endpoints,
     numeric::Precision,
-    validation::{self, validate_names_valid_rescript},
+    validation::{self, validate_names_are_identifiers},
 };
 use crate::address_store::normalize_evm_address;
 use crate::storage::clickhouse::ch_type;
@@ -2050,8 +2050,8 @@ impl Contract {
         // instruction names are held to the identifier rule in
         // `validation::validate_deserialized_svm_config_yaml` instead.
         if !matches!(abi, Abi::Svm(_)) {
-            validate_names_valid_rescript(std::slice::from_ref(&name), "contract".to_string())?;
-            validate_names_valid_rescript(
+            validate_names_are_identifiers(std::slice::from_ref(&name), "contract".to_string())?;
+            validate_names_are_identifiers(
                 &events.iter().map(|e| e.name.clone()).collect::<Vec<_>>(),
                 "event".to_string(),
             )?;

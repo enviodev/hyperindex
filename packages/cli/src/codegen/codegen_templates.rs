@@ -2,7 +2,7 @@ use crate::{
     config_parsing::{
         chain_helpers::Network,
         entity_parsing::{Entity, Field, GraphQLEnum},
-        event_parsing::abi_to_rescript_type,
+        event_parsing::abi_to_type_ident,
         system_config::{self, Ecosystem, SelectedField, SystemConfig},
     },
     constants::{
@@ -15,8 +15,6 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use convert_case::{Case, Casing};
-
-use serde::Serialize;
 
 // ============== Template Types ==============
 
@@ -57,7 +55,7 @@ impl EntityParamTypeTemplate {
     fn from_entity_field(field: &Field, config: &SystemConfig) -> Result<Self> {
         let field_type: TypeIdent = field
             .field_type
-            .to_rescript_type(&config.schema)
+            .to_type_ident(&config.schema)
             .context("Failed getting rescript type")?;
 
         Ok(EntityParamTypeTemplate {
@@ -69,7 +67,7 @@ impl EntityParamTypeTemplate {
     }
 }
 
-#[derive(Serialize, Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Clone)]
 pub(crate) struct DerivedFieldTemplate {
     pub field_name: String,
     pub derived_from_entity: String,
@@ -310,7 +308,7 @@ impl ProjectTemplate {
                     .iter()
                     .map(|p| {
                         let ts_type = Self::to_envio_dts_type(
-                            &abi_to_rescript_type(&p.kind).to_ts_type_string(),
+                            &abi_to_type_ident(&p.kind).to_ts_type_string(),
                         );
                         format!("readonly {}: {}", p.name, ts_type)
                     })
@@ -384,7 +382,7 @@ readonly srcAddress: Address;
                     .enumerate()
                     .map(|(position, p)| {
                         let ts_type = Self::to_envio_dts_type(
-                            &crate::config_parsing::event_parsing::abi_to_rescript_type_positional(
+                            &crate::config_parsing::event_parsing::abi_to_type_ident_positional(
                                 &p.kind,
                             )
                             .to_ts_type_string(),

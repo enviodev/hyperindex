@@ -1,7 +1,6 @@
 use convert_case::{Case, Casing};
-use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct CapitalizedOptions {
     pub capitalized: String,
     pub uncapitalized: String,
@@ -44,7 +43,7 @@ impl Capitalize for String {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CaseOptions {
     pub pascal: String,
     pub snake: String,
