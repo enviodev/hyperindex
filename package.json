@@ -2,6 +2,7 @@
   "name": "hyperindex",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@11.29.0+sha512.d913f9b37cd5fe6780052e809774edabb7bdcf69a6e6d9b8fd3b38bc052fa8a7d891b6c201a38fb504a07ffce2e5e8c262ef54fb8f57db62f22d353a30bc8a96",
   "scripts": {
     "format": "git ls-files -co --exclude-standard '*.res' '*.resi' | xargs packages/envio/node_modules/.bin/rescript format",
     "test:templates": "pnpm --filter e2e-tests test:templates",
