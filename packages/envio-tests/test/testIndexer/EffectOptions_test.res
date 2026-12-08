@@ -104,6 +104,7 @@ describe("createEffect", () => {
       unknownUnit: message(() => createEffect({ ...read, timeout: { second: 30 } }, fn)),
       negativeUnit: message(() => createEffect({ ...read, timeout: { seconds: -5 } }, fn)),
       zeroTimeout: message(() => createEffect({ ...read, timeout: { seconds: 0 } }, fn)),
+      subMillisecondTimeout: message(() => createEffect({ ...read, timeout: { milliseconds: 0.4 } }, fn)),
       tooLong: message(() =>
         createEffect({ ...read, retry: { ...read.retry, backoff: { ...read.retry.backoff, max: { days: 30 } } } }, fn)
       ),
@@ -144,6 +145,7 @@ describe("createEffect", () => {
         'Effect "getSymbol": "timeout" has the unknown unit "second". Units: days, hours, minutes, seconds, milliseconds.',
       negativeUnit: 'Effect "getSymbol": "timeout.seconds" must be a number of at least 0. Received: -5',
       zeroTimeout: 'Effect "getSymbol": "timeout" adds up to 0 ms. It must be longer than that.',
+      subMillisecondTimeout: 'Effect "getSymbol": "timeout" adds up to 0 ms. It must be longer than that.',
       tooLong:
         'Effect "getSymbol": "retry.backoff.max" adds up to 2592000000 ms. The longest supported is 2147483647 ms, about 24 days.',
       lowFactor:

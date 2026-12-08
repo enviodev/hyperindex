@@ -71,6 +71,7 @@ let durationMsOrThrow = (~name, ~path, value: unknown) => {
       total +. amount->(Utils.magic: unknown => float) *. unitMs
     }
   )
+  let ms = ms->Math.round
   if ms <= 0. {
     fail(~name, `"${path}" adds up to 0 ms. It must be longer than that.`)
   }
@@ -80,7 +81,7 @@ let durationMsOrThrow = (~name, ~path, value: unknown) => {
       `"${path}" adds up to ${ms->Float.toString} ms. The longest supported is 2147483647 ms, about 24 days.`,
     )
   }
-  ms->Math.round->Float.toInt
+  ms->Float.toInt
 }
 
 let missingHint = (~option, ~mode) =>
