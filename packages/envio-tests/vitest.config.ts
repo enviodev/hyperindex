@@ -3,7 +3,9 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const devAddon = path.join(repoRoot, "target", "debug", "envio.node");
+// CI names the prebuilt addon; locally globalSetup builds this one.
+const devAddon =
+  process.env.ENVIO_DEV_ADDON ?? path.join(repoRoot, "target", "debug", "envio.node");
 
 export default defineConfig({
   test: {
