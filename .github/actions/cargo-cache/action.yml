@@ -18,8 +18,3 @@ runs:
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         key: ${{ inputs.cache-suffix }}
-        # A pull_request_target run writes to main's cache scope while running
-        # the pull request's code (build.rs, tests), so only a push saves.
-        save-if: ${{ github.event_name == 'push' }}
-        # v1 drops every cache saved before pull request runs stopped saving.
-        prefix-key: v1-rust

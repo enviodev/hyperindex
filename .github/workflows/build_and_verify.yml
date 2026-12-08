@@ -80,7 +80,16 @@ jobs:
 
       - uses: ./.github/actions/cargo-cache
 
-      - uses: ./.github/actions/setup-pnpm
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: "pnpm"
 
       - name: Build envio NAPI addon
         env:
@@ -170,7 +179,16 @@ jobs:
           allow-unsafe-pr-checkout: true
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-pnpm
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: "pnpm"
 
       - name: Install dependencies
         run: pnpm install
