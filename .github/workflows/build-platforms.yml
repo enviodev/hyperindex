@@ -39,11 +39,15 @@ jobs:
       # No cargo cache here — this workflow produces published binaries,
       # and a poisoned cache could inject tampered artifacts.
 
-      - name: Patch Cargo.toml version
+      # Cargo.lock records the crate's own version too, so both change together
+      # and the --locked build below still matches.
+      - name: Patch envio crate version
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
-        run: sed -i.bak "s/^version = .*/version = \"${VERSION}\"/" packages/cli/Cargo.toml
+        run: |
+          sed -i.bak "s/^version = .*/version = \"${VERSION}\"/" packages/cli/Cargo.toml
+          perl -0pi -e 's/^name = "envio"\nversion = "[^"]*"/name = "envio"\nversion = "$ENV{VERSION}"/m' Cargo.lock
 
       - name: Apple M1 setup
         if: ${{ matrix.job.target == 'aarch64-apple-darwin' }}
@@ -70,7 +74,7 @@ jobs:
       - name: Build NAPI addon
         env:
           SVM_TARGET_PLATFORM: ${{ matrix.job.svm_target_platform }}
-        run: cargo build --release --lib --target ${{ matrix.job.target }}
+        run: cargo build --release --lib --locked --target ${{ matrix.job.target }}
 
       - name: Install node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
