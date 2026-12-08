@@ -2367,20 +2367,6 @@ impl Field {
         has_indexed_directive || has_single_field_index_directive
     }
 
-    pub(crate) fn is_derived_lookup_field(&self, entity: &Entity, schema: &Schema) -> bool {
-        schema.entities.values().any(|entity_inner| {
-            entity_inner.get_fields().iter().any(|field| {
-                matches!(
-                    &field.field_type,
-                    FieldType::DerivedFromField {
-                        entity_name,
-                        derived_from_field
-                    } if entity_name == &entity.name && derived_from_field == &self.name
-                )
-            })
-        })
-    }
-
     pub(crate) fn is_primary_key(&self) -> bool {
         self.name.as_str().to_lowercase() == "id"
     }
@@ -2433,7 +2419,7 @@ pub(crate) enum IndexFieldDirection {
 }
 
 impl IndexFieldDirection {
-    /// The spelling the generated ReScript and the stored config share, as
+    /// The spelling the stored config uses, as
     /// opposed to `Display`, which renders the lowercase SQL keyword.
     pub(crate) fn as_pascal_str(&self) -> &'static str {
         match self {
@@ -3138,6 +3124,8 @@ mod tests {
     };
     use crate::config_parsing::field_types::Primitive as PGPrimitive;
     use crate::config_parsing::human_config::BytesType;
+    use crate::type_schema::TypeIdent;
+    use crate::utils::text::Capitalize;
     use graphql_parser::schema::{parse_schema, Definition, Document, ObjectType, TypeDefinition};
 
     fn setup_document(schema: &str) -> anyhow::Result<Document<'_, String>> {
@@ -3171,7 +3159,10 @@ mod tests {
             .to_rescript_type(&empty_schema)
             .expect("expected rescript option string");
 
-        assert_eq!(rescript_type.to_string(), "option<string>".to_owned());
+        assert_eq!(
+            rescript_type,
+            TypeIdent::Option(Box::new(TypeIdent::String))
+        );
     }
 
     #[test]
@@ -3181,7 +3172,7 @@ mod tests {
             .to_rescript_type(&empty_schema)
             .expect("expected rescript option string");
 
-        assert_eq!(rescript_type.to_string(), "option<int>".to_owned());
+        assert_eq!(rescript_type, TypeIdent::Option(Box::new(TypeIdent::Int)));
     }
 
     #[test]
@@ -3193,7 +3184,7 @@ mod tests {
         .to_rescript_type(&empty_schema)
         .expect("expected rescript type string");
 
-        assert_eq!(rescript_type.to_string(), "int".to_owned());
+        assert_eq!(rescript_type, TypeIdent::Int);
     }
 
     #[test]
@@ -3207,7 +3198,7 @@ mod tests {
         .to_rescript_type(&empty_schema)
         .expect("expected rescript type string");
 
-        assert_eq!(rescript_type.to_string(), "array<int>".to_owned());
+        assert_eq!(rescript_type, TypeIdent::Array(Box::new(TypeIdent::Int)));
     }
 
     #[test]
@@ -3220,15 +3211,17 @@ mod tests {
                 .expect("expected rescript type string");
 
         assert_eq!(
-            rescript_type.to_string(),
-            "option<array<option<int>>>".to_owned()
+            rescript_type,
+            TypeIdent::Option(Box::new(TypeIdent::Array(Box::new(TypeIdent::Option(
+                Box::new(TypeIdent::Int)
+            )))))
         );
     }
 
     #[test]
     fn gql_type_to_rescript_type_entity() {
-        // A relation resolves to the referenced entity's id rescript type. A
-        // String-id target yields `string`, an Int-id target yields `int`.
+        // A relation resolves to the referenced entity's id type. A String-id
+        // target yields `String`, an Int-id target yields `Int`.
         let schema_str = r#"
 type Referencer {
   id: ID!
@@ -3248,28 +3241,17 @@ type NumericEntity {
             Schema::from_string(schema_str, DefaultChainScope::CrossChain, BytesType::Hex).unwrap();
         let referencer = schema.entities.get("Referencer").unwrap();
 
-        // Foreign keys render as the concrete id scalar, never the `id` alias:
-        // each entity module declares its own `type id`, so a numeric-id entity
-        // holding a relation to a string-id entity would otherwise resolve that
-        // foreign key to its own numeric `id` while the column stays text.
-        let string_related = referencer.get_field("stringRelated").unwrap();
         assert_eq!(
-            string_related
+            ["stringRelated", "numericRelated"].map(|name| referencer
+                .get_field(name)
+                .unwrap()
                 .field_type
                 .to_rescript_type(&schema)
-                .unwrap()
-                .to_string(),
-            "option<string>".to_owned()
-        );
-
-        let numeric_related = referencer.get_field("numericRelated").unwrap();
-        assert_eq!(
-            numeric_related
-                .field_type
-                .to_rescript_type(&schema)
-                .unwrap()
-                .to_string(),
-            "int".to_owned()
+                .unwrap()),
+            [
+                TypeIdent::Option(Box::new(TypeIdent::String)),
+                TypeIdent::Int
+            ]
         );
     }
 
@@ -3278,13 +3260,15 @@ type NumericEntity {
         let name = String::from("TestEnum");
         let test_enum = GraphQLEnum::new(name.clone(), vec![], None).unwrap();
         let schema = Schema::new(vec![], vec![test_enum], BytesType::Hex).unwrap();
-        let rescript_type = UserDefinedFieldType::Single(GqlScalar::Custom(name))
+        let rescript_type = UserDefinedFieldType::Single(GqlScalar::Custom(name.clone()))
             .to_rescript_type(&schema)
             .expect("expected rescript type string");
 
         assert_eq!(
-            rescript_type.to_string(),
-            "option<Enums.TestEnum.t>".to_owned()
+            rescript_type,
+            TypeIdent::Option(Box::new(TypeIdent::SchemaEnum(
+                name.to_capitalized_options()
+            )))
         );
     }
 
@@ -3356,7 +3340,7 @@ type NumericEntity {
         get_field_type_helper_with_additional(gql_field_str, vec![])
     }
 
-    fn bytes_field_mappings(bytes_type: BytesType) -> Vec<(PGPrimitive, String)> {
+    fn bytes_field_mappings(bytes_type: BytesType) -> Vec<(PGPrimitive, TypeIdent)> {
         let schema = Schema::from_string(
             r#"
 type Blob {
@@ -3379,7 +3363,7 @@ type Blob {
                         .to_user_defined_field_type()
                         .to_underlying_postgres_primitive(&schema)
                         .unwrap(),
-                    field_type.to_rescript_type(&schema).unwrap().to_string(),
+                    field_type.to_rescript_type(&schema).unwrap(),
                 )
             })
             .to_vec()
@@ -3390,9 +3374,15 @@ type Blob {
         assert_eq!(
             bytes_field_mappings(BytesType::Hex),
             vec![
-                (PGPrimitive::String, "string".to_string()),
-                (PGPrimitive::String, "option<string>".to_string()),
-                (PGPrimitive::String, "array<string>".to_string()),
+                (PGPrimitive::String, TypeIdent::Hex),
+                (
+                    PGPrimitive::String,
+                    TypeIdent::Option(Box::new(TypeIdent::Hex))
+                ),
+                (
+                    PGPrimitive::String,
+                    TypeIdent::Array(Box::new(TypeIdent::Hex))
+                ),
             ]
         );
     }
@@ -3402,9 +3392,15 @@ type Blob {
         assert_eq!(
             bytes_field_mappings(BytesType::Uint8Array),
             vec![
-                (PGPrimitive::Bytes, "Uint8Array.t".to_string()),
-                (PGPrimitive::Bytes, "option<Uint8Array.t>".to_string()),
-                (PGPrimitive::Bytes, "array<Uint8Array.t>".to_string()),
+                (PGPrimitive::Bytes, TypeIdent::Bytes),
+                (
+                    PGPrimitive::Bytes,
+                    TypeIdent::Option(Box::new(TypeIdent::Bytes))
+                ),
+                (
+                    PGPrimitive::Bytes,
+                    TypeIdent::Array(Box::new(TypeIdent::Bytes))
+                ),
             ]
         );
     }
@@ -3465,7 +3461,7 @@ type Blob {
 
         let empty_schema = Schema::empty();
         let rescript_type = field_type.to_rescript_type(&empty_schema).unwrap();
-        assert_eq!("option<int>".to_string(), rescript_type.to_string());
+        assert_eq!(rescript_type, TypeIdent::Option(Box::new(TypeIdent::Int)));
     }
 
     #[test]
@@ -3476,8 +3472,8 @@ type Blob {
         let empty_schema = Schema::empty();
         let rescript_type = field_type.to_rescript_type(&empty_schema).unwrap();
         assert_eq!(
-            "array<option<string>>".to_string(),
-            rescript_type.to_string()
+            rescript_type,
+            TypeIdent::Array(Box::new(TypeIdent::Option(Box::new(TypeIdent::String))))
         );
     }
 

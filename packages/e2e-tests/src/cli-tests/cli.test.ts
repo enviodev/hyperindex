@@ -428,11 +428,26 @@ describe("TypeScript handler type check", () => {
       written: [],
     });
   });
+});
 
-  it("is skipped quietly in a ReScript project, whose handlers the ReScript compiler checks", async () => {
-    const result = await startTypeCheckProject({ tsconfig: null, files: { "rescript.json": '{"name":"indexer"}' } });
+describe("a ReScript project", () => {
+  it("is refused with the steps to migrate to TypeScript", async () => {
+    const projectDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "envio-rescript-")));
+    fs.cpSync(PROJECT_DIR, projectDir, { recursive: true });
+    fs.writeFileSync(path.join(projectDir, "rescript.json"), '{"name":"indexer"}');
 
-    expect(result).toEqual({ exitCode: 1, typeErrors: null, warning: null, loadedHandlers: true, written: [] });
+    const result = await runEnvio(["codegen"], undefined, projectDir).finally(() =>
+      fs.rmSync(projectDir, { recursive: true, force: true })
+    );
+
+    expect({
+      exitCode: result.exitCode,
+      // A log message ends where the logger resets its color.
+      error: `${result.stdout}${result.stderr}`.match(/ReScript handlers are not supported[^\x1b\n]*/)?.[0],
+    }).toEqual({
+      exitCode: 1,
+      error: `ReScript handlers are not supported starting from envio 3.21, and this project has a rescript.json at ${projectDir}. Migrate your handlers to TypeScript and delete rescript.json, then run envio codegen again. To keep ReScript handlers, stay on envio 3.20.`,
+    });
   });
 });
 

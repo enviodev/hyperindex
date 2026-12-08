@@ -1,12 +1,5 @@
-use crate::{
-    constants::reserved_keywords::RESCRIPT_RESERVED_WORDS,
-    utils::text::{Capitalize, CapitalizedOptions},
-};
-use anyhow::Result;
-use core::fmt;
+use crate::utils::text::CapitalizedOptions;
 use itertools::Itertools;
-use serde::Serialize;
-use std::fmt::Display;
 
 pub(crate) struct TypeDeclMulti(Vec<TypeDecl>);
 
@@ -21,42 +14,6 @@ impl TypeDeclMulti {
         //all named types accounted for? (maybe don't want this)
         //at least 1 decl
         Self(type_declarations)
-    }
-
-    fn to_string_internal(&self) -> String {
-        match self.0.as_slice() {
-            [single_decl] => single_decl.to_string(),
-            multiple_declarations => {
-                //mutually recursive definitioin
-                let mut tag_prefix = "".to_string();
-                let rec_expr = multiple_declarations
-                    .iter()
-                    .enumerate()
-                    .map(|(i, type_decl)| {
-                        let inner_tag_prefix = type_decl.get_tag_string_if_expr_is_variant();
-                        let prefix = if i != 0 {
-                            format!("{}and ", inner_tag_prefix)
-                        } else {
-                            //set the top level tag prefix for the first item
-                            tag_prefix = inner_tag_prefix;
-                            "".to_string()
-                        };
-                        format!("{}{}", prefix, type_decl.to_string_no_type_keyword())
-                    })
-                    .join("\n ");
-                format!(
-                    "/*Silence warning of label defined in multiple \
-                     types*/\n@@warning(\"-30\")\n{}type rec {}\n@@warning(\"+30\")",
-                    tag_prefix, rec_expr
-                )
-            }
-        }
-    }
-}
-
-impl Display for TypeDeclMulti {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}", self.to_string_internal())
     }
 }
 
@@ -78,43 +35,7 @@ impl TypeDecl {
         }
     }
 
-    fn get_tag_string_if_expr_is_variant(&self) -> String {
-        if let TypeExpr::Variant(_) = self.type_expr {
-            "@tag(\"case\") ".to_string()
-        } else {
-            "".to_string()
-        }
-    }
-
-    fn to_string_no_type_keyword(&self) -> String {
-        let parameters = if self.parameters.is_empty() {
-            "".to_string()
-        } else {
-            // Lowercase generic params because of the issue https://github.com/rescript-lang/rescript-compiler/issues/6759
-            let param_names_joined = self
-                .parameters
-                .iter()
-                .map(|p| format!("'{}", p.to_lowercase()))
-                .join(", ");
-            format!("<{param_names_joined}>")
-        };
-        format!(
-            "{type_name}{parameters} = {type_expr}",
-            type_name = self.name,
-            type_expr = self.type_expr
-        )
-    }
-
-    fn to_string_internal(&self) -> String {
-        format!(
-            "{}type {}",
-            self.get_tag_string_if_expr_is_variant(),
-            self.to_string_no_type_keyword(),
-        )
-    }
-
     /// Renders a TypeScript type declaration with namespace-qualified references.
-    /// Mirrors `to_string_no_type_keyword()` but for TS namespace syntax.
     pub(crate) fn to_ts_type_decl(&self, ns: &str) -> String {
         let parameters = if self.parameters.is_empty() {
             "".to_string()
@@ -130,12 +51,6 @@ impl TypeDecl {
     }
 }
 
-impl Display for TypeDecl {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}", self.to_string_internal())
-    }
-}
-
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum TypeExpr {
     Identifier(TypeIdent),
@@ -143,31 +58,7 @@ pub(crate) enum TypeExpr {
     Variant(Vec<VariantConstr>),
 }
 
-impl Display for TypeExpr {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}", self.to_string_internal())
-    }
-}
-
 impl TypeExpr {
-    fn to_string_internal(&self) -> String {
-        match self {
-            Self::Identifier(type_ident) => type_ident.to_string(),
-            Self::Record(params) => {
-                let params_str = params.iter().map(|p| p.to_string()).join(", ");
-                format!("{{{params_str}}}")
-            }
-            Self::Variant(constructors) => constructors
-                .iter()
-                .map(|constr| {
-                    let constr_name = &constr.name;
-                    let constr_payload = constr.payload.to_string();
-                    format!("| {constr_name}({{payload: {constr_payload}}})")
-                })
-                .join(" "),
-        }
-    }
-
     /// Renders TypeScript with type references qualified by namespace (e.g., `FuelTypes.Greeter.type5`).
     pub(crate) fn to_ts_type_string_with_namespace(&self, ns: &str) -> String {
         match self {
@@ -179,13 +70,9 @@ impl TypeExpr {
                     let fields_str = fields
                         .iter()
                         .map(|field| {
-                            let field_name = field
-                                .as_name
-                                .as_ref()
-                                .map_or(field.name.as_str(), |name| name.as_str());
                             format!(
                                 "readonly {}: {}",
-                                field_name,
+                                field.name,
                                 field.type_ident.to_ts_type_string_with_namespace(ns)
                             )
                         })
@@ -211,51 +98,14 @@ impl TypeExpr {
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub(crate) struct RecordField {
+    /// The key on the decoded JS object, as the ABI names it.
     pub name: String,
-    pub as_name: Option<String>,
     pub type_ident: TypeIdent,
 }
 
 impl RecordField {
-    pub(crate) fn to_valid_rescript_name(s: &str) -> String {
-        if s.is_empty() {
-            return "_".to_string();
-        }
-
-        let first_char = s.chars().next().unwrap();
-        if let '0'..='9' = first_char {
-            return format!("_{}", s);
-        }
-
-        let uncapitalized = s.to_string().uncapitalize();
-        if RESCRIPT_RESERVED_WORDS.contains(&uncapitalized.as_str()) {
-            format!("{}_", uncapitalized)
-        } else {
-            uncapitalized
-        }
-    }
-
     pub(crate) fn new(name: String, type_ident: TypeIdent) -> Self {
-        let res_name = Self::to_valid_rescript_name(&name);
-        Self {
-            as_name: if res_name == name { None } else { Some(name) },
-            name: res_name,
-            type_ident,
-        }
-    }
-
-    fn to_string_internal(&self) -> String {
-        let as_prefix = self
-            .as_name
-            .clone()
-            .map_or("".to_string(), |s| format!("@as(\"{s}\") "));
-        format!("{}{}: {}", as_prefix, self.name, self.type_ident)
-    }
-}
-
-impl Display for RecordField {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}", self.to_string_internal())
+        Self { name, type_ident }
     }
 }
 
@@ -284,12 +134,11 @@ pub(crate) enum TypeIdent {
     Address,
     String,
     /// A `0x`-prefixed hex string that is always typed `StrictHex` in
-    /// TypeScript (Fuel `b256`/`B512`, which were never plain `string`);
-    /// `string` in ReScript.
+    /// TypeScript (Fuel `b256`/`B512`, which were never plain `string`).
     StrictHex,
     /// A `0x`-prefixed hex string typed `Hex` in TypeScript: `StrictHex` only
     /// when config.yaml sets `strict_hex_type: true`, plain `string` otherwise,
-    /// so existing projects keep their types; `string` in ReScript.
+    /// so existing projects keep their types.
     Hex,
     Bytes,
     Json,
@@ -327,78 +176,6 @@ impl TypeIdent {
         Ok(self.get_expr())
     }
 
-    /// Recursively builds the ReScript string representation of the type
-    fn to_string_internal(&self) -> String {
-        match self {
-            Self::Unit => "unit".to_string(),
-            Self::Int => "int".to_string(),
-            Self::Float => "float".to_string(),
-            Self::BigInt => "bigint".to_string(),
-            Self::Unknown => "unknown".to_string(),
-            Self::BigDecimal => "BigDecimal.t".to_string(),
-            Self::Address => "Address.t".to_string(),
-            Self::String | Self::StrictHex | Self::Hex => "string".to_string(),
-            Self::Bytes => "Uint8Array.t".to_string(),
-            Self::Json => "JSON.t".to_string(),
-            Self::ID => "id".to_string(),
-            Self::Bool => "bool".to_string(),
-            Self::Timestamp => "Date.t".to_string(),
-            Self::Array(inner_type) => {
-                format!("array<{}>", inner_type)
-            }
-            Self::Option(inner_type) => {
-                format!("option<{}>", inner_type)
-            }
-            Self::Tuple(inner_types) => {
-                let inner_types_str = inner_types
-                    .iter()
-                    .map(|inner_type| inner_type.to_string())
-                    .collect::<Vec<String>>()
-                    .join(", ");
-                format!("({})", inner_types_str)
-            }
-            Self::Record(fields) => {
-                //Inline records render as ReScript JS object types (`{"a": int}`) so they
-                //can be nested inside other records without requiring a lifted type alias.
-                //Solidity forbids zero-component structs, so an empty Record here would be
-                //a codegen bug.
-                if fields.is_empty() {
-                    unreachable!(
-                        "TypeIdent::Record with zero fields: Solidity forbids zero-component \
-                         structs"
-                    )
-                }
-                let inner = fields
-                    .iter()
-                    .map(|f| {
-                        let key = f.as_name.as_ref().map_or(f.name.as_str(), |s| s.as_str());
-                        format!("\"{}\": {}", key, f.type_ident)
-                    })
-                    .join(", ");
-                format!("{{{inner}}}")
-            }
-            Self::SchemaEnum(enum_name) => {
-                format!("Enums.{}.t", enum_name.capitalized)
-            }
-            // Lowercase generic params because of the issue https://github.com/rescript-lang/rescript-compiler/issues/6759
-            Self::GenericParam(name) => format!("'{}", name.to_lowercase()),
-            Self::TypeApplication {
-                name,
-                type_params: params,
-            } => {
-                if params.is_empty() {
-                    name.clone()
-                } else {
-                    let params_joined = params
-                        .iter()
-                        .map(|p| p.to_string().uncapitalize())
-                        .join(", ");
-                    format!("{name}<{params_joined}>")
-                }
-            }
-        }
-    }
-
     /// Renders TypeScript with type references qualified by namespace (e.g., `FuelTypes.Greeter.type5`).
     /// Generic params render as bare names since they're in scope from the type declaration.
     pub(crate) fn to_ts_type_string_with_namespace(&self, ns: &str) -> String {
@@ -431,8 +208,7 @@ impl TypeIdent {
             }
             Self::Record(fields) => {
                 // Solidity forbids zero-component structs, so an empty Record
-                // here would be a codegen bug — match the ReScript-side
-                // unreachable! in `to_string_internal` / `get_default_value_rescript`.
+                // here would be a codegen bug.
                 if fields.is_empty() {
                     unreachable!(
                         "TypeIdent::Record with zero fields: Solidity forbids zero-component \
@@ -442,10 +218,9 @@ impl TypeIdent {
                 let inner = fields
                     .iter()
                     .map(|f| {
-                        let field_name = f.as_name.as_ref().map_or(f.name.as_str(), |s| s.as_str());
                         format!(
                             "readonly {}: {}",
-                            field_name,
+                            f.name,
                             f.type_ident.to_ts_type_string_with_namespace(ns)
                         )
                     })
@@ -491,8 +266,7 @@ impl TypeIdent {
             }
             Self::Record(fields) => {
                 // Solidity forbids zero-component structs, so an empty Record
-                // here would be a codegen bug — match the ReScript-side
-                // unreachable! in `to_string_internal` / `get_default_value_rescript`.
+                // here would be a codegen bug.
                 if fields.is_empty() {
                     unreachable!(
                         "TypeIdent::Record with zero fields: Solidity forbids zero-component \
@@ -501,14 +275,7 @@ impl TypeIdent {
                 }
                 let inner = fields
                     .iter()
-                    .map(|f| {
-                        let field_name = f.as_name.as_ref().map_or(f.name.as_str(), |s| s.as_str());
-                        format!(
-                            "readonly {}: {}",
-                            field_name,
-                            f.type_ident.to_ts_type_string()
-                        )
-                    })
+                    .map(|f| format!("readonly {}: {}", f.name, f.type_ident.to_ts_type_string()))
                     .join("; ");
                 format!("{{ {} }}", inner)
             }
@@ -530,94 +297,7 @@ impl TypeIdent {
         }
     }
 
-    pub(crate) fn get_default_value_rescript(&self) -> String {
-        match self {
-            Self::Unit => "()".to_string(),
-            Self::Int => "0".to_string(),
-            Self::Unknown => "%raw(`undefined`)".to_string(),
-            Self::Float => "0.0".to_string(),
-            Self::BigInt => "0n".to_string(),
-            Self::Json => "%raw(`{}`)".to_string(),
-            Self::BigDecimal => "BigDecimal.zero".to_string(),
-            Self::Address => "Envio.TestHelpers.Addresses.defaultAddress".to_string(),
-            Self::String => "\"default string value\"".to_string(),
-            Self::StrictHex | Self::Hex => "\"0x\"".to_string(),
-            Self::Bytes => "Uint8Array.fromLength(0)".to_string(),
-            Self::ID => "\"my_id\"".to_string(),
-            Self::Bool => "false".to_string(),
-            Self::Timestamp => "Date.fromTime(0.)".to_string(),
-            Self::Array(_) => "[]".to_string(),
-            Self::Option(_) => "None".to_string(),
-            Self::SchemaEnum(enum_name) => {
-                format!("Enums.{}.default", enum_name.capitalized)
-            }
-            Self::Tuple(inner_types) => {
-                let inner_types_str = inner_types
-                    .iter()
-                    .map(|inner_type| inner_type.get_default_value_rescript())
-                    .collect::<Vec<String>>()
-                    .join(", ");
-
-                format!("({})", inner_types_str)
-            }
-            Self::Record(fields) => {
-                //TypeIdent::Record renders as a ReScript JS object type, so the default
-                //literal must use the matching `{"key": value}` syntax.
-                if fields.is_empty() {
-                    unreachable!(
-                        "TypeIdent::Record with zero fields: Solidity forbids zero-component \
-                         structs"
-                    )
-                }
-                let inner = fields
-                    .iter()
-                    .map(|f| {
-                        let key = f.as_name.as_ref().map_or(f.name.as_str(), |s| s.as_str());
-                        format!("\"{}\": {}", key, f.type_ident.get_default_value_rescript())
-                    })
-                    .join(", ");
-                format!("{{{inner}}}")
-            }
-            // TODO: ensure these are defined
-            Self::GenericParam(name) => {
-                format!("{name}Default")
-            }
-            Self::TypeApplication { name, type_params } if type_params.is_empty() => {
-                format!("{name}Default")
-            }
-            Self::TypeApplication {
-                name,
-                type_params: params,
-            } => {
-                let generics_defaults = params
-                    .iter()
-                    .filter_map(|p| {
-                        if let Self::GenericParam(_) = p {
-                            Some(p.get_default_value_rescript())
-                        } else {
-                            None
-                        }
-                    })
-                    .join(", ");
-
-                let param_defaults_joined = params
-                    .iter()
-                    .map(|p| p.get_default_value_rescript())
-                    .join(", ");
-
-                let default_composed = format!("make{name}Default({param_defaults_joined})");
-                if generics_defaults.is_empty() {
-                    default_composed
-                } else {
-                    //if some parameters are generic return a function that takes schemas of those
-                    //parameters
-                    format!("({generics_defaults}) => {default_composed}")
-                }
-            }
-        }
-    }
-
-    pub(crate) fn get_default_value_non_rescript(&self) -> String {
+    pub(crate) fn get_default_value_typescript(&self) -> String {
         match self {
             Self::Unit | Self::Unknown => "undefined".to_string(),
             Self::Int | Self::Float => "0".to_string(),
@@ -641,7 +321,7 @@ impl TypeIdent {
             Self::Tuple(inner_types) => {
                 let inner_types_str = inner_types
                     .iter()
-                    .map(|inner_type| inner_type.get_default_value_non_rescript())
+                    .map(|inner_type| inner_type.get_default_value_typescript())
                     .join(", ");
                 format!("[{}]", inner_types_str)
             }
@@ -658,8 +338,11 @@ impl TypeIdent {
                 let inner = fields
                     .iter()
                     .map(|f| {
-                        let key = f.as_name.as_ref().map_or(f.name.as_str(), |s| s.as_str());
-                        format!("{}: {}", key, f.type_ident.get_default_value_non_rescript())
+                        format!(
+                            "{}: {}",
+                            f.name,
+                            f.type_ident.get_default_value_typescript()
+                        )
                     })
                     .join(", ");
                 format!("{{{inner}}}")
@@ -679,7 +362,7 @@ impl TypeIdent {
                     .iter()
                     .filter_map(|p| {
                         if let Self::GenericParam(_) = p {
-                            Some(p.get_default_value_non_rescript())
+                            Some(p.get_default_value_typescript())
                         } else {
                             None
                         }
@@ -688,7 +371,7 @@ impl TypeIdent {
 
                 let param_defaults_joined = params
                     .iter()
-                    .map(|p| p.get_default_value_non_rescript())
+                    .map(|p| p.get_default_value_typescript())
                     .join(", ");
 
                 let default_composed = format!("make{name}Default({param_defaults_joined})");
@@ -723,246 +406,12 @@ impl TypeIdent {
     }
 }
 
-impl Display for TypeIdent {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}", self.to_string_internal())
-    }
-}
-
-///Serializes to the stringified ReScript type rather than the struct's
-///fields, so consumers receive the same text as the `Display` impl.
-impl Serialize for TypeIdent {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        // Serialize as display value
-        self.to_string().serialize(serializer)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::vec;
 
     use super::*;
     use pretty_assertions::assert_eq;
-
-    #[test]
-    fn type_decl_to_string_primitive() {
-        let type_decl = TypeDecl {
-            name: "myBool".to_string(),
-            type_expr: TypeExpr::Identifier(TypeIdent::Bool),
-            parameters: vec![],
-        };
-
-        let expected = "type myBool = bool".to_string();
-
-        assert_eq!(type_decl.to_string(), expected);
-    }
-
-    #[test]
-    fn type_decl_to_string_named_ident() {
-        let type_decl = TypeDecl {
-            name: "myAlias".to_string(),
-            type_expr: TypeExpr::Identifier(TypeIdent::TypeApplication {
-                name: "myCustomType".to_string(),
-                type_params: vec![],
-            }),
-            parameters: vec![],
-        };
-
-        let expected = "type myAlias = myCustomType".to_string();
-
-        assert_eq!(type_decl.to_string(), expected);
-    }
-
-    #[test]
-    fn type_decl_to_string_record() {
-        let type_decl = TypeDecl::new(
-            "myRecord".to_string(),
-            TypeExpr::Record(vec![
-                RecordField {
-                    name: "reservedWord_".to_string(),
-                    as_name: Some("reservedWord".to_string()),
-                    type_ident: TypeIdent::TypeApplication {
-                        name: "myCustomType".to_string(),
-                        type_params: vec![],
-                    },
-                },
-                RecordField::new("myOptBool".to_string(), TypeIdent::option(TypeIdent::Bool)),
-            ]),
-            vec![],
-        );
-
-        let expected = r#"type myRecord = {@as("reservedWord") reservedWord_: myCustomType, myOptBool: option<bool>}"#.to_string();
-
-        assert_eq!(type_decl.to_string(), expected);
-    }
-
-    #[test]
-    fn type_decl_with_invalid_rescript_field_names_to_string_record() {
-        let type_decl = TypeDecl::new(
-            "myRecord".to_string(),
-            TypeExpr::Record(vec![
-                RecordField::new("module".to_string(), TypeIdent::Bool),
-                RecordField::new("".to_string(), TypeIdent::Bool),
-                RecordField::new("1".to_string(), TypeIdent::Bool),
-                RecordField::new("Capitalized".to_string(), TypeIdent::Bool),
-                // Invalid characters in the middle are not handled correctly. Still keep the test to pin the behaviour.
-                RecordField::new("dashed-field".to_string(), TypeIdent::Bool),
-            ]),
-            vec![],
-        );
-
-        let expected = r#"type myRecord = {@as("module") module_: bool, @as("") _: bool, @as("1") _1: bool, @as("Capitalized") capitalized: bool, dashed-field: bool}"#.to_string();
-
-        assert_eq!(type_decl.to_string(), expected);
-    }
-
-    #[test]
-    fn type_decl_multi_to_string() {
-        let type_decl_1 = TypeDecl::new(
-            "myRecord".to_string(),
-            TypeExpr::Record(vec![
-                RecordField::new(
-                    "fieldA".to_string(),
-                    TypeIdent::TypeApplication {
-                        name: "myCustomType".to_string(),
-                        type_params: vec![],
-                    },
-                ),
-                RecordField::new("fieldB".to_string(), TypeIdent::Bool),
-            ]),
-            vec![],
-        );
-
-        let type_decl_2 = TypeDecl::new(
-            "myCustomType".to_string(),
-            TypeExpr::Identifier(TypeIdent::Bool),
-            vec![],
-        );
-
-        let type_decl_multi = TypeDeclMulti::new(vec![type_decl_1, type_decl_2]);
-
-        let expected = "/*Silence warning of label defined in multiple \
-                        types*/\n@@warning(\"-30\")\ntype rec myRecord = {fieldA: myCustomType, \
-                        fieldB: bool}\n and myCustomType = bool\n@@warning(\"+30\")"
-            .to_string();
-
-        assert_eq!(type_decl_multi.to_string(), expected);
-    }
-
-    #[test]
-    fn type_decl_to_string_record_generic() {
-        let my_custom_type_ident = TypeIdent::TypeApplication {
-            name: "myCustomType".to_string(),
-            type_params: vec![],
-        };
-        let type_decl = TypeDecl::new(
-            "myRecord".to_string(),
-            TypeExpr::Record(vec![
-                RecordField::new("fieldA".to_string(), my_custom_type_ident.clone()),
-                RecordField::new(
-                    "fieldB".to_string(),
-                    TypeIdent::TypeApplication {
-                        name: "myGenericType".to_string(),
-                        type_params: vec![
-                            my_custom_type_ident.clone(),
-                            TypeIdent::GenericParam("a".to_string()),
-                        ],
-                    },
-                ),
-                RecordField::new(
-                    "fieldC".to_string(),
-                    TypeIdent::GenericParam("b".to_string()),
-                ),
-            ]),
-            vec!["a".to_string(), "b".to_string()],
-        );
-
-        let expected = r#"type myRecord<'a, 'b> = {fieldA: myCustomType, fieldB: myGenericType<myCustomType, 'a>, fieldC: 'b}"#.to_string();
-
-        assert_eq!(type_decl.to_string(), expected);
-    }
-
-    #[test]
-    fn type_decl_to_string_variant() {
-        let my_custom_type_ident = TypeIdent::TypeApplication {
-            name: "myCustomType".to_string(),
-            type_params: vec![],
-        };
-        let type_decl = TypeDecl::new(
-            "myVariant".to_string(),
-            TypeExpr::Variant(vec![
-                VariantConstr::new("ConstrA".to_string(), my_custom_type_ident.clone()),
-                VariantConstr::new(
-                    "ConstrB".to_string(),
-                    TypeIdent::TypeApplication {
-                        name: "myGenericType".to_string(),
-                        type_params: vec![
-                            my_custom_type_ident.clone(),
-                            TypeIdent::GenericParam("a".to_string()),
-                        ],
-                    },
-                ),
-                VariantConstr::new(
-                    "ConstrC".to_string(),
-                    TypeIdent::GenericParam("b".to_string()),
-                ),
-            ]),
-            vec!["a".to_string(), "b".to_string()],
-        );
-
-        let expected = r#"@tag("case") type myVariant<'a, 'b> = | ConstrA({payload: myCustomType}) | ConstrB({payload: myGenericType<myCustomType, 'a>}) | ConstrC({payload: 'b})"#.to_string();
-
-        assert_eq!(type_decl.to_string(), expected);
-    }
-
-    #[test]
-    fn type_decl_multi_variant_to_string() {
-        let my_custom_type_ident = TypeIdent::TypeApplication {
-            name: "myCustomType".to_string(),
-            type_params: vec![],
-        };
-        let type_decl_1 = TypeDecl::new(
-            "myVariant".to_string(),
-            TypeExpr::Variant(vec![
-                VariantConstr::new("ConstrA".to_string(), my_custom_type_ident.clone()),
-                VariantConstr::new(
-                    "ConstrB".to_string(),
-                    TypeIdent::GenericParam("a".to_string()),
-                ),
-            ]),
-            vec!["a".to_string()],
-        );
-
-        let type_decl_2 = TypeDecl::new(
-            "myCustomType".to_string(),
-            TypeExpr::Identifier(TypeIdent::Bool),
-            vec![],
-        );
-
-        let type_decl_3 = TypeDecl::new(
-            "myVariant2".to_string(),
-            TypeExpr::Variant(vec![VariantConstr::new(
-                "ConstrC".to_string(),
-                TypeIdent::Bool,
-            )]),
-            vec![],
-        );
-
-        let type_decl_multi = TypeDeclMulti::new(vec![type_decl_1, type_decl_2, type_decl_3]);
-
-        let expected = "/*Silence warning of label defined in multiple \
-                        types*/\n@@warning(\"-30\")\n@tag(\"case\") type rec myVariant<'a> = | \
-                        ConstrA({payload: myCustomType}) | ConstrB({payload: 'a})\n and \
-                        myCustomType = bool\n @tag(\"case\") and myVariant2 = | ConstrC({payload: \
-                        bool})\n@@warning(\"+30\")"
-            .to_string();
-
-        assert_eq!(type_decl_multi.to_string(), expected);
-    }
 
     // TypeScript type string tests
 

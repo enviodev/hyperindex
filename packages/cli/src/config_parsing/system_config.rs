@@ -94,7 +94,6 @@ struct ResolvedConfigFile {
 /// string entry point uses `MemoryConfigSource`.
 trait ConfigSource {
     fn project_paths(&self) -> &ParsedProjectPaths;
-    fn is_rescript(&self) -> bool;
     fn env_var(&mut self, name: &str) -> Option<String>;
     /// `default_scope` reaches the parser because directive column references
     /// resolve as the schema is built, and whether an entity has an appended
@@ -120,18 +119,29 @@ impl<'a> FilesystemConfigSource<'a> {
             env: ProjectEnv::new(&project_paths.project_root),
         }
     }
+
+    fn refuse_rescript_project(&self) -> Result<()> {
+        let project_root = &self.project_paths.project_root;
+        if project_root.join("rescript.json").exists() {
+            // The root is relative to the working directory (`.` by default),
+            // which tells the user nothing about which project was refused.
+            let project_root =
+                std::path::absolute(project_root).unwrap_or_else(|_| project_root.clone());
+            return Err(anyhow!(
+                "ReScript handlers are not supported starting from envio 3.21, and this project \
+                 has a rescript.json at {}. Migrate your handlers to TypeScript and delete \
+                 rescript.json, then run envio codegen again. To keep ReScript handlers, stay on \
+                 envio 3.20.",
+                project_root.display()
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl ConfigSource for FilesystemConfigSource<'_> {
     fn project_paths(&self) -> &ParsedProjectPaths {
         self.project_paths
-    }
-
-    fn is_rescript(&self) -> bool {
-        self.project_paths
-            .project_root
-            .join("rescript.json")
-            .exists()
     }
 
     fn env_var(&mut self, name: &str) -> Option<String> {
@@ -171,7 +181,6 @@ struct MemoryConfigSource<'a> {
     schema: Option<&'a str>,
     env: &'a HashMap<String, String>,
     files: &'a HashMap<String, String>,
-    is_rescript: bool,
 }
 
 impl<'a> MemoryConfigSource<'a> {
@@ -179,14 +188,12 @@ impl<'a> MemoryConfigSource<'a> {
         schema: Option<&'a str>,
         env: &'a HashMap<String, String>,
         files: &'a HashMap<String, String>,
-        is_rescript: bool,
     ) -> Self {
         Self {
             project_paths: ParsedProjectPaths::default(),
             schema,
             env,
             files,
-            is_rescript,
         }
     }
 
@@ -213,10 +220,6 @@ impl<'a> MemoryConfigSource<'a> {
 impl ConfigSource for MemoryConfigSource<'_> {
     fn project_paths(&self) -> &ParsedProjectPaths {
         &self.project_paths
-    }
-
-    fn is_rescript(&self) -> bool {
-        self.is_rescript
     }
 
     fn env_var(&mut self, name: &str) -> Option<String> {
@@ -358,9 +361,6 @@ pub(crate) struct SystemConfig {
     pub human_config: HumanConfig,
     pub lowercase_addresses: bool,
     pub handlers: Option<String>,
-    // Project uses ReScript when a rescript.json sits at the project root —
-    // file existence is the source of truth; no explicit flag in config.yaml.
-    pub is_rescript: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -942,10 +942,6 @@ impl SystemConfig {
         }
     }
 
-    pub(crate) fn get_contract(&self, name: &ContractNameKey) -> Option<&Contract> {
-        self.contracts.get(name)
-    }
-
     pub(crate) fn get_entities(&self) -> Vec<&Entity> {
         let mut entities: Vec<&Entity> = self.schema.entities.values().collect();
         //For consistent templating in alphabetical order
@@ -992,7 +988,6 @@ impl SystemConfig {
         validate_clickhouse_sorting_key_scalars(&storage, &schema)?;
 
         let final_project_paths = source.project_paths().clone();
-        let is_rescript = source.is_rescript();
 
         match human_config {
             HumanConfig::Evm(ref evm_config) => {
@@ -1156,7 +1151,6 @@ impl SystemConfig {
                     lowercase_addresses,
                     handlers: base_config.handlers.clone(),
                     human_config,
-                    is_rescript,
                 })
             }
             HumanConfig::Fuel(ref fuel_config) => {
@@ -1301,7 +1295,6 @@ impl SystemConfig {
                     lowercase_addresses: false,
                     handlers: base_config.handlers.clone(),
                     human_config,
-                    is_rescript,
                 })
             }
             HumanConfig::Svm(ref svm_config) => {
@@ -1410,7 +1403,6 @@ impl SystemConfig {
                     lowercase_addresses: false,
                     handlers: svm_config.base.handlers.clone(),
                     human_config,
-                    is_rescript,
                 })
             }
         }
@@ -1428,6 +1420,7 @@ impl SystemConfig {
             ))?;
 
         let mut source = FilesystemConfigSource::new(project_paths);
+        source.refuse_rescript_project()?;
         Self::parse_yaml_with_source(human_config_string, &mut source)
     }
 
@@ -1439,9 +1432,8 @@ impl SystemConfig {
         schema: Option<&str>,
         env: &HashMap<String, String>,
         files: &HashMap<String, String>,
-        is_rescript: bool,
     ) -> Result<Self> {
-        let mut source = MemoryConfigSource::new(schema, env, files, is_rescript);
+        let mut source = MemoryConfigSource::new(schema, env, files);
         Self::parse_yaml_with_source(yaml.to_string(), &mut source)
     }
 
@@ -1680,17 +1672,6 @@ pub(crate) struct ChainContract {
     pub name: ContractNameKey,
     pub addresses: Vec<String>,
     pub start_block: Option<u64>,
-}
-
-impl ChainContract {
-    pub(crate) fn get_contract<'a>(&self, config: &'a SystemConfig) -> Result<&'a Contract> {
-        config.get_contract(&self.name).ok_or_else(|| {
-            anyhow!(
-                "Unexpected, network contract {} should have a contract in mapping",
-                self.name
-            )
-        })
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2065,7 +2046,7 @@ impl Contract {
     ) -> Result<Self> {
         // Every ecosystem builds its contracts through here, unlike
         // `validate_deserialized_config_yaml`, which only sees EVM configs. Svm
-        // is the exception: it generates no ReScript, and its program and
+        // is the exception: its program and
         // instruction names are held to the identifier rule in
         // `validation::validate_deserialized_svm_config_yaml` instead.
         if !matches!(abi, Abi::Svm(_)) {
@@ -2566,7 +2547,9 @@ impl FieldSelection {
     }
 
     /// Returns a FieldSelection containing ALL available EVM block and transaction fields.
-    /// Used for generating complete TypeScript types where unselected fields are typed as `never`.
+    /// Renders the hand-written `EvmAllBlockFields` / `EvmAllTransactionFields`
+    /// in a test, so `packages/envio/index.d.ts` can't drift from them.
+    #[cfg(test)]
     pub(crate) fn all_evm() -> Self {
         use human_config::evm::{BlockField, TransactionField};
         use strum::IntoEnumIterator;
@@ -2716,6 +2699,36 @@ mod test {
     use pretty_assertions::assert_eq;
 
     #[test]
+    fn refuses_a_project_with_rescript_json() {
+        let tmp = tempdir::TempDir::new("envio-rescript-project").expect("create tempdir");
+        let project_root = tmp.path();
+        std::fs::write(
+            project_root.join("config.yaml"),
+            "name: rescript_project\necosystem: evm\nchains:\n  - id: 1\n    start_block: 0\n",
+        )
+        .expect("write config");
+        std::fs::write(project_root.join("schema.graphql"), "type A { id: ID! }\n")
+            .expect("write schema");
+        std::fs::write(project_root.join("rescript.json"), "{}\n").expect("write rescript.json");
+        let project_paths = ParsedProjectPaths::new(project_root.to_str().unwrap(), "config.yaml")
+            .expect("project paths");
+
+        let error = SystemConfig::parse_from_project_files(&project_paths)
+            .expect_err("a project with rescript.json should be refused");
+
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "ReScript handlers are not supported starting from envio 3.21, and this project \
+                 has a rescript.json at {}. Migrate your handlers to TypeScript and delete \
+                 rescript.json, then run envio codegen again. To keep ReScript handlers, stay on \
+                 envio 3.20.",
+                project_root.display()
+            )
+        );
+    }
+
+    #[test]
     fn in_memory_yaml_matches_filesystem_public_config() {
         let test_dir = format!("{}/test", env!("CARGO_MANIFEST_DIR"));
         let project_paths = ParsedProjectPaths::new(&test_dir, "configs/unquoted-hex-address.yaml")
@@ -2730,7 +2743,7 @@ mod test {
         let abi = std::fs::read_to_string(PathBuf::from(&test_dir).join("abis/Contract1.json"))
             .expect("ABI");
         let files = HashMap::from([("../abis/Contract1.json".to_string(), abi)]);
-        let memory = SystemConfig::parse_yaml(&yaml, Some(&schema), &HashMap::new(), &files, false)
+        let memory = SystemConfig::parse_yaml(&yaml, Some(&schema), &HashMap::new(), &files)
             .expect("in-memory config");
 
         assert_eq!(
@@ -2775,7 +2788,7 @@ mod test {
             ),
         );
         let config =
-            SystemConfig::parse_yaml(&yaml, Some(schema), &HashMap::new(), &HashMap::new(), false)
+            SystemConfig::parse_yaml(&yaml, Some(schema), &HashMap::new(), &HashMap::new())
                 .expect("svm config");
         let mut ids: Vec<_> = config.chains.keys().copied().collect();
         ids.sort();
@@ -2797,7 +2810,7 @@ mod test {
             )
         };
         let parse = |yaml: &str| {
-            SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new(), false)
+            SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new())
                 .expect("svm config")
                 .handlers
         };
@@ -2818,14 +2831,9 @@ mod test {
     fn latest_start_block_survives_parsing_on_every_ecosystem() {
         let schema = "type A { id: ID! }";
         let parse = |yaml: &str| {
-            let config = SystemConfig::parse_yaml(
-                yaml,
-                Some(schema),
-                &HashMap::new(),
-                &HashMap::new(),
-                false,
-            )
-            .expect("config");
+            let config =
+                SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new())
+                    .expect("config");
             config
                 .chains
                 .values()
@@ -2866,7 +2874,7 @@ mod test {
         let abi = std::fs::read_to_string(PathBuf::from(&test_dir).join("abis/greeter-abi.json"))
             .expect("Fuel ABI");
         let files = HashMap::from([("../abis/greeter-abi.json".to_string(), abi)]);
-        let memory = SystemConfig::parse_yaml(&yaml, Some(&schema), &HashMap::new(), &files, false)
+        let memory = SystemConfig::parse_yaml(&yaml, Some(&schema), &HashMap::new(), &files)
             .expect("in-memory config");
 
         assert_eq!(
@@ -2896,7 +2904,6 @@ chains:
             Some("type T @entity { id: ID! }"),
             &HashMap::new(),
             &files,
-            false,
         )
     }
 
@@ -2910,9 +2917,7 @@ chains:
         .expect("config");
 
         assert_eq!(
-            config
-                .get_contract(&"Comptroller".to_string())
-                .expect("contract")
+            config.contracts["Comptroller"]
                 .events
                 .iter()
                 .map(|event| event.name.clone())
@@ -2950,11 +2955,7 @@ chains:
 
         let contract_name = "Contract1".to_string();
 
-        let contract_abi = match &config
-            .get_contract(&contract_name)
-            .expect("Failed getting contract")
-            .abi
-        {
+        let contract_abi = match &config.contracts[&contract_name].abi {
             super::Abi::Evm(abi) => abi.typed.clone(),
             super::Abi::Fuel(_) => panic!("Fuel abi should not be parsed"),
             super::Abi::Svm(_) => panic!("Svm abi should not be parsed"),
@@ -3793,7 +3794,6 @@ type Foo {
                 Some("type Foo @entity { id: ID! }"),
                 &HashMap::new(),
                 &HashMap::from([("idls/pool.json".to_string(), idl.to_string())]),
-                false,
             )
         }
 
@@ -3893,7 +3893,6 @@ type Foo {
                 Some("type Foo @entity { id: ID! }"),
                 &HashMap::new(),
                 &HashMap::from([("idls/pool.json".to_string(), LEGACY_ANCHOR_IDL.to_string())]),
-                false,
             )
             .expect("config");
 
@@ -3945,7 +3944,6 @@ type Foo {
                 Some("type Foo @entity { id: ID! }"),
                 &HashMap::new(),
                 &HashMap::new(),
-                false,
             )?;
             Ok(svm_events(&config).remove(0).2)
         }
@@ -4525,7 +4523,6 @@ type Foo {
                 Some("type Foo @entity { id: ID! }"),
                 &HashMap::new(),
                 &HashMap::new(),
-                false,
             )
             .expect("parse");
 

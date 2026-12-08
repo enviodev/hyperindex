@@ -1112,7 +1112,6 @@ type Tx {index} {{
             )),
             &std::collections::HashMap::new(),
             &std::collections::HashMap::new(),
-            false,
         )
         .unwrap();
         let schema =
