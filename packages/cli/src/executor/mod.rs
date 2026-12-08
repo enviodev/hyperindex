@@ -406,7 +406,6 @@ chains:
             Some(PER_CHAIN_SCHEMA),
             &HashMap::new(),
             &HashMap::new(),
-            false,
         )
         .expect("config should parse")
     }

@@ -856,11 +856,7 @@ export type EvmOnEventWhereFilter<Params> = {
  *
  * TypeScript accepts either a static filter object or a dynamic callback.
  * The dynamic callback may return a boolean to keep (`true`) or skip (`false`)
- * all events on that invocation, or an `EvmOnEventWhereFilter` for narrowing.
- *
- * The ReScript surface only exposes the callback form — multi-condition OR
- * semantics are always expressed via an array on `params`, not at the top
- * level of `where`. */
+ * all events on that invocation, or an `EvmOnEventWhereFilter` for narrowing. */
 export type EvmOnEventWhere<Params, ContractName extends string> =
   | EvmOnEventWhereFilter<Params>
   | ((args: EvmOnEventWhereArgs<ContractName>) => EvmOnEventWhereFilter<Params> | boolean);

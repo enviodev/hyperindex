@@ -76,7 +76,7 @@ describe.skipIf(!dockerAvailable)("E2E: Indexer with GraphQL and ClickHouse", ()
     await ensureClickHouse();
     await killProcessOnPort(config.indexerPort);
 
-    // envio dev handles codegen, pnpm install, rescript build, migrations, and indexer start
+    // envio dev handles codegen, pnpm install, migrations, and indexer start
     indexerProcess = startBackground(config.envioCommand, [...config.envioArgs, "dev"], {
       cwd: PROJECT_DIR,
       env: {

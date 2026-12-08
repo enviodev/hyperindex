@@ -8,7 +8,6 @@ pub(crate) mod evm {
     use anyhow::{Context, Result};
     use clap::ValueEnum;
     use itertools::Itertools;
-    use serde::{Deserialize, Serialize};
     use strum::{Display, EnumIter, EnumString};
 
     use crate::{
@@ -26,7 +25,7 @@ pub(crate) mod evm {
 
     use super::InitConfig;
 
-    #[derive(Clone, Debug, ValueEnum, Serialize, Deserialize, EnumIter, EnumString, Display)]
+    #[derive(Clone, Debug, ValueEnum, EnumIter, EnumString, Display)]
     pub(crate) enum Template {
         Greeter,
         Erc20,
@@ -214,7 +213,6 @@ pub(crate) mod fuel {
     use std::collections::HashMap;
 
     use clap::ValueEnum;
-    use serde::{Deserialize, Serialize};
     use strum::{Display, EnumIter, EnumString, IntoEnumIterator};
 
     use crate::{
@@ -227,7 +225,7 @@ pub(crate) mod fuel {
 
     use super::InitConfig;
 
-    #[derive(Clone, Debug, ValueEnum, Serialize, Deserialize, EnumIter, EnumString, Display)]
+    #[derive(Clone, Debug, ValueEnum, EnumIter, EnumString, Display)]
     pub(crate) enum Template {
         Greeter,
     }
@@ -340,10 +338,9 @@ pub(crate) mod fuel {
 
 pub(crate) mod svm {
     use clap::ValueEnum;
-    use serde::{Deserialize, Serialize};
     use strum::{Display, EnumIter, EnumString};
 
-    #[derive(Clone, Debug, ValueEnum, Serialize, Deserialize, EnumIter, EnumString, Display)]
+    #[derive(Clone, Debug, ValueEnum, EnumIter, EnumString, Display)]
     pub(crate) enum Template {
         #[strum(serialize = "USDC Transfers (SPL Token instructions)")]
         UsdcTransfers,
@@ -372,15 +369,11 @@ impl Ecosystem {
     }
 }
 
-#[derive(
-    Clone, Debug, ValueEnum, Serialize, Deserialize, EnumIter, EnumString, PartialEq, Eq, Display,
-)]
+#[derive(Clone, Debug, ValueEnum)]
 ///Which language do you want to write in?
 pub(crate) enum Language {
     #[clap(name = "typescript")]
     TypeScript,
-    #[clap(name = "rescript")]
-    ReScript,
 }
 
 #[derive(
@@ -521,14 +514,13 @@ pub(crate) struct InitConfig {
     pub name: String,
     pub directory: String,
     pub ecosystem: Ecosystem,
-    pub language: Language,
     pub api_token: Option<String>,
     pub package_manager: PackageManager,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{evm, fuel, Ecosystem, InitConfig, Language, PackageManager};
+    use super::{evm, fuel, Ecosystem, InitConfig, PackageManager};
 
     #[test]
     fn contract_import_opts_into_strict_hex_type() {
@@ -536,7 +528,6 @@ mod tests {
             name: "t".to_string(),
             directory: ".".to_string(),
             ecosystem,
-            language: Language::TypeScript,
             api_token: None,
             package_manager: PackageManager::Pnpm,
         };

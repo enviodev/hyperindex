@@ -94,7 +94,7 @@ fn is_valid_identifier(s: &str) -> bool {
 }
 
 // Check if all names in the config file are valid.
-pub(crate) fn validate_names_valid_rescript(
+pub(crate) fn validate_names_are_identifiers(
     names_from_config: &[String],
     part_of_config: String,
 ) -> anyhow::Result<()> {
@@ -265,7 +265,7 @@ pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> any
             .map(|chain| chain.contracts.as_ref()),
     );
     validate_contract_names_unique(&contract_names)?;
-    validate_names_valid_rescript(&contract_names, "contract".to_string())?;
+    validate_names_are_identifiers(&contract_names, "contract".to_string())?;
 
     Ok(())
 }
@@ -304,8 +304,7 @@ pub(crate) fn validate_svm_discriminator(s: &str) -> anyhow::Result<()> {
 /// Every name a config.yaml gives an Svm program, instruction or arg becomes a
 /// property of the generated types, so they are held to one rule. Account
 /// slots carry their own grammar, read where the config is deserialized.
-/// Unlike EVM and Fuel, none of them reaches generated ReScript, so the
-/// reserved-word list does not apply.
+/// Unlike EVM and Fuel names, they are not checked against `RESERVED_NAMES`.
 fn validate_svm_name(name: &str, what: &str) -> anyhow::Result<()> {
     if is_valid_identifier(name) {
         return Ok(());
@@ -734,7 +733,7 @@ mod tests {
 
     #[test]
     fn contract_named_like_a_prototype_key_is_rejected() {
-        let result = super::validate_names_valid_rescript(
+        let result = super::validate_names_are_identifiers(
             &["MyContract".to_string(), "__proto__".to_string()],
             "contract".to_string(),
         );
@@ -748,7 +747,7 @@ mod tests {
 
     #[test]
     fn test_contract_names_validation() {
-        let valid_result = super::validate_names_valid_rescript(
+        let valid_result = super::validate_names_are_identifiers(
             &[
                 "foo".to_string(),
                 "MyContract".to_string(),
@@ -758,7 +757,7 @@ mod tests {
         );
         assert!(valid_result.is_ok());
 
-        let reserved_names = super::validate_names_valid_rescript(
+        let reserved_names = super::validate_names_are_identifiers(
             &[
                 "foo".to_string(),
                 "MyContract".to_string(),
@@ -777,7 +776,7 @@ mod tests {
              alphanumeric characters and underscores."
         );
 
-        let invalid_names = super::validate_names_valid_rescript(
+        let invalid_names = super::validate_names_are_identifiers(
             &[
                 "foo".to_string(),
                 "MyContract".to_string(),

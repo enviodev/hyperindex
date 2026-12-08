@@ -704,7 +704,7 @@ let extractRange = (filter: unknown, ~name, ~ecosystem: Ecosystem.t): blockRange
     )
   }
 
-// Mirrors `Envio.onBlockWhereArgs` without depending on the module.
+// The argument of the `indexer.onBlock` / `onSlot` `where` callback.
 type onBlockWhereArgs = {chain: unknown}
 
 let isPlainObject = (value: unknown) =>

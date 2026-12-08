@@ -77,8 +77,7 @@ describe("Isolated dependency e2e", () => {
       path.join(baseProjectDir, "package.json")
     );
 
-    // 2. Run envio codegen — generates code into generated/. No deps or
-     //    rescript config land in generated/, so nothing to install there.
+    // 2. Run envio codegen. It writes types only, so nothing to install.
     //    Root package.json's "file:../../packages/envio" resolves to tmpRoot/packages/envio.
     const codegenResult = await runCommand(config.envioCommand, [...config.envioArgs, "codegen"], {
       cwd: baseProjectDir,

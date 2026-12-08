@@ -12,9 +12,8 @@ pub(crate) struct FromUserApiOptions {
     pub schema: Option<String>,
     pub env: Option<HashMap<String, String>>,
     pub files: Option<HashMap<String, String>>,
-    /// Also generate the `.envio/types.d.ts` and `Indexer.res` contents, so a
-    /// caller can type-check handlers against the config's generated `indexer`
-    /// surface, or assert on the generated ReScript.
+    /// Also generate the `.envio/types.d.ts` contents, so a caller can
+    /// type-check handlers against the config's generated `indexer` surface.
     pub with_indexer_types: Option<bool>,
 }
 
@@ -25,10 +24,6 @@ pub(crate) struct FromUserApiResult {
     /// The generated `.envio/types.d.ts`, present only when
     /// `with_indexer_types` was requested.
     pub indexer_types: Option<String>,
-    /// The generated `Indexer.res`, present only when `with_indexer_types` was
-    /// requested and the config isn't SVM (which has no ReScript surface).
-    /// Same production codegen output, from the same parse.
-    pub indexer_code: Option<String>,
 }
 
 fn serialize_config_result(config: anyhow::Result<SystemConfig>) -> napi::Result<String> {
@@ -67,29 +62,25 @@ pub(crate) fn from_user_api(
     let options = options.unwrap_or_default();
     let env = options.env.unwrap_or_default();
     let files = options.files.unwrap_or_default();
-    let config = SystemConfig::parse_yaml(&yaml, options.schema.as_deref(), &env, &files, false)
+    let config = SystemConfig::parse_yaml(&yaml, options.schema.as_deref(), &env, &files)
         .map_err(|e| napi::Error::from_reason(format!("{e:#}")))?;
 
     let config_json = config
         .to_public_config_json(false)
         .map_err(|e| napi::Error::from_reason(format!("Failed serializing config: {e}")))?;
 
-    let (indexer_types, indexer_code) = if options.with_indexer_types.unwrap_or(false) {
+    let indexer_types = if options.with_indexer_types.unwrap_or(false) {
         let template = ProjectTemplate::from_config(&config).map_err(|e| {
             napi::Error::from_reason(format!("Failed generating indexer types: {e:#}"))
         })?;
-        (
-            Some(template.indexer_types_dts().to_string()),
-            template.indexer_code().map(str::to_string),
-        )
+        Some(template.indexer_types_dts().to_string())
     } else {
-        (None, None)
+        None
     };
 
     Ok(FromUserApiResult {
         config: config_json,
         indexer_types,
-        indexer_code,
     })
 }
 
