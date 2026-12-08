@@ -28,6 +28,7 @@ let make: (
   ~onExit: unit => unit=?,
   ~onArrivedAtHead: unit => unit=?,
   ~clock: Clock.t=?,
+  ~effectRetries: bool=?,
 ) => t
 
 let makeFromDbState: (
@@ -46,6 +47,7 @@ let makeFromDbState: (
   ~onError: ErrorHandling.t => unit,
   ~onExit: unit => unit=?,
   ~onArrivedAtHead: unit => unit=?,
+  ~effectRetries: bool=?,
 ) => t
 
 let unexpectedErrorMsg: string
@@ -128,6 +130,7 @@ let keepProcessAlive: t => bool
 let exitAfterFirstEventBlock: t => bool
 let onExit: t => option<unit => unit>
 let isStopped: t => bool
+let effectRetries: t => bool
 let epoch: t => int
 let lastPrunedAtMillis: t => dict<float>
 let simulateDeadInputTracker: t => option<SimulateDeadInputTracker.t>

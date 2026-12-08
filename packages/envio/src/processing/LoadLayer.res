@@ -99,37 +99,141 @@ let loadById = (
   }
 }
 
-let callEffect = (
+type attemptOutcome =
+  | Returned(Internal.effectOutput)
+  | Failed(exn)
+
+let makeTimeoutError: string => exn = %raw(`(message) => {
+  const error = new Error(message);
+  // Thrown by Envio, not by the effect's function: no frames to show.
+  error.stack = "Error: " + message;
+  return error;
+}`)
+
+// One run of the effect's function, ended by the timeout of an explicit mode.
+// JavaScript can't stop a timed-out run, so its later outcome is ignored.
+let runAttempt = (
   ~effect: Internal.effect,
   ~arg: Internal.effectArgs,
   ~inMemTable: EffectState.effectCacheInMemTable,
-  ~onError,
-) => {
-  let timerRef = inMemTable.stats->EffectState.startCall
+  ~clock: Clock.t,
+) =>
+  Promise.make((resolve, _) => {
+    let effectRun = arg.context->RunScope.effectRunOf
+    effectRun.sawAbort = false
 
-  RunScope.enterEffect(arg, () => effect.handler(arg))
-  ->Promise.thenResolve(output => {
-    inMemTable->InMemoryStore.setEffectOutput(
-      ~chainId=arg.chainId,
-      ~checkpointId=arg.checkpointId,
-      ~cacheKey=arg.cacheKey,
-      ~output,
-      ~shouldCache=arg.context.cache,
+    // A failed attempt's `context.cache = false` doesn't carry over.
+    arg.context->Internal.setEffectContextCache(effect.defaultShouldCache)
+    let timerRef = inMemTable.stats->EffectState.startCall
+    let timer = ref(None)
+    let isSettled = ref(false)
+    let settle = outcome =>
+      if !isSettled.contents {
+        isSettled := true
+        timer.contents->Option.forEach(clock.clearTimeout)
+        inMemTable.stats->EffectState.endCall(~startTimerRef=timerRef)
+        resolve(outcome)
+      }
+    switch effect.mode {
+    | ReadWithSpeculativeInput({timeoutMs}) | DurableDeliveryAfterCommit({timeoutMs}) =>
+      timer :=
+        Some(
+          clock.setTimeout(
+            ~label="effect timeout",
+            () =>
+              if !isSettled.contents {
+                inMemTable.stats->EffectState.recordTimeout
+                settle(
+                  Failed(
+                    makeTimeoutError(
+                      `Effect "${effect.name}" did not finish within its timeout of ${EffectOptions.formatDuration(
+                          timeoutMs,
+                        )}.`,
+                    ),
+                  ),
+                )
+              },
+            timeoutMs,
+          ),
+        )
+    | DeprecatedReadWithSpeculativeInput => ()
+    }
+    let run = try RunScope.enterEffect(arg, () => effect.handler(arg)) catch {
+    | exn => Promise.reject(exn)
+    }
+    run
+    ->Promise.thenResolve(output =>
+      settle(effectRun.sawAbort ? Failed(PreloadAbort.error) : Returned(output))
     )
+    ->Utils.Promise.catchResolve(exn => settle(Failed(exn->Utils.prettifyExn)))
+    ->ignore
   })
-  ->Utils.Promise.catchResolve(exn => {
-    onError(~inputKey=arg.cacheKey, ~exn)
-  })
-  ->Promise.finally(() => {
-    inMemTable.stats->EffectState.endCall(~startTimerRef=timerRef)
-  })
+
+// The wait after the n-th failed attempt: min(initial * factor^(n-1), max).
+let backoffMs = (backoff: Internal.effectBackoff, ~failures) =>
+  Math.min(
+    backoff.initialMs->Int.toFloat *. Math.pow(backoff.factor, ~exp=(failures - 1)->Int.toFloat),
+    backoff.maxMs->Int.toFloat,
+  )->Float.toInt
+
+let cutText = (text, ~limit) =>
+  if text->String.length > limit {
+    `${text->String.slice(~start=0, ~end=limit)}… (${(text->String.length - limit)
+        ->Int.toString} more characters)`
+  } else {
+    text
+  }
+
+// The thrown value as a user reads it: the error's name and message, and its
+// stack frames without the first line, which repeats them.
+let describeError: exn => (string, option<string>) = %raw(`(error) => {
+  if (error instanceof Error) {
+    const text = error.name + ": " + error.message;
+    const lines = typeof error.stack === "string" ? error.stack.split("\n") : [];
+    const firstFrame = lines.findIndex((line) => /^\s+at /.test(line));
+    const frames = firstFrame === -1 ? "" : lines.slice(firstFrame).join("\n");
+    return [text, frames === "" ? undefined : frames];
+  }
+  return [String(error), undefined];
+}`)
+
+let failureWarning = `failed and is being retried. Indexing waits until its function returns. If this failure will not pass for the input, catch it in the effect's function and return it through "output": null with S.nullable(...), or a tagged union such as { status: "failed", reason }. Set context.cache = false first, unless the failure should be stored.`
+
+let warnFailure = (
+  ~effect: Internal.effect,
+  ~arg: Internal.effectArgs,
+  ~exn,
+  ~attempt,
+  ~failingForMs,
+  ~retryInMillis,
+  ~failedAttemptsNotLogged,
+) => {
+  let input = try arg.input->S.reverseConvertToJsonStringOrThrow(effect.input) catch {
+  | _ => arg.cacheKey
+  }
+  let (error, stack) = exn->describeError
+  let fields = Dict.fromArray([
+    ("input", input->cutText(~limit=1000)->JSON.Encode.string),
+    ("error", error->cutText(~limit=2000)->JSON.Encode.string),
+  ])
+  stack->Option.forEach(stack =>
+    fields->Dict.set("stack", stack->cutText(~limit=4000)->JSON.Encode.string)
+  )
+  fields->Dict.set("attempt", attempt->JSON.Encode.int)
+  fields->Dict.set("failingForSeconds", (failingForMs /. 1000.)->Math.floor->JSON.Encode.float)
+  fields->Dict.set("retryInMillis", retryInMillis->JSON.Encode.int)
+  fields->Dict.set("failedAttemptsNotLogged", failedAttemptsNotLogged->JSON.Encode.int)
+  arg.context
+  ->RunScope.effectRunOf
+  ->RunScope.effectLogger
+  ->Logger.warn(`Effect "${effect.name}" ${failureWarning}`, ~params=fields)
 }
 
+// Runs each argument's call as soon as the rate limit has a slot for it.
 let rec executeWithRateLimit = (
-  ~effect: Internal.effect,
   ~effectArgs: array<Internal.effectArgs>,
   ~inMemTable: EffectState.effectCacheInMemTable,
-  ~onError,
+  ~call: Internal.effectArgs => promise<unit>,
   ~isFromQueue: bool,
 ) => {
   let promises = []
@@ -138,16 +242,7 @@ let rec executeWithRateLimit = (
   | None =>
     // No rate limiting - execute all immediately
     for idx in 0 to effectArgs->Array.length - 1 {
-      promises
-      ->Array.push(
-        callEffect(
-          ~effect,
-          ~arg=effectArgs->Array.getUnsafe(idx),
-          ~inMemTable,
-          ~onError,
-        )->Utils.Promise.ignoreValue,
-      )
-      ->ignore
+      promises->Array.push(call(effectArgs->Array.getUnsafe(idx)))->ignore
     }
 
   | Some(state) =>
@@ -170,16 +265,7 @@ let rec executeWithRateLimit = (
 
     // Call immediate effects
     for idx in 0 to immediateArgs->Array.length - 1 {
-      promises
-      ->Array.push(
-        callEffect(
-          ~effect,
-          ~arg=immediateArgs->Array.getUnsafe(idx),
-          ~inMemTable,
-          ~onError,
-        )->Utils.Promise.ignoreValue,
-      )
-      ->ignore
+      promises->Array.push(call(immediateArgs->Array.getUnsafe(idx)))->ignore
     }
 
     if immediateCount > 0 && isFromQueue {
@@ -214,13 +300,7 @@ let rec executeWithRateLimit = (
               ~seconds=millisUntilReset.contents->Int.toFloat /. 1000.,
             )
           }
-          executeWithRateLimit(
-            ~effect,
-            ~effectArgs=queuedArgs,
-            ~inMemTable,
-            ~onError,
-            ~isFromQueue=true,
-          )
+          executeWithRateLimit(~effectArgs=queuedArgs, ~inMemTable, ~call, ~isFromQueue=true)
         })
         ->Utils.Promise.ignoreValue,
       )
@@ -229,7 +309,92 @@ let rec executeWithRateLimit = (
   }
 
   // Wait for all to complete
-  promises->Promise.all
+  promises->Promise.all->Utils.Promise.ignoreValue
+}
+
+// A call asked for by a preload run makes one attempt; a failed one aborts the
+// preload runs waiting on it. A handler's run retries a read until an attempt
+// returns, waiting on the backoff and taking a rate-limit slot per attempt.
+let rec runCall = (
+  arg: Internal.effectArgs,
+  ~effect: Internal.effect,
+  ~inMemTable: EffectState.effectCacheInMemTable,
+  ~indexerState,
+  ~onError,
+  ~failures=0,
+  ~firstFailureAt=?,
+) => {
+  let clock = indexerState->IndexerState.clock
+  runAttempt(~effect, ~arg, ~inMemTable, ~clock)->Promise.then(outcome =>
+    switch outcome {
+    | Returned(output) =>
+      inMemTable->InMemoryStore.setEffectOutput(
+        ~chainId=arg.chainId,
+        ~checkpointId=arg.checkpointId,
+        ~cacheKey=arg.cacheKey,
+        ~output,
+        ~shouldCache=arg.context.cache,
+      )
+      Promise.resolve()
+    | Failed(_) if arg.isPreload =>
+      // The effect's own error is not kept: the handler's run calls again and
+      // reports it if it fails there too.
+      inMemTable.stats->EffectState.recordPreloadAbort
+      onError(~inputKey=arg.cacheKey, ~exn=PreloadAbort.error)
+      Promise.resolve()
+    | Failed(exn) =>
+      switch effect.mode {
+      | ReadWithSpeculativeInput({backoff}) if indexerState->IndexerState.effectRetries =>
+        let failures = failures + 1
+        let now = clock.now()
+        let firstFailureAt = firstFailureAt->Option.getOr(now)
+        let waitMs = backoff->backoffMs(~failures)
+        switch inMemTable.stats->EffectState.recordRetriedFailure {
+        | Some(failedAttemptsNotLogged) =>
+          warnFailure(
+            ~effect,
+            ~arg,
+            ~exn,
+            ~attempt=failures,
+            ~failingForMs=now -. firstFailureAt,
+            ~retryInMillis=waitMs,
+            ~failedAttemptsNotLogged,
+          )
+        | None => ()
+        }
+        inMemTable.stats->EffectState.startRetryWait
+        clock
+        ->Clock.delay(~label="effect retry", waitMs)
+        ->Promise.then(() => {
+          inMemTable.stats->EffectState.endRetryWait
+          if indexerState->IndexerState.isStopped {
+            onError(~inputKey=arg.cacheKey, ~exn)
+            Promise.resolve()
+          } else {
+            executeWithRateLimit(
+              ~effectArgs=[arg],
+              ~inMemTable,
+              ~call=arg =>
+                arg->runCall(
+                  ~effect,
+                  ~inMemTable,
+                  ~indexerState,
+                  ~onError,
+                  ~failures,
+                  ~firstFailureAt,
+                ),
+              ~isFromQueue=false,
+            )
+          }
+        })
+      | ReadWithSpeculativeInput(_)
+      | DurableDeliveryAfterCommit(_)
+      | DeprecatedReadWithSpeculativeInput =>
+        onError(~inputKey=arg.cacheKey, ~exn)
+        Promise.resolve()
+      }
+    }
+  )
 }
 
 let loadEffect = (
@@ -319,12 +484,11 @@ let loadEffect = (
 
       if argsToCall->Utils.Array.notEmpty {
         await executeWithRateLimit(
-          ~effect,
           ~effectArgs=argsToCall,
           ~inMemTable,
-          ~onError,
+          ~call=arg => arg->runCall(~effect, ~inMemTable, ~indexerState, ~onError),
           ~isFromQueue=false,
-        )->Utils.Promise.ignoreValue
+        )
       }
     }
   }

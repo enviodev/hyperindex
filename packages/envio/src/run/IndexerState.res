@@ -129,6 +129,9 @@ type t = {
   // Set once on any fatal error. Every loop checks it to stop iterating and
   // every launch skips when it's set, so a single failure quiesces the indexer.
   mutable isStopped: bool,
+  // Whether a read effect's failed attempt in a handler's run is retried. Off
+  // for the test indexer, which reports the function's error instead.
+  effectRetries: bool,
   // Bumped when in-flight fetch work must be invalidated: on a reorg (responses
   // requested against pre-reorg state) and on the realtime transition (the
   // waitForNewBlock waiter is bound to the old, pre-realtime source). A fetch
@@ -179,6 +182,7 @@ let make = (
   ~onExit=?,
   ~onArrivedAtHead=?,
   ~clock=Clock.real,
+  ~effectRetries=true,
 ) => {
   let chainMetaThrottler = {
     let intervalMillis = config.env.throttle.chainMetadataIntervalMillis
@@ -235,6 +239,7 @@ let make = (
     onArrivedAtHead,
     reportedArrivalAtHead: false,
     isStopped: false,
+    effectRetries,
     epoch: 0,
     simulateDeadInputTracker: SimulateDeadInputTracker.makeFromConfig(config),
     preloadSeconds: 0.,
@@ -281,6 +286,7 @@ let makeFromDbState = (
   ~onError,
   ~onExit=?,
   ~onArrivedAtHead=?,
+  ~effectRetries=?,
 ) => {
   let isInReorgThreshold = if initialState.cleanRun {
     false
@@ -330,6 +336,7 @@ let makeFromDbState = (
     ~targetBufferSize,
     ~inMemoryObjectsTarget?,
     ~holdRealtime,
+    ~effectRetries?,
     ~committedFrontier=initialState.checkpointFrontier,
     ~storedEffectCaches=initialState.cache,
     ~isDevelopmentMode,
@@ -638,6 +645,7 @@ let keepProcessAlive = (state: t) => state.keepProcessAlive
 let exitAfterFirstEventBlock = (state: t) => state.exitAfterFirstEventBlock
 let onExit = (state: t) => state.onExit
 let isStopped = (state: t) => state.isStopped
+let effectRetries = (state: t) => state.effectRetries
 let epoch = (state: t) => state.epoch
 let lastPrunedAtMillis = (state: t) => state.lastPrunedAtMillis
 let simulateDeadInputTracker = (state: t) => state.simulateDeadInputTracker

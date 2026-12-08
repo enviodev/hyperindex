@@ -825,6 +825,7 @@ external fromGenericEntityConfig: genericEntityConfig<'entity> => entityConfig =
 type effectInput
 type effectOutput
 type effectContext = private {mutable cache: bool}
+@set external setEffectContextCache: (effectContext, bool) => unit = "cache"
 type effectArgs = {
   input: effectInput,
   context: effectContext,
@@ -834,6 +835,10 @@ type effectArgs = {
   // that chain commits the checkpoint.
   chainId: ChainId.t,
   checkpointId: bigint,
+  // Whether a handler's preload run asked for this call. A call is shared by
+  // the runs that ask for the same input, and the first decides: a preload
+  // call makes one attempt, a handler run's call retries.
+  isPreload: bool,
 }
 type effectCacheItem = {id: string, output: effectOutput}
 type effectCacheStorageMeta = {
@@ -844,8 +849,18 @@ type rateLimitOptions = {
   callsPerDuration: int,
   durationMs: int,
 }
+// Waits between attempts: after the n-th failed attempt,
+// min(initialMs * factor^(n-1), maxMs).
+type effectBackoff = {initialMs: int, factor: float, maxMs: int}
+type effectMode =
+  | ReadWithSpeculativeInput({timeoutMs: int, backoff: effectBackoff})
+  // Refused by `createEffect` until deliveries are supported.
+  | DurableDeliveryAfterCommit({timeoutMs: int, backoff: effectBackoff, giveUpAfterMs: option<int>})
+  // `createEffect` without `mode`: no timeout and no retry.
+  | DeprecatedReadWithSpeculativeInput
 type effect = {
   name: string,
+  mode: effectMode,
   handler: effectArgs => promise<effectOutput>,
   storageMeta: effectCacheStorageMeta,
   defaultShouldCache: bool,

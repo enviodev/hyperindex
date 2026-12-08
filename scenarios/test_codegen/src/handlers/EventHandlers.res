@@ -12,9 +12,16 @@ let _testGetChainById = (chainId: Indexer.chainId) => Indexer.getChainById(Index
 let noopEffect = Envio.createEffect(
   {
     name: "noopEffect",
+    mode: ReadWithSpeculativeInput,
+    crossChain: true,
     input: S.literal(),
     output: S.literal(),
     rateLimit: Disable,
+    timeout: {seconds: 30.},
+    retry: {
+      backoff: {initial: {seconds: 1.}, factor: 2., max: {minutes: 1.}},
+      giveUpAfter: NeverSoUnhandledErrorsBlockIndexing,
+    },
   },
   async ({input}) => {
     let () = input

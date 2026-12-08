@@ -40,6 +40,8 @@ The following effect fetches the **decimal of a token** using an RPC call:
 const fetchTokenDetails = createEffect(
   {
     name: "fetchTokenDetails", // Name used internally for the effect
+    mode: "readWithSpeculativeInput", // Returns data to the handler that calls it
+    crossChain: true, // The chain is part of the input, so one cache serves every chain
     input: {
       token: S.string, // Input: token address as string
       chainId: S.number, // Input: chain ID to select the right RPC client
@@ -48,6 +50,12 @@ const fetchTokenDetails = createEffect(
       decimal: S.number, // Output: decimal value for the token
     },
     rateLimit: false, // Disable rate limiting for this effect
+    timeout: { seconds: 30 }, // Limits one attempt
+    // A throw is retried until an attempt returns, and indexing waits for it
+    retry: {
+      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
   },
   async ({ input, context }) => {
     try {

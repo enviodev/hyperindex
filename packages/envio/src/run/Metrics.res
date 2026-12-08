@@ -76,6 +76,10 @@ type effectMetrics = {
   // How many of `cacheCount`'s rows the storage already held when the process
   // started, so siblings that read the same rows count them once.
   cacheCountAtStart: int,
+  retryCount: float,
+  timeoutCount: float,
+  retryingCount: int,
+  preloadAbortCount: float,
 }
 
 type storageLoadMetrics = {
@@ -235,6 +239,10 @@ let merge = (snapshots: array<t>, ~startTime, ~metricTime, ~elapsedSeconds, ~tar
         queueCount: a.queueCount + b.queueCount,
         queueWaitSeconds: a.queueWaitSeconds +. b.queueWaitSeconds,
         invalidationsCount: a.invalidationsCount +. b.invalidationsCount,
+        retryCount: a.retryCount +. b.retryCount,
+        timeoutCount: a.timeoutCount +. b.timeoutCount,
+        retryingCount: a.retryingCount + b.retryingCount,
+        preloadAbortCount: a.preloadAbortCount +. b.preloadAbortCount,
         // Every worker of a cross-chain cache starts from the rows it already
         // held: those count once, and each worker's own writes on top. Absent
         // unless some worker persists the cache at all.
@@ -841,7 +849,7 @@ let renderMetrics = (b: builder, metrics: t) => {
   )
   b->seriesOpt(
     ~name="envio_effect_call_total",
-    ~help="Cumulative number of resolved Effect function calls during the indexing process.",
+    ~help="Cumulative number of times the Effect function was run, retries included.",
     ~kind="counter",
     ~entries=effects,
     ~value=s => s->ifCalled(s.callCount),
@@ -852,6 +860,34 @@ let renderMetrics = (b: builder, metrics: t) => {
     ~kind="gauge",
     ~entries=effects,
     ~value=s => s->ifCalled(s.activeCallsCount->Int.toFloat),
+  )
+  b->seriesOpt(
+    ~name="envio_effect_retry_total",
+    ~help="Failed attempts of the Effect function that were retried.",
+    ~kind="counter",
+    ~entries=effects,
+    ~value=s => s->ifCalled(s.retryCount),
+  )
+  b->seriesOpt(
+    ~name="envio_effect_timeout_total",
+    ~help="Attempts of the Effect function ended by its timeout.",
+    ~kind="counter",
+    ~entries=effects,
+    ~value=s => s->ifCalled(s.timeoutCount),
+  )
+  b->seriesOpt(
+    ~name="envio_effect_retrying",
+    ~help="The number of Effect calls waiting for their next attempt.",
+    ~kind="gauge",
+    ~entries=effects,
+    ~value=s => s->ifCalled(s.retryingCount->Int.toFloat),
+  )
+  b->seriesOpt(
+    ~name="envio_effect_preload_abort_total",
+    ~help="Preload attempts of the Effect function that failed and aborted the handler preload runs waiting on them.",
+    ~kind="counter",
+    ~entries=effects,
+    ~value=s => s->ifCalled(s.preloadAbortCount),
   )
   // Only effects that persist their cache get a sample (including a zero for
   // an existing but empty persisted table); a plain effect gets none.

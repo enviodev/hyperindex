@@ -159,10 +159,16 @@ and effectOptions<'input, 'output> = {
   name: string,
   /** The input schema of the effect. */
   input: S.t<'input>,
-  /** The output schema of the effect. */
-  output: S.t<'output>,
+  /** The output schema of the effect. Not accepted with mode "durableDeliveryAfterCommit". */
+  output?: S.t<'output>,
   /** Rate limit for the effect. Set to false to disable or provide {calls: number, per: "second" | "minute"} to enable. */
   rateLimit: rateLimit,
+  /** Omitted is deprecated. See `index.d.ts` for what each mode accepts. */
+  mode?: effectMode,
+  /** Limits one attempt of the effect's function. */
+  timeout?: duration,
+  /** How a failed attempt is retried. */
+  retry?: effectRetry,
   /** Whether the effect should be cached. */
   cache?: bool,
   /** Whether the effect's cache is shared across all chains. Defaults to `true`,
@@ -171,6 +177,24 @@ and effectOptions<'input, 'output> = {
    `context.chain.id` inside the handler. */
   crossChain?: bool,
 }
+and effectMode =
+  | @as("readWithSpeculativeInput") ReadWithSpeculativeInput
+  | @as("durableDeliveryAfterCommit") DurableDeliveryAfterCommit
+/** A length of time: at least one unit; several units add up. */
+and duration = {
+  milliseconds?: float,
+  seconds?: float,
+  minutes?: float,
+  hours?: float,
+  days?: float,
+}
+and retryBackoff = {initial: duration, factor: float, max: duration}
+@unboxed
+and giveUpAfter =
+  | @as("neverSoUnhandledErrorsBlockIndexing") NeverSoUnhandledErrorsBlockIndexing
+  | @as("never") Never
+  | After(duration)
+and effectRetry = {backoff: retryBackoff, giveUpAfter: giveUpAfter}
 and effectChain = {id: int}
 and effectContext = {
   log: logger,
@@ -210,14 +234,33 @@ let createEffect = (
       `Invalid effect name "${options.name}". Effect names may contain letters, numbers, underscores, hyphens and dots (but must not start with a dot or contain a path separator), because the name is used as the cache table name and cache file path.`,
     )
   }
+  let mode = EffectOptions.parseOrThrow(
+    ~name=options.name,
+    options->(Utils.magic: effectOptions<'input, 'output> => dict<unknown>),
+  )
+  switch mode {
+  | DurableDeliveryAfterCommit(_) =>
+    JsError.throwWithMessage(
+      `Effect "${options.name}": mode "durableDeliveryAfterCommit" is not supported yet in this version of envio. The options are valid; the mode works after an upgrade to a version that supports it.`,
+    )
+  | DeprecatedReadWithSpeculativeInput =>
+    switch EnvioGlobal.value.deprecatedEffectNames {
+    | Some(names) => names->Array.push(options.name)->ignore
+    | None => ()
+    }
+  | ReadWithSpeculativeInput(_) => ()
+  }
   let outputSchema =
-    S.schema(_ => options.output)->(Utils.magic: S.t<S.t<'output>> => S.t<Internal.effectOutput>)
+    S.schema(_ => options.output->Option.getUnsafe)->(
+      Utils.magic: S.t<S.t<'output>> => S.t<Internal.effectOutput>
+    )
   let itemSchema = S.schema((s): Internal.effectCacheItem => {
     id: s.matches(S.string),
     output: s.matches(outputSchema),
   })
   {
     name: options.name,
+    mode,
     handler: handler->(
       Utils.magic: (effectArgs<'input> => promise<'output>) => Internal.effectArgs => promise<
         Internal.effectOutput,

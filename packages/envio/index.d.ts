@@ -200,6 +200,129 @@ type Flatten<T> = T extends object
   ? { [K in keyof T as T[K] extends never ? never : K]: T[K] }
   : T;
 
+type DurationUnits = {
+  milliseconds: number;
+  seconds: number;
+  minutes: number;
+  hours: number;
+  days: number;
+};
+/** A length of time. State at least one unit; several units add up:
+ * `{ minutes: 1, seconds: 30 }` is 90 seconds. */
+export type Duration = {
+  [Unit in keyof DurationUnits]: { readonly [K in Unit]: number } & {
+    readonly [K in Exclude<keyof DurationUnits, Unit>]?: number;
+  };
+}[keyof DurationUnits];
+
+/** How long to wait between attempts. After the n-th failed attempt the wait
+ * is `min(initial × factor^(n−1), max)`. */
+export type RetryBackoff = {
+  /** The wait after the first failed attempt. */
+  readonly initial: Duration;
+  /** What each wait is multiplied by. At least 1: use 1 for a fixed wait, 2 to
+   * double it after every failure. */
+  readonly factor: number;
+  /** The longest wait. */
+  readonly max: Duration;
+};
+
+type EffectOptionsBase<Input> = {
+  /** The name of the effect. Used for logging and debugging. */
+  readonly name: string;
+  /** The input schema of the effect. */
+  readonly input: Input;
+  /** Rate limit for the effect. Set to `false` to disable or provide
+   * `{calls, per: "second" | "minute"}` to enable. Every attempt takes a slot. */
+  readonly rateLimit: RateLimit;
+  /** Whether the effect's cache and rate limit are shared across all chains.
+   * `false` gives each chain its own cache and rate limit and makes
+   * `context.chain.id` available. Changing this changes the effect's cache
+   * identity. */
+  readonly crossChain: boolean;
+  /** Limits one attempt of the effect's function, from the moment it starts.
+   * An attempt that takes longer fails, and its later result is ignored. */
+  readonly timeout: Duration;
+};
+
+/** Options of an effect that reads data for the handler that calls it:
+ * `mode: "readWithSpeculativeInput"`. The handler's preload run calls it with
+ * input that may change by the handler's real run, which calls it again unless
+ * the preload call returned. */
+export type ReadWithSpeculativeInputOptions<Input, Output> = EffectOptionsBase<Input> & {
+  readonly mode: "readWithSpeculativeInput";
+  /** The output schema of the effect. */
+  readonly output: Output;
+  /** Whether a returned value is stored and reused for the same input. Off
+   * when omitted. */
+  readonly cache?: boolean;
+  /** How a failed attempt is retried in the handler's real run. */
+  readonly retry: {
+    readonly backoff: RetryBackoff;
+    /**
+     * A read is never given up: it is retried until its function returns, and
+     * indexing waits for it. An error the function keeps throwing therefore blocks
+     * indexing.
+     *
+     * Throw for a failure that may pass (network error, rate limit). For one that
+     * will not pass for this input, catch it and return it through `output`:
+     * `null` with `S.nullable(...)`, or a tagged union such as
+     * `{ status: "ok", ... } | { status: "failed", reason }`. Set
+     * `context.cache = false` first, unless the failure should be stored.
+     */
+    readonly giveUpAfter: "neverSoUnhandledErrorsBlockIndexing";
+  };
+};
+
+/** Options of an effect that sends a message once the data it was called for
+ * is saved: `mode: "durableDeliveryAfterCommit"`. Not supported yet: defining
+ * one throws. */
+export type DurableDeliveryAfterCommitOptions<Input> = EffectOptionsBase<Input> & {
+  readonly mode: "durableDeliveryAfterCommit";
+  /** Deliveries are sent in no particular order. */
+  readonly ordering?: "unordered";
+  /** How a failed delivery is retried. */
+  readonly retry: {
+    readonly backoff: RetryBackoff;
+    /** `"never"` retries a delivery until it succeeds, without holding up
+     * indexing; a duration gives it up that long after its first failure. */
+    readonly giveUpAfter: "never" | Duration;
+  };
+};
+
+/** Options of an effect defined without `mode`. */
+export type DeprecatedReadWithSpeculativeInputOptions<Input, Output> = {
+  /** The name of the effect. Used for logging and debugging. */
+  readonly name: string;
+  /** The input schema of the effect. */
+  readonly input: Input;
+  /** The output schema of the effect. */
+  readonly output: Output;
+  /** Rate limit for the effect. Set to false to disable or provide {calls: number, per: "second" | "minute"} to enable. */
+  readonly rateLimit: RateLimit;
+  /** Whether the effect should be cached. */
+  readonly cache?: boolean;
+  /** Whether the effect's cache is shared across all chains. Defaults to
+   * `true`, or to `false` when config.yaml sets
+   * `disable_default_cross_chain: true`. Set to `false` to isolate the cache
+   * and rate limiting per chain and enable `context.chain.id` inside the
+   * handler. */
+  readonly crossChain?: boolean;
+  // Refused here so an options object that isn't a literal, and so escapes
+  // the excess-property check, can't fall through to this deprecated form.
+  readonly mode?: undefined;
+  readonly timeout?: undefined;
+  readonly retry?: undefined;
+  readonly ordering?: undefined;
+};
+
+type EffectOptionsOfMode<Mode, Input, Output> =
+  Mode extends "readWithSpeculativeInput"
+    ? ReadWithSpeculativeInputOptions<Input, Output>
+    : Mode extends "durableDeliveryAfterCommit"
+    ? DurableDeliveryAfterCommitOptions<Input>
+    : never;
+
 // All the type gymnastics with generics to be able to
 // define schema without an additional `S.schema` call in TS:
 // createEffect({
@@ -209,20 +332,47 @@ type Flatten<T> = T extends object
 // createEffect({
 //   input: S.schema(undefined),
 // })
-// Or for objects:
-// createEffect({
-//   input: {
-//     foo: S.string,
-//   },
-// })
-// Instead of:
-// createEffect({
-//   input: S.schema({
-//     foo: S.string,
-//   }),
-// })
 // The behaviour is inspired by Sury code:
 // https://github.com/DZakh/sury/blob/551f8ee32c1af95320936d00c086e5fb337f59fa/packages/sury/src/S.d.ts#L344C1-L355C50
+//
+// The first overload picks the options type from the literal `mode`, so a
+// mistake in one mode reports that mode's options first.
+export function createEffect<
+  Mode extends "readWithSpeculativeInput" | "durableDeliveryAfterCommit",
+  IS,
+  OS = undefined,
+  I = UnknownToOutput<IS>,
+  O = Mode extends "durableDeliveryAfterCommit" ? void : UnknownToOutput<OS>,
+  // A hack to enforce that the inferred return type
+  // matches the output schema type
+  R extends O = O
+>(
+  options: EffectOptionsOfMode<Mode, IS, OS> & { readonly mode: Mode },
+  handler: (args: EffectArgs<I>) => Promise<R>
+): Effect<I, O>;
+/**
+ * @deprecated Use `mode: "readWithSpeculativeInput"`. To migrate an effect:
+ *
+ * 1. Add `mode`, `crossChain`, `timeout` and `retry`:
+ *
+ *      mode: "readWithSpeculativeInput",
+ *      crossChain: false,
+ *      timeout: { seconds: 30 },
+ *      retry: {
+ *        backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+ *        giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+ *      },
+ *
+ * 2. A throw is now retried without end, and indexing waits for it. Keep
+ *    throwing for a failure that may pass (network error, rate limit). For one
+ *    that will not pass for this input, catch it in the effect's function and
+ *    return it through `output`: `null` with `S.nullable(...)`, or a tagged
+ *    union such as `{ status: "ok", ... } | { status: "failed", reason }`. Set
+ *    `context.cache = false` first, unless the failure should be stored.
+ *
+ * 3. Remove `try/catch` around `context.effect(...)` in handlers and branch on
+ *    the returned value. The call no longer throws there.
+ */
 export function createEffect<
   IS,
   OS,
@@ -232,24 +382,7 @@ export function createEffect<
   // matches the output schema type
   R extends O = O
 >(
-  options: {
-    /** The name of the effect. Used for logging and debugging. */
-    readonly name: string;
-    /** The input schema of the effect. */
-    readonly input: IS;
-    /** The output schema of the effect. */
-    readonly output: OS;
-    /** Rate limit for the effect. Set to false to disable or provide {calls: number, per: "second" | "minute"} to enable. */
-    readonly rateLimit: RateLimit;
-    /** Whether the effect should be cached. */
-    readonly cache?: boolean;
-    /** Whether the effect's cache is shared across all chains. Defaults to
-     * `true`, or to `false` when config.yaml sets
-     * `disable_default_cross_chain: true`. Set to `false` to isolate the cache
-     * and rate limiting per chain and enable `context.chain.id` inside the
-     * handler. */
-    readonly crossChain?: boolean;
-  },
+  options: DeprecatedReadWithSpeculativeInputOptions<IS, OS>,
   handler: (args: EffectArgs<I>) => Promise<R>
 ): Effect<I, O>;
 

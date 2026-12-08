@@ -1,7 +1,8 @@
 import { S, createEffect, indexer } from "envio";
 
-// No `crossChain` option: the config's `disable_default_cross_chain: true`
-// makes it per-chain, so `context.chain.id` is readable.
+// No `mode`, so no `crossChain` option: the config's
+// `disable_default_cross_chain: true` makes it per-chain, so `context.chain.id`
+// is readable. Only an effect without `mode` follows that default.
 export const chainLabel = createEffect(
   {
     name: "chainLabel",
@@ -17,10 +18,16 @@ export const chainLabel = createEffect(
 export const shared = createEffect(
   {
     name: "shared",
+    mode: "readWithSpeculativeInput",
     input: S.string,
     output: S.string,
     rateLimit: false,
     crossChain: true,
+    timeout: { seconds: 30 },
+    retry: {
+      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
   },
   async ({ input }) => input.toUpperCase(),
 );

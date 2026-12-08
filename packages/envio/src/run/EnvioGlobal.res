@@ -20,6 +20,10 @@ type t = {
   rollbackCommitCallbacks: array<unknown>,
   mutable indexerState: option<unknown>,
   mutable initialState: option<unknown>,
+  // The active registration's list of effects defined without `mode`, which
+  // `createEffect` appends to while handler files load. `Envio` sits above
+  // `HandlerRegister` in the dependency graph, so the list is handed over here.
+  mutable deprecatedEffectNames: option<array<string>>,
 }
 
 // Record type with `mutable` so assignment typechecks; ReScript keeps the
@@ -44,6 +48,7 @@ let value: t = {
       rollbackCommitCallbacks: [],
       indexerState: None,
       initialState: None,
+      deprecatedEffectNames: None,
     }
     globalThis.__envioGlobal = Nullable.make(fresh)
     fresh
