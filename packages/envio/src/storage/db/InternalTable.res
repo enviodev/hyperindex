@@ -88,8 +88,3 @@ module RawEvents = {
     ],
   )
 }
-
-module Views = {
-  let metaViewName = "_meta"
-  let chainMetadataViewName = "chain_metadata"
-}

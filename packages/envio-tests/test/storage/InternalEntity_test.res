@@ -76,12 +76,4 @@ describe("@internal entity config", () => {
       ("Secret", true),
     ])
   })
-
-  it("excludes internal entities from the Hasura table configs", t => {
-    let tableNames =
-      Hasura.makeTableConfigs(~userEntities=config->Config.getPgUserEntities)->Array.map(
-        tableConfig => tableConfig.Hasura.tableName,
-      )
-    t.expect(tableNames).toEqual(["raw_events", "_meta", "chain_metadata", "Account"])
-  })
 })

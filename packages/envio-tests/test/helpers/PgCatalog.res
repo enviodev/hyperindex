@@ -40,3 +40,12 @@ let leadingWith = async (sql, ~pgSchema, ~tableName, ~columns) =>
     index.tableName === tableName &&
       columns->Array.everyWithIndex((column, idx) => index.columns->Array.get(idx) === Some(column))
   )
+
+// The tables and views in `pgSchema`, by name.
+let tables = async (sql, ~pgSchema): array<string> =>
+  (
+    await sql->Sql.queryForTests(
+      `SELECT table_name::text AS "name" FROM information_schema.tables WHERE table_schema = $1 ORDER BY 1;`,
+      ~params=[pgSchema->(Utils.magic: string => unknown)],
+    )
+  )->Array.map((row: {"name": string}) => row["name"])
