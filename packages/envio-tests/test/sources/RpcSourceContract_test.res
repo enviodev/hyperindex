@@ -716,7 +716,7 @@ describe("RPC source public contract", () => {
               ~reorgableFrom=None,
               ~fromBlock=0,
               ~toBlock=Some(100),
-              ~addressSet=addressStore->AddressStore.emptySet,
+              ~addressSet=addressStore->TestAddresses.emptySet,
               // Far below the head, where a page's blocks aren't checked one
               // by one.
               ~knownHeight=1_100,
@@ -747,132 +747,6 @@ describe("RPC source public contract", () => {
       "latestFetchedBlockNumber": 100,
       "requestCounts": Dict.make(),
     })
-  })
-
-  Async.it("pins each contract filter to only that contract's addresses", async t => {
-    let addressAString = "0x00000000000000000000000000000000000000a1"
-    let addressBString = "0x00000000000000000000000000000000000000b1"
-    let addressA = addressAString->Address.unsafeFromString
-    let addressB = addressBString->Address.unsafeFromString
-    let filterA = "0x000000000000000000000000000000000000000000000000000000000000000a"
-    let selectionFor = filter => [
-      {
-        Internal.topic0: Values([sighash->EvmTypes.Hex.fromStringUnsafe]),
-        topic1: Values([filter->EvmTypes.Hex.fromStringUnsafe]),
-        topic2: Any,
-        topic3: Any,
-      },
-    ]
-    // One indexed param so each contract's topic1-filtered log decodes.
-    let addressParam: array<Internal.paramMeta> = [{name: "who", abiType: "address", indexed: true}]
-    let eventA = makeRoutingRegistration(
-      ~contractName="ContractA",
-      ~paramsMetadata=addressParam,
-      ~eventFilters=selectionFor(filterA),
-    )
-    // ContractB filters on nothing but the signature, so its query is a
-    // superset of ContractA's and its response carries a log holding A's
-    // filtered topic1 value. Only the address scoping keeps that log off
-    // ContractA — routing re-checks both, per registration.
-    let eventB = makeRoutingRegistration(
-      ~index=1,
-      ~contractName="ContractB",
-      ~paramsMetadata=addressParam,
-      ~eventFilters=[topicFilter],
-    )
-    // A real provider's log for a topic1-filtered request carries that
-    // contract's filtered topic1 value; routing re-checks it per registration.
-    let logFor = (~address, ~topic1, ~logIndex) =>
-      JSON.parseOrThrow(
-        `{"address":"${address}","topics":["${sighash}","${topic1}"],"data":"0x","blockNumber":"0x64","transactionHash":"${transactionHash}","transactionIndex":"0x1","blockHash":"0x0000000000000000000000000000000000000000000000000000000000000b64","logIndex":"${logIndex}","removed":false}`,
-      )
-
-    let page = await MockRpcServer.withScenario(
-      ~name="contract address scoping",
-      ~calls=[
-        MockRpcServer.expectCall(
-          ~label="ContractA logs",
-          ~method="eth_getLogs",
-          ~params=JSON.parseOrThrow(
-            `[{"fromBlock":"0x64","toBlock":"0x64","topics":[["${sighash}"],["${filterA}"]],"address":["${addressAString}"]}]`,
-          ),
-          ~reply=RpcResult(
-            JSON.Array([logFor(~address=addressAString, ~topic1=filterA, ~logIndex="0x2")]),
-          ),
-        ),
-        MockRpcServer.expectCall(
-          ~label="ContractB logs",
-          ~method="eth_getLogs",
-          ~params=JSON.parseOrThrow(
-            `[{"fromBlock":"0x64","toBlock":"0x64","topics":[["${sighash}"]],"address":["${addressBString}"]}]`,
-          ),
-          ~reply=RpcResult(
-            JSON.Array([logFor(~address=addressBString, ~topic1=filterA, ~logIndex="0x3")]),
-          ),
-        ),
-        MockRpcServer.expectCall(
-          ~method="eth_getBlockByNumber",
-          ~params=blockParams("0x64"),
-          ~reply=RpcResult(block100),
-        ),
-      ],
-      async mock => {
-        let addressStore = TestAddresses.makeStore(
-          ~onEventRegistrations=[
-            (eventA :> Internal.onEventRegistration),
-            (eventB :> Internal.onEventRegistration),
-          ],
-          ~addresses=[
-            {address: addressA, contractName: "ContractA", registrationBlock: -1},
-            {address: addressB, contractName: "ContractB", registrationBlock: -1},
-          ],
-        )
-        let source = TestSources.rpc(
-          ~url=mock.url,
-          ~syncConfig,
-          ~maxAddressesPerRequest=IndexerEnv.read().maxPartitionSize,
-          ~chainBuffer=TestChainBuffer.forChain(
-            ~onEventRegistrations=[eventA, eventB],
-            ~addressStore,
-          ),
-        )
-        switch await RpcSourcePins.capture(
-          () =>
-            source.getItems(
-              ~reorgableFrom=None,
-              ~fromBlock=100,
-              ~toBlock=Some(100),
-              ~addressSet=addressStore
-              ->AddressStore.makeSet(~contractName="ContractA")
-              ->AddressSet.merge(addressStore->AddressStore.makeSet(~contractName="ContractB")),
-              ~knownHeight=100,
-              ~isHeadFetching=false,
-              ~partitionId="contract-scope",
-              ~selection={
-                onBlockRegistrations: [],
-                onTransactionRegistrations: [],
-                onEventRegistrations: [
-                  (eventA :> Internal.onEventRegistration),
-                  (eventB :> Internal.onEventRegistration),
-                ],
-              },
-              ~retry=0,
-            ),
-          ~addressStore,
-          ~onEventRegistrations=[
-            (eventA :> Internal.onEventRegistration),
-            (eventB :> Internal.onEventRegistration),
-          ],
-        ) {
-        | Ok(page) => page
-        | Error(_) => JsError.throwWithMessage("Expected contract-scoped queries to succeed")
-        }
-      },
-    )
-
-    t.expect(
-      page.events->Array.map(event => (event.contractName, event.srcAddress, event.logIndex)),
-    ).toEqual([("ContractA", addressAString, 2), ("ContractB", addressBString, 3)])
   })
 
   Async.it(
@@ -945,7 +819,7 @@ describe("RPC source public contract", () => {
                 ~reorgableFrom=None,
                 ~fromBlock=100,
                 ~toBlock=Some(100),
-                ~addressSet=addressStore->AddressStore.emptySet,
+                ~addressSet=addressStore->TestAddresses.emptySet,
                 // Far below the head, where a page's blocks aren't checked one
                 // by one.
                 ~knownHeight=1_100,

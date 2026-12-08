@@ -29,13 +29,6 @@ type rejectedRow = {
   existingEffectiveStartBlock: int,
 }
 
-type drainedAddress = {
-  address: NodeJs.Buffer.t,
-  contractId: int,
-  registrationBlock: int,
-  checkpointIdx: int,
-}
-
 type makeSetOptions = {
   minId?: int,
   fromStartBlock?: int,
@@ -97,10 +90,6 @@ let contractsOf = (
   })
 }
 
-@send external nextId: t => int = "nextId"
-
-@send external emptySet: t => AddressSet.t = "emptySet"
-
 @send
 external registerBatchRaw: (t, array<registration>) => array<rawVerdict> = "registerBatch"
 
@@ -118,13 +107,7 @@ let seedRows = (store: t, rows: AddressRows.seedRows) => {
   store->seedRowsRaw(bytes, lengths, rows.contractIds, rows.registrationBlocks)
 }
 
-// Throws with the queue untouched when a drained registration's block has no
-// checkpoint in the batch.
-@send
-external drainForWrite: (t, int, array<int>) => array<drainedAddress> = "drainForWrite"
-
 @send external makeSetRaw: (t, string, makeSetOptions) => AddressSet.t = "makeSet"
-@send external contractCount: (t, string) => int = "contractCount"
 
 type contractAddressCount = {contractName: string, count: int}
 

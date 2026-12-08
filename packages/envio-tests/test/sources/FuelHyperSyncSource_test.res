@@ -40,7 +40,7 @@ describe("HyperFuel source responses", () => {
           headers: dict{"x-ratelimit-reset": "3", "x-ratelimit-remaining": "0"},
           body: "slow down",
         })
-        (await source->fetch(~addressSet=addressStore->AddressStore.emptySet)).result->Result.map(
+        (await source->fetch(~addressSet=addressStore->TestAddresses.emptySet)).result->Result.map(
           ({latestFetchedBlockNumber}) => latestFetchedBlockNumber,
         )
       },

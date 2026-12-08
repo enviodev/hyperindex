@@ -127,13 +127,13 @@ describe("SimulateSource routing", () => {
     let first = await getItems(
       ~items,
       ~store,
-      ~addressSet=TestAddresses.setOf(~store, [addr(0)]),
+      ~addressSet=store->TestAddresses.setOf(~contractName="A", addr(0)),
       ~selection,
     )
     let second = await getItems(
       ~items,
       ~store,
-      ~addressSet=TestAddresses.setOf(~store, [addr(1)]),
+      ~addressSet=store->TestAddresses.setOf(~contractName="A", addr(1)),
       ~selection,
     )
 
@@ -161,7 +161,7 @@ describe("SimulateSource routing", () => {
         item(~registration=regA, ~blockNumber=49, ~srcAddress=addr(0)),
         item(~registration=regA, ~blockNumber=50, ~srcAddress=addr(0)),
       ],
-      ~addressSet=TestAddresses.setOf(~store, [addr(0)]),
+      ~addressSet=store->TestAddresses.setOf(~contractName="A", addr(0)),
       ~selection,
     )
 
@@ -176,7 +176,7 @@ describe("SimulateSource routing", () => {
     )
     // The query carries none of A's addresses, which is what makes the
     // partition's set unable to answer ownership for it.
-    let addressSet = store->AddressStore.emptySet
+    let addressSet = store->TestAddresses.emptySet
     let items = [
       item(~registration=regA, ~blockNumber=49, ~srcAddress=addr(0)),
       item(~registration=regA, ~blockNumber=50, ~srcAddress=addr(0)),
@@ -261,13 +261,13 @@ describe("SimulateSource routing", () => {
     let partitionScoped = await getItems(
       ~items,
       ~store,
-      ~addressSet=TestAddresses.setOf(~store, [addr(0)]),
+      ~addressSet=store->TestAddresses.setOf(~contractName="A", addr(0)),
       ~selection,
     )
     let clientFiltered = await getItems(
       ~items,
       ~store,
-      ~addressSet=TestAddresses.setOf(~store, [addr(0)]),
+      ~addressSet=store->TestAddresses.setOf(~contractName="A", addr(0)),
       ~selection={...selection, clientFilteredContracts: ["A"]},
     )
 
@@ -297,7 +297,7 @@ describe("SimulateSource routing", () => {
         item(~registration=regOpen, ~blockNumber=100, ~srcAddress=addr(0)),
         item(~registration=regRestricted, ~blockNumber=100, ~srcAddress=addr(0)),
       ],
-      ~addressSet=TestAddresses.setOf(~store, [addr(0)]),
+      ~addressSet=store->TestAddresses.setOf(~contractName="A", addr(0)),
       ~selection={
         onBlockRegistrations: [],
         onTransactionRegistrations: [],
@@ -317,7 +317,7 @@ describe("SimulateSource routing", () => {
       ~onEventRegistrations=[regFirst, regSecond],
       ~addresses=[contract(~address=addr(0), ~contractName="A")],
     )
-    let addressSet = TestAddresses.setOf(~store, [addr(0)])
+    let addressSet = store->TestAddresses.setOf(~contractName="A", addr(0))
     let items = [
       item(~registration=regFirst, ~blockNumber=10, ~srcAddress=addr(0)),
       item(~registration=regSecond, ~blockNumber=10, ~srcAddress=addr(0)),

@@ -109,7 +109,7 @@ let makeHyperSyncSource = (~url) => {
       ~addressStore,
     ),
   )
-  (source, addressStore->AddressStore.emptySet)
+  (source, addressStore->TestAddresses.emptySet)
 }
 
 let fetchOutcome = (
@@ -198,7 +198,7 @@ let makeRpcSource = (~url) => {
       ~addressStore,
     ),
   )
-  (source, addressStore->AddressStore.emptySet)
+  (source, addressStore->TestAddresses.emptySet)
 }
 
 let rpcBlock = number => {

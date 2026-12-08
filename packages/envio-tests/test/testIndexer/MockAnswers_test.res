@@ -793,7 +793,7 @@ describe("MockSource waits for a burst to fully arrive", () => {
       mock.source.getItems(
         ~fromBlock=0,
         ~toBlock=None,
-        ~addressSet=TestAddresses.setOf([]),
+        ~addressSet=TestAddresses.makeStore()->TestAddresses.emptySet,
         ~reorgableFrom=None,
         ~knownHeight=100,
         ~isHeadFetching=false,

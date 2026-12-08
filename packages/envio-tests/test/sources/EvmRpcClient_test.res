@@ -455,7 +455,7 @@ describe("EvmRpcClient - getNextPage via napi", () => {
           ~fromBlock=0,
           ~toBlockCeiling=5000,
           ~indexes=[0],
-          ~addressSet=addressStore->AddressStore.emptySet,
+          ~addressSet=addressStore->TestAddresses.emptySet,
         )
         result
       },

@@ -76,7 +76,7 @@ let decodeLogs = async (
         },
       )
       let addressSet = switch ownedBy {
-      | None => addressStore->AddressStore.emptySet
+      | None => addressStore->TestAddresses.emptySet
       | Some(contractName) => addressStore->AddressStore.makeSet(~contractName)
       }
       let source = TestSources.rpc(

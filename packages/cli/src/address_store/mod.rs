@@ -457,8 +457,7 @@ pub(crate) const VERDICT_ADDED: &str = "added";
 pub(crate) const VERDICT_DUPLICATE: &str = "duplicate";
 pub(crate) const VERDICT_INVALID: &str = "invalid";
 
-#[napi(object)]
-pub struct StartBlockGroup {
+pub(crate) struct StartBlockGroup {
     pub start_block: i64,
     pub count: i64,
 }
@@ -469,8 +468,7 @@ pub struct RolledBackAddress {
     pub contract_id: u32,
 }
 
-#[napi(object)]
-pub struct DrainedAddress {
+pub(crate) struct DrainedAddress {
     pub address: Buffer,
     pub contract_id: u32,
     pub registration_block: i64,
@@ -530,8 +528,7 @@ impl AddressStore {
 
     /// The id the next added address will get. Captured before a batch, it
     /// becomes the `minId` that selects exactly that batch's additions.
-    #[napi]
-    pub fn next_id(&self) -> i64 {
+    pub(crate) fn next_id(&self) -> i64 {
         u64_to_js(self.read().entries.len() as u64)
     }
 
@@ -574,8 +571,7 @@ impl AddressStore {
     /// an event this batch never processed, so the caller has no write to
     /// attribute it to. That errors with the queue untouched, so the caller can
     /// fail without the store having lied about what is still pending.
-    #[napi]
-    pub fn drain_for_write(
+    pub(crate) fn drain_for_write(
         &self,
         to_block_inclusive: i64,
         checkpoint_block_numbers: Vec<i64>,
@@ -645,8 +641,7 @@ impl AddressStore {
 
     /// A set holding nothing — what an address-free (wildcard) partition
     /// carries, so every partition is queried through the same handle.
-    #[napi]
-    pub fn empty_set(&self) -> AddressSet {
+    pub(crate) fn empty_set(&self) -> AddressSet {
         AddressSet::new(self.inner.clone(), Vec::new())
     }
 
@@ -671,8 +666,7 @@ impl AddressStore {
             .collect()
     }
 
-    #[napi]
-    pub fn contract_count(&self, contract_name: String) -> i64 {
+    pub(crate) fn contract_count(&self, contract_name: String) -> i64 {
         let store = self.read();
         store.contract_idx(&contract_name).map_or(0, |idx| {
             i64::from(store.live_count_by_contract[idx as usize])
@@ -990,8 +984,7 @@ pub struct AddressSet {
 
 #[napi]
 impl AddressSet {
-    #[napi]
-    pub fn size(&self) -> i64 {
+    pub(crate) fn size(&self) -> i64 {
         u64_to_js(self.ids.len() as u64)
     }
 
@@ -1046,14 +1039,12 @@ impl AddressSet {
     }
 
     /// Distinct effective start blocks in this set, ascending.
-    #[napi]
-    pub fn start_block_groups(&self) -> Vec<StartBlockGroup> {
+    pub(crate) fn start_block_groups(&self) -> Vec<StartBlockGroup> {
         let store = self.store.read().unwrap();
         group_start_blocks(&store, &self.ids)
     }
 
-    #[napi]
-    pub fn slice(&self, offset: i64, limit: Option<i64>) -> AddressSet {
+    pub(crate) fn slice(&self, offset: i64, limit: Option<i64>) -> AddressSet {
         let ids = apply_window(&self.ids, Some(offset), limit);
         AddressSet::new(self.store.clone(), ids)
     }
@@ -1078,8 +1069,7 @@ impl AddressSet {
     /// Drops addresses registered after `target_block`, and any the store has
     /// since tombstoned. Ordering is preserved, so the result is still a valid
     /// set without re-sorting.
-    #[napi]
-    pub fn filter_by_registration_block(&self, target_block: i64) -> AddressSet {
+    pub(crate) fn filter_by_registration_block(&self, target_block: i64) -> AddressSet {
         let store = self.store.read().unwrap();
         let ids = self
             .ids
@@ -1095,8 +1085,7 @@ impl AddressSet {
 
     /// Union with another set of the same store, keeping set order. Duplicate
     /// ids collapse, so merging overlapping partitions can't double-count.
-    #[napi]
-    pub fn merge(&self, other: &AddressSet) -> AddressSet {
+    pub(crate) fn merge(&self, other: &AddressSet) -> AddressSet {
         // Not a debug assert: ids are store-scoped, so a foreign id silently
         // indexes into the wrong entry — or out of bounds — and the query
         // built from the result fetches addresses nobody registered.
@@ -1273,5 +1262,209 @@ pub(crate) mod test_support {
         contract_names.iter().fold(store.empty_set(), |acc, name| {
             acc.merge(&store.make_set(name.to_string(), None))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CHILD: &str = "0x00000000000000000000000000000000000000c1";
+    const BLOCKS: [i64; 3] = [30, 10, 20];
+    const ORDERS: [[i64; 3]; 6] = [
+        [30, 10, 20],
+        [30, 20, 10],
+        [10, 30, 20],
+        [10, 20, 30],
+        [20, 30, 10],
+        [20, 10, 30],
+    ];
+
+    /// What the store says about `CHILD` once every registration is in.
+    type Described = (bool, bool, i64, Vec<(i64, i64)>, Vec<i64>);
+
+    fn indexed_from_the_lowest() -> Described {
+        (false, true, 1, vec![(10, 1)], vec![10])
+    }
+
+    fn child_store(start_block: Option<i64>) -> AddressStore {
+        AddressStore::with_ecosystem(
+            Ecosystem::Evm,
+            vec![AddressStoreContract {
+                name: "Child".to_string(),
+                start_block,
+                depends_on_addresses: true,
+            }],
+        )
+        .unwrap()
+    }
+
+    fn registration(registration_block: i64) -> AddressRegistration {
+        AddressRegistration {
+            address: CHILD.to_string(),
+            contract_name: "Child".to_string(),
+            registration_block,
+        }
+    }
+
+    fn register(store: &AddressStore, blocks: &[i64]) -> Vec<String> {
+        store
+            .register_batch(blocks.iter().copied().map(registration).collect())
+            .unwrap()
+            .into_iter()
+            .map(|verdict| verdict.kind)
+            .collect()
+    }
+
+    fn groups(set: &AddressSet) -> Vec<(i64, i64)> {
+        set.start_block_groups()
+            .into_iter()
+            .map(|group| (group.start_block, group.count))
+            .collect()
+    }
+
+    fn drained_blocks(store: &AddressStore, checkpoint_block_numbers: &[i64]) -> Vec<i64> {
+        store
+            .drain_for_write(1000, checkpoint_block_numbers.to_vec())
+            .unwrap()
+            .into_iter()
+            .map(|drained| drained.registration_block)
+            .collect()
+    }
+
+    fn child_set(store: &AddressStore, min_id: i64) -> AddressSet {
+        store.make_set(
+            "Child".to_string(),
+            Some(MakeSetOptions {
+                min_id: Some(min_id),
+                ..MakeSetOptions::default()
+            }),
+        )
+    }
+
+    fn describe(store: &AddressStore, id_cursor: i64) -> Described {
+        (
+            store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 9),
+            store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 10),
+            store.contract_count("Child".to_string()),
+            groups(&child_set(store, id_cursor)),
+            drained_blocks(store, &BLOCKS),
+        )
+    }
+
+    // https://github.com/enviodev/hyperindex/issues/1810
+    #[test]
+    fn an_address_registered_in_one_batch_each_is_indexed_from_the_lowest_block() {
+        let described: Vec<_> = ORDERS
+            .iter()
+            .map(|order| {
+                let store = child_store(None);
+                let verdicts: Vec<String> = order
+                    .iter()
+                    .flat_map(|&block| register(&store, &[block]))
+                    .collect();
+                (*order, verdicts, describe(&store, 0))
+            })
+            .collect();
+        let expected: Vec<_> = ORDERS
+            .iter()
+            .map(|order| {
+                let verdicts = order
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, block)| {
+                        if order[..idx].iter().all(|earlier| earlier > block) {
+                            VERDICT_ADDED.to_string()
+                        } else {
+                            VERDICT_DUPLICATE.to_string()
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                (*order, verdicts, indexed_from_the_lowest())
+            })
+            .collect();
+        assert_eq!(described, expected);
+    }
+
+    // https://github.com/enviodev/hyperindex/issues/1810
+    #[test]
+    fn an_address_registered_in_one_batch_is_indexed_from_the_lowest_block() {
+        let described: Vec<_> = ORDERS
+            .iter()
+            .map(|order| {
+                let store = child_store(None);
+                let id_cursor = store.next_id();
+                register(&store, order);
+                (*order, describe(&store, id_cursor))
+            })
+            .collect();
+        let expected: Vec<_> = ORDERS
+            .iter()
+            .map(|order| (*order, indexed_from_the_lowest()))
+            .collect();
+        assert_eq!(described, expected);
+    }
+
+    // https://github.com/enviodev/hyperindex/issues/1810
+    #[test]
+    fn a_set_taken_before_an_earlier_registration_fetches_the_address_from_it() {
+        let store = child_store(None);
+        register(&store, &[30]);
+        let before = child_set(&store, 0);
+        register(&store, &[10]);
+        assert_eq!(
+            (
+                before.addresses(),
+                before.contains_at(CHILD.to_string(), "Child".to_string(), 10),
+                groups(&child_set(&store, 0)),
+            ),
+            (vec![CHILD.to_string()], true, vec![(10, 1)]),
+        );
+    }
+
+    // Below the contract's start block both registrations start at 200, so
+    // only their blocks tell them apart: the earlier one is what a rollback to
+    // between them keeps.
+    // https://github.com/enviodev/hyperindex/issues/1810
+    #[test]
+    fn the_earlier_of_two_registrations_below_the_contract_start_block_is_kept() {
+        let store = child_store(Some(200));
+        let verdicts: Vec<String> = [150, 110]
+            .iter()
+            .flat_map(|&block| register(&store, &[block]))
+            .collect();
+        assert_eq!(
+            (
+                verdicts,
+                store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 199),
+                store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 200),
+                drained_blocks(&store, &[110, 150]),
+            ),
+            (
+                vec![VERDICT_ADDED.to_string(), VERDICT_ADDED.to_string()],
+                false,
+                true,
+                vec![110],
+            ),
+        );
+    }
+
+    // https://github.com/enviodev/hyperindex/issues/1810
+    #[test]
+    fn merging_sets_across_a_same_start_replacement_keeps_the_live_entry() {
+        let store = child_store(Some(200));
+        register(&store, &[150]);
+        let retired = child_set(&store, 0);
+        let id_cursor = store.next_id();
+        register(&store, &[110]);
+        let live = child_set(&store, id_cursor);
+        let after_rollback = |set: AddressSet| set.filter_by_registration_block(130).addresses();
+        assert_eq!(
+            (
+                after_rollback(retired.merge(&live)),
+                after_rollback(live.merge(&retired)),
+            ),
+            (vec![CHILD.to_string()], vec![CHILD.to_string()]),
+        );
     }
 }
