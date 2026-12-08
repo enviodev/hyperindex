@@ -2,24 +2,6 @@
 // Should be an entry point after we get rid of the generated project.
 // Don't forget to keep index.d.ts in sync with this file.
 
-// Ecosystem-scoped argument records for `indexer.onBlock` / `indexer.onSlot`
-// handlers. Mirror the TypeScript shapes in `packages/envio/index.d.ts`
-// (`EvmOnBlockHandlerArgs`, `FuelOnBlockHandlerArgs`, `SvmOnSlotHandlerArgs`).
-type evmOnBlockArgs<'context> = {
-  block: {number: int},
-  context: 'context,
-}
-
-type fuelOnBlockArgs<'context> = {
-  block: {height: int},
-  context: 'context,
-}
-
-type svmOnSlotArgs<'context> = {
-  slot: int,
-  context: 'context,
-}
-
 type svmLamports = {
   pre: bigint,
   post: bigint,
@@ -104,22 +86,6 @@ type svmOnInstructionArgs<'context> = {
   context: 'context,
 }
 
-// Internal-only type for the `indexer.onBlock` (and SVM `onSlot`) `where`
-// callback argument. The canonical TypeScript shape lives in
-// `packages/envio/index.d.ts`; the ReScript declaration here is free to
-// diverge.
-type onBlockWhereArgs<'chain> = {chain: 'chain}
-
-// `where` returns a value interpreted at runtime by `Main.res::onBlockHandlerFn`:
-//   - `false` → skip this chain
-//   - `true` / omit → register on this chain with no extra filter
-//   - a filter object whose shape is ecosystem-specific (see the `Evm*` /
-//     `Fuel*` / `Svm*` `OnBlock`/`OnSlot` types in `packages/envio/index.d.ts`)
-type onBlockOptions<'chain> = {
-  name: string,
-  where?: onBlockWhereArgs<'chain> => unknown,
-}
-
 type whereOperator<'fieldType> = {
   /** Matches entities where the field equals the given value. */
   _eq?: 'fieldType,
@@ -159,16 +125,10 @@ and effectOptions<'input, 'output> = {
   name: string,
   /** The input schema of the effect. */
   input: S.t<'input>,
-  /** The output schema of the effect. Not accepted with mode "durableDeliveryAfterCommit". */
-  output?: S.t<'output>,
+  /** The output schema of the effect. */
+  output: S.t<'output>,
   /** Rate limit for the effect. Set to false to disable or provide {calls: number, per: "second" | "minute"} to enable. */
   rateLimit: rateLimit,
-  /** Omitted is deprecated. See `index.d.ts` for what each mode accepts. */
-  mode?: effectMode,
-  /** Limits one attempt of the effect's function. */
-  timeout?: duration,
-  /** How a failed attempt is retried. */
-  retry?: effectRetry,
   /** Whether the effect should be cached. */
   cache?: bool,
   /** Whether the effect's cache is shared across all chains. Defaults to `true`,
@@ -177,24 +137,6 @@ and effectOptions<'input, 'output> = {
    `context.chain.id` inside the handler. */
   crossChain?: bool,
 }
-and effectMode =
-  | @as("readWithSpeculativeInput") ReadWithSpeculativeInput
-  | @as("durableDeliveryAfterCommit") DurableDeliveryAfterCommit
-/** A length of time: at least one unit; several units add up. */
-and duration = {
-  milliseconds?: float,
-  seconds?: float,
-  minutes?: float,
-  hours?: float,
-  days?: float,
-}
-and retryBackoff = {initial: duration, factor: float, max: duration}
-@unboxed
-and giveUpAfter =
-  | @as("neverSoUnhandledErrorsBlockIndexing") NeverSoUnhandledErrorsBlockIndexing
-  | @as("never") Never
-  | After(duration)
-and effectRetry = {backoff: retryBackoff, giveUpAfter: giveUpAfter}
 and effectChain = {id: int}
 and effectContext = {
   log: logger,
@@ -247,9 +189,7 @@ let createEffect = (
   | ReadWithSpeculativeInput(_) => ()
   }
   let outputSchema =
-    S.schema(_ => options.output->Option.getUnsafe)->(
-      Utils.magic: S.t<S.t<'output>> => S.t<Internal.effectOutput>
-    )
+    S.schema(_ => options.output)->(Utils.magic: S.t<S.t<'output>> => S.t<Internal.effectOutput>)
   let itemSchema = S.schema((s): Internal.effectCacheItem => {
     id: s.matches(S.string),
     output: s.matches(outputSchema),
@@ -292,14 +232,6 @@ let createEffect = (
   }->(Utils.magic: Internal.effect => effect<'input, 'output>)
 }
 
-type fuelBlockInput = {
-  id?: string,
-  height?: int,
-  time?: int,
-}
-
-type fuelTransactionInput = {id?: string}
-
 type evmSimulateItem = {
   contract: string,
   event: string,
@@ -308,16 +240,6 @@ type evmSimulateItem = {
   logIndex?: int,
   block?: Internal.evmBlockInput,
   transaction?: Internal.evmTransactionInput,
-}
-
-type fuelSimulateItem = {
-  contract: string,
-  event: string,
-  params: JSON.t,
-  srcAddress?: Address.t,
-  logIndex?: int,
-  block?: fuelBlockInput,
-  transaction?: fuelTransactionInput,
 }
 
 type svmSimulateItem = {
