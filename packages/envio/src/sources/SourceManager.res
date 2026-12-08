@@ -79,9 +79,10 @@ let make = (
 ): t => {
   let clock = timing.clock->Option.getOr(Clock.real)
   let chainSources = sources->Array.map(source =>
-    switch source.native {
-    | Some(native) => Core.getAddon().chainSource->ofAddon(native)
-    | None => Core.getAddon().chainSource->ofJs(source->JsSource.make(~clock, ~resolveSelection))
+    switch source.implementation {
+    | Native(native) => Core.getAddon().chainSource->ofAddon(native)
+    | Js(js) =>
+      Core.getAddon().chainSource->ofJs(source->JsSource.make(~js, ~clock, ~resolveSelection))
     }
   )
   Core.getAddon().sourceManager->makeNative(

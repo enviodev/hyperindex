@@ -27,10 +27,14 @@ use crate::sources::block_hash_pagination::{paginate_block_hashes, HashPage};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
 
+#[cfg(test)]
+mod block_handler_tests;
 pub(crate) mod config;
 mod field_selection;
 #[cfg(test)]
 mod served_page_tests;
+#[cfg(test)]
+mod source_tests;
 mod transaction_selection;
 mod transport;
 

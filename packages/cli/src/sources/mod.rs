@@ -3,6 +3,8 @@
 //! svm), clock and logger; none of those may import sources.
 
 pub(crate) mod block_hash_pagination;
+#[cfg(test)]
+mod block_hashes_live_tests;
 pub(crate) mod data_source;
 pub(crate) mod evm_hypersync;
 pub(crate) mod evm_rpc;

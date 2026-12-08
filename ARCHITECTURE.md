@@ -75,8 +75,10 @@ before it returns.
 ## The source contract
 
 Every production source is one Rust `Source`, built for a chain by
-`ChainSources.fromConfig` from the chain's source config. ReScript wraps
-it as a `Source.t`; tests and the simulate source implement `Source.t` in JS.
+`ChainSources.fromConfig` from the chain's source config. ReScript holds it
+as a `Source.t` whose implementation is `Native`, which the fetch loop calls in
+Rust; JavaScript reads only its height. Tests and the simulate source
+implement the calls in JS, as a `Js` implementation.
 
 A call answers with a `Source.outcome`: a `result` and the `requestStats` the
 call made, which count towards the source's metrics either way. An expected

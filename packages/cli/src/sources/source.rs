@@ -155,11 +155,10 @@ pub enum HeightAnswer {
     },
 }
 
-// An answer lives for one call and is handed straight to JavaScript, so the
+// An answer lives for one call and is handed straight to the fetch loop, so the
 // page is kept by value rather than boxed.
 #[allow(clippy::large_enum_variant)]
-#[napi(discriminant = "kind", object_from_js = false)]
-pub enum ItemsAnswer {
+pub(crate) enum ItemsAnswer {
     Fetched {
         page: Page,
         latest_fetched_block_number: u32,
@@ -173,8 +172,7 @@ pub enum ItemsAnswer {
 }
 
 #[allow(clippy::large_enum_variant)]
-#[napi(discriminant = "kind", object_from_js = false)]
-pub enum BlockHashesAnswer {
+pub(crate) enum BlockHashesAnswer {
     Hashes {
         page: Page,
         request_stats: Vec<RequestStat>,
@@ -263,43 +261,9 @@ impl Source {
         !matches!(*self.client, SourceClient::EvmRpc(_))
     }
 
-    /// HyperFuel can't read block hashes, and Fuel never rolls back.
-    #[napi(getter)]
-    pub fn can_read_block_hashes(&self) -> bool {
-        !matches!(*self.client, SourceClient::FuelHyperSync(_))
-    }
-
-    #[napi]
-    pub fn on_reorg(&self) {
-        if let SourceClient::EvmRpc(client) = &*self.client {
-            client.on_reorg();
-        }
-    }
-
     #[napi]
     pub async fn get_height(&self) -> HeightAnswer {
         self.read_height().await.into()
-    }
-
-    #[napi]
-    pub async fn get_items(
-        &self,
-        query: ItemsQuery,
-        address_set: &AddressSet,
-    ) -> napi::Result<ItemsAnswer> {
-        fetch_items(
-            self.client.clone(),
-            self.buffer.clone(),
-            query,
-            address_set.clone(),
-        )
-        .await
-        .map_err(napi::Error::from_reason)
-    }
-
-    #[napi]
-    pub async fn get_block_hashes(&self, block_numbers: Vec<u32>) -> BlockHashesAnswer {
-        fetch_block_hashes(self.client.clone(), block_numbers).await
     }
 }
 
@@ -511,12 +475,15 @@ impl DataSource for Source {
         Source::powered_by_hyper_sync(self)
     }
 
+    /// HyperFuel can't read block hashes, and Fuel never rolls back.
     fn can_read_block_hashes(&self) -> bool {
-        Source::can_read_block_hashes(self)
+        !matches!(*self.client, SourceClient::FuelHyperSync(_))
     }
 
     fn on_reorg(&self) {
-        Source::on_reorg(self)
+        if let SourceClient::EvmRpc(client) = &*self.client {
+            client.on_reorg();
+        }
     }
 
     fn get_items(

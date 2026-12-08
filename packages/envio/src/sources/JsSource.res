@@ -5,7 +5,19 @@
 
 type native
 
-type itemsQuery = ChainSources.itemsQuery
+type itemsQuery = {
+  fromBlock: int,
+  toBlock?: int,
+  partitionId: string,
+  onEventRegistrationIndexes: array<int>,
+  onBlockRegistrationIndexes: array<int>,
+  onTransactionRegistrationIndexes: array<int>,
+  clientFilteredContracts?: array<string>,
+  retry: int,
+  reorgableFrom?: int,
+  knownHeight: int,
+  isHeadFetching: bool,
+}
 
 // Every kind arrives as an object, so `OnReorg` carries a payload ReScript
 // would otherwise spell as a bare string.
@@ -73,7 +85,12 @@ let message = exn =>
   | None => "The source threw instead of answering"
   }
 
-let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelection): native => {
+let make = (
+  source: Source.t,
+  ~js: Source.js,
+  ~clock: Clock.t,
+  ~resolveSelection: resolveSelection,
+): native => {
   let nativeRef: ref<option<native>> = ref(None)
   let native = () => nativeRef.contents->Option.getUnsafe
   let unsubscribe = ref(None)
@@ -103,7 +120,7 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
       | exception exn => native()->threw(call, exn->message)
       }
     | GetItems({call, query, addressSet}) =>
-      switch source.getItems(
+      switch js.getItems(
         ~fromBlock=query.fromBlock,
         ~toBlock=query.toBlock,
         ~addressSet,
@@ -130,7 +147,7 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
       | exception exn => native()->threw(call, exn->message)
       }
     | GetBlockHashes({call, blockNumbers}) =>
-      switch source.getBlockHashes {
+      switch js.getBlockHashes {
       | Some(getBlockHashes) =>
         switch getBlockHashes(blockNumbers) {
         | promise =>
@@ -146,7 +163,7 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
       }
     | SetStream({enabled: true}) =>
       closeStream()
-      switch source.createHeightSubscription {
+      switch js.createHeightSubscription {
       | Some(subscribe) =>
         switch subscribe(
           ~clock,
@@ -164,7 +181,7 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
       | None => ()
       }
     | SetStream({enabled: false}) => closeStream()
-    | OnReorg(_) => source.onReorg->Option.forEach(onReorg => onReorg())
+    | OnReorg(_) => js.onReorg->Option.forEach(onReorg => onReorg())
     }
   let made = Core.getAddon().jsSource->makeNative(
     {
@@ -172,8 +189,8 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
       sourceFor: source.sourceFor,
       pollingInterval: source.pollingInterval,
       poweredByHyperSync: source.poweredByHyperSync,
-      canReadBlockHashes: source.getBlockHashes->Option.isSome,
-      canStream: source.createHeightSubscription->Option.isSome,
+      canReadBlockHashes: js.getBlockHashes->Option.isSome,
+      canStream: js.createHeightSubscription->Option.isSome,
     },
     clock.native(),
     dispatch,

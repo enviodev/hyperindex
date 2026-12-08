@@ -134,12 +134,6 @@ external buildHandlerItems: (
 // The bytes the buffer's tables hold.
 @send external heapBytes: t => float = "heapBytes"
 
-type hashedBlocks = {blockNumbers: array<int>, hashes: array<string>}
-
-// Every stored hash of blocks `[fromBlock, belowBlock)`, ascending.
-@send
-external getBlockHashes: (t, ~fromBlock: int, ~belowBlock: int) => hashedBlocks = "getBlockHashes"
-
 @send external lendRowsRaw: (Core.chainBufferCtor, int) => array<ArrayBuffer.t> = "lendRows"
 @send
 external releaseRowsRaw: (Core.chainBufferCtor, int, array<ArrayBuffer.t>) => unit = "releaseRows"

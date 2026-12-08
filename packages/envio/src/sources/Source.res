@@ -117,16 +117,12 @@ let downReasonLabel = reason =>
 // message, or the frame nobody could read.
 type heightSubscriptionStatus = Live | Down({reason: heightSubscriptionDownReason, detail?: string})
 
-type t = {
-  name: string,
-  sourceFor: sourceFor,
-  poweredByHyperSync: bool,
-  /* Frequency (in ms) used when polling for new events on this network. */
-  pollingInterval: int,
+// A source implemented in JavaScript (a test's, or `simulate`'s), answering
+// the fetch loop's calls itself.
+type js = {
   // None for a source that cannot read block hashes, which is then never
   // asked to find how deep a reorg went.
   getBlockHashes: option<array<int> => promise<outcome<BufferPage.t>>>,
-  getHeight: unit => promise<outcome<int>>,
   getItems: (
     ~fromBlock: int,
     // Inclusive. None asks for everything the backend has from `fromBlock` on.
@@ -151,8 +147,6 @@ type t = {
     ~selection: FetchState.selection,
     ~retry: int,
   ) => promise<outcome<itemsPage>>,
-  // The height stream of a source implemented in JavaScript. A production
-  // source has `native` instead, whose streams run in Rust.
   createHeightSubscription?: (
     // The clock of the manager that subscribes, not one the source was built
     // with.
@@ -160,13 +154,25 @@ type t = {
     ~onHeight: int => unit,
     ~onStatus: heightSubscriptionStatus => unit,
   ) => unit => unit,
-  native?: native,
   // Invoked when a reorg or an internally inconsistent response means what the
-  // source is holding may describe an orphaned chain — for RPC, the reads still
-  // in flight, which anything asking afterwards would otherwise join. The
-  // stores are rolled back separately; this is only about what the source
-  // itself carries. Deliberately takes no rollback target: the deepest reorged
-  // block isn't known until the depth search runs, and that search reads back
-  // through this very state.
+  // source is holding may describe an orphaned chain. The stores are rolled
+  // back separately; this is only about what the source itself carries.
+  // Deliberately takes no rollback target: the deepest reorged block isn't
+  // known until the depth search runs, and that search reads back through this
+  // very state.
   onReorg?: unit => unit,
+}
+
+// A production source is Rust's own, which the fetch loop reaches without
+// crossing back into JavaScript.
+type implementation = Native(native) | Js(js)
+
+type t = {
+  name: string,
+  sourceFor: sourceFor,
+  poweredByHyperSync: bool,
+  /* Frequency (in ms) used when polling for new events on this network. */
+  pollingInterval: int,
+  getHeight: unit => promise<outcome<int>>,
+  implementation: implementation,
 }

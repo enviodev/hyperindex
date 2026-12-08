@@ -63,7 +63,7 @@ let getItems = async (
 ) => {
   let source = SimulateSource.make(~items, ~getBlock=_ => None, ~endBlock=1000, ~addressStore=store)
   let response = switch (
-    await source.getItems(
+    await (source->TestSources.js).getItems(
       ~reorgableFrom=None,
       ~fromBlock,
       ~toBlock=Some(toBlock),

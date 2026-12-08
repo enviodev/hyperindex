@@ -1,15 +1,13 @@
 open Vitest
 
-// The SVM HyperSync source as a whole: the selection and slot range it sends,
-// the items a page builds by registration index, the registration inputs that
-// cross the boundary once at construction, and its height stream.
+// The registration inputs that cross the boundary once at construction, an
+// instruction item, and the source's token check. A live page and a live range
+// reaching reorgable slots are Rust tests in `sources/svm_hypersync`.
 
 let metaplexProgramId = "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s"
 let chainId = 0->ChainId.fromInt
 
-let blockTime = 1778064393
 let slot = 417950033
-let blockHash = "99K5yyU2jLxLDeRCJ9YSSMy6VBJTNcnePWUH9uCHAWCB"
 
 let makeEventConfig = (
   ~selectedBlockFields: array<Internal.svmBlockField>=[],
@@ -88,81 +86,7 @@ let makeSource = (
     ~chainBuffer=TestChainBuffer.forChain(~ecosystem=Svm, ~onEventRegistrations, ~addressStore),
   )
 
-// The Metaplex program, registered under the TokenMetadata program name.
-let programSet = addressStore->AddressStore.makeSet(~contractName="TokenMetadata")
-
-let fetch = async (
-  source: Source.t,
-  ~reg: Internal.svmOnEventRegistration,
-  ~fromBlock,
-  ~toBlock,
-  ~reorgableFrom=None,
-) =>
-  switch (
-    await source.getItems(
-      ~reorgableFrom,
-      ~fromBlock,
-      ~toBlock=Some(toBlock),
-      ~addressSet=programSet,
-      ~knownHeight=toBlock + 1000,
-      ~isHeadFetching=false,
-      ~partitionId="0",
-      ~selection={
-        onEventRegistrations: [(reg :> Internal.onEventRegistration)],
-        onBlockRegistrations: [],
-        onTransactionRegistrations: [],
-      },
-      ~retry=0,
-    )
-  ).result {
-  | Ok(itemsPage) => itemsPage
-  | Error(failure) => JsError.throwWithMessage(failure->Source.failureMessage)
-  }
-
-describe("SvmHyperSyncSource.getItems (live)", () => {
-  Async.itWithOptions(
-    "asks for the inclusive slot range and builds items by registration index",
-    {retry: 3},
-    async t => {
-      let reg = makeReg()
-      let source = makeSource(~onEventRegistrations=[reg])
-      let {page, latestFetchedBlockNumber, knownHeight} = await source->fetch(
-        ~reg,
-        ~fromBlock=slot - 10,
-        ~toBlock=slot + 10,
-      )
-      let items = await page->TestChainBuffer.itemsOf(
-        ~onEventRegistrations=[(reg :> Internal.onEventRegistration)],
-        ~addressStore,
-        ~ecosystem=Svm,
-      )
-
-      t.expect({
-        "latestFetchedBlockNumber": latestFetchedBlockNumber,
-        "knownHeight": knownHeight,
-        "items": items->Array.map(
-          item =>
-            switch item {
-            | Internal.Event({blockNumber, transactionIndex, ?orderPath, onEventRegistration}) => (
-                blockNumber,
-                transactionIndex,
-                orderPath,
-                onEventRegistration.index,
-              )
-            | Internal.Block(_) | Internal.Transaction(_) =>
-              JsError.throwWithMessage("Expected an instruction item")
-            },
-        ),
-      }).toEqual({
-        "latestFetchedBlockNumber": slot + 10,
-        // An SVM page reports no height of its own.
-        "knownHeight": None,
-        // The window's one CreateMetadataAccountV3 call on mainnet.
-        "items": [(slot, 228, Some([4]), 0)],
-      })
-    },
-  )
-
+describe("SvmEventItem", () => {
   it("builds an instruction item for its registration", t => {
     let reg = makeReg()
     let item = switch mockItem->SvmEventItem.toInternalItem(
@@ -297,34 +221,6 @@ describe("ChainRegistrations.Svm", () => {
       "definedTypesJson": None,
     })
   })
-})
-
-describe("SvmHyperSyncSource reorgable range (live)", () => {
-  // Where slots can still be reorged the source reads every slot of the range,
-  // which is also what lets a skipped slot fall back to the last real one's
-  // time. Past the instruction, the range holds none of its own.
-  Async.itWithOptions(
-    "reads every slot of a range reaching reorgable slots",
-    {retry: 3},
-    async t => {
-      let reg = makeReg()
-      let source = makeSource(~onEventRegistrations=[reg])
-      let slots = [slot + 1, slot + 2, slot + 3]
-      let hashedSlots = async reorgableFrom => {
-        let {page} = await source->fetch(
-          ~reg,
-          ~fromBlock=slot + 1,
-          ~toBlock=slot + 3,
-          ~reorgableFrom,
-        )
-        let buffer = TestChainBuffer.decodedBuffer(~onEventRegistrations=[], ~ecosystem=Svm)
-        let _ = buffer->ChainBuffer.mergePage(page, ~reorgThreshold=0, ~reportOnly=true)
-        (buffer->ChainBuffer.getBlockHashes(~fromBlock=slot + 1, ~belowBlock=slot + 4)).blockNumbers
-      }
-
-      t.expect((await hashedSlots(None), await hashedSlots(Some(slot + 1)))).toEqual(([], slots))
-    },
-  )
 })
 
 describe("SvmHyperSyncSource api token", () => {

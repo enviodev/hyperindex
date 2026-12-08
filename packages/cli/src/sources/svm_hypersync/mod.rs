@@ -1397,4 +1397,157 @@ mod tests {
             .collect();
         assert_eq!(skipped, vec![(10, false), (11, true), (12, false)]);
     }
+
+    /// A slot on mainnet holding one CreateMetadataAccountV3 call.
+    const METADATA_SLOT: u32 = 417_950_033;
+
+    /// The SVM HyperSync source over Token Metadata's CreateMetadataAccountV3
+    /// calls, the chain's buffer it reads, and the set of the program's
+    /// address.
+    fn live_metadata_source() -> (
+        crate::sources::source::Source,
+        ChainBuffer,
+        crate::address_store::AddressSet,
+    ) {
+        let programs = vec![program(
+            "TokenMetadata",
+            vec![instruction(
+                "CreateMetadataAccountV3",
+                Some("0x21"),
+                None,
+                vec![selection::SvmOnEventRegistrationInput {
+                    is_wildcard: false,
+                    ..registration(0, false)
+                }],
+            )],
+        )];
+        let store = store_of(&programs);
+        let buffer = ChainBuffer::make(
+            ChainBufferConfig {
+                registrations: crate::chain_buffer::RegistrationsInput::Svm { programs },
+                should_checksum: false,
+                contract_register_indexes: vec![],
+                block_handlers: vec![],
+                transaction_masks: vec![],
+                event_block_masks: vec![],
+                transaction_registrations: vec![],
+            },
+            &store,
+        )
+        .unwrap();
+        let source = crate::sources::testing::chain_sources::hyper_sync_source_with_token(
+            "svm",
+            "https://solana.hypersync.xyz".to_string(),
+            &std::env::var("ENVIO_API_TOKEN").unwrap(),
+            &buffer,
+        );
+        let set = crate::address_store::test_support::set_of(&store, &["TokenMetadata"]);
+        (source, buffer, set)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "live: needs ENVIO_API_TOKEN and network access to solana.hypersync.xyz"]
+    async fn live_a_page_asks_for_its_inclusive_slot_range_and_builds_items_by_registration() {
+        let (source, buffer, address_set) = live_metadata_source();
+        let fetched = crate::sources::testing::chain_sources::fetch(
+            &source,
+            crate::sources::source::ItemsQuery {
+                known_height: METADATA_SLOT + 1_010,
+                ..crate::sources::testing::chain_sources::events_query(
+                    METADATA_SLOT - 10,
+                    Some(METADATA_SLOT + 10),
+                    vec![0],
+                )
+            },
+            &address_set,
+        )
+        .await
+        .page();
+        buffer.merge_page(&fetched.page, 0, true);
+        let items: Vec<(u64, u32, Vec<i64>, u32)> = buffer
+            .build_items_for_test(0, u64::MAX)
+            .into_iter()
+            .map(|item| match item {
+                Item::Svm {
+                    slot,
+                    transaction_index,
+                    path,
+                    registration,
+                    ..
+                } => (slot, transaction_index, path, registration),
+                _ => panic!("expected an instruction item"),
+            })
+            .collect();
+        // An SVM page reports no height of its own.
+        assert_eq!(
+            (
+                fetched.latest_fetched_block_number,
+                fetched.known_height,
+                items
+            ),
+            (
+                METADATA_SLOT + 10,
+                None,
+                vec![(u64::from(METADATA_SLOT), 228, vec![4], 0)]
+            )
+        );
+    }
+
+    // Where slots can still be reorged the source reads every slot of the
+    // range, which is also what lets a skipped slot fall back to the last real
+    // one's time. Past the instruction, the range holds none of its own.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "live: needs ENVIO_API_TOKEN and network access to solana.hypersync.xyz"]
+    async fn live_a_range_reaching_reorgable_slots_reads_every_slot() {
+        let (source, _buffer, address_set) = live_metadata_source();
+        let hashed_slots = |reorgable_from: Option<u32>| {
+            let (source, address_set) = (&source, &address_set);
+            async move {
+                let fetched = crate::sources::testing::chain_sources::fetch(
+                    source,
+                    crate::sources::source::ItemsQuery {
+                        reorgable_from,
+                        known_height: METADATA_SLOT + 1_003,
+                        ..crate::sources::testing::chain_sources::events_query(
+                            METADATA_SLOT + 1,
+                            Some(METADATA_SLOT + 3),
+                            vec![0],
+                        )
+                    },
+                    address_set,
+                )
+                .await
+                .page();
+                let buffer = ChainBuffer::make(
+                    ChainBufferConfig {
+                        registrations: crate::chain_buffer::RegistrationsInput::Svm {
+                            programs: vec![],
+                        },
+                        should_checksum: false,
+                        contract_register_indexes: vec![],
+                        block_handlers: vec![],
+                        transaction_masks: vec![],
+                        event_block_masks: vec![],
+                        transaction_registrations: vec![],
+                    },
+                    &svm_store(&[]),
+                )
+                .unwrap();
+                buffer.merge_page(&fetched.page, 0, true);
+                buffer
+                    .get_block_hashes(i64::from(METADATA_SLOT) + 1, i64::from(METADATA_SLOT) + 4)
+                    .block_numbers
+            }
+        };
+        let slots: Vec<i64> = (1..=3)
+            .map(|offset| i64::from(METADATA_SLOT) + offset)
+            .collect();
+        assert_eq!(
+            (
+                hashed_slots(None).await,
+                hashed_slots(Some(METADATA_SLOT + 1)).await
+            ),
+            (vec![], slots)
+        );
+    }
 }

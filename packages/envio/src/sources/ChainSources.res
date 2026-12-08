@@ -27,38 +27,9 @@ type config = {
 
 let userAgent = `hyperindex/${Utils.EnvioPackage.value.version}`
 
-type itemsQuery = {
-  fromBlock: int,
-  toBlock?: int,
-  partitionId: string,
-  onEventRegistrationIndexes: array<int>,
-  onBlockRegistrationIndexes: array<int>,
-  onTransactionRegistrationIndexes: array<int>,
-  clientFilteredContracts?: array<string>,
-  retry: int,
-  reorgableFrom?: int,
-  knownHeight: int,
-  isHeadFetching: bool,
-}
-
 @tag("kind")
 type heightAnswer =
   | Height({height: int, requestStats: array<Source.requestStat>})
-  | Failed({failure: Source.failure, requestStats: array<Source.requestStat>})
-
-@tag("kind")
-type itemsAnswer =
-  | Fetched({
-      page: BufferPage.t,
-      latestFetchedBlockNumber: int,
-      knownHeight?: int,
-      requestStats: array<Source.requestStat>,
-    })
-  | Failed({failure: Source.failure, requestStats: array<Source.requestStat>})
-
-@tag("kind")
-type blockHashesAnswer =
-  | Hashes({page: BufferPage.t, requestStats: array<Source.requestStat>})
   | Failed({failure: Source.failure, requestStats: array<Source.requestStat>})
 
 type addonSource = {
@@ -66,11 +37,7 @@ type addonSource = {
   sourceFor: Source.sourceFor,
   pollingInterval: int,
   poweredByHyperSync: bool,
-  canReadBlockHashes: bool,
   getHeight: unit => promise<heightAnswer>,
-  getItems: (itemsQuery, AddressSet.t) => promise<itemsAnswer>,
-  getBlockHashes: array<int> => promise<blockHashesAnswer>,
-  onReorg: unit => unit,
 }
 
 @send
@@ -92,51 +59,7 @@ let fromAddonSource = (addonSource: addonSource): Source.t => {
     | Height({height, requestStats}) => {result: Ok(height), requestStats}
     | Failed({failure, requestStats}) => {result: Error(failure), requestStats}
     },
-  getItems: async (
-    ~fromBlock,
-    ~toBlock,
-    ~addressSet,
-    ~reorgableFrom,
-    ~knownHeight,
-    ~isHeadFetching,
-    ~partitionId,
-    ~selection: FetchState.selection,
-    ~retry,
-  ) => {
-    let query = {
-      fromBlock,
-      ?toBlock,
-      partitionId,
-      onEventRegistrationIndexes: selection.onEventRegistrations->Array.map(reg => reg.index),
-      onBlockRegistrationIndexes: selection.onBlockRegistrations->Array.map(reg => reg.index),
-      onTransactionRegistrationIndexes: selection.onTransactionRegistrations->Array.map(reg =>
-        reg.index
-      ),
-      clientFilteredContracts: ?selection.clientFilteredContracts,
-      retry,
-      ?reorgableFrom,
-      knownHeight,
-      isHeadFetching,
-    }
-    switch await addonSource.getItems(query, addressSet) {
-    | Fetched({page, latestFetchedBlockNumber, ?knownHeight, requestStats}) => {
-        result: Ok({page, latestFetchedBlockNumber, knownHeight}),
-        requestStats,
-      }
-    | Failed({failure, requestStats}) => {result: Error(failure), requestStats}
-    }
-  },
-  getBlockHashes: addonSource.canReadBlockHashes
-    ? Some(
-        async blockNumbers =>
-          switch await addonSource.getBlockHashes(blockNumbers) {
-          | Hashes({page, requestStats}) => {result: Ok(page), requestStats}
-          | Failed({failure, requestStats}) => {result: Error(failure), requestStats}
-          },
-      )
-    : None,
-  onReorg: () => addonSource.onReorg(),
-  native: addonSource->(Utils.magic: addonSource => Source.native),
+  implementation: Native(addonSource->(Utils.magic: addonSource => Source.native)),
 }
 
 let fromConfig = (config: config, ~chainBuffer: BufferPage.buffer, ~logger: Logger.t): array<

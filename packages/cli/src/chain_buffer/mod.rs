@@ -349,10 +349,9 @@ pub struct MergedPage {
     pub registering_block_numbers: Vec<i64>,
 }
 
-#[napi(object)]
-pub struct HashedBlocks {
-    pub block_numbers: Vec<i64>,
-    pub hashes: Vec<String>,
+pub(crate) struct HashedBlocks {
+    pub(crate) block_numbers: Vec<i64>,
+    pub(crate) hashes: Vec<String>,
 }
 
 /// Built items with what processing reads of each in Rust. Frees the rows on
@@ -549,6 +548,29 @@ impl ChainBuffer {
                 .blocks
                 .find(make_key(block_number, 0), 0)
                 .is_some_and(|row| row.fetched() & mask == mask)
+    }
+
+    /// Every stored hash of blocks `[from_block, below_block)`, ascending.
+    pub(crate) fn get_block_hashes(&self, from_block: i64, below_block: i64) -> HashedBlocks {
+        let mut hashed = HashedBlocks {
+            block_numbers: Vec::new(),
+            hashes: Vec::new(),
+        };
+        if below_block <= from_block.max(0) {
+            return hashed;
+        }
+        let ecosystem = self.shared.ecosystem;
+        let tables = self.tables();
+        for row in tables
+            .blocks
+            .rows_in_block_range(block(from_block), block(below_block - 1).min(LAST_BLOCK))
+        {
+            if let Some(hash) = row.bytes_at(ecosystem.hash_column()) {
+                hashed.block_numbers.push(u64_to_js(row.block_number()));
+                hashed.hashes.push(ecosystem.hash_text(hash));
+            }
+        }
+        hashed
     }
 }
 
@@ -748,30 +770,6 @@ impl ChainBuffer {
             0
         };
         count_to_js(tables.events.len() + tables.decoded.len() + transactions)
-    }
-
-    /// Every stored hash of blocks `[from_block, below_block)`, ascending.
-    #[napi]
-    pub fn get_block_hashes(&self, from_block: i64, below_block: i64) -> HashedBlocks {
-        let mut hashed = HashedBlocks {
-            block_numbers: Vec::new(),
-            hashes: Vec::new(),
-        };
-        if below_block <= from_block.max(0) {
-            return hashed;
-        }
-        let ecosystem = self.shared.ecosystem;
-        let tables = self.tables();
-        for row in tables
-            .blocks
-            .rows_in_block_range(block(from_block), block(below_block - 1).min(LAST_BLOCK))
-        {
-            if let Some(hash) = row.bytes_at(ecosystem.hash_column()) {
-                hashed.block_numbers.push(u64_to_js(row.block_number()));
-                hashed.hashes.push(ecosystem.hash_text(hash));
-            }
-        }
-        hashed
     }
 
     /// The highest of `block_numbers`, taken in ascending order, up to which
