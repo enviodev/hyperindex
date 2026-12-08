@@ -8,6 +8,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { isRescriptSource } from "./build-artifact.ts";
 
 const REQUIRED_FILES = [
   "package.json",
@@ -69,6 +70,12 @@ function verify(dir: string): void {
   for (const file of REQUIRED_COMPILED) {
     if (!fs.existsSync(path.join(dir, file))) {
       errors.push(`Missing compiled file: ${file}`);
+    }
+  }
+
+  for (const file of fs.readdirSync(dir, { recursive: true, encoding: "utf-8" })) {
+    if (isRescriptSource(file)) {
+      errors.push(`ReScript source in artifact, only its compiled .res.mjs should ship: ${file}`);
     }
   }
 
