@@ -28,6 +28,9 @@ pub(crate) struct Storage {
     pub schema: Arc<Schema>,
     pub postgres: Arc<postgres::storage::Storage>,
     pub clickhouse: Option<Arc<clickhouse::storage::Storage>>,
+    /// Used by `initialize` alone: the admin rights it needs may only be
+    /// granted while a schema is set up, so a resume never contacts Hasura.
+    pub hasura: Option<postgres::hasura::Hasura>,
 }
 
 /// One initialize's instance, written to both stores so a ClickHouse database
@@ -105,20 +108,33 @@ impl Storage {
     /// Postgres untouched. Its pairing record last, once Postgres committed:
     /// a ClickHouse built for a Postgres that then failed is left unpaired,
     /// which the next start sets up again.
+    ///
+    /// Hasura, when it is on, has its metadata cleared once both stores pass
+    /// their checks, so a start Hasura refuses creates nothing, while one the
+    /// stores refuse leaves Hasura serving what it served. It tracks the
+    /// schema once both are built.
     pub(crate) async fn initialize(&self, input: Initialize) -> Result<()> {
         let is_empty_schema = self.postgres.check_schema_for_initialize().await?;
         if let Some(clickhouse) = &self.clickhouse {
             clickhouse.check_for_initialize().await?;
+        }
+        if let Some(hasura) = &self.hasura {
+            hasura.clear_metadata().await?;
+        }
+        if let Some(clickhouse) = &self.clickhouse {
             clickhouse.build(&input).await?;
         }
         let instance = new_instance();
         self.postgres
             .initialize(&input, &instance, is_empty_schema)
             .await?;
-        match &self.clickhouse {
-            Some(clickhouse) => clickhouse.seal(&instance).await,
-            None => Ok(()),
+        if let Some(clickhouse) = &self.clickhouse {
+            clickhouse.seal(&instance).await?;
         }
+        if let Some(hasura) = &self.hasura {
+            hasura.track(&self.schema).await;
+        }
+        Ok(())
     }
 
     pub(crate) async fn add_chain(&self, input: AddChain) -> Result<()> {

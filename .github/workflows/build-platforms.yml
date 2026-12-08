@@ -25,7 +25,9 @@ jobs:
 
     steps:
       - name: Checkout sources
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Installs the toolchain pinned in rust-toolchain.toml, which is the one
       # rustup runs here, and adds the cross-compile target to it.
@@ -37,9 +39,15 @@ jobs:
       # No cargo cache here — this workflow produces published binaries,
       # and a poisoned cache could inject tampered artifacts.
 
-      - name: Patch Cargo.toml version
+      # Cargo.lock records the crate's own version too, so both change together
+      # and the --locked build below still matches.
+      - name: Patch envio crate version
         shell: bash
-        run: sed -i.bak "s/^version = .*/version = \"${{ inputs.version }}\"/" packages/cli/Cargo.toml
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          sed -i.bak "s/^version = .*/version = \"${VERSION}\"/" packages/cli/Cargo.toml
+          perl -0pi -e 's/^name = "envio"\nversion = "[^"]*"/name = "envio"\nversion = "$ENV{VERSION}"/m' Cargo.lock
 
       - name: Apple M1 setup
         if: ${{ matrix.job.target == 'aarch64-apple-darwin' }}
@@ -66,10 +74,10 @@ jobs:
       - name: Build NAPI addon
         env:
           SVM_TARGET_PLATFORM: ${{ matrix.job.svm_target_platform }}
-        run: cargo build --release --lib --target ${{ matrix.job.target }}
+        run: cargo build --release --lib --locked --target ${{ matrix.job.target }}
 
       - name: Install node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
 
@@ -97,7 +105,7 @@ jobs:
           cp "target/${TARGET}/release/${lib_name}" "${node_pkg}/envio.node"
 
       - name: Upload platform npm package artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-pkg-envio-${{ matrix.job.name }}
           path: packages/cli/npm/envio-${{ matrix.job.name }}

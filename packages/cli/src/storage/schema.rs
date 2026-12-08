@@ -115,6 +115,10 @@ pub struct Field {
     pub is_nullable: bool,
     pub is_primary_key: bool,
     pub is_index: bool,
+    /// The entity a reference points at, by its schema name.
+    pub linked_entity: Option<String>,
+    /// What schema.graphql documents it with.
+    pub description: Option<String>,
 }
 
 impl Field {
@@ -129,6 +133,8 @@ impl Field {
             is_nullable: false,
             is_primary_key: false,
             is_index: false,
+            linked_entity: None,
+            description: None,
         }
     }
 
@@ -177,10 +183,14 @@ pub(crate) struct IndexCondition {
 
 #[derive(Clone, PartialEq, Eq, Debug, Deserialize)]
 pub(crate) struct DerivedFrom {
+    /// What schema.graphql names the derived field itself.
+    #[serde(rename = "fieldName")]
+    pub name: String,
     #[serde(rename = "derivedFromEntity")]
     pub entity: String,
     #[serde(rename = "derivedFromField")]
     pub field: String,
+    pub description: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Deserialize)]
@@ -244,6 +254,11 @@ pub(crate) struct Entity {
     /// Fields resolved from the other side of a relationship, which nothing
     /// stores.
     pub derived_from: Vec<DerivedFrom>,
+    /// `@internal`: stored and usable in handlers, but left out of the GraphQL
+    /// API.
+    pub internal: bool,
+    /// What schema.graphql documents it with.
+    pub description: Option<String>,
 }
 
 /// Postgres truncates identifiers past its limit on its own, which would
@@ -460,6 +475,9 @@ struct EntityJson {
     covering_indexes: Vec<CoveringIndexJson>,
     #[serde(default, rename = "partialIndices")]
     partial_indexes: Vec<PartialIndexJson>,
+    #[serde(default)]
+    internal: bool,
+    description: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -508,6 +526,7 @@ struct PropertyJson {
     enum_name: Option<String>,
     precision: Option<u32>,
     scale: Option<u32>,
+    description: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -641,6 +660,8 @@ impl EntityJson {
             clickhouse,
             composite_indexes,
             derived_from: self.derived_fields,
+            internal: self.internal,
+            description: self.description,
         })
     }
 }
@@ -690,6 +711,8 @@ impl PropertyJson {
             is_array: self.is_array,
             is_nullable: self.is_nullable,
             is_index: self.is_index,
+            linked_entity: self.linked_entity,
+            description: self.description,
         })
     }
 }
@@ -720,6 +743,8 @@ pub(crate) mod test_support {
             clickhouse: Some(ClickHouseOptions::default()),
             composite_indexes: Vec::new(),
             derived_from: Vec::new(),
+            internal: false,
+            description: None,
         }
     }
 }

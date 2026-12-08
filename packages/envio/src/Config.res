@@ -368,7 +368,6 @@ let derivedFieldSchema = S.schema(s =>
     "fieldName": s.matches(S.string),
     "derivedFromEntity": s.matches(S.string),
     "derivedFromField": s.matches(S.string),
-    "description": s.matches(S.option(S.string)),
   }
 )
 
@@ -386,7 +385,6 @@ let propertySchema = S.schema(s =>
     "entity": s.matches(S.option(S.string)),
     "precision": s.matches(S.option(S.int)),
     "scale": s.matches(S.option(S.int)),
-    "description": s.matches(S.option(S.string)),
   }
 )
 
@@ -433,7 +431,6 @@ let entityJsonSchema = S.schema(s =>
     "compositeIndices": s.matches(S.option(S.array(S.array(compositeIndexFieldSchema)))),
     "coveringIndices": s.matches(S.option(S.array(coveringIndexSchema))),
     "partialIndices": s.matches(S.option(S.array(partialIndexSchema))),
-    "description": s.matches(S.option(S.string)),
   }
 )
 
@@ -540,7 +537,6 @@ let parseEntitiesFromJson = (
         ~isArray,
         ~isIndex,
         ~linkedEntity=?prop["linkedEntity"],
-        ~description=?prop["description"],
         ~postgresDbName=?prop["postgresDbName"],
         ~clickhouseDbName=?prop["clickhouseDbName"],
       )
@@ -554,7 +550,6 @@ let parseEntitiesFromJson = (
           df["fieldName"],
           ~derivedFromEntity=df["derivedFromEntity"],
           ~derivedFromField=df["derivedFromField"],
-          ~description=?df["description"],
         )
       )
 
@@ -577,7 +572,6 @@ let parseEntitiesFromJson = (
         [crossChain ? [] : [makeChainIdField(~globalStorage)], derivedFields],
       ),
       ~compositeIndexes,
-      ~description=?entityJson["description"],
     )
 
     let getApiFieldName = prop =>
@@ -1564,5 +1558,3 @@ let load = () =>
       c
     }
   }
-
-let getPgUserEntities = (config: t) => config.userEntities->Array.filter(e => e.storage.postgres)

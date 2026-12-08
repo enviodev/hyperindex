@@ -203,7 +203,6 @@ describe("Source.blockHashes integration - single-log range", () => {
   let fromBlock = 17915919
   let toBlock = 17915919
   let expectedBlockHash = "0xfae821f07390dab171f9487d9c25e7289c5d363fcc24f03b98de295aa621dca5"
-  let expectedParentHash = "0x12a7ac0591fa50c8ee7e77cd38cac302286bdc57392a63ebb01b2859478f5752"
 
   Async.itWithOptions(
     "HyperSync: returns exactly one parsed item and a block-page entry for the matching block",
@@ -228,24 +227,26 @@ describe("Source.blockHashes integration - single-log range", () => {
   )
 
   Async.itWithOptions(
-    "RpcSource: returns exactly one parsed item; the block page carries toBlock + parent + the log's block",
+    "RpcSource: returns exactly one parsed item and the log's block hash",
     {retry: 3},
     async t => {
       let source = makeRpcSource()
       let response = await source->invoke(~fromBlock, ~toBlock)
       let read = response->readResponse
 
-      t.expect(read.rows).toBe(1)
-      t.expect(response.latestFetchedBlockNumber).toBe(toBlock)
-
-      // toBlock entry comes from eth_getBlockByNumber; the log's block hash also
-      // ends up in the page (and equals toBlock here since the range is one block).
+      // https://github.com/enviodev/hyperindex/issues/1774
+      // The selection is the block's number and hash, which the log carries,
+      // so no header is read and the page holds no parent hash.
       t.expect({
-        "toBlockHash": read.hashOf(toBlock),
-        "parentHash": read.hashOf(toBlock - 1),
+        "parsedQueueItems": read.rows,
+        "blockNumbers": read.blockNumbers,
+        "blockHash": read.hashOf(fromBlock),
+        "latestFetchedBlockNumber": response.latestFetchedBlockNumber,
       }).toEqual({
-        "toBlockHash": Null.Value(expectedBlockHash),
-        "parentHash": Null.Value(expectedParentHash),
+        "parsedQueueItems": 1,
+        "blockNumbers": [fromBlock],
+        "blockHash": Null.Value(expectedBlockHash),
+        "latestFetchedBlockNumber": toBlock,
       })
     },
   )
