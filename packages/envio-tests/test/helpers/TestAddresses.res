@@ -96,10 +96,6 @@ let canonical = (addresses: array<Address.t>) =>
 // (merge, split, roll back) must pass `~store` instead: those operations resolve
 // each address against the store that owns it, so only a real set of that store
 // behaves like production.
-//
-// The owning contract name isn't cosmetic either — the fetch state groups and
-// splits partitions by it (`countFor`, `contractNames`), so a fixture whose
-// addresses belong to another contract than it claims takes a different path.
 let fakeSetOf: (~contractName: string=?, array<Address.t>) => AddressSet.t = %raw(`
 function (contractName, addresses) {
   var owner = contractName === undefined ? "Gravatar" : contractName;
@@ -155,19 +151,6 @@ function makeFakeSet(unordered) {
   var methods = {
     addresses: function () { return set.addressList },
     size: function () { return entries.length },
-    contractNames: function () {
-      var names = [];
-      entries.forEach(function (e) {
-        if (!names.includes(e.contractName)) names.push(e.contractName);
-      });
-      return names;
-    },
-    countFor: function (name) {
-      return entries.filter(function (e) { return e.contractName === name }).length;
-    },
-    filterByContracts: function (names) {
-      return makeFakeSet(entries.filter(function (e) { return names.includes(e.contractName) }));
-    },
     filterByRegistrationBlock: function () {
       throw new Error(
         "A fixture set doesn't know its registration blocks. Build it with ~store so rollback prunes it like production does."

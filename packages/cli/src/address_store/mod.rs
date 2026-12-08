@@ -613,8 +613,7 @@ impl AddressStore {
     }
 
     /// How many registrations await persistence.
-    #[napi]
-    pub fn pending_count(&self) -> i64 {
+    pub(crate) fn pending_count(&self) -> i64 {
         u64_to_js(self.read().unwritten.len() as u64)
     }
 
@@ -752,8 +751,7 @@ impl AddressStore {
     /// Contract names holding at least one dynamically registered address. The
     /// fetch state reads it to know which contracts need dynamic-contract
     /// partitions after a seed.
-    #[napi]
-    pub fn dynamic_contract_names(&self) -> Vec<String> {
+    pub(crate) fn dynamic_contract_names(&self) -> Vec<String> {
         let store = self.read();
         let mut seen = vec![false; store.contract_names.len()];
         for id in store.entries.ids() {
@@ -1018,8 +1016,7 @@ impl AddressSet {
     }
 
     /// How many of one contract's addresses this set holds.
-    #[napi]
-    pub fn count_for(&self, contract_name: String) -> i64 {
+    pub(crate) fn count_for(&self, contract_name: String) -> i64 {
         let Some(contract_idx) = self.store.read().unwrap().contract_idx(&contract_name) else {
             return 0;
         };
@@ -1029,8 +1026,7 @@ impl AddressSet {
             .map_or(0, |(_, count)| i64::from(*count))
     }
 
-    #[napi]
-    pub fn contract_names(&self) -> Vec<String> {
+    pub(crate) fn contract_names(&self) -> Vec<String> {
         let store = self.store.read().unwrap();
         self.counts()
             .iter()
@@ -1063,8 +1059,7 @@ impl AddressSet {
     }
 
     /// Keeps only the named contracts' addresses, in set order.
-    #[napi]
-    pub fn filter_by_contracts(&self, contract_names: Vec<String>) -> AddressSet {
+    pub(crate) fn filter_by_contracts(&self, contract_names: Vec<String>) -> AddressSet {
         let store = self.store.read().unwrap();
         let kept: HashSet<u32> = contract_names
             .iter()

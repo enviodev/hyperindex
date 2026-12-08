@@ -258,15 +258,6 @@ impl Page {
         Ok(Page::from_data(data))
     }
 
-    #[napi]
-    pub fn first_row_block_number(&self) -> Option<i64> {
-        self.data
-            .lock()
-            .unwrap()
-            .first_row_block_number()
-            .map(u64_to_js)
-    }
-
     /// Moves another page's rows into this one.
     #[napi]
     pub fn append(&self, other: &Page) {
@@ -275,6 +266,14 @@ impl Page {
         }
         let other = other.take();
         self.data.lock().unwrap().append(other);
+    }
+
+    pub(crate) fn first_row_block_number(&self) -> Option<i64> {
+        self.data
+            .lock()
+            .unwrap()
+            .first_row_block_number()
+            .map(u64_to_js)
     }
 
     /// A block this response reported two hashes for. Such a response is

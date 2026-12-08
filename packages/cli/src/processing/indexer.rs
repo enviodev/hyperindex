@@ -21,6 +21,7 @@ use super::host::{
     frontier_from_js, BatchToRun, ChainBlock, ChainHistory, ChainItems, ChainMeta, Host,
     HostAnswer, HostRequest, ProgressedChain, RolledBackAddressKey, StagedAddress, Stopped,
 };
+use super::runtime::RuntimeActivity;
 use crate::address_store::AddressRegistration;
 use crate::clock::{Clock, Task};
 use crate::fetching::fetcher::{FetchEvent, Fetcher};
@@ -88,16 +89,6 @@ enum RollbackState {
     Ready {
         events_processed_diff: HashMap<u64, f64>,
     },
-}
-
-pub(crate) struct Activity {
-    /// A batch is being built or run, or the phase it led to is being
-    /// finalized or exited.
-    pub(crate) is_processing: bool,
-    pub(crate) is_registering_contracts: bool,
-    /// Caught up, owing the indexes and `ready_at` the next pass commits.
-    pub(crate) should_finalize_indexes: bool,
-    pub(crate) processed_batches_count: u64,
 }
 
 /// Time processing sat idle waiting on fetching, for its metric. Settled
@@ -339,18 +330,19 @@ impl Indexer {
     }
 
     /// What the loops are doing now, for a caller waiting on them to settle.
-    pub(crate) fn activity(&self) -> Activity {
+    pub(crate) fn activity(&self) -> RuntimeActivity {
         let is_registering_contracts = self
             .chains
             .iter()
             .any(|chain| chain.fetch.is_registering_contracts());
         let should_finalize_indexes = self.should_finalize_indexes();
         let run = self.run();
-        Activity {
+        #[allow(clippy::cast_precision_loss, reason = "a batch count, far below 2^53")]
+        RuntimeActivity {
             is_processing: run.is_processing,
             is_registering_contracts,
             should_finalize_indexes,
-            processed_batches_count: run.processed_batches_count,
+            processed_batches_count: run.processed_batches_count as f64,
         }
     }
 

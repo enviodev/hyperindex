@@ -11,26 +11,7 @@ use super::fetch_state::{
     TransactionRegistration,
 };
 use crate::address_store::AddressStore;
-
-#[napi(object, object_to_js = false)]
-pub struct FetchStateEventRegistration {
-    pub index: u32,
-    pub contract_name: String,
-    pub depends_on_addresses: bool,
-    pub start_block: Option<i64>,
-}
-
-#[napi(object, object_to_js = false)]
-pub struct FetchStateBlockRegistration {
-    pub index: u32,
-    pub start_block: Option<i64>,
-    pub is_fetched: bool,
-}
-
-#[napi(object, object_to_js = false)]
-pub struct FetchStateTransactionRegistration {
-    pub index: u32,
-}
+use crate::js_number::chain_id_from_js;
 
 /// What a chain's fetching is made from: what `ChainState` read of the config
 /// and storage.
@@ -40,13 +21,13 @@ pub struct ChainFetchParams {
     pub chain_id: i64,
     pub start_block: i64,
     pub end_block: Option<i64>,
-    pub on_event_registrations: Vec<FetchStateEventRegistration>,
+    pub on_event_registrations: Vec<EventRegistration>,
     pub max_addr_in_partition: i64,
     pub known_height: i64,
     /// The last block processing committed; fetching resumes past it.
     pub progress_block_number: i64,
-    pub on_block_registrations: Vec<FetchStateBlockRegistration>,
-    pub on_transaction_registrations: Vec<FetchStateTransactionRegistration>,
+    pub on_block_registrations: Vec<BlockRegistration>,
+    pub on_transaction_registrations: Vec<TransactionRegistration>,
     /// The configured lag, which entering the reorg threshold leaves in place.
     pub block_lag: i64,
     pub block_throttle: i64,
@@ -93,12 +74,7 @@ pub(crate) fn make_chain_parts(
     addresses: &Buffer,
     on_notice: &mut dyn FnMut(Notice),
 ) -> napi::Result<(ChainFetchConfig, ProcessingFacts, FetchState)> {
-    let chain_id = u64::try_from(params.chain_id).map_err(|_| {
-        napi::Error::from_reason(format!(
-            "Invalid chain id {}: it must be a non-negative integer.",
-            params.chain_id
-        ))
-    })?;
+    let chain_id = chain_id_from_js(params.chain_id)?;
     let pre_threshold_block_lag = pre_threshold_block_lag(&params);
     let ChainFetchParams {
         chain_id: _,
@@ -141,31 +117,13 @@ pub(crate) fn make_chain_parts(
     let params = MakeParams {
         start_block,
         end_block,
-        on_event_registrations: on_event_registrations
-            .into_iter()
-            .map(|reg| EventRegistration {
-                index: reg.index,
-                contract_name: reg.contract_name,
-                depends_on_addresses: reg.depends_on_addresses,
-                start_block: reg.start_block,
-            })
-            .collect(),
+        on_event_registrations,
         max_addr_in_partition,
         chain_id,
         known_height,
         progress_block_number,
-        on_block_registrations: on_block_registrations
-            .into_iter()
-            .map(|reg| BlockRegistration {
-                index: reg.index,
-                start_block: reg.start_block,
-                is_fetched: reg.is_fetched,
-            })
-            .collect(),
-        on_transaction_registrations: on_transaction_registrations
-            .into_iter()
-            .map(|reg| TransactionRegistration { index: reg.index })
-            .collect(),
+        on_block_registrations,
+        on_transaction_registrations,
         block_lag: pre_threshold_block_lag,
         block_throttle,
         first_event_block,

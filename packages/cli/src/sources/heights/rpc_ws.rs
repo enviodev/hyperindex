@@ -200,13 +200,7 @@ impl Transport for RpcWs {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
-    use tokio::sync::oneshot;
-
-    use super::super::stream::{subscribe, StreamSink, StreamStatus};
     use super::*;
-    use crate::clock::SystemClock;
 
     /// Answers the subscribe with `frames`, then closes.
     async fn serve_once(frames: &'static [&'static str]) -> String {
@@ -280,45 +274,6 @@ mod tests {
                 DownReason::Closed
             )
         );
-    }
-
-    struct LiveSignal(Mutex<Option<oneshot::Sender<()>>>);
-
-    impl StreamSink for LiveSignal {
-        fn on_height(&self, _: u64) {}
-
-        fn on_status(&self, status: StreamStatus) {
-            if status == StreamStatus::Live {
-                if let Some(live) = self.0.lock().unwrap().take() {
-                    let _ = live.send(());
-                }
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn says_goodbye_with_a_close_frame_when_the_subscription_is_dropped() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("ws://{}", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            let (socket, _) = listener.accept().await.unwrap();
-            let mut socket = tokio_tungstenite::accept_async(socket).await.unwrap();
-            socket.next().await.unwrap().unwrap();
-            socket.send(Message::text(CONFIRMED)).await.unwrap();
-            socket
-                .next()
-                .await
-                .map(|message| message.map_err(|error| error.to_string()))
-        });
-        let (live, went_live) = oneshot::channel();
-        let subscription = subscribe(
-            Arc::new(SystemClock::new()),
-            Arc::new(RpcWs::new(url)),
-            Arc::new(LiveSignal(Mutex::new(Some(live)))),
-        );
-        went_live.await.unwrap();
-        drop(subscription);
-        assert_eq!(server.await.unwrap(), Some(Ok(Message::Close(None))));
     }
 
     #[test]

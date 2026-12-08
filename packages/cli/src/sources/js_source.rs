@@ -165,16 +165,12 @@ impl JsSource {
         &self,
         env: Env,
         call: u32,
-        height: Option<u32>,
-        failure: Option<SourceFailure>,
+        height: u32,
         request_stats: Vec<RequestStat>,
     ) -> napi::Result<()> {
         if let Some(Pending::Height(done)) = self.inner.take(call) {
             done(Ok(HeightOutcome {
-                result: match failure {
-                    Some(failure) => Err(failure),
-                    None => Ok(u64::from(height.unwrap_or(0))),
-                },
+                result: Ok(u64::from(height)),
                 request_stats,
             }));
         }
@@ -186,24 +182,17 @@ impl JsSource {
         &self,
         env: Env,
         call: u32,
-        page: Option<&Page>,
-        latest_fetched_block_number: Option<u32>,
+        page: &Page,
+        latest_fetched_block_number: u32,
         known_height: Option<u32>,
-        failure: Option<SourceFailure>,
         request_stats: Vec<RequestStat>,
     ) -> napi::Result<()> {
         if let Some(Pending::Items(answer)) = self.inner.take(call) {
-            let _ = answer.send(Ok(match (failure, page) {
-                (None, Some(page)) => ItemsAnswer::Fetched {
-                    page: Page::from_data(page.take()),
-                    latest_fetched_block_number: latest_fetched_block_number.unwrap_or(0),
-                    known_height,
-                    request_stats,
-                },
-                (failure, _) => ItemsAnswer::Failed {
-                    failure: failure.unwrap_or_else(answered_without_a_page),
-                    request_stats,
-                },
+            let _ = answer.send(Ok(ItemsAnswer::Fetched {
+                page: Page::from_data(page.take()),
+                latest_fetched_block_number,
+                known_height,
+                request_stats,
             }));
         }
         run_woken(&env)
@@ -214,21 +203,45 @@ impl JsSource {
         &self,
         env: Env,
         call: u32,
-        page: Option<&Page>,
-        failure: Option<SourceFailure>,
+        page: &Page,
         request_stats: Vec<RequestStat>,
     ) -> napi::Result<()> {
         if let Some(Pending::BlockHashes(answer)) = self.inner.take(call) {
-            let _ = answer.send(Ok(match (failure, page) {
-                (None, Some(page)) => BlockHashesAnswer::Hashes {
-                    page: Page::from_data(page.take()),
-                    request_stats,
-                },
-                (failure, _) => BlockHashesAnswer::Failed {
-                    failure: failure.unwrap_or_else(answered_without_a_page),
-                    request_stats,
-                },
+            let _ = answer.send(Ok(BlockHashesAnswer::Hashes {
+                page: Page::from_data(page.take()),
+                request_stats,
             }));
+        }
+        run_woken(&env)
+    }
+
+    /// The call failed the way a source does: the failure decides the retry.
+    #[napi]
+    pub fn fail(
+        &self,
+        env: Env,
+        call: u32,
+        failure: SourceFailure,
+        request_stats: Vec<RequestStat>,
+    ) -> napi::Result<()> {
+        match self.inner.take(call) {
+            Some(Pending::Height(done)) => done(Ok(HeightOutcome {
+                result: Err(failure),
+                request_stats,
+            })),
+            Some(Pending::Items(answer)) => {
+                let _ = answer.send(Ok(ItemsAnswer::Failed {
+                    failure,
+                    request_stats,
+                }));
+            }
+            Some(Pending::BlockHashes(answer)) => {
+                let _ = answer.send(Ok(BlockHashesAnswer::Failed {
+                    failure,
+                    request_stats,
+                }));
+            }
+            None => {}
         }
         run_woken(&env)
     }
@@ -277,16 +290,6 @@ impl JsSource {
             sink.on_status(StreamStatus::Down { reason, detail });
         }
         Ok(())
-    }
-}
-
-/// What a JavaScript source answered with neither a page nor a failure counts
-/// as: one more retry.
-fn answered_without_a_page() -> SourceFailure {
-    SourceFailure::Backoff {
-        message: "A JavaScript source answered without a page. Retrying.".to_string(),
-        backoff_millis: None,
-        cause: None,
     }
 }
 

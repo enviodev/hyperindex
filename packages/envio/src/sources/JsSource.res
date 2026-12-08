@@ -5,19 +5,7 @@
 
 type native
 
-type itemsQuery = {
-  fromBlock: int,
-  toBlock?: int,
-  partitionId: string,
-  onEventRegistrationIndexes: array<int>,
-  onBlockRegistrationIndexes: array<int>,
-  onTransactionRegistrationIndexes: array<int>,
-  clientFilteredContracts?: array<string>,
-  retry: int,
-  reorgableFrom?: int,
-  knownHeight: int,
-  isHeadFetching: bool,
-}
+type itemsQuery = ChainSources.itemsQuery
 
 // Every kind arrives as an object, so `OnReorg` carries a payload ReScript
 // would otherwise spell as a bare string.
@@ -40,31 +28,20 @@ type info = {
 
 @send external makeNative: (Core.jsSourceCtor, info, Clock.native, call => unit) => native = "make"
 @send
-external answerHeight: (
-  native,
-  int,
-  option<int>,
-  option<Source.failure>,
-  array<Source.requestStat>,
-) => unit = "answerHeight"
+external answerHeight: (native, int, int, array<Source.requestStat>) => unit = "answerHeight"
 @send
 external answerItems: (
   native,
   int,
-  option<BufferPage.t>,
+  BufferPage.t,
+  int,
   option<int>,
-  option<int>,
-  option<Source.failure>,
   array<Source.requestStat>,
 ) => unit = "answerItems"
 @send
-external answerBlockHashes: (
-  native,
-  int,
-  option<BufferPage.t>,
-  option<Source.failure>,
-  array<Source.requestStat>,
-) => unit = "answerBlockHashes"
+external answerBlockHashes: (native, int, BufferPage.t, array<Source.requestStat>) => unit =
+  "answerBlockHashes"
+@send external fail: (native, int, Source.failure, array<Source.requestStat>) => unit = "fail"
 @send external threw: (native, int, string) => unit = "threw"
 @send external pushHeight: (native, int) => unit = "pushHeight"
 @send external pushLive: native => unit = "pushLive"
@@ -119,8 +96,8 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
       | promise =>
         promise->answerWhenSettled(~call, ({result, requestStats}) =>
           switch result {
-          | Ok(height) => native()->answerHeight(call, Some(height), None, requestStats)
-          | Error(failure) => native()->answerHeight(call, None, Some(failure), requestStats)
+          | Ok(height) => native()->answerHeight(call, height, requestStats)
+          | Error(failure) => native()->fail(call, failure, requestStats)
           }
         )
       | exception exn => native()->threw(call, exn->message)
@@ -146,16 +123,8 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
         promise->answerWhenSettled(~call, ({result, requestStats}) =>
           switch result {
           | Ok({page, latestFetchedBlockNumber, knownHeight}) =>
-            native()->answerItems(
-              call,
-              Some(page),
-              Some(latestFetchedBlockNumber),
-              knownHeight,
-              None,
-              requestStats,
-            )
-          | Error(failure) =>
-            native()->answerItems(call, None, None, None, Some(failure), requestStats)
+            native()->answerItems(call, page, latestFetchedBlockNumber, knownHeight, requestStats)
+          | Error(failure) => native()->fail(call, failure, requestStats)
           }
         )
       | exception exn => native()->threw(call, exn->message)
@@ -167,8 +136,8 @@ let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelecti
         | promise =>
           promise->answerWhenSettled(~call, ({result, requestStats}) =>
             switch result {
-            | Ok(page) => native()->answerBlockHashes(call, Some(page), None, requestStats)
-            | Error(failure) => native()->answerBlockHashes(call, None, Some(failure), requestStats)
+            | Ok(page) => native()->answerBlockHashes(call, page, requestStats)
+            | Error(failure) => native()->fail(call, failure, requestStats)
             }
           )
         | exception exn => native()->threw(call, exn->message)

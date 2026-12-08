@@ -123,8 +123,6 @@ let seedRows = (store: t, rows: AddressRows.seedRows) => {
 @send
 external drainForWrite: (t, int, array<int>) => array<drainedAddress> = "drainForWrite"
 
-@send external pendingCount: t => int = "pendingCount"
-
 @send external makeSetRaw: (t, string, makeSetOptions) => AddressSet.t = "makeSet"
 @send external contractCount: (t, string) => int = "contractCount"
 
@@ -142,8 +140,6 @@ type rolledBackAddress = {address: NodeJs.Buffer.t, contractId: int}
 // Ids are tombstoned rather than reused, so sets built before the rollback
 // still point at the right entries.
 @send external rollback: (t, int) => array<rolledBackAddress> = "rollback"
-
-@send external dynamicContractNames: t => array<string> = "dynamicContractNames"
 
 // The one place the store spells an address the way the chain shows it: the
 // setting comes from the caller, since the store keeps keys, not spellings.

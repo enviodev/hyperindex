@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use indexmap::IndexSet;
+use napi_derive::napi;
 
 use super::optimized_partitions::{self, OptimizedPartitions, TOO_FAR_BLOCK_RANGE};
 use crate::address_store::{
@@ -104,29 +105,36 @@ fn merge_sorted_unique(a: &[i64], b: &[i64]) -> Vec<i64> {
 /// What fetch state reads off an event registration. The registration itself
 /// stays with its caller, which resolves it by `index`: its chain-scoped
 /// position, the one sources and built items name it by.
+#[napi(object, object_to_js = false, js_name = "FetchStateEventRegistration")]
 #[derive(Clone)]
-pub(crate) struct EventRegistration {
-    pub(crate) index: u32,
-    pub(crate) contract_name: String,
+pub struct EventRegistration {
+    pub index: u32,
+    pub contract_name: String,
     // Whether the event's logs are fetched by the contract's addresses.
-    pub(crate) depends_on_addresses: bool,
-    pub(crate) start_block: Option<i64>,
+    pub depends_on_addresses: bool,
+    pub start_block: Option<i64>,
 }
 
 /// What fetch state reads off a block handler registration.
+#[napi(object, object_to_js = false, js_name = "FetchStateBlockRegistration")]
 #[derive(Clone)]
-pub(crate) struct BlockRegistration {
-    pub(crate) index: u32,
-    pub(crate) start_block: Option<i64>,
+pub struct BlockRegistration {
+    pub index: u32,
+    pub start_block: Option<i64>,
     // Whether the handler reads block fields, which a source has to fetch. One
     // that reads only the number is generated locally and never reaches one.
-    pub(crate) is_fetched: bool,
+    pub is_fetched: bool,
 }
 
 /// What fetch state reads off a transaction handler registration.
+#[napi(
+    object,
+    object_to_js = false,
+    js_name = "FetchStateTransactionRegistration"
+)]
 #[derive(Clone)]
-pub(crate) struct TransactionRegistration {
-    pub(crate) index: u32,
+pub struct TransactionRegistration {
+    pub index: u32,
 }
 
 /// What a partition fetches, one list per table a source can query: event

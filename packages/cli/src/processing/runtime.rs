@@ -59,8 +59,11 @@ pub struct RuntimeConfig {
 
 #[napi(object, object_from_js = false)]
 pub struct RuntimeActivity {
+    /// A batch is being built or run, or the phase it led to is being
+    /// finalized or exited.
     pub is_processing: bool,
     pub is_registering_contracts: bool,
+    /// Caught up, owing the indexes and `ready_at` the next pass commits.
     pub should_finalize_indexes: bool,
     pub processed_batches_count: f64,
 }
@@ -271,13 +274,7 @@ impl Runtime {
     /// What the loops are doing now, for a caller waiting on them to settle.
     #[napi]
     pub fn activity(&self) -> RuntimeActivity {
-        let activity = self.indexer.activity();
-        RuntimeActivity {
-            is_processing: activity.is_processing,
-            is_registering_contracts: activity.is_registering_contracts,
-            should_finalize_indexes: activity.should_finalize_indexes,
-            processed_batches_count: activity.processed_batches_count as f64,
-        }
+        self.indexer.activity()
     }
 
     /// Whether each chain's writes keep history now.

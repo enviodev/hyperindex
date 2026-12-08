@@ -278,7 +278,7 @@ impl Source {
 
     #[napi]
     pub async fn get_height(&self) -> HeightAnswer {
-        self.height_source().read_height().await.into()
+        self.read_height().await.into()
     }
 
     #[napi]
@@ -541,7 +541,7 @@ impl DataSource for Source {
     }
 
     fn height_source(&self) -> Arc<dyn HeightSource> {
-        Arc::new(Source::height_source(self))
+        Arc::new(self.clone())
     }
 }
 
@@ -556,20 +556,6 @@ fn on_runtime<T: Send + 'static>(
             .await
             .unwrap_or_else(|error| Err(format!("The source request panicked: {error}")))
     })
-}
-
-impl Source {
-    /// What the source's height feed reads from, sharing this source's client.
-    pub(crate) fn height_source(&self) -> AddonHeightSource {
-        AddonHeightSource {
-            client: self.client.clone(),
-            name: self.name.clone(),
-            polling_interval: self.polling_interval,
-            height_subscription: self.height_subscription.clone(),
-            logger: self.logger.clone(),
-            warned_unauthorized: self.warned_unauthorized.clone(),
-        }
-    }
 }
 
 impl From<HeightOutcome> for HeightAnswer {
@@ -587,17 +573,7 @@ impl From<HeightOutcome> for HeightAnswer {
     }
 }
 
-#[derive(Clone)]
-pub(crate) struct AddonHeightSource {
-    client: Arc<SourceClient>,
-    name: String,
-    polling_interval: u32,
-    height_subscription: Option<HeightSubscriptionTarget>,
-    logger: BoundLogger,
-    warned_unauthorized: Arc<AtomicBool>,
-}
-
-impl AddonHeightSource {
+impl Source {
     async fn read_height(&self) -> HeightOutcome {
         let started = Instant::now();
         let (result, request_stats) = match &*self.client {
@@ -646,7 +622,8 @@ impl AddonHeightSource {
     }
 }
 
-impl HeightSource for AddonHeightSource {
+/// The source's height feed reads from the source itself, sharing its client.
+impl HeightSource for Source {
     fn name(&self) -> &str {
         &self.name
     }
@@ -896,7 +873,7 @@ mod tests {
         make_chain_sources(config, &buffer, &Logger::make_in_memory(), Vec::new())
             .unwrap()
             .iter()
-            .map(|source| (source.name.clone(), source.height_source().can_stream()))
+            .map(|source| (source.name.clone(), HeightSource::can_stream(source)))
             .collect()
     }
 

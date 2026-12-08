@@ -89,8 +89,6 @@ let fromItems = (items: array<Internal.item>, ~blocks, ~ecosystem: Ecosystem.nam
     ),
   )
 
-@send external firstRowBlockNumber: t => Null.t<int> = "firstRowBlockNumber"
-
 // Moves another page's rows into this one.
 @send external append: (t, t) => unit = "append"
 
