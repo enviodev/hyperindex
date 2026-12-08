@@ -1,6 +1,6 @@
 use super::{
     format, logo,
-    state::{Chain, Eta, Messages, Progress, State, TuiInfo},
+    state::{Chain, Eta, MessageColor, Messages, Progress, State, TuiInfo},
 };
 use ratatui::{
     style::{Color, Style},
@@ -103,16 +103,15 @@ impl Palette {
     fn link(self) -> Style {
         self.text().underlined()
     }
-    /// The colours envio's server names its messages by.
-    fn message(self, name: &str) -> Color {
-        match name {
-            "primary" => self.rgb((0x98, 0x60, 0xE5)),
-            "secondary" => self.rgb((0xFF, 0xBB, 0x2F)),
-            "info" => self.rgb((0x6C, 0xBF, 0xEE)),
-            "danger" => self.rgb((0xFF, 0x82, 0x69)),
-            "success" => self.rgb((0x3B, 0x8C, 0x3D)),
-            "gray" => self.named(Color::DarkGray),
-            _ => self.named(Color::Gray),
+    fn message(self, color: MessageColor) -> Color {
+        match color {
+            MessageColor::Primary => self.rgb((0x98, 0x60, 0xE5)),
+            MessageColor::Secondary => self.rgb((0xFF, 0xBB, 0x2F)),
+            MessageColor::Info => self.rgb((0x6C, 0xBF, 0xEE)),
+            MessageColor::Danger => self.rgb((0xFF, 0x82, 0x69)),
+            MessageColor::Success => self.rgb((0x3B, 0x8C, 0x3D)),
+            MessageColor::Gray => self.named(Color::DarkGray),
+            MessageColor::White => self.named(Color::Gray),
         }
     }
 }
@@ -699,7 +698,7 @@ fn notices(state: &State, inner: usize, palette: Palette) -> Vec<Line<'static>> 
             for message in messages {
                 notices.push((
                     vec![
-                        span("● ", Style::new().fg(palette.message(&message.color))),
+                        span("● ", Style::new().fg(palette.message(message.color))),
                         span(message.content.clone(), palette.text()),
                     ],
                     None,
@@ -904,6 +903,10 @@ mod tests {
             graphql_password: Some("testing".to_string()),
             dev_console_url: Some("https://envio.dev/console".to_string()),
             clickhouse_url: None,
+            envio_app_url: "https://envio.dev".to_string(),
+            envio_api_token: None,
+            hyper_sync_networks: vec![],
+            rpc_networks: vec![],
         }
     }
 
@@ -986,7 +989,7 @@ mod tests {
 
     fn news() -> Messages {
         Messages::Loaded(vec![TuiMessage {
-            color: "secondary".to_string(),
+            color: MessageColor::Secondary,
             content: "Base HyperSync is 2x faster! pnpm up envio".to_string(),
         }])
     }
@@ -1295,7 +1298,7 @@ mod tests {
     // The 256 and 16 colour codes chalk's ansi-styles picks for the same hex.
     #[test]
     fn downsamples_colours_to_the_terminal_level() {
-        let secondary = |level| Palette { level }.message("secondary");
+        let secondary = |level| Palette { level }.message(MessageColor::Secondary);
         assert_eq!(
             [
                 ColorLevel::TrueColor,

@@ -58,6 +58,7 @@ impl Live {
                 schema,
                 postgres: Arc::new(postgres),
                 clickhouse: Some(Arc::new(clickhouse)),
+                hasura: None,
             },
             name,
         }
@@ -137,6 +138,7 @@ async fn a_clickhouse_built_alongside_another_postgres_schema_has_diverged() {
         schema: a.storage.schema.clone(),
         postgres: a.storage.postgres.clone(),
         clickhouse: b.storage.clickhouse.clone(),
+        hasura: None,
     };
 
     let holding = crossed.holding().await;
@@ -474,6 +476,7 @@ async fn startup_reads_the_address_table_only_to_resume_a_chain() {
             .unwrap(),
         ),
         clickhouse: None,
+        hasura: None,
     };
     let chain = |id| ChainConfig {
         id,

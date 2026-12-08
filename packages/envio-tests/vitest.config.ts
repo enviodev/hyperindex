@@ -21,6 +21,9 @@ export default defineConfig({
     globalSetup: ["test/helpers/globalSetup.ts", "test/helpers/GlobalSetup.res.mjs"],
     env: {
       ENVIO_DEV_ADDON: devAddon,
+      // No Hasura runs beside the tests, and a run with Hasura on refuses to
+      // start without one. The Hasura test turns it on against its own mock.
+      ENVIO_HASURA: "false",
     },
     passWithNoTests: true,
     server: {

@@ -1,6 +1,7 @@
 pub(crate) mod client;
 pub(crate) mod ddl;
 pub(crate) mod error;
+pub(crate) mod hasura;
 pub(crate) mod history;
 pub(crate) mod index_definition;
 pub(crate) mod index_row;

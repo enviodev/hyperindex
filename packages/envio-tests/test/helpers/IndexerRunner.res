@@ -350,14 +350,7 @@ let run = async (
     }
     let sql = TestPgSchema.client(~logger)
     clients->Array.push(sql)->ignore
-    // Tracking tables in Hasura costs ~1.9 seconds per indexer.
-    let client = Storage.clientFromEnv(
-      ~config,
-      ~logger,
-      ~pgSchema,
-      ~isHasuraEnabled=false,
-      ~port=?postgresPort,
-    )
+    let client = Storage.clientFromEnv(~config, ~logger, ~pgSchema, ~port=?postgresPort)
     let storage =
       mapStorage(
         Storage.make(~client, ~cacheDir, ~ecosystem=config.ecosystem.name),
