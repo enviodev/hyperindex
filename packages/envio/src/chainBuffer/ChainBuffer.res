@@ -21,13 +21,6 @@ type registrations =
   | @as("svm") Svm({programs: array<ChainRegistrations.Svm.program>})
   | @as("fuel") Fuel({registrations: array<ChainRegistrations.Fuel.input>})
 
-let emptyRegistrations = (ecosystem: Ecosystem.name) =>
-  switch ecosystem {
-  | Evm => Evm({registrations: []})
-  | Svm => Svm({programs: []})
-  | Fuel => Fuel({registrations: []})
-  }
-
 // `OnTransactionRegistrationInput` in `chain_buffer/matching_transactions.rs`.
 type onTransactionRegistrationInput = {
   index: int,
@@ -117,16 +110,6 @@ type builtItems = {
   // The last block the items cover whole.
   lastBlock: option<int>,
 }
-
-// Matches, decodes and joins blocks `[fromBlock, maxBlock]` off the JS
-// thread, stopping at the first block boundary at or past `targetItems`.
-@send
-external buildHandlerItems: (
-  t,
-  ~fromBlock: int,
-  ~maxBlock: int,
-  ~targetItems: int,
-) => promise<builtItems> = "buildHandlerItems"
 
 // Every stored event row.
 @send external rowCount: t => int = "rowCount"

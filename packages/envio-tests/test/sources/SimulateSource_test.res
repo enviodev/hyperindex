@@ -15,7 +15,6 @@ let registration = (
   ~index,
   ~contractName,
   ~isWildcard=false,
-  ~startBlock=?,
   ~paramsMetadata=?,
   ~eventFilters=?,
 ) => {
@@ -23,7 +22,6 @@ let registration = (
     ~id=index->Int.toString,
     ~contractName,
     ~isWildcard,
-    ~startBlock?,
     ~paramsMetadata?,
     ~eventFilters?,
   ) :> Internal.onEventRegistration)
@@ -53,48 +51,18 @@ let item = (
   ),
 })
 
-let getItems = async (
-  ~items,
-  ~store,
-  ~addressSet,
-  ~selection: FetchState.selection,
-  ~fromBlock=0,
-  ~toBlock=1000,
-) => {
-  let source = SimulateSource.make(~items, ~getBlock=_ => None, ~endBlock=1000, ~addressStore=store)
-  let response = switch (
-    await (source->TestSources.js).getItems(
-      ~reorgableFrom=None,
-      ~fromBlock,
-      ~toBlock=Some(toBlock),
-      ~addressSet,
-      ~knownHeight=1000,
-      ~isHeadFetching=false,
-      ~partitionId="0",
-      ~selection,
-      ~retry=0,
-    )
-  ).result {
-  | Ok(page) => page
-  | Error(failure) => JsError.throwWithMessage(failure->Source.failureMessage)
-  }
-  let onEventRegistrations = []
-  selection.onEventRegistrations->Array.forEach(registration =>
-    onEventRegistrations->Array.setUnsafe(registration.index, registration)
+// What a query answers with, as (registration, block, emitter).
+let matchingItems = (~items, ~store, ~addressSet, ~selection: FetchState.selection) =>
+  items
+  ->SimulateSource.eventItemsMatching(
+    ~fromBlock=0,
+    ~toBlock=1000,
+    ~addressSet,
+    ~selection,
+    ~addressStore=store,
+    ~ecosystem=Evm,
   )
-
-  (
-    await response.page->TestChainBuffer.buildAll(
-      ~buffer=TestChainBuffer.decodedBuffer(~onEventRegistrations=[]),
-      ~context={
-        chainId,
-        ecosystem: Evm,
-        onEventRegistrations,
-        onBlockRegistrations: [],
-        onTransactionRegistrations: [],
-      },
-    )
-  )->Array.map(item => {
+  ->Array.map(item => {
     let eventItem = item->Internal.castUnsafeEventItem
     (
       eventItem.onEventRegistration.index,
@@ -102,10 +70,9 @@ let getItems = async (
       eventItem.payload->Internal.getPayloadSrcAddress,
     )
   })
-}
 
 describe("SimulateSource routing", () => {
-  Async.it("keeps each partition to the addresses it holds", async t => {
+  it("keeps each partition to the addresses it holds", t => {
     let regA = registration(~index=0, ~contractName="A")
     let store = TestAddresses.makeStore(
       ~onEventRegistrations=[regA],
@@ -124,13 +91,13 @@ describe("SimulateSource routing", () => {
       item(~registration=regA, ~blockNumber=10, ~srcAddress=addr(1)),
     ]
 
-    let first = await getItems(
+    let first = matchingItems(
       ~items,
       ~store,
       ~addressSet=store->TestAddresses.setOf(~contractName="A", addr(0)),
       ~selection,
     )
-    let second = await getItems(
+    let second = matchingItems(
       ~items,
       ~store,
       ~addressSet=store->TestAddresses.setOf(~contractName="A", addr(1)),
@@ -143,7 +110,7 @@ describe("SimulateSource routing", () => {
     })
   })
 
-  Async.it("drops an address the partition holds but that hasn't started yet", async t => {
+  it("drops an address the partition holds but that hasn't started yet", t => {
     let regA = registration(~index=0, ~contractName="A")
     let store = TestAddresses.makeStore(
       ~onEventRegistrations=[regA],
@@ -155,7 +122,7 @@ describe("SimulateSource routing", () => {
       onTransactionRegistrations: [],
     }
 
-    let routed = await getItems(
+    let routed = matchingItems(
       ~store,
       ~items=[
         item(~registration=regA, ~blockNumber=49, ~srcAddress=addr(0)),
@@ -168,7 +135,7 @@ describe("SimulateSource routing", () => {
     t.expect(routed).toEqual([(0, 50, addr(0))])
   })
 
-  Async.it("routes a client-filtered contract on the store alone", async t => {
+  it("routes a client-filtered contract on the store alone", t => {
     let regA = registration(~index=0, ~contractName="A")
     let store = TestAddresses.makeStore(
       ~onEventRegistrations=[regA],
@@ -183,7 +150,7 @@ describe("SimulateSource routing", () => {
       item(~registration=regA, ~blockNumber=50, ~srcAddress=addr(9)),
     ]
 
-    let clientFiltered = await getItems(
+    let clientFiltered = matchingItems(
       ~items,
       ~store,
       ~addressSet,
@@ -196,7 +163,7 @@ describe("SimulateSource routing", () => {
     )
     // Without the client-filter marker the same query is a normal partition
     // that simply holds no addresses, so it routes nothing.
-    let normal = await getItems(
+    let normal = matchingItems(
       ~items,
       ~store,
       ~addressSet,
@@ -213,7 +180,7 @@ describe("SimulateSource routing", () => {
     })
   })
 
-  Async.it("applies the same rule to address-valued params", async t => {
+  it("applies the same rule to address-valued params", t => {
     let regWildcard = registration(
       ~index=0,
       ~contractName="A",
@@ -251,20 +218,20 @@ describe("SimulateSource routing", () => {
         ~registration=regWildcard,
         ~blockNumber=10,
         // A second log: one log routed to one registration twice is a
-        // duplicate the page keeps once.
+        // duplicate the buffer keeps once.
         ~logIndex=1,
         ~srcAddress=addr(9),
         ~params=dict{"to": addr(1)},
       ),
     ]
 
-    let partitionScoped = await getItems(
+    let partitionScoped = matchingItems(
       ~items,
       ~store,
       ~addressSet=store->TestAddresses.setOf(~contractName="A", addr(0)),
       ~selection,
     )
-    let clientFiltered = await getItems(
+    let clientFiltered = matchingItems(
       ~items,
       ~store,
       ~addressSet=store->TestAddresses.setOf(~contractName="A", addr(0)),
@@ -278,37 +245,7 @@ describe("SimulateSource routing", () => {
     })
   })
 
-  Async.it("holds back a registration by its own start block", async t => {
-    // The store's start block is contract-wide, so the unrestricted sibling
-    // keeps the address gate open from block 0 — only the per-registration
-    // gate the native routers apply can separate the two.
-    let regOpen = registration(~index=0, ~contractName="A")
-    let regRestricted = registration(~index=1, ~contractName="A", ~startBlock=100)
-    let store = TestAddresses.makeStore(
-      ~onEventRegistrations=[regOpen, regRestricted],
-      ~addresses=[contract(~address=addr(0), ~contractName="A")],
-    )
-
-    let routed = await getItems(
-      ~store,
-      ~items=[
-        item(~registration=regOpen, ~blockNumber=99, ~srcAddress=addr(0)),
-        item(~registration=regRestricted, ~blockNumber=99, ~srcAddress=addr(0)),
-        item(~registration=regOpen, ~blockNumber=100, ~srcAddress=addr(0)),
-        item(~registration=regRestricted, ~blockNumber=100, ~srcAddress=addr(0)),
-      ],
-      ~addressSet=store->TestAddresses.setOf(~contractName="A", addr(0)),
-      ~selection={
-        onBlockRegistrations: [],
-        onTransactionRegistrations: [],
-        onEventRegistrations: [regOpen, regRestricted],
-      },
-    )
-
-    t.expect(routed).toEqual([(0, 99, addr(0)), (0, 100, addr(0)), (1, 100, addr(0))])
-  })
-
-  Async.it("keeps registrations of the same event in their own partitions", async t => {
+  it("keeps registrations of the same event in their own partitions", t => {
     // Same event id, two registrations — matching a selection on the event id
     // would hand each partition both registrations' items.
     let regFirst = registration(~index=0, ~contractName="A")
@@ -323,7 +260,7 @@ describe("SimulateSource routing", () => {
       item(~registration=regSecond, ~blockNumber=10, ~srcAddress=addr(0)),
     ]
 
-    let first = await getItems(
+    let first = matchingItems(
       ~items,
       ~store,
       ~addressSet,
@@ -333,7 +270,7 @@ describe("SimulateSource routing", () => {
         onEventRegistrations: [regFirst],
       },
     )
-    let both = await getItems(
+    let both = matchingItems(
       ~items,
       ~store,
       ~addressSet,

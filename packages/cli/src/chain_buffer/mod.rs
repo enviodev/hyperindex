@@ -429,9 +429,10 @@ impl ChainBuffer {
         }
     }
 
-    /// The items of blocks `[from_block, to_block]`, built on this thread.
+    /// The items of blocks `[from_block, to_block]` and what they join,
+    /// built on this thread.
     #[cfg(test)]
-    pub(crate) fn build_items_for_test(&self, from_block: u64, to_block: u64) -> Vec<walk::Item> {
+    pub(crate) fn build_for_test(&self, from_block: u64, to_block: u64) -> walk::Built {
         let snapshots = self.snapshots(from_block, to_block);
         walk::build(
             &self.shared,
@@ -443,7 +444,12 @@ impl ChainBuffer {
             usize::MAX,
         )
         .unwrap()
-        .items
+    }
+
+    /// The items of blocks `[from_block, to_block]`, built on this thread.
+    #[cfg(test)]
+    pub(crate) fn build_items_for_test(&self, from_block: u64, to_block: u64) -> Vec<walk::Item> {
+        self.build_for_test(from_block, to_block).items
     }
 
     async fn build(
@@ -638,22 +644,6 @@ impl ChainBuffer {
                 .map(u64_to_js)
                 .collect(),
         }
-    }
-
-    /// For tests reading what a batch would hold: the items of blocks
-    /// `[from_block, max_block]`, stopping at the first block boundary at or
-    /// past `target_items`.
-    #[napi]
-    pub async fn build_handler_items(
-        &self,
-        from_block: i64,
-        max_block: i64,
-        target_items: u32,
-    ) -> napi::Result<BuiltItems> {
-        self.build_handlers(from_block, max_block, target_items)
-            .await
-            .map(HeldItems::hand_over)
-            .map_err(to_napi)
     }
 
     /// Removes transactions and everything inside them in blocks
@@ -883,7 +873,10 @@ mod tests {
     use hypersync_client::simple_types::Transaction;
 
     use super::*;
-    use crate::address_store::test_support::{evm_store, svm_store};
+    use crate::address_store::test_support::{evm_store, fuel_store, svm_store};
+    use crate::js_value::JsTape;
+    use decoded::DecodedEventInput;
+    use deliver::Column;
     use page::{ObservedBlock, PageData};
 
     const SCANNED: [(i64, &str); 4] =
@@ -1175,6 +1168,130 @@ mod tests {
                 .collect(),
             buffer.row_count(),
         )
+    }
+
+    /// Events decoded in JS at `blocks`, none carrying its block, for one
+    /// registration selecting `block_mask`: each event's block row and those
+    /// rows' fields.
+    fn decoded_event_blocks(
+        ecosystem: Ecosystem,
+        block_mask: u64,
+        blocks: &[i64],
+    ) -> (Vec<Option<f64>>, Vec<(&'static str, String)>) {
+        let (registrations, store, ecosystem) = match ecosystem {
+            Ecosystem::Evm => (
+                RegistrationsInput::Evm {
+                    registrations: vec![],
+                },
+                evm_store(&[]),
+                "evm",
+            ),
+            Ecosystem::Svm => (
+                RegistrationsInput::Svm { programs: vec![] },
+                svm_store(&[]),
+                "svm",
+            ),
+            Ecosystem::Fuel => (
+                RegistrationsInput::Fuel {
+                    registrations: vec![],
+                },
+                fuel_store(&[]),
+                "fuel",
+            ),
+        };
+        let buffer = ChainBuffer::make(
+            ChainBufferConfig {
+                registrations,
+                should_checksum: false,
+                contract_register_indexes: vec![],
+                block_handlers: vec![],
+                transaction_masks: vec![],
+                event_block_masks: vec![block_mask as f64],
+                transaction_registrations: vec![],
+            },
+            &store,
+        )
+        .unwrap();
+        let events = blocks
+            .iter()
+            .zip(0..)
+            .map(|(block_number, log_index)| {
+                let mut item = JsTape::new();
+                item.obj(0);
+                DecodedEventInput {
+                    kind: 0,
+                    block_number: *block_number,
+                    log_index,
+                    order_path: None,
+                    registration_index: 0,
+                    item,
+                    transaction_index: None,
+                    block_from_store: true,
+                }
+            })
+            .collect();
+        buffer.merge_page(
+            &Page::from_js(ecosystem.to_string(), vec![], Some(events)).unwrap(),
+            0,
+            false,
+        );
+        let built = buffer.build_for_test(0, 100);
+        let columns = built
+            .blocks
+            .expect("the registration selects block fields")
+            .columns
+            .into_iter()
+            .map(|(name, column)| {
+                (
+                    name,
+                    match column {
+                        Column::I64(values) => format!("{values:?}"),
+                        Column::Str(values) => format!("{values:?}"),
+                        _ => "other".to_string(),
+                    },
+                )
+            })
+            .collect();
+        (
+            built.links.iter().map(|links| links.block).collect(),
+            columns,
+        )
+    }
+
+    #[test]
+    fn an_event_reads_its_block_number_even_when_the_block_is_not_stored() {
+        let mask = (1 << EvmBlockField::Number as u64)
+            | (1 << EvmBlockField::Timestamp as u64)
+            | (1 << EvmBlockField::Hash as u64);
+        assert_eq!(
+            decoded_event_blocks(Ecosystem::Evm, mask, &[2, 2, 3]),
+            (
+                vec![Some(0.0), Some(0.0), Some(1.0)],
+                vec![
+                    ("number", "[Some(2), Some(3)]".to_string()),
+                    ("timestamp", "[None, None]".to_string()),
+                    ("hash", "[None, None]".to_string()),
+                ]
+            )
+        );
+    }
+
+    #[test]
+    fn an_svm_event_reads_its_slot_even_when_the_block_is_not_stored() {
+        let mask = (1 << svm::SvmBlockField::Slot as u64)
+            | (1 << svm::SvmBlockField::Time as u64)
+            | (1 << svm::SvmBlockField::Hash as u64);
+        assert_eq!(
+            decoded_event_blocks(Ecosystem::Svm, mask, &[5]),
+            (
+                vec![Some(0.0)],
+                vec![
+                    ("slot", "[Some(5)]".to_string()),
+                    ("time", "[None]".to_string()),
+                    ("hash", "[None]".to_string()),
+                ]
+            )
+        );
     }
 
     #[test]
