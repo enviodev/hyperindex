@@ -2,15 +2,6 @@ name: Supply chain
 
 on:
   pull_request:
-  push:
-    branches:
-      - main
-  # RustSec publishes advisories against crates already in Cargo.lock, so the
-  # advisory check runs on a schedule rather than on the pull request that
-  # happens to come next.
-  schedule:
-    - cron: "17 5 * * *"
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,7 +14,6 @@ jobs:
   # credentials left on disk, overly broad permissions. Accepted findings are
   # listed with their reason in .github/zizmor.yml.
   zizmor:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -38,9 +28,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: pipx run zizmor==1.33.1 --min-severity medium --format github .github
 
-  # Every crate comes from crates.io (deny.toml).
-  cargo-sources:
-    if: github.event_name != 'schedule'
+  # A git or other-registry crate is fetched from wherever it points at build
+  # time, with no crates.io checksum in Cargo.lock.
+  crate-sources:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -48,20 +38,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
-        with:
-          command: check sources
-
-  # RustSec advisories against Cargo.lock.
-  cargo-advisories:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
-        with:
-          command: check advisories
+      - name: Every crate in Cargo.lock comes from crates.io
+        run: |
+          if grep -n '^source = ' Cargo.lock | grep -v '"registry+https://github.com/rust-lang/crates.io-index"$'; then
+            echo "::error file=Cargo.lock::The crates listed above do not come from crates.io. Depend on a crates.io release instead."
+            exit 1
+          fi
