@@ -78,6 +78,18 @@ impl Transport for HyperSyncSse {
                     Some(format!("{status}: {body}")),
                 );
             }
+            // A proxy or captive portal answering in its place succeeds too.
+            let content_type = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("");
+            if !content_type.starts_with("text/event-stream") {
+                return (
+                    DownReason::Unreadable,
+                    Some(format!("expected text/event-stream, got {content_type}")),
+                );
+            }
             let _ = events.send(TransportEvent::Connected);
             let mut parser = EventParser::default();
             loop {
@@ -120,11 +132,26 @@ struct EventParser {
     overflowed: bool,
     event: String,
     data: Vec<String>,
+    /// Past the stream's start, where a byte order mark may open it.
+    past_start: bool,
 }
+
+const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
 
 impl EventParser {
     fn feed(&mut self, bytes: &[u8]) -> Vec<TransportEvent> {
         self.pending.extend_from_slice(bytes);
+        if !self.past_start {
+            let seen = self.pending.len().min(BYTE_ORDER_MARK.len());
+            if self.pending[..seen] == BYTE_ORDER_MARK[..seen] && seen < BYTE_ORDER_MARK.len() {
+                // Maybe the start of one: wait for the rest.
+                return Vec::new();
+            }
+            if self.pending.starts_with(BYTE_ORDER_MARK) {
+                self.pending.drain(..BYTE_ORDER_MARK.len());
+            }
+            self.past_start = true;
+        }
         let mut events = Vec::new();
         // Lines are read in place and the buffer compacted once, so a chunk of
         // many short lines is not moved once per line.
@@ -291,6 +318,34 @@ mod tests {
                 (DownReason::Closed, None)
             )
         );
+    }
+
+    #[tokio::test]
+    async fn reports_a_success_that_is_not_an_event_stream_as_unreadable() {
+        let (url, _served) = serve_once(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nconnection: close\r\n\r\n<html>event: height\ndata: 9\n\n",
+        )
+        .await;
+        assert_eq!(
+            connect(url).await,
+            (
+                vec![],
+                (
+                    DownReason::Unreadable,
+                    Some("expected text/event-stream, got text/html".to_string())
+                )
+            )
+        );
+    }
+
+    #[test]
+    fn skips_a_byte_order_mark_opening_the_stream() {
+        let mut parser = EventParser::default();
+        let mut events = parser.feed(b"\xEF\xBB");
+        events.extend(
+            parser.feed(b"\xBFevent: height\ndata: 7\n\n\xEF\xBB\xBFevent: height\ndata: 8\n\n"),
+        );
+        assert_eq!(events, vec![TransportEvent::Height(7)]);
     }
 
     #[test]

@@ -72,7 +72,7 @@ fn response_id(value: Option<&Value>) -> Result<Option<String>, ()> {
 }
 
 fn block_number(text: &str) -> Option<u64> {
-    match text.strip_prefix("0x") {
+    match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
         Some(hex) => u64::from_str_radix(hex, 16).ok(),
         None => text.parse().ok(),
     }
@@ -260,6 +260,14 @@ mod tests {
                 vec![TransportEvent::Unreadable("not json at all".to_string())],
                 DownReason::Closed
             )
+        );
+    }
+
+    #[test]
+    fn reads_a_block_number_in_either_hex_prefix_or_decimal() {
+        assert_eq!(
+            ["0x2a", "0X2A", "42", "0x", "zz"].map(block_number),
+            [Some(42), Some(42), Some(42), None, None]
         );
     }
 
