@@ -18,7 +18,10 @@ type postgresOptions = {
   maxConnections: int,
   applicationName: string,
   pgSchema: string,
-  isHasuraEnabled: bool,
+  // Hasura cannot read a `numeric[]`, so a schema it tracks stores those as
+  // `text[]` (issue #788). A schema the storage creates is tracked in it.
+  // Absent or disabled, Hasura is left alone.
+  hasura?: IndexerEnv.hasura,
   // An `envio start --chain` process: builds and looks for a per-chain
   // entity's indexes on its own chains' partitions only.
   isolated: bool,

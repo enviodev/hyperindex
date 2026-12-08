@@ -340,48 +340,6 @@ chains:
     t.expect(config.chainMap->ChainMap.values->Array.length).toBe(2)
   })
 
-  it("parses entity and field descriptions from schema text", t => {
-    let {config} = InternalTestIndexer.fromUserApi(
-      ~schema=`
-"""A user of the protocol"""
-type User {
-  """The user's address"""
-  id: ID!
-  balance: BigInt!
-  """Tokens owned by this user"""
-  tokens: [Token!]! @derivedFrom(field: "owner")
-}
-
-type Token {
-  id: ID!
-  owner: User!
-}
-`,
-      ~configYaml=`
-name: descriptions
-chains:
-  - id: 1
-    start_block: 0
-`,
-    )
-    let user = config.userEntitiesByName->Dict.getUnsafe("User")
-    t.expect({
-      "entity": user.table.description,
-      "id": switch user.table.fields->Array.getUnsafe(0) {
-      | Table.Field(field) => field.description
-      | _ => None
-      },
-      "derived": switch user.table.fields->Array.getUnsafe(2) {
-      | Table.DerivedFrom(field) => field.description
-      | _ => None
-      },
-    }).toEqual({
-      "entity": Some("A user of the protocol"),
-      "id": Some("The user's address"),
-      "derived": Some("Tokens owned by this user"),
-    })
-  })
-
   it("resolves entity storage directives and config defaults together", t => {
     let {config} = InternalTestIndexer.fromUserApi(
       ~schema=`

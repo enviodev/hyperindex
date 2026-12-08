@@ -20,6 +20,7 @@ use super::types::{
 use super::{AddChain, Holding, Initialize, Store, WriteError};
 use crate::config_parsing::system_config::ChainIdMode;
 use crate::entity_filter::Condition;
+use crate::indexer_env::HasuraEnv;
 use crate::js_number::{count_to_js, exact_integer};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::storage::clickhouse;
@@ -29,6 +30,7 @@ use crate::storage::columnar::{self, Arena, ColumnKind};
 use crate::storage::postgres;
 use crate::storage::postgres::client::{self, PgConnectionOptions, SslSetting};
 use crate::storage::postgres::error::{message_of, to_napi};
+use crate::storage::postgres::hasura::Hasura;
 use crate::storage::postgres::indexes::IndexEvent;
 use crate::storage::postgres::param::Param;
 
@@ -44,7 +46,8 @@ pub struct PostgresOptions {
     pub max_connections: u32,
     pub application_name: String,
     pub pg_schema: String,
-    pub is_hasura_enabled: bool,
+    /// Tracks a schema the storage creates in Hasura, when it is enabled.
+    pub hasura: Option<HasuraEnv>,
     pub isolated: bool,
 }
 
@@ -360,6 +363,12 @@ impl JsStorage {
             None => Schema::empty(ChainIdMode::Int32),
         });
         let pg = options.postgres;
+        let hasura = pg
+            .hasura
+            .filter(|settings| settings.enabled)
+            .map(|settings| Hasura::new(settings, pg.pg_schema.clone(), logger.clone()))
+            .transpose()
+            .map_err(to_napi)?;
         let port = u16::try_from(pg.port)
             .map_err(|_| napi::Error::from_reason(format!("`{}` is not a port", pg.port)))?;
         let client = client::PgClient::connect(PgConnectionOptions {
@@ -382,7 +391,7 @@ impl JsStorage {
                 postgres::storage::Settings {
                     pg_schema: pg.pg_schema.clone(),
                     pg_user: pg.user,
-                    numeric_array_as_text: pg.is_hasura_enabled,
+                    numeric_array_as_text: hasura.is_some(),
                     isolated: pg.isolated,
                 },
                 schema.clone(),
@@ -427,6 +436,7 @@ impl JsStorage {
                 schema,
                 postgres,
                 clickhouse,
+                hasura,
             },
             results: Mutex::new(HashMap::new()),
             staged: Default::default(),

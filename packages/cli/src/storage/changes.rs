@@ -244,6 +244,8 @@ mod tests {
             clickhouse: None,
             composite_indexes: vec![],
             derived_from: vec![],
+            internal: false,
+            description: None,
         })
     }
 

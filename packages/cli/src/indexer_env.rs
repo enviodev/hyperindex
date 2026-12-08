@@ -96,9 +96,11 @@ pub(crate) struct ClickHouseEnv {
     pub database_engine: Option<String>,
 }
 
+/// Also what the storage is handed to track a new schema in Hasura with.
+#[napi_derive::napi(object)]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct HasuraEnv {
+pub struct HasuraEnv {
     pub enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub response_limit: Option<u32>,

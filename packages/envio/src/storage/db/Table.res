@@ -54,7 +54,6 @@ type field = {
   isChainId: bool,
   linkedEntity: option<string>,
   defaultValue: option<string>,
-  description: option<string>,
   // Override the column name per storage backend (eg when `column_name_format:
   // snake_case` is configured), while the API keeps using fieldName. The
   // backends can be configured with different formats, so each gets its own override.
@@ -66,7 +65,6 @@ type derivedFromField = {
   fieldName: string,
   derivedFromEntity: string,
   derivedFromField: string,
-  description: option<string>,
 }
 
 type fieldOrDerived = Field(field) | DerivedFrom(derivedFromField)
@@ -82,7 +80,6 @@ let mkField = (
   ~isIndex=false,
   ~isChainId=false,
   ~linkedEntity=?,
-  ~description=?,
   ~postgresDbName=?,
   ~clickhouseDbName=?,
 ) =>
@@ -97,17 +94,15 @@ let mkField = (
     isChainId,
     linkedEntity,
     defaultValue: default,
-    description,
     postgresDbName,
     clickhouseDbName,
   }->Field
 
-let mkDerivedFromField = (fieldName, ~derivedFromEntity, ~derivedFromField, ~description=?) =>
+let mkDerivedFromField = (fieldName, ~derivedFromEntity, ~derivedFromField) =>
   {
     fieldName,
     derivedFromField,
     derivedFromEntity,
-    description,
   }->DerivedFrom
 
 let getUserDefinedFieldName = fieldOrDerived =>
@@ -130,12 +125,6 @@ let getPgDbFieldName = field =>
   switch field.postgresDbName {
   | Some(dbName) => dbName
   | None => field->getApiFieldName
-  }
-
-let getPgFieldName = fieldOrDerived =>
-  switch fieldOrDerived {
-  | Field(field) => field->getPgDbFieldName
-  | DerivedFrom({fieldName}) => fieldName
   }
 
 let idFieldName = "id"
@@ -165,7 +154,6 @@ type table = {
   tableName: string,
   fields: array<fieldOrDerived>,
   compositeIndexes: array<array<compositeIndexField>>,
-  description: option<string>,
   // The string an id keys a dict or Set by, picked from the id column's type
   // so a string id, the common case, is its own key.
   entityIdToKey: EntityId.t => string,
@@ -191,11 +179,10 @@ let entityIdToKeyFor = (fields: array<fieldOrDerived>) =>
   | Some(_) => numericEntityIdToKey
   }
 
-let mkTable = (tableName, ~compositeIndexes=[], ~fields, ~description=?) => {
+let mkTable = (tableName, ~compositeIndexes=[], ~fields) => {
   tableName,
   fields,
   compositeIndexes,
-  description,
   entityIdToKey: entityIdToKeyFor(fields),
 }
 
