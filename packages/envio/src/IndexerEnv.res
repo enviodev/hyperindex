@@ -19,6 +19,10 @@ type rpcSync = {
   backoffMultiplicative?: float,
   accelerationAdditive?: int,
   intervalCeiling?: int,
+  pollingInterval?: int,
+  // The shortest gap, in milliseconds, between the start of one height poll
+  // request on one RPC source and the start of the next. 0 means no floor.
+  minPollingInterval?: int,
 }
 
 type logger = {

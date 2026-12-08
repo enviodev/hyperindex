@@ -53,6 +53,12 @@ pub(crate) struct RpcSyncEnv {
     pub acceleration_additive: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interval_ceiling: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub polling_interval: Option<u32>,
+    /// The minimum time between the start of one height poll request and the
+    /// start of the next on one RPC source. 0 means the source sets no floor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_polling_interval: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -336,6 +342,8 @@ impl IndexerEnv {
             backoff_multiplicative: env.f64("ENVIO_RPC_BACKOFF_MULTIPLICATIVE"),
             acceleration_additive: env.u32("ENVIO_RPC_ACCELERATION_ADDITIVE"),
             interval_ceiling: env.u32("ENVIO_RPC_INTERVAL_CEILING"),
+            polling_interval: env.u32("ENVIO_RPC_POLLING_INTERVAL"),
+            min_polling_interval: env.u32("ENVIO_RPC_MIN_POLLING_INTERVAL"),
         };
 
         let logger = LoggerEnv {
@@ -626,6 +634,37 @@ mod tests {
 ❌ Invalid environment variables:
     MAX_PARTITION_SIZE: Expected a non-negative integer, received \"1.5\"
     ENVIO_PG_MAX_CONNECTIONS: Expected a non-negative integer, received \"-1\"
+========================================"
+        );
+    }
+
+    /// Both knobs of the height-poll cadence read from the environment, and a
+    /// wrong value says what it is.
+    #[test]
+    fn polling_intervals_read_from_the_environment() {
+        let default = read(&[]).unwrap().rpc_sync;
+        let read_intervals = read(&[
+            ("ENVIO_RPC_POLLING_INTERVAL", "50"),
+            ("ENVIO_RPC_MIN_POLLING_INTERVAL", "300"),
+        ])
+        .unwrap()
+        .rpc_sync;
+        assert_eq!(
+            (default.clone(), read_intervals),
+            (
+                RpcSyncEnv::default(),
+                RpcSyncEnv {
+                    polling_interval: Some(50),
+                    min_polling_interval: Some(300),
+                    ..RpcSyncEnv::default()
+                },
+            )
+        );
+        assert_eq!(
+            read(&[("ENVIO_RPC_MIN_POLLING_INTERVAL", "soon")]).unwrap_err(),
+            "========================================
+❌ Invalid environment variables:
+    ENVIO_RPC_MIN_POLLING_INTERVAL: Expected a non-negative integer, received \"soon\"
 ========================================"
         );
     }

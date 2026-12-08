@@ -147,6 +147,8 @@ Works in any string value in config. Set via `.env` file or shell environment. T
 Set on the indexer process (not interpolated into config.yaml):
 
 - `ENVIO_TUI` — `true` forces the terminal UI on, `false` forces it off. Unset (default) auto-disables under agents, CI, and non-TTY stdout, so plain `pnpm dev` produces line-buffered output suitable for log capture without manual intervention.
+- `ENVIO_RPC_POLLING_INTERVAL` — milliseconds between realtime height polls; overrides the `polling_interval` YAML option.
+- `ENVIO_RPC_MIN_POLLING_INTERVAL` — milliseconds a source waits at minimum between the start of one height poll request and the start of the next; overrides the `min_polling_interval` YAML option. The default of `0` sets no floor: a new wait polls at once.
 
 ## YAML Validation
 
