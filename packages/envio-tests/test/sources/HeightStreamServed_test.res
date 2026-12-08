@@ -52,17 +52,19 @@ module WsServer = {
   @send external address: t => {"port": int} = "address"
   @send external close: (t, unit => unit) => unit = "close"
   @send external onMessage: (socket, @as("message") _, 'data => unit) => unit = "on"
-  @send external onClose: (socket, @as("close") _, unit => unit) => unit = "on"
+  // The code the peer's close frame carried: 1005 for a frame without one,
+  // 1006 for a connection that ended without any frame.
+  @send external onClose: (socket, @as("close") _, int => unit) => unit = "on"
   @send external send: (socket, string) => unit = "send"
   @send external terminate: socket => unit = "terminate"
   @send external toString: 'data => string = "toString"
 }
 
 // Every socket the server accepted, those that subscribed to `newHeads`, and
-// how many of those have closed.
+// the close code of each of those that closed.
 let sockets: array<WsServer.socket> = []
 let subscribers: array<WsServer.socket> = []
-let closedSubscribers = ref(0)
+let subscriberCloseCodes: array<int> = []
 let wsServer: ref<option<WsServer.t>> = ref(None)
 Async.beforeAll(async () => {
   let server = WsServer.make({"port": 0})
@@ -72,7 +74,7 @@ Async.beforeAll(async () => {
       data =>
         if data->WsServer.toString->String.includes("eth_subscribe") {
           socket->WsServer.send(`{"jsonrpc":"2.0","id":1,"result":"0xsub"}`)
-          socket->WsServer.onClose(() => closedSubscribers := closedSubscribers.contents + 1)
+          socket->WsServer.onClose(code => subscriberCloseCodes->Array.push(code)->ignore)
           subscribers->Array.push(socket)->ignore
         },
     )
@@ -258,7 +260,7 @@ describe("A pushed height, end to end", () => {
   })
 
   // https://github.com/enviodev/hyperindex/pull/1904
-  Async.it("Closes the newHeads stream when the indexer stops", async t => {
+  Async.it("Closes the newHeads stream with a close frame when the indexer stops", async t => {
     let subscribedBefore = subscribers->Array.length
     await rpcScenario()->Scenario.run(
       ~yamlSources=true,
@@ -273,10 +275,11 @@ describe("A pushed height, end to end", () => {
       },
     )
     await Scenario.waitUntil(
-      () => closedSubscribers.contents === subscribers->Array.length,
+      () => subscriberCloseCodes->Array.length === subscribers->Array.length,
       ~message="the stopped indexer to close its newHeads stream",
     )
-    t.expect(closedSubscribers.contents).toBe(subscribers->Array.length)
+    // Said goodbye with a close frame rather than dropping the connection.
+    t.expect(subscriberCloseCodes).toEqual(subscribers->Array.map(_ => 1005))
   })
 
   // https://github.com/enviodev/hyperindex/pull/1904
