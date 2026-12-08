@@ -26,9 +26,7 @@ let subscribeRequestJson =
 // Both spellings name the same request, so both are read as the one text.
 // Nullable, not merely optional: JSON-RPC answers a request whose id it could
 // not read with an explicit null.
-let responseIdSchema = S.nullable(
-  S.union([S.string, S.int->S.transform(_ => {parser: id => id->Int.toString})]),
-)
+let responseIdSchema = S.nullableAsOption(S.union([S.string, S.int->S.to(S.string)]))
 
 // The subscribe is the only request this socket ever sends, so an error naming
 // its id is that subscription being refused. So is one naming no id at all —
@@ -44,7 +42,8 @@ let refusesSubscribe = (id, ~subscribed) =>
   }
 
 external number: string => int = "Number"
-let hexIntSchema: S.schema<int> = S.string->S.transform(_ => {parser: str => str->number})
+let hexIntSchema: S.schema<int> =
+  S.string->S.to(S.int, ~custom={decode: Sync(number), encode: Never})
 
 let wsMessageSchema = S.union([
   S.object(s => {
@@ -92,7 +91,7 @@ let subscribe = (~clock, ~wsUrl, ~onHeight, ~onStatus) =>
       if event.data->typeof === #string {
         let text = event.data->(Utils.magic: unknown => string)
         let message = Utils.Option.catchToNone(
-          () => text->JSON.parseOrThrow->S.parseOrThrow(wsMessageSchema),
+          () => text->JSON.parseOrThrow->S.parseOrThrow(~to=wsMessageSchema),
         )
         switch message {
         | Some(NewHead(blockNumber)) => driver.onHeight(blockNumber)

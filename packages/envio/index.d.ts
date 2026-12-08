@@ -1,13 +1,6 @@
-import * as Sury from "rescript-schema";
+import type * as Sury from "sury";
 import type { default as BigDecimalT } from "bignumber.js";
 export { default as BigDecimal } from "bignumber.js";
-
-// Runtime value stubs used by the `S.*` namespace declarations further down
-// so the exported `S.bigDecimal` / `S.bigint` consts pick up typed schemas.
-// The implementations live in `index.js`, sourced from `.res.mjs` compiled
-// output.
-declare const bigDecimalSchema: Sury.Schema<BigDecimalT>;
-declare const bigintSchema: Sury.Schema<bigint>;
 
 /** Ethereum address — a 20-byte hex string prefixed with `0x`. */
 export type Address = `0x${string}`;
@@ -102,9 +95,9 @@ export type EffectOptions<Input, Output> = {
   /** The name of the effect. Used for logging and debugging. */
   readonly name: string;
   /** The input schema of the effect. */
-  readonly input: Sury.Schema<Input>;
+  readonly input: S.Schema<Input, Input>;
   /** The output schema of the effect. */
-  readonly output: Sury.Schema<Output>;
+  readonly output: S.Schema<Output, Output>;
   /** Rate limit for the effect. Set to `false` to disable or provide
    * `{calls, per: "second" | "minute"}` to enable. */
   readonly rateLimit: RateLimit;
@@ -169,8 +162,8 @@ export type GetWhereFilter<E> = {
   [K in keyof E]?: GetWhereOperator<E[K]>;
 };
 
-type UnknownToOutput<T> = T extends Sury.Schema<unknown>
-  ? Sury.Output<T>
+type UnknownToOutput<T> = T extends S.Schema<unknown, unknown>
+  ? S.Output<T>
   : T extends (...args: any[]) => any
   ? T
   : T extends unknown[]
@@ -253,47 +246,181 @@ export function createEffect<
   handler: (args: EffectArgs<I>) => Promise<R>
 ): Effect<I, O>;
 
-// Important! Should match the index.js file
+// A definition `S.schema` and `S.union` accept: a schema, a literal, or an
+// object or tuple of them.
+type SchemaLiteral =
+  | string
+  | number
+  | boolean
+  | symbol
+  | bigint
+  | undefined
+  | null
+  | []
+  | S.Schema<unknown, unknown>;
+
+type SchemaDefinitionOutput<T> = T extends S.Schema<unknown, unknown>
+  ? S.Output<T>
+  : T extends { [k in keyof T]: unknown }
+  ? { [k in keyof T]: SchemaDefinitionOutput<T[k]> }
+  : T;
+
+type SchemaDefinitionInput<T> = T extends S.Schema<unknown, unknown>
+  ? S.Input<T>
+  : T extends { [k in keyof T]: unknown }
+  ? { [k in keyof T]: SchemaDefinitionInput<T[k]> }
+  : T;
+
+type SchemaDefinitionArrayOutput<T extends unknown[]> = {
+  [K in keyof T]: SchemaDefinitionOutput<T[K]>;
+};
+
+type SchemaDefinitionArrayInput<T extends unknown[]> = {
+  [K in keyof T]: SchemaDefinitionInput<T[K]>;
+};
+
+type SchemaObjectCtx<Input extends Record<string, unknown>> = {
+  field: <FieldOutput>(
+    name: string,
+    schema: S.Schema<FieldOutput, unknown>
+  ) => FieldOutput;
+  fieldOr: <FieldOutput>(
+    name: string,
+    schema: S.Schema<FieldOutput, unknown>,
+    or: FieldOutput
+  ) => FieldOutput;
+  tag: <TagName extends keyof Input>(
+    name: TagName,
+    value: Input[TagName]
+  ) => void;
+  flatten: <FieldOutput>(schema: S.Schema<FieldOutput, unknown>) => FieldOutput;
+  nested: (name: string) => SchemaObjectCtx<Record<string, unknown>>;
+};
+
+type SchemaTupleCtx = {
+  item: <ItemOutput>(
+    inputIndex: number,
+    schema: S.Schema<ItemOutput, unknown>
+  ) => ItemOutput;
+  tag: (inputIndex: number, value: unknown) => void;
+};
+
+// envio's own `S`. Keep it in step with `S` in index.js:
+// packages/envio-tests/test/testIndexer/EnvioSchemaApi_test.res calls every
+// member declared here, so a member missing there fails that test.
 export declare namespace S {
+  /** A schema that parses an `Input` into an `Output`. */
+  export type Schema<Output, Input = unknown> = Sury.Schema<Input, Output>;
   export type Output<T> = Sury.Output<T>;
   export type Infer<T> = Sury.Output<T>;
   export type Input<T> = Sury.Input<T>;
-  export type Schema<Output, Input = unknown> = Sury.Schema<Output, Input>;
-  export const string: typeof Sury.string;
-  export const address: Sury.Schema<Address, Address>;
-  // export const evmChainId: Sury.Schema<EvmChainId, EvmChainId>;
-  // export const fuelChainId: Sury.Schema<FuelChainId, FuelChainId>;
-  // export const svmChainId: Sury.Schema<SvmChainId, SvmChainId>;
-  export const jsonString: typeof Sury.jsonString;
-  export const boolean: typeof Sury.boolean;
-  export const int32: typeof Sury.int32;
-  export const number: typeof Sury.number;
-  export const bigint: typeof bigintSchema;
-  export const never: typeof Sury.never;
-  export const union: typeof Sury.union;
-  export const object: typeof Sury.object;
-  // Might change in a near future
-  // export const custom: typeof Sury.custom;
+  /** What a `transform` or `refine` callback receives: `fail` rejects the value with the message. */
+  export type EffectCtx<Output, Input> = {
+    schema: Schema<Output, Input>;
+    fail: (message: string) => never;
+  };
+
+  export const string: Schema<string, string>;
+  export const address: Schema<Address, Address>;
+  export function jsonString<Output>(
+    schema: Schema<Output, unknown>,
+    space?: number
+  ): Schema<Output, string>;
+  export const boolean: Schema<boolean, boolean>;
+  export const int32: Schema<number, number>;
+  export const number: Schema<number, number>;
+  export const bigint: Schema<bigint, bigint>;
+  export const never: Schema<never, never>;
+  export function union<A extends SchemaLiteral, B extends SchemaLiteral[]>(
+    schemas: [A, ...B]
+  ): Schema<
+    SchemaDefinitionOutput<A> | SchemaDefinitionArrayOutput<B>[number],
+    SchemaDefinitionInput<A> | SchemaDefinitionArrayInput<B>[number]
+  >;
+  export function union<A, B extends unknown[]>(
+    schemas: [A, ...B]
+  ): Schema<
+    SchemaDefinitionOutput<A> | SchemaDefinitionArrayOutput<B>[number],
+    SchemaDefinitionInput<A> | SchemaDefinitionArrayInput<B>[number]
+  >;
+  export function object<Output, Input extends Record<string, unknown>>(
+    definer: (ctx: SchemaObjectCtx<Input>) => Output
+  ): Schema<Output, Input>;
   // Don't expose recursive for now, since it's too advanced
-  // export const recursive: typeof Sury.recursive;
-  export const transform: typeof Sury.transform;
-  export const shape: typeof Sury.shape;
-  export const refine: typeof Sury.refine;
-  export const schema: typeof Sury.schema;
-  export const record: typeof Sury.record;
-  export const array: typeof Sury.array;
-  export const tuple: typeof Sury.tuple;
-  export const merge: typeof Sury.merge;
-  export const optional: typeof Sury.optional;
+  export function transform<Output, Input, Transformed>(
+    schema: Schema<Output, Input>,
+    parser: (value: Output, s: EffectCtx<unknown, unknown>) => Transformed
+  ): Schema<Transformed, Input>;
+  export function transform<Output, Input, Transformed>(
+    schema: Schema<Output, Input>,
+    parser:
+      | ((value: Output, s: EffectCtx<unknown, unknown>) => Transformed)
+      | undefined,
+    serializer: (value: Transformed, s: EffectCtx<unknown, unknown>) => Input
+  ): Schema<Transformed, Input>;
+  export function shape<Output, Input, Shape>(
+    schema: Schema<Output, Input>,
+    shaper: (value: Output) => Shape
+  ): Schema<Shape, Input>;
+  export function refine<Output, Input>(
+    schema: Schema<Output, Input>,
+    refiner: (value: Output, s: EffectCtx<Output, Input>) => void
+  ): Schema<Output, Input>;
+  export function schema<T extends SchemaLiteral>(
+    value: T
+  ): Schema<SchemaDefinitionOutput<T>, SchemaDefinitionInput<T>>;
+  export function schema<T extends SchemaLiteral[]>(
+    schemas: [...T]
+  ): Schema<
+    [...SchemaDefinitionArrayOutput<T>],
+    [...SchemaDefinitionArrayInput<T>]
+  >;
+  export function schema<T extends unknown[]>(
+    schemas: [...T]
+  ): Schema<
+    [...SchemaDefinitionArrayOutput<T>],
+    [...SchemaDefinitionArrayInput<T>]
+  >;
+  export function schema<T>(
+    value: T
+  ): Schema<SchemaDefinitionOutput<T>, SchemaDefinitionInput<T>>;
+  export function record<Output, Input>(
+    schema: Schema<Output, Input>
+  ): Schema<Record<string, Output>, Record<string, Input>>;
+  export function array<Output, Input>(
+    schema: Schema<Output, Input>
+  ): Schema<Output[], Input[]>;
+  export function tuple<Output, Input extends unknown[]>(
+    definer: (s: SchemaTupleCtx) => Output
+  ): Schema<Output, Input>;
+  export function merge<O1, O2>(
+    schema1: Schema<O1, Record<string, unknown>>,
+    schema2: Schema<O2, Record<string, unknown>>
+  ): Schema<O1 & O2, Record<string, unknown>>;
+  export function optional<Output, Input>(
+    schema: Schema<Output, Input>
+  ): Schema<Output | undefined, Input | undefined>;
+  export function optional<Output, Input>(
+    schema: Schema<Output, Input>,
+    or: () => Output
+  ): Schema<Output, Input | undefined>;
+  export function optional<Output, Input>(
+    schema: Schema<Output, Input>,
+    or: Output
+  ): Schema<Output, Input | undefined>;
   export function nullable<Output, Input>(
-    schema: Sury.Schema<Output, Input>
-  ): Sury.Schema<Output | null, Input | null>;
-  export const bigDecimal: typeof bigDecimalSchema;
-  export const unknown: typeof Sury.unknown;
-  // Nullish type will change in "sury@10"
-  // export const nullish: typeof Sury.nullish;
-  export const assertOrThrow: typeof Sury.assertOrThrow;
-  export const parseOrThrow: typeof Sury.parseOrThrow;
+    schema: Schema<Output, Input>
+  ): Schema<Output | null, Input | null>;
+  export const bigDecimal: Schema<BigDecimalT, BigDecimalT>;
+  export const unknown: Schema<unknown, unknown>;
+  export function assertOrThrow<Output, Input>(
+    data: unknown,
+    schema: Schema<Output, Input>
+  ): asserts data is Input;
+  export function parseOrThrow<Output, Input>(
+    data: unknown,
+    schema: Schema<Output, Input>
+  ): Output;
 }
 
 // ============== Indexer Config (Module Augmentation) ==============

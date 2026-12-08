@@ -273,13 +273,13 @@ let svmEventDescriptorSchema = S.schema(s =>
   {
     "discriminator": s.matches(S.option(S.string)),
     "accounts": s.matches(S.option(S.array(svmAccountSlotSchema))),
-    "args": s.matches(S.option(S.json(~validate=false))),
+    "args": s.matches(S.option(Utils.Schema.unvalidatedJson)),
   }
 )
 
 let svmAbiSchema = S.schema(s =>
   {
-    "definedTypes": s.matches(S.json(~validate=false)),
+    "definedTypes": s.matches(Utils.Schema.unvalidatedJson),
     "source": s.matches(S.string),
   }
 )
@@ -299,7 +299,7 @@ let contractEventItemSchema = S.schema(s =>
 
 let contractConfigSchema = S.schema(s =>
   {
-    "abi": s.matches(S.json(~validate=false)),
+    "abi": s.matches(Utils.Schema.unvalidatedJson),
     "handler": s.matches(S.option(S.string)),
     // EVM-specific: event signatures for HyperSync queries
     "events": s.matches(S.option(S.array(contractEventItemSchema))),
@@ -355,7 +355,7 @@ let partialIndexSchema = S.schema(s =>
           {
             "fieldName": s.matches(S.string),
             "operator": s.matches(S.string),
-            "values": s.matches(S.array(S.json(~validate=false))),
+            "values": s.matches(S.array(Utils.Schema.unvalidatedJson)),
           }
         ),
       ),
@@ -441,21 +441,24 @@ let getFieldTypeAndSchema = (prop, ~enumConfigsByName: dict<Table.enumConfig<Tab
   let isIndex = prop["isIndex"]->Option.getOr(false)
 
   let (fieldType, baseSchema) = switch typ {
-  | "string" => (Table.String, S.string->S.toUnknown)
-  | "bytes" => (Table.Bytea, Utils.Schema.bytes->S.toUnknown)
-  | "boolean" => (Table.Boolean, S.bool->S.toUnknown)
-  | "int" => (Table.Int32, S.int->S.toUnknown)
-  | "bigint" => (Table.BigInt({precision: ?prop["precision"]}), Utils.BigInt.schema->S.toUnknown)
+  | "string" => (Table.String, S.string->S.castToUnknown)
+  | "bytes" => (Table.Bytea, Utils.Schema.bytes->S.castToUnknown)
+  | "boolean" => (Table.Boolean, S.bool->S.castToUnknown)
+  | "int" => (Table.Int32, S.int->S.castToUnknown)
+  | "bigint" => (
+      Table.BigInt({precision: ?prop["precision"]}),
+      Utils.BigInt.schema->S.castToUnknown,
+    )
   | "bigdecimal" => (
       Table.BigDecimal({
         config: ?(prop["precision"]->Option.map(p => (p, prop["scale"]->Option.getOr(0)))),
       }),
-      BigDecimal.schema->S.toUnknown,
+      BigDecimal.schema->S.castToUnknown,
     )
-  | "float" => (Table.Number, S.float->S.toUnknown)
-  | "serial" => (Table.Serial, S.int->S.toUnknown)
-  | "json" => (Table.Json, S.json(~validate=false)->S.toUnknown)
-  | "date" => (Table.Date, Utils.Schema.dbDate->S.toUnknown)
+  | "float" => (Table.Number, S.float->S.castToUnknown)
+  | "serial" => (Table.Serial, S.int->S.castToUnknown)
+  | "json" => (Table.Json, Utils.Schema.unvalidatedJson->S.castToUnknown)
+  | "date" => (Table.Date, Utils.Schema.dbDate->S.castToUnknown)
   | "enum" => {
       let enumName = prop["enum"]->Option.getOrThrow
 
@@ -471,18 +474,18 @@ let getFieldTypeAndSchema = (prop, ~enumConfigsByName: dict<Table.enumConfig<Tab
 
       // Fuel doesn't have reorgs, SVM reorg handling is not supported
       let enumConfig = enumConfigsByName->Dict.get(enumName)->Option.getOrThrow
-      (Table.Enum({config: enumConfig}), enumConfig.schema->S.toUnknown)
+      (Table.Enum({config: enumConfig}), enumConfig.schema->S.castToUnknown)
     }
   | other => JsError.throwWithMessage("Unknown field type in entity config: " ++ other)
   }
 
   let fieldSchema = switch (fieldType, isArray) {
-  | (Table.Bytea, true) => Utils.Schema.bytesArray->S.toUnknown
-  | (_, true) => S.array(baseSchema)->S.toUnknown
+  | (Table.Bytea, true) => Utils.Schema.bytesArray->S.castToUnknown
+  | (_, true) => S.array(baseSchema)->S.castToUnknown
   | (_, false) => baseSchema
   }
   let fieldSchema = if isNullable {
-    Utils.Schema.nullTolerant(fieldSchema)->S.toUnknown
+    Utils.Schema.nullTolerant(fieldSchema)->S.castToUnknown
   } else {
     fieldSchema
   }
@@ -768,11 +771,8 @@ let toEnvioInfo = (publicConfigJson: JSON.t): JSON.t => {
 let fromPublic = (publicConfigJson: JSON.t, ~env=IndexerEnv.read()) => {
   let maxAddrInPartition = env.maxPartitionSize
   // Parse public config
-  let publicConfig = try publicConfigJson->S.parseOrThrow(publicConfigSchema) catch {
-  | S.Raised(exn) =>
-    JsError.throwWithMessage(
-      `Invalid indexer config: ${exn->Utils.prettifyExn->(Utils.magic: exn => string)}`,
-    )
+  let publicConfig = try publicConfigJson->S.parseOrThrow(~to=publicConfigSchema) catch {
+  | S.Exn(error) => JsError.throwWithMessage(`Invalid indexer config: ${error.message}`)
   }
 
   // Determine ecosystem from publicConfig (extract just chains for unified handling)
@@ -1310,7 +1310,7 @@ let withCommandFields = (json: JSON.t, ~chainIds, ~isDev) =>
       let narrowed = fields->Dict.copy
       narrowed->Dict.set(
         "isolatedChains",
-        chainIds->S.reverseConvertToJsonOrThrow(S.array(ChainId.schema)),
+        chainIds->S.convertOrThrow(~from=S.array(ChainId.schema), ~to=S.json),
       )
       narrowed->Dict.set("isDev", JSON.Encode.bool(isDev))
       JSON.Object(narrowed)

@@ -1,6 +1,6 @@
 type paramMeta = Internal.paramMeta
 
-let paramMetaSchema = S.recursive(self =>
+let paramMetaSchema = S.recursive("ParamMeta", self =>
   S.object((s): paramMeta => {
     name: s.field("name", S.string),
     abiType: s.field("abiType", S.string),
@@ -54,7 +54,7 @@ let rec abiTypeToSchema = (abiType: string): S.t<unknown> => {
   if abiType->String.endsWith("]") {
     let bracketIdx = abiType->String.lastIndexOf("[")
     let baseType = abiType->String.slice(~start=0, ~end=bracketIdx)
-    S.array(abiTypeToSchema(baseType))->S.toUnknown
+    S.array(abiTypeToSchema(baseType))->S.castToUnknown
   } else if abiType->String.startsWith("(") && abiType->String.endsWith(")") {
     // Tuple type: "(type1,type2,...)"
     let inner = abiType->String.slice(~start=1, ~end=abiType->String.length - 1)
@@ -62,15 +62,15 @@ let rec abiTypeToSchema = (abiType: string): S.t<unknown> => {
     let schemas = components->Array.map(c => abiTypeToSchema(c->String.trim))
     S.tuple(s => {
       schemas->Array.mapWithIndex((schema, i) => s.item(i, schema))
-    })->S.toUnknown
+    })->S.castToUnknown
   } else {
     switch abiType {
-    | "address" => Address.schema->S.toUnknown
-    | "bool" => S.bool->S.toUnknown
-    | "string" | "bytes" => S.string->S.toUnknown
-    | t if t->String.startsWith("uint") => Utils.BigInt.schema->S.toUnknown
-    | t if t->String.startsWith("int") => Utils.BigInt.schema->S.toUnknown
-    | t if t->String.startsWith("bytes") => S.string->S.toUnknown
+    | "address" => Address.schema->S.castToUnknown
+    | "bool" => S.bool->S.castToUnknown
+    | "string" | "bytes" => S.string->S.castToUnknown
+    | t if t->String.startsWith("uint") => Utils.BigInt.schema->S.castToUnknown
+    | t if t->String.startsWith("int") => Utils.BigInt.schema->S.castToUnknown
+    | t if t->String.startsWith("bytes") => S.string->S.castToUnknown
     | other => JsError.throwWithMessage(`Unsupported ABI type: ${other}`)
     }
   }
@@ -81,22 +81,22 @@ let rec abiTypeToSimulateSchema = (abiType: string): S.t<unknown> => {
   if abiType->String.endsWith("]") {
     let bracketIdx = abiType->String.lastIndexOf("[")
     let baseType = abiType->String.slice(~start=0, ~end=bracketIdx)
-    S.array(abiTypeToSimulateSchema(baseType))->S.toUnknown
+    S.array(abiTypeToSimulateSchema(baseType))->S.castToUnknown
   } else if abiType->String.startsWith("(") && abiType->String.endsWith(")") {
     let inner = abiType->String.slice(~start=1, ~end=abiType->String.length - 1)
     let components = splitTupleComponents(inner)
     let schemas = components->Array.map(c => abiTypeToSimulateSchema(c->String.trim))
     S.tuple(s => {
       schemas->Array.mapWithIndex((schema, i) => s.item(i, schema))
-    })->S.toUnknown
+    })->S.castToUnknown
   } else {
     switch abiType {
-    | "address" => S.string->S.toUnknown
-    | "bool" => S.bool->S.toUnknown
-    | "string" | "bytes" => S.string->S.toUnknown
-    | t if t->String.startsWith("uint") => S.bigint->S.toUnknown
-    | t if t->String.startsWith("int") => S.bigint->S.toUnknown
-    | t if t->String.startsWith("bytes") => S.string->S.toUnknown
+    | "address" => S.string->S.castToUnknown
+    | "bool" => S.bool->S.castToUnknown
+    | "string" | "bytes" => S.string->S.castToUnknown
+    | t if t->String.startsWith("uint") => S.bigint->S.castToUnknown
+    | t if t->String.startsWith("int") => S.bigint->S.castToUnknown
+    | t if t->String.startsWith("bytes") => S.string->S.castToUnknown
     | other => JsError.throwWithMessage(`Unsupported ABI type: ${other}`)
     }
   }
@@ -146,7 +146,7 @@ let rec componentsToObjectSchema = (
   if abiType->String.endsWith("]") {
     let bracketIdx = abiType->String.lastIndexOf("[")
     let baseType = abiType->String.slice(~start=0, ~end=bracketIdx)
-    S.array(componentsToObjectSchema(~leafSchema, baseType, components))->S.toUnknown
+    S.array(componentsToObjectSchema(~leafSchema, baseType, components))->S.castToUnknown
   } else {
     S.object(s => {
       let dict = Dict.make()
@@ -158,7 +158,7 @@ let rec componentsToObjectSchema = (
         dict->Dict.set(c.name, s.field(c.name, childSchema))
       })
       dict
-    })->S.toUnknown
+    })->S.castToUnknown
   }
 }
 
@@ -208,7 +208,7 @@ let buildParamsSchema = (params: array<paramMeta>): S.t<Internal.eventParams> =>
 }
 
 // Build a lenient params schema for simulate items.
-// Uses S.schema + s.matches with S.null->S.Option.getOr to fill missing fields with defaults.
+// Uses S.schema + s.matches with S.nullableAsOption->S.Option.getOr to fill missing fields with defaults.
 // When a param carries component metadata (Solidity struct), we accept and emit a
 // record with named fields rather than a positional tuple.
 let buildSimulateParamsSchema = (params: array<paramMeta>): S.t<Internal.eventParams> => {
@@ -227,7 +227,10 @@ let buildSimulateParamsSchema = (params: array<paramMeta>): S.t<Internal.eventPa
           )
         | None => (abiTypeToSimulateSchema(p.abiType), abiTypeToDefaultValue(p.abiType))
         }
-        dict->Dict.set(p.name, s.matches(S.null(paramSchema)->S.Option.getOr(paramDefault)))
+        dict->Dict.set(
+          p.name,
+          s.matches(S.nullableAsOption(paramSchema)->S.Option.getOr(paramDefault)),
+        )
       })
       dict
     })->(Utils.magic: S.t<dict<unknown>> => S.t<Internal.eventParams>)
@@ -687,9 +690,7 @@ let buildSvmInstructionEventConfig = (
   ~definedTypes: JSON.t=JSON.Null,
 ): Internal.svmInstructionEventConfig => {
   let paramsSchema =
-    S.json(~validate=false)
-    ->Utils.Schema.coerceToJsonPgType
-    ->(Utils.magic: S.t<JSON.t> => S.t<Internal.eventParams>)
+    Utils.Schema.unvalidatedJson->(Utils.magic: S.t<JSON.t> => S.t<Internal.eventParams>)
 
   let fieldSelection = Internal.makeFieldSelection(
     ~blockFields=Utils.Set.fromArray(alwaysIncludedSvmBlockFields),
@@ -828,14 +829,10 @@ let resolveSvmWhereOrThrow = (
   let startBlock = switch obj->Dict.get("block") {
   | None => None
   | Some(block) =>
-    let filter = try block->S.parseOrThrow(svmBlockFilterSchema) catch {
-    | S.Raised(exn) =>
+    let filter = try block->S.parseOrThrow(~to=svmBlockFilterSchema) catch {
+    | S.Exn(error) =>
       invalid(
-        `The "block" filter is invalid: ${exn
-          ->Utils.prettifyExn
-          ->(
-            Utils.magic: exn => string
-          )}. Only \`_gte\` is supported on instruction filters. Use \`indexer.onSlot\` for \`_lte\` or \`_every\`.`,
+        `The "block" filter is invalid: ${error.message}. Only \`_gte\` is supported on instruction filters. Use \`indexer.onSlot\` for \`_lte\` or \`_every\`.`,
       )
     }
     switch filter.slot {
@@ -920,9 +917,7 @@ let buildFuelEventConfig = (
     )
 
   | "logData" =>
-    S.json(~validate=false)
-    ->Utils.Schema.coerceToJsonPgType
-    ->(Utils.magic: S.t<JSON.t> => S.t<Internal.eventParams>)
+    Utils.Schema.unvalidatedJson->(Utils.magic: S.t<JSON.t> => S.t<Internal.eventParams>)
   | other => JsError.throwWithMessage(`Unsupported Fuel event kind: ${other}`)
   }
   {

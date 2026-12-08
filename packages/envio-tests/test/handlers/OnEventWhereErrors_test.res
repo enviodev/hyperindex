@@ -39,8 +39,8 @@ const errorOf = (where: unknown, event: "Transfer" | "Burn" = "Transfer") => {
   }
 };
 
-const onlyGte = (reason: string, path = "root") =>
-  \`Invalid where configuration for ERC20. \\\`block\\\` filter is invalid: RescriptSchemaError: Failed parsing at \${path}. Reason: \${reason} Only \\\`_gte\\\` is supported on event filters. Use \\\`indexer.onBlock\\\` for \\\`_lte\\\` or \\\`_every\\\`.\`;
+const onlyGte = (reason: string) =>
+  \`Invalid where configuration for ERC20. \\\`block\\\` filter is invalid: \${reason}. Only \\\`_gte\\\` is supported on event filters. Use \\\`indexer.onBlock\\\` for \\\`_lte\\\` or \\\`_every\\\`.\`;
 
 describe("onEvent where errors", () => {
   it("names each block-range key an event filter doesn't take", (t) => {
@@ -50,10 +50,10 @@ describe("onEvent where errors", () => {
       gt: errorOf({ block: { number: { _gt: 10 } } }),
       numbre: errorOf({ block: { numbre: { _gte: 10 } } }),
     }).toEqual({
-      lte: onlyGte('Encountered disallowed excess key "_lte" on an object.'),
-      every: onlyGte('Encountered disallowed excess key "_every" on an object.'),
-      gt: onlyGte('Encountered disallowed excess key "_gt" on an object.'),
-      numbre: onlyGte('Encountered disallowed excess key "numbre" on an object.', '["block"]'),
+      lte: onlyGte('Unrecognized key "_lte"'),
+      every: onlyGte('Unrecognized key "_every"'),
+      gt: onlyGte('Unrecognized key "_gt"'),
+      numbre: onlyGte('Failed at block: Unrecognized key "numbre"'),
     });
   });
 

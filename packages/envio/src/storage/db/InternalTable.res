@@ -43,13 +43,7 @@ module Checkpoints = {
     id: s.field("id", Utils.BigInt.schema),
     chainId: s.field("chain_id", ChainId.schema),
     blockNumber: s.field("block_number", S.int),
-    blockHash: s.field(
-      "block_hash",
-      S.union([
-        S.string->(Utils.magic: S.t<string> => S.t<Null.t<string>>),
-        S.literal(%raw(`null`)),
-      ]),
-    ),
+    blockHash: s.field("block_hash", S.null(S.string)),
     eventsProcessed: s.field("events_processed", S.int),
   })
 
@@ -81,10 +75,16 @@ module RawEvents = {
       mkField("src_address", String, ~fieldSchema=Address.schema),
       mkField("block_hash", String, ~fieldSchema=S.string),
       mkField("block_timestamp", Int32, ~fieldSchema=S.int),
-      mkField("block_fields", Json, ~fieldSchema=S.json(~validate=false)),
-      mkField("transaction_fields", Json, ~fieldSchema=S.json(~validate=false)),
-      mkField("params", Json, ~fieldSchema=S.json(~validate=false)),
-      mkField("serial", BigSerial, ~isNullable, ~isPrimaryKey, ~fieldSchema=S.null(S.bigint)),
+      mkField("block_fields", Json, ~fieldSchema=Utils.Schema.unvalidatedJson),
+      mkField("transaction_fields", Json, ~fieldSchema=Utils.Schema.unvalidatedJson),
+      mkField("params", Json, ~fieldSchema=Utils.Schema.unvalidatedJson),
+      mkField(
+        "serial",
+        BigSerial,
+        ~isNullable,
+        ~isPrimaryKey,
+        ~fieldSchema=S.nullAsOption(S.bigint),
+      ),
     ],
   )
 }

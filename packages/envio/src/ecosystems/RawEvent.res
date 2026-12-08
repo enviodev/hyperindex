@@ -82,7 +82,7 @@ let make = (
   // Serialize to unknown, because serializing to Js.Json.t fails for Bytes Fuel type, since it has unknown schema
   let params =
     params
-    ->S.reverseConvertOrThrow(eventConfig.paramsRawEventSchema)
+    ->S.convertOrThrow(~from=eventConfig.paramsRawEventSchema, ~to=S.unknown)
     ->(Utils.magic: unknown => JSON.t)
   let params = if params === %raw(`null`) {
     // Should probably make the params field nullable

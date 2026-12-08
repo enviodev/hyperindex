@@ -86,7 +86,7 @@ let mkField = (
   {
     fieldName,
     fieldType,
-    fieldSchema: fieldSchema->S.toUnknown,
+    fieldSchema: fieldSchema->S.castToUnknown,
     isArray,
     isNullable,
     isPrimaryKey,

@@ -452,80 +452,74 @@ module Bytes = {
 }
 
 module Schema = {
-  // A ReScript `option` is `undefined` at runtime, so `S.null`'s serializer
-  // treats only `undefined` as the empty case — a genuine `null`, which a JS
-  // handler writes for a field it doesn't set, reaches the value serializer
-  // and crashes it (`null.toString()` for a BigInt column). Collapse both to
-  // `None` before the value serializer sees them.
-  //
-  // Revisit on the Sury v11 migration: if its nullable handles a `null` value
-  // on the serialize side, this wrapper goes away.
-  let nullTolerant = schema =>
-    S.null(schema)->S.transform(_ => {
-      parser: value => value,
-      serializer: value => value->(magic: option<'a> => Nullable.t<'a>)->Nullable.toOption,
-    })
+  // JSON a store or the CLI already produced: skips the deep JSON check.
+  let unvalidatedJson = S.json->S.noValidation(true)
+
+  // A ReScript `option` is `undefined` at runtime, so `S.nullAsOption`'s
+  // encoder treats only `undefined` as the empty case: a genuine `null`, which
+  // a JS handler writes for a field it doesn't set, reaches the value encoder
+  // and fails it. Collapse both to `None` before the value encoder sees them.
+  let nullTolerant = (schema: S.t<'value>): S.t<option<'value>> =>
+    S.nullAsOption(schema)->S.to(
+      S.any,
+      ~custom={
+        decode: Sync(value => value),
+        encode: Sync(
+          value => value->(magic: option<'value> => Nullable.t<'value>)->Nullable.toOption,
+        ),
+      },
+    )
+
+  let failNotUint8Array = () => JsError.throwWithMessage("Expected Uint8Array")
 
   // Handlers are promised a plain Uint8Array: a Node Buffer is one too, but its
   // `slice` and `toString` behave differently.
-  let bytes = S.custom("Bytes", s => {
-    parser: unknown =>
-      switch unknown->Bytes.asUint8Array {
-      | Some(bytes) => bytes
-      | None => s.fail("Expected Uint8Array")
-      },
-    serializer: (bytes: Uint8Array.t) => bytes,
-  })
-
-  // A bytea[] column's value. The parser takes the one level a bytea[] column
-  // returns.
-  let bytesArray = S.custom("BytesArray", s => {
-    parser: unknown =>
-      if unknown->Array.isArray {
-        unknown
-        ->(magic: unknown => array<unknown>)
-        ->Array.map(item =>
-          switch item->Bytes.asUint8Array {
+  let bytes = S.unknown->S.to(
+    S.uint8Array,
+    ~custom={
+      decode: Sync(
+        unknown =>
+          switch unknown->Bytes.asUint8Array {
           | Some(bytes) => bytes
-          | None => s.fail("Expected Uint8Array")
-          }
-        )
-      } else {
-        s.fail("Expected array of Uint8Array")
-      },
-    serializer: (values: array<Uint8Array.t>) => values,
-  })
-
-  // Don't use S.unknown, since it's not serializable to json
-  // In a nutshell, this is completely unsafe.
-  let dbDate =
-    S.json(~validate=false)
-    ->(magic: S.t<JSON.t> => S.t<Date.t>)
-    ->S.preprocess(_ => {serializer: date => date->magic->Date.toISOString})
-
-  // When trying to serialize data to Json pg type, it will fail with
-  // PostgresError: column "params" is of type json but expression is of type boolean
-  // If there's bool or null on the root level. It works fine as object field values.
-  let coerceToJsonPgType = schema => {
-    schema->S.preprocess(s => {
-      switch s.schema->S.classify {
-      // This is a workaround for Fuel Bytes type
-      | Unknown => {serializer: _ => %raw(`"null"`)}
-      | Bool => {
-          serializer: unknown => {
-            if unknown === %raw(`false`) {
-              %raw(`"false"`)
-            } else if unknown === %raw(`true`) {
-              %raw(`"true"`)
-            } else {
-              unknown
-            }
+          | None => failNotUint8Array()
           },
-        }
-      | _ => {}
-      }
-    })
-  }
+      ),
+      encode: Sync(bytes => bytes->(magic: Uint8Array.t => unknown)),
+    },
+  )
+
+  // A bytea[] column's value. The decoder takes the one level a bytea[] column
+  // returns.
+  let bytesArray = S.unknown->S.to(
+    S.array(S.uint8Array),
+    ~custom={
+      decode: Sync(
+        unknown =>
+          if unknown->Array.isArray {
+            unknown
+            ->(magic: unknown => array<unknown>)
+            ->Array.map(item =>
+              switch item->Bytes.asUint8Array {
+              | Some(bytes) => bytes
+              | None => failNotUint8Array()
+              }
+            )
+          } else {
+            JsError.throwWithMessage("Expected array of Uint8Array")
+          },
+      ),
+      encode: Sync(values => values->(magic: array<Uint8Array.t> => unknown)),
+    },
+  )
+
+  // Takes what the store returns as is, and encodes to an ISO string.
+  let dbDate: S.t<Date.t> = S.unknown->S.to(
+    S.any,
+    ~custom={
+      decode: Sync(value => value->magic),
+      encode: Sync(date => date->Date.toISOString->(magic: string => unknown)),
+    },
+  )
 }
 
 module Set = {
@@ -687,7 +681,6 @@ module Hash = {
 
   // Hash to JSON string. No specific reason for this,
   // just to stick to at least some sort of spec.
-  // After Sury v11 is out we'll be able to do it with schema
   let rec makeOrThrow = (any: 'a): string => {
     switch any->typeof {
     | #string => `"${any->magic}"` // Ideally should escape here,
@@ -761,30 +754,18 @@ let exnMessage = exn =>
 module EnvioPackage = {
   type t = {version: string}
 
-  let value = try %raw(`packageJson`)->S.parseJsonOrThrow(
-    S.schema(s => {
+  let value = try %raw(`packageJson`)->S.parseOrThrow(
+    ~to=S.schema(s => {
       version: s.matches(S.string),
     }),
   ) catch {
-  | S.Raised(error) =>
-    JsError.throwWithMessage(
-      `Failed to get package.json in envio package: ${error->S.Error.message}`,
-    )
+  | S.Exn(error) =>
+    JsError.throwWithMessage(`Failed to get package.json in envio package: ${error.message}`)
   }
 }
 
 module BigInt = {
-  let schema =
-    S.string
-    ->S.setName("BigInt")
-    ->S.transform(s => {
-      parser: string =>
-        switch string->BigInt.fromString {
-        | Some(bigInt) => bigInt
-        | None => s.fail("The string is not valid BigInt")
-        },
-      serializer: bigint => bigint->BigInt.toString,
-    })
+  let schema = S.string->S.to(S.bigint)
 }
 
 module Promise = {

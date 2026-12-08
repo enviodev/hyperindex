@@ -11,12 +11,14 @@ let storedRowSchema = (entityConfig: Internal.entityConfig): S.t<Internal.entity
   | Some(chainIdField) =>
     S.schema(s => {
       let dict = Dict.make()
-      switch entityConfig.schema->S.classify {
-      | Object({items}) =>
-        items->Array.forEach(({location, schema}) => dict->Dict.set(location, s.matches(schema)))
+      switch entityConfig.schema->S.castToUnknown {
+      | Object({properties}) =>
+        properties->Dict.forEachWithKey((schema, location) =>
+          dict->Dict.set(location, s.matches(schema))
+        )
       | _ => ()
       }
-      dict->Dict.set(chainIdField.fieldName, s.matches(ChainId.schema->S.toUnknown))
+      dict->Dict.set(chainIdField.fieldName, s.matches(ChainId.schema->S.castToUnknown))
       dict
     })->(Utils.magic: S.t<dict<unknown>> => S.t<Internal.entity>)
   }
@@ -472,7 +474,7 @@ let run = async (
     // Rows come back decoded: both stores' rows parse with the table's field
     // schemas.
     let parseRows = (entityConfig: Internal.entityConfig, rows): array<unknown> =>
-      rows->S.parseOrThrow(entityConfig.table->Table.pgRowsSchema)
+      rows->S.parseOrThrow(~to=entityConfig.table->Table.pgRowsSchema)
 
     // Two chains can keep an entity under the same id, so the chain is part of
     // what orders the rows.
@@ -572,7 +574,7 @@ let run = async (
         // Rows aren't ordered by the query, and insert order isn't meaningful
         // since checkpointId is the source of truth. Sort for stable assertions.
         let changes = items->S.parseOrThrow(
-          S.array(
+          ~to=S.array(
             S.union([
               S.object((s): Change.t<Internal.entity> => {
                 s.tag(EntityHistory.changeFieldName, EntityHistory.RowAction.SET)
@@ -842,7 +844,7 @@ let run = async (
           `SELECT * FROM "${pgSchema}"."${InternalTable.Checkpoints.tableName}" ORDER BY "id", "chain_id";`,
         )
         ->Promise.thenResolve(rows =>
-          rows->Array.map(row => row->S.convertOrThrow(InternalTable.Checkpoints.dbSchema))
+          rows->Array.map(row => row->S.parseOrThrow(~to=InternalTable.Checkpoints.dbSchema))
         ),
       queryChains: async () => {
         let rows: array<{

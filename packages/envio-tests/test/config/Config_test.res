@@ -154,7 +154,7 @@ describe("Field selection enum schemas", () => {
     Internal.allEvmBlockFields->Array.forEach(
       field => {
         let json = (field :> string)->JSON.Encode.string
-        let parsed = json->S.parseOrThrow(Internal.evmBlockFieldSchema)
+        let parsed = json->S.parseOrThrow(~to=Internal.evmBlockFieldSchema)
         sum := sum.contents + blockFieldToInt(parsed)
       },
     )
@@ -167,7 +167,7 @@ describe("Field selection enum schemas", () => {
     Internal.allEvmTransactionFields->Array.forEach(
       field => {
         let json = (field :> string)->JSON.Encode.string
-        let parsed = json->S.parseOrThrow(Internal.evmTransactionFieldSchema)
+        let parsed = json->S.parseOrThrow(~to=Internal.evmTransactionFieldSchema)
         sum := sum.contents + transactionFieldToInt(parsed)
       },
     )
@@ -186,14 +186,14 @@ describe("EventConfigBuilder", () => {
     let schema = EventConfigBuilder.buildParamsSchema(params)
     let testParams: Internal.eventParams =
       {"from": "0xabc", "to": "0xdef", "value": 100n}->(Utils.magic: {..} => Internal.eventParams)
-    let json = testParams->S.reverseConvertToJsonOrThrow(schema)
+    let json = testParams->S.convertOrThrow(~from=schema, ~to=S.json)
     t.expect(json).toEqual(%raw(`{"from": "0xabc", "to": "0xdef", "value": "100"}`))
   })
 
   it("buildParamsSchema handles empty params", t => {
     let schema = EventConfigBuilder.buildParamsSchema([])
     let testParams: Internal.eventParams = ()->(Utils.magic: unit => Internal.eventParams)
-    let json = testParams->S.reverseConvertToJsonOrThrow(schema)
+    let json = testParams->S.convertOrThrow(~from=schema, ~to=S.json)
     t.expect(json).toEqual(%raw(`null`))
   })
 
@@ -205,7 +205,7 @@ describe("EventConfigBuilder", () => {
     let schema = EventConfigBuilder.buildParamsSchema(params)
     let testParams: Internal.eventParams =
       {"id": 1n, "details": ("hello", "world")}->(Utils.magic: {..} => Internal.eventParams)
-    let json = testParams->S.reverseConvertToJsonOrThrow(schema)
+    let json = testParams->S.convertOrThrow(~from=schema, ~to=S.json)
     t.expect(json).toEqual(%raw(`{"id": "1", "details": ["hello", "world"]}`))
   })
 
@@ -216,7 +216,7 @@ describe("EventConfigBuilder", () => {
     let schema = EventConfigBuilder.buildParamsSchema(params)
     let testParams: Internal.eventParams =
       {"data": (1n, (2n, "hello"))}->(Utils.magic: {..} => Internal.eventParams)
-    let json = testParams->S.reverseConvertToJsonOrThrow(schema)
+    let json = testParams->S.convertOrThrow(~from=schema, ~to=S.json)
     t.expect(json).toEqual(%raw(`{"data": ["1", ["2", "hello"]]}`))
   })
 
@@ -227,7 +227,7 @@ describe("EventConfigBuilder", () => {
     let schema = EventConfigBuilder.buildParamsSchema(params)
     let testParams: Internal.eventParams =
       {"ids": [1n, 2n, 3n]}->(Utils.magic: {..} => Internal.eventParams)
-    let json = testParams->S.reverseConvertToJsonOrThrow(schema)
+    let json = testParams->S.convertOrThrow(~from=schema, ~to=S.json)
     t.expect(json).toEqual(%raw(`{"ids": ["1", "2", "3"]}`))
   })
 

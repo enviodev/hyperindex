@@ -50,12 +50,14 @@ let toChainData = (m: Metrics.chainMetrics): chainData => {
   numAddresses: m.numAddresses,
 }
 
+let isoDateSchema = S.string->S.to(S.date)
+
 let chainDataSchema = S.schema((s): chainData => {
   chainId: s.matches(ChainId.schema),
   poweredByHyperSync: s.matches(S.bool),
   firstEventBlockNumber: s.matches(S.option(S.int)),
   latestProcessedBlock: s.matches(S.option(S.int)),
-  timestampCaughtUpToHeadOrEndblock: s.matches(S.option(S.datetime(S.string))),
+  timestampCaughtUpToHeadOrEndblock: s.matches(S.option(isoDateSchema)),
   numEventsProcessed: s.matches(S.float),
   latestFetchedBlockNumber: s.matches(S.int),
   knownHeight: s.matches(S.int),
@@ -70,7 +72,7 @@ let stateSchema = S.union([
   S.schema(s => Active({
     envioVersion: s.matches(S.string),
     chains: s.matches(S.array(chainDataSchema)),
-    indexerStartTime: s.matches(S.datetime(S.string)),
+    indexerStartTime: s.matches(isoDateSchema),
     // Keep the field, since Dev Console expects it to be present
     isPreRegisteringDynamicContracts: false,
     rollbackOnReorg: s.matches(S.bool),
@@ -133,7 +135,7 @@ let startServer = (
       }
     }
 
-    res->json(state->S.reverseConvertToJsonOrThrow(stateSchema))
+    res->json(state->S.convertOrThrow(~from=stateSchema, ~to=S.json))
   })
 
   app->post("/console/syncCache", (_req, res) => {

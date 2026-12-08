@@ -36,18 +36,14 @@ let extractStartBlock = (
     None
   } else {
     try {
-      switch where->S.parseOrThrow(onEventBlockFilterSchema) {
+      switch where->S.parseOrThrow(~to=onEventBlockFilterSchema) {
       | None => None
-      | Some(inner) => (inner->S.parseOrThrow(eventBlockRangeSchema))._gte
+      | Some(inner) => (inner->S.parseOrThrow(~to=eventBlockRangeSchema))._gte
       }
     } catch {
-    | S.Raised(exn) =>
+    | S.Exn(error) =>
       JsError.throwWithMessage(
-        `Invalid where configuration for ${contractName}. \`block\` filter is invalid: ${exn
-          ->Utils.prettifyExn
-          ->(
-            Utils.magic: exn => string
-          )}. Only \`_gte\` is supported on event filters. Use \`indexer.onBlock\` for \`_lte\` or \`_every\`.`,
+        `Invalid where configuration for ${contractName}. \`block\` filter is invalid: ${error.message}. Only \`_gte\` is supported on event filters. Use \`indexer.onBlock\` for \`_lte\` or \`_every\`.`,
       )
     }
   }

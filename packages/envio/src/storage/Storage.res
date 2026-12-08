@@ -335,7 +335,7 @@ let make = (
         )
       )
     | rows =>
-      try rows->S.parseOrThrow(table->Table.pgEntityRowsSchema) catch {
+      try rows->S.parseOrThrow(~to=table->Table.pgEntityRowsSchema) catch {
       | exn =>
         throw(
           Persistence.StorageError({
@@ -533,16 +533,16 @@ let make = (
     let scopeOf = row =>
       switch chainIdSchema {
       | None => Internal.CrossChain
-      | Some(schema) => Internal.Chain(row->S.parseOrThrow(schema))
+      | Some(schema) => Internal.Chain(row->S.parseOrThrow(~to=schema))
       }
     (
       removedIdRows->Array.map((row): Persistence.rollbackRemoval => {
-        entityId: row->S.parseOrThrow(rollbackRemovedIdSchema(entityConfig.table)),
+        entityId: row->S.parseOrThrow(~to=rollbackRemovedIdSchema(entityConfig.table)),
         scope: scopeOf(row),
       }),
       rollbackRows
       ->(Utils.magic: array<dict<unknown>> => array<unknown>)
-      ->S.parseOrThrow(entityConfig.table->Table.pgRowsSchema)
+      ->S.parseOrThrow(~to=entityConfig.table->Table.pgRowsSchema)
       ->(Utils.magic: array<unknown> => array<Internal.entity>),
     )
   }
@@ -710,11 +710,11 @@ let make = (
           ~writers=effectCacheWriters,
           items->Array.map(item =>
             item
-            ->S.reverseConvertOrThrow(itemSchema)
+            ->S.convertOrThrow(~from=itemSchema, ~to=S.unknown)
             ->(Utils.magic: unknown => dict<unknown>)
           ),
         )->staged catch {
-        | S.Raised(_) as exn =>
+        | S.Exn(_) as exn =>
           throw(
             Persistence.StorageError({
               message: `Failed to convert items for table "${table.tableName}"`,

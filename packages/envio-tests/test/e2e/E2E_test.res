@@ -454,13 +454,7 @@ describe("E2E tests", () => {
       {
         name: "testEffectWithCache",
         input: S.string,
-        output: S.string->S.refine(
-          s =>
-            v =>
-              if !(v->String.includes("2")) {
-                s.fail(`Expected to include '2', got ${v}`)
-              },
-        ),
+        output: S.string->S.refine(v => v->String.includes("2"), ~error="Expected to include '2'"),
         rateLimit: Disable,
         cache: true,
       },
@@ -567,17 +561,20 @@ describe("E2E tests", () => {
         {
           name: "slowlySerialized",
           input: S.string,
-          output: S.string->S.transform(
-            _ => {
-              parser: value => value,
-              serializer: value => {
-                // Real time: serialization that burns CPU for a while.
-                let until = Date.now() +. serializeMillis
-                while Date.now() < until {
-                  ()
-                }
-                value
-              },
+          output: S.string->S.to(
+            S.string,
+            ~custom={
+              decode: Auto,
+              encode: Sync(
+                value => {
+                  // Real time: serialization that burns CPU for a while.
+                  let until = Date.now() +. serializeMillis
+                  while Date.now() < until {
+                    ()
+                  }
+                  value
+                },
+              ),
             },
           ),
           rateLimit: Disable,

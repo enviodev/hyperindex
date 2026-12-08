@@ -279,7 +279,7 @@ let loadEffect = (
 
       dbEntities->Array.forEach(dbEntity => {
         try {
-          let output = dbEntity.output->S.parseOrThrow(outputSchema)
+          let output = dbEntity.output->S.parseOrThrow(~to=outputSchema)
           idsFromCache->Utils.Set.add(dbEntity.id)->ignore
           inMemTable->InMemoryStore.initEffectOutputFromDb(
             ~chainId=effectArgs.chainId,
@@ -287,13 +287,13 @@ let loadEffect = (
             ~output,
           )
         } catch {
-        | S.Raised(error) =>
+        | S.Exn(error) =>
           inMemTable->EffectState.recordInvalidation
           indexerState
           ->IndexerState.loggerForScope(scope)
           ->Logger.trace(
             "Invalidated effect cache",
-            ~params={"input": dbEntity.id, "effect": effectName, "err": error->S.Error.message},
+            ~params={"input": dbEntity.id, "effect": effectName, "err": error.message},
           )
         }
       })

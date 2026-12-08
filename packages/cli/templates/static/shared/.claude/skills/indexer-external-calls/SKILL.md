@@ -53,7 +53,14 @@ Dedup is keyed by hash of `input`; leaner inputs dedupe better, validate faster,
 ## Schema (`S`)
 
 `S.string`, `S.number`, `S.bigint`, `S.boolean`, `S.schema({ ... })`, `S.array(...)`, `S.union([..., null])`, `S.optional(...)`.
-Full ref: https://raw.githubusercontent.com/DZakh/sury/refs/tags/v9.3.0/docs/js-usage.md
+
+Every member `import { S } from "envio"` has, typed in `envio/index.d.ts`:
+
+- Primitives: `S.string`, `S.address`, `S.boolean`, `S.int32`, `S.number`, `S.bigint`, `S.bigDecimal`, `S.unknown`, `S.never`.
+- Composites: `S.schema(definition)`, `S.object(s => ({ x: s.field("x", S.string) }))`, `S.array(schema)`, `S.record(schema)`, `S.tuple(s => [s.item(0, S.string)])`, `S.union([...])`, `S.merge(objectA, objectB)`, `S.optional(schema, default?)`, `S.nullable(schema)`, `S.jsonString(schema, space?)`.
+- Custom logic: `S.transform(schema, parse, serialize?)`, `S.refine(schema, (value, s) => { if (bad) s.fail("message") })`, `S.shape(schema, value => newShape)`.
+- Checks: `S.parseOrThrow(data, schema)` returns the parsed value; `S.assertOrThrow(data, schema)` only validates.
+- Types: `S.Schema<Output, Input>`, `S.Output<typeof schema>`, `S.Input<typeof schema>`.
 
 ## RPC pattern (viem)
 

@@ -29,22 +29,28 @@ let compare = (a: t, b: t) => a < b ? -1 : a > b ? 1 : 0
 // PostgreSQL BIGINT and ClickHouse UInt64 columns come back as strings (a
 // JS number can't hold their full range), so the parser accepts both and
 // range-checks the result rather than trusting the driver.
-let schema: S.t<t> = S.float->S.preprocess(s => {
-  parser: value => {
-    let number = switch value->typeof {
-    | #string => value->(Utils.magic: unknown => string)->Float.parseFloat
-    | _ => value->(Utils.magic: unknown => float)
-    }
-    if !isSafeInteger(number) || number < 0. {
-      s.fail(
-        `Expected a chain id between 0 and ${maxSafe->Float.toString}, received ${value->(
-            Utils.magic: unknown => string
-          )}`,
-      )
-    }
-    number
+let schema: S.t<t> = S.unknown->S.to(
+  S.float,
+  ~custom={
+    decode: Sync(
+      value => {
+        let number = switch value->typeof {
+        | #string => value->(Utils.magic: unknown => string)->Float.parseFloat
+        | _ => value->(Utils.magic: unknown => float)
+        }
+        if !isSafeInteger(number) || number < 0. {
+          JsError.throwWithMessage(
+            `Expected a chain id between 0 and ${maxSafe->Float.toString}, received ${value->(
+                Utils.magic: unknown => string
+              )}`,
+          )
+        }
+        number
+      },
+    ),
+    encode: Sync(number => number->(Utils.magic: float => unknown)),
   },
-})
+)
 
 // Dicts keyed by chain id. JS coerces the number key to its decimal string,
 // which is exactly what `toString` produces, so the two key forms interoperate.
@@ -55,4 +61,4 @@ module Dict = {
 
 // Postgres returns BIGINT columns as strings, so raw (schema-less) reads of a
 // chain-id column go through this instead of trusting the driver's type.
-let normalizeOrThrow = (value: 'a): t => value->S.parseOrThrow(schema)
+let normalizeOrThrow = (value: 'a): t => value->S.parseOrThrow(~to=schema)

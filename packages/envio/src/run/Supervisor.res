@@ -154,14 +154,12 @@ let fork = (
   ~onSnapshot=() => (),
 ) => {
   let env = NodeJs.Process.process.env->Dict.copy
-  env->Dict.set(
-    Worker.envVar,
-    {
-      Worker.chainIds: worker.chainIds,
-      holdRealtime,
-      isDev,
-    }->S.reverseConvertToJsonStringOrThrow(Worker.configSchema),
-  )
+  let S.JsonString(workerConfig) = {
+    Worker.chainIds: worker.chainIds,
+    holdRealtime,
+    isDev,
+  }->S.convertOrThrow(~from=Worker.configSchema, ~to=S.jsonString)
+  env->Dict.set(Worker.envVar, workerConfig)
   // The worker's slice of the budgets. The worker reads its environment before
   // anything else, which is why they ride in it rather than in a message.
   env->Dict.set("ENVIO_PG_MAX_CONNECTIONS", worker.maxConnections->Int.toString)

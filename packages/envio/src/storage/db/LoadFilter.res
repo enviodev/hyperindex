@@ -70,7 +70,10 @@ let make = (~filter: EntityFilter.t, ~table: Table.table, ~column: Table.queryFi
     let kind = kindOf(queryField.fieldType)
     // A value's elements: one for a scalar column, the list's own for a list.
     let elementsOrThrow = fieldValue => {
-      let converted = try fieldValue->S.reverseConvertOrThrow(queryField.fieldSchema) catch {
+      let converted = try fieldValue->S.convertOrThrow(
+        ~from=queryField.fieldSchema,
+        ~to=S.unknown,
+      ) catch {
       | exn =>
         throw(
           Persistence.StorageError({

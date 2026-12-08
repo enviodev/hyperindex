@@ -289,7 +289,7 @@ describe("EVM event decoding via the RPC source", () => {
         }->(Utils.magic: {..} => Internal.eventParams),
       )
 
-      let json = result->S.reverseConvertToJsonOrThrow(schema)
+      let json = result->S.convertOrThrow(~from=schema, ~to=S.json)
       t.expect(json).toEqual(
         %raw(`{
         "deployer": "0x00000000000000000000000000000000000000aa",

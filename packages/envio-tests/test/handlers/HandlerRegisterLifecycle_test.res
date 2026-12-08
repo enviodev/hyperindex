@@ -73,7 +73,7 @@ describe("HandlerRegister — onBlock validation at registration", () => {
           ~handler=noopBlockHandler,
           ~getChainsObject,
         ),
-      `\`indexer.onBlock("typoFilter")\` \`where\` returned an invalid filter: RescriptSchemaError: Failed parsing at root. Reason: Encountered disallowed excess key "_gt" on an object`,
+      `\`indexer.onBlock("typoFilter")\` \`where\` returned an invalid filter: Unrecognized key "_gt"`,
     )
   })
 

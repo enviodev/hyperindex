@@ -654,13 +654,13 @@ type blockRange = {
 // `S.strict` rejects unknown fields so typos like `_gt` / `_evry` surface
 // with a readable schema error pointing at the offending key, instead of
 // silently registering a broken filter. `_every` defaults to 1 inside the
-// schema so the caller always sees a plain `int`, and `intMin(1)` rejects
+// schema so the caller always sees a plain `int`, and `gte(1)` rejects
 // zero/negative strides — `(blockNumber - startBlock) % 0` would crash and
 // any negative stride would never match.
 let blockRangeSchema: S.t<blockRange> = S.object(s => {
   _gte: s.field("_gte", S.option(S.int)),
   _lte: s.field("_lte", S.option(S.int)),
-  _every: s.field("_every", S.option(S.int->S.intMin(1))->S.Option.getOr(1)),
+  _every: s.field("_every", S.option(S.int->S.gte(1))->S.Option.getOr(1)),
 })->S.strict
 
 let defaultBlockRange: blockRange = {_gte: None, _lte: None, _every: 1}
@@ -673,16 +673,14 @@ let defaultBlockRange: blockRange = {_gte: None, _lte: None, _every: 1}
 // the same user-friendly error regardless of ecosystem.
 let extractRange = (filter: unknown, ~name, ~ecosystem: Ecosystem.t): blockRange =>
   try {
-    switch filter->S.parseOrThrow(ecosystem.onBlockFilterSchema) {
+    switch filter->S.parseOrThrow(~to=ecosystem.onBlockFilterSchema) {
     | None => defaultBlockRange
-    | Some(inner) => inner->S.parseOrThrow(blockRangeSchema)
+    | Some(inner) => inner->S.parseOrThrow(~to=blockRangeSchema)
     }
   } catch {
-  | S.Raised(exn) =>
+  | S.Exn(error) =>
     JsError.throwWithMessage(
-      `\`indexer.${ecosystem.onBlockMethodName}("${name}")\` \`where\` returned an invalid filter: ${exn
-        ->Utils.prettifyExn
-        ->(Utils.magic: exn => string)}`,
+      `\`indexer.${ecosystem.onBlockMethodName}("${name}")\` \`where\` returned an invalid filter: ${error.message}`,
     )
   }
 

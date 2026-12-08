@@ -33,11 +33,11 @@ let configSchema = S.object((s): config => {
 let detect = (~internalWorker: option<string>, ~hasChannel) =>
   switch (hasChannel, internalWorker) {
   | (true, Some(json)) =>
-    switch json->S.parseJsonStringOrThrow(configSchema) {
+    switch S.JsonString(json)->S.convertOrThrow(~from=S.jsonString, ~to=configSchema) {
     | config => Some(config)
-    | exception S.Raised(error) =>
+    | exception S.Exn(error) =>
       JsError.throwWithMessage(
-        `Invalid ${envVar}: ${error->S.Error.message}. It is set by an indexer supervisor for the processes it forks, and isn't meant to be set by hand.`,
+        `Invalid ${envVar}: ${error.message}. It is set by an indexer supervisor for the processes it forks, and isn't meant to be set by hand.`,
       )
     }
   | _ => None

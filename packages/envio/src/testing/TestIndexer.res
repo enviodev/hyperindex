@@ -285,7 +285,7 @@ type rawChainConfig = {
 let rawChainConfigSchema = S.schema(s => {
   startBlock: s.matches(S.option(S.int)),
   endBlock: s.matches(S.option(S.int)),
-  simulate: s.matches(S.option(S.array(S.json(~validate=false)))),
+  simulate: s.matches(S.option(S.array(Utils.Schema.unvalidatedJson))),
 })
 
 let processConfigSchema = S.schema(s =>
@@ -831,11 +831,8 @@ let createTestIndexer = (): t<'processConfig> => {
         }
 
         // Parse and validate processConfig
-        let parsedConfig = try processConfig->S.parseOrThrow(processConfigSchema) catch {
-        | S.Raised(exn) =>
-          JsError.throwWithMessage(
-            `Invalid processConfig: ${exn->Utils.prettifyExn->(Utils.magic: exn => string)}`,
-          )
+        let parsedConfig = try processConfig->S.parseOrThrow(~to=processConfigSchema) catch {
+        | S.Exn(error) => JsError.throwWithMessage(`Invalid processConfig: ${error.message}`)
         }
         let rawChains = parsedConfig["chains"]
         let chainKeys = rawChains->Dict.keysToArray

@@ -40,7 +40,7 @@ let lookup = Envio.createEffect(
   {
     name: "resetLookup",
     input: S.string,
-    output: S.json(~validate=false),
+    output: S.json,
     rateLimit: Disable,
     cache: true,
   },

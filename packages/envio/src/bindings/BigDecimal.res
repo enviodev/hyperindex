@@ -46,16 +46,23 @@ let one = fromInt(1)
 @send external decimalPlaces: (t, int) => t = "decimalPlaces"
 
 // Serialization
-let schema =
+// No schema describes a BigNumber instance, so the target is `S.any`: the
+// decoder is what builds and checks it.
+let schema: S.t<t> =
   S.string
-  ->S.setName("BigDecimal")
-  ->S.transform(s => {
-    parser: string =>
-      switch string->fromString {
-      | Some(bigDecimal) => bigDecimal
-      | None => s.fail("The string is not valid BigDecimal")
-      },
-    // `toString` switches to exponent notation past 1e-7 and 1e21, which a
-    // ClickHouse text column keeps as written; Postgres renders plain digits.
-    serializer: bigDecimal => bigDecimal->toFixed,
-  })
+  ->S.to(
+    S.any,
+    ~custom={
+      decode: Sync(
+        string =>
+          switch string->fromString {
+          | Some(bigDecimal) => bigDecimal
+          | None => JsError.throwWithMessage("The string is not valid BigDecimal")
+          },
+      ),
+      // `toString` switches to exponent notation past 1e-7 and 1e21, which a
+      // ClickHouse text column keeps as written; Postgres renders plain digits.
+      encode: Sync(bigDecimal => bigDecimal->toFixed),
+    },
+  )
+  ->S.meta({name: "BigDecimal"})

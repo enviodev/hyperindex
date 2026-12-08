@@ -746,7 +746,7 @@ describe("LoadLayer effect cache", () => {
         {
           name: "optionalOutputEffect",
           input: S.string,
-          output: S.null(S.bigint),
+          output: S.nullAsOption(S.bigint),
           rateLimit: Disable,
           cache: false,
         },

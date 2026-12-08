@@ -904,7 +904,8 @@ module EffectCache = {
     }
 }
 
-let cacheOutputSchema = S.json(~validate=false)->(Utils.magic: S.t<JSON.t> => S.t<effectOutput>)
+let cacheOutputSchema =
+  Utils.Schema.unvalidatedJson->(Utils.magic: S.t<JSON.t> => S.t<effectOutput>)
 let makeCacheTable = (~effectName, ~scope) => {
   Table.mkTable(
     EffectCache.toTableName(~effectName, ~scope),

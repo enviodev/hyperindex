@@ -124,8 +124,7 @@ describe("optional block params", () => {
     );
 
     t.expect(message).toBe(
-      'Invalid processConfig: RescriptSchemaError: Failed parsing at ["chains"]["1"]["startBlock"]. ' +
-        'Reason: Expected int32 | undefined, received "not_a_number"',
+      'Invalid processConfig: Failed at chains[1].startBlock: Expected int32 | undefined, received "not_a_number"',
     );
   });
 

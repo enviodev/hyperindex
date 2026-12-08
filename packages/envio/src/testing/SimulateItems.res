@@ -1,40 +1,40 @@
 // EVM simulate block schema — all fields present with defaults for non-nullable ones.
-// Fields a block may lack use S.null → option<T>.
+// Fields a block may lack, null or absent, use S.nullableAsOption → option<T>.
 let evmSimulateBlockSchema = S.schema(s =>
   {
     // Non-nullable fields with defaults
-    "number": s.matches(S.null(S.int)->S.Option.getOr(0)),
-    "timestamp": s.matches(S.null(S.int)->S.Option.getOr(0)),
-    "hash": s.matches(S.null(S.string)->S.Option.getOr("")),
-    "parentHash": s.matches(S.null(S.string)->S.Option.getOr("")),
-    "sha3Uncles": s.matches(S.null(S.string)->S.Option.getOr("")),
-    "logsBloom": s.matches(S.null(S.string)->S.Option.getOr("")),
-    "transactionsRoot": s.matches(S.null(S.string)->S.Option.getOr("")),
-    "stateRoot": s.matches(S.null(S.string)->S.Option.getOr("")),
-    "receiptsRoot": s.matches(S.null(S.string)->S.Option.getOr("")),
+    "number": s.matches(S.nullableAsOption(S.int)->S.Option.getOr(0)),
+    "timestamp": s.matches(S.nullableAsOption(S.int)->S.Option.getOr(0)),
+    "hash": s.matches(S.nullableAsOption(S.string)->S.Option.getOr("")),
+    "parentHash": s.matches(S.nullableAsOption(S.string)->S.Option.getOr("")),
+    "sha3Uncles": s.matches(S.nullableAsOption(S.string)->S.Option.getOr("")),
+    "logsBloom": s.matches(S.nullableAsOption(S.string)->S.Option.getOr("")),
+    "transactionsRoot": s.matches(S.nullableAsOption(S.string)->S.Option.getOr("")),
+    "stateRoot": s.matches(S.nullableAsOption(S.string)->S.Option.getOr("")),
+    "receiptsRoot": s.matches(S.nullableAsOption(S.string)->S.Option.getOr("")),
     "miner": s.matches(
-      S.null(Address.schema)->S.Option.getOr(
+      S.nullableAsOption(Address.schema)->S.Option.getOr(
         Address.unsafeFromString("0x0000000000000000000000000000000000000000"),
       ),
     ),
-    "extraData": s.matches(S.null(S.string)->S.Option.getOr("")),
-    "size": s.matches(S.null(S.bigint)->S.Option.getOr(0n)),
-    "gasLimit": s.matches(S.null(S.bigint)->S.Option.getOr(0n)),
-    "gasUsed": s.matches(S.null(S.bigint)->S.Option.getOr(0n)),
+    "extraData": s.matches(S.nullableAsOption(S.string)->S.Option.getOr("")),
+    "size": s.matches(S.nullableAsOption(S.bigint)->S.Option.getOr(0n)),
+    "gasLimit": s.matches(S.nullableAsOption(S.bigint)->S.Option.getOr(0n)),
+    "gasUsed": s.matches(S.nullableAsOption(S.bigint)->S.Option.getOr(0n)),
     // Nullable fields
-    "nonce": s.matches(S.null(S.bigint)),
-    "difficulty": s.matches(S.null(S.bigint)),
-    "totalDifficulty": s.matches(S.null(S.bigint)),
-    "uncles": s.matches(S.null(S.array(S.string))),
-    "baseFeePerGas": s.matches(S.null(S.bigint)),
-    "blobGasUsed": s.matches(S.null(S.bigint)),
-    "excessBlobGas": s.matches(S.null(S.bigint)),
-    "parentBeaconBlockRoot": s.matches(S.null(S.string)),
-    "withdrawalsRoot": s.matches(S.null(S.string)),
-    "l1BlockNumber": s.matches(S.null(S.int)),
-    "sendCount": s.matches(S.null(S.string)),
-    "sendRoot": s.matches(S.null(S.string)),
-    "mixHash": s.matches(S.null(S.string)),
+    "nonce": s.matches(S.nullableAsOption(S.bigint)),
+    "difficulty": s.matches(S.nullableAsOption(S.bigint)),
+    "totalDifficulty": s.matches(S.nullableAsOption(S.bigint)),
+    "uncles": s.matches(S.nullableAsOption(S.array(S.string))),
+    "baseFeePerGas": s.matches(S.nullableAsOption(S.bigint)),
+    "blobGasUsed": s.matches(S.nullableAsOption(S.bigint)),
+    "excessBlobGas": s.matches(S.nullableAsOption(S.bigint)),
+    "parentBeaconBlockRoot": s.matches(S.nullableAsOption(S.string)),
+    "withdrawalsRoot": s.matches(S.nullableAsOption(S.string)),
+    "l1BlockNumber": s.matches(S.nullableAsOption(S.int)),
+    "sendCount": s.matches(S.nullableAsOption(S.string)),
+    "sendRoot": s.matches(S.nullableAsOption(S.string)),
+    "mixHash": s.matches(S.nullableAsOption(S.string)),
   }
 )
 
@@ -45,11 +45,8 @@ let parseEvmSimulateBlock = (
   ~blockJson: option<JSON.t>,
 ): Internal.eventBlock => {
   let block = switch blockJson {
-  | Some(json) => json->S.convertOrThrow(evmSimulateBlockSchema)
-  | None =>
-    Dict.make()
-    ->(Utils.magic: dict<unit> => JSON.t)
-    ->S.convertOrThrow(evmSimulateBlockSchema)
+  | Some(json) => json->S.parseOrThrow(~to=evmSimulateBlockSchema)
+  | None => Dict.make()->S.parseOrThrow(~to=evmSimulateBlockSchema)
   }
   let block = block->(Utils.magic: _ => Internal.eventBlock)
   let blockFields = block->(Utils.magic: Internal.eventBlock => evmSimulateBlock)
@@ -65,9 +62,9 @@ let parseEvmSimulateBlock = (
 // Fuel simulate block schema — fields: id, height, time
 let fuelSimulateBlockSchema = S.schema(s =>
   {
-    "id": s.matches(S.null(S.string)->S.Option.getOr("")),
-    "height": s.matches(S.null(S.int)->S.Option.getOr(0)),
-    "time": s.matches(S.null(S.int)->S.Option.getOr(0)),
+    "id": s.matches(S.nullableAsOption(S.string)->S.Option.getOr("")),
+    "height": s.matches(S.nullableAsOption(S.int)->S.Option.getOr(0)),
+    "time": s.matches(S.nullableAsOption(S.int)->S.Option.getOr(0)),
   }
 )
 
@@ -78,11 +75,8 @@ let parseFuelSimulateBlock = (
   ~blockJson: option<JSON.t>,
 ): Internal.eventBlock => {
   let block = switch blockJson {
-  | Some(json) => json->S.convertOrThrow(fuelSimulateBlockSchema)
-  | None =>
-    Dict.make()
-    ->(Utils.magic: dict<unit> => JSON.t)
-    ->S.convertOrThrow(fuelSimulateBlockSchema)
+  | Some(json) => json->S.parseOrThrow(~to=fuelSimulateBlockSchema)
+  | None => Dict.make()->S.parseOrThrow(~to=fuelSimulateBlockSchema)
   }
   let block = block->(Utils.magic: _ => Internal.eventBlock)
   let blockFields = block->(Utils.magic: Internal.eventBlock => fuelSimulateBlock)
@@ -98,7 +92,7 @@ let parseFuelSimulateBlock = (
 // Fuel simulate transaction schema — fields: id
 let fuelSimulateTransactionSchema = S.schema(s =>
   {
-    "id": s.matches(S.null(S.string)->S.Option.getOr("")),
+    "id": s.matches(S.nullableAsOption(S.string)->S.Option.getOr("")),
   }
 )
 
@@ -106,11 +100,8 @@ let parseFuelSimulateTransaction = (
   ~transactionJson: option<JSON.t>,
 ): Internal.eventTransaction => {
   let transaction = switch transactionJson {
-  | Some(json) => json->S.convertOrThrow(fuelSimulateTransactionSchema)
-  | None =>
-    Dict.make()
-    ->(Utils.magic: dict<unit> => JSON.t)
-    ->S.convertOrThrow(fuelSimulateTransactionSchema)
+  | Some(json) => json->S.parseOrThrow(~to=fuelSimulateTransactionSchema)
+  | None => Dict.make()->S.parseOrThrow(~to=fuelSimulateTransactionSchema)
   }
   transaction->(Utils.magic: _ => Internal.eventTransaction)
 }
@@ -704,7 +695,7 @@ let parse = (
       | Some(json) => json
       | None => Dict.make()->(Utils.magic: dict<unit> => JSON.t)
       }
-      let params = paramsJson->S.convertOrThrow(eventConfig.simulateParamsSchema)
+      let params = paramsJson->S.parseOrThrow(~to=eventConfig.simulateParamsSchema)
 
       // An explicit logIndex advances the auto-increment counter past itself, so a
       // later item that omits logIndex picks up after it instead of colliding.
