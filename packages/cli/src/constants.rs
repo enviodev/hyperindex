@@ -23,35 +23,6 @@ pub(crate) mod links {
 }
 
 pub(crate) mod reserved_keywords {
-    pub(crate) const RESCRIPT_RESERVED_WORDS: &[&str] = &[
-        "and",
-        "as",
-        "assert",
-        "constraint",
-        "else",
-        "exception",
-        "external",
-        "false",
-        "for",
-        "if",
-        "in",
-        "include",
-        "lazy",
-        "let",
-        "module",
-        "mutable",
-        "of",
-        "open",
-        "rec",
-        "switch",
-        "true",
-        "try",
-        "type",
-        "when",
-        "while",
-        "with",
-    ];
-
     /// Names a config or schema may not use. Every other identifier codegen
     /// emits is capitalized first, which is why a keyword of the generated
     /// languages is not on this list — only names that stay broken after that.
@@ -64,9 +35,7 @@ pub(crate) mod reserved_keywords {
         // bucket as `Object.prototype.toString` and the write throws on its
         // missing `sets` array. The whole family, not the subset that happens
         // to read like a keyword: the failure is the prototype lookup, not the
-        // spelling. `__proto__` additionally survives capitalization untouched,
-        // which makes it an illegal ReScript module name and variant
-        // constructor on top of the lookup problem.
+        // spelling.
         "__defineGetter__",
         "__defineSetter__",
         "__lookupGetter__",

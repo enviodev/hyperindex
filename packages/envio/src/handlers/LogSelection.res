@@ -189,8 +189,8 @@ let parseWhereOrThrow = (
   // - `{block: {number: {_gte: N}}}` → no topic narrowing; startBlock only
   // - `{params: ..., block: ...}` → combined
   //
-  // The runtime accepts both the function form (the only form ReScript
-  // exposes) and a top-level static object form (TypeScript convenience).
+  // The runtime accepts both the function form and a top-level static
+  // object form.
   let parse = (where: JSON.t): array<Internal.topicFilter> => {
     if where === Obj.magic(true) {
       [default]

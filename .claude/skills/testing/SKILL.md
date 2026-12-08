@@ -31,12 +31,12 @@ pnpm lint
 ```bash
 # from the repo root
 (cd scenarios/e2e_test && pnpm exec envio codegen && pnpm test)
-(cd scenarios/test_codegen && pnpm exec envio codegen && pnpm test && pnpm exec rescript format src/Indexer.res)
+(cd scenarios/test_codegen && pnpm exec envio codegen && pnpm test)
 pnpm test:cli
 ```
 
 - Always name the test file. `-t` alone imports all of them before it filters: over three minutes against two seconds.
-- `scenarios/test_codegen` type-checks the generated code. Its codegen rewrites the tracked `src/Indexer.res` unformatted, which is why the command formats it after.
+- `scenarios/test_codegen` type-checks the generated code.
 - A Rust change needs no manual build: the `vitest` setup in `packages/envio-tests` and the `envio` bin each run `cargo build --lib` first, unless a prebuilt `envio-<platform>` package is installed, as it is in CI.
 - `pnpm lint` takes about a second. The push check runs it, and CI runs it as the step "Lint test inputs" ahead of the tests.
 - A change to fetching or a hot loop is measured with open-indexer-benchmark cases: old `main`, current `main`, the branch. The benchmark is its own repository, https://github.com/enviodev/open-indexer-benchmark: clone it outside this one and run a case with `node cases/<case>/run.ts envio`, which reads `ENVIO_API_TOKEN` from the environment. Its reliability suite rewrites the chain under the indexer and needs no token.

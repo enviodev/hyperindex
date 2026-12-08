@@ -758,7 +758,7 @@ mod tests {
 
     fn schema_of(yaml: &str, graphql: &str) -> Schema {
         let config =
-            SystemConfig::parse_yaml(yaml, Some(graphql), &HashMap::new(), &HashMap::new(), false)
+            SystemConfig::parse_yaml(yaml, Some(graphql), &HashMap::new(), &HashMap::new())
                 .unwrap();
         Schema::from_config_json(&config.to_public_config_json(false).unwrap()).unwrap()
     }

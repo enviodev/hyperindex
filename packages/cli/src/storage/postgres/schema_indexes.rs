@@ -291,7 +291,6 @@ type Child {{
                 )),
                 &std::collections::HashMap::new(),
                 &std::collections::HashMap::new(),
-                false,
             )
             .unwrap();
             let schema =
@@ -314,7 +313,6 @@ type Child {{
             Some(graphql),
             &std::collections::HashMap::new(),
             &std::collections::HashMap::new(),
-            false,
         )
         .unwrap();
         let schema =
@@ -443,7 +441,6 @@ type Collection {{
                 )),
                 &std::collections::HashMap::new(),
                 &std::collections::HashMap::new(),
-                false,
             )
             .unwrap();
             let json: serde_json::Value =
@@ -607,7 +604,6 @@ type Safe {{
                 )),
                 &std::collections::HashMap::new(),
                 &std::collections::HashMap::new(),
-                false,
             )
             .unwrap();
             let json: serde_json::Value =
@@ -702,7 +698,6 @@ type Safe {{
             ),
             &std::collections::HashMap::new(),
             &std::collections::HashMap::new(),
-            false,
         )
         .unwrap();
         let schema =

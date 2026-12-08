@@ -1,7 +1,7 @@
 use crate::{
     cli_args::{
         clap_definitions::{InitArgs, ProjectPaths},
-        init_config::{self, Ecosystem, Language},
+        init_config::{self, Ecosystem},
         interactive_init::prompt_missing_init_args,
     },
     codegen::{contract_import_templates, init_templates::InitTemplates},
@@ -75,11 +75,7 @@ pub(crate) async fn run_init_args(
             init_flow: init_config::fuel::InitFlow::Template(template),
         } => {
             template_dirs
-                .get_and_extract_template(
-                    template,
-                    &Language::TypeScript,
-                    &parsed_project_paths.project_root,
-                )
+                .get_and_extract_template(template, &parsed_project_paths.project_root)
                 .context(format!(
                     "Failed initializing Fuel template {} at path {:?}",
                     template, parsed_project_paths.project_root,
@@ -89,11 +85,7 @@ pub(crate) async fn run_init_args(
             init_flow: init_config::svm::InitFlow::Template(template),
         } => {
             template_dirs
-                .get_and_extract_template(
-                    template,
-                    &Language::TypeScript,
-                    &parsed_project_paths.project_root,
-                )
+                .get_and_extract_template(template, &parsed_project_paths.project_root)
                 .context(format!(
                     "Failed initializing Svm template {} at path {:?}",
                     template, parsed_project_paths.project_root,
@@ -103,11 +95,7 @@ pub(crate) async fn run_init_args(
             init_flow: init_config::evm::InitFlow::Template(template),
         } => {
             template_dirs
-                .get_and_extract_template(
-                    template,
-                    &Language::TypeScript,
-                    &parsed_project_paths.project_root,
-                )
+                .get_and_extract_template(template, &parsed_project_paths.project_root)
                 .context(format!(
                     "Failed initializing Evm template {} at path {:?}",
                     template, parsed_project_paths.project_root,
@@ -162,25 +150,19 @@ pub(crate) async fn run_init_args(
             let auto_schema_handler_template =
                 contract_import_templates::AutoSchemaHandlerTemplate::try_from(
                     system_config,
-                    &init_config.language,
                     init_config.api_token.clone(),
                 )
                 .context("Failed converting config to auto auto_schema_handler_template")?;
 
             template_dirs
-                .get_and_extract_blank_template(
-                    &init_config.language,
-                    &parsed_project_paths.project_root,
-                )
+                .get_and_extract_blank_template(&parsed_project_paths.project_root)
                 .context(format!(
-                    "Failed initializing blank template for Contract Import with language {} at \
-                     path {:?}",
-                    init_config.language, parsed_project_paths.project_root,
+                    "Failed initializing blank template for Contract Import at path {:?}",
+                    parsed_project_paths.project_root,
                 ))?;
 
             auto_schema_handler_template
                 .generate_contract_import_templates(
-                    &init_config.language,
                     &parsed_project_paths.project_root,
                     true, // is_fuel
                 )
@@ -226,25 +208,19 @@ pub(crate) async fn run_init_args(
             let auto_schema_handler_template =
                 contract_import_templates::AutoSchemaHandlerTemplate::try_from(
                     system_config,
-                    &init_config.language,
                     init_config.api_token.clone(),
                 )
                 .context("Failed converting config to auto auto_schema_handler_template")?;
 
             template_dirs
-                .get_and_extract_blank_template(
-                    &init_config.language,
-                    &parsed_project_paths.project_root,
-                )
+                .get_and_extract_blank_template(&parsed_project_paths.project_root)
                 .context(format!(
-                    "Failed initializing blank template for Contract Import with language {} at \
-                     path {:?}",
-                    init_config.language, parsed_project_paths.project_root,
+                    "Failed initializing blank template for Contract Import at path {:?}",
+                    parsed_project_paths.project_root,
                 ))?;
 
             auto_schema_handler_template
                 .generate_contract_import_templates(
-                    &init_config.language,
                     &parsed_project_paths.project_root,
                     false, // is_fuel
                 )
@@ -266,7 +242,6 @@ pub(crate) async fn run_init_args(
 
     let init_template = InitTemplates::new(
         init_config.name.clone(),
-        &init_config.language,
         envio_version.clone(),
         init_config.api_token,
         extra_dependencies,
@@ -311,13 +286,6 @@ pub(crate) async fn run_init_args(
     commands::pm::install(pm, &parsed_project_paths.project_root)
         .await
         .context("Failed installing project dependencies")?;
-
-    if init_config.language == Language::ReScript {
-        println!("Building ReScript sources...");
-        commands::pm::run_script(pm, "build", &parsed_project_paths.project_root)
-            .await
-            .context("Failed running ReScript build after init")?;
-    }
 
     // Initialize git repository (non-fatal if it fails)
     match commands::git::init(&parsed_project_paths.project_root).await {
