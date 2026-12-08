@@ -1,7 +1,8 @@
 use anyhow::Context;
 use serde::Deserialize;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 
 mod classify;
@@ -18,7 +19,9 @@ mod transactions;
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::schedule::BlockSelection;
-use crate::chain_buffer::selection::evm::{fold_listed_selections, BuiltLogSelection};
+use crate::chain_buffer::selection::evm::{
+    fold_listed_selections, merge_listed_selections, BuiltLogSelection, ListedRangeRead,
+};
 use crate::chain_buffer::tables::evm::{log_column, LogView};
 use crate::chain_buffer::tables::table::make_key;
 use crate::chain_buffer::{ChainBuffer, Ecosystem, EvmRegistrations, Shared};
@@ -28,7 +31,8 @@ use crate::logger::{BoundLogger, Level, Logger};
 use crate::sources::failure::{block_u32, ClientError, SourceFailure};
 use crate::sources::request_stats::RequestStat;
 use classify::{
-    is_response_too_large_message, is_unsupported_request, suggested_block_interval_from_message,
+    is_filter_size_refusal_message, is_response_too_large_message, is_result_cap_message,
+    is_unsupported_request, suggested_block_interval_from_message,
 };
 use client::{JsonRpcClient, RpcError};
 use enrich::{
@@ -49,8 +53,12 @@ pub(crate) struct EvmRpcClientConfig {
     pub backoff_millis: u32,
     pub query_timeout_millis: u32,
     /// How many addresses one `eth_getLogs` may carry when an address-free read
-    /// is asked again by address.
+    /// is asked again by address, and the most a merged one carries.
     pub max_addresses_per_request: u32,
+    /// Whether a backfill page reads the listed selections that share a filter
+    /// with one merged `eth_getLogs`, and near the head shares one unfiltered
+    /// recheck across the answers that want the same block.
+    pub merged_log_reads: bool,
 }
 
 /// Raw `eth_getLogs` entry as the provider serialises it: integer fields are
@@ -302,11 +310,33 @@ pub(crate) struct EvmRpcClient {
     /// Whether the provider has ever answered a read by block hash, which
     /// makes any later refusal one of a hash it doesn't know yet.
     answered_block_hash_read: AtomicBool,
+    /// Whether a backfill page merges the listed selections that share a filter
+    /// into one `eth_getLogs`, and near the head shares one unfiltered recheck
+    /// across the answers that want the same block. Copied from the config.
+    merged_log_reads: bool,
+    /// Whether merged backfill reads are still sent, and once the provider has
+    /// refused them, that it refuses them (sticky). When refused, every
+    /// selection is read on its own.
+    merged_range_reads: AtomicU8,
+    /// How many merged backfill reads an unknown one-block refusal has driven
+    /// to a fallback that then succeeded, up to
+    /// `MERGED_READ_REFUSALS_BEFORE_OWN_READS`.
+    merged_range_read_refusals: AtomicU8,
     log_timestamps: LogTimestampTrust,
     /// Whether the chain's headers have shown they fill `logsBloom`, which lets
     /// an all-zero bloom rule a head block out without asking for it again.
     chain_blooms: head_checks::ChainBlooms,
 }
+
+/// Merged backfill reads are still sent, or the provider has been seen refusing
+/// them and every selection is read on its own (sticky).
+const MERGED_READS_ALLOWED: u8 = 0;
+const MERGED_READS_REFUSED: u8 = 1;
+
+/// How many merged backfill reads an unknown one-block refusal may drive to a
+/// fallback that then succeeds, before the provider is taken to refuse them
+/// for good and every selection is read on its own.
+const MERGED_READ_REFUSALS_BEFORE_OWN_READS: u8 = 3;
 
 /// How many times a page is retried, a node behind the head taking about a
 /// second over them, before a refusal of reads by hash is taken to mean the
@@ -331,6 +361,10 @@ struct PageQuery<'a> {
     selections: &'a [BuiltLogSelection],
     address_set: &'a AddressSet,
     block_selection: &'a BlockSelection,
+    /// Whether this page's range reads merge the listed selections that share
+    /// a filter: a backfill cost, so never at the head, where folding already
+    /// groups the contracts.
+    merged_log_reads: bool,
     /// Reads every block of the page in full.
     transactions: Option<&'a TransactionRead<'a>>,
     block_read: &'a BlockRead,
@@ -420,6 +454,9 @@ impl EvmRpcClient {
             chain_tx_mask: chain_fields.tx_mask,
             warned_block_hash_refusal: AtomicBool::new(false),
             answered_block_hash_read: AtomicBool::new(false),
+            merged_log_reads: cfg.merged_log_reads,
+            merged_range_reads: AtomicU8::new(MERGED_READS_ALLOWED),
+            merged_range_read_refusals: AtomicU8::new(0),
             log_timestamps: LogTimestampTrust::default(),
             chain_blooms: head_checks::ChainBlooms::default(),
         })
@@ -568,6 +605,7 @@ impl EvmRpcClient {
             retry: params.retry,
             selections: &log_selections,
             address_set,
+            merged_log_reads: self.merged_log_reads && !params.is_head_fetching,
             block_selection: &block_selection,
             transactions: transaction_read.as_ref(),
             block_read: block_read.as_ref().unwrap_or(&self.block_read),
@@ -907,9 +945,12 @@ impl EvmRpcClient {
         .await
     }
 
-    /// Reads every selection concurrently, every request's answer kept apart.
-    /// Every selection is awaited even once one has failed, so each request is
-    /// made and billed; the first failure then decides the page.
+    /// Reads every selection's logs for the page. When merged log reads are on
+    /// and this page is not at the head, the listed selections that share a
+    /// filter are read with one merged `eth_getLogs`, whose answer covers each
+    /// of their own filters; every other selection keeps its own read. Every
+    /// read is awaited even once one has failed, so each request is made and
+    /// billed; the first failure then decides the page.
     async fn fetch_selection_logs<'q>(
         &self,
         query: &PageQuery<'q>,
@@ -918,11 +959,141 @@ impl EvmRpcClient {
             from_block: query.from_block,
             to_block: query.to_block,
         };
+        let plan = if query.merged_log_reads
+            && self.merged_range_reads.load(Ordering::Relaxed) == MERGED_READS_ALLOWED
+        {
+            merge_listed_selections(query.selections, self.max_addresses_per_request)
+        } else {
+            (0..query.selections.len())
+                .map(ListedRangeRead::Own)
+                .collect()
+        };
+        let mut own: Vec<usize> = Vec::new();
+        let mut merged: Vec<(&[usize], &BuiltLogSelection)> = Vec::new();
+        for read in &plan {
+            match read {
+                ListedRangeRead::Own(index) => own.push(*index),
+                ListedRangeRead::Merged { selections, filter } => {
+                    merged.push((selections.as_slice(), filter))
+                }
+            }
+        }
+        // All requests are awaited, whichever list they sit in, so each is
+        // made and billed; the first failure then decides the page.
+        let (own_answers, merged_answers) = futures_util::future::join(
+            futures_util::future::join_all(
+                own.iter()
+                    .map(|&index| self.request_logs(query, blocks, &query.selections[index])),
+            ),
+            futures_util::future::join_all(merged.iter().map(|&(selections, filter)| {
+                self.read_merged_range(query, blocks, selections, filter)
+            })),
+        )
+        .await;
+        let mut answers = Vec::new();
+        for result in own_answers {
+            answers.extend(result?);
+        }
+        for result in merged_answers {
+            answers.extend(result?);
+        }
+        Ok(answers)
+    }
+
+    /// Reads one backfill range with the merged filter of a group, whose answer
+    /// covers every member's own filter and is kept as the one request it is,
+    /// so the head checks judge it as one node's answer. A filter-size refusal
+    /// falls back to the members' own reads at any range. A result cap,
+    /// another refusal, a timeout or a damaged answer falls back only at a
+    /// single block, where the page's retry cannot narrow the range.
+    /// Throttling and an unreachable provider are returned unchanged, so the
+    /// page's retry shrinks the range and backs off.
+    async fn read_merged_range<'q>(
+        &self,
+        query: &PageQuery<'q>,
+        blocks: logs::LogBlocks<'_>,
+        selections: &[usize],
+        filter: &BuiltLogSelection,
+    ) -> Result<Vec<logs::LogsAnswer<'q>>, RpcError> {
+        let error = match logs::request_range_logs(&self.inner, blocks, filter).await {
+            Ok(logs) => {
+                self.logger.log(
+                    Level::TRACE,
+                    "One merged eth_getLogs covered several log selections' own reads; matching keeps each contract's logs to itself.",
+                    &serde_json::json!({
+                        "fromBlock": query.from_block,
+                        "toBlock": query.to_block,
+                        "selections": selections.len(),
+                        "addresses": filter.addresses().len(),
+                        "returnedLogs": logs.len(),
+                    }),
+                );
+                return Ok(vec![logs::LogsAnswer {
+                    selection: Cow::Owned(filter.clone()),
+                    logs,
+                }]);
+            }
+            Err(error) => error,
+        };
+        let one_block = query.from_block == query.to_block;
+        let provider_message = match &error {
+            // The client classifies throttling itself, so an `eth_getLogs`
+            // error here is about the request, not the caller.
+            RpcError::JsonRpc { message, .. } => message.clone(),
+            // A merged answer can exceed the timeout, or arrive damaged,
+            // where each member's own answer fits. At one block the retry
+            // cannot narrow the range, so the members are read on their own;
+            // over several blocks the error goes back to the caller, whose
+            // retry narrows the range first.
+            RpcError::Timeout(_) | RpcError::MalformedResponse(_) if one_block => {
+                return self.merged_fallback(query, blocks, selections).await;
+            }
+            // Throttling and an unreachable provider: more requests would only
+            // make them worse.
+            _ => return Err(error),
+        };
+        if is_filter_size_refusal_message(&provider_message) {
+            // A failed fallback decides the page with its own error and
+            // changes no state.
+            let fallback = self.merged_fallback(query, blocks, selections).await?;
+            self.refuse_merged_reads(
+                &provider_message,
+                selections.len(),
+                filter.addresses().len(),
+            );
+            return Ok(fallback);
+        }
+        // A result cap, a confirmed block-range limit or any other refusal over
+        // several blocks goes back to the caller: the page's retry narrows the
+        // range or applies the provider's own suggested one.
+        if !one_block {
+            return Err(error);
+        }
+        let fallback = self.merged_fallback(query, blocks, selections).await?;
+        // A one-block result cap is a dense block on its own and says nothing
+        // about merged reads; anything else, repeated, does.
+        if !is_result_cap_message(&provider_message) {
+            self.count_merged_read_refusal(
+                &provider_message,
+                selections.len(),
+                filter.addresses().len(),
+            );
+        }
+        Ok(fallback)
+    }
+
+    /// The own reads of each member of a group, all awaited, first failure
+    /// decides — the same shape as `fetch_selection_logs`.
+    async fn merged_fallback<'q>(
+        &self,
+        query: &PageQuery<'q>,
+        blocks: logs::LogBlocks<'_>,
+        selections: &[usize],
+    ) -> Result<Vec<logs::LogsAnswer<'q>>, RpcError> {
         let results = futures_util::future::join_all(
-            query
-                .selections
+            selections
                 .iter()
-                .map(|selection| self.request_logs(query, blocks, selection)),
+                .map(|&index| self.request_logs(query, blocks, &query.selections[index])),
         )
         .await;
         let mut answers = Vec::new();
@@ -930,6 +1101,44 @@ impl EvmRpcClient {
             answers.extend(result?);
         }
         Ok(answers)
+    }
+
+    /// Reads every selection on its own from now on, and says so once per
+    /// source. Sticky: the provider has been seen refusing a merged filter.
+    fn refuse_merged_reads(&self, provider_message: &str, selections: usize, addresses: usize) {
+        if self
+            .merged_range_reads
+            .swap(MERGED_READS_REFUSED, Ordering::Relaxed)
+            != MERGED_READS_REFUSED
+        {
+            self.logger.log(
+                Level::WARN,
+                "The RPC provider refused one eth_getLogs for several log selections, so each selection is read on its own.",
+                &serde_json::json!({
+                    "providerMessage": provider_message,
+                    "selections": selections,
+                    "addresses": addresses,
+                }),
+            );
+        }
+    }
+
+    /// Counts a merged read an unknown refusal drove to a successful fallback,
+    /// and switches to own reads for good once the provider has done it enough
+    /// times to be taken at its word.
+    fn count_merged_read_refusal(
+        &self,
+        provider_message: &str,
+        selections: usize,
+        addresses: usize,
+    ) {
+        let refusals = self
+            .merged_range_read_refusals
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
+        if refusals >= MERGED_READ_REFUSALS_BEFORE_OWN_READS {
+            self.refuse_merged_reads(provider_message, selections, addresses);
+        }
     }
 
     /// Asks again, by hash, for every checked block an answer held none of its
@@ -971,11 +1180,10 @@ impl EvmRpcClient {
         // all. So empty blocks are skipped only once that is known.
         let zero_bloom_means_no_logs =
             chain_fills_blooms && self.answered_block_hash_read.load(Ordering::Relaxed);
-        let rechecks: Vec<(usize, u64, head_checks::RecheckReason)> = answers
+        let per_answer: Vec<Vec<(u64, head_checks::RecheckReason)>> = answers
             .iter()
             .zip(&blocks_answered)
-            .enumerate()
-            .flat_map(|(index, (answer, blocks_answered))| {
+            .map(|(answer, blocks_answered)| {
                 head_checks::blocks_to_recheck(
                     checked_blocks,
                     blocks_answered,
@@ -983,14 +1191,15 @@ impl EvmRpcClient {
                     &answer.selection,
                     zero_bloom_means_no_logs,
                 )
-                .into_iter()
-                .map(move |(block, reason)| (index, block, reason))
             })
             .collect();
+        let plan = head_checks::plan_rechecks(per_answer, self.merged_log_reads);
 
         let answered: &[logs::LogsAnswer<'_>] = answers;
-        let results =
-            futures_util::future::join_all(rechecks.iter().map(|&(index, block, reason)| {
+        let asked_again =
+            "Asked the RPC again for a head block its range answer held none of the selection's logs for.";
+        let filtered_found =
+            futures_util::future::join_all(plan.filtered.iter().map(|&(index, block, reason)| {
                 let hash = checked_headers
                     .get(&block)
                     .and_then(|header| header.hash.as_deref());
@@ -1005,19 +1214,64 @@ impl EvmRpcClient {
                         .await?;
                     self.logger.log(
                         Level::TRACE,
-                        "Asked the RPC again for a head block its range answer held none of the selection's logs for.",
+                        asked_again,
                         &serde_json::json!({
                             "blockNumber": block,
                             "reason": reason.as_str(),
                             "logs": found.len(),
+                            "mode": "filtered",
                         }),
                     );
-                    Ok((index, found))
+                    Ok::<_, EnrichError>((index, found))
                 }
-            }))
-            .await;
-        for (index, found) in enrich::collect_worst(results)? {
+            }));
+        let unfiltered_found = futures_util::future::join_all(plan.unfiltered.iter().map(
+            |&(block, ref answers, reason)| {
+                let answers: &[usize] = answers;
+                let hash = checked_headers
+                    .get(&block)
+                    .and_then(|header| header.hash.as_deref());
+                async move {
+                    let hash = hash.ok_or_else(|| {
+                        EnrichError::Transient(format!(
+                            "The RPC returned the header of block {block} without its hash."
+                        ))
+                    })?;
+                    let selections: Vec<&BuiltLogSelection> = answers
+                        .iter()
+                        .map(|&index| &*answered[index].selection)
+                        .collect();
+                    let found = self
+                        .recheck_block_unfiltered(query, block, hash, &selections)
+                        .await?;
+                    self.logger.log(
+                        Level::TRACE,
+                        asked_again,
+                        &serde_json::json!({
+                            "blockNumber": block,
+                            "reason": reason.as_str(),
+                            "logs": found.len(),
+                            "selections": answers.len(),
+                            "mode": "unfiltered",
+                        }),
+                    );
+                    Ok::<_, EnrichError>((answers.to_vec(), found))
+                }
+            },
+        ));
+        let (filtered, unfiltered) =
+            futures_util::future::join(filtered_found, unfiltered_found).await;
+        for (index, found) in enrich::collect_worst(filtered)? {
             answers[index].logs.extend(found);
+        }
+        // One read answered for every participating answer, once the response
+        // came back whole. Its logs enter the page under the first answer:
+        // matching routes them by registration, not by answer, and stores
+        // each log once either way.
+        for (indexes, found) in enrich::collect_worst(unfiltered)? {
+            if let Some(&index) = indexes.first() {
+                answers[index].logs.extend(found);
+            }
         }
         Ok(())
     }
@@ -1079,6 +1333,77 @@ impl EvmRpcClient {
         .await
         .map(logs::answered_logs)
         .map_err(|error| EnrichError::Rpc(Arc::new(error)))
+    }
+
+    /// Re-reads one head block by its hash with each participating answer's own
+    /// selection, all awaited so each request is made and billed. This is what
+    /// a shared unfiltered read falls back to when the provider won't serve one.
+    async fn recheck_answers_filtered(
+        &self,
+        query: &PageQuery<'_>,
+        block: u64,
+        hash: &str,
+        selections: &[&BuiltLogSelection],
+    ) -> Result<Vec<RawLog>, EnrichError> {
+        let results = futures_util::future::join_all(
+            selections
+                .iter()
+                .map(|&selection| self.recheck_block(query, selection, block, hash)),
+        )
+        .await;
+        Ok(enrich::collect_worst(results)?
+            .into_iter()
+            .flatten()
+            .collect())
+    }
+
+    /// Re-reads one head block's every log by its hash, once for the answers
+    /// that all want the block: one request tells what each selection would
+    /// have asked for on its own, and matching routes the logs. A response
+    /// too large for the whole block, a timeout, a damaged answer or a request
+    /// the provider doesn't serve falls back to each participating answer's
+    /// own filtered read. A refusal of the hash is left to `recheck_block`'s
+    /// rules: a block the node doesn't know is the source being behind the
+    /// head.
+    async fn recheck_block_unfiltered(
+        &self,
+        query: &PageQuery<'_>,
+        block: u64,
+        hash: &str,
+        selections: &[&BuiltLogSelection],
+    ) -> Result<Vec<RawLog>, EnrichError> {
+        match logs::request_block_logs(
+            &self.inner,
+            logs::LogBlocks::Hash {
+                block_number: block,
+                hash,
+            },
+        )
+        .await
+        {
+            Ok(found) => {
+                self.answered_block_hash_read.store(true, Ordering::Relaxed);
+                Ok(found)
+            }
+            Err(error) if logs::is_answer_too_large(&error) => {
+                self.recheck_answers_filtered(query, block, hash, selections)
+                    .await
+            }
+            Err(RpcError::JsonRpc { code, message })
+                if is_unsupported_request(code, &message)
+                    && !self.answered_block_hash_read.load(Ordering::Relaxed)
+                    && query.retry >= RETRIES_BEFORE_RECHECKING_BY_NUMBER =>
+            {
+                self.recheck_answers_filtered(query, block, hash, selections)
+                    .await
+            }
+            Err(RpcError::JsonRpc { .. } | RpcError::MalformedResponse(_)) => {
+                Err(EnrichError::BehindHead {
+                    block_number: block,
+                })
+            }
+            Err(error) => Err(EnrichError::Rpc(Arc::new(error))),
+        }
     }
 
     async fn match_logs(

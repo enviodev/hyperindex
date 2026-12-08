@@ -76,7 +76,8 @@ impl LogBlocks<'_> {
 
 /// The `eth_getLogs` filter: `null` matches any value at a topic position,
 /// trailing match-any positions are trimmed, and no addresses means any
-/// emitter.
+/// emitter. An all-match-any filter carries neither key, which is the
+/// unfiltered read of a whole block.
 fn log_filter(blocks: LogBlocks, topics: &[Vec<String>], addresses: &[String]) -> Value {
     let mut topics: Vec<Option<&Vec<String>>> = topics
         .iter()
@@ -91,24 +92,25 @@ fn log_filter(blocks: LogBlocks, topics: &[Vec<String>], addresses: &[String]) -
             json!({
                 "fromBlock": format!("0x{from_block:x}"),
                 "toBlock": format!("0x{to_block:x}"),
-                "topics": topics,
             })
         }
         LogBlocks::Hash { hash, .. } => json!({
             "blockHash": hash,
-            "topics": topics,
         }),
     };
+    if !topics.is_empty() {
+        filter["topics"] = json!(topics);
+    }
     if !addresses.is_empty() {
         filter["address"] = json!(addresses);
     }
     filter
 }
 
-/// Whether an address-free request failed for the size of what it asked for,
-/// which the same logs asked for by address can avoid. Throttling and an
-/// unreachable provider aren't: more requests would only make them worse.
-fn is_answer_too_large(error: &RpcError) -> bool {
+/// Whether a request failed for the size of what it asked for, which the same
+/// logs asked for another way can avoid. Throttling and an unreachable
+/// provider aren't: more requests would only make them worse.
+pub(super) fn is_answer_too_large(error: &RpcError) -> bool {
     match error {
         RpcError::JsonRpc { message, .. } => is_result_cap_message(message),
         RpcError::Timeout(_) | RpcError::MalformedResponse(_) => true,
@@ -151,6 +153,34 @@ async fn request(
             blocks.stat_method(),
             "eth_getLogs",
             json!([log_filter(blocks, &selection.topics, selection.addresses())]),
+        )
+        .await
+}
+
+/// Reads `blocks` with a filter already merged from several selections. The
+/// answer covers each of their own filters as a superset; matching keeps each
+/// contract's logs to itself, and the page's head checks judge the answer as
+/// the one request it is.
+pub(super) async fn request_range_logs(
+    client: &JsonRpcClient,
+    blocks: LogBlocks<'_>,
+    filter: &BuiltLogSelection,
+) -> Result<Vec<RawLog>, RpcError> {
+    request(client, blocks, filter).await
+}
+
+/// Reads every log of `blocks` unfiltered, for a head block whose logs several
+/// answers must be checked against at once. Matching routes them, once, to
+/// whichever registration they are for.
+pub(super) async fn request_block_logs(
+    client: &JsonRpcClient,
+    blocks: LogBlocks<'_>,
+) -> Result<Vec<RawLog>, RpcError> {
+    client
+        .request_recorded_as(
+            blocks.stat_method(),
+            "eth_getLogs",
+            json!([log_filter(blocks, &[], &[])]),
         )
         .await
 }
@@ -268,6 +298,15 @@ mod tests {
                     &topics,
                     &["0x01".to_string()]
                 ),
+                // An unfiltered block read carries neither key.
+                log_filter(
+                    LogBlocks::Hash {
+                        block_number: 16,
+                        hash: "0xbb"
+                    },
+                    &[],
+                    &[]
+                ),
             ),
             (
                 json!({"fromBlock": "0x10", "toBlock": "0x11", "topics": [["0xaa"]]}),
@@ -282,6 +321,7 @@ mod tests {
                     "topics": [["0xaa"]],
                     "address": ["0x01"],
                 }),
+                json!({"blockHash": "0xbb"}),
             )
         );
     }

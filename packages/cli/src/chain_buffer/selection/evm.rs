@@ -116,6 +116,215 @@ fn fold_group(mut group: Vec<BuiltLogSelection>) -> Option<BuiltLogSelection> {
     })
 }
 
+/// How a backfill page reads the logs of one selection, or of a group of
+/// listed selections whose filters one request can serve: the merged filter is
+/// a superset of every member's, so the answer holds each member's own logs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ListedRangeRead {
+    /// One selection, read alone.
+    Own(usize),
+    /// Two or more listed selections, read with one merged filter.
+    Merged {
+        /// Indexes into the page's selections.
+        selections: Vec<usize>,
+        filter: BuiltLogSelection,
+    },
+}
+
+/// The filter range group members must share: whether topic0 is constrained,
+/// and the value at each position past it, trailing match-any positions
+/// ignored.
+struct RangeGroupKey {
+    topic0_constrained: bool,
+    /// Topics at positions 1..=3, match-any positions empty.
+    topics: [Vec<String>; 3],
+}
+
+impl RangeGroupKey {
+    fn new(selection: &BuiltLogSelection) -> Self {
+        let topics = |position: usize| {
+            selection
+                .topics
+                .get(position)
+                .filter(|values| !values.is_empty())
+                .cloned()
+                .unwrap_or_default()
+        };
+        RangeGroupKey {
+            topic0_constrained: selection
+                .topics
+                .first()
+                .is_some_and(|topic0| !topic0.is_empty()),
+            topics: [topics(1), topics(2), topics(3)],
+        }
+    }
+}
+
+/// The addresses of a merged group's members, deduplicated by decoded bytes so
+/// a casing alias is one address, in the order the selections named them.
+fn merged_addresses(members: &[&BuiltLogSelection]) -> Vec<String> {
+    let mut seen_bytes: HashSet<Vec<u8>> = HashSet::new();
+    let mut seen_values: HashSet<&str> = HashSet::new();
+    let mut addresses: Vec<String> = Vec::new();
+    for member in members {
+        for address in member.addresses() {
+            let newly_seen = match alloy_primitives::hex::decode(address) {
+                Ok(bytes) => seen_bytes.insert(bytes),
+                Err(_) => seen_values.insert(address),
+            };
+            if !newly_seen {
+                continue;
+            }
+            addresses.push(address.clone());
+        }
+    }
+    addresses
+}
+
+/// One merged read of `members`: the address union, the topic0 union, and the
+/// topic1..=3 values the group key says every member filters on.
+fn merged_filter(members: &[&BuiltLogSelection], key: &RangeGroupKey) -> BuiltLogSelection {
+    let mut topic0: Vec<String> = Vec::new();
+    for member in members {
+        if let Some(values) = member.topics.first() {
+            for value in values {
+                if !topic0.contains(value) {
+                    topic0.push(value.clone());
+                }
+            }
+        }
+    }
+    BuiltLogSelection {
+        emitters: Emitters::Listed(merged_addresses(members)),
+        topics: vec![
+            topic0,
+            key.topics[0].clone(),
+            key.topics[1].clone(),
+            key.topics[2].clone(),
+        ],
+    }
+}
+
+/// How many addresses `member` would add to the addresses already in `seen`:
+/// deduplicated by decoded bytes, so a casing alias is one address, and by
+/// spelling for a value that will not decode.
+fn unseen_addresses(
+    member: &BuiltLogSelection,
+    seen_bytes: &HashSet<Vec<u8>>,
+    seen_values: &HashSet<&str>,
+) -> usize {
+    let mut unseen = 0;
+    for address in member.addresses() {
+        let seen = match alloy_primitives::hex::decode(address) {
+            Ok(bytes) => seen_bytes.contains(&bytes),
+            Err(_) => seen_values.contains(address.as_str()),
+        };
+        if !seen {
+            unseen += 1;
+        }
+    }
+    unseen
+}
+
+/// Groups the listed selections one merged `eth_getLogs` can serve over a
+/// backfill range, for a source that pays per request: the selections that
+/// constrain topic0 in the same way and filter topics 1..=3 identically merge
+/// into one request carrying the union of their addresses and topic0s. A
+/// selection filtering topic1..=3 differently stays apart: a merged filter
+/// would have to drop its constraint. Address-free and folded selections
+/// stay out of every group: the first would come back with every address's
+/// logs, the second is already several selections in one. Each merged filter
+/// carries at most `max_addresses` distinct addresses, counted after the
+/// deduplication the filter does; a member that would cross it closes the
+/// chunk, and one that crosses it alone keeps a single request of its own,
+/// the way its own read carries all of them today.
+pub(crate) fn merge_listed_selections(
+    selections: &[BuiltLogSelection],
+    max_addresses: usize,
+) -> Vec<ListedRangeRead> {
+    // Groups of selection indexes, in first-appearance order, with the key
+    // every member shares. Non-groupable selections go straight to their own
+    // reads, so a group's members keep their relative order.
+    let mut groups: Vec<(RangeGroupKey, Vec<usize>)> = Vec::new();
+    let mut reads: Vec<ListedRangeRead> = Vec::new();
+    for (index, selection) in selections.iter().enumerate() {
+        let groupable = matches!(&selection.emitters, Emitters::Listed(a) if !a.is_empty());
+        if !groupable {
+            reads.push(ListedRangeRead::Own(index));
+            continue;
+        }
+        let key = RangeGroupKey::new(selection);
+        match groups.iter_mut().find(|(kept, _)| {
+            kept.topic0_constrained == key.topic0_constrained && kept.topics == key.topics
+        }) {
+            Some((_, members)) => members.push(index),
+            None => groups.push((key, vec![index])),
+        }
+    }
+    for (key, members) in &groups {
+        // The chunk being built: its members, the addresses its merged filter
+        // would carry — which the cap counts — and how many it holds so far.
+        let mut chunk: Vec<usize> = Vec::new();
+        let mut seen_bytes: HashSet<Vec<u8>> = HashSet::new();
+        let mut seen_values: HashSet<&str> = HashSet::new();
+        let mut addresses_of_chunk = 0usize;
+        let flush = |chunk: &mut Vec<usize>, reads: &mut Vec<ListedRangeRead>| {
+            match chunk[..] {
+                [] => {}
+                [index] => reads.push(ListedRangeRead::Own(index)),
+                _ => {
+                    let members: Vec<&BuiltLogSelection> =
+                        chunk.iter().map(|&index| &selections[index]).collect();
+                    reads.push(ListedRangeRead::Merged {
+                        selections: chunk.to_vec(),
+                        filter: merged_filter(&members, key),
+                    });
+                }
+            }
+            chunk.clear();
+        };
+        for &index in members {
+            let member = &selections[index];
+            // Against the chunk so far, and against nothing: a member can be
+            // over the cap on its own, in which case only a request of its own
+            // carries all its addresses.
+            let unseen_for_chunk = unseen_addresses(member, &seen_bytes, &seen_values);
+            let unseen_alone = unseen_addresses(member, &HashSet::new(), &HashSet::new());
+            if unseen_alone > max_addresses {
+                flush(&mut chunk, &mut reads);
+                seen_bytes.clear();
+                seen_values.clear();
+                addresses_of_chunk = 0;
+                reads.push(ListedRangeRead::Own(index));
+                continue;
+            }
+            if !chunk.is_empty() && addresses_of_chunk + unseen_for_chunk > max_addresses {
+                flush(&mut chunk, &mut reads);
+                seen_bytes.clear();
+                seen_values.clear();
+                addresses_of_chunk = 0;
+            }
+            for address in member.addresses() {
+                match alloy_primitives::hex::decode(address) {
+                    Ok(bytes) => {
+                        if seen_bytes.insert(bytes) {
+                            addresses_of_chunk += 1;
+                        }
+                    }
+                    Err(_) => {
+                        if seen_values.insert(address.as_str()) {
+                            addresses_of_chunk += 1;
+                        }
+                    }
+                }
+            }
+            chunk.push(index);
+        }
+        flush(&mut chunk, &mut reads);
+    }
+    reads
+}
+
 /// The same logs as an address-free selection, asked for by the registered
 /// addresses of its client-filtered contracts.
 pub(crate) struct SelectionByAddress {
@@ -966,6 +1175,215 @@ mod tests {
         assert_eq!(
             built.transaction_fields,
             vec![TransactionField::Hash, TransactionField::GasPrice]
+        );
+    }
+
+    #[test]
+    fn listed_selections_with_equal_filters_past_topic0_share_one_range_read() {
+        const ADDR_2: &str = "0x2222222222222222222222222222222222222222";
+        const ADDR_3: &str = "0x3333333333333333333333333333333333333333";
+        const SIGHASH_C: &str =
+            "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+        let only_topic0 = |emitters: Emitters| BuiltLogSelection {
+            emitters,
+            topics: vec![vec![SIGHASH_A.to_string()], vec![], vec![], vec![]],
+        };
+        let selections = vec![
+            // Trailing match-any positions, implicit and explicit, name the same
+            // filter and so land in one group.
+            only_topic0(listed(&[ADDR])),
+            BuiltLogSelection {
+                emitters: listed(&[ADDR_2]),
+                topics: vec![vec![SIGHASH_A.to_string()], vec![], vec![], vec![]],
+            },
+            // A shared constraint past topic0 groups two selections on its own.
+            BuiltLogSelection {
+                emitters: listed(&[ADDR_3]),
+                topics: vec![
+                    vec![SIGHASH_B.to_string()],
+                    vec![],
+                    vec![ADDR_TOPIC.to_string()],
+                    vec![],
+                ],
+            },
+            BuiltLogSelection {
+                emitters: listed(&[ADDR_2]),
+                topics: vec![
+                    vec![SIGHASH_B.to_string(), SIGHASH_C.to_string()],
+                    vec![],
+                    vec![ADDR_TOPIC.to_string()],
+                ],
+            },
+            // A different value past topic0 stays apart: a merged filter must
+            // not drop the constraint.
+            BuiltLogSelection {
+                emitters: listed(&[ADDR_3]),
+                topics: vec![
+                    vec![SIGHASH_A.to_string()],
+                    vec![ADDR_TOPIC.to_string()],
+                    vec![],
+                    vec![],
+                ],
+            },
+        ];
+        let merged = |selections: Vec<usize>, addresses: &[&str], topics: Vec<Vec<String>>| {
+            ListedRangeRead::Merged {
+                selections,
+                filter: BuiltLogSelection {
+                    emitters: listed(addresses),
+                    topics,
+                },
+            }
+        };
+        assert_eq!(
+            merge_listed_selections(&selections, 10),
+            vec![
+                merged(
+                    vec![0, 1],
+                    &[ADDR, ADDR_2],
+                    vec![vec![SIGHASH_A.to_string()], vec![], vec![], vec![],],
+                ),
+                merged(
+                    vec![2, 3],
+                    &[ADDR_3, ADDR_2],
+                    vec![
+                        vec![SIGHASH_B.to_string(), SIGHASH_C.to_string()],
+                        vec![],
+                        vec![ADDR_TOPIC.to_string()],
+                        vec![],
+                    ],
+                ),
+                ListedRangeRead::Own(4),
+            ],
+        );
+        // Two members and one over the address cap: the group splits into a
+        // merged read of the first two and an own read of the third.
+        assert_eq!(
+            merge_listed_selections(&selections, 1),
+            vec![
+                ListedRangeRead::Own(0),
+                ListedRangeRead::Own(1),
+                ListedRangeRead::Own(2),
+                ListedRangeRead::Own(3),
+                ListedRangeRead::Own(4),
+            ],
+        );
+    }
+
+    #[test]
+    fn address_free_unconstrained_and_folded_selections_stay_out_of_range_groups() {
+        const ADDR_2: &str = "0x2222222222222222222222222222222222222222";
+        const SIGHASH_C: &str =
+            "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+        let constrained = BuiltLogSelection {
+            emitters: listed(&[ADDR]),
+            topics: vec![vec![SIGHASH_A.to_string()], vec![], vec![], vec![]],
+        };
+        let constrain_topic1_alone = BuiltLogSelection {
+            emitters: listed(&[ADDR_2]),
+            topics: vec![vec![], vec![ADDR_TOPIC.to_string()], vec![], vec![]],
+        };
+        let selections = vec![
+            // Address-free: a merged read would return every address's logs.
+            BuiltLogSelection {
+                emitters: any(&[0], &[]),
+                topics: vec![vec![SIGHASH_A.to_string()], vec![], vec![], vec![]],
+            },
+            // Already several selections folded into one.
+            BuiltLogSelection {
+                emitters: Emitters::Folded {
+                    addresses: vec![ADDR.to_string()],
+                    parts: vec![constrained.clone()],
+                },
+                topics: vec![
+                    vec![SIGHASH_A.to_string(), SIGHASH_B.to_string()],
+                    vec![],
+                    vec![],
+                    vec![],
+                ],
+            },
+            // A topic0-constrained selection cannot merge with one that leaves
+            // topic0 unconstrained: the union would narrow the free member.
+            constrain_topic1_alone.clone(),
+            constrained,
+            // A different constraint at topic2 keeps a selection apart too.
+            BuiltLogSelection {
+                emitters: listed(&[ADDR]),
+                topics: vec![
+                    vec![],
+                    vec![ADDR_TOPIC.to_string()],
+                    vec![SIGHASH_C.to_string()],
+                ],
+            },
+            constrain_topic1_alone,
+        ];
+        assert_eq!(
+            merge_listed_selections(&selections, 10),
+            vec![
+                ListedRangeRead::Own(0),
+                ListedRangeRead::Own(1),
+                // The two selections that leave topic0 unconstrained and filter
+                // topic1 equally share one read; the filter keeps the shared
+                // constraint and the deduplicated address union.
+                ListedRangeRead::Merged {
+                    selections: vec![2, 5],
+                    filter: BuiltLogSelection {
+                        emitters: listed(&[ADDR_2]),
+                        topics: vec![vec![], vec![ADDR_TOPIC.to_string()], vec![], vec![],],
+                    },
+                },
+                ListedRangeRead::Own(3),
+                ListedRangeRead::Own(4),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_merged_filter_dedupes_address_aliases_by_decoded_bytes_in_first_seen_order() {
+        let lower = "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd";
+        let upper = "0xABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD";
+        let other = "0x0000000000000000000000000000000000000003";
+        let stranger = "0x9999999999999999999999999999999999999999";
+        let only_topic0 = |addresses: &[&str]| BuiltLogSelection {
+            emitters: listed(addresses),
+            topics: vec![vec![SIGHASH_A.to_string()], vec![], vec![], vec![]],
+        };
+        assert_eq!(
+            merge_listed_selections(
+                &[
+                    only_topic0(&[lower, other]),
+                    only_topic0(&[upper, stranger])
+                ],
+                3,
+            ),
+            vec![ListedRangeRead::Merged {
+                // The second selection's first address is the first one's, in
+                // another casing: one address in the filter, in the order the
+                // selections named them.
+                selections: vec![0, 1],
+                filter: only_topic0(&[lower, other, stranger]),
+            }],
+        );
+        // A single selection with more distinct addresses than the cap is left
+        // alone, the way one request carries them today.
+        assert_eq!(
+            merge_listed_selections(
+                &[
+                    only_topic0(&[lower, other, stranger]),
+                    only_topic0(&[upper])
+                ],
+                2,
+            ),
+            vec![ListedRangeRead::Own(0), ListedRangeRead::Own(1)],
+        );
+        // The cap counts distinct addresses, not members: two selections whose
+        // addresses alias one another still merge under a cap of one address.
+        assert_eq!(
+            merge_listed_selections(&[only_topic0(&[lower]), only_topic0(&[upper])], 1),
+            vec![ListedRangeRead::Merged {
+                selections: vec![0, 1],
+                filter: only_topic0(&[lower]),
+            }],
         );
     }
 

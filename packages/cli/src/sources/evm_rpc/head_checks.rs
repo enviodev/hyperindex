@@ -194,6 +194,68 @@ pub(crate) fn blocks_to_recheck(
     rechecks
 }
 
+/// What a page's head block rechecks cost: the blocks each answer asks for on
+/// its own, and the blocks read once unfiltered and shared across several
+/// answers. A load-balanced provider serves every request from its own node,
+/// so an answer's rechecks are judged per answer: two answers wanting the
+/// same block are two requests' worth of evidence missing, which one
+/// unfiltered read of the block answers for both.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RecheckPlan {
+    /// `(answer index, block, reason)`, one filtered read per entry.
+    pub(crate) filtered: Vec<(usize, u64, RecheckReason)>,
+    /// `(block, answer indexes, reason)`, one unfiltered read per entry.
+    pub(crate) unfiltered: Vec<(u64, Vec<usize>, RecheckReason)>,
+}
+
+/// Groups per-answer rechecks by block: with `share`, a block two or more
+/// distinct answers want is read once unfiltered, a block one answer wants
+/// keeps that answer's own filtered read, which is narrower and costs the
+/// same. Without it, every block keeps the answer's own filtered read. One
+/// read answers for all of an unfiltered group, so it is logged as
+/// bloom-matching whenever any member's does.
+pub(crate) fn plan_rechecks(
+    per_answer: Vec<Vec<(u64, RecheckReason)>>,
+    share: bool,
+) -> RecheckPlan {
+    let mut by_block: std::collections::BTreeMap<u64, Vec<(usize, RecheckReason)>> =
+        std::collections::BTreeMap::new();
+    for (answer, rechecks) in per_answer.into_iter().enumerate() {
+        for (block, reason) in rechecks {
+            by_block.entry(block).or_default().push((answer, reason));
+        }
+    }
+    const MIN_ANSWERS_TO_SHARE: usize = 2;
+    let mut plan = RecheckPlan {
+        filtered: Vec::new(),
+        unfiltered: Vec::new(),
+    };
+    for (block, answers) in by_block {
+        if share && answers.len() >= MIN_ANSWERS_TO_SHARE {
+            let reason = if answers
+                .iter()
+                .any(|&(_, reason)| reason == RecheckReason::BloomMatches)
+            {
+                RecheckReason::BloomMatches
+            } else {
+                RecheckReason::BloomSaysNothing
+            };
+            plan.unfiltered.push((
+                block,
+                answers.into_iter().map(|(answer, _)| answer).collect(),
+                reason,
+            ));
+        } else {
+            plan.filtered.extend(
+                answers
+                    .into_iter()
+                    .map(|(answer, reason)| (answer, block, reason)),
+            );
+        }
+    }
+    plan
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,6 +395,69 @@ mod tests {
                     (27, BloomSaysNothing),
                 ],
             ),
+        );
+    }
+
+    #[test]
+    fn a_block_two_answers_want_is_read_once_unfiltered() {
+        use RecheckReason::*;
+        let first = plan_rechecks(
+            vec![
+                // A block two answers want is shared; whichever answer's
+                // bloom matched, one read is logged as matching.
+                vec![(23, BloomMatches), (24, BloomSaysNothing)],
+                vec![(23, BloomSaysNothing)],
+                // A block one answer wants keeps its own filtered read.
+                vec![(25, BloomMatches)],
+                // An answer that wants nothing rechecks nothing.
+                vec![],
+            ],
+            true,
+        );
+        // Two answers wanting the same block share it wherever it sits in
+        // their lists.
+        let second = plan_rechecks(
+            vec![
+                vec![(26, BloomSaysNothing)],
+                vec![(26, BloomMatches), (27, BloomMatches)],
+            ],
+            true,
+        );
+        // Without sharing, every answer keeps its own filtered read, with its
+        // own reason.
+        let third = plan_rechecks(
+            vec![
+                vec![(26, BloomSaysNothing)],
+                vec![(26, BloomMatches), (27, BloomMatches)],
+            ],
+            false,
+        );
+        assert_eq!(
+            (
+                (first.filtered, first.unfiltered),
+                (second.filtered, second.unfiltered),
+                (third.filtered, third.unfiltered),
+            ),
+            (
+                (
+                    vec![(0, 24, BloomSaysNothing), (2, 25, BloomMatches)],
+                    vec![(23, vec![0, 1], BloomMatches)],
+                ),
+                (
+                    // Block 27 only one answer wants, so it keeps its own
+                    // filtered read.
+                    vec![(1, 27, BloomMatches)],
+                    vec![(26, vec![0, 1], BloomMatches)],
+                ),
+                (
+                    vec![
+                        (0, 26, BloomSaysNothing),
+                        (1, 26, BloomMatches),
+                        (1, 27, BloomMatches),
+                    ],
+                    vec![],
+                ),
+            )
         );
     }
 

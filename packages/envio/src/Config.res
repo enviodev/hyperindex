@@ -7,6 +7,9 @@ type sourceSyncOptions = {
   queryTimeoutMillis?: int,
   fallbackStallTimeout?: int,
   pollingInterval?: int,
+  // Environment-only: `ENVIO_RPC_MERGED_LOG_READS`. Unset means the switch is
+  // on; no config.yaml option sets it.
+  mergedLogReads?: bool,
 }
 
 type contract = {
@@ -1089,6 +1092,7 @@ let fromPublic = (publicConfigJson: JSON.t, ~env=IndexerEnv.read()) => {
               queryTimeoutMillis: ?rpcConfig["queryTimeoutMillis"],
               fallbackStallTimeout: ?rpcConfig["fallbackStallTimeout"],
               pollingInterval: ?rpcConfig["pollingInterval"],
+              mergedLogReads: ?env.rpcSync.mergedLogReads,
             },
             ws: rpcConfig["ws"],
             headers: rpcConfig["headers"],
