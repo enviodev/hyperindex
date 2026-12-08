@@ -8,7 +8,6 @@ pub(crate) mod evm {
     use anyhow::{Context, Result};
     use clap::ValueEnum;
     use itertools::Itertools;
-    use serde::{Deserialize, Serialize};
     use strum::{Display, EnumIter, EnumString};
 
     use crate::{
@@ -26,7 +25,7 @@ pub(crate) mod evm {
 
     use super::InitConfig;
 
-    #[derive(Clone, Debug, ValueEnum, Serialize, Deserialize, EnumIter, EnumString, Display)]
+    #[derive(Clone, Debug, ValueEnum, EnumIter, EnumString, Display)]
     pub(crate) enum Template {
         Greeter,
         Erc20,
@@ -214,7 +213,6 @@ pub(crate) mod fuel {
     use std::collections::HashMap;
 
     use clap::ValueEnum;
-    use serde::{Deserialize, Serialize};
     use strum::{Display, EnumIter, EnumString, IntoEnumIterator};
 
     use crate::{
@@ -227,7 +225,7 @@ pub(crate) mod fuel {
 
     use super::InitConfig;
 
-    #[derive(Clone, Debug, ValueEnum, Serialize, Deserialize, EnumIter, EnumString, Display)]
+    #[derive(Clone, Debug, ValueEnum, EnumIter, EnumString, Display)]
     pub(crate) enum Template {
         Greeter,
     }
@@ -340,10 +338,9 @@ pub(crate) mod fuel {
 
 pub(crate) mod svm {
     use clap::ValueEnum;
-    use serde::{Deserialize, Serialize};
     use strum::{Display, EnumIter, EnumString};
 
-    #[derive(Clone, Debug, ValueEnum, Serialize, Deserialize, EnumIter, EnumString, Display)]
+    #[derive(Clone, Debug, ValueEnum, EnumIter, EnumString, Display)]
     pub(crate) enum Template {
         #[strum(serialize = "USDC Transfers (SPL Token instructions)")]
         UsdcTransfers,

@@ -15,7 +15,6 @@ const REQUIRED_FILES = [
   "evm.schema.json",
   "fuel.schema.json",
   "svm.schema.json",
-  "rescript.json",
   "index.d.ts",
   "index.js",
   "README.md",

@@ -181,7 +181,7 @@ use super::env_template;
 use crate::{
     config_parsing::{
         entity_parsing::{Field, FieldType},
-        event_parsing::abi_to_rescript_type,
+        event_parsing::abi_to_type_ident,
         system_config::{self, Ecosystem, EventKind, SystemConfig},
     },
     template_dirs::TemplateDirs,
@@ -542,7 +542,7 @@ impl Param {
         use crate::config_parsing::abi_compat::AbiType;
 
         let js_name = flattened_event_param.event_param.name.to_string();
-        let type_ident = abi_to_rescript_type(&flattened_event_param.event_param.kind);
+        let type_ident = abi_to_type_ident(&flattened_event_param.event_param.kind);
         let default_value_typescript = type_ident.get_default_value_typescript();
 
         // Detect tuple / array-of-tuple params. These get flattened to a

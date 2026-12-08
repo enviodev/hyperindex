@@ -2672,25 +2672,25 @@ impl UserDefinedFieldType {
         }
     }
 
-    pub(crate) fn to_rescript_type(&self, schema: &Schema) -> anyhow::Result<TypeIdent> {
+    pub(crate) fn to_type_ident(&self, schema: &Schema) -> anyhow::Result<TypeIdent> {
         let composed_type_name = match self {
             //Only types in here should be non optional
             Self::NonNullType(field_type) => match field_type.as_ref() {
-                Self::Single(gql_scalar) => gql_scalar.to_rescript_type(schema)?,
+                Self::Single(gql_scalar) => gql_scalar.to_type_ident(schema)?,
                 Self::ListType(field_type) => {
-                    TypeIdent::Array(Box::new(field_type.to_rescript_type(schema)?))
+                    TypeIdent::Array(Box::new(field_type.to_type_ident(schema)?))
                 }
                 //This case shouldn't happen, and should recurse without adding any types if so
                 //A double non null would be !! in gql
-                Self::NonNullType(field_type) => field_type.to_rescript_type(schema)?,
+                Self::NonNullType(field_type) => field_type.to_type_ident(schema)?,
             },
             //If we match this case it missed the non null path entirely and should be optional
             Self::Single(gql_scalar) => {
-                TypeIdent::Option(Box::new(gql_scalar.to_rescript_type(schema)?))
+                TypeIdent::Option(Box::new(gql_scalar.to_type_ident(schema)?))
             }
             //If we match this case it missed the non null path entirely and should be optional
             Self::ListType(field_type) => TypeIdent::Option(Box::new(TypeIdent::Array(Box::new(
-                field_type.to_rescript_type(schema)?,
+                field_type.to_type_ident(schema)?,
             )))),
         };
         Ok(composed_type_name)
@@ -2921,8 +2921,8 @@ impl FieldType {
         }
     }
 
-    pub(crate) fn to_rescript_type(&self, schema: &Schema) -> anyhow::Result<TypeIdent> {
-        self.to_user_defined_field_type().to_rescript_type(schema)
+    pub(crate) fn to_type_ident(&self, schema: &Schema) -> anyhow::Result<TypeIdent> {
+        self.to_user_defined_field_type().to_type_ident(schema)
     }
 
     pub(crate) fn get_underlying_scalar(&self) -> GqlScalar {
@@ -3070,7 +3070,7 @@ impl GqlScalar {
         Ok(converted)
     }
 
-    fn to_rescript_type(&self, schema: &Schema) -> anyhow::Result<TypeIdent> {
+    fn to_type_ident(&self, schema: &Schema) -> anyhow::Result<TypeIdent> {
         let res_type = match self {
             GqlScalar::ID => TypeIdent::ID,
             GqlScalar::String => TypeIdent::String,
@@ -3094,7 +3094,7 @@ impl GqlScalar {
                 // foreign key as the owning entity's numeric id.
                 TypeDef::Entity(entity) => match entity.get_id_scalar()? {
                     GqlScalar::ID => TypeIdent::String,
-                    id_scalar => id_scalar.to_rescript_type(schema)?,
+                    id_scalar => id_scalar.to_type_ident(schema)?,
                 },
                 TypeDef::Enum => TypeIdent::SchemaEnum(name.to_capitalized_options()),
             },
@@ -3153,65 +3153,62 @@ mod tests {
     }
 
     #[test]
-    fn gql_type_to_rescript_type_string() {
+    fn gql_type_to_type_ident_string() {
         let empty_schema = Schema::empty();
-        let rescript_type = UserDefinedFieldType::Single(GqlScalar::String)
-            .to_rescript_type(&empty_schema)
-            .expect("expected rescript option string");
+        let type_ident = UserDefinedFieldType::Single(GqlScalar::String)
+            .to_type_ident(&empty_schema)
+            .expect("expected an option type");
 
-        assert_eq!(
-            rescript_type,
-            TypeIdent::Option(Box::new(TypeIdent::String))
-        );
+        assert_eq!(type_ident, TypeIdent::Option(Box::new(TypeIdent::String)));
     }
 
     #[test]
-    fn gql_type_to_rescript_type_int() {
+    fn gql_type_to_type_ident_int() {
         let empty_schema = Schema::empty();
-        let rescript_type = UserDefinedFieldType::Single(GqlScalar::Int)
-            .to_rescript_type(&empty_schema)
-            .expect("expected rescript option string");
+        let type_ident = UserDefinedFieldType::Single(GqlScalar::Int)
+            .to_type_ident(&empty_schema)
+            .expect("expected an option type");
 
-        assert_eq!(rescript_type, TypeIdent::Option(Box::new(TypeIdent::Int)));
+        assert_eq!(type_ident, TypeIdent::Option(Box::new(TypeIdent::Int)));
     }
 
     #[test]
-    fn gql_type_to_rescript_type_non_null_int() {
+    fn gql_type_to_type_ident_non_null_int() {
         let empty_schema = Schema::empty();
-        let rescript_type = UserDefinedFieldType::NonNullType(Box::new(
-            UserDefinedFieldType::Single(GqlScalar::Int),
-        ))
-        .to_rescript_type(&empty_schema)
-        .expect("expected rescript type string");
+        let type_ident = UserDefinedFieldType::NonNullType(Box::new(UserDefinedFieldType::Single(
+            GqlScalar::Int,
+        )))
+        .to_type_ident(&empty_schema)
+        .expect("expected a type");
 
-        assert_eq!(rescript_type, TypeIdent::Int);
+        assert_eq!(type_ident, TypeIdent::Int);
     }
 
     #[test]
-    fn gql_type_to_rescript_type_non_null_array() {
+    fn gql_type_to_type_ident_non_null_array() {
         let empty_schema = Schema::empty();
-        let rescript_type = UserDefinedFieldType::NonNullType(Box::new(
+        let type_ident = UserDefinedFieldType::NonNullType(Box::new(
             UserDefinedFieldType::ListType(Box::new(UserDefinedFieldType::NonNullType(Box::new(
                 UserDefinedFieldType::Single(GqlScalar::Int),
             )))),
         ))
-        .to_rescript_type(&empty_schema)
-        .expect("expected rescript type string");
+        .to_type_ident(&empty_schema)
+        .expect("expected a type");
 
-        assert_eq!(rescript_type, TypeIdent::Array(Box::new(TypeIdent::Int)));
+        assert_eq!(type_ident, TypeIdent::Array(Box::new(TypeIdent::Int)));
     }
 
     #[test]
-    fn gql_type_to_rescript_type_null_array_int() {
+    fn gql_type_to_type_ident_null_array_int() {
         let empty_schema = Schema::empty();
 
-        let rescript_type =
+        let type_ident =
             UserDefinedFieldType::ListType(Box::new(UserDefinedFieldType::Single(GqlScalar::Int)))
-                .to_rescript_type(&empty_schema)
-                .expect("expected rescript type string");
+                .to_type_ident(&empty_schema)
+                .expect("expected a type");
 
         assert_eq!(
-            rescript_type,
+            type_ident,
             TypeIdent::Option(Box::new(TypeIdent::Array(Box::new(TypeIdent::Option(
                 Box::new(TypeIdent::Int)
             )))))
@@ -3219,7 +3216,7 @@ mod tests {
     }
 
     #[test]
-    fn gql_type_to_rescript_type_entity() {
+    fn gql_type_to_type_ident_entity() {
         // A relation resolves to the referenced entity's id type. A String-id
         // target yields `String`, an Int-id target yields `Int`.
         let schema_str = r#"
@@ -3246,7 +3243,7 @@ type NumericEntity {
                 .get_field(name)
                 .unwrap()
                 .field_type
-                .to_rescript_type(&schema)
+                .to_type_ident(&schema)
                 .unwrap()),
             [
                 TypeIdent::Option(Box::new(TypeIdent::String)),
@@ -3256,16 +3253,16 @@ type NumericEntity {
     }
 
     #[test]
-    fn gql_type_to_rescript_type_enum() {
+    fn gql_type_to_type_ident_enum() {
         let name = String::from("TestEnum");
         let test_enum = GraphQLEnum::new(name.clone(), vec![], None).unwrap();
         let schema = Schema::new(vec![], vec![test_enum], BytesType::Hex).unwrap();
-        let rescript_type = UserDefinedFieldType::Single(GqlScalar::Custom(name.clone()))
-            .to_rescript_type(&schema)
-            .expect("expected rescript type string");
+        let type_ident = UserDefinedFieldType::Single(GqlScalar::Custom(name.clone()))
+            .to_type_ident(&schema)
+            .expect("expected a type");
 
         assert_eq!(
-            rescript_type,
+            type_ident,
             TypeIdent::Option(Box::new(TypeIdent::SchemaEnum(
                 name.to_capitalized_options()
             )))
@@ -3363,7 +3360,7 @@ type Blob {
                         .to_user_defined_field_type()
                         .to_underlying_postgres_primitive(&schema)
                         .unwrap(),
-                    field_type.to_rescript_type(&schema).unwrap(),
+                    field_type.to_type_ident(&schema).unwrap(),
                 )
             })
             .to_vec()
@@ -3456,23 +3453,23 @@ type Blob {
     }
 
     #[test]
-    fn gql_type_to_rescript_nullable() {
+    fn gql_type_to_type_ident_nullable() {
         let field_type = get_field_type_helper("Int");
 
         let empty_schema = Schema::empty();
-        let rescript_type = field_type.to_rescript_type(&empty_schema).unwrap();
-        assert_eq!(rescript_type, TypeIdent::Option(Box::new(TypeIdent::Int)));
+        let type_ident = field_type.to_type_ident(&empty_schema).unwrap();
+        assert_eq!(type_ident, TypeIdent::Option(Box::new(TypeIdent::Int)));
     }
 
     #[test]
     #[ignore = "We don't support list types with nullable scalars due to postgres limitations"]
-    fn gql_type_to_rescript_array_nullable_string() {
+    fn gql_type_to_type_ident_array_nullable_string() {
         let field_type = get_field_type_helper("[String]!");
 
         let empty_schema = Schema::empty();
-        let rescript_type = field_type.to_rescript_type(&empty_schema).unwrap();
+        let type_ident = field_type.to_type_ident(&empty_schema).unwrap();
         assert_eq!(
-            rescript_type,
+            type_ident,
             TypeIdent::Array(Box::new(TypeIdent::Option(Box::new(TypeIdent::String))))
         );
     }

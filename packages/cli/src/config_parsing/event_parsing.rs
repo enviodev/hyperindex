@@ -1,12 +1,12 @@
 use crate::config_parsing::abi_compat::AbiType;
 use crate::type_schema::{RecordField, TypeIdent};
 
-/// Same as [`abi_to_rescript_type`] but discards component names, using the
+/// Same as [`abi_to_type_ident`] but discards component names, using the
 /// positional index (`"0"`, `"1"`, …) as the JS object key instead. Used for
 /// contexts like the `eventFilter` type where component names from the ABI
 /// may clash with other identifiers or where callers want a stable shape
 /// regardless of ABI naming.
-pub(crate) fn abi_to_rescript_type_positional(ty: &AbiType) -> TypeIdent {
+pub(crate) fn abi_to_type_ident_positional(ty: &AbiType) -> TypeIdent {
     match ty {
         AbiType::Uint(_) => TypeIdent::BigInt,
         AbiType::Int(_) => TypeIdent::BigInt,
@@ -18,23 +18,23 @@ pub(crate) fn abi_to_rescript_type_positional(ty: &AbiType) -> TypeIdent {
         AbiType::Function => {
             unreachable!("Function type should be filtered out before reaching here")
         }
-        AbiType::Array(inner) => TypeIdent::Array(Box::new(abi_to_rescript_type_positional(inner))),
+        AbiType::Array(inner) => TypeIdent::Array(Box::new(abi_to_type_ident_positional(inner))),
         AbiType::FixedArray(inner, _) => {
-            TypeIdent::Array(Box::new(abi_to_rescript_type_positional(inner)))
+            TypeIdent::Array(Box::new(abi_to_type_ident_positional(inner)))
         }
         AbiType::Tuple(fields) => TypeIdent::Record(
             fields
                 .iter()
                 .enumerate()
                 .map(|(i, f)| {
-                    RecordField::new(i.to_string(), abi_to_rescript_type_positional(&f.kind))
+                    RecordField::new(i.to_string(), abi_to_type_ident_positional(&f.kind))
                 })
                 .collect(),
         ),
     }
 }
 
-pub(crate) fn abi_to_rescript_type(ty: &AbiType) -> TypeIdent {
+pub(crate) fn abi_to_type_ident(ty: &AbiType) -> TypeIdent {
     match ty {
         AbiType::Uint(_) => TypeIdent::BigInt,
         AbiType::Int(_) => TypeIdent::BigInt,
@@ -46,8 +46,8 @@ pub(crate) fn abi_to_rescript_type(ty: &AbiType) -> TypeIdent {
         AbiType::Function => {
             unreachable!("Function type should be filtered out before reaching here")
         }
-        AbiType::Array(inner) => TypeIdent::Array(Box::new(abi_to_rescript_type(inner))),
-        AbiType::FixedArray(inner, _) => TypeIdent::Array(Box::new(abi_to_rescript_type(inner))),
+        AbiType::Array(inner) => TypeIdent::Array(Box::new(abi_to_type_ident(inner))),
+        AbiType::FixedArray(inner, _) => TypeIdent::Array(Box::new(abi_to_type_ident(inner))),
         AbiType::Tuple(fields) => {
             // All tuples render as inline records so handlers can access fields
             // by key (`event.params.commonParams["funder"]`) regardless of whether
@@ -63,7 +63,7 @@ pub(crate) fn abi_to_rescript_type(ty: &AbiType) -> TypeIdent {
                     .enumerate()
                     .map(|(i, f)| {
                         let name = f.name.clone().unwrap_or_else(|| i.to_string());
-                        RecordField::new(name, abi_to_rescript_type(&f.kind))
+                        RecordField::new(name, abi_to_type_ident(&f.kind))
                     })
                     .collect(),
             )
@@ -72,7 +72,7 @@ pub(crate) fn abi_to_rescript_type(ty: &AbiType) -> TypeIdent {
 }
 #[cfg(test)]
 mod tests {
-    use super::{abi_to_rescript_type, AbiType};
+    use super::{abi_to_type_ident, AbiType};
     use crate::config_parsing::abi_compat::{self, AbiTupleField};
     use crate::type_schema::{RecordField, TypeIdent};
 
@@ -81,7 +81,7 @@ mod tests {
         let array_string_type = AbiType::Array(Box::new(AbiType::String));
 
         assert_eq!(
-            abi_to_rescript_type(&array_string_type).to_ts_type_string(),
+            abi_to_type_ident(&array_string_type).to_ts_type_string(),
             "readonly string[]"
         )
     }
@@ -91,7 +91,7 @@ mod tests {
         let array_fixed_arr_type = AbiType::FixedArray(Box::new(AbiType::String), 1);
 
         assert_eq!(
-            abi_to_rescript_type(&array_fixed_arr_type).to_ts_type_string(),
+            abi_to_type_ident(&array_fixed_arr_type).to_ts_type_string(),
             "readonly string[]"
         )
     }
@@ -114,7 +114,7 @@ mod tests {
         ]);
 
         assert_eq!(
-            abi_to_rescript_type(&tuple_type).to_ts_type_string(),
+            abi_to_type_ident(&tuple_type).to_ts_type_string(),
             "{ readonly data: Hex; readonly key: Hex; readonly label: string }"
         );
     }
@@ -136,7 +136,7 @@ mod tests {
         // falls back to its positional index as the JS object key so handlers
         // access fields uniformly via `["0"]` / `["1"]`.
         assert_eq!(
-            abi_to_rescript_type(&tuple_type).to_ts_type_string(),
+            abi_to_type_ident(&tuple_type).to_ts_type_string(),
             "{ readonly 0: string; readonly 1: bigint }"
         );
     }
@@ -155,7 +155,7 @@ mod tests {
         ]);
 
         assert_eq!(
-            abi_to_rescript_type(&tuple_type),
+            abi_to_type_ident(&tuple_type),
             TypeIdent::Record(vec![
                 RecordField::new("funder".to_string(), TypeIdent::Address),
                 RecordField::new("amount".to_string(), TypeIdent::BigInt),
@@ -190,7 +190,7 @@ mod tests {
         ]);
 
         assert_eq!(
-            abi_to_rescript_type(&tuple_type).to_ts_type_string(),
+            abi_to_type_ident(&tuple_type).to_ts_type_string(),
             "{ readonly funder: Address; readonly 1: bigint; readonly 2: boolean; readonly \
              recipient: Address }"
         );
@@ -209,7 +209,7 @@ mod tests {
             event
                 .inputs
                 .iter()
-                .map(|input| abi_to_rescript_type(&input.kind).to_ts_type_string())
+                .map(|input| abi_to_type_ident(&input.kind).to_ts_type_string())
                 .collect::<Vec<_>>(),
             vec![
                 "Address",

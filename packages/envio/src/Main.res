@@ -152,33 +152,21 @@ let buildChainsObject = (~config: Config.t) => {
 }
 
 let getGlobalIndexer = (): 'indexer => {
-  // Parse eventIdentity config to extract contractName, eventName, and options.
-  // Supports two runtime formats:
-  // - From TypeScript: { contract: "X", event: "Y", wildcard?, where?, fields? }
-  // - From ReScript GADT: { event: { contract: "X", _0: "Y" }, wildcard?, where?, fields? }
+  // Parse eventIdentity config `{contract, event, wildcard?, where?, fields?}`
+  // to extract contractName, eventName, and options.
   let parseIdentityConfig = (identityConfig: 'a) => {
     let raw =
       identityConfig->(
         Utils.magic: 'a => {
-          "contract": unknown,
-          "event": unknown,
+          "contract": string,
+          "event": string,
           "wildcard": option<bool>,
           "where": option<JSON.t>,
           "fields": option<unknown>,
         }
       )
-    // Detect format: if "contract" is a string, it's the TS format
-    let (contractName, eventName) = if typeof(raw["contract"]) === #string {
-      // TS format: { contract: "X", event: "Y" }
-      (
-        raw["contract"]->(Utils.magic: unknown => string),
-        raw["event"]->(Utils.magic: unknown => string),
-      )
-    } else {
-      // ReScript GADT format: { event: { contract: "X", _0: "Y" } }
-      let event = raw["event"]->(Utils.magic: unknown => {"contract": string, "_0": string})
-      (event["contract"], event["_0"])
-    }
+    let contractName = raw["contract"]
+    let eventName = raw["event"]
     let wildcard = raw["wildcard"]
     let where = raw["where"]
     let fields = raw["fields"]
@@ -210,28 +198,20 @@ let getGlobalIndexer = (): 'indexer => {
     )
   }
 
-  // SVM identity: `{program, instruction}` from TS or
-  // `{instruction: GADT{contract, _0}}` from ReScript. Same two-format dance
-  // as the EVM `parseIdentityConfig`, but reading the SVM-native field names.
+  // SVM identity `{program, instruction, where?, fields?}`: the EVM
+  // `parseIdentityConfig` with the SVM-native field names.
   let parseSvmIdentityConfig = (identityConfig: 'a) => {
     let raw =
       identityConfig->(
         Utils.magic: 'a => {
-          "program": unknown,
-          "instruction": unknown,
+          "program": string,
+          "instruction": string,
           "where": option<JSON.t>,
           "fields": option<unknown>,
         }
       )
-    let (programName, instructionName) = if typeof(raw["program"]) === #string {
-      (
-        raw["program"]->(Utils.magic: unknown => string),
-        raw["instruction"]->(Utils.magic: unknown => string),
-      )
-    } else {
-      let inst = raw["instruction"]->(Utils.magic: unknown => {"contract": string, "_0": string})
-      (inst["contract"], inst["_0"])
-    }
+    let programName = raw["program"]
+    let instructionName = raw["instruction"]
     let where = raw["where"]
     let fields = raw["fields"]
     let eventOptions: option<Internal.eventOptions<_>> = switch (where, fields) {
