@@ -9,7 +9,7 @@ runs:
   steps:
     - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       with:
-        version: 11
+        version: 11.29.0
         run_install: false
 
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -27,6 +27,8 @@ runs:
         name: npm-pkg-envio-linux-x64
         path: .envio-artifacts/envio-linux-x64
 
+    # Not frozen: the .pnpmfile.cjs redirect changes envio's specifier, so the
+    # committed lockfile no longer matches it.
     - name: Install dependencies
       shell: bash
       run: pnpm install --no-frozen-lockfile
