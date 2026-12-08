@@ -97,7 +97,8 @@ export type RateLimit =
   | false
   | { readonly calls: number; readonly per: RateLimitDuration };
 
-/** Options accepted by {@link createEffect}. */
+/** @deprecated The options of an effect without `mode`. Use
+ * {@link ReadWithSpeculativeInputOptions}. */
 export type EffectOptions<Input, Output> = {
   /** The name of the effect. Used for logging and debugging. */
   readonly name: string;

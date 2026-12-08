@@ -239,10 +239,6 @@ let createEffect = (
     options->(Utils.magic: effectOptions<'input, 'output> => dict<unknown>),
   )
   switch mode {
-  | DurableDeliveryAfterCommit(_) =>
-    JsError.throwWithMessage(
-      `Effect "${options.name}": mode "durableDeliveryAfterCommit" is not supported yet in this version of envio. The options are valid; the mode works after an upgrade to a version that supports it.`,
-    )
   | DeprecatedReadWithSpeculativeInput =>
     switch EnvioGlobal.value.deprecatedEffectNames {
     | Some(names) => names->Array.push(options.name)->ignore

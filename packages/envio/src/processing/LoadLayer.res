@@ -135,7 +135,7 @@ let runAttempt = (
         resolve(outcome)
       }
     switch effect.mode {
-    | ReadWithSpeculativeInput({timeoutMs}) | DurableDeliveryAfterCommit({timeoutMs}) =>
+    | ReadWithSpeculativeInput({timeoutMs}) =>
       timer :=
         Some(
           clock.setTimeout(
@@ -387,9 +387,7 @@ let rec runCall = (
             )
           }
         })
-      | ReadWithSpeculativeInput(_)
-      | DurableDeliveryAfterCommit(_)
-      | DeprecatedReadWithSpeculativeInput =>
+      | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
         onError(~inputKey=arg.cacheKey, ~exn)
         Promise.resolve()
       }

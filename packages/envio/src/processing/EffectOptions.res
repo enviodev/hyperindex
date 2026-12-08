@@ -1,5 +1,5 @@
 // Reads the mode-specific options a user passed to `createEffect` into the
-// effect's mode, refusing a wrong option with a message that names the option,
+// effect's mode, validating a delivery's options before refusing the mode, refusing a wrong option with a message that names the option,
 // what is wrong and what to write instead. The options come from TypeScript,
 // so every field is checked as an unknown value.
 
@@ -219,11 +219,11 @@ let parseOrThrow = (~name, raw: dict<unknown>): Internal.effectMode =>
     let _ = raw->requireOrThrow(~name, ~mode, "crossChain")
     let timeout = raw->requireOrThrow(~name, ~mode, "timeout")
     let _ = raw->requireOrThrow(~name, ~mode, "retry")
-    let (backoff, giveUpAfter) = raw->retryOrThrow(~name, ~mode)
-    let giveUpAfterMs = switch giveUpAfter {
-    | Some(never) if never === "never"->(Utils.magic: string => unknown) => None
+    let (_, giveUpAfter) = raw->retryOrThrow(~name, ~mode)
+    switch giveUpAfter {
+    | Some(never) if never === "never"->(Utils.magic: string => unknown) => ()
     | Some(duration) if duration->isObject =>
-      Some(durationMsOrThrow(~name, ~path="retry.giveUpAfter", duration))
+      let _ = durationMsOrThrow(~name, ~path="retry.giveUpAfter", duration)
     | giveUpAfter =>
       fail(
         ~name,
@@ -233,11 +233,11 @@ let parseOrThrow = (~name, raw: dict<unknown>): Internal.effectMode =>
           )}`,
       )
     }
-    DurableDeliveryAfterCommit({
-      timeoutMs: durationMsOrThrow(~name, ~path="timeout", timeout),
-      backoff,
-      giveUpAfterMs,
-    })
+    let _ = durationMsOrThrow(~name, ~path="timeout", timeout)
+    fail(
+      ~name,
+      `mode "${mode}" is not supported yet in this version of envio. The options are valid; the mode works after an upgrade to a version that supports it.`,
+    )
   | Some(mode) =>
     fail(
       ~name,
