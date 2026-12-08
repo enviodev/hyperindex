@@ -152,6 +152,9 @@ function copyRecursive(src: string, dest: string): void {
  * Copies publish-worthy files from envioDir into outDir.
  */
 export function copyPublishFiles(envioDir: string, outDir: string): void {
+  // A rebuild into the same directory must not keep files a later build
+  // stopped shipping.
+  fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
   for (const file of PUBLISH_FILES) {
     const src = path.join(envioDir, file);
