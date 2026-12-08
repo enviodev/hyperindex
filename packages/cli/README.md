@@ -71,7 +71,7 @@ A few apps built with them, from the showcase:
 
 **Developer experience**
 - Auto-generate an indexer directly from a smart contract address or ABI, no manual setup required
-- Write handlers in TypeScript, and plain JavaScript handler files load too
+- Write handlers in TypeScript
 - Full local development environment with Docker
 - GraphQL API generated automatically from your schema
 - Wildcard topic indexing: index by event signatures across any contract, not just specified addresses
@@ -106,7 +106,7 @@ From there, three files define your indexer:
 
 - `config.yaml`: networks, contracts, events, and indexing behaviour
 - `schema.graphql`: the shape of your indexed data
-- `src/handlers`: your handler logic in TypeScript or JavaScript
+- `src/handlers`: your handler logic in TypeScript
 
 [Full getting started guide →](https://docs.envio.dev/docs/HyperIndex/getting-started)
 

@@ -470,3 +470,32 @@ describe("TypeScript project config", () => {
     );
   });
 });
+
+describe("envio init --directory", () => {
+  it("refuses an existing folder that isn't empty and leaves its files as they were", async () => {
+    const projectDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "envio-init-existing-")));
+    const packageJson = '{"name":"my-existing-project"}';
+    fs.writeFileSync(path.join(projectDir, "package.json"), packageJson);
+
+    const result = await runEnvio(
+      ["init", "template", "-t", "greeter", "-l", "typescript", "-d", projectDir, "--api-token", "test-token"],
+      undefined,
+      os.tmpdir()
+    );
+    const files = fs.readdirSync(projectDir);
+    const packageJsonAfter = fs.readFileSync(path.join(projectDir, "package.json"), "utf8");
+    fs.rmSync(projectDir, { recursive: true, force: true });
+
+    expect({
+      exitCode: result.exitCode,
+      error: `${result.stdout}${result.stderr}`.match(/The folder [^\x1b\n]*/)?.[0],
+      files,
+      packageJsonAfter,
+    }).toEqual({
+      exitCode: 1,
+      error: `The folder ${JSON.stringify(projectDir)} already exists and isn't empty. Pick a new folder or empty this one.`,
+      files: ["package.json"],
+      packageJsonAfter: packageJson,
+    });
+  });
+});

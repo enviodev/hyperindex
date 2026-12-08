@@ -93,10 +93,9 @@ fn is_valid_identifier(s: &str) -> bool {
     true
 }
 
-// Check if all names in the config file are valid.
-pub(crate) fn validate_names_are_identifiers(
+fn validate_names_are_not_reserved(
     names_from_config: &[String],
-    part_of_config: String,
+    part_of_config: &str,
 ) -> anyhow::Result<()> {
     let detected_reserved_words = check_reserved_words(names_from_config);
     if !detected_reserved_words.is_empty() {
@@ -112,6 +111,15 @@ pub(crate) fn validate_names_are_identifiers(
                 .join(", "),
         ));
     }
+    Ok(())
+}
+
+// Check if all names in the config file are valid.
+pub(crate) fn validate_names_are_identifiers(
+    names_from_config: &[String],
+    part_of_config: String,
+) -> anyhow::Result<()> {
+    validate_names_are_not_reserved(names_from_config, &part_of_config)?;
 
     let mut invalid_names = Vec::new();
     for name in names_from_config {
@@ -304,7 +312,6 @@ pub(crate) fn validate_svm_discriminator(s: &str) -> anyhow::Result<()> {
 /// Every name a config.yaml gives an Svm program, instruction or arg becomes a
 /// property of the generated types, so they are held to one rule. Account
 /// slots carry their own grammar, read where the config is deserialized.
-/// Unlike EVM and Fuel names, they are not checked against `RESERVED_NAMES`.
 fn validate_svm_name(name: &str, what: &str) -> anyhow::Result<()> {
     if is_valid_identifier(name) {
         return Ok(());
@@ -418,6 +425,10 @@ pub(crate) fn validate_deserialized_svm_config_yaml(
     let mut all_program_names: Vec<String> = Vec::new();
 
     for program in &svm_config.programs {
+        // Program and instruction names key generated objects, so a prototype
+        // property would be looked up instead of what was stored. Arg, field
+        // and variant names are not keys.
+        validate_names_are_not_reserved(std::slice::from_ref(&program.name), "program")?;
         validate_svm_name(&program.name, "a program name")?;
         // A per-chain mapping has one address per chain, so the chain key is
         // what tells the user which entry to go fix.
@@ -454,7 +465,8 @@ pub(crate) fn validate_deserialized_svm_config_yaml(
 
         let mut instruction_names = std::collections::HashSet::new();
         for instr in &program.instructions {
-            validate_svm_name(&instr.name, "an instruction name")
+            validate_names_are_not_reserved(std::slice::from_ref(&instr.name), "instruction")
+                .and_then(|()| validate_svm_name(&instr.name, "an instruction name"))
                 .with_context(|| format!("Program '{}'", program.name))?;
             if !instruction_names.insert(instr.name.clone()) {
                 return Err(anyhow!(

@@ -1532,6 +1532,25 @@ programs:
       "Program 'Program': an instruction name must be an identifier: letters, digits and underscores only, not starting with a digit, got 'transfer!'",
     ),
     (
+      "rejects a program name that is a reserved word",
+      prefix ++ `
+        - name: constructor
+          program_id: metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s
+          instructions: []
+`,
+      "The config contains reserved words for program names: \"constructor\". They are used for the generated code and must be valid identifiers, containing only alphanumeric characters and underscores.",
+    ),
+    (
+      "rejects an instruction name that is a reserved word",
+      prefix ++ `
+        - name: Program
+          program_id: metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s
+          instructions:
+            - {name: toString, discriminator: "0x0f"}
+`,
+      "Program 'Program': The config contains reserved words for instruction names: \"toString\". They are used for the generated code and must be valid identifiers, containing only alphanumeric characters and underscores.",
+    ),
+    (
       "rejects `defined`, which has no registry to resolve against",
       instruction(`
               accounts: []

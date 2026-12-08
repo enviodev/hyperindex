@@ -1,4 +1,3 @@
-use crate::constants::project_paths::DEFAULT_PROJECT_ROOT_PATH;
 use alloy_json_abi::Event as AlloyEvent;
 use colored::Colorize;
 use inquire::validator::CustomTypeValidator;
@@ -37,22 +36,28 @@ pub(crate) fn is_valid_foldername_inquire_validator(
     }
 }
 
-pub(crate) fn is_directory_new(directory: &str) -> bool {
-    !(fs::metadata(directory).is_ok() && directory != DEFAULT_PROJECT_ROOT_PATH)
+/// `init` writes the project's files over whatever the folder holds, so it
+/// takes only a folder that doesn't exist yet or is empty.
+pub(crate) fn check_directory_is_new(directory: &str) -> Result<(), String> {
+    let is_new = match fs::read_dir(directory) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(_) => !std::path::Path::new(directory).exists(),
+    };
+    if is_new {
+        Ok(())
+    } else {
+        Err(format!(
+            "The folder {directory:?} already exists and isn't empty. Pick a new folder or empty \
+             this one."
+        ))
+    }
 }
 
 pub(crate) fn is_directory_new_validator(directory: &str) -> Result<Validation, CustomUserError> {
-    if !is_directory_new(directory) {
-        Ok(Validation::Invalid(
-            format!(
-                "Directory '{}' already exists. Please use a new directory.",
-                directory
-            )
-            .into(),
-        ))
-    } else {
-        Ok(Validation::Valid)
-    }
+    Ok(match check_directory_is_new(directory) {
+        Ok(()) => Validation::Valid,
+        Err(message) => Validation::Invalid(message.into()),
+    })
 }
 
 #[derive(Clone)]

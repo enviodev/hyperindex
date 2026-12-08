@@ -67,7 +67,7 @@ pub(crate) async fn run_init_args(
 
     let parsed_project_paths = ParsedProjectPaths::try_from(init_config.clone())
         .context("Failed parsing paths from interactive input")?;
-    // The cli errors if the folder exists, the user must provide a new folder to proceed which we create below
+    // The folder is new or empty (`check_directory_is_new`); create it if it is missing.
     std::fs::create_dir_all(&parsed_project_paths.project_root)?;
 
     match &init_config.ecosystem {
