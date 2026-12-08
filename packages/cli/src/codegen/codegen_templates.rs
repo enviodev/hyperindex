@@ -1,51 +1,24 @@
-use std::{
-    collections::BTreeSet,
-    fmt::{Display, Write},
-    vec,
-};
-
 use crate::{
     config_parsing::{
         chain_helpers::Network,
-        entity_parsing::{Entity, Field, GraphQLEnum, IndexField},
-        event_parsing::abi_to_rescript_type,
-        field_types,
-        human_config::{HumanConfig, StartBlock},
-        system_config::{
-            self, Abi, ChainIdMode, Ecosystem, EventKind, FuelEventKind, SelectedField,
-            SystemConfig,
-        },
+        entity_parsing::{Entity, Field, GraphQLEnum},
+        event_parsing::abi_to_type_ident,
+        system_config::{self, Ecosystem, SelectedField, SystemConfig},
     },
     constants::{
         project_paths::{ENVIO_ENV_DTS_FILE, ENVIO_TYPES_FILE},
         reserved_keywords::{ENVIO_TYPE_EXPORTS, GENERATED_GLOBAL_TYPE_REFERENCES},
     },
     project_paths::ParsedProjectPaths,
-    type_schema::{RecordField, TypeExpr, TypeIdent},
+    type_schema::TypeIdent,
     utils::text::{Capitalize, CapitalizedOptions, CaseOptions},
 };
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 use convert_case::{Case, Casing};
-
-use crate::config_parsing::abi_compat::EventParam;
-use serde::Serialize;
-
-fn indent(code: &str) -> String {
-    code.lines()
-        .map(|line| {
-            if line.is_empty() {
-                String::new()
-            } else {
-                format!("  {}", line)
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
 
 // ============== Template Types ==============
 
-#[derive(Serialize, Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Clone)]
 pub(crate) struct GraphQlEnumTypeTemplate {
     pub name: CapitalizedOptions,
     pub params: Vec<CapitalizedOptions>,
@@ -69,147 +42,32 @@ impl GraphQlEnumTypeTemplate {
     }
 }
 
-fn generate_enums_code(gql_enums: &[GraphQlEnumTypeTemplate]) -> String {
-    let mut code = String::new();
-
-    for gql_enum in gql_enums {
-        writeln!(code, "module {} = {{", gql_enum.name.capitalized).unwrap();
-        writeln!(code, "  type t =").unwrap();
-        for param in &gql_enum.params {
-            writeln!(
-                code,
-                "    | @as(\"{}\") {}",
-                param.original, param.capitalized
-            )
-            .unwrap();
-        }
-        writeln!(code, "}}").unwrap();
-    }
-
-    code
-}
-
-/// An entity's `id` rescript type and whether it is the default `string`.
-/// Foreign keys and id-keyed operations adopt this type; `ID!`/`String!` keep
-/// `string`, `Int!` is `int`, `BigInt!` is `bigint`, `Bytes!` follows
-/// `bytes_type`.
-fn entity_id_type(entity: &EntityRecordTypeTemplate) -> (bool, String) {
-    entity
-        .params
-        .iter()
-        .find(|param| param.field_name.uncapitalized == "id")
-        .map(|param| match &param.field_type {
-            TypeIdent::ID | TypeIdent::String => (true, "string".to_string()),
-            other => (false, other.to_string()),
-        })
-        .unwrap_or((true, "string".to_string()))
-}
-
-fn generate_entities_code(entities: &[EntityRecordTypeTemplate]) -> String {
-    let mut code = String::new();
-
-    // The default id type. `ID!`/`String!` ids and the foreign keys that
-    // reference them render as this alias; numeric ids render as int/bigint.
-    writeln!(code, "type id = string").unwrap();
-
-    for entity in entities {
-        let (_, id_type) = entity_id_type(entity);
-
-        writeln!(code).unwrap();
-        writeln!(code, "module {} = {{", entity.name.capitalized).unwrap();
-        writeln!(code, "  type id = {}", id_type).unwrap();
-        writeln!(code, "  type t = {}", entity.type_code).unwrap();
-        writeln!(code).unwrap();
-        writeln!(
-            code,
-            "  type getWhereFilter = {}",
-            entity.get_where_filter_code
-        )
-        .unwrap();
-        // The shapes the chain-agnostic test-indexer operations exchange.
-        // Outside a handler there is no chain in context, so a per-chain
-        // entity's row and filter carry the chain id; a cross-chain entity's
-        // are the entity's own.
-        writeln!(code).unwrap();
-        if entity.cross_chain {
-            writeln!(code, "  type testIndexerRow = t").unwrap();
-            writeln!(code, "  type testIndexerGetWhereFilter = getWhereFilter").unwrap();
-        } else {
-            writeln!(code, "  type testIndexerRow = {{...t, chainId: int}}").unwrap();
-            writeln!(
-                code,
-                "  type testIndexerGetWhereFilter = {{...getWhereFilter, @as(\"chainId\") \
-                 chainId?: Envio.whereOperator<int>}}"
-            )
-            .unwrap();
-        }
-        writeln!(code, "}}").unwrap();
-    }
-
-    if !entities.is_empty() {
-        writeln!(code).unwrap();
-        // Carries every type the name-keyed test-indexer accessor
-        // (getTestIndexerEntityOperations) needs, so its operations are typed
-        // with that entity's real id scalar and filter rather than a free
-        // variable.
-        writeln!(code, "type rec name<'entity, 'id, 'getWhereFilter> =").unwrap();
-        for entity in entities {
-            writeln!(
-                code,
-                "  | @as(\"{0}\") {0}: name<{0}.testIndexerRow, {0}.id, \
-                 {0}.testIndexerGetWhereFilter>",
-                entity.name.capitalized
-            )
-            .unwrap();
-        }
-    }
-
-    code
-}
-
-#[derive(Serialize, Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Clone)]
 pub(crate) struct EntityParamTypeTemplate {
     pub field_name: CapitalizedOptions,
-    #[serde(rename = "res_type")]
     pub field_type: TypeIdent,
     pub is_entity_field: bool,
-    pub is_indexed_field: bool,
-    ///Used to determine if you can run a where
-    ///query on this field.
-    pub is_queryable_field: bool,
     /// Whether this field is derived from another entity (not stored in DB).
     pub is_derived_field: bool,
 }
 
 impl EntityParamTypeTemplate {
-    fn from_entity_field(field: &Field, entity: &Entity, config: &SystemConfig) -> Result<Self> {
+    fn from_entity_field(field: &Field, config: &SystemConfig) -> Result<Self> {
         let field_type: TypeIdent = field
             .field_type
-            .to_rescript_type(&config.schema)
+            .to_type_ident(&config.schema)
             .context("Failed getting rescript type")?;
-
-        let schema = &config.schema;
-
-        let is_entity_field = field.field_type.is_entity_field(schema)?;
-        let is_indexed_field = field.is_indexed_field(entity);
-        let is_derived_lookup_field = field.is_derived_lookup_field(entity, schema);
-        let is_derived_field = field.field_type.is_derived_from();
-
-        //Both of these cases have indexes on them and should exist
-        let is_queryable_field = is_indexed_field || is_derived_lookup_field;
 
         Ok(EntityParamTypeTemplate {
             field_name: field.name.to_capitalized_options(),
             field_type,
-            is_entity_field,
-            is_indexed_field,
-            is_queryable_field,
-            is_derived_field,
+            is_entity_field: field.field_type.is_entity_field(&config.schema)?,
+            is_derived_field: field.field_type.is_derived_from(),
         })
     }
 }
 
-#[derive(Serialize, Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Clone)]
 pub(crate) struct DerivedFieldTemplate {
     pub field_name: String,
     pub derived_from_entity: String,
@@ -217,29 +75,9 @@ pub(crate) struct DerivedFieldTemplate {
     pub description: Option<String>,
 }
 
-#[derive(Serialize, Debug, PartialEq, Clone)]
-pub(crate) struct CompositeIndexFieldTemplate {
-    pub field_name: String,
-    pub direction: String,
-}
-
-impl CompositeIndexFieldTemplate {
-    fn from_index_field(index_field: &IndexField) -> Self {
-        Self {
-            field_name: index_field.column.field_name().to_string(),
-            direction: index_field.direction.as_pascal_str().to_string(),
-        }
-    }
-}
-
-#[derive(Serialize, Debug, PartialEq, Clone)]
+#[derive(Debug, PartialEq, Clone)]
 pub(crate) struct EntityRecordTypeTemplate {
     pub name: CapitalizedOptions,
-    pub type_code: String,
-    pub get_where_filter_code: String,
-    pub postgres_fields: Vec<field_types::Field>,
-    pub composite_indexes: Vec<Vec<CompositeIndexFieldTemplate>>,
-    pub derived_fields: Vec<DerivedFieldTemplate>,
     pub params: Vec<EntityParamTypeTemplate>,
     // False when the entity's rows belong to a single chain, so the
     // indexer-level (chain-agnostic) test APIs have to take a chain id.
@@ -248,587 +86,28 @@ pub(crate) struct EntityRecordTypeTemplate {
 
 impl EntityRecordTypeTemplate {
     fn from_config_entity(entity: &Entity, config: &SystemConfig) -> Result<Self> {
-        // Collect all field templates
         let params: Vec<EntityParamTypeTemplate> = entity
             .get_fields()
             .iter()
-            .map(|field| EntityParamTypeTemplate::from_entity_field(field, entity, config))
+            .map(|field| EntityParamTypeTemplate::from_entity_field(field, config))
             .collect::<Result<_>>()
             .context(format!(
                 "Failed templating entity fields of entity: {}",
                 entity.name
             ))?;
 
-        // Build record fields for type/schema generation
-        let record_fields: Vec<RecordField> = entity
-            .get_fields()
-            .iter()
-            .filter(|f| !f.field_type.is_derived_from())
-            .map(|field| {
-                let is_entity = field.field_type.is_entity_field(&config.schema)?;
-                let field_name = if is_entity {
-                    format!("{}_id", field.name.uncapitalize())
-                } else {
-                    field.name.uncapitalize()
-                };
-                let res_type = field.field_type.to_rescript_type(&config.schema)?;
-                Ok(RecordField::new(field_name, res_type))
-            })
-            .collect::<Result<_>>()
-            .context(format!(
-                "Failed building record fields for entity: {}",
-                entity.name
-            ))?;
-
-        let type_code = TypeExpr::Record(record_fields).to_string();
-
-        let postgres_fields = entity
-            .get_fields()
-            .iter()
-            .map(|gql_field| gql_field.get_postgres_field(&config.schema, entity))
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .collect();
-
-        let derived_fields = entity
-            .get_fields()
-            .iter()
-            .filter_map(|gql_field| gql_field.get_derived_from_field())
-            .collect();
-
-        let composite_indexes = entity
-            .get_composite_indexes()
-            .into_iter()
-            .map(|fields| {
-                fields
-                    .iter()
-                    .map(CompositeIndexFieldTemplate::from_index_field)
-                    .collect()
-            })
-            .collect();
-
-        // Generate getWhereFilter type code for ReScript (all non-derived fields)
-        // Non-indexed fields will throw a user-friendly error at runtime
-        // Entity fields use original name (e.g. "owner") with @as("owner_id") to avoid
-        // name collision with entity record type t which uses "owner_id" as field name
-        let get_where_filter_fields: Vec<String> = params
-            .iter()
-            .filter(|p| !p.is_derived_field)
-            .map(|p| {
-                let field_name = RecordField::to_valid_rescript_name(&p.field_name.uncapitalized);
-                let as_name = if p.is_entity_field {
-                    format!("{}_id", p.field_name.original)
-                } else {
-                    p.field_name.original.clone()
-                };
-                format!(
-                    "@as(\"{}\") {}?: Envio.whereOperator<{}>",
-                    as_name, field_name, p.field_type
-                )
-            })
-            .collect();
-        let get_where_filter_code = format!("{{{}}}", get_where_filter_fields.join(", "));
-
         Ok(EntityRecordTypeTemplate {
             name: entity.name.to_capitalized_options(),
-            postgres_fields,
-            type_code,
-            get_where_filter_code,
-            derived_fields,
-            composite_indexes,
             params,
             cross_chain: entity.is_cross_chain(config.default_chain_scope),
         })
     }
 }
 
-#[derive(Debug, PartialEq, Clone)]
-pub(crate) struct EventMod {
-    pub event_name: String,
-    pub data_type: String,
-    pub event_filter_type: String,
-    pub custom_field_selection: Option<system_config::FieldSelection>,
-    pub all_ecosystem_fields: Option<FieldSelection>,
-    pub params_constructor_type: String,
-    pub contract_name: CapitalizedOptions,
-}
-
-impl Display for EventMod {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.to_string_internal())
-    }
-}
-
-impl EventMod {
-    fn to_string_internal(&self) -> String {
-        let event_name = &self.event_name;
-        let data_type = &self.data_type;
-        let where_params_type = &self.event_filter_type;
-
-        // The `where` option in ReScript is *always* a callback. The callback
-        // receives the chain id and registered addresses and returns either a
-        // `whereCondition` (filter to apply) or a boolean (`KeepAll` / `SkipAll`)
-        // for per-invocation short-circuiting. OR semantics across multiple
-        // filter shapes are expressed inside `params` itself via
-        // `SingleOrMultiple` — there's no top-level `Multiple` constructor.
-        //
-        // The `block` sibling carries the per-event startBlock override
-        // (`block.number._gte` → overrides contract `start_block`). Only
-        // `_gte` is valid; `_lte` / `_every` are rejected at registration
-        // time and aren't part of the generated type.
-        //
-        // - Events with no indexed params (Fuel, or EVM events without indexed
-        //   fields) get the `Internal.noOnEventWhere` stub so the option field
-        //   exists but cannot be populated.
-        // - TypeScript additionally accepts the static object form (just the
-        //   `whereCondition` directly) — see `OnEventWhere<P>` in
-        //   `packages/envio/index.d.ts`. The runtime parser handles both shapes.
-        let where_type_code = match self.event_filter_type.as_str() {
-            "{}" => "type onEventWhere = Internal.noOnEventWhere".to_string(),
-            _ => format!(
-                "type onEventWhereBlockNumber = {{_gte?: int}}\ntype onEventWhereBlock = \
-                 {{number?: onEventWhereBlockNumber}}\ntype onEventWhereFilter = {{params?: \
-                 SingleOrMultiple.t<whereParams>, block?: onEventWhereBlock}}\ntype \
-                 onEventWhereChainContract = {{/** Addresses of the {contract_capitalized} \
-                 contract on this chain. */ addresses: array<Address.t>}}\ntype onEventWhereChain \
-                 = {{/** The unique identifier of the blockchain network where this event \
-                 occurred. */ id: chainId, \\\"{contract_capitalized}\": \
-                 onEventWhereChainContract}}\ntype onEventWhereArgs = {{chain: \
-                 onEventWhereChain}}\n@unboxed type onEventWhereResult = \
-                 Filter(onEventWhereFilter) | @as(false) SkipAll | @as(true) KeepAll\ntype \
-                 onEventWhere = onEventWhereArgs => onEventWhereResult",
-                contract_capitalized = self.contract_name.capitalized,
-            ),
-        };
-
-        // ReScript block/transaction types only include selected fields
-        // (unselected fields appear only in TypeScript, as FieldNotSelected)
-        let (block_type, transaction_type) =
-            match (&self.custom_field_selection, &self.all_ecosystem_fields) {
-                (Some(ref custom_fs), Some(ref all_fields)) => {
-                    let selected = FieldSelection::new(FieldSelectionOptions {
-                        transaction_fields: custom_fs.transaction_fields.clone(),
-                        block_fields: custom_fs.block_fields.clone(),
-                    });
-                    (
-                        ProjectTemplate::generate_rescript_all_fields_record(
-                            &selected.block_fields,
-                            &all_fields.block_fields,
-                            "block_fields",
-                            Some(event_name),
-                            "    ",
-                        ),
-                        ProjectTemplate::generate_rescript_all_fields_record(
-                            &selected.transaction_fields,
-                            &all_fields.transaction_fields,
-                            "transaction_fields",
-                            Some(event_name),
-                            "    ",
-                        ),
-                    )
-                }
-                (Some(ref custom_fs), None) => {
-                    let selected = FieldSelection::new(FieldSelectionOptions {
-                        transaction_fields: custom_fs.transaction_fields.clone(),
-                        block_fields: custom_fs.block_fields.clone(),
-                    });
-                    (selected.block_type, selected.transaction_type)
-                }
-                _ => ("Block.t".to_string(), "Transaction.t".to_string()),
-            };
-
-        let params_constructor_type = &self.params_constructor_type;
-
-        format!(
-            r#"
-let name = "{event_name}"
-let contractName = contractName
-type params = {data_type}
-/** Event params with all fields optional. Missing fields use default values. */
-type paramsConstructor = {params_constructor_type}
-type block = {block_type}
-type transaction = {transaction_type}
-
-type event = {{
-  /** The name of the contract that emitted this event. */
-  contractName: string,
-  /** The name of the event. */
-  eventName: string,
-  /** The parameters or arguments associated with this event. */
-  params: params,
-  /** The unique identifier of the blockchain network where this event occurred. */
-  chainId: chainId,
-  /** The address of the contract that emitted this event. */
-  srcAddress: Address.t,
-  /** The index of this event's log within the block. */
-  logIndex: int,
-  /** The transaction that triggered this event. Configurable in `config.yaml` via the `field_selection` option. */
-  transaction: transaction,
-  /** The block in which this event was recorded. Configurable in `config.yaml` via the `field_selection` option. */
-  block: block,
-}}
-
-type whereParams = {where_params_type}
-
-{where_type_code}"#
-        )
-    }
-}
-
-#[derive(Serialize, Debug, PartialEq, Clone)]
-pub(crate) struct EventTemplate {
-    pub name: String,
-    pub module_code: String,
-}
-
-impl EventTemplate {
-    const EVENT_FILTER_TYPE_STUB: &'static str = "{}";
-
-    pub(crate) fn generate_event_filter_type(params: &[EventParam]) -> String {
-        let field_rows = params
-            .iter()
-            .filter(|param| param.indexed)
-            .map(|param| {
-                // ReScript forbids inline records inside generic type arguments
-                // (`SingleOrMultiple.t<{...}>`), so we intentionally render
-                // struct filters as positional tuples here. Indexed structs are
-                // delivered as a keccak256 hash at runtime anyway, so losing the
-                // component names has no runtime impact.
-                format!(
-                    "@as(\"{}\") {}?: SingleOrMultiple.t<{}>",
-                    param.name,
-                    RecordField::to_valid_rescript_name(&param.name),
-                    crate::config_parsing::event_parsing::abi_to_rescript_type_positional(
-                        &param.kind
-                    )
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-
-        format!("{{{field_rows}}}")
-    }
-
-    pub(crate) fn from_fuel_supply_event(
-        config_event: &system_config::Event,
-        all_ecosystem_fields: Option<FieldSelection>,
-        contract_name: &CapitalizedOptions,
-    ) -> Self {
-        let event_name = config_event.name.capitalize();
-        let event_mod = EventMod {
-            event_name: event_name.clone(),
-            data_type: "Internal.fuelSupplyParams".to_string(),
-            event_filter_type: Self::EVENT_FILTER_TYPE_STUB.to_string(),
-            custom_field_selection: config_event.field_selection.clone(),
-            all_ecosystem_fields: all_ecosystem_fields.clone(),
-            params_constructor_type: "Internal.fuelSupplyParams".to_string(),
-            contract_name: contract_name.clone(),
-        };
-        EventTemplate {
-            name: event_name,
-            module_code: event_mod.to_string(),
-        }
-    }
-
-    pub(crate) fn from_fuel_transfer_event(
-        config_event: &system_config::Event,
-        all_ecosystem_fields: Option<FieldSelection>,
-        contract_name: &CapitalizedOptions,
-    ) -> Self {
-        let event_name = config_event.name.capitalize();
-        let event_mod = EventMod {
-            event_name: event_name.clone(),
-            data_type: "Internal.fuelTransferParams".to_string(),
-            event_filter_type: Self::EVENT_FILTER_TYPE_STUB.to_string(),
-            custom_field_selection: config_event.field_selection.clone(),
-            all_ecosystem_fields: all_ecosystem_fields.clone(),
-            params_constructor_type: "Internal.fuelTransferParams".to_string(),
-            contract_name: contract_name.clone(),
-        };
-        EventTemplate {
-            name: event_name,
-            module_code: event_mod.to_string(),
-        }
-    }
-
-    pub(crate) fn from_config_event(
-        config_event: &system_config::Event,
-        all_ecosystem_fields: Option<FieldSelection>,
-        contract_name: &CapitalizedOptions,
-    ) -> Result<Self> {
-        let event_name = config_event.name.capitalize();
-        match &config_event.kind {
-            EventKind::Params(params) => {
-                // Solidity structs render as ReScript JS object types
-                // (`{"funder": Address.t, ...}`) via `TypeIdent::Record`, which
-                // IS inlinable inside a nominal record. The top-level `type
-                // params` stays a nominal record so that handler code can do
-                // `event.params.funder` on top-level fields; nested structs
-                // fall back to JS-object field access (`event.params.foo["bar"]`).
-                let data_type_expr = if params.is_empty() {
-                    TypeExpr::Identifier(TypeIdent::Unit)
-                } else {
-                    TypeExpr::Record(
-                        params
-                            .iter()
-                            .map(|p| {
-                                RecordField::new(p.name.to_string(), abi_to_rescript_type(&p.kind))
-                            })
-                            .collect(),
-                    )
-                };
-
-                // Generate params_constructor_type (all fields optional).
-                // ReScript forbids inline record types in optional record fields
-                // (`field?: {...}`), so we render struct params as positional
-                // tuples here. Users constructing simulate inputs via the
-                // constructor therefore provide `(a, b, c)` for structs; the
-                // full named-record shape is still exposed on `params` / `event.params`.
-                let params_constructor_type = if params.is_empty() {
-                    "unit".to_string()
-                } else {
-                    let fields = params
-                        .iter()
-                        .map(|p| {
-                            let field = RecordField::new(
-                                p.name.to_string(),
-                                crate::config_parsing::event_parsing::abi_to_rescript_type_positional(&p.kind),
-                            );
-                            let as_prefix = field
-                                .as_name
-                                .as_ref()
-                                .map_or("".to_string(), |s| format!("@as(\"{s}\") "));
-                            format!("{}{}?: {}", as_prefix, field.name, field.type_ident)
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    format!("{{{}}}", fields)
-                };
-
-                let event_mod = EventMod {
-                    event_name: event_name.clone(),
-                    data_type: data_type_expr.to_string(),
-
-                    event_filter_type: Self::generate_event_filter_type(params),
-                    custom_field_selection: config_event.field_selection.clone(),
-                    all_ecosystem_fields: all_ecosystem_fields.clone(),
-                    params_constructor_type,
-                    contract_name: contract_name.clone(),
-                };
-
-                Ok(EventTemplate {
-                    name: event_name,
-                    module_code: event_mod.to_string(),
-                })
-            }
-            EventKind::Fuel(fuel_event_kind) => {
-                let fuel_event_kind = fuel_event_kind.clone();
-                match &fuel_event_kind {
-                    FuelEventKind::LogData(type_indent) => {
-                        let data_type_str = type_indent.to_string();
-                        let event_mod = EventMod {
-                            event_name: event_name.clone(),
-                            data_type: data_type_str.clone(),
-                            event_filter_type: Self::EVENT_FILTER_TYPE_STUB.to_string(),
-                            custom_field_selection: config_event.field_selection.clone(),
-                            all_ecosystem_fields: all_ecosystem_fields.clone(),
-                            params_constructor_type: data_type_str,
-                            contract_name: contract_name.clone(),
-                        };
-
-                        Ok(EventTemplate {
-                            name: event_name,
-                            module_code: event_mod.to_string(),
-                        })
-                    }
-                    FuelEventKind::Mint | FuelEventKind::Burn => Ok(Self::from_fuel_supply_event(
-                        config_event,
-                        all_ecosystem_fields,
-                        contract_name,
-                    )),
-                    FuelEventKind::Call | FuelEventKind::Transfer => {
-                        Ok(Self::from_fuel_transfer_event(
-                            config_event,
-                            all_ecosystem_fields,
-                            contract_name,
-                        ))
-                    }
-                }
-            }
-            EventKind::Svm(_) => Err(anyhow!("ReScript is not supported for SVM indexers")),
-        }
-    }
-}
-
-#[derive(Debug, Serialize, PartialEq, Clone)]
-pub(crate) struct ContractTemplate {
-    pub name: CapitalizedOptions,
-    pub codegen_events: Vec<EventTemplate>,
-    pub module_code: String,
-    pub handler: Option<String>,
-}
-
-impl ContractTemplate {
-    fn from_config_contract(
-        contract: &system_config::Contract,
-        all_ecosystem_fields: Option<&FieldSelection>,
-    ) -> Result<Self> {
-        let name = contract.name.to_capitalized_options();
-        let handler = contract.handler_path.clone();
-        let codegen_events = contract
-            .events
-            .iter()
-            .map(|event| {
-                EventTemplate::from_config_event(event, all_ecosystem_fields.cloned(), &name)
-            })
-            .collect::<Result<_>>()?;
-
-        let module_code = match &contract.abi {
-            // EVM: abi and event sighashes are already in internal.config.json
-            Abi::Evm(_) => String::new(),
-            Abi::Fuel(abi) => abi
-                .to_type_decl_multi()
-                .context(format!(
-                    "Failed getting types from the '{}' contract ABI",
-                    contract.name
-                ))?
-                .to_string(),
-            // Solana programs ship no ABI artifact today.
-            Abi::Svm(_) => String::new(),
-        };
-
-        Ok(ContractTemplate {
-            name,
-            handler,
-            codegen_events,
-            module_code,
-        })
-    }
-}
-
-#[derive(Serialize, Debug, PartialEq, Clone)]
-pub(crate) struct PerNetworkContractEventTemplate {
-    pub name: String,
-}
-
-impl PerNetworkContractEventTemplate {
-    fn new(event_name: String) -> Self {
-        PerNetworkContractEventTemplate {
-            name: event_name.capitalize(),
-        }
-    }
-}
-
-#[derive(Debug, Serialize, PartialEq, Clone)]
-pub(crate) struct PerNetworkContractTemplate {
-    name: CapitalizedOptions,
-    addresses: Vec<EthAddress>,
-    events: Vec<PerNetworkContractEventTemplate>,
-    start_block: Option<u64>,
-}
-
-impl PerNetworkContractTemplate {
-    fn from_config_network_contract(
-        network_contract: &system_config::ChainContract,
-        config: &SystemConfig,
-    ) -> anyhow::Result<Self> {
-        let contract = network_contract
-            .get_contract(config)
-            .context("Failed getting contract")?;
-
-        let events = contract
-            .events
-            .iter()
-            .map(|event| PerNetworkContractEventTemplate::new(event.name.clone()))
-            .collect();
-
-        Ok(PerNetworkContractTemplate {
-            name: network_contract.name.to_capitalized_options(),
-            addresses: network_contract.addresses.clone(),
-            events,
-            start_block: network_contract.start_block,
-        })
-    }
-}
-
-type EthAddress = String;
-
-#[derive(Debug, Serialize, PartialEq, Clone, Default)]
-struct NetworkTemplate {
-    pub id: u64,
-    max_reorg_depth: Option<u32>,
-    block_lag: Option<u32>,
-    start_block: StartBlock,
-    end_block: Option<u64>,
-}
-
-impl NetworkTemplate {
-    fn from_config_network(network: &system_config::Chain) -> Self {
-        NetworkTemplate {
-            id: network.id,
-            max_reorg_depth: network.max_reorg_depth,
-            block_lag: network.block_lag,
-            start_block: network.start_block,
-            end_block: network.end_block,
-        }
-    }
-}
-
-#[derive(Debug, Serialize, PartialEq, Clone)]
-pub(crate) struct NetworkConfigTemplate {
-    network_config: NetworkTemplate,
-    codegen_contracts: Vec<PerNetworkContractTemplate>,
-}
-
-impl NetworkConfigTemplate {
-    fn from_config_network(network: &system_config::Chain, config: &SystemConfig) -> Result<Self> {
-        let network_config = NetworkTemplate::from_config_network(network);
-        let codegen_contracts: Vec<PerNetworkContractTemplate> = config
-            .get_contracts()
-            .iter()
-            .map(|contract| {
-                // Check if this contract is defined on the current network
-                let network_contract = network.contracts.iter().find(|nc| nc.name == contract.name);
-
-                match network_contract {
-                    Some(nc) => {
-                        // Contract is defined on this network, use its addresses
-                        PerNetworkContractTemplate::from_config_network_contract(nc, config)
-                    }
-                    None => {
-                        // Contract is not defined on this network, create with empty addresses
-                        let events = contract
-                            .events
-                            .iter()
-                            .map(|event| PerNetworkContractEventTemplate::new(event.name.clone()))
-                            .collect();
-
-                        Ok(PerNetworkContractTemplate {
-                            name: contract.name.to_capitalized_options(),
-                            addresses: vec![],
-                            events,
-                            start_block: None,
-                        })
-                    }
-                }
-            })
-            .collect::<Result<_>>()
-            .context("Failed mapping network contracts")?;
-
-        Ok(NetworkConfigTemplate {
-            network_config,
-            codegen_contracts,
-        })
-    }
-}
-
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FieldSelection {
     transaction_fields: Vec<SelectedFieldTemplate>,
     block_fields: Vec<SelectedFieldTemplate>,
-    transaction_type: String,
-    block_type: String,
 }
 
 struct FieldSelectionOptions {
@@ -866,49 +145,17 @@ impl FieldSelection {
         options: FieldSelectionOptions,
         default_block_fields: Vec<SelectedField>,
     ) -> Self {
-        let mut block_field_templates = vec![];
-        let mut all_block_fields = vec![];
-        let all_fields: Vec<_> = default_block_fields
-            .into_iter()
-            .chain(options.block_fields)
-            .collect();
-        for field in all_fields {
-            let res_name = RecordField::to_valid_rescript_name(&field.name);
-            let name: CaseOptions = field.name.into();
-
-            block_field_templates.push(SelectedFieldTemplate {
-                name: name.clone(),
-                res_name,
-                ts_type: field.data_type.to_ts_type_string(),
-                res_type: field.data_type.to_string(),
-            });
-
-            let record_field = RecordField::new(name.camel, field.data_type);
-            all_block_fields.push(record_field.clone());
-        }
-
-        let mut transaction_field_templates = vec![];
-        let mut all_transaction_fields = vec![];
-        for field in options.transaction_fields.into_iter() {
-            let res_name = RecordField::to_valid_rescript_name(&field.name);
-            let name: CaseOptions = field.name.into();
-
-            transaction_field_templates.push(SelectedFieldTemplate {
-                name: name.clone(),
-                res_name,
-                ts_type: field.data_type.to_ts_type_string(),
-                res_type: field.data_type.to_string(),
-            });
-
-            let record_field = RecordField::new(name.camel, field.data_type);
-            all_transaction_fields.push(record_field);
-        }
-
         Self {
-            transaction_fields: transaction_field_templates,
-            block_fields: block_field_templates,
-            transaction_type: TypeExpr::Record(all_transaction_fields).to_string(),
-            block_type: TypeExpr::Record(all_block_fields).to_string(),
+            transaction_fields: options
+                .transaction_fields
+                .into_iter()
+                .map(SelectedFieldTemplate::new)
+                .collect(),
+            block_fields: default_block_fields
+                .into_iter()
+                .chain(options.block_fields)
+                .map(SelectedFieldTemplate::new)
+                .collect(),
         }
     }
 
@@ -920,28 +167,28 @@ impl FieldSelection {
     }
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct SelectedFieldTemplate {
     name: CaseOptions,
-    res_name: String,
-    res_type: String,
     ts_type: String,
 }
 
+impl SelectedFieldTemplate {
+    fn new(field: SelectedField) -> Self {
+        Self {
+            ts_type: field.data_type.to_ts_type_string(),
+            name: field.name.into(),
+        }
+    }
+}
+
 pub(crate) struct ProjectTemplate {
-    /// Read by chain-config unit tests in this module; the codegen itself
-    /// doesn't use it.
-    #[cfg_attr(not(test), allow(dead_code))]
-    chain_configs: Vec<NetworkConfigTemplate>,
-    is_rescript: bool,
-    indexer_code: Option<String>,
     envio_types_dts: String,
 }
 
 /// Write `contents` to `path` only when it differs from what's on disk.
-/// Saves an mtime bump on every codegen run when nothing has changed —
-/// downstream watchers (rescript-legacy, tsc --watch) won't see spurious
-/// invalidations.
+/// Saves an mtime bump on every codegen run when nothing has changed, so
+/// downstream watchers (tsc --watch) won't see spurious invalidations.
 fn write_if_changed(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
     if let Ok(existing) = std::fs::read_to_string(path) {
         if existing == contents {
@@ -956,12 +203,6 @@ impl ProjectTemplate {
     /// augmentation binding this config's chains/contracts/entities/enums).
     pub(crate) fn indexer_types_dts(&self) -> &str {
         &self.envio_types_dts
-    }
-
-    /// The generated `Indexer.res` contents (the project's ReScript surface).
-    /// `None` for SVM, which has no ReScript surface.
-    pub(crate) fn indexer_code(&self) -> Option<&str> {
-        self.indexer_code.as_deref()
     }
 
     pub(crate) fn generate_templates(&self, project_paths: &ParsedProjectPaths) -> Result<()> {
@@ -1000,53 +241,7 @@ impl ProjectTemplate {
         write_if_changed(&project_paths.envio_env_dts(), &envio_env)
             .with_context(|| format!("Failed writing {ENVIO_ENV_DTS_FILE} to project root"))?;
 
-        // 4. `src/Indexer.res` — bridges ReScript handlers to the runtime.
-        if let (true, Some(indexer_code)) = (self.is_rescript, &self.indexer_code) {
-            let src_dir = project_paths.project_root.join("src");
-            std::fs::create_dir_all(&src_dir).context("Failed to create user src directory")?;
-            write_if_changed(&src_dir.join("Indexer.res"), &format!("{}\n", indexer_code))
-                .context("Failed writing Indexer.res to user src directory")?;
-        }
-
         Ok(())
-    }
-
-    /// Generate a ReScript record type with all fields. Selected fields get their actual type,
-    /// unselected fields get `@deprecated("...") fieldName?: unit` (optional so records can omit them).
-    /// `event_name` is `None` for the shared block/transaction types that aren't tied to one event.
-    fn generate_rescript_all_fields_record(
-        selected: &[SelectedFieldTemplate],
-        all_fields: &[SelectedFieldTemplate],
-        field_kind: &str,
-        event_name: Option<&str>,
-        indent: &str,
-    ) -> String {
-        let selected_names: std::collections::HashSet<&str> =
-            selected.iter().map(|f| f.name.camel.as_str()).collect();
-
-        let fields: Vec<String> = all_fields
-            .iter()
-            .map(|f| {
-                if selected_names.contains(f.name.camel.as_str()) {
-                    format!("{}{}: {},", indent, f.res_name, f.res_type)
-                } else {
-                    let event = event_name.unwrap_or("<EventName>");
-                    format!(
-                        "{i}@deprecated(\"Not selected for this event. To enable, add to \
-                             config.yaml:\\nevents:\\n  - event: {event}\\n    \
-                             field_selection:\\n      {kind}:\\n        - \
-                             {field}\")\n{i}{res_name}?: unit,",
-                        i = indent,
-                        event = event,
-                        kind = field_kind,
-                        field = f.name.camel,
-                        res_name = f.res_name,
-                    )
-                }
-            })
-            .collect();
-
-        format!("{{\n{}\n}}", fields.join("\n"))
     }
 
     /// Convert a TypeScript type string for use in envio.d.ts.
@@ -1113,7 +308,7 @@ impl ProjectTemplate {
                     .iter()
                     .map(|p| {
                         let ts_type = Self::to_envio_dts_type(
-                            &abi_to_rescript_type(&p.kind).to_ts_type_string(),
+                            &abi_to_type_ident(&p.kind).to_ts_type_string(),
                         );
                         format!("readonly {}: {}", p.name, ts_type)
                     })
@@ -1172,9 +367,8 @@ readonly srcAddress: Address;
     /// params wrapped in SingleOrMultiple, nested under a `params` key so
     /// future filter dimensions (block, transaction, …) can be added as
     /// siblings. Only EVM events have indexed filters; Fuel events produce
-    /// an empty record. Mirrors `generate_event_filter_type` on the ReScript
-    /// side, which intentionally renders indexed-struct filters as positional
-    /// tuples — at runtime they're delivered as keccak256 topic hashes anyway.
+    /// an empty record. Indexed-struct filters render as positional tuples:
+    /// at runtime they're delivered as keccak256 topic hashes anyway.
     /// An anonymous event is marked `anonymous: true`, which makes `where`
     /// required, and its first indexed param — its topic0 — is required in
     /// every filter.
@@ -1188,7 +382,7 @@ readonly srcAddress: Address;
                     .enumerate()
                     .map(|(position, p)| {
                         let ts_type = Self::to_envio_dts_type(
-                            &crate::config_parsing::event_parsing::abi_to_rescript_type_positional(
+                            &crate::config_parsing::event_parsing::abi_to_type_ident_positional(
                                 &p.kind,
                             )
                             .to_ts_type_string(),
@@ -1218,675 +412,7 @@ readonly srcAddress: Address;
         }
     }
 
-    /// Build `src/Indexer.res` — the ReScript surface for the project's
-    /// config and schema. EVM and Fuel only; SVM projects are TypeScript.
-    fn generate_indexer_code(
-        cfg: &SystemConfig,
-        chain_configs: &[NetworkConfigTemplate],
-        entities: &[EntityRecordTypeTemplate],
-        gql_enums: &[GraphQlEnumTypeTemplate],
-        global_field_selection: &FieldSelection,
-        all_ecosystem_fields: Option<&FieldSelection>,
-    ) -> Result<String> {
-        let codegen_contracts: Vec<ContractTemplate> = cfg
-            .get_contracts()
-            .iter()
-            .map(|cfg_contract| {
-                ContractTemplate::from_config_contract(cfg_contract, all_ecosystem_fields)
-            })
-            .collect::<Result<_>>()
-            .context("Failed generating contract template types")?;
-
-        // The onBlock handler signature mirrors the TypeScript surface in
-        // `packages/envio/index.d.ts` (`EvmOnBlockHandlerArgs`,
-        // `FuelOnBlockHandlerArgs`).
-        let (on_block_handler_type, chain_id_cases) = match &cfg.human_config {
-            HumanConfig::Evm(hcfg) => (
-                "Envio.evmOnBlockArgs<handlerContext> => promise<unit>",
-                hcfg.chains
-                    .iter()
-                    .map(|chain| chain.id.to_string())
-                    .collect::<Vec<_>>(),
-            ),
-            HumanConfig::Fuel(hcfg) => (
-                "Envio.fuelOnBlockArgs<handlerContext> => promise<unit>",
-                hcfg.chains
-                    .iter()
-                    .map(|chain| chain.id.to_string())
-                    .collect::<Vec<_>>(),
-            ),
-            HumanConfig::Svm(_) => {
-                return Err(anyhow!("ReScript is not supported for SVM indexers"))
-            }
-        };
-
-        // ReScript integer polyvariants (`#137`) are int32-bound, so a config
-        // with a wider id falls back to the opaque runtime representation.
-        // TypeScript keeps its numeric literal union either way.
-        let chain_id_type = match cfg.chain_id_mode {
-            ChainIdMode::Int64 => "type chainId = ChainId.t".to_string(),
-            ChainIdMode::Int32 => format!(
-                "type chainId = [{}]",
-                chain_id_cases
-                    .iter()
-                    .map(|chain_id_case| format!("#{}", chain_id_case))
-                    .collect::<Vec<_>>()
-                    .join(" | "),
-            ),
-        };
-
-        // Generate indexer types and value
-        let indexer_contract_type = r#"/** Contract configuration with name and ABI. */
-type indexerContract = {
-  /** The contract name. */
-  name: string,
-  /** The contract ABI. */
-  abi: unknown,
-  /** The contract addresses. */
-  addresses: array<Address.t>,
-}"#;
-
-        // Collect all unique contract names across chains
-        let mut all_contract_names = BTreeSet::new();
-        for chain_config in chain_configs {
-            for contract in &chain_config.codegen_contracts {
-                all_contract_names.insert(contract.name.original.clone());
-            }
-        }
-
-        // Generate contract fields - use quoted names to avoid ReScript naming issues
-        let contract_fields = if all_contract_names.is_empty() {
-            String::new()
-        } else {
-            all_contract_names
-                .iter()
-                .map(|contract_name| format!("\n  \\\"{}\": indexerContract,", contract_name))
-                .collect::<Vec<String>>()
-                .join("")
-        };
-
-        // Generate indexer chain type with contract fields
-        let indexer_chain_type = format!(
-            r#"/** Per-chain configuration for the indexer. */
-type indexerChain = {{
-  /** The chain ID. */
-  id: chainId,
-  /** The chain name. */
-  name: string,
-  /** The block number to start indexing from. */
-  startBlock: int,
-  /** The block number to stop indexing at (if specified). */
-  endBlock: option<int>,
-  /** Whether all chains have entered real-time indexing mode (caught up to head, or reached their configured endBlock for finite-range indexers). */
-  isRealtime: bool,{contract_fields}
-}}"#
-        );
-
-        // Generate indexerChains type with fields for each chain
-        let indexer_chains_fields = chain_configs
-            .iter()
-            .map(|chain| {
-                let id = chain.network_config.id;
-                let id_field = format!("  \\\"{}\": indexerChain,", id);
-                // Add name-based field only for known networks
-                if let Ok(network) = Network::from_network_id(id) {
-                    let name = network.to_string().to_case(Case::Camel);
-                    format!("{}\n  {}: indexerChain,", id_field, name)
-                } else {
-                    id_field
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        let indexer_chains_type = format!(
-            r#"/** Strongly-typed record of chain configurations keyed by chain ID. */
-type indexerChains = {{
-{}
-}}"#,
-            indexer_chains_fields
-        );
-
-        // Mirrors the TS typings in `packages/envio/index.d.ts` and the
-        // ecosystem-specific key set in `Main.getGlobalIndexer`.
-        let indexer_type = format!(
-            r#"/** Metadata and configuration for the indexer. */
-type indexer = {{
-  /** The name of the indexer from config.yaml. */
-  name: string,
-  /** The description of the indexer from config.yaml. */
-  description: option<string>,
-  /** Array of all chain IDs this indexer operates on. */
-  chainIds: array<chainId>,
-  /** Per-chain configuration keyed by chain ID. */
-  chains: indexerChains,
-  /** Register an event handler. */
-  onEvent: 'event 'paramsConstructor 'where. (
-    onEventOptions<eventIdentity<'event, 'paramsConstructor, 'where>, 'where>,
-    Internal.genericHandler<Internal.genericHandlerArgs<'event, handlerContext>>,
-  ) => unit,
-  /** Register a contract register handler for dynamic contract indexing. */
-  contractRegister: 'event 'paramsConstructor 'where. (
-    onEventOptions<eventIdentity<'event, 'paramsConstructor, 'where>, 'where>,
-    Internal.genericContractRegister<Internal.genericContractRegisterArgs<'event, contractRegisterContext>>,
-  ) => unit,
-  /** Register a Block Handler. Evaluates `where` once per configured chain at registration time. */
-  onBlock: (
-    Envio.onBlockOptions<indexerChain>,
-    {on_block_handler_type},
-  ) => unit,
-}}"#
-        );
-
-        // Generate getChainById function. `chainId` is only a polyvariant in
-        // Int32 mode, so the Int64 form looks the key up on the chains record
-        // (whose fields are already the decimal ids) instead of matching.
-        let get_chain_by_id = match cfg.chain_id_mode {
-            ChainIdMode::Int64 => r#"/** Get chain configuration by chain ID. */
-let getChainById = (indexer: indexer, chainId: chainId): indexerChain => {
-switch indexer.chains
-->(Utils.magic: indexerChains => dict<indexerChain>)
-->Dict.get(chainId->ChainId.toString) {
-| Some(chain) => chain
-| None => JsError.throwWithMessage("Chain " ++ chainId->ChainId.toString ++ " is not configured.")
-}
-}"#
-            .to_string(),
-            ChainIdMode::Int32 => {
-                let get_chain_by_id_cases = chain_configs
-                    .iter()
-                    .map(|chain| {
-                        format!(
-                            "  | #{} => indexer.chains.\\\"{}\"",
-                            chain.network_config.id, chain.network_config.id
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-
-                format!(
-                    r#"/** Get chain configuration by chain ID with exhaustive pattern matching. */
-let getChainById = (indexer: indexer, chainId: chainId): indexerChain => {{
-switch chainId {{
-{}
-}}
-}}"#,
-                    get_chain_by_id_cases
-                )
-            }
-        };
-
-        // Generate Enums and Entities modules
-        let enums_module_code = indent(&generate_enums_code(gql_enums));
-        let entities_module_code = indent(&generate_entities_code(entities));
-
-        // Generate handlerContext types. String ids use the plain
-        // `handlerEntityOperations`; numeric ids use the custom-id variant.
-        let has_custom_id_entity = entities.iter().any(|entity| !entity_id_type(entity).0);
-        let handler_context_entity_fields = entities
-            .iter()
-            .map(|entity| {
-                let name = &entity.name.capitalized;
-                if entity_id_type(entity).0 {
-                    format!(
-                        "  \\\"{name}\": handlerEntityOperations<Entities.{name}.t, \
-                         Entities.{name}.getWhereFilter>,",
-                    )
-                } else {
-                    format!(
-                        "  \\\"{name}\": handlerEntityOperationsWithCustomId<Entities.{name}.t, \
-                         Entities.{name}.id, Entities.{name}.getWhereFilter>,",
-                    )
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        let custom_id_handler_ops_code = if has_custom_id_entity {
-            r#"
-
-type handlerEntityOperationsWithCustomId<'entity, 'id, 'getWhereFilter> = {
-  get: 'id => promise<option<'entity>>,
-  getOrThrow: ('id, ~message: string=?) => promise<'entity>,
-  getWhere: 'getWhereFilter => promise<array<'entity>>,
-  getOrCreate: 'entity => promise<'entity>,
-  set: 'entity => unit,
-  deleteUnsafe: 'id => unit,
-}"#
-        } else {
-            ""
-        };
-
-        let handler_context_code = format!(
-            r#"type handlerEntityOperations<'entity, 'getWhereFilter> = {{
-  get: string => promise<option<'entity>>,
-  getOrThrow: (string, ~message: string=?) => promise<'entity>,
-  getWhere: 'getWhereFilter => promise<array<'entity>>,
-  getOrCreate: 'entity => promise<'entity>,
-  set: 'entity => unit,
-  deleteUnsafe: string => unit,
-}}{custom_id_handler_ops_code}
-
-/** The chain the event being handled belongs to. */
-type handlerChain = {{
-  /** The unique identifier of the blockchain network where this event occurred. */
-  id: chainId,
-  /** Whether all chains have entered real-time indexing mode (caught up to head, or reached their configured endBlock for finite-range indexers). */
-  isRealtime: bool,
-}}
-
-type handlerContext = {{
-  log: Envio.logger,
-  effect: 'input 'output. (Envio.effect<'input, 'output>, 'input) => promise<'output>,
-  isPreload: bool,
-  chain: handlerChain,
-{handler_context_entity_fields}
-}}"#,
-        );
-
-        // Generate contract modules with event sub-modules
-        let contract_modules_code = codegen_contracts
-            .iter()
-            .map(|contract| {
-                let events_code = contract
-                    .codegen_events
-                    .iter()
-                    .map(|event| {
-                        let indented = event
-                            .module_code
-                            .lines()
-                            .map(|l| {
-                                if l.is_empty() {
-                                    l.to_string()
-                                } else {
-                                    format!("    {l}")
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        format!("  module {} = {{\n{}\n  }}", event.name, indented)
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
-
-                // Generate per-contract eventIdentity GADT inside the contract module
-                let event_identity = if contract.codegen_events.is_empty() {
-                    String::new()
-                } else {
-                    let gadt_constructors = contract
-                        .codegen_events
-                        .iter()
-                        .map(|event| {
-                            format!(
-                                "    | @as(\"{event_name}\") {event_name}: \
-                                 eventIdentity<{event_name}.event, \
-                                 {event_name}.paramsConstructor, {event_name}.onEventWhere>",
-                                event_name = event.name,
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    format!(
-                        "\n\n  type rec eventIdentity<'event, 'paramsConstructor, 'where> =\n{}",
-                        gadt_constructors,
-                    )
-                };
-
-                let module_header = if contract.module_code.is_empty() {
-                    format!("let contractName = \"{}\"", contract.name.capitalized)
-                } else {
-                    format!(
-                        "{}\nlet contractName = \"{}\"",
-                        contract.module_code, contract.name.capitalized
-                    )
-                };
-                format!(
-                    "module {} = {{\n{}\n\n{}{}\n}}",
-                    contract.name.capitalized, module_header, events_code, event_identity,
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n");
-
-        // Generate GADT event identifier types for type-safe simulate items.
-        // For configs without any contract events (e.g. SVM-only or empty-contract
-        // configs) we still emit an abstract `eventIdentity` type so the unconditional
-        // `type indexer` definition below — which references it in onEvent /
-        // contractRegister fields — type-checks. Such configs simply have no
-        // constructors to pass in.
-        let contracts_with_events: Vec<_> = codegen_contracts
-            .iter()
-            .filter(|c| !c.codegen_events.is_empty())
-            .collect();
-
-        let simulate_types_code = if contracts_with_events.is_empty() {
-            "type eventIdentity<'event, 'paramsConstructor, 'where>".to_string()
-        } else {
-            let top_constructors = contracts_with_events
-                .iter()
-                .map(|c| {
-                    let name = &c.name.capitalized;
-                    format!("  | {name}({name}.eventIdentity<'event, 'paramsConstructor, 'where>)")
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-
-            let (
-                params_optional,
-                params_field_type,
-                simulate_item_type,
-                block_constructor_type,
-                transaction_constructor_type,
-            ) = match cfg.get_ecosystem() {
-                Ecosystem::Fuel => (
-                    "",
-                    "JSON.t",
-                    "Envio.fuelSimulateItem",
-                    "Envio.fuelBlockInput",
-                    "Envio.fuelTransactionInput",
-                ),
-                _ => (
-                    "?",
-                    "option<JSON.t>",
-                    "Envio.evmSimulateItem",
-                    "Internal.evmBlockInput",
-                    "Internal.evmTransactionInput",
-                ),
-            };
-
-            format!(
-                "@tag(\"contract\")\ntype eventIdentity<'event, 'paramsConstructor, 'where> \
-                 =\n{top_constructors}\n\n@tag(\"kind\")\ntype simulateItemConstructor<'event, \
-                 'paramsConstructor, 'where> =\n\x20 | OnEvent({{\n\x20     event: \
-                 eventIdentity<'event, 'paramsConstructor, 'where>,\n\x20     \
-                 params{params_optional}: 'paramsConstructor,\n\x20     block?: \
-                 {block_constructor_type},\n\x20     transaction?: \
-                 {transaction_constructor_type},\n\x20   }})\n\nlet makeSimulateItem = (\n\x20 \
-                 constructor: simulateItemConstructor<'event, 'paramsConstructor, 'where>,\n): \
-                 {simulate_item_type} => {{\n\x20 let fields = constructor->(\n\x20   Utils.magic: \
-                 simulateItemConstructor<'event, 'paramsConstructor, 'where> => {{\n\x20     \
-                 \"event\": {{\"_0\": string, \"contract\": string}},\n\x20     \"params\": \
-                 {params_field_type},\n\x20     \"block\": \
-                 option<{block_constructor_type}>,\n\x20     \"transaction\": \
-                 option<{transaction_constructor_type}>,\n\x20   }}\n\x20 )\n\x20 {{\n\x20   event: \
-                 fields[\"event\"][\"_0\"],\n\x20   contract: \
-                 fields[\"event\"][\"contract\"],\n\x20   params: \
-                 {params_optional}fields[\"params\"],\n\x20   block: ?fields[\"block\"],\n\x20   \
-                 transaction: ?fields[\"transaction\"],\n\x20 }}\n}}"
-            )
-        };
-
-        // Generate contractRegisterContext type with chain.ContractName.add() pattern
-        let contract_register_chain_fields: String = codegen_contracts
-            .iter()
-            .map(|c| format!("  \\\"{}\": contractRegisterContract,", c.name.capitalized))
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        // Block and Transaction module types with deprecated fields for unselected
-        let block_module_type = if let Some(all_fs) = all_ecosystem_fields {
-            Self::generate_rescript_all_fields_record(
-                &global_field_selection.block_fields,
-                &all_fs.block_fields,
-                "block_fields",
-                None,
-                "    ",
-            )
-        } else {
-            global_field_selection.block_type.clone()
-        };
-
-        let transaction_module_type = if let Some(all_fs) = all_ecosystem_fields {
-            Self::generate_rescript_all_fields_record(
-                &global_field_selection.transaction_fields,
-                &all_fs.transaction_fields,
-                "transaction_fields",
-                None,
-                "    ",
-            )
-        } else {
-            global_field_selection.transaction_type.clone()
-        };
-
-        // Combine all parts into indexer_code — includes everything from the template
-        let indexer_code = format!(
-            r#"/**
- * This file is generated by HyperIndex codegen from config.yaml and schema.graphql.
- * Do not edit manually.
- * If your project's types look out of date, run `envio codegen`
- * (or your package manager's `codegen` script, e.g. `pnpm codegen`).
- */
-
-module Transaction = {{
-  type t = {transaction_module_type}
-}}
-
-module Block = {{
-  type t = {block_module_type}
-}}
-
-module SingleOrMultiple: {{
-  type t<'a>
-  let normalizeOrThrow: (t<'a>, ~nestedArrayDepth: int=?) => array<'a>
-  let single: 'a => t<'a>
-  let multiple: array<'a> => t<'a>
-}} = {{
-  type t<'a> = JSON.t
-
-  external single: 'a => t<'a> = "%identity"
-  external multiple: array<'a> => t<'a> = "%identity"
-  external castMultiple: t<'a> => array<'a> = "%identity"
-  external castSingle: t<'a> => 'a = "%identity"
-
-  let rec isMultiple = (t: t<'a>, ~nestedArrayDepth): bool =>
-    if !Array.isArray(t) {{
-      false
-    }} else {{
-      let arr = t->(Utils.magic: t<'a> => array<t<'a>>)
-      if nestedArrayDepth == 0 {{
-        true
-      }} else if arr->Array.length == 0 {{
-        JsError.throwWithMessage(
-          "The given empty array could be interpreted as a flat array (value) or nested array. Since it's ambiguous, please pass in a nested empty array if the intention is to provide an empty array as a value",
-        )
-      }} else {{
-        arr->Utils.Array.firstUnsafe->isMultiple(~nestedArrayDepth=nestedArrayDepth - 1)
-      }}
-    }}
-
-  let normalizeOrThrow = (t: t<'a>, ~nestedArrayDepth=0): array<'a> => {{
-    if t->isMultiple(~nestedArrayDepth) {{
-      t->castMultiple
-    }} else {{
-      [t->castSingle]
-    }}
-  }}
-}}
-
-/** Options for onEvent / contractRegister. */
-type onEventOptions<'eventIdentity, 'where> = {{
-  event: 'eventIdentity,
-  wildcard?: bool,
-  where?: 'where,
-}}
-
-module Enums = {{
-{enums_module_code}
-}}
-
-module Entities = {{
-{entities_module_code}
-}}
-
-{chain_id_type}
-
-{handler_context_code}
-
-type contractRegisterContract = {{ add: Address.t => unit }}
-
-type contractRegisterChain = {{
-  id: chainId,
-{contract_register_chain_fields}
-}}
-
-type contractRegisterContext = {{
-  log: Envio.logger,
-  chain: contractRegisterChain,
-}}
-
-{contract_modules_code}
-
-{indexer_contract_type}
-
-{indexer_chain_type}
-
-{indexer_chains_type}
-
-{simulate_types_code}
-
-{indexer_type}
-
-{get_chain_by_id}"#
-        );
-
-        // Generate testIndexer types and createTestIndexer
-        let chain_config_type = match cfg.get_ecosystem() {
-            Ecosystem::Evm => "TestIndexer.evmChainConfig",
-            Ecosystem::Fuel => "TestIndexer.fuelChainConfig",
-            Ecosystem::Svm => "TestIndexer.chainConfig",
-        };
-        let test_indexer_chains_fields = chain_configs
-            .iter()
-            .map(|chain| {
-                let id = chain.network_config.id;
-                format!("  \\\"{}\"?: {},", id, chain_config_type)
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        // Generate entity ops fields for the testIndexer type. String ids use
-        // the plain type; numeric ids use the custom-id variant.
-        // The string-id form stays the default so entities with a plain `ID!`
-        // keep an id-argument-free shape. The custom-id form is always emitted
-        // because `getTestIndexerEntityOperations` returns it for every entity,
-        // resolving the id through the name GADT.
-        let test_indexer_entity_ops_type = r#"/** Entity operations for direct access outside handlers. */
-type testIndexerEntityOperations<'entity, 'getWhereFilter> = {
-  /** Get an entity by ID. */
-  get: string => promise<option<'entity>>,
-  /** Get all entities. */
-  getAll: unit => promise<array<'entity>>,
-  /** Get the entities matching a filter. */
-  getWhere: 'getWhereFilter => promise<array<'entity>>,
-  /** Get an entity by ID or throw if not found. */
-  getOrThrow: (string, ~message: string=?) => promise<'entity>,
-  /** Set (create or update) an entity. */
-  set: 'entity => unit,
-}
-
-type testIndexerEntityOperationsWithCustomId<'entity, 'id, 'getWhereFilter> = {
-  /** Get an entity by ID. */
-  get: 'id => promise<option<'entity>>,
-  /** Get all entities. */
-  getAll: unit => promise<array<'entity>>,
-  /** Get the entities matching a filter. */
-  getWhere: 'getWhereFilter => promise<array<'entity>>,
-  /** Get an entity by ID or throw if not found. */
-  getOrThrow: ('id, ~message: string=?) => promise<'entity>,
-  /** Set (create or update) an entity. */
-  set: 'entity => unit,
-}"#;
-
-        // A per-chain entity's rows are only identified by (id, chain id), and
-        // these operations run outside any handler — so they exchange the
-        // entity plus its chain id rather than the entity alone.
-        let test_indexer_entity_fields = entities
-            .iter()
-            .map(|entity| {
-                let name = &entity.name.capitalized;
-                let row = format!("Entities.{name}.testIndexerRow");
-                let filter = format!("Entities.{name}.testIndexerGetWhereFilter");
-                if entity_id_type(entity).0 {
-                    format!("  \\\"{name}\": testIndexerEntityOperations<{row}, {filter}>,")
-                } else {
-                    format!(
-                        "  \\\"{name}\": testIndexerEntityOperationsWithCustomId<{row}, \
-                         Entities.{name}.id, {filter}>,",
-                    )
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        let test_indexer_types = format!(
-            r#"type testIndexerProcessConfigChains = {{
-{}
-}}
-
-type testIndexerProcessConfig = {{
-  chains: testIndexerProcessConfigChains,
-}}
-
-{test_indexer_entity_ops_type}
-
-/** Test indexer type with process method, entity access, and chain info. */
-type testIndexer = {{
-  /** Process blocks for the specified chains and return progress with changes. */
-  process: testIndexerProcessConfig => promise<TestIndexer.processResult>,
-  /** Array of all chain IDs this indexer operates on. */
-  chainIds: array<chainId>,
-  /** Per-chain configuration keyed by chain ID. */
-  chains: indexerChains,
-{}
-}}"#,
-            test_indexer_chains_fields, test_indexer_entity_fields,
-        );
-
-        let mut indexer_code = format!("{}\n\n{}", indexer_code, test_indexer_types);
-
-        // Generate getTestIndexerEntityOperations external binding
-        // The GADT name value compiles to a string at runtime via @as decorators,
-        // so @get_index can use Entities.name directly as a dictionary key
-        if !entities.is_empty() {
-            let get_entity_operations = r#"@get_index external getTestIndexerEntityOperations: (testIndexer, Entities.name<'entity, 'id, 'getWhereFilter>) => testIndexerEntityOperationsWithCustomId<'entity, 'id, 'getWhereFilter> = """#;
-
-            indexer_code = format!("{}\n\n{}", indexer_code, get_entity_operations);
-        }
-
-        let generated_top_level_bindings =
-            r#"@module("envio") external indexer: indexer = "indexer"
-
-@module("envio") external createTestIndexer: unit => testIndexer = "createTestIndexer""#
-                .to_string();
-
-        indexer_code = format!("{}\n\n{}", indexer_code, generated_top_level_bindings);
-
-        Ok(indexer_code)
-    }
-
     pub(crate) fn from_config(cfg: &SystemConfig) -> Result<Self> {
-        // Compute all available fields for the ecosystem (EVM has all block/tx fields,
-        // Fuel has fixed fields). Used for generating deprecated S.never markers.
-        let all_ecosystem_fields = match cfg.get_ecosystem() {
-            Ecosystem::Evm => {
-                let all_evm = system_config::FieldSelection::all_evm();
-                Some(FieldSelection::new(FieldSelectionOptions {
-                    block_fields: all_evm.block_fields,
-                    transaction_fields: all_evm.transaction_fields,
-                }))
-            }
-            Ecosystem::Fuel => {
-                let fuel_fs = system_config::FieldSelection::fuel();
-                Some(FieldSelection::new_without_defaults(
-                    FieldSelectionOptions {
-                        block_fields: fuel_fs.block_fields,
-                        transaction_fields: fuel_fs.transaction_fields,
-                    },
-                ))
-            }
-            Ecosystem::Svm => None,
-        };
-
         let entities: Vec<EntityRecordTypeTemplate> = cfg
             .get_entities()
             .iter()
@@ -1901,12 +427,7 @@ type testIndexer = {{
             .collect::<Result<_>>()
             .context("Failed generating enum template types")?;
 
-        let chain_configs: Vec<NetworkConfigTemplate> = cfg
-            .chains
-            .values()
-            .map(|network| NetworkConfigTemplate::from_config_network(network, cfg))
-            .collect::<Result<_>>()
-            .context("Failed generating chain configs template")?;
+        let chain_ids: Vec<u64> = cfg.chains.values().map(|chain| chain.id).collect();
 
         let global_field_selection = match cfg.get_ecosystem() {
             // SVM blocks expose only {slot, hash, time}; skip the EVM default
@@ -1916,19 +437,6 @@ type testIndexer = {{
                 block_fields: cfg.field_selection.block_fields.clone(),
             }),
             _ => FieldSelection::global_selection(&cfg.field_selection),
-        };
-
-        // ReScript output is EVM/Fuel only; SVM projects are TypeScript.
-        let indexer_code = match cfg.get_ecosystem() {
-            Ecosystem::Svm => None,
-            Ecosystem::Evm | Ecosystem::Fuel => Some(Self::generate_indexer_code(
-                cfg,
-                &chain_configs,
-                &entities,
-                &gql_enums,
-                &global_field_selection,
-                all_ecosystem_fields.as_ref(),
-            )?),
         };
 
         // Helper function to convert kebab-case to camelCase
@@ -1969,15 +477,11 @@ type testIndexer = {{
         {
             // EVM chain table (inlined into Global.config.evm.chains).
             let evm_chains_entries: Vec<String> = if cfg.get_ecosystem() == Ecosystem::Evm {
-                chain_configs
+                chain_ids
                     .iter()
-                    .map(|chain_config| {
-                        let chain_name =
-                            chain_id_to_name(chain_config.network_config.id, &Ecosystem::Evm);
-                        format!(
-                            "\"{}\": {{ id: {} }};",
-                            chain_name, chain_config.network_config.id
-                        )
+                    .map(|&chain_id| {
+                        let chain_name = chain_id_to_name(chain_id, &Ecosystem::Evm);
+                        format!("\"{}\": {{ id: {} }};", chain_name, chain_id)
                     })
                     .collect()
             } else {
@@ -1995,9 +499,9 @@ type testIndexer = {{
                  codegen'\""
                     .to_string()
             } else {
-                chain_configs
+                chain_ids
                     .iter()
-                    .map(|c| c.network_config.id.to_string())
+                    .map(|chain_id| chain_id.to_string())
                     .collect::<Vec<_>>()
                     .join(" | ")
             };
@@ -2066,15 +570,11 @@ type testIndexer = {{
 
             // Fuel chain table (inlined).
             let fuel_chains_entries: Vec<String> = if cfg.get_ecosystem() == Ecosystem::Fuel {
-                chain_configs
+                chain_ids
                     .iter()
-                    .map(|chain_config| {
-                        let chain_name =
-                            chain_id_to_name(chain_config.network_config.id, &Ecosystem::Fuel);
-                        format!(
-                            "\"{}\": {{ id: {} }};",
-                            chain_name, chain_config.network_config.id
-                        )
+                    .map(|&chain_id| {
+                        let chain_name = chain_id_to_name(chain_id, &Ecosystem::Fuel);
+                        format!("\"{}\": {{ id: {} }};", chain_name, chain_id)
                     })
                     .collect()
             } else {
@@ -2090,9 +590,9 @@ type testIndexer = {{
                  'envio codegen'\""
                     .to_string()
             } else {
-                chain_configs
+                chain_ids
                     .iter()
-                    .map(|c| c.network_config.id.to_string())
+                    .map(|chain_id| chain_id.to_string())
                     .collect::<Vec<_>>()
                     .join(" | ")
             };
@@ -2168,15 +668,11 @@ type testIndexer = {{
 
             // SVM chain table (inlined).
             let svm_chains_entries: Vec<String> = if cfg.get_ecosystem() == Ecosystem::Svm {
-                chain_configs
+                chain_ids
                     .iter()
-                    .map(|chain_config| {
-                        let chain_name =
-                            chain_id_to_name(chain_config.network_config.id, &Ecosystem::Svm);
-                        format!(
-                            "\"{}\": {{ id: {} }};",
-                            chain_name, chain_config.network_config.id
-                        )
+                    .map(|&chain_id| {
+                        let chain_name = chain_id_to_name(chain_id, &Ecosystem::Svm);
+                        format!("\"{}\": {{ id: {} }};", chain_name, chain_id)
                     })
                     .collect()
             } else {
@@ -2342,9 +838,6 @@ type testIndexer = {{
             .collect();
 
         Ok(ProjectTemplate {
-            chain_configs,
-            is_rescript: cfg.is_rescript,
-            indexer_code,
             envio_types_dts: Self::wrap_envio_module_augmentation(
                 fuel_types_namespace.as_deref(),
                 &entity_aliases,
@@ -2657,23 +1150,9 @@ fn indent_ts_by_brace_depth(code: &str) -> String {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{
-        config_parsing::system_config::SystemConfig, project_paths::ParsedProjectPaths,
-        utils::text::Capitalize,
-    };
+    use crate::{config_parsing::system_config::SystemConfig, project_paths::ParsedProjectPaths};
     use pretty_assertions::assert_eq;
-    use std::collections::HashMap;
-    use std::vec;
-    use system_config::FieldSelection;
-
-    fn get_per_contract_events_vec_helper(
-        event_names: Vec<&str>,
-    ) -> Vec<PerNetworkContractEventTemplate> {
-        event_names
-            .into_iter()
-            .map(|n| PerNetworkContractEventTemplate::new(n.to_string()))
-            .collect()
-    }
+    use std::collections::{BTreeSet, HashMap};
 
     fn get_test_path_string_helper() -> String {
         format!("{}/test", env!("CARGO_MANIFEST_DIR"))
@@ -2705,218 +1184,10 @@ mod test {
     }
 
     #[test]
-    fn chain_configs_parsed_case_fuel() {
-        let address1 =
-            String::from("0x4a2ce054e3e94155f7092f7365b212f7f45105b74819c623744ebcc5d065c6ac");
-
-        let network1 = NetworkTemplate {
-            id: 0,
-            ..NetworkTemplate::default()
-        };
-
-        let events = get_per_contract_events_vec_helper(vec!["NewGreeting", "ClearGreeting"]);
-        let contract1 = super::PerNetworkContractTemplate {
-            name: String::from("Greeter").to_capitalized_options(),
-            addresses: vec![address1.clone()],
-            events,
-            start_block: None,
-        };
-
-        let chain_config_1 = super::NetworkConfigTemplate {
-            network_config: network1,
-            codegen_contracts: vec![contract1],
-        };
-
-        let expected_chain_configs = vec![chain_config_1];
-
-        let project_template = get_project_template_helper("fuel-config.yaml");
-
-        assert_eq!(
-            expected_chain_configs[0].network_config,
-            project_template.chain_configs[0].network_config
-        );
-        assert_eq!(expected_chain_configs, project_template.chain_configs,);
-    }
-
-    #[test]
-    fn chain_configs_parsed_case_1() {
-        let address1 = String::from("0x2E645469f354BB4F5c8a05B3b30A929361cf77eC");
-
-        let network1 = NetworkTemplate {
-            id: 1,
-            ..NetworkTemplate::default()
-        };
-
-        let events = get_per_contract_events_vec_helper(vec!["NewGravatar", "UpdatedGravatar"]);
-        let contract1 = super::PerNetworkContractTemplate {
-            name: String::from("Contract1").to_capitalized_options(),
-            addresses: vec![address1.clone()],
-            events,
-            start_block: None,
-        };
-
-        let chain_config_1 = super::NetworkConfigTemplate {
-            network_config: network1,
-            codegen_contracts: vec![contract1],
-        };
-
-        let expected_chain_configs = vec![chain_config_1];
-
-        let project_template = get_project_template_helper("config1.yaml");
-
-        assert_eq!(
-            expected_chain_configs[0].network_config,
-            project_template.chain_configs[0].network_config
-        );
-        assert_eq!(expected_chain_configs, project_template.chain_configs);
-    }
-
-    #[tokio::test]
-    async fn chain_configs_parsed_case_2() {
-        let address1 = String::from("0x2E645469f354BB4F5c8a05B3b30A929361cf77eC");
-        // config2.yaml spells it with a wrong checksum, which parsing corrects.
-        let address2 = String::from("0x1E645469f354Bb4F5c8A05b3B30a929361cF77ec");
-
-        let network1 = NetworkTemplate {
-            id: 1,
-            ..NetworkTemplate::default()
-        };
-
-        let network2 = NetworkTemplate {
-            id: 2,
-            ..NetworkTemplate::default()
-        };
-
-        let events = get_per_contract_events_vec_helper(vec!["NewGravatar", "UpdatedGravatar"]);
-        let contract1_on_chain1 = super::PerNetworkContractTemplate {
-            name: String::from("Contract1").to_capitalized_options(),
-            addresses: vec![address1.clone()],
-            events: events.clone(),
-            start_block: None,
-        };
-
-        let contract2_on_chain1 = super::PerNetworkContractTemplate {
-            name: String::from("Contract2").to_capitalized_options(),
-            addresses: vec![],
-            events: events.clone(),
-            start_block: None,
-        };
-
-        let contract1_on_chain2 = super::PerNetworkContractTemplate {
-            name: String::from("Contract1").to_capitalized_options(),
-            addresses: vec![],
-            events: events.clone(),
-            start_block: None,
-        };
-
-        let contract2_on_chain2 = super::PerNetworkContractTemplate {
-            name: String::from("Contract2").to_capitalized_options(),
-            addresses: vec![address2.clone()],
-            events: events.clone(),
-            start_block: None,
-        };
-
-        let chain_config_1 = super::NetworkConfigTemplate {
-            network_config: network1,
-            codegen_contracts: vec![contract1_on_chain1, contract2_on_chain1],
-        };
-        let chain_config_2 = super::NetworkConfigTemplate {
-            network_config: network2,
-            codegen_contracts: vec![contract1_on_chain2, contract2_on_chain2],
-        };
-
-        let expected_chain_configs = vec![chain_config_1, chain_config_2];
-
-        let project_template = get_project_template_helper("config2.yaml");
-
-        assert_eq!(expected_chain_configs, project_template.chain_configs);
-    }
-
-    #[test]
-    fn convert_to_chain_configs_case_3() {
-        let address1 = String::from("0x2E645469f354BB4F5c8a05B3b30A929361cf77eC");
-
-        let network1 = NetworkTemplate {
-            id: 1,
-            ..NetworkTemplate::default()
-        };
-
-        let events = get_per_contract_events_vec_helper(vec!["NewGravatar", "UpdatedGravatar"]);
-
-        let contract1 = super::PerNetworkContractTemplate {
-            name: String::from("Contract1").to_capitalized_options(),
-            addresses: vec![address1.clone()],
-            events,
-            start_block: None,
-        };
-
-        let chain_config_1 = super::NetworkConfigTemplate {
-            network_config: network1,
-            codegen_contracts: vec![contract1],
-        };
-
-        let expected_chain_configs = vec![chain_config_1];
-
-        let project_template = get_project_template_helper("config3.yaml");
-
-        assert_eq!(expected_chain_configs, project_template.chain_configs);
-    }
-
-    #[test]
-    fn convert_to_chain_configs_case_4() {
-        let network1 = NetworkTemplate {
-            id: 1,
-            ..NetworkTemplate::default()
-        };
-
-        let network2 = NetworkTemplate {
-            id: 137,
-            ..NetworkTemplate::default()
-        };
-
-        let chain_config_1 = super::NetworkConfigTemplate {
-            network_config: network1,
-            codegen_contracts: vec![],
-        };
-
-        let chain_config_2 = super::NetworkConfigTemplate {
-            network_config: network2,
-            codegen_contracts: vec![],
-        };
-
-        let expected_chain_configs = vec![chain_config_1, chain_config_2];
-        let project_template = get_project_template_helper("config4.yaml");
-
-        assert_eq!(expected_chain_configs, project_template.chain_configs);
-    }
-
-    #[test]
     #[should_panic]
     fn convert_to_chain_configs_case_5() {
         //Bad chain ID without sync config should panic
         get_project_template_helper("config5.yaml");
-    }
-
-    #[test]
-    fn event_template_with_empty_params() {
-        let event_template = EventTemplate::from_config_event(
-            &system_config::Event {
-                name: "NewGravatar".to_string(),
-                kind: system_config::EventKind::Params(vec![]),
-                sighash: Some(
-                    "0x50f7d27e90d1a5a38aeed4ceced2e8ec1ff185737aca96d15791b470d3f17363"
-                        .to_string(),
-                ),
-                event_signature: String::new(),
-                field_selection: None,
-            },
-            None,
-            &"Gravatar".to_string().to_capitalized_options(),
-        )
-        .unwrap();
-
-        assert_eq!(event_template.name, "NewGravatar");
-        insta::assert_snapshot!(event_template.module_code);
     }
 
     /// Builds the Sablier-style event from issue #538 used by the named-struct
@@ -3018,16 +1289,6 @@ mod test {
     }
 
     #[test]
-    fn event_template_named_struct_rescript_snapshot() {
-        // Snapshots the ReScript module emitted for the Sablier-style event,
-        // exercising lifted `params_*` type aliases for nested + array structs.
-        let event = sablier_named_struct_event();
-        let contract_name = "SablierLockup".to_string().to_capitalized_options();
-        let template = EventTemplate::from_config_event(&event, None, &contract_name).unwrap();
-        insta::assert_snapshot!(template.module_code);
-    }
-
-    #[test]
     fn event_template_named_struct_typescript_snapshot() {
         // Snapshots the TypeScript event type emitted into envio.d.ts. Unlike
         // ReScript, TypeScript inlines record types directly so each named
@@ -3041,39 +1302,6 @@ mod test {
             "Transaction",
         );
         insta::assert_snapshot!(ts);
-    }
-
-    #[test]
-    fn event_template_with_custom_field_selection() {
-        let all_evm = system_config::FieldSelection::all_evm();
-        let all_ecosystem_fields = Some(super::FieldSelection::new(super::FieldSelectionOptions {
-            block_fields: all_evm.block_fields,
-            transaction_fields: all_evm.transaction_fields,
-        }));
-        let event_template = EventTemplate::from_config_event(
-            &system_config::Event {
-                name: "NewGravatar".to_string(),
-                kind: system_config::EventKind::Params(vec![]),
-                sighash: Some(
-                    "0x50f7d27e90d1a5a38aeed4ceced2e8ec1ff185737aca96d15791b470d3f17363"
-                        .to_string(),
-                ),
-                event_signature: String::new(),
-                field_selection: Some(FieldSelection {
-                    block_fields: vec![],
-                    transaction_fields: vec![SelectedField {
-                        name: "from".to_string(),
-                        data_type: TypeIdent::option(TypeIdent::Address),
-                    }],
-                }),
-            },
-            all_ecosystem_fields,
-            &"Gravatar".to_string().to_capitalized_options(),
-        )
-        .unwrap();
-
-        insta::assert_snapshot!(event_template.module_code);
-        assert_eq!(event_template.name, "NewGravatar");
     }
 
     #[test]
@@ -3215,345 +1443,6 @@ mod test {
         // config2.yaml has two contracts - tests comma separation between contracts
         let json = get_internal_config_json_helper("config2.yaml");
         insta::assert_snapshot!(json);
-    }
-
-    #[test]
-    fn indexer_code_generates_correct_types_and_values() {
-        let project_template = get_project_template_helper("config1.yaml");
-        insta::assert_snapshot!(project_template
-            .indexer_code()
-            .expect("rescript indexer code"));
-    }
-
-    #[test]
-    fn indexer_code_multiple_chains() {
-        // config2.yaml has chain IDs 1 (known: ethereum-mainnet) and 2 (unknown)
-        let project_template = get_project_template_helper("config2.yaml");
-        insta::assert_snapshot!(project_template
-            .indexer_code()
-            .expect("rescript indexer code"));
-    }
-
-    #[test]
-    fn indexer_code_lists_chains_in_config_order() {
-        let yaml = r#"
-name: config-order
-chains:
-  - id: 137
-    rpc:
-      url: https://rpc.example.test
-      for: sync
-    start_block: 0
-  - id: 1
-    rpc:
-      url: https://rpc.example.test
-      for: sync
-    start_block: 0
-"#;
-        let config = SystemConfig::parse_yaml(
-            yaml,
-            Some("type Counter { id: ID! }"),
-            &HashMap::new(),
-            &HashMap::new(),
-            false,
-        )
-        .expect("two-chain config should parse");
-        let indexer_code = super::ProjectTemplate::from_config(&config)
-            .expect("project template")
-            .indexer_code
-            .expect("rescript indexer code");
-
-        let chain_id_type = indexer_code
-            .lines()
-            .find(|line| line.starts_with("type chainId ="))
-            .map(str::to_string);
-        let indexer_chain_fields: Vec<&str> = indexer_code
-            .lines()
-            .filter_map(|line| line.trim().strip_suffix("\": indexerChain,"))
-            .filter_map(|line| line.strip_prefix("\\\""))
-            .collect();
-
-        assert_eq!(
-            (chain_id_type, indexer_chain_fields),
-            (
-                Some("type chainId = [#137 | #1]".to_string()),
-                vec!["137", "1"]
-            ),
-        );
-    }
-
-    #[test]
-    fn indexer_code_exposes_numeric_entity_id_types() {
-        // Each entity module exposes its id scalar so handler/test-indexer
-        // operations are keyed by the real type: `ID!` reuses `string`, while
-        // `Int!`/`BigInt!` render as `int`/`bigint`.
-        let yaml = r#"
-name: numeric-ids
-chains:
-  - id: 1
-    rpc:
-      url: https://rpc.example.test
-      for: sync
-    start_block: 0
-    contracts:
-      - name: Token
-        address: "0x0000000000000000000000000000000000000001"
-        events:
-          - event: Transfer()
-"#;
-        let schema = r#"
-type Chain {
-  id: Int!
-}
-type BigThing {
-  id: BigInt!
-}
-type Vault {
-  id: ID!
-  chain: Chain!
-  big: BigThing!
-}
-"#;
-        let config =
-            SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new(), false)
-                .expect("numeric-id config should parse");
-        let indexer_code = super::ProjectTemplate::from_config(&config)
-            .expect("project template")
-            .indexer_code
-            .expect("rescript indexer code");
-
-        let expectations = [
-            // `type id` is emitted before `type t`.
-            "module Chain = {\n    type id = int\n    type t = {id: int}",
-            "module BigThing = {\n    type id = bigint\n    type t = {id: bigint}",
-            // The FK columns adopt the referenced entity's id type.
-            "module Vault = {\n    type id = string\n    type t = {id: id, chain_id: int, big_id: \
-             bigint}",
-            // Numeric ids use the custom-id operation variants...
-            "handlerEntityOperationsWithCustomId<Entities.Chain.t, Entities.Chain.id, \
-             Entities.Chain.getWhereFilter>",
-            "testIndexerEntityOperationsWithCustomId<Entities.BigThing.testIndexerRow, \
-             Entities.BigThing.id, Entities.BigThing.testIndexerGetWhereFilter>",
-            // ...while string ids stay on the plain, id-argument-free variants.
-            "handlerEntityOperations<Entities.Vault.t, Entities.Vault.getWhereFilter>",
-            "testIndexerEntityOperations<Entities.Vault.testIndexerRow, \
-             Entities.Vault.testIndexerGetWhereFilter>",
-        ];
-        for expected in expectations {
-            assert!(
-                indexer_code.contains(expected),
-                "generated indexer code missing:\n{expected}\n\n--- got ---\n{indexer_code}"
-            );
-        }
-    }
-
-    #[test]
-    fn indexer_code_exposes_uint8array_bytes_entity_id_type() {
-        let yaml = r#"
-name: bytes-id
-bytes_type: uint8array
-chains:
-  - id: 1
-    rpc:
-      url: https://rpc.example.test
-      for: sync
-    start_block: 0
-"#;
-        let schema = r#"
-type Token {
-  id: Bytes!
-}
-type Holder {
-  id: ID!
-  token: Token!
-}
-"#;
-        let config =
-            SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new(), false)
-                .expect("bytes-id config should parse");
-        let indexer_code = super::ProjectTemplate::from_config(&config)
-            .expect("project template")
-            .indexer_code
-            .expect("rescript indexer code");
-
-        let expectations = [
-            "module Token = {\n    type id = Uint8Array.t\n    type t = {id: Uint8Array.t}",
-            "module Holder = {\n    type id = string\n    type t = {id: id, token_id: Uint8Array.t}",
-            "handlerEntityOperationsWithCustomId<Entities.Token.t, Entities.Token.id, \
-             Entities.Token.getWhereFilter>",
-        ];
-        for expected in expectations {
-            assert!(
-                indexer_code.contains(expected),
-                "generated indexer code missing:\n{expected}\n\n--- got ---\n{indexer_code}"
-            );
-        }
-    }
-
-    #[test]
-    fn indexer_code_for_hostile_config() {
-        // The names and shapes a generated ReScript module has to survive:
-        // a field named after a ReScript keyword, entity names at Postgres'
-        // 63-character identifier limit, an event name past the length an
-        // enum value can carry, an event param named after a keyword, indexed
-        // tuples nested two deep, a per-event field selection, two overloads
-        // of one event name plus an aliased third, and a contract shared by
-        // two chains.
-        let yaml = r#"
-name: hostile
-field_selection:
-  transaction_fields:
-    - transactionIndex
-    - hash
-chains:
-  - id: 1
-    rpc:
-      url: https://rpc.example.test
-      for: sync
-    start_block: 1
-    contracts:
-      - name: Gravatar
-        address: "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
-        events:
-          - event: "CustomSelection()"
-            field_selection:
-              block_fields:
-                - parentHash
-              transaction_fields:
-                - to
-                - from
-                - hash
-          - event: "TestEventWithLongNameBeyondThePostgresEnumCharacterLimit(address testField)"
-          - event: "TestEventWithReservedKeyword(string module)"
-          - event: "TestEvent(uint256 id, address user, (string name, string email) contactDetails)"
-          - event: "TestEvent()"
-            name: "TestEventWithCustomName"
-          - event: "IndexedNestedStruct((uint256 id, (uint256 id, string name) testStruct) nestedStruct)"
-          - event: "IndexedStructWithArray((uint256[] numArr, string[2] strArr) structWithArray)"
-          - event: "IndexedNestedArray(uint256[2][2] array)"
-      - name: Shared
-        address: "0x0b2F78c5Bf6d9c12EE1225d5f374Aa91204580C3"
-        events:
-          - event: "EmptyEvent()"
-  - id: 137
-    start_block: 1
-    contracts:
-      - name: Shared
-        address: "0x1b2F78c5Bf6d9c12EE1225d5f374Aa91204580C3"
-"#;
-        let schema = r#"
-enum AccountType {
-  USER
-  ADMIN
-}
-
-type EntityWithRestrictedReScriptField {
-  id: ID!
-  type: String!
-}
-
-type EntityWith63LenghtName______________________________________one {
-  id: ID!
-}
-
-type EntityWith63LenghtName______________________________________two {
-  id: ID!
-}
-
-type IntIdEntity {
-  id: Int!
-  value: String!
-}
-
-type BigIntIdEntity {
-  id: BigInt!
-  numericRef: IntIdEntity!
-}
-
-type Account {
-  id: ID!
-  accountType: AccountType!
-  tokens: [Token!]! @derivedFrom(field: "owner")
-}
-
-type Token @index(fields: ["tokenId", "owner"]) {
-  id: ID!
-  tokenId: BigInt! @index
-  owner: Account!
-  bigDecimalWithConfig: BigDecimal! @config(precision: 76, scale: 5)
-}
-"#;
-        let config =
-            SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new(), false)
-                .expect("hostile config should parse");
-        insta::assert_snapshot!(super::ProjectTemplate::from_config(&config)
-            .expect("project template")
-            .indexer_code
-            .expect("rescript indexer code"));
-    }
-
-    #[test]
-    fn indexer_code_widens_test_indexer_ops_for_per_chain_entities() {
-        // Outside a handler there is no chain in context, so the chain-agnostic
-        // test-indexer operations of a per-chain entity exchange the entity
-        // plus its chain id. A @crossChain entity keeps the plain shape.
-        let yaml = r#"
-name: per-chain
-disable_default_cross_chain: true
-chains:
-  - id: 1
-    rpc:
-      url: https://rpc.example.test
-      for: sync
-    start_block: 0
-    contracts:
-      - name: Token
-        address: "0x0000000000000000000000000000000000000001"
-        events:
-          - event: Transfer()
-"#;
-        let schema = r#"
-type Counter {
-  id: ID!
-  count: BigInt!
-}
-type GlobalCounter @crossChain {
-  id: ID!
-  count: BigInt!
-}
-"#;
-        let config =
-            SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new(), false)
-                .expect("per-chain config should parse");
-        let indexer_code = super::ProjectTemplate::from_config(&config)
-            .expect("project template")
-            .indexer_code
-            .expect("rescript indexer code");
-
-        let expectations = [
-            // The per-chain entity's row and filter carry the chain id...
-            "type testIndexerRow = {...t, chainId: int}",
-            "type testIndexerGetWhereFilter = {...getWhereFilter, @as(\"chainId\") chainId?: \
-             Envio.whereOperator<int>}",
-            // ...while the @crossChain one's are the entity's own.
-            "type testIndexerRow = t",
-            "type testIndexerGetWhereFilter = getWhereFilter",
-            "\"Counter\": testIndexerEntityOperations<Entities.Counter.testIndexerRow, \
-             Entities.Counter.testIndexerGetWhereFilter>,",
-            // The name GADT carries all three, so the accessor keyed by it has
-            // no free type variable left.
-            "| @as(\"Counter\") Counter: name<Counter.testIndexerRow, Counter.id, \
-             Counter.testIndexerGetWhereFilter>",
-        ];
-        for expected in expectations {
-            assert!(
-                indexer_code.contains(expected),
-                "generated indexer code missing:\n{expected}\n\n--- got ---\n{indexer_code}"
-            );
-        }
-        // The filter variable is bound by the GADT rather than left free, so
-        // the accessor types getWhere with the entity's real filter.
-        assert!(indexer_code.contains("Entities.name<'entity, 'id, 'getWhereFilter>) =>"));
     }
 
     #[test]
@@ -3743,57 +1632,10 @@ type GlobalCounter @crossChain {
         );
     }
 
-    #[test]
-    fn svm_projects_get_no_rescript_indexer() {
-        use tempdir::TempDir;
-
-        let yaml = r#"
-name: svm-no-rescript
-ecosystem: svm
-chains:
-  - id: solana
-    start_slot: 0
-programs:
-  - name: Swapper
-    program_id: 675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8
-    instructions:
-      - name: swap
-        discriminator: "0x09"
-"#;
-        let schema = r#"
-type Swap {
-  id: ID!
-}
-"#;
-        // `true` puts the project in the shape that would otherwise get an
-        // `Indexer.res`: a `rescript.json` sitting next to `config.yaml`.
-        let config =
-            SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new(), true)
-                .expect("svm config should parse");
-        let project_template =
-            super::ProjectTemplate::from_config(&config).expect("project template");
-
-        let tmp = TempDir::new("envio-codegen-svm-test").expect("create tempdir");
-        let project_root = tmp.path().to_path_buf();
-        project_template
-            .generate_templates(&ParsedProjectPaths {
-                project_root: project_root.clone(),
-                config: project_root.join("config.yaml"),
-                envio_dir: project_root.join(".envio"),
-            })
-            .expect("codegen run");
-
-        assert!(
-            !project_root.join("src/Indexer.res").exists(),
-            "SVM projects must not get a generated Indexer.res",
-        );
-    }
-
-    /// End-to-end: `generate_templates` writes the four expected artifacts
-    /// (`.envio/types.d.ts`, `.envio/.gitignore`, `envio-env.d.ts`, and for
-    /// ReScript projects `src/Indexer.res`) into the project root. Also
-    /// verifies that `.envio/.gitignore` is write-once: a user-modified
-    /// version is preserved across subsequent codegen runs.
+    /// End-to-end: `generate_templates` writes the three expected artifacts
+    /// (`.envio/types.d.ts`, `.envio/.gitignore`, `envio-env.d.ts`) into the
+    /// project root, and nothing under `src/`. Also verifies that `.envio/.gitignore` is
+    /// write-once: a user-modified version is preserved across subsequent codegen runs.
     #[test]
     fn generate_templates_writes_expected_files() {
         use tempdir::TempDir;
@@ -3821,6 +1663,10 @@ type Swap {
         assert!(types_dts.exists(), ".envio/types.d.ts must exist");
         assert!(gitignore.exists(), ".envio/.gitignore must exist");
         assert!(envio_env.exists(), "envio-env.d.ts must exist");
+        assert!(
+            !project_root.join("src").exists(),
+            "codegen must not write into the user's src directory",
+        );
 
         let types_dts_contents = std::fs::read_to_string(&types_dts).expect("read types.d.ts");
         assert!(
@@ -3957,8 +1803,7 @@ type Swap {
     fn global_config_declares_strict_hex_type_only_when_opted_in() {
         let strict_hex_type_lines = |yaml: &str| -> Vec<String> {
             let config =
-                SystemConfig::parse_yaml(yaml, None, &HashMap::new(), &HashMap::new(), false)
-                    .unwrap();
+                SystemConfig::parse_yaml(yaml, None, &HashMap::new(), &HashMap::new()).unwrap();
             super::ProjectTemplate::from_config(&config)
                 .unwrap()
                 .envio_types_dts

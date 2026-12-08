@@ -893,8 +893,6 @@ let makeCacheTable = (~effectName, ~scope) => {
   )
 }
 
-type noOnEventWhere
-
 type checkpointId = bigint
 
 // Assigned to changes loaded from the db, which never become history.

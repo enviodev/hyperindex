@@ -1,15 +1,3 @@
-type evmChainConfig = {
-  startBlock?: int,
-  endBlock?: int,
-  simulate?: array<Envio.evmSimulateItem>,
-}
-
-type fuelChainConfig = {
-  startBlock?: int,
-  endBlock?: int,
-  simulate?: array<Envio.fuelSimulateItem>,
-}
-
 // Internal type used for block range validation and state management
 type chainConfig = {
   startBlock: int,

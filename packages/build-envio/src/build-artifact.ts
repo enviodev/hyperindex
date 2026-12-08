@@ -54,7 +54,6 @@ const PUBLISH_FILES = [
   "evm.schema.json",
   "fuel.schema.json",
   "svm.schema.json",
-  "rescript.json",
   "index.d.ts",
   "index.js",
   "src",
@@ -132,12 +131,17 @@ export function copyLicenses(licensesDir: string, destDir: string): void {
 /**
  * Copies a file or directory recursively from src to dest.
  */
+// ReScript sources: the runtime loads only their compiled `.res.mjs`.
+export const isRescriptSource = (file: string): boolean => /\.resi?$/.test(file);
+
 function copyRecursive(src: string, dest: string): void {
   const stat = fs.statSync(src);
   if (stat.isDirectory()) {
     fs.mkdirSync(dest, { recursive: true });
     for (const entry of fs.readdirSync(src)) {
-      copyRecursive(path.join(src, entry), path.join(dest, entry));
+      if (!isRescriptSource(entry)) {
+        copyRecursive(path.join(src, entry), path.join(dest, entry));
+      }
     }
   } else {
     fs.copyFileSync(src, dest);
@@ -148,6 +152,9 @@ function copyRecursive(src: string, dest: string): void {
  * Copies publish-worthy files from envioDir into outDir.
  */
 export function copyPublishFiles(envioDir: string, outDir: string): void {
+  // A rebuild into the same directory must not keep files a later build
+  // stopped shipping.
+  fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
   for (const file of PUBLISH_FILES) {
     const src = path.join(envioDir, file);

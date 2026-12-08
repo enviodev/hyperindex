@@ -89,7 +89,7 @@ Guided step-by-step for humans and AI agents. Reach for the subcommands below on
 * `-n`, `--name <NAME>` — The name of your project
 * `-l`, `--language <LANGUAGE>` — The language used to write handlers
 
-  Possible values: `typescript`, `rescript`
+  Possible values: `typescript`
 
 * `--package-manager <PACKAGE_MANAGER>` — The package manager used for `install` and post-init build steps (default: pnpm)
 

@@ -2,24 +2,6 @@
 // Should be an entry point after we get rid of the generated project.
 // Don't forget to keep index.d.ts in sync with this file.
 
-// Ecosystem-scoped argument records for `indexer.onBlock` / `indexer.onSlot`
-// handlers. Mirror the TypeScript shapes in `packages/envio/index.d.ts`
-// (`EvmOnBlockHandlerArgs`, `FuelOnBlockHandlerArgs`, `SvmOnSlotHandlerArgs`).
-type evmOnBlockArgs<'context> = {
-  block: {number: int},
-  context: 'context,
-}
-
-type fuelOnBlockArgs<'context> = {
-  block: {height: int},
-  context: 'context,
-}
-
-type svmOnSlotArgs<'context> = {
-  slot: int,
-  context: 'context,
-}
-
 type svmLamports = {
   pre: bigint,
   post: bigint,
@@ -102,22 +84,6 @@ type svmInstruction = {
 type svmOnInstructionArgs<'context> = {
   instruction: svmInstruction,
   context: 'context,
-}
-
-// Internal-only type for the `indexer.onBlock` (and SVM `onSlot`) `where`
-// callback argument. The canonical TypeScript shape lives in
-// `packages/envio/index.d.ts`; the ReScript declaration here is free to
-// diverge.
-type onBlockWhereArgs<'chain> = {chain: 'chain}
-
-// `where` returns a value interpreted at runtime by `Main.res::onBlockHandlerFn`:
-//   - `false` → skip this chain
-//   - `true` / omit → register on this chain with no extra filter
-//   - a filter object whose shape is ecosystem-specific (see the `Evm*` /
-//     `Fuel*` / `Svm*` `OnBlock`/`OnSlot` types in `packages/envio/index.d.ts`)
-type onBlockOptions<'chain> = {
-  name: string,
-  where?: onBlockWhereArgs<'chain> => unknown,
 }
 
 type whereOperator<'fieldType> = {
@@ -253,14 +219,6 @@ let createEffect = (
   }->(Utils.magic: Internal.effect => effect<'input, 'output>)
 }
 
-type fuelBlockInput = {
-  id?: string,
-  height?: int,
-  time?: int,
-}
-
-type fuelTransactionInput = {id?: string}
-
 type evmSimulateItem = {
   contract: string,
   event: string,
@@ -269,16 +227,6 @@ type evmSimulateItem = {
   logIndex?: int,
   block?: Internal.evmBlockInput,
   transaction?: Internal.evmTransactionInput,
-}
-
-type fuelSimulateItem = {
-  contract: string,
-  event: string,
-  params: JSON.t,
-  srcAddress?: Address.t,
-  logIndex?: int,
-  block?: fuelBlockInput,
-  transaction?: fuelTransactionInput,
 }
 
 type svmSimulateItem = {

@@ -5,17 +5,13 @@
   "scripts": {
     "codegen": "envio codegen",
     "dev": "envio dev",
-    "test": "rescript && tsc --noEmit && vitest run",
-    "start": "envio start",
-    "res:build": "rescript"
+    "test": "tsc --noEmit && vitest run",
+    "start": "envio start"
   },
   "devDependencies": {
     "@types/node": "24.12.2",
     "typescript": "6.0.3",
-    "vitest": "4.1.12",
-    "rescript": "12.3.1",
-    "@rescript/runtime": "12.3.1",
-    "rescript-schema": "9.5.1"
+    "vitest": "4.1.12"
   },
   "dependencies": {
     "envio": "file:../../packages/envio"

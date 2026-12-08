@@ -93,19 +93,6 @@ pub(crate) mod pm {
         }
         Ok(())
     }
-
-    pub(crate) async fn run_script(pm: PackageManager, script: &str, cwd: &Path) -> Result<()> {
-        let exit = execute_command(pm.cmd(), vec!["run", script], cwd).await?;
-        if !exit.success() {
-            return Err(anyhow!(
-                "{} run {} exited with code {}",
-                pm.cmd(),
-                script,
-                exit.code().unwrap_or(-1),
-            ));
-        }
-        Ok(())
-    }
 }
 
 /// Spawns `cmd` silently (stdout/stderr/stdin nulled).

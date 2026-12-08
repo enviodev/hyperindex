@@ -1,7 +1,7 @@
 use crate::{
     config_parsing::{
         chain_helpers::HypersyncChain, entity_parsing::MAX_PG_IDENTIFIER_LENGTH,
-        validation::validate_names_valid_rescript,
+        validation::validate_names_are_identifiers,
     },
     ecosystems::evm::address::Address,
 };
@@ -33,7 +33,7 @@ pub(crate) fn fit_contract_name_to_events(
     }
     // `get` is `None` mid-character; a non-ASCII name is never valid anyway.
     let fitted = name.get(..room).unwrap_or_default().trim_end_matches('_');
-    if validate_names_valid_rescript(&[fitted.to_string()], "contract".to_string()).is_err() {
+    if validate_names_are_identifiers(&[fitted.to_string()], "contract".to_string()).is_err() {
         return name;
     }
     println!(

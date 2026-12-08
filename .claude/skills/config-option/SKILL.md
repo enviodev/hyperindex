@@ -16,7 +16,7 @@ The pipeline, in the order to edit it. All Rust paths are under `packages/cli/sr
 4. **`config_parsing/public_config.rs`**: the internal JSON the runtime reads. Add the field in camelCase. Omit it when it holds the default (`skip_serializing_if`), so configs that don't use the option keep a byte-identical JSON.
 5. **`packages/envio/src/Config.res`**: add the field to the matching `S.schema` and to the record it parses into. New runtime logic that acts on the option goes in Rust; the ReScript side only reads and passes it.
 6. **`packages/envio/index.d.ts`**: when the option shows on the config a user reads (`EvmChainConfig` and its Fuel and SVM twins). Nothing fails if this is missed.
-7. **`codegen/codegen_templates.rs`**: only when the option changes the types a user sees (`<project>/.envio/types.d.ts`, `src/Indexer.res`). Its tests are snapshots: `INSTA_UPDATE=always cargo test --lib codegen`, then read the `.snap` diff.
+7. **`codegen/codegen_templates.rs`**: only when the option changes the types a user sees (`<project>/.envio/types.d.ts`). Its tests are snapshots: `INSTA_UPDATE=always cargo test --lib codegen`, then read the `.snap` diff.
 
 ## Worked example: `start_block` on a contract address
 
@@ -36,8 +36,8 @@ make update-generated-docs            # both of the above
 ```
 
 ```bash
-# from the repo root: the generated code still type-checks; codegen leaves the tracked Indexer.res unformatted
-(cd scenarios/test_codegen && pnpm exec envio codegen && pnpm test && pnpm exec rescript format src/Indexer.res)
+# from the repo root: the generated code still type-checks
+(cd scenarios/test_codegen && pnpm exec envio codegen && pnpm test)
 ```
 
 - Commit the regenerated files with the change: `cargo test` compares each with what the code prints, so a stale one fails CI.
