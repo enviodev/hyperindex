@@ -526,6 +526,41 @@ describe("Isolated multichain rollback", () => {
     },
   )
 
+  // The hashes a chain scanned before a restart are its only record of the
+  // blocks it indexed, so a reorg the restart slept through still shows up.
+  scenario->Scenario.it(
+    "Rolls back a reorg that happened while the indexer was stopped",
+    ~sources=[{chain: 100, methods}, {chain: 1337, methods}],
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      let source100 = source(100)
+      let source1337 = source(1337)
+
+      await driveBothChainsToBlock102(~indexer, ~source100, ~source1337)
+
+      source100.setAutoHeight(300)
+      source1337.setAutoHeight(300)
+      let restarted = await indexer.restart()
+      await reorgAt(
+        ~indexer=restarted,
+        ~source=source1337,
+        ~sibling=source100,
+        ~atBlock=102,
+        ~scanned=[(101, #valid)],
+        ~chunksAbove=false,
+      )
+      await reindexBlock102(~indexer=restarted, ~source=source1337, ~count=999n)
+
+      t.expect(
+        (await counters(restarted), await progressByChain(restarted)),
+        ~message="Chain 1337 re-indexes block 102 from the new chain",
+      ).toEqual((
+        [{id: "total", count: 1002n, chainId: 100}, {id: "total", count: 999n, chainId: 1337}],
+        progress(~chain100="102", ~chain1337="102"),
+      ))
+    },
+  )
+
   // A resume reads a frontier per chain, so each chain picks its own sequence
   // back up. One shared counter seeded from the highest id anywhere would have
   // both chains carry on from the same number.
