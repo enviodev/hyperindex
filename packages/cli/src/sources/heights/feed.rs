@@ -28,7 +28,7 @@ use super::stream::{DownReason, StreamSink, StreamStatus};
 use crate::clock::{Clock, Sleep};
 use crate::logger::{BoundLogger, Level};
 use crate::sources::failure::SourceFailure;
-use crate::sources::request_stats::RequestStat;
+use crate::sources::request_stats::{RequestStat, RequestTotal};
 
 /// A height request's answer with the requests it made, which count towards
 /// the source's metrics either way.
@@ -254,29 +254,13 @@ enum Outbound {
     OpenStream { stream_id: u64 },
 }
 
-/// The requests of one method, summed: the shape the source's request metrics
-/// take.
-#[derive(Debug, Default, PartialEq)]
-pub(crate) struct RequestTotal {
-    pub count: u32,
-    pub seconds: f64,
-    /// Absent until a request of this method reports blocks.
-    pub response_blocks: Option<i64>,
-    pub empty_response_count: u32,
-}
-
 impl State {
     fn count_requests(&mut self, request_stats: Vec<RequestStat>) {
         for stat in request_stats {
-            let total = self.request_totals.entry(stat.method).or_default();
-            total.count += 1;
-            total.seconds += stat.seconds;
-            if let Some(blocks) = stat.response_blocks {
-                total.response_blocks = Some(total.response_blocks.unwrap_or(0) + blocks);
-                if blocks == 0 {
-                    total.empty_response_count += 1;
-                }
-            }
+            self.request_totals
+                .entry(stat.method.clone())
+                .or_default()
+                .record(&stat);
         }
     }
 }

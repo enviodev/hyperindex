@@ -30,10 +30,8 @@ use crate::js_number::count_to_js;
 use crate::logger::{BoundLogger, Level};
 use crate::sources::data_source::DataSource;
 use crate::sources::failure::SourceFailure;
-use crate::sources::heights::feed::{
-    Feed, FeedOptions, RequestTotal, RetrySchedule, StreamSample, WaiterHandle,
-};
-use crate::sources::request_stats::RequestStat;
+use crate::sources::heights::feed::{Feed, FeedOptions, RetrySchedule, StreamSample, WaiterHandle};
+use crate::sources::request_stats::{RequestStat, RequestTotal};
 use crate::sources::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
 
 use super::fetch_state::{PartitionId, HEAD_FETCHING_DISTANCE};
@@ -43,17 +41,6 @@ enum Status {
     Idle,
     WaitingForNewBlock,
     Querying,
-}
-
-/// Cumulative per-method request stats for a source, aggregated from the
-/// request stats its methods return. Rendered into the
-/// envio_source_request_* and envio_source_response_* metrics.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct RequestStatAgg {
-    pub count: u32,
-    pub seconds: f64,
-    pub response_blocks: Option<i64>,
-    pub empty_response_count: u32,
 }
 
 /// Whether a source takes queries. A failing source is given another try once
@@ -79,7 +66,7 @@ enum Health {
 struct SourceState {
     disabled: bool,
     health: Health,
-    request_stats: IndexMap<String, RequestStatAgg>,
+    request_stats: IndexMap<String, RequestTotal>,
     /// The hold registered last, and the last hold its height answered. A
     /// feed answers on whichever thread moved the height, so the two can race
     /// a hold's registration: the answer's health stands.
@@ -393,45 +380,18 @@ fn failure_json(failure: &SourceFailure) -> Value {
     })
 }
 
-fn record_stats_into(
-    aggregates: &mut IndexMap<String, RequestStatAgg>,
-    request_stats: &[RequestStat],
-) {
+fn record_stats_into(totals: &mut IndexMap<String, RequestTotal>, request_stats: &[RequestStat]) {
     for stat in request_stats {
-        let agg = aggregates.entry(stat.method.clone()).or_default();
-        agg.count += 1;
-        agg.seconds += stat.seconds;
-        if let Some(response_blocks) = stat.response_blocks {
-            agg.response_blocks = Some(agg.response_blocks.unwrap_or(0) + response_blocks);
-            if response_blocks == 0 {
-                agg.empty_response_count += 1;
-            }
-        }
+        totals.entry(stat.method.clone()).or_default().record(stat);
     }
 }
 
-/// The height feed's requests, which it sums per method.
-fn add_totals_into(
-    aggregates: &mut IndexMap<String, RequestStatAgg>,
-    totals: impl IntoIterator<Item = (String, RequestTotal)>,
-) {
-    for (method, total) in totals {
-        let agg = aggregates.entry(method).or_default();
-        agg.count += total.count;
-        agg.seconds += total.seconds;
-        if let Some(response_blocks) = total.response_blocks {
-            agg.response_blocks = Some(agg.response_blocks.unwrap_or(0) + response_blocks);
-        }
-        agg.empty_response_count += total.empty_response_count;
-    }
-}
-
-/// Flattened (source, method) aggregates for the metrics render.
+/// Flattened (source, method) totals for the metrics render.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RequestStatSample {
     pub source_name: String,
     pub method: String,
-    pub agg: RequestStatAgg,
+    pub total: RequestTotal,
 }
 
 /// What a fetch tick decided for a chain, carried out by
@@ -535,15 +495,17 @@ impl SourceManager {
         let mut samples = Vec::new();
         for (index, managed) in self.sources.iter().enumerate() {
             // The height feed keeps the requests it made until asked.
-            let totals = managed.feed.take_request_totals();
+            let feed_totals = managed.feed.take_request_totals();
             let mut inner = self.inner();
-            let aggregates = &mut inner.states[index].request_stats;
-            add_totals_into(aggregates, totals);
-            for (method, agg) in aggregates.iter() {
+            let totals = &mut inner.states[index].request_stats;
+            for (method, feed_total) in feed_totals {
+                totals.entry(method).or_default().add(&feed_total);
+            }
+            for (method, total) in totals.iter() {
                 samples.push(RequestStatSample {
                     source_name: managed.source.name().to_string(),
                     method: method.clone(),
-                    agg: agg.clone(),
+                    total: total.clone(),
                 });
             }
         }

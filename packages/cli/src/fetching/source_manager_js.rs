@@ -179,10 +179,10 @@ impl SourceManagerHandle {
             .map(|sample| RequestStatSample {
                 source_name: sample.source_name,
                 method: sample.method,
-                count: sample.agg.count,
-                seconds: sample.agg.seconds,
-                response_blocks: sample.agg.response_blocks,
-                empty_response_count: sample.agg.empty_response_count,
+                count: sample.total.count,
+                seconds: sample.total.seconds,
+                response_blocks: sample.total.response_blocks,
+                empty_response_count: sample.total.empty_response_count,
             })
             .collect()
     }
