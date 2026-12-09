@@ -65,7 +65,7 @@ A few apps built with them, from the showcase:
 - Fallback RPC support for reliability without touching your indexer code
 
 **Multichain indexing**
-- Index EVM, SVM, and Fuel blockchains from a single indexer
+- Index multiple EVM chains from a single indexer, with Solana (SVM) and Fuel support via the same framework
 - Every chain on the [HyperSync network list](https://docs.envio.dev/docs/HyperSync/hypersync-supported-networks), plus any EVM chain via RPC
 - Real-time indexing with reorg handling built in
 
