@@ -14,7 +14,6 @@ export const performanceAllowed: Record<string, string> = {
   "utils/Clock.res": "it is the real clock",
   "storage/Storage.res": realWork,
   "storage/PruneStaleHistory.res": realWork,
-  "sources/SourceManager.res": realWork,
   "run/Supervisor.res": "it reports the process's uptime",
 };
 

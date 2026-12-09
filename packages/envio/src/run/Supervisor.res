@@ -378,7 +378,7 @@ let releaseIfAtHead = group =>
   }
 
 // The run's chains as a worker reports them before it has fetched anything:
-// where `ChainState.makeFromDbState` resumes them. A display draws these for a
+// where `HostState.makeChainFromDbState` resumes them. A display draws these for a
 // worker it hasn't heard from yet, and its first sight of a chain is what it
 // measures the sync pace from, so a resumed chain drawn from its start block
 // would pass the earlier runs' progress off as this one's.
@@ -411,7 +411,6 @@ let resumedChains = (config: Config.t, ~resumed: array<Persistence.chainProgress
       numEventsProcessed: row->Option.mapOr(0., row => row.numEventsProcessed),
       latestFetchedBlockNumber: Pervasives.max(progressBlockNumber, 0),
       knownHeight: sourceBlockNumber,
-      numBatchesFetched: 0,
       startBlock,
       endBlock,
       numAddresses: 0,

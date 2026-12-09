@@ -275,7 +275,7 @@ let make = (
   ): Persistence.initialState => {
     let rowsByChain =
       chainConfigs->Array.map(chainConfig =>
-        chainConfig->ChainState.configStorageRows(~ecosystem, ~contractMapping)
+        chainConfig->AddressRows.configStorageRows(~ecosystem, ~contractMapping)
       )
 
     await client->StorageClient.initialize({
@@ -424,7 +424,7 @@ let make = (
     client->StorageClient.addChain({
       chain: chainConfig->toChainConfig,
       addresses: chainConfig
-      ->ChainState.configStorageRows(~ecosystem, ~contractMapping)
+      ->AddressRows.configStorageRows(~ecosystem, ~contractMapping)
       ->addressColumns,
     })
 

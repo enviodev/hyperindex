@@ -2047,7 +2047,7 @@ impl Contract {
         // Every ecosystem builds its contracts through here, unlike
         // `validate_deserialized_config_yaml`, which only sees EVM configs. Svm
         // is the exception: its program and
-        // instruction names are held to the identifier rule in
+        // instruction names are held to the same rules in
         // `validation::validate_deserialized_svm_config_yaml` instead.
         if !matches!(abi, Abi::Svm(_)) {
             validate_names_are_identifiers(std::slice::from_ref(&name), "contract".to_string())?;

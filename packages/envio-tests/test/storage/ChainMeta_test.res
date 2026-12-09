@@ -51,7 +51,7 @@ let makeStore = () => {
       Promise.resolve()
     },
   }
-  let store = TestIndexerState.make(~storage)
+  let store = TestHostState.make(~storage)
   (store, setChainMetaCalls, writeBatchChainMetaCalls)
 }
 
