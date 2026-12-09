@@ -72,7 +72,7 @@ fn spawn_on_runtime(task: Task) {
 }
 
 /// Real time, for production. Monotonic, like the ReScript `Clock.real`: every
-/// reading is only compared with another.
+/// reading is only compared with another from the same side.
 pub(crate) struct SystemClock {
     random_state: Mutex<u32>,
 }
@@ -132,8 +132,7 @@ impl Clock for SystemClock {
 }
 
 /// The clock a JavaScript caller hands to Rust: real time, or a test's
-/// virtual clock. Every reading of time on either side comes from one of
-/// these, so both sides share one timeline.
+/// virtual clock, whose one timeline both sides read.
 #[napi(js_name = "Clock")]
 pub struct ClockHandle {
     clock: Arc<dyn Clock>,
@@ -148,18 +147,6 @@ impl ClockHandle {
         ClockHandle {
             clock: REAL.get_or_init(|| Arc::new(SystemClock::new())).clone(),
         }
-    }
-
-    /// Monotonic milliseconds.
-    #[napi]
-    pub fn now(&self) -> f64 {
-        self.clock.now_ms()
-    }
-
-    /// Uniform in `[0, 1)`.
-    #[napi]
-    pub fn random(&self) -> f64 {
-        self.clock.random()
     }
 }
 

@@ -18,7 +18,7 @@ type t = {
   mutable activeRegistration: option<unknown>,
   preRegistered: array<unknown>,
   rollbackCommitCallbacks: array<unknown>,
-  mutable indexerState: option<unknown>,
+  mutable hostState: option<unknown>,
   mutable initialState: option<unknown>,
 }
 
@@ -42,7 +42,7 @@ let value: t = {
       activeRegistration: None,
       preRegistered: [],
       rollbackCommitCallbacks: [],
-      indexerState: None,
+      hostState: None,
       initialState: None,
     }
     globalThis.__envioGlobal = Nullable.make(fresh)

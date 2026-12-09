@@ -1,5 +1,5 @@
 // Address-store scaffolding for the source tests. `makeStore` mirrors what
-// `ChainState.makeInternal` does in production: one store per chain, built from
+// `Runtime.makeChain` does in production: one store per chain, built from
 // that chain's registrations, holding every address the chain indexes.
 
 // The contract mapping a chain's store is built from — every contract the
@@ -64,8 +64,7 @@ let storeOf = (
   store
 }
 
-// A store built from a chain's registrations, the way `ChainState.makeInternal`
-// does.
+// A store built from a chain's registrations, the way `Runtime.makeChain` does.
 let makeStore = (
   ~onEventRegistrations: array<Internal.onEventRegistration>=[],
   ~addresses: array<Internal.indexingAddress>=[],

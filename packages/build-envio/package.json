@@ -7,7 +7,8 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "build": "node src/build-artifact.ts"
+    "build": "node src/build-artifact.ts",
+    "test": "pnpm --filter envio build && node --test test/artifact.test.ts"
   },
   "devDependencies": {
     "@types/node": "24.12.2",

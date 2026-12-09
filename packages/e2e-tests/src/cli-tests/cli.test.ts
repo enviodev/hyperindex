@@ -470,3 +470,109 @@ describe("TypeScript project config", () => {
     );
   });
 });
+
+// https://github.com/enviodev/hyperindex/issues/1035
+describe("envio init into an existing folder", () => {
+  const initGreeter = (projectDir: string) =>
+    runCommand(
+      config.envioCommand,
+      [...config.envioArgs, "init", "template", "-t", "greeter", "-l", "typescript", "-d", projectDir, "--api-token", "test-token"],
+      { cwd: os.tmpdir(), timeout: config.timeouts.install }
+    );
+
+  const withFolder = async <T>(files: Record<string, string>, run: (projectDir: string) => Promise<T>) => {
+    const projectDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "envio-init-existing-")));
+    for (const [name, contents] of Object.entries(files)) {
+      fs.writeFileSync(path.join(projectDir, name), contents);
+    }
+    try {
+      return await run(projectDir);
+    } finally {
+      fs.rmSync(projectDir, { recursive: true, force: true });
+    }
+  };
+
+  // What init said about each existing file it kept.
+  const existingFileLines = (output: string) => output.match(/(Updated|Kept) your existing [^\s\x1b]+/g);
+
+  it("refuses a folder holding anything but README.md, .gitignore and .env files, before writing", async () => {
+    const existing = { "package.json": '{"name":"my-existing-project"}', "config.yaml": "name: mine\n", ".env": "A=1\n" };
+
+    const { projectDir, result, after } = await withFolder(existing, async (projectDir) => {
+      const result = await initGreeter(projectDir);
+      const after = Object.fromEntries(
+        fs.readdirSync(projectDir).map((name) => [name, fs.readFileSync(path.join(projectDir, name), "utf8")])
+      );
+      return { projectDir, result, after };
+    });
+
+    expect({
+      exitCode: result.exitCode,
+      error: `${result.stdout}${result.stderr}`.match(/envio init adds to an existing folder[^\x1b\n]*/)?.[0],
+      after,
+    }).toEqual({
+      exitCode: 1,
+      error: `envio init adds to an existing folder only when it holds nothing but README.md, .gitignore and .env files, and ${JSON.stringify(projectDir)} also has: config.yaml, package.json. Pick a new folder or move those out, then run envio init again.`,
+      after: existing,
+    });
+  });
+
+  it("keeps an existing README.md, and adds its lines to .env, .env.example and .gitignore", async () => {
+    const existing = {
+      ".env": "MY_SECRET=1",
+      ".env.example": "EXTRA=1\n",
+      ".gitignore": "dist\n.env\n",
+      "README.md": "# My project\n",
+    };
+
+    const { result, after } = await withFolder(existing, async (projectDir) => ({
+      result: await initGreeter(projectDir),
+      after: Object.fromEntries(
+        Object.keys(existing).map((name) => [name, fs.readFileSync(path.join(projectDir, name), "utf8")])
+      ),
+    }));
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect({ exitCode: result.exitCode, after, said: existingFileLines(output) }, output).toEqual({
+      exitCode: 0,
+      after: {
+        ".env": [
+          "MY_SECRET=1",
+          "# To create or update a token visit https://envio.dev/app/api-tokens",
+          'ENVIO_API_TOKEN="test-token"',
+          "",
+        ].join("\n"),
+        ".env.example": [
+          "EXTRA=1",
+          "# To create or update a token visit https://envio.dev/app/api-tokens",
+          'ENVIO_API_TOKEN="<YOUR-API-TOKEN>"',
+          "",
+        ].join("\n"),
+        ".gitignore": ["dist", ".env", "*~", "*.bak", ".vscode", "/node_modules/", "benchmarks/", "artifacts", "cache", "build", ".pnpm-store", ""].join("\n"),
+        "README.md": "# My project\n",
+      },
+      said: [
+        "Updated your existing .env",
+        "Updated your existing .env.example",
+        "Updated your existing .gitignore",
+        "Kept your existing README.md",
+      ],
+    });
+  }, config.timeouts.install + 30_000);
+
+  it("replaces the API token an existing .env sets with the one passed", async () => {
+    const { result, env } = await withFolder({
+      ".env": 'MY_SECRET=1\nENVIO_API_TOKEN="old-token"\nexport ENVIO_API_TOKEN="older-token"\n',
+    }, async (projectDir) => ({
+      result: await initGreeter(projectDir),
+      env: fs.readFileSync(path.join(projectDir, ".env"), "utf8"),
+    }));
+    const output = `${result.stdout}${result.stderr}`;
+
+    expect({ exitCode: result.exitCode, env, said: existingFileLines(output) }, output).toEqual({
+      exitCode: 0,
+      env: 'MY_SECRET=1\nENVIO_API_TOKEN="test-token"\nENVIO_API_TOKEN="test-token"\n',
+      said: ["Updated your existing .env"],
+    });
+  }, config.timeouts.install + 30_000);
+});

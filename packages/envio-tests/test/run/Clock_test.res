@@ -16,13 +16,22 @@ describe("Clock", () => {
     )).toStrictEqual((true, true, 0))
   })
 
-  it("Reads real time from the clock Rust code is handed", t => {
-    // One timeline for both sides: a reading taken in ReScript and one taken by
-    // Rust code on the same clock are comparable.
-    let before = Clock.real.now()
-    let native = Clock.real.native()->Clock.Native.now
-    let after = Clock.real.now()
+  it("Refuses a random draw from the real clock on virtual time", t => {
+    // A draw that reaches past the test's clock is unseeded, so the run no
+    // longer replays from its seed.
+    Clock.refuseReal := true
+    let refusal = try {
+      Clock.real.random()->ignore
+      None
+    } catch {
+    | JsExn(error) => error->JsExn.message
+    }
+    Clock.refuseReal := false
 
-    t.expect((before <= native, native <= after)).toStrictEqual((true, true))
+    t.expect(refusal).toStrictEqual(
+      Some(
+        "Clock.real drew a random number on virtual time. Use the clock the code was given, so the run replays from ENVIO_TEST_SEED.",
+      ),
+    )
   })
 })

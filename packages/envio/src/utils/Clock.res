@@ -3,8 +3,10 @@
 // out of every race between a timer and the step a test is taking. The label
 // names a timer in that clock's timeline; the real clock ignores it.
 //
-// Time itself is Rust's (`cli/src/clock.rs`): every clock here is a Rust one,
-// which Rust code is handed to sleep on, so both sides read one timeline.
+// Every clock here carries a Rust one (`cli/src/clock.rs`), which Rust code is
+// handed to sleep on. A virtual clock is one timeline and one seeded generator
+// for both sides; the real one is read on each side, since no reading or draw
+// crosses napi.
 type timer
 
 // The addon's `Clock`.
@@ -12,8 +14,6 @@ type native
 
 module Native = {
   @send external real: Core.clockCtor => native = "real"
-  @send external now: native => float = "now"
-  @send external random: native => float = "random"
 }
 
 type t = {
@@ -28,12 +28,12 @@ type t = {
 
 // Test-only. Set while a test drives a run on virtual time, so code that reaches
 // past the clock it was given fails where it does, instead of arming a timer
-// the test can neither see nor move.
+// the test can neither see nor move, or drawing a number its seed can't replay.
 let refuseReal = ref(false)
 
-let refused = what =>
+let refused = (what, ~so="advanceTime can see and move it") =>
   JsError.throwWithMessage(
-    `Clock.real ${what} on virtual time. Use the clock the code was given, so advanceTime can see and move it.`,
+    `Clock.real ${what} on virtual time. Use the clock the code was given, so ${so}.`,
   )
 
 let realNative = ref(None)
@@ -48,18 +48,21 @@ let getRealNative = () =>
 
 // Monotonic: every reading is only ever compared with another, and a wall
 // clock corrected mid-run would make a connection look like it served for
-// minutes, or a benched source look recovered. Its timers stay on the event
-// loop: the callbacks are JavaScript's, and arming them through Rust would only
-// add a hop.
+// minutes, or a benched source look recovered. Read and timed on the event
+// loop: the processing loop reads it around every handler, and the callbacks
+// are JavaScript's, so going through Rust would only add a hop.
 let real: t = {
-  now: () => refuseReal.contents ? refused("read the time") : getRealNative()->Native.now,
+  now: () => refuseReal.contents ? refused("read the time") : Performance.now(),
   // A zero delay is a turn of the event loop on either clock.
   setTimeout: (~label, callback, millis) =>
     refuseReal.contents && millis > 0
       ? refused(`armed "${label}"`)
       : setTimeout(callback, millis)->(Utils.magic: timeoutId => timer),
   clearTimeout: timer => clearTimeout(timer->(Utils.magic: timer => timeoutId)),
-  random: () => getRealNative()->Native.random,
+  random: () =>
+    refuseReal.contents
+      ? refused("drew a random number", ~so="the run replays from ENVIO_TEST_SEED")
+      : Math.random(),
   native: getRealNative,
 }
 

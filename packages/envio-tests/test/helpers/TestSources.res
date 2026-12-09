@@ -9,8 +9,8 @@ let js = (source: Source.t) =>
   | Native(_) => JsError.throwWithMessage("Expected a source implemented in JavaScript")
   }
 
-let make = (config: ChainSources.config, ~chainBuffer, ~logger) =>
-  ChainSources.fromConfig(config, ~chainBuffer, ~logger)->Array.getUnsafe(0)
+let make = (config: Runtime.sourcesConfig, ~chainBuffer, ~logger) =>
+  Runtime.sourcesOfConfig(config, ~chainBuffer, ~logger)->Array.getUnsafe(0)
 
 let hyperSync = (
   ~url,
@@ -33,7 +33,7 @@ let hyperSync = (
       },
       rpcs: [],
       maxAddressesPerRequest: 5_000,
-      userAgent: ChainSources.userAgent,
+      userAgent: Runtime.userAgent,
     },
     ~chainBuffer,
     ~logger,
@@ -54,7 +54,7 @@ let rpc = (
       ecosystem: Evm,
       rpcs: [{url, sourceFor: Sync, ?headers, ?ws, syncConfig}],
       maxAddressesPerRequest,
-      userAgent: ChainSources.userAgent,
+      userAgent: Runtime.userAgent,
     },
     ~chainBuffer,
     ~logger,
