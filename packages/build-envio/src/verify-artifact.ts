@@ -8,20 +8,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { isRescriptSource } from "./build-artifact.ts";
-
-const REQUIRED_FILES = [
-  "package.json",
-  "bin.mjs",
-  "evm.schema.json",
-  "fuel.schema.json",
-  "svm.schema.json",
-  "index.d.ts",
-  "index.js",
-  "README.md",
-  "licenses",
-  "src",
-];
+import { ENVIO_DIR, isRescriptSource, readPublishFiles } from "./build-artifact.ts";
 
 // License files that must ship inside the licenses/ directory.
 const REQUIRED_LICENSES = [
@@ -39,11 +26,17 @@ const REQUIRED_COMPILED = [
   "src/Bin.res.mjs",
 ];
 
-function verify(dir: string): void {
+/**
+ * Lists what is wrong with the artifact in `dir`, empty when it is complete.
+ * What it must ship is read from the source package, `envioDir`, not from the
+ * artifact's own package.json, so a bad build can't approve itself.
+ */
+export function verifyArtifact(dir: string, envioDir: string = ENVIO_DIR): string[] {
   const errors: string[] = [];
+  const requiredFiles = [...readPublishFiles(envioDir), "package.json", "README.md"];
 
   // Check all required files/dirs exist
-  for (const file of REQUIRED_FILES) {
+  for (const file of requiredFiles) {
     if (!fs.existsSync(path.join(dir, file))) {
       errors.push(`Missing: ${file}`);
     }
@@ -52,7 +45,7 @@ function verify(dir: string): void {
   // Check no unexpected top-level files/dirs leaked in.
   // The native addon ships via the envio-{os}-{arch} platform package,
   // never bundled in the envio package itself.
-  const allowed = new Set(REQUIRED_FILES);
+  const allowed = new Set(requiredFiles);
   for (const entry of fs.readdirSync(dir)) {
     if (!allowed.has(entry)) {
       errors.push(`Unexpected file in artifact: ${entry}`);
@@ -101,18 +94,25 @@ function verify(dir: string): void {
     }
   }
 
+  return errors;
+}
+
+function main(): void {
+  const dir = process.argv[2];
+  if (!dir) {
+    console.error("Usage: verify-artifact <artifact-dir>");
+    process.exit(1);
+  }
+  const errors = verifyArtifact(path.resolve(dir));
   if (errors.length > 0) {
     console.error("Artifact verification failed:");
     for (const e of errors) console.error(`  - ${e}`);
     process.exit(1);
   }
-
   console.log(`Artifact verified: ${dir}`);
 }
 
-const dir = process.argv[2];
-if (!dir) {
-  console.error("Usage: verify-artifact <artifact-dir>");
-  process.exit(1);
+// Only run CLI when executed directly (not imported)
+if (process.argv[1]?.endsWith("verify-artifact.ts")) {
+  main();
 }
-verify(path.resolve(dir));

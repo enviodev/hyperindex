@@ -8,7 +8,6 @@ type chainMetrics = {
   latestFetchedBlockNumber: int,
   // Clamped to endBlock once the chain has processed to it.
   knownHeight: int,
-  numBatchesFetched: int,
   startBlock: int,
   endBlock: option<int>,
   numAddresses: int,
