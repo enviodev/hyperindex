@@ -66,6 +66,7 @@ type effectMetrics = {
   callSeconds: float,
   callSecondsTotal: float,
   callCount: float,
+  attemptCount: float,
   activeCallsCount: int,
   queueCount: int,
   queueWaitSeconds: float,
@@ -232,6 +233,7 @@ let merge = (snapshots: array<t>, ~startTime, ~metricTime, ~elapsedSeconds, ~tar
         callSeconds: a.callSeconds +. b.callSeconds,
         callSecondsTotal: a.callSecondsTotal +. b.callSecondsTotal,
         callCount: a.callCount +. b.callCount,
+        attemptCount: a.attemptCount +. b.attemptCount,
         activeCallsCount: a.activeCallsCount + b.activeCallsCount,
         queueCount: a.queueCount + b.queueCount,
         queueWaitSeconds: a.queueWaitSeconds +. b.queueWaitSeconds,
@@ -827,7 +829,7 @@ let renderMetrics = (b: builder, metrics: t) => {
   // Effects that were never called (e.g. seeded from the persisted cache only)
   // get no call samples.
   let ifCalled = (s: effectMetrics, value) =>
-    s.callCount > 0. || s.activeCallsCount > 0 ? Some(value) : None
+    s.attemptCount > 0. || s.activeCallsCount > 0 ? Some(value) : None
   b->seriesOpt(
     ~name="envio_effect_call_seconds",
     ~help="Processing time taken to call the Effect function.",
@@ -844,14 +846,21 @@ let renderMetrics = (b: builder, metrics: t) => {
   )
   b->seriesOpt(
     ~name="envio_effect_call_total",
-    ~help="Cumulative number of times the Effect function was run, retries included.",
+    ~help="Cumulative number of resolved Effect function calls during the indexing process. A retried call counts once.",
     ~kind="counter",
     ~entries=effects,
     ~value=s => s->ifCalled(s.callCount),
   )
   b->seriesOpt(
+    ~name="envio_effect_attempt_total",
+    ~help="Cumulative number of times the Effect function ran, retries included.",
+    ~kind="counter",
+    ~entries=effects,
+    ~value=s => s->ifCalled(s.attemptCount),
+  )
+  b->seriesOpt(
     ~name="envio_effect_active_calls",
-    ~help="The number of Effect function calls that are currently running.",
+    ~help="The number of Effect function calls that are currently running, timed-out ones included.",
     ~kind="gauge",
     ~entries=effects,
     ~value=s => s->ifCalled(s.activeCallsCount->Int.toFloat),

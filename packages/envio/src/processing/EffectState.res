@@ -25,7 +25,12 @@ type effectStats = {
   mutable callSeconds: float,
   // Cumulative per-call time; exceeds callSeconds under parallel execution.
   mutable callSecondsTotal: float,
+  // Calls that ended: returned, or failed without a retry. A retried call
+  // counts once.
   mutable callCount: float,
+  // Runs of the effect's function that ended, retries included.
+  mutable attemptCount: float,
+  // Runs of the effect's function still going, a timed-out one included.
   mutable activeCallsCount: int,
   mutable prevCallStartTimerRef: Clock.timeRef,
   clock: Clock.t,
@@ -112,8 +117,8 @@ let setUnregisteredCacheCount = (self: t, ~effectName, ~scope, ~count) => {
 // every counter change goes through these. ---
 
 // Bump the active count and extend the wall-clock callSeconds, which counts
-// overlapping calls once. Returns the call's start, for `endCall`.
-let startCall = (stats: effectStats) => {
+// overlapping attempts once. Returns the attempt's start, for `endAttempt`.
+let startAttempt = (stats: effectStats) => {
   let timerRef = stats.clock->Clock.readTimeRef
   let hadActiveCalls = stats.activeCallsCount > 0
   stats.activeCallsCount = stats.activeCallsCount + 1
@@ -127,20 +132,23 @@ let startCall = (stats: effectStats) => {
   timerRef
 }
 
-// Finish a call started at startTimerRef: close the wall-clock interval and
-// record the call's own cumulative duration.
-let endCall = (stats: effectStats, ~startTimerRef) => {
+// Finish an attempt started at startTimerRef, when the function's promise
+// settles, a timeout notwithstanding: close the wall-clock interval and record
+// the attempt's own cumulative duration.
+let endAttempt = (stats: effectStats, ~startTimerRef) => {
   stats.activeCallsCount = stats.activeCallsCount - 1
   let endedAt = stats.clock->Clock.readTimeRef
   stats.callSeconds =
     stats.callSeconds +. Clock.secondsBetween(~from=stats.prevCallStartTimerRef, ~to=endedAt)
   stats.prevCallStartTimerRef = endedAt
 
-  stats.callCount = stats.callCount +. 1.
+  stats.attemptCount = stats.attemptCount +. 1.
   stats.callSecondsTotal = stats.callSecondsTotal +. stats.clock->Clock.secondsSince(startTimerRef)
 }
 
 let recordTimeout = (stats: effectStats) => stats.timeoutCount = stats.timeoutCount +. 1.
+
+let recordCallEnded = (stats: effectStats) => stats.callCount = stats.callCount +. 1.
 
 let failureWarningIntervalMs = 60000.
 
@@ -187,6 +195,7 @@ let statsToMetrics = (stats: effectStats): Metrics.effectMetrics => {
   callSeconds: stats.callSeconds,
   callSecondsTotal: stats.callSecondsTotal,
   callCount: stats.callCount,
+  attemptCount: stats.attemptCount,
   activeCallsCount: stats.activeCallsCount,
   queueCount: stats.queueCount,
   queueWaitSeconds: stats.queueWaitSeconds,
@@ -211,6 +220,7 @@ let toMetrics = (self: t): array<Metrics.effectMetrics> => {
       callSeconds: 0.,
       callSecondsTotal: 0.,
       callCount: 0.,
+      attemptCount: 0.,
       activeCallsCount: 0,
       queueCount: 0,
       queueWaitSeconds: 0.,
@@ -241,6 +251,7 @@ let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) 
       callSeconds: 0.,
       callSecondsTotal: 0.,
       callCount: 0.,
+      attemptCount: 0.,
       activeCallsCount: 0,
       prevCallStartTimerRef: %raw(`null`),
       clock: self.clock,

@@ -42,9 +42,12 @@ let forEach: (t, effectCacheInMemTable => unit) => unit
 // Drop the cache tables but keep the rate-limit windows across a rollback.
 let resetForRollback: t => unit
 
-let startCall: effectStats => Clock.timeRef
-let endCall: (effectStats, ~startTimerRef: Clock.timeRef) => unit
+let startAttempt: effectStats => Clock.timeRef
+// When the function's promise settles, even after its timeout.
+let endAttempt: (effectStats, ~startTimerRef: Clock.timeRef) => unit
 let recordTimeout: effectStats => unit
+// A call returned, or failed and is not retried.
+let recordCallEnded: effectStats => unit
 // Counts a failed attempt that is retried. Some(the retried failures that got
 // no line since the last warning) when this one is due a warning: at most one
 // a minute per effect and scope.

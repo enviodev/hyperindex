@@ -112,6 +112,8 @@ describe("createEffect", () => {
         // @ts-expect-error output is required.
         return createEffect(options, fn);
       }),
+      // @ts-expect-error crossChain is true or false.
+      crossChainNotBoolean: message(() => createEffect({ ...read, crossChain: "yes" }, fn)),
       // @ts-expect-error retry can't be turned off.
       retryOff: message(() => createEffect({ ...read, retry: false }, fn)),
       // @ts-expect-error An empty duration.
@@ -155,6 +157,8 @@ describe("createEffect", () => {
         'Effect "getSymbol": the option "crossChain" is required with mode "readWithSpeculativeInput". false gives each chain its own cache and rate limit and makes context.chain.id available. Example: crossChain: false',
       noOutput:
         'Effect "getSymbol": the option "output" is required with mode "readWithSpeculativeInput". It is the schema of the value the effect returns to the handler. Example: output: S.string',
+      crossChainNotBoolean:
+        'Effect "getSymbol": "crossChain" must be true or false. false gives each chain its own cache and rate limit and makes context.chain.id available. Received: "yes"',
       retryOff:
         'Effect "getSymbol": "retry" cannot be turned off. State the policy, for example: retry: { backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } }, giveUpAfter: "neverSoUnhandledErrorsBlockIndexing" }',
       emptyTimeout:

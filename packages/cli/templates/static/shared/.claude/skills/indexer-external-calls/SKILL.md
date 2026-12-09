@@ -58,11 +58,11 @@ In the preload pass a call makes one attempt. If it fails, Envio ends that handl
 
 In the handler's real run a failed attempt (a throw, a rejection, or `timeout` passing) is retried with `retry.backoff` until an attempt returns, and indexing waits for it. A function that keeps throwing blocks indexing, with a warning at most once a minute naming the effect, the input and the error.
 
-- `timeout` limits one attempt. A timed-out attempt's later result is ignored.
+- `timeout` limits one attempt. After it the attempt counts as failed and is retried, and its later result is ignored, but the function keeps running: give the client it uses a shorter timeout of its own (viem: `http(url, { timeout })`, fetch: `{ signal: AbortSignal.timeout(ms) }`).
 - `retry.backoff`: after the n-th failure the wait is `min(initial × factor^(n−1), max)`. Every attempt takes a `rateLimit` slot.
 - Durations: `{ milliseconds, seconds, minutes, hours, days }`, at least one unit, each a whole number; several add up (`{ minutes: 1, seconds: 30 }` is 90 seconds). At most 1 day. A `Temporal.Duration` works too.
 - `context.cache` starts from the effect's `cache` on every attempt.
-- `createTestIndexer` ignores `retry`: a failure in the handler's run rejects `process()` with the function's error.
+- `createTestIndexer` ignores `retry`: a failure in the handler's run rejects `process()` with the function's error. A running indexer retries the same failure without end, so a test that rejects this way shows an input that would block indexing.
 
 ## Returning a failure
 
@@ -93,6 +93,8 @@ Never `try/catch` around `context.effect(...)` in a handler: branch on the retur
 1. Add `mode: "readWithSpeculativeInput"`, `crossChain`, `timeout` and `retry` as in the example above.
 2. A throw is now retried without end and blocks indexing. Keep throwing for a failure that may pass; catch one that will not pass and return it through `output` (see "Returning a failure"), with `context.cache = false` unless it should be stored.
 3. Remove `try/catch` around `context.effect(...)` in handlers and branch on the returned value. The call no longer throws there.
+
+Until then an effect without `mode` behaves as before: one attempt, no timeout, and the handler gets the function's error in both passes.
 
 ## Pass minimum input
 

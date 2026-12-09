@@ -1,7 +1,7 @@
-// Ends a handler's preload run early. One instance is thrown for every abort and
-// recognised by identity, as React does with its SuspenseException, so it is not
-// exported: user code is not meant to test for it. Not frozen: test runners and
-// stack-trace tools assign properties to the errors they handle.
+// Ends a handler's preload run early. One instance is thrown for every abort, as
+// React does with its SuspenseException, and it is not exported: user code is
+// not meant to test for it. Not frozen: test runners and stack-trace tools
+// assign properties to the errors they handle.
 %%raw(`
 class EnvioPreloadAbort extends Error {
   constructor() {
@@ -15,5 +15,24 @@ class EnvioPreloadAbort extends Error {
 
 let error: exn = %raw(`new EnvioPreloadAbort()`)
 
-let is = (exn: exn) =>
-  exn->Utils.prettifyExn->(Utils.magic: exn => unknown) === error->(Utils.magic: exn => unknown)
+// What a call a preload run made rejects with when its one attempt fails. The
+// call is shared with any handler's run that joined it, which calls again on
+// seeing it; a preload run gets the effect's own error, or the abort for a
+// read. It never reaches user code.
+%%raw(`
+class EnvioFailedPreloadCall {
+  constructor(effectError) {
+    this.effectError = effectError;
+  }
+}
+`)
+
+let failedCall: exn => exn = %raw(`(effectError) => new EnvioFailedPreloadCall(effectError)`)
+
+%%private(
+  let effectErrorOfFailedCallUnwrapped: unknown => option<exn> = %raw(`(value) =>
+    value instanceof EnvioFailedPreloadCall ? value.effectError : undefined`)
+)
+
+let effectErrorOfFailedCall = (exn: exn) =>
+  exn->Utils.prettifyExn->(Utils.magic: exn => unknown)->effectErrorOfFailedCallUnwrapped

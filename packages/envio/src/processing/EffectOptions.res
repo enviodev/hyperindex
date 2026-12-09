@@ -27,6 +27,7 @@ let unsupportedUnits = ["years", "months", "weeks", "microseconds", "nanoseconds
 
 let isObject: unknown => bool = %raw(`(value) => typeof value === "object" && value !== null && !Array.isArray(value)`)
 let isNumber: unknown => bool = %raw(`(value) => typeof value === "number" && !Number.isNaN(value)`)
+let isBoolean: unknown => bool = %raw(`(value) => typeof value === "boolean"`)
 let isWholeNumber: unknown => bool = %raw(`(value) => Number.isSafeInteger(value)`)
 let toText: unknown => string = %raw(`(value) => {
   try {
@@ -91,11 +92,13 @@ let durationMsOrThrow = (~name, ~path, value: unknown) => {
   }
 }
 
+let crossChainHint = "false gives each chain its own cache and rate limit and makes context.chain.id available."
+
 let missingHint = option =>
   switch option {
   | "timeout" => "It limits one attempt of the effect's function. Example: timeout: { seconds: 10 }"
   | "retry" => `It sets how a failed attempt is retried. Example: ${policyExample}`
-  | "crossChain" => "false gives each chain its own cache and rate limit and makes context.chain.id available. Example: crossChain: false"
+  | "crossChain" => `${crossChainHint} Example: crossChain: false`
   | "output" => "It is the schema of the value the effect returns to the handler. Example: output: S.string"
   | _ => ""
   }
@@ -177,9 +180,15 @@ let parseOrThrow = (~name, raw: dict<unknown>): Internal.effectMode =>
     if !(raw->Dict.has("output")) {
       failMissing(~name, ~mode, "output")
     }
-    let _ = raw->requireOrThrow(~name, ~mode, "crossChain")
+    switch raw->requireOrThrow(~name, ~mode, "crossChain") {
+    | crossChain if crossChain->isBoolean => ()
+    | crossChain =>
+      fail(
+        ~name,
+        `"crossChain" must be true or false. ${crossChainHint} Received: ${crossChain->toText}`,
+      )
+    }
     let timeout = raw->requireOrThrow(~name, ~mode, "timeout")
-    let _ = raw->requireOrThrow(~name, ~mode, "retry")
     let (backoff, giveUpAfter) = raw->retryOrThrow(~name, ~mode)
     if giveUpAfter !== Some(readGiveUpAfter->(Utils.magic: string => unknown)) {
       fail(
