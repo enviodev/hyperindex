@@ -70,7 +70,7 @@ let buildChainsObject = (~config: Config.t) => {
         enumerable: true,
         get: () => {
           switch getIndexerState() {
-          | Some(state) => state->IndexerState.isRealtime
+          | Some(state) => state->IndexerState.runtime->Runtime.isRealtime
           // Before the global state is available (eg during handler
           // module load after resume), derive from persistence: every chain
           // must have previously caught up to head or endBlock.
@@ -101,7 +101,8 @@ let buildChainsObject = (~config: Config.t) => {
           enumerable: true,
           get: () => {
             switch getIndexerState() {
-            | Some(state) => (
+            | Some(state) =>
+              (
                 state->IndexerState.getChain(~chainId=chainConfig.id)
               ).handles.addressStore->AddressStore.contractAddresses(
                 contract.name,
@@ -547,7 +548,7 @@ exception FatalError(exn)
     }
     Worker.bindRun(
       ~getMetrics=() => state->IndexerState.toMetrics,
-      ~onReleaseRealtime=() => state->IndexerState.releaseRealtime,
+      ~onReleaseRealtime=() => state->IndexerState.runtime->Runtime.releaseRealtime,
     )
     setIndexerState(state)
     state->IndexerLoop.start

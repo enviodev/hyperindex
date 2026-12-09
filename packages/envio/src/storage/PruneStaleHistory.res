@@ -109,7 +109,12 @@ let selectFrom = (
 
 let select = (state: IndexerState.t, ~writtenEntityNames, ~isRollback) => {
   let config = state->IndexerState.config
-  if config->HistoryPolicy.mayPrune(~shouldSaveHistory=state->IndexerState.shouldSaveHistory) {
+  let anyChainSavesHistory =
+    state
+    ->IndexerState.runtime
+    ->Runtime.shouldSaveHistory
+    ->Array.some(chain => chain.shouldSaveHistory)
+  if config->HistoryPolicy.mayPrune(~anyChainSavesHistory) {
     state
     ->selectSafeCheckpoints
     ->Option.map(safeCheckpoints =>

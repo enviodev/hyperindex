@@ -2,7 +2,7 @@
 // rollback to recover instead).
 let run = async (state: IndexerState.t) => {
   await state->Writing.flush
-  if !(state->IndexerState.isStopped) && !(state->IndexerState.isResolvingReorg) {
+  if !(state->IndexerState.isStopped) && !(state->IndexerState.runtime->Runtime.isResolvingReorg) {
     // A simulate run fails here when a provided item never reached a handler:
     // dead test code. The tracker is None (a no-op) off the simulate path.
     switch state

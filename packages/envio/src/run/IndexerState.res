@@ -486,8 +486,6 @@ let makeFromDbState = (
   state
 }
 
-let isResolvingReorg = (state: t) => state.runtime->Runtime.isResolvingReorg
-
 // The single fatal-error handler. Stops every loop before reporting, and only
 // reports the first error so redundant handlers (eg an error caught in two
 // nested scopes) don't double-report.
@@ -605,24 +603,9 @@ let writeFiber = (state: t) => state.writeFiber
 let hasFailedWrite = (state: t) => state.hasFailedWrite
 let chainMetaDirty = (state: t) => state.chainMetaDirty
 let chainMetaThrottler = (state: t) => state.chainMetaThrottler
-let isRealtime = (state: t) => state.runtime->Runtime.isRealtime
-
-// Whether each chain's writes keep history now, by chain id.
-let shouldSaveHistory = (state: t) => {
-  let byChain = Dict.make()
-  state.runtime
-  ->Runtime.shouldSaveHistory
-  ->Array.forEach(({chainId, shouldSaveHistory}) =>
-    byChain->ChainId.Dict.set(chainId, shouldSaveHistory)
-  )
-  byChain
-}
 
 // IndexerLoop's answer to what the runtime asks.
 let bindDispatch = (state: t, dispatch) => state.dispatch := dispatch
-
-// The supervisor's go-ahead for a process driving part of a split run.
-let releaseRealtime = (state: t) => state.runtime->Runtime.releaseRealtime
 
 let loadManager = (state: t) => state.loadManager
 let onExit = (state: t) => state.onExit
@@ -631,7 +614,6 @@ let isStopped = (state: t) => state.isStopped
 let isRunningHandlers = (state: t) => state.isRunningHandlers
 let setRunningHandlers = (state: t, isRunningHandlers) =>
   state.isRunningHandlers = isRunningHandlers
-let activity = (state: t) => state.runtime->Runtime.activity
 let lastPrunedAtMillis = (state: t) => state.lastPrunedAtMillis
 let simulateDeadInputTracker = (state: t) => state.simulateDeadInputTracker
 

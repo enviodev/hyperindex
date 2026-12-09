@@ -397,7 +397,9 @@ let run = async (
         () =>
           Promise.resolve()
           ->Promise.thenResolve(() =>
-            stateRef.contents->Option.forEach(IndexerState.releaseRealtime)
+            stateRef.contents->Option.forEach(state =>
+              state->IndexerState.runtime->Runtime.releaseRealtime
+            )
           )
           ->ignore,
       )
@@ -632,7 +634,7 @@ let run = async (
 
     // Nothing in the indexer's hands: no pass, no write, no storage call. Each
     // wait below adds what else it needs settled.
-    let activity = () => state->IndexerState.activity
+    let activity = () => state->IndexerState.runtime->Runtime.activity
     let isProcessing = () => activity().isProcessing || state->IndexerState.isRunningHandlers
     let isQuiet = () =>
       !isProcessing() &&
@@ -731,7 +733,7 @@ let run = async (
         (
           state->IndexerState.getChain(~chainId=chainId->ChainId.fromInt)
         ).handles.addressStore->AddressStore.isIndexedAt(address, contractName, blockNumber),
-      isResolvingReorg: () => state->IndexerState.isResolvingReorg,
+      isResolvingReorg: () => state->IndexerState.runtime->Runtime.isResolvingReorg,
       isWaitingOnStorage,
       advanceTime: millis =>
         switch clock {
@@ -808,9 +810,9 @@ let run = async (
             "indexer.delay waits on virtual time, and this run opted out of it.",
           )
         },
-      releaseRealtime: () => state->IndexerState.releaseRealtime,
+      releaseRealtime: () => state->IndexerState.runtime->Runtime.releaseRealtime,
       waitUntilReady: async () => {
-        let isReady = () => state->IndexerState.isRealtime
+        let isReady = () => state->IndexerState.runtime->Runtime.isRealtime
         let attempts = ref(0)
         while !isReady() && attempts.contents < 5000 {
           attempts := attempts.contents + 1
@@ -825,7 +827,7 @@ let run = async (
           // Wait for the in-progress rollback to be fully applied. RollbackReady
           // itself is transient (the reprocessing batch consumes it), so observe
           // the rollback flag clearing instead.
-          while state->IndexerState.isResolvingReorg {
+          while state->IndexerState.runtime->Runtime.isResolvingReorg {
             await Utils.delay(1)
           }
           // Skip an extra microtask for indexer to fire actions
