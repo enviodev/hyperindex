@@ -364,12 +364,15 @@ fn move_staged_project(staged_root: &Path, project_root: &Path) -> Result<()> {
                 .with_context(|| format!("Failed reading {destination:?}"))?;
             let added = fs::read_to_string(&source)
                 .with_context(|| format!("Failed reading {source:?}"))?;
-            fs::write(&destination, append_missing_lines(&existing, &added))
-                .with_context(|| format!("Failed writing {destination:?}"))?;
-            println!(
-                "Added the indexer's lines to your existing {}",
-                relative_path.display()
-            );
+            let merged = append_missing_lines(&existing, &added);
+            if merged != existing {
+                fs::write(&destination, merged)
+                    .with_context(|| format!("Failed writing {destination:?}"))?;
+                println!(
+                    "Added the indexer's lines to your existing {}",
+                    relative_path.display()
+                );
+            }
         } else {
             fs::copy(&source, &destination)
                 .with_context(|| format!("Failed writing {destination:?}"))?;
@@ -403,7 +406,7 @@ fn list_entries(root: &Path) -> Result<Vec<(std::path::PathBuf, bool)>> {
 
 /// `existing` with the lines of `added` it lacks appended. A `KEY=value` line
 /// counts as present when `existing` already assigns `KEY`, so a value the
-/// user set is never replaced.
+/// user set is never replaced. Unchanged when only comments are missing.
 fn append_missing_lines(existing: &str, added: &str) -> String {
     fn assigned_key(line: &str) -> Option<&str> {
         line.split_once('=')
@@ -416,11 +419,17 @@ fn append_missing_lines(existing: &str, added: &str) -> String {
                 || assigned_key(line).is_some_and(|key| assigned_key(existing_line) == Some(key))
         })
     };
+    let missing: Vec<&str> = added.lines().filter(|line| !is_present(line)).collect();
     let mut merged = existing.to_string();
+    // A comment explains a line next to it, so comments alone add nothing.
+    let is_comment_or_blank = |line: &&str| line.trim().is_empty() || line.starts_with('#');
+    if missing.iter().all(is_comment_or_blank) {
+        return merged;
+    }
     if !merged.is_empty() && !merged.ends_with('\n') {
         merged.push('\n');
     }
-    for line in added.lines().filter(|line| !is_present(line)) {
+    for line in missing {
         merged.push_str(line);
         merged.push('\n');
     }

@@ -100,9 +100,8 @@ fn validate_names_are_not_reserved(
     let detected_reserved_words = check_reserved_words(names_from_config);
     if !detected_reserved_words.is_empty() {
         return Err(anyhow!(
-            "The config contains reserved words for {} names: {}. They are used for the generated \
-             code and must be valid identifiers, containing only alphanumeric characters and \
-             underscores.",
+            "The config uses reserved {} names: {}. The generated code would read a built-in \
+             JavaScript property in place of each one. Rename them in config.yaml.",
             part_of_config,
             detected_reserved_words
                 .iter()
@@ -751,9 +750,8 @@ mod tests {
         );
         assert_eq!(
             result.unwrap_err().to_string(),
-            "The config contains reserved words for contract names: \"__proto__\". They are used \
-             for the generated code and must be valid identifiers, containing only alphanumeric \
-             characters and underscores."
+            "The config uses reserved contract names: \"__proto__\". The generated code would \
+             read a built-in JavaScript property in place of each one. Rename them in config.yaml."
         );
     }
 
@@ -783,9 +781,8 @@ mod tests {
         );
         assert_eq!(
             reserved_names.unwrap_err().to_string(),
-            "The config contains reserved words for contract names: \"constructor\". They are \
-             used for the generated code and must be valid identifiers, containing only \
-             alphanumeric characters and underscores."
+            "The config uses reserved contract names: \"constructor\". The generated code would \
+             read a built-in JavaScript property in place of each one. Rename them in config.yaml."
         );
 
         let invalid_names = super::validate_names_are_identifiers(

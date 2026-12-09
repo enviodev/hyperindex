@@ -534,4 +534,22 @@ describe("envio init into an existing folder", () => {
       gitignore: ["dist", ".env", "*~", "*.bak", ".vscode", "/node_modules/", "benchmarks/", "artifacts", "cache", "build", ".pnpm-store", ""].join("\n"),
     });
   }, config.timeouts.install + 30_000);
+
+  it("keeps the API token an existing .env already sets", async () => {
+    const env = 'ENVIO_API_TOKEN="my-own-token"';
+
+    const { result, envAfter } = await withFolder({ ".env": env }, async (projectDir) => ({
+      result: await initGreeter(projectDir),
+      envAfter: fs.readFileSync(path.join(projectDir, ".env"), "utf8"),
+    }));
+
+    expect(
+      {
+        exitCode: result.exitCode,
+        envAfter,
+        addedLines: `${result.stdout}${result.stderr}`.match(/Added the indexer's lines[^\n]*/g),
+      },
+      `${result.stdout}${result.stderr}`
+    ).toEqual({ exitCode: 0, envAfter: env, addedLines: null });
+  }, config.timeouts.install + 30_000);
 });
