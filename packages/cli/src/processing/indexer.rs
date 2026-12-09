@@ -798,39 +798,24 @@ impl Indexer {
     /// Builds ahead the items of the chain the next batch starts with.
     fn prebuild_next_batch(self: &Arc<Self>) {
         let target_items = self.config.batch_size;
-        let befores: Vec<_> = self
+        let inputs: Vec<_> = self
             .chains
             .iter()
-            .map(|chain| {
-                (
-                    chain,
-                    batch::ChainBeforeBatch {
-                        chain_id: chain.id,
-                        buffer: chain.fetch.chain_buffer.clone(),
-                        buffer_block_number: chain.buffer_block_number(),
-                        progress_percentage: chain.progress_percentage(),
-                        progress_block_number: chain.processing_block_number(),
-                        scanned_hashes: batch::ScannedHashes::empty(),
-                        source_block_number: 0,
-                        total_events_processed: 0.,
-                        block_lag: 0,
-                        should_save_history: false,
-                        prebuilt: None,
-                    },
-                )
+            .map(|chain| batch::ChainOrderInput {
+                buffer: &chain.fetch.chain_buffer,
+                buffer_block_number: chain.buffer_block_number(),
+                progress_percentage: chain.progress_percentage(),
+                progress_block_number: chain.processing_block_number(),
             })
             .collect();
-        let order = batch::sort_for_batch(
-            &befores.iter().map(|(_, before)| before).collect::<Vec<_>>(),
-            target_items,
-        );
+        let order = batch::sort_for_batch(&inputs, target_items);
         let Some(&first) = order.first() else {
             return;
         };
-        let (chain, before) = &befores[first];
-        let from_block = before.progress_block_number + 1;
-        let max_block = before.buffer_block_number;
-        let buffer = before.buffer.clone();
+        let (chain, input) = (&self.chains[first], &inputs[first]);
+        let from_block = input.progress_block_number + 1;
+        let max_block = input.buffer_block_number;
+        let buffer = input.buffer.clone();
         if buffer.count_items_in_block_range(from_block, max_block) == 0 {
             chain.state().prebuilt = None;
             return;
