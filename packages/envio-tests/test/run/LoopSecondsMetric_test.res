@@ -42,12 +42,11 @@ describe("envio_indexing_loop_seconds", () => {
       ])
       await indexer.getBatchWritePromise()
       // Real time: the metric counts the CPU time of polls, which virtual time
-      // can't set, so only that it was counted is fixed.
+      // can't set, and a value is printed rounded to milliseconds, so one
+      // batch on a fast machine prints 0. Only that it is exposed is fixed.
       t.expect(
-        (await indexer.metric("envio_indexing_loop_seconds"))->Array.map(
-          ({value, labels}) => (labels, value->Float.fromString->Option.getOr(0.) > 0.),
-        ),
-      ).toEqual([(dict{}, true)])
+        (await indexer.metric("envio_indexing_loop_seconds"))->Array.map(({labels}) => labels),
+      ).toEqual([dict{}])
     },
   )
 })
