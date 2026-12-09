@@ -341,48 +341,97 @@ describe("Fetching at the head with a config partition over the address cap", ()
 })
 
 // https://github.com/enviodev/hyperindex/issues/1922
-describe("Entering head fetching", () => {
+// The last backfill page reaches the head with a factory event and reports a
+// newer head. Head fetching would fetch the contracts it registers
+// address-free from their block, so it waits while that block is further
+// behind the head than the head fetching distance.
+describe("Entering head fetching with contractRegister still to run", () => {
+  let lastBackfillPage = async (sourceMock: MockSource.t, ~createdAtBlock) => {
+    sourceMock.resolveGetHeightOrThrow(300)
+    await sourceMock.expectItemsQueries([
+      {
+        fromBlock: 1,
+        reply: upTo(
+          ~items=[createdAt(createdAtBlock, ~pair=address(1), ~token=address(2))],
+          ~knownHeight=301,
+          300,
+        ),
+      },
+    ])
+  }
+
   scenario->Scenario.it(
-    "waits for contractRegister to run on the blocks already fetched",
+    "waits while the event is far behind the head",
     ~sources=[{chain: 1337}],
     async (~t, ~indexer, ~source) => {
       let sourceMock = source(1337)
-      sourceMock.resolveGetHeightOrThrow(300)
-      // The last backfill page reaches the head, holds a factory event far
-      // behind it, and reports a newer head.
+      await sourceMock->lastBackfillPage(~createdAtBlock=10)
       await sourceMock.expectItemsQueries([
-        {
-          fromBlock: 1,
-          reply: upTo(
-            ~items=[createdAt(10, ~pair=address(1), ~token=address(2))],
-            ~knownHeight=301,
-            300,
-          ),
-        },
-      ])
-      let asked = []
-      await sourceMock.expectItemsQueries([
-        {fromBlock: 10, address: address(1), where: record(asked), reply: upTo(301)},
-        {fromBlock: 10, address: address(2), where: record(asked), reply: upTo(301)},
-        {fromBlock: 301, address: factory, where: record(asked), reply: upTo(301)},
+        {fromBlock: 10, address: address(1), reply: LeavePending},
+        {fromBlock: 10, address: address(2), reply: LeavePending},
+        {fromBlock: 301, address: factory, reply: LeavePending},
       ])
       await indexer.getBatchWritePromise()
 
       t.expect(
-        asked->Array.toSorted(
-          (a, b) => {
-            let (fromA, _, addressesA, _) = a
-            let (fromB, _, addressesB, _) = b
-            fromA != fromB
-              ? Int.compare(fromA, fromB)
-              : String.compare(addressesA->Array.join(","), addressesB->Array.join(","))
-          },
-        ),
-        ~message="the registered contracts are caught up by their addresses from block 10, and the factory goes on by its address: nothing is fetched address-free",
+        sourceMock->ItemsQueryView.ClientFiltered.pendingQueries,
+        ~message="the new contracts are fetched by their addresses from block 10, and nothing address-free",
       ).toEqual([
-        (10, MockSource.Unbounded, [address(1)], None),
-        (10, MockSource.Unbounded, [address(2)], None),
-        (301, MockSource.Unbounded, [factory], None),
+        {
+          partitionId: "0",
+          fromBlock: 301,
+          toBlock: Unbounded,
+          addresses: [factory],
+          clientFilteredContracts: None,
+        },
+        {
+          partitionId: "1",
+          fromBlock: 10,
+          toBlock: Unbounded,
+          addresses: [address(1)],
+          clientFilteredContracts: None,
+        },
+        {
+          partitionId: "2",
+          fromBlock: 10,
+          toBlock: Unbounded,
+          addresses: [address(2)],
+          clientFilteredContracts: None,
+        },
+      ])
+    },
+  )
+
+  scenario->Scenario.it(
+    "starts when the event is within the head fetching distance",
+    ~sources=[{chain: 1337}],
+    async (~t, ~indexer, ~source) => {
+      let sourceMock = source(1337)
+      await sourceMock->lastBackfillPage(~createdAtBlock=250)
+      await sourceMock.expectItemsQueries([
+        {fromBlock: 250, reply: LeavePending},
+        {fromBlock: 301, reply: LeavePending},
+      ])
+      await indexer.getBatchWritePromise()
+
+      t.expect(
+        sourceMock->ItemsQueryView.ClientFiltered.pendingQueries,
+        ~message="the chain fetches at the head, and the new contracts address-free from block 250; the query to 301 was in flight before they were registered",
+      ).toEqual([
+        {
+          partitionId: "0",
+          fromBlock: 301,
+          toBlock: Unbounded,
+          addresses: [factory],
+          clientFilteredContracts: None,
+        },
+        {
+          partitionId: "1",
+          fromBlock: 250,
+          toBlock: Unbounded,
+          addresses: [factory],
+          clientFilteredContracts: Some(["Pair", "Token"]),
+        },
       ])
     },
   )

@@ -2539,21 +2539,29 @@ impl FetchState {
             }
     }
 
-    /// Every partition is within `HEAD_FETCHING_DISTANCE` of the fetch target. A
-    /// chain with no head to follow never is: no known height yet, or an end block it
-    /// stops at before the head. Nor is one with a contractRegister backlog: the
-    /// contracts it registers have no partition yet, and may start far behind.
+    /// Every partition, and every block contractRegister has still to run on, is
+    /// within `HEAD_FETCHING_DISTANCE` of the fetch target: a contract registered in
+    /// a backlog block has no partition yet, and is fetched from that block. A
+    /// chain with no head to follow never is: no known height yet, or an end block
+    /// it stops at before the head.
     pub(crate) fn is_within_head_fetching_distance(&self) -> bool {
+        let backlog_frontier = self
+            .contract_register_backlog
+            .first()
+            .map(|lowest_backlog_block| lowest_backlog_block - 1);
         self.known_height != 0
-            && self.contract_register_backlog.is_empty()
             && match self.end_block {
                 Some(end_block) => end_block > self.known_height - self.block_lag,
                 None => true,
             }
-            && match self.optimized_partitions.get_latest_fully_fetched_block() {
-                Some(latest_fetched_block) => {
-                    self.head_fetch_target() - latest_fetched_block <= HEAD_FETCHING_DISTANCE
-                }
+            && match self
+                .optimized_partitions
+                .get_latest_fully_fetched_block()
+                .into_iter()
+                .chain(backlog_frontier)
+                .min()
+            {
+                Some(frontier) => self.head_fetch_target() - frontier <= HEAD_FETCHING_DISTANCE,
                 None => true,
             }
     }
