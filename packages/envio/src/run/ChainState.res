@@ -94,7 +94,7 @@ let makeInternal = (
   ~startBlock,
   ~endBlock,
   ~firstEventBlock=None,
-  ~progressBlockNumber,
+  ~storedProgressBlockNumber,
   ~committedProgressBlockTime=None,
   ~config: Config.t,
   ~registrationsByChainId: HandlerRegister.registrationsByChainId,
@@ -152,15 +152,16 @@ let makeInternal = (
   // Seed chain density from whatever progress this chain already has (from a
   // resumed DB state, or 0 on a fresh chain) - refined per-batch afterwards.
   let chainDensity = switch firstEventBlock {
-  | Some(firstEventBlock) if progressBlockNumber > firstEventBlock && numEventsProcessed > 0. =>
-    Some(numEventsProcessed /. (progressBlockNumber - firstEventBlock)->Int.toFloat)
+  | Some(firstEventBlock)
+    if storedProgressBlockNumber > firstEventBlock && numEventsProcessed > 0. =>
+    Some(numEventsProcessed /. (storedProgressBlockNumber - firstEventBlock)->Int.toFloat)
   | _ => None
   }
 
   let (fetch, addresses) = Runtime.fetchParams(
     ~maxAddrInPartition=config.maxAddrInPartition,
     ~addressRows,
-    ~progressBlockNumber,
+    ~storedProgressBlockNumber,
     ~startBlock,
     ~endBlock,
     ~onEventRegistrations,
@@ -308,12 +309,6 @@ let makeFromDbState = (
 ) => {
   let logger = logger->Logger.withChainId(chainConfig.id)
 
-  let progressBlockNumber =
-    // Can be -1 when not set
-    resumedChainState.progressBlockNumber >= 0
-      ? resumedChainState.progressBlockNumber
-      : resumedChainState.startBlock - 1
-
   makeInternal(
     ~addressRows=resumedChainState.addressRows,
     ~contractMapping,
@@ -325,7 +320,7 @@ let makeFromDbState = (
     ~reorgCheckpoints,
     ~maxReorgDepth=resumedChainState.maxReorgDepth,
     ~firstEventBlock=resumedChainState.firstEventBlockNumber,
-    ~progressBlockNumber,
+    ~storedProgressBlockNumber=resumedChainState.progressBlockNumber,
     // A block's time never changes, so the stored one stays true for the block
     // progress is at - and keeps the metric reporting from the first scrape
     // after a restart, rather than only once a batch commits.

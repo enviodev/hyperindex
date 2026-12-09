@@ -30,8 +30,9 @@ type fetchParams = {
   onEventRegistrations: array<eventRegistrationRecord>,
   maxAddrInPartition: int,
   knownHeight: int,
-  // The last block processing committed; fetching resumes past it.
-  progressBlockNumber: int,
+  // The last block processing committed, as storage keeps it: -1 for a chain
+  // that has processed nothing.
+  storedProgressBlockNumber: int,
   onBlockRegistrations: array<blockRegistrationRecord>,
   onTransactionRegistrations: array<transactionRegistrationRecord>,
   // The configured lag. Rust keeps a larger one before the reorg threshold.
@@ -94,7 +95,7 @@ let fetchParams = (
   ~addressRows: AddressRows.seedRows,
   ~maxAddrInPartition,
   ~knownHeight,
-  ~progressBlockNumber,
+  ~storedProgressBlockNumber,
   ~onBlockRegistrations: array<Internal.onBlockRegistration>,
   ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
   ~blockLag,
@@ -122,7 +123,7 @@ let fetchParams = (
       }),
       maxAddrInPartition,
       knownHeight,
-      progressBlockNumber,
+      storedProgressBlockNumber,
       onBlockRegistrations: onBlockRegistrations->Array.map((reg): blockRegistrationRecord => {
         index: reg.index,
         startBlock: reg.startBlock,

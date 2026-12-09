@@ -24,8 +24,9 @@ pub struct ChainFetchParams {
     pub on_event_registrations: Vec<EventRegistration>,
     pub max_addr_in_partition: i64,
     pub known_height: i64,
-    /// The last block processing committed; fetching resumes past it.
-    pub progress_block_number: i64,
+    /// The last block processing committed, as storage keeps it: -1 for a
+    /// chain that has processed nothing.
+    pub stored_progress_block_number: i64,
     pub on_block_registrations: Vec<BlockRegistration>,
     pub on_transaction_registrations: Vec<TransactionRegistration>,
     /// The configured lag, which entering the reorg threshold leaves in place.
@@ -65,6 +66,16 @@ fn pre_threshold_block_lag(params: &ChainFetchParams) -> i64 {
     reorg_window_lag.max(params.block_lag)
 }
 
+/// The last block processing committed. A chain that has processed nothing
+/// stands at the block before its start, so fetching starts at the start.
+fn progress_block_number(stored_progress_block_number: i64, start_block: i64) -> i64 {
+    if stored_progress_block_number >= 0 {
+        stored_progress_block_number
+    } else {
+        start_block - 1
+    }
+}
+
 /// The chain's fetching settings, the processing facts it starts from, and its
 /// fetch state, with the chain's stored addresses seeded into `address_store`;
 /// what that raises goes to `on_notice`.
@@ -83,7 +94,7 @@ pub(crate) fn make_chain_parts(
         on_event_registrations,
         max_addr_in_partition,
         known_height,
-        progress_block_number,
+        stored_progress_block_number,
         on_block_registrations,
         on_transaction_registrations,
         block_lag,
@@ -101,6 +112,7 @@ pub(crate) fn make_chain_parts(
         address_contract_ids,
         address_registration_blocks,
     } = params;
+    let progress_block_number = progress_block_number(stored_progress_block_number, start_block);
     let config = ChainFetchConfig {
         chain_id,
         block_lag,
