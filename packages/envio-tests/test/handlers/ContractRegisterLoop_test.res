@@ -47,6 +47,28 @@ chains:
 `,
 )
 
+// No reorg depth, so a chain held back from realtime still fetches to the head.
+let realtimeScenario = Scenario.make(
+  ~configYaml=`
+name: contract-register-loop-realtime
+rollback_on_reorg: false
+contracts:
+  - name: Gravatar
+    events:
+      - event: "TestEvent()"
+chains:
+  - id: 1337
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 0
+    contracts:
+      - name: Gravatar
+        address: "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
+`,
+)
+
 let methods = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 let address = n => `0x${n->Int.toString->String.padStart(40, "0")}`->Address.unsafeFromString
@@ -212,6 +234,54 @@ describe("contractRegister loop", () => {
         ->Array.filter(query => query.partitionId === "1")
         ->Array.map(query => query->MockSource.addresses->Array.map(Address.toString)),
       ).toEqual([[address(1)->Address.toString]])
+    },
+  )
+
+  realtimeScenario->Scenario.it(
+    "runs a contractRegister in flight across the switch to realtime once",
+    ~sources=[{chain: 1337, methods}],
+    ~holdRealtime=true,
+    async (~t, ~indexer, ~source) => {
+      let sourceMock = source(1337)
+      let gate = MockSource.Gate.make()
+      let ranOnBlocks = []
+      sourceMock.resolveGetHeightOrThrow(100)
+      await sourceMock.expectItemsQueries([
+        {fromBlock: 1, reply: Respond({items: [], latestFetchedBlockNumber: 100})},
+      ])
+      await indexer.waitUntilIdle()
+      sourceMock.setAutoHeight(101)
+      await sourceMock.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [
+              {
+                blockNumber: 101,
+                logIndex: 0,
+                contractRegister: async _ => {
+                  ranOnBlocks->Array.push(101)
+                  await gate.wait()
+                },
+              },
+            ],
+            latestFetchedBlockNumber: 101,
+          }),
+        },
+      ])
+      // Real time: the held contractRegister runs off the clock.
+      await Scenario.waitUntil(() => gate.entered.contents > 0, ~message="the contractRegister")
+      // The run says every chain arrived: the indexer finalizes and switches
+      // to realtime while the contractRegister is still running.
+      indexer.releaseRealtime()
+      await indexer.waitUntilReady()
+      gate.release()
+      await Scenario.waitUntil(
+        () => !indexer.isRegisteringContracts(),
+        ~message="the contractRegister run to end",
+      )
+      await indexer.waitUntilIdle()
+      t.expect(ranOnBlocks).toEqual([101])
     },
   )
 
