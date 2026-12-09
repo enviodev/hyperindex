@@ -49,7 +49,7 @@ describe("Fuel HyperSync source - getHeight", () => {
   )
 
   let makeSource = (~url, ~apiToken): Source.t =>
-    ChainSources.fromConfig(
+    Runtime.sourcesOfConfig(
       {
         chainId: 0,
         ecosystem: Fuel,
@@ -63,7 +63,7 @@ describe("Fuel HyperSync source - getHeight", () => {
         },
         rpcs: [],
         maxAddressesPerRequest: 5_000,
-        userAgent: ChainSources.userAgent,
+        userAgent: Runtime.userAgent,
       },
       ~chainBuffer,
       ~logger=Logger.makeInMemory(),

@@ -13,11 +13,11 @@
 // committed: that would claim progress that isn't durable. The failure
 // already surfaced through onError and stopped the indexer, which takes no
 // answer.
-let run = async (state: IndexerState.t, ~chainIds) => {
+let run = async (state: HostState.t, ~chainIds) => {
   await Writing.flush(state)
-  if !(state->IndexerState.hasFailedWrite) {
+  if !(state->HostState.hasFailedWrite) {
     let readyAt = Date.make()
-    await (state->IndexerState.storage).finalizeBackfill(~chainIds, ~readyAt)
+    await (state->HostState.storage).finalizeBackfill(~chainIds, ~readyAt)
     Some(readyAt)
   } else {
     None
@@ -29,5 +29,5 @@ let run = async (state: IndexerState.t, ~chainIds) => {
 // down. `ensureQueryIndexes` only covers what a getWhere actually asks for.
 // Best-effort and not awaited: indexing is already live and correct without
 // the index, just slower.
-let repairSchemaIndexes = (state: IndexerState.t) =>
-  (state->IndexerState.storage).ensureSchemaIndexes(~chainIds=state->IndexerState.chainIds)
+let repairSchemaIndexes = (state: HostState.t) =>
+  (state->HostState.storage).ensureSchemaIndexes(~chainIds=state->HostState.chainIds)

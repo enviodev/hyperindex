@@ -18,22 +18,22 @@ let unreachableMsg = `The database has been unreachable for ${deadlineSeconds->I
 // `unreachableMsg`. None once the indexer has stopped, for that or any other
 // reason. A call that fails after another one stopped the indexer says
 // nothing: a warning that it is retrying would contradict the error before it.
-let retryUntilReachable = async (state: IndexerState.t, ~operation, work) => {
-  let clock = state->IndexerState.clock
+let retryUntilReachable = async (state: HostState.t, ~operation, work) => {
+  let clock = state->HostState.clock
   let deadlineMillis = deadlineSeconds * 1000
   let firstFailedAt = ref(None)
   let rec attemptFrom = async attempt =>
     switch await work() {
     | value => Some(value)
-    | exception Persistence.ConnectionLost(_) if state->IndexerState.isStopped => None
+    | exception Persistence.ConnectionLost(_) if state->HostState.isStopped => None
     | exception Persistence.ConnectionLost(message) =>
       let failedAt = firstFailedAt.contents->Option.getOr(clock.now())
       firstFailedAt := Some(failedAt)
       let leftMillis = deadlineMillis - (clock.now() -. failedAt)->Float.toInt
       if leftMillis <= 0 {
-        state->IndexerState.errorExit(
+        state->HostState.errorExit(
           Utils.Error.make(message)->ErrorHandling.make(
-            ~logger=state->IndexerState.logger,
+            ~logger=state->HostState.logger,
             ~msg=unreachableMsg,
           ),
         )
@@ -41,7 +41,7 @@ let retryUntilReachable = async (state: IndexerState.t, ~operation, work) => {
       } else {
         let delayMillis = Math.Int.min(clock->Clock.jitter(retryDelayMillis(~attempt)), leftMillis)
         state
-        ->IndexerState.logger
+        ->HostState.logger
         ->Logger.warn(
           lostConnectionMsg,
           ~params={
@@ -52,10 +52,10 @@ let retryUntilReachable = async (state: IndexerState.t, ~operation, work) => {
             "stopsInSeconds": (leftMillis + 999) / 1000,
           },
         )
-        await state->IndexerState.waitForDatabase(
+        await state->HostState.waitForDatabase(
           clock->Clock.delay(~label="Storage retry", delayMillis),
         )
-        state->IndexerState.isStopped ? None : await attemptFrom(attempt + 1)
+        state->HostState.isStopped ? None : await attemptFrom(attempt + 1)
       }
     }
   await attemptFrom(0)
