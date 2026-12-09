@@ -244,10 +244,7 @@ let start = (state: IndexerState.t) => {
         Some(answer)
       })
     | FinalizeBackfill({request, chainIds}) =>
-      answerWith(request, async () => {
-        let readyAt = await FinalizeBackfill.run(state, ~chainIds)
-        readyAt->Option.map(readyAt => Runtime.Finalized({readyAt: readyAt->Date.getTime}))
-      })
+      answerWith(request, () => FinalizeBackfill.run(state, ~chainIds))
     | Exit({request}) =>
       answerWith(request, async () => {
         await ExitOnCaughtUp.run(state)

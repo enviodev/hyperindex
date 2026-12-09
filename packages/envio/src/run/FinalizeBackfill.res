@@ -9,18 +9,22 @@
 // A chain's rows live in a partition of its own, so this touches nothing another
 // `envio start --chain` process is indexing and never waits on one.
 
-// The committed `ready_at`, or None when a failed write kept it from being
-// committed: that would claim progress that isn't durable. The failure
-// already surfaced through onError and stopped the indexer, which takes no
-// answer.
+// The answer with the committed `ready_at`, or None when a failed write kept it
+// from being committed: that would claim progress that isn't durable. The
+// failure already surfaced through onError and stopped the indexer, which
+// takes no answer. A reorg that landed during the flush parks a rollback that
+// rewinds what the indexer caught up to, so nothing is committed and the
+// indexer finalizes again once it has caught up after the rollback.
 let run = async (state: IndexerState.t, ~chainIds) => {
   await Writing.flush(state)
-  if !(state->IndexerState.hasFailedWrite) {
+  if state->IndexerState.hasFailedWrite {
+    None
+  } else if state->IndexerState.isResolvingReorg {
+    Some(Runtime.Finalized({}))
+  } else {
     let readyAt = Date.make()
     await (state->IndexerState.storage).finalizeBackfill(~chainIds, ~readyAt)
-    Some(readyAt)
-  } else {
-    None
+    Some(Runtime.Finalized({readyAt: readyAt->Date.getTime}))
   }
 }
 

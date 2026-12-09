@@ -129,7 +129,8 @@ pub enum HostRequest {
         committed_progress: Vec<ChainBlock>,
     },
     /// Flush, then build the indexes the schema promises these chains and
-    /// commit their `ready_at`. Answered `Finalized`.
+    /// commit their `ready_at`, unless a reorg landed meanwhile. Answered
+    /// `Finalized`.
     FinalizeBackfill { request: u32, chain_ids: Vec<i64> },
     /// Flush and exit, unless a reorg landed meanwhile. Answered `Done`.
     Exit { request: u32 },
@@ -187,8 +188,10 @@ pub enum HostAnswer {
         diff_frontier: Vec<ChainCheckpoint>,
     },
     Finalized {
-        /// Milliseconds since the epoch of the committed `ready_at`.
-        ready_at: f64,
+        /// Milliseconds since the epoch of the committed `ready_at`. None when
+        /// a reorg landed during the flush: the rollback goes first, and the
+        /// indexer finalizes again once it has caught up after it.
+        ready_at: Option<f64>,
     },
 }
 

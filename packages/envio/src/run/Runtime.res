@@ -241,7 +241,7 @@ type answer =
   | Registrations({registrations: array<AddressStore.registration>})
   | RollbackPrepared({progressDiffs: array<progressDiff>, forkBlocks: array<chainBlock>})
   | RollbackCommitted({diffFrontier: array<chainCheckpoint>})
-  | Finalized({readyAt: float})
+  | Finalized({readyAt?: float})
 
 // --- The class. ---
 

@@ -89,9 +89,9 @@ enum RollbackState {
     /// Taken by the one pass that runs the rollback, so another pass the
     /// same reorg scheduled finds it taken.
     Executing,
-    /// The diff is armed for the next write. What the rollback took from each
-    /// chain's events counter, which a rollback redone before that write
-    /// gives back first.
+    /// The diff is armed for the next write, until the batch that carries it
+    /// is handed over. What the rollback took from each chain's events
+    /// counter, which a rollback redone before then gives back first.
     Ready {
         events_processed_diff: HashMap<u64, f64>,
     },
@@ -465,10 +465,10 @@ impl Indexer {
         }
     }
 
-    /// Fetching already paused for the reorg. Gives back what an unwritten
-    /// rollback took from each events counter, before this one takes again,
-    /// and drops the batch and contractRegister work started on the state
-    /// the rollback changes.
+    /// Fetching already paused for the reorg. Gives back what a rollback no
+    /// batch has carried yet took from each events counter, before this one
+    /// takes again, and drops the batch and contractRegister work started on
+    /// the state the rollback changes.
     fn begin_reorg(&self, chain_id: u64, block_number: i64) {
         let mut run = self.run();
         if let RollbackState::Ready {
@@ -625,6 +625,15 @@ impl Indexer {
         // and the batch's progress only progress fields.
         self.fetcher.schedule_fetch();
 
+        // A batch handed over is written, and a pending rollback's rows with
+        // it, even if a reorg lands while it runs: from here that rollback's
+        // diff is storage's, and no later reorg may give it back.
+        {
+            let mut run = self.run();
+            if matches!(run.rollback, RollbackState::Ready { .. }) {
+                run.rollback = RollbackState::None;
+            }
+        }
         let batch = self.ask_to_run(batch).await?;
         {
             let mut run = self.run();
@@ -639,7 +648,6 @@ impl Indexer {
             self.apply_batch_progress(&batch);
             return Ok(());
         }
-        self.run().rollback = RollbackState::None;
         self.apply_batch_progress(&batch);
         drop(batch);
         self.report_finished();
@@ -1039,9 +1047,14 @@ impl Indexer {
         else {
             return Err(anyhow::anyhow!("Expected the committed ready_at").into());
         };
-        // Only after the commit: readiness never runs ahead of the
-        // `ready_at` a restart reads back.
-        self.mark_ready(ready_at);
+        match ready_at {
+            // Only after the commit: readiness never runs ahead of the
+            // `ready_at` a restart reads back.
+            Some(ready_at) => self.mark_ready(ready_at),
+            // A reorg landed during the flush. Its rollback rewinds what the
+            // indexer caught up to, so it catches up again before finalizing.
+            None => self.run().is_caught_up = false,
+        }
         Ok(())
     }
 
