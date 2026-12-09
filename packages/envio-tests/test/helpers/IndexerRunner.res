@@ -688,7 +688,11 @@ let run = async (
     {
       getBatchWritePromise: () => {
         Utils.Promise.makeAsync(async (resolve, _reject) => {
-          let before = activity().processedBatchesCount
+          // A batch running now took its items before this call, and fetched
+          // its successor's range before its handlers ran: what the test's
+          // last step answered lands in a later batch, so the running one
+          // counts as before.
+          let before = activity().processedBatchesCount +. (isProcessing() ? 1. : 0.)
           // Wait until a new batch is processed and written. A reorg batch can
           // land before this call (e.g. while the test awaits the rollback), so
           // also stop once the indexer has fully settled.
