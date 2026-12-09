@@ -11,16 +11,15 @@ type t = {
   eventsProcessed: array<int>,
   // How many leading checkpoints are the rollback diff's.
   diffCount: int,
-  idByChainBlock: dict<Internal.checkpointId>,
+  // Every staged change looks its id up here, so the key is the block number
+  // itself: a Map takes it without building a string.
+  idByBlockByChain: dict<Map.t<int, Internal.checkpointId>>,
   // Where the write leaves each chain's sequence.
   frontier: Frontier.t,
   // How far each chain's changes are written once the write commits: the
   // batch's progress, which can pass its last checkpoint, and the diff's block.
   writtenBlocks: WrittenBlocks.t,
 }
-
-let chainBlockKey = (~chainId, ~blockNumber) =>
-  `${chainId->ChainId.toString}:${blockNumber->Int.toString}`
 
 let make = (
   ~sequence: CheckpointSequence.t,
@@ -34,7 +33,7 @@ let make = (
   let blockNumbers = []
   let blockHashes = []
   let eventsProcessed = []
-  let idByChainBlock = Dict.make()
+  let idByBlockByChain = Dict.make()
   let frontier = Frontier.empty()
   let writtenBlocks = WrittenBlocks.make()
   let add = (~chainId, ~blockNumber, ~blockHash, ~events) => {
@@ -44,7 +43,14 @@ let make = (
     blockNumbers->Array.push(blockNumber)
     blockHashes->Array.push(blockHash)
     eventsProcessed->Array.push(events)
-    idByChainBlock->Dict.set(chainBlockKey(~chainId, ~blockNumber), id)
+    let idByBlock = switch idByBlockByChain->ChainId.Dict.dangerouslyGetNonOption(chainId) {
+    | Some(idByBlock) => idByBlock
+    | None =>
+      let idByBlock = Map.make()
+      idByBlockByChain->ChainId.Dict.set(chainId, idByBlock)
+      idByBlock
+    }
+    idByBlock->Map.set(blockNumber, id)
     frontier->Frontier.set(chainId, id)
     writtenBlocks->WrittenBlocks.set(chainId, blockNumber)
   }
@@ -72,16 +78,16 @@ let make = (
     blockHashes,
     eventsProcessed,
     diffCount: diffBlocks->Array.length,
-    idByChainBlock,
+    idByBlockByChain,
     frontier,
     writtenBlocks,
   }
 }
 
 let idOf = (checkpoints: t, ~chainId, ~blockNumber): Internal.checkpointId =>
-  switch checkpoints.idByChainBlock->Utils.Dict.dangerouslyGetNonOption(
-    chainBlockKey(~chainId, ~blockNumber),
-  ) {
+  switch checkpoints.idByBlockByChain
+  ->ChainId.Dict.dangerouslyGetNonOption(chainId)
+  ->Option.flatMap(idByBlock => idByBlock->Map.get(blockNumber)) {
   | Some(id) => id
   | None =>
     JsError.throwWithMessage(

@@ -77,6 +77,9 @@ let handleLoad = (state: testIndexerState, ~tableName: string, ~filter: EntityFi
   }
 }
 
+let checkpointKey = (~chainId, ~blockNumber) =>
+  `${chainId->ChainId.toString}:${blockNumber->Int.toString}`
+
 let handleWriteBatch = (
   state: testIndexerState,
   ~config: Config.t,
@@ -98,7 +101,7 @@ let handleWriteBatch = (
   registeredAddresses->Array.forEachWithIndex(({row, checkpointBlockNumber}, idx) => {
     state.addresses->AddressRows.Table.insert(row)
     addressesByCheckpoint->Utils.Dict.push(
-      WriteCheckpoints.chainBlockKey(~chainId=row.chainId, ~blockNumber=checkpointBlockNumber),
+      checkpointKey(~chainId=row.chainId, ~blockNumber=checkpointBlockNumber),
       {
         "address": rendered->Array.getUnsafe(idx),
         "contract": state.contractMapping->ContractMapping.nameOfOrThrow(row.contractId),
@@ -120,15 +123,15 @@ let handleWriteBatch = (
     }
 
     let entityChangeFor = (change: Change.t<Internal.entity>) => {
-      let checkpointKey = WriteCheckpoints.chainBlockKey(
+      let key = checkpointKey(
         ~chainId=change->Change.getChainId,
         ~blockNumber=change->Change.getBlockNumber,
       )
-      let entityChanges = switch changesByCheckpoint->Dict.get(checkpointKey) {
+      let entityChanges = switch changesByCheckpoint->Dict.get(key) {
       | Some(changes) => changes
       | None =>
         let changes = Dict.make()
-        changesByCheckpoint->Dict.set(checkpointKey, changes)
+        changesByCheckpoint->Dict.set(key, changes)
         changes
       }
       switch entityChanges->Dict.get(entityName) {
@@ -192,11 +195,11 @@ let handleWriteBatch = (
     )
 
     // Add entity changes for this checkpoint
-    let checkpointKey = WriteCheckpoints.chainBlockKey(
+    let key = checkpointKey(
       ~chainId=checkpointChainIds->Array.getUnsafe(i),
       ~blockNumber=checkpointBlockNumbers->Array.getUnsafe(i),
     )
-    switch addressesByCheckpoint->Utils.Dict.dangerouslyGetNonOption(checkpointKey) {
+    switch addressesByCheckpoint->Utils.Dict.dangerouslyGetNonOption(key) {
     | Some(rendered) =>
       let addressesObj: dict<unknown> = Dict.make()
       addressesObj->Dict.set(
@@ -206,7 +209,7 @@ let handleWriteBatch = (
       change->Dict.set("addresses", addressesObj->(Utils.magic: dict<unknown> => unknown))
     | None => ()
     }
-    switch changesByCheckpoint->Dict.get(checkpointKey) {
+    switch changesByCheckpoint->Dict.get(key) {
     | Some(entityChanges) =>
       entityChanges
       ->Dict.toArray

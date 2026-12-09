@@ -9,7 +9,7 @@ use napi::Env;
 use napi_derive::napi;
 
 use super::chain::{log_notice, Chain, ChainStart};
-use super::checkpoints::SafeCheckpointTracking;
+use super::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
 use super::host::{ChainHistory, Host, HostAnswer, HostRequest};
 use super::indexer::{Indexer, IndexerParts, RunConfig};
 use crate::address_store::AddressStore;
@@ -358,18 +358,33 @@ impl Runtime {
     /// later prune knows how far back it may go.
     #[napi]
     pub fn record_written_checkpoints(&self, written: WrittenCheckpoints) -> napi::Result<()> {
-        let ids = written
+        let count = written.ids.len();
+        if written.chain_ids.len() != count || written.block_numbers.len() != count {
+            return Err(napi::Error::from_reason(
+                "The written checkpoints' columns differ in length",
+            ));
+        }
+        // Chains are sorted by id, so a checkpoint finds its chain by search.
+        let chains = &self.indexer.chains;
+        let mut written_by_chain = vec![WrittenOnChain::default(); chains.len()];
+        for ((id, &chain_id), &block_number) in written
             .ids
             .iter()
-            .map(checkpoint_id_from_js)
-            .collect::<napi::Result<Vec<_>>>()?;
-        let chain_ids = written
-            .chain_ids
-            .iter()
-            .map(|&chain_id| chain_id_from_js(chain_id))
-            .collect::<napi::Result<Vec<_>>>()?;
-        for chain in &self.indexer.chains {
-            chain.record_written_checkpoints(&ids, &written.block_numbers, &chain_ids);
+            .zip(&written.chain_ids)
+            .zip(&written.block_numbers)
+        {
+            let chain_id = chain_id_from_js(chain_id)?;
+            let chain_index = chains
+                .binary_search_by_key(&chain_id, |chain| chain.id)
+                .map_err(|_| {
+                    napi::Error::from_reason(format!(
+                        "A written checkpoint names chain {chain_id}, which is not indexed"
+                    ))
+                })?;
+            written_by_chain[chain_index].push(checkpoint_id_from_js(id)?, block_number);
+        }
+        for (chain, written) in chains.iter().zip(&written_by_chain) {
+            chain.record_written_checkpoints(written);
         }
         Ok(())
     }

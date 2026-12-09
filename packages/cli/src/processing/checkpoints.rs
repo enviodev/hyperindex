@@ -2,6 +2,21 @@
 //! write hands checkpoint ids out; processing only tracks the ones it
 //! committed, to tell a prune how far back it may go.
 
+/// One chain's share of the checkpoints a write committed, as columns of the
+/// same length.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct WrittenOnChain {
+    ids: Vec<i64>,
+    block_numbers: Vec<i64>,
+}
+
+impl WrittenOnChain {
+    pub(crate) fn push(&mut self, id: i64, block_number: i64) {
+        self.ids.push(id);
+        self.block_numbers.push(block_number);
+    }
+}
+
 /// The checkpoints a chain still has inside the reorg window, tracked in
 /// memory: cheap here, while a database would have to scan for them. It is
 /// what tells a prune how far back it may go.
@@ -46,16 +61,9 @@ impl SafeCheckpointTracking {
         }
     }
 
-    /// Takes in the chain's checkpoints among those a write committed, and
-    /// drops the ones below the safe checkpoint.
-    pub(crate) fn update_on_write(
-        &mut self,
-        source_block_number: i64,
-        chain_id: u64,
-        written_checkpoint_ids: &[i64],
-        written_checkpoint_block_numbers: &[i64],
-        written_checkpoint_chain_ids: &[u64],
-    ) {
+    /// Takes in the checkpoints a write committed for this chain, in id order,
+    /// and drops the ones below the safe checkpoint.
+    pub(crate) fn update_on_write(&mut self, source_block_number: i64, written: &WrittenOnChain) {
         let safe_checkpoint_id = self.safe_checkpoint_id(source_block_number).unwrap_or(0);
         let mut checkpoint_ids = Vec::new();
         let mut checkpoint_block_numbers = Vec::new();
@@ -69,12 +77,8 @@ impl SafeCheckpointTracking {
                 checkpoint_block_numbers.push(*block_number);
             }
         }
-        for index in 0..written_checkpoint_ids.len() {
-            if written_checkpoint_chain_ids[index] == chain_id {
-                checkpoint_ids.push(written_checkpoint_ids[index]);
-                checkpoint_block_numbers.push(written_checkpoint_block_numbers[index]);
-            }
-        }
+        checkpoint_ids.extend_from_slice(&written.ids);
+        checkpoint_block_numbers.extend_from_slice(&written.block_numbers);
         self.checkpoint_ids = checkpoint_ids;
         self.checkpoint_block_numbers = checkpoint_block_numbers;
     }
@@ -107,6 +111,20 @@ mod tests {
                 tracking.safe_checkpoint_id(200),
             ],
             [None, Some(2), Some(3)]
+        );
+    }
+
+    #[test]
+    fn a_write_keeps_the_checkpoints_from_the_safe_one_on_and_appends_its_own() {
+        let mut tracking =
+            SafeCheckpointTracking::new(10, true, vec![1, 2, 3], vec![100, 105, 110]).unwrap();
+        let mut written = WrittenOnChain::default();
+        written.push(7, 120);
+        written.push(9, 121);
+        tracking.update_on_write(116, &written);
+        assert_eq!(
+            (tracking.checkpoint_ids, tracking.checkpoint_block_numbers),
+            (vec![2, 3, 7, 9], vec![105, 110, 120, 121])
         );
     }
 }
