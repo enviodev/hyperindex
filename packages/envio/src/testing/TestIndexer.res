@@ -934,12 +934,12 @@ let createTestIndexer = (): t<'processConfig> => {
           let cleanup = async () => {
             switch indexerStateRef.contents {
             | Some(indexerState) =>
-              indexerState->IndexerState.stop
+              indexerState->HostState.stop
               while (
-                indexerState->IndexerState.isRunningHandlers ||
-                  indexerState->IndexerState.writeFiber->Option.isSome
+                indexerState->HostState.isRunningHandlers ||
+                  indexerState->HostState.writeFiber->Option.isSome
               ) {
-                switch indexerState->IndexerState.writeFiber {
+                switch indexerState->HostState.writeFiber {
                 // Await the in-flight write directly; only fall back to a tick
                 // yield while processing hasn't yet spawned a write fiber.
                 | Some(fiber) => await fiber
@@ -951,7 +951,7 @@ let createTestIndexer = (): t<'processConfig> => {
           }
           try {
             await Promise.make((resolve, reject) => {
-              let indexerState = IndexerState.makeFromDbState(
+              let indexerState = HostState.makeFromDbState(
                 ~config=runConfig,
                 ~logger,
                 ~storage,
@@ -966,7 +966,7 @@ let createTestIndexer = (): t<'processConfig> => {
                 ~onExit=() => resolve(),
               )
               indexerStateRef := Some(indexerState)
-              indexerState->IndexerLoop.start
+              indexerState->RuntimeHost.start
             })
             await cleanup()
           } catch {

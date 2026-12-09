@@ -2643,7 +2643,7 @@ describe("E2E rollback tests", () => {
   // 1. Both chains process events, then chain 1337 detects reorg → rollback to block 100
   // 2. After rollback, chain 1337 detects ANOTHER reorg at block 100 → rollback to block 100 again
   // 3. Second rollback subtracts events that were already rolled back → counter goes negative
-  // The root cause: only the reorg chain's counter is restored (onQueryResponse in IndexerLoop),
+  // The root cause: only the reorg chain's counter is restored (on a query response),
   // but the non-reorg chain's counter stays at 0 while DB still has the old checkpoints.
 
   multichainScenario->Scenario.it(
@@ -2800,7 +2800,7 @@ describe("E2E rollback tests", () => {
 
       // THE BUG: After second rollback, chain 100's event counter goes negative
       // because the rollback subtracts events that were already rolled back.
-      // Only chain 1337's counter was restored (onQueryResponse in IndexerLoop),
+      // Only chain 1337's counter was restored (on a query response),
       // but chain 100's counter stayed at 0 while DB still had the old checkpoints.
       t.expect(
         {

@@ -1,8 +1,6 @@
 //! The indexer's fetching across chains: one shared pool of buffered items,
 //! handed out as queries each tick (`check_and_fetch`), and each chain's
 //! queries and new-block waits run against its sources (`fetch_chain`).
-//! `CrossChainState.checkAndFetch`, `ChainFetching` and IndexerLoop's
-//! `scheduleFetch`, ported as they were.
 //!
 //! What a response sets off outside fetching (processing, a contractRegister
 //! run, a rollback) is told to JavaScript as a [`FetchEvent`].

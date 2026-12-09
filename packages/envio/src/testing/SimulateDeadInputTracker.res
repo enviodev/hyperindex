@@ -1,4 +1,4 @@
-// Lives on IndexerState and is fed each processed batch, so the chains and the
+// Lives on HostState and is fed each processed batch, so the chains and the
 // fetch loop carry no simulate-specific state.
 
 // Match a provided item to a processed one by its (chain, block, logIndex)

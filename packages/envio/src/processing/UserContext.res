@@ -3,7 +3,7 @@
 // entered with, so one context object serves every run, concurrent ones and
 // both passes included.
 type params = {
-  indexerState: IndexerState.t,
+  indexerState: HostState.t,
   loadManager: LoadManager.t,
   config: Config.t,
   // Refreshed by HandlerRuntime when a batch changes it.
@@ -152,7 +152,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     params.indexerState
     ->InMemoryStore.getInMemTable(~entityConfig, ~scope)
     ->InMemoryTable.Entity.set(
-      ~committedCheckpointId=params.indexerState->IndexerState.committedCheckpointIdFor(~scope),
+      ~committedCheckpointId=params.indexerState->HostState.committedCheckpointIdFor(~scope),
       change,
     )
   }

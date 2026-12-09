@@ -27,7 +27,7 @@ let setEntity = (
   let inMemTable = indexerState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
   let entity = entity->(Utils.magic: 'a => Internal.entity)
   inMemTable->InMemoryTable.Entity.set(
-    ~committedCheckpointId=indexerState->IndexerState.committedCheckpointIdFor(~scope),
+    ~committedCheckpointId=indexerState->HostState.committedCheckpointIdFor(~scope),
     Set({
       entityId: (entity: Internal.entity).id->EntityId.unsafeOfString,
       checkpointId: 0n,
@@ -37,7 +37,7 @@ let setEntity = (
 }
 
 let make = (~config=config, ~storage=?, ~entities=[]) => {
-  let indexerState = IndexerState.make(
+  let indexerState = HostState.make(
     ~logger=Logger.makeInMemory(),
     ~config,
     ~storage=switch storage {

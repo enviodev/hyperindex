@@ -44,7 +44,7 @@ let makeChain = (
   ~maxReorgDepth=200,
   ~config=TestConfig.default,
 ) =>
-  IndexerState.makeChainFromDbState(
+  HostState.makeChainFromDbState(
     ~logger=Logger.makeInMemory(),
     chainConfig,
     ~resumedChainState={
@@ -76,10 +76,10 @@ let make = (
   ~sourceBlockNumber=1000,
 ): Metrics.chainMetrics => {
   let metrics =
-    IndexerState.make(
+    HostState.make(
       ~logger=Logger.makeInMemory(),
       ~config=TestConfig.default,
-      ~storage=TestIndexerState.defaultStorage(),
+      ~storage=TestHostState.defaultStorage(),
       ~chains=[
         makeChain(
           ~endBlock,
@@ -91,7 +91,7 @@ let make = (
       ],
       ~isRealtime=false,
       ~onError=errHandler => errHandler->ErrorHandling.toExn->throw,
-    )->IndexerState.toMetrics
+    )->HostState.toMetrics
   metrics.chains->Utils.Array.firstUnsafe
 }
 

@@ -64,7 +64,7 @@ type t = {
   inMemoryObjectsTarget: float,
   chains: dict<chain>,
   // Fetching, batching, rollback and the run's phases, in Rust. Asks what it
-  // needs through `dispatch`, which IndexerLoop wires when it starts.
+  // needs through `dispatch`, which RuntimeHost wires when it starts.
   runtime: Runtime.t,
   dispatch: ref<Runtime.request => unit>,
   // --- In-memory store: entity/effect tables and the pending-write queue. ---
@@ -604,7 +604,7 @@ let hasFailedWrite = (state: t) => state.hasFailedWrite
 let chainMetaDirty = (state: t) => state.chainMetaDirty
 let chainMetaThrottler = (state: t) => state.chainMetaThrottler
 
-// IndexerLoop's answer to what the runtime asks.
+// RuntimeHost's answer to what the runtime asks.
 let bindDispatch = (state: t, dispatch) => state.dispatch := dispatch
 
 let loadManager = (state: t) => state.loadManager

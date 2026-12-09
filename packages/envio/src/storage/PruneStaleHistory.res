@@ -38,9 +38,9 @@ let checkpointsKey = "$checkpoints"
 // Unless the schema has a cross-chain entity: a reorg on any chain then rolls
 // every chain back to one checkpoint, which can sit below another chain's safe
 // point, so the lowest is the only bound every chain agrees on.
-let selectSafeCheckpoints = (state: IndexerState.t) => {
-  let sequence = (state->IndexerState.config).checkpointSequence
-  let byChain = state->IndexerState.getSafeCheckpointIdByChain
+let selectSafeCheckpoints = (state: HostState.t) => {
+  let sequence = (state->HostState.config).checkpointSequence
+  let byChain = state->HostState.getSafeCheckpointIdByChain
   let safe =
     byChain->Array.filterMap(((chainId, checkpointId)) =>
       checkpointId->Option.map(checkpointId => (chainId, checkpointId))
@@ -107,11 +107,11 @@ let selectFrom = (
   }
 }
 
-let select = (state: IndexerState.t, ~writtenEntityNames, ~isRollback) => {
-  let config = state->IndexerState.config
+let select = (state: HostState.t, ~writtenEntityNames, ~isRollback) => {
+  let config = state->HostState.config
   let anyChainSavesHistory =
     state
-    ->IndexerState.runtime
+    ->HostState.runtime
     ->Runtime.shouldSaveHistory
     ->Array.some(chain => chain.shouldSaveHistory)
   if config->HistoryPolicy.mayPrune(~anyChainSavesHistory) {
@@ -119,8 +119,8 @@ let select = (state: IndexerState.t, ~writtenEntityNames, ~isRollback) => {
     ->selectSafeCheckpoints
     ->Option.map(safeCheckpoints =>
       selectFrom(
-        ~allEntities=(state->IndexerState.config).userEntities,
-        ~lastPrunedAtMillis=state->IndexerState.lastPrunedAtMillis,
+        ~allEntities=(state->HostState.config).userEntities,
+        ~lastPrunedAtMillis=state->HostState.lastPrunedAtMillis,
         ~writtenEntityNames,
         ~isRollback,
         ~nowMillis=Date.now(),
@@ -134,25 +134,25 @@ let select = (state: IndexerState.t, ~writtenEntityNames, ~isRollback) => {
 }
 
 let pruneEntity = async (
-  state: IndexerState.t,
+  state: HostState.t,
   ~entityConfig: Internal.entityConfig,
   ~safeCheckpoints,
 ) => {
-  let storage = state->IndexerState.storage
+  let storage = state->HostState.storage
   let timeRef = Performance.now()
   // Recorded for failures too, so a failing prune retries on the same
   // interval instead of on every write.
-  state->IndexerState.lastPrunedAtMillis->Dict.set(entityConfig.name, Date.now())
+  state->HostState.lastPrunedAtMillis->Dict.set(entityConfig.name, Date.now())
   switch await storage.pruneStaleEntityHistory(~entityConfig, ~safeCheckpoints) {
   | () =>
-    state->IndexerState.recordHistoryPrune(
+    state->HostState.recordHistoryPrune(
       ~timeSeconds=Performance.secondsSince(timeRef),
       ~entityName=entityConfig.name,
     )
   | exception exn =>
     // Pruning is cleanup; a failure must not fail the write loop.
     state
-    ->IndexerState.logger
+    ->HostState.logger
     ->Logger.error(
       `Failed to prune stale entity history`,
       ~params={
@@ -164,18 +164,18 @@ let pruneEntity = async (
   }
 }
 
-let pruneEntities = (state: IndexerState.t, ~entities, ~safeCheckpoints) =>
+let pruneEntities = (state: HostState.t, ~entities, ~safeCheckpoints) =>
   entities->Utils.Array.awaitEach(entityConfig =>
     state->pruneEntity(~entityConfig, ~safeCheckpoints)
   )
 
-let pruneCheckpoints = async (state: IndexerState.t, ~safeCheckpoints) => {
-  state->IndexerState.lastPrunedAtMillis->Dict.set(checkpointsKey, Date.now())
-  switch await (state->IndexerState.storage).pruneStaleCheckpoints(~safeCheckpoints) {
+let pruneCheckpoints = async (state: HostState.t, ~safeCheckpoints) => {
+  state->HostState.lastPrunedAtMillis->Dict.set(checkpointsKey, Date.now())
+  switch await (state->HostState.storage).pruneStaleCheckpoints(~safeCheckpoints) {
   | () => ()
   | exception exn =>
     state
-    ->IndexerState.logger
+    ->HostState.logger
     ->Logger.error(
       `Failed to prune stale checkpoints`,
       ~params={"safeCheckpoints": safeCheckpoints, "err": exn->Utils.prettifyExn},
@@ -183,7 +183,7 @@ let pruneCheckpoints = async (state: IndexerState.t, ~safeCheckpoints) => {
   }
 }
 
-let runConcurrent = async (state: IndexerState.t, ~targets) =>
+let runConcurrent = async (state: HostState.t, ~targets) =>
   switch targets {
   | Some({safeCheckpoints, concurrent, checkpoints, isRollback}) =>
     if checkpoints && !isRollback {
@@ -193,7 +193,7 @@ let runConcurrent = async (state: IndexerState.t, ~targets) =>
   | None => ()
   }
 
-let runForced = async (state: IndexerState.t, ~targets) =>
+let runForced = async (state: HostState.t, ~targets) =>
   switch targets {
   | Some({safeCheckpoints, forced, checkpoints, isRollback}) =>
     if checkpoints && isRollback {

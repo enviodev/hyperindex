@@ -1,18 +1,18 @@
-// Entity and effect table primitives over IndexerState's in-memory store. State
-// mutations route through IndexerState's domain operations; the write loop and
+// Entity and effect table primitives over HostState's in-memory store. State
+// mutations route through HostState's domain operations; the write loop and
 // capacity/flush coordination live in Writing.
 
 // The scope must match the entity's own: a cross-chain entity has one table on
 // the indexer, a per-chain entity one table per chain. Taking the scope
 // rather than an optional chain id keeps a dummy chain id unrepresentable.
 let getInMemTable = (
-  state: IndexerState.t,
+  state: HostState.t,
   ~entityConfig: Internal.entityConfig,
   ~scope: Internal.chainScope,
 ): InMemoryTable.Entity.t =>
   switch scope {
-  | CrossChain => state->IndexerState.entities
-  | Chain(chainId) => (state->IndexerState.getChain(~chainId)).entities
+  | CrossChain => state->HostState.entities
+  | Chain(chainId) => (state->HostState.getChain(~chainId)).entities
   }->EntityTables.get(~entityName=entityConfig.name)
 
 // The scope a given entity's rows live in when reached from a handler running
@@ -43,10 +43,10 @@ let takeRowScope = (
   }
 
 let getEffectInMemTable = (
-  state: IndexerState.t,
+  state: HostState.t,
   ~effect: Internal.effect,
   ~scope: Internal.chainScope,
-) => state->IndexerState.effectState->EffectState.getTable(~effect, ~scope)
+) => state->HostState.effectState->EffectState.getTable(~effect, ~scope)
 
 let hasEffectOutput = (inMemTable: EffectState.effectCacheInMemTable, key) =>
   inMemTable.dict->Utils.Dict.dangerouslyGetNonOption(key)->Option.isSome
@@ -121,21 +121,21 @@ let dropCommittedEffects = (
 }
 
 let prepareRollbackDiff = async (
-  state: IndexerState.t,
+  state: HostState.t,
   ~floors: RollbackFloors.t,
   ~progressedChains,
   ~rolledBackAddresses,
   ~committedProgress,
 ) => {
   let diffFrontier =
-    state->IndexerState.beginRollbackDiff(
+    state->HostState.beginRollbackDiff(
       ~floors,
       ~progressedChains,
       ~rolledBackAddresses,
       ~committedProgress,
     )
-  let storage = state->IndexerState.storage
-  let sequence = (state->IndexerState.config).checkpointSequence
+  let storage = state->HostState.storage
+  let sequence = (state->HostState.config).checkpointSequence
   let diffCheckpointId = scope =>
     switch sequence->CheckpointSequence.findForScope(diffFrontier, ~scope) {
     | Some(checkpointId) => checkpointId
@@ -148,7 +148,7 @@ let prepareRollbackDiff = async (
   let deletedEntities = Dict.make()
   let setEntities = Dict.make()
 
-  let _ = await (state->IndexerState.config).userEntities
+  let _ = await (state->HostState.config).userEntities
   ->Array.map(async entityConfig => {
     let (removals, restoredEntities) = await storage.getRollbackData(~entityConfig, ~floors)
 
@@ -157,7 +157,7 @@ let prepareRollbackDiff = async (
       state
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
-        ~committedCheckpointId=state->IndexerState.committedCheckpointIdFor(~scope),
+        ~committedCheckpointId=state->HostState.committedCheckpointIdFor(~scope),
         Delete({
           entityId,
           checkpointId: diffCheckpointId(scope),
@@ -171,7 +171,7 @@ let prepareRollbackDiff = async (
       state
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
-        ~committedCheckpointId=state->IndexerState.committedCheckpointIdFor(~scope),
+        ~committedCheckpointId=state->HostState.committedCheckpointIdFor(~scope),
         Set({
           entityId: entity.id->EntityId.unsafeOfString,
           checkpointId: diffCheckpointId(scope),

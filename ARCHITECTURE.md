@@ -10,7 +10,7 @@ imports from a layer above it.
 
 | Layer | Rust (`cli/src/`) | ReScript (`envio/src/`) |
 | --- | --- | --- |
-| Processing loop: batches, rollbacks, contractRegister runs, backfill to realtime | `processing/` (`indexer.rs`, `chain.rs`, `batch.rs`, `checkpoints.rs`; the one napi class in `runtime.rs`, what it asks of JavaScript in `host.rs`) | `run/Runtime` (the one binding: the class, its requests and answers, and building each chain's Rust parts), answered in `run/IndexerLoop` |
+| Processing loop: batches, rollbacks, contractRegister runs, backfill to realtime | `processing/` (`indexer.rs`, `chain.rs`, `batch.rs`, `checkpoints.rs`; the one napi class in `runtime.rs`, what it asks of JavaScript in `host.rs`) | `run/Runtime` (the one binding: the class, its requests and answers, and building each chain's Rust parts), answered in `run/RuntimeHost` |
 | Fetch loop: cross-chain budget, each chain's queries and responses | `fetching/` (`fetcher.rs`, `chain.rs`) | |
 | Fetch planning: partitions, next queries, frontier | `fetching/` (`fetch_state.rs`, `optimized_partitions.rs`; a chain's parameters cross in `fetch_state_js.rs`) | |
 | Source control: which source, retries, new-block waits | `fetching/source_manager.rs` (napi in `source_manager_js.rs`) | bound in `run/Runtime` |
@@ -40,7 +40,7 @@ batch's handlers and queue its write, run contractRegister handlers over items,
 read and arm a rollback against storage and the in-memory store, finalize the
 backfill, exit. Each request with an id waits for `Runtime.answer` with it; the
 rest (stage chain metadata, arrived at the head, failed) it only takes note of.
-An error answering a request goes to `IndexerState.errorExit`, which stops the
+An error answering a request goes to `HostState.errorExit`, which stops the
 runtime.
 
 The processed frontier, the safe checkpoints and every chain's progress live in

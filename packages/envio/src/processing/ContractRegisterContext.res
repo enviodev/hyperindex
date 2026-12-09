@@ -1,5 +1,5 @@
 // The contractRegister handler context: context.chain.ContractName.add(address).
-// Independent of the in-memory store, so it stays off IndexerState and the
+// Independent of the in-memory store, so it stays off HostState and the
 // fetch-time contract registration doesn't pull the state in.
 
 // One context for every contract register run of an indexer. Each run is told

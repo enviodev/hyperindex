@@ -148,7 +148,7 @@ let resolveAllOrThrow = async (
       | _ => ()
       }
       // Checked here, before anything is persisted: the same guard in
-      // `IndexerState.makeChainFromDbState` would only fire after the resolved head is
+      // `HostState.makeChainFromDbState` would only fire after the resolved head is
       // written to envio_chains, and then again on every resume.
       chainConfig.contracts->Array.forEach(contract =>
         switch contract.startBlock {

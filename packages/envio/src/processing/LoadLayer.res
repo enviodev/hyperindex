@@ -35,10 +35,9 @@ let loadById = (
   | None =>
     let key = `${entityConfig.name}.get${scope->scopeKeySuffix}`
     let load = async (idsToLoad, ~onError as _) => {
-      let storage = indexerState->IndexerState.storage
+      let storage = indexerState->HostState.storage
       let storageName = storage.entityStoreName(entityConfig)
-      let timerRef =
-        indexerState->IndexerState.startStorageLoad(~storage=storageName, ~operation=key)
+      let timerRef = indexerState->HostState.startStorageLoad(~storage=storageName, ~operation=key)
 
       // Since LoadManager.call prevents registering entities already in the in-memory store,
       // we can be sure that we load only the new ones.
@@ -57,7 +56,7 @@ let loadById = (
       } catch {
       | Persistence.StorageError({message, reason}) =>
         reason->ErrorHandling.mkLogAndRaise(
-          ~logger=indexerState->IndexerState.loggerForScope(scope),
+          ~logger=indexerState->HostState.loggerForScope(scope),
           ~msg=message,
         )
       }
@@ -69,7 +68,7 @@ let loadById = (
         let entity = dbEntities->Array.getUnsafe(idx)
         entitiesMap->Dict.set(entityIdToKey(entity.id), entity)
       }
-      let committedCheckpointId = indexerState->IndexerState.committedCheckpointIdFor(~scope)
+      let committedCheckpointId = indexerState->HostState.committedCheckpointIdFor(~scope)
       idsToLoad->Array.forEach(entityId => {
         inMemTable->InMemoryTable.Entity.initValue(
           ~committedCheckpointId,
@@ -78,7 +77,7 @@ let loadById = (
         )
       })
 
-      indexerState->IndexerState.endStorageLoad(
+      indexerState->HostState.endStorageLoad(
         timerRef,
         ~storage=storageName,
         ~operation=key,
@@ -256,10 +255,9 @@ let loadEffect = (
     let idsToLoad = args->Array.map((arg: Internal.effectArgs) => arg.cacheKey)
     let idsFromCache = Utils.Set.make()
 
-    if indexerState->IndexerState.storedEffectCaches->Dict.has(tableName) {
-      let storage = indexerState->IndexerState.storage
-      let timerRef =
-        indexerState->IndexerState.startStorageLoad(~storage=storage.name, ~operation=key)
+    if indexerState->HostState.storedEffectCaches->Dict.has(tableName) {
+      let storage = indexerState->HostState.storage
+      let timerRef = indexerState->HostState.startStorageLoad(~storage=storage.name, ~operation=key)
       let {outputSchema} = effect.storageMeta
 
       let dbEntities = try {
@@ -269,7 +267,7 @@ let loadEffect = (
       } catch {
       | exn =>
         indexerState
-        ->IndexerState.loggerForScope(scope)
+        ->HostState.loggerForScope(scope)
         ->Logger.warn(
           `Failed to load cache effect cache. The indexer will continue working, but the effect will not be able to use the cache.`,
           ~params={"err": exn->Utils.prettifyExn, "effect": effectName},
@@ -290,7 +288,7 @@ let loadEffect = (
         | S.Raised(error) =>
           inMemTable->EffectState.recordInvalidation
           indexerState
-          ->IndexerState.loggerForScope(scope)
+          ->HostState.loggerForScope(scope)
           ->Logger.trace(
             "Invalidated effect cache",
             ~params={"input": dbEntity.id, "effect": effectName, "err": error->S.Error.message},
@@ -298,7 +296,7 @@ let loadEffect = (
         }
       })
 
-      indexerState->IndexerState.endStorageLoad(
+      indexerState->HostState.endStorageLoad(
         timerRef,
         ~storage=storage.name,
         ~operation=key,
@@ -353,10 +351,10 @@ let loadByParsedFilter = (
   let inMemTable = indexerState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
 
   let load = async (filters: array<EntityFilter.t>, ~onError as _) => {
-    let storage = indexerState->IndexerState.storage
+    let storage = indexerState->HostState.storage
     let storageName = storage.entityStoreName(entityConfig)
 
-    let timerRef = indexerState->IndexerState.startStorageLoad(~storage=storageName, ~operation=key)
+    let timerRef = indexerState->HostState.startStorageLoad(~storage=storageName, ~operation=key)
 
     let size = ref(0)
 
@@ -389,7 +387,7 @@ let loadByParsedFilter = (
             )
           )->(Utils.magic: array<unknown> => array<Internal.entity>)
 
-        let committedCheckpointId = indexerState->IndexerState.committedCheckpointIdFor(~scope)
+        let committedCheckpointId = indexerState->HostState.committedCheckpointIdFor(~scope)
         entities->Array.forEach(entity => {
           inMemTable->InMemoryTable.Entity.initValue(
             ~committedCheckpointId,
@@ -411,7 +409,7 @@ let loadByParsedFilter = (
           // placeholders, instead of an internal filter representation they
           // never constructed.
           ~logger=indexerState
-          ->IndexerState.loggerForScope(scope)
+          ->HostState.loggerForScope(scope)
           ->Logger.withFields({
             "operation": key,
             "params": filter->EntityFilter.getParams,
@@ -422,7 +420,7 @@ let loadByParsedFilter = (
     })
     ->Promise.all
 
-    indexerState->IndexerState.endStorageLoad(
+    indexerState->HostState.endStorageLoad(
       timerRef,
       ~storage=storageName,
       ~operation=key,
