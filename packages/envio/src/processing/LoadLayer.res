@@ -26,9 +26,7 @@ let loadById = (
   // The ids here are typed as strings but hold whatever scalar the id is.
   let entityIdToKey =
     inMemTable.entityIdToKey->(Utils.magic: (EntityId.t => string) => string => string)
-  switch inMemTable.latestEntityChangeById->Utils.Dict.dangerouslyGetNonOption(
-    entityIdToKey(entityId),
-  ) {
+  switch inMemTable.latestEntityChangeById->Utils.Map.get(entityIdToKey(entityId)) {
   // A row already in memory is final, so even a grouped call skips the load
   // manager: grouping it would only resolve it a tick later to the same value.
   | Some(change) => Promise.resolve(change->InMemoryTable.Entity.mapChangeToEntity)
@@ -92,7 +90,7 @@ let loadById = (
       ~shouldGroup,
       ~hasher=entityIdToKey,
       ~getUnsafeInMemory=inMemTable->InMemoryTable.Entity.getUnsafe,
-      ~hasInMemory=hash => inMemTable.latestEntityChangeById->Dict.has(hash),
+      ~hasInMemory=hash => inMemTable.latestEntityChangeById->Utils.Map.has(hash),
       ~input=entityId,
     )
   }
