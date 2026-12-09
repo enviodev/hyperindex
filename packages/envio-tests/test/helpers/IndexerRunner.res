@@ -729,8 +729,8 @@ let run = async (
       isRegisteringContracts: () => activity().isRegisteringContracts,
       isIndexedAt: (~chainId, address, ~contractName, ~blockNumber) =>
         (
-          state->IndexerState.getChainState(~chainId=chainId->ChainId.fromInt)
-        ).addressStore->AddressStore.isIndexedAt(address, contractName, blockNumber),
+          state->IndexerState.getChain(~chainId=chainId->ChainId.fromInt)
+        ).handles.addressStore->AddressStore.isIndexedAt(address, contractName, blockNumber),
       isResolvingReorg: () => state->IndexerState.isResolvingReorg,
       isWaitingOnStorage,
       advanceTime: millis =>

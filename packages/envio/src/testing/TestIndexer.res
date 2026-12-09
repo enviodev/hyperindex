@@ -707,7 +707,7 @@ let createTestIndexer = (): t<'processConfig> => {
   let contractMapping = config.contractMapping
   let ecosystem = config.ecosystem.name
   let addresses = AddressRows.Table.make()
-  addresses->ChainState.seedConfigAddresses(~chainConfigs, ~ecosystem, ~contractMapping)
+  addresses->AddressRows.seedConfigAddresses(~chainConfigs, ~ecosystem, ~contractMapping)
 
   let state = {
     processInProgress: false,

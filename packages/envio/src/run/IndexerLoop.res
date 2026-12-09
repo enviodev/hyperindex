@@ -8,7 +8,7 @@ let toBatch = (state: IndexerState.t, batch: Runtime.batch): Batch.t => {
   let items = []
   batch.chains->Array.forEach(({chainId, items: built}) =>
     items->Array.pushMany(
-      built->StoredItems.read(~context=(state->IndexerState.getChainState(~chainId)).itemContext),
+      built->StoredItems.read(~context=(state->IndexerState.getChain(~chainId)).itemContext),
     )
   )
   let progressedChainsById = Dict.make()
@@ -67,16 +67,16 @@ let runContractRegister = async (
   ~chainId,
   ~items: ChainBuffer.builtItems,
 ) => {
-  let chainState = state->IndexerState.getChainState(~chainId)
-  let items = items->StoredItems.read(~context=chainState.itemContext)
+  let chain = state->IndexerState.getChain(~chainId)
+  let items = items->StoredItems.read(~context=chain.itemContext)
   switch await ContractRegistration.runOrThrow(
     items,
     ~runtime=handlerRuntime,
-    ~chainLogger=chainState.logger,
+    ~chainLogger=chain.logger,
   ) {
   | registrations => Some(Runtime.Registrations({registrations: registrations}))
   | exception exn =>
-    state->IndexerState.errorExit(exn->ErrorHandling.make(~logger=chainState.logger))
+    state->IndexerState.errorExit(exn->ErrorHandling.make(~logger=chain.logger))
     None
   }
 }

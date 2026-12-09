@@ -3,7 +3,7 @@
 // capacity/flush coordination live in Writing.
 
 // The scope must match the entity's own: a cross-chain entity has one table on
-// the indexer, a per-chain entity one table per ChainState. Taking the scope
+// the indexer, a per-chain entity one table per chain. Taking the scope
 // rather than an optional chain id keeps a dummy chain id unrepresentable.
 let getInMemTable = (
   state: IndexerState.t,
@@ -12,7 +12,7 @@ let getInMemTable = (
 ): InMemoryTable.Entity.t =>
   switch scope {
   | CrossChain => state->IndexerState.entities
-  | Chain(chainId) => (state->IndexerState.getChainState(~chainId)).entities
+  | Chain(chainId) => (state->IndexerState.getChain(~chainId)).entities
   }->EntityTables.get(~entityName=entityConfig.name)
 
 // The scope a given entity's rows live in when reached from a handler running

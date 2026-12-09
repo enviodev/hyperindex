@@ -456,6 +456,72 @@ external heightStreamSamples: sourceManager => array<heightStreamSample> = "heig
 @send @return(nullable)
 external rateLimitResetInMs: sourceManager => option<float> = "rateLimitResetInMs"
 
+// --- A chain's Rust parts. ---
+
+// What the runtime runs a chain on, each a Rust object JavaScript holds a
+// handle to.
+type chainHandles = {
+  // The chain-wide address index. The same handle this chain's source clients
+  // hold.
+  addressStore: AddressStore.t,
+  // The chain's fetched rows, kept from a response's merge until the runtime
+  // removes them.
+  chainBuffer: ChainBuffer.t,
+  sourceManager: sourceManager,
+}
+
+let makeChain = (
+  ~chainConfig: Config.chain,
+  ~config: Config.t,
+  // The mapping storage holds: the ids stored rows carry, not the ids this
+  // config derives.
+  ~contractMapping: ContractMapping.t,
+  ~onEventRegistrations: array<Internal.onEventRegistration>,
+  ~onBlockRegistrations: array<Internal.onBlockRegistration>,
+  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
+  ~logger: Logger.t,
+  ~isRealtime,
+  ~sourceTiming=?,
+): chainHandles => {
+  // Before the buffer and the sources: the runtime registers this chain's
+  // addresses into it, and every source client holds the same handle.
+  let addressStore = AddressStore.make(
+    ~ecosystem=config.ecosystem.name,
+    ~contracts=AddressStore.contractsOf(~onEventRegistrations, ~contractMapping),
+  )
+  // Before the sources, which take their compiled registrations from it.
+  let chainBuffer = ChainBuffer.makeForChain(
+    ~ecosystem=config.ecosystem.name,
+    ~onEventRegistrations,
+    ~onBlockRegistrations,
+    ~onTransactionRegistrations,
+    ~shouldChecksum=!config.lowercaseAddresses,
+    ~addressStore,
+  )
+  let sources = makeSources(
+    ~chainConfig,
+    ~addressStore,
+    ~chainBuffer,
+    ~logger,
+    ~maxAddressesPerRequest=config.maxAddrInPartition,
+  )
+  {
+    addressStore,
+    chainBuffer,
+    sourceManager: makeSourceManager(
+      ~sources,
+      ~logger,
+      ~isRealtime,
+      ~timing=?sourceTiming,
+      ~resolveSelection=JsSource.resolveSelectionOf(
+        ~onEventRegistrations,
+        ~onBlockRegistrations,
+        ~onTransactionRegistrations,
+      ),
+    ),
+  }
+}
+
 // --- What the runtime asks. ---
 
 type progressedChain = {
@@ -564,24 +630,23 @@ external makeNative: (
 
 let make = (
   ~config,
-  ~chains,
-  ~chainBuffers,
-  ~addressStores,
-  ~sourceManagers: array<sourceManager>,
+  ~chains: array<(chain, chainHandles)>,
   ~logger: Logger.t,
   ~clock: Clock.t,
   ~dispatch,
-) =>
+) => {
+  let handles = chains->Array.map(((_, handles)) => handles)
   Core.getAddon().runtime->makeNative(
     config,
-    chains,
-    chainBuffers,
-    addressStores,
-    sourceManagers,
+    chains->Array.map(((chain, _)) => chain),
+    handles->Array.map(handles => handles.chainBuffer),
+    handles->Array.map(handles => handles.addressStore),
+    handles->Array.map(handles => handles.sourceManager),
     logger.output.native,
     clock.native(),
     dispatch,
   )
+}
 
 @send external start: t => unit = "start"
 @send external answer: (t, int, answer) => unit = "answer"

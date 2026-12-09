@@ -101,10 +101,12 @@ let buildChainsObject = (~config: Config.t) => {
           enumerable: true,
           get: () => {
             switch getIndexerState() {
-            | Some(state) => {
-                let chainState = state->IndexerState.getChainState(~chainId=chainConfig.id)
-                chainState->ChainState.contractAddresses(~contractName=contract.name)
-              }
+            | Some(state) => (
+                state->IndexerState.getChain(~chainId=chainConfig.id)
+              ).handles.addressStore->AddressStore.contractAddresses(
+                contract.name,
+                ~shouldChecksum=!(state->IndexerState.config).lowercaseAddresses,
+              )
             // Before the global state is available (eg during handler
             // module load after resume), read them off what persistence
             // restored — which already holds the config's own addresses

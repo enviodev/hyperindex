@@ -34,7 +34,7 @@ let registrationsByChainId: HandlerRegister.registrationsByChainId = {
   d
 }
 
-let makeChainState = (
+let makeChain = (
   ~endBlock=None,
   ~progressBlockNumber,
   ~firstEventBlockNumber,
@@ -44,7 +44,7 @@ let makeChainState = (
   ~maxReorgDepth=200,
   ~config=TestConfig.default,
 ) =>
-  ChainState.makeFromDbState(
+  IndexerState.makeChainFromDbState(
     ~logger=Logger.makeInMemory(),
     chainConfig,
     ~resumedChainState={
@@ -81,7 +81,7 @@ let make = (
       ~config=TestConfig.default,
       ~storage=TestIndexerState.defaultStorage(),
       ~chains=[
-        makeChainState(
+        makeChain(
           ~endBlock,
           ~progressBlockNumber,
           ~firstEventBlockNumber,

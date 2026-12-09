@@ -67,6 +67,49 @@ type resolveSelection = (
   ~clientFilteredContracts: option<array<string>>,
 ) => Source.selection
 
+// Looks a registration up by the index Rust names it by.
+let registrationByIndex = (registrations: array<'registration>, ~indexOf) => {
+  let byIndex = Utils.Map.make()
+  registrations->Array.forEach(registration =>
+    byIndex->Utils.Map.set(registration->indexOf, registration)->ignore
+  )
+  index => byIndex->Utils.Map.get(index)->Option.getUnsafe
+}
+
+// Resolves a query's selection against the chain's registrations.
+let resolveSelectionOf = (
+  ~onEventRegistrations: array<Internal.onEventRegistration>,
+  ~onBlockRegistrations: array<Internal.onBlockRegistration>,
+  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
+): resolveSelection => {
+  let onEventRegistrationAt =
+    onEventRegistrations->registrationByIndex(~indexOf=(reg: Internal.onEventRegistration) =>
+      reg.index
+    )
+  let onBlockRegistrationAt =
+    onBlockRegistrations->registrationByIndex(~indexOf=(reg: Internal.onBlockRegistration) =>
+      reg.index
+    )
+  let onTransactionRegistrationAt =
+    onTransactionRegistrations->registrationByIndex(~indexOf=(
+      reg: Internal.onTransactionRegistration,
+    ) => reg.index)
+  (
+    ~onEventRegistrationIndexes,
+    ~onBlockRegistrationIndexes,
+    ~onTransactionRegistrationIndexes,
+    ~clientFilteredContracts,
+  ) =>
+    Source.makeSelection(
+      ~onEventRegistrations=onEventRegistrationIndexes->Array.map(onEventRegistrationAt),
+      ~onBlockRegistrations=onBlockRegistrationIndexes->Array.map(onBlockRegistrationAt),
+      ~onTransactionRegistrations=onTransactionRegistrationIndexes->Array.map(
+        onTransactionRegistrationAt,
+      ),
+      ~clientFilteredContracts?,
+    )
+}
+
 let unresolvable: resolveSelection = (
   ~onEventRegistrationIndexes as _,
   ~onBlockRegistrationIndexes as _,

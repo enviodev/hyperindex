@@ -11,6 +11,20 @@ type chainRegistrations = {
 // The finished registration state returned by `finishRegistration`.
 type registrationsByChainId = dict<chainRegistrations>
 
+// Rust names a chain's onEvent registrations by `index`, so it must be the
+// registration's position in the chain's array.
+let validateOnEventRegistrations = (
+  ~chainId: ChainId.t,
+  registrations: array<Internal.onEventRegistration>,
+) =>
+  registrations->Array.forEachWithIndex((registration, expectedIndex) => {
+    if registration.index !== expectedIndex {
+      JsError.throwWithMessage(
+        `Invalid onEvent registration index for chain ${chainId->ChainId.toString}: ${registration.eventConfig.contractName}.${registration.eventConfig.name} has index ${registration.index->Int.toString}, but its position in the chain's registrations is ${expectedIndex->Int.toString}.`,
+      )
+    }
+  })
+
 // The one registration, resolved once and reused. Handlers register into it at
 // `onEvent`/`onBlock` call time (resolving for every chain in `config`, which is
 // the full chain set), and it persists in `EnvioGlobal` across the many
