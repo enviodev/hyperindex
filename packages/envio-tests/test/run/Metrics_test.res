@@ -238,7 +238,6 @@ envio_info{version="${Utils.EnvioPackage.value.version}"} 1
           numEventsProcessed: 12345.,
           latestFetchedBlockNumber: 250,
           knownHeight: 300,
-          numBatchesFetched: 5,
           startBlock: 0,
           endBlock: Some(1000),
           numAddresses: 7,

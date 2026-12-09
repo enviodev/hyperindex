@@ -411,7 +411,6 @@ let resumedChains = (config: Config.t, ~resumed: array<Persistence.chainProgress
       numEventsProcessed: row->Option.mapOr(0., row => row.numEventsProcessed),
       latestFetchedBlockNumber: Pervasives.max(progressBlockNumber, 0),
       knownHeight: sourceBlockNumber,
-      numBatchesFetched: 0,
       startBlock,
       endBlock,
       numAddresses: 0,

@@ -478,12 +478,6 @@ pub struct RejectedRow {
 }
 
 #[napi(object)]
-pub struct ContractAddressCount {
-    pub contract_name: String,
-    pub count: i64,
-}
-
-#[napi(object)]
 #[derive(Default)]
 pub struct MakeSetOptions {
     pub min_id: Option<i64>,
@@ -641,9 +635,9 @@ impl AddressStore {
     /// Live registration counts for the contracts this chain has something to
     /// say about — one it fetches by address, or one it holds addresses for.
     /// Every store holds every contract of every chain, so reporting all of
-    /// them would give each chain a series per contract it never sees.
-    #[napi]
-    pub fn contract_counts(&self) -> Vec<ContractAddressCount> {
+    /// them would give each chain a series per contract it never sees. Each
+    /// is a contract name and its count.
+    pub(crate) fn contract_counts(&self) -> Vec<(String, i64)> {
         let store = self.read();
         store
             .contract_names
@@ -652,10 +646,7 @@ impl AddressStore {
             .filter(|(idx, _)| {
                 store.contract_depends_on_addresses[*idx] || store.live_count_by_contract[*idx] > 0
             })
-            .map(|(idx, name)| ContractAddressCount {
-                contract_name: name.clone(),
-                count: i64::from(store.live_count_by_contract[idx]),
-            })
+            .map(|(idx, name)| (name.clone(), i64::from(store.live_count_by_contract[idx])))
             .collect()
     }
 
@@ -667,8 +658,7 @@ impl AddressStore {
     }
 
     /// The bytes the store's registrations and their index hold.
-    #[napi]
-    pub fn heap_bytes(&self) -> f64 {
+    pub(crate) fn heap_bytes(&self) -> f64 {
         let store = self.read();
         (store.entries.heap_bytes() + store.index.heap_bytes() + store.unwritten.capacity() * 4)
             as f64
@@ -677,8 +667,7 @@ impl AddressStore {
     /// Every live registration across every contract — the count the chain
     /// reports as `numAddresses`. An address registered for two contracts
     /// counts twice, once per registration.
-    #[napi]
-    pub fn size(&self) -> i64 {
+    pub(crate) fn size(&self) -> i64 {
         self.read()
             .live_count_by_contract
             .iter()

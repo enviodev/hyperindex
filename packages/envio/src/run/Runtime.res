@@ -294,7 +294,7 @@ let makeSources = (
 // A chain's sources run in Rust (`cli/src/fetching/source_manager.rs`): which
 // source each request goes to, retries and failover, and waits for new blocks.
 // The fetch loop calls it there directly; this binds what runs outside the loop:
-// a `latest` start block's height, and the metrics.
+// a `latest` start block's height.
 
 type sourceManager
 
@@ -384,8 +384,6 @@ let makeSourceManager = (
   )
 }
 
-@send external poweredByHyperSync: sourceManager => bool = "poweredByHyperSync"
-
 // Resolves at the first height above `knownHeight` that any eligible source
 // reports. Never gives up.
 @send
@@ -395,54 +393,6 @@ external waitForNewBlock: (
   ~isRealtime: bool,
   ~reducedPolling: bool,
 ) => promise<int> = "waitForNewBlock"
-
-// Flattened (source, method) aggregates for envio_source_request_*.
-type requestStatSample = {
-  sourceName: string,
-  method: string,
-  count: int,
-  seconds: float,
-  responseBlocks?: int,
-  emptyResponseCount: int,
-}
-@send
-external requestStatSamples: sourceManager => array<requestStatSample> = "requestStatSamples"
-
-// Per-source known heights for envio_source_known_height. Sources with no
-// observed height yet are skipped.
-type sourceHeightSample = {sourceName: string, height: int}
-@send
-external sourceHeightSamples: sourceManager => array<sourceHeightSample> = "sourceHeightSamples"
-
-// Per-source height subscription health for envio_source_height_stream_*. Every
-// source a wait has asked for a stream is reported, including one whose stream
-// has never come up. A source never asked is skipped.
-type streamDisconnects = {reason: string, count: int}
-type heightStreamSample = {
-  sourceName: string,
-  connectCount: int,
-  disconnects: array<streamDisconnects>,
-}
-@send
-external heightStreamSamples: sourceManager => array<heightStreamSample> = "heightStreamSamples"
-
-// Each accessor adds the in-progress interval of the current status, so a
-// scrape during a long idle/wait/query isn't stale until the next transition.
-@send external idleSeconds: sourceManager => float = "idleSeconds"
-@send external waitingForNewBlockSeconds: sourceManager => float = "waitingForNewBlockSeconds"
-@send external queryingSeconds: sourceManager => float = "queryingSeconds"
-
-// Partition queries currently in flight on this chain's sources.
-@send external inFlightCount: sourceManager => int = "inFlightCount"
-
-// Total time the indexer spent waiting on rate limits, including any
-// currently-in-progress window.
-@send external rateLimitTimeMs: sourceManager => float = "rateLimitTimeMs"
-
-// Milliseconds remaining until the longest active rate-limit window resets, or
-// None if not currently waiting.
-@send @return(nullable)
-external rateLimitResetInMs: sourceManager => option<float> = "rateLimitResetInMs"
 
 // --- A chain's Rust parts. ---
 
@@ -690,6 +640,26 @@ type chainMetrics = {
   reorgCount: int,
   reorgDetectedBlock: option<int>,
   rollbackTargetBlock: option<int>,
+  poweredByHyperSync: bool,
+  // Every live registration, an address registered for two contracts counted
+  // twice.
+  numAddresses: int,
+  // Contract name and count, in the chain's contract-id order.
+  addressesByContract: array<(string, int)>,
+  addressStoreBytes: float,
+  bufferRowCount: int,
+  bufferBytes: float,
+  // Partition queries in flight on the chain's sources.
+  inFlightCount: int,
+  // The status times count the status the sources are in now up to this
+  // reading.
+  idleSeconds: float,
+  waitingForNewBlockSeconds: float,
+  queryingSeconds: float,
+  // Rate-limit waits, the one in progress included.
+  rateLimitTimeMs: float,
+  // Until the longest rate-limit window in progress resets.
+  rateLimitResetInMs: option<float>,
 }
 
 type metrics = {
@@ -700,5 +670,11 @@ type metrics = {
   rollbackCount: int,
   rollbackEventsCount: float,
   chains: array<chainMetrics>,
+  sourceRequests: array<Metrics.sourceRequestMetrics>,
+  // A source with no height yet is left out.
+  sourceHeights: array<Metrics.sourceHeightMetrics>,
+  // Every source a wait has asked for a height stream, one that never
+  // connected included.
+  sourceHeightStreams: array<Metrics.sourceHeightStreamMetrics>,
 }
 @send external metrics: t => metrics = "metrics"
