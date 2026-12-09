@@ -263,12 +263,12 @@ impl Runtime {
 
     #[napi]
     pub fn is_realtime(&self) -> bool {
-        self.indexer.is_realtime()
+        self.indexer.fetcher.is_realtime()
     }
 
     #[napi]
     pub fn is_resolving_reorg(&self) -> bool {
-        self.indexer.is_resolving_reorg()
+        self.indexer.fetcher.is_resolving_reorg()
     }
 
     /// What the loops are doing now, for a caller waiting on them to settle.
