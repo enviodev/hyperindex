@@ -299,8 +299,8 @@ let makeSources = (
 type sourceManager
 
 // The wait a failing height poll earns: the first retry waits `initialMillis`,
-// the n-th `initialMillis * n * backoffMultiplicative`, never past `maxMillis`.
-type retrySchedule = {initialMillis: int, backoffMultiplicative: int, maxMillis: int}
+// the n-th `initialMillis * n * 2`, never past `maxMillis`.
+type retrySchedule = {initialMillis: int, maxMillis: int}
 
 // Every field defaults to the production value. Only tests set them, to reach a
 // stall, a recovery or a retry schedule without waiting out the real window.
@@ -323,7 +323,6 @@ type nativeTiming = {
   reducedPollingInterval?: int,
   recoveryTimeout?: float,
   heightRetryInitialMillis?: int,
-  heightRetryBackoffMultiplicative?: int,
   heightRetryMaxMillis?: int,
   heightPollTimeout?: int,
 }
@@ -375,9 +374,6 @@ let makeSourceManager = (
       reducedPollingInterval: ?timing.reducedPollingInterval,
       recoveryTimeout: ?timing.recoveryTimeout,
       heightRetryInitialMillis: ?(timing.heightRetry->Option.map(retry => retry.initialMillis)),
-      heightRetryBackoffMultiplicative: ?(
-        timing.heightRetry->Option.map(retry => retry.backoffMultiplicative)
-      ),
       heightRetryMaxMillis: ?(timing.heightRetry->Option.map(retry => retry.maxMillis)),
       heightPollTimeout: ?timing.heightPollTimeout,
     },
