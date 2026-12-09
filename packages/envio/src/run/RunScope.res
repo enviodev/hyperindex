@@ -5,7 +5,6 @@
 
 type handlerRun = {
   item: Internal.item,
-  checkpointId: Internal.checkpointId,
   // A preload run is silent until it resolves, and its writes are no-ops, so
   // its context stays usable after it resolves.
   isPreload: bool,
@@ -14,8 +13,8 @@ type handlerRun = {
   ecosystem: Ecosystem.t,
 }
 
-// Runs at fetch time, before its item has a checkpoint. The addresses it adds
-// go into the fetch response's registrations.
+// Runs at fetch time, before its item's handlers. The addresses it adds go
+// into the fetch response's registrations.
 type contractRegisterRun = {
   item: Internal.item,
   mutable isResolved: bool,

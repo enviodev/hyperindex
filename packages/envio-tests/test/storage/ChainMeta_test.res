@@ -12,16 +12,14 @@ let metaFields = (
   isHyperSync,
 }
 
-let emptyBatch = (~checkpointId): Batch.t => {
+let emptyBatch = (~blockNumber): Batch.t => {
   totalBatchSize: 0,
   items: [],
   progressedChainsById: Dict.make(),
   history: dict{"1": false},
-  checkpointIds: [checkpointId],
   checkpointChainIds: [1->ChainId.fromInt],
-  checkpointBlockNumbers: [checkpointId->BigInt.toInt],
-  checkpointBlockHashes: [`0x${checkpointId->BigInt.toString}`->Null.make],
-  checkpointItemsCount: [0],
+  checkpointBlockNumbers: [blockNumber],
+  checkpointBlockHashes: [`0x${blockNumber->Int.toString}`->Null.make],
   checkpointEventsProcessed: [0],
   registeredAddresses: [],
 }
@@ -40,6 +38,7 @@ let makeStore = () => {
     writeBatch: (
       ~batch as _,
       ~rollback as _,
+      ~checkpoints as _,
       ~config as _,
       ~updatedEffectsCache as _,
       ~updatedEntities as _,
@@ -61,7 +60,7 @@ describe("InMemoryStore chain metadata", () => {
     let meta = metaFields(~buffer=10)
 
     store->Writing.setChainMeta(dict{"1": meta})
-    store->Writing.commitBatch(~batch=emptyBatch(~checkpointId=1n))
+    store->Writing.commitBatch(~batch=emptyBatch(~blockNumber=1))
     await store->Writing.flush
 
     t.expect((setChainMetaCalls, writeBatchChainMetaCalls)).toEqual(([], [Some(dict{"1": meta})]))

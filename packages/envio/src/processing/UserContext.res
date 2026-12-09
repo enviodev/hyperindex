@@ -1,5 +1,5 @@
-// What every handler run of an indexer shares. The run itself — its item,
-// checkpoint and whether it's a preload — is read from the RunScope it was
+// What every handler run of an indexer shares. The run itself — its item and
+// whether it's a preload — is read from the RunScope it was
 // entered with, so one context object serves every run, concurrent ones and
 // both passes included.
 type params = {
@@ -95,7 +95,7 @@ let rec callEffect = (
       context: effectContext,
       cacheKey: input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow,
       chainId: handlerChainId,
-      checkpointId: run.checkpointId,
+      blockNumber: run.item->Internal.getItemBlockNumber,
     },
     ~scope,
     ~hostState=params.hostState,
@@ -151,10 +151,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     let scope = run->scopeOf
     params.hostState
     ->InMemoryStore.getInMemTable(~entityConfig, ~scope)
-    ->InMemoryTable.Entity.set(
-      ~committedCheckpointId=params.hostState->HostState.committedCheckpointIdFor(~scope),
-      change,
-    )
+    ->InMemoryTable.Entity.set(~writtenBlocks=params.hostState->HostState.writtenBlocks, change)
   }
 
   // A preload run's writes are no-ops: its run proper makes them.
@@ -164,8 +161,9 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
       run->write(
         Set({
           entityId: entity.id->EntityId.unsafeOfString,
-          checkpointId: run.checkpointId,
           entity,
+          chainId: run.item->Internal.getItemChainId,
+          blockNumber: run.item->Internal.getItemBlockNumber,
         }),
       )
     }
@@ -174,7 +172,13 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   let deleteUnsafe = entityId => {
     let run = RunScope.currentHandlerRunOrThrow(~prop)
     if !run.isPreload {
-      run->write(Delete({entityId, checkpointId: run.checkpointId}))
+      run->write(
+        Delete({
+          entityId,
+          chainId: run.item->Internal.getItemChainId,
+          blockNumber: run.item->Internal.getItemBlockNumber,
+        }),
+      )
     }
   }
 

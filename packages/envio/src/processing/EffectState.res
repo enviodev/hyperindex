@@ -42,23 +42,22 @@ type effectStats = {
   mutable cacheCountAtStart: int,
 }
 
-// A handler output, stamped with the checkpoint that produced it on the chain
-// whose handler ran it. A cross-chain effect's entries come from several
-// chains, and under per-chain sequences an id only compares against its own
-// chain's committed one.
+// A handler output, stamped with the block whose handler produced it. A
+// cross-chain effect's entries come from several chains, each written as far
+// as its own chain is.
 type cacheEntry = {
   output: Internal.effectOutput,
   chainId: ChainId.t,
-  checkpointId: Internal.checkpointId,
+  blockNumber: int,
 }
 
 type effectCacheInMemTable = {
   // Cache keys whose handler output is persisted on the next write. Drained
-  // each write; eviction is driven by the per-entry checkpointId instead.
+  // each write; eviction is driven by the per-entry block instead.
   mutable idsToStore: array<string>,
   mutable invalidationsCount: int,
-  // Committed entries are dropped once persisted or re-derivable, mirroring
-  // entity changes; a db read is stamped loadedFromDbCheckpointId.
+  // Written entries are dropped once persisted or re-derivable, mirroring
+  // entity changes; a db read is stamped Change.loadedFromDbBlockNumber.
   mutable dict: dict<cacheEntry>,
   mutable changesCount: float,
   effect: Internal.effect,

@@ -82,24 +82,23 @@ let handleWriteBatch = (
   ~config: Config.t,
   ~updatedEntities: array<Persistence.updatedEntity>,
   ~registeredAddresses: array<AddressRows.staged>,
-  ~checkpointIds: array<bigint>,
   ~checkpointChainIds: array<ChainId.t>,
   ~checkpointBlockNumbers: array<int>,
   ~checkpointEventsProcessed: array<int>,
 ): unit => {
-  // Group entity changes by checkpointId
-  // checkpointId -> entityName -> entityChange
+  // Group entity changes by the checkpoint of their block
+  // chain and block -> entityName -> entityChange
   let changesByCheckpoint: dict<dict<entityChange>> = Dict.make()
 
-  // checkpointId -> the addresses that checkpoint registered, rendered for the
-  // change log. Rendering is the Rust codec's job, so the rows keep their keys
-  // right up to here.
+  // chain and block -> the addresses that checkpoint registered, rendered for
+  // the change log. Rendering is the Rust codec's job, so the rows keep their
+  // keys right up to here.
   let addressesByCheckpoint: dict<array<{"address": Address.t, "contract": string}>> = Dict.make()
   let rendered = registeredAddresses->Array.map(({row}) => row)->renderRows(~config)
-  registeredAddresses->Array.forEachWithIndex(({row, checkpointId}, idx) => {
+  registeredAddresses->Array.forEachWithIndex(({row, checkpointBlockNumber}, idx) => {
     state.addresses->AddressRows.Table.insert(row)
     addressesByCheckpoint->Utils.Dict.push(
-      checkpointId->BigInt.toString,
+      WriteCheckpoints.chainBlockKey(~chainId=row.chainId, ~blockNumber=checkpointBlockNumber),
       {
         "address": rendered->Array.getUnsafe(idx),
         "contract": state.contractMapping->ContractMapping.nameOfOrThrow(row.contractId),
@@ -120,8 +119,11 @@ let handleWriteBatch = (
       dict
     }
 
-    let entityChangeFor = checkpointId => {
-      let checkpointKey = checkpointId->BigInt.toString
+    let entityChangeFor = (change: Change.t<Internal.entity>) => {
+      let checkpointKey = WriteCheckpoints.chainBlockKey(
+        ~chainId=change->Change.getChainId,
+        ~blockNumber=change->Change.getBlockNumber,
+      )
       let entityChanges = switch changesByCheckpoint->Dict.get(checkpointKey) {
       | Some(changes) => changes
       | None =>
@@ -140,7 +142,7 @@ let handleWriteBatch = (
 
     let processChange = (change: Change.t<Internal.entity>) => {
       switch change {
-      | Set({entityId, entity, checkpointId}) =>
+      | Set({entityId, entity}) =>
         // The store keeps decoded entities so load comparisons (bigint /
         // BigDecimal) work on real values.
         let storedEntity = switch (chainIdField, scope->Internal.chainScopeChainId) {
@@ -151,23 +153,22 @@ let handleWriteBatch = (
         entityDict->Dict.set(rowKey(~table=entityConfig.table, ~scope, ~entityId), storedEntity)
         // The change already carries the checkpoint's chainId, so the entity
         // inside it stays unstamped.
-        entityChangeFor(checkpointId).sets
+        entityChangeFor(change).sets
         ->Array.push(entity->(Utils.magic: Internal.entity => unknown))
         ->ignore
-      | Delete({entityId, checkpointId}) =>
+      | Delete({entityId}) =>
         Dict.delete(entityDict->Obj.magic, rowKey(~table=entityConfig.table, ~scope, ~entityId))
-        entityChangeFor(checkpointId).deleted->Array.push(entityId)->ignore
+        entityChangeFor(change).deleted->Array.push(entityId)->ignore
       }
     }
 
-    // Every change carries its own checkpointId and each (id, checkpointId)
-    // appears at most once in the batch, so record them all into their buckets.
+    // Every change carries its own block and each (id, block) appears at most
+    // once in the batch, so record them all into their buckets.
     changes->Array.forEach(processChange)
   })
 
   // Build combined checkpoint + entity changes objects
-  for i in 0 to checkpointIds->Array.length - 1 {
-    let checkpointId = checkpointIds->Array.getUnsafe(i)
+  for i in 0 to checkpointChainIds->Array.length - 1 {
     let change: dict<unknown> = Dict.make()
 
     // Update progress tracking from checkpoint data
@@ -191,7 +192,10 @@ let handleWriteBatch = (
     )
 
     // Add entity changes for this checkpoint
-    let checkpointKey = checkpointId->BigInt.toString
+    let checkpointKey = WriteCheckpoints.chainBlockKey(
+      ~chainId=checkpointChainIds->Array.getUnsafe(i),
+      ~blockNumber=checkpointBlockNumbers->Array.getUnsafe(i),
+    )
     switch addressesByCheckpoint->Utils.Dict.dangerouslyGetNonOption(checkpointKey) {
     | Some(rendered) =>
       let addressesObj: dict<unknown> = Dict.make()
@@ -601,6 +605,7 @@ let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
   writeBatch: async (
     ~batch,
     ~rollback as _,
+    ~checkpoints as _,
     ~config,
     ~updatedEffectsCache as _,
     ~updatedEntities,
@@ -612,7 +617,6 @@ let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
       ~config,
       ~updatedEntities,
       ~registeredAddresses,
-      ~checkpointIds=batch.checkpointIds,
       ~checkpointChainIds=batch.checkpointChainIds,
       ~checkpointBlockNumbers=batch.checkpointBlockNumbers,
       ~checkpointEventsProcessed=batch.checkpointEventsProcessed,

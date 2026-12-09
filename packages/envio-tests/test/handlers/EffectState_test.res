@@ -28,7 +28,7 @@ describe("EffectState rollback", () => {
       {
         output: "out"->(Utils.magic: string => Internal.effectOutput),
         chainId: 1->ChainId.fromInt,
-        checkpointId: 0n,
+        blockNumber: 0,
       },
     )
 

@@ -50,6 +50,7 @@ describe("Concurrent batch write and processing", () => {
       writeBatch: (
         ~batch,
         ~rollback,
+        ~checkpoints,
         ~config,
         ~updatedEffectsCache,
         ~updatedEntities,
@@ -68,6 +69,7 @@ describe("Concurrent batch write and processing", () => {
           switch await storage.writeBatch(
             ~batch,
             ~rollback,
+            ~checkpoints,
             ~config,
             ~updatedEffectsCache,
             ~updatedEntities,
@@ -179,7 +181,7 @@ describe("Concurrent batch write and processing", () => {
       t.expect(
         (
           writeBatchErrors,
-          await (indexer.queryHistory("SimpleEntity"): promise<array<Change.t<simpleEntity>>>),
+          await (indexer.queryHistory("SimpleEntity"): promise<array<HistoryRow.t<simpleEntity>>>),
         ),
         ~message="The delete history row persisted by the in-flight write must not be written again by the next write",
       ).toEqual((

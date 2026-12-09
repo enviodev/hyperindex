@@ -27,10 +27,11 @@ let setEntity = (
   let inMemTable = hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
   let entity = entity->(Utils.magic: 'a => Internal.entity)
   inMemTable->InMemoryTable.Entity.set(
-    ~committedCheckpointId=hostState->HostState.committedCheckpointIdFor(~scope),
+    ~writtenBlocks=hostState->HostState.writtenBlocks,
     Set({
       entityId: (entity: Internal.entity).id->EntityId.unsafeOfString,
-      checkpointId: 0n,
+      chainId: ChainId.fromInt(0),
+      blockNumber: 0,
       entity,
     }),
   )

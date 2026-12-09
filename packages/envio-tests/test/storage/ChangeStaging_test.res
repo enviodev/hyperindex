@@ -71,10 +71,31 @@ let blobC = Uint8Array.fromArray([4, 5])
 let optBlobA = Uint8Array.fromArray([9])
 let emptyBytes = Uint8Array.fromLength(0)
 
+let chainId = ChainId.fromInt(1)
+
+// Blocks 1 to 3 of chain 1, each with the checkpoint id of its number.
+let checkpoints: WriteCheckpoints.t = {
+  ids: [1n, 2n, 3n],
+  chainIds: [chainId, chainId, chainId],
+  blockNumbers: [1, 2, 3],
+  blockHashes: [Null.null, Null.null, Null.null],
+  eventsProcessed: [0, 0, 0],
+  diffCount: 0,
+  idByChainBlock: [1, 2, 3]
+  ->Array.map(blockNumber => (
+    WriteCheckpoints.chainBlockKey(~chainId, ~blockNumber),
+    blockNumber->BigInt.fromInt,
+  ))
+  ->Dict.fromArray,
+  frontier: Frontier.empty(),
+  writtenBlocks: WrittenBlocks.make(),
+}
+
 let changes = [
   Change.Set({
     entityId: entityId("a"),
-    checkpointId: 1n,
+    chainId,
+    blockNumber: 1,
     entity: entity({
       id: "a",
       someInt: 5,
@@ -91,10 +112,11 @@ let changes = [
       chunks: [Uint8Array.fromArray([1, 2]), Uint8Array.fromArray([3])],
     }),
   }),
-  Change.Delete({entityId: entityId("b"), checkpointId: 2n}),
+  Change.Delete({entityId: entityId("b"), chainId, blockNumber: 2}),
   Change.Set({
     entityId: entityId("c"),
-    checkpointId: 3n,
+    chainId,
+    blockNumber: 3,
     entity: entity({
       id: "c",
       someInt: 7,
@@ -130,7 +152,8 @@ let writers =
 let columns = writers->StagedRows.columnsOf->Array.concat(Storage.changeColumns)
 
 describe("Change staging", () => {
-  let stage = (arena, ~changes) => arena->Storage.stageChangesOrThrow(~writers, ~changes)
+  let stage = (arena, ~changes) =>
+    arena->Storage.stageChangesOrThrow(~writers, ~changes, ~checkpoints)
 
   it("writes every field of every change in the encoding its layout declares", t => {
     let (mock, arena) = MockArena.make(~columns)
@@ -166,7 +189,8 @@ describe("Change staging", () => {
     let changes = [
       Change.Set({
         entityId: entityId(long),
-        checkpointId: 1n,
+        chainId,
+        blockNumber: 1,
         entity: entity({
           id: long,
           someInt: 1,
@@ -206,7 +230,8 @@ describe("Change staging", () => {
     let changes = [
       Change.Set({
         entityId: entityId("a"),
-        checkpointId: 1n,
+        chainId,
+        blockNumber: 1,
         entity: entity({
           id: "a",
           someInt: 1,

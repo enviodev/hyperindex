@@ -11,9 +11,11 @@ type row = {
   registrationBlock: int,
 }
 
+// A registration a batch commits, with the block of the checkpoint that covers
+// it, which the write turns into that checkpoint's id.
 type staged = {
   row: row,
-  checkpointId: Internal.checkpointId,
+  checkpointBlockNumber: int,
 }
 
 type seedRows = {

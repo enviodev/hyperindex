@@ -76,8 +76,12 @@ type t = {
   // row count read at startup plus what this process has written since.
   storedEffectCaches: dict<Persistence.effectCacheRecord>,
   mutable rollback: option<Persistence.rollback>,
-  // Last checkpoint each chain has persisted to the db.
+  // Last checkpoint each chain has persisted to the db. The next write numbers
+  // its checkpoints from here.
   mutable committedFrontier: Frontier.t,
+  // Last block of each chain whose changes are in the db: what an in-memory
+  // change is compared against to tell whether it is written.
+  mutable writtenBlocks: WrittenBlocks.t,
   // Processed but unwritten. The cycle drains them, splitting each write at a
   // change in the history policy so it never mixes history-saving modes.
   mutable processedBatches: array<Batch.t>,
@@ -148,6 +152,7 @@ let make = (
   ~inMemoryObjectsTarget=config.env.inMemoryObjectsTarget->Int.toFloat,
   ~holdRealtime=false,
   ~committedFrontier=Frontier.empty(),
+  ~writtenBlocks=WrittenBlocks.make(),
   ~storedEffectCaches=Dict.make(),
   ~isDevelopmentMode=false,
   ~shouldUseTui=false,
@@ -184,14 +189,7 @@ let make = (
       isRealtime,
       holdRealtime,
       keepProcessAlive: isDevelopmentMode || shouldUseTui,
-      sharesCheckpointsAcrossChains: switch config.checkpointSequence {
-      | SharedAcrossChains => true
-      | PerChain => false
-      },
       shouldRollbackOnReorg: config.shouldRollbackOnReorg,
-      committedFrontier: committedFrontier
-      ->Frontier.entries
-      ->Array.map(((chainId, checkpointId)): Runtime.chainCheckpoint => {chainId, checkpointId}),
     },
     ~chains=runtimeChainsById->Dict.valuesToArray,
     ~logger,
@@ -212,6 +210,7 @@ let make = (
     storedEffectCaches,
     rollback: None,
     committedFrontier,
+    writtenBlocks,
     processedBatches: [],
     writeFiber: None,
     hasFailedWrite: false,
@@ -470,6 +469,9 @@ let makeFromDbState = (
     ~inMemoryObjectsTarget?,
     ~holdRealtime,
     ~committedFrontier=initialState.checkpointFrontier,
+    ~writtenBlocks=initialState.chains
+    ->Array.map(chain => (chain.id, chain.progressBlockNumber))
+    ->WrittenBlocks.fromEntries,
     ~storedEffectCaches=initialState.cache,
     ~isDevelopmentMode,
     ~shouldUseTui,
@@ -592,10 +594,7 @@ let eachEntityTable = (
 let effectState = (state: t) => state.effectState
 let storedEffectCaches = (state: t) => state.storedEffectCaches
 let committedFrontier = (state: t) => state.committedFrontier
-
-// The committed id a scope's in-memory rows compare against.
-let committedCheckpointIdFor = (state: t, ~scope) =>
-  state.config.checkpointSequence->CheckpointSequence.forScope(state.committedFrontier, ~scope)
+let writtenBlocks = (state: t) => state.writtenBlocks
 
 let processedBatches = (state: t) => state.processedBatches
 let writeFiber = (state: t) => state.writeFiber
@@ -874,11 +873,9 @@ let drainBatchRun = (state: t): Batch.t => {
   let progressedChainsById = Dict.make()
   let totalBatchSize = ref(0)
   let items = []
-  let checkpointIds = []
   let checkpointChainIds = []
   let checkpointBlockNumbers = []
   let checkpointBlockHashes = []
-  let checkpointItemsCount = []
   let checkpointEventsProcessed = []
   let registeredAddresses = []
   all->Array.forEach(batch => {
@@ -889,11 +886,9 @@ let drainBatchRun = (state: t): Batch.t => {
       )
       totalBatchSize := totalBatchSize.contents + batch.totalBatchSize
       items->Array.pushMany(batch.items)
-      checkpointIds->Array.pushMany(batch.checkpointIds)
       checkpointChainIds->Array.pushMany(batch.checkpointChainIds)
       checkpointBlockNumbers->Array.pushMany(batch.checkpointBlockNumbers)
       checkpointBlockHashes->Array.pushMany(batch.checkpointBlockHashes)
-      checkpointItemsCount->Array.pushMany(batch.checkpointItemsCount)
       checkpointEventsProcessed->Array.pushMany(batch.checkpointEventsProcessed)
       registeredAddresses->Array.pushMany(batch.registeredAddresses)
     } else {
@@ -907,11 +902,9 @@ let drainBatchRun = (state: t): Batch.t => {
     items,
     progressedChainsById,
     history,
-    checkpointIds,
     checkpointChainIds,
     checkpointBlockNumbers,
     checkpointBlockHashes,
-    checkpointItemsCount,
     checkpointEventsProcessed,
     registeredAddresses,
     // Read already: a run is drained from batches that were processed.
@@ -927,20 +920,21 @@ let takeRollback = (state: t): option<Persistence.rollback> => {
   rollback
 }
 
-// Advance the committed (durably persisted) frontier after a successful write.
-// Written rows leave the buffer only once the transaction that holds them has
-// committed. A failed write keeps them, and re-inserting a row the database
-// already has is a no-op. Rows staged while the write was in flight belong to
-// later checkpoints — ids only ever grow — so this can't drop one unwritten.
-let markCommitted = (state: t, ~writtenFrontier) => {
-  state.committedFrontier = Frontier.mergeMax(state.committedFrontier, writtenFrontier)
+// Advance the committed (durably persisted) frontier and written blocks after a
+// successful write. Written rows leave the buffer only once the transaction
+// that holds them has committed. A failed write keeps them, and re-inserting a
+// row the database already has is a no-op. Rows staged while the write was in
+// flight belong to later blocks, so this can't drop one unwritten.
+let markCommitted = (state: t, ~checkpoints: WriteCheckpoints.t) => {
+  state.committedFrontier = Frontier.mergeMax(state.committedFrontier, checkpoints.frontier)
+  state.writtenBlocks = WrittenBlocks.mergeMax(state.writtenBlocks, checkpoints.writtenBlocks)
 }
 
 // Reset the in-memory tables and arm the rollback diff that the next write
-// commits. The diff ids start from the committed frontier — a rollback that
-// supersedes an unwritten one takes over its ids along with its rows. A sibling
-// the rollback leaves alone gets no diff row: burning an id on it would leave a
-// hole in its sequence.
+// commits, at the block the rollback left each chain it moved on. The write
+// numbers the diff's checkpoints from the committed frontier, so a rollback
+// that supersedes an unwritten one takes over its ids along with its rows. A
+// sibling the rollback leaves alone gets no diff row.
 let beginRollbackDiff = (
   state: t,
   ~floors: RollbackFloors.t,
@@ -948,19 +942,19 @@ let beginRollbackDiff = (
   ~rolledBackAddresses,
   // Every chain's committed progress block after the rollback.
   ~committedProgress: array<Runtime.chainBlock>,
-): Frontier.t => {
-  let diffFrontier = {
-    let cursor =
-      state.config.checkpointSequence->CheckpointSequence.cursor(~frontier=state.committedFrontier)
+): array<Runtime.chainBlock> => {
+  let diffBlocks =
     floors.checkpointBounds.byChain
     ->Frontier.chainIds
-    ->Array.map(chainId => (chainId, cursor->CheckpointSequence.next(~chainId)))
-    ->Frontier.fromEntries
-  }
-  let committedProgressBlockNumber = chainId =>
-    (
+    ->Array.map(chainId =>
       committedProgress->Array.find(chain => chain.chainId === chainId)->Option.getOrThrow
-    ).blockNumber
+    )
+  // The diff rows sit at the block the rollback left each chain on. Until the
+  // diff is written, storage still holds that block's orphaned rows, so the
+  // block counts as unwritten.
+  diffBlocks->Array.forEach(({chainId, blockNumber}) =>
+    state.writtenBlocks->WrittenBlocks.set(chainId, blockNumber - 1)
+  )
   let perChainEntities = state.config.userEntities->EntityTables.perChain
   state.entities = EntityTables.make(state.config.userEntities->EntityTables.crossChain)
   // Rollback discards every uncommitted change, so each chain's partition is
@@ -989,19 +983,12 @@ let beginRollbackDiff = (
   | None => progressedChains
   }
   state.rollback = Some({
-    diffFrontier,
-    diffCheckpoints: diffFrontier
-    ->Frontier.entries
-    ->Array.map(((chainId, checkpointId)): InternalTable.Checkpoints.diffCheckpoint => {
-      chainId,
-      checkpointId,
-      blockNumber: committedProgressBlockNumber(chainId),
-    }),
+    diffBlocks,
     floors,
     progressedChains,
     rolledBackAddresses,
   })
-  diffFrontier
+  diffBlocks
 }
 
 // Stops the write loop and the indexer: the runtime asks nothing more of a run

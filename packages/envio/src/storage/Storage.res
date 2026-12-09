@@ -171,7 +171,12 @@ let stageRowsOrThrow = (arena, ~writers, items: array<dict<unknown>>) =>
 
 // Every change a group made, in order: what a set wrote, or the id a delete
 // removed. Each store reads what it keeps off the same rows.
-let stageChangesOrThrow = (arena, ~writers, ~changes: array<Change.t<Internal.entity>>) => {
+let stageChangesOrThrow = (
+  arena,
+  ~writers,
+  ~changes: array<Change.t<Internal.entity>>,
+  ~checkpoints: WriteCheckpoints.t,
+) => {
   let fields = writers->Array.length
   arena->stageOrThrow(
     ~columns=writers->StagedRows.columnsOf->Array.concat(changeColumns),
@@ -204,7 +209,12 @@ let stageChangesOrThrow = (arena, ~writers, ~changes: array<Change.t<Internal.en
         stage->Staging.writeValue(
           ~column=fields,
           ~row,
-          change->Change.getCheckpointId->(Utils.magic: bigint => unknown),
+          checkpoints
+          ->WriteCheckpoints.idOf(
+            ~chainId=change->Change.getChainId,
+            ~blockNumber=change->Change.getBlockNumber,
+          )
+          ->(Utils.magic: bigint => unknown),
         )
         stage->Staging.writeValue(
           ~column=fields + 1,
@@ -552,12 +562,16 @@ let make = (
     ->StorageClient.arena((~rows) => client->StorageClient.beginRows(~table, ~rows))
     ->stageRowsOrThrow(~writers, items)
 
-  let stageChanges = ({entityConfig, changes}: Persistence.updatedEntity) =>
+  let stageChanges = ({entityConfig, changes}: Persistence.updatedEntity, ~checkpoints) =>
     client
     ->StorageClient.arena((~rows) =>
       client->StorageClient.beginChanges(~entity=entityConfig.index, ~rows)
     )
-    ->stageChangesOrThrow(~writers=entityWriters->Array.getUnsafe(entityConfig.index), ~changes)
+    ->stageChangesOrThrow(
+      ~writers=entityWriters->Array.getUnsafe(entityConfig.index),
+      ~changes,
+      ~checkpoints,
+    )
 
   // A value a store can't take is reported as the store's own refusal: the
   // store of record's, for an entity it keeps.
@@ -574,6 +588,7 @@ let make = (
   let writeBatch = async (
     ~batch: Batch.t,
     ~rollback: option<Persistence.rollback>,
+    ~checkpoints: WriteCheckpoints.t,
     ~config: Config.t,
     ~updatedEffectsCache: array<Persistence.updatedEffectCache>,
     ~updatedEntities: array<Persistence.updatedEntity>,
@@ -582,7 +597,7 @@ let make = (
     ~onWrite,
   ) => {
     let (frontierChainIds, frontierCheckpointIds) = {
-      let frontier = Persistence.writtenFrontier(~batch, ~rollback)
+      let frontier = checkpoints.frontier
       let chainIds = frontier->Frontier.chainIds
       (chainIds, chainIds->Array.map(chainId => frontier->Frontier.get(chainId)))
     }
@@ -610,7 +625,6 @@ let make = (
           floors,
           rolledBackAddresses,
           progressedChains,
-          diffCheckpoints,
         }): StorageClient.rollbackWrite => {
           bounds: floors.checkpointBounds->bounds,
           progress: progressedChains->Array.map(progress),
@@ -619,10 +633,13 @@ let make = (
             addresses: rolledBackAddresses->Array.map(key => key.address),
             contractIds: rolledBackAddresses->Array.map(key => key.contractId),
           },
-          diffCheckpoints: diffCheckpoints->Array.map((diff): StorageClient.diffCheckpoint => {
-            chainId: diff.chainId,
-            checkpointId: diff.checkpointId,
-            blockNumber: diff.blockNumber,
+          diffCheckpoints: Array.fromInitializer(~length=checkpoints.diffCount, index => {
+            let diff: StorageClient.diffCheckpoint = {
+              chainId: checkpoints.chainIds->Array.getUnsafe(index),
+              checkpointId: checkpoints.ids->Array.getUnsafe(index),
+              blockNumber: checkpoints.blockNumbers->Array.getUnsafe(index),
+            }
+            diff
           }),
         })
       ),
@@ -659,7 +676,7 @@ let make = (
         | [] => None
         | _ =>
           let started = Performance.now()
-          let handle = try update->stageChanges->staged catch {
+          let handle = try update->stageChanges(~checkpoints)->staged catch {
           | exn => throw(changesErrorOf(update.entityConfig, exn))
           }
           let seconds = started->Performance.secondsSince
@@ -686,15 +703,20 @@ let make = (
       frontier: {chainIds: frontierChainIds, checkpointIds: frontierCheckpointIds},
       // A checkpoint anchors the history its chain keeps, which the batch
       // decides chain by chain.
+      // The rollback diff's checkpoints go with the rollback.
       checkpoints: {
-        ids: batch.checkpointIds,
-        chainIds: batch.checkpointChainIds,
-        blockNumbers: batch.checkpointBlockNumbers,
-        blockHashes: batch.checkpointBlockHashes,
-        eventsProcessed: batch.checkpointEventsProcessed,
-        keepsHistory: batch.checkpointChainIds->Array.map(chainId =>
-          batch.history->HistoryPolicy.forChain(chainId)
-        ),
+        let batchCheckpoints = column => column->Array.slice(~start=checkpoints.diffCount)
+        let chainIds = checkpoints.chainIds->batchCheckpoints
+        {
+          ids: checkpoints.ids->batchCheckpoints,
+          chainIds,
+          blockNumbers: checkpoints.blockNumbers->batchCheckpoints,
+          blockHashes: checkpoints.blockHashes->batchCheckpoints,
+          eventsProcessed: checkpoints.eventsProcessed->batchCheckpoints,
+          keepsHistory: chainIds->Array.map(chainId =>
+            batch.history->HistoryPolicy.forChain(chainId)
+          ),
+        }
       },
       // Never rolled back, so written outside the batch's commit.
       effectCaches: updatedEffectsCache->Array.map(({

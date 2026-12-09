@@ -68,7 +68,7 @@ let getEffectOutputUnsafe = (
 let setEffectOutput = (
   inMemTable: EffectState.effectCacheInMemTable,
   ~chainId,
-  ~checkpointId,
+  ~blockNumber,
   ~cacheKey,
   ~output,
   ~shouldCache,
@@ -77,14 +77,14 @@ let setEffectOutput = (
   | Some(_) => ()
   | None => inMemTable.changesCount = inMemTable.changesCount +. 1.
   }
-  inMemTable.dict->Dict.set(cacheKey, {output, chainId, checkpointId})
+  inMemTable.dict->Dict.set(cacheKey, {output, chainId, blockNumber})
   if shouldCache {
     inMemTable.idsToStore->Array.push(cacheKey)->ignore
   }
 }
 
-// Seeds an entry from a db read. Stamped with loadedFromDbCheckpointId so it's
-// always droppable (re-readable from the db) and never re-persisted.
+// Seeds an entry from a db read. Stamped as loaded from the db so it's always
+// droppable (re-readable from the db) and never re-persisted.
 let initEffectOutputFromDb = (
   inMemTable: EffectState.effectCacheInMemTable,
   ~chainId,
@@ -95,7 +95,7 @@ let initEffectOutputFromDb = (
     inMemTable.changesCount = inMemTable.changesCount +. 1.
     inMemTable.dict->Dict.set(
       cacheKey,
-      {output, chainId, checkpointId: Internal.loadedFromDbCheckpointId},
+      {output, chainId, blockNumber: Change.loadedFromDbBlockNumber},
     )
   }
 
@@ -104,14 +104,14 @@ let initEffectOutputFromDb = (
 // seeded from a db read are spared. Mirrors entity dropCommittedChanges.
 let dropCommittedEffects = (
   inMemTable: EffectState.effectCacheInMemTable,
-  ~committedFrontier: Frontier.t,
+  ~writtenBlocks: WrittenBlocks.t,
   ~keepLoadedFromDb,
 ) => {
   let keysToDelete = []
-  inMemTable.dict->Utils.Dict.forEachWithKey(({chainId, checkpointId}, key) => {
+  inMemTable.dict->Utils.Dict.forEachWithKey(({chainId, blockNumber}, key) => {
     if (
-      !(checkpointId > committedFrontier->Frontier.get(chainId)) &&
-      !(keepLoadedFromDb && checkpointId == Internal.loadedFromDbCheckpointId)
+      writtenBlocks->WrittenBlocks.includes(~chainId, ~blockNumber) &&
+        !(keepLoadedFromDb && blockNumber === Change.loadedFromDbBlockNumber)
     ) {
       keysToDelete->Array.push(key)
     }
@@ -127,7 +127,7 @@ let prepareRollbackDiff = async (
   ~rolledBackAddresses,
   ~committedProgress,
 ) => {
-  let diffFrontier =
+  let diffBlocks =
     state->HostState.beginRollbackDiff(
       ~floors,
       ~progressedChains,
@@ -135,10 +135,15 @@ let prepareRollbackDiff = async (
       ~committedProgress,
     )
   let storage = state->HostState.storage
-  let sequence = (state->HostState.config).checkpointSequence
-  let diffCheckpointId = scope =>
-    switch sequence->CheckpointSequence.findForScope(diffFrontier, ~scope) {
-    | Some(checkpointId) => checkpointId
+  // A chain's diff rows sit at the block the rollback left it on. A cross-chain
+  // row exists only under one shared sequence, where the write numbers the
+  // diff's blocks in order and the row takes the last of them.
+  let diffBlock = (scope: Internal.chainScope): Runtime.chainBlock =>
+    switch switch scope {
+    | Chain(chainId) => diffBlocks->Array.find(block => block.chainId === chainId)
+    | CrossChain => diffBlocks->Array.at(-1)
+    } {
+    | Some(block) => block
     | None =>
       JsError.throwWithMessage(
         "Internal error: the rollback returned rows for a chain its diff never moved.",
@@ -157,11 +162,11 @@ let prepareRollbackDiff = async (
       state
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
-        ~committedCheckpointId=state->HostState.committedCheckpointIdFor(~scope),
-        Delete({
-          entityId,
-          checkpointId: diffCheckpointId(scope),
-        }),
+        ~writtenBlocks=state->HostState.writtenBlocks,
+        {
+          let {chainId, blockNumber} = diffBlock(scope)
+          Delete({entityId, chainId, blockNumber})
+        },
       )
     })
 
@@ -171,19 +176,17 @@ let prepareRollbackDiff = async (
       state
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
-        ~committedCheckpointId=state->HostState.committedCheckpointIdFor(~scope),
-        Set({
-          entityId: entity.id->EntityId.unsafeOfString,
-          checkpointId: diffCheckpointId(scope),
-          entity,
-        }),
+        ~writtenBlocks=state->HostState.writtenBlocks,
+        {
+          let {chainId, blockNumber} = diffBlock(scope)
+          Set({entityId: entity.id->EntityId.unsafeOfString, entity, chainId, blockNumber})
+        },
       )
     })
   })
   ->Promise.all
 
   {
-    "diffFrontier": diffFrontier,
     "deletedEntities": deletedEntities,
     "setEntities": setEntities,
   }

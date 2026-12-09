@@ -70,11 +70,10 @@ type updatedEffectCache = {
 }
 
 type rollback = {
-  // The id each chain's diff rows are stamped with: the first after what that
-  // chain has committed.
-  diffFrontier: Frontier.t,
-  // The same ids as checkpoint rows. Postgres ignores these.
-  diffCheckpoints: array<InternalTable.Checkpoints.diffCheckpoint>,
+  // The block each chain the rollback moved stamps its diff rows with: where
+  // the rollback left the chain. The write gives each its checkpoint ahead of
+  // the batch's own, in this order.
+  diffBlocks: array<Runtime.chainBlock>,
   // How far back the deletes reach on each chain, travelling with the diff so
   // the write leaves an untouched sibling's rows alone.
   floors: RollbackFloors.t,
@@ -89,14 +88,6 @@ type rollback = {
   // the diff is durably written.
   progressedChains: array<InternalTable.Chains.progressedChain>,
 }
-
-// Where a write leaves each chain's sequence. A rollback's diff rows sit on
-// chains the batch may not have progressed at all, so the write reaches them too.
-let writtenFrontier = (~batch: Batch.t, ~rollback: option<rollback>) =>
-  switch rollback {
-  | Some({diffFrontier}) => Frontier.mergeMax(batch->Batch.checkpointFrontier, diffFrontier)
-  | None => batch->Batch.checkpointFrontier
-  }
 
 // One flush group: the changes an entity accumulated within a single chain
 // scope. A per-chain entity contributes one group per chain, and the scope is
@@ -224,10 +215,12 @@ type storage = {
   writeBatch: (
     ~batch: Batch.t,
     ~rollback: option<rollback>,
+    // The checkpoints the write creates, changes look their ids up in.
+    ~checkpoints: WriteCheckpoints.t,
     ~config: Config.t,
     ~updatedEffectsCache: array<updatedEffectCache>,
     ~updatedEntities: array<updatedEntity>,
-    // Addresses this batch registered, with the checkpoint that covers them.
+    // Addresses this batch registered, with the block that covers them.
     ~registeredAddresses: array<AddressRows.staged>,
     // Chain metadata stale since the last write, persisted in the same
     // transaction so it never races the batch write.

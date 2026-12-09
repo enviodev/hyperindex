@@ -437,14 +437,18 @@ impl Chain {
                 .min(known_height - self.max_reorg_depth() - 1),
         );
         state.is_progress_at_head |= after.is_progress_at_head_when_batch_created;
-        if let Some(tracking) = state.safe_checkpoint_tracking.as_mut() {
-            tracking.update_on_new_batch(
-                known_height,
-                self.id,
-                &batch.checkpoints.ids,
-                &batch.checkpoints.block_numbers,
-                &batch.checkpoints.chain_ids,
-            );
+    }
+
+    /// Tracks the chain's checkpoints among those a write committed.
+    pub(crate) fn record_written_checkpoints(
+        &self,
+        ids: &[i64],
+        block_numbers: &[i64],
+        chain_ids: &[u64],
+    ) {
+        let known_height = self.known_height();
+        if let Some(tracking) = self.state().safe_checkpoint_tracking.as_mut() {
+            tracking.update_on_write(known_height, self.id, ids, block_numbers, chain_ids);
         }
     }
 

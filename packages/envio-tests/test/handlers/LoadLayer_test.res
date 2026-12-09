@@ -765,7 +765,7 @@ describe("LoadLayer effect cache", () => {
             context: {"cache": false}->(Utils.magic: {..} => Internal.effectContext),
             cacheKey: "test",
             chainId: 1337->ChainId.fromInt,
-            checkpointId: 0n,
+            blockNumber: 0,
           },
           ~scope=Internal.CrossChain,
           ~hostState,
@@ -793,7 +793,7 @@ describe("LoadLayer effect scope isolation", () => {
           context: {"cache": false}->(Utils.magic: {..} => Internal.effectContext),
           cacheKey: input,
           chainId: 1337->ChainId.fromInt,
-          checkpointId: 0n,
+          blockNumber: 0,
         },
         ~scope,
         ~hostState,
@@ -974,7 +974,7 @@ chains:
         context: {"cache": false}->(Utils.magic: {..} => Internal.effectContext),
         cacheKey: "a",
         chainId: 1337->ChainId.fromInt,
-        checkpointId: 5n,
+        blockNumber: 5,
       },
       ~scope=CrossChain,
       ~hostState,
@@ -983,13 +983,11 @@ chains:
     let inMemTable = hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope=CrossChain)
     let before = inMemTable.changesCount
 
-    // Chain 1337 committed the entry's checkpoint; chain 1 is only at its second.
-    hostState->HostState.markCommitted(
-      ~writtenFrontier=Frontier.fromEntries([
-        (1->ChainId.fromInt, 2n),
-        (1337->ChainId.fromInt, 5n),
-      ]),
-    )
+    // Chain 1337 wrote the entry's block; chain 1 is only at its second.
+    hostState.writtenBlocks = WrittenBlocks.fromEntries([
+      (1->ChainId.fromInt, 2),
+      (1337->ChainId.fromInt, 5),
+    ])
     hostState->Writing.dropCommitted(~keepLoadedFromDb=false)
 
     t.expect((config.checkpointSequence, before, inMemTable.changesCount)).toEqual((

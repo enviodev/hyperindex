@@ -1,89 +1,6 @@
-//! How checkpoint ids are handed out and where each chain stands in them.
-//! `CheckpointSequence`, `Frontier` and `SafeCheckpointTracking`, ported as
-//! they were.
-
-use std::collections::BTreeMap;
-
-/// The id a chain that has committed nothing stands at.
-pub(crate) const INITIAL_CHECKPOINT_ID: i64 = 0;
-
-/// A schema with a cross-chain entity has rows any chain's reorg can reach, so
-/// its checkpoints have to be comparable across chains and come from one
-/// shared counter. Without one, each chain gets a counter of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CheckpointSequence {
-    SharedAcrossChains,
-    PerChain,
-}
-
-/// Where each chain stands in its checkpoint sequence. A chain it doesn't
-/// name has committed nothing yet.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Frontier(BTreeMap<u64, i64>);
-
-impl Frontier {
-    pub(crate) fn from_entries(entries: impl IntoIterator<Item = (u64, i64)>) -> Frontier {
-        Frontier(entries.into_iter().collect())
-    }
-
-    pub(crate) fn get(&self, chain_id: u64) -> i64 {
-        self.0
-            .get(&chain_id)
-            .copied()
-            .unwrap_or(INITIAL_CHECKPOINT_ID)
-    }
-
-    pub(crate) fn set(&mut self, chain_id: u64, checkpoint_id: i64) {
-        self.0.insert(chain_id, checkpoint_id);
-    }
-
-    pub(crate) fn max(&self) -> i64 {
-        self.0
-            .values()
-            .copied()
-            .max()
-            .unwrap_or(INITIAL_CHECKPOINT_ID)
-    }
-
-    pub(crate) fn merge_max(&mut self, other: &Frontier) {
-        for (&chain_id, &checkpoint_id) in &other.0 {
-            let entry = self.0.entry(chain_id).or_insert(checkpoint_id);
-            *entry = (*entry).max(checkpoint_id);
-        }
-    }
-}
-
-impl CheckpointSequence {
-    /// Where a chain stands: under one shared counter that is wherever the
-    /// counter got to, whichever chain moved it last.
-    pub(crate) fn position(self, frontier: &Frontier, chain_id: u64) -> i64 {
-        match self {
-            CheckpointSequence::SharedAcrossChains => frontier.max(),
-            CheckpointSequence::PerChain => frontier.get(chain_id),
-        }
-    }
-}
-
-/// Hands out the ids of one batch, starting from where the frontier left each
-/// chain. Under `SharedAcrossChains` the ids come from a single run of the
-/// counter, so they interleave across chains in allocation order; under
-/// `PerChain` each chain continues its own.
-pub(crate) struct CheckpointCursor {
-    sequence: CheckpointSequence,
-    frontier: Frontier,
-}
-
-impl CheckpointCursor {
-    pub(crate) fn new(sequence: CheckpointSequence, frontier: Frontier) -> CheckpointCursor {
-        CheckpointCursor { sequence, frontier }
-    }
-
-    pub(crate) fn next(&mut self, chain_id: u64) -> i64 {
-        let checkpoint_id = self.sequence.position(&self.frontier, chain_id) + 1;
-        self.frontier.set(chain_id, checkpoint_id);
-        checkpoint_id
-    }
-}
+//! Where each chain's written checkpoints stand inside the reorg window. The
+//! write hands checkpoint ids out; processing only tracks the ones it
+//! committed, to tell a prune how far back it may go.
 
 /// The checkpoints a chain still has inside the reorg window, tracked in
 /// memory: cheap here, while a database would have to scan for them. It is
@@ -129,13 +46,15 @@ impl SafeCheckpointTracking {
         }
     }
 
-    pub(crate) fn update_on_new_batch(
+    /// Takes in the chain's checkpoints among those a write committed, and
+    /// drops the ones below the safe checkpoint.
+    pub(crate) fn update_on_write(
         &mut self,
         source_block_number: i64,
         chain_id: u64,
-        batch_checkpoint_ids: &[i64],
-        batch_checkpoint_block_numbers: &[i64],
-        batch_checkpoint_chain_ids: &[u64],
+        written_checkpoint_ids: &[i64],
+        written_checkpoint_block_numbers: &[i64],
+        written_checkpoint_chain_ids: &[u64],
     ) {
         let safe_checkpoint_id = self.safe_checkpoint_id(source_block_number).unwrap_or(0);
         let mut checkpoint_ids = Vec::new();
@@ -150,10 +69,10 @@ impl SafeCheckpointTracking {
                 checkpoint_block_numbers.push(*block_number);
             }
         }
-        for index in 0..batch_checkpoint_ids.len() {
-            if batch_checkpoint_chain_ids[index] == chain_id {
-                checkpoint_ids.push(batch_checkpoint_ids[index]);
-                checkpoint_block_numbers.push(batch_checkpoint_block_numbers[index]);
+        for index in 0..written_checkpoint_ids.len() {
+            if written_checkpoint_chain_ids[index] == chain_id {
+                checkpoint_ids.push(written_checkpoint_ids[index]);
+                checkpoint_block_numbers.push(written_checkpoint_block_numbers[index]);
             }
         }
         self.checkpoint_ids = checkpoint_ids;
@@ -176,24 +95,6 @@ impl SafeCheckpointTracking {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_shared_cursor_interleaves_ids_across_chains() {
-        let mut cursor = CheckpointCursor::new(
-            CheckpointSequence::SharedAcrossChains,
-            Frontier::from_entries([(1, 5), (2, 3)]),
-        );
-        assert_eq!([cursor.next(2), cursor.next(1), cursor.next(2)], [6, 7, 8]);
-    }
-
-    #[test]
-    fn a_per_chain_cursor_continues_each_chain() {
-        let mut cursor = CheckpointCursor::new(
-            CheckpointSequence::PerChain,
-            Frontier::from_entries([(1, 5)]),
-        );
-        assert_eq!([cursor.next(2), cursor.next(1), cursor.next(2)], [1, 6, 2]);
-    }
 
     #[test]
     fn the_safe_checkpoint_is_the_last_one_at_or_below_the_safe_block() {
