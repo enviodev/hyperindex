@@ -240,7 +240,7 @@ let run = async (
   // One capture for the whole run, `restart` and siblings included, so a test
   // reads the resumed indexer's lines after the ones that led to them.
   ~logger=Logger.makeInMemory(),
-  ~sourceTiming: option<SourceManager.timing>=?,
+  ~sourceTiming: option<Runtime.timing>=?,
   // Runs the source layer's timers on this clock instead of real time.
   ~clock: option<VirtualClock.t>=?,
   ~startBlockRetry=?,

@@ -178,6 +178,284 @@ let fetchParams = (
   )
 }
 
+// --- A chain's sources. ---
+
+// Every production source is one Rust `Source` from the addon: HyperSync for
+// EVM, Fuel and SVM, and RPC for EVM. Its answers cross napi as tagged objects
+// whose shape is the ReScript type, so nothing here decodes them.
+
+type rpcSourceConfig = {
+  url: string,
+  sourceFor: Source.sourceFor,
+  ws?: string,
+  headers?: dict<string>,
+  // Rust fills in the defaults of what config.yaml leaves out.
+  syncConfig: Config.sourceSyncOptions,
+}
+
+type sourcesConfig = {
+  chainId: int,
+  ecosystem: Ecosystem.name,
+  // A missing API token fails here, with how to get one.
+  hyperSync?: Config.hyperSync,
+  rpcs: array<rpcSourceConfig>,
+  maxAddressesPerRequest: int,
+  userAgent: string,
+}
+
+let userAgent = `hyperindex/${Utils.EnvioPackage.value.version}`
+
+@tag("kind")
+type heightAnswer =
+  | Height({height: int, requestStats: array<Source.requestStat>})
+  | Failed({failure: Source.failure, requestStats: array<Source.requestStat>})
+
+type addonSource = {
+  name: string,
+  sourceFor: Source.sourceFor,
+  pollingInterval: int,
+  poweredByHyperSync: bool,
+  getHeight: unit => promise<heightAnswer>,
+}
+
+@send
+external makeAddonSources: (
+  Core.sourceCtor,
+  sourcesConfig,
+  BufferPage.buffer,
+  Logger.native,
+  array<string>,
+) => array<addonSource> = "makeChainSources"
+
+let fromAddonSource = (addonSource: addonSource): Source.t => {
+  name: addonSource.name,
+  sourceFor: addonSource.sourceFor,
+  poweredByHyperSync: addonSource.poweredByHyperSync,
+  pollingInterval: addonSource.pollingInterval,
+  getHeight: async () =>
+    switch await addonSource.getHeight() {
+    | Height({height, requestStats}) => {result: Ok(height), requestStats}
+    | Failed({failure, requestStats}) => {result: Error(failure), requestStats}
+    },
+  implementation: Native(addonSource->(Utils.magic: addonSource => Source.native)),
+}
+
+let sourcesOfConfig = (
+  config: sourcesConfig,
+  ~chainBuffer: BufferPage.buffer,
+  ~logger: Logger.t,
+): array<Source.t> =>
+  Core.getAddon().source
+  ->makeAddonSources(config, chainBuffer, logger.output.native, logger.boundFieldsJson)
+  ->Array.map(fromAddonSource)
+
+// The sources config.yaml names for a chain. Building them is where a missing
+// API token is reported.
+let makeSources = (
+  ~chainConfig: Config.chain,
+  ~addressStore: AddressStore.t,
+  ~chainBuffer: ChainBuffer.t,
+  ~logger: Logger.t,
+  ~maxAddressesPerRequest: int,
+): array<Source.t> => {
+  let fromChainConfig = (~hyperSync=?, ~rpcs=[]) =>
+    sourcesOfConfig(
+      {
+        chainId: chainConfig.id->ChainId.toInt,
+        ecosystem: chainConfig.ecosystem,
+        ?hyperSync,
+        rpcs,
+        maxAddressesPerRequest,
+        userAgent,
+      },
+      ~chainBuffer,
+      ~logger,
+    )
+  switch chainConfig.sourceConfig {
+  | Config.EvmSourceConfig({hypersync, rpcs}) =>
+    fromChainConfig(
+      ~hyperSync=?hypersync,
+      ~rpcs=rpcs->Array.map((rpc): rpcSourceConfig => {
+        url: rpc.url,
+        sourceFor: rpc.sourceFor,
+        ws: ?rpc.ws,
+        headers: ?rpc.headers,
+        syncConfig: rpc.syncConfig,
+      }),
+    )
+  | Config.FuelSourceConfig({hypersync})
+  | Config.SvmSourceConfig({hypersync}) =>
+    fromChainConfig(~hyperSync=hypersync)
+  | Config.SimulateSourceConfig({items, getBlock, endBlock, ?page}) => [
+      SimulateSource.make(
+        ~items,
+        ~getBlock,
+        ~endBlock,
+        ~addressStore,
+        ~ecosystem=chainConfig.ecosystem,
+        ~page,
+      ),
+    ]
+  // For tests: use ready-to-use sources directly
+  | Config.CustomSources(sources) => sources
+  }
+}
+
+// --- A chain's source manager. ---
+
+// A chain's sources run in Rust (`cli/src/fetching/source_manager.rs`): which
+// source each request goes to, retries and failover, and waits for new blocks.
+// The fetch loop calls it there directly; this binds what runs outside the loop:
+// a `latest` start block's height, and the metrics.
+
+type sourceManager
+
+// The wait a failing height poll earns: the first retry waits `initialMillis`,
+// the n-th `initialMillis * n * backoffMultiplicative`, never past `maxMillis`.
+type retrySchedule = {initialMillis: int, backoffMultiplicative: int, maxMillis: int}
+
+// Every field defaults to the production value. Only tests set them, to reach a
+// stall, a recovery or a retry schedule without waiting out the real window.
+type timing = {
+  newBlockStallTimeout?: int,
+  newBlockStallTimeoutRealtime?: int,
+  stalledPollingInterval?: int,
+  reducedPollingInterval?: int,
+  recoveryTimeout?: float,
+  heightRetry?: retrySchedule,
+  heightPollTimeout?: int,
+  // Every timer the manager and its height feeds arm, and every time they read.
+  clock?: Clock.t,
+}
+
+type nativeTiming = {
+  newBlockStallTimeout?: int,
+  newBlockStallTimeoutRealtime?: int,
+  stalledPollingInterval?: int,
+  reducedPollingInterval?: int,
+  recoveryTimeout?: float,
+  heightRetryInitialMillis?: int,
+  heightRetryBackoffMultiplicative?: int,
+  heightRetryMaxMillis?: int,
+  heightPollTimeout?: int,
+}
+
+type chainSource
+
+@send external chainSourceOfAddon: (Core.chainSourceCtor, Source.native) => chainSource = "ofAddon"
+@send external chainSourceOfJs: (Core.chainSourceCtor, JsSource.native) => chainSource = "ofJs"
+
+@send
+external makeSourceManagerNative: (
+  Core.sourceManagerCtor,
+  array<chainSource>,
+  Logger.native,
+  array<string>,
+  bool,
+  Clock.native,
+  nativeTiming,
+) => sourceManager = "make"
+
+let makeSourceManager = (
+  ~sources: array<Source.t>,
+  ~logger: Logger.t,
+  ~isRealtime,
+  ~timing: timing={},
+  // How the queries a JavaScript source receives name their registrations.
+  ~resolveSelection=JsSource.unresolvable,
+): sourceManager => {
+  let clock = timing.clock->Option.getOr(Clock.real)
+  let chainSources = sources->Array.map(source =>
+    switch source.implementation {
+    | Native(native) => Core.getAddon().chainSource->chainSourceOfAddon(native)
+    | Js(js) =>
+      Core.getAddon().chainSource->chainSourceOfJs(
+        source->JsSource.make(~js, ~clock, ~resolveSelection),
+      )
+    }
+  )
+  Core.getAddon().sourceManager->makeSourceManagerNative(
+    chainSources,
+    logger.output.native,
+    logger.boundFieldsJson,
+    isRealtime,
+    clock.native(),
+    {
+      newBlockStallTimeout: ?timing.newBlockStallTimeout,
+      newBlockStallTimeoutRealtime: ?timing.newBlockStallTimeoutRealtime,
+      stalledPollingInterval: ?timing.stalledPollingInterval,
+      reducedPollingInterval: ?timing.reducedPollingInterval,
+      recoveryTimeout: ?timing.recoveryTimeout,
+      heightRetryInitialMillis: ?(timing.heightRetry->Option.map(retry => retry.initialMillis)),
+      heightRetryBackoffMultiplicative: ?(
+        timing.heightRetry->Option.map(retry => retry.backoffMultiplicative)
+      ),
+      heightRetryMaxMillis: ?(timing.heightRetry->Option.map(retry => retry.maxMillis)),
+      heightPollTimeout: ?timing.heightPollTimeout,
+    },
+  )
+}
+
+@send external poweredByHyperSync: sourceManager => bool = "poweredByHyperSync"
+
+// Resolves at the first height above `knownHeight` that any eligible source
+// reports. Never gives up.
+@send
+external waitForNewBlock: (
+  sourceManager,
+  ~knownHeight: int,
+  ~isRealtime: bool,
+  ~reducedPolling: bool,
+) => promise<int> = "waitForNewBlock"
+
+// Flattened (source, method) aggregates for envio_source_request_*.
+type requestStatSample = {
+  sourceName: string,
+  method: string,
+  count: int,
+  seconds: float,
+  responseBlocks?: int,
+  emptyResponseCount: int,
+}
+@send
+external requestStatSamples: sourceManager => array<requestStatSample> = "requestStatSamples"
+
+// Per-source known heights for envio_source_known_height. Sources with no
+// observed height yet are skipped.
+type sourceHeightSample = {sourceName: string, height: int}
+@send
+external sourceHeightSamples: sourceManager => array<sourceHeightSample> = "sourceHeightSamples"
+
+// Per-source height subscription health for envio_source_height_stream_*. Every
+// source a wait has asked for a stream is reported, including one whose stream
+// has never come up. A source never asked is skipped.
+type streamDisconnects = {reason: string, count: int}
+type heightStreamSample = {
+  sourceName: string,
+  connectCount: int,
+  disconnects: array<streamDisconnects>,
+}
+@send
+external heightStreamSamples: sourceManager => array<heightStreamSample> = "heightStreamSamples"
+
+// Each accessor adds the in-progress interval of the current status, so a
+// scrape during a long idle/wait/query isn't stale until the next transition.
+@send external idleSeconds: sourceManager => float = "idleSeconds"
+@send external waitingForNewBlockSeconds: sourceManager => float = "waitingForNewBlockSeconds"
+@send external queryingSeconds: sourceManager => float = "queryingSeconds"
+
+// Partition queries currently in flight on this chain's sources.
+@send external inFlightCount: sourceManager => int = "inFlightCount"
+
+// Total time the indexer spent waiting on rate limits, including any
+// currently-in-progress window.
+@send external rateLimitTimeMs: sourceManager => float = "rateLimitTimeMs"
+
+// Milliseconds remaining until the longest active rate-limit window resets, or
+// None if not currently waiting.
+@send @return(nullable)
+external rateLimitResetInMs: sourceManager => option<float> = "rateLimitResetInMs"
+
 // --- What the runtime asks. ---
 
 type progressedChain = {
@@ -278,7 +556,7 @@ external makeNative: (
   array<chain>,
   array<ChainBuffer.t>,
   array<AddressStore.t>,
-  array<SourceManager.native>,
+  array<sourceManager>,
   Logger.native,
   Clock.native,
   request => unit,
@@ -289,7 +567,7 @@ let make = (
   ~chains,
   ~chainBuffers,
   ~addressStores,
-  ~sourceManagers: array<SourceManager.t>,
+  ~sourceManagers: array<sourceManager>,
   ~logger: Logger.t,
   ~clock: Clock.t,
   ~dispatch,

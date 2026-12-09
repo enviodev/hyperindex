@@ -486,7 +486,7 @@ let toMetrics = (state: t): Metrics.t => {
     let sourceManager = cs.sourceManager
     let chainId = cs.chainConfig.id
     sourceManager
-    ->SourceManager.requestStatSamples
+    ->Runtime.requestStatSamples
     ->Array.forEach(s =>
       sourceRequests->Array.push({
         Metrics.source: s.sourceName,
@@ -499,7 +499,7 @@ let toMetrics = (state: t): Metrics.t => {
       })
     )
     sourceManager
-    ->SourceManager.sourceHeightSamples
+    ->Runtime.sourceHeightSamples
     ->Array.forEach(s =>
       sourceHeights->Array.push({
         Metrics.source: s.sourceName,
@@ -508,7 +508,7 @@ let toMetrics = (state: t): Metrics.t => {
       })
     )
     sourceManager
-    ->SourceManager.heightStreamSamples
+    ->Runtime.heightStreamSamples
     ->Array.forEach(s =>
       sourceHeightStreams->Array.push({
         Metrics.source: s.sourceName,
@@ -547,7 +547,7 @@ let toMetrics = (state: t): Metrics.t => {
       let readyAt = chain.readyAt
       {
         chainId: chain.chainId,
-        poweredByHyperSync: cs.sourceManager->SourceManager.poweredByHyperSync,
+        poweredByHyperSync: cs.sourceManager->Runtime.poweredByHyperSync,
         firstEventBlockNumber: chain.firstEventBlockNumber,
         latestProcessedBlock: chain.committedProgressBlockNumber === -1
           ? None
@@ -568,15 +568,15 @@ let toMetrics = (state: t): Metrics.t => {
         progressBlockNumber: chain.committedProgressBlockNumber,
         progressLatencyMs: chain.progressLatencyMs,
         progressBlockTime: chain.committedProgressBlockTime,
-        concurrency: cs.sourceManager->SourceManager.inFlightCount,
+        concurrency: cs.sourceManager->Runtime.inFlightCount,
         partitionsCount: chain.partitionsCount,
         bufferSize: cs.chainBuffer->ChainBuffer.rowCount,
         bufferBytes: cs.chainBuffer->ChainBuffer.heapBytes,
         addressStoreBytes: cs.addressStore->AddressStore.heapBytes,
         bufferBlockNumber: chain.bufferBlockNumber,
-        idleSeconds: cs.sourceManager->SourceManager.idleSeconds,
-        waitingForNewBlockSeconds: cs.sourceManager->SourceManager.waitingForNewBlockSeconds,
-        queryingSeconds: cs.sourceManager->SourceManager.queryingSeconds,
+        idleSeconds: cs.sourceManager->Runtime.idleSeconds,
+        waitingForNewBlockSeconds: cs.sourceManager->Runtime.waitingForNewBlockSeconds,
+        queryingSeconds: cs.sourceManager->Runtime.queryingSeconds,
         blockRangeFetchSeconds: chain.blockRangeFetchSeconds,
         parseSeconds: chain.parseSeconds,
         blockRangeFetchCount: chain.blockRangeFetchCount,
@@ -585,8 +585,8 @@ let toMetrics = (state: t): Metrics.t => {
         reorgCount: chain.reorgCount,
         reorgDetectedBlock: chain.reorgDetectedBlock,
         rollbackTargetBlock: chain.rollbackTargetBlock,
-        rateLimitTimeMs: cs.sourceManager->SourceManager.rateLimitTimeMs,
-        rateLimitResetInMs: cs.sourceManager->SourceManager.rateLimitResetInMs,
+        rateLimitTimeMs: cs.sourceManager->Runtime.rateLimitTimeMs,
+        rateLimitResetInMs: cs.sourceManager->Runtime.rateLimitResetInMs,
       }
     }),
     handlers: state.handlerStatBySeries

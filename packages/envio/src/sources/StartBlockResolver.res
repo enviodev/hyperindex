@@ -17,7 +17,7 @@ let makeProbeSources = (chainConfig: Config.chain, ~logger, ~lowercaseAddresses)
   Source.t,
 > => {
   let addressStore = AddressStore.make(~ecosystem=chainConfig.ecosystem, ~contracts=[])
-  ChainSources.make(
+  Runtime.makeSources(
     ~chainConfig,
     ~addressStore,
     ~chainBuffer=ChainBuffer.makeForChain(
@@ -58,7 +58,7 @@ let candidateSources = (sources: array<Source.t>) =>
 let readHeadOnceOrThrow = async (chainConfig: Config.chain, ~sources): int => {
   let candidates = candidateSources(sources)
   if candidates->Utils.Array.isEmpty {
-    // The condition `SourceManager.make` rejects on the retrying path. Sharing
+    // The condition `Runtime.makeSourceManager` rejects on the retrying path. Sharing
     // its wording keeps one misconfiguration from having two explanations - and
     // "no source answered" would be untrue here, since none was asked.
     JsError.throwWithMessage("Invalid configuration, no data-source for historical sync provided")
@@ -108,8 +108,8 @@ let resolveHeadOrThrow = async (
   switch retry {
   | Once => await chainConfig->readHeadOnceOrThrow(~sources)
   | UntilItAnswers =>
-    let sourceManager = SourceManager.make(~sources, ~logger, ~isRealtime=false, ~timing?)
-    await sourceManager->SourceManager.waitForNewBlock(
+    let sourceManager = Runtime.makeSourceManager(~sources, ~logger, ~isRealtime=false, ~timing?)
+    await sourceManager->Runtime.waitForNewBlock(
       ~knownHeight=0,
       ~isRealtime=false,
       ~reducedPolling=false,

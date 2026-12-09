@@ -13,7 +13,7 @@ type t = {
   // The chain-wide address index, kept in Rust. The same handle this chain's
   // source clients hold.
   addressStore: AddressStore.t,
-  sourceManager: SourceManager.t,
+  sourceManager: Runtime.sourceManager,
   chainConfig: Config.chain,
   // How this chain spells addresses, from `lowercaseAddresses`.
   shouldChecksum: bool,
@@ -196,7 +196,7 @@ let makeInternal = (
   )
 
   // Create sources lazily here - this is where API token validation happens
-  let sources = ChainSources.make(
+  let sources = Runtime.makeSources(
     ~chainConfig,
     ~addressStore,
     ~chainBuffer,
@@ -246,7 +246,7 @@ let makeInternal = (
       onTransactionRegistrations,
     },
     addressStore,
-    sourceManager: SourceManager.make(
+    sourceManager: Runtime.makeSourceManager(
       ~sources,
       ~logger,
       ~isRealtime,
