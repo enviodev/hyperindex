@@ -234,7 +234,8 @@ type EffectOptionsBase<Input> = {
   /** The input schema of the effect. */
   readonly input: Input;
   /** Rate limit for the effect. Set to `false` to disable or provide
-   * `{calls, per: "second" | "minute"}` to enable. Every attempt takes a slot. */
+   * `{calls, per: "second" | "minute"}` to enable. Every attempt, a retry
+   * included, counts against the limit. */
   readonly rateLimit: RateLimit;
   /** Whether the effect's cache and rate limit are shared across all chains.
    * `false` gives each chain its own cache and rate limit and makes
@@ -247,9 +248,10 @@ type EffectOptionsBase<Input> = {
 };
 
 /** Options of an effect that reads data for the handler that calls it:
- * `mode: "readWithSpeculativeInput"`. The handler's preload run calls it with
- * input that may change by the handler's real run, which calls it again unless
- * the preload call returned. */
+ * `mode: "readWithSpeculativeInput"`. To load a whole batch at once, Envio
+ * first runs the handlers ahead of time and calls the effect with the input
+ * they ask for, which may differ from the final one. The handler then gets the
+ * returned value, or calls the effect again if that early call failed. */
 export type ReadWithSpeculativeInputOptions<Input, Output> = EffectOptionsBase<Input> & {
   readonly mode: "readWithSpeculativeInput";
   /** The output schema of the effect. */
@@ -257,7 +259,7 @@ export type ReadWithSpeculativeInputOptions<Input, Output> = EffectOptionsBase<I
   /** Whether a returned value is stored and reused for the same input. Off
    * when omitted. */
   readonly cache?: boolean;
-  /** How a failed attempt is retried in the handler's real run. */
+  /** How a failed attempt is retried while the handler waits for it. */
   readonly retry: {
     readonly backoff: RetryBackoff;
     /**
