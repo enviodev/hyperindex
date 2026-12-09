@@ -3,7 +3,7 @@
 // entered with, so one context object serves every run, concurrent ones and
 // both passes included.
 type params = {
-  indexerState: HostState.t,
+  hostState: HostState.t,
   loadManager: LoadManager.t,
   config: Config.t,
   // Refreshed by HandlerRuntime when a batch changes it.
@@ -98,7 +98,7 @@ let rec callEffect = (
       checkpointId: run.checkpointId,
     },
     ~scope,
-    ~indexerState=params.indexerState,
+    ~hostState=params.hostState,
     ~shouldGroup=run.isPreload,
   )
 }
@@ -141,7 +141,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
       ~loadManager=params.loadManager,
       ~entityConfig,
       ~scope=run->scopeOf,
-      ~indexerState=params.indexerState,
+      ~hostState=params.hostState,
       ~shouldGroup=run.isPreload,
       ~entityId,
     )
@@ -149,10 +149,10 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
 
   let write = (run, change: Change.t<Internal.entity>) => {
     let scope = run->scopeOf
-    params.indexerState
+    params.hostState
     ->InMemoryStore.getInMemTable(~entityConfig, ~scope)
     ->InMemoryTable.Entity.set(
-      ~committedCheckpointId=params.indexerState->HostState.committedCheckpointIdFor(~scope),
+      ~committedCheckpointId=params.hostState->HostState.committedCheckpointIdFor(~scope),
       change,
     )
   }
@@ -196,7 +196,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
           ~loadManager=params.loadManager,
           ~entityConfig,
           ~scope=run->scopeOf,
-          ~indexerState=params.indexerState,
+          ~hostState=params.hostState,
           ~shouldGroup=run.isPreload,
           ~filter,
         )

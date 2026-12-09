@@ -1,5 +1,5 @@
-// A parsed config for tests that need one but never index against it: chain
-// state, indexer state, storage wiring. Whatever such a test asserts on comes
+// A parsed config for tests that need one but never index against it: host
+// state, storage wiring. Whatever such a test asserts on comes
 // from the test itself, so the default fixture stays at one chain and one
 // contract.
 //

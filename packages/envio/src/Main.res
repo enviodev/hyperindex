@@ -1,7 +1,7 @@
 let getHostState = () =>
-  EnvioGlobal.value.indexerState->(Utils.magic: option<unknown> => option<HostState.t>)
+  EnvioGlobal.value.hostState->(Utils.magic: option<unknown> => option<HostState.t>)
 let setHostState = (state: HostState.t) =>
-  EnvioGlobal.value.indexerState = Some(state->(Utils.magic: HostState.t => unknown))
+  EnvioGlobal.value.hostState = Some(state->(Utils.magic: HostState.t => unknown))
 
 // The initial state is set by Main.start before handler modules load, so that
 // the exported indexer value can lazily expose DB state (startBlock,

@@ -46,7 +46,7 @@ type user = {
 describe("LoadLayer", () => {
   Async.it("Trys to load non existing entity from db", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
-    let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+    let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
     let loadManager = LoadManager.make()
 
     let getUser = entityId =>
@@ -54,7 +54,7 @@ describe("LoadLayer", () => {
         ~loadManager,
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
-        ~indexerState,
+        ~hostState,
         ~entityId,
         ~shouldGroup=true,
       )
@@ -73,14 +73,14 @@ describe("LoadLayer", () => {
   Async.it("Does two round trips to db when requesting non existing entity one by one", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
     let loadManager = LoadManager.make()
-    let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+    let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
     let getUser = entityId =>
       LoadLayer.loadById(
         ~loadManager,
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
-        ~indexerState,
+        ~hostState,
         ~entityId,
         ~shouldGroup=true,
       )
@@ -107,13 +107,13 @@ describe("LoadLayer", () => {
     async t => {
       let storageMock = MockStorage.make([#loadOrThrow])
       let loadManager = LoadManager.make()
-      let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+      let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
       let getUser = entityId =>
         LoadLayer.loadById(
           ~loadManager,
           ~entityConfig=userEntityConfig,
           ~scope=Internal.CrossChain,
-          ~indexerState,
+          ~hostState,
           ~entityId,
           ~shouldGroup=true,
         )
@@ -135,13 +135,13 @@ describe("LoadLayer", () => {
   Async.it("Doesn't stack with an await in between of loader calls", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
     let loadManager = LoadManager.make()
-    let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+    let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
     let getUser = entityId =>
       LoadLayer.loadById(
         ~loadManager,
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
-        ~indexerState,
+        ~hostState,
         ~entityId,
         ~shouldGroup=true,
       )
@@ -178,13 +178,13 @@ describe("LoadLayer", () => {
   Async.it("Batches requests to db when requesting non existing entity in Promise.all", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
     let loadManager = LoadManager.make()
-    let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+    let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
     let getUser = entityId =>
       LoadLayer.loadById(
         ~loadManager,
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
-        ~indexerState,
+        ~hostState,
         ~entityId,
         ~shouldGroup=true,
       )
@@ -216,7 +216,7 @@ describe("LoadLayer", () => {
         }: user
       )
 
-      let indexerState = TestHostState.make(
+      let hostState = TestHostState.make(
         ~storage=storageMock.storage,
         ~config,
         ~entities=[(userEntityConfig, [user1])],
@@ -226,7 +226,7 @@ describe("LoadLayer", () => {
           ~loadManager,
           ~entityConfig=userEntityConfig,
           ~scope=Internal.CrossChain,
-          ~indexerState,
+          ~hostState,
           ~entityId,
           ~shouldGroup=true,
         )
@@ -248,7 +248,7 @@ describe("LoadLayer", () => {
     async t => {
       let storageMock = MockStorage.make([#loadOrThrow])
       let loadManager = LoadManager.make()
-      let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+      let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
       let user1 = (
         {
@@ -265,7 +265,7 @@ describe("LoadLayer", () => {
           ~loadManager,
           ~entityConfig=userEntityConfig,
           ~scope=Internal.CrossChain,
-          ~indexerState,
+          ~hostState,
           ~entityId,
           ~shouldGroup=true,
         )
@@ -277,7 +277,7 @@ describe("LoadLayer", () => {
       // So skip a microtask to bypass the check
       await Promise.resolve()
 
-      indexerState->TestHostState.setEntity(
+      hostState->TestHostState.setEntity(
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
         user1,
@@ -312,7 +312,7 @@ describe("LoadLayer", () => {
         }: user
       )
 
-      let indexerState = TestHostState.make(
+      let hostState = TestHostState.make(
         ~storage=storageMock.storage,
         ~config,
         ~entities=[(userEntityConfig, [user1])],
@@ -323,7 +323,7 @@ describe("LoadLayer", () => {
           ~loadManager,
           ~entityConfig=userEntityConfig,
           ~scope=Internal.CrossChain,
-          ~indexerState,
+          ~hostState,
           ~entityId,
           ~shouldGroup=true,
         )
@@ -357,14 +357,14 @@ describe("LoadLayer", () => {
   Async.it("Trys to load non existing entities from db by field", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
     let loadManager = LoadManager.make()
-    let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+    let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
     let getUsersWithId = fieldValue =>
       LoadLayer.loadByFilter(
         ~loadManager,
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
-        ~indexerState,
+        ~hostState,
         ~filter=dict{"id": dict{"_eq": fieldValue->(Utils.magic: string => unknown)}},
         ~shouldGroup=true,
       )
@@ -373,7 +373,7 @@ describe("LoadLayer", () => {
         ~loadManager,
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
-        ~indexerState,
+        ~hostState,
         ~filter=dict{
           "updatesCountOnUserForTesting": dict{"_gt": fieldValue->(Utils.magic: int => unknown)},
         },
@@ -404,7 +404,7 @@ describe("LoadLayer", () => {
         ~loadManager,
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
-        ~indexerState,
+        ~hostState,
         ~filter=dict{
           "updatesCountOnUserForTesting": dict{"_lt": fieldValue->(Utils.magic: int => unknown)},
         },
@@ -439,7 +439,7 @@ describe("LoadLayer", () => {
       updatesCountOnUserForTesting: 0,
     }
 
-    let indexerState = TestHostState.make(
+    let hostState = TestHostState.make(
       ~storage=storageMock.storage,
       ~config,
       ~entities=[(userEntityConfig, [user1])],
@@ -450,7 +450,7 @@ describe("LoadLayer", () => {
         ~loadManager,
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
-        ~indexerState,
+        ~hostState,
         ~filter=dict{"address": dict{"_eq": fieldValue->(Utils.magic: string => unknown)}},
         ~shouldGroup=true,
       )
@@ -486,14 +486,14 @@ describe("LoadLayer", () => {
       ~dbEntities=[(userEntityConfig, [user1, user2, user("3", "0x3")])],
     )
     let loadManager = LoadManager.make()
-    let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+    let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
     let getUsersWithAddress = fieldValue =>
       LoadLayer.loadByFilter(
         ~loadManager,
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
-        ~indexerState,
+        ~hostState,
         ~filter=dict{"address": dict{"_eq": fieldValue->(Utils.magic: string => unknown)}},
         ~shouldGroup=true,
       )
@@ -519,14 +519,14 @@ describe("LoadLayer", () => {
   Async.it("Merges concurrent In filters on the same field into a single In query", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
     let loadManager = LoadManager.make()
-    let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+    let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
     let getUsersWithAddresses = fieldValues =>
       LoadLayer.loadByFilter(
         ~loadManager,
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
-        ~indexerState,
+        ~hostState,
         ~filter=dict{"address": dict{"_in": fieldValues->(Utils.magic: array<string> => unknown)}},
         ~shouldGroup=true,
       )
@@ -552,14 +552,14 @@ describe("LoadLayer", () => {
   Async.it("Doesn't merge concurrent Gt filters", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
     let loadManager = LoadManager.make()
-    let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+    let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
     let getUsersWithUpdates = fieldValue =>
       LoadLayer.loadByFilter(
         ~loadManager,
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
-        ~indexerState,
+        ~hostState,
         ~filter=dict{
           "updatesCountOnUserForTesting": dict{"_gt": fieldValue->(Utils.magic: int => unknown)},
         },
@@ -606,7 +606,7 @@ describe("LoadLayer", () => {
       updatesCountOnUserForTesting: 1,
     }
 
-    let indexerState = TestHostState.make(
+    let hostState = TestHostState.make(
       ~storage=storageMock.storage,
       ~config,
       ~entities=[(userEntityConfig, [user1, user2])],
@@ -617,7 +617,7 @@ describe("LoadLayer", () => {
         ~loadManager,
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
-        ~indexerState,
+        ~hostState,
         ~filter=dict{"id": dict{"_eq": fieldValue->(Utils.magic: string => unknown)}},
         ~shouldGroup=true,
       )
@@ -627,7 +627,7 @@ describe("LoadLayer", () => {
         ~loadManager,
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
-        ~indexerState,
+        ~hostState,
         ~filter=dict{
           "updatesCountOnUserForTesting": dict{"_gt": fieldValue->(Utils.magic: int => unknown)},
         },
@@ -659,7 +659,7 @@ describe("LoadLayer", () => {
       ~message=`Shouldn't add more calls to the db`,
     ).toEqual(2)
 
-    indexerState->TestHostState.setEntity(
+    hostState->TestHostState.setEntity(
       ~entityConfig=userEntityConfig,
       ~scope=Internal.CrossChain,
       {...user2, updatesCountOnUserForTesting: 0},
@@ -680,7 +680,7 @@ describe("LoadLayer", () => {
     async t => {
       let storageMock = MockStorage.make([#loadOrThrow])
       let loadManager = LoadManager.make()
-      let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+      let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
       let user1 = (
         {
@@ -697,7 +697,7 @@ describe("LoadLayer", () => {
           ~loadManager,
           ~entityConfig=userEntityConfig,
           ~scope=Internal.CrossChain,
-          ~indexerState,
+          ~hostState,
           ~filter=dict{"id": dict{"_eq": fieldValue->(Utils.magic: string => unknown)}},
           ~shouldGroup=true,
         )
@@ -713,7 +713,7 @@ describe("LoadLayer", () => {
       t.expect(users).toEqual([])
       t.expect(storageMock.loadOrThrowCalls).toEqual(loadEntitiesByFieldSingleDbCall)
 
-      indexerState->TestHostState.setEntity(
+      hostState->TestHostState.setEntity(
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
         user1,
@@ -739,7 +739,7 @@ describe("LoadLayer effect cache", () => {
     async t => {
       let storageMock = MockStorage.make([#loadOrThrow])
       let loadManager = LoadManager.make()
-      let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+      let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
       let callCount = ref(0)
       let effect = Envio.createEffect(
@@ -768,7 +768,7 @@ describe("LoadLayer effect cache", () => {
             checkpointId: 0n,
           },
           ~scope=Internal.CrossChain,
-          ~indexerState,
+          ~hostState,
           ~shouldGroup=true,
         )->(Utils.magic: promise<Internal.effectOutput> => promise<option<bigint>>)
 
@@ -783,7 +783,7 @@ describe("LoadLayer effect cache", () => {
 })
 
 describe("LoadLayer effect scope isolation", () => {
-  let makeCaller = (~effect, ~loadManager, ~indexerState) =>
+  let makeCaller = (~effect, ~loadManager, ~hostState) =>
     (~scope, ~input) =>
       LoadLayer.loadEffect(
         ~loadManager,
@@ -796,14 +796,14 @@ describe("LoadLayer effect scope isolation", () => {
           checkpointId: 0n,
         },
         ~scope,
-        ~indexerState,
+        ~hostState,
         ~shouldGroup=true,
       )->(Utils.magic: promise<Internal.effectOutput> => promise<string>)
 
   Async.it("Deduplicates the same input within a chain but re-runs it across chains", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
     let loadManager = LoadManager.make()
-    let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+    let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
     let callCount = ref(0)
     let effect = Envio.createEffect(
@@ -821,7 +821,7 @@ describe("LoadLayer effect scope isolation", () => {
       },
     )->(Utils.magic: Envio.effect<string, string> => Internal.effect)
 
-    let call = makeCaller(~effect, ~loadManager, ~indexerState)
+    let call = makeCaller(~effect, ~loadManager, ~hostState)
 
     // Two concurrent calls, same input, same chain -> handler runs once.
     let chain1 = await Promise.all([
@@ -844,7 +844,7 @@ describe("LoadLayer effect scope isolation", () => {
   Async.it("Shares one cache across chains for a cross-chain effect", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
     let loadManager = LoadManager.make()
-    let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+    let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
     let callCount = ref(0)
     let effect = Envio.createEffect(
@@ -861,7 +861,7 @@ describe("LoadLayer effect scope isolation", () => {
       },
     )->(Utils.magic: Envio.effect<string, string> => Internal.effect)
 
-    let call = makeCaller(~effect, ~loadManager, ~indexerState)
+    let call = makeCaller(~effect, ~loadManager, ~hostState)
 
     // A cross-chain effect always resolves to the CrossChain scope, so calls
     // from any chain hit the same cache and the handler runs once.
@@ -877,7 +877,7 @@ describe("LoadLayer effect scope isolation", () => {
   Async.it("Rate limits each chain independently for a chain-scoped effect", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
     let loadManager = LoadManager.make()
-    let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+    let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
     let callCount = ref(0)
     let effect = Envio.createEffect(
@@ -896,7 +896,7 @@ describe("LoadLayer effect scope isolation", () => {
       },
     )->(Utils.magic: Envio.effect<string, string> => Internal.effect)
 
-    let call = makeCaller(~effect, ~loadManager, ~indexerState)
+    let call = makeCaller(~effect, ~loadManager, ~hostState)
 
     let order = []
     let track = (p, label) =>
@@ -953,7 +953,7 @@ chains:
 `,
     )
     let storageMock = MockStorage.make([#loadOrThrow])
-    let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+    let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
     let effect = Envio.createEffect(
       {
         name: "crossChainPerChainSequence",
@@ -977,20 +977,20 @@ chains:
         checkpointId: 5n,
       },
       ~scope=CrossChain,
-      ~indexerState,
+      ~hostState,
       ~shouldGroup=true,
     )
-    let inMemTable = indexerState->InMemoryStore.getEffectInMemTable(~effect, ~scope=CrossChain)
+    let inMemTable = hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope=CrossChain)
     let before = inMemTable.changesCount
 
     // Chain 1337 committed the entry's checkpoint; chain 1 is only at its second.
-    indexerState->HostState.markCommitted(
+    hostState->HostState.markCommitted(
       ~writtenFrontier=Frontier.fromEntries([
         (1->ChainId.fromInt, 2n),
         (1337->ChainId.fromInt, 5n),
       ]),
     )
-    indexerState->Writing.dropCommitted(~keepLoadedFromDb=false)
+    hostState->Writing.dropCommitted(~keepLoadedFromDb=false)
 
     t.expect((config.checkpointSequence, before, inMemTable.changesCount)).toEqual((
       PerChain,
@@ -1002,7 +1002,7 @@ chains:
   Async.it("Keeps the rate-limit budget across a rollback reset", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
     let loadManager = LoadManager.make()
-    let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+    let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
     let callCount = ref(0)
     let effect = Envio.createEffect(
@@ -1021,14 +1021,14 @@ chains:
       },
     )->(Utils.magic: Envio.effect<string, string> => Internal.effect)
 
-    let call = makeCaller(~effect, ~loadManager, ~indexerState)
+    let call = makeCaller(~effect, ~loadManager, ~hostState)
 
     // Consume chain 1's single-call-per-window budget.
     let _ = await call(~scope=Chain(1->ChainId.fromInt), ~input="a")
 
     // A reorg wipes the effect in-mem tables (HostState.beginRollbackDiff).
     let _ =
-      indexerState->HostState.beginRollbackDiff(
+      hostState->HostState.beginRollbackDiff(
         ~floors=RollbackFloors.make(
           ~sequence=SharedAcrossChains,
           ~chainIds=[],
@@ -1061,14 +1061,14 @@ describe("LoadLayer getWhere index reuse", () => {
   Async.it("Serves a filter whose values an earlier query already loaded", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
     let loadManager = LoadManager.make()
-    let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+    let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
     let getUsers = filter =>
       LoadLayer.loadByFilter(
         ~loadManager,
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
-        ~indexerState,
+        ~hostState,
         ~filter,
         ~shouldGroup=true,
       )
@@ -1096,14 +1096,14 @@ describe("LoadLayer getWhere index reuse", () => {
   Async.it("Still queries for an operator no loaded value can cover", async t => {
     let storageMock = MockStorage.make([#loadOrThrow])
     let loadManager = LoadManager.make()
-    let indexerState = TestHostState.make(~storage=storageMock.storage, ~config)
+    let hostState = TestHostState.make(~storage=storageMock.storage, ~config)
 
     let getUsers = filter =>
       LoadLayer.loadByFilter(
         ~loadManager,
         ~entityConfig=userEntityConfig,
         ~scope=Internal.CrossChain,
-        ~indexerState,
+        ~hostState,
         ~filter,
         ~shouldGroup=true,
       )

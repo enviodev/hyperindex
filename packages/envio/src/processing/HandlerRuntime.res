@@ -19,13 +19,13 @@ let makeChains = (hostChains: dict<HostState.chain>, ~isRealtime): Internal.chai
   chainInfos
 }
 
-let make = (indexerState: HostState.t, ~isRealtime) => {
-  let config = indexerState->HostState.config
+let make = (hostState: HostState.t, ~isRealtime) => {
+  let config = hostState->HostState.config
   let params: UserContext.params = {
-    indexerState,
-    loadManager: indexerState->HostState.loadManager,
+    hostState,
+    loadManager: hostState->HostState.loadManager,
     config,
-    chains: indexerState->HostState.chains->makeChains(~isRealtime),
+    chains: hostState->HostState.chains->makeChains(~isRealtime),
   }
   {
     params,
@@ -41,10 +41,10 @@ let make = (indexerState: HostState.t, ~isRealtime) => {
 let refreshChains = (runtime: t, ~isRealtime) =>
   if isRealtime !== runtime.isRealtime {
     runtime.isRealtime = isRealtime
-    runtime.params.chains = runtime.params.indexerState->HostState.chains->makeChains(~isRealtime)
+    runtime.params.chains = runtime.params.hostState->HostState.chains->makeChains(~isRealtime)
   }
 
 let ecosystem = (runtime: t) => runtime.params.config.ecosystem
 
 let chainLoggerFor = (runtime: t, item: Internal.item) =>
-  (runtime.params.indexerState->HostState.getChain(~chainId=item->Internal.getItemChainId)).logger
+  (runtime.params.hostState->HostState.getChain(~chainId=item->Internal.getItemChainId)).logger

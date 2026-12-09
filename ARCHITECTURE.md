@@ -136,8 +136,8 @@ one module that touches it), and `Config.fromPublic` takes the result as
 
 ReScript (`envio/src/`): entry points (`Envio`, `Api`, `Bin`, `Main`, `Core`,
 `Config`, `IndexerEnv`, `Internal`) sit at the root; `run/` is the process and
-its whole-indexer state (worker, supervisor, server, metrics, the runtime's
-binding); `processing/` runs handlers over a batch and keeps the in-memory
+its host state (worker, supervisor, server, metrics, the runtime's binding and
+what answers it); `processing/` runs handlers over a batch and keeps the in-memory
 store; `handlers/` loads and registers user
 code; `storage/` writes and reads (`storage/db/` holds tables and SQL);
 `testing/` is `createTestIndexer` and simulate; `utils/` is shared primitives.

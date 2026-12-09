@@ -39,7 +39,7 @@ let eventStat = (runtime: HandlerRuntime.t, item: Internal.item) =>
   switch item {
   | Event(_) =>
     Some(
-      runtime.params.indexerState->HostState.handlerStatFor(
+      runtime.params.hostState->HostState.handlerStatFor(
         (item->Internal.castUnsafeEventItem).onEventRegistration.eventConfig,
       ),
     )
@@ -56,7 +56,7 @@ let handlerErrorMessage = (item: Internal.item) =>
 let runHandlerOrThrow = async (item: Internal.item, ~checkpointId, ~runtime: HandlerRuntime.t) =>
   if item->hasHandler {
     //Include the load in time before handler
-    let clock = runtime.params.indexerState->HostState.clock
+    let clock = runtime.params.hostState->HostState.clock
     let timeBeforeHandler = clock->Clock.readTimeRef
     let scope = runtime->handlerScope(~item, ~checkpointId, ~isPreload=false)
     switch await RunScope.enter(scope, invokeHandler, runtime, item) {
@@ -139,7 +139,7 @@ let runBatchHandlersOrThrow = async (batch: Batch.t, ~runtime) => {
 let registerProcessEventBatchMetrics = (
   ~logger,
   ~batch: Batch.t,
-  ~indexerState,
+  ~hostState,
   ~loadDuration,
   ~handlerDuration,
 ) => {
@@ -154,13 +154,13 @@ let registerProcessEventBatchMetrics = (
     )
   })
 
-  indexerState->HostState.recordBatchDurations(~loadDuration, ~handlerDuration)
+  hostState->HostState.recordBatchDurations(~loadDuration, ~handlerDuration)
 }
 
 let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
-  let indexerState = runtime.params.indexerState
+  let hostState = runtime.params.hostState
 
-  let logger = indexerState->HostState.logger
+  let logger = hostState->HostState.logger
 
   batch.progressedChainsById->Dict.forEachWithKey((chainAfterBatch, chainId) => {
     logger->Logger.trace(
@@ -172,9 +172,9 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
   try {
     // Backpressure: wait while the store holds as many changes as the in-memory
     // objects target allows.
-    await indexerState->Writing.awaitCapacity
+    await hostState->Writing.awaitCapacity
 
-    let clock = indexerState->HostState.clock
+    let clock = hostState->HostState.clock
     let timeRef = clock->Clock.readTimeRef
 
     if batch.items->Utils.Array.notEmpty {
@@ -189,11 +189,11 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
 
     let elapsedTimeAfterProcessing = clock->Clock.secondsSince(timeRef)
 
-    if (indexerState->HostState.config).enableRawEvents {
+    if (hostState->HostState.config).enableRawEvents {
       batch.items
       ->RawEvent.eventItemsOnePerLog(~keep=eventItem => !RawEvent.logIndexFitsEventId(eventItem))
       ->Array.forEach(item =>
-        indexerState
+        hostState
         ->HostState.loggerForItem(item)
         ->Logger.warn(
           `Not storing a raw event for a log whose index is above ${RawEvent.maxLogIndex->Int.toString}, the most raw_events' event_id holds`,
@@ -201,14 +201,14 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
       )
     }
 
-    indexerState->Writing.commitBatch(~batch)
+    hostState->Writing.commitBatch(~batch)
 
     let loaderDuration = elapsedTimeAfterLoaders
     let handlerDuration = elapsedTimeAfterProcessing -. loaderDuration
     registerProcessEventBatchMetrics(
       ~logger,
       ~batch,
-      ~indexerState,
+      ~hostState,
       ~loadDuration=loaderDuration,
       ~handlerDuration,
     )
@@ -218,7 +218,7 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
     reason->ErrorHandling.make(~msg=message, ~logger)->Error
   | ProcessingError({message, exn, item}) =>
     exn
-    ->ErrorHandling.make(~msg=message, ~logger=indexerState->HostState.loggerForItem(item))
+    ->ErrorHandling.make(~msg=message, ~logger=hostState->HostState.loggerForItem(item))
     ->Error
   | exn => exn->ErrorHandling.make(~msg="Failed processing batch", ~logger)->Error
   }

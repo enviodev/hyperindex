@@ -8,8 +8,8 @@ let scopeKeySuffix = (scope: Internal.chainScope) =>
 
 // A load reads the same rows however often it runs, so it waits out a database
 // outage. An indexer stopped meanwhile has already reported why.
-let loadUntilReachable = async (indexerState, ~operation, load) =>
-  switch await indexerState->ConnectionRetry.retryUntilReachable(~operation, load) {
+let loadUntilReachable = async (hostState, ~operation, load) =>
+  switch await hostState->ConnectionRetry.retryUntilReachable(~operation, load) {
   | Some(rows) => rows
   | None => JsError.throwWithMessage(`${operation} was cut off: the indexer stopped`)
   }
@@ -18,11 +18,11 @@ let loadById = (
   ~loadManager,
   ~entityConfig: Internal.entityConfig,
   ~scope: Internal.chainScope,
-  ~indexerState,
+  ~hostState,
   ~shouldGroup,
   ~entityId,
 ) => {
-  let inMemTable = indexerState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
+  let inMemTable = hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
   // The ids here are typed as strings but hold whatever scalar the id is.
   let entityIdToKey =
     inMemTable.entityIdToKey->(Utils.magic: (EntityId.t => string) => string => string)
@@ -35,15 +35,15 @@ let loadById = (
   | None =>
     let key = `${entityConfig.name}.get${scope->scopeKeySuffix}`
     let load = async (idsToLoad, ~onError as _) => {
-      let storage = indexerState->HostState.storage
+      let storage = hostState->HostState.storage
       let storageName = storage.entityStoreName(entityConfig)
-      let timerRef = indexerState->HostState.startStorageLoad(~storage=storageName, ~operation=key)
+      let timerRef = hostState->HostState.startStorageLoad(~storage=storageName, ~operation=key)
 
       // Since LoadManager.call prevents registering entities already in the in-memory store,
       // we can be sure that we load only the new ones.
       let dbEntities = try {
         (
-          await indexerState->loadUntilReachable(~operation=key, () =>
+          await hostState->loadUntilReachable(~operation=key, () =>
             storage.loadOrThrow(
               ~table=entityConfig.table,
               ~filter=EntityFilter.byIds(idsToLoad)->EntityFilter.scoped(
@@ -56,7 +56,7 @@ let loadById = (
       } catch {
       | Persistence.StorageError({message, reason}) =>
         reason->ErrorHandling.mkLogAndRaise(
-          ~logger=indexerState->HostState.loggerForScope(scope),
+          ~logger=hostState->HostState.loggerForScope(scope),
           ~msg=message,
         )
       }
@@ -68,7 +68,7 @@ let loadById = (
         let entity = dbEntities->Array.getUnsafe(idx)
         entitiesMap->Dict.set(entityIdToKey(entity.id), entity)
       }
-      let committedCheckpointId = indexerState->HostState.committedCheckpointIdFor(~scope)
+      let committedCheckpointId = hostState->HostState.committedCheckpointIdFor(~scope)
       idsToLoad->Array.forEach(entityId => {
         inMemTable->InMemoryTable.Entity.initValue(
           ~committedCheckpointId,
@@ -77,7 +77,7 @@ let loadById = (
         )
       })
 
-      indexerState->HostState.endStorageLoad(
+      hostState->HostState.endStorageLoad(
         timerRef,
         ~storage=storageName,
         ~operation=key,
@@ -236,11 +236,11 @@ let loadEffect = (
   ~effect: Internal.effect,
   ~effectArgs: Internal.effectArgs,
   ~scope: Internal.chainScope,
-  ~indexerState,
+  ~hostState,
   ~shouldGroup,
 ) => {
   let effectName = effect.name
-  let inMemTable = indexerState->InMemoryStore.getEffectInMemTable(~effect, ~scope)
+  let inMemTable = hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope)
   let table = inMemTable.table
   let tableName = table.tableName
   // The operation key must differ per scope so chain-scoped calls with the same
@@ -255,9 +255,9 @@ let loadEffect = (
     let idsToLoad = args->Array.map((arg: Internal.effectArgs) => arg.cacheKey)
     let idsFromCache = Utils.Set.make()
 
-    if indexerState->HostState.storedEffectCaches->Dict.has(tableName) {
-      let storage = indexerState->HostState.storage
-      let timerRef = indexerState->HostState.startStorageLoad(~storage=storage.name, ~operation=key)
+    if hostState->HostState.storedEffectCaches->Dict.has(tableName) {
+      let storage = hostState->HostState.storage
+      let timerRef = hostState->HostState.startStorageLoad(~storage=storage.name, ~operation=key)
       let {outputSchema} = effect.storageMeta
 
       let dbEntities = try {
@@ -266,7 +266,7 @@ let loadEffect = (
         )
       } catch {
       | exn =>
-        indexerState
+        hostState
         ->HostState.loggerForScope(scope)
         ->Logger.warn(
           `Failed to load cache effect cache. The indexer will continue working, but the effect will not be able to use the cache.`,
@@ -287,7 +287,7 @@ let loadEffect = (
         } catch {
         | S.Raised(error) =>
           inMemTable->EffectState.recordInvalidation
-          indexerState
+          hostState
           ->HostState.loggerForScope(scope)
           ->Logger.trace(
             "Invalidated effect cache",
@@ -296,7 +296,7 @@ let loadEffect = (
         }
       })
 
-      indexerState->HostState.endStorageLoad(
+      hostState->HostState.endStorageLoad(
         timerRef,
         ~storage=storage.name,
         ~operation=key,
@@ -342,19 +342,19 @@ let loadByParsedFilter = (
   ~loadManager,
   ~entityConfig: Internal.entityConfig,
   ~scope: Internal.chainScope,
-  ~indexerState,
+  ~hostState,
   ~shouldGroup,
   ~filter: EntityFilter.t,
 ) => {
   let key =
     filter->EntityFilter.toOperationKey(~entityName=entityConfig.name) ++ scope->scopeKeySuffix
-  let inMemTable = indexerState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
+  let inMemTable = hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
 
   let load = async (filters: array<EntityFilter.t>, ~onError as _) => {
-    let storage = indexerState->HostState.storage
+    let storage = hostState->HostState.storage
     let storageName = storage.entityStoreName(entityConfig)
 
-    let timerRef = indexerState->HostState.startStorageLoad(~storage=storageName, ~operation=key)
+    let timerRef = hostState->HostState.startStorageLoad(~storage=storageName, ~operation=key)
 
     let size = ref(0)
 
@@ -379,7 +379,7 @@ let loadByParsedFilter = (
       try {
         let entities =
           (
-            await indexerState->loadUntilReachable(~operation=key, () =>
+            await hostState->loadUntilReachable(~operation=key, () =>
               storage.loadOrThrow(
                 ~table=entityConfig.table,
                 ~filter=filter->EntityFilter.scoped(~table=entityConfig.table, ~scope),
@@ -387,7 +387,7 @@ let loadByParsedFilter = (
             )
           )->(Utils.magic: array<unknown> => array<Internal.entity>)
 
-        let committedCheckpointId = indexerState->HostState.committedCheckpointIdFor(~scope)
+        let committedCheckpointId = hostState->HostState.committedCheckpointIdFor(~scope)
         entities->Array.forEach(entity => {
           inMemTable->InMemoryTable.Entity.initValue(
             ~committedCheckpointId,
@@ -408,7 +408,7 @@ let loadByParsedFilter = (
           // report it as the operation users write with the values bound to its
           // placeholders, instead of an internal filter representation they
           // never constructed.
-          ~logger=indexerState
+          ~logger=hostState
           ->HostState.loggerForScope(scope)
           ->Logger.withFields({
             "operation": key,
@@ -420,7 +420,7 @@ let loadByParsedFilter = (
     })
     ->Promise.all
 
-    indexerState->HostState.endStorageLoad(
+    hostState->HostState.endStorageLoad(
       timerRef,
       ~storage=storageName,
       ~operation=key,
@@ -452,7 +452,7 @@ let loadByFilter = (
   ~loadManager,
   ~entityConfig: Internal.entityConfig,
   ~scope,
-  ~indexerState,
+  ~hostState,
   ~shouldGroup,
   ~filter: dict<dict<unknown>>,
 ) =>
@@ -463,7 +463,7 @@ let loadByFilter = (
       ~loadManager,
       ~entityConfig,
       ~scope,
-      ~indexerState,
+      ~hostState,
       ~shouldGroup,
       ~filter=filter->EntityFilter.parseOrThrow(
         ~entityName=entityConfig.name,
