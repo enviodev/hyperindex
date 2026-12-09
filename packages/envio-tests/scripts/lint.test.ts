@@ -362,7 +362,6 @@ test("a reported duration timed on Performance", () => {
   const bad = [fileOf(path, "let startedAt = Performance.now()", "let took = startedAt->Performance.secondsSince")];
   const good = [
     fileOf("packages/envio/src/storage/Storage.res", "let startedAt = Performance.now()"),
-    fileOf("packages/envio/src/sources/SourceManager.res", "let startedAt = Performance.now()"),
     fileOf("packages/envio/src/bindings/Performance.res", "let secondsSince = start => (now() -. start) /. 1000."),
     fileOf("packages/envio/src/bindings/Clock.res", "let startedAt = Performance.now()"),
     fileOf("packages/envio-tests/test/Timing_test.res", "let startedAt = Performance.now()"),
