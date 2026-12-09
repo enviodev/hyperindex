@@ -10,8 +10,8 @@ use napi_derive::napi;
 
 use super::optimized_partitions::{self, OptimizedPartitions, TOO_FAR_BLOCK_RANGE};
 use crate::address_store::{
-    AddressRegistration, AddressSet, AddressStore, MakeSetOptions, RolledBackAddress,
-    VERDICT_ADDED, VERDICT_DUPLICATE, VERDICT_INVALID,
+    AddressRegistration, AddressSet, AddressStore, MakeSetOptions, RegistrationVerdict,
+    RolledBackAddress,
 };
 use crate::chain_buffer::ChainBuffer;
 
@@ -1798,18 +1798,14 @@ impl FetchState {
         &mut self,
         address_store: &AddressStore,
         on_notice: &mut dyn FnMut(Notice),
-        // How far an in-flight open-ended query may end up claiming. These
-        // registrations usually come out of a response that is applied right after
-        // this call, and an unbounded query can reach past the height known when it
-        // was dispatched, so the caller folds that response's own frontier and
-        // height in here. Defaults to what the fetch state knows, which is all
-        // there is to go on when no response is being applied.
-        claim_ceiling: Option<i64>,
+        // How far an in-flight open-ended query may end up claiming: an unbounded
+        // query can reach past the height known when it was dispatched. At least
+        // the known height.
+        claim_ceiling: i64,
         // Registrations collected from contractRegister calls, in any order. May
         // contain duplicates: the store keeps each address's earliest registration.
         registrations: Vec<AddressRegistration>,
     ) -> Result<(), String> {
-        let claim_ceiling = claim_ceiling.unwrap_or(self.known_height);
         if self.normal_selection.on_event_registrations.is_empty() {
             // Can the normal_selection be empty?
             return Err(
@@ -1840,27 +1836,26 @@ impl FetchState {
             .map_err(|error| error.reason.clone())?;
 
         let mut registering_contract_names: Vec<String> = Vec::new();
-        for (verdict, (contract_name, address)) in verdicts.iter().zip(named) {
-            if verdict.kind == VERDICT_ADDED {
-                if verdict.fetchable && !registering_contract_names.contains(&contract_name) {
-                    registering_contract_names.push(contract_name);
+        for (verdict, (contract_name, address)) in verdicts.into_iter().zip(named) {
+            match verdict {
+                RegistrationVerdict::Added { fetchable } => {
+                    if fetchable && !registering_contract_names.contains(&contract_name) {
+                        registering_contract_names.push(contract_name);
+                    }
+                    // Not fetchable: nothing on this chain is fetched by address for the
+                    // contract, so there's no partition to build. The address is still stored
+                    // and persisted, so a config that later adds address-dependent events picks
+                    // it up on restart.
                 }
-                // Nothing on this chain is fetched by address for the contract, so there's
-                // no partition to build. The address is still stored and persisted, so a
-                // config that later adds address-dependent events picks it up on restart.
-            } else if verdict.kind == VERDICT_DUPLICATE {
-            } else if verdict.kind == VERDICT_INVALID {
-                // An invalid address is simply absent from every partition, so without a
-                // notice the user sees a contract that never indexes and nothing saying why.
-                on_notice(Notice::SkippedInvalidAddress {
-                    contract_name,
-                    contract_address: address,
-                });
-            } else {
-                return Err(format!(
-                    "Unexpected address registration verdict \"{}\"",
-                    verdict.kind
-                ));
+                RegistrationVerdict::Duplicate => {}
+                RegistrationVerdict::Invalid => {
+                    // An invalid address is simply absent from every partition, so without a
+                    // notice the user sees a contract that never indexes and nothing saying why.
+                    on_notice(Notice::SkippedInvalidAddress {
+                        contract_name,
+                        contract_address: address,
+                    });
+                }
             }
         }
 
@@ -1993,7 +1988,7 @@ impl FetchState {
             next_partition_index,
             mut_existing_partitions,
             -1,
-            claim_ceiling.max(self.known_height),
+            claim_ceiling,
         );
         Ok(())
     }

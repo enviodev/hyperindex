@@ -5,22 +5,6 @@
 
 type native
 
-type sourceRole = Primary | Secondary
-
-// Determines whether a source is Primary or Secondary given the current mode.
-// isRealtime=false (backfill): Sync=Primary, Fallback=Secondary, Realtime=ignored (None).
-// isRealtime=true with hasRealtime: Realtime=Primary, Sync+Fallback=Secondary.
-// isRealtime=true without hasRealtime: Sync=Primary, Fallback=Secondary.
-let getSourceRole = (~sourceFor: Source.sourceFor, ~isRealtime, ~hasRealtime) =>
-  switch (isRealtime, sourceFor) {
-  | (false, Sync) => Some(Primary)
-  | (false, Fallback) => Some(Secondary)
-  | (false, Realtime) => None
-  | (true, Realtime) => Some(Primary)
-  | (true, Sync) => hasRealtime ? Some(Secondary) : Some(Primary)
-  | (true, Fallback) => Some(Secondary)
-  }
-
 // The wait a failing height poll earns: the first retry waits `initialMillis`,
 // the n-th `initialMillis * n * backoffMultiplicative`, never past `maxMillis`.
 type retrySchedule = {initialMillis: int, backoffMultiplicative: int, maxMillis: int}

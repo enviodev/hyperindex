@@ -342,20 +342,14 @@ impl StoreInner {
         retired: &mut bool,
     ) -> RegistrationVerdict {
         let Some(key) = address_key(self.ecosystem, &reg.address) else {
-            return RegistrationVerdict {
-                kind: VERDICT_INVALID.to_string(),
-                fetchable: false,
-            };
+            return RegistrationVerdict::Invalid;
         };
         let contract_idx = self
             .contract_idx(&reg.contract_name)
             .expect("register_all validates every contract name before applying the batch");
         if let Some(id) = self.live_id_for(&key, contract_idx) {
             if reg.registration_block >= self.entries.registration_block(id) {
-                return RegistrationVerdict {
-                    kind: VERDICT_DUPLICATE.to_string(),
-                    fetchable: false,
-                };
+                return RegistrationVerdict::Duplicate;
             }
             self.retire(id);
             *retired = true;
@@ -364,8 +358,7 @@ impl StoreInner {
         if track_unwritten {
             self.unwritten.push(id);
         }
-        RegistrationVerdict {
-            kind: VERDICT_ADDED.to_string(),
+        RegistrationVerdict::Added {
             fetchable: self.contract_depends_on_addresses[contract_idx as usize],
         }
     }
@@ -447,25 +440,26 @@ pub struct AddressRegistration {
     pub registration_block: i64,
 }
 
-#[napi(object)]
-pub struct RegistrationVerdict {
-    pub kind: String,
-    pub fetchable: bool,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum RegistrationVerdict {
+    /// `fetchable` is false when nothing on this chain is fetched by address
+    /// for the contract. The address is still stored and persisted.
+    Added {
+        fetchable: bool,
+    },
+    /// Already registered for the contract from this block or an earlier one.
+    Duplicate,
+    Invalid,
 }
-
-pub(crate) const VERDICT_ADDED: &str = "added";
-pub(crate) const VERDICT_DUPLICATE: &str = "duplicate";
-pub(crate) const VERDICT_INVALID: &str = "invalid";
 
 pub(crate) struct StartBlockGroup {
     pub start_block: i64,
     pub count: i64,
 }
 
-#[napi(object)]
-pub struct RolledBackAddress {
-    pub address: Buffer,
-    pub contract_id: u32,
+pub(crate) struct RolledBackAddress {
+    pub(crate) address: Vec<u8>,
+    pub(crate) contract_id: u32,
 }
 
 pub(crate) struct DrainedAddress {
@@ -537,8 +531,7 @@ impl AddressStore {
     /// address registered twice for one contract inside a single batch resolves
     /// just as it does across batches. What it adds is marked pending
     /// persistence.
-    #[napi]
-    pub fn register_batch(
+    pub(crate) fn register_batch(
         &self,
         registrations: Vec<AddressRegistration>,
     ) -> napi::Result<Vec<RegistrationVerdict>> {
@@ -717,8 +710,7 @@ impl AddressStore {
     /// Only registrations the database may already hold are reported: one still
     /// queued for insert never reached it, and config addresses are never
     /// dropped at all (their registration block is below every target).
-    #[napi]
-    pub fn rollback(&self, target_block: i64) -> Vec<RolledBackAddress> {
+    pub(crate) fn rollback(&self, target_block: i64) -> Vec<RolledBackAddress> {
         let mut guard = self.inner.write().unwrap();
         let store = &mut *guard;
         let pending_insert: HashSet<Id> = store.unwritten.iter().copied().collect();
@@ -730,7 +722,7 @@ impl AddressStore {
             store.retire(id);
             if !pending_insert.contains(&id) {
                 rolled_back.push(RolledBackAddress {
-                    address: store.entries.key(id).to_vec().into(),
+                    address: store.entries.key(id).to_vec(),
                     contract_id: store.entries.contract_idx(id),
                 });
             }
@@ -1238,7 +1230,10 @@ pub(crate) mod test_support {
             })
             .collect();
         for verdict in store.register_all(registrations, false).unwrap() {
-            assert_eq!(verdict.kind, VERDICT_ADDED, "test fixture address rejected");
+            assert!(
+                matches!(verdict, RegistrationVerdict::Added { .. }),
+                "test fixture address rejected"
+            );
         }
         store
     }
@@ -1307,14 +1302,13 @@ mod tests {
         }
     }
 
-    fn register(store: &AddressStore, blocks: &[i64]) -> Vec<String> {
+    fn register(store: &AddressStore, blocks: &[i64]) -> Vec<RegistrationVerdict> {
         store
             .register_batch(blocks.iter().copied().map(registration).collect())
             .unwrap()
-            .into_iter()
-            .map(|verdict| verdict.kind)
-            .collect()
     }
+
+    const ADDED: RegistrationVerdict = RegistrationVerdict::Added { fetchable: true };
 
     fn groups(set: &AddressSet) -> Vec<(i64, i64)> {
         set.start_block_groups()
@@ -1359,7 +1353,7 @@ mod tests {
             .iter()
             .map(|order| {
                 let store = child_store(None);
-                let verdicts: Vec<String> = order
+                let verdicts: Vec<RegistrationVerdict> = order
                     .iter()
                     .flat_map(|&block| register(&store, &[block]))
                     .collect();
@@ -1374,9 +1368,9 @@ mod tests {
                     .enumerate()
                     .map(|(idx, block)| {
                         if order[..idx].iter().all(|earlier| earlier > block) {
-                            VERDICT_ADDED.to_string()
+                            ADDED
                         } else {
-                            VERDICT_DUPLICATE.to_string()
+                            RegistrationVerdict::Duplicate
                         }
                     })
                     .collect::<Vec<_>>();
@@ -1429,7 +1423,7 @@ mod tests {
     #[test]
     fn the_earlier_of_two_registrations_below_the_contract_start_block_is_kept() {
         let store = child_store(Some(200));
-        let verdicts: Vec<String> = [150, 110]
+        let verdicts: Vec<RegistrationVerdict> = [150, 110]
             .iter()
             .flat_map(|&block| register(&store, &[block]))
             .collect();
@@ -1440,12 +1434,7 @@ mod tests {
                 store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 200),
                 drained_blocks(&store, &[110, 150]),
             ),
-            (
-                vec![VERDICT_ADDED.to_string(), VERDICT_ADDED.to_string()],
-                false,
-                true,
-                vec![110],
-            ),
+            (vec![ADDED, ADDED], false, true, vec![110],),
         );
     }
 

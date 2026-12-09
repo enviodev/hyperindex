@@ -287,6 +287,13 @@ type transactionMock = {
   fields: dict<unknown>,
 }
 
+// A block as reorg detection compares it: its number and the hash a source
+// reported for it.
+type blockData = {
+  blockHash: string,
+  blockNumber: int,
+}
+
 type itemsResponse = {
   items: array<itemMock>,
   blocks?: array<blockMock>,
@@ -295,7 +302,7 @@ type itemsResponse = {
   latestFetchedBlockNumber?: int,
   latestFetchedBlockHash?: string,
   knownHeight?: int,
-  prevRangeLastBlock?: ReorgDetection.blockData,
+  prevRangeLastBlock?: blockData,
   requestStats?: array<Source.requestStat>,
 }
 
@@ -854,7 +861,7 @@ let make = (
       ),
     ]
     let prevEntry = switch response.prevRangeLastBlock {
-    | Some(prevRangeLastBlock: ReorgDetection.blockData) =>
+    | Some(prevRangeLastBlock: blockData) =>
       Some(
         (
           {

@@ -9,19 +9,6 @@ type registration = {
   registrationBlock: int,
 }
 
-type verdict =
-  // False when nothing on this chain is fetched by address for the contract.
-  // The address is still stored and persisted.
-  | Added({fetchable: bool})
-  // Already registered for the contract from this block or an earlier one.
-  | Duplicate
-  | Invalid
-
-type rawVerdict = {
-  kind: string,
-  fetchable: bool,
-}
-
 type rejectedRow = {
   address: Address.t,
   contractName: string,
@@ -91,9 +78,6 @@ let contractsOf = (
 }
 
 @send
-external registerBatchRaw: (t, array<registration>) => array<rawVerdict> = "registerBatch"
-
-@send
 external seedRowsRaw: (
   t,
   NodeJs.Buffer.t,
@@ -118,29 +102,11 @@ type contractAddressCount = {contractName: string, count: int}
 
 @send external isIndexedAt: (t, Address.t, string, int) => bool = "isIndexedAt"
 
-type rolledBackAddress = {address: NodeJs.Buffer.t, contractId: int}
-
-// Ids are tombstoned rather than reused, so sets built before the rollback
-// still point at the right entries.
-@send external rollback: (t, int) => array<rolledBackAddress> = "rollback"
-
 // The one place the store spells an address the way the chain shows it: the
 // setting comes from the caller, since the store keeps keys, not spellings.
 @send
 external contractAddresses: (t, string, ~shouldChecksum: bool) => array<Address.t> =
   "contractAddresses"
-
-let toVerdict = (raw: rawVerdict): verdict =>
-  switch raw.kind {
-  | "added" => Added({fetchable: raw.fetchable})
-  | "duplicate" => Duplicate
-  | "invalid" => Invalid
-  | kind => JsError.throwWithMessage(`Unexpected address registration verdict "${kind}"`)
-  }
-
-// An unknown contract name throws with none of the batch applied.
-let registerBatch = (store: t, registrations: array<registration>): array<verdict> =>
-  store->registerBatchRaw(registrations)->Array.map(toVerdict)
 
 let makeSet = (store: t, ~contractName, ~options={}: makeSetOptions) =>
   store->makeSetRaw(contractName, options)

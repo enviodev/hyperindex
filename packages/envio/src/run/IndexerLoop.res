@@ -194,6 +194,14 @@ let start = (state: IndexerState.t) => {
   // turn.
   let rollbackFloors = ref(None)
 
+  let failUnexpectedly = exn =>
+    state->IndexerState.errorExit(
+      exn->ErrorHandling.make(
+        ~logger=state->IndexerState.logger,
+        ~msg=IndexerState.unexpectedErrorMsg,
+      ),
+    )
+
   // Answers once the work is done. None when the work stopped the indexer.
   let answerWith = (request, work: unit => promise<option<Runtime.answer>>) =>
     work()
@@ -204,18 +212,15 @@ let start = (state: IndexerState.t) => {
       }
     )
     ->Promise.catch(exn => {
-      state->IndexerState.errorExit(
-        exn->ErrorHandling.make(
-          ~logger=state->IndexerState.logger,
-          ~msg=IndexerState.unexpectedErrorMsg,
-        ),
-      )
+      failUnexpectedly(exn)
       Promise.resolve()
     })
     ->Promise.ignore
 
+  // A throw here would otherwise land in the Rust turn that delivered the
+  // request, with nothing to report it.
   state->IndexerState.bindDispatch((request: Runtime.request) =>
-    switch request {
+    try switch request {
     | RunBatch({request, batch}) =>
       answerWith(request, () => runBatch(state, ~handlerRuntime, ~batch))
     | RunContractRegister({request, chainId, items}) =>
@@ -260,6 +265,8 @@ let start = (state: IndexerState.t) => {
         ->(Utils.magic: JsError.t => exn)
         ->ErrorHandling.make(~logger=state->IndexerState.logger, ~msg=message),
       )
+    } catch {
+    | exn => failUnexpectedly(exn)
     }
   )
 

@@ -139,7 +139,7 @@ type js = {
     // to provide it. None when every block of the range is final.
     ~reorgableFrom: option<int>,
     ~knownHeight: int,
-    // Whether the chain fetches at the head (FetchState.isHeadFetching), where a
+    // Whether the chain fetches at the head (`FetchState::is_head_fetching`), where a
     // new block is one request at a time and their number is what costs. An
     // RPC source then asks for its contracts at once.
     ~isHeadFetching: bool,

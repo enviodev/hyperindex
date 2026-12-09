@@ -272,11 +272,18 @@ impl JsThread {
                 }
                 js_thread.run(context.env, false)
             },
-        )?;
-        let set_immediate: Function<Function<(), ()>, Unknown> =
-            env.get_global()?.get_named_property("setImmediate")?;
-        set_immediate.call(on_turn)?;
-        Ok(())
+        );
+        let asked = on_turn.and_then(|on_turn| {
+            let set_immediate: Function<Function<(), ()>, Unknown> =
+                env.get_global()?.get_named_property("setImmediate")?;
+            set_immediate.call(on_turn)
+        });
+        // Not asked after all: the next run asks again, rather than every
+        // later wait parking behind a turn that never comes.
+        if asked.is_err() {
+            self.after_event_loop_turn.lock().unwrap().asked = false;
+        }
+        asked.map(drop)
     }
 }
 

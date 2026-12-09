@@ -47,12 +47,20 @@ fn failing_on_panic(me: Weak<Indexer>, step: Task) -> Task {
                 .or_else(|| panic.downcast_ref::<String>().cloned())
                 .unwrap_or_default();
             if let Some(indexer) = me.upgrade() {
-                indexer.fail(
-                    UNEXPECTED_ERROR_MESSAGE,
-                    Some(format!(
-                        "A step panicked: {message}. This is a bug in envio: report it at https://github.com/enviodev/hyperindex/issues with these logs."
-                    )),
+                let cause = format!(
+                    "A step panicked: {message}. This is a bug in envio: report it at https://github.com/enviodev/hyperindex/issues with these logs."
                 );
+                let failed = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                    indexer.fail(UNEXPECTED_ERROR_MESSAGE, Some(cause.clone()))
+                }));
+                // The step panicked holding a lock `fail` takes: still report
+                // it, through the one path that takes none of them.
+                if failed.is_err() {
+                    indexer.host.tell(HostRequest::Failed {
+                        message: UNEXPECTED_ERROR_MESSAGE.to_string(),
+                        cause: Some(cause),
+                    });
+                }
             }
         }
     })
@@ -547,37 +555,33 @@ impl Indexer {
     }
 
     async fn process_next_batch(self: &Arc<Self>) -> Step {
-        loop {
-            // The transitions below advance the chains for the next round;
-            // this batch is made and processed against them as they are now.
-            let is_in_reorg_threshold_before = self.is_in_reorg_threshold();
-            let (is_realtime_before, epoch, frontier) = {
-                let run = self.run();
-                (run.is_realtime, run.epoch, run.processed_frontier.clone())
-            };
-            let batch = batch::make(
-                self.chains.iter().map(Chain::before_batch).collect(),
-                CheckpointCursor::new(self.config.sequence, frontier),
-                self.config.batch_size,
-                is_realtime_before,
-            )
-            .await?;
-            for chain_items in &batch.chains {
-                if let Some(chain) = self.chain(chain_items.chain_id) {
-                    chain.state().parse_seconds += chain_items.parse_seconds;
-                }
-            }
-            // A rollback that started while the items were built removed or
-            // replaced what they were built from.
-            if !self.is_stale(epoch) {
-                return self
-                    .process_built_batch(batch, is_in_reorg_threshold_before, is_realtime_before)
-                    .await;
-            }
-            if self.is_stopped() || self.is_resolving_reorg() {
-                return Ok(());
+        // The transitions below advance the chains for the next round;
+        // this batch is made and processed against them as they are now.
+        let is_in_reorg_threshold_before = self.is_in_reorg_threshold();
+        let (is_realtime_before, epoch, frontier) = {
+            let run = self.run();
+            (run.is_realtime, run.epoch, run.processed_frontier.clone())
+        };
+        let batch = batch::make(
+            self.chains.iter().map(Chain::before_batch).collect(),
+            CheckpointCursor::new(self.config.sequence, frontier),
+            self.config.batch_size,
+            is_realtime_before,
+        )
+        .await?;
+        for chain_items in &batch.chains {
+            if let Some(chain) = self.chain(chain_items.chain_id) {
+                chain.state().parse_seconds += chain_items.parse_seconds;
             }
         }
+        // A reorg that began, or a stop, while the items were built removed or
+        // replaced what they were built from. Only those move the epoch
+        // mid-batch: a rollback executes once processing is idle.
+        if self.is_stale(epoch) {
+            return Ok(());
+        }
+        self.process_built_batch(batch, is_in_reorg_threshold_before, is_realtime_before)
+            .await
     }
 
     async fn process_built_batch(
@@ -1410,7 +1414,7 @@ fn register_contracts(
                 .register_dynamic_contracts(
                     &chain.fetch.address_store,
                     &mut |notice| notices.push(notice),
-                    Some(claim_ceiling),
+                    claim_ceiling,
                     registrations,
                 )
                 .map_err(anyhow::Error::msg)?;

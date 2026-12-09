@@ -237,6 +237,8 @@ struct State {
     request_totals: BTreeMap<String, RequestTotal>,
     /// The indexer stopped: no waiter is kept, so nothing polls again.
     shut_down: bool,
+    /// The manager benched the source: its stream never opens again.
+    benched: bool,
     /// What a change asked of the source, done once the lock is released: a
     /// source may be JavaScript, which is free to call straight back in.
     outbound: Vec<Outbound>,
@@ -394,6 +396,7 @@ impl Feed {
                 subscribe_rejected_warned: false,
                 request_totals: BTreeMap::new(),
                 shut_down: false,
+                benched: false,
                 outbound: Vec::new(),
             }),
         })
@@ -829,7 +832,7 @@ impl Feed {
     /// same source and both reach this.
     pub(crate) fn enable_stream(&self) {
         self.change(|state, _| {
-            if state.shut_down || state.stream_open || !self.source.can_stream() {
+            if state.shut_down || state.benched || state.stream_open || !self.source.can_stream() {
                 return;
             }
             // Before connecting, so a transport that fails at once reports
@@ -851,7 +854,10 @@ impl Feed {
     /// the process. Whoever is still waiting keeps being polled for: the
     /// source can still answer a height poll.
     pub(crate) fn stop(&self) {
-        let handle = self.change(|state, _| self.close_stream(state));
+        let handle = self.change(|state, _| {
+            state.benched = true;
+            self.close_stream(state)
+        });
         drop(handle);
     }
 
@@ -1264,6 +1270,14 @@ mod tests {
     fn a_shut_down_feed_opens_no_stream() {
         let (feed, source, _waiter) = feed_on_a_proven_stream();
         feed.shut_down();
+        feed.enable_stream();
+        assert_eq!(source.stream_opens.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_benched_feed_opens_no_stream() {
+        let (feed, source, _waiter) = feed_on_a_proven_stream();
+        feed.stop();
         feed.enable_stream();
         assert_eq!(source.stream_opens.load(Ordering::SeqCst), 1);
     }
