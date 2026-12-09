@@ -1,8 +1,9 @@
-// The indexer's loops run in Rust (`cli/src/processing/`): fetching, building
-// batches, rolling back, running contractRegister handlers, and the moves
-// between backfill and realtime. ReScript makes the runtime from each chain's
-// pieces, starts it, and from then on only answers what it asks through one
-// dispatch function, and reads what it reports.
+// The one module that talks to the Rust runtime. The indexer's loops run in
+// Rust (`cli/src/processing/`): fetching, building batches, rolling back,
+// running contractRegister handlers, and the moves between backfill and
+// realtime. ReScript builds each chain's Rust parts here (`makeChain`), makes
+// the runtime from them, starts it, and from then on only answers what it asks
+// through one dispatch function, and reads what it reports.
 
 type t
 
