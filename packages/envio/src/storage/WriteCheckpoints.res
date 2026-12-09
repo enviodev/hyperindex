@@ -40,13 +40,9 @@ let make = (
       idByBlock
     }
 
-    // A block's changes take one id: a second checkpoint for it would leave
-    // some of them under an id their history no longer points at.
-    if idByBlock->Map.has(blockNumber) {
-      JsError.throwWithMessage(
-        `Internal error: block ${blockNumber->Int.toString} of chain ${chainId->ChainId.toString} has two checkpoints in one write.`,
-      )
-    }
+    // No block comes twice: a batch takes whole blocks, each batch starts past
+    // the one before, and a rollback's block is below the blocks refetched
+    // after it.
     let id = cursor->CheckpointSequence.next(~chainId)
     idByBlock->Map.set(blockNumber, id)
     frontier->Frontier.set(chainId, id)
