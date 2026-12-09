@@ -2104,7 +2104,7 @@ impl FetchState {
     }
 
     /// Candidate queries are sized against chain_target_block, the soft querying
-    /// horizon the owning chain wants to reach this tick, derived by ChainState
+    /// horizon the owning chain wants to reach this tick, derived by `ChainFetch`
     /// from its share of the indexer-wide buffer budget and its chain-level event
     /// density. chain_target_block is never used as a hard query end, only to (a)
     /// select which partitions are "in range" this tick and (b) size an open-ended

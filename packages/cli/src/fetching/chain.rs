@@ -1,7 +1,6 @@
 //! One chain's fetching: its fetch state, its sources, the budget its
-//! in-flight queries hold, and what a response changes. The fetch half of
-//! `ChainState.res` and `ChainFetching.res`, ported as they were. The chain's
-//! processing half stays in ReScript and tells this one the few facts
+//! in-flight queries hold, and what a response changes. The chain's
+//! processing half (`processing/chain.rs`) tells this one the few facts
 //! fetching reads from it (`ProcessingFacts`).
 
 use std::collections::HashSet;

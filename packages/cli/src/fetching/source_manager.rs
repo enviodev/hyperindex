@@ -1,10 +1,8 @@
 //! A chain's sources: which one takes each request, how a failing one is
 //! retried, benched and failed over, and how a wait for a new block is
-//! answered. A straight port of `SourceManager.res`, with its texts, timers,
-//! and order of decisions.
+//! answered.
 //!
-//! Sources are referred to by their index in `sources`, where the ReScript
-//! compared records. Nothing here holds the state lock across an `await` or a
+//! Sources are referred to by their index in `sources`. Nothing here holds the state lock across an `await` or a
 //! call into a height feed, which may answer a waiter before it returns.
 
 #![allow(

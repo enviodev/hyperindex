@@ -349,7 +349,8 @@ type fieldSelection = {
   instructionFields: Utils.Set.t<string>,
   accountActivityFields: Utils.Set.t<string>,
   logFields: Utils.Set.t<string>,
-  // The sets precompiled to the store selections `ChainState` materialises with.
+  // The sets precompiled to the store selections a chain's buffer
+  // materialises with.
   blockMask: float,
   transactionMask: float,
 }
@@ -583,7 +584,7 @@ type indexingAddress = {
 
 // Duplicate the type from item to keep item properly unboxed. Runtime event
 // items carry the registration their source already resolved from the
-// ChainState-owned registration array.
+// chain's registration array.
 type eventItem = private {
   kind: [#0],
   onEventRegistration: onEventRegistration,
