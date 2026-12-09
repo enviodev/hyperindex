@@ -492,8 +492,11 @@ describe("envio init into an existing folder", () => {
     }
   };
 
-  it("refuses before writing anything when a file it writes is already there", async () => {
-    const existing = { "package.json": '{"name":"my-existing-project"}', "config.yaml": "name: mine\n" };
+  // What init said about each existing file it kept.
+  const existingFileLines = (output: string) => output.match(/(Updated|Kept) your existing [^\s\x1b]+/g);
+
+  it("refuses a folder holding anything but README.md, .gitignore and .env files, before writing", async () => {
+    const existing = { "package.json": '{"name":"my-existing-project"}', "config.yaml": "name: mine\n", ".env": "A=1\n" };
 
     const { projectDir, result, after } = await withFolder(existing, async (projectDir) => {
       const result = await initGreeter(projectDir);
@@ -505,51 +508,69 @@ describe("envio init into an existing folder", () => {
 
     expect({
       exitCode: result.exitCode,
-      error: `${result.stdout}${result.stderr}`.match(/The folder [^\x1b\n]*/)?.[0],
+      error: `${result.stdout}${result.stderr}`.match(/envio init adds to an existing folder[^\x1b\n]*/)?.[0],
       after,
     }).toEqual({
       exitCode: 1,
-      error: `The folder ${JSON.stringify(projectDir)} already has files that envio init writes: config.yaml, package.json. Move them out of the way or pick another folder, then run envio init again.`,
+      error: `envio init adds to an existing folder only when it holds nothing but README.md, .gitignore and .env files, and ${JSON.stringify(projectDir)} also has: config.yaml, package.json. Pick a new folder or move those out, then run envio init again.`,
       after: existing,
     });
   });
 
-  it("keeps an existing .env and .gitignore and adds its own lines to them", async () => {
-    const existing = { ".env": "MY_SECRET=1", ".gitignore": "dist\n.env\n" };
+  it("keeps an existing README.md, and adds its lines to .env, .env.example and .gitignore", async () => {
+    const existing = {
+      ".env": "MY_SECRET=1",
+      ".env.example": "EXTRA=1\n",
+      ".gitignore": "dist\n.env\n",
+      "README.md": "# My project\n",
+    };
 
-    const { result, env, gitignore } = await withFolder(existing, async (projectDir) => ({
+    const { result, after } = await withFolder(existing, async (projectDir) => ({
       result: await initGreeter(projectDir),
-      env: fs.readFileSync(path.join(projectDir, ".env"), "utf8"),
-      gitignore: fs.readFileSync(path.join(projectDir, ".gitignore"), "utf8"),
+      after: Object.fromEntries(
+        Object.keys(existing).map((name) => [name, fs.readFileSync(path.join(projectDir, name), "utf8")])
+      ),
     }));
+    const output = `${result.stdout}${result.stderr}`;
 
-    expect({ exitCode: result.exitCode, env, gitignore }, `${result.stdout}${result.stderr}`).toEqual({
+    expect({ exitCode: result.exitCode, after, said: existingFileLines(output) }, output).toEqual({
       exitCode: 0,
-      env: [
-        "MY_SECRET=1",
-        "# To create or update a token visit https://envio.dev/app/api-tokens",
-        'ENVIO_API_TOKEN="test-token"',
-        "",
-      ].join("\n"),
-      gitignore: ["dist", ".env", "*~", "*.bak", ".vscode", "/node_modules/", "benchmarks/", "artifacts", "cache", "build", ".pnpm-store", ""].join("\n"),
+      after: {
+        ".env": [
+          "MY_SECRET=1",
+          "# To create or update a token visit https://envio.dev/app/api-tokens",
+          'ENVIO_API_TOKEN="test-token"',
+          "",
+        ].join("\n"),
+        ".env.example": [
+          "EXTRA=1",
+          "# To create or update a token visit https://envio.dev/app/api-tokens",
+          'ENVIO_API_TOKEN="<YOUR-API-TOKEN>"',
+          "",
+        ].join("\n"),
+        ".gitignore": ["dist", ".env", "*~", "*.bak", ".vscode", "/node_modules/", "benchmarks/", "artifacts", "cache", "build", ".pnpm-store", ""].join("\n"),
+        "README.md": "# My project\n",
+      },
+      said: [
+        "Updated your existing .env",
+        "Updated your existing .env.example",
+        "Updated your existing .gitignore",
+        "Kept your existing README.md",
+      ],
     });
   }, config.timeouts.install + 30_000);
 
-  it("keeps the API token an existing .env already sets", async () => {
-    const env = 'ENVIO_API_TOKEN="my-own-token"';
-
-    const { result, envAfter } = await withFolder({ ".env": env }, async (projectDir) => ({
+  it("replaces the API token an existing .env sets with the one passed", async () => {
+    const { result, env } = await withFolder({ ".env": 'MY_SECRET=1\nENVIO_API_TOKEN="old-token"\n' }, async (projectDir) => ({
       result: await initGreeter(projectDir),
-      envAfter: fs.readFileSync(path.join(projectDir, ".env"), "utf8"),
+      env: fs.readFileSync(path.join(projectDir, ".env"), "utf8"),
     }));
+    const output = `${result.stdout}${result.stderr}`;
 
-    expect(
-      {
-        exitCode: result.exitCode,
-        envAfter,
-        addedLines: `${result.stdout}${result.stderr}`.match(/Added the indexer's lines[^\n]*/g),
-      },
-      `${result.stdout}${result.stderr}`
-    ).toEqual({ exitCode: 0, envAfter: env, addedLines: null });
+    expect({ exitCode: result.exitCode, env, said: existingFileLines(output) }, output).toEqual({
+      exitCode: 0,
+      env: 'MY_SECRET=1\nENVIO_API_TOKEN="test-token"\n',
+      said: ["Updated your existing .env"],
+    });
   }, config.timeouts.install + 30_000);
 });

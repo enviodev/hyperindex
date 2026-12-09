@@ -2,7 +2,7 @@ use crate::{
     cli_args::{
         clap_definitions::{InitArgs, ProjectPaths},
         init_config::{self, Ecosystem},
-        interactive_init::prompt_missing_init_args,
+        interactive_init::{existing_file_handling, prompt_missing_init_args, ExistingFile},
     },
     codegen::{contract_import_templates, init_templates::InitTemplates},
     commands,
@@ -67,8 +67,8 @@ pub(crate) async fn run_init_args(
 
     let parsed_project_paths = ParsedProjectPaths::try_from(init_config.clone())
         .context("Failed parsing paths from interactive input")?;
-    // The project is written to a staging folder first, so a file already in
-    // the project folder stops init before anything there changes.
+    // The project is written to a staging folder first, so the files the
+    // project folder already holds change only once everything is written.
     let staging_dir = tempfile::tempdir().context("Failed creating a temporary folder")?;
     let staged_paths = ParsedProjectPaths::default_with_root(
         staging_dir
@@ -314,68 +314,42 @@ pub(crate) async fn run_init_args(
     Ok(())
 }
 
-/// Files a project folder often holds already. Init adds its lines to them
-/// rather than refusing the folder.
-const MERGED_FILES: [&str; 2] = [".env", ".gitignore"];
-
-/// Moves the project written to `staged_root` into `project_root`, which may
-/// already hold files. Any path init writes that is already taken, other than
-/// `MERGED_FILES`, stops it before `project_root` changes.
+/// Moves the project written to `staged_root` into `project_root`. The
+/// folder passed `check_folder_can_hold_project` before the prompts, so a
+/// file already there is one `existing_file_handling` knows.
 fn move_staged_project(staged_root: &Path, project_root: &Path) -> Result<()> {
-    if project_root.exists() && !project_root.is_dir() {
-        anyhow::bail!(
-            "{project_root:?} is a file. Pick a folder for the indexer, then run envio init again."
-        );
-    }
-    let staged_entries = list_entries(staged_root)?;
-    let taken: Vec<String> = staged_entries
-        .iter()
-        .filter(|(relative_path, is_dir)| {
-            let destination = project_root.join(relative_path);
-            let is_merged = MERGED_FILES
-                .iter()
-                .any(|merged| relative_path.as_os_str() == *merged);
-            if *is_dir {
-                destination.exists() && !destination.is_dir()
-            } else {
-                destination.exists() && !(is_merged && destination.is_file())
-            }
-        })
-        .map(|(relative_path, _)| relative_path.display().to_string())
-        .collect();
-    if !taken.is_empty() {
-        anyhow::bail!(
-            "The folder {project_root:?} already has files that envio init writes: {}. Move them \
-             out of the way or pick another folder, then run envio init again.",
-            taken.join(", ")
-        );
-    }
-
     fs::create_dir_all(project_root)
         .with_context(|| format!("Failed creating the folder {project_root:?}"))?;
-    for (relative_path, is_dir) in staged_entries {
+    for (relative_path, is_dir) in list_entries(staged_root)? {
         let source = staged_root.join(&relative_path);
         let destination = project_root.join(&relative_path);
         if is_dir {
             fs::create_dir_all(&destination)
                 .with_context(|| format!("Failed creating {destination:?}"))?;
-        } else if destination.exists() {
-            let existing = fs::read_to_string(&destination)
-                .with_context(|| format!("Failed reading {destination:?}"))?;
-            let added = fs::read_to_string(&source)
-                .with_context(|| format!("Failed reading {source:?}"))?;
-            let merged = append_missing_lines(&existing, &added);
-            if merged != existing {
-                fs::write(&destination, merged)
-                    .with_context(|| format!("Failed writing {destination:?}"))?;
-                println!(
-                    "Added the indexer's lines to your existing {}",
-                    relative_path.display()
-                );
-            }
-        } else {
+            continue;
+        }
+        if !destination.exists() {
             fs::copy(&source, &destination)
                 .with_context(|| format!("Failed writing {destination:?}"))?;
+            continue;
+        }
+        let name = relative_path.display().to_string();
+        // A file that appeared while the prompts ran is kept too: init never
+        // writes over one.
+        match existing_file_handling(&name).unwrap_or(ExistingFile::Keep) {
+            ExistingFile::Keep => println!("Kept your existing {name}"),
+            ExistingFile::Merge => {
+                let existing = fs::read_to_string(&destination)
+                    .with_context(|| format!("Failed reading {destination:?}"))?;
+                let written = fs::read_to_string(&source)
+                    .with_context(|| format!("Failed reading {source:?}"))?;
+                let merged = merge_lines(&existing, &written);
+                if merged != existing {
+                    fs::write(&destination, merged)
+                        .with_context(|| format!("Failed writing {destination:?}"))?;
+                    println!("Updated your existing {name}");
+                }
+            }
         }
     }
     Ok(())
@@ -404,36 +378,38 @@ fn list_entries(root: &Path) -> Result<Vec<(std::path::PathBuf, bool)>> {
     Ok(entries)
 }
 
-/// `existing` with the lines of `added` it lacks appended. A `KEY=value` line
-/// counts as present when `existing` already assigns `KEY`, so a value the
-/// user set is never replaced. Unchanged when only comments are missing.
-fn append_missing_lines(existing: &str, added: &str) -> String {
+/// `existing` with what init wrote to the same file merged in. A `KEY=value`
+/// line init wrote replaces the user's line for `KEY`, so a token passed to
+/// init wins. Every other line init wrote is appended unless `existing`
+/// already has it. Comments only come with a line they explain.
+fn merge_lines(existing: &str, written: &str) -> String {
     fn assigned_key(line: &str) -> Option<&str> {
         line.split_once('=')
             .map(|(key, _)| key.trim())
             .filter(|key| !key.is_empty() && !key.starts_with('#'))
     }
-    let is_present = |line: &str| {
-        existing.lines().any(|existing_line| {
-            existing_line == line
-                || assigned_key(line).is_some_and(|key| assigned_key(existing_line) == Some(key))
+    let written_line_for = |key: &str| written.lines().find(|line| assigned_key(line) == Some(key));
+    let mut lines: Vec<&str> = existing
+        .lines()
+        .map(|line| {
+            assigned_key(line)
+                .and_then(written_line_for)
+                .unwrap_or(line)
         })
-    };
-    let missing: Vec<&str> = added.lines().filter(|line| !is_present(line)).collect();
-    let mut merged = existing.to_string();
-    // A comment explains a line next to it, so comments alone add nothing.
+        .collect();
+    let missing: Vec<&str> = written
+        .lines()
+        .filter(|line| !lines.contains(line))
+        .collect();
     let is_comment_or_blank = |line: &&str| line.trim().is_empty() || line.starts_with('#');
-    if missing.iter().all(is_comment_or_blank) {
-        return merged;
+    if !missing.iter().all(is_comment_or_blank) {
+        lines.extend(missing);
     }
-    if !merged.is_empty() && !merged.ends_with('\n') {
-        merged.push('\n');
+    // Unchanged lines leave the file byte for byte as it was.
+    if lines.iter().copied().eq(existing.lines()) {
+        return existing.to_string();
     }
-    for line in missing {
-        merged.push_str(line);
-        merged.push('\n');
-    }
-    merged
+    lines.join("\n") + "\n"
 }
 
 fn next_steps_message(project_root: &Path, pm: init_config::PackageManager) -> String {

@@ -35,6 +35,71 @@ pub(crate) fn is_valid_foldername_inquire_validator(
     }
 }
 
+/// What `envio init` does with a file the project folder already holds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ExistingFile {
+    /// The user's file stays as it is; the template's is not added.
+    Keep,
+    /// The user's file gets the lines init writes to it.
+    Merge,
+}
+
+/// The files a folder may already hold for `envio init` to add a project to
+/// it. Any other file, or any folder, could be one init writes or one that
+/// belongs to another project.
+pub(crate) fn existing_file_handling(name: &str) -> Option<ExistingFile> {
+    match name {
+        "README.md" => Some(ExistingFile::Keep),
+        ".gitignore" => Some(ExistingFile::Merge),
+        name if name.starts_with(".env") => Some(ExistingFile::Merge),
+        _ => None,
+    }
+}
+
+/// Checked before any prompt, so a folder init can't use is refused before
+/// the user answers anything.
+pub(crate) fn check_folder_can_hold_project(directory: &str) -> Result<(), String> {
+    let path = std::path::Path::new(directory);
+    if !path.exists() {
+        return Ok(());
+    }
+    if !path.is_dir() {
+        return Err(format!(
+            "{directory:?} is a file. Pick a folder for the indexer, then run envio init again."
+        ));
+    }
+    let entries = std::fs::read_dir(path).map_err(|error| {
+        format!("Could not read the folder {directory:?}: {error}. Check its permissions.")
+    })?;
+    let mut others: Vec<String> = entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            let is_file = entry.file_type().is_ok_and(|file_type| file_type.is_file());
+            !(is_file && existing_file_handling(&entry.file_name().to_string_lossy()).is_some())
+        })
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    if others.is_empty() {
+        return Ok(());
+    }
+    others.sort();
+    Err(format!(
+        "envio init adds to an existing folder only when it holds nothing but README.md, \
+         .gitignore and .env files, and {directory:?} also has: {}. Pick a new folder or move \
+         those out, then run envio init again.",
+        others.join(", ")
+    ))
+}
+
+pub(crate) fn folder_can_hold_project_validator(
+    directory: &str,
+) -> Result<Validation, CustomUserError> {
+    Ok(match check_folder_can_hold_project(directory) {
+        Ok(()) => Validation::Valid,
+        Err(message) => Validation::Invalid(message.into()),
+    })
+}
+
 #[derive(Clone)]
 pub(crate) struct UniqueValueValidator<T> {
     other_values: Vec<T>,
