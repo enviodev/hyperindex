@@ -49,9 +49,9 @@ pub(crate) trait HeightSource: Send + Sync + 'static {
     fn request_height(&self, clock: &Arc<dyn Clock>, done: HeightDone);
     /// Whether [`HeightSource::open_stream`] opens anything.
     fn can_stream(&self) -> bool;
-    /// Starts pushing heights to `sink` until the handle is dropped.
-    fn open_stream(&self, clock: Arc<dyn Clock>, sink: Arc<dyn StreamSink>)
-        -> Option<StreamHandle>;
+    /// Starts pushing heights to `sink` until the handle is dropped. Called
+    /// only when [`HeightSource::can_stream`].
+    fn open_stream(&self, clock: Arc<dyn Clock>, sink: Arc<dyn StreamSink>) -> StreamHandle;
 }
 
 /// Keeps a stream open until dropped.
@@ -494,7 +494,7 @@ impl Feed {
                     // One stream at a time: `stream_open` keeps a second open
                     // from being asked for, and `stop` takes the handle.
                     debug_assert!(state.stream_handle.is_none());
-                    state.stream_handle = handle;
+                    state.stream_handle = Some(handle);
                 } else {
                     drop(state);
                     drop(handle);
@@ -1099,12 +1099,8 @@ mod tests {
             false
         }
 
-        fn open_stream(
-            &self,
-            _clock: Arc<dyn Clock>,
-            _sink: Arc<dyn StreamSink>,
-        ) -> Option<StreamHandle> {
-            None
+        fn open_stream(&self, _clock: Arc<dyn Clock>, _sink: Arc<dyn StreamSink>) -> StreamHandle {
+            unreachable!("a source that can't stream is never asked to open one")
         }
     }
 
@@ -1184,13 +1180,9 @@ mod tests {
             true
         }
 
-        fn open_stream(
-            &self,
-            _clock: Arc<dyn Clock>,
-            _sink: Arc<dyn StreamSink>,
-        ) -> Option<StreamHandle> {
+        fn open_stream(&self, _clock: Arc<dyn Clock>, _sink: Arc<dyn StreamSink>) -> StreamHandle {
             self.stream_opens.fetch_add(1, Ordering::SeqCst);
-            None
+            Box::new(())
         }
     }
 

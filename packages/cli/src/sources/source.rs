@@ -610,20 +610,17 @@ impl HeightSource for Source {
         self.height_subscription.is_some()
     }
 
-    fn open_stream(
-        &self,
-        clock: Arc<dyn Clock>,
-        sink: Arc<dyn StreamSink>,
-    ) -> Option<StreamHandle> {
-        let transport: Arc<dyn Transport> = match self.height_subscription.clone()? {
-            HeightSubscriptionTarget::HyperSyncSse {
+    fn open_stream(&self, clock: Arc<dyn Clock>, sink: Arc<dyn StreamSink>) -> StreamHandle {
+        let transport: Arc<dyn Transport> = match self.height_subscription.clone() {
+            Some(HeightSubscriptionTarget::HyperSyncSse {
                 url,
                 api_token,
                 user_agent,
-            } => Arc::new(HyperSyncSse::new(url, api_token, user_agent)),
-            HeightSubscriptionTarget::RpcWs { url } => Arc::new(RpcWs::new(url)),
+            }) => Arc::new(HyperSyncSse::new(url, api_token, user_agent)),
+            Some(HeightSubscriptionTarget::RpcWs { url }) => Arc::new(RpcWs::new(url)),
+            None => unreachable!("the feed opens a stream only when can_stream"),
         };
-        Some(Box::new(stream::subscribe(clock, transport, sink)))
+        Box::new(stream::subscribe(clock, transport, sink))
     }
 }
 

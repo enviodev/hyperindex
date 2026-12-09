@@ -397,18 +397,11 @@ impl HeightSource for JsSource {
         self.inner.info.can_stream
     }
 
-    fn open_stream(
-        &self,
-        _clock: Arc<dyn Clock>,
-        sink: Arc<dyn StreamSink>,
-    ) -> Option<StreamHandle> {
-        if !self.inner.info.can_stream {
-            return None;
-        }
+    fn open_stream(&self, _clock: Arc<dyn Clock>, sink: Arc<dyn StreamSink>) -> StreamHandle {
         *self.inner.stream.lock().unwrap() = Some(sink);
         self.inner.send(SourceCall::SetStream { enabled: true });
-        Some(Box::new(JsStream {
+        Box::new(JsStream {
             inner: self.inner.clone(),
-        }))
+        })
     }
 }
