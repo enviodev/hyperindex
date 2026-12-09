@@ -6,13 +6,13 @@
 let readMode = "readWithSpeculativeInput"
 let readGiveUpAfter = "neverSoUnhandledErrorsBlockIndexing"
 
-let policyExample = `retry: { backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } }, giveUpAfter: "${readGiveUpAfter}" }`
+let backoffExample = "backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } }"
+let policyExample = `retry: { ${backoffExample}, giveUpAfter: "${readGiveUpAfter}" }`
 
-// The longest duration each option takes, and how a user reads it.
-// setTimeout fires at once for a wait above 2147483647 ms.
-let longestTimeout = (2147483647., "2147483647 ms, about 24 days")
-let longestBackoff = (86400000., "1 day")
+let longestDurationMs = 86400000.
 
+// The units are Temporal's, so a Temporal.Duration works too: its units are
+// getters, not own keys, so each unit is read as a property.
 let units = [
   ("days", 86400000.),
   ("hours", 3600000.),
@@ -21,9 +21,13 @@ let units = [
   ("milliseconds", 1.),
 ]
 let unitNames = "days, hours, minutes, seconds, milliseconds"
+// Temporal units that a Temporal.Duration always has, and that are refused
+// unless they are 0.
+let unsupportedUnits = ["years", "months", "weeks", "microseconds", "nanoseconds"]
 
 let isObject: unknown => bool = %raw(`(value) => typeof value === "object" && value !== null && !Array.isArray(value)`)
 let isNumber: unknown => bool = %raw(`(value) => typeof value === "number" && !Number.isNaN(value)`)
+let isWholeNumber: unknown => bool = %raw(`(value) => Number.isSafeInteger(value)`)
 let toText: unknown => string = %raw(`(value) => {
   try {
     const text = JSON.stringify(value);
@@ -41,53 +45,55 @@ let field = (raw: dict<unknown>, key) =>
   | _ => None
   }
 
-let durationMsOrThrow = (~name, ~path, ~longest, value: unknown) => {
-  let (longestMs, longestText) = longest
-  if !(value->isObject) {
+let durationMsOrThrow = (~name, ~path, value: unknown) => {
+  let failNoUnit = received =>
     fail(
       ~name,
-      `"${path}" must state at least one unit, for example { seconds: 30 } or { minutes: 1, seconds: 30 }. Units: ${unitNames}. Received: ${value->toText}`,
+      `"${path}" must state at least one unit, for example { seconds: 10 } or { minutes: 1, seconds: 30 }. Units: ${unitNames}. Received: ${received}`,
     )
+  if !(value->isObject) {
+    failNoUnit(value->toText)
   }
   let raw = value->(Utils.magic: unknown => dict<unknown>)
-  let keys = raw->Dict.keysToArray
-  if keys->Utils.Array.isEmpty {
-    fail(
-      ~name,
-      `"${path}" must state at least one unit, for example { seconds: 30 } or { minutes: 1, seconds: 30 }. Units: ${unitNames}. Received: {}`,
-    )
-  }
-  keys->Array.forEach(key =>
+  raw
+  ->Dict.keysToArray
+  ->Array.forEach(key =>
     if !(units->Array.some(((unit, _)) => unit === key)) {
       fail(~name, `"${path}" has the unknown unit "${key}". Units: ${unitNames}.`)
     }
   )
-  let ms = units->Array.reduce(0., (total, (unit, unitMs)) =>
+  unsupportedUnits->Array.forEach(unit =>
+    switch raw->field(unit) {
+    | Some(amount) if amount !== 0.->(Utils.magic: float => unknown) =>
+      fail(~name, `"${path}" has the unknown unit "${unit}". Units: ${unitNames}.`)
+    | _ => ()
+    }
+  )
+  let ms = units->Array.reduce(None, (total, (unit, unitMs)) =>
     switch raw->field(unit) {
     | None => total
     | Some(amount) =>
-      if !(amount->isNumber) || amount->(Utils.magic: unknown => float) < 0. {
-        fail(~name, `"${path}.${unit}" must be a number of at least 0. Received: ${amount->toText}`)
+      if !(amount->isWholeNumber) || amount->(Utils.magic: unknown => float) < 0. {
+        fail(
+          ~name,
+          `"${path}.${unit}" must be a whole number of at least 0. For part of a unit, use a smaller unit, for example { milliseconds: 1500 }. Received: ${amount->toText}`,
+        )
       }
-      total +. amount->(Utils.magic: unknown => float) *. unitMs
+      Some(total->Option.getOr(0.) +. amount->(Utils.magic: unknown => float) *. unitMs)
     }
   )
-  let ms = ms->Math.round
-  if ms <= 0. {
-    fail(~name, `"${path}" adds up to 0 ms. It must be longer than that.`)
+  switch ms {
+  | None => failNoUnit(value->toText)
+  | Some(ms) if ms <= 0. => fail(~name, `"${path}" adds up to 0 ms. It must be longer than that.`)
+  | Some(ms) if ms > longestDurationMs =>
+    fail(~name, `"${path}" adds up to ${ms->Float.toString} ms. The longest supported is 1 day.`)
+  | Some(ms) => ms->Float.toInt
   }
-  if ms > longestMs {
-    fail(
-      ~name,
-      `"${path}" adds up to ${ms->Float.toString} ms. The longest supported is ${longestText}.`,
-    )
-  }
-  ms->Float.toInt
 }
 
 let missingHint = option =>
   switch option {
-  | "timeout" => "It limits one attempt of the effect's function. Example: timeout: { seconds: 30 }"
+  | "timeout" => "It limits one attempt of the effect's function. Example: timeout: { seconds: 10 }"
   | "retry" => `It sets how a failed attempt is retried. Example: ${policyExample}`
   | "crossChain" => "false gives each chain its own cache and rate limit and makes context.chain.id available. Example: crossChain: false"
   | "output" => "It is the schema of the value the effect returns to the handler. Example: output: S.string"
@@ -115,17 +121,16 @@ let retryOrThrow = (raw, ~name, ~mode) => {
   | _ =>
     fail(
       ~name,
-      `"retry.backoff" is required with mode "${mode}". It sets the wait between attempts. Example: backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } }`,
+      `"retry.backoff" is required with mode "${mode}". It sets the wait between attempts. Example: ${backoffExample}`,
     )
   }
   let durationOf = key =>
     switch backoff->field(key) {
-    | Some(value) =>
-      durationMsOrThrow(~name, ~path=`retry.backoff.${key}`, ~longest=longestBackoff, value)
+    | Some(value) => durationMsOrThrow(~name, ~path=`retry.backoff.${key}`, value)
     | None =>
       fail(
         ~name,
-        `"retry.backoff.${key}" is required with mode "${mode}". Example: backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } }`,
+        `"retry.backoff.${key}" is required with mode "${mode}". Example: ${backoffExample}`,
       )
     }
   let initialMs = durationOf("initial")
@@ -183,7 +188,7 @@ let parseOrThrow = (~name, raw: dict<unknown>): Internal.effectMode =>
       )
     }
     ReadWithSpeculativeInput({
-      timeoutMs: durationMsOrThrow(~name, ~path="timeout", ~longest=longestTimeout, timeout),
+      timeoutMs: durationMsOrThrow(~name, ~path="timeout", timeout),
       backoff,
     })
   | Some(mode) => fail(~name, `unknown mode ${mode->toText}. Use mode: "${readMode}".`)

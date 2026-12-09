@@ -17,10 +17,14 @@ This function takes **two arguments**: effect options and a handler function.
 Effect options:
 
 - `name`: used for debugging and logging
+- `mode`: `"readWithSpeculativeInput"`, an effect that reads data for the handler
+- `crossChain`: `false` gives each chain its own cache and makes `context.chain.id` available
 - `input`: the input type of the effect
 - `output`: the output type of the effect
 - `cache`: whether to cache the effect result in the database
 - `rateLimit`: limits the execution frequency of this effect, read more in the [documentation](https://docs.envio.dev/docs/HyperIndex/effect-api#rate-limit)
+- `timeout`: limits one attempt of the effect's function
+- `retry`: how a throw is retried; indexing waits until the effect returns
 
 ## Using Effect
 
@@ -47,10 +51,10 @@ const fetchTokenDetails = createEffect(
       decimal: S.number, // Output: decimal value for the token
     },
     rateLimit: false, // Disable rate limiting for this effect
-    timeout: { seconds: 30 }, // Limits one attempt
+    timeout: { seconds: 10 }, // Limits one attempt
     // A throw is retried until an attempt returns, and indexing waits for it
     retry: {
-      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
       giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
     },
   },
@@ -72,13 +76,19 @@ const fetchTokenDetails = createEffect(
       });
 
       return { decimal: Number(decimals) };
-    } catch (err) {
-      // Log a warning instead of failing the entire event
-      context.log.warn(
-        `⚠️ Failed to fetch token decimals for ${input}: ${err}`,
-      );
-
-      // Fallback: most tokens use 18 decimals
+    } catch (error) {
+      // A revert, or an address with no contract code, won't pass for this
+      // token: fall back to 18 decimals, which most tokens use. Anything else
+      // (network, rate limit) is thrown, retried, and indexing waits for it.
+      const notAToken =
+        error instanceof BaseError &&
+        error.walk(
+          (cause) =>
+            cause instanceof ContractFunctionRevertedError ||
+            cause instanceof ContractFunctionZeroDataError,
+        );
+      if (!notAToken) throw error;
+      context.log.warn(`Token ${input} has no decimals(): using 18`);
       return { decimal: 18 };
     }
   },

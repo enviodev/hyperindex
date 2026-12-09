@@ -208,8 +208,9 @@ type DurationUnits = {
   hours: number;
   days: number;
 };
-/** A length of time. State at least one unit; several units add up:
- * `{ minutes: 1, seconds: 30 }` is 90 seconds. */
+/** A length of time, at most 1 day, with Temporal's unit names. State at least
+ * one unit, each a whole number; several units add up: `{ minutes: 1,
+ * seconds: 30 }` is 90 seconds. A `Temporal.Duration` works too. */
 export type Duration = {
   [Unit in keyof DurationUnits]: { readonly [K in Unit]: number } & {
     readonly [K in Exclude<keyof DurationUnits, Unit>]?: number;
@@ -224,7 +225,7 @@ export type RetryBackoff = {
   /** What each wait is multiplied by. At least 1: use 1 for a fixed wait, 2 to
    * double it after every failure. */
   readonly factor: number;
-  /** The longest wait, at most 1 day. */
+  /** The longest wait. */
   readonly max: Duration;
 };
 
@@ -332,9 +333,9 @@ export function createEffect<
  *
  *      mode: "readWithSpeculativeInput",
  *      crossChain: false,
- *      timeout: { seconds: 30 },
+ *      timeout: { seconds: 10 },
  *      retry: {
- *        backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+ *        backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
  *        giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
  *      },
  *

@@ -22,9 +22,9 @@ export const chainLabelRead = createEffect(
     output: S.string,
     rateLimit: false,
     crossChain: false,
-    timeout: { seconds: 30 },
+    timeout: { seconds: 10 },
     retry: {
-      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
       giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
     },
   },
@@ -53,9 +53,9 @@ export const shared = createEffect(
     output: S.string,
     rateLimit: false,
     crossChain: true,
-    timeout: { seconds: 30 },
+    timeout: { seconds: 10 },
     retry: {
-      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
       giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
     },
   },

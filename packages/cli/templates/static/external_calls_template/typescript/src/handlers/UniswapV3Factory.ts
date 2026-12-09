@@ -1,6 +1,13 @@
 import { createEffect, S } from "envio";
 import { indexer } from "envio";
-import { createPublicClient, http, parseAbi } from "viem";
+import {
+  BaseError,
+  ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
+  createPublicClient,
+  http,
+  parseAbi,
+} from "viem";
 import { arbitrum, mainnet } from "viem/chains";
 
 // Create Viem clients per chain for RPC reads
@@ -29,10 +36,10 @@ const fetchTokenDetails = createEffect(
       decimal: S.number, // Output: decimal value for the token
     },
     rateLimit: false, // Disable rate limiting for this effect
-    timeout: { seconds: 30 }, // Limits one attempt
+    timeout: { seconds: 10 }, // Limits one attempt
     // A throw is retried until an attempt returns, and indexing waits for it
     retry: {
-      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
       giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
     },
   },
@@ -54,13 +61,19 @@ const fetchTokenDetails = createEffect(
       });
 
       return { decimal: Number(decimals) };
-    } catch (err) {
-      // Log a warning instead of failing the entire event
-      context.log.warn(
-        `⚠️ Failed to fetch token decimals for ${input}: ${err}`,
-      );
-
-      // Fallback: most tokens use 18 decimals
+    } catch (error) {
+      // A revert, or an address with no contract code, won't pass for this
+      // token: fall back to 18 decimals, which most tokens use. Anything else
+      // (network, rate limit) is thrown, retried, and indexing waits for it.
+      const notAToken =
+        error instanceof BaseError &&
+        error.walk(
+          (cause) =>
+            cause instanceof ContractFunctionRevertedError ||
+            cause instanceof ContractFunctionZeroDataError,
+        );
+      if (!notAToken) throw error;
+      context.log.warn(`Token ${input} has no decimals(): using 18`);
       return { decimal: 18 };
     }
   },

@@ -27,9 +27,9 @@ const getOwner = createEffect(
     output: S.nullable(S.string),
     cache: true,
     rateLimit: false,
-    timeout: { seconds: 30 },
+    timeout: { seconds: 10 },
     retry: {
-      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
       giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
     },
   },
@@ -59,8 +59,8 @@ In the preload pass a call makes one attempt. If it fails, Envio ends that handl
 In the handler's real run a failed attempt (a throw, a rejection, or `timeout` passing) is retried with `retry.backoff` until an attempt returns, and indexing waits for it. A function that keeps throwing blocks indexing, with a warning at most once a minute naming the effect, the input and the error.
 
 - `timeout` limits one attempt. A timed-out attempt's later result is ignored.
-- `retry.backoff`: after the n-th failure the wait is `min(initial × factor^(n−1), max)`, and `max` is at most 1 day. Every attempt takes a `rateLimit` slot.
-- Durations: `{ milliseconds, seconds, minutes, hours, days }`, at least one unit; several add up (`{ minutes: 1, seconds: 30 }` is 90 seconds).
+- `retry.backoff`: after the n-th failure the wait is `min(initial × factor^(n−1), max)`. Every attempt takes a `rateLimit` slot.
+- Durations: `{ milliseconds, seconds, minutes, hours, days }`, at least one unit, each a whole number; several add up (`{ minutes: 1, seconds: 30 }` is 90 seconds). At most 1 day. A `Temporal.Duration` works too.
 - `context.cache` starts from the effect's `cache` on every attempt.
 - `createTestIndexer` ignores `retry`: a failure in the handler's run rejects `process()` with the function's error.
 
@@ -138,9 +138,9 @@ const getTokenMetadata = createEffect(
     output: S.nullable(S.schema({ name: S.string, symbol: S.string, decimals: S.number })),
     cache: true,
     rateLimit: false,
-    timeout: { seconds: 30 },
+    timeout: { seconds: 10 },
     retry: {
-      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
       giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
     },
   },
@@ -205,9 +205,9 @@ const getBalance = createEffect(
     input: S.string,
     output: S.bigint,
     rateLimit: false,
-    timeout: { seconds: 30 },
+    timeout: { seconds: 10 },
     retry: {
-      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
       giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
     },
   },

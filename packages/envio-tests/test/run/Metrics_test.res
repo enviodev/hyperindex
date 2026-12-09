@@ -92,7 +92,6 @@ envio_info{version="${Utils.EnvioPackage.value.version}"} 1
           cacheCountAtStart: 0,
           retryCount: 0.,
           timeoutCount: 0.,
-          retryingCount: 0,
         },
       ],
     }
@@ -298,7 +297,6 @@ envio_info{version="${Utils.EnvioPackage.value.version}"} 1
           cacheCountAtStart: 0,
           retryCount: 4.,
           timeoutCount: 1.,
-          retryingCount: 1,
         },
       ],
       storageLoads: [
@@ -619,10 +617,6 @@ envio_effect_retry_total{effect="getMetadata",scope="crossChain"} 4
 # TYPE envio_effect_timeout_total counter
 envio_effect_timeout_total{effect="getMetadata",scope="crossChain"} 1
 
-# HELP envio_effect_retrying The number of Effect calls waiting for their next attempt.
-# TYPE envio_effect_retrying gauge
-envio_effect_retrying{effect="getMetadata",scope="crossChain"} 1
-
 # HELP envio_effect_cache The number of items in the effect cache.
 # TYPE envio_effect_cache gauge
 envio_effect_cache{effect="getMetadata",scope="crossChain"} 128
@@ -708,7 +702,6 @@ describe("Metrics.merge", () => {
     cacheCountAtStart,
     retryCount: 3.,
     timeoutCount: 1.,
-    retryingCount: 1,
   }
 
   // https://github.com/enviodev/hyperindex/issues/1862
@@ -838,7 +831,6 @@ describe("Metrics.merge", () => {
           invalidationsCount: 2.,
           retryCount: 6.,
           timeoutCount: 2.,
-          retryingCount: 2,
         },
       ],
       storageWrites: [{storage: "Postgres", seconds: 3., count: 7}],

@@ -548,7 +548,6 @@ describe("A read in the handler's run", () => {
         indexer->effectLogLines->Array.map(line => line->Dict.get("error")),
         await metricValues(indexer, "envio_effect_timeout_total"),
         await metricValues(indexer, "envio_effect_retry_total"),
-        await metricValues(indexer, "envio_effect_retrying"),
         await metricValues(indexer, "envio_effect_call_total"),
       )).toEqual((
         [{id: "5", value: "read(in-5)"}],
@@ -560,7 +559,6 @@ describe("A read in the handler's run", () => {
         ],
         [(Some("read"), "1")],
         [(Some("read"), "1")],
-        [(Some("read"), "0")],
         [(Some("read"), "3")],
       ))
     },

@@ -41,9 +41,9 @@ const getTraces = createEffect(
     output: S.unknown,
     cache: true,
     rateLimit: false,
-    timeout: { seconds: 30 },
+    timeout: { seconds: 10 },
     retry: {
-      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
       giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
     },
   },

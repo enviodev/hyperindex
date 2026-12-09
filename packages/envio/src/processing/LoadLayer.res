@@ -375,11 +375,9 @@ let rec runCall = (
           )
         | None => ()
         }
-        inMemTable.stats->EffectState.startRetryWait
         clock
         ->Clock.delay(~label="effect retry", waitMs)
         ->Promise.then(() => {
-          inMemTable.stats->EffectState.endRetryWait
           executeWithRateLimit(
             ~effectArgs=[arg],
             ~inMemTable,

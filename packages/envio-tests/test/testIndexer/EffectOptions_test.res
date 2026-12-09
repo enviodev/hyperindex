@@ -40,6 +40,15 @@ const read = {
 } as const;
 
 const fn = async () => "x";
+// The shape of a Temporal.Duration, which Node 22 lacks: every Temporal unit
+// is a getter on the prototype, none an own key.
+const temporalLike = (units: Record<string, number>) => {
+  const prototype = {};
+  for (const unit of ["years", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds"]) {
+    Object.defineProperty(prototype, unit, { get: () => units[unit] ?? 0 });
+  }
+  return Object.create(prototype) as { seconds: number };
+};
 const message = (define: () => unknown) => {
   try {
     define();
@@ -59,9 +68,18 @@ describe("createEffect", () => {
       backoffOfADay: message(() =>
         createEffect({ ...read, retry: { ...read.retry, backoff: { ...read.retry.backoff, max: { days: 1 } } } }, fn)
       ),
+      timeoutOfADay: message(() => createEffect({ ...read, timeout: { days: 1 } }, fn)),
+      temporalDuration: message(() => createEffect({ ...read, timeout: temporalLike({ seconds: 10 }) }, fn)),
       returnsNothing: message(() => createEffect({ ...read, input: undefined, output: undefined }, async () => undefined)),
       legacy: message(() => createEffect({ name: "legacy", input: S.string, output: S.string, rateLimit: false }, fn)),
-    }).toEqual({ severalUnits: "defined", backoffOfADay: "defined", returnsNothing: "defined", legacy: "defined" });
+    }).toEqual({
+      severalUnits: "defined",
+      backoffOfADay: "defined",
+      timeoutOfADay: "defined",
+      temporalDuration: "defined",
+      returnsNothing: "defined",
+      legacy: "defined",
+    });
   });
 
   it("explains every option it refuses", (t) => {
@@ -102,11 +120,13 @@ describe("createEffect", () => {
       unknownUnit: message(() => createEffect({ ...read, timeout: { second: 30 } }, fn)),
       negativeUnit: message(() => createEffect({ ...read, timeout: { seconds: -5 } }, fn)),
       zeroTimeout: message(() => createEffect({ ...read, timeout: { seconds: 0 } }, fn)),
-      subMillisecondTimeout: message(() => createEffect({ ...read, timeout: { milliseconds: 0.4 } }, fn)),
+      fractionalUnit: message(() => createEffect({ ...read, timeout: { seconds: 1.5 } }, fn)),
+      temporalWeeks: message(() => createEffect({ ...read, timeout: temporalLike({ weeks: 1 }) }, fn)),
+      temporalZero: message(() => createEffect({ ...read, timeout: temporalLike({}) }, fn)),
       backoffOverADay: message(() =>
         createEffect({ ...read, retry: { ...read.retry, backoff: { ...read.retry.backoff, max: { days: 1, seconds: 1 } } } }, fn)
       ),
-      timeoutTooLong: message(() => createEffect({ ...read, timeout: { days: 30 } }, fn)),
+      timeoutOverADay: message(() => createEffect({ ...read, timeout: { hours: 25 } }, fn)),
       lowFactor: message(() =>
         createEffect({ ...read, retry: { ...read.retry, backoff: { ...read.retry.backoff, factor: 0.5 } } }, fn)
       ),
@@ -128,25 +148,29 @@ describe("createEffect", () => {
       readNever:
         'Effect "getSymbol": "retry.giveUpAfter" must be "neverSoUnhandledErrorsBlockIndexing" with mode "readWithSpeculativeInput". A read is retried until its function returns, and indexing waits for it. To give up on an input, catch the error in the effect\\'s function and return it through "output": null with S.nullable(...), or a tagged union such as { status: "failed", reason }. Set context.cache = false first, unless the failure should be stored.',
       noTimeout:
-        'Effect "getSymbol": the option "timeout" is required with mode "readWithSpeculativeInput". It limits one attempt of the effect\\'s function. Example: timeout: { seconds: 30 }',
+        'Effect "getSymbol": the option "timeout" is required with mode "readWithSpeculativeInput". It limits one attempt of the effect\\'s function. Example: timeout: { seconds: 10 }',
       noRetry:
-        'Effect "getSymbol": the option "retry" is required with mode "readWithSpeculativeInput". It sets how a failed attempt is retried. Example: retry: { backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } }, giveUpAfter: "neverSoUnhandledErrorsBlockIndexing" }',
+        'Effect "getSymbol": the option "retry" is required with mode "readWithSpeculativeInput". It sets how a failed attempt is retried. Example: retry: { backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } }, giveUpAfter: "neverSoUnhandledErrorsBlockIndexing" }',
       noCrossChain:
         'Effect "getSymbol": the option "crossChain" is required with mode "readWithSpeculativeInput". false gives each chain its own cache and rate limit and makes context.chain.id available. Example: crossChain: false',
       noOutput:
         'Effect "getSymbol": the option "output" is required with mode "readWithSpeculativeInput". It is the schema of the value the effect returns to the handler. Example: output: S.string',
       retryOff:
-        'Effect "getSymbol": "retry" cannot be turned off. State the policy, for example: retry: { backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } }, giveUpAfter: "neverSoUnhandledErrorsBlockIndexing" }',
+        'Effect "getSymbol": "retry" cannot be turned off. State the policy, for example: retry: { backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } }, giveUpAfter: "neverSoUnhandledErrorsBlockIndexing" }',
       emptyTimeout:
-        'Effect "getSymbol": "timeout" must state at least one unit, for example { seconds: 30 } or { minutes: 1, seconds: 30 }. Units: days, hours, minutes, seconds, milliseconds. Received: {}',
+        'Effect "getSymbol": "timeout" must state at least one unit, for example { seconds: 10 } or { minutes: 1, seconds: 30 }. Units: days, hours, minutes, seconds, milliseconds. Received: {}',
       unknownUnit:
         'Effect "getSymbol": "timeout" has the unknown unit "second". Units: days, hours, minutes, seconds, milliseconds.',
-      negativeUnit: 'Effect "getSymbol": "timeout.seconds" must be a number of at least 0. Received: -5',
+      negativeUnit:
+        'Effect "getSymbol": "timeout.seconds" must be a whole number of at least 0. For part of a unit, use a smaller unit, for example { milliseconds: 1500 }. Received: -5',
       zeroTimeout: 'Effect "getSymbol": "timeout" adds up to 0 ms. It must be longer than that.',
-      subMillisecondTimeout: 'Effect "getSymbol": "timeout" adds up to 0 ms. It must be longer than that.',
+      fractionalUnit:
+        'Effect "getSymbol": "timeout.seconds" must be a whole number of at least 0. For part of a unit, use a smaller unit, for example { milliseconds: 1500 }. Received: 1.5',
+      temporalWeeks:
+        'Effect "getSymbol": "timeout" has the unknown unit "weeks". Units: days, hours, minutes, seconds, milliseconds.',
+      temporalZero: 'Effect "getSymbol": "timeout" adds up to 0 ms. It must be longer than that.',
       backoffOverADay: 'Effect "getSymbol": "retry.backoff.max" adds up to 86401000 ms. The longest supported is 1 day.',
-      timeoutTooLong:
-        'Effect "getSymbol": "timeout" adds up to 2592000000 ms. The longest supported is 2147483647 ms, about 24 days.',
+      timeoutOverADay: 'Effect "getSymbol": "timeout" adds up to 90000000 ms. The longest supported is 1 day.',
       lowFactor:
         'Effect "getSymbol": "retry.backoff.factor" must be a number of at least 1. Use 1 for a fixed wait, 2 to double it after every failure. Received: 0.5',
       maxBelowInitial:

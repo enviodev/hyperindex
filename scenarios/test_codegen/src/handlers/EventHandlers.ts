@@ -25,9 +25,9 @@ const noopEffect = createEffect(
     name: "noopEffect",
     mode: "readWithSpeculativeInput",
     crossChain: true,
-    timeout: { seconds: 30 },
+    timeout: { seconds: 10 },
     retry: {
-      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
       giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
     },
     input: undefined,
@@ -51,9 +51,9 @@ const getFiles = createEffect(
     name: "getFiles",
     mode: "readWithSpeculativeInput",
     crossChain: true,
-    timeout: { seconds: 30 },
+    timeout: { seconds: 10 },
     retry: {
-      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
       giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
     },
     input: {
@@ -103,9 +103,9 @@ const getBalance = createEffect(
     name: "getBalance",
     mode: "readWithSpeculativeInput",
     crossChain: true,
-    timeout: { seconds: 30 },
+    timeout: { seconds: 10 },
     retry: {
-      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
       giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
     },
     input: {
@@ -600,9 +600,9 @@ const testEffectWithCache = createEffect(
     name: "testEffectWithCache",
     mode: "readWithSpeculativeInput",
     crossChain: true,
-    timeout: { seconds: 30 },
+    timeout: { seconds: 10 },
     retry: {
-      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
       giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
     },
     input: {
@@ -640,9 +640,9 @@ const throwingEffect = createEffect(
     name: "throwingEffect",
     mode: "readWithSpeculativeInput",
     crossChain: true,
-    timeout: { seconds: 30 },
+    timeout: { seconds: 10 },
     retry: {
-      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
       giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
     },
     input: {
