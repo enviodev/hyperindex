@@ -49,9 +49,9 @@ pub(crate) enum FetchEvent {
 
 pub(crate) type Notify = Box<dyn Fn(FetchEvent) + Send + Sync>;
 
-/// What a fetch tick decided for a chain, carried out by `fetch_chain`.
+/// What a fetch tick decided a chain does, carried out by `fetch_chain`. A
+/// chain with nothing to query gets no action.
 pub(crate) enum Action {
-    NothingToQuery,
     WaitingForNewBlock,
     Ready(Vec<Query>),
 }
@@ -163,11 +163,6 @@ impl Fetcher {
         (self.notify)(FetchEvent::Failed { message, cause });
     }
 
-    /// In-flight estimated items across every chain.
-    fn total_reserved_size(&self) -> f64 {
-        self.chains.iter().map(|chain| chain.pending_budget()).sum()
-    }
-
     /// Kicks a fetch tick. Plans nothing while a reorg is resolving: a query
     /// planned then is never sent, and the rollback would find it in flight.
     pub(crate) fn schedule_fetch(self: &Arc<Self>) {
@@ -191,12 +186,10 @@ impl Fetcher {
     /// to its head/end block, still draining in-flight queries, or holding
     /// ready items that batch processing will drain and re-schedule from. Any
     /// other chain must keep polling for new blocks instead of going silent.
-    fn idle_or_wait_action(chain: &ChainFetch, view: &TickView) -> Action {
-        if chain.is_fetching_at_head() || chain.pending_budget() > 0. || view.ready_count > 0 {
-            Action::NothingToQuery
-        } else {
-            Action::WaitingForNewBlock
-        }
+    fn idle_or_wait_action(chain: &ChainFetch, view: &TickView) -> Option<Action> {
+        let is_idle =
+            chain.is_fetching_at_head() || view.pending_budget > 0. || view.ready_count > 0;
+        (!is_idle).then_some(Action::WaitingForNewBlock)
     }
 
     /// A fetch tick across the whole indexer from one shared pool of about
@@ -214,8 +207,8 @@ impl Fetcher {
         // Ready-to-process items across every chain: the live draw against
         // `target_buffer_size`.
         let total_ready_count: f64 = views.iter().map(|view| view.ready_count as f64).sum();
-        let mut remaining =
-            0f64.max(target_budget - total_ready_count - self.total_reserved_size());
+        let total_pending_budget: f64 = views.iter().map(|view| view.pending_budget).sum();
+        let mut remaining = 0f64.max(target_budget - total_ready_count - total_pending_budget);
 
         // New fetch work is admitted in units of 10% of the target pool.
         let minimum_admission_budget = target_budget * 0.1;
@@ -254,22 +247,22 @@ impl Fetcher {
             let chain = &self.chains[index];
             let view = &views[index];
             let chain_id = chain.config.chain_id;
-            let action = if view.known_height == 0 {
+            actions[index] = if view.known_height == 0 {
                 // No height yet: there's nothing to size a query against, only
                 // height tracking to start.
-                Action::WaitingForNewBlock
+                Some(Action::WaitingForNewBlock)
             } else if remaining < minimum_admission_budget {
                 // More than 90% of the target pool is ready or reserved: a
                 // batch completion or a landing response schedules the next
                 // tick.
-                Action::NothingToQuery
+                None
             } else {
                 let is_cold = view.effective_density.is_none();
                 let chain_target_items = if is_cold {
                     remaining.min(cold_chain_budget)
                 } else {
                     remaining
-                } + chain.pending_budget();
+                } + view.pending_budget;
                 // 20% margin past the anchor's line, so chains tracking the
                 // anchor closely don't flap in and out of the clamp.
                 let max_target_block = match alignment {
@@ -283,7 +276,7 @@ impl Fetcher {
                     max_target_block,
                     view.effective_density,
                 ) {
-                    NextQuery::WaitingForNewBlock => Action::WaitingForNewBlock,
+                    NextQuery::WaitingForNewBlock => Some(Action::WaitingForNewBlock),
                     // A chain below its head can emit no query when its budget
                     // went to more-behind chains or the alignment clamped its
                     // range to nothing: keep it polling for new blocks.
@@ -314,20 +307,16 @@ impl Fetcher {
                             return Vec::new();
                         }
                         remaining = 0f64.max(remaining - consumed);
-                        Action::Ready(queries)
+                        Some(Action::Ready(queries))
                     }
                 }
             };
-            actions[index] = Some(action);
         }
 
         self.chains
             .iter()
             .zip(actions)
-            .filter_map(|(chain, action)| match action {
-                Some(Action::NothingToQuery) | None => None,
-                Some(action) => Some((chain.clone(), action)),
-            })
+            .filter_map(|(chain, action)| action.map(|action| (chain.clone(), action)))
             .collect()
     }
 
@@ -338,19 +327,12 @@ impl Fetcher {
             return;
         }
         let is_realtime = self.run().is_realtime;
-        let known_height = chain.known_height();
         match action {
-            Action::NothingToQuery => {}
             Action::WaitingForNewBlock => {
-                let reduced_polling = !is_realtime && known_height > 0;
+                let known_height = u64::try_from(chain.known_height()).unwrap_or(0);
                 if let Some(known_height) = chain
                     .source_manager
-                    .wait_for_new_block_of_state(
-                        u64::try_from(known_height).unwrap_or(0),
-                        state_id,
-                        is_realtime,
-                        reduced_polling,
-                    )
+                    .wait_for_new_block_of_state(known_height, state_id, is_realtime)
                     .await
                 {
                     self.finish_waiting_for_new_block(&chain, u64_to_js(known_height), state_id);

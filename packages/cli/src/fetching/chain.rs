@@ -34,6 +34,8 @@ pub(crate) struct TickView {
     /// actually fetched, so it holds up while queries are in flight.
     pub frontier_progress: f64,
     pub known_height: i64,
+    /// The buffer budget the chain's in-flight queries hold.
+    pub pending_budget: f64,
 }
 
 /// What processing tells fetching. Set by `processing::chain` wherever the
@@ -139,11 +141,6 @@ impl ChainFetch {
         self.state().counters
     }
 
-    /// The buffer budget this chain's in-flight queries hold.
-    pub(crate) fn pending_budget(&self) -> f64 {
-        self.fetch_state().in_flight_items_est()
-    }
-
     pub(crate) fn known_height(&self) -> i64 {
         self.fetch_state().known_height
     }
@@ -221,6 +218,7 @@ impl ChainFetch {
                 fetch_state.buffer_block_number(),
             ),
             known_height: fetch_state.known_height,
+            pending_budget: fetch_state.in_flight_items_est(),
         }
     }
 

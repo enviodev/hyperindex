@@ -680,15 +680,16 @@ impl SourceManager {
     }
 
     /// Waits for a block above `known_height` on behalf of fetch state
-    /// `state_id`. `None` when a wait for this state or a later one is already
-    /// out, or a later state took the wait over before it was answered.
+    /// `state_id`, polling less often while backfilling. `None` when a wait for
+    /// this state or a later one is already out, or a later state took the wait
+    /// over before it was answered.
     pub(crate) async fn wait_for_new_block_of_state(
         &self,
         known_height: u64,
         state_id: u64,
         is_realtime: bool,
-        reduced_polling: bool,
     ) -> Option<u64> {
+        let reduced_polling = !is_realtime && known_height > 0;
         {
             let mut inner = self.inner();
             if matches!(inner.waiting_for_new_block_state_id, Some(waiting) if waiting >= state_id)
