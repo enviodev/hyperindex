@@ -797,7 +797,8 @@ fn fold_into_chain_wide(
             add_regs(&mut address_free(p).iter());
         }
     }
-    let by_address_contracts = chain_wide_addresses.contracts();
+    let by_address_contracts: ContractSet =
+        chain_wide_addresses.contract_idxs().into_iter().collect();
     add_regs(
         &mut normal_selection
             .on_event_registrations
@@ -913,7 +914,7 @@ fn fold_into_chain_wide(
 }
 
 /// Creates partitions from indexing addresses with two phases:
-/// Phase 1: Create per-contract-name partitions (smart grouping by start_block)
+/// Phase 1: Create per-contract partitions (smart grouping by start_block)
 /// Phase 2: Merge non-dynamic partitions together to reduce unnecessary concurrency
 /// Returns OptimizedPartitions directly.
 /// (Dynamic partitions are merged by OptimizedPartitions::make automatically)
@@ -936,7 +937,7 @@ fn create_partitions(
 ) -> OptimizedPartitions {
     let mut next_partition_index = next_partition_index;
 
-    // ── Phase 1: Create per-contract-name partitions ──
+    // ── Phase 1: Create per-contract partitions ──
     let mut dynamic_partitions: Vec<Partition> = Vec::new();
     let mut non_dynamic_partitions: Vec<Partition> = Vec::new();
     let mut client_filtered_frontiers: Vec<i64> = Vec::new();

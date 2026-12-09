@@ -240,7 +240,7 @@ fn get_pending_query_or_throw(p: &Partition, from_block: i64) -> Result<usize, S
 
 impl OptimizedPartitions {
     /// Optimizes partitions by finding opportunities to merge partitions that
-    /// are behind other partitions with same/superset of contract names.
+    /// are behind other partitions with same/superset of contracts.
     ///
     /// Only ByAddress partitions of a dynamic contract and RegistrationCatchUp
     /// partitions merge. This way we don't have optimization overhead when

@@ -626,7 +626,7 @@ impl AddressStore {
         }
     }
 
-    /// `make_set` for a contract fetching already names by index.
+    /// `make_set` for a contract already resolved to its index.
     pub(crate) fn make_set_for(
         &self,
         contract_idx: ContractIdx,
@@ -1040,11 +1040,6 @@ impl AddressSet {
     /// The contracts this set holds addresses of, in the order they first
     /// appear in it.
     pub(crate) fn contract_idxs(&self) -> Vec<ContractIdx> {
-        self.counts().iter().map(|(idx, _)| *idx).collect()
-    }
-
-    /// The contracts this set holds addresses of.
-    pub(crate) fn contracts(&self) -> ContractSet {
         self.counts().iter().map(|(idx, _)| *idx).collect()
     }
 
