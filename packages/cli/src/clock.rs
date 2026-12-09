@@ -148,12 +148,6 @@ impl ClockHandle {
             clock: REAL.get_or_init(|| Arc::new(SystemClock::new())).clone(),
         }
     }
-
-    /// Uniform in `[0, 1)`.
-    #[napi]
-    pub fn random(&self) -> f64 {
-        self.clock.random()
-    }
 }
 
 impl ClockHandle {

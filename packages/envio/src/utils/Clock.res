@@ -4,8 +4,9 @@
 // names a timer in that clock's timeline; the real clock ignores it.
 //
 // Every clock here carries a Rust one (`cli/src/clock.rs`), which Rust code is
-// handed to sleep on. A virtual clock is one timeline for both sides; the real
-// one is read on each side from its own origin, since no reading crosses napi.
+// handed to sleep on. A virtual clock is one timeline and one seeded generator
+// for both sides; the real one is read on each side, since no reading or draw
+// crosses napi.
 type timer
 
 // The addon's `Clock`.
@@ -13,7 +14,6 @@ type native
 
 module Native = {
   @send external real: Core.clockCtor => native = "real"
-  @send external random: native => float = "random"
 }
 
 type t = {
@@ -28,12 +28,12 @@ type t = {
 
 // Test-only. Set while a test drives a run on virtual time, so code that reaches
 // past the clock it was given fails where it does, instead of arming a timer
-// the test can neither see nor move.
+// the test can neither see nor move, or drawing a number its seed can't replay.
 let refuseReal = ref(false)
 
-let refused = what =>
+let refused = (what, ~so="advanceTime can see and move it") =>
   JsError.throwWithMessage(
-    `Clock.real ${what} on virtual time. Use the clock the code was given, so advanceTime can see and move it.`,
+    `Clock.real ${what} on virtual time. Use the clock the code was given, so ${so}.`,
   )
 
 let realNative = ref(None)
@@ -59,7 +59,10 @@ let real: t = {
       ? refused(`armed "${label}"`)
       : setTimeout(callback, millis)->(Utils.magic: timeoutId => timer),
   clearTimeout: timer => clearTimeout(timer->(Utils.magic: timer => timeoutId)),
-  random: () => getRealNative()->Native.random,
+  random: () =>
+    refuseReal.contents
+      ? refused("drew a random number", ~so="the run replays from ENVIO_TEST_SEED")
+      : Math.random(),
   native: getRealNative,
 }
 
