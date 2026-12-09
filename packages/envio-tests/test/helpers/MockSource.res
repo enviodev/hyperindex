@@ -269,7 +269,7 @@ type pendingItemsQuery = {
 @get external addresses: pendingItemsQuery => array<Address.t> = "addresses"
 @get external reorgableFrom: pendingItemsQuery => option<int> = "reorgableFrom"
 // The registrations the query fetches for.
-@get external selection: pendingItemsQuery => FetchState.selection = "selection"
+@get external selection: pendingItemsQuery => Source.selection = "selection"
 
 // A block the chain has, for the block handlers of the query's selection that
 // run on it. Its number, timestamp and hash are those of `itemMock`'s block.
@@ -813,7 +813,7 @@ let make = (
   let isFetchedFor = (
     item: itemMock,
     registration: Internal.onEventRegistration,
-    ~selection: FetchState.selection,
+    ~selection: Source.selection,
     ~addressSet,
   ) => {
     let contractName = registration.eventConfig.contractName
@@ -837,7 +837,7 @@ let make = (
     ~fromBlock,
     ~toBlock,
     ~knownHeight,
-    ~selection: FetchState.selection,
+    ~selection: Source.selection,
     ~addressSet: AddressSet.t,
   ): Source.itemsPage => {
     let items = response.items

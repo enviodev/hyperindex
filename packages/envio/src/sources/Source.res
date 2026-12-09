@@ -117,6 +117,35 @@ let downReasonLabel = reason =>
 // message, or the frame nobody could read.
 type heightSubscriptionStatus = Live | Down({reason: heightSubscriptionDownReason, detail?: string})
 
+// What a partition fetches, one list per table a source can query: event
+// registrations select logs, block registrations select blocks, transaction
+// registrations select transactions. Not all of them empty.
+type selection = {
+  onEventRegistrations: array<Internal.onEventRegistration>,
+  // Only the registrations that select block fields: a block handler reading
+  // just the number is generated locally and never reaches a source.
+  onBlockRegistrations: array<Internal.onBlockRegistration>,
+  onTransactionRegistrations: array<Internal.onTransactionRegistration>,
+  // Contract names this query fetches address-free even though their
+  // registrations depend on addresses. The source passes these to the client so
+  // their log selections carry no server-side address filter; the client then
+  // gates each item against the chain's address store instead of the
+  // partition's set. Absent for normal partitions.
+  clientFilteredContracts?: array<string>,
+}
+
+let makeSelection = (
+  ~onEventRegistrations: array<Internal.onEventRegistration>,
+  ~onBlockRegistrations: array<Internal.onBlockRegistration>=[],
+  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>=[],
+  ~clientFilteredContracts=?,
+) => {
+  onEventRegistrations,
+  onBlockRegistrations,
+  onTransactionRegistrations,
+  ?clientFilteredContracts,
+}
+
 // A source implemented in JavaScript (a test's, or `simulate`'s), answering
 // the fetch loop's calls itself.
 type js = {
@@ -144,7 +173,7 @@ type js = {
     // RPC source then asks for its contracts at once.
     ~isHeadFetching: bool,
     ~partitionId: string,
-    ~selection: FetchState.selection,
+    ~selection: selection,
     ~retry: int,
   ) => promise<outcome<itemsPage>>,
   createHeightSubscription?: (

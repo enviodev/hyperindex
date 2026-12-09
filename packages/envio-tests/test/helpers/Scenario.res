@@ -187,7 +187,7 @@ let withInternalOverrides = (
 ) => {
   ...config,
   maxAddrInPartition: maxAddrInPartition->Option.getOr(config.maxAddrInPartition),
-  clientFilterAddressThreshold: clientFilterAddressThreshold->Option.getOr(
+  clientFilterAddressThreshold: clientFilterAddressThreshold->Option.orElse(
     config.clientFilterAddressThreshold,
   ),
   reorgThresholdReadyTolerance: reorgThresholdReadyTolerance->Option.getOr(

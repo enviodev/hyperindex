@@ -11,7 +11,7 @@ let registrationsByChainId: HandlerRegister.registrationsByChainId = {
     (
       {
         onEventRegistrations: [],
-        // FetchState needs something to index; an onBlock registration is the
+        // The fetch state needs something to index; an onBlock registration is the
         // cheapest thing that doesn't require real event configs.
         onBlockRegistrations: [
           {

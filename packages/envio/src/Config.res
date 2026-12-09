@@ -152,8 +152,9 @@ type t = {
   enableRawEvents: bool,
   maxAddrInPartition: int,
   // Per-contract registered-address count past which a dynamic contract switches
-  // to client-side filtering. Overridable in tests.
-  clientFilterAddressThreshold: int,
+  // to client-side filtering. Overridable in tests. None leaves the default to
+  // `Runtime.clientFilterAddressThreshold`.
+  clientFilterAddressThreshold: option<int>,
   batchSize: int,
   // Slack (in blocks) below the lagged head within which a chain still counts as
   // ready to enter the reorg threshold, absorbing head advances between catch-up
@@ -1216,12 +1217,7 @@ let fromPublic = (publicConfigJson: JSON.t, ~env=IndexerEnv.read()) => {
     enableRawEvents: publicConfig["rawEvents"]->Option.getOr(false),
     ecosystem,
     maxAddrInPartition,
-    // Caps one contract at a fifth of the chain's concurrency budget, so a
-    // single busy contract can't monopolise the query slots whatever the
-    // partition size.
-    clientFilterAddressThreshold: env.clientFilterAddressThreshold->Option.getOr(
-      maxAddrInPartition * FetchState.maxChainConcurrency() / 5,
-    ),
+    clientFilterAddressThreshold: env.clientFilterAddressThreshold,
     batchSize: publicConfig["fullBatchSize"]->Option.getOr(5000),
     reorgThresholdReadyTolerance: 100,
     lowercaseAddresses,

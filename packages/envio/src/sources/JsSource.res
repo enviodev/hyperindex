@@ -65,7 +65,7 @@ type resolveSelection = (
   ~onBlockRegistrationIndexes: array<int>,
   ~onTransactionRegistrationIndexes: array<int>,
   ~clientFilteredContracts: option<array<string>>,
-) => FetchState.selection
+) => Source.selection
 
 let unresolvable: resolveSelection = (
   ~onEventRegistrationIndexes as _,
