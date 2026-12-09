@@ -82,8 +82,7 @@ describe("A refused batch write", () => {
           reply: Respond({items: [handled(~blockNumber=60)], latestFetchedBlockNumber: 100}),
         },
       ])
-      await indexer.advanceTime(1000)
-      await indexer.waitUntilIdle()
+      await indexer.advanceTime(0)
 
       t.expect((handledBlocks, errors)).toEqual((
         [10],

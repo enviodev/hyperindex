@@ -68,8 +68,8 @@ export const findRealTimeOnVirtualTime = (files: file[]): violation[] =>
           line: index + 1,
           title: `A fixed Utils.delay(${delay[1]}) in a scenario test`,
           fix:
-            "Move the indexer with `await indexer.advanceTime(ms)` and let it settle with " +
-            "`await indexer.waitUntilIdle()` before asserting. Wait for real I/O by polling for what it brings.",
+            "Replace it with `await indexer.advanceTime(ms)`, which fires what is due and returns once the " +
+            "indexer has settled. Wait for real I/O by polling for what it brings.",
         });
       }
       // Helpers declare the default, and a test of a real-time scenario turns

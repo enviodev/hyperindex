@@ -257,8 +257,8 @@ test("real time in a scenario on virtual time", () => {
 test("a fixed real delay in a scenario test", () => {
   const path = "packages/envio-tests/test/Absence_test.res";
   const fix =
-    "Move the indexer with `await indexer.advanceTime(ms)` and let it settle with " +
-    "`await indexer.waitUntilIdle()` before asserting. Wait for real I/O by polling for what it brings.";
+    "Replace it with `await indexer.advanceTime(ms)`, which fires what is due and returns once the " +
+    "indexer has settled. Wait for real I/O by polling for what it brings.";
   const bad = [
     fileOf(
       path,
