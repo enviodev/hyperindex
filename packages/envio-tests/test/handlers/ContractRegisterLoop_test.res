@@ -240,16 +240,25 @@ describe("contractRegister loop", () => {
   realtimeScenario->Scenario.it(
     "runs a contractRegister in flight across the switch to realtime once",
     ~sources=[{chain: 1337, methods}],
-    ~holdRealtime=true,
     async (~t, ~indexer, ~source) => {
       let sourceMock = source(1337)
-      let gate = MockSource.Gate.make()
+      let handlerGate = MockSource.Gate.make()
+      let registerGate = MockSource.Gate.make()
       let ranOnBlocks = []
       sourceMock.resolveGetHeightOrThrow(100)
+      // The batch at the head holds its handler, so the chain catches up
+      // only once it is released.
       await sourceMock.expectItemsQueries([
-        {fromBlock: 1, reply: Respond({items: [], latestFetchedBlockNumber: 100})},
+        {
+          fromBlock: 1,
+          reply: Respond({
+            items: [{blockNumber: 100, logIndex: 0, handler: async _ => await handlerGate.wait()}],
+            latestFetchedBlockNumber: 100,
+          }),
+        },
       ])
-      await indexer.waitUntilIdle()
+      // Real time: the held handler runs off the clock.
+      await Scenario.waitUntil(() => handlerGate.entered.contents > 0, ~message="the handler")
       sourceMock.setAutoHeight(101)
       await sourceMock.expectItemsQueries([
         {
@@ -261,7 +270,7 @@ describe("contractRegister loop", () => {
                 logIndex: 0,
                 contractRegister: async _ => {
                   ranOnBlocks->Array.push(101)
-                  await gate.wait()
+                  await registerGate.wait()
                 },
               },
             ],
@@ -270,12 +279,15 @@ describe("contractRegister loop", () => {
         },
       ])
       // Real time: the held contractRegister runs off the clock.
-      await Scenario.waitUntil(() => gate.entered.contents > 0, ~message="the contractRegister")
-      // The run says every chain arrived: the indexer finalizes and switches
-      // to realtime while the contractRegister is still running.
-      indexer.releaseRealtime()
+      await Scenario.waitUntil(
+        () => registerGate.entered.contents > 0,
+        ~message="the contractRegister",
+      )
+      // The batch at the head ends: the indexer catches up and switches to
+      // realtime while the contractRegister is still running.
+      handlerGate.release()
       await indexer.waitUntilReady()
-      gate.release()
+      registerGate.release()
       await Scenario.waitUntil(
         () => !indexer.isRegisteringContracts(),
         ~message="the contractRegister run to end",

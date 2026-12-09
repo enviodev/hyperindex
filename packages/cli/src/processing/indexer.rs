@@ -143,8 +143,8 @@ struct Run {
     is_processing_requested: bool,
     /// Set once on a fatal error or a stop: every loop stops at it.
     stopped: bool,
-    /// Bumped on a reorg and on the realtime transition. A batch or a
-    /// contractRegister run started on an older one drops its result.
+    /// Bumped on a reorg. A batch or a contractRegister run started on an
+    /// older one drops its result: the rollback changed what it read.
     epoch: u64,
     rollback: RollbackState,
     /// Runs ahead of the committed frontier while writes lag.
@@ -434,11 +434,6 @@ impl Indexer {
         self.schedule_processing();
     }
 
-    fn invalidate_inflight(&self) {
-        self.run().epoch += 1;
-        self.fetcher.invalidate_inflight();
-    }
-
     // --- Fetch events. ---
 
     fn on_fetch_event(self: &Arc<Self>, event: FetchEvent) {
@@ -679,7 +674,7 @@ impl Indexer {
     /// parked during backfill is bound to the old one.
     fn switch_to_realtime_source(&self, is_realtime_before: bool) {
         if !is_realtime_before && self.is_realtime() {
-            self.invalidate_inflight();
+            self.fetcher.invalidate_inflight();
             self.fetcher.schedule_fetch();
         }
     }
