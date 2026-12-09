@@ -20,16 +20,6 @@ let clearTimeoutRef = timeoutId => {
   timeoutId := None
 }
 
-// Keeps the doubling from overflowing on something that has been failing for
-// days. Every caller's delay reaches its cap long before this.
-let maxBackoffExponent = 20
-
-let expBackoff = (~base, ~exp, ~maxMillis) =>
-  Pervasives.min(
-    base * Math.pow(2.0, ~exp=Pervasives.min(exp, maxBackoffExponent)->Int.toFloat)->Float.toInt,
-    maxMillis,
-  )
-
 let delay = milliseconds =>
   Promise.make((resolve, _) => {
     let _interval = setTimeout(_ => {

@@ -813,6 +813,11 @@ pub(crate) fn hold(arenas: Vec<Arena>) -> Result<u32> {
     })
 }
 
+/// Frees a result JavaScript never read.
+pub(crate) fn discard(handle: u32) {
+    RESULTS.lock().unwrap().remove(handle);
+}
+
 pub(crate) fn lend_rows<'env>(env: &'env Env, handle: u32) -> napi::Result<Vec<ArrayBuffer<'env>>> {
     let mut results = RESULTS.lock().unwrap();
     let lent = results

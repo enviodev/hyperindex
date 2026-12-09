@@ -28,42 +28,8 @@ type config = {
 let userAgent = `hyperindex/${Utils.EnvioPackage.value.version}`
 
 @tag("kind")
-type heightSubscriptionTarget =
-  | HyperSyncSse({url: string, apiToken: string})
-  | RpcWs({url: string})
-
-type itemsQuery = {
-  fromBlock: int,
-  toBlock?: int,
-  partitionId: string,
-  onEventRegistrationIndexes: array<int>,
-  onBlockRegistrationIndexes: array<int>,
-  onTransactionRegistrationIndexes: array<int>,
-  clientFilteredContracts?: array<string>,
-  retry: int,
-  reorgableFrom?: int,
-  knownHeight: int,
-  isHeadFetching: bool,
-}
-
-@tag("kind")
 type heightAnswer =
   | Height({height: int, requestStats: array<Source.requestStat>})
-  | Failed({failure: Source.failure, requestStats: array<Source.requestStat>})
-
-@tag("kind")
-type itemsAnswer =
-  | Fetched({
-      page: BufferPage.t,
-      latestFetchedBlockNumber: int,
-      knownHeight?: int,
-      requestStats: array<Source.requestStat>,
-    })
-  | Failed({failure: Source.failure, requestStats: array<Source.requestStat>})
-
-@tag("kind")
-type blockHashesAnswer =
-  | Hashes({page: BufferPage.t, requestStats: array<Source.requestStat>})
   | Failed({failure: Source.failure, requestStats: array<Source.requestStat>})
 
 type addonSource = {
@@ -71,12 +37,7 @@ type addonSource = {
   sourceFor: Source.sourceFor,
   pollingInterval: int,
   poweredByHyperSync: bool,
-  canReadBlockHashes: bool,
-  heightSubscription: Null.t<heightSubscriptionTarget>,
   getHeight: unit => promise<heightAnswer>,
-  getItems: (itemsQuery, AddressSet.t, BufferPage.buffer) => promise<itemsAnswer>,
-  getBlockHashes: array<int> => promise<blockHashesAnswer>,
-  onReorg: unit => unit,
 }
 
 @send
@@ -88,14 +49,9 @@ external makeAddonSources: (
   array<string>,
 ) => array<addonSource> = "makeChainSources"
 
-let fromAddonSource = (
-  addonSource: addonSource,
-  ~chainId,
-  ~chainBuffer: BufferPage.buffer,
-): Source.t => {
+let fromAddonSource = (addonSource: addonSource): Source.t => {
   name: addonSource.name,
   sourceFor: addonSource.sourceFor,
-  chainId,
   poweredByHyperSync: addonSource.poweredByHyperSync,
   pollingInterval: addonSource.pollingInterval,
   getHeight: async () =>
@@ -103,74 +59,15 @@ let fromAddonSource = (
     | Height({height, requestStats}) => {result: Ok(height), requestStats}
     | Failed({failure, requestStats}) => {result: Error(failure), requestStats}
     },
-  getItems: async (
-    ~fromBlock,
-    ~toBlock,
-    ~addressSet,
-    ~reorgableFrom,
-    ~knownHeight,
-    ~isHeadFetching,
-    ~partitionId,
-    ~selection: FetchState.selection,
-    ~retry,
-  ) => {
-    let query = {
-      fromBlock,
-      toBlock: ?(selection->FetchState.sourceToBlock(~toBlock, ~knownHeight)),
-      partitionId,
-      onEventRegistrationIndexes: selection.onEventRegistrations->Array.map(reg => reg.index),
-      onBlockRegistrationIndexes: selection.onBlockRegistrations->Array.map(reg => reg.index),
-      onTransactionRegistrationIndexes: selection.onTransactionRegistrations->Array.map(reg =>
-        reg.index
-      ),
-      clientFilteredContracts: ?selection.clientFilteredContracts,
-      retry,
-      ?reorgableFrom,
-      knownHeight,
-      isHeadFetching,
-    }
-    switch await addonSource.getItems(query, addressSet, chainBuffer) {
-    | Fetched({page, latestFetchedBlockNumber, ?knownHeight, requestStats}) => {
-        result: Ok({page, latestFetchedBlockNumber, knownHeight}),
-        requestStats,
-      }
-    | Failed({failure, requestStats}) => {result: Error(failure), requestStats}
-    }
-  },
-  getBlockHashes: addonSource.canReadBlockHashes
-    ? Some(
-        async blockNumbers =>
-          switch await addonSource.getBlockHashes(blockNumbers) {
-          | Hashes({page, requestStats}) => {result: Ok(page), requestStats}
-          | Failed({failure, requestStats}) => {result: Error(failure), requestStats}
-          },
-      )
-    : None,
-  createHeightSubscription: ?switch addonSource.heightSubscription->Null.toOption {
-  | Some(HyperSyncSse({url, apiToken})) =>
-    Some(
-      (~clock, ~onHeight, ~onStatus) =>
-        HyperSyncSSE.subscribe(~clock, ~hyperSyncUrl=url, ~apiToken, ~onHeight, ~onStatus),
-    )
-  | Some(RpcWs({url})) =>
-    Some(
-      (~clock, ~onHeight, ~onStatus) =>
-        EvmRpcWs.subscribe(~clock, ~wsUrl=url, ~onHeight, ~onStatus),
-    )
-  | None => None
-  },
-  onReorg: () => addonSource.onReorg(),
+  implementation: Native(addonSource->(Utils.magic: addonSource => Source.native)),
 }
 
-let fromConfig = (
-  config: config,
-  ~chainId,
-  ~chainBuffer: BufferPage.buffer,
-  ~logger: Logger.t,
-): array<Source.t> =>
+let fromConfig = (config: config, ~chainBuffer: BufferPage.buffer, ~logger: Logger.t): array<
+  Source.t,
+> =>
   Core.getAddon().source
   ->makeAddonSources(config, chainBuffer, logger.output.native, logger.boundFieldsJson)
-  ->Array.map(addonSource => addonSource->fromAddonSource(~chainId, ~chainBuffer))
+  ->Array.map(fromAddonSource)
 
 let make = (
   ~chainConfig: Config.chain,
@@ -190,7 +87,6 @@ let make = (
         maxAddressesPerRequest,
         userAgent,
       },
-      ~chainId,
       ~chainBuffer,
       ~logger,
     )
@@ -214,7 +110,6 @@ let make = (
         ~items,
         ~getBlock,
         ~endBlock,
-        ~chainId,
         ~addressStore,
         ~ecosystem=chainConfig.ecosystem,
         ~page,

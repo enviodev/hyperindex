@@ -68,7 +68,104 @@ pub(crate) enum Item {
         transaction_index: Option<u32>,
         block_from_store: bool,
         is_block: bool,
+        /// Empty when the event carries none.
+        order_path: Vec<i64>,
     },
+}
+
+/// What a batch reads of a built item without materialising it: its block,
+/// and for an event, which log it came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ItemMeta {
+    pub(crate) block_number: u64,
+    /// `None` for a block or a transaction item, which come from no log.
+    pub(crate) log: Option<LogKey>,
+    /// A transaction item's block counts as the block of the latest item a
+    /// handler ran on; a block item's doesn't.
+    pub(crate) is_block: bool,
+}
+
+/// Everything an item is ordered by but its registration: two neighbouring
+/// items with equal keys came from one log matching two registrations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LogKey {
+    pub(crate) log_index: u64,
+    /// Empty when the item carries none, which matches any.
+    pub(crate) order_path: Vec<i64>,
+}
+
+impl LogKey {
+    pub(crate) fn is_same_log(&self, other: &LogKey) -> bool {
+        self.log_index == other.log_index
+            && (self.order_path.is_empty()
+                || other.order_path.is_empty()
+                || self.order_path == other.order_path)
+    }
+}
+
+impl Item {
+    pub(crate) fn meta(&self) -> ItemMeta {
+        let log = |log_index: u64, order_path: Vec<i64>| {
+            Some(LogKey {
+                log_index,
+                order_path,
+            })
+        };
+        match self {
+            Item::EvmLog {
+                block_number,
+                log_index,
+                ..
+            } => ItemMeta {
+                block_number: *block_number,
+                log: log(*log_index, Vec::new()),
+                is_block: false,
+            },
+            Item::Fuel {
+                block_number,
+                receipt_index,
+                ..
+            } => ItemMeta {
+                block_number: *block_number,
+                log: log(*receipt_index, Vec::new()),
+                is_block: false,
+            },
+            Item::Svm {
+                slot,
+                transaction_index,
+                path,
+                ..
+            } => ItemMeta {
+                block_number: *slot,
+                log: log(u64::from(*transaction_index), path.clone()),
+                is_block: false,
+            },
+            Item::Block { block_number, .. } => ItemMeta {
+                block_number: *block_number,
+                log: None,
+                is_block: true,
+            },
+            Item::Transaction { block_number, .. } => ItemMeta {
+                block_number: *block_number,
+                log: None,
+                is_block: false,
+            },
+            Item::Decoded {
+                block_number,
+                log_index,
+                is_block,
+                order_path,
+                ..
+            } => ItemMeta {
+                block_number: *block_number,
+                log: (!is_block).then(|| LogKey {
+                    log_index: *log_index,
+                    order_path: order_path.clone(),
+                }),
+                is_block: *is_block,
+            },
+        }
+    }
 }
 
 /// Where an item's transaction and block are among the built ones: `None`
@@ -353,6 +450,7 @@ impl Walker<'_> {
             transaction_index: event.transaction_index,
             block_from_store: event.block_from_store,
             is_block: event.is_block,
+            order_path: event.order_path.clone(),
         });
     }
 

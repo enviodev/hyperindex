@@ -936,7 +936,7 @@ let createTestIndexer = (): t<'processConfig> => {
             | Some(indexerState) =>
               indexerState->IndexerState.stop
               while (
-                indexerState->IndexerState.isProcessing ||
+                indexerState->IndexerState.isRunningHandlers ||
                   indexerState->IndexerState.writeFiber->Option.isSome
               ) {
                 switch indexerState->IndexerState.writeFiber {

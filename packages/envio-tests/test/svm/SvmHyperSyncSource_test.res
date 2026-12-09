@@ -1,15 +1,13 @@
 open Vitest
 
-// The SVM HyperSync source as a whole: the selection and slot range it sends,
-// the items a page builds by registration index, the registration inputs that
-// cross the boundary once at construction, and its height stream.
+// The registration inputs that cross the boundary once at construction, an
+// instruction item, and the source's token check. A live page and a live range
+// reaching reorgable slots are Rust tests in `sources/svm_hypersync`.
 
 let metaplexProgramId = "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s"
 let chainId = 0->ChainId.fromInt
 
-let blockTime = 1778064393
 let slot = 417950033
-let blockHash = "99K5yyU2jLxLDeRCJ9YSSMy6VBJTNcnePWUH9uCHAWCB"
 
 let makeEventConfig = (
   ~selectedBlockFields: array<Internal.svmBlockField>=[],
@@ -88,81 +86,7 @@ let makeSource = (
     ~chainBuffer=TestChainBuffer.forChain(~ecosystem=Svm, ~onEventRegistrations, ~addressStore),
   )
 
-// The Metaplex program, registered under the TokenMetadata program name.
-let programSet = addressStore->AddressStore.makeSet(~contractName="TokenMetadata")
-
-let fetch = async (
-  source: Source.t,
-  ~reg: Internal.svmOnEventRegistration,
-  ~fromBlock,
-  ~toBlock,
-  ~reorgableFrom=None,
-) =>
-  switch (
-    await source.getItems(
-      ~reorgableFrom,
-      ~fromBlock,
-      ~toBlock=Some(toBlock),
-      ~addressSet=programSet,
-      ~knownHeight=toBlock + 1000,
-      ~isHeadFetching=false,
-      ~partitionId="0",
-      ~selection={
-        onEventRegistrations: [(reg :> Internal.onEventRegistration)],
-        onBlockRegistrations: [],
-        onTransactionRegistrations: [],
-      },
-      ~retry=0,
-    )
-  ).result {
-  | Ok(itemsPage) => itemsPage
-  | Error(failure) => JsError.throwWithMessage(failure->Source.failureMessage)
-  }
-
-describe("SvmHyperSyncSource.getItems (live)", () => {
-  Async.itWithOptions(
-    "asks for the inclusive slot range and builds items by registration index",
-    {retry: 3},
-    async t => {
-      let reg = makeReg()
-      let source = makeSource(~onEventRegistrations=[reg])
-      let {page, latestFetchedBlockNumber, knownHeight} = await source->fetch(
-        ~reg,
-        ~fromBlock=slot - 10,
-        ~toBlock=slot + 10,
-      )
-      let items = await page->TestChainBuffer.itemsOf(
-        ~onEventRegistrations=[(reg :> Internal.onEventRegistration)],
-        ~addressStore,
-        ~ecosystem=Svm,
-      )
-
-      t.expect({
-        "latestFetchedBlockNumber": latestFetchedBlockNumber,
-        "knownHeight": knownHeight,
-        "items": items->Array.map(
-          item =>
-            switch item {
-            | Internal.Event({blockNumber, transactionIndex, ?orderPath, onEventRegistration}) => (
-                blockNumber,
-                transactionIndex,
-                orderPath,
-                onEventRegistration.index,
-              )
-            | Internal.Block(_) | Internal.Transaction(_) =>
-              JsError.throwWithMessage("Expected an instruction item")
-            },
-        ),
-      }).toEqual({
-        "latestFetchedBlockNumber": slot + 10,
-        // An SVM page reports no height of its own.
-        "knownHeight": None,
-        // The window's one CreateMetadataAccountV3 call on mainnet.
-        "items": [(slot, 228, Some([4]), 0)],
-      })
-    },
-  )
-
+describe("SvmEventItem", () => {
   it("builds an instruction item for its registration", t => {
     let reg = makeReg()
     let item = switch mockItem->SvmEventItem.toInternalItem(
@@ -296,83 +220,6 @@ describe("ChainRegistrations.Svm", () => {
       "argsJson": Some(`[{"name":"amount","type":"u64"}]`),
       "definedTypesJson": None,
     })
-  })
-})
-
-describe("SvmHyperSyncSource reorgable range (live)", () => {
-  // Where slots can still be reorged the source reads every slot of the range,
-  // which is also what lets a skipped slot fall back to the last real one's
-  // time. Past the instruction, the range holds none of its own.
-  Async.itWithOptions(
-    "reads every slot of a range reaching reorgable slots",
-    {retry: 3},
-    async t => {
-      let reg = makeReg()
-      let source = makeSource(~onEventRegistrations=[reg])
-      let slots = [slot + 1, slot + 2, slot + 3]
-      let missingHashes = async reorgableFrom =>
-        (
-          await source->fetch(~reg, ~fromBlock=slot + 1, ~toBlock=slot + 3, ~reorgableFrom)
-        ).page->BufferPage.missingHashes(slots)
-
-      t.expect((await missingHashes(None), await missingHashes(Some(slot + 1)))).toEqual((
-        slots,
-        [],
-      ))
-    },
-  )
-})
-
-describe("SvmHyperSyncSource height subscription", () => {
-  Async.it("Streams heights over HyperSync SSE the same way the EVM source does", async t => {
-    let (server, url) = await Promise.make(
-      (resolve, _reject) => {
-        let server = MockRpcServer.createServer(
-          (_req, res) => {
-            res->MockRpcServer.writeHead(
-              200,
-              dict{"Content-Type": "text/event-stream", "Cache-Control": "no-cache"},
-            )
-            res->MockRpcServer.write("event: height\ndata: 445073332\n\n")
-            res->MockRpcServer.write("event: ping\ndata: \n\n")
-            res->MockRpcServer.write("event: height\ndata: 445073335\n\n")
-          },
-        )
-        server->MockRpcServer.listenOnHost(
-          0,
-          "127.0.0.1",
-          () =>
-            resolve((
-              server,
-              `http://127.0.0.1:${(server->MockRpcServer.address).port->Int.toString}`,
-            )),
-        )
-      },
-    )
-
-    let source = makeSource(~url, ~apiToken=Some(MockHyperSyncServer.apiToken))
-    let statuses = []
-    let heights = []
-    let unsubscribe = (source.createHeightSubscription->Option.getOrThrow)(
-      ~clock=Clock.real,
-      ~onHeight=height => heights->Array.push(height)->ignore,
-      ~onStatus=status =>
-        statuses
-        ->Array.push(
-          switch status {
-          | Live => "live"
-          | Down({reason}) => `down:${reason->Source.downReasonLabel}`
-          },
-        )
-        ->ignore,
-    )
-
-    await Scenario.waitUntil(() => heights->Array.length === 2, ~message="the SVM height stream")
-    unsubscribe()
-    server->MockRpcServer.closeAllConnections
-    await Promise.make((resolve, _reject) => server->MockRpcServer.close(() => resolve()))
-
-    t.expect((statuses, heights)).toStrictEqual((["live"], [445073332, 445073335]))
   })
 })
 

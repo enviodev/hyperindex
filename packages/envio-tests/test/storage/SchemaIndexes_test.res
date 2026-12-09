@@ -329,10 +329,9 @@ describe("Deferred schema indexes", () => {
       ).toEqual((1, [{value: "0", labels: dict{"chainId": "1337"}}]))
 
       // A height update while the build is held: the chain fetches the new range
-      // and its response schedules processing again.
+      // and its response schedules processing again. The wait at the head
+      // polled at once, and its poll is the one that sees the new height.
       await source.expectNewHeightCallsAtLeast(1)
-      await indexer.advanceTime(1000)
-      await source.expectNewHeightCalls(1)
       source.resolveGetHeightOrThrow(200)
       await source.expectItemsQueries([
         {fromBlock: 101, reply: Respond({items: [], latestFetchedBlockNumber: 200})},

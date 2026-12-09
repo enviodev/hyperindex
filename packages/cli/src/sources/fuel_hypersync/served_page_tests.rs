@@ -12,6 +12,8 @@ use crate::address_store::test_support::{fuel_store, set_of};
 use crate::allocation_counter;
 use crate::chain_buffer::selection::fuel::{FuelEventKind, FuelOnEventRegistrationInput};
 use crate::chain_buffer::{ChainBuffer, ChainBufferConfig, RegistrationsInput};
+use crate::sources::failure::SourceFailure;
+use crate::sources::testing::chain_sources::{events_query, fetch, hyper_sync_source};
 use crate::sources::testing::mock_hypersync_server::MockHyperSyncServer;
 
 const CONTRACT: [u8; 32] = [0x12; 32];
@@ -284,5 +286,49 @@ async fn live_page_reads_receipts_and_blocks() {
     assert!(
         blocks > 0 && receipts > 0 && first_receipt == (6, 32),
         "{blocks} blocks, {receipts} receipts, first receipt {first_receipt:?}"
+    );
+}
+
+/// What the source manager gets for a rate-limited page: the wait it retries
+/// on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rate_limited_page_is_the_wait_the_manager_retries_on() {
+    let server = MockHyperSyncServer::new(Some(100), None).unwrap();
+    server
+        .push_response(
+            serde_json::json!({
+                "status": 429,
+                "headers": {"x-ratelimit-reset": "3", "x-ratelimit-remaining": "0"},
+                "body": "slow down",
+            })
+            .to_string(),
+        )
+        .unwrap();
+    let store = fuel_store(&[]);
+    let buffer = ChainBuffer::make(
+        ChainBufferConfig {
+            registrations: RegistrationsInput::Fuel {
+                registrations: vec![],
+            },
+            should_checksum: false,
+            contract_register_indexes: vec![],
+            block_handlers: vec![],
+            transaction_masks: vec![],
+            event_block_masks: vec![],
+            transaction_registrations: vec![],
+        },
+        &store,
+    )
+    .unwrap();
+    let source = hyper_sync_source("fuel", server.url(), &buffer);
+    let fetched = fetch(
+        &source,
+        events_query(10, Some(11), vec![]),
+        &set_of(&store, &[]),
+    )
+    .await;
+    assert_eq!(
+        fetched.latest_fetched_block(),
+        Err(SourceFailure::RateLimited { reset_ms: 3_000 })
     );
 }

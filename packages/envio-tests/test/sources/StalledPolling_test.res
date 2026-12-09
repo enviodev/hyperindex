@@ -56,7 +56,9 @@ describe("Polling-stall loophole", () => {
         },
       ])
 
-      // Whatever the stuck wait asked before the window opens.
+      // Whatever the stuck wait asked before the window opens, its first poll
+      // included: the height feed's work settles first.
+      await indexer.advanceTime(0)
       await source.expectNewHeightCallsAtLeast(1)
 
       // The bug this pins is polling stopping altogether. Busy-polling would ask

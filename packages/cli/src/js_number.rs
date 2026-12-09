@@ -32,3 +32,20 @@ pub(crate) fn u64_to_js(value: u64) -> i64 {
 pub(crate) fn count_to_js(count: impl TryInto<u32>) -> u32 {
     count.try_into().unwrap_or(u32::MAX)
 }
+
+/// A chain id JavaScript hands back, as Rust keys chains by.
+pub(crate) fn chain_id_from_js(chain_id: i64) -> napi::Result<u64> {
+    u64::try_from(chain_id)
+        .map_err(|_| napi::Error::from_reason(format!("Chain id {chain_id} is negative")))
+}
+
+/// A checkpoint id, which JavaScript holds as a bigint: ids outgrow the
+/// integers a number holds exactly.
+pub(crate) fn checkpoint_id_from_js(id: &napi::bindgen_prelude::BigInt) -> napi::Result<i64> {
+    match id.get_i64() {
+        (id, true) => Ok(id),
+        (_, false) => Err(napi::Error::from_reason(
+            "A checkpoint id is out of the 64-bit range",
+        )),
+    }
+}

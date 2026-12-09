@@ -1,6 +1,6 @@
 // The write loop: drains the processed-batch queue and staged chain metadata to
-// storage off the processing path. A peer to ChainFetching/BatchProcessing/
-// Rollback, but data-driven — `schedule` kicks a single write fiber whenever
+// storage off the processing path. A peer to the runtime's loops, but
+// data-driven: `schedule` kicks a single write fiber whenever
 // there's pending work, and processing waits on it through awaitCapacity/flush.
 // State mutations go through IndexerState's domain operations.
 
