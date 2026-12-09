@@ -36,7 +36,7 @@ pub(crate) fn is_valid_foldername_inquire_validator(
 }
 
 /// What `envio init` does with a file the project folder already holds.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 pub(crate) enum ExistingFile {
     /// The user's file stays as it is; the template's is not added.
     Keep,
