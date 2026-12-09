@@ -2541,9 +2541,11 @@ impl FetchState {
 
     /// Every partition is within `HEAD_FETCHING_DISTANCE` of the fetch target. A
     /// chain with no head to follow never is: no known height yet, or an end block it
-    /// stops at before the head.
+    /// stops at before the head. Nor is one with a contractRegister backlog: the
+    /// contracts it registers have no partition yet, and may start far behind.
     pub(crate) fn is_within_head_fetching_distance(&self) -> bool {
         self.known_height != 0
+            && self.contract_register_backlog.is_empty()
             && match self.end_block {
                 Some(end_block) => end_block > self.known_height - self.block_lag,
                 None => true,

@@ -339,3 +339,51 @@ describe("Fetching at the head with a config partition over the address cap", ()
     },
   )
 })
+
+// https://github.com/enviodev/hyperindex/issues/1922
+describe("Entering head fetching", () => {
+  scenario->Scenario.it(
+    "waits for contractRegister to run on the blocks already fetched",
+    ~sources=[{chain: 1337}],
+    async (~t, ~indexer, ~source) => {
+      let sourceMock = source(1337)
+      sourceMock.resolveGetHeightOrThrow(300)
+      // The last backfill page reaches the head, holds a factory event far
+      // behind it, and reports a newer head.
+      await sourceMock.expectItemsQueries([
+        {
+          fromBlock: 1,
+          reply: upTo(
+            ~items=[createdAt(10, ~pair=address(1), ~token=address(2))],
+            ~knownHeight=301,
+            300,
+          ),
+        },
+      ])
+      let asked = []
+      await sourceMock.expectItemsQueries([
+        {fromBlock: 10, address: address(1), where: record(asked), reply: upTo(301)},
+        {fromBlock: 10, address: address(2), where: record(asked), reply: upTo(301)},
+        {fromBlock: 301, address: factory, where: record(asked), reply: upTo(301)},
+      ])
+      await indexer.getBatchWritePromise()
+
+      t.expect(
+        asked->Array.toSorted(
+          (a, b) => {
+            let (fromA, _, addressesA, _) = a
+            let (fromB, _, addressesB, _) = b
+            fromA != fromB
+              ? Int.compare(fromA, fromB)
+              : String.compare(addressesA->Array.join(","), addressesB->Array.join(","))
+          },
+        ),
+        ~message="the registered contracts are caught up by their addresses from block 10, and the factory goes on by its address: nothing is fetched address-free",
+      ).toEqual([
+        (10, MockSource.Unbounded, [address(1)], None),
+        (10, MockSource.Unbounded, [address(2)], None),
+        (301, MockSource.Unbounded, [factory], None),
+      ])
+    },
+  )
+})
