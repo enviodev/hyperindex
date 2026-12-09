@@ -119,21 +119,6 @@ describe("manifest -> Hasura metadata", () => {
     });
   });
 
-  // Without this the service can only take the caller's word for its own role,
-  // so anything that can reach the pod can claim `admin`. Hasura sends the
-  // header because the action declares it, and the value is literal so no
-  // Hasura-side configuration is involved.
-  it("declares a shared-secret header on every action when one is configured", () => {
-    const withSecret = buildHasuraMetadata(manifest, {
-      handlerUrl: "http://resolvers:9900/hasura-action",
-      actionSecret: "s3cr3t",
-    });
-    expect(withSecret.actions.map((a: any) => a.definition.headers)).toEqual([
-      [{ name: "x-hasura-envio-resolver-secret", value: "s3cr3t" }],
-      [{ name: "x-hasura-envio-resolver-secret", value: "s3cr3t" }],
-    ]);
-  });
-
   // Hasura's `timeout` bounds the whole HTTP call; the resolver's `timeoutMs`
   // bounds only the queries inside it. Acquiring a connection, parsing
   // arguments and serializing the result all spend Hasura's budget without
@@ -155,40 +140,26 @@ describe("manifest -> Hasura metadata", () => {
     ]);
   });
 
-  // A client header displaces an action's static header of the same name rather
-  // than merging with it, so the secret that vouches for Hasura must sit under a
-  // name a caller cannot speak for. Hasura takes every client `x-hasura-*`
-  // header as a session variable and strips it before forwarding, which is why
-  // this name holds: a caller's copy never reaches the handler as a header.
-  //
-  // Naming it so is what lets the metadata stay free of `ignored_client_headers`.
-  // That field replaces Hasura's default list rather than extending it, so
-  // setting it pins whatever the defaults were on the version we looked at --
-  // and a later Hasura that defaults to ignoring one more header would forward
-  // the client's copy of it instead, breaking every private resolver on an
-  // upgrade nobody here was party to.
-  it("puts the shared secret beyond a caller's reach without pinning Hasura's defaults", () => {
+  // There is no shared secret between Hasura and the service any more: an
+  // option an older caller still passes must not bring the header back.
+  // `ignored_client_headers` stays unset as well -- it replaces Hasura's
+  // default list rather than extending it, so setting it would pin whatever
+  // the defaults were on the version we looked at.
+  it("declares no headers and no ignore list on any action, whatever it is passed", () => {
     const actions = buildHasuraMetadata(manifest, {
       handlerUrl: "http://resolvers:9900/hasura-action",
       actionSecret: "s3cr3t",
-    }).actions;
+    } as never).actions;
     expect(
-      actions.map((action: any) => ({
-        name: action.name,
-        headers: action.definition.headers,
-        ignored: action.definition.ignored_client_headers,
-      }))
+      actions.map((action: any) => [
+        action.name,
+        "headers" in action.definition,
+        "ignored_client_headers" in action.definition,
+        "headers" in action,
+      ])
     ).toEqual([
-      {
-        name: "accountPnl",
-        headers: [{ name: "x-hasura-envio-resolver-secret", value: "s3cr3t" }],
-        ignored: undefined,
-      },
-      {
-        name: "referralCodeUpdates",
-        headers: [{ name: "x-hasura-envio-resolver-secret", value: "s3cr3t" }],
-        ignored: undefined,
-      },
+      ["accountPnl", false, false, false],
+      ["referralCodeUpdates", false, false, false],
     ]);
   });
 

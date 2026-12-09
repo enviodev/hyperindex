@@ -15,6 +15,11 @@ use anyhow::{Context, Result};
 /// them, this is where a name colliding with a generated one fails the build,
 /// which is the place the user can act on it.
 ///
+/// With `resolvers:` declared it also writes `actions.yaml` at the project
+/// root: the actions file envio-serve reads, which the project commits. Only a
+/// file envio generated is rewritten, or removed once `resolvers:` is gone; a
+/// hand-written one fails codegen and is left as it was.
+///
 /// It has to come back as a `Command` rather than happening here: reading the
 /// declarations means importing the user's TypeScript, and that needs Node.
 pub async fn run_codegen(project_paths: &ParsedProjectPaths) -> Result<Command> {

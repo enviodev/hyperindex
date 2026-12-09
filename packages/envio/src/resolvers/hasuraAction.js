@@ -39,9 +39,6 @@ export function badActionRequest(payload) {
   if (payload.input !== undefined && !isPlainObject(payload.input)) {
     return "`input` must be an object";
   }
-  if (payload.session_variables !== undefined && !isPlainObject(payload.session_variables)) {
-    return "`session_variables` must be an object";
-  }
   return null;
 }
 
@@ -52,15 +49,10 @@ export function badActionRequest(payload) {
  * failure in the logs cannot be tied back to the request that caused it.
  */
 export function toResolveRequest(payload, requestId) {
-  const role = payload.session_variables?.["x-hasura-role"];
   return {
     field: payload.action.name,
     args: payload.input ?? {},
     selection: selectionFromRequestQuery(payload.request_query, payload.action.name),
-    // Hasura roles are arbitrary strings, and the dispatcher's are not. Only
-    // `admin` grants admin, so an unrecognised role is treated as public
-    // rather than rejected -- the same answer an anonymous caller would get.
-    role: role === "admin" ? "admin" : "public",
     requestId,
   };
 }

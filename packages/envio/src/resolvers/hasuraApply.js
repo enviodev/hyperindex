@@ -35,9 +35,9 @@ function normaliseAction(action) {
     // seen as drift and actually applied. Without it the flag would only ever
     // be right on a freshly created action.
     forward_client_headers: definition.forward_client_headers === true,
-    // The value Hasura presents is what the service checks, so a rotated secret
-    // that is not written through leaves Hasura vouching with the old one while
-    // every resolver refuses every request.
+    // Compared although no action declares headers any more: an action an
+    // older release registered still carries its shared-secret header, and
+    // this is what sees that as drift and re-applies the action without it.
     headers: (definition.headers ?? [])
       .map((header) => ({ name: header.name.toLowerCase(), value: header.value ?? null }))
       .sort((a, b) => a.name.localeCompare(b.name)),

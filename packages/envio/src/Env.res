@@ -245,11 +245,6 @@ module Resolvers = {
       }
     }
 
-  // Required on every request to either route. Unset, the service cannot tell
-  // its callers apart from anything else that reaches the socket, and both
-  // routes take the role from the request body -- so anyone can claim `admin`.
-  let actionSecret = () => read("ENVIO_RESOLVERS_ACTION_SECRET")
-
   // Unlocks resolvers declared `private`. Comma-separated so a rotation can
   // present the old and new key at once; a private resolver with none of these
   // configured is unreachable rather than open.

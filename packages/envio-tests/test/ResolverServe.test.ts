@@ -36,7 +36,13 @@ createResolver({
   timeoutMs: 5_000,
   handler: async ({ args, db, selection, ctx }) => {
     const rows = await db.sql.unsafe<{ n: number }>("SELECT 1::int AS n;");
-    seen = { args, selection, role: ctx.role, requestId: ctx.requestId, n: rows[0]!.n };
+    seen = {
+      args,
+      selection,
+      ctxKeys: Object.keys(ctx).sort(),
+      requestId: ctx.requestId,
+      n: rows[0]!.n,
+    };
     return [{ id: "p1", size: 250n }];
   },
 });
@@ -144,7 +150,6 @@ describe("resolver /resolve", () => {
       field: "positions",
       args: { account: "0xaaa", minSize: "100" },
       selection: { id: {}, size: {} },
-      role: "public",
       requestId: "req-1",
     });
     expect({ answer, seen }).toEqual({
@@ -154,7 +159,8 @@ describe("resolver /resolve", () => {
       seen: {
         args: { account: "0xaaa", minSize: 100n },
         selection: { id: {}, size: {} },
-        role: "public",
+        // The caller's role is not part of what a resolver is told.
+        ctxKeys: ["requestId", "traceparent"],
         requestId: "req-1",
         n: 1,
       },
@@ -167,7 +173,6 @@ describe("resolver /resolve", () => {
         field: "syncing",
         args: {},
         selection: {},
-        role: "public",
         requestId: "req-2",
       })
     ).toEqual({
@@ -189,7 +194,6 @@ describe("resolver /resolve", () => {
         field: "boom",
         args: {},
         selection: {},
-        role: "public",
         requestId: "req-3",
       })
     ).toEqual({
@@ -210,7 +214,6 @@ describe("resolver /resolve", () => {
       field: "wrongShape",
       args: {},
       selection: { id: {} },
-      role: "public",
       requestId: "req-4",
     });
     expect({
@@ -220,13 +223,12 @@ describe("resolver /resolve", () => {
     }).toEqual({ status: 200, code: "INVALID_RESULT", mentionsField: true });
   });
 
-  it("refuses an admin resolver asked for as public", async () => {
+  it("refuses a private resolver to a caller without a key", async () => {
     expect(
       await resolve({
         field: "adminOnly",
         args: {},
         selection: {},
-        role: "public",
         requestId: "req-5",
       })
     ).toEqual({
@@ -242,30 +244,90 @@ describe("resolver /resolve", () => {
     });
   });
 
-  // The shared server has no secret configured, so there is nothing that could
-  // tell an admin caller from any other and the claim is not honoured. The
-  // socket is on 0.0.0.0; honouring it would put a resolver deliberately kept
-  // off the public schema within reach of anything that can dial the process.
-  it("does not honour an admin claim when nothing can authenticate it", async () => {
-    expect(
-      await resolve({
+  // An older caller may still send `role`. It is ignored rather than
+  // validated: no value of it is refused, and none of them grants anything.
+  it("ignores a role in the request, whatever its value", async () => {
+    const answers = await Promise.all(
+      [{}, { role: "public" }, { role: "admin" }, { role: "editor" }, { role: 42 }].map((role) =>
+        resolve({
+          field: "maybeRow",
+          args: { found: true },
+          selection: { id: {} },
+          requestId: "req-6",
+          ...role,
+        })
+      )
+    );
+    const answered = { status: 200, body: { data: { id: "p1", size: "250" } } };
+    expect(answers).toEqual([answered, answered, answered, answered, answered]);
+  });
+
+  // The `admin` role and the shared secret that once made it believable are
+  // both gone, on both routes. Presenting either -- the old secret header with
+  // `admin` in Hasura's session variables, or `role: "admin"` on /resolve --
+  // still leaves a private resolver closed to a caller without its key, and an
+  // `actionSecret` option left in a caller's config gates nothing.
+  it("opens a private resolver to its key alone, whatever secret or role is presented", async () => {
+    const keyed = await startResolverServer({
+      logger,
+      resolvers: getRegisteredResolvers(),
+      pool,
+      port: 0,
+      privateKeys: ["key-one"],
+      actionSecret: "s3cr3t",
+    } as never);
+    const post = async (route: string, headers: Record<string, string>, body: unknown) => {
+      const response = await fetch(`http://127.0.0.1:${keyed.port}${route}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    const viaResolve = (headers: Record<string, string>) =>
+      post("/resolve", headers, {
         field: "adminOnly",
         args: {},
         selection: {},
         role: "admin",
-        requestId: "req-6",
-      })
-    ).toEqual({
-      status: 200,
-      body: {
-        errors: [
-          {
-            message: "Resolver 'adminOnly' is private. Present its key in the x-envio-private-key header.",
-            extensions: { code: "FORBIDDEN" },
-          },
-        ],
-      },
-    });
+        requestId: "req-admin",
+      });
+    const viaAction = (headers: Record<string, string>) =>
+      post("/hasura-action", headers, {
+        action: { name: "adminOnly" },
+        input: {},
+        session_variables: { "x-hasura-role": "admin" },
+        request_query: "query { adminOnly }",
+      });
+    const oldSecret = { "x-hasura-envio-resolver-secret": "s3cr3t" };
+    const key = { "x-envio-private-key": "key-one" };
+    const refusal =
+      "Resolver 'adminOnly' is private. Present its key in the x-envio-private-key header.";
+    try {
+      expect({
+        resolveWithSecretNoKey: await viaResolve(oldSecret),
+        actionWithSecretNoKey: await viaAction(oldSecret),
+        resolveWithSecretAndKey: await viaResolve({ ...oldSecret, ...key }),
+        actionWithSecretAndKey: await viaAction({ ...oldSecret, ...key }),
+        resolveWithKeyOnly: await viaResolve(key),
+        actionWithKeyOnly: await viaAction(key),
+      }).toEqual({
+        resolveWithSecretNoKey: {
+          status: 200,
+          body: { errors: [{ message: refusal, extensions: { code: "FORBIDDEN" } }] },
+        },
+        actionWithSecretNoKey: {
+          status: 403,
+          body: { message: refusal, extensions: { code: "FORBIDDEN" } },
+        },
+        resolveWithSecretAndKey: { status: 200, body: { data: "secret" } },
+        actionWithSecretAndKey: { status: 200, body: "secret" },
+        resolveWithKeyOnly: { status: 200, body: { data: "secret" } },
+        actionWithKeyOnly: { status: 200, body: "secret" },
+      });
+    } finally {
+      await keyed.close();
+    }
   });
 
   // The point of `private`: the field is published so Hasura will route to it,
@@ -287,7 +349,6 @@ describe("resolver /resolve", () => {
           field: "adminOnly",
           args: {},
           selection: {},
-          role: "public",
           requestId: "k",
         }),
       });
@@ -311,41 +372,12 @@ describe("resolver /resolve", () => {
     }
   });
 
-  it("answers an admin resolver asked for as admin once a secret is configured", async () => {
-    const guarded = await startResolverServer({ logger,
-      resolvers: getRegisteredResolvers(),
-      pool,
-      port: 0,
-      actionSecret: "s3cr3t",
-    });
-    try {
-      const response = await fetch(`http://127.0.0.1:${guarded.port}/resolve`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-hasura-envio-resolver-secret": "s3cr3t" },
-        body: JSON.stringify({
-          field: "adminOnly",
-          args: {},
-          selection: {},
-          role: "admin",
-          requestId: "req-6b",
-        }),
-      });
-      expect({ status: response.status, body: await response.json() }).toEqual({
-        status: 200,
-        body: { data: "secret" },
-      });
-    } finally {
-      await guarded.close();
-    }
-  });
-
   it("refuses a field it has no resolver for", async () => {
     expect(
       await resolve({
         field: "notDeclared",
         args: {},
         selection: {},
-        role: "public",
         requestId: "req-7",
       })
     ).toEqual({
@@ -367,14 +399,12 @@ describe("resolver /resolve", () => {
         field: "maybeRow",
         args: { found: false },
         selection: { id: {} },
-        role: "public",
         requestId: "req-n1",
       }),
       resolve({
         field: "maybeRow",
         args: { found: true },
         selection: { id: {}, size: {} },
-        role: "public",
         requestId: "req-n2",
       }),
     ]);
@@ -393,14 +423,12 @@ describe("resolver /resolve", () => {
         field: "saturated",
         args: {},
         selection: {},
-        role: "public",
         requestId: "req-s1",
       }),
       resolve({
         field: "slowQuery",
         args: {},
         selection: {},
-        role: "public",
         requestId: "req-s2",
       }),
     ]);
@@ -554,7 +582,6 @@ describe("resolver /resolve", () => {
           field: "boom",
           args: {},
           selection: {},
-          role: "public",
           requestId: "req-dev",
         }),
       });

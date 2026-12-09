@@ -101,7 +101,7 @@ const dispatch = createDispatcher({
 type Answer = { data?: string; errors?: Array<{ message: string; extensions: { code: string } }> };
 
 const resolve = (field: string, args?: unknown): Promise<Answer> =>
-  dispatch({ field, args, selection: {}, role: "public", requestId: "test" });
+  dispatch({ field, args, selection: {}, requestId: "test" });
 
 /** The arguments the handler received, or the error code it never got as far as. */
 const call = async (field: string, args?: unknown) => {
@@ -407,7 +407,7 @@ describe("resolver arguments: a resolver object without args", () => {
       pool: { forResolver: () => ({}) },
       exposeErrors: true,
     });
-    const request = { selection: {}, role: "public", requestId: "test" };
+    const request = { selection: {}, requestId: "test" };
     expect({
       noArgs: await dispatchWithoutArgs({ ...request, field: "nullArgsNoArgsKey" }),
       empty: await dispatchWithoutArgs({ ...request, field: "nullArgsNoArgsKey", args: {} }),

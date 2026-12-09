@@ -13,19 +13,6 @@
 // Hasura's own; anything else a resolver names has to be declared.
 const BUILTIN_SCALARS = new Set(["String", "Int", "Float", "Boolean", "ID"]);
 
-/** The header Hasura presents so the handler can tell it apart from anyone else
- *  who can reach the socket.
- *
- *  `x-hasura-` prefixed on purpose. A private action forwards the caller's
- *  headers, and a forwarded header replaces the action's static one of the same
- *  name rather than merging with it -- so under any other name a caller could
- *  set this and the handler would refuse every request. Hasura takes a client
- *  `x-hasura-*` header as a session variable and strips it before forwarding,
- *  so under this one the caller's copy never arrives as a header at all. It
- *  does arrive in `session_variables`, which is why the secret is only ever
- *  read from the header. */
-export const RESOLVER_SECRET_HEADER = "x-hasura-envio-resolver-secret";
-
 /** Where a caller presents the key that unlocks a `private` resolver. */
 export const PRIVATE_KEY_HEADER = "x-envio-private-key";
 
@@ -36,7 +23,7 @@ export const PRIVATE_KEY_HEADER = "x-envio-private-key";
  * @param publicRole the role a non-admin caller runs as (Hasura's
  *   `unauthorized_role`)
  */
-export function buildHasuraMetadata(manifest, { handlerUrl, publicRole = "public", actionSecret }) {
+export function buildHasuraMetadata(manifest, { handlerUrl, publicRole = "public" }) {
   if (!handlerUrl) {
     throw new Error(
       "buildHasuraMetadata requires a handlerUrl: it is baked into every action, and Hasura has no other way to reach the resolvers."
@@ -102,13 +89,6 @@ export function buildHasuraMetadata(manifest, { handlerUrl, publicRole = "public
       // resolver still considers live -- which the client would see as an
       // unreachable webhook rather than as a timeout.
       timeout: Math.ceil(resolver.timeoutMs / 1000) + 1,
-      // The role reaches the handler inside the request body, so on its own it
-      // is the caller's claim rather than a fact. This header is the only thing
-      // that makes it one: Hasura sends it because the action declares it, and
-      // the value is literal, so Hasura itself needs no configuration.
-      ...(actionSecret
-        ? { headers: [{ name: RESOLVER_SECRET_HEADER, value: actionSecret }] }
-        : {}),
       // A private resolver authenticates its caller here, not at Hasura, so the
       // caller's own headers have to survive the hop. Hasura's own default
       // ignore list is left alone: naming any header here would replace that

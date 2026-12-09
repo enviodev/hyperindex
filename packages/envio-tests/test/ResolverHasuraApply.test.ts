@@ -280,74 +280,73 @@ describe("applying resolver metadata", () => {
     });
   });
 
-  // The upgrade path off the build that named this header without the
-  // `x-hasura-` prefix: under the old name a caller could set it and have the
-  // service refuse them, so an action still carrying it has to read as drift
-  // and be rewritten, or the upgrade lands and leaves the hole open.
-  it("re-applies an action still naming the secret header a caller could set", async () => {
+  // The upgrade path off the releases that had Hasura present a shared secret
+  // on every action, under either name it ever had. The secret is gone, so an
+  // action still carrying it differs from what is declared and is rewritten
+  // without it -- otherwise Hasura keeps sending a credential nothing checks.
+  it("re-applies an action still carrying the old shared-secret header, without it", async () => {
     exported = {
       ...APPLIED_EXPORT,
-      actions: APPLIED_EXPORT.actions.map((action) => ({
+      actions: APPLIED_EXPORT.actions.map((action, index) => ({
         ...action,
         definition: {
           ...action.definition,
-          headers: [{ name: "x-envio-resolver-secret", value: "s3cr3t" }],
+          headers: [
+            {
+              name: index === 0 ? "x-hasura-envio-resolver-secret" : "x-envio-resolver-secret",
+              value: "s3cr3t",
+            },
+          ],
         },
       })),
     };
-    const rotated = buildHasuraMetadata(buildRegisteredManifest().manifest, {
-      handlerUrl: HANDLER,
-      actionSecret: "s3cr3t",
-    });
-    const result = await applyResolverMetadata({
-      endpoint,
-      adminSecret: "testing",
-      metadata: rotated,
-    });
+    const result = await apply();
     expect({
       reasons: result.reasons,
-      headers: bulkSent()[0]!.args.map((a: any) => a.args.definition?.headers),
+      args: bulkSent()[0]!.args,
     }).toEqual({
       reasons: ["action 'marketsAprByPeriod' differs", "action 'secretStats' differs"],
-      headers: [
-        [{ name: "x-hasura-envio-resolver-secret", value: "s3cr3t" }],
-        [{ name: "x-hasura-envio-resolver-secret", value: "s3cr3t" }],
+      args: [
+        {
+          type: "update_action",
+          args: {
+            name: "marketsAprByPeriod",
+            comment: "APR by market",
+            definition: metadata.actions[0].definition,
+          },
+        },
+        {
+          type: "update_action",
+          args: { name: "secretStats", definition: metadata.actions[1].definition },
+        },
       ],
     });
   });
 
-  // Rotating the secret changes only what the service expects; Hasura keeps
-  // presenting the old value until the action is rewritten. Every resolver
-  // answers FORBIDDEN in the meantime, so a reconcile that reads past the
-  // difference reports nothing to do while nothing works.
-  it("re-applies an action still carrying a superseded shared secret", async () => {
-    const rotated = buildHasuraMetadata(buildRegisteredManifest().manifest, {
-      handlerUrl: HANDLER,
-      actionSecret: "new-secret",
-    });
+  // Only the header differs here, so nothing but the header can be what reads
+  // as drift.
+  it("re-applies only the action whose sole difference is the old secret header", async () => {
     exported = {
       ...APPLIED_EXPORT,
-      actions: APPLIED_EXPORT.actions.map((action) => ({
-        ...action,
-        definition: {
-          ...action.definition,
-          headers: [{ name: "x-hasura-envio-resolver-secret", value: "old-secret" }],
+      actions: [
+        APPLIED_EXPORT.actions[0],
+        {
+          ...APPLIED_EXPORT.actions[1],
+          definition: {
+            ...APPLIED_EXPORT.actions[1]!.definition,
+            headers: [{ name: "x-hasura-envio-resolver-secret", value: "s3cr3t" }],
+          },
         },
-      })),
+      ],
     };
-    const result = await applyResolverMetadata({
-      endpoint,
-      adminSecret: "testing",
-      metadata: rotated,
-    });
-    expect({
-      reasons: result.reasons,
-      headers: bulkSent()[0]!.args.map((a: any) => a.args.definition?.headers),
-    }).toEqual({
-      reasons: ["action 'marketsAprByPeriod' differs", "action 'secretStats' differs"],
-      headers: [
-        [{ name: "x-hasura-envio-resolver-secret", value: "new-secret" }],
-        [{ name: "x-hasura-envio-resolver-secret", value: "new-secret" }],
+    const result = await apply();
+    expect({ reasons: result.reasons, args: bulkSent()[0]!.args }).toEqual({
+      reasons: ["action 'secretStats' differs"],
+      args: [
+        {
+          type: "update_action",
+          args: { name: "secretStats", definition: metadata.actions[1].definition },
+        },
       ],
     });
   });

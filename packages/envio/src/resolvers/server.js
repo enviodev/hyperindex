@@ -8,7 +8,7 @@
 
 import { createServer } from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { PRIVATE_KEY_HEADER, RESOLVER_SECRET_HEADER } from "./hasuraMetadata.js";
+import { PRIVATE_KEY_HEADER } from "./hasuraMetadata.js";
 import { createDispatcher } from "./dispatch.js";
 import {
   actionErrorBody,
@@ -53,16 +53,6 @@ function send(response, status, body) {
     "content-length": Buffer.byteLength(payload),
   });
   response.end(payload);
-}
-
-// Constant time, so a wrong guess cannot be narrowed by how long the compare
-// took. Lengths are compared first because timingSafeEqual throws on a mismatch.
-function presentedSecret(request, expected) {
-  const presented = request.headers[RESOLVER_SECRET_HEADER];
-  if (typeof presented !== "string") return false;
-  const a = Buffer.from(presented);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /**
@@ -114,7 +104,6 @@ export async function startResolverServer(options) {
     pool,
     exposeErrors = false,
     checkCompatible,
-    actionSecret,
     privateKeys = [],
   } = options;
   const logger = resolverLogger(options.logger);
@@ -124,22 +113,10 @@ export async function startResolverServer(options) {
   // Otherwise the resolver is simply absent and nothing says why.
   const privateResolvers = (resolvers ?? []).filter((resolver) => resolver?.private === true);
   const named = () => privateResolvers.map((resolver) => `'${resolver.name}'`).join(", ");
-  const plural = privateResolvers.length > 1;
   if (privateKeys.length === 0 && privateResolvers.length > 0) {
     logWarn(
       logger,
       `ENVIO_RESOLVERS_PRIVATE_KEYS is not set, so ${named()} cannot be reached: a private resolver with no key configured refuses every caller rather than serving anyone.`
-    );
-  }
-  // Not a claim that anything is unreachable: with keys configured a private
-  // resolver is reached with one, and this secret is only what makes an
-  // `admin` role believable.
-  if (actionSecret === undefined && privateResolvers.length > 0) {
-    logWarn(
-      logger,
-      `ENVIO_RESOLVERS_ACTION_SECRET is not set, so an 'admin' role in a request is only the caller's own claim and is not believed. ${named()} ${
-        plural ? "are" : "is"
-      } private, so ${plural ? "they" : "it"} can only be reached with a key from ENVIO_RESOLVERS_PRIVATE_KEYS.`
     );
   }
 
@@ -218,31 +195,10 @@ export async function startResolverServer(options) {
       return;
     }
 
-    // Both routes take the caller's role from the request body -- `/resolve` as
-    // a field, `/hasura-action` in `session_variables` -- so on an open socket
-    // either is a way to assert `admin`. The gate belongs in front of both, and
-    // ahead of reading the body at all.
-    //
-    // With no secret configured there is no gate, and then an `admin` claim is
-    // self-certified: honouring it would let anything that can dial this
-    // process past a private resolver's key check. Unauthenticated callers are
-    // therefore public, whatever they say they are -- the resolver refuses them
-    // rather than being left unguarded.
-    if (actionSecret !== undefined && !presentedSecret(request, actionSecret)) {
-      const refusal = "This resolver service requires its shared secret on every request.";
-      send(
-        response,
-        403,
-        isAction ? actionErrorBody(refusal, "FORBIDDEN") : wireError(refusal, "FORBIDDEN")
-      );
-      return;
-    }
-
-    const asCaller = (parsed) =>
-      actionSecret !== undefined || parsed === null || typeof parsed !== "object"
-        ? parsed
-        : { ...parsed, role: "public" };
-
+    // No shared secret and no role: every caller is treated alike. What
+    // reaches this socket is decided in front of it (on Envio Cloud, the
+    // resolvers' ingress policy), and a private resolver still refuses anyone
+    // who cannot present its key.
     readBody(request, MAX_REQUEST_BYTES)
       .then(async (raw) => {
         let parsed;
@@ -267,7 +223,7 @@ export async function startResolverServer(options) {
             );
             return;
           }
-          const answer = await dispatch(asCaller(toResolveRequest(parsed, randomUUID())), {
+          const answer = await dispatch(toResolveRequest(parsed, randomUUID()), {
             privateKeyOk: presentedPrivateKey(request, privateKeys),
           });
           const { status, body } = toActionResponse(answer);
@@ -275,7 +231,7 @@ export async function startResolverServer(options) {
           return;
         }
 
-        const answer = await dispatch(asCaller(parsed), {
+        const answer = await dispatch(parsed, {
           privateKeyOk: presentedPrivateKey(request, privateKeys),
         });
         // A malformed request is the caller's error and says so in the status;

@@ -91,7 +91,8 @@ pub struct ResolversArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum ResolversSubcommand {
-    ///Write `.envio/resolvers.json` and `.envio/resolvers.graphql`, then exit
+    ///Write `.envio/resolvers.json`, `.envio/resolvers.graphql` and, when the project declares
+    ///resolvers, `actions.yaml` (envio-serve's actions file), then exit
     Manifest,
     ///Print the Hasura metadata these resolvers become, then exit. Needs
     ///ENVIO_RESOLVERS_PUBLIC_URL, which is baked into every action.

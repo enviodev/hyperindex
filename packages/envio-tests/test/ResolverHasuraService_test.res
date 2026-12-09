@@ -22,6 +22,18 @@ type getArgs = {method: string}
 
 let getStatus = async url => (await fetchGet(url, {method: "GET"}))->status
 
+type postArgs = {method: string, headers: dict<string>, body: string}
+@val external fetchPost: (string, postArgs) => promise<response> = "fetch"
+@send external json: response => promise<JSON.t> = "json"
+
+let postJson = async (url, body) => {
+  let response = await fetchPost(
+    url,
+    {method: "POST", headers: dict{"content-type": "application/json"}, body},
+  )
+  await response->json
+}
+
 type server
 type req
 type res
@@ -144,6 +156,7 @@ let clearHasuraEnv = () => {
     "HASURA_GRAPHQL_ADMIN_SECRET",
     "ENVIO_RESOLVERS_PUBLIC_URL",
     "ENVIO_RESOLVERS_METADATA_INTERVAL_MS",
+    "ENVIO_RESOLVERS_ACTION_SECRET",
   ]->Array.forEach(key => processEnv->Dict.set(key, ""))
 }
 
@@ -157,9 +170,17 @@ describe("envio resolvers, as Hasura's handler", () => {
     processEnv->Dict.set("HASURA_GRAPHQL_ADMIN_SECRET", "testing")
     processEnv->Dict.set("ENVIO_RESOLVERS_PUBLIC_URL", publicUrl)
     processEnv->Dict.set("ENVIO_RESOLVERS_METADATA_INTERVAL_MS", "40")
+    // Left over from a release that had Hasura present a shared secret. It is
+    // no longer read: the action carries no header for it, and a caller that
+    // never heard of it is answered.
+    processEnv->Dict.set("ENVIO_RESOLVERS_ACTION_SECRET", "s3cr3t")
 
     let running = await ResolverProcess.serve(~config, ~projectRoot, ~envioInfo, ~port=0, ~logger)
     let appliedOnStartup = callsOfType("bulk")
+    let answeredWithoutSecret = await postJson(
+      `http://127.0.0.1:${running.server.port->Int.toString}/resolve`,
+      `{"field":"ping","args":{},"selection":{},"requestId":"r"}`,
+    )
 
     // The re-assert is a read that finds nothing to do, not a rewrite: the
     // fake reports the metadata as still empty, so it applies again.
@@ -191,6 +212,7 @@ describe("envio resolvers, as Hasura's handler", () => {
     t.expect((
       appliedOnStartup->Array.length,
       appliedOnStartup->Array.get(0),
+      answeredWithoutSecret,
       exportsWhileRunning > exportsAfterStartup,
       exportsAfterShutdown === exportsAtShutdown,
     )).toEqual((
@@ -220,6 +242,7 @@ describe("envio resolvers, as Hasura's handler", () => {
           ],
         }`),
       ),
+      %raw(`{ data: "pong" }`),
       true,
       true,
     ))

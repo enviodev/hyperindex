@@ -63,7 +63,7 @@ const ask = async (field: string) => {
   const response = await fetch(`http://127.0.0.1:${server.port}/resolve`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ field, args: {}, selection: {}, role: "public", requestId: "r" }),
+    body: JSON.stringify({ field, args: {}, selection: {}, requestId: "r" }),
   });
   return { status: response.status, body: await response.json() };
 };

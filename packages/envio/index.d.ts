@@ -2476,9 +2476,6 @@ export type ResolverSelection = { readonly [field: string]: ResolverSelection };
 
 /** Request metadata, forwarded by envio-serve. */
 export type ResolverContext = {
-  /** The role the operation was executed under. `admin: true` resolvers are
-   *  only reachable as `"admin"`. */
-  readonly role: "public" | "admin";
   /** Correlates this field's work with the operation it belongs to. */
   readonly requestId: string;
   /** W3C trace context of the incoming request, when the caller sent one. */

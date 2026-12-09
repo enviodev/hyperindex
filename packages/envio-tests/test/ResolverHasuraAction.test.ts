@@ -41,7 +41,7 @@ const resolvers = [
       seen = {
         args,
         selection,
-        role: ctx.role,
+        ctxKeys: Object.keys(ctx).sort(),
         requestIdIsString: typeof ctx.requestId === "string" && ctx.requestId.length > 0,
         n: rows[0]!.n,
       };
@@ -146,7 +146,8 @@ describe("resolver /hasura-action", () => {
       seen: {
         args: { account: "0xaaa", minSize: 100n },
         selection: { id: {}, size: {} },
-        role: "public",
+        // The caller's role is not part of what a resolver is told.
+        ctxKeys: ["requestId", "traceparent"],
         // Hasura sends no request id, so the service mints one -- without it a
         // failure in the logs cannot be tied to the request that caused it.
         requestIdIsString: true,
@@ -183,26 +184,21 @@ describe("resolver /hasura-action", () => {
     });
   });
 
-  it("refuses an admin resolver for a non-admin role, and answers it for admin", async () => {
-    // Hasura's action permissions keep this off the public schema; the check
-    // here refuses it again for a caller who reached the socket some other way
-    // and claimed the role. This server has no secret configured, so the role
-    // in the body is the caller's own word and neither claim is believed --
-    // `admin` gets the same refusal as `public` rather than the resolver.
-    const [refusedAsPublic, refusedAsAdmin] = await Promise.all([
-      action({
-        action: { name: "adminOnly" },
-        input: {},
-        session_variables: { "x-hasura-role": "public" },
-        request_query: "query { adminOnly }",
-      }),
-      action({
-        action: { name: "adminOnly" },
-        input: {},
-        session_variables: { "x-hasura-role": "admin" },
-        request_query: "query { adminOnly }",
-      }),
-    ]);
+  // Hasura's session variables say which role the operation ran as, but the
+  // role grants nothing here: a private resolver answers only a caller holding
+  // its key, and this server has none configured, so every claim -- `admin`
+  // included -- gets the same refusal.
+  it("refuses a private resolver without a key, whatever role the session claims", async () => {
+    const answers = await Promise.all(
+      [undefined, "public", "admin", "editor"].map((role) =>
+        action({
+          action: { name: "adminOnly" },
+          input: {},
+          ...(role === undefined ? {} : { session_variables: { "x-hasura-role": role } }),
+          request_query: "query { adminOnly }",
+        })
+      )
+    );
     const forbidden = {
       status: 403,
       body: {
@@ -210,55 +206,25 @@ describe("resolver /hasura-action", () => {
         extensions: { code: "FORBIDDEN" },
       },
     };
-    expect([refusedAsPublic, refusedAsAdmin]).toEqual([forbidden, forbidden]);
+    expect(answers).toEqual([forbidden, forbidden, forbidden, forbidden]);
   });
 
-  // And the claim is believed once something can vouch for it, which is what
-  // makes an admin resolver reachable through Hasura at all.
-  it("answers an admin resolver for Hasura once a secret is configured", async () => {
-    const guarded = await startResolverServer({ logger,
-      resolvers,
-      pool,
-      port: 0,
-      actionSecret: "s3cr3t",
-    });
-    try {
-      const response = await fetch(`http://127.0.0.1:${guarded.port}/hasura-action`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-hasura-envio-resolver-secret": "s3cr3t" },
-        body: JSON.stringify({
-          action: { name: "adminOnly" },
-          input: {},
-          session_variables: { "x-hasura-role": "admin" },
-          request_query: "query { adminOnly }",
-        }),
-      });
-      expect({ status: response.status, body: await response.json() }).toEqual({
-        status: 200,
-        body: "secret",
-      });
-    } finally {
-      await guarded.close();
-    }
-  });
-
-  it("treats a missing or unrecognised role as public", async () => {
-    // Hasura roles are arbitrary strings; anything that is not `admin` gets the
-    // public treatment rather than being rejected outright.
-    const [absent, unknown] = await Promise.all([
-      action({
-        action: { name: "adminOnly" },
-        input: {},
-        request_query: "query { adminOnly }",
-      }),
-      action({
-        action: { name: "adminOnly" },
-        input: {},
-        session_variables: { "x-hasura-role": "editor" },
-        request_query: "query { adminOnly }",
-      }),
-    ]);
-    expect([absent.status, unknown.status]).toEqual([403, 403]);
+  // Nothing reads the session variables any more, so their shape cannot make
+  // a request malformed.
+  it("answers whatever shape the session variables arrive in", async () => {
+    const answers = await Promise.all(
+      [{ "x-hasura-role": "public" }, "not an object", null, ["x-hasura-role"]].map(
+        (session_variables) =>
+          action({
+            action: { name: "maybeRow" },
+            input: { found: false },
+            session_variables,
+            request_query: "query { maybeRow(found: false) { id } }",
+          })
+      )
+    );
+    const answered = { status: 200, body: null };
+    expect(answers).toEqual([answered, answered, answered, answered]);
   });
 
   it("carries a resolver's own code through, at a status Hasura reads as an error", async () => {
@@ -452,59 +418,6 @@ describe("resolver /hasura-action", () => {
     }).toEqual({ status: 400, code: "BAD_USER_INPUT" });
   });
 
-  it("refuses a caller that cannot present the shared secret", async () => {
-    // The role arrives in the request body, so it is the caller's claim, not a
-    // fact. With a secret configured, only something Hasura sent can be
-    // believed -- and an unauthenticated caller can no longer assert `admin`.
-    const guarded = await startResolverServer({ logger,
-      resolvers,
-      pool,
-      port: 0,
-      actionSecret: "s3cr3t",
-      onError: () => {},
-    });
-    const call = (headers: Record<string, string>) =>
-      fetch(`http://127.0.0.1:${guarded.port}/hasura-action`, {
-        method: "POST",
-        headers: { "content-type": "application/json", ...headers },
-        body: JSON.stringify({
-          action: { name: "adminOnly" },
-          input: {},
-          session_variables: { "x-hasura-role": "admin" },
-          request_query: "{ adminOnly }",
-        }),
-      });
-    try {
-      const [missing, wrong, right] = await Promise.all([
-        call({}),
-        call({ "x-hasura-envio-resolver-secret": "guess" }),
-        call({ "x-hasura-envio-resolver-secret": "s3cr3t" }),
-      ]);
-      // `/resolve` takes the role as a plain body field, so it is the same
-      // bypass through a different door and has to be shut with it.
-      const serveRoute = await fetch(`http://127.0.0.1:${guarded.port}/resolve`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          field: "adminOnly",
-          args: {},
-          selection: {},
-          role: "admin",
-          requestId: "req-unauthenticated",
-        }),
-      });
-      expect([
-        missing.status,
-        wrong.status,
-        right.status,
-        await right.json(),
-        serveRoute.status,
-      ]).toEqual([403, 403, 200, "secret", 403]);
-    } finally {
-      await guarded.close();
-    }
-  });
-
   it("leaves /resolve answering serve's contract", async () => {
     // serve is dormant, not dead: the two routes share a dispatcher and the
     // envio-serve wire shape must not move underneath it.
@@ -515,7 +428,6 @@ describe("resolver /hasura-action", () => {
         field: "maybeRow",
         args: { found: true },
         selection: { id: {}, size: {} },
-        role: "public",
         requestId: "req-serve",
       }),
     });

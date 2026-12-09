@@ -252,7 +252,9 @@ createResolver({
   description: "Whether chain 1337 has caught up",
   timeoutMs: 5_000,
   handler: async ({ db, selection, ctx }) => {
-    expectType<TypeEqual<typeof ctx.role, "public" | "admin">>(true);
+    expectType<TypeEqual<typeof ctx, import("envio").ResolverContext>>(true);
+    // @ts-expect-error - a resolver is not told the caller's role
+    ctx.role;
     expectType<TypeEqual<typeof ctx.requestId, string>>(true);
     expectType<TypeEqual<typeof selection, import("envio").ResolverSelection>>(true);
 

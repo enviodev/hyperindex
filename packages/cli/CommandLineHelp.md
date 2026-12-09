@@ -495,7 +495,7 @@ Run the custom GraphQL resolvers declared by `resolvers:` in config.yaml. With n
 
 ###### **Subcommands:**
 
-* `manifest` — Write `.envio/resolvers.json` and `.envio/resolvers.graphql`, then exit
+* `manifest` — Write `.envio/resolvers.json`, `.envio/resolvers.graphql` and, when the project declares resolvers, `actions.yaml` (envio-serve's actions file), then exit
 * `metadata` — Print the Hasura metadata these resolvers become, then exit. Needs ENVIO_RESOLVERS_PUBLIC_URL, which is baked into every action
 * `migrate` — Update a running indexer's Hasura metadata to match these resolvers, then exit. Does not start a server and does not touch the database
 * `serve` — Answer Hasura's actions over HTTP until stopped (the default)
@@ -504,7 +504,7 @@ Run the custom GraphQL resolvers declared by `resolvers:` in config.yaml. With n
 
 ## `envio resolvers manifest`
 
-Write `.envio/resolvers.json` and `.envio/resolvers.graphql`, then exit
+Write `.envio/resolvers.json`, `.envio/resolvers.graphql` and, when the project declares resolvers, `actions.yaml` (envio-serve's actions file), then exit
 
 **Usage:** `envio resolvers manifest`
 

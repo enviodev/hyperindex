@@ -1,9 +1,9 @@
 // Turns one `/resolve` request into one response body.
 //
 // The wire contract is envio-serve's, which already implements and tests it:
-// a request names a field, its already-coerced arguments, the selection the
-// caller asked for, and the role the operation runs under; the answer is
-// `{ data }` or `{ errors }`, and `errors` wins when both could apply.
+// a request names a field, its already-coerced arguments and the selection the
+// caller asked for; the answer is `{ data }` or `{ errors }`, and `errors` wins
+// when both could apply. A `role` an older caller still sends is ignored.
 //
 // Two things happen here that look like validation but are not optional.
 // Arguments are parsed through their declared schemas, because that is what
@@ -193,9 +193,6 @@ export function badRequest(request) {
   if (request.selection !== undefined && !isPlainObject(request.selection)) {
     return "`selection` must be an object";
   }
-  if (request.role !== "public" && request.role !== "admin") {
-    return '`role` must be "public" or "admin"';
-  }
   if (typeof request.requestId !== "string") {
     return "`requestId` must be a string";
   }
@@ -291,7 +288,7 @@ export function createDispatcher({ resolvers, pool, exposeErrors = false, onErro
       return errorBody(`Malformed resolve request: ${invalid}`, "BAD_REQUEST");
     }
 
-    const { field, role } = request;
+    const { field } = request;
     const resolver = byName.get(field);
     if (resolver === undefined) {
       return errorBody(
@@ -299,11 +296,9 @@ export function createDispatcher({ resolvers, pool, exposeErrors = false, onErro
         "RESOLVER_NOT_FOUND"
       );
     }
-    // A private resolver is on the public schema so Hasura will route to it,
-    // which makes this check the only thing standing in front of it. An admin
-    // caller still passes: reaching here as `admin` means the shared secret was
-    // presented, which an unauthenticated caller cannot do.
-    if (resolver.private && !privateKeyOk && role !== "admin") {
+    // A private resolver is on the public schema so serve and Hasura will route
+    // to it, which makes this check the only thing standing in front of it.
+    if (resolver.private && !privateKeyOk) {
       return errorBody(
         `Resolver '${field}' is private. Present its key in the ${PRIVATE_KEY_HEADER} header.`,
         "FORBIDDEN"
@@ -350,7 +345,6 @@ export function createDispatcher({ resolvers, pool, exposeErrors = false, onErro
         db: pool.forResolver({ name: field, timeoutMs: resolver.timeoutMs }),
         selection: request.selection ?? {},
         ctx: {
-          role,
           requestId: request.requestId,
           traceparent: request.traceparent,
         },

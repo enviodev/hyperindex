@@ -10,6 +10,7 @@ let logger = Logger.makeInMemory()
 @module("node:fs") external mkdirSync: (string, {..}) => unit = "mkdirSync"
 @module("node:fs") external writeFileSync: (string, string) => unit = "writeFileSync"
 @module("node:fs") external readFileSync: (string, string) => string = "readFileSync"
+@module("node:fs") external rmSync: (string, {..}) => unit = "rmSync"
 @module("node:path") @variadic external pathJoin: array<string> => string = "join"
 @module("node:url") external fileURLToPath: string => string = "fileURLToPath"
 @module("node:path") external pathDirname: string => string = "dirname"
@@ -57,6 +58,9 @@ type Position {
 `
 
 let config = InternalTestIndexer.fromUserApi(~schema, ~configYaml).config
+
+// `writeManifest` also writes the actions file serve reads.
+afterAll(() => rmSync(pathJoin([projectRoot, "actions.yaml"]), {"force": true}))
 
 beforeAll(() => {
   mkdirSync(pathJoin([projectRoot, "src", "resolvers", "nested"]), {"recursive": true})
