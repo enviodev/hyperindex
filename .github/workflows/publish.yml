@@ -66,6 +66,10 @@ jobs:
     runs-on: ubuntu-latest
     needs: [prepare, build-platforms]
     strategy:
+      # One package's failure must not cancel the others mid-publish: a
+      # cancelled job may already have published, which only a skip on rerun
+      # (below) can recover from.
+      fail-fast: false
       matrix:
         pkg: [envio-linux-x64, envio-linux-x64-musl, envio-linux-arm64, envio-darwin-x64, envio-darwin-arm64]
     steps:
@@ -97,7 +101,14 @@ jobs:
             pkg.version = process.env.VERSION;
             fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
           "
-          echo "Publishing $(node -p "require('./package.json').name")@${VERSION}"
+          NAME=$(node -p "require('./package.json').name")
+          # Idempotent: a rerun (or a re-pushed tag) skips a version npm already
+          # holds instead of failing on it.
+          if [ "$(npm view "${NAME}@${VERSION}" version 2>/dev/null)" = "${VERSION}" ]; then
+            echo "${NAME}@${VERSION} is already published; skipping"
+            exit 0
+          fi
+          echo "Publishing ${NAME}@${VERSION}"
           # A dev build (e.g. a resolvers release) must never become the
           # platform packages' `latest`: it takes the envio package's tag.
           # Mainline versions keep publishing the platform packages as latest.
@@ -141,5 +152,9 @@ jobs:
             }
             fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
           "
+          if [ "$(npm view "envio@${VERSION}" version 2>/dev/null)" = "${VERSION}" ]; then
+            echo "envio@${VERSION} is already published; skipping"
+            exit 0
+          fi
           echo "Publishing envio@${VERSION} with tag ${NPM_TAG}"
           npm publish --access public --tag "$NPM_TAG"
