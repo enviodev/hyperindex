@@ -122,7 +122,7 @@ export const isRealTimeAt = (lines: string[], index: number) => {
 // The opening lines of the blocks around `index`, innermost first, read from
 // code with its comments blanked. A header over several lines, such as a
 // `while (` whose condition wraps, is given by its first line.
-export const enclosingHeaders = (code: string[], index: number) => {
+const enclosingHeaders =(code: string[], index: number) => {
   const headers: string[] = [];
   let indent = indentOf(code[index]);
   for (let at = index - 1; at >= 0 && indent > 0; at--) {

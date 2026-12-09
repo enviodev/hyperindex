@@ -59,7 +59,6 @@ describe("Index logs", () => {
         },
       ])
       await indexer.waitUntilReady()
-      await indexer.waitUntilIdle()
       // The settle also waits for what the addon's threads still hand to the
       // logger: index events among them.
       await indexer.advanceTime(0)
