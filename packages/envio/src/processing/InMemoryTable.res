@@ -24,7 +24,10 @@ module Entity = {
   type t = {
     // Keys every id dict and Set below; see Table.table.
     entityIdToKey: EntityId.t => string,
-    latestEntityChangeById: dict<Change.t<Internal.entity>>,
+    // A Map, not a dict: the table takes a fresh id per write and drops most
+    // of them after each commit, which keeps an object in dictionary mode,
+    // where inserting, `for in` and `delete` cost several times a Map's.
+    latestEntityChangeById: Utils.Map.t<string, Change.t<Internal.entity>>,
     // Recorded changes (new latest ids + prevEntityChanges pushes), tracked
     // manually so InMemoryStore can gauge size without scanning every dict.
     mutable changesCount: float,
@@ -63,7 +66,7 @@ module Entity = {
 
   let make = (~entityIdToKey): t => {
     entityIdToKey,
-    latestEntityChangeById: Dict.make(),
+    latestEntityChangeById: Utils.Map.make(),
     changesCount: 0.,
     dirtyIds: Utils.Set.make(),
     prevEntityChanges: [],
@@ -102,7 +105,7 @@ module Entity = {
     // later write; the rest leave the set whether or not they're emitted.
     let keptDirty = Utils.Set.make()
     self.dirtyIds->Utils.Set.forEach(id =>
-      switch self.latestEntityChangeById->Utils.Dict.dangerouslyGetNonOption(id) {
+      switch self.latestEntityChangeById->Utils.Map.get(id) {
       | Some(change) =>
         let checkpointId = change->Change.getCheckpointId
         if checkpointId > upToCheckpointId {
@@ -123,7 +126,7 @@ module Entity = {
   // from a db read are spared so the cheaper-to-re-derive writes are dropped first.
   let dropCommittedChanges = (self: t, ~committedCheckpointId, ~keepLoadedFromDb) => {
     let keysToDelete = []
-    self.latestEntityChangeById->Utils.Dict.forEachWithKey((change, key) => {
+    self.latestEntityChangeById->Utils.Map.forEach((change, key) => {
       let checkpointId = change->Change.getCheckpointId
       if (
         !(checkpointId > committedCheckpointId) &&
@@ -132,7 +135,7 @@ module Entity = {
         keysToDelete->Array.push(key)
       }
     })
-    keysToDelete->Array.forEach(key => self.latestEntityChangeById->Utils.Dict.deleteInPlace(key))
+    keysToDelete->Array.forEach(key => self.latestEntityChangeById->Utils.Map.delete(key)->ignore)
     self.changesCount = self.changesCount -. keysToDelete->Array.length->Int.toFloat
     self.indexesByEntityId = Dict.make()
     self.indexesByKey = Dict.make()
@@ -184,7 +187,7 @@ module Entity = {
 
   let set = (inMemTable: t, ~committedCheckpointId, change: Change.t<Internal.entity>) => {
     let entityKey = inMemTable.entityIdToKey(change->Change.getEntityId)
-    switch inMemTable.latestEntityChangeById->Utils.Dict.dangerouslyGetNonOption(entityKey) {
+    switch inMemTable.latestEntityChangeById->Utils.Map.get(entityKey) {
     | Some(prev) =>
       let prevCheckpointId = prev->Change.getCheckpointId
       if (
@@ -201,7 +204,7 @@ module Entity = {
     | Set({entity}) => inMemTable->updateIndexes(~entityId=entityKey, ~entity)
     | Delete(_) => inMemTable->deleteEntityFromIndexes(~entityId=entityKey)
     }
-    inMemTable.latestEntityChangeById->Dict.set(entityKey, change)
+    inMemTable.latestEntityChangeById->Utils.Map.set(entityKey, change)->ignore
     if change->Change.getCheckpointId > committedCheckpointId {
       inMemTable.dirtyIds->Utils.Set.add(entityKey)->ignore
     }
@@ -215,11 +218,7 @@ module Entity = {
     ~entityId: EntityId.t,
     ~entity: option<Internal.entity>,
   ) =>
-    if (
-      inMemTable.latestEntityChangeById
-      ->Utils.Dict.dangerouslyGetNonOption(inMemTable.entityIdToKey(entityId))
-      ->Option.isNone
-    ) {
+    if !(inMemTable.latestEntityChangeById->Utils.Map.has(inMemTable.entityIdToKey(entityId))) {
       let change: Change.t<Internal.entity> = switch entity {
       | Some(entity) => Set({entityId, entity, checkpointId: Internal.loadedFromDbCheckpointId})
       | None => Delete({entityId, checkpointId: Internal.loadedFromDbCheckpointId})
@@ -240,7 +239,8 @@ module Entity = {
   let getUnsafe = (inMemTable: t) =>
     (key: string) =>
       inMemTable.latestEntityChangeById
-      ->Dict.getUnsafe(key)
+      ->Utils.Map.get(key)
+      ->Option.getUnsafe
       ->mapChangeToEntity
 
   let hasIndex = (inMemTable: t) =>
@@ -256,7 +256,7 @@ module Entity = {
         ids
         ->Utils.Set.toArray
         ->Array.filterMap(entityId =>
-          switch inMemTable.latestEntityChangeById->Utils.Dict.dangerouslyGetNonOption(entityId) {
+          switch inMemTable.latestEntityChangeById->Utils.Map.get(entityId) {
           | Some(change) => change->mapChangeToEntity
           | None => None
           }
@@ -309,7 +309,7 @@ module Entity = {
       | None => inMemTable.scanIndexes->Array.push(index)->ignore
       }
 
-      inMemTable.latestEntityChangeById->Utils.Dict.forEach(change => {
+      inMemTable.latestEntityChangeById->Utils.Map.forEach((change, _) => {
         switch change->mapChangeToEntity {
         | Some(entity) =>
           if index.matcher(entity) {
