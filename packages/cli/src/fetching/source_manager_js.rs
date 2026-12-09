@@ -44,7 +44,6 @@ pub struct SourceTiming {
     pub reduced_polling_interval: Option<u32>,
     pub recovery_timeout: Option<f64>,
     pub height_retry_initial_millis: Option<u32>,
-    pub height_retry_backoff_multiplicative: Option<u32>,
     pub height_retry_max_millis: Option<u32>,
     pub height_poll_timeout: Option<u32>,
 }
@@ -77,10 +76,6 @@ pub(crate) fn timing(timing: Option<SourceTiming>) -> Timing {
             initial_millis: millis(
                 timing.height_retry_initial_millis,
                 default.height_retry.initial_millis,
-            ),
-            backoff_multiplicative: millis(
-                timing.height_retry_backoff_multiplicative,
-                default.height_retry.backoff_multiplicative,
             ),
             max_millis: millis(
                 timing.height_retry_max_millis,

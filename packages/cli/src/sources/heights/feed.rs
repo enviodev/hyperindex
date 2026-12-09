@@ -57,12 +57,14 @@ pub(crate) trait HeightSource: Send + Sync + 'static {
 /// Keeps a stream open until dropped.
 pub(crate) type StreamHandle = Box<dyn Send + Sync>;
 
+const RETRY_BACKOFF_MULTIPLICATIVE: u64 = 2;
+
 /// The wait a failing poll earns: the first retry waits `initial_millis`, the
-/// n-th `initial_millis * n * backoff_multiplicative`, never past `max_millis`.
+/// n-th `initial_millis * n * RETRY_BACKOFF_MULTIPLICATIVE`, never past
+/// `max_millis`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RetrySchedule {
     pub initial_millis: u64,
-    pub backoff_multiplicative: u64,
     pub max_millis: u64,
 }
 
@@ -71,7 +73,7 @@ impl RetrySchedule {
         let backoff = if retry == 0 {
             1
         } else {
-            retry.saturating_mul(self.backoff_multiplicative)
+            retry.saturating_mul(RETRY_BACKOFF_MULTIPLICATIVE)
         };
         self.initial_millis
             .saturating_mul(backoff)
@@ -1117,7 +1119,6 @@ mod tests {
             FeedOptions {
                 retry: RetrySchedule {
                     initial_millis: 1_000,
-                    backoff_multiplicative: 2,
                     max_millis: 60_000,
                 },
                 poll_timeout_millis: 60_000,
@@ -1204,7 +1205,6 @@ mod tests {
             FeedOptions {
                 retry: RetrySchedule {
                     initial_millis: 1_000,
-                    backoff_multiplicative: 2,
                     max_millis: 60_000,
                 },
                 poll_timeout_millis: 60_000,
@@ -1236,7 +1236,6 @@ mod tests {
             FeedOptions {
                 retry: RetrySchedule {
                     initial_millis: 1_000,
-                    backoff_multiplicative: 2,
                     max_millis: 60_000,
                 },
                 poll_timeout_millis: 60_000,

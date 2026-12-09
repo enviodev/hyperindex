@@ -103,7 +103,6 @@ impl Default for Timing {
             recovery_timeout: 60_000.0,
             height_retry: RetrySchedule {
                 initial_millis: 1_000,
-                backoff_multiplicative: 2,
                 max_millis: 60_000,
             },
             height_poll_timeout: 60_000,
