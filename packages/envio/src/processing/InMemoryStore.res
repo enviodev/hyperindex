@@ -12,7 +12,7 @@ let getInMemTable = (
 ): InMemoryTable.Entity.t =>
   switch scope {
   | CrossChain => state->IndexerState.entities
-  | Chain(chainId) => state->IndexerState.getChainState(~chainId)->ChainState.entities
+  | Chain(chainId) => (state->IndexerState.getChainState(~chainId)).entities
   }->EntityTables.get(~entityName=entityConfig.name)
 
 // The scope a given entity's rows live in when reached from a handler running
@@ -125,9 +125,15 @@ let prepareRollbackDiff = async (
   ~floors: RollbackFloors.t,
   ~progressedChains,
   ~rolledBackAddresses,
+  ~committedProgress,
 ) => {
   let diffFrontier =
-    state->IndexerState.beginRollbackDiff(~floors, ~progressedChains, ~rolledBackAddresses)
+    state->IndexerState.beginRollbackDiff(
+      ~floors,
+      ~progressedChains,
+      ~rolledBackAddresses,
+      ~committedProgress,
+    )
   let storage = state->IndexerState.storage
   let sequence = (state->IndexerState.config).checkpointSequence
   let diffCheckpointId = scope =>
@@ -177,53 +183,8 @@ let prepareRollbackDiff = async (
   ->Promise.all
 
   {
+    "diffFrontier": diffFrontier,
     "deletedEntities": deletedEntities,
     "setEntities": setEntities,
   }
-}
-
-// Stages the addresses registered by this batch's events for the write. They're
-// drained from each chain's address store rather than carried on the items that
-// registered them: the store is where they already live, and it knows which
-// ones the database hasn't seen yet.
-let setBatchDcs = (state: IndexerState.t, ~batch: Batch.t) => {
-  batch.progressedChainsById->Utils.Dict.forEach(progressedChain => {
-    let chainId = progressedChain.chainId
-    let chainState = state->IndexerState.getChainState(~chainId)
-
-    // Most batches register nothing, so the checkpoints are only collected for a
-    // chain that has something waiting.
-    if chainState->ChainState.hasAddressesToWrite {
-      // The store pairs each drained registration with a checkpoint of its own
-      // chain, so only this chain's checkpoints go in — and the index it returns
-      // points back into these two parallel arrays.
-      let checkpointIds = []
-      let checkpointBlockNumbers = []
-      for idx in 0 to batch.checkpointIds->Array.length - 1 {
-        if batch.checkpointChainIds->Array.getUnsafe(idx) === chainId {
-          checkpointIds->Array.push(batch.checkpointIds->Array.getUnsafe(idx))
-          checkpointBlockNumbers->Array.push(batch.checkpointBlockNumbers->Array.getUnsafe(idx))
-        }
-      }
-
-      batch.registeredAddresses
-      ->Array.pushMany(
-        chainState
-        ->ChainState.drainAddressesForWrite(
-          ~toBlockInclusive=progressedChain.progressBlockNumber,
-          ~checkpointBlockNumbers,
-        )
-        ->Array.map((dc): AddressRows.staged => {
-          row: {
-            chainId,
-            address: dc.address,
-            contractId: dc.contractId,
-            registrationBlock: dc.registrationBlock,
-          },
-          checkpointId: checkpointIds->Array.getUnsafe(dc.checkpointIdx),
-        }),
-      )
-      ->ignore
-    }
-  })
 }

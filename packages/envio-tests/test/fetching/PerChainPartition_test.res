@@ -209,7 +209,8 @@ describe("A chain-scoped load", () => {
     async (~t, ~indexer, ~source) => {
       source(1).resolveGetHeightOrThrow(300)
       source(137).resolveGetHeightOrThrow(300)
-      await Utils.delay(0)
+      await source(1).expectNewHeightCalls(1)
+      await source(137).expectNewHeightCalls(1)
       await indexer.stop()
 
       let pgSchema = indexer.pgSchema

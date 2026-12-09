@@ -1052,6 +1052,7 @@ chains:
         ),
         ~progressedChains=[],
         ~rolledBackAddresses=[],
+        ~committedProgress=[],
       )
 
     // The window hasn't elapsed, so the budget must still be spent: the next

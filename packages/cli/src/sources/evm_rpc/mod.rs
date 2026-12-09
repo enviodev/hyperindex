@@ -11,6 +11,8 @@ mod head_checks;
 mod inflight;
 mod interval;
 mod logs;
+#[cfg(test)]
+mod source_tests;
 mod transactions;
 
 use crate::address_store::AddressSet;

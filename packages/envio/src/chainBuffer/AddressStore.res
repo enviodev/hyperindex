@@ -9,31 +9,11 @@ type registration = {
   registrationBlock: int,
 }
 
-type verdict =
-  // False when nothing on this chain is fetched by address for the contract.
-  // The address is still stored and persisted.
-  | Added({fetchable: bool})
-  // Already registered for the contract from this block or an earlier one.
-  | Duplicate
-  | Invalid
-
-type rawVerdict = {
-  kind: string,
-  fetchable: bool,
-}
-
 type rejectedRow = {
   address: Address.t,
   contractName: string,
   effectiveStartBlock: int,
   existingEffectiveStartBlock: int,
-}
-
-type drainedAddress = {
-  address: NodeJs.Buffer.t,
-  contractId: int,
-  registrationBlock: int,
-  checkpointIdx: int,
 }
 
 type makeSetOptions = {
@@ -97,13 +77,6 @@ let contractsOf = (
   })
 }
 
-@send external nextId: t => int = "nextId"
-
-@send external emptySet: t => AddressSet.t = "emptySet"
-
-@send
-external registerBatchRaw: (t, array<registration>) => array<rawVerdict> = "registerBatch"
-
 @send
 external seedRowsRaw: (
   t,
@@ -118,15 +91,7 @@ let seedRows = (store: t, rows: AddressRows.seedRows) => {
   store->seedRowsRaw(bytes, lengths, rows.contractIds, rows.registrationBlocks)
 }
 
-// Throws with the queue untouched when a drained registration's block has no
-// checkpoint in the batch.
-@send
-external drainForWrite: (t, int, array<int>) => array<drainedAddress> = "drainForWrite"
-
-@send external pendingCount: t => int = "pendingCount"
-
 @send external makeSetRaw: (t, string, makeSetOptions) => AddressSet.t = "makeSet"
-@send external contractCount: (t, string) => int = "contractCount"
 
 type contractAddressCount = {contractName: string, count: int}
 
@@ -137,31 +102,11 @@ type contractAddressCount = {contractName: string, count: int}
 
 @send external isIndexedAt: (t, Address.t, string, int) => bool = "isIndexedAt"
 
-type rolledBackAddress = {address: NodeJs.Buffer.t, contractId: int}
-
-// Ids are tombstoned rather than reused, so sets built before the rollback
-// still point at the right entries.
-@send external rollback: (t, int) => array<rolledBackAddress> = "rollback"
-
-@send external dynamicContractNames: t => array<string> = "dynamicContractNames"
-
 // The one place the store spells an address the way the chain shows it: the
 // setting comes from the caller, since the store keeps keys, not spellings.
 @send
 external contractAddresses: (t, string, ~shouldChecksum: bool) => array<Address.t> =
   "contractAddresses"
-
-let toVerdict = (raw: rawVerdict): verdict =>
-  switch raw.kind {
-  | "added" => Added({fetchable: raw.fetchable})
-  | "duplicate" => Duplicate
-  | "invalid" => Invalid
-  | kind => JsError.throwWithMessage(`Unexpected address registration verdict "${kind}"`)
-  }
-
-// An unknown contract name throws with none of the batch applied.
-let registerBatch = (store: t, registrations: array<registration>): array<verdict> =>
-  store->registerBatchRaw(registrations)->Array.map(toVerdict)
 
 let makeSet = (store: t, ~contractName, ~options={}: makeSetOptions) =>
   store->makeSetRaw(contractName, options)

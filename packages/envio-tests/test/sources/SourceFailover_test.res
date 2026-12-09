@@ -561,6 +561,9 @@ describe("Source failover", () => {
       }
       sync.resolveGetHeightOrThrow(100)
       await failOver(~failing=sync, ~next=fallback, ~fromBlock=1, ~toBlock=100)
+      // Caught up at block 100: entering realtime re-sends what is in flight,
+      // so it finishes before the next head is fetched.
+      await indexer.waitUntilIdle()
 
       // Sync is still within its recovery timeout.
       await newHead(101)

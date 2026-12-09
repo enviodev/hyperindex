@@ -1,9 +1,3 @@
-let allChainsEventsProcessedToEndblock = (chainStates: dict<ChainState.t>) => {
-  chainStates
-  ->Dict.valuesToArray
-  ->Array.every(cs => cs->ChainState.hasProcessedToEndblock)
-}
-
 exception ProcessingError({message: string, exn: exn, item: Internal.item})
 
 // An event registered only for its contract register has no handler to run.
@@ -166,7 +160,6 @@ let registerProcessEventBatchMetrics = (
 
 let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
   let indexerState = runtime.params.indexerState
-  runtime->HandlerRuntime.refreshChains
 
   let logger = indexerState->IndexerState.logger
 

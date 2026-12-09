@@ -9,6 +9,7 @@ use napi::{check_status, sys};
 /// Arrays and objects are written as their length followed by their
 /// elements; an object's elements are key-value pairs, key first.
 #[derive(Clone, Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct JsTape(Vec<u8>);
 
 const UNDEFINED: u8 = 0;

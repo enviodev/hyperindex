@@ -110,7 +110,7 @@ let answerFromChain = async (
         prevRangeLastBlock: ?(
           reorged && query.fromBlock - 1 > 100
             ? Some({
-                ReorgDetection.blockNumber: query.fromBlock - 1,
+                MockSource.blockNumber: query.fromBlock - 1,
                 blockHash: `0x${(query.fromBlock - 1)->Int.toString}a`,
               })
             : None

@@ -65,7 +65,6 @@ describe("Fuel HyperSync source - getHeight", () => {
         maxAddressesPerRequest: 5_000,
         userAgent: ChainSources.userAgent,
       },
-      ~chainId=0->ChainId.fromInt,
       ~chainBuffer,
       ~logger=Logger.makeInMemory(),
     )->Array.getUnsafe(0)

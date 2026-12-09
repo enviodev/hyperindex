@@ -18,6 +18,9 @@ module Native = {
   @send external endAdvance: (t, float) => unit = "endAdvance"
   @send external note: (t, string) => unit = "note"
   @send external describe: t => string = "describe"
+  @send external activity: t => int = "activity"
+  @send external busy: t => int = "busy"
+  @send external asClock: t => Clock.native = "asClock"
 }
 
 type t = {
@@ -51,6 +54,7 @@ let make = () => {
 }
 
 let toClock = (clock: t): Clock.t => {
+  native: () => clock.native->Native.asClock,
   now: () => clock.native->Native.now,
   setTimeout: (~label, callback, millis) => {
     clock.events = clock.events + 1
@@ -88,6 +92,15 @@ let toClock = (clock: t): Clock.t => {
   },
   random: () => clock.native->Native.random,
 }
+
+// Grows with everything either side does on this clock, so a caller can tell
+// a run still doing things from one gone quiet.
+let activity = (clock: t) => clock.events + clock.native->Native.activity
+
+// Rust work on this clock is runnable, or a call it made to JavaScript hasn't
+// run yet. Nothing has settled while it is.
+let busyCount = (clock: t) => clock.native->Native.busy
+let isBusy = (clock: t) => clock->busyCount > 0
 
 // Puts something the test did on the timeline, between the timers around it.
 let note = (clock: t, event) => {

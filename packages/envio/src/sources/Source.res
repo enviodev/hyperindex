@@ -62,15 +62,10 @@ type itemsPage = {
   knownHeight: option<int>,
 }
 
-// A fetched range as SourceManager hands it on.
-type blockRangeFetchResponse = {
-  page: BufferPage.t,
-  latestFetchedBlockNumber: int,
-  knownHeight: int,
-  totalTimeElapsed: float,
-}
-
 type sourceFor = Sync | Fallback | Realtime
+
+// The addon `Source` a production source is, whose height feed runs in Rust.
+type native
 
 // Why a height subscription's connection ended. Closed, so a consumer decides
 // what a failure means by matching on it rather than by recognising a string,
@@ -122,17 +117,12 @@ let downReasonLabel = reason =>
 // message, or the frame nobody could read.
 type heightSubscriptionStatus = Live | Down({reason: heightSubscriptionDownReason, detail?: string})
 
-type t = {
-  name: string,
-  sourceFor: sourceFor,
-  chainId: ChainId.t,
-  poweredByHyperSync: bool,
-  /* Frequency (in ms) used when polling for new events on this network. */
-  pollingInterval: int,
+// A source implemented in JavaScript (a test's, or `simulate`'s), answering
+// the fetch loop's calls itself.
+type js = {
   // None for a source that cannot read block hashes, which is then never
   // asked to find how deep a reorg went.
   getBlockHashes: option<array<int> => promise<outcome<BufferPage.t>>>,
-  getHeight: unit => promise<outcome<int>>,
   getItems: (
     ~fromBlock: int,
     // Inclusive. None asks for everything the backend has from `fromBlock` on.
@@ -149,7 +139,7 @@ type t = {
     // to provide it. None when every block of the range is final.
     ~reorgableFrom: option<int>,
     ~knownHeight: int,
-    // Whether the chain fetches at the head (FetchState.isHeadFetching), where a
+    // Whether the chain fetches at the head (`FetchState::is_head_fetching`), where a
     // new block is one request at a time and their number is what costs. An
     // RPC source then asks for its contracts at once.
     ~isHeadFetching: bool,
@@ -158,18 +148,31 @@ type t = {
     ~retry: int,
   ) => promise<outcome<itemsPage>>,
   createHeightSubscription?: (
-    // The stream's staleness and reconnect timers run on the clock of the
-    // manager that subscribes, not one the source was built with.
+    // The clock of the manager that subscribes, not one the source was built
+    // with.
     ~clock: Clock.t,
     ~onHeight: int => unit,
     ~onStatus: heightSubscriptionStatus => unit,
   ) => unit => unit,
   // Invoked when a reorg or an internally inconsistent response means what the
-  // source is holding may describe an orphaned chain — for RPC, the reads still
-  // in flight, which anything asking afterwards would otherwise join. The
-  // stores are rolled back separately; this is only about what the source
-  // itself carries. Deliberately takes no rollback target: the deepest reorged
-  // block isn't known until the depth search runs, and that search reads back
-  // through this very state.
+  // source is holding may describe an orphaned chain. The stores are rolled
+  // back separately; this is only about what the source itself carries.
+  // Deliberately takes no rollback target: the deepest reorged block isn't
+  // known until the depth search runs, and that search reads back through this
+  // very state.
   onReorg?: unit => unit,
+}
+
+// A production source is Rust's own, which the fetch loop reaches without
+// crossing back into JavaScript.
+type implementation = Native(native) | Js(js)
+
+type t = {
+  name: string,
+  sourceFor: sourceFor,
+  poweredByHyperSync: bool,
+  /* Frequency (in ms) used when polling for new events on this network. */
+  pollingInterval: int,
+  getHeight: unit => promise<outcome<int>>,
+  implementation: implementation,
 }

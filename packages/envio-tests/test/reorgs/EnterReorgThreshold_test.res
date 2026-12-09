@@ -4,7 +4,7 @@ open Vitest
 //
 // Entry is a one-time whole-indexer transition that requires EVERY chain to
 // satisfy `isReadyToEnterReorgThreshold` at the same batch-completion check
-// (BatchProcessing.res `Array.every`). Without a tolerance, a chain that reached
+// (`has_arrived_at_head` in the runtime). Without a tolerance, a chain that reached
 // its lagged head is un-readied the moment its head advances by a block. With
 // more than one live chain the head of some chain is always advancing, so the
 // conjunction is never observed and the indexer sits below the threshold forever.
@@ -135,6 +135,8 @@ describe("PIN: multichain indexer enters the reorg threshold", () => {
       await chainA.expectNewHeightCalls(1)
       chainA.resolveGetHeightOrThrow(1001)
       await waitKnownHeight(indexer, ~chainId="100", ~height="1001")
+      // The wait that follows polls at once, like any new wait.
+      await chainA.expectNewHeightCalls(1)
 
       // Chain B now reaches its own pre-threshold head and produces a batch,
       // triggering the whole-indexer entry check.
