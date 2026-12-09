@@ -1220,7 +1220,7 @@ let fromPublic = (publicConfigJson: JSON.t, ~env=IndexerEnv.read()) => {
     // single busy contract can't monopolise the query slots whatever the
     // partition size.
     clientFilterAddressThreshold: env.clientFilterAddressThreshold->Option.getOr(
-      maxAddrInPartition * FetchState.maxChainConcurrency / 5,
+      maxAddrInPartition * FetchState.maxChainConcurrency() / 5,
     ),
     batchSize: publicConfig["fullBatchSize"]->Option.getOr(5000),
     reorgThresholdReadyTolerance: 100,

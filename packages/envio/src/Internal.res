@@ -275,7 +275,6 @@ type eventPayload
 // store-backed ecosystems (HyperSync) and present inline otherwise.
 @get external getPayloadTransaction: eventPayload => Nullable.t<eventTransaction> = "transaction"
 @set external setPayloadTransaction: (eventPayload, eventTransaction) => unit = "transaction"
-@get external getTransactionBlock: eventTransaction => Nullable.t<eventBlock> = "block"
 
 // Generic access to the payload's `block`: written/enriched at batch prep for
 // store-backed ecosystems (EVM/SVM HyperSync) and present inline otherwise.
@@ -336,16 +335,6 @@ type rec paramMeta = {
   abiType: string,
   indexed: bool,
   components?: array<paramMeta>,
-}
-
-// Fetch-state registry value for an indexed contract address.
-// `effectiveStartBlock` is derived from the registration block and the
-// contract's configured start block (see `FetchState.deriveEffectiveStartBlock`).
-type indexingContract = {
-  address: Address.t,
-  contractName: string,
-  registrationBlock: int,
-  effectiveStartBlock: int,
 }
 
 // What a single registration fetches and materialises. Field names are strings
@@ -725,17 +714,6 @@ type item =
 external castUnsafeEventItem: item => eventItem = "%identity"
 external itemBlockHolder: item => blockHolder = "%identity"
 @set external setItemTransaction: (item, eventTransaction) => unit = "transaction"
-
-@get
-external getItemBlockNumber: item => int = "blockNumber"
-// Only meaningful on an `Event`: other items have no log index, and
-// `FetchState.isSameLog` reads this only after checking the kind.
-@get
-external getItemLogIndex: item => int = "logIndex"
-@get
-external getItemOrderPath: item => Nullable.t<array<int>> = "orderPath"
-@get
-external getItemKind: item => int = "kind"
 
 let getItemChainId = item =>
   switch item {

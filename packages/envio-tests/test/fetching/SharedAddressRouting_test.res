@@ -8,13 +8,30 @@ let transferSighash = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4
 let depositSighash = "0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c"
 let fromAddress = "0x00000000000000000000000000000000000000aa"
 let toAddress = "0x000000000000000000000000000000000000dead"
-let padded = address => "0x000000000000000000000000" ++ address->String.slice(~start=2)
-let uint256 = value => "0x" ++ value->Int.toString(~radix=16)->String.padStart(64, "0")
-let blockHash = number => "0x" ++ number->Int.toString(~radix=16)->String.padStart(64, "b")
 
-let parsed: InternalTestIndexer.parsed = InternalTestIndexer.fromUserApi(
+let log = (~address, ~logIndex, ~topic0, ~indexed=[fromAddress, toAddress]): ServedEvmChain.log => {
+  blockNumber: 10,
+  logIndex,
+  address,
+  topics: [topic0]->Array.concat(indexed->Array.map(ServedEvmChain.addressTopic)),
+  data: 100n->ServedEvmChain.uintTopic,
+}
+
+let served = ServedEvmChain.serveDuringSuite(
+  ~hyperSyncPort=18707,
+  ~rpcPort=18708,
+  ~height=20,
+  ~logs=[
+    log(~address=sharedAddress, ~logIndex=0, ~topic0=transferSighash),
+    log(~address=sharedAddress, ~logIndex=1, ~topic0=depositSighash, ~indexed=[fromAddress]),
+    log(~address=vaultOnlyAddress, ~logIndex=2, ~topic0=transferSighash),
+  ],
+)
+
+let scenario = Scenario.make(
   ~configYaml=`
 name: shared-address-routing
+rollback_on_reorg: false
 contracts:
   - name: Token
     events:
@@ -23,181 +40,70 @@ contracts:
     events:
       - event: Transfer(address indexed from, address indexed to, uint256 value)
       - event: Deposit(address indexed owner, uint256 amount)
-chains:
-  - id: 1
-    start_block: 0
-    contracts:
+chains:${served->ServedEvmChain.chainsYaml(
+      ~hyperSync=[1],
+      ~rpc=[],
+      ~contracts=`
       - name: Token
         address: "${sharedAddress}"
       - name: Vault
         address:
           - "${sharedAddress}"
-          - "${vaultOnlyAddress}"
+          - "${vaultOnlyAddress}"`,
+    )}
 `,
-  ~schema=`
-type Account {
-  id: ID!
-}
-`,
-  ~handlers=`
-import { indexer } from "envio";
+  ~schema=ServedEvmChain.routedSchema,
+  ~handlers=ServedEvmChain.routedHandlers ++ `
+const routedFrom = (event: Routable & { srcAddress: string }, name: string) =>
+  routed(event, \`\${name} \${event.srcAddress}\`);
 
-indexer.onEvent({ contract: "Token", event: "Transfer" }, async () => {});
-indexer.onEvent({ contract: "Vault", event: "Transfer" }, async () => {});
-indexer.onEvent({ contract: "Vault", event: "Deposit" }, async () => {});
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) =>
+  context.Routed.set(routedFrom(event, "Token.Transfer")),
+);
+indexer.onEvent({ contract: "Vault", event: "Transfer" }, async ({ event, context }) =>
+  context.Routed.set(routedFrom(event, "Vault.Transfer")),
+);
+indexer.onEvent({ contract: "Vault", event: "Deposit" }, async ({ event, context }) =>
+  context.Routed.set(routedFrom(event, "Vault.Deposit")),
+);
 `,
-  ~registerHandlers=true,
 )
 
-let onEventRegistrations = () => {
-  let chainRegistrations: HandlerRegister.chainRegistrations =
-    parsed.registrations()->Utils.Dict.dangerouslyGetNonOption("1")->Option.getOrThrow
-  chainRegistrations.onEventRegistrations
-}
-
-let makeSource = (~url) => {
-  let contractMapping = parsed.config.contractMapping
-  let addressStore = AddressStore.make(
-    ~ecosystem=Ecosystem.Evm,
-    ~contracts=AddressStore.contractsOf(
-      ~onEventRegistrations=onEventRegistrations(),
-      ~contractMapping,
-    ),
-  )
-  let chainConfig = parsed.config.chainMap->ChainMap.values->Array.getUnsafe(0)
-  let _ = addressStore->AddressStore.seedRows(
-    chainConfig
-    ->ChainState.configStorageRows(~ecosystem=Evm, ~contractMapping)
-    ->AddressRows.seedRowsOf,
-  )
-  let source = TestSources.hyperSync(
-    ~url,
-    ~chainBuffer=TestChainBuffer.forChain(
-      ~onEventRegistrations=onEventRegistrations()->(
-        Utils.magic: array<Internal.onEventRegistration> => array<Internal.evmOnEventRegistration>
-      ),
-      ~addressStore,
-    ),
-  )
-  let addressSet =
-    addressStore
-    ->AddressStore.makeSet(~contractName="Token")
-    ->AddressSet.merge(addressStore->AddressStore.makeSet(~contractName="Vault"))
-  (source, addressSet, addressStore)
-}
-
-let fetch = async (source: Source.t, ~addressSet) =>
-  switch (
-    await source.getItems(
-      ~reorgableFrom=None,
-      ~fromBlock=10,
-      ~toBlock=Some(10),
-      ~addressSet,
-      ~knownHeight=100,
-      ~isHeadFetching=false,
-      ~partitionId="mock-partition",
-      ~selection={
-        onEventRegistrations: onEventRegistrations(),
-        onBlockRegistrations: [],
-        onTransactionRegistrations: [],
-      },
-      ~retry=0,
-    )
-  ).result {
-  | Ok(itemsPage) => itemsPage
-  | Error(failure) => JsError.throwWithMessage(failure->Source.failureMessage)
-  }
-
-let log = (~address, ~logIndex, ~topic0, ~topics=[fromAddress, toAddress]) =>
-  JSON.parseOrThrow(
-    `{"block_number":10,"log_index":${logIndex->Int.toString},"transaction_index":0,"address":"${address}","data":"${uint256(
-        100,
-      )}","topic0":"${topic0}"${topics
-      ->Array.mapWithIndex((topic, idx) => `,"topic${(idx + 1)->Int.toString}":"${topic->padded}"`)
-      ->Array.joinUnsafe("")}}`,
-  )
-
-let page: MockHyperSyncServer.page = {
-  blocks: [JSON.parseOrThrow(`{"number":10,"timestamp":1700000000,"hash":"${blockHash(10)}"}`)],
-  transactions: [JSON.parseOrThrow(`{"block_number":10,"transaction_index":0}`)],
-  logs: [
-    log(~address=sharedAddress, ~logIndex=0, ~topic0=transferSighash),
-    log(~address=sharedAddress, ~logIndex=1, ~topic0=depositSighash, ~topics=[fromAddress]),
-    log(~address=vaultOnlyAddress, ~logIndex=2, ~topic0=transferSighash),
-  ],
-}
-
-let routed = (item: Internal.item) =>
-  switch item {
-  | Internal.Event(event) => {
-      let payload = event.payload->Evm.toPayload
-      (
-        event.logIndex,
-        payload.contractName,
-        payload.eventName,
-        payload.srcAddress->Address.toString,
-      )
-    }
-  | Internal.Block(_) | Internal.Transaction(_) =>
-    JsError.throwWithMessage("Expected an event item")
-  }
+let routed = (~logIndex, name, address) =>
+  ServedEvmChain.routed(~chainId=1, ~blockNumber=10, ~logIndex, `${name} ${address}`)
 
 describe("An address indexed by two contracts", () => {
-  Async.it("asks HyperSync for both contracts' selections", async t => {
-    let queries = await MockHyperSyncServer.withServer(
-      ~height=100,
-      async server => {
-        let (source, addressSet, _) = makeSource(~url=server->MockHyperSyncServer.url)
-        server->MockHyperSyncServer.pushResponse(page)
-        let _ = await source->fetch(~addressSet)
-        server->MockHyperSyncServer.takeQueries
-      },
-    )
-
-    t.expect(
-      queries->Array.map(
-        query =>
-          query
-          ->JSON.Decode.object
-          ->Option.getOrThrow
-          ->Dict.get("logs")
-          ->Option.getOrThrow,
+  Async.it(
+    "is asked of HyperSync in both contracts' selections, and its logs reach every contract that declares them",
+    async t =>
+      await served->ServedEvmChain.run(
+        scenario,
+        async indexer =>
+          t.expect((
+            served
+            ->ServedEvmChain.takeHyperSyncQueries
+            ->Array.map(query => query.filters),
+            await indexer->ServedEvmChain.readRouted,
+          )).toEqual((
+            [
+              [
+                {
+                  ServedEvmChain.address: [sharedAddress],
+                  topics: [[transferSighash], [], [], []],
+                },
+                {
+                  address: [sharedAddress, vaultOnlyAddress],
+                  topics: [[transferSighash, depositSighash]->ServedEvmChain.normalize, [], [], []],
+                },
+              ],
+            ],
+            [
+              routed(~logIndex=0, "Token.Transfer", sharedAddress),
+              routed(~logIndex=0, "Vault.Transfer", sharedAddress),
+              routed(~logIndex=1, "Vault.Deposit", sharedAddress),
+              routed(~logIndex=2, "Vault.Transfer", vaultOnlyAddress),
+            ]->ServedEvmChain.sorted,
+          )),
       ),
-    ).toEqual([
-      JSON.parseOrThrow(
-        `[
-        {
-          "address": ["${sharedAddress}"],
-          "topics": [["${transferSighash}"], [], [], []]
-        },
-        {
-          "address": ["${sharedAddress}", "${vaultOnlyAddress}"],
-          "topics": [["${transferSighash}", "${depositSighash}"], [], [], []]
-        }
-      ]`,
-      ),
-    ])
-  })
-
-  Async.it("routes one log to every contract that declares it", async t => {
-    let items = await MockHyperSyncServer.withServer(
-      ~height=100,
-      async server => {
-        let (source, addressSet, addressStore) = makeSource(~url=server->MockHyperSyncServer.url)
-        server->MockHyperSyncServer.pushResponse(page)
-        let response = await source->fetch(~addressSet)
-        await response.page->TestChainBuffer.itemsOf(
-          ~onEventRegistrations=onEventRegistrations(),
-          ~addressStore,
-        )
-      },
-    )
-
-    t.expect(items->Array.map(routed)).toEqual([
-      (0, "Token", "Transfer", sharedAddress),
-      (0, "Vault", "Transfer", sharedAddress),
-      (1, "Vault", "Deposit", sharedAddress),
-      (2, "Vault", "Transfer", vaultOnlyAddress),
-    ])
-  })
+  )
 })

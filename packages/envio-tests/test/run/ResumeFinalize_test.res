@@ -177,12 +177,10 @@ describe("Resuming a backfill that never finalized", () => {
       // waitForNewBlock parks on. Fetching started before processing did, so the
       // waiter in flight is bound to the pre-realtime source and has to be
       // replaced rather than left to time out. A re-parked waiter is one the next
-      // head still reaches, so answering the poll that follows the flip has to
-      // put the chain back to work on the range it opened up.
+      // head still reaches, so answering the poll in flight across the flip has
+      // to put the chain back to work on the range it opened up.
       // Both runs' polls up to the flip.
       await source.expectNewHeightCallsAtLeast(1)
-      await restarted.advanceTime(1000)
-      await source.expectNewHeightCalls(1)
       source.resolveGetHeightOrThrow(200)
       await source.expectItemsQueries([{fromBlock: 101, reply: LeavePending}])
 

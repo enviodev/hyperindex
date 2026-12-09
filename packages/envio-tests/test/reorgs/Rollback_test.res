@@ -1762,7 +1762,7 @@ describe("E2E rollback tests", () => {
       // Chain 100: partition KEPT (lfb <= target), chunk history preserved.
       // chunkRange=3 -> chunkSize=ceil(3*1.8)=6, tiled uniformly from 106 and
       // stopping at the alignment cap (chain 1337's fork block plus
-      // CrossChainState.alignmentMargin of chain 100's range).
+      // `ALIGNMENT_MARGIN` of chain 100's range).
       await sourceMock100.expectItemsQueries([
         {
           partitionId: "0",
@@ -3626,7 +3626,7 @@ describe("E2E rollback tests", () => {
       // Partition kept (lfb <= target), chunk history preserved.
       // chunkRange=3 -> chunkSize=6, tiled uniformly from 106 and stopping at
       // the alignment cap (chain 1337's fork block plus
-      // CrossChainState.alignmentMargin of chain 100's range).
+      // `ALIGNMENT_MARGIN` of chain 100's range).
       await sourceMock100.expectItemsQueries([
         {
           partitionId: "0",

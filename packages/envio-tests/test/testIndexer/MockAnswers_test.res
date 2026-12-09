@@ -790,10 +790,10 @@ describe("MockSource waits for a burst to fully arrive", () => {
   Async.it("matches a fan-out of item queries only once all of it is pending", async t => {
     let mock = MockSource.make([#getItemsOrThrow])
     let query = partitionId =>
-      mock.source.getItems(
+      (mock.source->TestSources.js).getItems(
         ~fromBlock=0,
         ~toBlock=None,
-        ~addressSet=TestAddresses.setOf([]),
+        ~addressSet=TestAddresses.makeStore()->TestAddresses.emptySet,
         ~reorgableFrom=None,
         ~knownHeight=100,
         ~isHeadFetching=false,
@@ -830,7 +830,7 @@ Give each query its own entry, told apart by partitionId:
   Async.it("answers a block-hash lookup only once all of them have arrived", async t => {
     let mock = MockSource.make([#getBlockHashes])
     let lookUp = blockNumbers =>
-      (mock.source.getBlockHashes->Option.getOrThrow)(blockNumbers)->ignore
+      ((mock.source->TestSources.js).getBlockHashes->Option.getOrThrow)(blockNumbers)->ignore
     lookUp([10])
     let expectation = mock.expectBlockHashLookup({blockNumbers: [10], reply: []})
     lookUp([20])

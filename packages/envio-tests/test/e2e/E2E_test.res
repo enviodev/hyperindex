@@ -1487,9 +1487,15 @@ describe("E2E tests", () => {
       // One partition for the config addresses, querying to the reorg threshold.
       // Register DC1 at block 5000 and DC2 at block 25100. The 20100-block gap
       // exceeds tooFarBlockRange (20000), so they cannot share a partition. The
-      // events at blocks 3000-3099 give the chain a density signal; without one
-      // it is cold and its target block is capped, which would gate the far
-      // partitions this choreography relies on fetching in parallel.
+      // events give the chain a density signal; without one it is cold and its
+      // target block is capped, which would gate the far partitions this
+      // choreography relies on fetching in parallel. Until the batch that takes
+      // them commits, the chain has no density for a new partition, so the
+      // registrations wait for that batch.
+      let releaseRegistrations = ref(() => ())
+      let registrationsReleased = Promise.make(
+        (resolve, _) => releaseRegistrations := (() => resolve()),
+      )
       await sourceMock.expectItemsQueries([
         {
           partitionId: "0",
@@ -1504,6 +1510,7 @@ describe("E2E tests", () => {
                 blockNumber: 5000,
                 logIndex: 0,
                 contractRegister: async args => {
+                  await registrationsReleased
                   let context = args.context->asRegisterContext
                   context.chain.gravatar.add(
                     "0x1111111111111111111111111111111111111111"->Address.unsafeFromString,
@@ -1526,6 +1533,7 @@ describe("E2E tests", () => {
         },
       ])
       await indexer.getBatchWritePromise()
+      releaseRegistrations.contents()
 
       await sourceMock.expectItemsQueries([
         {fromBlock: 5000, reply: LeavePending},
@@ -1547,10 +1555,16 @@ describe("E2E tests", () => {
         {fromBlock: 5000, reply: Respond({items: [], latestFetchedBlockNumber: 99800})},
         {fromBlock: 25101, reply: Respond({items: [], latestFetchedBlockNumber: 99800})},
       ])
-      // The chain's first height, then the wait for a new one at the threshold.
-      await sourceMock.expectNewHeightCalls(2)
+      // The batch at the threshold enters it, and the merged partition fetches
+      // to the head by address. Whether a newer head lands before that entry
+      // is thread timing, so the test lets the entry happen first.
+      await indexer.getBatchWritePromise()
+      await sourceMock.expectItemsQueries([
+        {fromBlock: 99801, reply: Respond({items: [], latestFetchedBlockNumber: 100_000})},
+      ])
+      // The next head is within 200 blocks of what the chain fetched.
       sourceMock.resolveGetHeightOrThrow(100_100)
-      await sourceMock.expectItemsQueries([{fromBlock: 99801, reply: LeavePending}])
+      await sourceMock.expectItemsQueries([{fromBlock: 100_001, reply: LeavePending}])
       t.expect(
         sourceMock.pendingItemsQueries->Array.map(
           query => (

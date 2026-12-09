@@ -2,13 +2,15 @@
 
 let chainId = 1
 
+// The calls a JavaScript source answers itself, for a test asking it directly.
+let js = (source: Source.t) =>
+  switch source.implementation {
+  | Js(js) => js
+  | Native(_) => JsError.throwWithMessage("Expected a source implemented in JavaScript")
+  }
+
 let make = (config: ChainSources.config, ~chainBuffer, ~logger) =>
-  ChainSources.fromConfig(
-    config,
-    ~chainId=chainId->ChainId.fromInt,
-    ~chainBuffer,
-    ~logger,
-  )->Array.getUnsafe(0)
+  ChainSources.fromConfig(config, ~chainBuffer, ~logger)->Array.getUnsafe(0)
 
 let hyperSync = (
   ~url,
