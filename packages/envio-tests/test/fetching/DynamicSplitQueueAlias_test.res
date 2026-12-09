@@ -219,8 +219,13 @@ describe("Dynamic-registration partition split queue aliasing", () => {
         {partitionId: "4", fromBlock: 20_050, reply: LeavePending},
       ])
       await indexer.waitUntilIdle()
+      // The new head both answers partition "2" and wakes the new-block wait.
+      // When the two land in separate turns, a second fetch tick sends "2"'s
+      // later chunks early, so only each partition's first query past the split
+      // is pinned.
       let afterSplit =
         sourceMock.pendingItemsQueries
+        ->Array.filter(query => query.fromBlock <= 99_801)
         ->Array.map(
           query => (query.partitionId, query.fromBlock, query->MockSource.addresses->Array.length),
         )
@@ -234,7 +239,8 @@ describe("Dynamic-registration partition split queue aliasing", () => {
       // frontiers: Gravatar at 140,000, NftFactory at 120,000.
       await sourceMock.expectItemsQueries([
         respondTo("0", ~fromBlock=99_801, ~toBlock=140_000),
-        {partitionId: "2", fromBlock: 99_801, reply: LeavePending},
+        // With its later chunks too, if they went out early.
+        {partitionId: "2", reply: LeavePending},
         {partitionId: "3", fromBlock: 99_801, reply: LeavePending},
       ])
       await sourceMock.expectItemsQueries([

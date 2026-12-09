@@ -21,7 +21,7 @@ use super::{AddChain, Holding, Initialize, Store, WriteError};
 use crate::config_parsing::system_config::ChainIdMode;
 use crate::entity_filter::Condition;
 use crate::indexer_env::HasuraEnv;
-use crate::js_number::{count_to_js, exact_integer};
+use crate::js_number::{checkpoint_id_from_js, count_to_js, exact_integer};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::storage::clickhouse;
 use crate::storage::clickhouse::client::{Connection, Tuning};
@@ -1035,7 +1035,7 @@ impl JsStorage {
                         .map(|diff| {
                             Ok(DiffCheckpoint {
                                 chain_id: diff.chain_id,
-                                checkpoint_id: checkpoint_id(&diff.checkpoint_id)?,
+                                checkpoint_id: checkpoint_id_from_js(&diff.checkpoint_id)?,
                                 block_number: diff.block_number,
                             })
                         })
@@ -1100,17 +1100,8 @@ fn same_length(rows: &str, lengths: &[usize]) -> napi::Result<()> {
     }
 }
 
-fn checkpoint_id(id: &BigInt) -> napi::Result<i64> {
-    match id.get_i64() {
-        (id, true) => Ok(id),
-        (_, false) => Err(napi::Error::from_reason(
-            "A checkpoint id is out of the 64-bit range",
-        )),
-    }
-}
-
 fn checkpoint_ids(ids: Vec<BigInt>) -> napi::Result<Vec<i64>> {
-    ids.iter().map(checkpoint_id).collect()
+    ids.iter().map(checkpoint_id_from_js).collect()
 }
 
 fn frontier(rows: &str, input: FrontierInput) -> napi::Result<Frontier> {

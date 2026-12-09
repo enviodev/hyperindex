@@ -5,6 +5,11 @@
 // NAPI encodes Rust `Option<T>` as `null | T` (never `undefined`), so the
 // tighter `Null.t` captures the exact boundary shape.
 type sourceCtor
+type jsSourceCtor
+type chainSourceCtor
+type sourceManagerCtor
+type runtimeCtor
+type clockCtor
 type chainBufferCtor
 type pageCtor
 type storageCtor
@@ -42,6 +47,16 @@ type addon = {
   tsNotFoundCandidates: (string, Null.t<string>, string) => array<string>,
   @as("Source")
   source: sourceCtor,
+  @as("JsSource")
+  jsSource: jsSourceCtor,
+  @as("ChainSource")
+  chainSource: chainSourceCtor,
+  @as("SourceManager")
+  sourceManager: sourceManagerCtor,
+  @as("Runtime")
+  runtime: runtimeCtor,
+  @as("Clock")
+  clock: clockCtor,
   @as("ChainBuffer")
   chainBuffer: chainBufferCtor,
   @as("Page")

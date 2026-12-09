@@ -175,6 +175,9 @@ describe("FetchState next query order", () => {
       ])
       await sync.expectNewHeightCalls(1)
       let atHead = sync->pendingShapes(~indexer)
+      // Caught up at block 10: entering realtime re-sends what is in flight,
+      // so it finishes before the next head is fetched.
+      await indexer.waitUntilIdle()
 
       sync.resolveGetHeightOrThrow(20)
       await sync.expectItemsQueries([

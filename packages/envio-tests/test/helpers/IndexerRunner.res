@@ -439,10 +439,10 @@ let run = async (
             await state->Writing.flush
             state->IndexerState.stop
             // Tests deliberately leave handlers that never resolve, which pins
-            // `isProcessing` for good — so that wait is short and giving up on
-            // it is expected.
+            // `isRunningHandlers` for good, so that wait is short and giving up
+            // on it is expected.
             let processingDeadline = Date.now() +. 2000.
-            while state->IndexerState.isProcessing && Date.now() < processingDeadline {
+            while state->IndexerState.isRunningHandlers && Date.now() < processingDeadline {
               await Utils.delay(1)
             }
             // A write is different: `run` drops the schema straight after, and
@@ -632,9 +632,11 @@ let run = async (
 
     // Nothing in the indexer's hands: no pass, no write, no storage call. Each
     // wait below adds what else it needs settled.
+    let activity = () => state->IndexerState.activity
+    let isProcessing = () => activity().isProcessing || state->IndexerState.isRunningHandlers
     let isQuiet = () =>
-      !(state->IndexerState.isProcessing) &&
-      !(state->IndexerState.isRegisteringContracts) &&
+      !isProcessing() &&
+      !activity().isRegisteringContracts &&
       state->IndexerState.writeFiber->Option.isNone &&
       storageCallsInFlight.contents === 0
 
@@ -658,9 +660,7 @@ let run = async (
         if !isWaitingOnStorage() {
           attempts := attempts.contents + 1
         }
-        settled := if (
-            isQuiet() && !(state->IndexerState.shouldFinalizeIndexes) && !hasUnwrittenBatches()
-          ) {
+        settled := if isQuiet() && !activity().shouldFinalizeIndexes && !hasUnwrittenBatches() {
             settled.contents + 1
           } else {
             0
@@ -670,11 +670,11 @@ let run = async (
       if settled.contents < 5 {
         let busy =
           [
-            (state->IndexerState.isProcessing, "processing a batch"),
-            (state->IndexerState.isRegisteringContracts, "registering contracts"),
+            (isProcessing(), "processing a batch"),
+            (activity().isRegisteringContracts, "registering contracts"),
             (state->IndexerState.writeFiber->Option.isSome, "writing"),
             (storageCallsInFlight.contents > 0, "waiting on a storage call"),
-            (state->IndexerState.shouldFinalizeIndexes, "due to finalize indexes"),
+            (activity().shouldFinalizeIndexes, "due to finalize indexes"),
             (hasUnwrittenBatches(), "holding processed batches not yet written"),
           ]
           ->Array.filter(((isBusy, _)) => isBusy)
@@ -688,7 +688,7 @@ let run = async (
     {
       getBatchWritePromise: () => {
         Utils.Promise.makeAsync(async (resolve, _reject) => {
-          let before = state->IndexerState.processedBatchesCount
+          let before = activity().processedBatchesCount
           // Wait until a new batch is processed and written. A reorg batch can
           // land before this call (e.g. while the test awaits the rollback), so
           // also stop once the indexer has fully settled.
@@ -700,9 +700,13 @@ let run = async (
             // Catching up hands off to the FinalizingIndexes phase, which is
             // where readiness is decided — so a batch isn't settled until that
             // phase is over. The idle fallback below still bounds the wait.
+            // A batch processed after the flush above is still unwritten: the
+            // next round flushes it.
             if (
-              before < state->IndexerState.processedBatchesCount &&
-                !(state->IndexerState.shouldFinalizeIndexes)
+              before < activity().processedBatchesCount &&
+              !activity().shouldFinalizeIndexes &&
+              !hasUnwrittenBatches() &&
+              state->IndexerState.writeFiber->Option.isNone
             ) {
               ()
             } else if isIdle && idleChecks.contents >= 5 {
@@ -722,12 +726,11 @@ let run = async (
         })
       },
       waitUntilIdle,
-      isRegisteringContracts: () => state->IndexerState.isRegisteringContracts,
+      isRegisteringContracts: () => activity().isRegisteringContracts,
       isIndexedAt: (~chainId, address, ~contractName, ~blockNumber) =>
-        state
-        ->IndexerState.getChainState(~chainId=chainId->ChainId.fromInt)
-        ->ChainState.addressStore
-        ->AddressStore.isIndexedAt(address, contractName, blockNumber),
+        (
+          state->IndexerState.getChainState(~chainId=chainId->ChainId.fromInt)
+        ).addressStore->AddressStore.isIndexedAt(address, contractName, blockNumber),
       isResolvingReorg: () => state->IndexerState.isResolvingReorg,
       isWaitingOnStorage,
       advanceTime: millis =>
@@ -743,27 +746,52 @@ let run = async (
             state->Writing.schedule
             let idle = ref(0)
             let still = ref(0)
-            let events = ref(clock.events)
-            // A write or storage call in flight gets a far longer quiet spell
-            // before it counts as held: a real one on a loaded runner can
+            let events = ref(clock->VirtualClock.activity)
+            // A batch, write or storage call in flight gets a far longer quiet
+            // spell before it counts as held: a real one on a loaded runner can
             // outlast the short one, and returning mid-flight would let the next
             // step read stale rows.
             // A write parked on its retry timer is waiting on this clock, not
             // on the database, so it gets the short spell.
             let quietLimit = () =>
-              (state->IndexerState.writeFiber->Option.isSome &&
-                state->IndexerState.waitingOnDatabase === 0) || storageCallsInFlight.contents > 0
+              isProcessing() ||
+              state->IndexerState.writeFiber->Option.isSome &&
+                state->IndexerState.waitingOnDatabase === 0 ||
+              storageCallsInFlight.contents > 0
                 ? 500
                 : 50
-            while idle.contents < 5 && still.contents < quietLimit() {
-              idle := if isQuiet() {
+            // Each observation follows a yield, so the one that ends the wait
+            // is read after the last yield: a batch started or Rust work woken
+            // during it keeps the wait going, and the next timer never fires
+            // under it.
+            let busyTurns = ref(0)
+            let settling = ref(true)
+            while settling.contents {
+              await Utils.delay(0)
+              // Rust work on the clock is the indexer still moving, the same as
+              // JavaScript work is.
+              let busy = clock->VirtualClock.isBusy
+              busyTurns := if busy {
+                  busyTurns.contents + 1
+                } else {
+                  0
+                }
+              if busyTurns.contents > 5000 {
+                JsError.throwWithMessage(
+                  `advanceTime: Rust work on the virtual clock never settled. It may wake itself on every poll or hold a busy count it never releases. Busy: ${clock
+                    ->VirtualClock.busyCount
+                    ->Int.toString}.\n${clock->VirtualClock.describe}`,
+                )
+              }
+              idle := if isQuiet() && !busy {
                   idle.contents + 1
                 } else {
                   0
                 }
-              still := (clock.events === events.contents ? still.contents + 1 : 0)
-              events := clock.events
-              await Utils.delay(0)
+              let activity = clock->VirtualClock.activity
+              still := (activity === events.contents && !busy ? still.contents + 1 : 0)
+              events := activity
+              settling := busy || (idle.contents < 5 && still.contents < quietLimit())
             }
           }
           clock->VirtualClock.advance(millis, ~settle)
@@ -782,11 +810,7 @@ let run = async (
         },
       releaseRealtime: () => state->IndexerState.releaseRealtime,
       waitUntilReady: async () => {
-        let isReady = () =>
-          state
-          ->IndexerState.chainStates
-          ->Dict.valuesToArray
-          ->Array.every(chainState => chainState->ChainState.isReady)
+        let isReady = () => state->IndexerState.isRealtime
         let attempts = ref(0)
         while !isReady() && attempts.contents < 5000 {
           attempts := attempts.contents + 1

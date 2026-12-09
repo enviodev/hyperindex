@@ -44,7 +44,8 @@ let toChainData = (m: Metrics.chainMetrics): chainData => {
   numEventsProcessed: m.numEventsProcessed,
   latestFetchedBlockNumber: m.latestFetchedBlockNumber,
   knownHeight: m.knownHeight,
-  numBatchesFetched: m.numBatchesFetched,
+  // Nothing counts it; the field stays for the consumers above.
+  numBatchesFetched: 0,
   startBlock: m.startBlock,
   endBlock: m.endBlock,
   numAddresses: m.numAddresses,
