@@ -237,6 +237,7 @@ describe("contractRegister loop", () => {
     },
   )
 
+  // https://github.com/enviodev/hyperindex/pull/1930
   realtimeScenario->Scenario.it(
     "runs a contractRegister in flight across the switch to realtime once",
     ~sources=[{chain: 1337, methods}],
