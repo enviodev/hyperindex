@@ -2897,14 +2897,25 @@ mod test {
                  number envio's storage keeps. Set {field} to 2147483647 or lower in config.yaml."
             )
         };
+        let at_the_limit = SystemConfig::parse_yaml(
+            "name: x\nchains:\n  - id: 1\n    rpc: https://rpc.example.test\n    start_block: \
+             2147483647\n",
+            Some("type A { id: ID! }"),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .is_ok();
         assert_eq!(
-            errors,
-            vec![
-                message("1", "start_block"),
-                message("1", "end_block"),
-                message("0", "start_block"),
-                message("solana", "end_slot"),
-            ]
+            (errors, at_the_limit),
+            (
+                vec![
+                    message("1", "start_block"),
+                    message("1", "end_block"),
+                    message("0", "start_block"),
+                    message("solana", "end_slot"),
+                ],
+                true
+            )
         );
     }
 

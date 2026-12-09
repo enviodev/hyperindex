@@ -174,30 +174,21 @@ pub(crate) fn validate_no_contract_start_block_with_latest<T>(
 
 /// Refuses a configured block that storage's 32-bit block columns can't hold.
 /// Heights a source reports are checked at runtime, in `ChainFetch`.
-fn validate_block_fits_storage(chain: &str, field: &str, block: Option<u64>) -> anyhow::Result<()> {
-    match block {
-        Some(block) if i64::try_from(block).map_or(true, |block| block > MAX_STORED_BLOCK) => {
-            Err(anyhow!(
+fn validate_blocks_fit_storage(
+    chain: &str,
+    blocks: [(&str, Option<u64>); 2],
+) -> anyhow::Result<()> {
+    for (field, block) in blocks {
+        let Some(block) = block else { continue };
+        if !i64::try_from(block).is_ok_and(|block| block <= MAX_STORED_BLOCK) {
+            return Err(anyhow!(
                 "Chain {chain} has {field} {block}, past {MAX_STORED_BLOCK}, the highest block \
                  number envio's storage keeps. Set {field} to {MAX_STORED_BLOCK} or lower in \
                  config.yaml."
-            ))
+            ));
         }
-        _ => Ok(()),
     }
-}
-
-fn validate_blocks_fit_storage(
-    chain: &str,
-    (start_field, start_block): (&str, StartBlock),
-    (end_field, end_block): (&str, Option<u64>),
-) -> anyhow::Result<()> {
-    let start_block = match start_block {
-        StartBlock::Number(block) => Some(block),
-        StartBlock::Tag(_) => None,
-    };
-    validate_block_fits_storage(chain, start_field, start_block)?;
-    validate_block_fits_storage(chain, end_field, end_block)
+    Ok(())
 }
 
 pub(crate) fn validate_deserialized_fuel_config_yaml(
@@ -206,8 +197,10 @@ pub(crate) fn validate_deserialized_fuel_config_yaml(
     for chain in &fuel_config.chains {
         validate_blocks_fit_storage(
             &chain.id.to_string(),
-            ("start_block", chain.start_block),
-            ("end_block", chain.end_block),
+            [
+                ("start_block", chain.start_block.number()),
+                ("end_block", chain.end_block),
+            ],
         )?;
         validate_no_contract_start_block_with_latest(
             chain.id,
@@ -261,8 +254,10 @@ pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> any
     for chain in &evm_config.chains {
         validate_blocks_fit_storage(
             &chain.id.to_string(),
-            ("start_block", chain.start_block),
-            ("end_block", chain.end_block),
+            [
+                ("start_block", chain.start_block.number()),
+                ("end_block", chain.end_block),
+            ],
         )?;
         // validate endblock is a greater than the startblock
         chain.validate_endblock_lte_startblock()?;
@@ -463,8 +458,10 @@ pub(crate) fn validate_deserialized_svm_config_yaml(
     for chain in &svm_config.chains {
         validate_blocks_fit_storage(
             &chain.id.token(),
-            ("start_slot", chain.start_slot),
-            ("end_slot", chain.end_slot),
+            [
+                ("start_slot", chain.start_slot.number()),
+                ("end_slot", chain.end_slot),
+            ],
         )?;
     }
 
