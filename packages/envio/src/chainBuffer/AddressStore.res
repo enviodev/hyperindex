@@ -93,13 +93,6 @@ let seedRows = (store: t, rows: AddressRows.seedRows) => {
 
 @send external makeSetRaw: (t, string, makeSetOptions) => AddressSet.t = "makeSet"
 
-type contractAddressCount = {contractName: string, count: int}
-
-@send external contractCounts: t => array<contractAddressCount> = "contractCounts"
-@send external size: t => int = "size"
-// The bytes the registrations and their index hold.
-@send external heapBytes: t => float = "heapBytes"
-
 @send external isIndexedAt: (t, Address.t, string, int) => bool = "isIndexedAt"
 
 // The one place the store spells an address the way the chain shows it: the

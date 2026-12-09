@@ -91,8 +91,6 @@ let make = (
   )
 }
 
-@send external poweredByHyperSync: t => bool = "poweredByHyperSync"
-
 // Resolves at the first height above `knownHeight` that any eligible source
 // reports. Never gives up.
 @send
@@ -102,48 +100,3 @@ external waitForNewBlock: (
   ~isRealtime: bool,
   ~reducedPolling: bool,
 ) => promise<int> = "waitForNewBlock"
-
-// Flattened (source, method) aggregates for envio_source_request_*.
-type requestStatSample = {
-  sourceName: string,
-  method: string,
-  count: int,
-  seconds: float,
-  responseBlocks?: int,
-  emptyResponseCount: int,
-}
-@send external requestStatSamples: t => array<requestStatSample> = "requestStatSamples"
-
-// Per-source known heights for envio_source_known_height. Sources with no
-// observed height yet are skipped.
-type sourceHeightSample = {sourceName: string, height: int}
-@send external sourceHeightSamples: t => array<sourceHeightSample> = "sourceHeightSamples"
-
-// Per-source height subscription health for envio_source_height_stream_*. Every
-// source a wait has asked for a stream is reported, including one whose stream
-// has never come up. A source never asked is skipped.
-type streamDisconnects = {reason: string, count: int}
-type heightStreamSample = {
-  sourceName: string,
-  connectCount: int,
-  disconnects: array<streamDisconnects>,
-}
-@send external heightStreamSamples: t => array<heightStreamSample> = "heightStreamSamples"
-
-// Each accessor adds the in-progress interval of the current status, so a
-// scrape during a long idle/wait/query isn't stale until the next transition.
-@send external idleSeconds: t => float = "idleSeconds"
-@send external waitingForNewBlockSeconds: t => float = "waitingForNewBlockSeconds"
-@send external queryingSeconds: t => float = "queryingSeconds"
-
-// Partition queries currently in flight on this chain's sources.
-@send external inFlightCount: t => int = "inFlightCount"
-
-// Total time the indexer spent waiting on rate limits, including any
-// currently-in-progress window.
-@send external rateLimitTimeMs: t => float = "rateLimitTimeMs"
-
-// Milliseconds remaining until the longest active rate-limit window resets, or
-// None if not currently waiting.
-@send @return(nullable)
-external rateLimitResetInMs: t => option<float> = "rateLimitResetInMs"
