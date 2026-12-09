@@ -333,6 +333,26 @@ type chainMetrics = {
   reorgCount: int,
   reorgDetectedBlock: option<int>,
   rollbackTargetBlock: option<int>,
+  poweredByHyperSync: bool,
+  // Every live registration, an address registered for two contracts counted
+  // twice.
+  numAddresses: int,
+  // Contract name and count, in the chain's contract-id order.
+  addressesByContract: array<(string, int)>,
+  addressStoreBytes: float,
+  bufferRowCount: int,
+  bufferBytes: float,
+  // Partition queries in flight on the chain's sources.
+  inFlightCount: int,
+  // The status times count the status the sources are in now up to this
+  // reading.
+  idleSeconds: float,
+  waitingForNewBlockSeconds: float,
+  queryingSeconds: float,
+  // Rate-limit waits, the one in progress included.
+  rateLimitTimeMs: float,
+  // Until the longest rate-limit window in progress resets.
+  rateLimitResetInMs: option<float>,
 }
 
 type metrics = {
@@ -343,5 +363,11 @@ type metrics = {
   rollbackCount: int,
   rollbackEventsCount: float,
   chains: array<chainMetrics>,
+  sourceRequests: array<Metrics.sourceRequestMetrics>,
+  // A source with no height yet is left out.
+  sourceHeights: array<Metrics.sourceHeightMetrics>,
+  // Every source a wait has asked for a height stream, one that never
+  // connected included.
+  sourceHeightStreams: array<Metrics.sourceHeightStreamMetrics>,
 }
 @send external metrics: t => metrics = "metrics"

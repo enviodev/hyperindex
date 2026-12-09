@@ -479,45 +479,6 @@ let simulateDeadInputTracker = (state: t) => state.simulateDeadInputTracker
 // counters for the /metrics endpoint, the TUI and the console API.
 let toMetrics = (state: t): Metrics.t => {
   let runtimeMetrics = state.runtime->Runtime.metrics
-  let sourceRequests = []
-  let sourceHeights = []
-  let sourceHeightStreams = []
-  state.chainStates->Utils.Dict.forEach(cs => {
-    let sourceManager = cs.sourceManager
-    let chainId = cs.chainConfig.id
-    sourceManager
-    ->SourceManager.requestStatSamples
-    ->Array.forEach(s =>
-      sourceRequests->Array.push({
-        Metrics.source: s.sourceName,
-        chainId,
-        method: s.method,
-        count: s.count,
-        seconds: s.seconds,
-        responseBlocks: s.responseBlocks,
-        emptyResponseCount: s.emptyResponseCount,
-      })
-    )
-    sourceManager
-    ->SourceManager.sourceHeightSamples
-    ->Array.forEach(s =>
-      sourceHeights->Array.push({
-        Metrics.source: s.sourceName,
-        chainId,
-        height: s.height,
-      })
-    )
-    sourceManager
-    ->SourceManager.heightStreamSamples
-    ->Array.forEach(s =>
-      sourceHeightStreams->Array.push({
-        Metrics.source: s.sourceName,
-        chainId,
-        connectCount: s.connectCount,
-        disconnectsByReason: s.disconnects->Array.map(({reason, count}) => (reason, count)),
-      })
-    )
-  })
   let historyPrunes = []
   state.historyPruneStats->Utils.Dict.forEachWithKey((s, entityName) =>
     historyPrunes->Array.push({
@@ -543,11 +504,10 @@ let toMetrics = (state: t): Metrics.t => {
     rollbackCount: runtimeMetrics.rollbackCount,
     rollbackEventsCount: runtimeMetrics.rollbackEventsCount,
     chains: runtimeMetrics.chains->Array.map((chain): Metrics.chainMetrics => {
-      let cs = state->getChainState(~chainId=chain.chainId)
       let readyAt = chain.readyAt
       {
         chainId: chain.chainId,
-        poweredByHyperSync: cs.sourceManager->SourceManager.poweredByHyperSync,
+        poweredByHyperSync: chain.poweredByHyperSync,
         firstEventBlockNumber: chain.firstEventBlockNumber,
         latestProcessedBlock: chain.committedProgressBlockNumber === -1
           ? None
@@ -556,27 +516,24 @@ let toMetrics = (state: t): Metrics.t => {
         numEventsProcessed: chain.numEventsProcessed,
         latestFetchedBlockNumber: Pervasives.max(chain.bufferBlockNumber, 0),
         knownHeight: chain.knownHeight,
-        numBatchesFetched: 0,
         startBlock: chain.startBlock,
         endBlock: chain.endBlock,
-        numAddresses: cs.addressStore->AddressStore.size,
-        addressesByContract: cs.addressStore
-        ->AddressStore.contractCounts
-        ->Array.map(({contractName, count}) => (contractName, count)),
+        numAddresses: chain.numAddresses,
+        addressesByContract: chain.addressesByContract,
         isReady: readyAt->Option.isSome,
         sourceBlockNumber: chain.sourceBlockNumber,
         progressBlockNumber: chain.committedProgressBlockNumber,
         progressLatencyMs: chain.progressLatencyMs,
         progressBlockTime: chain.committedProgressBlockTime,
-        concurrency: cs.sourceManager->SourceManager.inFlightCount,
+        concurrency: chain.inFlightCount,
         partitionsCount: chain.partitionsCount,
-        bufferSize: cs.chainBuffer->ChainBuffer.rowCount,
-        bufferBytes: cs.chainBuffer->ChainBuffer.heapBytes,
-        addressStoreBytes: cs.addressStore->AddressStore.heapBytes,
+        bufferSize: chain.bufferRowCount,
+        bufferBytes: chain.bufferBytes,
+        addressStoreBytes: chain.addressStoreBytes,
         bufferBlockNumber: chain.bufferBlockNumber,
-        idleSeconds: cs.sourceManager->SourceManager.idleSeconds,
-        waitingForNewBlockSeconds: cs.sourceManager->SourceManager.waitingForNewBlockSeconds,
-        queryingSeconds: cs.sourceManager->SourceManager.queryingSeconds,
+        idleSeconds: chain.idleSeconds,
+        waitingForNewBlockSeconds: chain.waitingForNewBlockSeconds,
+        queryingSeconds: chain.queryingSeconds,
         blockRangeFetchSeconds: chain.blockRangeFetchSeconds,
         parseSeconds: chain.parseSeconds,
         blockRangeFetchCount: chain.blockRangeFetchCount,
@@ -585,8 +542,8 @@ let toMetrics = (state: t): Metrics.t => {
         reorgCount: chain.reorgCount,
         reorgDetectedBlock: chain.reorgDetectedBlock,
         rollbackTargetBlock: chain.rollbackTargetBlock,
-        rateLimitTimeMs: cs.sourceManager->SourceManager.rateLimitTimeMs,
-        rateLimitResetInMs: cs.sourceManager->SourceManager.rateLimitResetInMs,
+        rateLimitTimeMs: chain.rateLimitTimeMs,
+        rateLimitResetInMs: chain.rateLimitResetInMs,
       }
     }),
     handlers: state.handlerStatBySeries
@@ -620,9 +577,9 @@ let toMetrics = (state: t): Metrics.t => {
       count: s.count,
     }),
     historyPrunes,
-    sourceRequests,
-    sourceHeights,
-    sourceHeightStreams,
+    sourceRequests: runtimeMetrics.sourceRequests,
+    sourceHeights: runtimeMetrics.sourceHeights,
+    sourceHeightStreams: runtimeMetrics.sourceHeightStreams,
   }
 }
 // --- Metric counters. ---
