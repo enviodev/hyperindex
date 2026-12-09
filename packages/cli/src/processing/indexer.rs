@@ -6,9 +6,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::task::{Context, Poll};
 use std::time::Instant;
 
 use anyhow::{Context as _, Result};
@@ -161,23 +159,6 @@ pub(crate) struct Indexer {
     logger: BoundLogger,
     clock: Arc<dyn Clock>,
     js_thread: Arc<JsThread>,
-}
-
-/// Yields to the next JavaScript turn, so responses that landed in this one
-/// join the batch about to be built.
-struct YieldTurn(bool);
-
-impl Future for YieldTurn {
-    type Output = ();
-    fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<()> {
-        if self.0 {
-            Poll::Ready(())
-        } else {
-            self.0 = true;
-            context.waker().wake_by_ref();
-            Poll::Pending
-        }
-    }
 }
 
 /// A step stops quietly once the indexer has, whatever it was waiting on.
@@ -522,12 +503,21 @@ impl Indexer {
             self.settle_stalled_on_fetch(&mut run);
             run.is_processing = true;
         }
-        // Lets responses that landed in this turn join the first batch.
-        YieldTurn(false).await;
         // The first batch always runs: it handles the caught-up exit even
         // with nothing to process.
         let mut has_more_work = true;
         while has_more_work && !self.is_stopped() && !self.is_resolving_reorg() {
+            // An event loop turn before every batch, as `main` had from its
+            // promise for the built items. Responses that landed join the
+            // batch, and the previous batch's write commits, in an I/O
+            // callback, before it runs. Without it, batches built ahead ran
+            // back to back with no I/O callback between them, writes waited
+            // behind all of them and the in-memory store held every change
+            // meanwhile.
+            self.js_thread.event_loop_turn(self.clock.busy()).await;
+            if self.is_stopped() || self.is_resolving_reorg() {
+                break;
+            }
             let processed_before = {
                 let mut run = self.run();
                 run.is_processing_requested = false;

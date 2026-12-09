@@ -24,9 +24,10 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::{Context, Wake, Waker};
 use std::thread::{self, ThreadId};
 
-use napi::bindgen_prelude::{FunctionRef, JsValuesTupleIntoVec};
+use napi::bindgen_prelude::{Function, FunctionRef, JsObjectValue, JsValuesTupleIntoVec, Unknown};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, Status};
+use tokio::sync::oneshot;
 
 use crate::clock::{Busy, Clock, Task};
 
@@ -70,6 +71,16 @@ pub(crate) struct JsThread {
     /// A turn is asked for and hasn't started running the queues.
     turn_asked: AtomicBool,
     turn: Turn,
+    after_event_loop_turn: Mutex<AfterEventLoopTurn>,
+}
+
+/// Tasks parked until the event loop's next `setImmediate`, and whether one
+/// is asked: a second, asked before the first fires, would run in the same
+/// check phase and release a task parked meanwhile with no turn between.
+#[derive(Default)]
+struct AfterEventLoopTurn {
+    parked: Vec<(oneshot::Sender<()>, Busy)>,
+    asked: bool,
 }
 
 struct JsTask {
@@ -111,6 +122,7 @@ impl JsThread {
             running: AtomicBool::new(false),
             turn_asked: AtomicBool::new(false),
             turn,
+            after_event_loop_turn: Mutex::default(),
         });
         let _ = me.set(Arc::downgrade(&js_thread));
         THIS_THREAD.with(|this_thread| *this_thread.borrow_mut() = Some(js_thread.clone()));
@@ -211,9 +223,60 @@ impl JsThread {
             let task = self.here.lock().unwrap().tasks.pop_front();
             match task {
                 Some(task) => task.poll(),
-                None => return Ok(()),
+                None => return self.ask_event_loop_turn(env),
             }
         }
+    }
+
+    /// Resolves on the event loop's next turn. A turn asked through the
+    /// threadsafe function is no such turn when asked from inside one: Node
+    /// runs every call queued meanwhile in the same callback, with no I/O
+    /// callback between them.
+    ///
+    /// `busy` keeps the wait pending for a test's virtual clock.
+    pub(crate) async fn event_loop_turn(&self, busy: Busy) {
+        let (turned, on_turn) = oneshot::channel();
+        self.after_event_loop_turn
+            .lock()
+            .unwrap()
+            .parked
+            .push((turned, busy));
+        // Dropped unsent only with the thread, which ends the wait too.
+        let _ = on_turn.await;
+    }
+
+    /// One `setImmediate` for every task parked since the last one.
+    fn ask_event_loop_turn(&self, env: &Env) -> napi::Result<()> {
+        {
+            let mut after_turn = self.after_event_loop_turn.lock().unwrap();
+            if after_turn.parked.is_empty() || after_turn.asked {
+                return Ok(());
+            }
+            after_turn.asked = true;
+        }
+        let on_turn = env.create_function_from_closure::<(), (), _>(
+            "jsThreadEventLoopTurn",
+            move |context| {
+                let Some(js_thread) = THIS_THREAD.with(|this_thread| this_thread.borrow().clone())
+                else {
+                    return Ok(());
+                };
+                let parked = {
+                    let mut after_turn = js_thread.after_event_loop_turn.lock().unwrap();
+                    after_turn.asked = false;
+                    std::mem::take(&mut after_turn.parked)
+                };
+                for (turned, busy) in parked {
+                    let _ = turned.send(());
+                    drop(busy);
+                }
+                js_thread.run(context.env, false)
+            },
+        )?;
+        let set_immediate: Function<Function<(), ()>, Unknown> =
+            env.get_global()?.get_named_property("setImmediate")?;
+        set_immediate.call(on_turn)?;
+        Ok(())
     }
 }
 
