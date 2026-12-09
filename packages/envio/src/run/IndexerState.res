@@ -479,32 +479,6 @@ let simulateDeadInputTracker = (state: t) => state.simulateDeadInputTracker
 // counters for the /metrics endpoint, the TUI and the console API.
 let toMetrics = (state: t): Metrics.t => {
   let runtimeMetrics = state.runtime->Runtime.metrics
-  let sourceRequests = runtimeMetrics.chains->Array.flatMap(chain =>
-    chain.sourceRequests->Array.map((s): Metrics.sourceRequestMetrics => {
-      source: s.sourceName,
-      chainId: chain.chainId,
-      method: s.method,
-      count: s.count,
-      seconds: s.seconds,
-      responseBlocks: s.responseBlocks,
-      emptyResponseCount: s.emptyResponseCount,
-    })
-  )
-  let sourceHeights = runtimeMetrics.chains->Array.flatMap(chain =>
-    chain.sourceHeights->Array.map((s): Metrics.sourceHeightMetrics => {
-      source: s.sourceName,
-      chainId: chain.chainId,
-      height: s.height,
-    })
-  )
-  let sourceHeightStreams = runtimeMetrics.chains->Array.flatMap(chain =>
-    chain.heightStreams->Array.map((s): Metrics.sourceHeightStreamMetrics => {
-      source: s.sourceName,
-      chainId: chain.chainId,
-      connectCount: s.connectCount,
-      disconnectsByReason: s.disconnects->Array.map(({reason, count}) => (reason, count)),
-    })
-  )
   let historyPrunes = []
   state.historyPruneStats->Utils.Dict.forEachWithKey((s, entityName) =>
     historyPrunes->Array.push({
@@ -545,10 +519,7 @@ let toMetrics = (state: t): Metrics.t => {
         startBlock: chain.startBlock,
         endBlock: chain.endBlock,
         numAddresses: chain.numAddresses,
-        addressesByContract: chain.addressesByContract->Array.map(({contractName, count}) => (
-          contractName,
-          count,
-        )),
+        addressesByContract: chain.addressesByContract,
         isReady: readyAt->Option.isSome,
         sourceBlockNumber: chain.sourceBlockNumber,
         progressBlockNumber: chain.committedProgressBlockNumber,
@@ -606,9 +577,9 @@ let toMetrics = (state: t): Metrics.t => {
       count: s.count,
     }),
     historyPrunes,
-    sourceRequests,
-    sourceHeights,
-    sourceHeightStreams,
+    sourceRequests: runtimeMetrics.sourceRequests,
+    sourceHeights: runtimeMetrics.sourceHeights,
+    sourceHeightStreams: runtimeMetrics.sourceHeightStreams,
   }
 }
 // --- Metric counters. ---

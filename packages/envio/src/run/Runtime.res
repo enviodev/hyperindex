@@ -310,27 +310,6 @@ type safeCheckpoint = {
 }
 @send external safeCheckpoints: t => array<safeCheckpoint> = "safeCheckpoints"
 
-// One method's requests on one source, summed.
-type sourceRequestMetrics = {
-  sourceName: string,
-  method: string,
-  count: int,
-  seconds: float,
-  responseBlocks: option<int>,
-  emptyResponseCount: int,
-}
-
-type sourceHeightMetrics = {sourceName: string, height: int}
-
-type streamDisconnects = {reason: string, count: int}
-type heightStreamMetrics = {
-  sourceName: string,
-  connectCount: int,
-  disconnects: array<streamDisconnects>,
-}
-
-type contractAddressCount = {contractName: string, count: int}
-
 type chainMetrics = {
   chainId: ChainId.t,
   firstEventBlockNumber: option<int>,
@@ -358,8 +337,8 @@ type chainMetrics = {
   // Every live registration, an address registered for two contracts counted
   // twice.
   numAddresses: int,
-  // In the chain's contract-id order.
-  addressesByContract: array<contractAddressCount>,
+  // Contract name and count, in the chain's contract-id order.
+  addressesByContract: array<(string, int)>,
   addressStoreBytes: float,
   bufferRowCount: int,
   bufferBytes: float,
@@ -374,12 +353,6 @@ type chainMetrics = {
   rateLimitTimeMs: float,
   // Until the longest rate-limit window in progress resets.
   rateLimitResetInMs: option<float>,
-  sourceRequests: array<sourceRequestMetrics>,
-  // A source with no height yet is left out.
-  sourceHeights: array<sourceHeightMetrics>,
-  // Every source a wait has asked for a height stream, one that never
-  // connected included.
-  heightStreams: array<heightStreamMetrics>,
 }
 
 type metrics = {
@@ -390,5 +363,11 @@ type metrics = {
   rollbackCount: int,
   rollbackEventsCount: float,
   chains: array<chainMetrics>,
+  sourceRequests: array<Metrics.sourceRequestMetrics>,
+  // A source with no height yet is left out.
+  sourceHeights: array<Metrics.sourceHeightMetrics>,
+  // Every source a wait has asked for a height stream, one that never
+  // connected included.
+  sourceHeightStreams: array<Metrics.sourceHeightStreamMetrics>,
 }
 @send external metrics: t => metrics = "metrics"
