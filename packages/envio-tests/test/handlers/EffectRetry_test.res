@@ -260,6 +260,12 @@ let start = (~effect, ~handler="await", ~input=?, steps) =>
 
 type result = {id: string, value: string}
 
+// Sorted by id: ClickHouse returns rows in no fixed order.
+let results = async (indexer: IndexerRunner.t) =>
+  (await indexer.query("Result"): array<result>)->Array.toSorted((a, b) =>
+    String.compare(a.id, b.id)
+  )
+
 let transfers = blocks =>
   blocks->Array.map((blockNumber): MockSource.itemMock => {
     event: "Token.Transfer",
@@ -306,7 +312,7 @@ describe("context.cache", () => {
         await indexer.getBatchWritePromise()
         t.expect((
           readState().executions,
-          (await indexer.query("Result"): array<result>),
+          await indexer->results,
           await cacheRows(indexer, effect),
         )).toEqual((
           [`${effect}:in-5`, `${effect}:in-5`],
@@ -355,7 +361,7 @@ describe("A read that fails in the preload pass", () => {
           state.caught,
           state.afterAbort,
           state.executions,
-          (await indexer.query("Result"): array<result>),
+          await indexer->results,
         )).toEqual((
           // The second call is refused before it reaches the effect.
           [caught, caught],
@@ -379,7 +385,7 @@ describe("A read that fails in the preload pass", () => {
         await deliver(source(1), ~blocks=[5])
         await indexer.getBatchWritePromise()
         t.expect((
-          (await indexer.query("Result"): array<result>),
+          await indexer->results,
           indexer->effectLogLines,
           indexer.infoAndAboveLogs()->Array.filter(
             ({msg}) => msg->String.includes(`Effect "${effect}"`),
@@ -403,7 +409,7 @@ describe("A read that fails in the preload pass", () => {
         await indexer.getBatchWritePromise()
         t.expect((
           readState().executions,
-          (await indexer.query("Result"): array<result>),
+          await indexer->results,
           await cacheRows(indexer, outer),
         )).toEqual((
           [`${outer}:in-5`, `${effect}:in-5`, `${outer}:in-5`, `${effect}:in-5`],
@@ -442,9 +448,7 @@ describe("A read that fails in the preload pass", () => {
         start(~effect, ~handler="noAwait", ["throw", "return"])
         await deliver(source(1), ~blocks=[5])
         await indexer.getBatchWritePromise()
-        t.expect((await indexer.query("Result"): array<result>)).toEqual([
-          {id: "5", value: `${effect}(in-5)`},
-        ])
+        t.expect(await indexer->results).toEqual([{id: "5", value: `${effect}(in-5)`}])
       },
     )
 
@@ -455,7 +459,7 @@ describe("A read that fails in the preload pass", () => {
         start(~effect, ~handler="joinThenFail", ["hang", "return"])
         await deliver(source(1), ~blocks=[5])
         await indexer.getBatchWritePromise()
-        t.expect((readState().executions, (await indexer.query("Result"): array<result>))).toEqual((
+        t.expect((readState().executions, await indexer->results)).toEqual((
           [`${effect}:in-5`, `${effect}:in-5`],
           [{id: "5", value: `${effect}(in-5)`}],
         ))
@@ -476,14 +480,14 @@ describe("A read in the handler's run", () => {
       await indexer.advanceTime(1)
       await indexer.advanceTime(1999)
       let beforeSecondWait = readState().executions->Array.length
-      let resultBefore: array<result> = await indexer.query("Result")
+      let resultBefore = await indexer->results
       await indexer.advanceTime(1)
       await indexer.getBatchWritePromise()
       t.expect((
         beforeFirstWait,
         beforeSecondWait,
         resultBefore,
-        (await indexer.query("Result"): array<result>),
+        await indexer->results,
         await cacheRows(indexer, "read"),
       )).toEqual((
         2,
@@ -514,7 +518,7 @@ describe("A read in the handler's run", () => {
       atSeven,
       atEleven,
       readState().executions->Array.length,
-      (await indexer.query("Result"): array<result>),
+      await indexer->results,
     )).toEqual((5, 6, 7, [{id: "5", value: "read(in-5)"}]))
   })
 
@@ -530,7 +534,7 @@ describe("A read in the handler's run", () => {
       resolveHung("late")
       await indexer.waitUntilIdle()
       t.expect((
-        (await indexer.query("Result"): array<result>),
+        await indexer->results,
         await cacheRows(indexer, "read"),
         indexer->effectLogLines->Array.map(line => line->Dict.get("error")),
         await metricValues(indexer, "envio_effect_timeout_total"),
@@ -599,7 +603,7 @@ describe("An effect without mode in the handler's run", () => {
       t.expect((
         state.caught->Array.map(c => (c.name, c.message)),
         state.executions,
-        (await indexer.query("Result"): array<result>),
+        await indexer->results,
         indexer->effectLogLines,
         await metricValues(indexer, "envio_effect_retry_total"),
       )).toEqual((
@@ -626,13 +630,13 @@ describe("An effect without mode in the handler's run", () => {
       await deliver(source(1), ~blocks=[5])
       await indexer.advanceTime(120000)
       let executionsWhileHanging = readState().executions
-      let resultWhileHanging: array<result> = await indexer.query("Result")
+      let resultWhileHanging = await indexer->results
       resolveHung("late")
       await indexer.getBatchWritePromise()
       t.expect((
         executionsWhileHanging,
         resultWhileHanging,
-        (await indexer.query("Result"): array<result>),
+        await indexer->results,
         await metricValues(indexer, "envio_effect_timeout_total"),
       )).toEqual((
         ["legacy:in-5", "legacy:in-5"],
@@ -874,9 +878,7 @@ describe("A returned failure", () => {
             (a: {"id": string, "output": JSON.t}, b) => String.compare(a["id"], b["id"]),
           )
         t.expect((
-          (await indexer.query("Result"): array<result>)->Array.toSorted(
-            (a, b) => String.compare(a.id, b.id),
-          ),
+          await indexer->results,
           (
             await indexer.queryEffectCache(byName("symbolOf"), ~scope=Chain(1->ChainId.fromInt))
           )->sorted,
