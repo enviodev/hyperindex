@@ -231,11 +231,12 @@ impl Indexer {
                 // JavaScript handled it.
                 Box::new(move |event| {
                     let indexer = notified.clone();
+                    let timing = delivering.clone();
                     delivering.deliver(
                         busy_clock.busy(),
                         Box::new(move |_| {
                             if let Some(indexer) = indexer.upgrade() {
-                                indexer.on_fetch_event(event);
+                                timing.timing_loop(|| indexer.on_fetch_event(event));
                             }
                             Ok(())
                         }),
@@ -352,6 +353,10 @@ impl Indexer {
 
     pub(crate) fn stalled_on_fetch_seconds(&self) -> f64 {
         self.run().stalled_on_fetch.seconds(self.clock.now_ms())
+    }
+
+    pub(crate) fn loop_seconds(&self) -> f64 {
+        self.js_thread.loop_seconds()
     }
 
     pub(crate) fn rollback_metrics(&self) -> (f64, u32, f64) {

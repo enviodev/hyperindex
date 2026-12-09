@@ -19,10 +19,11 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::{Context, Wake, Waker};
 use std::thread::{self, ThreadId};
+use std::time::{Duration, Instant};
 
 use napi::bindgen_prelude::{Function, FunctionRef, JsObjectValue, JsValuesTupleIntoVec, Unknown};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
@@ -72,6 +73,9 @@ pub(crate) struct JsThread {
     turn_asked: AtomicBool,
     turn: Turn,
     after_event_loop_turn: Mutex<AfterEventLoopTurn>,
+    /// Real time spent in the loop's own work here, in nanoseconds: what the
+    /// loop takes from JavaScript.
+    loop_nanos: AtomicU64,
 }
 
 /// Tasks parked until the event loop's next `setImmediate`, and whether one
@@ -123,6 +127,7 @@ impl JsThread {
             turn_asked: AtomicBool::new(false),
             turn,
             after_event_loop_turn: Mutex::default(),
+            loop_nanos: AtomicU64::new(0),
         });
         let _ = me.set(Arc::downgrade(&js_thread));
         THIS_THREAD.with(|this_thread| *this_thread.borrow_mut() = Some(js_thread.clone()));
@@ -130,6 +135,21 @@ impl JsThread {
     }
 
     /// Runs `future` here, counted busy on `clock` whenever it is runnable.
+    /// Runs `work`, the loop's own, counting its real time as the loop's.
+    pub(crate) fn timing_loop<T>(&self, work: impl FnOnce() -> T) -> T {
+        let started = Instant::now();
+        let result = work();
+        let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        self.loop_nanos.fetch_add(nanos, Ordering::Relaxed);
+        result
+    }
+
+    /// Real time the loop's own work took on this thread: its tasks' polls
+    /// and the fetch events it handles, not the JavaScript it calls.
+    pub(crate) fn loop_seconds(&self) -> f64 {
+        Duration::from_nanos(self.loop_nanos.load(Ordering::Relaxed)).as_secs_f64()
+    }
+
     pub(crate) fn spawn(self: &Arc<Self>, clock: Arc<dyn Clock>, future: Task) {
         let task = Arc::new(JsTask {
             future: Mutex::new(Some(future)),
@@ -222,7 +242,7 @@ impl JsThread {
             }
             let task = self.here.lock().unwrap().tasks.pop_front();
             match task {
-                Some(task) => task.poll(),
+                Some(task) => self.timing_loop(|| task.poll()),
                 None => return self.ask_event_loop_turn(env),
             }
         }

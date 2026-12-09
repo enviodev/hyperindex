@@ -142,6 +142,7 @@ type t = {
   processingSeconds: float,
   processingStalledOnFetchSeconds: float,
   processingStalledOnStorageWriteSeconds: float,
+  indexingLoopSeconds: float,
   rollbackSeconds: float,
   rollbackCount: int,
   rollbackEventsCount: float,
@@ -205,6 +206,7 @@ let merge = (snapshots: array<t>, ~startTime, ~metricTime, ~elapsedSeconds, ~tar
     processingSeconds: sumFloat(s => s.processingSeconds),
     processingStalledOnFetchSeconds: sumFloat(s => s.processingStalledOnFetchSeconds),
     processingStalledOnStorageWriteSeconds: sumFloat(s => s.processingStalledOnStorageWriteSeconds),
+    indexingLoopSeconds: sumFloat(s => s.indexingLoopSeconds),
     rollbackSeconds: sumFloat(s => s.rollbackSeconds),
     rollbackCount: sumInt(s => s.rollbackCount),
     rollbackEventsCount: sumFloat(s => s.rollbackEventsCount),
@@ -486,6 +488,12 @@ let renderMetrics = (b: builder, metrics: t) => {
     ~help="Time the indexer paused processing because too many changes were still waiting to be written. A high rate means storage writes are the bottleneck: check envio_storage_write_seconds and the database performance.",
     ~kind="counter",
     ~value=metrics.processingStalledOnStorageWriteSeconds,
+  )
+  b->single(
+    ~name="envio_indexing_loop_seconds",
+    ~help="Time the JavaScript thread spent running the indexer's own fetch and processing loop, not handlers or storage. Compare its rate with nodejs_eventloop_utilization: a large share means the loop competes with handlers for the JavaScript thread.",
+    ~kind="counter",
+    ~value=metrics.indexingLoopSeconds,
   )
   b->series(
     ~name="envio_progress_ready",

@@ -641,6 +641,7 @@ let toMetrics = (state: t): Metrics.t => {
     processingSeconds: state.processingSeconds,
     processingStalledOnFetchSeconds: runtimeMetrics.processingStalledOnFetchSeconds,
     processingStalledOnStorageWriteSeconds: state.processingStalledOnStorageWriteSeconds,
+    indexingLoopSeconds: runtimeMetrics.indexingLoopSeconds,
     rollbackSeconds: runtimeMetrics.rollbackSeconds,
     rollbackCount: runtimeMetrics.rollbackCount,
     rollbackEventsCount: runtimeMetrics.rollbackEventsCount,

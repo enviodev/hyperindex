@@ -110,6 +110,7 @@ let emptySnapshot: Metrics.t = {
   processingSeconds: 0.,
   processingStalledOnFetchSeconds: 0.,
   processingStalledOnStorageWriteSeconds: 0.,
+  indexingLoopSeconds: 0.,
   rollbackSeconds: 0.,
   rollbackCount: 0,
   rollbackEventsCount: 0.,

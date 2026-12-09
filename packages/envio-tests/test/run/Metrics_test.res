@@ -225,6 +225,7 @@ envio_info{version="${Utils.EnvioPackage.value.version}"} 1
       processingSeconds: 7.891,
       processingStalledOnFetchSeconds: 6.02,
       processingStalledOnStorageWriteSeconds: 1.33,
+      indexingLoopSeconds: 0.75,
       rollbackSeconds: 0.25,
       rollbackCount: 2,
       rollbackEventsCount: 42.,
@@ -397,6 +398,10 @@ envio_processing_stalled_on_fetch_seconds 6.02
 # HELP envio_processing_stalled_on_storage_write_seconds Time the indexer paused processing because too many changes were still waiting to be written. A high rate means storage writes are the bottleneck: check envio_storage_write_seconds and the database performance.
 # TYPE envio_processing_stalled_on_storage_write_seconds counter
 envio_processing_stalled_on_storage_write_seconds 1.33
+
+# HELP envio_indexing_loop_seconds Time the JavaScript thread spent running the indexer's own fetch and processing loop, not handlers or storage. Compare its rate with nodejs_eventloop_utilization: a large share means the loop competes with handlers for the JavaScript thread.
+# TYPE envio_indexing_loop_seconds counter
+envio_indexing_loop_seconds 0.75
 
 # HELP envio_progress_ready Whether the chain is fully synced to the head.
 # TYPE envio_progress_ready gauge

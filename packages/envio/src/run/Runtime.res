@@ -666,6 +666,7 @@ type metrics = {
   isInReorgThreshold: bool,
   hasArrivedAtHead: bool,
   processingStalledOnFetchSeconds: float,
+  indexingLoopSeconds: float,
   rollbackSeconds: float,
   rollbackCount: int,
   rollbackEventsCount: float,

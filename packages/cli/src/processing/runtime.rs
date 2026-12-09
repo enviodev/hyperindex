@@ -156,6 +156,8 @@ pub struct RuntimeMetrics {
     pub is_in_reorg_threshold: bool,
     pub has_arrived_at_head: bool,
     pub processing_stalled_on_fetch_seconds: f64,
+    /// Real time the JavaScript thread spent in the loop's own work.
+    pub indexing_loop_seconds: f64,
     pub rollback_seconds: f64,
     pub rollback_count: u32,
     pub rollback_events_count: f64,
@@ -364,6 +366,7 @@ impl Runtime {
             is_in_reorg_threshold: indexer.is_in_reorg_threshold(),
             has_arrived_at_head: indexer.has_arrived_at_head(),
             processing_stalled_on_fetch_seconds: indexer.stalled_on_fetch_seconds(),
+            indexing_loop_seconds: indexer.loop_seconds(),
             rollback_seconds,
             rollback_count,
             rollback_events_count,
