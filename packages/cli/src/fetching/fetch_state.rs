@@ -1760,14 +1760,25 @@ impl FetchState {
         } else {
             self.start_block - 1
         };
-        let fetched = match self.optimized_partitions.get_latest_fully_fetched_block() {
+        match self.latest_fetched_and_registered_block() {
+            Some(block) => head_cap.min(block),
             None => head_cap,
-            Some(latest_fully_fetched_block) => head_cap.min(latest_fully_fetched_block),
-        };
-        match self.contract_register_backlog.first() {
-            Some(lowest_backlog_block) => fetched.min(lowest_backlog_block - 1),
-            None => fetched,
         }
+    }
+
+    /// The lowest partition frontier, kept below the lowest block whose
+    /// contractRegister hasn't run: a contract registered there has no partition
+    /// yet, and is fetched from that block. None with no partition and no backlog.
+    fn latest_fetched_and_registered_block(&self) -> Option<i64> {
+        self.optimized_partitions
+            .get_latest_fully_fetched_block()
+            .into_iter()
+            .chain(
+                self.contract_register_backlog
+                    .first()
+                    .map(|lowest_backlog_block| lowest_backlog_block - 1),
+            )
+            .min()
     }
 
     /// The furthest any partition has fetched.
@@ -2539,19 +2550,18 @@ impl FetchState {
             }
     }
 
-    /// Every partition is within `HEAD_FETCHING_DISTANCE` of the fetch target. A
-    /// chain with no head to follow never is: no known height yet, or an end block it
-    /// stops at before the head.
+    /// Every partition, and every block contractRegister has still to run on, is
+    /// within `HEAD_FETCHING_DISTANCE` of the fetch target. A chain with no head to
+    /// follow never is: no known height yet, or an end block it stops at before the
+    /// head.
     pub(crate) fn is_within_head_fetching_distance(&self) -> bool {
         self.known_height != 0
             && match self.end_block {
                 Some(end_block) => end_block > self.known_height - self.block_lag,
                 None => true,
             }
-            && match self.optimized_partitions.get_latest_fully_fetched_block() {
-                Some(latest_fetched_block) => {
-                    self.head_fetch_target() - latest_fetched_block <= HEAD_FETCHING_DISTANCE
-                }
+            && match self.latest_fetched_and_registered_block() {
+                Some(block) => self.head_fetch_target() - block <= HEAD_FETCHING_DISTANCE,
                 None => true,
             }
     }
