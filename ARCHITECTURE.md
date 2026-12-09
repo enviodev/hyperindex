@@ -117,13 +117,12 @@ and waits on it directly.
 
 ## Time
 
-Time is Rust's (`cli/src/clock.rs`). ReScript's `Clock.t` carries the Rust
-clock it reads from, `Clock.real` included, and hands it to Rust code that
-sleeps. `Clock.real` reads Rust's timeline in JavaScript, as
-`performance.now()` plus a gap measured once at its first reading, so the
-processing loop's handler timings don't cross napi. In a test the clock is virtual: one queue holds the timers both sides
-arm, and the test's settle loop waits while Rust work on the clock is runnable
-or a call it made to JavaScript hasn't run (`VirtualClock.busy`).
+ReScript's `Clock.t` carries a Rust clock (`cli/src/clock.rs`), `Clock.real`
+included, and hands it to Rust code that sleeps. Real time is read on each
+side (`performance.now()`, `Instant`) and no reading crosses napi. In a test
+the clock is virtual: one queue holds the timers both sides arm, and the
+test's settle loop waits while Rust work on the clock is runnable or a call it
+made to JavaScript hasn't run (`VirtualClock.busy`).
 
 ## Configuration
 

@@ -15,22 +15,4 @@ describe("Clock", () => {
       Clock.real->Clock.jitter(0),
     )).toStrictEqual((true, true, 0))
   })
-
-  it("Reads real time from the clock Rust code is handed", t => {
-    // One timeline for both sides: a reading taken in ReScript and one taken by
-    // Rust code on the same clock are comparable.
-    // JavaScript reads it without crossing napi, on a gap to Rust's timeline
-    // measured once, so the order has to hold for readings back to back.
-    let outOfOrder = Belt.Array.makeBy(
-      100_000,
-      _ => {
-        let before = Clock.real.now()
-        let native = Clock.real.native()->Clock.Native.now
-        let after = Clock.real.now()
-        (before, native, after)
-      },
-    )->Array.filter(((before, native, after)) => before > native || native > after)
-
-    t.expect(outOfOrder).toStrictEqual([])
-  })
 })
