@@ -41,6 +41,44 @@ pub(crate) type Delivery = Box<dyn FnOnce(&Env) -> napi::Result<()> + Send>;
 
 thread_local! {
     static THIS_THREAD: RefCell<Option<Arc<JsThread>>> = const { RefCell::new(None) };
+    /// SPIKE: on the loop thread, the deliveries the poll in progress made.
+    /// With whether each is for JavaScript's next turn.
+    static POLL_GROUP: RefCell<Option<Vec<(Delivery, Busy, bool)>>> = const { RefCell::new(None) };
+}
+
+/// SPIKE: `ENVIO_SPIKE_LOOP_THREAD` picks where loop tasks are polled.
+/// - unset: on the JavaScript thread (as `main`).
+/// - `naive`: on a loop thread; each delivery queued for the next JavaScript
+///   turn as it is made (#1925's attempt).
+/// - `grouped`: on a loop thread; a poll's deliveries reach JavaScript
+///   together, in one turn.
+/// - `rendezvous`: `grouped`, and a call from JavaScript that woke the loop
+///   blocks until the loop thread is idle, then runs what it delivered.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SpikeMode {
+    Naive,
+    Grouped,
+    Rendezvous,
+}
+
+#[allow(clippy::disallowed_methods)]
+fn spike_mode() -> Option<SpikeMode> {
+    match std::env::var("ENVIO_SPIKE_LOOP_THREAD").ok().as_deref() {
+        Some("naive") => Some(SpikeMode::Naive),
+        Some("grouped") => Some(SpikeMode::Grouped),
+        Some("rendezvous") => Some(SpikeMode::Rendezvous),
+        _ => None,
+    }
+}
+
+/// SPIKE: the loop thread and how many tasks it has queued or polling.
+struct LoopThread {
+    mode: SpikeMode,
+    /// With whether the task counts toward `pending`: a task that woke
+    /// itself while polled yields, as it waits for the next turn on `main`.
+    tasks: Mutex<std::sync::mpsc::Sender<(Arc<JsTask>, bool)>>,
+    pending: Mutex<usize>,
+    idle: std::sync::Condvar,
 }
 
 /// Runs what a call from JavaScript woke. Called at the end of that call,
@@ -48,7 +86,20 @@ thread_local! {
 pub(crate) fn run_woken(env: &Env) -> napi::Result<()> {
     let this_thread = THIS_THREAD.with(|this_thread| this_thread.borrow().clone());
     match this_thread {
-        Some(js_thread) => js_thread.run(env, false),
+        Some(js_thread) => {
+            if let Some(loop_thread) = &js_thread.loop_thread {
+                if loop_thread.mode != SpikeMode::Rendezvous {
+                    return Ok(());
+                }
+                let mut pending = loop_thread.pending.lock().unwrap();
+                while *pending > 0 {
+                    pending = loop_thread.idle.wait(pending).unwrap();
+                }
+                drop(pending);
+                return js_thread.run(env, false);
+            }
+            js_thread.run(env, false)
+        }
         None => Ok(()),
     }
 }
@@ -72,6 +123,11 @@ pub(crate) struct JsThread {
     turn_asked: AtomicBool,
     turn: Turn,
     after_event_loop_turn: Mutex<AfterEventLoopTurn>,
+    /// SPIKE: set when loop tasks are polled on a thread of their own.
+    loop_thread: Option<Arc<LoopThread>>,
+    /// SPIKE: deliveries the loop thread made for the run that takes them,
+    /// as a poll on the JavaScript thread queues them `here`.
+    from_loop: Mutex<VecDeque<(Delivery, Busy)>>,
 }
 
 /// Tasks parked until the event loop's next `setImmediate`, and whether one
@@ -115,6 +171,51 @@ impl JsThread {
             .callee_handled::<false>()
             .weak::<true>()
             .build()?;
+        let loop_thread = spike_mode().map(|mode| {
+            let (sender, receiver) = std::sync::mpsc::channel::<(Arc<JsTask>, bool)>();
+            let loop_thread = Arc::new(LoopThread {
+                mode,
+                tasks: Mutex::new(sender),
+                pending: Mutex::new(0),
+                idle: std::sync::Condvar::new(),
+            });
+            let polling = loop_thread.clone();
+            thread::Builder::new()
+                .name("envio-loop".into())
+                .spawn(move || {
+                    for (task, counted) in receiver {
+                        if mode != SpikeMode::Naive {
+                            POLL_GROUP.with(|group| *group.borrow_mut() = Some(Vec::new()));
+                        }
+                        task.poll();
+                        let group = POLL_GROUP.with(|group| group.borrow_mut().take());
+                        if let Some(js_thread) = task.js_thread.upgrade() {
+                            if let Some(group) = group {
+                                let mut from_loop = js_thread.from_loop.lock().unwrap();
+                                let mut elsewhere = js_thread.elsewhere.lock().unwrap();
+                                for (delivery, busy, next_turn) in group {
+                                    if next_turn {
+                                        elsewhere.deliveries.push_back((delivery, busy));
+                                    } else {
+                                        from_loop.push_back((delivery, busy));
+                                    }
+                                }
+                            }
+                            js_thread.ask_turn();
+                        }
+                        if !counted {
+                            continue;
+                        }
+                        let mut pending = polling.pending.lock().unwrap();
+                        *pending -= 1;
+                        if *pending == 0 {
+                            polling.idle.notify_all();
+                        }
+                    }
+                })
+                .expect("spawn the loop thread");
+            loop_thread
+        });
         let js_thread = Arc::new(JsThread {
             thread: thread::current().id(),
             here: Mutex::default(),
@@ -123,6 +224,8 @@ impl JsThread {
             turn_asked: AtomicBool::new(false),
             turn,
             after_event_loop_turn: Mutex::default(),
+            loop_thread,
+            from_loop: Mutex::default(),
         });
         let _ = me.set(Arc::downgrade(&js_thread));
         THIS_THREAD.with(|this_thread| *this_thread.borrow_mut() = Some(js_thread.clone()));
@@ -144,6 +247,9 @@ impl JsThread {
     /// Hands `delivery` to JavaScript, after what is already queued. `busy`
     /// is held until it ran.
     pub(crate) fn deliver(&self, busy: Busy, delivery: Delivery) {
+        let Some((delivery, busy)) = group_on_loop_thread(delivery, busy, false) else {
+            return;
+        };
         self.queues().deliveries.push_back((delivery, busy));
         self.ask_turn();
     }
@@ -151,6 +257,9 @@ impl JsThread {
     /// Hands `delivery` to JavaScript on its next turn, wherever it was made,
     /// as a promise settled there would be. `busy` is held until it ran.
     pub(crate) fn deliver_next_turn(&self, busy: Busy, delivery: Delivery) {
+        let Some((delivery, busy)) = group_on_loop_thread(delivery, busy, true) else {
+            return;
+        };
         self.elsewhere
             .lock()
             .unwrap()
@@ -160,6 +269,14 @@ impl JsThread {
     }
 
     fn push(&self, task: Arc<JsTask>, next_turn: bool) {
+        if let Some(loop_thread) = &self.loop_thread {
+            let counted = !next_turn;
+            if counted {
+                *loop_thread.pending.lock().unwrap() += 1;
+            }
+            let _ = loop_thread.tasks.lock().unwrap().send((task, counted));
+            return;
+        }
         if next_turn {
             self.elsewhere.lock().unwrap().tasks.push_back(task);
         } else {
@@ -202,6 +319,8 @@ impl JsThread {
             }
         }
         let _running = Running(&self.running);
+        let from_loop = std::mem::take(&mut *self.from_loop.lock().unwrap());
+        self.here.lock().unwrap().deliveries.extend(from_loop);
         if is_turn {
             self.turn_asked.store(false, Ordering::SeqCst);
             let elsewhere = std::mem::take(&mut *self.elsewhere.lock().unwrap());
@@ -285,6 +404,22 @@ impl JsThread {
         }
         asked.map(drop)
     }
+}
+
+/// SPIKE: on the loop thread in a grouping mode, keeps the delivery for the
+/// end of the poll in progress and returns `None`.
+fn group_on_loop_thread(
+    delivery: Delivery,
+    busy: Busy,
+    next_turn: bool,
+) -> Option<(Delivery, Busy)> {
+    POLL_GROUP.with(|group| match group.borrow_mut().as_mut() {
+        Some(group) => {
+            group.push((delivery, busy, next_turn));
+            None
+        }
+        None => Some((delivery, busy)),
+    })
 }
 
 /// A JavaScript function deliveries call. Its reference keeps the function,
