@@ -73,6 +73,9 @@ pub struct ChainMeta {
     pub is_hyper_sync: bool,
 }
 
+/// The highest block number storage keeps: its block columns are 32-bit.
+pub(crate) const MAX_STORED_BLOCK: i64 = i32::MAX as i64;
+
 /// Address rows, column by column. A key leaves the registration blocks out.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Addresses {

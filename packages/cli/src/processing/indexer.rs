@@ -791,16 +791,11 @@ impl Indexer {
                 columns.chain_ids.push(u64_to_js(after.chain_id));
                 columns.addresses.push(address.address);
                 columns.contract_ids.push(address.contract_id);
-                // The stored column is a 32-bit integer.
+                // Fetching refuses a height past what storage keeps, and an
+                // address registers at a fetched block.
                 columns.registration_blocks.push(
-                    i32::try_from(address.registration_block).with_context(|| {
-                        format!(
-                            "An address registered at block {} is past the highest block \
-                             storage keeps registrations for, {}.",
-                            address.registration_block,
-                            i32::MAX
-                        )
-                    })?,
+                    i32::try_from(address.registration_block)
+                        .context("Internal error: a registration block passed the known height")?,
                 );
                 checkpoint_ids.push(ids[address.checkpoint_idx as usize]);
             }

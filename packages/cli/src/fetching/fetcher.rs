@@ -422,7 +422,10 @@ impl Fetcher {
         if self.is_stale(state_id) {
             return;
         }
-        chain.update_known_height(known_height);
+        if let Err(message) = chain.update_known_height(known_height) {
+            self.error_exit(message, None);
+            return;
+        }
         self.schedule_fetch();
         (self.notify)(FetchEvent::ScheduleProcessing);
     }
