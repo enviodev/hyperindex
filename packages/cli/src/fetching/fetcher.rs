@@ -302,7 +302,8 @@ impl Fetcher {
                         );
                         // Marked in flight, the queries hold their size of the
                         // shared budget until each response lands.
-                        if let Err(message) = chain.fetch_state().start_fetching_queries(&queries) {
+                        let started = chain.fetch_state().start_fetching_queries(&queries);
+                        if let Err(message) = started {
                             self.error_exit(message, None);
                             return Vec::new();
                         }
