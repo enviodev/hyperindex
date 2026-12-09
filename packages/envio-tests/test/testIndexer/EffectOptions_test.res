@@ -51,10 +51,14 @@ const message = (define: () => unknown) => {
 
 describe("createEffect", () => {
   it("defines a read and a deprecated effect", (t) => {
-    // A duration of several units adds up.
-    createEffect({ ...read, retry: { ...read.retry, backoff: { ...read.retry.backoff, max: { minutes: 1, seconds: 30 } } } }, fn);
-    createEffect({ name: "legacy", input: S.string, output: S.string, rateLimit: false }, fn);
-    t.expect("defined").toBe("defined");
+    t.expect({
+      severalUnits: message(() =>
+        createEffect({ ...read, retry: { ...read.retry, backoff: { ...read.retry.backoff, max: { minutes: 1, seconds: 30 } } } }, fn)
+      ),
+      // https://github.com/enviodev/hyperindex/pull/1928#discussion_r4855153791
+      returnsNothing: message(() => createEffect({ ...read, input: undefined, output: undefined }, async () => undefined)),
+      legacy: message(() => createEffect({ name: "legacy", input: S.string, output: S.string, rateLimit: false }, fn)),
+    }).toEqual({ severalUnits: "defined", returnsNothing: "defined", legacy: "defined" });
   });
 
   it("explains every option it refuses", (t) => {
@@ -80,6 +84,11 @@ describe("createEffect", () => {
       noCrossChain: message(() => {
         const { crossChain: _, ...options } = read;
         // @ts-expect-error crossChain is required.
+        return createEffect(options, fn);
+      }),
+      noOutput: message(() => {
+        const { output: _, ...options } = read;
+        // @ts-expect-error output is required.
         return createEffect(options, fn);
       }),
       // @ts-expect-error retry can't be turned off.
@@ -120,6 +129,8 @@ describe("createEffect", () => {
         'Effect "getSymbol": the option "retry" is required with mode "readWithSpeculativeInput". It sets how a failed attempt is retried. Example: retry: { backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } }, giveUpAfter: "neverSoUnhandledErrorsBlockIndexing" }',
       noCrossChain:
         'Effect "getSymbol": the option "crossChain" is required with mode "readWithSpeculativeInput". false gives each chain its own cache and rate limit and makes context.chain.id available. Example: crossChain: false',
+      noOutput:
+        'Effect "getSymbol": the option "output" is required with mode "readWithSpeculativeInput". It is the schema of the value the effect returns to the handler. Example: output: S.string',
       retryOff:
         'Effect "getSymbol": "retry" cannot be turned off. State the policy, for example: retry: { backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } }, giveUpAfter: "neverSoUnhandledErrorsBlockIndexing" }',
       emptyTimeout:

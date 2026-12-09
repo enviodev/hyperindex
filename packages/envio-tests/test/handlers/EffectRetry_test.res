@@ -8,7 +8,7 @@ open Vitest
 let handlers = `
 import { indexer, createEffect, S } from "envio";
 
-type Step = "throw" | "throwTypeError" | "return" | "hang" | "noCacheThrow" | "noCacheReturn" | "throwLarge";
+type Step = "throw" | "throwTypeError" | "throwUnprintable" | "return" | "hang" | "noCacheThrow" | "noCacheReturn" | "throwLarge";
 type Caught = { block: number; name: string; message: string; stack: string | undefined; sameAsFirst: boolean };
 type State = {
   effect: string;
@@ -18,7 +18,7 @@ type State = {
   executions: string[];
   caught: Caught[];
   afterAbort: string[];
-  hung: Array<{ resolve: (value: string) => void; reject: (error: Error) => void }>;
+  hung: Array<{ resolve: (value: string) => void; reject: (error: Error) => void; context: { cache: boolean } }>;
 };
 const state = () => (globalThis as unknown as { effectRetry: State }).effectRetry;
 
@@ -30,6 +30,9 @@ const run = (name: string, input: string, context: { cache: boolean }): Promise<
       return Promise.reject(new Error(name + " failed"));
     case "throwTypeError":
       return Promise.reject(new TypeError(name + " failed"));
+    case "throwUnprintable":
+      // String() throws on an object without a prototype.
+      return Promise.reject(Object.create(null));
     case "noCacheThrow":
       context.cache = false;
       return Promise.reject(new Error(name + " failed"));
@@ -42,7 +45,7 @@ const run = (name: string, input: string, context: { cache: boolean }): Promise<
       return Promise.reject(error);
     }
     case "hang":
-      return new Promise((resolve, reject) => state().hung.push({ resolve, reject }));
+      return new Promise((resolve, reject) => state().hung.push({ resolve, reject, context }));
     case "return":
       return Promise.resolve(name + "(" + input.slice(0, 20) + ")");
   }
@@ -254,6 +257,12 @@ let setState: (
 }`)
 let readState: unit => state = %raw(`() => globalThis.effectRetry`)
 let resolveHung: string => unit = %raw(`(value) => globalThis.effectRetry.hung.shift().resolve(value)`)
+// Sets the hung run's context.cache = false, then lets it return.
+let resolveHungWithoutCache: string => unit = %raw(`(value) => {
+  const hung = globalThis.effectRetry.hung.shift();
+  hung.context.cache = false;
+  hung.resolve(value);
+}`)
 
 let start = (~effect, ~handler="await", ~input=?, steps) =>
   setState(~effect, ~handler, ~steps=Dict.fromArray([(effect, steps)]), ~input)
@@ -559,6 +568,24 @@ describe("A read in the handler's run", () => {
     },
   )
 
+  scenario->Scenario.it(
+    "ignores context.cache set by a timed-out attempt after the next attempt started",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~effect="read", ["throw", "hang", "hang"])
+      await deliver(source(1), ~blocks=[5])
+      await indexer.advanceTime(30000)
+      await indexer.advanceTime(1000)
+      resolveHungWithoutCache("late")
+      resolveHung("read(in-5)")
+      await indexer.getBatchWritePromise()
+      t.expect((await indexer->results, await cacheRows(indexer, "read"))).toEqual((
+        [{id: "5", value: "read(in-5)"}],
+        [{"id": `"in-5"`, "output": JSON.Encode.string("read(in-5)")}],
+      ))
+    },
+  )
+
   scenario->Scenario.it("takes a rate-limit slot for every attempt", ~sources=[{chain: 1}], async (
     ~t,
     ~indexer,
@@ -589,6 +616,21 @@ describe("A read in the handler's run", () => {
     await indexer.advanceTime(1000)
     t.expect(readState().executions).toEqual(["read:in-5", "read:in-5"])
   })
+
+  scenario->Scenario.it(
+    "stops a retry that waits for a rate-limit slot once the indexer stops",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~effect="limited", ["throw", "throw", "return"])
+      await deliver(source(1), ~blocks=[5])
+      // The handler's first attempt runs at 60 seconds and fails; its retry
+      // waits for the slot of the minute starting at 120 seconds.
+      await indexer.advanceTime(90000)
+      await indexer.stop()
+      await indexer.advanceTime(60000)
+      t.expect(readState().executions).toEqual(["limited:in-5", "limited:in-5"])
+    },
+  )
 })
 
 describe("An effect without mode in the handler's run", () => {
@@ -756,6 +798,24 @@ describe("The failure warning", () => {
       t.expect(indexer->effectLogLines->Array.map(line => line->Dict.get("error"))).toEqual([
         Some(JSON.Encode.string("TypeError: read failed")),
       ])
+    },
+  )
+
+  scenario->Scenario.it(
+    "retries a thrown value that can't be printed",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~effect="read", ["throw", "throwUnprintable", "return"])
+      await deliver(source(1), ~blocks=[5])
+      await indexer.advanceTime(1000)
+      await indexer.getBatchWritePromise()
+      t.expect((
+        indexer->effectLogLines->Array.map(line => line->Dict.get("error")),
+        await indexer->results,
+      )).toEqual((
+        [Some(JSON.Encode.string("A value that can't be printed"))],
+        [{id: "5", value: "read(in-5)"}],
+      ))
     },
   )
 

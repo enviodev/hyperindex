@@ -803,10 +803,13 @@ external fromGenericEntityConfig: genericEntityConfig<'entity> => entityConfig =
 type effectInput
 type effectOutput
 type effectContext = private {mutable cache: bool}
-@set external setEffectContextCache: (effectContext, bool) => unit = "cache"
+// What the effect's function is called with.
+type effectHandlerArgs = {input: effectInput, context: effectContext}
 type effectArgs = {
   input: effectInput,
-  context: effectContext,
+  // A fresh context for each attempt, so a timed-out attempt that is still
+  // running can't change the context of the attempt after it.
+  makeContext: unit => effectContext,
   cacheKey: string,
   // The processing checkpoint that referenced this effect, on the chain whose
   // handler ran it; stamped on the in-memory cache entry so it's evicted once
@@ -837,7 +840,7 @@ type effectMode =
 type effect = {
   name: string,
   mode: effectMode,
-  handler: effectArgs => promise<effectOutput>,
+  handler: effectHandlerArgs => promise<effectOutput>,
   storageMeta: effectCacheStorageMeta,
   defaultShouldCache: bool,
   // When true a single cache is shared across every chain and the handler must

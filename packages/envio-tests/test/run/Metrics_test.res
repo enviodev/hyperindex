@@ -613,7 +613,7 @@ envio_effect_call_total{effect="getMetadata",scope="crossChain"} 300
 # TYPE envio_effect_active_calls gauge
 envio_effect_active_calls{effect="getMetadata",scope="crossChain"} 1
 
-# HELP envio_effect_retry_total Failed attempts of the Effect function that were retried.
+# HELP envio_effect_retry_total Failed attempts of the Effect function scheduled for retry.
 # TYPE envio_effect_retry_total counter
 envio_effect_retry_total{effect="getMetadata",scope="crossChain"} 4
 

@@ -773,7 +773,7 @@ describe("LoadLayer effect cache", () => {
           ~effect,
           ~effectArgs={
             input: "test"->(Utils.magic: string => Internal.effectInput),
-            context: effectContextForTest(),
+            makeContext: effectContextForTest,
             cacheKey: "test",
             chainId: 1337->ChainId.fromInt,
             checkpointId: 0n,
@@ -802,7 +802,7 @@ describe("LoadLayer effect scope isolation", () => {
         ~effect,
         ~effectArgs={
           input: input->(Utils.magic: string => Internal.effectInput),
-          context: effectContextForTest(),
+          makeContext: effectContextForTest,
           cacheKey: input,
           chainId: 1337->ChainId.fromInt,
           checkpointId: 0n,
@@ -984,7 +984,7 @@ chains:
       ~effect,
       ~effectArgs={
         input: "a"->(Utils.magic: string => Internal.effectInput),
-        context: effectContextForTest(),
+        makeContext: effectContextForTest,
         cacheKey: "a",
         chainId: 1337->ChainId.fromInt,
         checkpointId: 5n,

@@ -91,11 +91,13 @@ let missingHint = option =>
   | _ => ""
   }
 
+let failMissing = (~name, ~mode, option) =>
+  fail(~name, `the option "${option}" is required with mode "${mode}". ${missingHint(option)}`)
+
 let requireOrThrow = (raw, ~name, ~mode, option) =>
   switch raw->field(option) {
   | Some(value) => value
-  | None =>
-    fail(~name, `the option "${option}" is required with mode "${mode}". ${missingHint(option)}`)
+  | None => failMissing(~name, ~mode, option)
   }
 
 // The policy of `retry`, and what was given for `giveUpAfter`.
@@ -161,7 +163,11 @@ let parseOrThrow = (~name, raw: dict<unknown>): Internal.effectMode =>
     DeprecatedReadWithSpeculativeInput
   | Some(mode) if mode === readMode->(Utils.magic: string => unknown) =>
     let mode = readMode
-    let _ = raw->requireOrThrow(~name, ~mode, "output")
+
+    // `output: undefined` is a schema: the effect returns nothing.
+    if !(raw->Dict.has("output")) {
+      failMissing(~name, ~mode, "output")
+    }
     let _ = raw->requireOrThrow(~name, ~mode, "crossChain")
     let timeout = raw->requireOrThrow(~name, ~mode, "timeout")
     let _ = raw->requireOrThrow(~name, ~mode, "retry")

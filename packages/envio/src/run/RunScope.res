@@ -135,5 +135,4 @@ let effectRunKey: Symbol.t = %raw(`Symbol("envio.effectRun")`)
 let attachEffectRun = (context, run) => context->setEffectRun(effectRunKey, run)
 let effectRunOf = context => context->getEffectRun(effectRunKey)
 
-let enterEffect = (args: Internal.effectArgs, f) =>
-  storage->runInStorage(Effect(args.context->effectRunOf), f)
+let enterEffect = (context, f) => storage->runInStorage(Effect(context->effectRunOf), f)

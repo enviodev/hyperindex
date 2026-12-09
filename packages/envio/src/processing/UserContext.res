@@ -82,24 +82,27 @@ let rec callEffect = (
   | _ => ()
   }
 
-  let effectRun: RunScope.effectRun = {caller: run, effectName: effect.name, sawAbort: false}
-  let effectContext = makeEffectContext(
-    ~chainId=switch scope {
-    | Internal.Chain(chainId) => Some(chainId)
-    | Internal.CrossChain => None
-    },
-    ~effectName=effect.name,
-    ~defaultShouldCache=effect.defaultShouldCache,
-    ~callEffect=(child, input) =>
-      params->callEffect(~run, ~caller=Some((effect, effectRun)), child, input),
-  )
-  effectContext->RunScope.attachEffectRun(effectRun)
+  let makeContext = () => {
+    let effectRun: RunScope.effectRun = {caller: run, effectName: effect.name, sawAbort: false}
+    let effectContext = makeEffectContext(
+      ~chainId=switch scope {
+      | Internal.Chain(chainId) => Some(chainId)
+      | Internal.CrossChain => None
+      },
+      ~effectName=effect.name,
+      ~defaultShouldCache=effect.defaultShouldCache,
+      ~callEffect=(child, input) =>
+        params->callEffect(~run, ~caller=Some((effect, effectRun)), child, input),
+    )
+    effectContext->RunScope.attachEffectRun(effectRun)
+    effectContext
+  }
   let call = LoadLayer.loadEffect(
     ~loadManager=params.loadManager,
     ~effect,
     ~effectArgs={
       input,
-      context: effectContext,
+      makeContext,
       cacheKey: input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow,
       chainId: handlerChainId,
       checkpointId: run.checkpointId,

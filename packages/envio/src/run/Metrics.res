@@ -863,7 +863,7 @@ let renderMetrics = (b: builder, metrics: t) => {
   )
   b->seriesOpt(
     ~name="envio_effect_retry_total",
-    ~help="Failed attempts of the Effect function that were retried.",
+    ~help="Failed attempts of the Effect function scheduled for retry.",
     ~kind="counter",
     ~entries=effects,
     ~value=s => s->ifCalled(s.retryCount),

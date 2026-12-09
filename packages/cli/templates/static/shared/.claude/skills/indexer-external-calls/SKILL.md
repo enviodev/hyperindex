@@ -117,7 +117,13 @@ Full ref: https://raw.githubusercontent.com/DZakh/sury/refs/tags/v9.3.0/docs/js-
 Always pass `{ batch: true }` to the transport. The preload pass fires effects for the whole batch concurrently, and batching collapses them into a few JSON-RPC requests instead of one request per read.
 
 ```ts
-import { BaseError, ContractFunctionRevertedError, createPublicClient, http } from "viem";
+import {
+  BaseError,
+  ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
+  createPublicClient,
+  http,
+} from "viem";
 
 const client = createPublicClient({
   transport: http(process.env.ENVIO_RPC_URL, { batch: true }),
@@ -148,12 +154,17 @@ const getTokenMetadata = createEffect(
       ]);
       return { name, symbol, decimals: Number(decimals) };
     } catch (error) {
-      // A revert won't pass for this address: return it. Anything else
-      // (network, rate limit) is thrown and retried.
-      const reverted =
+      // A revert, or an address with no contract code, won't pass for this
+      // address: return it. Anything else (network, rate limit) is thrown
+      // and retried.
+      const notAToken =
         error instanceof BaseError &&
-        error.walk((cause) => cause instanceof ContractFunctionRevertedError);
-      if (reverted) {
+        error.walk(
+          (cause) =>
+            cause instanceof ContractFunctionRevertedError ||
+            cause instanceof ContractFunctionZeroDataError
+        );
+      if (notAToken) {
         context.cache = false;
         return null;
       }

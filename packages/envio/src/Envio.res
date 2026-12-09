@@ -198,9 +198,9 @@ let createEffect = (
     name: options.name,
     mode,
     handler: handler->(
-      Utils.magic: (effectArgs<'input> => promise<'output>) => Internal.effectArgs => promise<
-        Internal.effectOutput,
-      >
+      Utils.magic: (
+        effectArgs<'input> => promise<'output>
+      ) => Internal.effectHandlerArgs => promise<Internal.effectOutput>
     ),
     // This is the way to make the createEffect API
     // work without the need for users to call S.schema themselves,
