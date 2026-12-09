@@ -367,12 +367,9 @@ impl ChainFetch {
         if !fetch_state.is_head_fetching && fetch_state.is_within_head_fetching_distance() {
             fetch_state.enter_head_fetching(&self.address_store);
             if self.config.has_contract_register {
-                let contract_names: Vec<String> = fetch_state
-                    .optimized_partitions
-                    .dynamic_contracts
-                    .iter()
-                    .cloned()
-                    .collect();
+                let contract_names = self
+                    .address_store
+                    .contract_names(&fetch_state.optimized_partitions.dynamic_contracts);
                 self.logger.log(
                     Level::TRACE,
                     "Near the head: each new block is fetched in one query for the rest of the \
@@ -527,7 +524,12 @@ impl ChainFetch {
                 .iter()
                 .map(|registration| registration.index)
                 .collect(),
-            client_filtered_contracts: selection.client_filtered_contracts.clone(),
+            client_filtered_contracts: (!selection.client_filtered_contracts.is_empty()).then(
+                || {
+                    self.address_store
+                        .contract_names(&selection.client_filtered_contracts)
+                },
+            ),
             retry,
             reorgable_from: reorgable_from.map(block_u32),
             known_height: block_u32(known_height),

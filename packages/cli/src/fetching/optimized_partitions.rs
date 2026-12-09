@@ -4,12 +4,13 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 
 use super::fetch_state::{
     floor_at_selection_start, get_min_history_range, get_min_query_range, get_trusted_density,
     is_fetching, Partition, PartitionId, PartitionRole, PendingQuery, Query,
 };
+use crate::address_store::{ContractIdx, ContractSet};
 
 /// Random number from my head
 /// Not super critical if it's too big or too small
@@ -26,15 +27,15 @@ pub(crate) struct OptimizedPartitions {
     // Used for the incremental partition id. Can't use the partitions length,
     // since partitions might be deleted on merge or cleaned up
     pub(crate) next_partition_index: i64,
-    // Tracks all contract names that have been dynamically added.
+    // Tracks all contracts that have been dynamically added.
     // Never reset - used to determine when to split existing partitions.
-    pub(crate) dynamic_contracts: IndexSet<String>,
-    // Contract names switched to client-side address filtering once their
+    pub(crate) dynamic_contracts: ContractSet,
+    // Contracts switched to client-side address filtering once their
     // registered address count crossed the server-side threshold. Sticky for
     // the run: their addresses live only in the index, their events are fetched
     // by the single address-free partition, and new dynamic addresses get a
     // bounded backfill up to its frontier instead of a standing partition.
-    pub(crate) client_filtered_contracts: IndexSet<String>,
+    pub(crate) client_filtered_contracts: ContractSet,
 }
 
 pub(crate) fn asc_sort_fn(a: &Partition, b: &Partition) -> Ordering {
@@ -54,15 +55,10 @@ fn find_open_ended_chain_wide<'a>(
 /// Addresses registered for them after that partition passed get a
 /// RegistrationCatchUp partition which dies once it catches up (see make),
 /// instead of being folded into the ChainWide one.
-pub(crate) fn anchored_contracts(partitions: &[Partition]) -> IndexSet<String> {
+pub(crate) fn anchored_contracts(partitions: &[Partition]) -> ContractSet {
     match find_open_ended_chain_wide(partitions) {
-        Some(Partition { selection, .. }) => selection
-            .client_filtered_contracts
-            .iter()
-            .flatten()
-            .cloned()
-            .collect(),
-        None => IndexSet::new(),
+        Some(Partition { selection, .. }) => selection.client_filtered_contracts.clone(),
+        None => ContractSet::default(),
     }
 }
 
@@ -253,8 +249,8 @@ impl OptimizedPartitions {
         partitions: Vec<Partition>,
         max_addr_in_partition: i64,
         next_partition_index: i64,
-        dynamic_contracts: IndexSet<String>,
-        client_filtered_contracts: IndexSet<String>,
+        dynamic_contracts: ContractSet,
+        client_filtered_contracts: ContractSet,
     ) -> OptimizedPartitions {
         let partitions: Vec<Partition> = partitions
             .into_iter()
@@ -267,11 +263,12 @@ impl OptimizedPartitions {
         let mut new_partitions: Vec<Partition> = Vec::new();
         // One group per dynamic contract, plus one for every catch-up:
         // partitions merge only within their group, keyed by the block they can
-        // merge at. Contract names in insertion order, each with its partitions
-        // keyed by merge block ascending: the iteration order of the nested JS
-        // dicts this ports, whose block keys are integer-like (-1 included,
-        // moved first).
-        let mut merging_by_contract: IndexMap<String, BTreeMap<i64, Partition>> = IndexMap::new();
+        // merge at. Contracts in insertion order, each with its partitions keyed
+        // by merge block ascending: the iteration order of the nested JS dicts
+        // this ports, whose block keys are integer-like (-1 included, moved
+        // first).
+        let mut merging_by_contract: IndexMap<ContractIdx, BTreeMap<i64, Partition>> =
+            IndexMap::new();
         let mut merging_catch_ups: BTreeMap<i64, Partition> = BTreeMap::new();
         let mut next_partition_index = next_partition_index;
 
@@ -282,21 +279,17 @@ impl OptimizedPartitions {
             find_open_ended_chain_wide(&partitions).and_then(get_anchor_safe_block);
 
         for p in partitions {
-            // The group a partition merges in (a dynamic contract's name, or
-            // None for the catch-ups), and the addresses that count towards its
-            // size.
+            // The group a partition merges in (a dynamic contract, or None for
+            // the catch-ups), and the addresses that count towards its size.
             let merge_group = match (&p.role, p.merge_block) {
                 // A partition with a merge block is already on its way out.
                 (_, Some(_)) => None,
                 (
                     PartitionRole::ByAddress {
-                        dynamic_contract: Some(contract_name),
+                        dynamic_contract: Some(contract_idx),
                     },
                     None,
-                ) => Some((
-                    Some(contract_name.clone()),
-                    p.addresses.count_for(contract_name.clone()),
-                )),
+                ) => Some((Some(*contract_idx), p.addresses.count_for(*contract_idx))),
                 (PartitionRole::RegistrationCatchUp, None) => Some((None, p.addresses.size())),
                 (
                     PartitionRole::ByAddress {
@@ -323,9 +316,7 @@ impl OptimizedPartitions {
                     if address_count < max_addr_in_partition =>
                 {
                     let partitions_by_merge_block = match group {
-                        Some(contract_name) => {
-                            merging_by_contract.entry(contract_name).or_default()
-                        }
+                        Some(contract_idx) => merging_by_contract.entry(contract_idx).or_default(),
                         None => &mut merging_catch_ups,
                     };
                     match partitions_by_merge_block.remove(&potential_merge_block) {

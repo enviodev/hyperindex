@@ -7,7 +7,7 @@ use napi_derive::napi;
 
 use super::chain::{ChainFetchConfig, ProcessingFacts};
 use super::fetch_state::{
-    BlockRegistration, EventRegistration, FetchState, MakeParams, Notice, SeedRows,
+    BlockRegistration, EventRegistrationInput, FetchState, MakeParams, Notice, SeedRows,
     TransactionRegistration,
 };
 use crate::address_store::AddressStore;
@@ -21,7 +21,7 @@ pub struct ChainFetchParams {
     pub chain_id: i64,
     pub start_block: i64,
     pub end_block: Option<i64>,
-    pub on_event_registrations: Vec<EventRegistration>,
+    pub on_event_registrations: Vec<EventRegistrationInput>,
     pub max_addr_in_partition: i64,
     pub known_height: i64,
     /// The last block processing committed; fetching resumes past it.

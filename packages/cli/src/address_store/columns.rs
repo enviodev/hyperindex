@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 
+use super::ContractIdx;
+
 /// A registration's position in the columns, fixed for the life of the store.
 pub(crate) type Id = u32;
 
@@ -13,7 +15,7 @@ pub(crate) struct Entries {
     key_bytes: Vec<u8>,
     /// Where each key ends in `key_bytes`, for keys of varying width only.
     key_ends: Vec<usize>,
-    contract_idx: Vec<u16>,
+    contract_idx: Vec<ContractIdx>,
     /// -1 for a config address.
     registration_block: Vec<i32>,
     /// Rolled back past its registration block. The row stays so live ids
@@ -42,7 +44,12 @@ impl Entries {
         (0..=Id::MAX).take(self.len())
     }
 
-    pub(crate) fn push(&mut self, key: &[u8], contract_idx: u16, registration_block: i32) -> Id {
+    pub(crate) fn push(
+        &mut self,
+        key: &[u8],
+        contract_idx: ContractIdx,
+        registration_block: i32,
+    ) -> Id {
         let id = Id::try_from(self.len()).expect("the address store holds at most u32::MAX rows");
         debug_assert!(self.key_width.is_none_or(|width| width == key.len()));
         self.key_bytes.extend_from_slice(key);
@@ -68,8 +75,8 @@ impl Entries {
         }
     }
 
-    pub(crate) fn contract_idx(&self, id: Id) -> u32 {
-        u32::from(self.contract_idx[id as usize])
+    pub(crate) fn contract_idx(&self, id: Id) -> ContractIdx {
+        self.contract_idx[id as usize]
     }
 
     pub(crate) fn registration_block(&self, id: Id) -> i64 {

@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 use hypersync_client::format::{Hex, LogArgument};
 
 use super::tables::evm::LogView;
-use crate::address_store::{AddressStore, StoreInner};
+use crate::address_store::{AddressStore, ContractIdx, StoreInner};
 use crate::ecosystems::evm::registration::OnEventRegistrationInput;
 use crate::ecosystems::evm::topic_filter::TopicFilterInput;
 use crate::js_number::u64_to_js;
@@ -49,7 +49,7 @@ impl TopicConstraint {
     fn matches(
         &self,
         topic: Option<&[u8]>,
-        contract: u32,
+        contract: ContractIdx,
         block_number: i64,
         store: &StoreInner,
     ) -> bool {
@@ -87,7 +87,7 @@ pub(crate) struct EvmRegistration {
     topic_count: usize,
     /// In disjunctive normal form: an empty list matches nothing.
     filters: Vec<TopicFilter>,
-    contract: u32,
+    contract: ContractIdx,
     is_wildcard: bool,
     start_block: Option<i64>,
 }

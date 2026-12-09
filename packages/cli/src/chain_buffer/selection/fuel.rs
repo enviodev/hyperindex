@@ -5,7 +5,7 @@ use hyperfuel_format::{Hash, Hex};
 use hyperfuel_net_types as net_types;
 use napi_derive::napi;
 
-use crate::address_store::{AddressSet, StoreInner};
+use crate::address_store::{AddressSet, ContractIdx, StoreInner};
 use crate::ecosystems::fuel::log_decoder::{parse_abi, LogDecoder};
 use crate::registration_start_block::has_started;
 use fuel_abi_types::abi::unified_program::UnifiedProgramABI;
@@ -87,7 +87,7 @@ pub(crate) struct Registration {
     pub contract_name: String,
     /// This registration's contract in the chain's address store, resolved once
     /// at construction so the per-receipt gate is an index compare.
-    pub contract_idx: u32,
+    pub contract_idx: ContractIdx,
     pub is_wildcard: bool,
     /// Earliest block height this registration accepts; `None` is unrestricted.
     pub start_block: Option<i64>,
@@ -693,7 +693,7 @@ mod tests {
         }])
         .unwrap();
         store
-            .register_batch(vec![crate::address_store::AddressRegistration {
+            .register_batch(&[crate::address_store::AddressRegistration {
                 address: ADDR_1.to_string(),
                 contract_name: "Owned".to_string(),
                 registration_block: 50,

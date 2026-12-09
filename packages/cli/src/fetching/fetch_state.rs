@@ -5,13 +5,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use indexmap::IndexSet;
 use napi_derive::napi;
 
 use super::optimized_partitions::{self, OptimizedPartitions, TOO_FAR_BLOCK_RANGE};
 use crate::address_store::{
-    AddressRegistration, AddressSet, AddressStore, MakeSetOptions, RegistrationVerdict,
-    RolledBackAddress,
+    AddressRegistration, AddressSet, AddressStore, ContractIdx, ContractSet, MakeSetOptions,
+    RegistrationVerdict, RolledBackAddress,
 };
 use crate::chain_buffer::ChainBuffer;
 
@@ -102,17 +101,51 @@ fn merge_sorted_unique(a: &[i64], b: &[i64]) -> Vec<i64> {
     merged
 }
 
-/// What fetch state reads off an event registration. The registration itself
-/// stays with its caller, which resolves it by `index`: its chain-scoped
-/// position, the one sources and built items name it by.
+/// What fetch state reads off an event registration, as the caller names it.
+/// The registration itself stays with its caller, which resolves it by
+/// `index`: its chain-scoped position, the one sources and built items name it
+/// by.
 #[napi(object, object_to_js = false, js_name = "FetchStateEventRegistration")]
-#[derive(Clone)]
-pub struct EventRegistration {
+pub struct EventRegistrationInput {
     pub index: u32,
     pub contract_name: String,
     // Whether the event's logs are fetched by the contract's addresses.
     pub depends_on_addresses: bool,
     pub start_block: Option<i64>,
+}
+
+/// An event registration with its contract resolved against the chain's
+/// address store.
+#[derive(Clone)]
+pub(crate) struct EventRegistration {
+    pub(crate) index: u32,
+    pub(crate) contract_idx: ContractIdx,
+    // Whether the event's logs are fetched by the contract's addresses.
+    pub(crate) depends_on_addresses: bool,
+    pub(crate) start_block: Option<i64>,
+}
+
+impl EventRegistration {
+    fn resolve(
+        input: EventRegistrationInput,
+        address_store: &AddressStore,
+    ) -> Result<EventRegistration, String> {
+        let contract_idx = address_store
+            .contract_idx(&input.contract_name)
+            .ok_or_else(|| {
+                format!(
+                    "Event registration {} is for contract \"{}\", which the chain's address \
+                     store doesn't hold.",
+                    input.index, input.contract_name
+                )
+            })?;
+        Ok(EventRegistration {
+            index: input.index,
+            contract_idx,
+            depends_on_addresses: input.depends_on_addresses,
+            start_block: input.start_block,
+        })
+    }
 }
 
 /// What fetch state reads off a block handler registration.
@@ -146,12 +179,12 @@ pub(crate) struct Selection {
     // just the number is generated locally and never reaches a source.
     pub(crate) on_block_registrations: Vec<BlockRegistration>,
     pub(crate) on_transaction_registrations: Vec<TransactionRegistration>,
-    // Contract names this query fetches address-free even though their
-    // registrations depend on addresses. The source passes these to the client so
-    // their log selections carry no server-side address filter; the client then
-    // gates each item against the chain's address store instead of the
-    // partition's set. Absent for normal partitions.
-    pub(crate) client_filtered_contracts: Option<Vec<String>>,
+    // Contracts this query fetches address-free even though their registrations
+    // depend on addresses. The source passes these to the client so their log
+    // selections carry no server-side address filter; the client then gates
+    // each item against the chain's address store instead of the partition's
+    // set. Empty for normal partitions.
+    pub(crate) client_filtered_contracts: ContractSet,
     // The earliest block any of these registrations can produce an item at.
     // Derived once here, by `make_selection`, because `get_next_query` reads it for
     // every partition on every tick and a chain can hold hundreds of them.
@@ -190,7 +223,7 @@ pub(crate) fn make_selection(
     on_event_registrations: Vec<EventRegistration>,
     on_block_registrations: Vec<BlockRegistration>,
     on_transaction_registrations: Vec<TransactionRegistration>,
-    client_filtered_contracts: Option<Vec<String>>,
+    client_filtered_contracts: ContractSet,
 ) -> Selection {
     let start_blocks: Vec<Option<i64>> = on_event_registrations
         .iter()
@@ -244,7 +277,9 @@ pub(crate) enum PartitionRole {
     /// Asks for its own addresses only. Ones of the same dynamic contract
     /// merge as they catch up to each other; `addresses` then holds only that
     /// contract's addresses.
-    ByAddress { dynamic_contract: Option<String> },
+    ByAddress {
+        dynamic_contract: Option<ContractIdx>,
+    },
     /// Asks address-free for the wildcard events and the client-filtered
     /// contracts. Without a `merge_block` it is the chain's one open-ended
     /// partition, which near the head also asks by address for the contracts
@@ -461,33 +496,33 @@ pub(crate) enum Notice {
     },
 }
 
-/// The client-filtered set once `contract_names` are judged: every dynamic one
-/// while fetching at the head, else those past the address threshold. A copy,
-/// so the caller decides when the switch takes effect.
+/// The client-filtered set once `contracts` are judged: every dynamic one while
+/// fetching at the head, else those past the address threshold. A copy, so the
+/// caller decides when the switch takes effect.
 fn switch_to_client_side_filtering(
-    client_filtered_contracts: &IndexSet<String>,
-    contract_names: &[String],
+    client_filtered_contracts: &ContractSet,
+    contracts: impl IntoIterator<Item = ContractIdx>,
     address_threshold: Option<i64>,
     is_head_fetching: bool,
-    dynamic_contracts: &IndexSet<String>,
+    dynamic_contracts: &ContractSet,
     address_store: &AddressStore,
     on_notice: &mut dyn FnMut(Notice),
     // A resumed fetch state re-derives the switch from the persisted addresses,
     // but it already happened - and was reported - in an earlier run.
     is_already_reported: bool,
-) -> IndexSet<String> {
+) -> ContractSet {
     let mut switched = client_filtered_contracts.clone();
-    for contract_name in contract_names {
-        if !switched.contains(contract_name) {
-            if is_head_fetching && dynamic_contracts.contains(contract_name) {
-                switched.insert(contract_name.clone());
+    for contract_idx in contracts {
+        if !switched.contains(contract_idx) {
+            if is_head_fetching && dynamic_contracts.contains(contract_idx) {
+                switched.insert(contract_idx);
             } else if let Some(threshold) = address_threshold {
-                let address_count = address_store.contract_count(contract_name.clone());
+                let address_count = address_store.contract_count(contract_idx);
                 if address_count > threshold {
-                    switched.insert(contract_name.clone());
+                    switched.insert(contract_idx);
                     if !is_already_reported {
                         on_notice(Notice::SwitchedToClientSideFiltering {
-                            contract_name: contract_name.clone(),
+                            contract_name: address_store.contract_name(contract_idx),
                             address_count,
                             threshold,
                         });
@@ -558,7 +593,7 @@ fn claimed_fetched_block(p: &Partition, known_height: i64) -> i64 {
 /// absorbable partition at all).
 fn fold_into_chain_wide(
     partitions: Vec<Partition>,
-    client_filtered_contracts: &IndexSet<String>,
+    client_filtered_contracts: &ContractSet,
     is_head_fetching: bool,
     normal_selection: &Selection,
     max_addr_in_partition: i64,
@@ -631,15 +666,15 @@ fn fold_into_chain_wide(
                 }
             }
             (PartitionRole::ByAddress { .. }, _) => {
-                let contract_names = p.addresses.contract_names();
-                let server_side_names: Vec<String> = contract_names
+                let contracts = p.addresses.contract_idxs();
+                let server_side: ContractSet = contracts
                     .iter()
-                    .filter(|c| !client_filtered_contracts.contains(*c))
-                    .cloned()
+                    .copied()
+                    .filter(|&c| !client_filtered_contracts.contains(c))
                     .collect();
-                if server_side_names.len() == contract_names.len() {
+                if server_side.len() == contracts.len() {
                     keep_or_fold(p.clone(), &mut kept, &mut foldable_config_partitions);
-                } else if server_side_names.is_empty() {
+                } else if server_side.is_empty() {
                     absorbed_partitions.push(p);
                     if is_fetching(p) {
                         kept.push(retire(p));
@@ -647,7 +682,7 @@ fn fold_into_chain_wide(
                 } else {
                     stripped_frontiers.push(p.latest_fetched_block);
                     keep_or_fold(
-                        with_addresses(p, p.addresses.filter_by_contracts(server_side_names)),
+                        with_addresses(p, p.addresses.filter_by_contracts(&server_side)),
                         &mut kept,
                         &mut foldable_config_partitions,
                     );
@@ -689,10 +724,10 @@ fn fold_into_chain_wide(
         None => address_store.empty_set(),
     };
     let kept_own_addresses = own_addresses.filter_by_contracts(
-        own_addresses
-            .contract_names()
+        &own_addresses
+            .contract_idxs()
             .into_iter()
-            .filter(|c| !client_filtered_contracts.contains(c))
+            .filter(|&c| !client_filtered_contracts.contains(c))
             .collect(),
     );
     let mut chain_wide_addresses = kept_own_addresses.clone();
@@ -721,12 +756,7 @@ fn fold_into_chain_wide(
     // already asks for (after a rollback) changes nothing.
     let selection_changed = match standing {
         Some(standing) => {
-            standing
-                .selection
-                .client_filtered_contracts
-                .as_ref()
-                .map_or(0, Vec::len)
-                != client_filtered_contracts.len()
+            standing.selection.client_filtered_contracts.len() != client_filtered_contracts.len()
                 || kept_own_addresses.size() != own_addresses.size()
                 || chain_wide_addresses.size() != kept_own_addresses.size()
         }
@@ -767,27 +797,21 @@ fn fold_into_chain_wide(
             add_regs(&mut address_free(p).iter());
         }
     }
-    let by_address_contracts = chain_wide_addresses.contract_names();
+    let by_address_contracts = chain_wide_addresses.contracts();
     add_regs(
         &mut normal_selection
             .on_event_registrations
             .iter()
             .filter(|reg| {
-                client_filtered_contracts.contains(&reg.contract_name)
-                    || by_address_contracts.contains(&reg.contract_name)
+                client_filtered_contracts.contains(reg.contract_idx)
+                    || by_address_contracts.contains(reg.contract_idx)
             }),
     );
-    let client_filtered_list = (!client_filtered_contracts.is_empty()).then(|| {
-        client_filtered_contracts
-            .iter()
-            .cloned()
-            .collect::<Vec<_>>()
-    });
     let new_selection = Arc::new(make_selection(
         reg_by_index.into_values().collect(),
         Vec::new(),
         Vec::new(),
-        client_filtered_list,
+        client_filtered_contracts.clone(),
     ));
 
     match (standing, min_frontier) {
@@ -858,7 +882,7 @@ fn fold_into_chain_wide(
                                 .iter()
                                 .filter(|reg| {
                                     !reg.depends_on_addresses
-                                        || client_filtered_contracts.contains(&reg.contract_name)
+                                        || client_filtered_contracts.contains(reg.contract_idx)
                                 })
                                 .cloned()
                                 .collect(),
@@ -896,10 +920,10 @@ fn fold_into_chain_wide(
 fn create_partitions(
     // One set per contract, holding the addresses that still need a partition:
     // a batch's fresh registrations, or the survivors of a rolled-back partition.
-    registering_sets_by_contract: Vec<(String, AddressSet)>,
+    registering_sets_by_contract: Vec<(ContractIdx, AddressSet)>,
     address_store: &AddressStore,
-    dynamic_contracts: IndexSet<String>,
-    client_filtered_contracts: IndexSet<String>,
+    dynamic_contracts: ContractSet,
+    client_filtered_contracts: ContractSet,
     is_head_fetching: bool,
     normal_selection: &Arc<Selection>,
     max_addr_in_partition: i64,
@@ -922,16 +946,16 @@ fn create_partitions(
     // registered at without them in the store.
     let anchored_contracts = optimized_partitions::anchored_contracts(&existing_partitions);
 
-    for (contract_name, contract_set) in &registering_sets_by_contract {
-        let is_anchored = anchored_contracts.contains(contract_name);
+    for &(contract_idx, ref contract_set) in &registering_sets_by_contract {
+        let is_anchored = anchored_contracts.contains(contract_idx);
         // A catch-up partition must go through the merge logic like a dynamic
         // one: that's what merges one batch's catch-ups across contracts, bounds
         // them against ChainWide and removes them once they catch up.
         let role = if is_anchored {
             PartitionRole::RegistrationCatchUp
-        } else if dynamic_contracts.contains(contract_name) {
+        } else if dynamic_contracts.contains(contract_idx) {
             PartitionRole::ByAddress {
-                dynamic_contract: Some(contract_name.clone()),
+                dynamic_contract: Some(contract_idx),
             }
         } else {
             PartitionRole::ByAddress {
@@ -949,7 +973,7 @@ fn create_partitions(
         // ascending and each group's addresses are a contiguous slice.
         let groups = contract_set.start_block_groups();
 
-        if client_filtered_contracts.contains(contract_name) && !is_anchored {
+        if client_filtered_contracts.contains(contract_idx) && !is_anchored {
             // The contract is switching to client-side filtering in this very call, so
             // the fold below takes everything it has into the ChainWide partition
             // anyway. Chunking these addresses by max_addr_in_partition would only
@@ -1520,7 +1544,7 @@ pub(crate) const HEAD_FETCHING_DISTANCE: i64 = 200;
 pub(crate) struct MakeParams {
     pub(crate) start_block: i64,
     pub(crate) end_block: Option<i64>,
-    pub(crate) on_event_registrations: Vec<EventRegistration>,
+    pub(crate) on_event_registrations: Vec<EventRegistrationInput>,
     pub(crate) max_addr_in_partition: i64,
     pub(crate) chain_id: u64,
     pub(crate) known_height: i64,
@@ -1568,17 +1592,23 @@ impl FetchState {
             is_resumed,
         } = params;
         let latest_fetched_block = progress_block_number;
+        let on_event_registrations_count = on_event_registrations.len();
 
         let mut not_depending_on_addresses = Vec::new();
         let mut normal_registrations = Vec::new();
-        let mut contract_names_with_normal_events: IndexSet<String> = IndexSet::new();
+        // In registration order, which decides the order partitions are made in.
+        let mut contracts_with_normal_events: Vec<ContractIdx> = Vec::new();
+        let mut contract_set_with_normal_events = ContractSet::default();
 
-        for reg in &on_event_registrations {
+        for input in on_event_registrations {
+            let reg = EventRegistration::resolve(input, address_store)?;
             if reg.depends_on_addresses {
-                normal_registrations.push(reg.clone());
-                contract_names_with_normal_events.insert(reg.contract_name.clone());
+                if contract_set_with_normal_events.insert(reg.contract_idx) {
+                    contracts_with_normal_events.push(reg.contract_idx);
+                }
+                normal_registrations.push(reg);
             } else {
-                not_depending_on_addresses.push(reg.clone());
+                not_depending_on_addresses.push(reg);
             }
         }
 
@@ -1610,7 +1640,12 @@ impl FetchState {
         if !not_depending_on_addresses.is_empty() {
             push_address_free_partition(
                 &mut partitions,
-                make_selection(not_depending_on_addresses, Vec::new(), Vec::new(), None),
+                make_selection(
+                    not_depending_on_addresses,
+                    Vec::new(),
+                    Vec::new(),
+                    ContractSet::default(),
+                ),
                 PartitionRole::ChainWide,
             );
         }
@@ -1620,7 +1655,12 @@ impl FetchState {
         if !fetched_on_block_registrations.is_empty() {
             push_address_free_partition(
                 &mut partitions,
-                make_selection(Vec::new(), fetched_on_block_registrations, Vec::new(), None),
+                make_selection(
+                    Vec::new(),
+                    fetched_on_block_registrations,
+                    Vec::new(),
+                    ContractSet::default(),
+                ),
                 PartitionRole::BlocksOrTransactions,
             );
         }
@@ -1630,7 +1670,12 @@ impl FetchState {
         if !on_transaction_registrations.is_empty() {
             push_address_free_partition(
                 &mut partitions,
-                make_selection(Vec::new(), Vec::new(), on_transaction_registrations, None),
+                make_selection(
+                    Vec::new(),
+                    Vec::new(),
+                    on_transaction_registrations,
+                    ContractSet::default(),
+                ),
                 PartitionRole::BlocksOrTransactions,
             );
         }
@@ -1640,7 +1685,7 @@ impl FetchState {
             normal_registrations,
             Vec::new(),
             Vec::new(),
-            None,
+            ContractSet::default(),
         ));
 
         // Every address the chain indexes goes into the store, including ones whose
@@ -1667,36 +1712,34 @@ impl FetchState {
             });
         }
 
-        let mut dynamic_contracts: IndexSet<String> = IndexSet::new();
-        let mut registering_sets_by_contract: Vec<(String, AddressSet)> = Vec::new();
-
         // What each contract needs a partition for is read back off the store rather
         // than re-derived from the seeded columns: the store is what resolved the
         // rows, including the ones it refused.
-        for contract_name in &contract_names_with_normal_events {
-            if address_store.contract_count(contract_name.clone()) > 0 {
-                registering_sets_by_contract.push((
-                    contract_name.clone(),
-                    address_store.make_set(contract_name.clone(), None),
-                ));
-            }
-        }
-        for contract_name in address_store.dynamic_contract_names() {
-            if contract_names_with_normal_events.contains(&contract_name) {
-                dynamic_contracts.insert(contract_name);
-            }
-        }
+        let registering_sets_by_contract: Vec<(ContractIdx, AddressSet)> =
+            contracts_with_normal_events
+                .iter()
+                .filter(|&&contract_idx| address_store.contract_count(contract_idx) > 0)
+                .map(|&contract_idx| {
+                    (
+                        contract_idx,
+                        address_store.make_set_for(contract_idx, MakeSetOptions::default()),
+                    )
+                })
+                .collect();
+        let dynamic_contracts: ContractSet = address_store
+            .dynamic_contracts()
+            .iter()
+            .filter(|&contract_idx| contract_set_with_normal_events.contains(contract_idx))
+            .collect();
 
         // Switch at creation whatever the threshold already covers: a config
         // contract with a large static address list, or a dynamic contract restored
         // from a large persisted set.
-        let registering_contract_names: Vec<String> = registering_sets_by_contract
-            .iter()
-            .map(|(contract_name, _)| contract_name.clone())
-            .collect();
         let client_filtered_contracts = switch_to_client_side_filtering(
-            &IndexSet::new(),
-            &registering_contract_names,
+            &ContractSet::default(),
+            registering_sets_by_contract
+                .iter()
+                .map(|&(contract_idx, _)| contract_idx),
             client_filter_address_threshold,
             false,
             &dynamic_contracts,
@@ -1728,7 +1771,7 @@ impl FetchState {
                  Make sure that you provided at least one contract address to index, or have \
                  events with Wildcard mode enabled, or have onBlock or onTransaction handlers.",
                 address_rows.contract_ids.len(),
-                on_event_registrations.len(),
+                on_event_registrations_count,
             ));
         }
 
@@ -1822,25 +1865,22 @@ impl FetchState {
         // under a fresh id, above the cursor, so it gets a partition from its own
         // block like any addition. The store also decides which additions this chain
         // fetches for, since it's what holds the contract list.
-        let named: Vec<(String, String)> = registrations
-            .iter()
-            .map(|registration| {
-                (
-                    registration.contract_name.clone(),
-                    registration.address.clone(),
-                )
-            })
-            .collect();
         let verdicts = address_store
-            .register_batch(registrations)
+            .register_batch(&registrations)
             .map_err(|error| error.reason.clone())?;
 
-        let mut registering_contract_names: Vec<String> = Vec::new();
-        for (verdict, (contract_name, address)) in verdicts.into_iter().zip(named) {
+        // In first-registration order, which decides the order partitions are
+        // made in.
+        let mut registering_contracts: Vec<ContractIdx> = Vec::new();
+        let mut registering_contract_set = ContractSet::default();
+        for (verdict, registration) in verdicts.into_iter().zip(registrations) {
             match verdict {
-                RegistrationVerdict::Added { fetchable } => {
-                    if fetchable && !registering_contract_names.contains(&contract_name) {
-                        registering_contract_names.push(contract_name);
+                RegistrationVerdict::Added {
+                    contract_idx,
+                    fetchable,
+                } => {
+                    if fetchable && registering_contract_set.insert(contract_idx) {
+                        registering_contracts.push(contract_idx);
                     }
                     // Not fetchable: nothing on this chain is fetched by address for the
                     // contract, so there's no partition to build. The address is still stored
@@ -1852,8 +1892,8 @@ impl FetchState {
                     // An invalid address is simply absent from every partition, so without a
                     // notice the user sees a contract that never indexes and nothing saying why.
                     on_notice(Notice::SkippedInvalidAddress {
-                        contract_name,
-                        contract_address: address,
+                        contract_name: registration.contract_name,
+                        contract_address: registration.address,
                     });
                 }
             }
@@ -1861,7 +1901,7 @@ impl FetchState {
 
         // Nothing to fetch: everything was rejected, or registered for contracts
         // this chain has no address-dependent events for.
-        if registering_contract_names.is_empty() {
+        if registering_contracts.is_empty() {
             return Ok(());
         }
 
@@ -1869,18 +1909,16 @@ impl FetchState {
         let mut dynamic_contracts = self.optimized_partitions.dynamic_contracts.clone();
         let mut mut_existing_partitions = self.optimized_partitions.values_to_array();
 
-        for contract_name in &registering_contract_names {
-            // When a new contract name is added as a dynamic contract for the first time (not in dynamic_contracts set):
-            // Walks through existing ByAddress partitions that have addresses for this contract name
+        for &contract_idx in &registering_contracts {
+            // When a contract is added as a dynamic contract for the first time (not in dynamic_contracts set):
+            // Walks through existing ByAddress partitions that have addresses for this contract
             // - If partition has ONLY this contract's addresses -> marks it dynamic
             // - If partition has this contract's addresses AND other contracts -> splits them
             // For the sake of merging simplicity we want to make sure that
             // partition has addresses of only one contract
-            if !dynamic_contracts.contains(contract_name) {
-                dynamic_contracts.insert(contract_name.clone());
-
+            if dynamic_contracts.insert(contract_idx) {
                 for p in mut_existing_partitions.iter_mut() {
-                    if p.addresses.count_for(contract_name.clone()) == 0 {
+                    if p.addresses.count_for(contract_idx) == 0 {
                         // Skip partitions which don't have our contract
                         continue;
                     }
@@ -1889,10 +1927,10 @@ impl FetchState {
                     // itself, once the contract is client-filtered.
                     if matches!(p.role, PartitionRole::ByAddress { .. }) && p.merge_block.is_none()
                     {
-                        let all_partition_contract_names = p.addresses.contract_names();
-                        if all_partition_contract_names.len() == 1 {
+                        let partition_contracts = p.addresses.contract_idxs();
+                        if partition_contracts.len() == 1 {
                             p.role = PartitionRole::ByAddress {
-                                dynamic_contract: Some(contract_name.clone()),
+                                dynamic_contract: Some(contract_idx),
                             };
                         } else {
                             let is_fetching = !p.mut_pending_queries.is_empty();
@@ -1907,18 +1945,19 @@ impl FetchState {
                                         + i64::try_from(new_partitions.len()).unwrap_or(i64::MAX),
                                 );
 
-                                let rest_names: Vec<String> = all_partition_contract_names
+                                let rest: ContractSet = partition_contracts
                                     .into_iter()
-                                    .filter(|name| name != contract_name)
+                                    .filter(|&c| c != contract_idx)
                                     .collect();
-                                let split_addresses =
-                                    p.addresses.filter_by_contracts(vec![contract_name.clone()]);
-                                p.addresses = p.addresses.filter_by_contracts(rest_names);
+                                let split_addresses = p
+                                    .addresses
+                                    .filter_by_contracts(&[contract_idx].into_iter().collect());
+                                p.addresses = p.addresses.filter_by_contracts(&rest);
 
                                 new_partitions.push(Partition {
                                     id: new_partition_id,
                                     role: PartitionRole::ByAddress {
-                                        dynamic_contract: Some(contract_name.clone()),
+                                        dynamic_contract: Some(contract_idx),
                                     },
                                     latest_fetched_block: p.latest_fetched_block,
                                     selection: self.normal_selection.clone(),
@@ -1944,10 +1983,9 @@ impl FetchState {
 
         // The fold in create_partitions takes a switched contract's partitions
         // into the ChainWide partition.
-        let dynamic_contract_names: Vec<String> = dynamic_contracts.iter().cloned().collect();
         let client_filtered_contracts = switch_to_client_side_filtering(
             &self.optimized_partitions.client_filtered_contracts,
-            &dynamic_contract_names,
+            dynamic_contracts.iter(),
             self.client_filter_address_threshold,
             self.is_head_fetching,
             &dynamic_contracts,
@@ -1958,17 +1996,17 @@ impl FetchState {
 
         // Only this batch's additions need partitions; everything already
         // registered has one.
-        let registering_sets_by_contract: Vec<(String, AddressSet)> = registering_contract_names
+        let registering_sets_by_contract: Vec<(ContractIdx, AddressSet)> = registering_contracts
             .iter()
-            .map(|contract_name| {
+            .map(|&contract_idx| {
                 (
-                    contract_name.clone(),
-                    address_store.make_set(
-                        contract_name.clone(),
-                        Some(MakeSetOptions {
+                    contract_idx,
+                    address_store.make_set_for(
+                        contract_idx,
+                        MakeSetOptions {
                             min_id: Some(id_cursor),
                             ..MakeSetOptions::default()
-                        }),
+                        },
                     ),
                 )
             })
@@ -2011,11 +2049,7 @@ impl FetchState {
             next_partition_index,
             ..
         } = &self.optimized_partitions;
-        let switched: IndexSet<String> = client_filtered_contracts
-            .iter()
-            .chain(dynamic_contracts.iter())
-            .cloned()
-            .collect();
+        let switched = client_filtered_contracts.union(dynamic_contracts);
         self.optimized_partitions = create_partitions(
             Vec::new(),
             address_store,
@@ -2372,16 +2406,16 @@ impl FetchState {
         let rolled_back_addresses = rolled_back_address_store.rollback(target_block_number);
         let mut kept_partitions: Vec<Partition> = Vec::new();
         let mut next_kept_id = 0i64;
-        let mut registering_sets_by_contract: Vec<(String, AddressSet)> = Vec::new();
+        let mut registering_sets_by_contract: Vec<(ContractIdx, AddressSet)> = Vec::new();
         let mut collect_for_recreation = |set: AddressSet| {
-            for contract_name in set.contract_names() {
-                let contract_set = set.filter_by_contracts(vec![contract_name.clone()]);
+            for contract_idx in set.contract_idxs() {
+                let contract_set = set.filter_by_contracts(&[contract_idx].into_iter().collect());
                 match registering_sets_by_contract
                     .iter_mut()
-                    .find(|(name, _)| *name == contract_name)
+                    .find(|(idx, _)| *idx == contract_idx)
                 {
                     Some((_, existing)) => *existing = existing.merge(&contract_set),
-                    None => registering_sets_by_contract.push((contract_name, contract_set)),
+                    None => registering_sets_by_contract.push((contract_idx, contract_set)),
                 }
             }
         };

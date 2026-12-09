@@ -8,7 +8,7 @@ use hypersync_solana_net_types::types::Address;
 use napi_derive::napi;
 
 use super::svm_fields as fields;
-use crate::address_store::StoreInner;
+use crate::address_store::{ContractIdx, StoreInner};
 use crate::chain_buffer::tables::svm::InstructionView;
 use crate::config_parsing::human_config::svm::ArgDef;
 use crate::ecosystems::svm::borsh_decoder::{parse_defined_types, ArgsSchema};
@@ -243,7 +243,7 @@ impl Registration {
 pub(crate) struct Instruction {
     /// This program in the chain's address store, resolved once at
     /// construction so the per-instruction gate is an index compare.
-    pub contract_idx: u32,
+    pub contract_idx: ContractIdx,
     pub program_id: String,
     /// The data prefix this instruction claims; empty claims every
     /// instruction of the program.
@@ -1024,7 +1024,7 @@ mod tests {
         }])
         .unwrap();
         store
-            .register_batch(vec![crate::address_store::AddressRegistration {
+            .register_batch(&[crate::address_store::AddressRegistration {
                 address: PROG_A.to_string(),
                 contract_name: "Owned".to_string(),
                 registration_block: 70,
