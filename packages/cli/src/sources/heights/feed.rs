@@ -47,11 +47,15 @@ pub(crate) trait HeightSource: Send + Sync + 'static {
     fn name(&self) -> &str;
     fn polling_interval_millis(&self) -> u32;
     fn request_height(&self, clock: &Arc<dyn Clock>, done: HeightDone);
-    /// Whether [`HeightSource::open_stream`] opens anything.
-    fn can_stream(&self) -> bool;
-    /// Starts pushing heights to `sink` until the handle is dropped. Called
-    /// only when [`HeightSource::can_stream`].
-    fn open_stream(&self, clock: Arc<dyn Clock>, sink: Arc<dyn StreamSink>) -> StreamHandle;
+    /// The stream of a source whose server pushes heights, `None` for one
+    /// that is only polled.
+    fn height_stream(&self) -> Option<Arc<dyn HeightStream>>;
+}
+
+/// Opens a source's height stream.
+pub(crate) trait HeightStream: Send + Sync + 'static {
+    /// Starts pushing heights to `sink` until the handle is dropped.
+    fn open(&self, clock: Arc<dyn Clock>, sink: Arc<dyn StreamSink>) -> StreamHandle;
 }
 
 /// Keeps a stream open until dropped.
@@ -253,7 +257,10 @@ enum Outbound {
     /// `generation`.
     CatchUp { generation: u64 },
     /// Open the stream `stream_id`.
-    OpenStream { stream_id: u64 },
+    OpenStream {
+        stream_id: u64,
+        height_stream: Arc<dyn HeightStream>,
+    },
 }
 
 impl State {
@@ -280,6 +287,7 @@ pub(crate) struct StreamSample {
 
 pub(crate) struct Feed {
     source: Arc<dyn HeightSource>,
+    height_stream: Option<Arc<dyn HeightStream>>,
     clock: Arc<dyn Clock>,
     logger: BoundLogger,
     options: FeedOptions,
@@ -358,6 +366,7 @@ impl Feed {
         options: FeedOptions,
     ) -> Arc<Feed> {
         Arc::new_cyclic(|me| Feed {
+            height_stream: source.height_stream(),
             source,
             clock,
             logger,
@@ -482,12 +491,15 @@ impl Feed {
             Outbound::CatchUp { generation } => {
                 self.request(move |feed, outcome| feed.on_catch_up_answer(generation, outcome))
             }
-            Outbound::OpenStream { stream_id } => {
+            Outbound::OpenStream {
+                stream_id,
+                height_stream,
+            } => {
                 let sink = Arc::new(FeedSink {
                     feed: self.me.clone(),
                     stream_id,
                 });
-                let handle = self.source.open_stream(self.clock.clone(), sink);
+                let handle = height_stream.open(self.clock.clone(), sink);
                 // Stopped, or reopened, while it was opening: it closes again.
                 let mut state = self.state();
                 if state.stream_open && state.stream_id == stream_id {
@@ -817,8 +829,11 @@ impl Feed {
     /// in realtime. Idempotent, because after a rollback two waits run for the
     /// same source and both reach this.
     pub(crate) fn enable_stream(&self) {
+        let Some(height_stream) = &self.height_stream else {
+            return;
+        };
         self.change(|state, _| {
-            if state.shut_down || state.benched || state.stream_open || !self.source.can_stream() {
+            if state.shut_down || state.benched || state.stream_open {
                 return;
             }
             // Before connecting, so a transport that fails at once reports
@@ -830,6 +845,7 @@ impl Feed {
             state.stream_id += 1;
             state.outbound.push(Outbound::OpenStream {
                 stream_id: state.stream_id,
+                height_stream: height_stream.clone(),
             });
         });
     }
@@ -1095,12 +1111,8 @@ mod tests {
             }));
         }
 
-        fn can_stream(&self) -> bool {
-            false
-        }
-
-        fn open_stream(&self, _clock: Arc<dyn Clock>, _sink: Arc<dyn StreamSink>) -> StreamHandle {
-            unreachable!("a source that can't stream is never asked to open one")
+        fn height_stream(&self) -> Option<Arc<dyn HeightStream>> {
+            None
         }
     }
 
@@ -1160,7 +1172,17 @@ mod tests {
     #[derive(Default)]
     struct Counts {
         height_requests: AtomicU64,
-        stream_opens: AtomicU64,
+        stream_opens: Arc<CountsOpens>,
+    }
+
+    #[derive(Default)]
+    struct CountsOpens(AtomicU64);
+
+    impl HeightStream for CountsOpens {
+        fn open(&self, _clock: Arc<dyn Clock>, _sink: Arc<dyn StreamSink>) -> StreamHandle {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::new(())
+        }
     }
 
     impl HeightSource for Counts {
@@ -1176,13 +1198,8 @@ mod tests {
             self.height_requests.fetch_add(1, Ordering::SeqCst);
         }
 
-        fn can_stream(&self) -> bool {
-            true
-        }
-
-        fn open_stream(&self, _clock: Arc<dyn Clock>, _sink: Arc<dyn StreamSink>) -> StreamHandle {
-            self.stream_opens.fetch_add(1, Ordering::SeqCst);
-            Box::new(())
+        fn height_stream(&self) -> Option<Arc<dyn HeightStream>> {
+            Some(self.stream_opens.clone())
         }
     }
 
@@ -1246,7 +1263,7 @@ mod tests {
         let (feed, source, _waiter) = feed_on_a_proven_stream();
         feed.shut_down();
         feed.enable_stream();
-        assert_eq!(source.stream_opens.load(Ordering::SeqCst), 1);
+        assert_eq!(source.stream_opens.0.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -1254,6 +1271,6 @@ mod tests {
         let (feed, source, _waiter) = feed_on_a_proven_stream();
         feed.stop();
         feed.enable_stream();
-        assert_eq!(source.stream_opens.load(Ordering::SeqCst), 1);
+        assert_eq!(source.stream_opens.0.load(Ordering::SeqCst), 1);
     }
 }

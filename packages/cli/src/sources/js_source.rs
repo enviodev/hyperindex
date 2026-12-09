@@ -17,7 +17,7 @@ use tokio::sync::oneshot;
 
 use super::data_source::{DataSource, SourceBug};
 use super::failure::SourceFailure;
-use super::heights::feed::{HeightDone, HeightOutcome, HeightSource, StreamHandle};
+use super::heights::feed::{HeightDone, HeightOutcome, HeightSource, HeightStream, StreamHandle};
 use super::heights::stream::{DownReason, StreamSink, StreamStatus};
 use super::request_stats::RequestStat;
 use super::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
@@ -393,11 +393,16 @@ impl HeightSource for JsSource {
         self.inner.send(SourceCall::GetHeight { call });
     }
 
-    fn can_stream(&self) -> bool {
-        self.inner.info.can_stream
+    fn height_stream(&self) -> Option<Arc<dyn HeightStream>> {
+        self.inner
+            .info
+            .can_stream
+            .then(|| Arc::new(self.clone()) as Arc<dyn HeightStream>)
     }
+}
 
-    fn open_stream(&self, _clock: Arc<dyn Clock>, sink: Arc<dyn StreamSink>) -> StreamHandle {
+impl HeightStream for JsSource {
+    fn open(&self, _clock: Arc<dyn Clock>, sink: Arc<dyn StreamSink>) -> StreamHandle {
         *self.inner.stream.lock().unwrap() = Some(sink);
         self.inner.send(SourceCall::SetStream { enabled: true });
         Box::new(JsStream {
