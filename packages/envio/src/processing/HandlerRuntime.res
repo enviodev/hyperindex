@@ -10,13 +10,13 @@ type t = {
   mutable isRealtime: bool,
 }
 
-let makeChains = (indexerChains: dict<HostState.chain>, ~isRealtime): Internal.chains => {
-  let chains = Dict.make()
-  indexerChains->Utils.Dict.forEach(chain => {
+let makeChains = (hostChains: dict<HostState.chain>, ~isRealtime): Internal.chains => {
+  let chainInfos = Dict.make()
+  hostChains->Utils.Dict.forEach(chain => {
     let id = chain.itemContext.chainId
-    chains->Dict.set(id->ChainId.toString, ({id, isRealtime}: Internal.chainInfo))
+    chainInfos->Dict.set(id->ChainId.toString, ({id, isRealtime}: Internal.chainInfo))
   })
-  chains
+  chainInfos
 }
 
 let make = (indexerState: HostState.t, ~isRealtime) => {

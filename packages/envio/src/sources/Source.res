@@ -134,18 +134,6 @@ type selection = {
   clientFilteredContracts?: array<string>,
 }
 
-let makeSelection = (
-  ~onEventRegistrations: array<Internal.onEventRegistration>,
-  ~onBlockRegistrations: array<Internal.onBlockRegistration>=[],
-  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>=[],
-  ~clientFilteredContracts=?,
-) => {
-  onEventRegistrations,
-  onBlockRegistrations,
-  onTransactionRegistrations,
-  ?clientFilteredContracts,
-}
-
 // A source implemented in JavaScript (a test's, or `simulate`'s), answering
 // the fetch loop's calls itself.
 type js = {

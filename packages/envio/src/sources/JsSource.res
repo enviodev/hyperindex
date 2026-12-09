@@ -99,15 +99,14 @@ let resolveSelectionOf = (
     ~onBlockRegistrationIndexes,
     ~onTransactionRegistrationIndexes,
     ~clientFilteredContracts,
-  ) =>
-    Source.makeSelection(
-      ~onEventRegistrations=onEventRegistrationIndexes->Array.map(onEventRegistrationAt),
-      ~onBlockRegistrations=onBlockRegistrationIndexes->Array.map(onBlockRegistrationAt),
-      ~onTransactionRegistrations=onTransactionRegistrationIndexes->Array.map(
-        onTransactionRegistrationAt,
-      ),
-      ~clientFilteredContracts?,
-    )
+  ): Source.selection => {
+    onEventRegistrations: onEventRegistrationIndexes->Array.map(onEventRegistrationAt),
+    onBlockRegistrations: onBlockRegistrationIndexes->Array.map(onBlockRegistrationAt),
+    onTransactionRegistrations: onTransactionRegistrationIndexes->Array.map(
+      onTransactionRegistrationAt,
+    ),
+    ?clientFilteredContracts,
+  }
 }
 
 let unresolvable: resolveSelection = (
