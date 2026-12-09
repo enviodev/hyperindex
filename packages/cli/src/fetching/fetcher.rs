@@ -60,17 +60,20 @@ pub(crate) enum Action {
 /// ReScript (see `js_thread`).
 pub(crate) type Spawn = Box<dyn Fn(Task) + Send + Sync>;
 
-/// The run's state as fetching sees it: kept here so a decision in Rust reads
-/// it without asking JavaScript, and set by JavaScript wherever the run
-/// changes it.
+/// The run's state, kept once for the whole indexer: fetching decides on it,
+/// and processing reads it through the accessors and changes it through the
+/// setters.
 #[derive(Clone, Copy, Debug)]
 struct Run {
     /// A response or new-block wait carrying an older epoch than this is
     /// discarded.
     epoch: u64,
+    /// Set once on a fatal error or a stop: every loop stops at it.
     stopped: bool,
-    /// From when a reorg is detected until its rollback target is resolved.
+    /// From when a reorg is detected until its rollback is executed: fetching
+    /// plans nothing and processing runs no batch.
     resolving_reorg: bool,
+    /// Every chain has caught up and the indexes they owe are committed.
     is_realtime: bool,
 }
 
@@ -114,8 +117,20 @@ impl Fetcher {
         self.run.lock().unwrap()
     }
 
-    pub(crate) fn set_realtime(&self, is_realtime: bool) {
-        self.run().is_realtime = is_realtime;
+    pub(crate) fn is_realtime(&self) -> bool {
+        self.run().is_realtime
+    }
+
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.run().stopped
+    }
+
+    pub(crate) fn is_resolving_reorg(&self) -> bool {
+        self.run().resolving_reorg
+    }
+
+    pub(crate) fn enter_realtime(&self) {
+        self.run().is_realtime = true;
     }
 
     /// Resumes fetching paused at a reorg's detection.
@@ -123,13 +138,17 @@ impl Fetcher {
         self.run().resolving_reorg = false;
     }
 
-    /// Stops fetching, and the chains' sources with it: their height streams
-    /// close, and nothing more is asked of them.
-    pub(crate) fn stop(&self) {
-        self.run().stopped = true;
-        for chain in &self.chains {
-            chain.source_manager.stop();
+    /// Stops the run, and the chains' sources with it: their height streams
+    /// close, and nothing more is asked of them. Whether this call stopped
+    /// it, so only the first failure is reported.
+    pub(crate) fn stop(&self) -> bool {
+        let was_running = !std::mem::replace(&mut self.run().stopped, true);
+        if was_running {
+            for chain in &self.chains {
+                chain.source_manager.stop();
+            }
         }
+        was_running
     }
 
     /// Invalidate in-flight fetches and waiters, dropping the pending queries
@@ -150,17 +169,12 @@ impl Fetcher {
         run.stopped || state_id != run.epoch
     }
 
-    /// The single fatal-error path: stops fetching before reporting, and only
+    /// The single fatal-error path: stops the run before reporting, and only
     /// the first error is reported.
     fn error_exit(&self, message: String, cause: Option<String>) {
-        {
-            let mut run = self.run();
-            if run.stopped {
-                return;
-            }
-            run.stopped = true;
+        if self.stop() {
+            (self.notify)(FetchEvent::Failed { message, cause });
         }
-        (self.notify)(FetchEvent::Failed { message, cause });
     }
 
     /// Kicks a fetch tick. Plans nothing while a reorg is resolving: a query
