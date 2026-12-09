@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 
 use super::chain::{ChainFetch, TickView};
 use super::fetch_state::{NextQuery, Query};
-use super::source_manager::{Action, BlockRangeFetchResponse, Fatal};
+use super::source_manager::{BlockRangeFetchResponse, Fatal};
 use crate::clock::Task;
 use crate::js_number::u64_to_js;
 use crate::logger::Level;
@@ -48,6 +48,13 @@ pub(crate) enum FetchEvent {
 }
 
 pub(crate) type Notify = Box<dyn Fn(FetchEvent) + Send + Sync>;
+
+/// What a fetch tick decided for a chain, carried out by `fetch_chain`.
+pub(crate) enum Action {
+    NothingToQuery,
+    WaitingForNewBlock,
+    Ready(Vec<Query>),
+}
 
 /// Where a chain's queries and waits run: one at a time, as the loop did in
 /// ReScript (see `js_thread`).
@@ -184,7 +191,7 @@ impl Fetcher {
     /// to its head/end block, still draining in-flight queries, or holding
     /// ready items that batch processing will drain and re-schedule from. Any
     /// other chain must keep polling for new blocks instead of going silent.
-    fn idle_or_wait_action(chain: &ChainFetch, view: &TickView) -> Action<Query> {
+    fn idle_or_wait_action(chain: &ChainFetch, view: &TickView) -> Action {
         if chain.is_fetching_at_head() || chain.pending_budget() > 0. || view.ready_count > 0 {
             Action::NothingToQuery
         } else {
@@ -201,7 +208,7 @@ impl Fetcher {
     /// 10% of the target pool to be free. Every other chain is additionally
     /// capped at the lowest-frontier-progress chain's progress mapped onto its
     /// own range, until the whole indexer has caught up.
-    fn check_and_fetch(&self) -> Vec<(Arc<ChainFetch>, Action<Query>)> {
+    fn check_and_fetch(&self) -> Vec<(Arc<ChainFetch>, Action)> {
         let target_budget = self.target_buffer_size;
         let views: Vec<TickView> = self.chains.iter().map(|chain| chain.tick_view()).collect();
         // Ready-to-process items across every chain: the live draw against
@@ -242,8 +249,7 @@ impl Fetcher {
         };
 
         // Indexed like `self.chains`.
-        let mut actions: Vec<Option<Action<Query>>> =
-            (0..self.chains.len()).map(|_| None).collect();
+        let mut actions: Vec<Option<Action>> = (0..self.chains.len()).map(|_| None).collect();
         for index in prioritized {
             let chain = &self.chains[index];
             let view = &views[index];
@@ -327,47 +333,38 @@ impl Fetcher {
     }
 
     /// Runs a chain's action against its sources.
-    async fn fetch_chain(
-        self: Arc<Self>,
-        chain: Arc<ChainFetch>,
-        action: Action<Query>,
-        state_id: u64,
-    ) {
+    async fn fetch_chain(self: Arc<Self>, chain: Arc<ChainFetch>, action: Action, state_id: u64) {
         // A reorg or a stop since this was planned moved the epoch on.
         if self.is_stale(state_id) {
             return;
         }
         let is_realtime = self.run().is_realtime;
         let known_height = chain.known_height();
-        let reduced_polling = !is_realtime && known_height > 0;
-        chain
-            .source_manager
-            .dispatch(
-                action,
-                u64::try_from(known_height).unwrap_or(0),
-                state_id,
-                |query: Query| {
-                    let fetcher = self.clone();
-                    let chain = chain.clone();
-                    async move {
-                        fetcher
-                            .execute_query(chain, query, is_realtime, state_id)
-                            .await
-                    }
-                },
-                |known_height| {
-                    let source_manager = chain.source_manager.clone();
-                    async move {
-                        source_manager
-                            .wait_for_new_block(known_height, is_realtime, reduced_polling)
-                            .await
-                    }
-                },
-                |known_height| {
-                    self.finish_waiting_for_new_block(&chain, u64_to_js(known_height), state_id)
-                },
-            )
-            .await;
+        match action {
+            Action::NothingToQuery => {}
+            Action::WaitingForNewBlock => {
+                let reduced_polling = !is_realtime && known_height > 0;
+                if let Some(known_height) = chain
+                    .source_manager
+                    .wait_for_new_block_of_state(
+                        u64::try_from(known_height).unwrap_or(0),
+                        state_id,
+                        is_realtime,
+                        reduced_polling,
+                    )
+                    .await
+                {
+                    self.finish_waiting_for_new_block(&chain, u64_to_js(known_height), state_id);
+                }
+            }
+            Action::Ready(queries) => {
+                let executions = queries
+                    .into_iter()
+                    .map(|query| self.execute_query(chain.clone(), query, is_realtime, state_id))
+                    .collect();
+                chain.source_manager.run_queries(executions).await;
+            }
+        }
     }
 
     async fn execute_query(

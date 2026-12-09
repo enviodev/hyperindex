@@ -394,14 +394,6 @@ pub(crate) struct RequestStatSample {
     pub total: RequestTotal,
 }
 
-/// What a fetch tick decided for a chain, carried out by
-/// [`SourceManager::dispatch`].
-pub(crate) enum Action<Q> {
-    NothingToQuery,
-    WaitingForNewBlock,
-    Ready(Vec<Q>),
-}
-
 impl SourceManager {
     pub(crate) fn new(
         sources: Vec<Arc<dyn DataSource>>,
@@ -688,74 +680,57 @@ impl SourceManager {
         inner.status = new_status;
     }
 
-    /// Carry out the fetch decision made upstream: either execute the
-    /// admitted queries or start waiting for a new block.
-    pub(crate) async fn dispatch<Q, Exec, ExecFut, Wait, WaitFut, OnNewBlock>(
+    /// Waits for a block above `known_height` on behalf of fetch state
+    /// `state_id`. `None` when a wait for this state or a later one is already
+    /// out, or a later state took the wait over before it was answered.
+    pub(crate) async fn wait_for_new_block_of_state(
         &self,
-        action: Action<Q>,
         known_height: u64,
         state_id: u64,
-        execute_query: Exec,
-        wait_for_new_block: Wait,
-        on_new_block: OnNewBlock,
-    ) where
-        Exec: Fn(Q) -> ExecFut,
-        ExecFut: Future<Output = ()>,
-        Wait: FnOnce(u64) -> WaitFut,
-        WaitFut: Future<Output = u64>,
-        OnNewBlock: FnOnce(u64),
-    {
-        match action {
-            Action::NothingToQuery => {}
-            Action::WaitingForNewBlock => {
-                {
-                    let mut inner = self.inner();
-                    if matches!(inner.waiting_for_new_block_state_id, Some(waiting) if waiting >= state_id)
-                    {
-                        return;
-                    }
-                    // Also the case of the prev state before a rollback.
-                    self.track_new_status(&mut inner, Status::WaitingForNewBlock);
-                    inner.waiting_for_new_block_state_id = Some(state_id);
-                }
-                let known_height = wait_for_new_block(known_height).await;
-                let answered = {
-                    let mut inner = self.inner();
-                    if inner.waiting_for_new_block_state_id == Some(state_id) {
-                        self.track_new_status(&mut inner, Status::Idle);
-                        inner.waiting_for_new_block_state_id = None;
-                        true
-                    } else {
-                        // Don't reset it if we are waiting for another state.
-                        false
-                    }
-                };
-                if answered {
-                    on_new_block(known_height);
-                }
+        is_realtime: bool,
+        reduced_polling: bool,
+    ) -> Option<u64> {
+        {
+            let mut inner = self.inner();
+            if matches!(inner.waiting_for_new_block_state_id, Some(waiting) if waiting >= state_id)
+            {
+                return None;
             }
-            Action::Ready(queries) => {
-                // Queries are already marked in flight when they were
-                // admitted; here we just execute them.
-                {
-                    let mut inner = self.inner();
-                    inner.fetching_partitions_count += count_to_js(queries.len());
-                    self.track_new_status(&mut inner, Status::Querying);
-                }
-                join_all(queries.into_iter().map(|query| {
-                    let executed = execute_query(query);
-                    async move {
-                        executed.await;
-                        let mut inner = self.inner();
-                        inner.fetching_partitions_count -= 1;
-                        if inner.fetching_partitions_count == 0 {
-                            self.track_new_status(&mut inner, Status::Idle);
-                        }
-                    }
-                }))
-                .await;
-            }
+            // Also the case of the prev state before a rollback.
+            self.track_new_status(&mut inner, Status::WaitingForNewBlock);
+            inner.waiting_for_new_block_state_id = Some(state_id);
         }
+        let known_height = self
+            .wait_for_new_block(known_height, is_realtime, reduced_polling)
+            .await;
+        let mut inner = self.inner();
+        if inner.waiting_for_new_block_state_id == Some(state_id) {
+            self.track_new_status(&mut inner, Status::Idle);
+            inner.waiting_for_new_block_state_id = None;
+            Some(known_height)
+        } else {
+            // Don't reset it if we are waiting for another state.
+            None
+        }
+    }
+
+    /// Runs queries already marked in flight when they were admitted, counting
+    /// the time as querying.
+    pub(crate) async fn run_queries(&self, queries: Vec<impl Future<Output = ()>>) {
+        {
+            let mut inner = self.inner();
+            inner.fetching_partitions_count += count_to_js(queries.len());
+            self.track_new_status(&mut inner, Status::Querying);
+        }
+        join_all(queries.into_iter().map(|executed| async move {
+            executed.await;
+            let mut inner = self.inner();
+            inner.fetching_partitions_count -= 1;
+            if inner.fetching_partitions_count == 0 {
+                self.track_new_status(&mut inner, Status::Idle);
+            }
+        }))
+        .await;
     }
 
     /// Answering clears a recovery but not a hold: a held source can still
