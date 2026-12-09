@@ -790,10 +790,7 @@ impl Indexer {
             for address in drained {
                 columns.chain_ids.push(u64_to_js(after.chain_id));
                 columns.addresses.push(address.address);
-                columns.contract_ids.push(
-                    i32::try_from(address.contract_id)
-                        .context("Internal error: a contract id is past what storage keeps")?,
-                );
+                columns.contract_ids.push(address.contract_id);
                 // The stored column is a 32-bit integer.
                 columns.registration_blocks.push(
                     i32::try_from(address.registration_block).with_context(|| {

@@ -78,7 +78,7 @@ pub struct ChainMeta {
 pub(crate) struct Addresses {
     pub chain_ids: Vec<i64>,
     pub addresses: Vec<Vec<u8>>,
-    pub contract_ids: Vec<i32>,
+    pub contract_ids: Vec<u32>,
     pub registration_blocks: Vec<i32>,
 }
 

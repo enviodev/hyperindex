@@ -146,7 +146,7 @@ pub struct FrontierInput {
 pub struct AddressesInput {
     pub chain_ids: Vec<i64>,
     pub addresses: Vec<Buffer>,
-    pub contract_ids: Vec<i32>,
+    pub contract_ids: Vec<u32>,
     /// Left out for a key.
     pub registration_blocks: Option<Vec<i32>>,
 }
@@ -167,7 +167,7 @@ pub struct RegisteredAddresses {
 pub struct RegisteredAddressRow {
     pub chain_id: i64,
     pub address: Buffer,
-    pub contract_id: i32,
+    pub contract_id: u32,
     pub registration_block: i32,
     pub checkpoint_id: BigInt,
 }
