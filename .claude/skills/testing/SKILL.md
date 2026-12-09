@@ -47,7 +47,9 @@ Scenarios run the indexer's timers on a clock only the test moves: nothing the i
 
 - Answer a chain's first height: `await Scenario.resolveInitialHeight(~source=source(1), ~head=300)`.
 - Name each height call at the step that causes it: `await mock.expectNewHeightCalls(n)`, or `expectNewHeightCallsAtLeast(n)` where jitter decides the count. Wait for queries the same way: `await mock.expectItemsQueries([...])`.
-- The lint refuses the shortcuts, and each message names the replacement: a zero delay or a poll before a mock step, real time in a scenario, a handler that waits with `Utils.delay`, a duration asserted as more than zero.
+- Assert that something did not happen only once nothing is pending: `await indexer.advanceTime(ms)` over the window it would happen in, then `await indexer.waitUntilIdle()`. While the test holds a storage call, `waitUntilIdle` waits for it to end, so `advanceTime` alone settles: it returns once nothing has moved for a while.
+- A scenario on real servers keeps their I/O real and the indexer's timers virtual: poll for what the I/O brings, and advance the clock for the rest. Copy `packages/envio-tests/test/sources/HeightStreamServed_test.res`.
+- The lint refuses the shortcuts, and each message names the replacement: a zero delay or a poll before a mock step, real time in a scenario, a fixed real wait in a scenario test even with a `// Real time:` reason (only a poll may wait on real time), a handler that waits with `Utils.delay`, a duration asserted as more than zero.
 - A failure prints the clock's pending timers, its timeline and how far to advance. `ENVIO_TEST_SEED=<seed>` replays a run's jitter.
 
 ## Logs

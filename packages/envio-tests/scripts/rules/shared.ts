@@ -118,3 +118,39 @@ export const isRealTimeAt = (lines: string[], index: number) => {
   }
   return false;
 };
+
+// The opening lines of the blocks around `index`, innermost first, read from
+// code with its comments blanked. A header over several lines, such as a
+// `while (` whose condition wraps, is given by its first line.
+export const enclosingHeaders = (code: string[], index: number) => {
+  const headers: string[] = [];
+  let indent = indentOf(code[index]);
+  for (let at = index - 1; at >= 0 && indent > 0; at--) {
+    if (code[at].trim() === "" || indentOf(code[at]) >= indent) continue;
+    indent = indentOf(code[at]);
+    let start = at;
+    while (/^\s*[)\]}]/.test(code[start]) && start > 0) {
+      start--;
+      while (start > 0 && (code[start].trim() === "" || indentOf(code[start]) > indent)) start--;
+    }
+    headers.push(code[start]);
+    at = start;
+  }
+  return headers;
+};
+
+// A wait inside a loop that checks for what it waits on is a poll, which ends
+// when the thing arrives, however slow the machine. A loop that runs until a
+// span of real time has passed (`while Date.now() -. since < ...`) checks for
+// nothing: it is a fixed wait.
+export const isInPoll = (code: string[], index: number) =>
+  [code[index], ...enclosingHeaders(code, index)].some(
+    (header) =>
+      /\bfor\b|\blet rec\b/.test(header) ||
+      (/\bwhile\b/.test(header) && !/\bwhile\s*\(?\s*Date\.now\(\)\s*-/.test(header)),
+  );
+
+export const handlerStart = /\b(?:preloadHandler|handler|contractRegister)\s*:\s*async\b/;
+
+export const isInHandler = (code: string[], index: number) =>
+  [code[index], ...enclosingHeaders(code, index)].some((header) => handlerStart.test(header));

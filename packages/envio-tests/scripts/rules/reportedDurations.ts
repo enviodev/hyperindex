@@ -1,5 +1,7 @@
 import type { file, violation } from "./shared.ts";
-import { blankComments, isRealTimeAt, isTestHelper, testRescriptFiles } from "./shared.ts";
+import { blankComments, handlerStart, isRealTimeAt, isTestHelper, testRescriptFiles } from "./shared.ts";
+
+const handlerDelay = new RegExp(`${handlerStart.source}.*\\bUtils\\.delay\\((?!0\\))([^)]*)\\)`);
 
 export const findUnsetDurations = (files: file[]): violation[] =>
   testRescriptFiles(files)
@@ -12,17 +14,15 @@ export const findUnsetDurations = (files: file[]): violation[] =>
         // a handler takes is measured on the run's clock: on virtual time it adds
         // nothing, on real time it adds whatever the scheduler gives, which can
         // round to zero. A `// Real time:` comment doesn't change that.
-        const handlerDelay = code.match(
-          /\b(?:preloadHandler|handler|contractRegister)\s*:\s*async\b.*\bUtils\.delay\((?!0\))([^)]*)\)/,
-        );
-        if (handlerDelay) {
+        const delay = code.match(handlerDelay);
+        if (delay) {
           found.push({
             file: path,
             line: index + 1,
-            title: `A handler that takes time with Utils.delay(${handlerDelay[1]})`,
+            title: `A handler that takes time with Utils.delay(${delay[1]})`,
             fix:
-              `Wait with \`await indexer.delay(${handlerDelay[1]})\` and let the test pass it with ` +
-              `\`await indexer.advanceTime(${handlerDelay[1]})\`: the handler then takes exactly that long.`,
+              `Wait with \`await indexer.delay(${delay[1]})\` and let the test pass it with ` +
+              `\`await indexer.advanceTime(${delay[1]})\`: the handler then takes exactly that long.`,
           });
         }
         // A duration only has to be more than zero when nothing set it, and a metric

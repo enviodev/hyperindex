@@ -56,7 +56,7 @@ describe("A refused batch write", () => {
         )
       },
     },
-    async (~t, ~indexer as _, ~source) => {
+    async (~t, ~indexer, ~source) => {
       let handledBlocks = []
       let handled = (~blockNumber): MockSource.itemMock => {
         blockNumber,
@@ -82,8 +82,8 @@ describe("A refused batch write", () => {
           reply: Respond({items: [handled(~blockNumber=60)], latestFetchedBlockNumber: 100}),
         },
       ])
-      // Real time: a handler that would run does so within a few turns.
-      await Utils.delay(50)
+      await indexer.advanceTime(1000)
+      await indexer.waitUntilIdle()
 
       t.expect((handledBlocks, errors)).toEqual((
         [10],

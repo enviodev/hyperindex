@@ -2,9 +2,22 @@
 // time spent between steps changes nothing it can observe, and a count taken
 // before a step stands in for what `expectNewHeightCalls` checks exactly.
 // A zero delay is a turn of the event loop, not time.
+//
+// A fixed real wait in a scenario test, on either clock, is a guess that what
+// it waits for is done by then. When the test then asserts that something did
+// not happen, a slow machine passes it with the bug present. A `// Real time:`
+// comment doesn't change that: only a poll, which ends when what it waits for
+// arrives, may wait on real time. A handler taking time is the handler rule's.
 
 import type { file, violation } from "./shared.ts";
-import { blankComments, isRealTimeAt, isTestHelper, testRescriptFiles } from "./shared.ts";
+import {
+  blankComments,
+  isInHandler,
+  isInPoll,
+  isRealTimeAt,
+  isTestHelper,
+  testRescriptFiles,
+} from "./shared.ts";
 
 const realDelay = /\bUtils\.delay\((?!0\))([^)]*)\)/;
 const realClock = /\bDate\.now\(/;
@@ -42,8 +55,23 @@ export const findRealTimeOnVirtualTime = (files: file[]): violation[] =>
     const codeLines = blankComments(text).split("\n");
     const isHelper = isTestHelper(path);
     const realTimeScenarios = realTimeScenariosOf(lines, codeLines);
+    const isScenarioTest = !isHelper && codeLines.some((line) => scenarioStart.test(line));
+    // Without strings, so a test named "waits for ..." opens no loop.
+    const bareCode = blankComments(text, { andStrings: true }).split("\n");
+    const isFixedDelayAt = (index: number) => !isInPoll(bareCode, index) && !isInHandler(bareCode, index);
     lines.forEach((line, index) => {
       const code = codeLines[index];
+      const delay = code.match(realDelay);
+      if (isScenarioTest && delay && isFixedDelayAt(index)) {
+        found.push({
+          file: path,
+          line: index + 1,
+          title: `A fixed Utils.delay(${delay[1]}) in a scenario test`,
+          fix:
+            "Move the indexer with `await indexer.advanceTime(ms)` and let it settle with " +
+            "`await indexer.waitUntilIdle()` before asserting. Wait for real I/O by polling for what it brings.",
+        });
+      }
       // Helpers declare the default, and a test of a real-time scenario turns
       // virtual time back on with it.
       if (/~virtualTime=true\b/.test(code) && realTimeScenarios.size === 0 && !isHelper) {
@@ -92,7 +120,7 @@ export const findRealTimeOnVirtualTime = (files: file[]): violation[] =>
       if (!onRealTime) {
         code.forEach((line, offset) => {
           const delay = line.match(realDelay);
-          if (delay && !isRealTimeAt(lines, start + offset)) {
+          if (delay && !isFixedDelayAt(start + offset) && !isRealTimeAt(lines, start + offset)) {
             found.push({
               file: path,
               line: start + offset + 1,
