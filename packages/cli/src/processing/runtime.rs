@@ -12,7 +12,7 @@ use super::chain::{log_notice, Chain, ChainStart};
 use super::checkpoints::{CheckpointSequence, SafeCheckpointTracking};
 use super::host::{frontier_from_js, ChainCheckpoint, ChainHistory, Host, HostAnswer, HostRequest};
 use super::indexer::{Indexer, IndexerParts, RunConfig};
-use crate::address_store::AddressStore;
+use crate::address_store::{AddressStore, ContractAddressCount};
 use crate::chain_buffer::ChainBuffer;
 use crate::clock::ClockHandle;
 use crate::fetching::chain::ChainFetch;
@@ -103,6 +103,61 @@ pub struct ChainMetrics {
     pub reorg_count: u32,
     pub reorg_detected_block: Option<i64>,
     pub rollback_target_block: Option<i64>,
+    pub powered_by_hyper_sync: bool,
+    /// Every live registration, an address registered for two contracts
+    /// counted twice.
+    pub num_addresses: i64,
+    pub addresses_by_contract: Vec<ContractAddressCount>,
+    pub address_store_bytes: f64,
+    pub buffer_row_count: u32,
+    pub buffer_bytes: f64,
+    /// Partition queries in flight on the chain's sources.
+    pub in_flight_count: u32,
+    /// The status times count the status the sources are in now up to this
+    /// reading.
+    pub idle_seconds: f64,
+    pub waiting_for_new_block_seconds: f64,
+    pub querying_seconds: f64,
+    /// Rate-limit waits, the one in progress included.
+    pub rate_limit_time_ms: f64,
+    /// Until the longest rate-limit window in progress resets.
+    pub rate_limit_reset_in_ms: Option<f64>,
+    pub source_requests: Vec<SourceRequestMetrics>,
+    /// A source with no height yet is left out.
+    pub source_heights: Vec<SourceHeightMetrics>,
+    /// Every source a wait has asked for a height stream, one that never
+    /// connected included.
+    pub height_streams: Vec<HeightStreamMetrics>,
+}
+
+/// One method's requests on one source, summed.
+#[napi(object, object_from_js = false)]
+pub struct SourceRequestMetrics {
+    pub source_name: String,
+    pub method: String,
+    pub count: u32,
+    pub seconds: f64,
+    pub response_blocks: Option<i64>,
+    pub empty_response_count: u32,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct SourceHeightMetrics {
+    pub source_name: String,
+    pub height: f64,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct StreamDisconnects {
+    pub reason: String,
+    pub count: u32,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct HeightStreamMetrics {
+    pub source_name: String,
+    pub connect_count: u32,
+    pub disconnects: Vec<StreamDisconnects>,
 }
 
 #[napi(object, object_from_js = false)]
@@ -352,6 +407,9 @@ impl Runtime {
                         Some(end_block) if chain.has_processed_to_end_block() => end_block,
                         _ => known_height,
                     };
+                    let source_manager = &chain.fetch.source_manager;
+                    let address_store = &chain.fetch.address_store;
+                    let chain_buffer = &chain.fetch.chain_buffer;
                     let state = chain.state();
                     ChainMetrics {
                         chain_id: u64_to_js(chain.id),
@@ -375,6 +433,57 @@ impl Runtime {
                         reorg_count: state.reorg_count,
                         reorg_detected_block: state.reorg_detected_block,
                         rollback_target_block: state.rollback_target_block,
+                        powered_by_hyper_sync: source_manager
+                            .active_source()
+                            .powered_by_hyper_sync(),
+                        num_addresses: address_store.size(),
+                        addresses_by_contract: address_store.contract_counts(),
+                        address_store_bytes: address_store.heap_bytes(),
+                        buffer_row_count: chain_buffer.row_count(),
+                        buffer_bytes: chain_buffer.heap_bytes(),
+                        in_flight_count: source_manager.in_flight_count(),
+                        idle_seconds: source_manager.idle_seconds(),
+                        waiting_for_new_block_seconds: source_manager
+                            .waiting_for_new_block_seconds(),
+                        querying_seconds: source_manager.querying_seconds(),
+                        rate_limit_time_ms: source_manager.rate_limit_time_ms(),
+                        rate_limit_reset_in_ms: source_manager.rate_limit_reset_in_ms(),
+                        source_requests: source_manager
+                            .request_stat_samples()
+                            .into_iter()
+                            .map(|sample| SourceRequestMetrics {
+                                source_name: sample.source_name,
+                                method: sample.method,
+                                count: sample.agg.count,
+                                seconds: sample.agg.seconds,
+                                response_blocks: sample.agg.response_blocks,
+                                empty_response_count: sample.agg.empty_response_count,
+                            })
+                            .collect(),
+                        source_heights: source_manager
+                            .source_height_samples()
+                            .into_iter()
+                            .map(|(source_name, height)| SourceHeightMetrics {
+                                source_name,
+                                height: height as f64,
+                            })
+                            .collect(),
+                        height_streams: source_manager
+                            .height_stream_samples()
+                            .into_iter()
+                            .map(|(source_name, sample)| HeightStreamMetrics {
+                                source_name,
+                                connect_count: sample.connect_count,
+                                disconnects: sample
+                                    .disconnects
+                                    .into_iter()
+                                    .map(|(reason, count)| StreamDisconnects {
+                                        reason: reason.label(),
+                                        count,
+                                    })
+                                    .collect(),
+                            })
+                            .collect(),
                     }
                 })
                 .collect(),

@@ -477,7 +477,7 @@ pub struct RejectedRow {
     pub existing_effective_start_block: i64,
 }
 
-#[napi(object)]
+#[napi(object, object_from_js = false)]
 pub struct ContractAddressCount {
     pub contract_name: String,
     pub count: i64,
@@ -642,8 +642,7 @@ impl AddressStore {
     /// say about — one it fetches by address, or one it holds addresses for.
     /// Every store holds every contract of every chain, so reporting all of
     /// them would give each chain a series per contract it never sees.
-    #[napi]
-    pub fn contract_counts(&self) -> Vec<ContractAddressCount> {
+    pub(crate) fn contract_counts(&self) -> Vec<ContractAddressCount> {
         let store = self.read();
         store
             .contract_names
@@ -667,8 +666,7 @@ impl AddressStore {
     }
 
     /// The bytes the store's registrations and their index hold.
-    #[napi]
-    pub fn heap_bytes(&self) -> f64 {
+    pub(crate) fn heap_bytes(&self) -> f64 {
         let store = self.read();
         (store.entries.heap_bytes() + store.index.heap_bytes() + store.unwritten.capacity() * 4)
             as f64
@@ -677,8 +675,7 @@ impl AddressStore {
     /// Every live registration across every contract — the count the chain
     /// reports as `numAddresses`. An address registered for two contracts
     /// counts twice, once per registration.
-    #[napi]
-    pub fn size(&self) -> i64 {
+    pub(crate) fn size(&self) -> i64 {
         self.read()
             .live_count_by_contract
             .iter()
