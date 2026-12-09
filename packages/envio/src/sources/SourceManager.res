@@ -35,15 +35,26 @@ type nativeTiming = {
   heightPollTimeout?: int,
 }
 
-type chainSource
-
-@send external ofAddon: (Core.chainSourceCtor, Source.native) => chainSource = "ofAddon"
-@send external ofJs: (Core.chainSourceCtor, JsSource.native) => chainSource = "ofJs"
+let toNativeTiming = (timing: timing): nativeTiming => {
+  newBlockStallTimeout: ?timing.newBlockStallTimeout,
+  newBlockStallTimeoutRealtime: ?timing.newBlockStallTimeoutRealtime,
+  stalledPollingInterval: ?timing.stalledPollingInterval,
+  reducedPollingInterval: ?timing.reducedPollingInterval,
+  recoveryTimeout: ?timing.recoveryTimeout,
+  heightRetryInitialMillis: ?(timing.heightRetry->Option.map(retry => retry.initialMillis)),
+  heightRetryBackoffMultiplicative: ?(
+    timing.heightRetry->Option.map(retry => retry.backoffMultiplicative)
+  ),
+  heightRetryMaxMillis: ?(timing.heightRetry->Option.map(retry => retry.maxMillis)),
+  heightPollTimeout: ?timing.heightPollTimeout,
+}
 
 @send
 external makeNative: (
   Core.sourceManagerCtor,
-  array<chainSource>,
+  Nullable.t<ChainSources.config>,
+  ChainBuffer.t,
+  array<JsSource.native>,
   Logger.native,
   array<string>,
   bool,
@@ -53,8 +64,11 @@ external makeNative: (
 
 type t = native
 
+// Production sources are built in Rust over `chainBuffer`, which they read to
+// know the blocks and transactions it already holds.
 let make = (
-  ~sources: array<Source.t>,
+  ~sources: ChainSources.t,
+  ~chainBuffer: ChainBuffer.t,
   ~logger: Logger.t,
   ~isRealtime,
   ~timing: timing={},
@@ -62,32 +76,62 @@ let make = (
   ~resolveSelection=JsSource.unresolvable,
 ): t => {
   let clock = timing.clock->Option.getOr(Clock.real)
-  let chainSources = sources->Array.map(source =>
-    switch source.implementation {
-    | Native(native) => Core.getAddon().chainSource->ofAddon(native)
-    | Js(js) =>
-      Core.getAddon().chainSource->ofJs(source->JsSource.make(~js, ~clock, ~resolveSelection))
-    }
-  )
   Core.getAddon().sourceManager->makeNative(
-    chainSources,
+    sources.production->Nullable.fromOption,
+    chainBuffer,
+    sources.js->Array.map(source => source->JsSource.make(~clock, ~resolveSelection)),
     logger.output.native,
     logger.boundFieldsJson,
     isRealtime,
     clock.native(),
-    {
-      newBlockStallTimeout: ?timing.newBlockStallTimeout,
-      newBlockStallTimeoutRealtime: ?timing.newBlockStallTimeoutRealtime,
-      stalledPollingInterval: ?timing.stalledPollingInterval,
-      reducedPollingInterval: ?timing.reducedPollingInterval,
-      recoveryTimeout: ?timing.recoveryTimeout,
-      heightRetryInitialMillis: ?(timing.heightRetry->Option.map(retry => retry.initialMillis)),
-      heightRetryBackoffMultiplicative: ?(
-        timing.heightRetry->Option.map(retry => retry.backoffMultiplicative)
-      ),
-      heightRetryMaxMillis: ?(timing.heightRetry->Option.map(retry => retry.maxMillis)),
-      heightPollTimeout: ?timing.heightPollTimeout,
-    },
+    timing->toNativeTiming,
+  )
+}
+
+// How long to keep asking a chain that won't answer: the indexer keeps asking
+// until it answers, `envio local db-migrate` asks each source once.
+type headRetry = UntilItAnswers | Once
+
+type latestStartBlockChain = {chainId: string, endBlock: option<int>, retry: headRetry}
+
+@send
+external resolveLatestStartBlockNative: (
+  Core.sourceManagerCtor,
+  latestStartBlockChain,
+  Nullable.t<ChainSources.config>,
+  array<JsSource.native>,
+  Logger.native,
+  array<string>,
+  Clock.native,
+  nativeTiming,
+) => promise<int> = "resolveLatestStartBlock"
+
+// The head a chain's `start_block: latest` resolves to, from sources built
+// only to read it. No registrations exist yet at this point in startup, and
+// none are needed to ask a backend how far it has got.
+let resolveLatestStartBlock = (
+  chainConfig: Config.chain,
+  ~logger: Logger.t,
+  ~retry,
+  ~timing: timing={},
+): promise<int> => {
+  let clock = timing.clock->Option.getOr(Clock.real)
+  let sources = ChainSources.make(
+    ~chainConfig,
+    ~addressStore=AddressStore.make(~ecosystem=chainConfig.ecosystem, ~contracts=[]),
+    // Only the height is read, never an address-filtered range.
+    ~maxAddressesPerRequest=1,
+  )
+  Core.getAddon().sourceManager->resolveLatestStartBlockNative(
+    {chainId: chainConfig.id->ChainId.toString, endBlock: chainConfig.endBlock, retry},
+    sources.production->Nullable.fromOption,
+    sources.js->Array.map(source =>
+      source->JsSource.make(~clock, ~resolveSelection=JsSource.unresolvable)
+    ),
+    logger.output.native,
+    logger.boundFieldsJson,
+    clock.native(),
+    timing->toNativeTiming,
   )
 }
 

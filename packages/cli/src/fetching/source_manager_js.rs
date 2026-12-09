@@ -2,37 +2,52 @@
 
 use std::sync::Arc;
 
+use napi::bindgen_prelude::PromiseRaw;
+use napi::Env;
 use napi_derive::napi;
 
+use super::latest_start_block::{self, HeadRetry};
 use super::source_manager::{SourceManager, Timing};
+use crate::chain_buffer::{ChainBuffer, Ecosystem};
 use crate::clock::ClockHandle;
 use crate::logger::Logger;
 use crate::sources::data_source::DataSource;
 use crate::sources::heights::feed::RetrySchedule;
 use crate::sources::js_source::JsSource;
-use crate::sources::source::Source;
+use crate::sources::source::{make_chain_sources, ChainSourcesConfig};
 
-/// One of a chain's sources, whichever side implements it.
-#[napi]
-pub struct ChainSource {
-    pub(crate) source: Arc<dyn DataSource>,
+/// A chain's sources: the ones its config names, built here, then the ones
+/// written in JavaScript.
+fn chain_sources(
+    config: Option<ChainSourcesConfig>,
+    buffer: &ChainBuffer,
+    js_sources: Vec<&JsSource>,
+    logger: &Logger,
+    bound_fields_json: &[String],
+) -> napi::Result<Vec<Arc<dyn DataSource>>> {
+    let production = match config {
+        Some(config) => make_chain_sources(config, buffer, logger, bound_fields_json.to_vec())
+            .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?,
+        None => Vec::new(),
+    };
+    Ok(production
+        .into_iter()
+        .map(|source| Arc::new(source) as Arc<dyn DataSource>)
+        .chain(
+            js_sources
+                .into_iter()
+                .map(|source| Arc::new(source.clone()) as Arc<dyn DataSource>),
+        )
+        .collect())
 }
 
-#[napi]
-impl ChainSource {
-    #[napi(factory)]
-    pub fn of_addon(source: &Source) -> ChainSource {
-        ChainSource {
-            source: Arc::new(source.clone()),
-        }
-    }
-
-    #[napi(factory)]
-    pub fn of_js(source: &JsSource) -> ChainSource {
-        ChainSource {
-            source: Arc::new(source.clone()),
-        }
-    }
+/// What a chain's `start_block: latest` resolves against.
+#[napi(object)]
+pub struct LatestStartBlockChain {
+    /// As the chain's error texts name it.
+    pub chain_id: String,
+    pub end_block: Option<i64>,
+    pub retry: HeadRetry,
 }
 
 /// `SourceManager.timing`: every field defaults to the production value.
@@ -130,9 +145,14 @@ pub struct SourceManagerHandle {
 
 #[napi]
 impl SourceManagerHandle {
+    /// `config` names the chain's production sources, built here over
+    /// `buffer`; `js_sources` follow them.
     #[napi(factory)]
+    #[allow(clippy::too_many_arguments)]
     pub fn make(
-        sources: Vec<&ChainSource>,
+        config: Option<ChainSourcesConfig>,
+        buffer: &ChainBuffer,
+        js_sources: Vec<&JsSource>,
         logger: &Logger,
         bound_fields_json: Vec<String>,
         is_realtime: bool,
@@ -140,7 +160,7 @@ impl SourceManagerHandle {
         timing: Option<SourceTiming>,
     ) -> napi::Result<SourceManagerHandle> {
         SourceManager::new(
-            sources.iter().map(|source| source.source.clone()).collect(),
+            chain_sources(config, buffer, js_sources, logger, &bound_fields_json)?,
             logger.bind(bound_fields_json),
             is_realtime,
             self::timing(timing),
@@ -148,6 +168,49 @@ impl SourceManagerHandle {
         )
         .map(|manager| SourceManagerHandle { manager })
         .map_err(napi::Error::from_reason)
+    }
+
+    /// The chain's head, for its `start_block: latest`. The production
+    /// sources `config` names are built here, only to read the height;
+    /// `js_sources` follow them.
+    #[napi]
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_latest_start_block<'env>(
+        env: &'env Env,
+        chain: LatestStartBlockChain,
+        config: Option<ChainSourcesConfig>,
+        js_sources: Vec<&JsSource>,
+        logger: &Logger,
+        bound_fields_json: Vec<String>,
+        clock: &ClockHandle,
+        timing: Option<SourceTiming>,
+    ) -> napi::Result<PromiseRaw<'env, u32>> {
+        let ecosystem = match &config {
+            Some(config) => Ecosystem::parse(&config.ecosystem)
+                .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?,
+            // JavaScript sources never read the buffer.
+            None => Ecosystem::Evm,
+        };
+        let buffer = ChainBuffer::without_registrations(ecosystem)?;
+        let sources = chain_sources(config, &buffer, js_sources, logger, &bound_fields_json)?;
+        let logger = logger.bind(bound_fields_json);
+        let (timing, clock) = (self::timing(timing), clock.clock());
+        env.spawn_future(async move {
+            let head = latest_start_block::resolve(
+                &chain.chain_id,
+                chain
+                    .end_block
+                    .map(|end_block| u64::try_from(end_block).unwrap_or(0)),
+                sources,
+                chain.retry,
+                logger,
+                timing,
+                clock,
+            )
+            .await
+            .map_err(napi::Error::from_reason)?;
+            Ok(u32::try_from(head).unwrap_or(u32::MAX))
+        })
     }
 
     #[napi]

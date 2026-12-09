@@ -229,7 +229,9 @@ fn timed(method: &str, started: Instant) -> RequestStat {
 
 #[napi]
 impl Source {
-    /// Every source a chain's config names, HyperSync first.
+    /// Every source a chain's config names, HyperSync first. The indexer
+    /// builds them inside `SourceManager.make`; this is for a test that asks
+    /// one source directly.
     #[napi]
     pub fn make_chain_sources(
         config: ChainSourcesConfig,
@@ -656,7 +658,7 @@ fn describe(error: ClientError, other: impl FnOnce(String) -> SourceFailure) -> 
     }
 }
 
-fn make_chain_sources(
+pub(crate) fn make_chain_sources(
     config: ChainSourcesConfig,
     buffer: &ChainBuffer,
     logger: &Logger,

@@ -48,8 +48,8 @@ describe("Fuel HyperSync source - getHeight", () => {
     ~addressStore=AddressStore.make(~ecosystem=Ecosystem.Fuel, ~contracts=[]),
   )
 
-  let makeSource = (~url, ~apiToken): Source.t =>
-    ChainSources.fromConfig(
+  let makeSource = (~url, ~apiToken): TestSources.t =>
+    TestSources.fromConfig(
       {
         chainId: 0,
         ecosystem: Fuel,
@@ -67,7 +67,7 @@ describe("Fuel HyperSync source - getHeight", () => {
       },
       ~chainBuffer,
       ~logger=Logger.makeInMemory(),
-    )->Array.getUnsafe(0)
+    )
 
   Async.it("Requests height via the client with auth and user agent headers", async t => {
     let capturedHeaders = ref(None)

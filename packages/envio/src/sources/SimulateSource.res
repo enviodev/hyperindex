@@ -178,7 +178,7 @@ let make = (
     pollingInterval: 0,
     // At least height 1, so the engine doesn't treat 0 as "no blocks available".
     getHeight: () => Promise.resolve({Source.result: Ok(reportedHeight), requestStats: []}),
-    implementation: Js({
+    js: {
       getBlockHashes: Some(
         _ => Promise.resolve({Source.result: Ok(BufferPage.empty(~ecosystem)), requestStats: []}),
       ),
@@ -233,6 +233,6 @@ let make = (
           requestStats: [],
         })
       },
-    }),
+    },
   }
 }

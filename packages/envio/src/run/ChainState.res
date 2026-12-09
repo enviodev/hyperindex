@@ -203,12 +203,9 @@ let makeInternal = (
     ~addressStore,
   )
 
-  // Create sources lazily here - this is where API token validation happens
   let sources = ChainSources.make(
     ~chainConfig,
     ~addressStore,
-    ~chainBuffer,
-    ~logger,
     ~maxAddressesPerRequest=config.maxAddrInPartition,
   )
 
@@ -254,8 +251,11 @@ let makeInternal = (
       onTransactionRegistrations,
     },
     addressStore,
+    // Builds the production sources, which is where a missing API token
+    // fails.
     sourceManager: SourceManager.make(
       ~sources,
+      ~chainBuffer,
       ~logger,
       ~isRealtime,
       ~timing=?sourceTiming,

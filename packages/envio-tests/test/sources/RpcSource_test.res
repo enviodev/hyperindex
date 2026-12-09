@@ -30,7 +30,7 @@ describe("RpcSource - getHeight", () => {
     let source = makeSource(~url=`https://eth.rpc.hypersync.xyz/${testApiToken}`)
     let height = switch (await source.getHeight()).result {
     | Ok(height) => height
-    | Error(failure) => JsError.throwWithMessage(failure->Source.failureMessage)
+    | Error(failure) => JsError.throwWithMessage(failure->TestSources.failureMessage)
     }
     t.expect({
       "aboveLowerBound": height > 21994218,

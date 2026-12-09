@@ -410,6 +410,32 @@ fn field_masks_from_js(masks: &[f64]) -> napi::Result<Vec<u64>> {
 }
 
 impl ChainBuffer {
+    /// A buffer with no registrations, for sources that are only asked the
+    /// height.
+    pub(crate) fn without_registrations(ecosystem: Ecosystem) -> napi::Result<Self> {
+        let registrations = match ecosystem {
+            Ecosystem::Evm => RegistrationsInput::Evm {
+                registrations: vec![],
+            },
+            Ecosystem::Svm => RegistrationsInput::Svm { programs: vec![] },
+            Ecosystem::Fuel => RegistrationsInput::Fuel {
+                registrations: vec![],
+            },
+        };
+        ChainBuffer::make(
+            ChainBufferConfig {
+                registrations,
+                should_checksum: false,
+                contract_register_indexes: vec![],
+                block_handlers: vec![],
+                transaction_masks: vec![],
+                event_block_masks: vec![],
+                transaction_registrations: vec![],
+            },
+            &AddressStore::with_ecosystem(ecosystem, vec![])?,
+        )
+    }
+
     /// The chain's compiled registrations, for a source querying the chain.
     pub(crate) fn shared(&self) -> Arc<Shared> {
         self.shared.clone()

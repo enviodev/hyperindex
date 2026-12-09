@@ -209,7 +209,7 @@ let chainContractSchema = S.schema(s =>
   }
 )
 
-// For everything downstream of `StartBlockResolver`, which rewrites `Latest`
+// For everything downstream of `Persistence.prepare`, which rewrites `Latest`
 // into the chain's head before storage is initialized. The throw is an
 // invariant check, not a case a user can reach.
 let startBlockOrThrow = (chain: chain) =>

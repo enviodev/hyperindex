@@ -17,14 +17,14 @@ let makeSource = (~url, ~headers=?) =>
 let heightCall = (~reply, ~headers=?) =>
   MockRpcServer.expectCall(~method="eth_blockNumber", ~params=JSON.Array([]), ~reply, ~headers?)
 
-let getHeightFailure = async (source: Source.t) =>
+let getHeightFailure = async (source: TestSources.t) =>
   switch (await source.getHeight()).result {
   | Ok(_) => None
   | Error(failure) => Some(failure)
   }
 
 // The request a failed poll made still counts towards the source's metrics.
-let getHeightErrorStats = async (source: Source.t) =>
+let getHeightErrorStats = async (source: TestSources.t) =>
   switch await source.getHeight() {
   | {result: Ok(_)} => []
   | {result: Error(_), requestStats} => requestStats->Array.map(({Source.method: m}) => m)
@@ -103,7 +103,7 @@ describe("EvmRpcClient - getHeight via napi", () => {
       ~calls=[heightCall(~reply=RawHttp({status: 502, body: "upstream exploded"}))],
       async mock => {
         let source = makeSource(~url=mock.url)
-        (await getHeightFailure(source))->Option.map(Source.failureMessage)
+        (await getHeightFailure(source))->Option.map(TestSources.failureMessage)
       },
     )
 
@@ -137,7 +137,7 @@ describe("EvmRpcClient - getHeight via napi", () => {
       ~calls=[heightCall(~reply=RpcResult(JSON.Null))],
       async mock => {
         let source = makeSource(~url=mock.url)
-        (await getHeightFailure(source))->Option.map(Source.failureMessage)
+        (await getHeightFailure(source))->Option.map(TestSources.failureMessage)
       },
     )
 

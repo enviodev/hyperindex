@@ -143,6 +143,21 @@ describe("start_block: latest", () => {
     },
   )
 
+  scenario->Scenario.it(
+    "says what latest resolved to",
+    ~sources=[{chain: 1337, methods, autoHeight: 1000}],
+    async (~t, ~indexer, ~source as _) => {
+      t.expect(
+        indexer.infoAndAboveLogs()->Array.filter(({msg}) => msg->String.startsWith("Resolved")),
+      ).toEqual([
+        {
+          msg: `Resolved the "latest" start block for chain 1337 to block 1000.`,
+          params: dict{"chainId": JSON.Number(1337.), "startBlock": JSON.Number(1000.)},
+        },
+      ])
+    },
+  )
+
   mixedScenario->Scenario.it(
     "only resolves latest for the chain configured with it",
     ~sources=[{chain: 1, methods, autoHeight: 10}, {chain: 1337, methods, autoHeight: 2000}],

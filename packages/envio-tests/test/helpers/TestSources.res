@@ -1,16 +1,56 @@
-// Real sources for tests that talk to a local HyperSync or RPC server.
+// Real sources for tests that talk to a local HyperSync or RPC server. The
+// indexer builds these inside `SourceManager.make`; a test here asks one
+// directly.
 
 let chainId = 1
 
-// The calls a JavaScript source answers itself, for a test asking it directly.
-let js = (source: Source.t) =>
-  switch source.implementation {
-  | Js(js) => js
-  | Native(_) => JsError.throwWithMessage("Expected a source implemented in JavaScript")
-  }
+@tag("kind")
+type heightAnswer =
+  | Height({height: int, requestStats: array<Source.requestStat>})
+  | Failed({failure: Source.failure, requestStats: array<Source.requestStat>})
 
-let make = (config: ChainSources.config, ~chainBuffer, ~logger) =>
-  ChainSources.fromConfig(config, ~chainBuffer, ~logger)->Array.getUnsafe(0)
+type addonSource = {
+  name: string,
+  getHeight: unit => promise<heightAnswer>,
+}
+
+type t = {
+  name: string,
+  getHeight: unit => promise<Source.outcome<int>>,
+}
+
+@send
+external makeAddonSources: (
+  Core.sourceCtor,
+  ChainSources.config,
+  BufferPage.buffer,
+  Logger.native,
+  array<string>,
+) => array<addonSource> = "makeChainSources"
+
+// The first source the config names.
+let fromConfig = (config: ChainSources.config, ~chainBuffer, ~logger: Logger.t): t => {
+  let addonSource =
+    Core.getAddon().source
+    ->makeAddonSources(config, chainBuffer, logger.output.native, logger.boundFieldsJson)
+    ->Array.getUnsafe(0)
+  {
+    name: addonSource.name,
+    getHeight: async () =>
+      switch await addonSource.getHeight() {
+      | Height({height, requestStats}) => {result: Ok(height), requestStats}
+      | Failed({failure, requestStats}) => {result: Error(failure), requestStats}
+      },
+  }
+}
+
+let failureMessage = (failure: Source.failure) =>
+  switch failure {
+  | RateLimited({resetMs}) => `Rate limited for ${resetMs->Int.toString}ms`
+  | BehindHead({blockNumber}) => `Hasn't reached block ${blockNumber->Int.toString} yet`
+  | NarrowRange({toBlock}) => `Asked for a range ending at block ${toBlock->Int.toString} instead`
+  | Backoff({message}) | WrongSourceForQuery({message}) | Unusable({message}) => message
+  }
 
 let hyperSync = (
   ~url,
@@ -18,8 +58,8 @@ let hyperSync = (
   ~ecosystem=Ecosystem.Evm,
   ~apiToken=Some(MockHyperSyncServer.apiToken),
   ~logger=Logger.makeInMemory(),
-): Source.t =>
-  make(
+): t =>
+  fromConfig(
     {
       chainId,
       ecosystem,
@@ -47,8 +87,8 @@ let rpc = (
   ~ws=?,
   ~maxAddressesPerRequest=5_000,
   ~logger=Logger.makeInMemory(),
-): Source.t =>
-  make(
+): t =>
+  fromConfig(
     {
       chainId,
       ecosystem: Evm,

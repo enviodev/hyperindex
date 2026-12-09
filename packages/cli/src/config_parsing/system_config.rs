@@ -2826,7 +2826,7 @@ mod test {
 
     // `start_block: latest` has to survive the whole config pipeline on every
     // ecosystem, not just the one it was written against. The runtime half is
-    // covered in StartBlockResolver_test.
+    // covered in StartBlockLatest_test.
     #[test]
     fn latest_start_block_survives_parsing_on_every_ecosystem() {
         let schema = "type A { id: ID! }";

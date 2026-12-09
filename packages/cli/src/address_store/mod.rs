@@ -772,7 +772,7 @@ impl AddressStore {
 }
 
 impl AddressStore {
-    fn with_ecosystem(
+    pub(crate) fn with_ecosystem(
         ecosystem: Ecosystem,
         contracts: Vec<AddressStoreContract>,
     ) -> napi::Result<Self> {

@@ -272,6 +272,38 @@ let throwRefusalOrLoggedFailure = (exn, ~logger) =>
     exn->ErrorHandling.mkLogAndRaise(~logger, ~msg=`Failed to initialize the indexer storage.`)
   }
 
+// Resolves each `start_block: latest` to its chain's head. Runs only when a
+// chain's row is first written, so a resume reads the stored start block back
+// and backfills any downtime rather than skipping it. Sequential rather than
+// `Promise.all`: a chain that fails must not leave sibling chains' height
+// polling running behind the rejection.
+let resolveLatestStartBlocks = async (
+  chainConfigs: array<Config.chain>,
+  ~logger,
+  ~retry,
+  ~timing,
+): array<Config.chain> => {
+  let resolved = []
+  for i in 0 to chainConfigs->Array.length - 1 {
+    let chainConfig = chainConfigs->Array.getUnsafe(i)
+    let chainConfig = switch chainConfig.startBlock {
+    | Config.Block(_) => chainConfig
+    | Config.Latest => {
+        ...chainConfig,
+        startBlock: Config.Block(
+          await chainConfig->SourceManager.resolveLatestStartBlock(
+            ~logger=logger->Logger.withChainId(chainConfig.id),
+            ~retry,
+            ~timing?,
+          ),
+        ),
+      }
+    }
+    resolved->Array.push(chainConfig)->ignore
+  }
+  resolved
+}
+
 // Makes the storage fit the config: builds it when there is none, refuses one
 // the config can't continue, and adds a chain the config only gained. It reads
 // none of the state indexing starts from: that is `resume`'s, for the chains
@@ -285,13 +317,12 @@ let prepare = async (
   ~resetCommand,
   ~runCommand,
   ~reset=false,
-  ~lowercaseAddresses=false,
   // An `envio start --chain` run. It needs the schema to exist already:
   // initializing under it would create rows for this process's chains only,
   // leaving the ones it skipped with no state for their own processes to
   // resume. It is also the one run that may add its chain to the schema.
   ~isolated=false,
-  ~startBlockRetry=StartBlockResolver.UntilItAnswers,
+  ~startBlockRetry=SourceManager.UntilItAnswers,
   ~sourceTiming=?,
   // Set for a per-chain schema, which can take a new chain under its own
   // `envio start --chain` process.
@@ -321,11 +352,10 @@ let prepare = async (
         | Block(_) => false
         }
       )
-      let chainConfigs = await chainConfigs->StartBlockResolver.resolveAllOrThrow(
+      let chainConfigs = await chainConfigs->resolveLatestStartBlocks(
         ~logger,
-        ~lowercaseAddresses,
         ~retry=startBlockRetry,
-        ~timing=?sourceTiming,
+        ~timing=sourceTiming,
       )
 
       // The RPC answers when it does, and another indexer can set the
@@ -377,11 +407,10 @@ let prepare = async (
         // this is the one time the chain's row is written.
         let chainConfig =
           (
-            await [chainConfig]->StartBlockResolver.resolveAllOrThrow(
+            await [chainConfig]->resolveLatestStartBlocks(
               ~logger,
-              ~lowercaseAddresses,
               ~retry=startBlockRetry,
-              ~timing=?sourceTiming,
+              ~timing=sourceTiming,
             )
           )->Array.getUnsafe(0)
         await storage.addChain(~chainConfig, ~contractMapping=stored.contractMapping)
@@ -475,7 +504,6 @@ let prepareForRun = (
     ~envioInfo=config.envioInfo,
     ~resetCommand=resetCommandForRun(~config, ~isDevelopmentMode),
     ~runCommand=Some(runCommandForRun(~config, ~isDevelopmentMode)),
-    ~lowercaseAddresses=config.lowercaseAddresses,
     ~isolated=config.isolated,
     ~addChainCommand=?config->Config.addChainCommand,
   )

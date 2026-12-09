@@ -85,12 +85,8 @@ let message = exn =>
   | None => "The source threw instead of answering"
   }
 
-let make = (
-  source: Source.t,
-  ~js: Source.js,
-  ~clock: Clock.t,
-  ~resolveSelection: resolveSelection,
-): native => {
+let make = (source: Source.t, ~clock: Clock.t, ~resolveSelection: resolveSelection): native => {
+  let js = source.js
   let nativeRef: ref<option<native>> = ref(None)
   let native = () => nativeRef.contents->Option.getUnsafe
   let unsubscribe = ref(None)

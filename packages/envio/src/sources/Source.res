@@ -36,14 +36,6 @@ type failure =
   // using it.
   | Unusable({message: string, blockNumber?: int})
 
-let failureMessage = (failure: failure) =>
-  switch failure {
-  | RateLimited({resetMs}) => `Rate limited for ${resetMs->Int.toString}ms`
-  | BehindHead({blockNumber}) => `Hasn't reached block ${blockNumber->Int.toString} yet`
-  | NarrowRange({toBlock}) => `Asked for a range ending at block ${toBlock->Int.toString} instead`
-  | Backoff({message}) | WrongSourceForQuery({message}) | Unusable({message}) => message
-  }
-
 // A call's result with the requests it made, which count towards the source's
 // metrics whether or not the call succeeded.
 type outcome<'a> = {result: result<'a, failure>, requestStats: array<requestStat>}
@@ -63,9 +55,6 @@ type itemsPage = {
 }
 
 type sourceFor = Sync | Fallback | Realtime
-
-// The addon `Source` a production source is, whose height feed runs in Rust.
-type native
 
 // Why a height subscription's connection ended. Closed, so a consumer decides
 // what a failure means by matching on it rather than by recognising a string,
@@ -163,10 +152,8 @@ type js = {
   onReorg?: unit => unit,
 }
 
-// A production source is Rust's own, which the fetch loop reaches without
-// crossing back into JavaScript.
-type implementation = Native(native) | Js(js)
-
+// A source written in JavaScript. Production sources are Rust's own, built
+// from the chain's config in `SourceManager.make`, and never reach here.
 type t = {
   name: string,
   sourceFor: sourceFor,
@@ -174,5 +161,5 @@ type t = {
   /* Frequency (in ms) used when polling for new events on this network. */
   pollingInterval: int,
   getHeight: unit => promise<outcome<int>>,
-  implementation: implementation,
+  js: js,
 }

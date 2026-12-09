@@ -4,9 +4,10 @@
 
 // NAPI encodes Rust `Option<T>` as `null | T` (never `undefined`), so the
 // tighter `Null.t` captures the exact boundary shape.
+// Test-only: one production source built on its own, for a test asking it
+// directly. The indexer builds its own in `SourceManager.make`.
 type sourceCtor
 type jsSourceCtor
-type chainSourceCtor
 type sourceManagerCtor
 type runtimeCtor
 type clockCtor
@@ -49,8 +50,6 @@ type addon = {
   source: sourceCtor,
   @as("JsSource")
   jsSource: jsSourceCtor,
-  @as("ChainSource")
-  chainSource: chainSourceCtor,
   @as("SourceManager")
   sourceManager: sourceManagerCtor,
   @as("Runtime")

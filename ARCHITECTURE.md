@@ -74,11 +74,12 @@ before it returns.
 
 ## The source contract
 
-Every production source is one Rust `Source`, built for a chain by
-`ChainSources.fromConfig` from the chain's source config. ReScript holds it
-as a `Source.t` whose implementation is `Native`, which the fetch loop calls in
-Rust; JavaScript reads only its height. Tests and the simulate source
-implement the calls in JS, as a `Js` implementation.
+Every production source is one Rust `Source`, built inside `SourceManager.make`
+from the chain's source config, which `ChainSources.make` reads off
+`config.yaml`; it never crosses to JavaScript. A `start_block: latest` is
+resolved the same way, by `SourceManager.resolveLatestStartBlock`
+(`fetching/latest_start_block.rs`). Tests and the simulate source implement
+the calls in JS, as a `Source.t`.
 
 A call answers with a `Source.outcome`: a `result` and the `requestStats` the
 call made, which count towards the source's metrics either way. An expected
