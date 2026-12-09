@@ -353,7 +353,8 @@ pub(crate) fn insert_checkpoints(pg_schema: &str, chain_id_mode: ChainIdMode) ->
 }
 
 /// The checkpoints a reorg could still roll back to, the safe block's own
-/// included so the safe checkpoint can be tracked from it.
+/// included so the safe checkpoint can be tracked from it. Chains qualify by
+/// the comparison `processing::chain::is_progress_in_reorg_threshold` makes.
 ///
 /// Ordered by id, which within a chain is block order: both consumers read
 /// them ascending, and physical order can't stand in for it, since a rollback

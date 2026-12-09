@@ -267,7 +267,6 @@ let makeInitialState = (
   })
 
   {
-    cleanRun: true,
     contractMapping,
     cache: Dict.make(),
     chains,

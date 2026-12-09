@@ -8,7 +8,7 @@ use napi::bindgen_prelude::{BigInt, Buffer, Function};
 use napi::Env;
 use napi_derive::napi;
 
-use super::chain::{log_notice, Chain, ChainStart};
+use super::chain::{is_progress_in_reorg_threshold, log_notice, Chain, ChainStart};
 use super::checkpoints::{CheckpointSequence, SafeCheckpointTracking};
 use super::host::{frontier_from_js, ChainCheckpoint, ChainHistory, Host, HostAnswer, HostRequest};
 use super::indexer::{Indexer, IndexerParts, RunConfig};
@@ -153,6 +153,15 @@ impl Runtime {
             clock.clone(),
             JsCallback::new(dispatch.create_ref()?),
         );
+        // A resumed run starts in the reorg threshold once any chain's stored
+        // progress is past its safe block.
+        let is_in_reorg_threshold = chains.iter().any(|chain| {
+            is_progress_in_reorg_threshold(
+                chain.fetch.stored_progress_block_number,
+                chain.fetch.known_height,
+                chain.fetch.max_reorg_depth,
+            )
+        });
         let mut built = Vec::with_capacity(chains.len());
         for (((chain, chain_buffer), address_store), source_manager) in chains
             .into_iter()
@@ -164,6 +173,7 @@ impl Runtime {
             let mut notices = Vec::new();
             let (fetch_config, facts, fetch_state) = make_chain_parts(
                 chain.fetch,
+                is_in_reorg_threshold,
                 address_store,
                 &chain.addresses,
                 &mut |notice| notices.push(notice),

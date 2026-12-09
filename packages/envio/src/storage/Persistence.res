@@ -47,7 +47,6 @@ let withAddressRows = (progress: chainProgress, addressRows): initialChainState 
 }
 
 type initialState = {
-  cleanRun: bool,
   // On a resume this is what the database holds, not what the config would
   // derive — the ids must never reshuffle under stored rows.
   contractMapping: ContractMapping.t,

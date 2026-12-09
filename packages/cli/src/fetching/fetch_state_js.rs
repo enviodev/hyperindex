@@ -38,7 +38,6 @@ pub struct ChainFetchParams {
     pub should_rollback_on_reorg: bool,
     /// The resumed depth, not the config one.
     pub max_reorg_depth: i64,
-    pub is_in_reorg_threshold: bool,
     pub has_contract_register: bool,
     pub chain_density: Option<f64>,
     /// How close to the head the frontier counts as ready to enter the reorg
@@ -54,15 +53,14 @@ pub struct ChainFetchParams {
 /// read by a page that knows it is reorgable. Against the resumed depth: a
 /// reduced config depth would let fetching enter the stored rollback window
 /// without history. Never below the configured lag.
-fn pre_threshold_block_lag(params: &ChainFetchParams) -> i64 {
-    let reorg_window_lag = if !params.should_rollback_on_reorg
-        || params.is_in_reorg_threshold
-        || params.max_reorg_depth == 0
-    {
-        0
-    } else {
-        params.max_reorg_depth + 1
-    };
+fn pre_threshold_block_lag(params: &ChainFetchParams, is_in_reorg_threshold: bool) -> i64 {
+    let reorg_window_lag =
+        if !params.should_rollback_on_reorg || is_in_reorg_threshold || params.max_reorg_depth == 0
+        {
+            0
+        } else {
+            params.max_reorg_depth + 1
+        };
     reorg_window_lag.max(params.block_lag)
 }
 
@@ -78,15 +76,17 @@ fn progress_block_number(stored_progress_block_number: i64, start_block: i64) ->
 
 /// The chain's fetching settings, the processing facts it starts from, and its
 /// fetch state, with the chain's stored addresses seeded into `address_store`;
-/// what that raises goes to `on_notice`.
+/// what that raises goes to `on_notice`. `is_in_reorg_threshold` is the
+/// indexer's, which every chain starts with.
 pub(crate) fn make_chain_parts(
     params: ChainFetchParams,
+    is_in_reorg_threshold: bool,
     address_store: &AddressStore,
     addresses: &Buffer,
     on_notice: &mut dyn FnMut(Notice),
 ) -> napi::Result<(ChainFetchConfig, ProcessingFacts, FetchState)> {
     let chain_id = chain_id_from_js(params.chain_id)?;
-    let pre_threshold_block_lag = pre_threshold_block_lag(&params);
+    let pre_threshold_block_lag = pre_threshold_block_lag(&params, is_in_reorg_threshold);
     let ChainFetchParams {
         chain_id: _,
         start_block,
@@ -104,7 +104,6 @@ pub(crate) fn make_chain_parts(
         is_resumed,
         should_rollback_on_reorg,
         max_reorg_depth,
-        is_in_reorg_threshold,
         has_contract_register,
         chain_density,
         reorg_threshold_ready_tolerance,

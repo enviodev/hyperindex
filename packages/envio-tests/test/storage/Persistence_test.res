@@ -4,7 +4,6 @@ let resetCmd = "envio dev -r"
 let runCmd = Some("envio dev")
 
 let freshState: Persistence.initialState = {
-  cleanRun: true,
   contractMapping: ContractMapping.empty,
   chains: [],
   cache: Dict.make(),

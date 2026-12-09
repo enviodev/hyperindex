@@ -101,7 +101,6 @@ let makeInternal = (
   ~logger: Logger.t,
   ~timestampCaughtUpToHeadOrEndblock: option<Date.t>,
   ~numEventsProcessed,
-  ~isInReorgThreshold,
   ~isRealtime,
   ~reorgCheckpoints: array<Internal.reorgCheckpoint>,
   ~maxReorgDepth,
@@ -172,7 +171,6 @@ let makeInternal = (
     // The resumed depth, not the config one: the pre-threshold lag Rust keeps
     // must match the window reorg detection compares.
     ~maxReorgDepth,
-    ~isInReorgThreshold,
     ~chainDensity,
     ~reorgThresholdReadyTolerance=config.reorgThresholdReadyTolerance,
     ~blockThrottle=chainConfig.blockThrottle,
@@ -298,7 +296,6 @@ let makeFromDbState = (
   chainConfig: Config.chain,
   ~resumedChainState: Persistence.initialChainState,
   ~reorgCheckpoints,
-  ~isInReorgThreshold,
   ~isRealtime,
   ~config,
   ~contractMapping,
@@ -328,7 +325,6 @@ let makeFromDbState = (
     ~timestampCaughtUpToHeadOrEndblock=resumedChainState.timestampCaughtUpToHeadOrEndblock,
     ~numEventsProcessed=resumedChainState.numEventsProcessed,
     ~logger,
-    ~isInReorgThreshold,
     ~isRealtime,
     ~knownHeight=resumedChainState.sourceBlockNumber,
     ~isResumed=true,

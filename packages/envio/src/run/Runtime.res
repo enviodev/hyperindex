@@ -44,7 +44,6 @@ type fetchParams = {
   shouldRollbackOnReorg: bool,
   // The resumed depth, not the config one.
   maxReorgDepth: int,
-  isInReorgThreshold: bool,
   hasContractRegister: bool,
   chainDensity?: float,
   // How close to the head the frontier counts as ready to enter the reorg
@@ -105,7 +104,6 @@ let fetchParams = (
   ~isResumed,
   ~shouldRollbackOnReorg,
   ~maxReorgDepth,
-  ~isInReorgThreshold,
   ~chainDensity,
   ~reorgThresholdReadyTolerance,
 ): (fetchParams, NodeJs.Buffer.t) => {
@@ -139,7 +137,6 @@ let fetchParams = (
       isResumed,
       shouldRollbackOnReorg,
       maxReorgDepth,
-      isInReorgThreshold,
       hasContractRegister: onEventRegistrations->Array.some(registration =>
         registration.contractRegister !== None
       ),

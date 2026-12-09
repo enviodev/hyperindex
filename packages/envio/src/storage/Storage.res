@@ -294,7 +294,6 @@ let make = (
       )->effectCacheRecordsByTableOfStored
 
     {
-      cleanRun: true,
       cache,
       reorgCheckpoints: [],
       contractMapping,
@@ -458,7 +457,6 @@ let make = (
     })
 
     {
-      cleanRun: false,
       reorgCheckpoints,
       cache: resumed.caches->effectCacheRecordsByTableOfStored,
       chains,

@@ -40,7 +40,6 @@ let makeChainState = (
   ~firstEventBlockNumber,
   ~timestampCaughtUpToHeadOrEndblock=None,
   ~sourceBlockNumber=1000,
-  ~isInReorgThreshold=false,
   ~maxReorgDepth=200,
   ~config=TestConfig.default,
 ) =>
@@ -61,7 +60,6 @@ let makeChainState = (
       sourceBlockNumber,
     },
     ~reorgCheckpoints=[],
-    ~isInReorgThreshold,
     ~isRealtime=false,
     ~config,
     ~contractMapping=TestConfig.default.contractMapping,

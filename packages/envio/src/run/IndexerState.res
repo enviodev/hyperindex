@@ -234,16 +234,6 @@ let make = (
   }
 }
 
-// Check if progress is past the reorg threshold (safe block).
-// A chain is in reorg threshold once its progress passes the safe block,
-// sourceBlockNumber - maxReorgDepth - 1. This matches the reorg checkpoints
-// query in packages/cli/src/postgres/internal.rs.
-let isProgressInReorgThreshold = (~progressBlockNumber, ~sourceBlockNumber, ~maxReorgDepth) => {
-  maxReorgDepth > 0 &&
-  sourceBlockNumber > 0 &&
-  progressBlockNumber > sourceBlockNumber - maxReorgDepth - 1
-}
-
 let makeFromDbState = (
   ~config: Config.t,
   ~logger: Logger.t,
@@ -263,19 +253,6 @@ let makeFromDbState = (
   ~onExit=?,
   ~onArrivedAtHead=?,
 ) => {
-  let isInReorgThreshold = if initialState.cleanRun {
-    false
-  } else {
-    // Check if any chain is in reorg threshold by comparing progress with sourceBlock - maxReorgDepth.
-    initialState.chains->Array.some(resumedChainState =>
-      isProgressInReorgThreshold(
-        ~progressBlockNumber=resumedChainState.progressBlockNumber,
-        ~sourceBlockNumber=resumedChainState.sourceBlockNumber,
-        ~maxReorgDepth=resumedChainState.maxReorgDepth,
-      )
-    )
-  }
-
   // `ready_at` is durable: a chain that once caught up resumes realtime, and the
   // deferred indexes committed alongside that stamp are not owed again.
   let isRealtime =
@@ -289,7 +266,6 @@ let makeFromDbState = (
       chainConfig->ChainState.makeFromDbState(
         ~resumedChainState,
         ~reorgCheckpoints=initialState.reorgCheckpoints,
-        ~isInReorgThreshold,
         ~isRealtime,
         ~config,
         ~contractMapping=initialState.contractMapping,
