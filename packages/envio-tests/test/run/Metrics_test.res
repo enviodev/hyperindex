@@ -84,7 +84,6 @@ envio_info{version="${Utils.EnvioPackage.value.version}"} 1
           callSeconds: 0.,
           callSecondsTotal: 0.,
           callCount: 2.,
-          attemptCount: 2.,
           activeCallsCount: 0,
           queueCount: 0,
           queueWaitSeconds: 0.,
@@ -289,7 +288,6 @@ envio_info{version="${Utils.EnvioPackage.value.version}"} 1
           callSeconds: 8.4,
           callSecondsTotal: 20.9,
           callCount: 300.,
-          attemptCount: 320.,
           activeCallsCount: 1,
           queueCount: 4,
           queueWaitSeconds: 1.75,
@@ -602,15 +600,11 @@ envio_effect_call_seconds{effect="getMetadata",scope="crossChain"} 8.4
 # TYPE envio_effect_call_seconds_total counter
 envio_effect_call_seconds_total{effect="getMetadata",scope="crossChain"} 20.9
 
-# HELP envio_effect_call_total Cumulative number of resolved Effect function calls during the indexing process. A retried call counts once.
+# HELP envio_effect_call_total Cumulative number of times the Effect function was run, retries included.
 # TYPE envio_effect_call_total counter
 envio_effect_call_total{effect="getMetadata",scope="crossChain"} 300
 
-# HELP envio_effect_attempt_total Cumulative number of times the Effect function ran, retries included.
-# TYPE envio_effect_attempt_total counter
-envio_effect_attempt_total{effect="getMetadata",scope="crossChain"} 320
-
-# HELP envio_effect_active_calls The number of Effect function calls that are currently running, timed-out ones included.
+# HELP envio_effect_active_calls The number of Effect function calls that are currently running.
 # TYPE envio_effect_active_calls gauge
 envio_effect_active_calls{effect="getMetadata",scope="crossChain"} 1
 
@@ -699,7 +693,6 @@ describe("Metrics.merge", () => {
     callSeconds: 1.,
     callSecondsTotal: 2.,
     callCount: 3.,
-    attemptCount: 4.,
     activeCallsCount: 1,
     queueCount: 2,
     queueWaitSeconds: 0.25,
@@ -831,7 +824,6 @@ describe("Metrics.merge", () => {
           callSeconds: 2.,
           callSecondsTotal: 4.,
           callCount: 6.,
-          attemptCount: 8.,
           activeCallsCount: 2,
           queueCount: 4,
           queueWaitSeconds: 0.5,

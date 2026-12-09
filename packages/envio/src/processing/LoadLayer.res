@@ -121,7 +121,7 @@ let runAttempt = (
     let context = arg.makeContext()
     let effectRun = context->RunScope.effectRunOf
     let fail = exn => Failed({exn, effectRun})
-    let timerRef = inMemTable.stats->EffectState.startAttempt
+    let timerRef = inMemTable.stats->EffectState.startCall
     let timer = ref(None)
     let isSettled = ref(false)
     let settle = outcome =>
@@ -161,7 +161,7 @@ let runAttempt = (
     }
     run
     // A timed-out attempt is still running, so it stays active until it settles.
-    ->Promise.finally(() => inMemTable.stats->EffectState.endAttempt(~startTimerRef=timerRef))
+    ->Promise.finally(() => inMemTable.stats->EffectState.endCall(~startTimerRef=timerRef))
     ->Promise.thenResolve(output =>
       settle(
         effectRun.sawAbort
@@ -301,10 +301,9 @@ let rec executeWithRateLimit = (
   promises->Promise.all->Utils.Promise.ignoreValue
 }
 
-// A call asked for by a preload run makes one attempt, and a failed one rejects
-// with `PreloadAbort.failedCall`. A handler's run retries a read until an
-// attempt returns, waiting on the backoff and taking a rate-limit slot per
-// attempt. An effect without mode makes one attempt and reports its error.
+// A call asked for by a preload run makes one attempt; a failed one aborts the
+// preload runs waiting on it. A handler's run retries a read until an attempt
+// returns, waiting on the backoff and taking a rate-limit slot per attempt.
 let rec runCall = (
   arg: Internal.effectArgs,
   ~effect: Internal.effect,
@@ -315,15 +314,9 @@ let rec runCall = (
   ~firstFailureAt=?,
 ) => {
   let clock = hostState->HostState.clock
-  let failCall = exn => {
-    inMemTable.stats->EffectState.recordCallEnded
-    onError(~inputKey=arg.cacheKey, ~exn)
-    Promise.resolve()
-  }
   runAttempt(~effect, ~arg, ~inMemTable, ~clock)->Promise.then(outcome =>
     switch outcome {
     | Returned({output, shouldCache}) =>
-      inMemTable.stats->EffectState.recordCallEnded
       inMemTable->InMemoryStore.setEffectOutput(
         ~chainId=arg.chainId,
         ~checkpointId=arg.checkpointId,
@@ -332,7 +325,11 @@ let rec runCall = (
         ~shouldCache,
       )
       Promise.resolve()
-    | Failed({exn}) if arg.isPreload => failCall(PreloadAbort.failedCall(exn))
+    | Failed(_) if arg.isPreload =>
+      // The effect's own error is not kept: the handler's run calls again and
+      // reports it if it fails there too.
+      onError(~inputKey=arg.cacheKey, ~exn=PreloadAbort.error)
+      Promise.resolve()
     | Failed({exn, effectRun}) =>
       switch effect.mode {
       | ReadWithSpeculativeInput({backoff}) if hostState->HostState.effectRetries =>
@@ -363,14 +360,17 @@ let rec runCall = (
             // Checked when the slot comes up, which can be a window later.
             ~call=arg =>
               if hostState->HostState.isStopped {
-                failCall(exn)
+                onError(~inputKey=arg.cacheKey, ~exn)
+                Promise.resolve()
               } else {
                 arg->runCall(~effect, ~inMemTable, ~hostState, ~onError, ~failures, ~firstFailureAt)
               },
             ~isFromQueue=false,
           )
         })
-      | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput => failCall(exn)
+      | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
+        onError(~inputKey=arg.cacheKey, ~exn)
+        Promise.resolve()
       }
     }
   )

@@ -123,7 +123,19 @@ const outerRead = createEffect(
   },
 );
 
-const effects = { read, legacy, slowRetry, limited, outerRead };
+const outerLegacy = createEffect(
+  { name: "outerLegacy", input: S.string, output: S.string, cache: true, rateLimit: false },
+  async ({ input, context }) => {
+    state().executions.push("outerLegacy:" + input);
+    try {
+      return await context.effect(legacy, input);
+    } catch {
+      return "fallback";
+    }
+  },
+);
+
+const effects = { read, legacy, slowRetry, limited, outerRead, outerLegacy };
 
 indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
   const s = state();
@@ -288,20 +300,18 @@ let errField = (line: dict<JSON.t>, key) =>
   ->Option.flatMap(err => err->Dict.get(key))
   ->Option.flatMap(JSON.Decode.string)
 
-let errorMessageOf = line => line->errField("message")
-
 let metricValues = async (indexer: IndexerRunner.t, name) =>
   (await indexer.metric(name))->Array.map(({value, labels}) => (labels->Dict.get("effect"), value))
 
 // A case that applies to both runs for an effect in read mode and for one
 // without `mode`.
-let modes = ["read", "legacy"]
+let modes = [("read", "outerRead"), ("legacy", "outerLegacy")]
 
 let abortMessage = "Not a real error. Envio aborted this handler's preload run, and the handler still runs normally afterwards. Do not rely on catching this: `context` no longer works in the aborted run."
 
 describe("context.cache", () => {
   // Pins today's behaviour: a failed call's context.cache does not carry over.
-  modes->Array.forEach(effect =>
+  modes->Array.forEach(((effect, _)) =>
     scenario->Scenario.it(
       `(${effect}) of a failed preload attempt does not reach the call that returns`,
       ~sources=[{chain: 1}],
@@ -339,7 +349,43 @@ describe("context.cache", () => {
 })
 
 describe("A read that fails in the preload pass", () => {
-  modes->Array.forEach(effect => {
+  modes->Array.forEach(((effect, outer)) => {
+    scenario->Scenario.it(
+      `(${effect}) aborts the preload run with one error the handler can catch`,
+      ~sources=[{chain: 1}],
+      async (~t, ~indexer, ~source) => {
+        start(~effect, ~handler="catch", ["throw"])
+        await deliver(source(1), ~blocks=[5])
+        await indexer.getBatchWritePromise()
+        let stack = `EnvioPreloadAbort: ${abortMessage}`
+        let caught: caught = {
+          block: 5,
+          name: "EnvioPreloadAbort",
+          message: abortMessage,
+          stack: Some(stack),
+          sameAsFirst: true,
+        }
+        let state = readState()
+        t.expect((
+          state.caught,
+          state.afterAbort,
+          state.executions,
+          await indexer->results,
+        )).toEqual((
+          // The second call is refused before it reaches the effect.
+          [caught, caught],
+          [
+            "Result.get threw the same error",
+            "effect threw the same error",
+            "log threw the same error",
+          ],
+          // One attempt on preload; the handler's run calls both inputs.
+          [`${effect}:in-5`, `${effect}:in-5`, `${effect}:in-5-again`],
+          [{id: "5", value: `${effect}(in-5)`}, {id: "5-again", value: `${effect}(in-5-again)`}],
+        ))
+      },
+    )
+
     scenario->Scenario.it(
       `(${effect}) runs again in the handler's run, with nothing logged`,
       ~sources=[{chain: 1}],
@@ -359,6 +405,52 @@ describe("A read that fails in the preload pass", () => {
     )
 
     scenario->Scenario.it(
+      `(${effect}) discards the fallback an outer effect returned for it`,
+      ~sources=[{chain: 1}],
+      async (~t, ~indexer, ~source) => {
+        setState(
+          ~effect=outer,
+          ~handler="await",
+          ~steps=Dict.fromArray([(effect, ["throw", "return"])]),
+          ~input=None,
+        )
+        await deliver(source(1), ~blocks=[5])
+        await indexer.getBatchWritePromise()
+        t.expect((
+          readState().executions,
+          await indexer->results,
+          await cacheRows(indexer, outer),
+        )).toEqual((
+          [`${outer}:in-5`, `${effect}:in-5`, `${outer}:in-5`, `${effect}:in-5`],
+          [{id: "5", value: `${effect}(in-5)`}],
+          [{"id": `"in-5"`, "output": JSON.Encode.string(`${effect}(in-5)`)}],
+        ))
+      },
+    )
+
+    scenario->Scenario.it(
+      `(${effect}) aborts every preload run that waited for the shared call`,
+      ~sources=[{chain: 1}],
+      async (~t, ~indexer, ~source) => {
+        start(~effect, ~handler="catch", ~input="same", ["throw", "return", "return"])
+        await deliver(source(1), ~blocks=[5, 6])
+        await indexer.getBatchWritePromise()
+        let state = readState()
+        t.expect((state.caught->Array.map(c => (c.block, c.name)), state.executions)).toEqual((
+          // Each run's second call is refused too.
+          [
+            (5, "EnvioPreloadAbort"),
+            (5, "EnvioPreloadAbort"),
+            (6, "EnvioPreloadAbort"),
+            (6, "EnvioPreloadAbort"),
+          ],
+          // One attempt on preload for both; the handler's runs then call each input once.
+          [`${effect}:same`, `${effect}:same`, `${effect}:same-again`],
+        ))
+      },
+    )
+
+    scenario->Scenario.it(
       `(${effect}) keeps the indexer running when the preload run didn't await the call`,
       ~sources=[{chain: 1}],
       async (~t, ~indexer, ~source) => {
@@ -370,7 +462,7 @@ describe("A read that fails in the preload pass", () => {
     )
 
     scenario->Scenario.it(
-      `(${effect}) is called again for a handler's run that joined the failed call`,
+      `(${effect}) is called again for a handler's run that joined the aborted call`,
       ~sources=[{chain: 1}],
       async (~t, ~indexer, ~source) => {
         start(~effect, ~handler="joinThenFail", ["hang", "return"])
@@ -383,111 +475,6 @@ describe("A read that fails in the preload pass", () => {
       },
     )
   })
-
-  let effect = "read"
-  let outer = "outerRead"
-  scenario->Scenario.it(
-    "(read) aborts the preload run with one error the handler can catch",
-    ~sources=[{chain: 1}],
-    async (~t, ~indexer, ~source) => {
-      start(~effect, ~handler="catch", ["throw"])
-      await deliver(source(1), ~blocks=[5])
-      await indexer.getBatchWritePromise()
-      let stack = `EnvioPreloadAbort: ${abortMessage}`
-      let caught: caught = {
-        block: 5,
-        name: "EnvioPreloadAbort",
-        message: abortMessage,
-        stack: Some(stack),
-        sameAsFirst: true,
-      }
-      let state = readState()
-      t.expect((state.caught, state.afterAbort, state.executions, await indexer->results)).toEqual((
-        // The second call is refused before it reaches the effect.
-        [caught, caught],
-        [
-          "Result.get threw the same error",
-          "effect threw the same error",
-          "log threw the same error",
-        ],
-        // One attempt on preload; the handler's run calls both inputs.
-        [`${effect}:in-5`, `${effect}:in-5`, `${effect}:in-5-again`],
-        [{id: "5", value: `${effect}(in-5)`}, {id: "5-again", value: `${effect}(in-5-again)`}],
-      ))
-    },
-  )
-
-  scenario->Scenario.it(
-    "(read) discards the fallback an outer effect returned for it",
-    ~sources=[{chain: 1}],
-    async (~t, ~indexer, ~source) => {
-      setState(
-        ~effect=outer,
-        ~handler="await",
-        ~steps=Dict.fromArray([(effect, ["throw", "return"])]),
-        ~input=None,
-      )
-      await deliver(source(1), ~blocks=[5])
-      await indexer.getBatchWritePromise()
-      t.expect((
-        readState().executions,
-        await indexer->results,
-        await cacheRows(indexer, outer),
-      )).toEqual((
-        [`${outer}:in-5`, `${effect}:in-5`, `${outer}:in-5`, `${effect}:in-5`],
-        [{id: "5", value: `${effect}(in-5)`}],
-        [{"id": `"in-5"`, "output": JSON.Encode.string(`${effect}(in-5)`)}],
-      ))
-    },
-  )
-
-  scenario->Scenario.it(
-    "(read) aborts every preload run that waited for the shared call",
-    ~sources=[{chain: 1}],
-    async (~t, ~indexer, ~source) => {
-      start(~effect, ~handler="catch", ~input="same", ["throw", "return", "return"])
-      await deliver(source(1), ~blocks=[5, 6])
-      await indexer.getBatchWritePromise()
-      let state = readState()
-      t.expect((state.caught->Array.map(c => (c.block, c.name)), state.executions)).toEqual((
-        // Each run's second call is refused too.
-        [
-          (5, "EnvioPreloadAbort"),
-          (5, "EnvioPreloadAbort"),
-          (6, "EnvioPreloadAbort"),
-          (6, "EnvioPreloadAbort"),
-        ],
-        // One attempt on preload for both; the handler's runs then call each input once.
-        [`${effect}:same`, `${effect}:same`, `${effect}:same-again`],
-      ))
-    },
-  )
-})
-
-describe("An effect without mode that fails in the preload pass", () => {
-  scenario->Scenario.it(
-    "gives the preload run the function's own error, and its context keeps working",
-    ~sources=[{chain: 1}],
-    async (~t, ~indexer, ~source) => {
-      start(~effect="legacy", ~handler="catch", ["throw"])
-      await deliver(source(1), ~blocks=[5])
-      await indexer.getBatchWritePromise()
-      let state = readState()
-      t.expect((
-        state.caught->Array.map(c => (c.name, c.message)),
-        state.afterAbort,
-        state.executions,
-        await indexer->results,
-      )).toEqual((
-        [("Error", "legacy failed")],
-        ["Result.get worked", "effect worked", "log worked"],
-        // The preload run calls all three; the handler's run calls again only
-        // the input that failed.
-        ["legacy:in-5", "legacy:in-5-again", "legacy:other", "legacy:in-5"],
-        [{id: "5", value: "legacy(in-5)"}, {id: "5-again", value: "legacy(in-5-again)"}],
-      ))
-    },
-  )
 })
 
 describe("A read in the handler's run", () => {
@@ -560,12 +547,10 @@ describe("A read in the handler's run", () => {
       t.expect((
         await indexer->results,
         await cacheRows(indexer, "read"),
-        indexer->effectLogLines->Array.map(errorMessageOf),
+        indexer->effectLogLines->Array.map(line => line->errField("message")),
         await metricValues(indexer, "envio_effect_timeout_total"),
         await metricValues(indexer, "envio_effect_retry_total"),
-        // The preload run's call and the handler's run's call.
         await metricValues(indexer, "envio_effect_call_total"),
-        await metricValues(indexer, "envio_effect_attempt_total"),
         activeWhileRunning,
         await metricValues(indexer, "envio_effect_active_calls"),
       )).toEqual((
@@ -574,7 +559,6 @@ describe("A read in the handler's run", () => {
         [Some(`Effect "read" did not finish within its timeout of 30 seconds.`)],
         [(Some("read"), "1")],
         [(Some("read"), "1")],
-        [(Some("read"), "2")],
         [(Some("read"), "3")],
         [(Some("read"), "1")],
         [(Some("read"), "0")],
@@ -652,7 +636,7 @@ describe("An effect without mode in the handler's run", () => {
     "is not retried: the handler gets its error, and nothing is logged",
     ~sources=[{chain: 1}],
     async (~t, ~indexer, ~source) => {
-      start(~effect="legacy", ~handler="catch", ["throw", "throw", "throw", "throw"])
+      start(~effect="legacy", ~handler="catch", ["throw", "throw"])
       await deliver(source(1), ~blocks=[5])
       await indexer.getBatchWritePromise()
       let state = readState()
@@ -663,19 +647,14 @@ describe("An effect without mode in the handler's run", () => {
         indexer->effectLogLines,
         await metricValues(indexer, "envio_effect_retry_total"),
       )).toEqual((
-        // Both inputs fail in the preload run, then "in-5" once more in the
-        // handler's run.
-        [("Error", "legacy failed"), ("Error", "legacy failed"), ("Error", "legacy failed")],
-        // "other" fails in the preload run too, so the handler's run calls it
-        // again.
         [
-          "legacy:in-5",
-          "legacy:in-5-again",
-          "legacy:other",
-          "legacy:in-5",
-          "legacy:in-5-again",
-          "legacy:other",
+          ("EnvioPreloadAbort", abortMessage),
+          ("EnvioPreloadAbort", abortMessage),
+          ("Error", "legacy failed"),
         ],
+        // Preload, then the handler's run: one attempt each, and the accesses
+        // after the catch work in the handler's run.
+        ["legacy:in-5", "legacy:in-5", "legacy:in-5-again", "legacy:other"],
         [{id: "5-again", value: "legacy(in-5-again)"}],
         [],
         [(Some("legacy"), "0")],
@@ -764,7 +743,7 @@ describe("The failure warning", () => {
         ->Array.map(
           line => (
             line->errField("type"),
-            line->errorMessageOf,
+            line->errField("message"),
             line->errField("stack")->Option.isSome,
           ),
         ),
@@ -835,7 +814,7 @@ describe("Effects without mode", () => {
       indexer.infoAndAboveLogs()->Array.filter(({msg}) => msg->String.startsWith("Deprecated")),
     ).toEqual([
       {
-        msg: `Deprecated: these effects call createEffect without "mode": "legacy". To migrate each: (1) add mode: "readWithSpeculativeInput", "crossChain", "timeout" and "retry"; (2) a throw is then retried without end and blocks indexing, so catch a failure that will not pass and return it through "output" (null, or a tagged union), with context.cache = false unless it should be stored; (3) remove try/catch around context.effect in handlers and branch on the returned value.`,
+        msg: `Deprecated: these effects call createEffect without "mode": "legacy", "outerLegacy". To migrate each: (1) add mode: "readWithSpeculativeInput", "crossChain", "timeout" and "retry"; (2) a throw is then retried without end and blocks indexing, so catch a failure that will not pass and return it through "output" (null, or a tagged union), with context.cache = false unless it should be stored; (3) remove try/catch around context.effect in handlers and branch on the returned value.`,
         params: Dict.make(),
       },
     ])

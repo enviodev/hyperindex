@@ -58,11 +58,10 @@ let isCrossChain = (params: params, effect: Internal.effect) =>
 // A chain-scoped effect always resolves against the chain of the handler run
 // that triggered the call, even several effects deep.
 //
-// In a preload run, a failed read aborts its caller: the handler run, whose
+// In a preload run, a failed call aborts its caller: the handler run, whose
 // later `context` accesses then throw, or the effect run, whose output is then
-// discarded. An effect without mode gives the preload run its error, as before
-// modes existed. A handler's own run that joined a call its preload run started
-// and that failed calls again, in either mode.
+// discarded. A handler's own run that joined a call its preload run started and
+// that aborted calls again.
 let rec callEffect = (
   params: params,
   ~run: RunScope.handlerRun,
@@ -113,34 +112,27 @@ let rec callEffect = (
     ~hostState=params.hostState,
     ~shouldGroup=run.isPreload,
   )
-  // `Promise.catch` hands over a JavaScript error wrapped; the handler must get
-  // the effect's own error.
-  let rejectWithOwnError = exn => Promise.reject(exn->Utils.prettifyExn)
   if run.isPreload {
-    let failed = switch effect.mode {
-    | ReadWithSpeculativeInput(_) =>
-      call->Promise.catch(_ => {
-        switch caller {
-        | Some((_, callerRun)) => callerRun.sawAbort = true
-        | None => run.isAborted = true
-        }
-        Promise.reject(PreloadAbort.error)
-      })
-    | DeprecatedReadWithSpeculativeInput =>
-      call->Promise.catch(exn =>
-        rejectWithOwnError(exn->PreloadAbort.effectErrorOfFailedCall->Option.getOr(exn))
-      )
-    }
+    let aborted = call->Promise.catch(_ => {
+      switch caller {
+      | Some((_, callerRun)) => callerRun.sawAbort = true
+      | None => run.isAborted = true
+      }
+      Promise.reject(PreloadAbort.error)
+    })
     // The indexer exits on an unhandled rejection, and a handler may start a
     // call without awaiting it.
-    failed->Promise.catch(_ => Promise.resolve(%raw(`undefined`)))->ignore
-    failed
+    aborted->Promise.catch(_ => Promise.resolve(%raw(`undefined`)))->ignore
+    aborted
   } else {
     call->Promise.catch(exn =>
-      // The handler's run joined a call its preload run made, which failed.
-      exn->PreloadAbort.effectErrorOfFailedCall->Option.isSome
-        ? params->callEffect(~run, ~caller, effect, input)
-        : rejectWithOwnError(exn)
+      if exn->PreloadAbort.is {
+        params->callEffect(~run, ~caller, effect, input)
+      } else {
+        // `Promise.catch` hands over a JavaScript error wrapped; the handler
+        // must get the effect's own error.
+        Promise.reject(exn->Utils.prettifyExn)
+      }
     )
   }
 }

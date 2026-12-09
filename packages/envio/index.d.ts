@@ -244,9 +244,8 @@ type EffectOptionsBase<Input> = {
    * the chain. Changing this changes the effect's cache identity. */
   readonly crossChain: boolean;
   /** Limits one attempt of the effect's function, from the moment it starts.
-   * An attempt that takes longer counts as failed and is retried, and its later
-   * result is ignored, but the function keeps running: give the client it uses
-   * a shorter timeout of its own. */
+   * An attempt that takes longer fails, and its later result is ignored. The
+   * function itself is not stopped. */
   readonly timeout: Duration;
 };
 
@@ -275,9 +274,6 @@ export type ReadWithSpeculativeInputOptions<Input, Output> = EffectOptionsBase<I
      * `null` with `S.nullable(...)`, or a tagged union such as
      * `{ status: "ok", ... } | { status: "failed", reason }`. Set
      * `context.cache = false` first, unless the failure should be stored.
-     *
-     * `createTestIndexer` makes one attempt and rejects `process()` with the
-     * function's error: an input that would block a running indexer.
      */
     readonly giveUpAfter: "neverSoUnhandledErrorsBlockIndexing";
   };
