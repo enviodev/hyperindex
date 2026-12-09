@@ -190,10 +190,10 @@ const getTokenMetadata = createEffect(
 
 ## crossChain (per-chain caching)
 
-`crossChain` decides whether an input is cached and rate-limited once globally or once per chain. Every effect with a `mode` states it.
+`crossChain` decides whether an input is cached and rate-limited once globally or once per chain. Every effect with a `mode` states it. Default to `false`.
 
-- **`crossChain: true`:** one shared cache. Use for chain-agnostic calls — the result is the same whatever chain asked (token metadata, a price by symbol).
-- **`crossChain: false`:** a separate cache and rate-limit budget per chain, and `context.chain.id` becomes available in the handler. Use when the result depends on the chain — an on-chain read, a per-chain RPC. The same input is fetched once per chain instead of once globally.
+- **`crossChain: false` (default):** a separate cache and rate-limit budget per chain, and `context.chain.id` is available in the effect. Use it for any on-chain read or per-chain RPC: pick the client by `context.chain.id` instead of passing the chain in the input. Each chain's cache stays independent, so adding or removing a chain never touches another chain's results.
+- **`crossChain: true`:** one shared cache. Use it only when the result cannot depend on the chain, such as an off-chain API keyed by a symbol, and the saved calls matter.
 
 ```ts
 // Result depends on the chain -> crossChain: false, read context.chain.id

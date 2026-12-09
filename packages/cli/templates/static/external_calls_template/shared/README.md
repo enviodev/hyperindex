@@ -41,11 +41,8 @@ const fetchTokenDetails = createEffect(
   {
     name: "fetchTokenDetails", // Name used internally for the effect
     mode: "readWithSpeculativeInput", // Returns data to the handler that calls it
-    crossChain: true, // The chain is part of the input, so one cache serves every chain
-    input: {
-      token: S.string, // Input: token address as string
-      chainId: S.number, // Input: chain ID to select the right RPC client
-    },
+    crossChain: false, // Each chain gets its own cache, and context.chain.id picks the RPC client
+    input: S.string, // Input: token address
     output: {
       decimal: S.number, // Output: decimal value for the token
     },
@@ -59,17 +56,17 @@ const fetchTokenDetails = createEffect(
   },
   async ({ input, context }) => {
     try {
-      const client = CHAIN_CLIENTS[input.chainId];
+      const client = CHAIN_CLIENTS[context.chain.id];
       if (!client) {
         context.log.warn(
-          `No RPC client configured for chainId ${input.chainId}`,
+          `No RPC client configured for chainId ${context.chain.id}`,
         );
         return { decimal: 18 };
       }
 
       // Call token.decimals() via RPC
       const decimals = await client.readContract({
-        address: input.token as `0x${string}`,
+        address: input as `0x${string}`,
         abi: ERC20_ABI,
         functionName: "decimals",
       });
@@ -78,7 +75,7 @@ const fetchTokenDetails = createEffect(
     } catch (err) {
       // Log a warning instead of failing the entire event
       context.log.warn(
-        `⚠️ Failed to fetch token decimals for ${input.token}: ${err}`,
+        `⚠️ Failed to fetch token decimals for ${input}: ${err}`,
       );
 
       // Fallback: most tokens use 18 decimals

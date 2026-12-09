@@ -239,8 +239,8 @@ type EffectOptionsBase<Input> = {
   readonly rateLimit: RateLimit;
   /** Whether the effect's cache and rate limit are shared across all chains.
    * `false` gives each chain its own cache and rate limit and makes
-   * `context.chain.id` available. Changing this changes the effect's cache
-   * identity. */
+   * `context.chain.id` available: use it unless the result cannot depend on
+   * the chain. Changing this changes the effect's cache identity. */
   readonly crossChain: boolean;
   /** Limits one attempt of the effect's function, from the moment it starts.
    * An attempt that takes longer fails, and its later result is ignored. */
