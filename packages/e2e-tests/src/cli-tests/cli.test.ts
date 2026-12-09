@@ -561,7 +561,9 @@ describe("envio init into an existing folder", () => {
   }, config.timeouts.install + 30_000);
 
   it("replaces the API token an existing .env sets with the one passed", async () => {
-    const { result, env } = await withFolder({ ".env": 'MY_SECRET=1\nENVIO_API_TOKEN="old-token"\n' }, async (projectDir) => ({
+    const { result, env } = await withFolder({
+      ".env": 'MY_SECRET=1\nENVIO_API_TOKEN="old-token"\nexport ENVIO_API_TOKEN="older-token"\n',
+    }, async (projectDir) => ({
       result: await initGreeter(projectDir),
       env: fs.readFileSync(path.join(projectDir, ".env"), "utf8"),
     }));
@@ -569,7 +571,7 @@ describe("envio init into an existing folder", () => {
 
     expect({ exitCode: result.exitCode, env, said: existingFileLines(output) }, output).toEqual({
       exitCode: 0,
-      env: 'MY_SECRET=1\nENVIO_API_TOKEN="test-token"\n',
+      env: 'MY_SECRET=1\nENVIO_API_TOKEN="test-token"\nENVIO_API_TOKEN="test-token"\n',
       said: ["Updated your existing .env"],
     });
   }, config.timeouts.install + 30_000);

@@ -384,9 +384,13 @@ fn list_entries(root: &Path) -> Result<Vec<(std::path::PathBuf, bool)>> {
 /// already has it. Comments only come with a line they explain.
 fn merge_lines(existing: &str, written: &str) -> String {
     fn assigned_key(line: &str) -> Option<&str> {
-        line.split_once('=')
-            .map(|(key, _)| key.trim())
-            .filter(|key| !key.is_empty() && !key.starts_with('#'))
+        let key = line.split_once('=')?.0.trim();
+        // `export KEY=value` assigns KEY too, in dotenv as in a shell.
+        let key = key
+            .strip_prefix("export")
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+            .map_or(key, str::trim_start);
+        Some(key).filter(|key| !key.is_empty() && !key.starts_with('#'))
     }
     let written_line_for = |key: &str| written.lines().find(|line| assigned_key(line) == Some(key));
     let mut lines: Vec<&str> = existing

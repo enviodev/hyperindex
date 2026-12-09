@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "node src/build-artifact.ts",
-    "test": "node --test test/artifact.test.ts"
+    "test": "pnpm --filter envio build && node --test test/artifact.test.ts"
   },
   "devDependencies": {
     "@types/node": "24.12.2",
