@@ -275,22 +275,6 @@ export type ReadWithSpeculativeInputOptions<Input, Output> = EffectOptionsBase<I
   };
 };
 
-/** Options of an effect that sends a message once the data it was called for
- * is saved: `mode: "durableDeliveryAfterCommit"`. Not supported yet: defining
- * one throws. */
-export type DurableDeliveryAfterCommitOptions<Input> = EffectOptionsBase<Input> & {
-  readonly mode: "durableDeliveryAfterCommit";
-  /** Deliveries are sent in no particular order. */
-  readonly ordering?: "unordered";
-  /** How a failed delivery is retried. */
-  readonly retry: {
-    readonly backoff: RetryBackoff;
-    /** `"never"` retries a delivery until it succeeds, without holding up
-     * indexing; a duration gives it up that long after its first failure. */
-    readonly giveUpAfter: "never" | Duration;
-  };
-};
-
 /** Options of an effect defined without `mode`. */
 export type DeprecatedReadWithSpeculativeInputOptions<Input, Output> = {
   /** The name of the effect. Used for logging and debugging. */
@@ -314,15 +298,7 @@ export type DeprecatedReadWithSpeculativeInputOptions<Input, Output> = {
   readonly mode?: undefined;
   readonly timeout?: undefined;
   readonly retry?: undefined;
-  readonly ordering?: undefined;
 };
-
-type EffectOptionsOfMode<Mode, Input, Output> =
-  Mode extends "readWithSpeculativeInput"
-    ? ReadWithSpeculativeInputOptions<Input, Output>
-    : Mode extends "durableDeliveryAfterCommit"
-    ? DurableDeliveryAfterCommitOptions<Input>
-    : never;
 
 // All the type gymnastics with generics to be able to
 // define schema without an additional `S.schema` call in TS:
@@ -335,20 +311,16 @@ type EffectOptionsOfMode<Mode, Input, Output> =
 // })
 // The behaviour is inspired by Sury code:
 // https://github.com/DZakh/sury/blob/551f8ee32c1af95320936d00c086e5fb337f59fa/packages/sury/src/S.d.ts#L344C1-L355C50
-//
-// The first overload picks the options type from the literal `mode`, so a
-// mistake in one mode reports that mode's options first.
 export function createEffect<
-  Mode extends "readWithSpeculativeInput" | "durableDeliveryAfterCommit",
   IS,
-  OS = undefined,
+  OS,
   I = UnknownToOutput<IS>,
-  O = Mode extends "durableDeliveryAfterCommit" ? void : UnknownToOutput<OS>,
+  O = UnknownToOutput<OS>,
   // A hack to enforce that the inferred return type
   // matches the output schema type
   R extends O = O
 >(
-  options: EffectOptionsOfMode<Mode, IS, OS> & { readonly mode: Mode },
+  options: ReadWithSpeculativeInputOptions<IS, OS>,
   handler: (args: EffectArgs<I>) => Promise<R>
 ): Effect<I, O>;
 /**

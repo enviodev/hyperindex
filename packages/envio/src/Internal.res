@@ -852,8 +852,6 @@ type rateLimitOptions = {
 // Waits between attempts: after the n-th failed attempt,
 // min(initialMs * factor^(n-1), maxMs).
 type effectBackoff = {initialMs: int, factor: float, maxMs: int}
-// `createEffect` refuses mode "durableDeliveryAfterCommit" until deliveries are
-// supported, so no effect carries it.
 type effectMode =
   | ReadWithSpeculativeInput({timeoutMs: int, backoff: effectBackoff})
   // `createEffect` without `mode`: no timeout and no retry.

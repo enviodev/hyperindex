@@ -39,20 +39,6 @@ const read = {
   },
 } as const;
 
-const delivery = {
-  name: "notify",
-  mode: "durableDeliveryAfterCommit",
-  crossChain: false,
-  input: S.string,
-  rateLimit: false,
-  timeout: { seconds: 30 },
-  ordering: "unordered",
-  retry: {
-    backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
-    giveUpAfter: { hours: 1 },
-  },
-} as const;
-
 const fn = async () => "x";
 const message = (define: () => unknown) => {
   try {
@@ -121,11 +107,8 @@ describe("createEffect", () => {
       unknownMode: message(() => createEffect({ ...read, mode: "read" }, fn)),
       // @ts-expect-error retry needs a mode.
       retryWithoutMode: message(() => createEffect({ name: "legacy", input: S.string, output: S.string, rateLimit: false, retry: read.retry }, fn)),
-      // @ts-expect-error A delivery returns nothing.
-      deliveryOutput: message(() => createEffect({ ...delivery, output: S.string }, async () => {})),
-      // @ts-expect-error A read returns its value to the handler.
-      readOrdering: message(() => createEffect({ ...read, ordering: "unordered" }, fn)),
-      delivery: message(() => createEffect(delivery, async () => {})),
+      // @ts-expect-error Deliveries are not supported yet.
+      delivery: message(() => createEffect({ ...read, mode: "durableDeliveryAfterCommit" }, fn)),
     }).toEqual({
       readGivesUp:
         'Effect "getSymbol": "retry.giveUpAfter" must be "neverSoUnhandledErrorsBlockIndexing" with mode "readWithSpeculativeInput". A read is retried until its function returns, and indexing waits for it. To give up on an input, catch the error in the effect\\'s function and return it through "output": null with S.nullable(...), or a tagged union such as { status: "failed", reason }. Set context.cache = false first, unless the failure should be stored.',
@@ -153,15 +136,10 @@ describe("createEffect", () => {
       maxBelowInitial:
         'Effect "getSymbol": "retry.backoff.max" (30000 ms) must not be shorter than "retry.backoff.initial" (60000 ms).',
       unknownMode:
-        'Effect "getSymbol": unknown mode "read". Use mode: "readWithSpeculativeInput" for an effect that returns data to the handler, or mode: "durableDeliveryAfterCommit" for an effect that sends a message after the data is saved.',
+        'Effect "getSymbol": unknown mode "read". Use mode: "readWithSpeculativeInput".',
       retryWithoutMode:
         'Effect "legacy": the option "retry" needs a mode. Add mode: "readWithSpeculativeInput" and state "crossChain", "timeout" and "retry". A throw is then retried without end, so return a failure that will not pass through "output".',
-      deliveryOutput:
-        'Effect "notify": the option "output" is not accepted with mode "durableDeliveryAfterCommit", because a delivery returns nothing to the handler. Remove "output".',
-      readOrdering:
-        'Effect "getSymbol": the option "ordering" is not accepted with mode "readWithSpeculativeInput", because a read returns its value to the handler that waits for it. Remove "ordering".',
-      delivery:
-        'Effect "notify": mode "durableDeliveryAfterCommit" is not supported yet in this version of envio. The options are valid; the mode works after an upgrade to a version that supports it.',
+      delivery: 'Effect "getSymbol": unknown mode "durableDeliveryAfterCommit". Use mode: "readWithSpeculativeInput".',
     });
   });
 });

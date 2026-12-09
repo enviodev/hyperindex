@@ -168,7 +168,7 @@ const getTokenMetadata = createEffect(
 | Option | Type | |
 |---|---|---|
 | `name` | `string` | required |
-| `mode` | `"readWithSpeculativeInput"` | required (`"durableDeliveryAfterCommit"` is not supported yet) |
+| `mode` | `"readWithSpeculativeInput"` | required |
 | `crossChain` | `boolean` | required |
 | `input` | `S.Schema` | required |
 | `output` | `S.Schema` | required |
