@@ -418,12 +418,17 @@ let unwrapResultExn = res =>
 external queueMicrotask: (unit => unit) => unit = "queueMicrotask"
 
 module Bytes = {
-  let asUint8Array: unknown => option<Uint8Array.t> = %raw(`(value) =>
-    value instanceof Uint8Array
-      ? value.constructor === Uint8Array
-        ? value
-        : new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
-      : undefined`)
+  // A Uint8Array subclass, such as a Node Buffer, viewed as a plain Uint8Array
+  // over the same memory.
+  let toPlainUint8Array: Uint8Array.t => Uint8Array.t = %raw(`(bytes) =>
+    bytes.constructor === Uint8Array
+      ? bytes
+      : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)`)
+
+  let isUint8Array: unknown => bool = %raw(`(value) => value instanceof Uint8Array`)
+
+  let asUint8Array = (value: unknown): option<Uint8Array.t> =>
+    isUint8Array(value) ? Some(value->(magic: unknown => Uint8Array.t)->toPlainUint8Array) : None
 
   let toHex = (bytes: Uint8Array.t) =>
     NodeJs.Buffer.fromArrayBuffer(
@@ -452,6 +457,34 @@ module Bytes = {
 }
 
 module Schema = {
+  // `S.parseOrThrow` and `S.convertOrThrow` find the schema's compiled function
+  // on every call, which costs more than running it on a small value. A path
+  // that runs per item takes the compiled function, built once per schema.
+  let parsers: WeakMap.t<S.t<unknown>, unknown => unknown> = WeakMap.make()
+  let parserOf = (schema: S.t<'value>): ('input => 'value) => {
+    let key = schema->S.castToUnknown
+    switch parsers->WeakMap.get(key) {
+    | Some(parse) => parse->(magic: (unknown => unknown) => 'input => 'value)
+    | None =>
+      let parse = S.compileParseOrThrow(~to=schema)
+      parsers->WeakMap.set(key, parse->(magic: ('input => 'value) => unknown => unknown))->ignore
+      parse
+    }
+  }
+
+  let encoders: WeakMap.t<S.t<unknown>, unknown => unknown> = WeakMap.make()
+  // Encodes a value back to the form `parserOf` reads.
+  let encoderOf = (schema: S.t<'value>): ('value => unknown) => {
+    let key = schema->S.castToUnknown
+    switch encoders->WeakMap.get(key) {
+    | Some(encode) => encode->(magic: (unknown => unknown) => 'value => unknown)
+    | None =>
+      let encode = S.compileConvertOrThrow(~from=schema, ~to=S.unknown)
+      encoders->WeakMap.set(key, encode->(magic: ('value => unknown) => unknown => unknown))->ignore
+      encode
+    }
+  }
+
   // JSON a store or the CLI already produced: skips the deep JSON check.
   let unvalidatedJson = S.json->S.noValidation(true)
 
@@ -470,56 +503,17 @@ module Schema = {
       },
     )
 
-  let failNotUint8Array = () => JsError.throwWithMessage("Expected Uint8Array")
-
   // Handlers are promised a plain Uint8Array: a Node Buffer is one too, but its
   // `slice` and `toString` behave differently.
-  let bytes = S.unknown->S.to(
-    S.uint8Array,
-    ~custom={
-      decode: Sync(
-        unknown =>
-          switch unknown->Bytes.asUint8Array {
-          | Some(bytes) => bytes
-          | None => failNotUint8Array()
-          },
-      ),
-      encode: Sync(bytes => bytes->(magic: Uint8Array.t => unknown)),
-    },
-  )
+  let bytes =
+    S.uint8Array->S.to(S.uint8Array, ~custom={decode: Sync(Bytes.toPlainUint8Array), encode: Auto})
 
-  // A bytea[] column's value. The decoder takes the one level a bytea[] column
-  // returns.
-  let bytesArray = S.unknown->S.to(
-    S.array(S.uint8Array),
-    ~custom={
-      decode: Sync(
-        unknown =>
-          if unknown->Array.isArray {
-            unknown
-            ->(magic: unknown => array<unknown>)
-            ->Array.map(item =>
-              switch item->Bytes.asUint8Array {
-              | Some(bytes) => bytes
-              | None => failNotUint8Array()
-              }
-            )
-          } else {
-            JsError.throwWithMessage("Expected array of Uint8Array")
-          },
-      ),
-      encode: Sync(values => values->(magic: array<Uint8Array.t> => unknown)),
-    },
-  )
+  // A bytea[] column's value.
+  let bytesArray = S.array(bytes)
 
-  // Takes what the store returns as is, and encodes to an ISO string.
-  let dbDate: S.t<Date.t> = S.unknown->S.to(
-    S.any,
-    ~custom={
-      decode: Sync(value => value->magic),
-      encode: Sync(date => date->Date.toISOString->(magic: string => unknown)),
-    },
-  )
+  // A store read returns a Date; a write sends an ISO string. The string
+  // member comes first, so it is the one that encodes every Date.
+  let dbDate = S.union([S.string->S.to(S.date), S.date])
 }
 
 module Set = {

@@ -82,7 +82,7 @@ export const S = {
         ),
     }),
   optional: Sury.optional,
-  nullable: (schema) => Sury.union([schema, null]),
+  nullable: (schema) => Sury.nullable(schema),
   bigDecimal: bigDecimalSchema,
   unknown: Sury.unknown,
   assertOrThrow: (data, schema) => Sury.assertInputOrThrow(data, schema),

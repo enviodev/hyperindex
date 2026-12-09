@@ -280,7 +280,7 @@ describe("Worker.detect", () => {
   it("Names the variable when its value isn't a worker config", t => {
     t->Vitest.toThrowErrorEqual(
       () => Worker.detect(~internalWorker=Some("137"), ~hasChannel=true),
-      `Invalid ENVIO_INTERNAL_WORKER: Expected { chainIds: unknown[]; holdRealtime: boolean | undefined; isDev: boolean; }, received 137. It is set by an indexer supervisor for the processes it forks, and isn't meant to be set by hand.`,
+      `Invalid ENVIO_INTERNAL_WORKER: Expected { chainIds: (0 <= integer <= 9007199254740991 | string)[]; holdRealtime: boolean | undefined; isDev: boolean; }, received 137. It is set by an indexer supervisor for the processes it forks, and isn't meant to be set by hand.`,
     )
   })
 

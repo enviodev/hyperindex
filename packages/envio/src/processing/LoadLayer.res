@@ -260,7 +260,7 @@ let loadEffect = (
       let storage = indexerState->IndexerState.storage
       let timerRef =
         indexerState->IndexerState.startStorageLoad(~storage=storage.name, ~operation=key)
-      let {outputSchema} = effect.storageMeta
+      let parseOutput = Utils.Schema.parserOf(effect.storageMeta.outputSchema)
 
       let dbEntities = try {
         (await storage.loadOrThrow(~table, ~filter=EntityFilter.byIds(idsToLoad)))->(
@@ -279,7 +279,7 @@ let loadEffect = (
 
       dbEntities->Array.forEach(dbEntity => {
         try {
-          let output = dbEntity.output->S.parseOrThrow(~to=outputSchema)
+          let output = dbEntity.output->parseOutput
           idsFromCache->Utils.Set.add(dbEntity.id)->ignore
           inMemTable->InMemoryStore.initEffectOutputFromDb(
             ~chainId=effectArgs.chainId,

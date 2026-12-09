@@ -11,12 +11,6 @@ type mode = | @as("int32") Int32 | @as("int64") Int64
 
 let modeSchema = S.enum([Int32, Int64])
 
-// Number.MAX_SAFE_INTEGER — above this a chain id can't round-trip through
-// JSON or a JS number at all.
-let maxSafe = 9007199254740991.
-
-@scope("Number") @val external isSafeInteger: float => bool = "isSafeInteger"
-
 // Escapes for the boundaries that stay `int`: the handler-facing
 // `context.chain.id` / `Envio.effectChain.id`, and int literals in configs and
 // tests. Both are the identity at runtime — an `int` is already a JS number.
@@ -28,29 +22,18 @@ let compare = (a: t, b: t) => a < b ? -1 : a > b ? 1 : 0
 
 // PostgreSQL BIGINT and ClickHouse UInt64 columns come back as strings (a
 // JS number can't hold their full range), so the parser accepts both and
-// range-checks the result rather than trusting the driver.
-let schema: S.t<t> = S.unknown->S.to(
-  S.float,
-  ~custom={
-    decode: Sync(
-      value => {
-        let number = switch value->typeof {
-        | #string => value->(Utils.magic: unknown => string)->Float.parseFloat
-        | _ => value->(Utils.magic: unknown => float)
-        }
-        if !isSafeInteger(number) || number < 0. {
-          JsError.throwWithMessage(
-            `Expected a chain id between 0 and ${maxSafe->Float.toString}, received ${value->(
-                Utils.magic: unknown => string
-              )}`,
-          )
-        }
-        number
-      },
-    ),
-    encode: Sync(number => number->(Utils.magic: float => unknown)),
-  },
-)
+// range-checks the result rather than trusting the driver. The upper bound is
+// Number.MAX_SAFE_INTEGER: above it a chain id can't round-trip through JSON
+// or a JS number at all.
+let schema: S.t<t> = {
+  let number =
+    S.integer
+    ->S.gte(Integer(0.))
+    ->S.lte(Integer(9007199254740991.))
+    // `S.integer` is an unboxed float, so the cast is the identity.
+    ->(Utils.magic: S.t<S.integer> => S.t<t>)
+  S.union([number, S.string->S.to(number)])
+}
 
 // Dicts keyed by chain id. JS coerces the number key to its decimal string,
 // which is exactly what `toString` produces, so the two key forms interoperate.
@@ -61,4 +44,5 @@ module Dict = {
 
 // Postgres returns BIGINT columns as strings, so raw (schema-less) reads of a
 // chain-id column go through this instead of trusting the driver's type.
-let normalizeOrThrow = (value: 'a): t => value->S.parseOrThrow(~to=schema)
+let parseOrThrow: unknown => t = S.compileParseOrThrow(~to=schema)
+let normalizeOrThrow = (value: 'a): t => value->(Utils.magic: 'a => unknown)->parseOrThrow

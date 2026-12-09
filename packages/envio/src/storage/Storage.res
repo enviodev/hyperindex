@@ -708,11 +708,10 @@ let make = (
         rows: try stageRows(
           ~table=EffectCache,
           ~writers=effectCacheWriters,
-          items->Array.map(item =>
-            item
-            ->S.convertOrThrow(~from=itemSchema, ~to=S.unknown)
-            ->(Utils.magic: unknown => dict<unknown>)
-          ),
+          {
+            let encodeItem = Utils.Schema.encoderOf(itemSchema)
+            items->Array.map(item => item->encodeItem->(Utils.magic: unknown => dict<unknown>))
+          },
         )->staged catch {
         | S.Exn(_) as exn =>
           throw(

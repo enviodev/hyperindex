@@ -17,7 +17,14 @@ type rec t = {
 @new @module("bignumber.js") external fromFloat: float => t = "default"
 @new @module("bignumber.js") external fromInt: int => t = "default"
 @new @module("bignumber.js") external fromStringUnsafe: string => t = "default"
-@new @module("bignumber.js") external fromString: string => option<t> = "default"
+@send external isNaN: t => bool = "isNaN"
+
+// bignumber.js reads text it can't parse as NaN rather than failing. "NaN"
+// itself stays valid: it is how a NaN value is written to the store.
+let fromString = (string: string): option<t> => {
+  let bigDecimal = fromStringUnsafe(string)
+  bigDecimal->isNaN && string !== "NaN" ? None : Some(bigDecimal)
+}
 
 // Methods
 @send external toString: t => string = "toString"
@@ -46,12 +53,12 @@ let one = fromInt(1)
 @send external decimalPlaces: (t, int) => t = "decimalPlaces"
 
 // Serialization
-// No schema describes a BigNumber instance, so the target is `S.any`: the
-// decoder is what builds and checks it.
+@module("bignumber.js") external constructor: unknown = "default"
+
 let schema: S.t<t> =
   S.string
   ->S.to(
-    S.any,
+    S.instance(constructor)->(Obj.magic: S.t<unknown> => S.t<t>),
     ~custom={
       decode: Sync(
         string =>

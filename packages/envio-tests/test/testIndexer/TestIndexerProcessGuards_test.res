@@ -127,6 +127,32 @@ describe("TestIndexer chain info and process() guards", () => {
     );
   });
 
+  it("rejects a simulated block field of the wrong type", async (t) => {
+    const indexer = createTestIndexer();
+
+    await t
+      .expect(
+        indexer.process({
+          chains: {
+            137: {
+              startBlock: 1,
+              endBlock: 100,
+              simulate: [
+                {
+                  contract: "Gravatar",
+                  event: "EmptyEvent",
+                  block: { number: "100" as unknown as number },
+                },
+              ],
+            },
+          },
+        })
+      )
+      .rejects.toThrowError(
+        'simulate: event at index 0 on chain 137: Invalid block. Failed at number: Expected int32 | null | undefined, received "100"'
+      );
+  });
+
   // Simulating an event nothing handles is almost always a typo or a forgotten
   // handler, so it fails loudly instead of processing nothing.
   it("rejects simulating an event with no registered handler", async (t) => {

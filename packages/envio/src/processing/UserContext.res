@@ -93,9 +93,7 @@ let rec callEffect = (
     ~effectArgs={
       input,
       context: effectContext,
-      cacheKey: input
-      ->S.convertOrThrow(~from=effect.input, ~to=S.unknown)
-      ->Utils.Hash.makeOrThrow,
+      cacheKey: Utils.Schema.encoderOf(effect.input)(input)->Utils.Hash.makeOrThrow,
       chainId: handlerChainId,
       checkpointId: run.checkpointId,
     },

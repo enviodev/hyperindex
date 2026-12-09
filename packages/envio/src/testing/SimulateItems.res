@@ -687,6 +687,16 @@ let parse = (
         )
       }
 
+      let fail = message =>
+        JsError.throwWithMessage(
+          `simulate: event at index ${itemIndex->Int.toString} on chain ${chainId->ChainId.toString}: ${message}`,
+        )
+      // Names the field a value failed in: the schema's own path starts inside it.
+      let parseFieldOrFail = (~field, parse) =>
+        try parse() catch {
+        | S.Exn(error) => fail(`Invalid ${field}. ${error.message}`)
+        }
+
       // Parse event item fields
       let item = rawJson->(Utils.magic: JSON.t => Envio.evmSimulateItem)
 
@@ -695,7 +705,9 @@ let parse = (
       | Some(json) => json
       | None => Dict.make()->(Utils.magic: dict<unit> => JSON.t)
       }
-      let params = paramsJson->S.parseOrThrow(~to=eventConfig.simulateParamsSchema)
+      let params = parseFieldOrFail(~field="params", () =>
+        paramsJson->S.parseOrThrow(~to=eventConfig.simulateParamsSchema)
+      )
 
       // An explicit logIndex advances the auto-increment counter past itself, so a
       // later item that omits logIndex picks up after it instead of colliding.
@@ -723,21 +735,26 @@ let parse = (
         rawItem["block"]->(Utils.magic: 'a => Nullable.t<JSON.t>)->Nullable.toOption
       let transactionJson: option<JSON.t> =
         rawItem["transaction"]->(Utils.magic: 'a => Nullable.t<JSON.t>)->Nullable.toOption
-      let (block, blockNumber) = parseBlock(
-        ~ecosystem=config.ecosystem.name,
-        ~defaultBlockNumber=currentBlock.contents,
-        ~blockJson,
+      let (block, blockNumber) = parseFieldOrFail(~field="block", () =>
+        parseBlock(
+          ~ecosystem=config.ecosystem.name,
+          ~defaultBlockNumber=currentBlock.contents,
+          ~blockJson,
+        )
       )
       block->addCarriedBlock(~blockNumber)
       // An EVM event's transaction and block enter the buffer as a simulated
       // transaction's do, and are read back by its key.
       let (transaction, transactionIndex) = switch config.ecosystem.name {
-      | Fuel => (Some(parseFuelSimulateTransaction(~transactionJson)), 0)
+      | Fuel => (
+          Some(
+            parseFieldOrFail(~field="transaction", () =>
+              parseFuelSimulateTransaction(~transactionJson)
+            ),
+          ),
+          0,
+        )
       | Evm =>
-        let fail = message =>
-          JsError.throwWithMessage(
-            `simulate: event at index ${itemIndex->Int.toString} on chain ${chainId->ChainId.toString}: ${message}`,
-          )
         let fields =
           transactionJson->Option.mapOr(Dict.make(), json =>
             json->(Utils.magic: JSON.t => dict<unknown>)
