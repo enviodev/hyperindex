@@ -53,6 +53,8 @@ type config = {
   shouldChecksum: bool,
   contractRegisterIndexes: array<int>,
   blockHandlers: array<BlockItem.blockHandlerInput>,
+  // Where a block handler without its own start counts its interval from.
+  chainStartBlock: int,
   // By event registration index.
   transactionMasks: array<float>,
   eventBlockMasks: array<float>,
@@ -142,6 +144,7 @@ let makeForChain = (
   ~onEventRegistrations: array<Internal.onEventRegistration>,
   ~onBlockRegistrations: array<Internal.onBlockRegistration>,
   ~onTransactionRegistrations: array<Internal.onTransactionRegistration>=[],
+  ~chainStartBlock,
   ~shouldChecksum,
   ~addressStore,
 ) =>
@@ -172,6 +175,7 @@ let makeForChain = (
       shouldChecksum,
       contractRegisterIndexes: onEventRegistrations->contractRegisterIndexesOf,
       blockHandlers: onBlockRegistrations->BlockItem.toBlockHandlerInputs,
+      chainStartBlock,
       transactionMasks: onEventRegistrations->Array.map(registration =>
         registration.fieldSelection.transactionMask
       ),

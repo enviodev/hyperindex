@@ -5,12 +5,14 @@
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
 
-use super::chain::{ChainFetchConfig, ProcessingFacts};
+use super::chain::{resumed_chain_density, ChainFetchConfig, ProcessingFacts};
 use super::fetch_state::{
     BlockRegistration, EventRegistration, FetchState, MakeParams, Notice, SeedRows,
     TransactionRegistration,
 };
 use crate::address_store::AddressStore;
+use crate::chain_buffer::schedule::block_handler_start;
+use crate::chain_buffer::Ecosystem;
 use crate::js_number::chain_id_from_js;
 
 /// What a chain's fetching is made from: what `ChainState` read of the config
@@ -33,19 +35,58 @@ pub struct ChainFetchParams {
     pub block_lag: i64,
     pub block_throttle: i64,
     pub first_event_block: Option<i64>,
-    pub client_filter_address_threshold: Option<i64>,
+    /// The configured address count past which a contract's addresses are
+    /// filtered client-side.
+    pub client_filter_address_threshold: i64,
     pub is_resumed: bool,
     pub should_rollback_on_reorg: bool,
     /// The resumed depth, not the config one.
     pub max_reorg_depth: i64,
     pub has_contract_register: bool,
-    pub chain_density: Option<f64>,
+    /// The start blocks config.yaml gives the chain's contracts.
+    pub contract_start_blocks: Vec<ContractStartBlock>,
     /// How close to the head the frontier counts as ready to enter the reorg
     /// threshold.
     pub reorg_threshold_ready_tolerance: i64,
     pub address_lengths: Vec<u32>,
     pub address_contract_ids: Vec<u32>,
     pub address_registration_blocks: Vec<i64>,
+}
+
+#[napi(object, object_to_js = false)]
+pub struct ContractStartBlock {
+    pub contract_name: String,
+    pub start_block: i64,
+}
+
+/// Against the chain's start block as storage resolved it: config.yaml's may
+/// say something else.
+fn check_contract_start_blocks(
+    contract_start_blocks: &[ContractStartBlock],
+    start_block: i64,
+) -> napi::Result<()> {
+    match contract_start_blocks
+        .iter()
+        .find(|contract| contract.start_block < start_block)
+    {
+        Some(contract) => Err(napi::Error::from_reason(format!(
+            "The start block for contract \"{}\" is less than the chain start block. This is not supported yet.",
+            contract.contract_name
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Fuel and SVM route through the address store like EVM does, so the
+/// client-side path works for them, but their address counts are nowhere near
+/// the threshold: switching would only trade a server-side filter that costs
+/// nothing today for an over-fetch. They stay server-side until a chain
+/// actually needs it.
+fn client_filter_address_threshold_for(ecosystem: Ecosystem, configured: i64) -> Option<i64> {
+    match ecosystem {
+        Ecosystem::Evm => Some(configured),
+        Ecosystem::Fuel | Ecosystem::Svm => None,
+    }
 }
 
 /// The lag fetching keeps before the reorg threshold: past the reorg window,
@@ -81,6 +122,7 @@ fn progress_block_number(stored_progress_block_number: i64, start_block: i64) ->
 pub(crate) fn make_chain_parts(
     params: ChainFetchParams,
     is_in_reorg_threshold: bool,
+    num_events_processed: f64,
     address_store: &AddressStore,
     addresses: &Buffer,
     on_notice: &mut dyn FnMut(Notice),
@@ -105,13 +147,21 @@ pub(crate) fn make_chain_parts(
         should_rollback_on_reorg,
         max_reorg_depth,
         has_contract_register,
-        chain_density,
+        contract_start_blocks,
         reorg_threshold_ready_tolerance,
         address_lengths,
         address_contract_ids,
         address_registration_blocks,
     } = params;
+    check_contract_start_blocks(&contract_start_blocks, start_block)?;
     let progress_block_number = progress_block_number(stored_progress_block_number, start_block);
+    let on_block_registrations = on_block_registrations
+        .into_iter()
+        .map(|registration| BlockRegistration {
+            start_block: Some(block_handler_start(registration.start_block, start_block)),
+            ..registration
+        })
+        .collect();
     let config = ChainFetchConfig {
         chain_id,
         block_lag,
@@ -122,7 +172,11 @@ pub(crate) fn make_chain_parts(
     };
     let facts = ProcessingFacts {
         processing_block_number: progress_block_number,
-        chain_density,
+        chain_density: resumed_chain_density(
+            first_event_block,
+            progress_block_number,
+            num_events_processed,
+        ),
         is_in_reorg_threshold,
     };
     let params = MakeParams {
@@ -138,7 +192,10 @@ pub(crate) fn make_chain_parts(
         block_lag: pre_threshold_block_lag,
         block_throttle,
         first_event_block,
-        client_filter_address_threshold,
+        client_filter_address_threshold: client_filter_address_threshold_for(
+            address_store.ecosystem(),
+            client_filter_address_threshold,
+        ),
         is_resumed,
     };
     let address_rows = SeedRows {

@@ -22,6 +22,8 @@ type blockRegistrationRecord = {
 
 type transactionRegistrationRecord = {index: int}
 
+type contractStartBlock = {contractName: string, startBlock: int}
+
 // What a chain's fetching is made from.
 type fetchParams = {
   chainId: ChainId.t,
@@ -39,13 +41,14 @@ type fetchParams = {
   blockLag: int,
   blockThrottle: int,
   firstEventBlock: option<int>,
-  clientFilterAddressThreshold: option<int>,
+  clientFilterAddressThreshold: int,
   isResumed: bool,
   shouldRollbackOnReorg: bool,
   // The resumed depth, not the config one.
   maxReorgDepth: int,
   hasContractRegister: bool,
-  chainDensity?: float,
+  // The start blocks config.yaml gives the chain's contracts.
+  contractStartBlocks: array<contractStartBlock>,
   // How close to the head the frontier counts as ready to enter the reorg
   // threshold.
   reorgThresholdReadyTolerance: int,
@@ -103,7 +106,7 @@ let fetchParams = (
   ~isResumed,
   ~shouldRollbackOnReorg,
   ~maxReorgDepth,
-  ~chainDensity,
+  ~contracts: array<Config.contract>,
   ~reorgThresholdReadyTolerance,
 ): (fetchParams, NodeJs.Buffer.t) => {
   let (addressBytes, addressLengths) = AddressRows.packBuffers(addressRows.addresses)
@@ -139,7 +142,9 @@ let fetchParams = (
       hasContractRegister: onEventRegistrations->Array.some(registration =>
         registration.contractRegister !== None
       ),
-      ?chainDensity,
+      contractStartBlocks: contracts->Array.filterMap(contract =>
+        contract.startBlock->Option.map(startBlock => {contractName: contract.name, startBlock})
+      ),
       reorgThresholdReadyTolerance,
       addressLengths,
       addressContractIds: addressRows.contractIds,

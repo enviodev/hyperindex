@@ -17,13 +17,17 @@ let makeProbeSources = (chainConfig: Config.chain, ~logger, ~lowercaseAddresses)
   Source.t,
 > => {
   let addressStore = AddressStore.make(~ecosystem=chainConfig.ecosystem, ~contracts=[])
+  // With no block handler, nothing counts from the chain's start block.
+  let chainStartBlock = 0
   ChainSources.make(
     ~chainConfig,
+    ~chainStartBlock,
     ~addressStore,
     ~chainBuffer=ChainBuffer.makeForChain(
       ~ecosystem=chainConfig.ecosystem,
       ~onEventRegistrations=[],
       ~onBlockRegistrations=[],
+      ~chainStartBlock,
       ~shouldChecksum=!lowercaseAddresses,
       ~addressStore,
     ),

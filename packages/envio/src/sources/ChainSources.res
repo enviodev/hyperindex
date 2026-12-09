@@ -71,6 +71,8 @@ let fromConfig = (config: config, ~chainBuffer: BufferPage.buffer, ~logger: Logg
 
 let make = (
   ~chainConfig: Config.chain,
+  // As storage resolved it, which config.yaml's may not say.
+  ~chainStartBlock: int,
   ~addressStore: AddressStore.t,
   ~chainBuffer: ChainBuffer.t,
   ~logger: Logger.t,
@@ -110,6 +112,7 @@ let make = (
         ~items,
         ~getBlock,
         ~endBlock,
+        ~chainStartBlock,
         ~addressStore,
         ~ecosystem=chainConfig.ecosystem,
         ~page,

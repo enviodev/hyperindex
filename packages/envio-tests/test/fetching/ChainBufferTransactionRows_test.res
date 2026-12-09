@@ -29,6 +29,7 @@ let keptAcrossMerges = () => {
     ~onEventRegistrations=[],
     ~onBlockRegistrations=[],
     ~onTransactionRegistrations=[onTransactionRegistration],
+    ~chainStartBlock=0,
     ~shouldChecksum=false,
     ~addressStore=TestAddresses.storeOf(~contracts=[], ~addresses=[]),
   )

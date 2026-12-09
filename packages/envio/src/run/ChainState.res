@@ -119,25 +119,6 @@ let makeInternal = (
       onTransactionRegistrations: [],
     })
   validateOnEventRegistrations(~chainId=chainConfig.id, onEventRegistrations)
-  // A block handler without `_gte` counts its interval from the chain's start
-  // block. Spelled out here because a source matching blocks to handlers needs
-  // the origin, and the chain's start block is only resolved by now.
-  let onBlockRegistrations = onBlockRegistrations->Array.map(reg => {
-    ...reg,
-    startBlock: Some(reg.startBlock->Option.getOr(startBlock)),
-  })
-
-  chainConfig.contracts->Array.forEach(contract => {
-    switch contract.startBlock {
-    // Against the resolved `~startBlock`, which came from storage:
-    // `chainConfig.startBlock` still says whatever config.yaml said.
-    | Some(contractStartBlock) if contractStartBlock < startBlock =>
-      JsError.throwWithMessage(
-        `The start block for contract "${contract.name}" is less than the chain start block. This is not supported yet.`,
-      )
-    | _ => ()
-    }
-  })
 
   let lowercaseAddresses = config.lowercaseAddresses
   // Created before the fetch state and the sources: the runtime registers this
@@ -146,15 +127,6 @@ let makeInternal = (
     ~ecosystem=config.ecosystem.name,
     ~contracts=AddressStore.contractsOf(~onEventRegistrations, ~contractMapping),
   )
-
-  // Seed chain density from whatever progress this chain already has (from a
-  // resumed DB state, or 0 on a fresh chain) - refined per-batch afterwards.
-  let chainDensity = switch firstEventBlock {
-  | Some(firstEventBlock)
-    if storedProgressBlockNumber > firstEventBlock && numEventsProcessed > 0. =>
-    Some(numEventsProcessed /. (storedProgressBlockNumber - firstEventBlock)->Int.toFloat)
-  | _ => None
-  }
 
   let (fetch, addresses) = Runtime.fetchParams(
     ~maxAddrInPartition=config.maxAddrInPartition,
@@ -170,21 +142,13 @@ let makeInternal = (
     // The resumed depth, not the config one: the pre-threshold lag Rust keeps
     // must match the window reorg detection compares.
     ~maxReorgDepth,
-    ~chainDensity,
     ~reorgThresholdReadyTolerance=config.reorgThresholdReadyTolerance,
     ~blockThrottle=chainConfig.blockThrottle,
     ~onBlockRegistrations,
     ~onTransactionRegistrations,
     ~firstEventBlock,
-    // Fuel and SVM route through the address store like EVM does, so the
-    // client-side path works for them - but their address counts are nowhere
-    // near the threshold, so switching would only trade a server-side filter
-    // that costs nothing today for an over-fetch. Keep them server-side until a
-    // chain actually needs it.
-    ~clientFilterAddressThreshold=switch config.ecosystem.name {
-    | Evm => Some(config.clientFilterAddressThreshold)
-    | Fuel | Svm => None
-    },
+    ~clientFilterAddressThreshold=config.clientFilterAddressThreshold,
+    ~contracts=chainConfig.contracts,
     ~isResumed,
   )
 
@@ -197,6 +161,7 @@ let makeInternal = (
     ~onEventRegistrations,
     ~onBlockRegistrations,
     ~onTransactionRegistrations,
+    ~chainStartBlock=startBlock,
     ~shouldChecksum=!lowercaseAddresses,
     ~addressStore,
   )
@@ -204,6 +169,7 @@ let makeInternal = (
   // Create sources lazily here - this is where API token validation happens
   let sources = ChainSources.make(
     ~chainConfig,
+    ~chainStartBlock=startBlock,
     ~addressStore,
     ~chainBuffer,
     ~logger,

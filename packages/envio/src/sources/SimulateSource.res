@@ -31,6 +31,7 @@ let blockItems = (
   onBlockRegistrations: array<Internal.onBlockRegistration>,
   ~fromBlock,
   ~toBlock,
+  ~chainStartBlock,
   ~getBlock,
 ) => {
   let items = []
@@ -38,7 +39,7 @@ let blockItems = (
     for blockNumber in fromBlock to toBlock {
       let running =
         onBlockRegistrations->Array.filter(reg =>
-          reg->BlockItem.runsOn(~blockNumber, ~chainStartBlock=0)
+          reg->BlockItem.runsOn(~blockNumber, ~chainStartBlock)
         )
       if running->Utils.Array.notEmpty {
         let block = getBlock(blockNumber)
@@ -163,6 +164,8 @@ let make = (
   ~items: array<Internal.item>,
   ~getBlock: int => option<Internal.eventBlock>,
   ~endBlock: int,
+  // Where a block handler without its own start counts its interval from.
+  ~chainStartBlock: int,
   ~addressStore: AddressStore.t,
   ~ecosystem: Ecosystem.name=Evm,
   // Rows the items read from the buffer rather than carry: SVM transactions,
@@ -211,6 +214,7 @@ let make = (
             selection.onBlockRegistrations->blockItems(
               ~fromBlock,
               ~toBlock=toBlockQueried,
+              ~chainStartBlock,
               ~getBlock,
             ),
           ),

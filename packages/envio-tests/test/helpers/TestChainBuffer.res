@@ -4,6 +4,7 @@ let forChain = (
   ~ecosystem=Ecosystem.Evm,
   ~onEventRegistrations: array<'registration>,
   ~onBlockRegistrations=[],
+  ~chainStartBlock=0,
   ~addressStore,
   ~shouldChecksum=false,
 ) =>
@@ -13,6 +14,7 @@ let forChain = (
       Utils.magic: array<'registration> => array<Internal.onEventRegistration>
     ),
     ~onBlockRegistrations,
+    ~chainStartBlock,
     ~shouldChecksum,
     ~addressStore,
   )

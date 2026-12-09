@@ -173,6 +173,7 @@ impl Runtime {
             let (fetch_config, facts, fetch_state) = make_chain_parts(
                 chain.fetch,
                 is_in_reorg_threshold,
+                chain.num_events_processed,
                 address_store,
                 &chain.addresses,
                 &mut |notice| notices.push(notice),

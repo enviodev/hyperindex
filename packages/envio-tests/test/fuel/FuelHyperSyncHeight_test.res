@@ -44,6 +44,7 @@ describe("Fuel HyperSync source - getHeight", () => {
     ~ecosystem=Ecosystem.Fuel,
     ~onEventRegistrations=[],
     ~onBlockRegistrations=[],
+    ~chainStartBlock=0,
     ~shouldChecksum=false,
     ~addressStore=AddressStore.make(~ecosystem=Ecosystem.Fuel, ~contracts=[]),
   )

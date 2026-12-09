@@ -1437,7 +1437,7 @@ mod tests {
         let store = evm_store(&[]);
         let handler = BlockHandlerInput {
             index: 0,
-            start_block: 10,
+            start_block: Some(10),
             end_block: None,
             interval: 10,
             block_field_mask: Some(hash_handler_mask() as f64),
@@ -1450,6 +1450,7 @@ mod tests {
                 should_checksum: false,
                 contract_register_indexes: vec![],
                 block_handlers: vec![handler],
+                chain_start_block: 0,
                 transaction_masks: vec![],
                 event_block_masks: vec![],
                 transaction_registrations: vec![],
@@ -1568,11 +1569,12 @@ mod tests {
                 contract_register_indexes: vec![],
                 block_handlers: vec![BlockHandlerInput {
                     index: 0,
-                    start_block: 0,
+                    start_block: None,
                     end_block: None,
                     interval: 10,
                     block_field_mask: Some(hash_handler_mask() as f64),
                 }],
+                chain_start_block: 0,
                 transaction_masks: vec![(1 << EvmTxField::Hash as u64) as f64],
                 event_block_masks: vec![0.0],
                 transaction_registrations: vec![

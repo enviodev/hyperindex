@@ -520,6 +520,10 @@ impl AddressStore {
         Self::with_ecosystem(Ecosystem::Fuel, contracts)
     }
 
+    pub(crate) fn ecosystem(&self) -> Ecosystem {
+        self.read().ecosystem
+    }
+
     /// The id the next added address will get. Captured before a batch, it
     /// becomes the `minId` that selects exactly that batch's additions.
     pub(crate) fn next_id(&self) -> i64 {

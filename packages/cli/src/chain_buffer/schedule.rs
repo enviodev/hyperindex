@@ -12,9 +12,8 @@ use crate::js_number::field_mask_from_js;
 #[derive(Clone, Debug)]
 pub struct BlockHandlerInput {
     pub index: i64,
-    /// Where the interval counts from: the handler's own start, or the
-    /// chain's.
-    pub start_block: i64,
+    /// The handler's own start, from `_gte`.
+    pub start_block: Option<i64>,
     pub end_block: Option<i64>,
     pub interval: i64,
     /// The block fields the handler selects, as the blocks table's bitmask;
@@ -32,17 +31,24 @@ pub(crate) struct BlockHandler {
     pub(crate) block_field_mask: Option<u64>,
 }
 
+/// Where a block handler's interval counts from: its own start, else the
+/// chain's.
+pub(crate) fn block_handler_start(start_block: Option<i64>, chain_start_block: i64) -> i64 {
+    start_block.unwrap_or(chain_start_block)
+}
+
 impl BlockHandler {
-    pub(crate) fn new(input: &BlockHandlerInput) -> Result<Self> {
+    pub(crate) fn new(input: &BlockHandlerInput, chain_start_block: i64) -> Result<Self> {
+        let start_block = block_handler_start(input.start_block, chain_start_block);
         let (Ok(index), Ok(start_block), Ok(interval @ 1..)) = (
             u32::try_from(input.index),
-            u64::try_from(input.start_block),
+            u64::try_from(start_block),
             u64::try_from(input.interval),
         ) else {
             bail!(
                 "block handler {} has start block {} and interval {}",
                 input.index,
-                input.start_block,
+                start_block,
                 input.interval,
             );
         };
@@ -86,10 +92,10 @@ pub(crate) struct Schedule {
 }
 
 impl Schedule {
-    pub(crate) fn new(inputs: &[BlockHandlerInput]) -> Result<Self> {
+    pub(crate) fn new(inputs: &[BlockHandlerInput], chain_start_block: i64) -> Result<Self> {
         let mut handlers = inputs
             .iter()
-            .map(BlockHandler::new)
+            .map(|input| BlockHandler::new(input, chain_start_block))
             .collect::<Result<Vec<_>>>()?;
         handlers.sort_by_key(|handler| handler.index);
         Ok(Schedule { handlers })
@@ -401,7 +407,7 @@ mod tests {
 
     fn handler(
         index: i64,
-        start_block: i64,
+        start_block: Option<i64>,
         end_block: Option<i64>,
         interval: i64,
     ) -> BlockHandlerInput {
@@ -416,8 +422,15 @@ mod tests {
 
     #[test]
     fn walks_runs_and_counts_them() {
-        let schedule =
-            Schedule::new(&[handler(1, 10, Some(40), 10), handler(0, 0, None, 7)]).unwrap();
+        // The second handler counts from the chain's start block.
+        let schedule = Schedule::new(
+            &[
+                handler(1, Some(10), Some(40), 10),
+                handler(0, None, None, 7),
+            ],
+            0,
+        )
+        .unwrap();
         let on = |block| {
             schedule
                 .handlers_on(block)
@@ -445,7 +458,7 @@ mod tests {
     ) -> BlockHandlerInput {
         BlockHandlerInput {
             index,
-            start_block,
+            start_block: Some(start_block),
             end_block,
             interval,
             block_field_mask: Some(0b11 as f64),
@@ -458,7 +471,7 @@ mod tests {
         to_block: Option<u64>,
     ) -> BlockSelection {
         let indexes: Vec<i64> = inputs.iter().map(|i| i.index).collect();
-        Schedule::new(inputs)
+        Schedule::new(inputs, 0)
             .unwrap()
             .select(&indexes, from_block, to_block)
             .unwrap()
@@ -521,7 +534,7 @@ mod tests {
         held: &[u64],
     ) -> BlockQuery {
         let indexes: Vec<i64> = inputs.iter().map(|i| i.index).collect();
-        Schedule::new(inputs)
+        Schedule::new(inputs, 0)
             .unwrap()
             .plan(
                 &indexes,
@@ -683,6 +696,6 @@ mod tests {
 
     #[test]
     fn rejects_an_interval_that_matches_nothing() {
-        assert!(Schedule::new(&[input(0, 0, None, 0)]).is_err());
+        assert!(Schedule::new(&[input(0, 0, None, 0)], 0).is_err());
     }
 }

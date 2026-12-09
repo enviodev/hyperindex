@@ -331,6 +331,8 @@ pub struct ChainBufferConfig {
     pub should_checksum: bool,
     pub contract_register_indexes: Vec<i64>,
     pub block_handlers: Vec<BlockHandlerInput>,
+    /// Where a block handler without its own start counts its interval from.
+    pub chain_start_block: i64,
     /// By event registration index: the transaction fields each selects.
     pub transaction_masks: Vec<f64>,
     /// By event registration index: the block fields each selects.
@@ -606,7 +608,8 @@ impl ChainBuffer {
                 ecosystem,
                 should_checksum: config.should_checksum,
                 registrations,
-                schedule: Schedule::new(&config.block_handlers).map_err(to_napi)?,
+                schedule: Schedule::new(&config.block_handlers, config.chain_start_block)
+                    .map_err(to_napi)?,
                 transaction_matcher: TransactionMatcher::new(&config.transaction_registrations)
                     .map_err(to_napi)?,
                 transaction_masks: field_masks_from_js(&config.transaction_masks)?,
@@ -906,6 +909,7 @@ mod tests {
                 should_checksum: false,
                 contract_register_indexes: vec![],
                 block_handlers: vec![],
+                chain_start_block: 0,
                 transaction_masks: vec![],
                 event_block_masks: vec![],
                 transaction_registrations: vec![],
@@ -1141,6 +1145,7 @@ mod tests {
                 should_checksum: false,
                 contract_register_indexes: vec![],
                 block_handlers: vec![],
+                chain_start_block: 0,
                 transaction_masks: vec![],
                 event_block_masks: vec![],
                 transaction_registrations,
@@ -1205,6 +1210,7 @@ mod tests {
                 should_checksum: false,
                 contract_register_indexes: vec![],
                 block_handlers: vec![],
+                chain_start_block: 0,
                 transaction_masks: vec![],
                 event_block_masks: vec![block_mask as f64],
                 transaction_registrations: vec![],
