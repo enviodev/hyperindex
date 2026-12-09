@@ -471,6 +471,7 @@ describe("TypeScript project config", () => {
   });
 });
 
+// https://github.com/enviodev/hyperindex/issues/1035
 describe("envio init --directory", () => {
   it("refuses an existing folder that isn't empty and leaves its files as they were", async () => {
     const projectDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "envio-init-existing-")));
