@@ -208,3 +208,19 @@ pub(crate) fn make_chain_parts(
         .map_err(napi::Error::from_reason)?;
     Ok((config, facts, fetch_state))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The scenario mock source only builds EVM registrations, so no test from
+    // outside reaches a Fuel or SVM chain over the threshold.
+    #[test]
+    fn only_evm_filters_addresses_client_side() {
+        assert_eq!(
+            [Ecosystem::Evm, Ecosystem::Fuel, Ecosystem::Svm]
+                .map(|ecosystem| client_filter_address_threshold_for(ecosystem, 7)),
+            [Some(7), None, None]
+        );
+    }
+}
