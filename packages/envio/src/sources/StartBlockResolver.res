@@ -108,7 +108,7 @@ let resolveHeadOrThrow = async (
   switch retry {
   | Once => await chainConfig->readHeadOnceOrThrow(~sources)
   | UntilItAnswers =>
-    let sourceManager = SourceManager.make(~sources, ~logger, ~isRealtime=false, ~timing?)
+    let sourceManager = SourceManager.make(~sources, ~logger, ~timing?)
     await sourceManager->SourceManager.waitForNewBlock(
       ~knownHeight=0,
       ~isRealtime=false,

@@ -101,7 +101,6 @@ let makeInternal = (
   ~logger: Logger.t,
   ~timestampCaughtUpToHeadOrEndblock: option<Date.t>,
   ~numEventsProcessed,
-  ~isRealtime,
   ~reorgCheckpoints: array<Internal.reorgCheckpoint>,
   ~maxReorgDepth,
   ~knownHeight=0,
@@ -253,25 +252,20 @@ let makeInternal = (
       onTransactionRegistrations,
     },
     addressStore,
-    sourceManager: SourceManager.make(
-      ~sources,
-      ~logger,
-      ~isRealtime,
-      ~timing=?sourceTiming,
-      ~resolveSelection=(
-        ~onEventRegistrationIndexes,
-        ~onBlockRegistrationIndexes,
-        ~onTransactionRegistrationIndexes,
-        ~clientFilteredContracts,
-      ) =>
-        FetchState.makeSelection(
-          ~onEventRegistrations=onEventRegistrationIndexes->Array.map(onEventRegistrationAt),
-          ~onBlockRegistrations=onBlockRegistrationIndexes->Array.map(onBlockRegistrationAt),
-          ~onTransactionRegistrations=onTransactionRegistrationIndexes->Array.map(
-            onTransactionRegistrationAt,
-          ),
-          ~clientFilteredContracts?,
+    sourceManager: SourceManager.make(~sources, ~logger, ~timing=?sourceTiming, ~resolveSelection=(
+      ~onEventRegistrationIndexes,
+      ~onBlockRegistrationIndexes,
+      ~onTransactionRegistrationIndexes,
+      ~clientFilteredContracts,
+    ) =>
+      FetchState.makeSelection(
+        ~onEventRegistrations=onEventRegistrationIndexes->Array.map(onEventRegistrationAt),
+        ~onBlockRegistrations=onBlockRegistrationIndexes->Array.map(onBlockRegistrationAt),
+        ~onTransactionRegistrations=onTransactionRegistrationIndexes->Array.map(
+          onTransactionRegistrationAt,
         ),
+        ~clientFilteredContracts?,
+      )
     ),
     chainConfig,
     shouldChecksum: !lowercaseAddresses,
@@ -296,7 +290,6 @@ let makeFromDbState = (
   chainConfig: Config.chain,
   ~resumedChainState: Persistence.initialChainState,
   ~reorgCheckpoints,
-  ~isRealtime,
   ~config,
   ~contractMapping,
   ~registrationsByChainId,
@@ -325,7 +318,6 @@ let makeFromDbState = (
     ~timestampCaughtUpToHeadOrEndblock=resumedChainState.timestampCaughtUpToHeadOrEndblock,
     ~numEventsProcessed=resumedChainState.numEventsProcessed,
     ~logger,
-    ~isRealtime,
     ~knownHeight=resumedChainState.sourceBlockNumber,
     ~isResumed=true,
     ~sourceTiming?,

@@ -46,7 +46,6 @@ pub struct RuntimeConfig {
     pub target_buffer_size: f64,
     pub batch_size: u32,
     pub exit_after_first_event_block: bool,
-    pub is_realtime: bool,
     /// Set on a process driving part of a split run.
     pub hold_realtime: bool,
     pub keep_process_alive: bool,
@@ -224,7 +223,6 @@ impl Runtime {
                     keep_process_alive: config.keep_process_alive,
                     exit_after_first_event_block: config.exit_after_first_event_block,
                 },
-                is_realtime: config.is_realtime,
                 hold_realtime: config.hold_realtime,
                 committed_frontier: frontier_from_js(&config.committed_frontier)?,
                 target_buffer_size: config.target_buffer_size,

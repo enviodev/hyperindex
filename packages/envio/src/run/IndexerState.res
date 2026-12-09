@@ -130,7 +130,6 @@ let make = (
   ~logger: Logger.t,
   ~storage: Persistence.storage,
   ~chains: array<(ChainState.t, Runtime.chain)>,
-  ~isRealtime: bool,
   ~targetBufferSize=config.env.indexingMaxBufferSize,
   ~inMemoryObjectsTarget=config.env.inMemoryObjectsTarget->Int.toFloat,
   ~holdRealtime=false,
@@ -170,7 +169,6 @@ let make = (
       targetBufferSize: targetBufferSize->Int.toFloat,
       batchSize: config.batchSize,
       exitAfterFirstEventBlock,
-      isRealtime,
       holdRealtime,
       keepProcessAlive: isDevelopmentMode || shouldUseTui,
       sharesCheckpointsAcrossChains: switch config.checkpointSequence {
@@ -253,12 +251,6 @@ let makeFromDbState = (
   ~onExit=?,
   ~onArrivedAtHead=?,
 ) => {
-  // `ready_at` is durable: a chain that once caught up resumes realtime, and the
-  // deferred indexes committed alongside that stamp are not owed again.
-  let isRealtime =
-    initialState.chains->Array.length > 0 &&
-      initialState.chains->Array.every(c => c.timestampCaughtUpToHeadOrEndblock->Option.isSome)
-
   let chains =
     initialState.chains->Array.map((resumedChainState: Persistence.initialChainState) => {
       let chainId = Config.getChain(config, ~chainId=resumedChainState.id)
@@ -266,7 +258,6 @@ let makeFromDbState = (
       chainConfig->ChainState.makeFromDbState(
         ~resumedChainState,
         ~reorgCheckpoints=initialState.reorgCheckpoints,
-        ~isRealtime,
         ~config,
         ~contractMapping=initialState.contractMapping,
         ~registrationsByChainId,
@@ -280,7 +271,6 @@ let makeFromDbState = (
     ~logger,
     ~storage,
     ~chains,
-    ~isRealtime,
     ~targetBufferSize,
     ~inMemoryObjectsTarget?,
     ~holdRealtime,

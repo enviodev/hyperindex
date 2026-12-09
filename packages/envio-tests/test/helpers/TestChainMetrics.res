@@ -60,7 +60,6 @@ let makeChainState = (
       sourceBlockNumber,
     },
     ~reorgCheckpoints=[],
-    ~isRealtime=false,
     ~config,
     ~contractMapping=TestConfig.default.contractMapping,
     ~registrationsByChainId,
@@ -87,7 +86,6 @@ let make = (
           ~sourceBlockNumber,
         ),
       ],
-      ~isRealtime=false,
       ~onError=errHandler => errHandler->ErrorHandling.toExn->throw,
     )->IndexerState.toMetrics
   metrics.chains->Utils.Array.firstUnsafe

@@ -46,7 +46,6 @@ external makeNative: (
   array<chainSource>,
   Logger.native,
   array<string>,
-  bool,
   Clock.native,
   nativeTiming,
 ) => native = "make"
@@ -56,7 +55,6 @@ type t = native
 let make = (
   ~sources: array<Source.t>,
   ~logger: Logger.t,
-  ~isRealtime,
   ~timing: timing={},
   // How the queries a JavaScript source receives name their registrations.
   ~resolveSelection=JsSource.unresolvable,
@@ -73,7 +71,6 @@ let make = (
     chainSources,
     logger.output.native,
     logger.boundFieldsJson,
-    isRealtime,
     clock.native(),
     {
       newBlockStallTimeout: ?timing.newBlockStallTimeout,

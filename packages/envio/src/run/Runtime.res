@@ -75,7 +75,6 @@ type config = {
   targetBufferSize: float,
   batchSize: int,
   exitAfterFirstEventBlock: bool,
-  isRealtime: bool,
   // Set on a process driving part of a split run.
   holdRealtime: bool,
   keepProcessAlive: bool,

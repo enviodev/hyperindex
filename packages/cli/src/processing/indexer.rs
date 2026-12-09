@@ -192,7 +192,6 @@ type Step<T = ()> = std::result::Result<T, StepError>;
 pub(crate) struct IndexerParts {
     pub(crate) chains: Vec<Chain>,
     pub(crate) config: RunConfig,
-    pub(crate) is_realtime: bool,
     pub(crate) hold_realtime: bool,
     pub(crate) committed_frontier: Frontier,
     pub(crate) target_buffer_size: f64,
@@ -207,7 +206,6 @@ impl Indexer {
         let IndexerParts {
             mut chains,
             config,
-            is_realtime,
             hold_realtime,
             committed_frontier,
             target_buffer_size,
@@ -217,6 +215,15 @@ impl Indexer {
             host,
         } = parts;
         chains.sort_by_key(|chain| chain.id);
+        // `ready_at` is durable: a run whose every chain once caught up resumes
+        // realtime, and the deferred indexes committed alongside that stamp are
+        // not owed again.
+        let is_realtime = !chains.is_empty() && chains.iter().all(Chain::is_ready);
+        if is_realtime {
+            for chain in &chains {
+                chain.fetch.source_manager.start_in_realtime();
+            }
+        }
         let indexer = Arc::new_cyclic(|me: &Weak<Indexer>| {
             let (spawning, spawn_clock, spawner) = (js_thread.clone(), clock.clone(), me.clone());
             let (delivering, busy_clock, notified) = (js_thread.clone(), clock.clone(), me.clone());

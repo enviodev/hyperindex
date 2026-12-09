@@ -135,14 +135,12 @@ impl SourceManagerHandle {
         sources: Vec<&ChainSource>,
         logger: &Logger,
         bound_fields_json: Vec<String>,
-        is_realtime: bool,
         clock: &ClockHandle,
         timing: Option<SourceTiming>,
     ) -> napi::Result<SourceManagerHandle> {
         SourceManager::new(
             sources.iter().map(|source| source.source.clone()).collect(),
             logger.bind(bound_fields_json),
-            is_realtime,
             self::timing(timing),
             clock.clock(),
         )
