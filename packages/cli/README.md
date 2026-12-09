@@ -71,7 +71,7 @@ A few apps built with them, from the showcase:
 
 **Developer experience**
 - Auto-generate an indexer directly from a smart contract address or ABI, no manual setup required
-- Write handlers in TypeScript, typed from your `config.yaml` and `schema.graphql`
+- TypeScript-native: handlers are fully typed from your `config.yaml` and `schema.graphql`, with autocomplete in your editor and type errors caught before the indexer runs
 - Full local development environment with Docker
 - GraphQL API generated automatically from your schema
 - Wildcard topic indexing: index by event signatures across any contract, not just specified addresses

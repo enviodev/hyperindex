@@ -25,6 +25,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.149", features = ["raw_value"] }
 serde_yaml = "0.9.19"
 regex = "1.12"
+tempfile = "3.26.0"
 # rustls trusting the OS store and the bundled webpki roots, like the Postgres
 # client: custom CAs (corporate proxies) verify, and so do public ones in an
 # image without ca-certificates. reqwest's defaults otherwise, minus native-tls.

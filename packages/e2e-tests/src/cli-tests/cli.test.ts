@@ -472,31 +472,66 @@ describe("TypeScript project config", () => {
 });
 
 // https://github.com/enviodev/hyperindex/issues/1035
-describe("envio init --directory", () => {
-  it("refuses an existing folder that isn't empty and leaves its files as they were", async () => {
-    const projectDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "envio-init-existing-")));
-    const packageJson = '{"name":"my-existing-project"}';
-    fs.writeFileSync(path.join(projectDir, "package.json"), packageJson);
-
-    const result = await runEnvio(
-      ["init", "template", "-t", "greeter", "-l", "typescript", "-d", projectDir, "--api-token", "test-token"],
-      undefined,
-      os.tmpdir()
+describe("envio init into an existing folder", () => {
+  const initGreeter = (projectDir: string) =>
+    runCommand(
+      config.envioCommand,
+      [...config.envioArgs, "init", "template", "-t", "greeter", "-l", "typescript", "-d", projectDir, "--api-token", "test-token"],
+      { cwd: os.tmpdir(), timeout: config.timeouts.install }
     );
-    const files = fs.readdirSync(projectDir);
-    const packageJsonAfter = fs.readFileSync(path.join(projectDir, "package.json"), "utf8");
-    fs.rmSync(projectDir, { recursive: true, force: true });
+
+  const withFolder = async <T>(files: Record<string, string>, run: (projectDir: string) => Promise<T>) => {
+    const projectDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "envio-init-existing-")));
+    for (const [name, contents] of Object.entries(files)) {
+      fs.writeFileSync(path.join(projectDir, name), contents);
+    }
+    try {
+      return await run(projectDir);
+    } finally {
+      fs.rmSync(projectDir, { recursive: true, force: true });
+    }
+  };
+
+  it("refuses before writing anything when a file it writes is already there", async () => {
+    const existing = { "package.json": '{"name":"my-existing-project"}', "config.yaml": "name: mine\n" };
+
+    const { projectDir, result, after } = await withFolder(existing, async (projectDir) => {
+      const result = await initGreeter(projectDir);
+      const after = Object.fromEntries(
+        fs.readdirSync(projectDir).map((name) => [name, fs.readFileSync(path.join(projectDir, name), "utf8")])
+      );
+      return { projectDir, result, after };
+    });
 
     expect({
       exitCode: result.exitCode,
       error: `${result.stdout}${result.stderr}`.match(/The folder [^\x1b\n]*/)?.[0],
-      files,
-      packageJsonAfter,
+      after,
     }).toEqual({
       exitCode: 1,
-      error: `The folder ${JSON.stringify(projectDir)} already exists and isn't empty. Pick a new folder or empty this one.`,
-      files: ["package.json"],
-      packageJsonAfter: packageJson,
+      error: `The folder ${JSON.stringify(projectDir)} already has files that envio init writes: config.yaml, package.json. Move them out of the way or pick another folder, then run envio init again.`,
+      after: existing,
     });
   });
+
+  it("keeps an existing .env and .gitignore and adds its own lines to them", async () => {
+    const existing = { ".env": "MY_SECRET=1", ".gitignore": "dist\n.env\n" };
+
+    const { result, env, gitignore } = await withFolder(existing, async (projectDir) => ({
+      result: await initGreeter(projectDir),
+      env: fs.readFileSync(path.join(projectDir, ".env"), "utf8"),
+      gitignore: fs.readFileSync(path.join(projectDir, ".gitignore"), "utf8"),
+    }));
+
+    expect({ exitCode: result.exitCode, env, gitignore }, `${result.stdout}${result.stderr}`).toEqual({
+      exitCode: 0,
+      env: [
+        "MY_SECRET=1",
+        "# To create or update a token visit https://envio.dev/app/api-tokens",
+        'ENVIO_API_TOKEN="test-token"',
+        "",
+      ].join("\n"),
+      gitignore: ["dist", ".env", "*~", "*.bak", ".vscode", "/node_modules/", "benchmarks/", "artifacts", "cache", "build", ".pnpm-store", ""].join("\n"),
+    });
+  }, config.timeouts.install + 30_000);
 });

@@ -18,8 +18,7 @@ use anyhow::{Context, Result};
 use inquire::{Password, PasswordDisplayMode, Select, Text};
 use strum::{Display, EnumIter, IntoEnumIterator};
 use validation::{
-    check_directory_is_new, contains_no_whitespace_validator, is_directory_new_validator,
-    is_valid_folder_name, is_valid_foldername_inquire_validator,
+    contains_no_whitespace_validator, is_valid_folder_name, is_valid_foldername_inquire_validator,
 };
 
 #[derive(Clone, Debug, Display, PartialEq, EnumIter)]
@@ -245,7 +244,6 @@ pub(crate) async fn prompt_missing_init_args(
                      any of: / \\ : * ? \" ' < > |, and cannot be empty."
                 );
             }
-            check_directory_is_new(args_directory).map_err(anyhow::Error::msg)?;
             args_directory.clone()
         }
         None => {
@@ -258,7 +256,6 @@ pub(crate) async fn prompt_missing_init_args(
             Text::new("Specify a folder name (ENTER to skip): ")
                 .with_default(DEFAULT_PROJECT_ROOT_PATH)
                 .with_validator(is_valid_foldername_inquire_validator)
-                .with_validator(is_directory_new_validator)
                 .with_validator(contains_no_whitespace_validator)
                 .prompt()?
         }

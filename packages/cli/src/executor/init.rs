@@ -67,38 +67,45 @@ pub(crate) async fn run_init_args(
 
     let parsed_project_paths = ParsedProjectPaths::try_from(init_config.clone())
         .context("Failed parsing paths from interactive input")?;
-    // The folder is new or empty (`check_directory_is_new`); create it if it is missing.
-    std::fs::create_dir_all(&parsed_project_paths.project_root)?;
+    // The project is written to a staging folder first, so a file already in
+    // the project folder stops init before anything there changes.
+    let staging_dir = tempfile::tempdir().context("Failed creating a temporary folder")?;
+    let staged_paths = ParsedProjectPaths::default_with_root(
+        staging_dir
+            .path()
+            .to_str()
+            .context("The temporary folder path is not valid UTF-8")?,
+    )?;
 
     match &init_config.ecosystem {
         Ecosystem::Fuel {
             init_flow: init_config::fuel::InitFlow::Template(template),
         } => {
             template_dirs
-                .get_and_extract_template(template, &parsed_project_paths.project_root)
+                .get_and_extract_template(template, &staged_paths.project_root)
                 .context(format!(
                     "Failed initializing Fuel template {} at path {:?}",
-                    template, parsed_project_paths.project_root,
+                    template, staged_paths.project_root,
                 ))?;
         }
         Ecosystem::Svm {
             init_flow: init_config::svm::InitFlow::Template(template),
         } => {
             template_dirs
-                .get_and_extract_template(template, &parsed_project_paths.project_root)
+                .get_and_extract_template(template, &staged_paths.project_root)
                 .context(format!(
                     "Failed initializing Svm template {} at path {:?}",
-                    template, parsed_project_paths.project_root,
+                    template, staged_paths.project_root,
                 ))?;
         }
         Ecosystem::Evm {
             init_flow: init_config::evm::InitFlow::Template(template),
         } => {
             template_dirs
-                .get_and_extract_template(template, &parsed_project_paths.project_root)
+                .get_and_extract_template(template, &staged_paths.project_root)
                 .context(format!(
                     "Failed initializing Evm template {} at path {:?}",
-                    template, parsed_project_paths.project_root,
+                    template, staged_paths.project_root,
                 ))?;
         }
         Ecosystem::Fuel {
@@ -119,7 +126,7 @@ pub(crate) async fn run_init_args(
                     fuel_config.to_string(),
                     addresses,
                 ),
-                parsed_project_paths.project_root.join("config.yaml"),
+                staged_paths.project_root.join("config.yaml"),
             )
             .await
             .context("Failed writing imported config.yaml")?;
@@ -127,7 +134,7 @@ pub(crate) async fn run_init_args(
             for selected_contract in &contract_import_selection.contracts {
                 file_system::write_file_string_to_system(
                     selected_contract.abi.raw.clone(),
-                    parsed_project_paths
+                    staged_paths
                         .project_root
                         .join(selected_contract.get_vendored_abi_file_path()),
                 )
@@ -143,7 +150,7 @@ pub(crate) async fn run_init_args(
             let system_config = SystemConfig::from_human_config(
                 HumanConfig::Fuel(fuel_config),
                 Schema::empty(),
-                &parsed_project_paths,
+                &staged_paths,
             )
             .context("Failed parsing config")?;
 
@@ -155,15 +162,15 @@ pub(crate) async fn run_init_args(
                 .context("Failed converting config to auto auto_schema_handler_template")?;
 
             template_dirs
-                .get_and_extract_blank_template(&parsed_project_paths.project_root)
+                .get_and_extract_blank_template(&staged_paths.project_root)
                 .context(format!(
                     "Failed initializing blank template for Contract Import at path {:?}",
-                    parsed_project_paths.project_root,
+                    staged_paths.project_root,
                 ))?;
 
             auto_schema_handler_template
                 .generate_contract_import_templates(
-                    &parsed_project_paths.project_root,
+                    &staged_paths.project_root,
                     true, // is_fuel
                 )
                 .context(
@@ -191,7 +198,7 @@ pub(crate) async fn run_init_args(
                     evm_config.to_string(),
                     addresses,
                 ),
-                parsed_project_paths.project_root.join("config.yaml"),
+                staged_paths.project_root.join("config.yaml"),
             )
             .await
             .context("failed writing imported config.yaml")?;
@@ -201,7 +208,7 @@ pub(crate) async fn run_init_args(
             let system_config = SystemConfig::from_human_config(
                 HumanConfig::Evm(evm_config),
                 Schema::empty(),
-                &parsed_project_paths,
+                &staged_paths,
             )
             .context("Failed parsing config")?;
 
@@ -213,15 +220,15 @@ pub(crate) async fn run_init_args(
                 .context("Failed converting config to auto auto_schema_handler_template")?;
 
             template_dirs
-                .get_and_extract_blank_template(&parsed_project_paths.project_root)
+                .get_and_extract_blank_template(&staged_paths.project_root)
                 .context(format!(
                     "Failed initializing blank template for Contract Import at path {:?}",
-                    parsed_project_paths.project_root,
+                    staged_paths.project_root,
                 ))?;
 
             auto_schema_handler_template
                 .generate_contract_import_templates(
-                    &parsed_project_paths.project_root,
+                    &staged_paths.project_root,
                     false, // is_fuel
                 )
                 .context(
@@ -247,7 +254,7 @@ pub(crate) async fn run_init_args(
         extra_dependencies,
     );
 
-    let project_root = &parsed_project_paths.project_root;
+    let project_root = &staged_paths.project_root;
     fs::write(project_root.join(".env"), init_template.render_env())
         .context("Failed writing .env")?;
     fs::write(
@@ -273,6 +280,11 @@ pub(crate) async fn run_init_args(
         crate::codegen::init_templates::render_test_workflow(pm),
     )
     .context("Failed writing .github/workflows/test.yaml")?;
+
+    move_staged_project(
+        &staged_paths.project_root,
+        &parsed_project_paths.project_root,
+    )?;
 
     println!("Project template ready");
     println!("Running codegen");
@@ -300,6 +312,119 @@ pub(crate) async fn run_init_args(
     );
 
     Ok(())
+}
+
+/// Files a project folder often holds already. Init adds its lines to them
+/// rather than refusing the folder.
+const MERGED_FILES: [&str; 2] = [".env", ".gitignore"];
+
+/// Moves the project written to `staged_root` into `project_root`, which may
+/// already hold files. Any path init writes that is already taken, other than
+/// `MERGED_FILES`, stops it before `project_root` changes.
+fn move_staged_project(staged_root: &Path, project_root: &Path) -> Result<()> {
+    if project_root.exists() && !project_root.is_dir() {
+        anyhow::bail!(
+            "{project_root:?} is a file. Pick a folder for the indexer, then run envio init again."
+        );
+    }
+    let staged_entries = list_entries(staged_root)?;
+    let taken: Vec<String> = staged_entries
+        .iter()
+        .filter(|(relative_path, is_dir)| {
+            let destination = project_root.join(relative_path);
+            let is_merged = MERGED_FILES
+                .iter()
+                .any(|merged| relative_path.as_os_str() == *merged);
+            if *is_dir {
+                destination.exists() && !destination.is_dir()
+            } else {
+                destination.exists() && !(is_merged && destination.is_file())
+            }
+        })
+        .map(|(relative_path, _)| relative_path.display().to_string())
+        .collect();
+    if !taken.is_empty() {
+        anyhow::bail!(
+            "The folder {project_root:?} already has files that envio init writes: {}. Move them \
+             out of the way or pick another folder, then run envio init again.",
+            taken.join(", ")
+        );
+    }
+
+    fs::create_dir_all(project_root)
+        .with_context(|| format!("Failed creating the folder {project_root:?}"))?;
+    for (relative_path, is_dir) in staged_entries {
+        let source = staged_root.join(&relative_path);
+        let destination = project_root.join(&relative_path);
+        if is_dir {
+            fs::create_dir_all(&destination)
+                .with_context(|| format!("Failed creating {destination:?}"))?;
+        } else if destination.exists() {
+            let existing = fs::read_to_string(&destination)
+                .with_context(|| format!("Failed reading {destination:?}"))?;
+            let added = fs::read_to_string(&source)
+                .with_context(|| format!("Failed reading {source:?}"))?;
+            fs::write(&destination, append_missing_lines(&existing, &added))
+                .with_context(|| format!("Failed writing {destination:?}"))?;
+            println!(
+                "Added the indexer's lines to your existing {}",
+                relative_path.display()
+            );
+        } else {
+            fs::copy(&source, &destination)
+                .with_context(|| format!("Failed writing {destination:?}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Every file and folder under `root`, relative to it, each folder before
+/// what it holds.
+fn list_entries(root: &Path) -> Result<Vec<(std::path::PathBuf, bool)>> {
+    let mut entries = Vec::new();
+    let mut folders = vec![std::path::PathBuf::new()];
+    while let Some(folder) = folders.pop() {
+        let mut children = fs::read_dir(root.join(&folder))
+            .with_context(|| format!("Failed reading {:?}", root.join(&folder)))?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        children.sort();
+        for name in children {
+            let relative_path = folder.join(name);
+            let is_dir = root.join(&relative_path).is_dir();
+            if is_dir {
+                folders.push(relative_path.clone());
+            }
+            entries.push((relative_path, is_dir));
+        }
+    }
+    Ok(entries)
+}
+
+/// `existing` with the lines of `added` it lacks appended. A `KEY=value` line
+/// counts as present when `existing` already assigns `KEY`, so a value the
+/// user set is never replaced.
+fn append_missing_lines(existing: &str, added: &str) -> String {
+    fn assigned_key(line: &str) -> Option<&str> {
+        line.split_once('=')
+            .map(|(key, _)| key.trim())
+            .filter(|key| !key.is_empty() && !key.starts_with('#'))
+    }
+    let is_present = |line: &str| {
+        existing.lines().any(|existing_line| {
+            existing_line == line
+                || assigned_key(line).is_some_and(|key| assigned_key(existing_line) == Some(key))
+        })
+    };
+    let mut merged = existing.to_string();
+    if !merged.is_empty() && !merged.ends_with('\n') {
+        merged.push('\n');
+    }
+    for line in added.lines().filter(|line| !is_present(line)) {
+        merged.push_str(line);
+        merged.push('\n');
+    }
+    merged
 }
 
 fn next_steps_message(project_root: &Path, pm: init_config::PackageManager) -> String {

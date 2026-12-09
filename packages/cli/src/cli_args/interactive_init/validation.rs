@@ -4,7 +4,6 @@ use inquire::validator::CustomTypeValidator;
 use inquire::{validator::Validation, CustomUserError};
 use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::fs;
 
 pub(crate) fn is_valid_folder_name(name: &str) -> bool {
     // Disallow invalid characters in folder names.
@@ -34,30 +33,6 @@ pub(crate) fn is_valid_foldername_inquire_validator(
     } else {
         Ok(Validation::Valid)
     }
-}
-
-/// `init` writes the project's files over whatever the folder holds, so it
-/// takes only a folder that doesn't exist yet or is empty.
-pub(crate) fn check_directory_is_new(directory: &str) -> Result<(), String> {
-    let is_new = match fs::read_dir(directory) {
-        Ok(mut entries) => entries.next().is_none(),
-        Err(_) => !std::path::Path::new(directory).exists(),
-    };
-    if is_new {
-        Ok(())
-    } else {
-        Err(format!(
-            "The folder {directory:?} already exists and isn't empty. Pick a new folder or empty \
-             this one."
-        ))
-    }
-}
-
-pub(crate) fn is_directory_new_validator(directory: &str) -> Result<Validation, CustomUserError> {
-    Ok(match check_directory_is_new(directory) {
-        Ok(()) => Validation::Valid,
-        Err(message) => Validation::Invalid(message.into()),
-    })
 }
 
 #[derive(Clone)]
