@@ -1,7 +1,7 @@
-let getIndexerState = () =>
-  EnvioGlobal.value.indexerState->(Utils.magic: option<unknown> => option<IndexerState.t>)
-let setIndexerState = (state: IndexerState.t) =>
-  EnvioGlobal.value.indexerState = Some(state->(Utils.magic: IndexerState.t => unknown))
+let getHostState = () =>
+  EnvioGlobal.value.hostState->(Utils.magic: option<unknown> => option<HostState.t>)
+let setHostState = (state: HostState.t) =>
+  EnvioGlobal.value.hostState = Some(state->(Utils.magic: HostState.t => unknown))
 
 // The initial state is set by Main.start before handler modules load, so that
 // the exported indexer value can lazily expose DB state (startBlock,
@@ -69,8 +69,8 @@ let buildChainsObject = (~config: Config.t) => {
       {
         enumerable: true,
         get: () => {
-          switch getIndexerState() {
-          | Some(state) => state->IndexerState.isRealtime
+          switch getHostState() {
+          | Some(state) => state->HostState.runtime->Runtime.isRealtime
           // Before the global state is available (eg during handler
           // module load after resume), derive from persistence: every chain
           // must have previously caught up to head or endBlock.
@@ -100,11 +100,14 @@ let buildChainsObject = (~config: Config.t) => {
         {
           enumerable: true,
           get: () => {
-            switch getIndexerState() {
-            | Some(state) => {
-                let chainState = state->IndexerState.getChainState(~chainId=chainConfig.id)
-                chainState->ChainState.contractAddresses(~contractName=contract.name)
-              }
+            switch getHostState() {
+            | Some(state) =>
+              (
+                state->HostState.getChain(~chainId=chainConfig.id)
+              ).handles.addressStore->AddressStore.contractAddresses(
+                contract.name,
+                ~shouldChecksum=!(state->HostState.config).lowercaseAddresses,
+              )
             // Before the global state is available (eg during handler
             // module load after resume), read them off what persistence
             // restored — which already holds the config's own addresses
@@ -492,7 +495,7 @@ exception FatalError(exn)
     | Some(patchConfig) => patchConfig(config, registrationsByChainId)
     | None => config
     }
-    // The single fatal-error handler, invoked once via IndexerState.errorExit.
+    // The single fatal-error handler, invoked once via HostState.errorExit.
     // It logs the failure once (with chain context) and rejects the run wrapped in
     // `FatalError` so callers know it's already logged — `Bin.res` just exits, the
     // test worker unwraps and re-throws it to the parent thread. `runUntilFatalError`
@@ -510,7 +513,7 @@ exception FatalError(exn)
     }
     let envioVersion = Utils.EnvioPackage.value.version
 
-    let getMetrics = () => getIndexerState()->Option.map(IndexerState.toMetrics)
+    let getMetrics = () => getHostState()->Option.map(HostState.toMetrics)
     let dumpEffectCache = () => storage.dumpEffectCache()
 
     // A worker reports through its supervisor, which owns the one server and the
@@ -528,7 +531,7 @@ exception FatalError(exn)
       )
     }
 
-    let state = IndexerState.makeFromDbState(
+    let state = HostState.makeFromDbState(
       ~config,
       ~logger,
       ~storage,
@@ -541,14 +544,14 @@ exception FatalError(exn)
       ~onError,
     )
     if shouldUseTui {
-      Tui.start(~config, ~logger, ~getMetrics=() => state->IndexerState.toMetrics)
+      Tui.start(~config, ~logger, ~getMetrics=() => state->HostState.toMetrics)
     }
     Worker.bindRun(
-      ~getMetrics=() => state->IndexerState.toMetrics,
-      ~onReleaseRealtime=() => state->IndexerState.releaseRealtime,
+      ~getMetrics=() => state->HostState.toMetrics,
+      ~onReleaseRealtime=() => state->HostState.runtime->Runtime.releaseRealtime,
     )
-    setIndexerState(state)
-    state->IndexerLoop.start
+    setHostState(state)
+    state->RuntimeHost.start
     await runUntilFatalError
   }
 )

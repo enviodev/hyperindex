@@ -92,7 +92,7 @@ pub(crate) fn timing(timing: Option<SourceTiming>) -> Timing {
 }
 
 /// A chain's sources, for what runs outside the fetch loop: resolving a
-/// `latest` start block and a rollback's block hashes.
+/// `latest` start block.
 #[napi(js_name = "SourceManager")]
 pub struct SourceManagerHandle {
     pub(crate) manager: Arc<SourceManager>,

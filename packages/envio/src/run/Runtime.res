@@ -1,8 +1,9 @@
-// The indexer's loops run in Rust (`cli/src/processing/`): fetching, building
-// batches, rolling back, running contractRegister handlers, and the moves
-// between backfill and realtime. ReScript makes the runtime from each chain's
-// pieces, starts it, and from then on only answers what it asks through one
-// dispatch function, and reads what it reports.
+// The one module that talks to the Rust runtime. The indexer's loops run in
+// Rust (`cli/src/processing/`): fetching, building batches, rolling back,
+// running contractRegister handlers, and the moves between backfill and
+// realtime. ReScript builds each chain's Rust parts here (`makeChain`), makes
+// the runtime from them, starts it, and from then on only answers what it asks
+// through one dispatch function, and reads what it reports.
 
 type t
 
@@ -84,6 +85,19 @@ type config = {
   committedFrontier: array<chainCheckpoint>,
 }
 
+// The registered-address count past which a contract is filtered client-side.
+//
+// Fuel and SVM route through the address store like EVM does, so the
+// client-side path works for them - but their address counts are nowhere near
+// the threshold, so switching would only trade a server-side filter that costs
+// nothing today for an over-fetch. Keep them server-side until a chain actually
+// needs it.
+let clientFilterAddressThreshold = (config: Config.t) =>
+  switch config.ecosystem.name {
+  | Evm => Some(config.clientFilterAddressThreshold)
+  | Fuel | Svm => None
+  }
+
 // The chain's params, and its stored addresses packed into one buffer for
 // Rust to seed the address store with.
 let fetchParams = (
@@ -150,6 +164,300 @@ let fetchParams = (
     },
     addressBytes,
   )
+}
+
+// --- A chain's sources. ---
+
+// Every production source is one Rust `Source` from the addon: HyperSync for
+// EVM, Fuel and SVM, and RPC for EVM. Its answers cross napi as tagged objects
+// whose shape is the ReScript type, so nothing here decodes them.
+
+type rpcSourceConfig = {
+  url: string,
+  sourceFor: Source.sourceFor,
+  ws?: string,
+  headers?: dict<string>,
+  // Rust fills in the defaults of what config.yaml leaves out.
+  syncConfig: Config.sourceSyncOptions,
+}
+
+type sourcesConfig = {
+  chainId: int,
+  ecosystem: Ecosystem.name,
+  // A missing API token fails here, with how to get one.
+  hyperSync?: Config.hyperSync,
+  rpcs: array<rpcSourceConfig>,
+  maxAddressesPerRequest: int,
+  userAgent: string,
+}
+
+let userAgent = `hyperindex/${Utils.EnvioPackage.value.version}`
+
+@tag("kind")
+type heightAnswer =
+  | Height({height: int, requestStats: array<Source.requestStat>})
+  | Failed({failure: Source.failure, requestStats: array<Source.requestStat>})
+
+type addonSource = {
+  name: string,
+  sourceFor: Source.sourceFor,
+  pollingInterval: int,
+  poweredByHyperSync: bool,
+  getHeight: unit => promise<heightAnswer>,
+}
+
+@send
+external makeAddonSources: (
+  Core.sourceCtor,
+  sourcesConfig,
+  BufferPage.buffer,
+  Logger.native,
+  array<string>,
+) => array<addonSource> = "makeChainSources"
+
+let fromAddonSource = (addonSource: addonSource): Source.t => {
+  name: addonSource.name,
+  sourceFor: addonSource.sourceFor,
+  poweredByHyperSync: addonSource.poweredByHyperSync,
+  pollingInterval: addonSource.pollingInterval,
+  getHeight: async () =>
+    switch await addonSource.getHeight() {
+    | Height({height, requestStats}) => {result: Ok(height), requestStats}
+    | Failed({failure, requestStats}) => {result: Error(failure), requestStats}
+    },
+  implementation: Native(addonSource->(Utils.magic: addonSource => Source.native)),
+}
+
+let sourcesOfConfig = (
+  config: sourcesConfig,
+  ~chainBuffer: BufferPage.buffer,
+  ~logger: Logger.t,
+): array<Source.t> =>
+  Core.getAddon().source
+  ->makeAddonSources(config, chainBuffer, logger.output.native, logger.boundFieldsJson)
+  ->Array.map(fromAddonSource)
+
+// The sources config.yaml names for a chain. Building them is where a missing
+// API token is reported.
+let makeSources = (
+  ~chainConfig: Config.chain,
+  ~addressStore: AddressStore.t,
+  ~chainBuffer: ChainBuffer.t,
+  ~logger: Logger.t,
+  ~maxAddressesPerRequest: int,
+): array<Source.t> => {
+  let fromChainConfig = (~hyperSync=?, ~rpcs=[]) =>
+    sourcesOfConfig(
+      {
+        chainId: chainConfig.id->ChainId.toInt,
+        ecosystem: chainConfig.ecosystem,
+        ?hyperSync,
+        rpcs,
+        maxAddressesPerRequest,
+        userAgent,
+      },
+      ~chainBuffer,
+      ~logger,
+    )
+  switch chainConfig.sourceConfig {
+  | Config.EvmSourceConfig({hypersync, rpcs}) =>
+    fromChainConfig(
+      ~hyperSync=?hypersync,
+      ~rpcs=rpcs->Array.map((rpc): rpcSourceConfig => {
+        url: rpc.url,
+        sourceFor: rpc.sourceFor,
+        ws: ?rpc.ws,
+        headers: ?rpc.headers,
+        syncConfig: rpc.syncConfig,
+      }),
+    )
+  | Config.FuelSourceConfig({hypersync})
+  | Config.SvmSourceConfig({hypersync}) =>
+    fromChainConfig(~hyperSync=hypersync)
+  | Config.SimulateSourceConfig({items, getBlock, endBlock, ?page}) => [
+      SimulateSource.make(
+        ~items,
+        ~getBlock,
+        ~endBlock,
+        ~addressStore,
+        ~ecosystem=chainConfig.ecosystem,
+        ~page,
+      ),
+    ]
+  // For tests: use ready-to-use sources directly
+  | Config.CustomSources(sources) => sources
+  }
+}
+
+// --- A chain's source manager. ---
+
+// A chain's sources run in Rust (`cli/src/fetching/source_manager.rs`): which
+// source each request goes to, retries and failover, and waits for new blocks.
+// The fetch loop calls it there directly; this binds what runs outside the loop:
+// a `latest` start block's height.
+
+type sourceManager
+
+// The wait a failing height poll earns: the first retry waits `initialMillis`,
+// the n-th `initialMillis * n * backoffMultiplicative`, never past `maxMillis`.
+type retrySchedule = {initialMillis: int, backoffMultiplicative: int, maxMillis: int}
+
+// Every field defaults to the production value. Only tests set them, to reach a
+// stall, a recovery or a retry schedule without waiting out the real window.
+type timing = {
+  newBlockStallTimeout?: int,
+  newBlockStallTimeoutRealtime?: int,
+  stalledPollingInterval?: int,
+  reducedPollingInterval?: int,
+  recoveryTimeout?: float,
+  heightRetry?: retrySchedule,
+  heightPollTimeout?: int,
+  // Every timer the manager and its height feeds arm, and every time they read.
+  clock?: Clock.t,
+}
+
+type nativeTiming = {
+  newBlockStallTimeout?: int,
+  newBlockStallTimeoutRealtime?: int,
+  stalledPollingInterval?: int,
+  reducedPollingInterval?: int,
+  recoveryTimeout?: float,
+  heightRetryInitialMillis?: int,
+  heightRetryBackoffMultiplicative?: int,
+  heightRetryMaxMillis?: int,
+  heightPollTimeout?: int,
+}
+
+type chainSource
+
+@send external chainSourceOfAddon: (Core.chainSourceCtor, Source.native) => chainSource = "ofAddon"
+@send external chainSourceOfJs: (Core.chainSourceCtor, JsSource.native) => chainSource = "ofJs"
+
+@send
+external makeSourceManagerNative: (
+  Core.sourceManagerCtor,
+  array<chainSource>,
+  Logger.native,
+  array<string>,
+  bool,
+  Clock.native,
+  nativeTiming,
+) => sourceManager = "make"
+
+let makeSourceManager = (
+  ~sources: array<Source.t>,
+  ~logger: Logger.t,
+  ~isRealtime,
+  ~timing: timing={},
+  // How the queries a JavaScript source receives name their registrations.
+  ~resolveSelection=JsSource.unresolvable,
+): sourceManager => {
+  let clock = timing.clock->Option.getOr(Clock.real)
+  let chainSources = sources->Array.map(source =>
+    switch source.implementation {
+    | Native(native) => Core.getAddon().chainSource->chainSourceOfAddon(native)
+    | Js(js) =>
+      Core.getAddon().chainSource->chainSourceOfJs(
+        source->JsSource.make(~js, ~clock, ~resolveSelection),
+      )
+    }
+  )
+  Core.getAddon().sourceManager->makeSourceManagerNative(
+    chainSources,
+    logger.output.native,
+    logger.boundFieldsJson,
+    isRealtime,
+    clock.native(),
+    {
+      newBlockStallTimeout: ?timing.newBlockStallTimeout,
+      newBlockStallTimeoutRealtime: ?timing.newBlockStallTimeoutRealtime,
+      stalledPollingInterval: ?timing.stalledPollingInterval,
+      reducedPollingInterval: ?timing.reducedPollingInterval,
+      recoveryTimeout: ?timing.recoveryTimeout,
+      heightRetryInitialMillis: ?(timing.heightRetry->Option.map(retry => retry.initialMillis)),
+      heightRetryBackoffMultiplicative: ?(
+        timing.heightRetry->Option.map(retry => retry.backoffMultiplicative)
+      ),
+      heightRetryMaxMillis: ?(timing.heightRetry->Option.map(retry => retry.maxMillis)),
+      heightPollTimeout: ?timing.heightPollTimeout,
+    },
+  )
+}
+
+// Resolves at the first height above `knownHeight` that any eligible source
+// reports. Never gives up.
+@send
+external waitForNewBlock: (
+  sourceManager,
+  ~knownHeight: int,
+  ~isRealtime: bool,
+  ~reducedPolling: bool,
+) => promise<int> = "waitForNewBlock"
+
+// --- A chain's Rust parts. ---
+
+// What the runtime runs a chain on, each a Rust object JavaScript holds a
+// handle to.
+type chainHandles = {
+  // The chain-wide address index. The same handle this chain's source clients
+  // hold.
+  addressStore: AddressStore.t,
+  // The chain's fetched rows, kept from a response's merge until the runtime
+  // removes them.
+  chainBuffer: ChainBuffer.t,
+  sourceManager: sourceManager,
+}
+
+let makeChain = (
+  ~chainConfig: Config.chain,
+  ~config: Config.t,
+  // The mapping storage holds: the ids stored rows carry, not the ids this
+  // config derives.
+  ~contractMapping: ContractMapping.t,
+  ~onEventRegistrations: array<Internal.onEventRegistration>,
+  ~onBlockRegistrations: array<Internal.onBlockRegistration>,
+  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
+  ~logger: Logger.t,
+  ~isRealtime,
+  ~sourceTiming=?,
+): chainHandles => {
+  // Before the buffer and the sources: the runtime registers this chain's
+  // addresses into it, and every source client holds the same handle.
+  let addressStore = AddressStore.make(
+    ~ecosystem=config.ecosystem.name,
+    ~contracts=AddressStore.contractsOf(~onEventRegistrations, ~contractMapping),
+  )
+  // Before the sources, which take their compiled registrations from it.
+  let chainBuffer = ChainBuffer.makeForChain(
+    ~ecosystem=config.ecosystem.name,
+    ~onEventRegistrations,
+    ~onBlockRegistrations,
+    ~onTransactionRegistrations,
+    ~shouldChecksum=!config.lowercaseAddresses,
+    ~addressStore,
+  )
+  let sources = makeSources(
+    ~chainConfig,
+    ~addressStore,
+    ~chainBuffer,
+    ~logger,
+    ~maxAddressesPerRequest=config.maxAddrInPartition,
+  )
+  {
+    addressStore,
+    chainBuffer,
+    sourceManager: makeSourceManager(
+      ~sources,
+      ~logger,
+      ~isRealtime,
+      ~timing=?sourceTiming,
+      ~resolveSelection=JsSource.resolveSelectionOf(
+        ~onEventRegistrations,
+        ~onBlockRegistrations,
+        ~onTransactionRegistrations,
+      ),
+    ),
+  }
 }
 
 // --- What the runtime asks. ---
@@ -252,7 +560,7 @@ external makeNative: (
   array<chain>,
   array<ChainBuffer.t>,
   array<AddressStore.t>,
-  array<SourceManager.native>,
+  array<sourceManager>,
   Logger.native,
   Clock.native,
   request => unit,
@@ -260,24 +568,23 @@ external makeNative: (
 
 let make = (
   ~config,
-  ~chains,
-  ~chainBuffers,
-  ~addressStores,
-  ~sourceManagers: array<SourceManager.t>,
+  ~chains: array<(chain, chainHandles)>,
   ~logger: Logger.t,
   ~clock: Clock.t,
   ~dispatch,
-) =>
+) => {
+  let handles = chains->Array.map(((_, handles)) => handles)
   Core.getAddon().runtime->makeNative(
     config,
-    chains,
-    chainBuffers,
-    addressStores,
-    sourceManagers,
+    chains->Array.map(((chain, _)) => chain),
+    handles->Array.map(handles => handles.chainBuffer),
+    handles->Array.map(handles => handles.addressStore),
+    handles->Array.map(handles => handles.sourceManager),
     logger.output.native,
     clock.native(),
     dispatch,
   )
+}
 
 @send external start: t => unit = "start"
 @send external answer: (t, int, answer) => unit = "answer"

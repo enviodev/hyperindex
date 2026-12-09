@@ -69,7 +69,7 @@ let eventItemsMatching = (
   ~fromBlock,
   ~toBlock,
   ~addressSet,
-  ~selection: FetchState.selection,
+  ~selection: Source.selection,
   ~addressStore,
   ~ecosystem: Ecosystem.name,
 ) => {
@@ -190,7 +190,7 @@ let make = (
         ~knownHeight as _,
         ~isHeadFetching as _,
         ~partitionId as _,
-        ~selection: FetchState.selection,
+        ~selection: Source.selection,
         ~retry as _,
       ) => {
         let toBlockQueried = switch toBlock {

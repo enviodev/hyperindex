@@ -42,7 +42,7 @@ type chainMetrics = {
   rateLimitResetInMs: option<float>,
 }
 
-// Mirrors `ChainState.hasProcessedToEndblock`, which is what clamps
+// Mirrors `Chain::has_processed_to_end_block` in `processing/chain.rs`, which is what clamps
 // `knownHeight` to the end block — the two must agree.
 let hasProcessedToEndblock = (m: chainMetrics) =>
   switch m.endBlock {

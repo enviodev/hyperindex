@@ -798,7 +798,11 @@ describe("MockSource waits for a burst to fully arrive", () => {
         ~knownHeight=100,
         ~isHeadFetching=false,
         ~partitionId,
-        ~selection=FetchState.makeSelection(~onEventRegistrations=[]),
+        ~selection={
+          onEventRegistrations: [],
+          onBlockRegistrations: [],
+          onTransactionRegistrations: [],
+        },
         ~retry=0,
       )->ignore
     query("0")

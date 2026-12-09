@@ -13,8 +13,8 @@ use super::fetch_state::{
 use crate::address_store::AddressStore;
 use crate::js_number::chain_id_from_js;
 
-/// What a chain's fetching is made from: what `ChainState` read of the config
-/// and storage.
+/// What a chain's fetching is made from: what `HostState.makeChainFromDbState`
+/// read of the config and storage.
 #[napi(object, object_to_js = false)]
 pub struct ChainFetchParams {
     /// Any safe integer: config.yaml accepts chain ids past 32 bits.
