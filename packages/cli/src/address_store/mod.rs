@@ -463,7 +463,7 @@ pub(crate) struct RolledBackAddress {
 }
 
 pub(crate) struct DrainedAddress {
-    pub address: Buffer,
+    pub address: Vec<u8>,
     pub contract_id: u32,
     pub registration_block: i64,
     pub checkpoint_idx: u32,
@@ -591,7 +591,7 @@ impl AddressStore {
                 )));
             };
             drained.push(DrainedAddress {
-                address: entry.key.to_vec().into(),
+                address: entry.key.to_vec(),
                 contract_id: entry.contract_idx,
                 registration_block: entry.registration_block,
                 checkpoint_idx,

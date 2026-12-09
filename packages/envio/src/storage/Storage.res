@@ -577,7 +577,7 @@ let make = (
     ~config: Config.t,
     ~updatedEffectsCache: array<Persistence.updatedEffectCache>,
     ~updatedEntities: array<Persistence.updatedEntity>,
-    ~registeredAddresses: array<AddressRows.staged>,
+    ~registeredAddresses: array<AddressRows.registered>,
     ~chainMetaData,
     ~onWrite,
   ) => {
@@ -682,7 +682,7 @@ let make = (
         }
       ),
       chainMeta: chainMetaData->Option.mapOr([], chainMeta),
-      addresses: registeredAddresses->Array.map(staged => staged.row)->addressColumns,
+      registeredAddresses,
       frontier: {chainIds: frontierChainIds, checkpointIds: frontierCheckpointIds},
       // A checkpoint anchors the history its chain keeps, which the batch
       // decides chain by chain.

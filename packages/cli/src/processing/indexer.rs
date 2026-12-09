@@ -17,7 +17,7 @@ use super::chain::{log_notice, Chain, Finished, RolledBackTo, REORG_THRESHOLD_EN
 use super::checkpoints::{CheckpointCursor, CheckpointSequence, Frontier};
 use super::host::{
     frontier_from_js, BatchToRun, ChainBlock, ChainHistory, ChainItems, ChainMeta, Host,
-    HostAnswer, HostRequest, ProgressedChain, RolledBackAddressKey, StagedAddress, Stopped,
+    HostAnswer, HostRequest, ProgressedChain, RolledBackAddressKey, Stopped,
 };
 use super::runtime::RuntimeActivity;
 use crate::address_store::AddressRegistration;
@@ -26,6 +26,8 @@ use crate::fetching::fetcher::{FetchEvent, Fetcher};
 use crate::js_number::{chain_id_from_js, u64_to_js};
 use crate::js_thread::JsThread;
 use crate::logger::{BoundLogger, Level};
+use crate::storage::types::Addresses;
+use crate::storage::RegisteredAddresses;
 use futures_util::FutureExt;
 use napi::bindgen_prelude::BigInt;
 use std::panic::AssertUnwindSafe;
@@ -765,8 +767,9 @@ impl Indexer {
     /// The registrations each progressed chain's batch commits, each with the
     /// checkpoint of its block. Fails with nothing drained when one's block
     /// has no checkpoint in the batch.
-    fn drain_registered_addresses(&self, batch: &Batch) -> Result<Vec<StagedAddress>> {
-        let mut staged = Vec::new();
+    fn drain_registered_addresses(&self, batch: &Batch) -> Result<Option<RegisteredAddresses>> {
+        let mut columns = Addresses::default();
+        let mut checkpoint_ids = Vec::new();
         for after in &batch.progressed_chains {
             let Some(chain) = self.chain(after.chain_id) else {
                 continue;
@@ -784,15 +787,28 @@ impl Indexer {
             let drained = address_store
                 .drain_for_write(after.progress_block_number, blocks)
                 .map_err(|error| anyhow::anyhow!("{}", error.reason))?;
-            staged.extend(drained.into_iter().map(|address| StagedAddress {
-                chain_id: u64_to_js(after.chain_id),
-                address: address.address,
-                contract_id: address.contract_id,
-                registration_block: address.registration_block,
-                checkpoint_id: BigInt::from(ids[address.checkpoint_idx as usize]),
-            }));
+            for address in drained {
+                columns.chain_ids.push(u64_to_js(after.chain_id));
+                columns.addresses.push(address.address);
+                columns.contract_ids.push(
+                    i32::try_from(address.contract_id)
+                        .context("Internal error: a contract id is past what storage keeps")?,
+                );
+                // The stored column is a 32-bit integer.
+                columns.registration_blocks.push(
+                    i32::try_from(address.registration_block).with_context(|| {
+                        format!(
+                            "An address registered at block {} is past the highest block \
+                             storage keeps registrations for, {}.",
+                            address.registration_block,
+                            i32::MAX
+                        )
+                    })?,
+                );
+                checkpoint_ids.push(ids[address.checkpoint_idx as usize]);
+            }
         }
-        Ok(staged)
+        Ok((!checkpoint_ids.is_empty()).then(|| RegisteredAddresses::new(columns, checkpoint_ids)))
     }
 
     /// Builds ahead the items of the chain the next batch starts with.

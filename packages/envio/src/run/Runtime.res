@@ -170,14 +170,6 @@ type progressedChain = {
 
 type chainItems = {chainId: ChainId.t, items: ChainBuffer.builtItems}
 
-type stagedAddress = {
-  chainId: ChainId.t,
-  address: NodeJs.Buffer.t,
-  contractId: int,
-  registrationBlock: int,
-  checkpointId: Internal.checkpointId,
-}
-
 type chainHistory = {chainId: ChainId.t, shouldSaveHistory: bool}
 
 // A batch to run: its items by chain in the order they run, and its
@@ -193,7 +185,8 @@ type batch = {
   checkpointBlockHashes: array<Null.t<string>>,
   checkpointItemsCount: array<int>,
   checkpointEventsProcessed: array<int>,
-  registeredAddresses: array<stagedAddress>,
+  // Left out when the batch registered no address, as most don't.
+  registeredAddresses: option<AddressRows.registered>,
   history: array<chainHistory>,
   // Every chain is ready: what `context.chain` says.
   isRealtime: bool,

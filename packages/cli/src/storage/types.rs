@@ -82,6 +82,16 @@ pub(crate) struct Addresses {
     pub registration_blocks: Vec<i32>,
 }
 
+impl Addresses {
+    pub(crate) fn extend_from(&mut self, other: &Addresses) {
+        self.chain_ids.extend_from_slice(&other.chain_ids);
+        self.addresses.extend_from_slice(&other.addresses);
+        self.contract_ids.extend_from_slice(&other.contract_ids);
+        self.registration_blocks
+            .extend_from_slice(&other.registration_blocks);
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Checkpoints {
     pub ids: Vec<i64>,
