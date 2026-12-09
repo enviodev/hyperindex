@@ -47,6 +47,28 @@ chains:
 `,
 )
 
+// No reorg depth, so a chain held back from realtime still fetches to the head.
+let realtimeScenario = Scenario.make(
+  ~configYaml=`
+name: contract-register-loop-realtime
+rollback_on_reorg: false
+contracts:
+  - name: Gravatar
+    events:
+      - event: "TestEvent()"
+chains:
+  - id: 1337
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 0
+    contracts:
+      - name: Gravatar
+        address: "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
+`,
+)
+
 let methods = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
 let address = n => `0x${n->Int.toString->String.padStart(40, "0")}`->Address.unsafeFromString
@@ -212,6 +234,67 @@ describe("contractRegister loop", () => {
         ->Array.filter(query => query.partitionId === "1")
         ->Array.map(query => query->MockSource.addresses->Array.map(Address.toString)),
       ).toEqual([[address(1)->Address.toString]])
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/pull/1930
+  realtimeScenario->Scenario.it(
+    "runs a contractRegister in flight across the switch to realtime once",
+    ~sources=[{chain: 1337, methods}],
+    async (~t, ~indexer, ~source) => {
+      let sourceMock = source(1337)
+      let handlerGate = MockSource.Gate.make()
+      let registerGate = MockSource.Gate.make()
+      let ranOnBlocks = []
+      sourceMock.resolveGetHeightOrThrow(100)
+      // The batch at the head holds its handler, so the chain catches up
+      // only once it is released.
+      await sourceMock.expectItemsQueries([
+        {
+          fromBlock: 1,
+          reply: Respond({
+            items: [{blockNumber: 100, logIndex: 0, handler: async _ => await handlerGate.wait()}],
+            latestFetchedBlockNumber: 100,
+          }),
+        },
+      ])
+      // Real time: the held handler runs off the clock.
+      await Scenario.waitUntil(() => handlerGate.entered.contents > 0, ~message="the handler")
+      sourceMock.setAutoHeight(101)
+      await sourceMock.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [
+              {
+                blockNumber: 101,
+                logIndex: 0,
+                contractRegister: async _ => {
+                  ranOnBlocks->Array.push(101)
+                  await registerGate.wait()
+                },
+              },
+            ],
+            latestFetchedBlockNumber: 101,
+          }),
+        },
+      ])
+      // Real time: the held contractRegister runs off the clock.
+      await Scenario.waitUntil(
+        () => registerGate.entered.contents > 0,
+        ~message="the contractRegister",
+      )
+      // The batch at the head ends: the indexer catches up and switches to
+      // realtime while the contractRegister is still running.
+      handlerGate.release()
+      await indexer.waitUntilReady()
+      registerGate.release()
+      await Scenario.waitUntil(
+        () => !indexer.isRegisteringContracts(),
+        ~message="the contractRegister run to end",
+      )
+      await indexer.waitUntilIdle()
+      t.expect(ranOnBlocks).toEqual([101])
     },
   )
 

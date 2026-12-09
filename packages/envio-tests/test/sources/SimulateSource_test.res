@@ -52,7 +52,7 @@ let item = (
 })
 
 // What a query answers with, as (registration, block, emitter).
-let matchingItems = (~items, ~store, ~addressSet, ~selection: FetchState.selection) =>
+let matchingItems = (~items, ~store, ~addressSet, ~selection: Source.selection) =>
   items
   ->SimulateSource.eventItemsMatching(
     ~fromBlock=0,
@@ -81,7 +81,7 @@ describe("SimulateSource routing", () => {
         contract(~address=addr(1), ~contractName="A"),
       ],
     )
-    let selection: FetchState.selection = {
+    let selection: Source.selection = {
       onEventRegistrations: [regA],
       onBlockRegistrations: [],
       onTransactionRegistrations: [],
@@ -116,7 +116,7 @@ describe("SimulateSource routing", () => {
       ~onEventRegistrations=[regA],
       ~addresses=[contract(~address=addr(0), ~contractName="A", ~registrationBlock=50)],
     )
-    let selection: FetchState.selection = {
+    let selection: Source.selection = {
       onEventRegistrations: [regA],
       onBlockRegistrations: [],
       onTransactionRegistrations: [],
@@ -202,7 +202,7 @@ describe("SimulateSource routing", () => {
         contract(~address=addr(1), ~contractName="A"),
       ],
     )
-    let selection: FetchState.selection = {
+    let selection: Source.selection = {
       onEventRegistrations: [regWildcard],
       onBlockRegistrations: [],
       onTransactionRegistrations: [],

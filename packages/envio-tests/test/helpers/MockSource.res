@@ -63,8 +63,8 @@ let callbacksOf = (event: mockSourceEvent) =>
   | None => None
   }
 
-// MockSource items choose their callback at response time, after ChainState has
-// already been created. Install one stable registration up front and dispatch
+// MockSource items choose their callback at response time, after the chain has
+// already been made. Install one stable registration up front and dispatch
 // through callback metadata carried only by the test payload.
 let makeMockSourceRegistration = (
   ~index,
@@ -97,7 +97,7 @@ let makeMockSourceRegistration = (
     eventConfig: ({
       // Keep the synthetic registration in the same address-dependent fetch
       // partition as the config's registrations. MockSource ignores the
-      // query selection, while ChainState still owns and resolves this slot.
+      // query selection, while the chain still owns and resolves this slot.
       contractName,
       name: "MockEvent",
       paramsRawEventSchema: EventConfigBuilder.buildParamsSchema([]),
@@ -269,7 +269,7 @@ type pendingItemsQuery = {
 @get external addresses: pendingItemsQuery => array<Address.t> = "addresses"
 @get external reorgableFrom: pendingItemsQuery => option<int> = "reorgableFrom"
 // The registrations the query fetches for.
-@get external selection: pendingItemsQuery => FetchState.selection = "selection"
+@get external selection: pendingItemsQuery => Source.selection = "selection"
 
 // A block the chain has, for the block handlers of the query's selection that
 // run on it. Its number, timestamp and hash are those of `itemMock`'s block.
@@ -813,7 +813,7 @@ let make = (
   let isFetchedFor = (
     item: itemMock,
     registration: Internal.onEventRegistration,
-    ~selection: FetchState.selection,
+    ~selection: Source.selection,
     ~addressSet,
   ) => {
     let contractName = registration.eventConfig.contractName
@@ -837,7 +837,7 @@ let make = (
     ~fromBlock,
     ~toBlock,
     ~knownHeight,
-    ~selection: FetchState.selection,
+    ~selection: Source.selection,
     ~addressSet: AddressSet.t,
   ): Source.itemsPage => {
     let items = response.items

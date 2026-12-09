@@ -65,7 +65,33 @@ type resolveSelection = (
   ~onBlockRegistrationIndexes: array<int>,
   ~onTransactionRegistrationIndexes: array<int>,
   ~clientFilteredContracts: option<array<string>>,
-) => FetchState.selection
+) => Source.selection
+
+// Resolves a query's selection against the chain's registrations. A
+// registration's index is its position in the chain's array:
+// `HandlerRegister` assigns it so.
+let resolveSelectionOf = (
+  ~onEventRegistrations: array<Internal.onEventRegistration>,
+  ~onBlockRegistrations: array<Internal.onBlockRegistration>,
+  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
+): resolveSelection =>
+  (
+    ~onEventRegistrationIndexes,
+    ~onBlockRegistrationIndexes,
+    ~onTransactionRegistrationIndexes,
+    ~clientFilteredContracts,
+  ): Source.selection => {
+    onEventRegistrations: onEventRegistrationIndexes->Array.map(index =>
+      onEventRegistrations->Array.getUnsafe(index)
+    ),
+    onBlockRegistrations: onBlockRegistrationIndexes->Array.map(index =>
+      onBlockRegistrations->Array.getUnsafe(index)
+    ),
+    onTransactionRegistrations: onTransactionRegistrationIndexes->Array.map(index =>
+      onTransactionRegistrations->Array.getUnsafe(index)
+    ),
+    ?clientFilteredContracts,
+  }
 
 let unresolvable: resolveSelection = (
   ~onEventRegistrationIndexes as _,

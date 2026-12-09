@@ -471,7 +471,7 @@ describe("Write/read tests", () => {
 
     t.expect((
       table.changesCount,
-      table.latestEntityChangeById->Dict.keysToArray->Array.toSorted(String.compare),
+      table.latestEntityChangeById->Map.keys->Iterator.toArray->Array.toSorted(String.compare),
     )).toEqual((1., ["uncommitted"]))
   })
 
@@ -496,7 +496,7 @@ describe("Write/read tests", () => {
 
     t.expect((
       table.changesCount,
-      table.latestEntityChangeById->Dict.keysToArray->Array.toSorted(String.compare),
+      table.latestEntityChangeById->Map.keys->Iterator.toArray->Array.toSorted(String.compare),
     )).toEqual((2., ["loaded", "uncommitted"]))
   })
 

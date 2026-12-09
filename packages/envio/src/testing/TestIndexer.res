@@ -715,7 +715,7 @@ let createTestIndexer = (): t<'processConfig> => {
   let contractMapping = config.contractMapping
   let ecosystem = config.ecosystem.name
   let addresses = AddressRows.Table.make()
-  addresses->ChainState.seedConfigAddresses(~chainConfigs, ~ecosystem, ~contractMapping)
+  addresses->AddressRows.seedConfigAddresses(~chainConfigs, ~ecosystem, ~contractMapping)
 
   let state = {
     processInProgress: false,
@@ -936,18 +936,18 @@ let createTestIndexer = (): t<'processConfig> => {
           let runConfig = {...patchedConfig, shouldRollbackOnReorg: false}
           let runConfig = exitAfterFirstEventBlock ? {...runConfig, batchSize: 1} : runConfig
 
-          let indexerStateRef = ref(None)
+          let hostStateRef = ref(None)
           // Stop the loop and let any in-flight processing/write settle, so a
           // finished run leaves nothing driving the shared state into the next.
           let cleanup = async () => {
-            switch indexerStateRef.contents {
-            | Some(indexerState) =>
-              indexerState->IndexerState.stop
+            switch hostStateRef.contents {
+            | Some(hostState) =>
+              hostState->HostState.stop
               while (
-                indexerState->IndexerState.isRunningHandlers ||
-                  indexerState->IndexerState.writeFiber->Option.isSome
+                hostState->HostState.isRunningHandlers ||
+                  hostState->HostState.writeFiber->Option.isSome
               ) {
-                switch indexerState->IndexerState.writeFiber {
+                switch hostState->HostState.writeFiber {
                 // Await the in-flight write directly; only fall back to a tick
                 // yield while processing hasn't yet spawned a write fiber.
                 | Some(fiber) => await fiber
@@ -959,7 +959,7 @@ let createTestIndexer = (): t<'processConfig> => {
           }
           try {
             await Promise.make((resolve, reject) => {
-              let indexerState = IndexerState.makeFromDbState(
+              let hostState = HostState.makeFromDbState(
                 ~config=runConfig,
                 ~logger,
                 ~storage,
@@ -973,8 +973,8 @@ let createTestIndexer = (): t<'processConfig> => {
                 // Caught up: resolve the run instead of exiting the process.
                 ~onExit=() => resolve(),
               )
-              indexerStateRef := Some(indexerState)
-              indexerState->IndexerLoop.start
+              hostStateRef := Some(hostState)
+              hostState->RuntimeHost.start
             })
             await cleanup()
           } catch {

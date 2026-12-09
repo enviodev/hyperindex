@@ -130,12 +130,12 @@ impl FetchStall {
     }
 }
 
+/// Processing's own state. What the whole run shares (realtime, stopped, the
+/// reorg pause) is the fetcher's.
 struct Run {
-    /// Every chain has caught up and the indexes they owe are committed.
-    is_realtime: bool,
     /// Every chain has caught up with nothing left to process, before the
-    /// deferred indexes and `ready_at` are committed: the gap to
-    /// `is_realtime` is the FinalizingIndexes phase.
+    /// deferred indexes and `ready_at` are committed: the gap to realtime is
+    /// the FinalizingIndexes phase.
     is_caught_up: bool,
     /// Set on a process driving part of a split run, until its supervisor
     /// says every chain of the run has arrived.
@@ -143,10 +143,8 @@ struct Run {
     is_processing: bool,
     /// Asked for while a batch ran, which was built before whatever asked.
     is_processing_requested: bool,
-    /// Set once on a fatal error or a stop: every loop stops at it.
-    stopped: bool,
-    /// Bumped on a reorg and on the realtime transition. A batch or a
-    /// contractRegister run started on an older one drops its result.
+    /// Bumped on a reorg. A batch or a contractRegister run started on an
+    /// older one drops its result: the rollback changed what it read.
     epoch: u64,
     rollback: RollbackState,
     /// Runs ahead of the committed frontier while writes lag.
@@ -252,12 +250,10 @@ impl Indexer {
                 host,
                 config,
                 run: Mutex::new(Run {
-                    is_realtime,
                     is_caught_up: is_realtime,
                     hold_realtime,
                     is_processing: false,
                     is_processing_requested: false,
-                    stopped: false,
                     epoch: 0,
                     rollback: RollbackState::None,
                     processed_frontier: committed_frontier,
@@ -286,7 +282,7 @@ impl Indexer {
     }
 
     fn launch(self: &Arc<Self>, step: impl Future<Output = ()> + Send + 'static) {
-        if !self.run().stopped {
+        if !self.fetcher.is_stopped() {
             self.js_thread.spawn(
                 self.clock.clone(),
                 failing_on_panic(Arc::downgrade(self), Box::pin(step)),
@@ -300,25 +296,6 @@ impl Indexer {
     }
 
     // --- Run state. ---
-
-    pub(crate) fn is_stopped(&self) -> bool {
-        self.run().stopped
-    }
-
-    pub(crate) fn is_realtime(&self) -> bool {
-        self.run().is_realtime
-    }
-
-    /// From when a reorg is detected until its rollback target is resolved.
-    pub(crate) fn is_resolving_reorg(&self) -> bool {
-        matches!(
-            self.run().rollback,
-            RollbackState::ReorgDetected { .. }
-                | RollbackState::FindingReorgDepth
-                | RollbackState::FoundReorgDepth { .. }
-                | RollbackState::Executing
-        )
-    }
 
     /// What the loops are doing now, for a caller waiting on them to settle.
     pub(crate) fn activity(&self) -> RuntimeActivity {
@@ -338,8 +315,7 @@ impl Indexer {
     }
 
     fn is_stale(&self, epoch: u64) -> bool {
-        let run = self.run();
-        run.stopped || run.epoch != epoch
+        self.fetcher.is_stopped() || self.run().epoch != epoch
     }
 
     /// Chains enter the threshold together: the run-wide reading.
@@ -356,11 +332,8 @@ impl Indexer {
     /// reorg threshold, which is as far as one fetches while the
     /// pre-threshold lag holds it.
     pub(crate) fn has_arrived_at_head(&self) -> bool {
-        {
-            let run = self.run();
-            if run.is_caught_up || run.is_realtime {
-                return true;
-            }
+        if self.run().is_caught_up || self.fetcher.is_realtime() {
+            return true;
         }
         !self.chains.is_empty()
             && self.chains.iter().all(|chain| {
@@ -370,8 +343,9 @@ impl Indexer {
 
     /// The FinalizingIndexes phase, unless the run holds this process back.
     fn should_finalize_indexes(&self) -> bool {
+        let is_realtime = self.fetcher.is_realtime();
         let run = self.run();
-        run.is_caught_up && !run.is_realtime && !run.hold_realtime
+        run.is_caught_up && !is_realtime && !run.hold_realtime
     }
 
     fn settle_stalled_on_fetch(&self, run: &mut Run) {
@@ -393,27 +367,22 @@ impl Indexer {
 
     /// Stops every loop without reporting anything.
     pub(crate) fn stop(&self) {
-        {
-            let mut run = self.run();
-            self.settle_stalled_on_fetch(&mut run);
-            run.stopped = true;
-        }
         self.fetcher.stop();
+        self.settle_stalled_on_fetch(&mut self.run());
         self.host.stop();
     }
 
     /// The single fatal path: stops every loop before reporting, and only the
     /// first failure is reported.
     fn fail(&self, message: &str, cause: Option<String>) {
-        {
-            let mut run = self.run();
-            if run.stopped {
-                return;
-            }
-            self.settle_stalled_on_fetch(&mut run);
-            run.stopped = true;
+        if self.fetcher.stop() {
+            self.report_failure(message, cause);
         }
-        self.fetcher.stop();
+    }
+
+    /// Reports a failure the run already stopped on.
+    fn report_failure(&self, message: &str, cause: Option<String>) {
+        self.settle_stalled_on_fetch(&mut self.run());
         self.host.tell(HostRequest::Failed {
             message: message.to_string(),
             cause,
@@ -434,11 +403,6 @@ impl Indexer {
         // Every chain is parked at the head with no batch coming: only a pass
         // through processing notices the hold is gone.
         self.schedule_processing();
-    }
-
-    fn invalidate_inflight(&self) {
-        self.run().epoch += 1;
-        self.fetcher.invalidate_inflight();
     }
 
     // --- Fetch events. ---
@@ -463,7 +427,8 @@ impl Indexer {
                     self.schedule_rollback();
                 }
             }
-            FetchEvent::Failed { message, cause } => self.fail(&message, cause),
+            // Fetching stopped the run already, and reports only its first.
+            FetchEvent::Failed { message, cause } => self.report_failure(&message, cause),
         }
     }
 
@@ -507,7 +472,7 @@ impl Indexer {
                 run.is_processing_requested = true;
                 return;
             }
-            if run.stopped {
+            if self.fetcher.is_stopped() {
                 return;
             }
             self.settle_stalled_on_fetch(&mut run);
@@ -516,7 +481,7 @@ impl Indexer {
         // The first batch always runs: it handles the caught-up exit even
         // with nothing to process.
         let mut has_more_work = true;
-        while has_more_work && !self.is_stopped() && !self.is_resolving_reorg() {
+        while has_more_work && !self.fetcher.is_stopped() && !self.fetcher.is_resolving_reorg() {
             // An event loop turn before every batch, as `main` had from its
             // promise for the built items. Responses that landed join the
             // batch, and the previous batch's write commits, in an I/O
@@ -525,7 +490,7 @@ impl Indexer {
             // behind all of them and the in-memory store held every change
             // meanwhile.
             self.js_thread.event_loop_turn(self.clock.busy()).await;
-            if self.is_stopped() || self.is_resolving_reorg() {
+            if self.fetcher.is_stopped() || self.fetcher.is_resolving_reorg() {
                 break;
             }
             let processed_before = {
@@ -546,9 +511,10 @@ impl Indexer {
         self.report_arrival_at_head();
 
         // A reorg detected mid-batch parks its rollback until the loop idles.
-        if self.is_resolving_reorg() {
+        if self.fetcher.is_resolving_reorg() {
             self.schedule_rollback();
-        } else if !self.is_stopped() && !self.chains.iter().all(Chain::is_fetching_at_head) {
+        } else if !self.fetcher.is_stopped() && !self.chains.iter().all(Chain::is_fetching_at_head)
+        {
             // Only a stall on fetching while some chain still has blocks to
             // bring in: otherwise it idles at the tip.
             let now = self.clock.now_ms();
@@ -560,9 +526,10 @@ impl Indexer {
         // The transitions below advance the chains for the next round;
         // this batch is made and processed against them as they are now.
         let is_in_reorg_threshold_before = self.is_in_reorg_threshold();
-        let (is_realtime_before, epoch, frontier) = {
+        let is_realtime_before = self.fetcher.is_realtime();
+        let (epoch, frontier) = {
             let run = self.run();
-            (run.is_realtime, run.epoch, run.processed_frontier.clone())
+            (run.epoch, run.processed_frontier.clone())
         };
         let batch = batch::make(
             self.chains.iter().map(Chain::before_batch).collect(),
@@ -635,7 +602,7 @@ impl Indexer {
                 .merge_max(&Frontier::from_entries(batch.checkpoints.frontier()));
         }
 
-        if self.is_resolving_reorg() {
+        if self.fetcher.is_resolving_reorg() {
             // Progress applied so the rollback diff is computed against it;
             // the loop exit hands off to the rollback.
             self.apply_batch_progress(&batch);
@@ -680,8 +647,8 @@ impl Indexer {
     /// Catching up switches the active source (sync to live): the waiter
     /// parked during backfill is bound to the old one.
     fn switch_to_realtime_source(&self, is_realtime_before: bool) {
-        if !is_realtime_before && self.is_realtime() {
-            self.invalidate_inflight();
+        if !is_realtime_before && self.fetcher.is_realtime() {
+            self.fetcher.invalidate_inflight();
             self.fetcher.schedule_fetch();
         }
     }
@@ -900,7 +867,7 @@ impl Indexer {
         // rollback rewinds it, and finalizing then would enter realtime
         // before the rolled back blocks are indexed again.
         let caught_up =
-            every_chain_caught_up && self.next_item_is_none() && !self.is_resolving_reorg();
+            every_chain_caught_up && self.next_item_is_none() && !self.fetcher.is_resolving_reorg();
         let mut run = self.run();
         run.is_caught_up = run.is_caught_up || (!run.hold_realtime && caught_up);
     }
@@ -924,7 +891,7 @@ impl Indexer {
     fn mark_caught_up_on_resume(&self) {
         let every_chain_caught_up =
             !self.chains.is_empty() && self.chains.iter().all(Chain::has_caught_up);
-        if every_chain_caught_up && !self.is_realtime() && self.next_item_is_none() {
+        if every_chain_caught_up && !self.fetcher.is_realtime() && self.next_item_is_none() {
             self.run().is_caught_up = true;
         }
     }
@@ -945,8 +912,7 @@ impl Indexer {
                     .log(Level::INFO, "Ready. Fully indexed for queries.", &json!({}));
             }
         }
-        self.run().is_realtime = true;
-        self.fetcher.set_realtime(true);
+        self.fetcher.enter_realtime();
     }
 
     /// What a caught-up chain waits on before its process can finalize.
@@ -1155,7 +1121,7 @@ impl Indexer {
             .map(|block| u32::try_from(*block).unwrap_or(u32::MAX))
             .collect();
         let page = source_manager
-            .get_block_hashes(&requested, self.is_realtime())
+            .get_block_hashes(&requested, self.fetcher.is_realtime())
             .await
             // The lookup's own error is what a user can act on.
             .map_err(|fatal| anyhow::anyhow!("{}", fatal.cause.unwrap_or(fatal.message)))?;
@@ -1327,8 +1293,8 @@ impl Indexer {
                 .fetch_state()
                 .contract_register_backlog
                 .is_empty();
-            if self.is_stopped()
-                || self.is_resolving_reorg()
+            if self.fetcher.is_stopped()
+                || self.fetcher.is_resolving_reorg()
                 || !has_backlog
                 || chain.fetch.is_registering_contracts()
             {

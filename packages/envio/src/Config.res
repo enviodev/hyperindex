@@ -39,7 +39,7 @@ let hyperSync = (url, ~env: IndexerEnv.t) => {
   logFilter: env.hyperSync.logFilter,
 }
 
-// Sources are instantiated lazily in ChainState from this config.
+// Sources are instantiated lazily in `Runtime.makeSources` from this config.
 type evmRpcConfig = {
   url: string,
   sourceFor: Source.sourceFor,
@@ -1010,7 +1010,7 @@ let fromPublic = (publicConfigJson: JSON.t, ~env=IndexerEnv.read()) => {
 
         // Build event definitions from JSON (field selections resolved
         // inline). Handlers and per-chain `where` filters are layered on
-        // later as `onEventRegistration`s in `ChainState.makeInternal`.
+        // later as `onEventRegistration`s by `HandlerRegister`.
         let events = buildContractEvents(
           ~contractName=capitalizedName,
           ~events=contractData["events"],
@@ -1216,12 +1216,7 @@ let fromPublic = (publicConfigJson: JSON.t, ~env=IndexerEnv.read()) => {
     enableRawEvents: publicConfig["rawEvents"]->Option.getOr(false),
     ecosystem,
     maxAddrInPartition,
-    // Caps one contract at a fifth of the chain's concurrency budget, so a
-    // single busy contract can't monopolise the query slots whatever the
-    // partition size.
-    clientFilterAddressThreshold: env.clientFilterAddressThreshold->Option.getOr(
-      maxAddrInPartition * FetchState.maxChainConcurrency() / 5,
-    ),
+    clientFilterAddressThreshold: env.clientFilterAddressThreshold,
     batchSize: publicConfig["fullBatchSize"]->Option.getOr(5000),
     reorgThresholdReadyTolerance: 100,
     lowercaseAddresses,

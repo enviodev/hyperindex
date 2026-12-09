@@ -1,7 +1,6 @@
 //! One chain's processing: where its batches got to, what it has committed,
-//! and what it says when it gets somewhere. The processing half of
-//! `ChainState.res`, ported as it was. Its fetching half is `ChainFetch`,
-//! which owns the facts both read (`ProcessingFacts`).
+//! and what it says when it gets somewhere. Its fetching half is
+//! `ChainFetch`, which owns the facts both read (`ProcessingFacts`).
 
 use std::sync::{Arc, Mutex, MutexGuard};
 

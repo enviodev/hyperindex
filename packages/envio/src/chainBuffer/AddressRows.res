@@ -108,6 +108,46 @@ module Table = {
   let groupByChain = (table: t) => table->rows->group
 }
 
+// The chain's config-declared addresses as storage rows: what a clean run
+// writes into `envio_addresses`. The keys are encoded by the Rust codec, so the
+// bytes a clean run writes are exactly the bytes a resume seeds from.
+let configStorageRows = (
+  chainConfig: Config.chain,
+  ~ecosystem: Ecosystem.name,
+  ~contractMapping: ContractMapping.t,
+): array<row> => {
+  let addresses = []
+  let contractIds = []
+  chainConfig.contracts->Array.forEach(contract => {
+    let contractId = contractMapping->ContractMapping.idOfOrThrow(contract.name)
+    contract.addresses->Array.forEach(address => {
+      addresses->Array.push(address)->ignore
+      contractIds->Array.push(contractId)->ignore
+    })
+  })
+  Core.getAddon().encodeAddresses(
+    ~ecosystem=(ecosystem :> string),
+    ~addresses,
+  )->Array.mapWithIndex((address, idx) => {
+    chainId: chainConfig.id,
+    address,
+    contractId: contractIds->Array.getUnsafe(idx),
+    registrationBlock: configRegistrationBlock,
+  })
+}
+
+// Seeds an in-memory address table with every chain's config-declared
+// addresses, the twin of what `Storage.initialize` writes in one insert.
+let seedConfigAddresses = (
+  table: Table.t,
+  ~chainConfigs: array<Config.chain>,
+  ~ecosystem: Ecosystem.name,
+  ~contractMapping: ContractMapping.t,
+) =>
+  chainConfigs->Array.forEach(chainConfig =>
+    table->Table.insertMany(chainConfig->configStorageRows(~ecosystem, ~contractMapping))
+  )
+
 let render = (rows: array<row>, ~ecosystem: string, ~shouldChecksum: bool) => {
   let (bytes, lengths) = rows->packKeys
   Core.getAddon().renderAddresses(~ecosystem, ~shouldChecksum, ~bytes, ~lengths)
