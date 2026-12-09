@@ -265,7 +265,7 @@ chains:
       - name: __proto__
         address: "0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9"
 `,
-      "The config contains reserved words for contract names: \"__proto__\". They are used for the generated code and must be valid identifiers, containing only alphanumeric characters and underscores.",
+      "The config uses reserved contract names: \"__proto__\". The generated code would read a built-in JavaScript property in place of each one. Rename them in config.yaml.",
     )
   })
 
@@ -1121,7 +1121,7 @@ chains:
   - id: 1
     start_block: 0
 `,
-      "The config contains reserved words for contract names: \"constructor\". They are used for the generated code and must be valid identifiers, containing only alphanumeric characters and underscores.",
+      "The config uses reserved contract names: \"constructor\". The generated code would read a built-in JavaScript property in place of each one. Rename them in config.yaml.",
     ),
     (
       "rejects configs where every chain is skipped",
@@ -1530,6 +1530,25 @@ programs:
             - {name: "transfer!", discriminator: "0x0f"}
 `,
       "Program 'Program': an instruction name must be an identifier: letters, digits and underscores only, not starting with a digit, got 'transfer!'",
+    ),
+    (
+      "rejects a program name that is a reserved word",
+      prefix ++ `
+        - name: constructor
+          program_id: metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s
+          instructions: []
+`,
+      "The config uses reserved program names: \"constructor\". The generated code would read a built-in JavaScript property in place of each one. Rename them in config.yaml.",
+    ),
+    (
+      "rejects an instruction name that is a reserved word",
+      prefix ++ `
+        - name: Program
+          program_id: metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s
+          instructions:
+            - {name: toString, discriminator: "0x0f"}
+`,
+      "Program 'Program': The config uses reserved instruction names: \"toString\". The generated code would read a built-in JavaScript property in place of each one. Rename them in config.yaml.",
     ),
     (
       "rejects `defined`, which has no registry to resolve against",
