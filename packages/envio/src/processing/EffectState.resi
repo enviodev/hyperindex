@@ -45,7 +45,6 @@ let resetForRollback: t => unit
 let startCall: effectStats => Clock.timeRef
 let endCall: (effectStats, ~startTimerRef: Clock.timeRef) => unit
 let recordTimeout: effectStats => unit
-let recordPreloadAbort: effectStats => unit
 let startRetryWait: effectStats => unit
 let endRetryWait: effectStats => unit
 // Counts a failed attempt that is retried. Some(the retried failures that got

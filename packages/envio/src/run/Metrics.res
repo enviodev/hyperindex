@@ -79,7 +79,6 @@ type effectMetrics = {
   retryCount: float,
   timeoutCount: float,
   retryingCount: int,
-  preloadAbortCount: float,
 }
 
 type storageLoadMetrics = {
@@ -242,7 +241,6 @@ let merge = (snapshots: array<t>, ~startTime, ~metricTime, ~elapsedSeconds, ~tar
         retryCount: a.retryCount +. b.retryCount,
         timeoutCount: a.timeoutCount +. b.timeoutCount,
         retryingCount: a.retryingCount + b.retryingCount,
-        preloadAbortCount: a.preloadAbortCount +. b.preloadAbortCount,
         // Every worker of a cross-chain cache starts from the rows it already
         // held: those count once, and each worker's own writes on top. Absent
         // unless some worker persists the cache at all.
@@ -881,13 +879,6 @@ let renderMetrics = (b: builder, metrics: t) => {
     ~kind="gauge",
     ~entries=effects,
     ~value=s => s->ifCalled(s.retryingCount->Int.toFloat),
-  )
-  b->seriesOpt(
-    ~name="envio_effect_preload_abort_total",
-    ~help="Preload attempts of the Effect function that failed and aborted the handler preload runs waiting on them.",
-    ~kind="counter",
-    ~entries=effects,
-    ~value=s => s->ifCalled(s.preloadAbortCount),
   )
   // Only effects that persist their cache get a sample (including a zero for
   // an existing but empty persisted table); a plain effect gets none.

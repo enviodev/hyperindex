@@ -66,7 +66,6 @@ describe("EffectState rollback", () => {
           retryCount: 0.,
           timeoutCount: 0.,
           retryingCount: 0,
-          preloadAbortCount: 0.,
         },
       ],
     ))
@@ -89,7 +88,6 @@ describe("EffectState unregistered cache count", () => {
     retryCount: 0.,
     timeoutCount: 0.,
     retryingCount: 0,
-    preloadAbortCount: 0.,
   }
 
   it("renders a cache-only metric until the effect's table takes over", t => {

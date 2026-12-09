@@ -93,7 +93,6 @@ envio_info{version="${Utils.EnvioPackage.value.version}"} 1
           retryCount: 0.,
           timeoutCount: 0.,
           retryingCount: 0,
-          preloadAbortCount: 0.,
         },
       ],
     }
@@ -300,7 +299,6 @@ envio_info{version="${Utils.EnvioPackage.value.version}"} 1
           retryCount: 4.,
           timeoutCount: 1.,
           retryingCount: 1,
-          preloadAbortCount: 2.,
         },
       ],
       storageLoads: [
@@ -625,10 +623,6 @@ envio_effect_timeout_total{effect="getMetadata",scope="crossChain"} 1
 # TYPE envio_effect_retrying gauge
 envio_effect_retrying{effect="getMetadata",scope="crossChain"} 1
 
-# HELP envio_effect_preload_abort_total Preload attempts of the Effect function that failed and aborted the handler preload runs waiting on them.
-# TYPE envio_effect_preload_abort_total counter
-envio_effect_preload_abort_total{effect="getMetadata",scope="crossChain"} 2
-
 # HELP envio_effect_cache The number of items in the effect cache.
 # TYPE envio_effect_cache gauge
 envio_effect_cache{effect="getMetadata",scope="crossChain"} 128
@@ -715,7 +709,6 @@ describe("Metrics.merge", () => {
     retryCount: 3.,
     timeoutCount: 1.,
     retryingCount: 1,
-    preloadAbortCount: 2.,
   }
 
   // https://github.com/enviodev/hyperindex/issues/1862
@@ -846,7 +839,6 @@ describe("Metrics.merge", () => {
           retryCount: 6.,
           timeoutCount: 2.,
           retryingCount: 2,
-          preloadAbortCount: 4.,
         },
       ],
       storageWrites: [{storage: "Postgres", seconds: 3., count: 7}],

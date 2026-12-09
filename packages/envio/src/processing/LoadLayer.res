@@ -352,7 +352,6 @@ let rec runCall = (
     | Failed(_) if arg.isPreload =>
       // The effect's own error is not kept: the handler's run calls again and
       // reports it if it fails there too.
-      inMemTable.stats->EffectState.recordPreloadAbort
       onError(~inputKey=arg.cacheKey, ~exn=PreloadAbort.error)
       Promise.resolve()
     | Failed({exn, effectRun}) =>

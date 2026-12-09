@@ -46,8 +46,6 @@ type effectStats = {
   mutable timeoutCount: float,
   // Calls waiting for their next attempt now.
   mutable retryingCount: int,
-  // Preload attempts that failed and aborted the handler runs waiting on them.
-  mutable preloadAbortCount: float,
   // When the last failure warning was written, and how many retried failures
   // got no line since: one warning per effect and scope, at most once a minute.
   mutable lastFailureWarningAt: option<float>,
@@ -146,9 +144,6 @@ let endCall = (stats: effectStats, ~startTimerRef) => {
 
 let recordTimeout = (stats: effectStats) => stats.timeoutCount = stats.timeoutCount +. 1.
 
-let recordPreloadAbort = (stats: effectStats) =>
-  stats.preloadAbortCount = stats.preloadAbortCount +. 1.
-
 let startRetryWait = (stats: effectStats) => stats.retryingCount = stats.retryingCount + 1
 
 let endRetryWait = (stats: effectStats) => stats.retryingCount = stats.retryingCount - 1
@@ -207,7 +202,6 @@ let statsToMetrics = (stats: effectStats): Metrics.effectMetrics => {
   retryCount: stats.retryCount,
   timeoutCount: stats.timeoutCount,
   retryingCount: stats.retryingCount,
-  preloadAbortCount: stats.preloadAbortCount,
 }
 
 // Full per-effect metrics for every live table, plus a cache-only entry for
@@ -233,7 +227,6 @@ let toMetrics = (self: t): array<Metrics.effectMetrics> => {
       retryCount: 0.,
       timeoutCount: 0.,
       retryingCount: 0,
-      preloadAbortCount: 0.,
     })
     ->ignore
   })
@@ -268,7 +261,6 @@ let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) 
       retryCount: 0.,
       timeoutCount: 0.,
       retryingCount: 0,
-      preloadAbortCount: 0.,
       lastFailureWarningAt: None,
       failedAttemptsNotLogged: 0,
     }

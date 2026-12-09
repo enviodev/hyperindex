@@ -399,8 +399,8 @@ describe("A read that fails in the preload pass", () => {
           indexer.infoAndAboveLogs()->Array.filter(
             ({msg}) => msg->String.includes(`Effect "${effect}"`),
           ),
-          await metricValues(indexer, "envio_effect_preload_abort_total"),
-        )).toEqual(([{id: "5", value: `${effect}(in-5)`}], [], [], [(Some(effect), "1")]))
+          await metricValues(indexer, "envio_effect_call_total"),
+        )).toEqual(([{id: "5", value: `${effect}(in-5)`}], [], [], [(Some(effect), "2")]))
       },
     )
 
@@ -549,7 +549,6 @@ describe("A read in the handler's run", () => {
         await metricValues(indexer, "envio_effect_timeout_total"),
         await metricValues(indexer, "envio_effect_retry_total"),
         await metricValues(indexer, "envio_effect_retrying"),
-        await metricValues(indexer, "envio_effect_preload_abort_total"),
         await metricValues(indexer, "envio_effect_call_total"),
       )).toEqual((
         [{id: "5", value: "read(in-5)"}],
@@ -562,7 +561,6 @@ describe("A read in the handler's run", () => {
         [(Some("read"), "1")],
         [(Some("read"), "1")],
         [(Some("read"), "0")],
-        [(Some("read"), "1")],
         [(Some("read"), "3")],
       ))
     },
