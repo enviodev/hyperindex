@@ -139,7 +139,7 @@ impl Fetcher {
     pub(crate) fn invalidate_inflight(&self) {
         self.run().epoch += 1;
         for chain in &self.chains {
-            chain.reset_pending_queries();
+            chain.fetch_state().reset_pending_queries();
         }
     }
 
@@ -307,10 +307,9 @@ impl Fetcher {
                             "Started querying",
                             &json!({ "partitions": partitions }),
                         );
-                        // Mark the queries in flight and reserve their size
-                        // against the shared budget; released as each response
-                        // lands.
-                        if let Err(message) = chain.start_fetching_queries(&queries) {
+                        // Marked in flight, the queries hold their size of the
+                        // shared budget until each response lands.
+                        if let Err(message) = chain.fetch_state().start_fetching_queries(&queries) {
                             self.error_exit(message, None);
                             return Vec::new();
                         }

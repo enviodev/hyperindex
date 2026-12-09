@@ -2163,8 +2163,8 @@ impl FetchState {
         // waiting-for-new-block bookkeeping, in-flight accounting, and the
         // id → index lookup the acceptance pass uses.
         //
-        // In-flight means fetched_block === None: a query whose response already
-        // landed has had its reservation released by ChainState even while it
+        // In-flight means fetched_block === None, as in `in_flight_items_est`: a
+        // query whose response already landed holds no reservation even while it
         // lingers in mut_pending_queries behind an unfilled gap, so counting it would
         // understate the budget and hold a concurrency slot it no longer uses.
         let mut in_flight_counts: Vec<i64> = Vec::with_capacity(partitions_count);
@@ -2351,6 +2351,17 @@ impl FetchState {
 
     pub(crate) fn partitions_count(&self) -> usize {
         self.optimized_partitions.count()
+    }
+
+    /// The items the queries still owed a response are estimated to bring:
+    /// their share of the shared buffer budget.
+    pub(crate) fn in_flight_items_est(&self) -> f64 {
+        self.optimized_partitions
+            .entities()
+            .flat_map(|p| &p.mut_pending_queries)
+            .filter(|pq| pq.fetched_block.is_none())
+            .map(|pq| pq.items_est as f64)
+            .sum()
     }
 
     /// Rolls back fetch state to the given valid block.

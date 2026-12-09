@@ -60,10 +60,6 @@ pub(crate) struct FetchCounters {
 
 struct State {
     facts: ProcessingFacts,
-    /// Running sum of in-flight queries' items_est, kept here so the scheduler
-    /// doesn't re-sum pending queries on every tick. Incremented when queries
-    /// are dispatched, decremented as their responses land.
-    pending_budget: f64,
     /// While a contractRegister run is in flight, the backlog blocks responses
     /// have brought registering events for since it started: those go back to
     /// the backlog even if the run covered them, since it didn't read the new
@@ -117,7 +113,6 @@ impl ChainFetch {
             source_manager,
             state: Mutex::new(State {
                 facts,
-                pending_budget: 0.,
                 contract_register_run: None,
                 counters: FetchCounters::default(),
             }),
@@ -144,8 +139,9 @@ impl ChainFetch {
         self.state().counters
     }
 
+    /// The buffer budget this chain's in-flight queries hold.
     pub(crate) fn pending_budget(&self) -> f64 {
-        self.state().pending_budget
+        self.fetch_state().in_flight_items_est()
     }
 
     pub(crate) fn known_height(&self) -> i64 {
@@ -163,25 +159,6 @@ impl ChainFetch {
         counters.block_range_fetch_count += 1.;
         counters.block_range_fetched_events += num_events as f64;
         counters.block_range_fetched_blocks += block_range_size as f64;
-    }
-
-    /// Mark queries as in flight and reserve their estimated size against the
-    /// shared buffer budget in one step, so the counter stays in sync with the
-    /// pending queries it tracks.
-    pub(crate) fn start_fetching_queries(&self, queries: &[Query]) -> Result<(), String> {
-        self.fetch_state().start_fetching_queries(queries)?;
-        self.state().pending_budget += queries
-            .iter()
-            .map(|query| query.items_est as f64)
-            .sum::<f64>();
-        Ok(())
-    }
-
-    /// Drop every in-flight query and release their reservations together,
-    /// keeping the pending budget coupled to the pending queries it tracks.
-    pub(crate) fn reset_pending_queries(&self) {
-        self.fetch_state().reset_pending_queries();
-        self.state().pending_budget = 0.;
     }
 
     /// The last block this chain can fetch right now: the lagged head, or the
@@ -315,11 +292,9 @@ impl ChainFetch {
         max_target_block: Option<i64>,
         effective_density: Option<f64>,
     ) -> NextQuery {
-        let (facts, pending_budget) = {
-            let state = self.state();
-            (state.facts, state.pending_budget)
-        };
+        let facts = self.facts();
         let fetch_state = self.fetch_state();
+        let pending_budget = fetch_state.in_flight_items_est();
         let chain_target_block =
             Self::target_block(&fetch_state, effective_density, chain_target_items);
         let chain_target_block = match max_target_block {
@@ -426,11 +401,6 @@ impl ChainFetch {
             fetch_state.update_known_height(known_height);
             fetch_state.known_height > previous_known_height
         };
-        // The query is no longer in flight, so release its reservation.
-        {
-            let mut state = self.state();
-            state.pending_budget = 0f64.max(state.pending_budget - query.items_est as f64);
-        }
         if knows_newer_head {
             self.enter_head_fetching_near_head();
         }
