@@ -85,6 +85,7 @@ jobs:
         working-directory: ./pkg
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          NPM_TAG: ${{ needs.prepare.outputs.npm_tag }}
         run: |
           if [ ! -f envio.node ]; then
             echo "ERROR: envio.node not found in platform package"
@@ -97,7 +98,11 @@ jobs:
             fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
           "
           echo "Publishing $(node -p "require('./package.json').name")@${VERSION}"
-          npm publish --access public --tag latest
+          # A dev build (e.g. a resolvers release) must never become the
+          # platform packages' `latest`: it takes the envio package's tag.
+          # Mainline versions keep publishing the platform packages as latest.
+          if [ "$NPM_TAG" = "dev" ]; then PLATFORM_TAG=dev; else PLATFORM_TAG=latest; fi
+          npm publish --access public --tag "$PLATFORM_TAG"
 
   # Publish the base envio package to npm
   publish-envio-package:
