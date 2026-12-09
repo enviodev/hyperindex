@@ -59,7 +59,6 @@ let makeChainState = (
       addressRows: AddressRows.emptySeedRows(),
       sourceBlockNumber,
     },
-    ~reorgCheckpoints=[],
     ~config,
     ~contractMapping=TestConfig.default.contractMapping,
     ~registrationsByChainId,

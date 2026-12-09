@@ -67,9 +67,6 @@ type chain = {
   numEventsProcessed: float,
   // Milliseconds since the epoch.
   readyAt: option<float>,
-  // The checkpoints still inside the reorg window, ascending.
-  reorgCheckpointIds: array<Internal.checkpointId>,
-  reorgCheckpointBlockNumbers: array<int>,
 }
 
 type chainCheckpoint = {chainId: ChainId.t, checkpointId: Internal.checkpointId}
@@ -84,6 +81,8 @@ type config = {
   sharesCheckpointsAcrossChains: bool,
   shouldRollbackOnReorg: bool,
   committedFrontier: array<chainCheckpoint>,
+  // Every chain's, ascending by id.
+  reorgCheckpoints: array<Internal.reorgCheckpoint>,
 }
 
 // The chain's params, and its stored addresses packed into one buffer for

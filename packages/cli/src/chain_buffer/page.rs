@@ -44,6 +44,34 @@ impl PageData {
         }
     }
 
+    /// A page of observed blocks. One block at a time, so two observations of
+    /// one block with two hashes read as the page's own conflict.
+    pub(crate) fn of_observed_blocks(
+        ecosystem: Ecosystem,
+        blocks: &[ObservedBlock],
+    ) -> napi::Result<Self> {
+        let mut data = PageData::new(ecosystem);
+        for block in blocks {
+            let number = u64::try_from(block.block_number)
+                .map_err(|_| napi::Error::from_reason("block number can't be negative"))?;
+            let hash = block
+                .block_hash
+                .as_deref()
+                .map(|hash| ecosystem.parse_hash(hash))
+                .transpose()
+                .map_err(to_napi)?;
+            let timestamp = block
+                .block_timestamp
+                .map(u64::try_from)
+                .transpose()
+                .map_err(|_| napi::Error::from_reason("block timestamp can't be negative"))?;
+            let mut builder = data.blocks.builder();
+            ecosystem.push_observed_block(&mut builder, number, hash.as_deref(), timestamp);
+            data.add_blocks(builder.finish());
+        }
+        Ok(data)
+    }
+
     pub(crate) fn add_events(&mut self, chunk: Chunk) {
         self.events.merge(chunk);
     }
@@ -175,7 +203,7 @@ impl Page {
         Ok(Page::from_data(PageData::new(ecosystem)))
     }
 
-    /// A page of blocks JS observed (RPC heads, stored reorg checkpoints) and
+    /// A page of blocks JS observed (RPC heads) and
     /// of events built in JS (simulate and mock sources).
     #[napi(factory)]
     pub fn from_js(
@@ -184,27 +212,7 @@ impl Page {
         decoded_events: Option<Vec<DecodedEventInput>>,
     ) -> napi::Result<Self> {
         let ecosystem = Ecosystem::parse(&ecosystem).map_err(to_napi)?;
-        let mut data = PageData::new(ecosystem);
-        // One block at a time, so two observations of one block with two
-        // hashes read as the response's own conflict.
-        for block in &blocks {
-            let number = u64::try_from(block.block_number)
-                .map_err(|_| napi::Error::from_reason("block number can't be negative"))?;
-            let hash = block
-                .block_hash
-                .as_deref()
-                .map(|hash| ecosystem.parse_hash(hash))
-                .transpose()
-                .map_err(to_napi)?;
-            let timestamp = block
-                .block_timestamp
-                .map(u64::try_from)
-                .transpose()
-                .map_err(|_| napi::Error::from_reason("block timestamp can't be negative"))?;
-            let mut builder = data.blocks.builder();
-            ecosystem.push_observed_block(&mut builder, number, hash.as_deref(), timestamp);
-            data.add_blocks(builder.finish());
-        }
+        let mut data = PageData::of_observed_blocks(ecosystem, &blocks)?;
         for input in decoded_events.unwrap_or_default() {
             data.decoded
                 .insert(DecodedEvent::from_input(input).map_err(to_napi)?);

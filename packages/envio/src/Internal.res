@@ -901,13 +901,11 @@ let loadedFromDbCheckpointId: checkpointId = 0n
 // Committed checkpoint before any batch is written.
 let initialCheckpointId: checkpointId = 0n
 
+// A stored checkpoint still inside its chain's reorg window, with the hash of
+// its block.
 type reorgCheckpoint = {
-  @as("id")
-  checkpointId: bigint,
-  @as("chain_id")
+  checkpointId: checkpointId,
   chainId: ChainId.t,
-  @as("block_number")
   blockNumber: int,
-  @as("block_hash")
   blockHash: string,
 }

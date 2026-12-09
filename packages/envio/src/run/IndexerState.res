@@ -134,6 +134,7 @@ let make = (
   ~inMemoryObjectsTarget=config.env.inMemoryObjectsTarget->Int.toFloat,
   ~holdRealtime=false,
   ~committedFrontier=Frontier.empty(),
+  ~reorgCheckpoints=[],
   ~storedEffectCaches=Dict.make(),
   ~isDevelopmentMode=false,
   ~shouldUseTui=false,
@@ -179,6 +180,7 @@ let make = (
       committedFrontier: committedFrontier
       ->Frontier.entries
       ->Array.map(((chainId, checkpointId)): Runtime.chainCheckpoint => {chainId, checkpointId}),
+      reorgCheckpoints,
     },
     ~chains=runtimeChains,
     ~chainBuffers=chains->Array.map(cs => cs.chainBuffer),
@@ -257,7 +259,6 @@ let makeFromDbState = (
       let chainConfig = config.chainMap->ChainMap.get(chainId)
       chainConfig->ChainState.makeFromDbState(
         ~resumedChainState,
-        ~reorgCheckpoints=initialState.reorgCheckpoints,
         ~config,
         ~contractMapping=initialState.contractMapping,
         ~registrationsByChainId,
@@ -275,6 +276,7 @@ let makeFromDbState = (
     ~inMemoryObjectsTarget?,
     ~holdRealtime,
     ~committedFrontier=initialState.checkpointFrontier,
+    ~reorgCheckpoints=initialState.reorgCheckpoints,
     ~storedEffectCaches=initialState.cache,
     ~isDevelopmentMode,
     ~shouldUseTui,

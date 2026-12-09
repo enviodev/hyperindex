@@ -32,7 +32,7 @@ use decoded::DecodedEvents;
 use deliver::{BuiltItems, Columns};
 use matching::transactions::{OnTransactionRegistrationInput, TransactionMatcher};
 use merge::HashMismatch;
-use page::Page;
+use page::{ObservedBlock, Page, PageData};
 use schedule::{BlockHandlerInput, Schedule};
 use selection::evm as evm_selection;
 use selection::fuel as fuel_selection;
@@ -647,6 +647,17 @@ impl ChainBuffer {
                 .map(u64_to_js)
                 .collect(),
         }
+    }
+
+    /// Holds the block hashes scanned before a restart, so reorg detection
+    /// resumes against them.
+    pub(crate) fn seed_block_hashes(&self, blocks: &[ObservedBlock]) -> napi::Result<()> {
+        if blocks.is_empty() {
+            return Ok(());
+        }
+        let data = PageData::of_observed_blocks(self.shared.ecosystem, blocks)?;
+        merge::merge_page(&self.shared, &mut self.tables(), data, block(0), false);
+        Ok(())
     }
 
     /// Removes transactions and everything inside them in blocks

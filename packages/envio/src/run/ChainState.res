@@ -101,7 +101,6 @@ let makeInternal = (
   ~logger: Logger.t,
   ~timestampCaughtUpToHeadOrEndblock: option<Date.t>,
   ~numEventsProcessed,
-  ~reorgCheckpoints: array<Internal.reorgCheckpoint>,
   ~maxReorgDepth,
   ~knownHeight=0,
   ~isResumed=false,
@@ -152,9 +151,6 @@ let makeInternal = (
     ~isResumed,
   )
 
-  let chainReorgCheckpoints =
-    reorgCheckpoints->Array.filter(reorgCheckpoint => reorgCheckpoint.chainId === chainConfig.id)
-
   // Before the sources, which take their compiled registrations from it.
   let chainBuffer = ChainBuffer.makeForChain(
     ~ecosystem=config.ecosystem.name,
@@ -175,21 +171,6 @@ let makeInternal = (
     ~logger,
     ~maxAddressesPerRequest=config.maxAddrInPartition,
   )
-
-  // Seed the stored reorg checkpoints (hash-only rows) so detection resumes
-  // against the hashes scanned before the restart.
-  if chainReorgCheckpoints->Utils.Array.notEmpty {
-    let seedPage = BufferPage.fromBlocks(
-      chainReorgCheckpoints->Array.map((cp): BufferPage.observedBlock => {
-        blockNumber: cp.blockNumber,
-        blockHash: cp.blockHash,
-      }),
-      ~ecosystem=config.ecosystem.name,
-    )
-    chainBuffer
-    ->ChainBuffer.mergePage(seedPage, ~reorgThreshold=0, ~reportOnly=false)
-    ->ignore
-  }
 
   // The registrations Rust names by index, for a JavaScript source reading a
   // query's selection.
@@ -243,8 +224,6 @@ let makeInternal = (
     committedProgressBlockTime,
     numEventsProcessed,
     readyAt: timestampCaughtUpToHeadOrEndblock->Option.map(Date.getTime),
-    reorgCheckpointIds: chainReorgCheckpoints->Array.map(cp => cp.checkpointId),
-    reorgCheckpointBlockNumbers: chainReorgCheckpoints->Array.map(cp => cp.blockNumber),
   }
   (chainState, runtimeChain)
 }
@@ -255,7 +234,6 @@ let makeInternal = (
 let makeFromDbState = (
   chainConfig: Config.chain,
   ~resumedChainState: Persistence.initialChainState,
-  ~reorgCheckpoints,
   ~config,
   ~contractMapping,
   ~registrationsByChainId,
@@ -273,7 +251,6 @@ let makeFromDbState = (
     ~endBlock=resumedChainState.endBlock,
     ~config,
     ~registrationsByChainId,
-    ~reorgCheckpoints,
     ~maxReorgDepth=resumedChainState.maxReorgDepth,
     ~firstEventBlock=resumedChainState.firstEventBlockNumber,
     ~storedProgressBlockNumber=resumedChainState.progressBlockNumber,

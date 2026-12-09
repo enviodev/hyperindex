@@ -13,6 +13,7 @@ use super::checkpoints::{CheckpointSequence, SafeCheckpointTracking};
 use super::host::{frontier_from_js, ChainCheckpoint, ChainHistory, Host, HostAnswer, HostRequest};
 use super::indexer::{Indexer, IndexerParts, RunConfig};
 use crate::address_store::AddressStore;
+use crate::chain_buffer::page::ObservedBlock;
 use crate::chain_buffer::ChainBuffer;
 use crate::clock::ClockHandle;
 use crate::fetching::chain::ChainFetch;
@@ -35,9 +36,16 @@ pub struct RuntimeChain {
     pub num_events_processed: f64,
     /// Milliseconds since the epoch.
     pub ready_at: Option<f64>,
-    /// The checkpoints still inside the reorg window, ascending.
-    pub reorg_checkpoint_ids: Vec<BigInt>,
-    pub reorg_checkpoint_block_numbers: Vec<i64>,
+}
+
+/// A stored checkpoint still inside its chain's reorg window, with the hash
+/// of its block.
+#[napi(object, object_to_js = false)]
+pub struct StoredReorgCheckpoint {
+    pub checkpoint_id: BigInt,
+    pub chain_id: i64,
+    pub block_number: i64,
+    pub block_hash: String,
 }
 
 #[napi(object, object_to_js = false)]
@@ -54,6 +62,8 @@ pub struct RuntimeConfig {
     pub should_rollback_on_reorg: bool,
     /// Where each chain's committed checkpoints stand.
     pub committed_frontier: Vec<ChainCheckpoint>,
+    /// Every chain's, ascending by id.
+    pub reorg_checkpoints: Vec<StoredReorgCheckpoint>,
 }
 
 #[napi(object, object_from_js = false)]
@@ -169,6 +179,11 @@ impl Runtime {
             .zip(source_managers)
         {
             let chain_logger = logger.bind(chain.bound_fields_json);
+            let reorg_checkpoints: Vec<&StoredReorgCheckpoint> = config
+                .reorg_checkpoints
+                .iter()
+                .filter(|checkpoint| checkpoint.chain_id == chain.fetch.chain_id)
+                .collect();
             let mut notices = Vec::new();
             let (fetch_config, facts, fetch_state) = make_chain_parts(
                 chain.fetch,
@@ -184,13 +199,25 @@ impl Runtime {
             let safe_checkpoint_tracking = SafeCheckpointTracking::new(
                 fetch_config.max_reorg_depth,
                 fetch_config.should_rollback_on_reorg,
-                chain
-                    .reorg_checkpoint_ids
+                reorg_checkpoints
                     .iter()
-                    .map(checkpoint_id_from_js)
+                    .map(|checkpoint| checkpoint_id_from_js(&checkpoint.checkpoint_id))
                     .collect::<napi::Result<_>>()?,
-                chain.reorg_checkpoint_block_numbers,
+                reorg_checkpoints
+                    .iter()
+                    .map(|checkpoint| checkpoint.block_number)
+                    .collect(),
             );
+            chain_buffer.seed_block_hashes(
+                &reorg_checkpoints
+                    .iter()
+                    .map(|checkpoint| ObservedBlock {
+                        block_number: checkpoint.block_number,
+                        block_hash: Some(checkpoint.block_hash.clone()),
+                        block_timestamp: None,
+                    })
+                    .collect::<Vec<_>>(),
+            )?;
             let fetch = Arc::new(ChainFetch::new(
                 fetch_config,
                 chain_logger,
