@@ -844,7 +844,7 @@ let renderMetrics = (b: builder, metrics: t) => {
   )
   b->seriesOpt(
     ~name="envio_effect_call_total",
-    ~help="Cumulative number of times the Effect function was run, retries included.",
+    ~help="Cumulative number of runs of the Effect function that finished, retries included.",
     ~kind="counter",
     ~entries=effects,
     ~value=s => s->ifCalled(s.callCount),

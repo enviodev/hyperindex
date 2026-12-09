@@ -600,7 +600,7 @@ envio_effect_call_seconds{effect="getMetadata",scope="crossChain"} 8.4
 # TYPE envio_effect_call_seconds_total counter
 envio_effect_call_seconds_total{effect="getMetadata",scope="crossChain"} 20.9
 
-# HELP envio_effect_call_total Cumulative number of times the Effect function was run, retries included.
+# HELP envio_effect_call_total Cumulative number of runs of the Effect function that finished, retries included.
 # TYPE envio_effect_call_total counter
 envio_effect_call_total{effect="getMetadata",scope="crossChain"} 300
 
