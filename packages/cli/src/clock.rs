@@ -72,7 +72,10 @@ fn spawn_on_runtime(task: Task) {
 }
 
 /// Real time, for production. Monotonic, like the ReScript `Clock.real`: every
-/// reading is only compared with another.
+/// reading is only compared with another. JavaScript reads this timeline as
+/// `performance.now()` plus a gap it measures once against [`Clock::now_ms`],
+/// which holds only while both read one counter: keep it on [`Instant`], which
+/// reads the counter libuv's `uv_hrtime` does.
 pub(crate) struct SystemClock {
     random_state: Mutex<u32>,
 }
