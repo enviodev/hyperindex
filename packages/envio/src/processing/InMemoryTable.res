@@ -187,6 +187,22 @@ module Entity = {
     let entityKey = inMemTable.entityIdToKey(change->Change.getEntityId)
     switch inMemTable.latestEntityChangeById->Utils.Map.get(entityKey) {
     | Some(prev) =>
+      // The table keeps one latest change per entity, which is only the
+      // entity's current state while a chain's blocks reach it in order. A
+      // handler run out of order would leave an older state as the latest.
+      if (
+        prev->Change.getChainId === change->Change.getChainId &&
+          prev->Change.getBlockNumber > change->Change.getBlockNumber
+      ) {
+        JsError.throwWithMessage(
+          `Internal error: entity ${entityKey} changed at block ${change
+            ->Change.getBlockNumber
+            ->Int.toString} after a change at block ${prev
+            ->Change.getBlockNumber
+            ->Int.toString} of the same chain.`,
+        )
+      }
+
       // A block's handlers run together, so a change of another block is an
       // earlier one, kept for the history its block writes.
       if !(prev->Change.isWritten(~writtenBlocks)) && !(prev->Change.isSameBlock(change)) {

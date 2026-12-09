@@ -153,7 +153,7 @@ let runOneWrite = async (state: HostState.t) => {
     // Entity changes of later blocks stay queued for the next write.
     let upToBlocks = WrittenBlocks.mergeMax(
       state->HostState.writtenBlocks,
-      checkpoints.writtenBlocks,
+      checkpoints->WriteCheckpoints.writtenBlocks,
     )
     let updatedEntities = []
     state->HostState.eachEntityTable((~entityConfig, ~scope, ~table) => {
@@ -197,7 +197,7 @@ let runOneWrite = async (state: HostState.t) => {
     // A COMMIT cut off on its way may have landed. The next attempt looks for
     // the batch first and writes it only if it is not there: written twice, it
     // would store its history and checkpoints twice.
-    let moved = state->movedFrontier(~writtenFrontier=checkpoints.frontier)
+    let moved = state->movedFrontier(~writtenFrontier=checkpoints->WriteCheckpoints.frontier)
     let mayHaveLanded = ref(false)
     let (isCommitted, ()) = await Promise.all2((
       state->writeUntilCommitted(~operation="batch write", async () =>
@@ -242,13 +242,8 @@ let runOneWrite = async (state: HostState.t) => {
 
     if isCommitted {
       state->HostState.markCommitted(~checkpoints)
-      state
-      ->HostState.runtime
-      ->Runtime.recordWrittenCheckpoints({
-        ids: checkpoints.ids->Array.slice(~start=checkpoints.diffCount),
-        chainIds: checkpoints.chainIds->Array.slice(~start=checkpoints.diffCount),
-        blockNumbers: checkpoints.blockNumbers->Array.slice(~start=checkpoints.diffCount),
-      })
+      let {ids, chainIds, blockNumbers} = checkpoints->WriteCheckpoints.batch
+      state->HostState.runtime->Runtime.recordWrittenCheckpoints({ids, chainIds, blockNumbers})
 
       switch rollback {
       | Some({progressedChains}) if RollbackCommit.callbacks->Utils.Array.notEmpty =>

@@ -597,7 +597,7 @@ let make = (
     ~onWrite,
   ) => {
     let (frontierChainIds, frontierCheckpointIds) = {
-      let frontier = checkpoints.frontier
+      let frontier = checkpoints->WriteCheckpoints.frontier
       let chainIds = frontier->Frontier.chainIds
       (chainIds, chainIds->Array.map(chainId => frontier->Frontier.get(chainId)))
     }
@@ -633,14 +633,7 @@ let make = (
             addresses: rolledBackAddresses->Array.map(key => key.address),
             contractIds: rolledBackAddresses->Array.map(key => key.contractId),
           },
-          diffCheckpoints: Array.fromInitializer(~length=checkpoints.diffCount, index => {
-            let diff: StorageClient.diffCheckpoint = {
-              chainId: checkpoints.chainIds->Array.getUnsafe(index),
-              checkpointId: checkpoints.ids->Array.getUnsafe(index),
-              blockNumber: checkpoints.blockNumbers->Array.getUnsafe(index),
-            }
-            diff
-          }),
+          diffCheckpoints: checkpoints->WriteCheckpoints.diff,
         })
       ),
       progress: batch.progressedChainsById->Utils.Dict.mapValuesToArray(chainAfterBatch =>
@@ -705,14 +698,14 @@ let make = (
       // decides chain by chain.
       // The rollback diff's checkpoints go with the rollback.
       checkpoints: {
-        let batchCheckpoints = column => column->Array.slice(~start=checkpoints.diffCount)
-        let chainIds = checkpoints.chainIds->batchCheckpoints
+        let {ids, chainIds, blockNumbers, blockHashes, eventsProcessed} =
+          checkpoints->WriteCheckpoints.batch
         {
-          ids: checkpoints.ids->batchCheckpoints,
+          ids,
           chainIds,
-          blockNumbers: checkpoints.blockNumbers->batchCheckpoints,
-          blockHashes: checkpoints.blockHashes->batchCheckpoints,
-          eventsProcessed: checkpoints.eventsProcessed->batchCheckpoints,
+          blockNumbers,
+          blockHashes,
+          eventsProcessed,
           keepsHistory: chainIds->Array.map(chainId =>
             batch.history->HistoryPolicy.forChain(chainId)
           ),

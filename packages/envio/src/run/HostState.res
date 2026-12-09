@@ -926,8 +926,14 @@ let takeRollback = (state: t): option<Persistence.rollback> => {
 // row the database already has is a no-op. Rows staged while the write was in
 // flight belong to later blocks, so this can't drop one unwritten.
 let markCommitted = (state: t, ~checkpoints: WriteCheckpoints.t) => {
-  state.committedFrontier = Frontier.mergeMax(state.committedFrontier, checkpoints.frontier)
-  state.writtenBlocks = WrittenBlocks.mergeMax(state.writtenBlocks, checkpoints.writtenBlocks)
+  state.committedFrontier = Frontier.mergeMax(
+    state.committedFrontier,
+    checkpoints->WriteCheckpoints.frontier,
+  )
+  state.writtenBlocks = WrittenBlocks.mergeMax(
+    state.writtenBlocks,
+    checkpoints->WriteCheckpoints.writtenBlocks,
+  )
 }
 
 // Reset the in-memory tables and arm the rollback diff that the next write
