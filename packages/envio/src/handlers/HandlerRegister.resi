@@ -5,8 +5,6 @@ type chainRegistrations = {
 }
 type registrationsByChainId = dict<chainRegistrations>
 
-let validateOnEventRegistrations: (~chainId: ChainId.t, array<Internal.onEventRegistration>) => unit
-
 let startRegistration: (~config: Config.t, ~logger: Logger.t) => unit
 
 type registration

@@ -295,7 +295,6 @@ let makeChainFromDbState = (
       onBlockRegistrations: [],
       onTransactionRegistrations: [],
     })
-  HandlerRegister.validateOnEventRegistrations(~chainId=chainConfig.id, onEventRegistrations)
   // A block handler without `_gte` counts its interval from the chain's start
   // block. Spelled out here because a source matching blocks to handlers needs
   // the origin, and the chain's start block is only resolved by now.
