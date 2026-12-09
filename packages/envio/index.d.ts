@@ -224,7 +224,7 @@ export type RetryBackoff = {
   /** What each wait is multiplied by. At least 1: use 1 for a fixed wait, 2 to
    * double it after every failure. */
   readonly factor: number;
-  /** The longest wait. */
+  /** The longest wait, at most 1 day. */
   readonly max: Duration;
 };
 

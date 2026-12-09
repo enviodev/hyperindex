@@ -8,8 +8,10 @@ let readGiveUpAfter = "neverSoUnhandledErrorsBlockIndexing"
 
 let policyExample = `retry: { backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } }, giveUpAfter: "${readGiveUpAfter}" }`
 
-// setTimeout fires at once for a longer wait.
-let maxDurationMs = 2147483647.
+// The longest duration each option takes, and how a user reads it.
+// setTimeout fires at once for a wait above 2147483647 ms.
+let longestTimeout = (2147483647., "2147483647 ms, about 24 days")
+let longestBackoff = (86400000., "1 day")
 
 let units = [
   ("days", 86400000.),
@@ -39,7 +41,8 @@ let field = (raw: dict<unknown>, key) =>
   | _ => None
   }
 
-let durationMsOrThrow = (~name, ~path, value: unknown) => {
+let durationMsOrThrow = (~name, ~path, ~longest, value: unknown) => {
+  let (longestMs, longestText) = longest
   if !(value->isObject) {
     fail(
       ~name,
@@ -73,10 +76,10 @@ let durationMsOrThrow = (~name, ~path, value: unknown) => {
   if ms <= 0. {
     fail(~name, `"${path}" adds up to 0 ms. It must be longer than that.`)
   }
-  if ms > maxDurationMs {
+  if ms > longestMs {
     fail(
       ~name,
-      `"${path}" adds up to ${ms->Float.toString} ms. The longest supported is 2147483647 ms, about 24 days.`,
+      `"${path}" adds up to ${ms->Float.toString} ms. The longest supported is ${longestText}.`,
     )
   }
   ms->Float.toInt
@@ -117,7 +120,8 @@ let retryOrThrow = (raw, ~name, ~mode) => {
   }
   let durationOf = key =>
     switch backoff->field(key) {
-    | Some(value) => durationMsOrThrow(~name, ~path=`retry.backoff.${key}`, value)
+    | Some(value) =>
+      durationMsOrThrow(~name, ~path=`retry.backoff.${key}`, ~longest=longestBackoff, value)
     | None =>
       fail(
         ~name,
@@ -179,7 +183,7 @@ let parseOrThrow = (~name, raw: dict<unknown>): Internal.effectMode =>
       )
     }
     ReadWithSpeculativeInput({
-      timeoutMs: durationMsOrThrow(~name, ~path="timeout", timeout),
+      timeoutMs: durationMsOrThrow(~name, ~path="timeout", ~longest=longestTimeout, timeout),
       backoff,
     })
   | Some(mode) => fail(~name, `unknown mode ${mode->toText}. Use mode: "${readMode}".`)

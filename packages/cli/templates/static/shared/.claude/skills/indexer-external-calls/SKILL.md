@@ -59,7 +59,7 @@ In the preload pass a call makes one attempt. If it fails, Envio ends that handl
 In the handler's real run a failed attempt (a throw, a rejection, or `timeout` passing) is retried with `retry.backoff` until an attempt returns, and indexing waits for it. A function that keeps throwing blocks indexing, with a warning at most once a minute naming the effect, the input and the error.
 
 - `timeout` limits one attempt. A timed-out attempt's later result is ignored.
-- `retry.backoff`: after the n-th failure the wait is `min(initial × factor^(n−1), max)`. Every attempt takes a `rateLimit` slot.
+- `retry.backoff`: after the n-th failure the wait is `min(initial × factor^(n−1), max)`, and `max` is at most 1 day. Every attempt takes a `rateLimit` slot.
 - Durations: `{ milliseconds, seconds, minutes, hours, days }`, at least one unit; several add up (`{ minutes: 1, seconds: 30 }` is 90 seconds).
 - `context.cache` starts from the effect's `cache` on every attempt.
 - `createTestIndexer` ignores `retry`: a failure in the handler's run rejects `process()` with the function's error.

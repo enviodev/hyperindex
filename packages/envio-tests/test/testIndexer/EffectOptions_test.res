@@ -56,9 +56,12 @@ describe("createEffect", () => {
         createEffect({ ...read, retry: { ...read.retry, backoff: { ...read.retry.backoff, max: { minutes: 1, seconds: 30 } } } }, fn)
       ),
       // https://github.com/enviodev/hyperindex/pull/1928#discussion_r4855153791
+      backoffOfADay: message(() =>
+        createEffect({ ...read, retry: { ...read.retry, backoff: { ...read.retry.backoff, max: { days: 1 } } } }, fn)
+      ),
       returnsNothing: message(() => createEffect({ ...read, input: undefined, output: undefined }, async () => undefined)),
       legacy: message(() => createEffect({ name: "legacy", input: S.string, output: S.string, rateLimit: false }, fn)),
-    }).toEqual({ severalUnits: "defined", returnsNothing: "defined", legacy: "defined" });
+    }).toEqual({ severalUnits: "defined", backoffOfADay: "defined", returnsNothing: "defined", legacy: "defined" });
   });
 
   it("explains every option it refuses", (t) => {
@@ -100,9 +103,10 @@ describe("createEffect", () => {
       negativeUnit: message(() => createEffect({ ...read, timeout: { seconds: -5 } }, fn)),
       zeroTimeout: message(() => createEffect({ ...read, timeout: { seconds: 0 } }, fn)),
       subMillisecondTimeout: message(() => createEffect({ ...read, timeout: { milliseconds: 0.4 } }, fn)),
-      tooLong: message(() =>
-        createEffect({ ...read, retry: { ...read.retry, backoff: { ...read.retry.backoff, max: { days: 30 } } } }, fn)
+      backoffOverADay: message(() =>
+        createEffect({ ...read, retry: { ...read.retry, backoff: { ...read.retry.backoff, max: { days: 1, seconds: 1 } } } }, fn)
       ),
+      timeoutTooLong: message(() => createEffect({ ...read, timeout: { days: 30 } }, fn)),
       lowFactor: message(() =>
         createEffect({ ...read, retry: { ...read.retry, backoff: { ...read.retry.backoff, factor: 0.5 } } }, fn)
       ),
@@ -140,8 +144,9 @@ describe("createEffect", () => {
       negativeUnit: 'Effect "getSymbol": "timeout.seconds" must be a number of at least 0. Received: -5',
       zeroTimeout: 'Effect "getSymbol": "timeout" adds up to 0 ms. It must be longer than that.',
       subMillisecondTimeout: 'Effect "getSymbol": "timeout" adds up to 0 ms. It must be longer than that.',
-      tooLong:
-        'Effect "getSymbol": "retry.backoff.max" adds up to 2592000000 ms. The longest supported is 2147483647 ms, about 24 days.',
+      backoffOverADay: 'Effect "getSymbol": "retry.backoff.max" adds up to 86401000 ms. The longest supported is 1 day.',
+      timeoutTooLong:
+        'Effect "getSymbol": "timeout" adds up to 2592000000 ms. The longest supported is 2147483647 ms, about 24 days.',
       lowFactor:
         'Effect "getSymbol": "retry.backoff.factor" must be a number of at least 1. Use 1 for a fixed wait, 2 to double it after every failure. Received: 0.5',
       maxBelowInitial:
