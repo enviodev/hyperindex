@@ -85,15 +85,7 @@ type config = {
   committedFrontier: array<chainCheckpoint>,
 }
 
-@send external maxChainConcurrencyNative: Core.runtimeCtor => int = "maxChainConcurrency"
-
-// Most parallel in-flight queries a single chain may have at once, across all
-// its partitions.
-let maxChainConcurrency = () => Core.getAddon().runtime->maxChainConcurrencyNative
-
 // The registered-address count past which a contract is filtered client-side.
-// By default a fifth of the chain's concurrency budget, so a single busy
-// contract can't monopolise the query slots whatever the partition size.
 //
 // Fuel and SVM route through the address store like EVM does, so the
 // client-side path works for them - but their address counts are nowhere near
@@ -102,12 +94,7 @@ let maxChainConcurrency = () => Core.getAddon().runtime->maxChainConcurrencyNati
 // needs it.
 let clientFilterAddressThreshold = (config: Config.t) =>
   switch config.ecosystem.name {
-  | Evm =>
-    Some(
-      config.clientFilterAddressThreshold->Option.getOr(
-        config.maxAddrInPartition * maxChainConcurrency() / 5,
-      ),
-    )
+  | Evm => Some(config.clientFilterAddressThreshold)
   | Fuel | Svm => None
   }
 

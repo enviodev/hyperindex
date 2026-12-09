@@ -16,7 +16,6 @@ use crate::address_store::AddressStore;
 use crate::chain_buffer::ChainBuffer;
 use crate::clock::ClockHandle;
 use crate::fetching::chain::ChainFetch;
-use crate::fetching::fetch_state::MAX_CHAIN_CONCURRENCY;
 use crate::fetching::fetch_state_js::{make_chain_parts, ChainFetchParams};
 use crate::fetching::source_manager_js::SourceManagerHandle;
 use crate::js_number::{checkpoint_id_from_js, u64_to_js};
@@ -224,13 +223,6 @@ impl Runtime {
                 host,
             }),
         })
-    }
-
-    /// Most parallel in-flight queries a single chain may have at once,
-    /// across all its partitions.
-    #[napi]
-    pub fn max_chain_concurrency() -> i64 {
-        MAX_CHAIN_CONCURRENCY
     }
 
     /// Starts fetching and processing.

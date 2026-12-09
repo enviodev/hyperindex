@@ -4,13 +4,18 @@
 
 use serde::Serialize;
 
+use crate::fetching::fetch_state::MAX_CHAIN_CONCURRENCY;
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IndexerEnv {
     pub indexing_max_buffer_size: u32,
     pub max_partition_size: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub client_filter_address_threshold: Option<u32>,
+    /// Per-contract registered-address count past which a contract switches to
+    /// client-side filtering. By default a fifth of a chain's concurrency
+    /// budget, so one busy contract can't monopolise the query slots whatever
+    /// the partition size.
+    pub client_filter_address_threshold: u32,
     pub in_memory_objects_target: u32,
     pub server_port: u16,
     pub tui: bool,
@@ -447,7 +452,13 @@ impl IndexerEnv {
         let value = IndexerEnv {
             indexing_max_buffer_size: env.u32("ENVIO_INDEXING_MAX_BUFFER_SIZE").unwrap_or(300_000),
             max_partition_size,
-            client_filter_address_threshold: env.u32("ENVIO_CLIENT_FILTER_ADDRESS_THRESHOLD"),
+            client_filter_address_threshold: env
+                .u32("ENVIO_CLIENT_FILTER_ADDRESS_THRESHOLD")
+                .unwrap_or_else(|| {
+                    (i64::from(max_partition_size) * MAX_CHAIN_CONCURRENCY / 5)
+                        .try_into()
+                        .unwrap_or(u32::MAX)
+                }),
             in_memory_objects_target: env.u32("ENVIO_IN_MEMORY_OBJECTS_TARGET").unwrap_or(100_000),
             server_port,
             tui,
@@ -493,7 +504,7 @@ mod tests {
             IndexerEnv {
                 indexing_max_buffer_size: 300_000,
                 max_partition_size: 5_000,
-                client_filter_address_threshold: None,
+                client_filter_address_threshold: 100_000,
                 in_memory_objects_target: 100_000,
                 server_port: 9898,
                 tui: true,
@@ -584,6 +595,22 @@ mod tests {
                 env.db.ssl_mode,
             ),
             (2000, 5000, 1000, 5432, "true")
+        );
+    }
+
+    #[test]
+    fn the_client_filter_threshold_follows_the_partition_size_unless_set() {
+        let threshold_of =
+            |vars: &[(&str, &str)]| read(vars).unwrap().client_filter_address_threshold;
+        assert_eq!(
+            (
+                threshold_of(&[("MAX_PARTITION_SIZE", "2000")]),
+                threshold_of(&[
+                    ("MAX_PARTITION_SIZE", "2000"),
+                    ("ENVIO_CLIENT_FILTER_ADDRESS_THRESHOLD", "7")
+                ]),
+            ),
+            (40_000, 7)
         );
     }
 
