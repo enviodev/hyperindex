@@ -63,8 +63,8 @@ let callbacksOf = (event: mockSourceEvent) =>
   | None => None
   }
 
-// MockSource items choose their callback at response time, after ChainState has
-// already been created. Install one stable registration up front and dispatch
+// MockSource items choose their callback at response time, after the chain has
+// already been made. Install one stable registration up front and dispatch
 // through callback metadata carried only by the test payload.
 let makeMockSourceRegistration = (
   ~index,
@@ -97,7 +97,7 @@ let makeMockSourceRegistration = (
     eventConfig: ({
       // Keep the synthetic registration in the same address-dependent fetch
       // partition as the config's registrations. MockSource ignores the
-      // query selection, while ChainState still owns and resolves this slot.
+      // query selection, while the chain still owns and resolves this slot.
       contractName,
       name: "MockEvent",
       paramsRawEventSchema: EventConfigBuilder.buildParamsSchema([]),

@@ -10,12 +10,12 @@ imports from a layer above it.
 
 | Layer | Rust (`cli/src/`) | ReScript (`envio/src/`) |
 | --- | --- | --- |
-| Processing loop: batches, rollbacks, contractRegister runs, backfill to realtime | `processing/` (`indexer.rs`, `chain.rs`, `batch.rs`, `checkpoints.rs`; the one napi class in `runtime.rs`, what it asks of JavaScript in `host.rs`) | `run/Runtime` (binding), answered in `run/IndexerLoop` |
+| Processing loop: batches, rollbacks, contractRegister runs, backfill to realtime | `processing/` (`indexer.rs`, `chain.rs`, `batch.rs`, `checkpoints.rs`; the one napi class in `runtime.rs`, what it asks of JavaScript in `host.rs`) | `run/Runtime` (the one binding: the class, its requests and answers, and building each chain's Rust parts), answered in `run/IndexerLoop` |
 | Fetch loop: cross-chain budget, each chain's queries and responses | `fetching/` (`fetcher.rs`, `chain.rs`) | |
-| Fetch planning: partitions, next queries, frontier | `fetching/` (`fetch_state.rs`, `optimized_partitions.rs`; a chain's parameters cross in `fetch_state_js.rs`) | `fetching/FetchState` (selection types, notices) |
-| Source control: which source, retries, new-block waits | `fetching/source_manager.rs` (napi in `source_manager_js.rs`) | `sources/SourceManager` (binding) |
+| Fetch planning: partitions, next queries, frontier | `fetching/` (`fetch_state.rs`, `optimized_partitions.rs`; a chain's parameters cross in `fetch_state_js.rs`) | |
+| Source control: which source, retries, new-block waits | `fetching/source_manager.rs` (napi in `source_manager_js.rs`) | bound in `run/Runtime` |
 | Heights: polled, or pushed by a stream | `sources/heights/` (`feed`, `stream`, `hypersync_sse`, `rpc_ws`) | |
-| Source contract | `sources/data_source.rs`, `sources/failure.rs`, `sources/source.rs`, `sources/js_source.rs` | `sources/Source`, `sources/JsSource`, `sources/ChainSources`, `sources/SimulateSource` |
+| Source contract | `sources/data_source.rs`, `sources/failure.rs`, `sources/source.rs`, `sources/js_source.rs` | `sources/Source`, `sources/JsSource`, `sources/SimulateSource` |
 | Clients | `sources/evm_hypersync/`, `sources/evm_rpc/`, `sources/fuel_hypersync/`, `sources/svm_hypersync/` | |
 | Chain data | `chain_buffer/` (`tables/`, `matching/`, `selection/`, `decode/`), `address_store/` | `chainBuffer/` (`ChainBuffer`, `BufferPage`, `ChainRegistrations`, `AddressStore`) |
 | Ecosystems | `ecosystems/` (`evm/`, `fuel/`, `svm/`) | `ecosystems/` (`Evm`, `Fuel`, `Svm` and their `*EventItem` modules) |
@@ -28,7 +28,8 @@ below `fetching/` imports that; nothing in Rust reads the environment but
 ## The processing loop
 
 Rust leads. ReScript makes one `Runtime` from each chain's pieces (its buffer,
-address store and source manager, and where storage says it got to), starts
+address store and source manager, which `Runtime.makeChain` builds, and where
+storage says it got to), starts
 it, and from then on answers what it asks through one dispatch function. The
 runtime decides when a batch runs and builds it, finds a reorg's depth and
 rolls the chains back, runs contractRegister handlers over a chain's backlog,
@@ -75,7 +76,7 @@ before it returns.
 ## The source contract
 
 Every production source is one Rust `Source`, built for a chain by
-`ChainSources.fromConfig` from the chain's source config. ReScript holds it
+`Runtime.makeSources` from the chain's source config. ReScript holds it
 as a `Source.t` whose implementation is `Native`, which the fetch loop calls in
 Rust; JavaScript reads only its height. Tests and the simulate source
 implement the calls in JS, as a `Js` implementation.

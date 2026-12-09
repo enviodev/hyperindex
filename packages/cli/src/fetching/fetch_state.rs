@@ -2104,7 +2104,7 @@ impl FetchState {
     }
 
     /// Candidate queries are sized against chain_target_block, the soft querying
-    /// horizon the owning chain wants to reach this tick, derived by ChainState
+    /// horizon the owning chain wants to reach this tick, derived by `ChainFetch`
     /// from its share of the indexer-wide buffer budget and its chain-level event
     /// density. chain_target_block is never used as a hard query end, only to (a)
     /// select which partitions are "in range" this tick and (b) size an open-ended
@@ -2164,7 +2164,7 @@ impl FetchState {
         // id → index lookup the acceptance pass uses.
         //
         // In-flight means fetched_block === None: a query whose response already
-        // landed has had its reservation released by ChainState even while it
+        // landed has had its reservation released by `ChainFetch` even while it
         // lingers in mut_pending_queries behind an unfilled gap, so counting it would
         // understate the budget and hold a concurrency slot it no longer uses.
         let mut in_flight_counts: Vec<i64> = Vec::with_capacity(partitions_count);
