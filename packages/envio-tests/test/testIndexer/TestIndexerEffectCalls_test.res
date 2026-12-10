@@ -1,0 +1,197 @@
+// The effect calls a handler makes, as `createTestIndexer().process()` lists
+// them under the block that made them.
+let _ = InternalTestIndexer.fromUserApi(
+  ~configYaml=`
+name: test-indexer-effect-calls
+chains:
+  - id: 1
+    start_block: 1
+    contracts:
+      - name: Token
+        address: "0x1111111111111111111111111111111111111111"
+        events:
+          - event: Transfer(address indexed from, address indexed to, uint256 value)
+`,
+  ~schema=`
+type Probe {
+  id: ID!
+}
+`,
+  ~handlers=`
+import { indexer, createEffect, S } from "envio";
+
+const timesFunctionRan = ((globalThis as any).timesFunctionRan ??= {}) as Record<string, number>;
+const ran = (effectName: string) => {
+  timesFunctionRan[effectName] = (timesFunctionRan[effectName] ?? 0) + 1;
+};
+
+const readOptions = {
+  mode: "readWithSpeculativeInput",
+  crossChain: false,
+  rateLimit: false,
+  timeout: { seconds: 30 },
+  retry: {
+    backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+    giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+  },
+} as const;
+
+const fetchTokenDetails = createEffect(
+  { ...readOptions, name: "fetchTokenDetails", input: S.string, output: { decimals: S.number } },
+  async ({ input }) => {
+    ran("fetchTokenDetails");
+    return { decimals: input === "a" ? 18 : 6 };
+  }
+);
+
+const getPrice = createEffect(
+  { name: "getPrice", input: S.string, output: S.number, rateLimit: false },
+  async () => {
+    ran("getPrice");
+    return 100;
+  }
+);
+
+const inner = createEffect(
+  { ...readOptions, name: "inner", input: S.string, output: S.string },
+  async ({ input }) => "inner-" + input
+);
+
+const outer = createEffect(
+  { ...readOptions, name: "outer", input: S.string, output: S.string },
+  async ({ input, context }) => "outer-" + (await context.effect(inner, input))
+);
+
+const failing = createEffect(
+  { ...readOptions, name: "failing", input: S.string, output: S.string },
+  async () => {
+    throw new Error("Unavailable");
+  }
+);
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
+  switch (event.params.value) {
+    case 1n:
+      await Promise.all([
+        context.effect(fetchTokenDetails, "a"),
+        context.effect(fetchTokenDetails, "a"),
+        context.effect(fetchTokenDetails, "b"),
+        context.effect(getPrice, "a"),
+      ]);
+      return;
+    case 2n:
+      return;
+    case 3n:
+      await context.effect(outer, "x");
+      return;
+    case 4n:
+      try {
+        await context.effect(failing, "x");
+      } catch {}
+      return;
+    case 5n: {
+      await context.effect(getPrice, "once");
+      const failOnce = (globalThis as any).failOnce as { pending: boolean };
+      if (failOnce.pending && !context.isPreload) {
+        failOnce.pending = false;
+        throw new Error("Handler failed");
+      }
+      return;
+    }
+  }
+});
+`,
+  ~test=`
+import { describe, it } from "vitest";
+import { createTestIndexer, TestHelpers } from "envio";
+
+const { Addresses } = TestHelpers;
+
+const transfer = (value: bigint, blockNumber: number) => ({
+  contract: "Token" as const,
+  event: "Transfer" as const,
+  params: { from: Addresses.mockAddresses[1], to: Addresses.defaultAddress, value },
+  block: { number: blockNumber },
+});
+
+describe("Effect calls in result.changes", () => {
+  it("lists every call of the handler's run under its block, grouped by effect", async (t) => {
+    const timesFunctionRan = (globalThis as any).timesFunctionRan as Record<string, number>;
+    for (const key of Object.keys(timesFunctionRan)) delete timesFunctionRan[key];
+    const indexer = createTestIndexer();
+
+    const result = await indexer.process({
+      chains: { 1: { startBlock: 1, endBlock: 2, simulate: [transfer(1n, 1), transfer(2n, 2)] } },
+    });
+
+    t.expect({ changes: result.changes, timesFunctionRan }).toEqual({
+      changes: [
+        {
+          block: 1,
+          chainId: 1,
+          eventsProcessed: 1,
+          effectCalls: {
+            fetchTokenDetails: [
+              { input: "a", output: { decimals: 18 } },
+              { input: "a", output: { decimals: 18 } },
+              { input: "b", output: { decimals: 6 } },
+            ],
+            getPrice: [{ input: "a", output: 100 }],
+          },
+        },
+        { block: 2, chainId: 1, eventsProcessed: 1 },
+      ],
+      timesFunctionRan: { fetchTokenDetails: 2, getPrice: 1 },
+    });
+  });
+
+  it("lists only the handler's call, not one made inside another effect", async (t) => {
+    const indexer = createTestIndexer();
+
+    const result = await indexer.process({
+      chains: { 1: { startBlock: 1, endBlock: 1, simulate: [transfer(3n, 1)] } },
+    });
+
+    t.expect(result.changes).toEqual([
+      {
+        block: 1,
+        chainId: 1,
+        eventsProcessed: 1,
+        effectCalls: { outer: [{ input: "x", output: "outer-inner-x" }] },
+      },
+    ]);
+  });
+
+  it("lists a failed call the handler caught without an output", async (t) => {
+    const indexer = createTestIndexer();
+
+    const result = await indexer.process({
+      chains: { 1: { startBlock: 1, endBlock: 1, simulate: [transfer(4n, 1)] } },
+    });
+
+    t.expect(result.changes).toEqual([
+      { block: 1, chainId: 1, eventsProcessed: 1, effectCalls: { failing: [{ input: "x" }] } },
+    ]);
+  });
+
+  it("drops the calls of a process() that failed", async (t) => {
+    (globalThis as any).failOnce = { pending: true };
+    const indexer = createTestIndexer();
+
+    const error = await indexer
+      .process({ chains: { 1: { startBlock: 1, endBlock: 1, simulate: [transfer(5n, 1)] } } })
+      .catch((error: Error) => error.message);
+    const result = await indexer.process({
+      chains: { 1: { startBlock: 2, endBlock: 2, simulate: [transfer(5n, 2)] } },
+    });
+
+    t.expect({ error, changes: result.changes }).toEqual({
+      error: "Handler failed",
+      changes: [
+        { block: 2, chainId: 1, eventsProcessed: 1, effectCalls: { getPrice: [{ input: "once", output: 100 }] } },
+      ],
+    });
+  });
+});
+`,
+)

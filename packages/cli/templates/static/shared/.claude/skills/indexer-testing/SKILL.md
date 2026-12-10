@@ -114,6 +114,25 @@ and test in the file and persists between them. Reset it yourself (e.g. in a
 
 `result.changes` is an array of per-block change objects. Each entry has `block`, `chainId`, `eventsProcessed`, plus entity names as keys with `sets` arrays of created/updated entities. Dynamic contract registrations appear under `addresses.sets`.
 
+The `context.effect(...)` calls a handler made appear under `effectCalls`, by effect name, in call order: `input` is what the handler passed, `output` what it received. A call that failed has no `output`. The same input twice is two entries, though the effect's function ran once. Calls made inside another effect's function are not listed. A block that made no call has no `effectCalls`.
+
+```ts
+t.expect(result.changes).toEqual([
+  {
+    block: 42,
+    chainId: 1,
+    eventsProcessed: 1,
+    Pool: { sets: [{ id: poolId, token0Decimals: 18, token1Decimals: 6 }] },
+    effectCalls: {
+      fetchTokenDetails: [
+        { input: token0, output: { decimals: 18 } },
+        { input: token1, output: { decimals: 6 } },
+      ],
+    },
+  },
+]);
+```
+
 ## Assertions
 
 ```ts

@@ -22,7 +22,17 @@ type testIndexerState = {
   addresses: AddressRows.Table.t,
   contractMapping: ContractMapping.t,
   mutable processChanges: array<unknown>,
+  // checkpointId -> the effect calls its handlers made, in call order, until
+  // the checkpoint is written.
+  mutable effectCallsByCheckpoint: dict<array<(string, HostState.effectCall)>>,
 }
+
+let recordEffectCall = (state: testIndexerState): HostState.effectCallRecorder =>
+  (~effectName, ~checkpointId, call) =>
+    state.effectCallsByCheckpoint->Utils.Dict.push(
+      checkpointId->BigInt.toString,
+      (effectName, call),
+    )
 
 let addressRowsByChain = (state: testIndexerState) =>
   state.addresses->AddressRows.Table.groupByChain
@@ -228,6 +238,19 @@ let handleWriteBatch = (
           entityObj->(Utils.magic: dict<unknown> => unknown),
         )
       })
+    | None => ()
+    }
+    switch state.effectCallsByCheckpoint->Utils.Dict.dangerouslyGetNonOption(checkpointKey) {
+    | Some(calls) =>
+      state.effectCallsByCheckpoint->Utils.Dict.deleteInPlace(checkpointKey)
+      let callsByEffectName: dict<array<HostState.effectCall>> = Dict.make()
+      calls->Array.forEach(((effectName, call)) =>
+        callsByEffectName->Utils.Dict.push(effectName, call)
+      )
+      change->Dict.set(
+        "effectCalls",
+        callsByEffectName->(Utils.magic: dict<array<HostState.effectCall>> => unknown),
+      )
     | None => ()
     }
 
@@ -725,6 +748,7 @@ let createTestIndexer = (): t<'processConfig> => {
     addresses,
     contractMapping,
     processChanges: [],
+    effectCallsByCheckpoint: Dict.make(),
   }
 
   // Per-instance in-memory storage over `state.entities`. Separate indexers
@@ -877,8 +901,10 @@ let createTestIndexer = (): t<'processConfig> => {
           (chainIdStr, rawChainConfig, processChainConfig)
         })
 
-        // Reset processChanges for this run
+        // Reset processChanges for this run, and drop the calls of a run that
+        // failed before its checkpoints were written.
         state.processChanges = []
+        state.effectCallsByCheckpoint = Dict.make()
 
         let runChainInProcess = async ((
           chainIdStr,
@@ -967,6 +993,7 @@ let createTestIndexer = (): t<'processConfig> => {
                 ~registrationsByChainId,
                 ~exitAfterFirstEventBlock,
                 ~effectRetries=false,
+                ~effectCallRecorder=state->recordEffectCall,
                 ~onError=errHandler => {
                   errHandler->ErrorHandling.log
                   reject(errHandler->ErrorHandling.toExn)
