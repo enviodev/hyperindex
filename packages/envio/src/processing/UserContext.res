@@ -168,14 +168,13 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   }
 
   // A preload run's writes are dropped: the event's final run makes them.
-  let write = (run: RunScope.handlerRun, change: Change.t<Internal.entity>) =>
+  let write = (run: RunScope.handlerRun, change: Change.t<Internal.entity>) => {
+    let scope = run->scopeOf
     switch run->RunScope.modeOf {
     | Speculative(speculation) =>
-      let scope = run->scopeOf
       speculation.writes->Array.push({table: scope->tableFor, scope, change})
     | Preload => ()
     | Final =>
-      let scope = run->scopeOf
       scope
       ->tableFor
       ->InMemoryTable.Entity.setFromHandler(
@@ -183,6 +182,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
         change,
       )
     }
+  }
 
   let set = (entity: Internal.entity) => {
     let run = RunScope.currentHandlerRunOrThrow(~prop)
