@@ -13,7 +13,6 @@ type rec t = {
 }
 
 // Constructors
-@new @module("../bigdecimal/BigDecimal.js") external fromBigInt: bigint => t = "BigDecimal"
 @new @module("../bigdecimal/BigDecimal.js") external fromFloat: float => t = "BigDecimal"
 @new @module("../bigdecimal/BigDecimal.js") external fromInt: int => t = "BigDecimal"
 @new @module("../bigdecimal/BigDecimal.js") external fromStringUnsafe: string => t = "BigDecimal"
@@ -27,28 +26,11 @@ let fromString = (string): option<t> => {
 // Methods
 @send external toString: t => string = "toString"
 @send external toFixed: t => string = "toFixed"
-let toInt = (b: t): option<int> => b->toString->Int.fromString
-@send external toNumber: t => float = "toNumber"
-
-// Arithmetic Operations
-@send external plus: (t, t) => t = "plus"
-@send external minus: (t, t) => t = "minus"
-@send external times: (t, t) => t = "multipliedBy"
-@send external div: (t, t) => t = "dividedBy"
-@send external sqrt: t => t = "sqrt"
 
 // Comparison
 @send external equals: (t, t) => bool = "isEqualTo"
-let notEquals: (t, t) => bool = (a, b) => !equals(a, b)
 @send external gt: (t, t) => bool = "isGreaterThan"
-@send external gte: (t, t) => bool = "isGreaterThanOrEqualTo"
 @send external lt: (t, t) => bool = "isLessThan"
-@send external lte: (t, t) => bool = "isLessThanOrEqualTo"
-
-// Utilities
-let zero = fromInt(0)
-let one = fromInt(1)
-@send external decimalPlaces: (t, int) => t = "decimalPlaces"
 
 // Serialization
 let schema =

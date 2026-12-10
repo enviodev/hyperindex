@@ -6,8 +6,9 @@
 // zero (zero is 0n at scale 0). Each value has exactly one form, so equal values
 // have equal own fields and deep equality in tests works. NaN, ±Infinity and -0
 // have `_c` null and the JS number they stand for in `_k`. Unlike bignumber.js,
-// a value has no public `c`, `e` and `s` fields: other number libraries,
-// bignumber.js included, read it through its string.
+// a value has no public `c`, `e` and `s` fields. A project's own `bignumber.js`
+// import loads this module (TsModuleHooks.mjs); the copy a dependency installs
+// reads a value through its string.
 //
 // `test/config/BigDecimalFuzz.test.ts` in envio-tests checks every method
 // against bignumber.js under random configs.
@@ -1185,5 +1186,6 @@ const makeBigDecimal = (configObject) => {
 };
 
 export const BigDecimal = makeBigDecimal();
+// bignumber.js's own exports, for the `bignumber.js` import this module stands in for.
 export { BigDecimal as BigNumber };
 export default BigDecimal;

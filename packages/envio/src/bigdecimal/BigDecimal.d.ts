@@ -1,5 +1,6 @@
 // Types for BigDecimal.js: arbitrary-precision decimals with the interface of
-// bignumber.js 9, less its c, e and s fields. The runtime is envio's own.
+// bignumber.js 9, less its c, e and s fields. BigNumberModule.d.ts gives them
+// to a project's own `bignumber.js` import, so they keep its names.
 
 declare namespace BigDecimal {
   /** Rounding modes, also on the constructor as ROUND_UP (0) to ROUND_HALF_FLOOR (8). */
@@ -8,6 +9,9 @@ declare namespace BigDecimal {
   type ModuloMode = 0 | 1 | 3 | 6 | 9;
   /** What every method accepts as a number. */
   type Value = string | number | bigint | BigDecimal;
+  /** bignumber.js's names for the value and constructor types. */
+  type Instance = BigDecimal;
+  type Constructor = typeof BigDecimal;
 
   /** How toFormat writes a number. */
   interface Format {
@@ -52,7 +56,6 @@ declare namespace BigDecimal {
 declare class BigDecimal {
   /** `n` read as a number, in `base` (2 to the alphabet's length) when given. */
   constructor(n: BigDecimal.Value, base?: number);
-
 
   abs(): BigDecimal;
   absoluteValue(): BigDecimal;

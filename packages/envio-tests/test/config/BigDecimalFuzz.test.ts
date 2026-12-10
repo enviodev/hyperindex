@@ -3,6 +3,8 @@
 // special values and invalid arguments. Results and errors must match.
 import { expect, it } from "vitest";
 import { BigDecimal } from "envio";
+// The npm package: envio's redirect of `bignumber.js` doesn't reach a test
+// file, which vite resolves. The first test fails if that ever changes.
 import BigNumberJs from "bignumber.js";
 
 type Lib = any;
@@ -179,7 +181,7 @@ it("BigDecimal matches bignumber.js 9.3.1 on random operations", () => {
       }, BN, Subject);
     }
   }
-  expect(mismatches).toEqual([]);
+  expect({ oracleIsNpm: BigNumberJs !== BigDecimal, mismatches }).toEqual({ oracleIsNpm: true, mismatches: [] });
 });
 
 it("BigDecimal matches bignumber.js 9.3.1 on bases, alphabets, config and formats", () => {
