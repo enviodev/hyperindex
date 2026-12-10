@@ -40,6 +40,7 @@ import { indexer } from "envio";
 
 const runsById = new Map<string, number>();
 let nextId = 0;
+const lateErrors: string[] = ((globalThis as unknown as { lateErrors: string[] }).lateErrors = []);
 
 indexer.onEvent({ contract: "Gravatar", event: "FactoryEvent" }, async ({ event, context }) => {
   const id = event.block.number + "-" + event.logIndex;
@@ -83,6 +84,37 @@ indexer.onEvent({ contract: "Gravatar", event: "FactoryEvent" }, async ({ event,
     case "log": {
       context.log.info("logged once");
       context.Run.set({ id, runs });
+      return;
+    }
+    case "readOwnWrite": {
+      context.Counter.set({ id: "own" + runKey, count: 5 });
+      const counter = await context.Counter.get("own" + runKey);
+      context.Seen.set({ id, value: counter?.count ?? -1, isPreload: false });
+      context.Run.set({ id, runs });
+      return;
+    }
+    case "countOwnItem": {
+      context.Item.set({ id: "own" + runKey, owner: "bob" });
+      const items = await context.Item.getWhere({ owner: { _eq: "bob" } });
+      context.Seen.set({ id, value: items.length, isPreload: false });
+      context.Run.set({ id, runs });
+      return;
+    }
+    case "slowFinalRun": {
+      if (!context.isPreload) await new Promise((resolve) => setTimeout(resolve, 30));
+      context.Run.set({ id, runs });
+      return;
+    }
+    case "lateWrite": {
+      const Run = context.Run;
+      context.Run.set({ id, runs });
+      setTimeout(() => {
+        try {
+          Run.set({ id: "late" + runKey, runs: 0 });
+        } catch (error) {
+          lateErrors.push((error as Error).message);
+        }
+      }, 5);
       return;
     }
   }
@@ -178,6 +210,55 @@ describe("Handler run count", () => {
     await runCases(indexer, ["log"]);
 
     t.expect(await runsOf(indexer)).toEqual([2]);
+  });
+
+  it("runs again a handler that reads an entity it wrote", async (t) => {
+    const indexer = createTestIndexer();
+    await runCases(indexer, ["readOwnWrite"]);
+
+    t.expect({
+      seen: (await indexer.Seen.getAll()).map(({ value }) => value),
+      runs: await runsOf(indexer),
+    }).toEqual({ seen: [5], runs: [2] });
+  });
+
+  it("runs again a handler that filters a table it wrote", async (t) => {
+    const indexer = createTestIndexer();
+    await runCases(indexer, ["countOwnItem"]);
+
+    t.expect({
+      seen: (await indexer.Seen.getAll()).map(({ value }) => value),
+      runs: await runsOf(indexer),
+    }).toEqual({ seen: [1], runs: [2] });
+  });
+
+  const takeLateErrors = () =>
+    (globalThis as unknown as { lateErrors: string[] }).lateErrors.splice(0);
+  const lateWriteError =
+    "Impossible to access context.Run after the handler is resolved. Make sure you didn't miss an await in the handler.";
+
+  it("rejects work a kept run didn't await", async (t) => {
+    const indexer = createTestIndexer();
+    takeLateErrors();
+    await runCases(indexer, ["lateWrite"]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    t.expect({ lateErrors: takeLateErrors(), runs: await runsOf(indexer) }).toEqual({
+      lateErrors: [lateWriteError],
+      runs: [1],
+    });
+  });
+
+  it("runs again a handler whose unawaited work used its context before the batch reached it", async (t) => {
+    const indexer = createTestIndexer();
+    takeLateErrors();
+    await runCases(indexer, ["slowFinalRun", "lateWrite"]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    t.expect({ lateErrors: takeLateErrors(), runs: await runsOf(indexer) }).toEqual({
+      lateErrors: [lateWriteError],
+      runs: [2, 2],
+    });
   });
 });
 `,
