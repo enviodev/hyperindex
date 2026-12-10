@@ -55,14 +55,6 @@ pub(crate) struct ScannedHashes {
 }
 
 impl ScannedHashes {
-    pub(crate) fn empty() -> ScannedHashes {
-        ScannedHashes {
-            block_numbers: Vec::new(),
-            hashes: Vec::new(),
-            checkpoint_every_block: false,
-        }
-    }
-
     fn hash_of(&self, block_number: i64) -> Option<String> {
         self.block_numbers
             .binary_search(&block_number)
@@ -177,8 +169,30 @@ impl Batch {
     }
 }
 
+/// What a batch's chain order reads of a chain.
+pub(crate) struct ChainOrderInput<'a> {
+    pub(crate) buffer: &'a ChainBuffer,
+    /// The latest block whose items are all in the buffer.
+    pub(crate) buffer_block_number: i64,
+    /// How far the chain's next item sits along its range: lower goes first.
+    pub(crate) progress_percentage: f64,
+    /// The last block a batch has taken.
+    pub(crate) progress_block_number: i64,
+}
+
+impl ChainBeforeBatch {
+    fn order_input(&self) -> ChainOrderInput<'_> {
+        ChainOrderInput {
+            buffer: &self.buffer,
+            buffer_block_number: self.buffer_block_number,
+            progress_percentage: self.progress_percentage,
+            progress_block_number: self.progress_block_number,
+        }
+    }
+}
+
 /// Whether the chain's next `target_items` rows all sit in its ready range.
-fn has_full_batch(chain: &ChainBeforeBatch, target_items: u32) -> bool {
+fn has_full_batch(chain: &ChainOrderInput, target_items: u32) -> bool {
     chain
         .buffer
         .get_block_number_of_row_at(
@@ -190,7 +204,7 @@ fn has_full_batch(chain: &ChainBeforeBatch, target_items: u32) -> bool {
 
 /// Orders a batch's chains: those with a full batch ready first, then the
 /// furthest behind. Returns indexes into `chains`.
-pub(crate) fn sort_for_batch(chains: &[&ChainBeforeBatch], target_items: u32) -> Vec<usize> {
+pub(crate) fn sort_for_batch(chains: &[ChainOrderInput], target_items: u32) -> Vec<usize> {
     let keys: Vec<(bool, f64)> = chains
         .iter()
         .map(|chain| {
@@ -238,7 +252,13 @@ pub(crate) async fn make(
     target_items: u32,
     is_realtime: bool,
 ) -> Result<Batch> {
-    let order = sort_for_batch(&chains.iter().collect::<Vec<_>>(), target_items);
+    let order = sort_for_batch(
+        &chains
+            .iter()
+            .map(ChainBeforeBatch::order_input)
+            .collect::<Vec<_>>(),
+        target_items,
+    );
     let mut total_batch_size: u32 = 0;
     let mut checkpoints = Checkpoints::default();
     let mut built_chains = Vec::new();
