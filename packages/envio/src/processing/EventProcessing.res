@@ -77,33 +77,30 @@ let runHandlerOrThrow = async (runtime: HandlerRuntime.t, firstRun: RunScope.han
 
 // A first run's error isn't reported: the event runs again, and its final run
 // reports it if it still throws.
-let enterFirstRun = async (runtime: HandlerRuntime.t, run: RunScope.handlerRun) => {
-  let scope = RunScope.Handler(run)
-  try await RunScope.enter(scope, invokeHandler, runtime, run.item) catch {
-  | _ =>
-    switch run.mode {
-    | Speculative(speculation) => speculation.mustRunAgain = true
-    | Preload | Final => ()
-    }
-  }
-  scope->RunScope.resolve
-}
-
 let runFirst = async (runtime: HandlerRuntime.t, ~item, ~checkpointId) => {
   let policy = runtime->HandlerRuntime.speculationPolicyFor(item)
   let mode: RunScope.mode =
     policy->Speculation.Policy.shouldSpeculate ? Speculative(Speculation.make(~policy)) : Preload
   let run = runtime->makeHandlerRun(~item, ~checkpointId, ~mode)
-  switch runtime->eventStat(item) {
-  | Some(stat) =>
-    let timerRef = stat->HostState.startPreloadHandler
-    await runtime->enterFirstRun(run)
+  let scope = RunScope.Handler(run)
+  let stat = runtime->eventStat(item)
+  let timerRef = stat->Option.map(HostState.startPreloadHandler)
+  try await RunScope.enter(scope, invokeHandler, runtime, item) catch {
+  | _ =>
+    switch mode {
+    | Speculative(speculation) => speculation.mustRunAgain = true
+    | Preload | Final => ()
+    }
+  }
+  scope->RunScope.resolve
+  switch (stat, timerRef) {
+  | (Some(stat), Some(timerRef)) =>
     let seconds = stat->HostState.endPreloadHandler(timerRef)
     switch mode {
     | Speculative(speculation) => speculation.seconds = seconds
     | Preload | Final => ()
     }
-  | None => await runtime->enterFirstRun(run)
+  | _ => ()
   }
   run
 }
