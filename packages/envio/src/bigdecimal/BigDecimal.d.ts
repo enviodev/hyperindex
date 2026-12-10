@@ -1,5 +1,5 @@
 // Types for BigDecimal.js: arbitrary-precision decimals with the interface of
-// bignumber.js 9. The interface is the same; the runtime is envio's own.
+// bignumber.js 9, less its c, e and s fields. The runtime is envio's own.
 
 declare namespace BigDecimal {
   /** Rounding modes, also on the constructor as ROUND_UP (0) to ROUND_HALF_FLOOR (8). */
@@ -7,17 +7,7 @@ declare namespace BigDecimal {
   /** The rounding of the quotient in `mod`: ROUND_UP, ROUND_DOWN, ROUND_FLOOR, ROUND_HALF_EVEN or EUCLID (9). */
   type ModuloMode = 0 | 1 | 3 | 6 | 9;
   /** What every method accepts as a number. */
-  type Value = string | number | bigint | Instance;
-
-  /** The fields of a value, as bignumber.js exposes them. */
-  interface Instance {
-    /** Base 1e14 digits of the coefficient, or null for NaN and ±Infinity. */
-    readonly c: number[] | null;
-    /** The exponent of the first digit, or null for NaN and ±Infinity. */
-    readonly e: number | null;
-    /** 1 or -1, or null for NaN. */
-    readonly s: number | null;
-  }
+  type Value = string | number | bigint | BigDecimal;
 
   /** How toFormat writes a number. */
   interface Format {
@@ -59,14 +49,10 @@ declare namespace BigDecimal {
 }
 
 /** An immutable arbitrary-precision decimal number. Works with or without `new`. */
-declare class BigDecimal implements BigDecimal.Instance {
+declare class BigDecimal {
   /** `n` read as a number, in `base` (2 to the alphabet's length) when given. */
   constructor(n: BigDecimal.Value, base?: number);
 
-  readonly c: number[] | null;
-  readonly e: number | null;
-  readonly s: number | null;
-  readonly _isBigNumber: true;
 
   abs(): BigDecimal;
   absoluteValue(): BigDecimal;
@@ -166,6 +152,7 @@ declare class BigDecimal implements BigDecimal.Instance {
   /** Changes the settings and returns them all. */
   static config(config?: BigDecimal.Config): Required<BigDecimal.Config>;
   static set(config?: BigDecimal.Config): Required<BigDecimal.Config>;
+  /** Whether `value` was made by this constructor or one of its clones. */
   static isBigNumber(value: any): value is BigDecimal;
   static max(...n: BigDecimal.Value[]): BigDecimal;
   static maximum(...n: BigDecimal.Value[]): BigDecimal;

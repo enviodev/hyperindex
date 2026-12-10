@@ -5,14 +5,16 @@
 // A finite value other than -0 is `_c * 10^-_k`, `_c` a BigInt with no trailing
 // zero (zero is 0n at scale 0). Each value has exactly one form, so equal values
 // have equal own fields and deep equality in tests works. NaN, ±Infinity and -0
-// have `_c` null and the JS number they stand for in `_k`.
+// have `_c` null and the JS number they stand for in `_k`. Unlike bignumber.js,
+// a value has no public `c`, `e` and `s` fields: other number libraries,
+// bignumber.js included, read it through its string.
 //
 // `test/config/BigDecimalFuzz.test.ts` in envio-tests checks every method
 // against bignumber.js under random configs.
 
 const MAX = 1e9; // the bound of dp, sd, DECIMAL_PLACES, EXPONENTIAL_AT and RANGE
 const MAX_SAFE_INTEGER = 9007199254740991;
-const LIMB_DIGITS = 14; // bignumber.js keeps its coefficient `c` as base 1e14 limbs
+const LIMB_DIGITS = 14; // POW_PRECISION keeps digits in bignumber.js's base 1e14 limbs
 const ERROR = "[BigNumber Error] ";
 const TOO_MANY_DIGITS = ERROR + "Number primitive has more than 15 significant digits: ";
 const DEFAULT_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
@@ -95,25 +97,6 @@ const fixedNotation = (digits, e, zero) => {
 };
 const exponentialNotation = (digits, e) =>
   (digits.length > 1 ? digits[0] + "." + digits.slice(1) : digits) + (e < 0 ? "e" : "e+") + e;
-
-// bignumber.js's `c`: the digits in base 1e14 limbs, aligned so that a limb
-// boundary falls at the units place.
-const limbsOf = (digits, e) => {
-  const limbs = [];
-  let end = (((e % LIMB_DIGITS) + LIMB_DIGITS) % LIMB_DIGITS) + 1;
-  for (let start = 0; start < digits.length; start = end, end += LIMB_DIGITS) {
-    const limb = digits.slice(start, end);
-    limbs.push(+(end > digits.length ? limb + "0".repeat(end - digits.length) : limb));
-  }
-  return limbs;
-};
-const digitsOfLimbs = (limbs) => {
-  let digits = String(limbs[0]);
-  for (let i = 1; i < limbs.length; i++) digits += String(limbs[i]).padStart(LIMB_DIGITS, "0");
-  let end = digits.length;
-  while (end > 1 && digits.charCodeAt(end - 1) === 48) end--;
-  return digits.slice(0, end);
-};
 
 const isSpace = (ch) => /\s/.test(ch);
 const isWordChar = (ch) => /\w/.test(ch);
@@ -227,15 +210,6 @@ const makeBigDecimal = (configObject) => {
     return finite(x._c, x._k);
   };
 
-  // Value from the fields of a bignumber.js instance, or anything marked _isBigNumber.
-  const fromFields = (s, e, c) => {
-    if (!c || e > MAX_EXP) return s ? infinity(s < 0) : nan();
-    if (e < MIN_EXP || c[0] === 0) return zero(s < 0);
-    const digits = digitsOfLimbs(c);
-    const coefficient = BigInt(digits);
-    return new Value(s < 0 ? -coefficient : coefficient, digits.length - 1 - e);
-  };
-
   // `-?(digits[.digits]|.digits)(e[+-]?digits)?` as a value, or undefined.
   const parseDecimal = (str) => {
     const len = str.length;
@@ -243,14 +217,14 @@ const makeBigDecimal = (configObject) => {
     const start = negative ? 1 : 0;
     let i = start;
     let dot = -1;
-    let digitCount = 0;
+    let digitsSeen = 0;
     for (; i < len; i++) {
       const ch = str.charCodeAt(i);
-      if (ch >= 48 && ch <= 57) digitCount++;
+      if (ch >= 48 && ch <= 57) digitsSeen++;
       else if (ch === 46 && dot < 0) dot = i;
       else break;
     }
-    if (digitCount === 0) return undefined;
+    if (digitsSeen === 0) return undefined;
     const end = i;
     let exponent = 0;
     if (i < len) {
@@ -298,7 +272,7 @@ const makeBigDecimal = (configObject) => {
         base = b;
         // "1." reads as "1", ".1" as "0.1".
         const dot = t.indexOf(".");
-        if (dot > 0 && dot === t.length - 1 && t.indexOf(".", 0) === dot) t = t.slice(0, -1);
+        if (dot > 0 && dot === t.length - 1) t = t.slice(0, -1);
         else if (dot === 0 && t.length > 1 && t.indexOf(".", 1) < 0) t = "0" + t;
       }
       if (str !== t) return toValue(t, base);
@@ -339,7 +313,6 @@ const makeBigDecimal = (configObject) => {
       case "bigint":
         return canonical(v, 0);
     }
-    if (v && v._isBigNumber === true) return fromFields(v.s, v.e, v.c);
     const str = String(v);
     return parseDecimal(str) ?? parseOther(str, false);
   };
@@ -1059,25 +1032,8 @@ const makeBigDecimal = (configObject) => {
     if (sd != null) intCheck(sd, 1, MAX);
     return format(this, sd, rm, 2);
   };
-  P._isBigNumber = true;
   P[Symbol.toStringTag] = "BigNumber";
   P[Symbol.for("nodejs.util.inspect.custom")] = P.valueOf;
-  // bignumber.js exposes its representation as a sign `s`, the exponent `e` of
-  // the first digit and the digits `c` in base 1e14 limbs; computed on read.
-  const field = (name, get) => Object.defineProperty(P, name, { get, configurable: true });
-  field("s", function () {
-    return signOf(this) || null;
-  });
-  field("e", function () {
-    if (this._c === null) return this._k === 0 ? 0 : null;
-    return this._c === 0n ? 0 : exponentOf(this);
-  });
-  field("c", function () {
-    if (this._c === null) return this._k === 0 ? [0] : null;
-    if (this._c === 0n) return [0];
-    const digits = digitsOf(this._c);
-    return limbsOf(digits, digits.length - 1 - this._k);
-  });
 
   // STATICS
 
@@ -1129,11 +1085,8 @@ const makeBigDecimal = (configObject) => {
       }
       if (has("CRYPTO")) {
         v = obj.CRYPTO;
+        // Node.js, from the version envio requires, always has crypto.getRandomValues.
         if (v !== true && v !== false) throw Error(ERROR + "CRYPTO not true or false: " + v);
-        if (v && !(typeof crypto != "undefined" && crypto && crypto.getRandomValues)) {
-          CRYPTO = false;
-          throw Error(ERROR + "crypto unavailable");
-        }
         CRYPTO = v;
       }
       if (has("MODULO_MODE")) {
@@ -1174,25 +1127,8 @@ const makeBigDecimal = (configObject) => {
     };
   };
 
-  // True for anything marked _isBigNumber; with DEBUG on, also checks that
-  // its s, e and c fields are well formed.
   BigNumber.isBigNumber = function (v) {
-    if (!v || v._isBigNumber !== true) return false;
-    if (!BigNumber.DEBUG) return true;
-    const { c, e, s } = v;
-    if (Array.isArray(c)) {
-      if ((s === 1 || s === -1) && e >= -MAX && e <= MAX && e === Math.floor(e)) {
-        if (c[0] === 0) {
-          if (e === 0 && c.length === 1) return true;
-        } else if (String(c[0]).length === (((e % LIMB_DIGITS) + LIMB_DIGITS) % LIMB_DIGITS) + 1) {
-          const wellFormed = c.every((limb) => limb >= 0 && limb < 1e14 && limb === Math.floor(limb));
-          if (wellFormed && c[c.length - 1] !== 0) return true;
-        }
-      }
-    } else if (c === null && e === null && (s === null || s === 1 || s === -1)) {
-      return true;
-    }
-    throw Error(ERROR + "Invalid BigNumber: " + v);
+    return v instanceof Base;
   };
 
   // The first of the largest (`wins` -1) or smallest (`wins` 1) arguments;

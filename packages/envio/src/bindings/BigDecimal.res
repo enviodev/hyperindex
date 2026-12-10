@@ -17,7 +17,12 @@ type rec t = {
 @new @module("../bigdecimal/BigDecimal.js") external fromFloat: float => t = "BigDecimal"
 @new @module("../bigdecimal/BigDecimal.js") external fromInt: int => t = "BigDecimal"
 @new @module("../bigdecimal/BigDecimal.js") external fromStringUnsafe: string => t = "BigDecimal"
-@new @module("../bigdecimal/BigDecimal.js") external fromString: string => option<t> = "BigDecimal"
+@send external isNaN: t => bool = "isNaN"
+// The constructor reads a string it can't parse as NaN.
+let fromString = (string): option<t> => {
+  let bigDecimal = string->fromStringUnsafe
+  bigDecimal->isNaN && string !== "NaN" ? None : Some(bigDecimal)
+}
 
 // Methods
 @send external toString: t => string = "toString"

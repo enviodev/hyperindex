@@ -1,7 +1,6 @@
 // Differential fuzz of envio's BigDecimal against bignumber.js, whose
 // interface it implements: every method and static, under random configs, with
-// special values and invalid arguments. Results, errors and the c/e/s fields
-// must match.
+// special values and invalid arguments. Results and errors must match.
 import { expect, it } from "vitest";
 import { BigDecimal } from "envio";
 import BigNumberJs from "bignumber.js";
@@ -24,7 +23,7 @@ const randomSource = (seed: number) => {
 
 const describeResult = (r: any): string => {
   if (r !== null && typeof r === "object" && typeof r.isNaN === "function")
-    return `${r.valueOf()}|${r.s}|${r.e}|${JSON.stringify(r.c)}`;
+    return `${r.valueOf()}`;
   if (Array.isArray(r)) return r.map(describeResult).join(",");
   if (r !== null && typeof r === "object") return JSON.stringify(r);
   return `${typeof r}:${String(r)}`;
@@ -83,7 +82,8 @@ it("BigDecimal matches bignumber.js 9.3.1 on random operations", () => {
     if (r < 0.12) return { kind: "raw", v: pick([0.1, 0.5, -2.5, 1e21, 1.5e-10, 123456.789, 2 ** 53 + 2, -(2 ** 60), 7, -1000, 3e-7]) };
     if (r < 0.17) return { kind: "raw", v: BigInt(pick(["0", "-12", "1000", digits(25) || "1"])) };
     if (r < 0.45) return { kind: "inst", v: randomDecimal() };
-    if (r < 0.5) return { kind: "foreign", v: randomDecimal() };
+    // A bignumber.js value. BigDecimal reads it through its string, which writes -0 as 0.
+    if (r < 0.5) return { kind: "foreign", v: randomDecimal().replace(/^-(?=[0.]*(e|$))/, "") };
     return { kind: "raw", v: randomDecimal() };
   };
   const randomConfig = () => {
@@ -170,9 +170,13 @@ it("BigDecimal matches bignumber.js 9.3.1 on random operations", () => {
         : Array.from({ length: int(1, 6) }, (): Input => ({ kind: "inst", v: randomDecimal() }));
       for (const fn of ["max", "min", "sum"])
         check(`${JSON.stringify(cfg)} ${fn}(${values.map((v) => String(v.v))})`, (L) => L[fn](...values.map((v) => make(v, L))), BN, Subject);
-      check(`isBigNumber(${x.kind} ${String(x.v)})`, (L) => L.isBigNumber(make(x, L)), BN, Subject);
-      // bignumber.js reads a BigDecimal through its c, e and s fields.
-      check(`new BigNumber(${String(x.v)})`, (L) => new BN(new L(make(x, L) ?? x.v)), BN, Subject);
+      // A bignumber.js value isn't a BigDecimal.
+      if (x.kind !== "foreign") check(`isBigNumber(${x.kind} ${String(x.v)})`, (L) => L.isBigNumber(make(x, L)), BN, Subject);
+      // bignumber.js reads a BigDecimal through its string, which writes -0 as 0.
+      check(`new BigNumber(${String(x.v)})`, (L) => {
+        const value = new L(make(x, L) ?? x.v);
+        return value.isZero() ? "zero" : new BN(value);
+      }, BN, Subject);
     }
   }
   expect(mismatches).toEqual([]);
@@ -286,15 +290,13 @@ it("BigDecimal matches bignumber.js 9.3.1 on bases, alphabets, config and format
         break;
       }
       case 4: {
-        // DEBUG checks the c, e and s of anything marked _isBigNumber.
-        BN.DEBUG = Subject.DEBUG = rnd() < 0.8;
-        const fields = {
-          _isBigNumber: pick([true, true, 1, false]),
-          s: pick([1, -1, 0, null, 2]),
-          e: pick([0, 1, 2, 13, 14, -1, -15, 1.5, null, 1e9 + 1]),
-          c: pick([[1], [0], [0, 0], [12, 3], [1e14], [-1], [1.5], [123, 0], [1, 5], null, undefined, [], "1"]),
-        };
-        both(`isBigNumber(${JSON.stringify(fields)})`, (L) => L.isBigNumber(fields));
+        // Arithmetic and comparison across a bignumber.js value and one of the
+        // library's own, in both directions.
+        const a = randomDecimal().replace(/^-(?=[0.]*(e|$))/, "");
+        const b = randomDecimal().replace(/^-(?=[0.]*(e|$))/, "");
+        const op = pick(["plus", "minus", "times", "div", "comparedTo", "eq", "lt"]);
+        both(`bignumber.js (${a}).${op}(${b})`, (L) => new BigNumberJs(a)[op](new L(b)));
+        both(`(${a}).${op}(bignumber.js ${b})`, (L) => new L(a)[op](new BigNumberJs(b)));
         break;
       }
       case 5: {
