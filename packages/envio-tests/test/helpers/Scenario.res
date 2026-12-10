@@ -35,6 +35,7 @@ type sourceMock = {
   methods?: array<MockSource.method>,
   sourceFor?: Source.sourceFor,
   pollingInterval?: int,
+  minPollingInterval?: int,
   // Feed this chain's items through a wildcard registration rather than an
   // address-dependent one, so its partition takes the wildcard path.
   isWildcard?: bool,
@@ -233,6 +234,7 @@ let run = async (
       ?methods,
       ?sourceFor,
       ?pollingInterval,
+      ?minPollingInterval,
       ?isWildcard,
       ?mockEventContract,
       ?autoHeight,
@@ -259,6 +261,7 @@ let run = async (
         ~chainId=chain,
         ~sourceFor?,
         ~pollingInterval?,
+        ~minPollingInterval?,
         ~isWildcard?,
         ~mockEventContract?,
         ~autoHeight?,

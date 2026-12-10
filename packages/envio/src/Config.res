@@ -7,6 +7,9 @@ type sourceSyncOptions = {
   queryTimeoutMillis?: int,
   fallbackStallTimeout?: int,
   pollingInterval?: int,
+  // The shortest gap, in milliseconds, between the start of one height poll
+  // request on the source and the start of the next. 0 means no floor.
+  minPollingInterval?: int,
 }
 
 type contract = {
@@ -199,6 +202,7 @@ let rpcConfigSchema = S.schema(s =>
     "fallbackStallTimeout": s.matches(S.option(S.int)),
     "queryTimeoutMillis": s.matches(S.option(S.int)),
     "pollingInterval": s.matches(S.option(S.int)),
+    "minPollingInterval": s.matches(S.option(S.int)),
   }
 )
 
@@ -1088,7 +1092,14 @@ let fromPublic = (publicConfigJson: JSON.t, ~env=IndexerEnv.read()) => {
               backoffMillis: ?rpcConfig["backoffMillis"],
               queryTimeoutMillis: ?rpcConfig["queryTimeoutMillis"],
               fallbackStallTimeout: ?rpcConfig["fallbackStallTimeout"],
-              pollingInterval: ?rpcConfig["pollingInterval"],
+              pollingInterval: ?overridden(
+                env.rpcSync.pollingInterval,
+                rpcConfig["pollingInterval"],
+              ),
+              minPollingInterval: ?overridden(
+                env.rpcSync.minPollingInterval,
+                rpcConfig["minPollingInterval"],
+              ),
             },
             ws: rpcConfig["ws"],
             headers: rpcConfig["headers"],
