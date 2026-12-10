@@ -55,6 +55,9 @@ pub struct JsSourceInfo {
     pub name: String,
     pub source_for: SourceFor,
     pub polling_interval: u32,
+    /// The shortest gap, between the start of one height request and the start
+    /// of the next, that this source allows. Zero means no floor.
+    pub min_polling_interval: u32,
     pub powered_by_hyper_sync: bool,
     pub can_read_block_hashes: bool,
     /// Whether it has a height stream to open.
@@ -386,6 +389,10 @@ impl HeightSource for JsSource {
 
     fn polling_interval_millis(&self) -> u32 {
         self.inner.info.polling_interval
+    }
+
+    fn min_polling_interval_millis(&self) -> u32 {
+        self.inner.info.min_polling_interval
     }
 
     fn request_height(&self, _clock: &Arc<dyn Clock>, done: HeightDone) {

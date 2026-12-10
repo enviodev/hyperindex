@@ -46,6 +46,12 @@ pub(crate) type HeightDone = Box<dyn FnOnce(Result<HeightOutcome, String>) + Sen
 pub(crate) trait HeightSource: Send + Sync + 'static {
     fn name(&self) -> &str;
     fn polling_interval_millis(&self) -> u32;
+    /// The shortest gap, between the start of one height request and the start
+    /// of the next, that this source allows. Zero, the default, means no
+    /// floor: a wait polls at once.
+    fn min_polling_interval_millis(&self) -> u32 {
+        0
+    }
     fn request_height(&self, clock: &Arc<dyn Clock>, done: HeightDone);
     /// The stream of a source whose server pushes heights, `None` for one
     /// that is only polled.
@@ -230,6 +236,11 @@ struct State {
     poll: Poll,
     next_request: u64,
     next_sleep: u64,
+    /// When the last height request this feed made started, on the feed's
+    /// clock. The floor measures from the start of a request, so a slow answer
+    /// still holds the next poll a full floor away. Set by every request the
+    /// feed makes, a poll's own and a stream connect's catch-up alike.
+    last_request_started_at: Option<f64>,
     /// Outlives a single wait on purpose: restarting the ramp with each wait
     /// would keep an endpoint that fails every time pinned near the base delay.
     poll_retry: u64,
@@ -384,6 +395,7 @@ impl Feed {
                 poll: Poll::Idle,
                 next_request: 0,
                 next_sleep: 0,
+                last_request_started_at: None,
                 poll_retry: 0,
                 connects: 0,
                 disconnects: BTreeMap::new(),
@@ -516,6 +528,10 @@ impl Feed {
     }
 
     fn request(&self, done: impl FnOnce(&Feed, Result<HeightOutcome, String>) + Send + 'static) {
+        // The floor measures from request starts, so stamp before it goes out.
+        self.change(|state, _| {
+            state.last_request_started_at = Some(self.clock.now_ms());
+        });
         let feed = self.me.clone();
         self.source.request_height(
             &self.clock,
@@ -565,8 +581,29 @@ impl Feed {
     }
 
     /// The request goes out, and its timeout is armed, once the lock is
-    /// released.
+    /// released — unless the source's floor says the last request started too
+    /// recently: then the rest of the floor is slept as a cadence and this
+    /// runs again once the sleep ends, so nothing polls early and a wake that
+    /// cuts the sleep short still lands on the floor. A stream connect's
+    /// catch-up is not made through here, so catching up never waits.
     fn start_poll(&self, state: &mut State) {
+        let floor = u64::from(self.source.min_polling_interval_millis());
+        if let Some(started_at) = state.last_request_started_at {
+            // The floor measures from the start of a request, so the clock is
+            // read while the wait starts, not when the answer lands. Rounded
+            // up, so a partly-spent millisecond still leaves one to wait: the
+            // runtime's timers run at millisecond granularity.
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a clock delta, whole-millisecond count"
+            )]
+            let elapsed = (self.clock.now_ms() - started_at).max(0.0) as u64;
+            if elapsed < floor {
+                self.after_poll(state, floor - elapsed, SleepKind::Cadence, false);
+                return;
+            }
+        }
         state.next_request += 1;
         let request = state.next_request;
         state.outbound.push(Outbound::Poll { request });

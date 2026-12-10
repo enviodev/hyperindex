@@ -176,6 +176,7 @@ let make = (
     sourceFor: Sync,
     poweredByHyperSync: false,
     pollingInterval: 0,
+    minPollingInterval: 0,
     // At least height 1, so the engine doesn't treat 0 as "no blocks available".
     getHeight: () => Promise.resolve({Source.result: Ok(reportedHeight), requestStats: []}),
     implementation: Js({

@@ -611,6 +611,10 @@ impl HeightSource for Source {
         self.polling_interval
     }
 
+    fn min_polling_interval_millis(&self) -> u32 {
+        self.min_polling_interval
+    }
+
     fn request_height(&self, clock: &Arc<dyn Clock>, done: HeightDone) {
         let source = self.clone();
         clock.spawn(Box::pin(
@@ -845,6 +849,7 @@ mod tests {
                         backoff_millis: None,
                         query_timeout_millis: None,
                         polling_interval: None,
+                        min_polling_interval: None,
                     },
                 })
                 .collect(),

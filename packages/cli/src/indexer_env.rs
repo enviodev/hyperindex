@@ -191,6 +191,18 @@ impl Reader<'_> {
         }
     }
 
+    /// A time in milliseconds the runtime arms a timer for. The runtime's
+    /// timer range is an int32, and Node fires a longer one in about a
+    /// millisecond, so a larger value is refused where the variable is read.
+    fn timer_millis(&mut self, name: &str) -> Option<u32> {
+        self.parsed(name, |value| {
+            javascript_integer(value)
+                .and_then(|number| u32::try_from(number).ok())
+                .filter(|millis| *millis <= i32::MAX as u32)
+                .ok_or_else(|| format!("a time in milliseconds up to {}", i32::MAX))
+        })
+    }
+
     fn u32(&mut self, name: &str) -> Option<u32> {
         self.parsed(name, |value| {
             javascript_integer(value)
@@ -342,8 +354,8 @@ impl IndexerEnv {
             backoff_multiplicative: env.f64("ENVIO_RPC_BACKOFF_MULTIPLICATIVE"),
             acceleration_additive: env.u32("ENVIO_RPC_ACCELERATION_ADDITIVE"),
             interval_ceiling: env.u32("ENVIO_RPC_INTERVAL_CEILING"),
-            polling_interval: env.u32("ENVIO_RPC_POLLING_INTERVAL"),
-            min_polling_interval: env.u32("ENVIO_RPC_MIN_POLLING_INTERVAL"),
+            polling_interval: env.timer_millis("ENVIO_RPC_POLLING_INTERVAL"),
+            min_polling_interval: env.timer_millis("ENVIO_RPC_MIN_POLLING_INTERVAL"),
         };
 
         let logger = LoggerEnv {
@@ -664,7 +676,21 @@ mod tests {
             read(&[("ENVIO_RPC_MIN_POLLING_INTERVAL", "soon")]).unwrap_err(),
             "========================================
 ❌ Invalid environment variables:
-    ENVIO_RPC_MIN_POLLING_INTERVAL: Expected a non-negative integer, received \"soon\"
+    ENVIO_RPC_MIN_POLLING_INTERVAL: Expected a time in milliseconds up to 2147483647, received \"soon\"
+========================================"
+        );
+        // The runtime's timer range is an int32, so a longer poll gap is
+        // refused where the variable is read.
+        assert_eq!(
+            read(&[
+                ("ENVIO_RPC_POLLING_INTERVAL", "2147483648"),
+                ("ENVIO_RPC_MIN_POLLING_INTERVAL", "2147483648"),
+            ])
+            .unwrap_err(),
+            "========================================
+❌ Invalid environment variables:
+    ENVIO_RPC_POLLING_INTERVAL: Expected a time in milliseconds up to 2147483647, received \"2147483648\"
+    ENVIO_RPC_MIN_POLLING_INTERVAL: Expected a time in milliseconds up to 2147483647, received \"2147483648\"
 ========================================"
         );
     }

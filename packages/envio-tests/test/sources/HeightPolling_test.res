@@ -515,16 +515,18 @@ describe("Minimum polling interval", () => {
   scenario->Scenario.it(
     "Does not shorten a retry backoff that is longer than the floor",
     ~sources=[{chain: 1337, pollingInterval: 10, minPollingInterval: 1000}],
-    ~sourceTiming={getHeightRetryInterval: (~retry as _) => 5000},
+    ~sourceTiming={heightPollTimeout: 5, heightRetry: retryEvery(3000)},
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
       mock->fail
+      await indexer.advanceTime(5)
       await mock.expectNewHeightCalls(1)
-      // The floor alone would allow a request at 1000. The 5000ms backoff the
-      // failure earned holds it out, and the floor never cuts it short.
-      await indexer.advanceTime(1000)
+      // The floor would allow a request at 1000ms. The 3000ms backoff the
+      // failure earned holds the next one out, and the floor does not cut it
+      // short: the 1000ms point passes with no request.
+      await indexer.advanceTime(995)
       await mock.expectNewHeightCalls(0)
-      await indexer.advanceTime(4000)
+      await indexer.advanceTime(5000)
       await mock.expectNewHeightCalls(1)
     },
   )
