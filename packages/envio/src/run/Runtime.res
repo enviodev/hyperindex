@@ -483,7 +483,8 @@ type batch = {
   // napi gives a missing array element as null, a missing field as undefined.
   checkpointBlockHashes: array<Null.t<string>>,
   checkpointEventsProcessed: array<int>,
-  registeredAddresses: array<AddressRows.row>,
+  // Left out when the batch registered no address, as most don't.
+  registeredAddresses: option<AddressRows.registered>,
   history: array<chainHistory>,
   // Every chain is ready: what `context.chain` says.
   isRealtime: bool,

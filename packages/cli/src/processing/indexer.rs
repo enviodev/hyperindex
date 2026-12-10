@@ -16,7 +16,7 @@ use super::batch::{self, Batch, Prebuilt};
 use super::chain::{log_notice, Chain, Finished, RolledBackTo, REORG_THRESHOLD_ENTRY_MESSAGE};
 use super::host::{
     BatchToRun, ChainBlock, ChainHistory, ChainItems, ChainMeta, Host, HostAnswer, HostRequest,
-    ProgressedChain, RolledBackAddressKey, StagedAddress, Stopped,
+    ProgressedChain, RolledBackAddressKey, Stopped,
 };
 use super::runtime::RuntimeActivity;
 use crate::address_store::AddressRegistration;
@@ -25,6 +25,8 @@ use crate::fetching::fetcher::{FetchEvent, Fetcher};
 use crate::js_number::{chain_id_from_js, u64_to_js};
 use crate::js_thread::JsThread;
 use crate::logger::{BoundLogger, Level};
+use crate::storage::types::Addresses;
+use crate::storage::RegisteredAddresses;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
@@ -637,7 +639,7 @@ impl Indexer {
     /// Hands the batch to JavaScript and waits for its handlers to run.
     /// Returns what Rust keeps of it.
     async fn ask_to_run(&self, batch: Batch) -> Step<Batch> {
-        let registered_addresses = self.drain_registered_addresses(&batch);
+        let registered_addresses = self.drain_registered_addresses(&batch)?;
         let is_realtime = self.chains.iter().all(Chain::is_ready);
         let Batch {
             total_batch_size,
@@ -711,8 +713,8 @@ impl Indexer {
     }
 
     /// The registrations each progressed chain's batch commits.
-    fn drain_registered_addresses(&self, batch: &Batch) -> Vec<StagedAddress> {
-        let mut staged = Vec::new();
+    fn drain_registered_addresses(&self, batch: &Batch) -> Result<Option<RegisteredAddresses>> {
+        let mut columns = Addresses::default();
         for after in &batch.progressed_chains {
             let Some(chain) = self.chain(after.chain_id) else {
                 continue;
@@ -722,15 +724,19 @@ impl Indexer {
             if address_store.pending_count() == 0 {
                 continue;
             }
-            let drained = address_store.drain_for_write(after.progress_block_number);
-            staged.extend(drained.into_iter().map(|address| StagedAddress {
-                chain_id: u64_to_js(after.chain_id),
-                address: address.address,
-                contract_id: address.contract_id,
-                registration_block: address.registration_block,
-            }));
+            for address in address_store.drain_for_write(after.progress_block_number) {
+                columns.chain_ids.push(u64_to_js(after.chain_id));
+                columns.addresses.push(address.address);
+                columns.contract_ids.push(address.contract_id);
+                // Fetching refuses a height past what storage keeps, and an
+                // address registers at a fetched block.
+                columns.registration_blocks.push(
+                    i32::try_from(address.registration_block)
+                        .context("Internal error: a registration block passed the known height")?,
+                );
+            }
         }
-        staged
+        Ok((!columns.chain_ids.is_empty()).then(|| RegisteredAddresses::new(columns)))
     }
 
     /// Builds ahead the items of the chain the next batch starts with.

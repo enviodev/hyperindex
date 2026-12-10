@@ -592,7 +592,7 @@ let make = (
     ~config: Config.t,
     ~updatedEffectsCache: array<Persistence.updatedEffectCache>,
     ~updatedEntities: array<Persistence.updatedEntity>,
-    ~registeredAddresses: array<AddressRows.row>,
+    ~registeredAddresses: array<AddressRows.registered>,
     ~chainMetaData,
     ~onWrite,
   ) => {
@@ -692,7 +692,7 @@ let make = (
         }
       ),
       chainMeta: chainMetaData->Option.mapOr([], chainMeta),
-      addresses: registeredAddresses->addressColumns,
+      registeredAddresses,
       frontier: {chainIds: frontierChainIds, checkpointIds: frontierCheckpointIds},
       // A checkpoint anchors the history its chain keeps, which the batch
       // decides chain by chain. The rollback diff's checkpoints go with the

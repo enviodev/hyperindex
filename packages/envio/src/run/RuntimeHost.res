@@ -28,7 +28,7 @@ let toBatch = (state: HostState.t, batch: Runtime.batch): Batch.t => {
     checkpointBlockNumbers: batch.checkpointBlockNumbers,
     checkpointBlockHashes: batch.checkpointBlockHashes,
     checkpointEventsProcessed: batch.checkpointEventsProcessed,
-    registeredAddresses: batch.registeredAddresses,
+    registeredAddresses: batch.registeredAddresses->Option.mapOr([], registered => [registered]),
   }
 }
 

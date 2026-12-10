@@ -413,7 +413,13 @@ impl Fetcher {
         if self.is_stale(state_id) {
             return;
         }
-        chain.update_known_height(known_height);
+        match chain.stored_height(known_height) {
+            Ok(known_height) => chain.update_known_height(known_height),
+            Err(message) => {
+                self.error_exit(message, None);
+                return;
+            }
+        }
         self.schedule_fetch();
         (self.notify)(FetchEvent::ScheduleProcessing);
     }
@@ -428,13 +434,15 @@ impl Fetcher {
         if self.is_stale(state_id) {
             return Ok(());
         }
+        // Before anything reads the response: its reorg threshold is measured
+        // from this height.
+        let known_height = chain.stored_height(u64_to_js(response.known_height))?;
         let first_event_block_number = if self.exit_after_first_event_block {
             response.page.first_row_block_number()
         } else {
             None
         };
         let latest_fetched_block_number = u64_to_js(response.latest_fetched_block_number);
-        let known_height = u64_to_js(response.known_height);
         let merged = chain.merge_page(&response);
         let rows_kept = i64::from(merged.rows_kept);
 
