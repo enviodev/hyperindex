@@ -31,7 +31,7 @@ let setEntity = (
     Set({
       entityId: (entity: Internal.entity).id->EntityId.unsafeOfString,
       chainId: ChainId.fromInt(0),
-      blockNumber: 0,
+      block: Block(0),
       entity,
     }),
   )

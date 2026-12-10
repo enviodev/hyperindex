@@ -197,7 +197,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
           entityId: entity.id->EntityId.unsafeOfString,
           entity,
           chainId: run.item->Internal.getItemChainId,
-          blockNumber: run.item->Internal.getItemBlockNumber,
+          block: Block(run.item->Internal.getItemBlockNumber),
         }),
       )
     }
@@ -210,7 +210,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
         Delete({
           entityId,
           chainId: run.item->Internal.getItemChainId,
-          blockNumber: run.item->Internal.getItemBlockNumber,
+          block: Block(run.item->Internal.getItemBlockNumber),
         }),
       )
     }

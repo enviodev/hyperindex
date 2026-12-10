@@ -30,8 +30,22 @@ let make = (
   let cursor = sequence->CheckpointSequence.cursor(~frontier=committedFrontier)
   let idByBlockByChain = Dict.make()
   let frontier = Frontier.empty()
-  let writtenBlocks = WrittenBlocks.make()
-  let assign = (~chainId, ~blockNumber) => {
+  let next = chainId => {
+    let id = cursor->CheckpointSequence.next(~chainId)
+    frontier->Frontier.set(chainId, id)
+    id
+  }
+  let diff = diffBlocks->Array.map(({chainId, blockNumber}): StorageClient.diffCheckpoint => {
+    chainId,
+    checkpointId: next(chainId),
+    blockNumber,
+  })
+  let writtenBlocks: WrittenBlocks.t = {
+    blockByChain: Dict.make(),
+    isRollbackDiffWritten: diff->Utils.Array.notEmpty,
+  }
+  let ids = batch.checkpointChainIds->Array.mapWithIndex((chainId, index) => {
+    let blockNumber = batch.checkpointBlockNumbers->Array.getUnsafe(index)
     let idByBlock = switch idByBlockByChain->ChainId.Dict.dangerouslyGetNonOption(chainId) {
     | Some(idByBlock) => idByBlock
     | None =>
@@ -39,25 +53,13 @@ let make = (
       idByBlockByChain->ChainId.Dict.set(chainId, idByBlock)
       idByBlock
     }
-
-    // No block comes twice: a batch takes whole blocks, each batch starts past
-    // the one before, and a rollback's block is below the blocks refetched
-    // after it.
-    let id = cursor->CheckpointSequence.next(~chainId)
+    // No block comes twice: a batch takes whole blocks, and each batch starts
+    // past the one before.
+    let id = next(chainId)
     idByBlock->Map.set(blockNumber, id)
-    frontier->Frontier.set(chainId, id)
     writtenBlocks->WrittenBlocks.set(chainId, blockNumber)
     id
-  }
-  let diff = diffBlocks->Array.map(({chainId, blockNumber}): StorageClient.diffCheckpoint => {
-    chainId,
-    checkpointId: assign(~chainId, ~blockNumber),
-    blockNumber,
   })
-  let ids =
-    batch.checkpointChainIds->Array.mapWithIndex((chainId, index) =>
-      assign(~chainId, ~blockNumber=batch.checkpointBlockNumbers->Array.getUnsafe(index))
-    )
   {
     diff,
     batch: {
@@ -78,13 +80,32 @@ let batch = (checkpoints: t) => checkpoints.batch
 let frontier = (checkpoints: t) => checkpoints.frontier
 let writtenBlocks = (checkpoints: t) => checkpoints.writtenBlocks
 
-let idOf = (checkpoints: t, ~chainId, ~blockNumber): Internal.checkpointId =>
-  switch checkpoints.idByBlockByChain
-  ->ChainId.Dict.dangerouslyGetNonOption(chainId)
-  ->Option.flatMap(idByBlock => idByBlock->Map.get(blockNumber)) {
-  | Some(id) => id
-  | None =>
-    JsError.throwWithMessage(
-      `Internal error: block ${blockNumber->Int.toString} of chain ${chainId->ChainId.toString} has changes to write but no checkpoint in the write.`,
-    )
+let idOf = (checkpoints: t, ~scope: Internal.chainScope, ~chainId, ~block: ChangeBlock.t) =>
+  switch block {
+  | Block(blockNumber) =>
+    switch checkpoints.idByBlockByChain
+    ->ChainId.Dict.dangerouslyGetNonOption(chainId)
+    ->Option.flatMap(idByBlock => idByBlock->Map.get(blockNumber)) {
+    | Some(id) => id
+    | None =>
+      JsError.throwWithMessage(
+        `Internal error: block ${blockNumber->Int.toString} of chain ${chainId->ChainId.toString} has changes to write but no checkpoint in the write.`,
+      )
+    }
+  // A chain's diff rows take the checkpoint of the chain's diff. A cross-chain
+  // row exists only under one shared sequence, where the diff's ids were handed
+  // out in one run and the row takes the last of them.
+  | RollbackDiff =>
+    switch switch scope {
+    | Chain(chainId) => checkpoints.diff->Array.find(diff => diff.chainId === chainId)
+    | CrossChain => checkpoints.diff->Array.at(-1)
+    } {
+    | Some({checkpointId}) => checkpointId
+    | None =>
+      JsError.throwWithMessage(
+        "Internal error: a rollback restored rows for a chain its diff never moved.",
+      )
+    }
+  | LoadedFromDb =>
+    JsError.throwWithMessage("Internal error: a row read from storage is never written back.")
   }

@@ -16,7 +16,7 @@ type effectStats
 type cacheEntry = {
   output: Internal.effectOutput,
   chainId: ChainId.t,
-  blockNumber: int,
+  block: ChangeBlock.t,
 }
 
 type effectCacheInMemTable = {

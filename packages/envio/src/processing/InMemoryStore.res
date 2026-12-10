@@ -77,7 +77,7 @@ let setEffectOutput = (
   | Some(_) => ()
   | None => inMemTable.changesCount = inMemTable.changesCount +. 1.
   }
-  inMemTable.dict->Dict.set(cacheKey, {output, chainId, blockNumber})
+  inMemTable.dict->Dict.set(cacheKey, {output, chainId, block: Block(blockNumber)})
   if shouldCache {
     inMemTable.idsToStore->Array.push(cacheKey)->ignore
   }
@@ -93,10 +93,7 @@ let initEffectOutputFromDb = (
 ) =>
   if inMemTable.dict->Utils.Dict.dangerouslyGetNonOption(cacheKey)->Option.isNone {
     inMemTable.changesCount = inMemTable.changesCount +. 1.
-    inMemTable.dict->Dict.set(
-      cacheKey,
-      {output, chainId, blockNumber: Change.loadedFromDbBlockNumber},
-    )
+    inMemTable.dict->Dict.set(cacheKey, {output, chainId, block: LoadedFromDb})
   }
 
 // Frees committed entries (re-readable from the db, or re-runnable for
@@ -108,10 +105,10 @@ let dropCommittedEffects = (
   ~keepLoadedFromDb,
 ) => {
   let keysToDelete = []
-  inMemTable.dict->Utils.Dict.forEachWithKey(({chainId, blockNumber}, key) => {
+  inMemTable.dict->Utils.Dict.forEachWithKey(({chainId, block}, key) => {
     if (
-      writtenBlocks->WrittenBlocks.includes(~chainId, ~blockNumber) &&
-        !(keepLoadedFromDb && blockNumber === Change.loadedFromDbBlockNumber)
+      writtenBlocks->WrittenBlocks.includes(~chainId, ~block) &&
+        !(keepLoadedFromDb && block === LoadedFromDb)
     ) {
       keysToDelete->Array.push(key)
     }
@@ -127,28 +124,13 @@ let prepareRollbackDiff = async (
   ~rolledBackAddresses,
   ~committedProgress,
 ) => {
-  let diffBlocks =
-    state->HostState.beginRollbackDiff(
-      ~floors,
-      ~progressedChains,
-      ~rolledBackAddresses,
-      ~committedProgress,
-    )
+  state->HostState.beginRollbackDiff(
+    ~floors,
+    ~progressedChains,
+    ~rolledBackAddresses,
+    ~committedProgress,
+  )
   let storage = state->HostState.storage
-  // A chain's diff rows sit at the block the rollback left it on. A cross-chain
-  // row exists only under one shared sequence, where the write numbers the
-  // diff's blocks in order and the row takes the last of them.
-  let diffBlock = (scope: Internal.chainScope): Runtime.chainBlock =>
-    switch switch scope {
-    | Chain(chainId) => diffBlocks->Array.find(block => block.chainId === chainId)
-    | CrossChain => diffBlocks->Array.at(-1)
-    } {
-    | Some(block) => block
-    | None =>
-      JsError.throwWithMessage(
-        "Internal error: the rollback returned rows for a chain its diff never moved.",
-      )
-    }
 
   let deletedEntities = Dict.make()
   let setEntities = Dict.make()
@@ -163,10 +145,7 @@ let prepareRollbackDiff = async (
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
         ~writtenBlocks=state->HostState.writtenBlocks,
-        {
-          let {chainId, blockNumber} = diffBlock(scope)
-          Delete({entityId, chainId, blockNumber})
-        },
+        Delete({entityId, chainId: Change.noChainId, block: RollbackDiff}),
       )
     })
 
@@ -177,10 +156,12 @@ let prepareRollbackDiff = async (
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
         ~writtenBlocks=state->HostState.writtenBlocks,
-        {
-          let {chainId, blockNumber} = diffBlock(scope)
-          Set({entityId: entity.id->EntityId.unsafeOfString, entity, chainId, blockNumber})
-        },
+        Set({
+          entityId: entity.id->EntityId.unsafeOfString,
+          entity,
+          chainId: Change.noChainId,
+          block: RollbackDiff,
+        }),
       )
     })
   })

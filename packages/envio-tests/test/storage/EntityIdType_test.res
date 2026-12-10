@@ -229,7 +229,7 @@ describe("Test indexer reports deleted ids with the entity's id type", () => {
         {
           entityConfig,
           scope: Internal.CrossChain,
-          changes: [Change.Delete({entityId, chainId: 1337->ChainId.fromInt, blockNumber: 5})],
+          changes: [Change.Delete({entityId, chainId: 1337->ChainId.fromInt, block: Block(5)})],
           shouldSaveHistory: true,
         },
       ],

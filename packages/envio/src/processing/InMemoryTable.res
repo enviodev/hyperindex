@@ -214,11 +214,10 @@ module Entity = {
   // blocks say, so none are needed.
   let initValue = (inMemTable: t, ~entityId: EntityId.t, ~entity: option<Internal.entity>) =>
     if !(inMemTable.latestEntityChangeById->Utils.Map.has(inMemTable.entityIdToKey(entityId))) {
-      let chainId = Change.loadedFromDbChainId
-      let blockNumber = Change.loadedFromDbBlockNumber
+      let chainId = Change.noChainId
       let change: Change.t<Internal.entity> = switch entity {
-      | Some(entity) => Set({entityId, entity, chainId, blockNumber})
-      | None => Delete({entityId, chainId, blockNumber})
+      | Some(entity) => Set({entityId, entity, chainId, block: LoadedFromDb})
+      | None => Delete({entityId, chainId, block: LoadedFromDb})
       }
       inMemTable->set(~writtenBlocks=WrittenBlocks.make(), change)
     }

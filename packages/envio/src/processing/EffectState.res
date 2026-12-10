@@ -56,7 +56,7 @@ type effectStats = {
 type cacheEntry = {
   output: Internal.effectOutput,
   chainId: ChainId.t,
-  blockNumber: int,
+  block: ChangeBlock.t,
 }
 
 type effectCacheInMemTable = {
@@ -65,7 +65,7 @@ type effectCacheInMemTable = {
   mutable idsToStore: array<string>,
   mutable invalidationsCount: int,
   // Written entries are dropped once persisted or re-derivable, mirroring
-  // entity changes; a db read is stamped Change.loadedFromDbBlockNumber.
+  // entity changes; a db read is stamped LoadedFromDb.
   mutable dict: dict<cacheEntry>,
   mutable changesCount: float,
   effect: Internal.effect,

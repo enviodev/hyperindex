@@ -956,19 +956,14 @@ let beginRollbackDiff = (
   ~rolledBackAddresses,
   // Every chain's committed progress block after the rollback.
   ~committedProgress: array<Runtime.chainBlock>,
-): array<Runtime.chainBlock> => {
+) => {
   let diffBlocks =
     floors.checkpointBounds.byChain
     ->Frontier.chainIds
     ->Array.map(chainId =>
       committedProgress->Array.find(chain => chain.chainId === chainId)->Option.getOrThrow
     )
-  // The diff rows sit at the block the rollback left each chain on. Until the
-  // diff is written, storage still holds that block's orphaned rows, so the
-  // block counts as unwritten.
-  diffBlocks->Array.forEach(({chainId, blockNumber}) =>
-    state.writtenBlocks->WrittenBlocks.set(chainId, blockNumber - 1)
-  )
+  state.writtenBlocks = state.writtenBlocks->WrittenBlocks.rollBack(~to=diffBlocks)
   let perChainEntities = state.config.userEntities->EntityTables.perChain
   state.entities = EntityTables.make(state.config.userEntities->EntityTables.crossChain)
   // Rollback discards every uncommitted change, so each chain's partition is
@@ -1002,7 +997,6 @@ let beginRollbackDiff = (
     progressedChains,
     rolledBackAddresses,
   })
-  diffBlocks
 }
 
 // Stops the write loop and the indexer: the runtime asks nothing more of a run

@@ -96,7 +96,7 @@ let changes = [
   Change.Set({
     entityId: entityId("a"),
     chainId,
-    blockNumber: 1,
+    block: Block(1),
     entity: entity({
       id: "a",
       someInt: 5,
@@ -113,11 +113,11 @@ let changes = [
       chunks: [Uint8Array.fromArray([1, 2]), Uint8Array.fromArray([3])],
     }),
   }),
-  Change.Delete({entityId: entityId("b"), chainId, blockNumber: 2}),
+  Change.Delete({entityId: entityId("b"), chainId, block: Block(2)}),
   Change.Set({
     entityId: entityId("c"),
     chainId,
-    blockNumber: 3,
+    block: Block(3),
     entity: entity({
       id: "c",
       someInt: 7,
@@ -154,7 +154,7 @@ let columns = writers->StagedRows.columnsOf->Array.concat(Storage.changeColumns)
 
 describe("Change staging", () => {
   let stage = (arena, ~changes) =>
-    arena->Storage.stageChangesOrThrow(~writers, ~changes, ~checkpoints)
+    arena->Storage.stageChangesOrThrow(~writers, ~scope=Chain(chainId), ~changes, ~checkpoints)
 
   it("writes every field of every change in the encoding its layout declares", t => {
     let (mock, arena) = MockArena.make(~columns)
@@ -191,7 +191,7 @@ describe("Change staging", () => {
       Change.Set({
         entityId: entityId(long),
         chainId,
-        blockNumber: 1,
+        block: Block(1),
         entity: entity({
           id: long,
           someInt: 1,
@@ -232,7 +232,7 @@ describe("Change staging", () => {
       Change.Set({
         entityId: entityId("a"),
         chainId,
-        blockNumber: 1,
+        block: Block(1),
         entity: entity({
           id: "a",
           someInt: 1,

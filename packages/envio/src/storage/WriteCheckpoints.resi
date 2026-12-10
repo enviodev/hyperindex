@@ -25,10 +25,16 @@ let diff: t => array<StorageClient.diffCheckpoint>
 let batch: t => batchColumns
 // Where the write leaves each chain's sequence.
 let frontier: t => Frontier.t
-// The last block of each chain with a checkpoint in the write. Every change
-// sits at a block that has one, so this is how far each chain's changes are
-// written once the write commits.
+// The last block of each chain with a checkpoint in the write, and whether it
+// carries a rollback's diff. Every block a change sits at has a checkpoint, so
+// this is what the write leaves written once it commits.
 let writtenBlocks: t => WrittenBlocks.t
 
-// The id of a block's checkpoint. Throws for a block the write has none for.
-let idOf: (t, ~chainId: ChainId.t, ~blockNumber: int) => Internal.checkpointId
+// The checkpoint a change in `scope` is written with: its block's, or for a
+// rollback's row the diff's. Throws for a change the write has none for.
+let idOf: (
+  t,
+  ~scope: Internal.chainScope,
+  ~chainId: ChainId.t,
+  ~block: ChangeBlock.t,
+) => Internal.checkpointId

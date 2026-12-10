@@ -174,6 +174,7 @@ let stageRowsOrThrow = (arena, ~writers, items: array<dict<unknown>>) =>
 let stageChangesOrThrow = (
   arena,
   ~writers,
+  ~scope,
   ~changes: array<Change.t<Internal.entity>>,
   ~checkpoints: WriteCheckpoints.t,
 ) => {
@@ -211,8 +212,9 @@ let stageChangesOrThrow = (
           ~row,
           checkpoints
           ->WriteCheckpoints.idOf(
+            ~scope,
             ~chainId=change->Change.getChainId,
-            ~blockNumber=change->Change.getBlockNumber,
+            ~block=change->Change.getBlock,
           )
           ->(Utils.magic: bigint => unknown),
         )
@@ -562,13 +564,14 @@ let make = (
     ->StorageClient.arena((~rows) => client->StorageClient.beginRows(~table, ~rows))
     ->stageRowsOrThrow(~writers, items)
 
-  let stageChanges = ({entityConfig, changes}: Persistence.updatedEntity, ~checkpoints) =>
+  let stageChanges = ({entityConfig, scope, changes}: Persistence.updatedEntity, ~checkpoints) =>
     client
     ->StorageClient.arena((~rows) =>
       client->StorageClient.beginChanges(~entity=entityConfig.index, ~rows)
     )
     ->stageChangesOrThrow(
       ~writers=entityWriters->Array.getUnsafe(entityConfig.index),
+      ~scope,
       ~changes,
       ~checkpoints,
     )

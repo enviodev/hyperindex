@@ -465,7 +465,12 @@ describe("Write/read tests", () => {
     let add = (id, blockNumber) =>
       table->InMemoryTable.Entity.set(
         ~writtenBlocks=WrittenBlocks.make(),
-        Set({entityId: id->EntityId.unsafeOfString, entity: makeEntity(id), chainId, blockNumber}),
+        Set({
+          entityId: id->EntityId.unsafeOfString,
+          entity: makeEntity(id),
+          chainId,
+          block: Block(blockNumber),
+        }),
       )
     add("committed", 5)
     add("uncommitted", 6)
@@ -495,7 +500,12 @@ describe("Write/read tests", () => {
     let add = (id, blockNumber) =>
       table->InMemoryTable.Entity.set(
         ~writtenBlocks=WrittenBlocks.make(),
-        Set({entityId: id->EntityId.unsafeOfString, entity: makeEntity(id), chainId, blockNumber}),
+        Set({
+          entityId: id->EntityId.unsafeOfString,
+          entity: makeEntity(id),
+          chainId,
+          block: Block(blockNumber),
+        }),
       )
     add("committed", 5)
     add("uncommitted", 6)

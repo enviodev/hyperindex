@@ -124,10 +124,13 @@ let handleWriteBatch = (
     }
 
     let entityChangeFor = (change: Change.t<Internal.entity>) => {
-      let key = checkpointKey(
-        ~chainId=change->Change.getChainId,
-        ~blockNumber=change->Change.getBlockNumber,
-      )
+      let key = switch change->Change.getBlock {
+      | Block(blockNumber) => checkpointKey(~chainId=change->Change.getChainId, ~blockNumber)
+      // The test indexer never rolls back, and a row read from storage is
+      // never written back.
+      | RollbackDiff | LoadedFromDb =>
+        JsError.throwWithMessage("Internal error: the test indexer wrote a change of no block.")
+      }
       let entityChanges = switch changesByCheckpoint->Dict.get(key) {
       | Some(changes) => changes
       | None =>
