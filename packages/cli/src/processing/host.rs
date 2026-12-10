@@ -127,6 +127,9 @@ pub enum HostRequest {
         rolled_back_addresses: Vec<RolledBackAddressKey>,
         /// Every chain's committed progress block after the rollback.
         committed_progress: Vec<ChainBlock>,
+        /// Each chain the rollback moved, at the progress block it had
+        /// before: what `indexer.onRollback` reports as `progressBlockBefore`.
+        progress_before_rollback: Vec<ChainBlock>,
     },
     /// Flush, then build the indexes the schema promises these chains and
     /// commit their `ready_at`. Answered `Finalized`.

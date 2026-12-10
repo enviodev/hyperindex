@@ -147,6 +147,7 @@ let prepareRollbackDiff = async (
 
   let deletedEntities = Dict.make()
   let setEntities = Dict.make()
+  let changedEntityIds: array<HostState.changedEntityId> = []
 
   let _ = await (state->HostState.config).userEntities
   ->Array.map(async entityConfig => {
@@ -154,6 +155,9 @@ let prepareRollbackDiff = async (
 
     removals->Array.forEach(({entityId, scope}: Persistence.rollbackRemoval) => {
       deletedEntities->Utils.Dict.push(entityConfig.name, entityId)
+      changedEntityIds
+      ->Array.push({entityName: entityConfig.name, entityId, scope})
+      ->ignore
       state
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
@@ -168,6 +172,13 @@ let prepareRollbackDiff = async (
     restoredEntities->Array.forEach((entity: Internal.entity) => {
       let scope = entity->takeRowScope(~entityConfig)
       setEntities->Utils.Dict.push(entityConfig.name, entity.id)
+      changedEntityIds
+      ->Array.push({
+        entityName: entityConfig.name,
+        entityId: entity.id->EntityId.unsafeOfString,
+        scope,
+      })
+      ->ignore
       state
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
@@ -186,5 +197,6 @@ let prepareRollbackDiff = async (
     "diffFrontier": diffFrontier,
     "deletedEntities": deletedEntities,
     "setEntities": setEntities,
+    "changedEntityIds": changedEntityIds,
   }
 }

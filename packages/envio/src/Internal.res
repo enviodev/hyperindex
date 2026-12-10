@@ -645,6 +645,24 @@ type onBlockRegistration = {
   blockFieldMask: option<float>,
 }
 
+type rollbackProgressBlockBefore = {number: int}
+type rollbackProgressBlockAfter = {number: int}
+
+// What `indexer.onRollback` receives for one chain the rollback moved.
+type rollback = {
+  progressBlockBefore: rollbackProgressBlockBefore,
+  progressBlockAfter: rollbackProgressBlockAfter,
+  // Every entity name, each with the ids the rollback changed, possibly none.
+  changedEntityIds: dict<array<EntityId.t>>,
+}
+
+type onRollbackArgs = {
+  rollback: rollback,
+  context: handlerContext,
+}
+
+type onRollbackHandler = onRollbackArgs => promise<unit>
+
 // `transaction` carries its block as `transaction.block`.
 type onTransactionArgs = {
   transaction: eventTransaction,

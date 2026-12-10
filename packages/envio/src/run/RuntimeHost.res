@@ -138,6 +138,7 @@ let commitRollback = async (
   ~progressedChains: array<Runtime.progressedChain>,
   ~rolledBackAddresses: array<Runtime.rolledBackAddressKey>,
   ~committedProgress,
+  ~progressBeforeRollback,
 ) => {
   let diff = await state->InMemoryStore.prepareRollbackDiff(
     ~floors,
@@ -160,6 +161,12 @@ let commitRollback = async (
   ->Logger.trace(
     "Rollback entity changes",
     ~params={"deleted": diff["deletedEntities"], "upserted": diff["setEntities"]},
+  )
+  state->HostState.recordRollbackForHandlers(
+    ~progressBeforeRollback,
+    ~progressedChains,
+    ~changedEntityIds=diff["changedEntityIds"],
+    ~diffFrontier=diff["diffFrontier"],
   )
   Runtime.RollbackCommitted({
     diffFrontier: diff["diffFrontier"]
@@ -228,7 +235,13 @@ let start = (state: HostState.t) => {
         rollbackFloors := Some(floors)
         Some(answer)
       })
-    | RollbackCommit({request, progressedChains, rolledBackAddresses, committedProgress}) =>
+    | RollbackCommit({
+        request,
+        progressedChains,
+        rolledBackAddresses,
+        committedProgress,
+        progressBeforeRollback,
+      }) =>
       answerWith(request, async () => {
         let answer = await commitRollback(
           state,
@@ -236,6 +249,7 @@ let start = (state: HostState.t) => {
           ~progressedChains,
           ~rolledBackAddresses,
           ~committedProgress,
+          ~progressBeforeRollback,
         )
         rollbackFloors := None
         Some(answer)

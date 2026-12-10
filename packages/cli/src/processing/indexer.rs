@@ -1145,6 +1145,7 @@ impl Indexer {
             .map(|diff| diff.events_processed)
             .sum();
         let mut progressed_chains = Vec::new();
+        let mut progress_before_rollback = Vec::new();
         let mut rolled_back_addresses = Vec::new();
         for chain in &self.chains {
             let chain_id = u64_to_js(chain.id);
@@ -1181,6 +1182,10 @@ impl Indexer {
                     source_block_number: chain.known_height(),
                     total_events_processed: state.num_events_processed,
                 });
+                progress_before_rollback.push(ChainBlock {
+                    chain_id,
+                    block_number: from_block,
+                });
                 logger.log(
                     Level::INFO,
                     "Rollbacked",
@@ -1209,6 +1214,7 @@ impl Indexer {
                 progressed_chains,
                 rolled_back_addresses,
                 committed_progress,
+                progress_before_rollback,
             })
             .await?
         else {

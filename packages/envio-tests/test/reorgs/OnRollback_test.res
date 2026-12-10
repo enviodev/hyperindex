@@ -1,0 +1,379 @@
+open Vitest
+
+// `indexer.onRollback` runs once for each chain a rollback moved, first in the
+// batch that carries the rollback: after preload, before that batch's onEvent.
+// Its reads see the rolled-back state although the rollback isn't written yet.
+
+let registryYaml = `
+  - name: Registry
+    events:
+      - event: Set(string id, uint256 value)
+      - event: Remove(string id)
+`
+
+let chainYaml = (~id) =>
+  `
+  - id: ${id->Int.toString}
+    rpc:
+      url: https://rpc${id->Int.toString}.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 199
+    contracts:
+      - name: Registry
+        address: "0x0000000000000000000000000000000000000001"
+`
+
+let handlers = `
+import { indexer } from "envio";
+
+const log = () => ((globalThis as unknown as { onRollbackLog: unknown[] }).onRollbackLog ??= []);
+
+indexer.onEvent({ contract: "Registry", event: "Set" }, async ({ event, context }) => {
+  context.Pool.set({ id: event.params.id, value: event.params.value });
+  if (!context.isPreload) {
+    log().push("onEvent " + event.params.id + "=" + event.params.value + " at block " + event.block.number);
+  }
+});
+
+indexer.onEvent({ contract: "Registry", event: "Remove" }, async ({ event, context }) => {
+  context.Pool.deleteUnsafe(event.params.id);
+});
+
+indexer.onRollback(async ({ rollback, context }) => {
+  const poolIds = [...rollback.changedEntityIds.Pool].sort();
+  const pools = await Promise.all(
+    poolIds.map(async (poolId) => {
+      const pool = await context.Pool.get(poolId);
+      return [poolId, pool === undefined ? null : pool.value.toString()];
+    }),
+  );
+  const poolsWithValueOne = (await context.Pool.getWhere({ value: { _eq: 1n } }))
+    .map((pool) => pool.id)
+    .sort();
+  log().push({
+    chainId: context.chain.id,
+    isPreload: context.isPreload,
+    progressBlockBefore: rollback.progressBlockBefore,
+    progressBlockAfter: rollback.progressBlockAfter,
+    pools,
+    poolsWithValueOne,
+  });
+});
+`
+
+let singleChainScenario = Scenario.make(
+  ~configYaml=`
+name: on-rollback
+rollback_on_reorg: true
+disable_default_cross_chain: true
+contracts:${registryYaml}chains:${chainYaml(~id=1)}`,
+  ~schema=`
+type Pool {
+  id: ID!
+  value: BigInt! @index
+}
+`,
+  ~handlers,
+)
+
+// A cross-chain entity makes a reorg on one chain take every chain back.
+let twoChainScenario = Scenario.make(
+  ~supervised=false,
+  ~configYaml=`
+name: on-rollback-two-chains
+rollback_on_reorg: true
+disable_default_cross_chain: true
+contracts:${registryYaml}chains:${chainYaml(~id=1)}${chainYaml(~id=10)}`,
+  ~schema=`
+type Pool {
+  id: ID!
+  value: BigInt!
+}
+
+type TokenPrice @crossChain {
+  id: ID!
+  value: BigInt!
+}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+const log = () => ((globalThis as unknown as { onRollbackLog: unknown[] }).onRollbackLog ??= []);
+
+indexer.onEvent({ contract: "Registry", event: "Set" }, async ({ event, context }) => {
+  context.Pool.set({ id: event.params.id, value: event.params.value });
+  context.TokenPrice.set({ id: "ETH", value: event.params.value });
+});
+
+indexer.onRollback(async ({ rollback, context }) => {
+  if (!context.isPreload) {
+    log().push({
+      chainId: context.chain.id,
+      progressBlockBefore: rollback.progressBlockBefore,
+      progressBlockAfter: rollback.progressBlockAfter,
+      changedEntityIds: rollback.changedEntityIds,
+    });
+  }
+});
+`,
+)
+
+let refusedWriteScenario = Scenario.make(
+  ~configYaml=`
+name: on-rollback-refused-write
+rollback_on_reorg: true
+disable_default_cross_chain: true
+contracts:${registryYaml}chains:${chainYaml(~id=1)}`,
+  ~schema=`
+type Pool {
+  id: ID!
+  value: BigInt!
+}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+indexer.onEvent({ contract: "Registry", event: "Set" }, async ({ event, context }) => {
+  context.Pool.set({ id: event.params.id, value: event.params.value });
+});
+
+indexer.onRollback(async ({ context }) => {
+  // @ts-expect-error onRollback can't change entities
+  context.Pool.set({ id: "a", value: 0n });
+});
+`,
+)
+
+let resetLog: unit => unit = %raw(`() => { globalThis.onRollbackLog = []; }`)
+let readLog: unit => array<
+  JSON.t,
+> = %raw(`() => JSON.parse(JSON.stringify(globalThis.onRollbackLog))`)
+
+external toUnknown: 'a => unknown = "%identity"
+
+let set = (~block, ~id, ~value): MockSource.itemMock => {
+  event: "Registry.Set",
+  blockNumber: block,
+  logIndex: 0,
+  params: dict{"id": id->toUnknown, "value": value->toUnknown},
+}
+
+let remove = (~block, ~id): MockSource.itemMock => {
+  event: "Registry.Remove",
+  blockNumber: block,
+  logIndex: 0,
+  params: dict{"id": id->toUnknown},
+}
+
+let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+
+describe("indexer.onRollback", () => {
+  singleChainScenario->Scenario.it(
+    "runs per moved chain before the batch's onEvent, reading the rolled-back state",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      let source = source(1)
+      source.resolveGetHeightOrThrow(300)
+
+      // Below the reorg threshold: kept by the rollback.
+      await source.expectItemsQueries([
+        {
+          fromBlock: 1,
+          toBlock: Bounded(100),
+          reply: Respond({
+            items: [set(~block=50, ~id="a", ~value=1n), set(~block=60, ~id="d", ~value=1n)],
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+
+      // Inside the threshold: an update, a create and a delete, all rolled back.
+      await source.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [
+              set(~block=200, ~id="a", ~value=2n),
+              set(~block=210, ~id="b", ~value=1n),
+              remove(~block=220, ~id="d"),
+            ],
+            latestFetchedBlockNumber: 300,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      resetLog()
+
+      // Block 101, the first of the threshold, is the last the rollback keeps.
+      await Scenario.reorgAbove(
+        ~indexer,
+        ~source,
+        ~head=300,
+        ~validUpTo=101,
+        ~refetched=[set(~block=150, ~id="a", ~value=3n)],
+      )
+
+      let rolledBack = (~isPreload) =>
+        {
+          "chainId": 1,
+          "isPreload": isPreload,
+          "progressBlockBefore": {"number": 300},
+          "progressBlockAfter": {"number": 101},
+          "pools": [("a", Nullable.make("1")), ("b", Nullable.null), ("d", Nullable.make("1"))],
+          "poolsWithValueOne": ["a", "d"],
+        }->toUnknown
+      t.expect(readLog()->(Utils.magic: array<JSON.t> => array<unknown>)).toEqual([
+        rolledBack(~isPreload=true),
+        rolledBack(~isPreload=false),
+        "onEvent a=3 at block 150"->toUnknown,
+      ])
+    },
+  )
+
+  twoChainScenario->Scenario.it(
+    "runs for every chain the rollback moved, each with its own and every cross-chain change",
+    ~sources=[{chain: 1, methods}, {chain: 10, methods}],
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      let source1 = source(1)
+      let source10 = source(10)
+      let _ = await Promise.all2((
+        Scenario.enterReorgThreshold(~indexer, ~source=source1),
+        Scenario.enterReorgThreshold(~indexer, ~source=source10),
+      ))
+      // Chain 1 leads (the progress tie breaks by ascending chain id), so its
+      // query is the one holding the fetch budget.
+      await source1.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [set(~block=101, ~id="y", ~value=1n)],
+            latestFetchedBlockNumber: 101,
+          }),
+        },
+      ])
+      await source10.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [set(~block=101, ~id="x", ~value=1n)],
+            latestFetchedBlockNumber: 101,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await source10.expectItemsQueries([
+        {
+          fromBlock: 102,
+          reply: Respond({
+            items: [set(~block=102, ~id="x", ~value=2n)],
+            latestFetchedBlockNumber: 102,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await source1.expectItemsQueries([
+        {
+          fromBlock: 102,
+          reply: Respond({
+            items: [set(~block=102, ~id="y", ~value=2n)],
+            latestFetchedBlockNumber: 102,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      resetLog()
+
+      // Chain 10 reorgs above block 101; the rollback voids chain 1's queries.
+      source1.dropPendingCalls()
+      let reorgsBefore = source10.reorgCallCount()
+      await source10.expectItemsQueries([
+        {
+          coversBlock: 103,
+          reply: Respond({
+            items: [],
+            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
+          }),
+        },
+        {partitionId: "0", reply: LeavePending},
+      ])
+      await Scenario.waitUntil(
+        () => source10.reorgCallCount() > reorgsBefore,
+        ~message="the rollback's depth search to start",
+      )
+      await source10.expectBlockHashLookup({
+        blockNumbers: [101],
+        reply: [{blockNumber: 101, blockHash: "0x101", blockTimestamp: 101}],
+      })
+      await indexer.getRollbackReadyPromise()
+      await source1.expectItemsQueries([
+        {
+          coversBlock: 102,
+          reply: Respond({items: [], latestFetchedBlockNumber: 102}),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+
+      let rolledBack = (~chainId, ~pool) =>
+        {
+          "chainId": chainId,
+          "progressBlockBefore": {"number": 102},
+          "progressBlockAfter": {"number": 101},
+          "changedEntityIds": {"Pool": [pool], "TokenPrice": ["ETH"]},
+        }->toUnknown
+      t.expect(
+        readLog()
+        ->(Utils.magic: array<JSON.t> => array<{"chainId": int}>)
+        ->Array.toSorted((a, b) => Int.compare(a["chainId"], b["chainId"]))
+        ->(Utils.magic: array<{"chainId": int}> => array<unknown>),
+      ).toEqual([rolledBack(~chainId=1, ~pool="y"), rolledBack(~chainId=10, ~pool="x")])
+    },
+  )
+
+  let errors = []
+  refusedWriteScenario->Scenario.it(
+    "stops the indexer before the rollback is written when the handler writes an entity",
+    ~sources=[{chain: 1, methods}],
+    ~onError=errHandler =>
+      errors
+      ->Array.push((
+        errHandler.msg,
+        (errHandler.exn->Utils.prettifyExn->(Utils.magic: exn => {"message": string}))["message"],
+      ))
+      ->ignore,
+    async (~t, ~indexer, ~source) => {
+      let source = source(1)
+      source.resolveGetHeightOrThrow(300)
+      await source.expectItemsQueries([
+        {fromBlock: 1, toBlock: Bounded(100), reply: Respond({items: []})},
+      ])
+      await indexer.getBatchWritePromise()
+      await source.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [set(~block=200, ~id="a", ~value=2n)],
+            latestFetchedBlockNumber: 300,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+
+      await Scenario.reorgAbove(~indexer, ~source, ~head=300, ~validUpTo=101)
+
+      t.expect((errors->Array.copy, await indexer.query("Pool"))).toEqual((
+        [
+          (
+            Some(
+              "Unexpected error in the onRollback handler for chain 1. Please handle the error to keep the indexer running smoothly.",
+            ),
+            "context.Pool.set() is unavailable in indexer.onRollback: the rollback already restored the entities. Only read them there, with get, getOrThrow or getWhere.",
+          ),
+        ],
+        // As before the rollback: its diff never got written.
+        [{"id": "a", "value": 2n, "chainId": 1}->toUnknown],
+      ))
+    },
+  )
+})

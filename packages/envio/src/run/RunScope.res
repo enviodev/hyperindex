@@ -3,8 +3,14 @@
 // to, work a run starts without awaiting still finds its own run however late
 // it finishes, and `console` lines inside user code name what they're about.
 
+// What a handler run handles: an item of the batch, or the rollback of a chain
+// for `indexer.onRollback`.
+type handlerSubject =
+  | Item(Internal.item)
+  | Rollback({chainId: ChainId.t})
+
 type handlerRun = {
-  item: Internal.item,
+  subject: handlerSubject,
   checkpointId: Internal.checkpointId,
   // A preload run is silent until it resolves, and its writes are no-ops, so
   // its context stays usable after it resolves.
@@ -53,8 +59,17 @@ type storage
 // Before that, using it at all makes every `await` in the process slower.
 let storage = makeStorage()
 
+let handlerChainId = (run: handlerRun) =>
+  switch run.subject {
+  | Item(item) => item->Internal.getItemChainId
+  | Rollback({chainId}) => chainId
+  }
+
 let handlerLogger = (run: handlerRun) =>
-  run.item->Ecosystem.loggerForItem(~ecosystem=run.ecosystem, ~logger=run.chainLogger)
+  switch run.subject {
+  | Item(item) => item->Ecosystem.loggerForItem(~ecosystem=run.ecosystem, ~logger=run.chainLogger)
+  | Rollback(_) => run.chainLogger->Logger.withFields({"handler": "onRollback"})
+  }
 
 let contractRegisterLogger = (run: contractRegisterRun) =>
   run.item->Ecosystem.loggerForItem(~ecosystem=run.ecosystem, ~logger=run.chainLogger)

@@ -69,7 +69,7 @@ let rec callEffect = (
   effect: Internal.effect,
   input: Internal.effectInput,
 ) => {
-  let handlerChainId = run.item->Internal.getItemChainId
+  let handlerChainId = run->RunScope.handlerChainId
   let scope = params->isCrossChain(effect) ? Internal.CrossChain : Internal.Chain(handlerChainId)
 
   switch (caller, scope) {
@@ -167,7 +167,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   // to the chain the handler runs on and a cross-chain one to the shared
   // partition.
   let scopeOf = (run: RunScope.handlerRun) =>
-    entityConfig->InMemoryStore.entityScope(~chainId=run.item->Internal.getItemChainId)
+    entityConfig->InMemoryStore.entityScope(~chainId=run->RunScope.handlerChainId)
 
   let loadById = entityId => {
     let run = RunScope.currentHandlerRunOrThrow(~prop)
@@ -191,9 +191,21 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     )
   }
 
+  // An onRollback run only reads, preload included.
+  let writingRunOrThrow = (~op) => {
+    let run = RunScope.currentHandlerRunOrThrow(~prop)
+    switch run.subject {
+    | Rollback(_) =>
+      JsError.throwWithMessage(
+        `context.${prop}.${op}() is unavailable in indexer.onRollback: the rollback already restored the entities. Only read them there, with get, getOrThrow or getWhere.`,
+      )
+    | Item(_) => run
+    }
+  }
+
   // A preload run's writes are no-ops: its run proper makes them.
   let set = (entity: Internal.entity) => {
-    let run = RunScope.currentHandlerRunOrThrow(~prop)
+    let run = writingRunOrThrow(~op="set")
     if !run.isPreload {
       run->write(
         Set({
@@ -206,7 +218,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   }
 
   let deleteUnsafe = entityId => {
-    let run = RunScope.currentHandlerRunOrThrow(~prop)
+    let run = writingRunOrThrow(~op="deleteUnsafe")
     if !run.isPreload {
       run->write(Delete({entityId, checkpointId: run.checkpointId}))
     }
@@ -315,7 +327,7 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
   define("isPreload", run => run.isPreload->(Utils.magic: bool => unknown))
   define("chain", run =>
     params.chains
-    ->ChainId.Dict.dangerouslyGetNonOption(run.item->Internal.getItemChainId)
+    ->ChainId.Dict.dangerouslyGetNonOption(run->RunScope.handlerChainId)
     ->(Utils.magic: option<Internal.chainInfo> => unknown)
   )
   params.config.userEntitiesByName->Utils.Dict.forEachWithKey((entityConfig, name) => {
