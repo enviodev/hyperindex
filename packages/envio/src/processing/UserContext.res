@@ -301,7 +301,7 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
       let call: HostState.effectCall = {input: input}
       record(~effectName=effect.name, ~checkpointId=run.checkpointId, call)
       output->Promise.thenResolve(output => {
-        call.output = Some(output)
+        call->HostState.setEffectCallOutput(output)
         output
       })
     | _ => output

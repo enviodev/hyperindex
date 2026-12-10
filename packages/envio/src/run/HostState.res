@@ -57,7 +57,10 @@ type chain = {
 
 // One `context.effect(...)` call of a handler's run, in the shape the test
 // indexer lists it. `output` is set once the call resolves.
-type effectCall = {input: Internal.effectInput, mutable output?: Internal.effectOutput}
+type effectCall = {input: Internal.effectInput, output?: Internal.effectOutput}
+
+// A plain assignment: an output may be undefined, which `Some` would box.
+@set external setEffectCallOutput: (effectCall, Internal.effectOutput) => unit = "output"
 
 // Told of every effect call a handler makes in its run proper, as the call
 // starts.

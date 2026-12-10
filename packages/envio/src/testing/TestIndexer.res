@@ -22,17 +22,16 @@ type testIndexerState = {
   addresses: AddressRows.Table.t,
   contractMapping: ContractMapping.t,
   mutable processChanges: array<unknown>,
-  // checkpointId -> the effect calls its handlers made, in call order, until
-  // the checkpoint is written.
-  mutable effectCallsByCheckpoint: dict<array<(string, HostState.effectCall)>>,
+  // checkpointId -> effect name -> the calls its handlers made, in call order,
+  // until the checkpoint is written.
+  mutable effectCallsByCheckpoint: dict<dict<array<HostState.effectCall>>>,
 }
 
 let recordEffectCall = (state: testIndexerState): HostState.effectCallRecorder =>
   (~effectName, ~checkpointId, call) =>
-    state.effectCallsByCheckpoint->Utils.Dict.push(
-      checkpointId->BigInt.toString,
-      (effectName, call),
-    )
+    state.effectCallsByCheckpoint
+    ->Utils.Dict.getOrInsertEmptyDict(checkpointId->BigInt.toString)
+    ->Utils.Dict.push(effectName, call)
 
 let addressRowsByChain = (state: testIndexerState) =>
   state.addresses->AddressRows.Table.groupByChain
@@ -241,12 +240,8 @@ let handleWriteBatch = (
     | None => ()
     }
     switch state.effectCallsByCheckpoint->Utils.Dict.dangerouslyGetNonOption(checkpointKey) {
-    | Some(calls) =>
+    | Some(callsByEffectName) =>
       state.effectCallsByCheckpoint->Utils.Dict.deleteInPlace(checkpointKey)
-      let callsByEffectName: dict<array<HostState.effectCall>> = Dict.make()
-      calls->Array.forEach(((effectName, call)) =>
-        callsByEffectName->Utils.Dict.push(effectName, call)
-      )
       change->Dict.set(
         "effectCalls",
         callsByEffectName->(Utils.magic: dict<array<HostState.effectCall>> => unknown),

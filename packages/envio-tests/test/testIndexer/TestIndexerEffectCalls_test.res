@@ -74,6 +74,11 @@ const failing = createEffect(
   }
 );
 
+const returnsNothing = createEffect(
+  { ...readOptions, name: "returnsNothing", input: S.string, output: undefined },
+  async () => undefined
+);
+
 indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
   switch (event.params.value) {
     case 1n:
@@ -93,6 +98,7 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
       try {
         await context.effect(failing, "x");
       } catch {}
+      await context.effect(returnsNothing, "x");
       return;
     case 5n: {
       await context.effect(getPrice, "once");
@@ -170,15 +176,24 @@ describe("Effect calls in result.changes", () => {
     ]);
   });
 
-  it("lists a failed call the handler caught without an output", async (t) => {
+  // toStrictEqual: an output of undefined is a key, a failed call has none.
+  it("lists a failed call without an output, and one that returned nothing with it", async (t) => {
     const indexer = createTestIndexer();
 
     const result = await indexer.process({
       chains: { 1: { startBlock: 1, endBlock: 1, simulate: [transfer(4n, 1)] } },
     });
 
-    t.expect(result.changes).toEqual([
-      { block: 1, chainId: 1, eventsProcessed: 1, effectCalls: { failing: [{ input: "x" }] } },
+    t.expect(result.changes).toStrictEqual([
+      {
+        block: 1,
+        chainId: 1,
+        eventsProcessed: 1,
+        effectCalls: {
+          failing: [{ input: "x" }],
+          returnsNothing: [{ input: "x", output: undefined }],
+        },
+      },
     ]);
   });
 
