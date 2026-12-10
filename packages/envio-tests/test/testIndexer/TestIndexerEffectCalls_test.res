@@ -11,6 +11,11 @@ chains:
         address: "0x1111111111111111111111111111111111111111"
         events:
           - event: Transfer(address indexed from, address indexed to, uint256 value)
+  - id: 137
+    start_block: 1
+    contracts:
+      - name: Token
+        address: "0x1111111111111111111111111111111111111111"
 `,
   ~schema=`
 type Probe {
@@ -98,6 +103,9 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
       }
       return;
     }
+    case 6n:
+      await context.effect(getPrice, String(context.chain.id));
+      return;
   }
 });
 `,
@@ -171,6 +179,22 @@ describe("Effect calls in result.changes", () => {
 
     t.expect(result.changes).toEqual([
       { block: 1, chainId: 1, eventsProcessed: 1, effectCalls: { failing: [{ input: "x" }] } },
+    ]);
+  });
+
+  it("lists each chain's calls under its own block when one process() runs two chains", async (t) => {
+    const indexer = createTestIndexer();
+
+    const result = await indexer.process({
+      chains: {
+        1: { startBlock: 1, endBlock: 1, simulate: [transfer(6n, 1)] },
+        137: { startBlock: 1, endBlock: 1, simulate: [transfer(6n, 1)] },
+      },
+    });
+
+    t.expect(result.changes).toEqual([
+      { block: 1, chainId: 1, eventsProcessed: 1, effectCalls: { getPrice: [{ input: "1", output: 100 }] } },
+      { block: 1, chainId: 137, eventsProcessed: 1, effectCalls: { getPrice: [{ input: "137", output: 100 }] } },
     ]);
   });
 
