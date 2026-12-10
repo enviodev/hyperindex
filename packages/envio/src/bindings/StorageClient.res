@@ -103,40 +103,6 @@ type addresses = {
   registrationBlocks?: array<int>,
 }
 
-type chainConfig = {
-  id: ChainId.t,
-  ecosystem: string,
-  startBlock: int,
-  endBlock?: int,
-  maxReorgDepth: int,
-}
-
-type initialize = {
-  chains: array<chainConfig>,
-  envioInfo: string,
-  contractNames: array<string>,
-  addresses: addresses,
-}
-
-type addChain = {
-  chain: chainConfig,
-  addresses: addresses,
-}
-
-type storedChain = {
-  id: float,
-  ecosystem: string,
-  startBlock: int,
-  endBlock?: int,
-  maxReorgDepth: int,
-}
-
-type storedConfig = {
-  envioInfo?: string,
-  contractNames?: array<string>,
-  chains: array<storedChain>,
-}
-
 type resumedChain = {
   id: float,
   startBlock: int,
@@ -166,13 +132,6 @@ type storedEffectCache = {
   chainId?: ChainId.t,
   tableName: string,
   rows: int,
-}
-
-type resumed = {
-  chains: array<resumedChain>,
-  addresses: queryResult,
-  reorgCheckpoints: array<reorgCheckpoint>,
-  caches: array<storedEffectCache>,
 }
 
 type progressDiff = {
@@ -335,38 +294,6 @@ let clickHouseRowsForTests = async (client, ~entity) =>
 let historyForTests = async (client, ~entity) =>
   client->read(await client->historyForTestsRaw(entity))
 
-// What the storage holds before anything is initialized or resumed.
-type holding =
-  | Nothing
-  | Initialized
-  // ClickHouse holds indexed data Postgres has none of.
-  | Stranded
-  // Postgres holds indexed data the ClickHouse beside it doesn't.
-  | Diverged
-  // Postgres was built by an older envio, which kept nothing to pair it with
-  // the ClickHouse beside it.
-  | Outdated
-
-@send external holding: t => promise<holding> = "holding"
-
-@send external initialize: (t, initialize) => promise<unit> = "initialize"
-
-@send external addChain: (t, addChain) => promise<unit> = "addChain"
-
-@send external readStoredConfig: t => promise<storedConfig> = "readStoredConfig"
-
-// What the chains this process indexes resume from. Only reads.
-@send external resume: (t, array<ChainId.t>) => promise<resumed> = "resume"
-
-// Trims ClickHouse back to the frontier a resume read for its chains, and
-// fences off writes another process still makes to them.
-@send
-external takeOverClickhouse: (t, bounds) => promise<unit> = "takeOverClickhouse"
-
-@send
-external readChainProgress: (t, array<ChainId.t>) => promise<array<resumedChain>> =
-  "readChainProgress"
-
 @send external setChainMeta: (t, array<chainMeta>) => promise<unit> = "setChainMeta"
 
 // Builds every index the schema promises for the chains, then stamps them
@@ -398,12 +325,6 @@ external rollbackTargetCheckpoint: (t, ChainId.t, int) => promise<Nullable.t<big
 external rollbackProgressDiff: (t, bounds) => promise<array<progressDiff>> = "rollbackProgressDiff"
 
 @send external rollbackData: (t, int, bounds) => promise<rollbackData> = "rollbackData"
-
-// Uploads the caches saved under the directory, logging how that went, then
-// answers the stored caches serving the chains.
-@send
-external uploadEffectCache: (t, string, array<ChainId.t>) => promise<array<storedEffectCache>> =
-  "uploadEffectCache"
 
 // Never rejects: a dump that doesn't finish is logged.
 @send external dumpEffectCache: (t, string) => promise<unit> = "dumpEffectCache"

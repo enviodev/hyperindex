@@ -86,8 +86,7 @@ pub(crate) fn timing(timing: Option<SourceTiming>) -> Timing {
     }
 }
 
-/// A chain's sources, for what runs outside the fetch loop: resolving a
-/// `latest` start block.
+/// A chain's sources, as the runtime fetches from them.
 #[napi(js_name = "SourceManager")]
 pub struct SourceManagerHandle {
     pub(crate) manager: Arc<SourceManager>,
@@ -111,21 +110,5 @@ impl SourceManagerHandle {
         )
         .map(|manager| SourceManagerHandle { manager })
         .map_err(napi::Error::from_reason)
-    }
-
-    /// Resolves at the first height above `known_height` any eligible source
-    /// reports. Never gives up.
-    #[napi]
-    pub async fn wait_for_new_block(
-        &self,
-        known_height: u32,
-        is_realtime: bool,
-        reduced_polling: bool,
-    ) -> u32 {
-        let manager = self.manager.clone();
-        let height = manager
-            .wait_for_new_block(u64::from(known_height), is_realtime, reduced_polling)
-            .await;
-        u32::try_from(height).unwrap_or(u32::MAX)
     }
 }

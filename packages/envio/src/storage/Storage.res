@@ -41,7 +41,7 @@ let makeClient = (
 ): StorageClient.t =>
   StorageClient.make(
     {postgres, ?clickhouse},
-    ~configJson=?config->Option.map(config => config.envioInfo->JSON.stringify),
+    ~configJson=?config->Option.map(config => config.publicJson->JSON.stringify),
     ~logger,
   )
 
@@ -60,13 +60,6 @@ let progress = (chain: InternalTable.Chains.progressedChain): StorageClient.prog
   sourceBlock: chain.sourceBlockNumber,
 }
 
-let addressColumns = (rows: array<AddressRows.row>): StorageClient.addresses => {
-  chainIds: rows->Array.map(row => row.chainId),
-  addresses: rows->Array.map(row => row.address),
-  contractIds: rows->Array.map(row => row.contractId),
-  registrationBlocks: rows->Array.map(row => row.registrationBlock),
-}
-
 let chainProgressOf = (chain: StorageClient.resumedChain): Persistence.chainProgress => {
   id: chain.id->ChainId.normalizeOrThrow,
   startBlock: chain.startBlock,
@@ -80,13 +73,29 @@ let chainProgressOf = (chain: StorageClient.resumedChain): Persistence.chainProg
   sourceBlockNumber: chain.sourceBlock,
 }
 
-let toChainConfig = (chainConfig: Config.chain): StorageClient.chainConfig => {
-  id: chainConfig.id,
-  ecosystem: (chainConfig.ecosystem: Ecosystem.name :> string),
-  startBlock: chainConfig->Config.startBlockOrThrow,
-  endBlock: ?chainConfig.endBlock,
-  maxReorgDepth: chainConfig.maxReorgDepth,
+let effectCacheRecordsOf = (stored: array<StorageClient.storedEffectCache>) => {
+  let cache = Dict.make()
+  stored->Array.forEach(({effectName, ?chainId, tableName, rows}) =>
+    cache->Dict.set(
+      tableName,
+      (
+        {
+          effectName,
+          scope: switch chainId {
+          | Some(chainId) => Chain(chainId)
+          | None => CrossChain
+          },
+          tableName,
+          count: rows,
+        }: Persistence.effectCacheRecord
+      ),
+    )
+  )
+  cache
 }
+
+// Right at the project root.
+let defaultCacheDir = () => NodeJs.Path.resolve([".envio", "cache"])
 
 // A failed operation crosses as what it was doing, with the store's error as
 // its `cause`; a failure the server raised, or one standing in for it, carries
@@ -222,19 +231,8 @@ let make = (
   ~client: StorageClient.t,
   // Where the effect cache is dumped to and uploaded from.
   ~cacheDir: option<NodeJs.Path.t>=?,
-  // Decides how wide an address key is, both when the config's addresses are
-  // encoded at initialize and when stored rows are grouped on resume.
-  ~ecosystem: Ecosystem.name,
 ): Persistence.storage => {
-  let cacheDirPath = switch cacheDir {
-  | Some(cacheDir) => cacheDir
-  | None =>
-    NodeJs.Path.resolve([
-      // Right at the project root
-      ".envio",
-      "cache",
-    ])
-  }
+  let cacheDirPath = cacheDir->Option.getOr(defaultCacheDir())
 
   let layouts = client->StorageClient.layouts
   let entityIndexByName = Dict.make()
@@ -244,78 +242,6 @@ let make = (
   let entityWriters = layouts.entities->Array.map(layout => layout.fields->StagedRows.writersOf)
   let rawEventWriters = layouts.rawEvents->StagedRows.writersOf
   let effectCacheWriters = layouts.effectCache->StagedRows.writersOf
-
-  let holding = () => client->StorageClient.holding
-
-  let effectCacheRecordsByTableOfStored = (stored: array<StorageClient.storedEffectCache>) => {
-    let cache = Dict.make()
-    stored->Array.forEach(({effectName, ?chainId, tableName, rows}) =>
-      cache->Dict.set(
-        tableName,
-        (
-          {
-            effectName,
-            scope: switch chainId {
-            | Some(chainId) => Chain(chainId)
-            | None => CrossChain
-            },
-            tableName,
-            count: rows,
-          }: Persistence.effectCacheRecord
-        ),
-      )
-    )
-    cache
-  }
-
-  let initialize = async (
-    ~chainConfigs=[],
-    ~contractMapping,
-    ~envioInfo,
-  ): Persistence.initialState => {
-    let rowsByChain =
-      chainConfigs->Array.map(chainConfig =>
-        chainConfig->AddressRows.configStorageRows(~ecosystem, ~contractMapping)
-      )
-
-    await client->StorageClient.initialize({
-      chains: chainConfigs->Array.map(toChainConfig),
-      envioInfo: envioInfo->JSON.stringify,
-      contractNames: contractMapping->ContractMapping.names,
-      addresses: rowsByChain->Array.flat->addressColumns,
-    })
-
-    let cache =
-      (
-        await client->StorageClient.uploadEffectCache(
-          cacheDirPath->NodeJs.Path.toString,
-          chainConfigs->Array.map(chain => chain.id),
-        )
-      )->effectCacheRecordsByTableOfStored
-
-    {
-      cache,
-      reorgCheckpoints: [],
-      contractMapping,
-      chains: chainConfigs->Array.mapWithIndex((
-        chainConfig,
-        idx,
-      ): Persistence.initialChainState => {
-        id: chainConfig.id,
-        startBlock: chainConfig->Config.startBlockOrThrow,
-        endBlock: chainConfig.endBlock,
-        maxReorgDepth: chainConfig.maxReorgDepth,
-        progressBlockNumber: -1,
-        numEventsProcessed: 0.,
-        firstEventBlockNumber: None,
-        timestampCaughtUpToHeadOrEndblock: None,
-        addressRows: rowsByChain->Array.getUnsafe(idx)->AddressRows.seedRowsOf,
-        progressBlockTime: None,
-        sourceBlockNumber: 0,
-      }),
-      checkpointFrontier: Frontier.empty(),
-    }
-  }
 
   let loadOrThrow = async (~filter: EntityFilter.t, ~table: Table.table) => {
     let conditions = LoadFilter.make(~filter, ~table, ~column=field => field.pgDbFieldName)
@@ -393,77 +319,6 @@ let make = (
 
   let dumpEffectCache = () =>
     client->StorageClient.dumpEffectCache(cacheDirPath->NodeJs.Path.toString)
-
-  let readAddressRows = (result): array<AddressRows.row> =>
-    client
-    ->StorageClient.read(result)
-    ->(Utils.magic: array<dict<unknown>> => array<AddressRows.row>)
-
-  let readStoredConfig = async (): ResumePlan.stored => {
-    let stored = await client->StorageClient.readStoredConfig
-    // Both are written in one transaction. A missing mapping means an older
-    // envio wrote this schema, so the record is unreadable rather than decoded
-    // against ids nothing assigned.
-    switch (stored.envioInfo, stored.contractNames) {
-    | (Some(envioInfo), Some(contractNames)) => {
-        envioInfo: Some(envioInfo->JSON.parseOrThrow),
-        chains: stored.chains->Array.map((chain): ResumePlan.storedChain => {
-          id: chain.id->ChainId.normalizeOrThrow,
-          startBlock: chain.startBlock,
-          endBlock: chain.endBlock,
-          maxReorgDepth: chain.maxReorgDepth,
-        }),
-        contractMapping: ContractMapping.fromStoredNames(contractNames),
-      }
-    | _ => {envioInfo: None, chains: [], contractMapping: ContractMapping.empty}
-    }
-  }
-
-  let addChain = (~chainConfig: Config.chain, ~contractMapping) =>
-    client->StorageClient.addChain({
-      chain: chainConfig->toChainConfig,
-      addresses: chainConfig
-      ->AddressRows.configStorageRows(~ecosystem, ~contractMapping)
-      ->addressColumns,
-    })
-
-  let takeOver = (~committed) =>
-    client->StorageClient.takeOverClickhouse(committed->boundsOfFrontier)
-
-  let readChainProgress = async (~chainIds) =>
-    (await client->StorageClient.readChainProgress(chainIds))->Array.map(chainProgressOf)
-
-  let resumeInitialState = async (~chainIds, ~contractMapping): Persistence.initialState => {
-    let resumed = await client->StorageClient.resume(chainIds)
-    let addressRowsByChainId = resumed.addresses->readAddressRows->AddressRows.group
-    let chains = resumed.chains->Array.map(chain => {
-      let progress = chain->chainProgressOf
-      progress->Persistence.withAddressRows(
-        addressRowsByChainId
-        ->Utils.Dict.dangerouslyGetNonOption(progress.id->ChainId.toString)
-        ->Option.getOr(AddressRows.emptySeedRows()),
-      )
-    })
-    let checkpointFrontier = Frontier.fromEntries(
-      resumed.chains->Array.map(chain => (chain.id->ChainId.normalizeOrThrow, chain.checkpointId)),
-    )
-    let reorgCheckpoints = resumed.reorgCheckpoints->Array.map((
-      checkpoint
-    ): Internal.reorgCheckpoint => {
-      checkpointId: checkpoint.id,
-      chainId: checkpoint.chainId->ChainId.normalizeOrThrow,
-      blockNumber: checkpoint.blockNumber,
-      blockHash: checkpoint.blockHash,
-    })
-
-    {
-      reorgCheckpoints,
-      cache: resumed.caches->effectCacheRecordsByTableOfStored,
-      chains,
-      checkpointFrontier,
-      contractMapping,
-    }
-  }
 
   let reset = () => client->StorageClient.reset
 
@@ -770,13 +625,6 @@ let make = (
         postgresName,
         storeName,
       ),
-    holding,
-    initialize,
-    readStoredConfig,
-    addChain,
-    resumeInitialState,
-    takeOver,
-    readChainProgress,
     loadOrThrow,
     ensureQueryIndexes,
     ensureSchemaIndexes,
@@ -824,9 +672,4 @@ let makeStorageFromEnv = (
   ~pgSchema=config.env.db.schema,
   ~maxConnections=?,
   ~cacheDir=?,
-) =>
-  make(
-    ~client=clientFromEnv(~config, ~logger, ~pgSchema, ~maxConnections?),
-    ~cacheDir?,
-    ~ecosystem=config.ecosystem.name,
-  )
+) => make(~client=clientFromEnv(~config, ~logger, ~pgSchema, ~maxConnections?), ~cacheDir?)

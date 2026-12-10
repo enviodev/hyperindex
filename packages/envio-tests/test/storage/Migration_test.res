@@ -615,12 +615,17 @@ Pick one:
       ])
       await indexer.waitUntilReady()
       await indexer.waitUntilIdle()
-      let config = {
-        ...deployment(~chains=[chain(1, ~endBlock=1000)]).config->Scenario.withMockSources(
-          ~sources=[(1, source)],
-        ),
-        projectFlags: "-d indexer --config config.head.yaml",
+      let publicConfigJson = switch deployment(
+        ~chains=[chain(1, ~endBlock=1000)],
+      ).publicConfigJson {
+      | Object(fields) =>
+        let fields = fields->Dict.copy
+        fields->Dict.set("projectFlags", JSON.Encode.string("-d indexer --config config.head.yaml"))
+        JSON.Object(fields)
+      | json => json
       }
+      let config =
+        publicConfigJson->Config.fromPublic->Scenario.withMockSources(~sources=[(1, source)])
 
       let refusal = switch await indexer.restart(~config, ()) {
       | _ => None

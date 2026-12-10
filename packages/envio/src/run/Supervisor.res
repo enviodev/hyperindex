@@ -475,14 +475,14 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
   // chains and leave the chains it skipped with nothing to resume. The
   // supervisor closes its connections before forking, so its workers get the
   // whole budget.
-  let storage = Storage.makeStorageFromEnv(~config, ~logger)
+  let client = Storage.clientFromEnv(~config, ~logger)
   // Checked here once, so the workers don't each check the same handlers.
   let autoLoadFiles = await HandlerLoader.getAutoLoadFiles(~config)
   let (resumed, ()) = await Promise.all2((
-    storage->Persistence.initForSupervisor(~logger, ~config, ~reset),
+    Indexer.chainProgressForSupervising(~client, ~config, ~reset, ~logger),
     HandlerLoader.typeCheck(~config, ~logger, ~autoLoadFiles),
   ))
-  await storage.close()
+  await client->StorageClient.close
 
   let startTime = Date.make()
   let startTimeRef = Performance.now()

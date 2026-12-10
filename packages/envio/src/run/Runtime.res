@@ -333,15 +333,13 @@ external makeSourceManagerNative: (
   nativeTiming,
 ) => sourceManager = "make"
 
-let makeSourceManager = (
-  ~sources: array<Source.t>,
-  ~logger: Logger.t,
-  ~timing: timing={},
+let chainSourcesOf = (
+  sources: array<Source.t>,
+  ~clock: Clock.t,
   // How the queries a JavaScript source receives name their registrations.
   ~resolveSelection=JsSource.unresolvable,
-): sourceManager => {
-  let clock = timing.clock->Option.getOr(Clock.real)
-  let chainSources = sources->Array.map(source =>
+) =>
+  sources->Array.map(source =>
     switch source.implementation {
     | Native(native) => Core.getAddon().chainSource->chainSourceOfAddon(native)
     | Js(js) =>
@@ -350,33 +348,33 @@ let makeSourceManager = (
       )
     }
   )
+
+let nativeTimingOf = (timing: timing): nativeTiming => {
+  newBlockStallTimeout: ?timing.newBlockStallTimeout,
+  newBlockStallTimeoutRealtime: ?timing.newBlockStallTimeoutRealtime,
+  stalledPollingInterval: ?timing.stalledPollingInterval,
+  reducedPollingInterval: ?timing.reducedPollingInterval,
+  recoveryTimeout: ?timing.recoveryTimeout,
+  heightRetryInitialMillis: ?(timing.heightRetry->Option.map(retry => retry.initialMillis)),
+  heightRetryMaxMillis: ?(timing.heightRetry->Option.map(retry => retry.maxMillis)),
+  heightPollTimeout: ?timing.heightPollTimeout,
+}
+
+let makeSourceManager = (
+  ~sources: array<Source.t>,
+  ~logger: Logger.t,
+  ~timing: timing={},
+  ~resolveSelection=?,
+): sourceManager => {
+  let clock = timing.clock->Option.getOr(Clock.real)
   Core.getAddon().sourceManager->makeSourceManagerNative(
-    chainSources,
+    sources->chainSourcesOf(~clock, ~resolveSelection?),
     logger.output.native,
     logger.boundFieldsJson,
     clock.native(),
-    {
-      newBlockStallTimeout: ?timing.newBlockStallTimeout,
-      newBlockStallTimeoutRealtime: ?timing.newBlockStallTimeoutRealtime,
-      stalledPollingInterval: ?timing.stalledPollingInterval,
-      reducedPollingInterval: ?timing.reducedPollingInterval,
-      recoveryTimeout: ?timing.recoveryTimeout,
-      heightRetryInitialMillis: ?(timing.heightRetry->Option.map(retry => retry.initialMillis)),
-      heightRetryMaxMillis: ?(timing.heightRetry->Option.map(retry => retry.maxMillis)),
-      heightPollTimeout: ?timing.heightPollTimeout,
-    },
+    timing->nativeTimingOf,
   )
 }
-
-// Resolves at the first height above `knownHeight` that any eligible source
-// reports. Never gives up.
-@send
-external waitForNewBlock: (
-  sourceManager,
-  ~knownHeight: int,
-  ~isRealtime: bool,
-  ~reducedPolling: bool,
-) => promise<int> = "waitForNewBlock"
 
 // --- A chain's Rust parts. ---
 

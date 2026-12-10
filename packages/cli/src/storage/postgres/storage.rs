@@ -732,16 +732,25 @@ impl Storage {
             internal::read_reorg_checkpoints(schema),
         );
         let params = [chain_ids_param(chain_ids)];
-        let (chains, (addresses, address_columns), (checkpoints, _), caches, ()) = futures_util::try_join!(
+        let (chains, (address_rows, _), (checkpoints, _), caches, ()) = futures_util::try_join!(
             self.read_chain_progress(chain_ids),
             self.client.query(&read_addresses, &params),
             self.client.query(&read_checkpoints, &params),
             self.effect_caches(|cache| cache.serves(chain_ids)),
             self.indexes.reload(),
         )?;
+        let mut addresses = Addresses::default();
+        for row in &address_rows {
+            addresses.chain_ids.push(cell(row, 0)?);
+            addresses.addresses.push(cell(row, 1)?);
+            addresses
+                .contract_ids
+                .push(u32::try_from(cell::<i32>(row, 2)?)?);
+            addresses.registration_blocks.push(cell(row, 3)?);
+        }
         Ok(Resumed {
             chains,
-            addresses: into_result(&addresses, &address_columns)?,
+            addresses,
             reorg_checkpoints: checkpoints
                 .iter()
                 .map(|row| {

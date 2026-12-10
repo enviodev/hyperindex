@@ -41,9 +41,8 @@ impl Bounds {
 }
 
 /// What a chain starts out as.
-#[napi_derive::napi(object)]
-#[derive(Clone, Debug)]
-pub struct ChainConfig {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ChainConfig {
     pub id: i64,
     pub ecosystem: String,
     pub start_block: i32,

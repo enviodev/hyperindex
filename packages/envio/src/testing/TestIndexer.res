@@ -570,33 +570,6 @@ type entityOperations = {
 let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
   name: "test-inmemory",
   entityStoreName: _ => "test-inmemory",
-  holding: async () => Persistence.Initialized,
-  // The runner hands the loop a config-derived initial state rather than
-  // preparing a storage, so none of these is reached.
-  initialize: async (~chainConfigs as _=?, ~contractMapping as _, ~envioInfo as _) =>
-    JsError.throwWithMessage(
-      "TestIndexer: initialize should not be called; the initial state is derived from config.",
-    ),
-  readStoredConfig: async () =>
-    JsError.throwWithMessage(
-      "TestIndexer: readStoredConfig should not be called; the initial state is derived from config.",
-    ),
-  addChain: async (~chainConfig as _, ~contractMapping as _) =>
-    JsError.throwWithMessage(
-      "TestIndexer: addChain should not be called; the initial state is derived from config.",
-    ),
-  resumeInitialState: async (~chainIds as _, ~contractMapping as _) =>
-    JsError.throwWithMessage(
-      "TestIndexer: resumeInitialState should not be called; the initial state is derived from config.",
-    ),
-  takeOver: async (~committed as _) =>
-    JsError.throwWithMessage(
-      "TestIndexer: takeOver should not be called; the initial state is derived from config.",
-    ),
-  readChainProgress: async (~chainIds as _) =>
-    JsError.throwWithMessage(
-      "TestIndexer: readChainProgress should not be called; the initial state is derived from config.",
-    ),
   loadOrThrow: async (~filter, ~table: Table.table) =>
     state
     ->handleLoad(~tableName=table.tableName, ~filter)

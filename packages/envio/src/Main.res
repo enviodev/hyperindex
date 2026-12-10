@@ -408,28 +408,18 @@ let getGlobalIndexer = (): 'indexer => {
   Utils.Proxy.make(Utils.Object.createNullObject(), traps)->(Utils.magic: {..} => 'indexer)
 }
 
-let migrateStorage = async (storage, ~config: Config.t, ~logger, ~reset) => {
-  let _: Persistence.prepared = await storage->Persistence.prepare(
-    ~logger,
-    ~reset,
-    ~chainConfigs=config.chainMap->ChainMap.values,
-    ~contractMapping=config.contractMapping,
-    ~envioInfo=config.envioInfo,
-    ~resetCommand="envio local db-migrate setup"->Config.withProjectFlags(~config),
-    ~runCommand=None,
-    ~addChainCommand=?config->Config.addChainCommand,
-    ~lowercaseAddresses=config.lowercaseAddresses,
-    // A migration command runs once and exits, with nobody watching it recover:
-    // an unreachable chain should say so now rather than hold the command open.
-    ~startBlockRetry=StartBlockResolver.Once,
-  )
-}
-
 let migrate = async (~logger, ~reset) => {
   let config = Config.load()
-  let storage = Storage.makeStorageFromEnv(~config, ~logger)
-  await storage->migrateStorage(~config, ~logger, ~reset)
-  await storage.close()
+  let client = Storage.clientFromEnv(~config, ~logger)
+  let _: Null.t<Indexer.state> = await Indexer.make(
+    ~client,
+    ~config,
+    ~purpose=Migrate,
+    ~reset,
+    ~isDevelopmentMode=false,
+    ~logger,
+  )
+  await client->StorageClient.close
 }
 
 let dropSchema = async (~logger) => {
@@ -459,7 +449,8 @@ exception FatalError(exn)
     // Set by `envio dev` via the public config's `isDev` field; `envio start`
     // leaves it false so the process exits cleanly when indexing completes.
     let isDevelopmentMode = !isTest && config.isDev
-    let storage = Storage.makeStorageFromEnv(~config, ~logger)
+    let client = Storage.clientFromEnv(~config, ~logger)
+    let storage = Storage.make(~client)
     setGlobalInitialState(None)
     let autoLoadFiles = await HandlerLoader.getAutoLoadFiles(~config)
     // A worker's supervisor has checked the handlers already, and the test
@@ -469,7 +460,7 @@ exception FatalError(exn)
         ? Promise.resolve()
         : HandlerLoader.typeCheck(~config, ~logger, ~autoLoadFiles)
     let (initialState, ()) = await Promise.all2((
-      storage->Persistence.initForRun(~logger, ~config, ~reset, ~isDevelopmentMode),
+      Indexer.startingStateForIndexing(~client, ~config, ~reset, ~isDevelopmentMode, ~logger),
       typeCheck,
     ))
     // Before handler files load: they may read the indexer's chains at module

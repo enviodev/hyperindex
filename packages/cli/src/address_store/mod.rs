@@ -38,7 +38,7 @@ fn key_width(ecosystem: Ecosystem) -> Option<usize> {
 /// address for the ecosystem. Callers surface that as an `invalid` verdict
 /// rather than throwing: a malformed dynamic registration should be skipped
 /// with a warning, not take the indexer down.
-fn address_key(ecosystem: Ecosystem, address: &str) -> Option<Key> {
+pub(crate) fn address_key(ecosystem: Ecosystem, address: &str) -> Option<Key> {
     match key_width(ecosystem) {
         Some(width) => crate::hex::decode_fixed(address, width).map(|b| b.into_boxed_slice()),
         None => (!address.is_empty()).then(|| address.as_bytes().to_vec().into_boxed_slice()),
@@ -60,7 +60,11 @@ fn address_string(ecosystem: Ecosystem, key: &[u8]) -> String {
 /// chain's `lowercaseAddresses` setting — the spelling `chain.<Contract>.addresses`
 /// answers with, and the one every address the sources hand back is encoded in.
 /// The caller supplies the setting, because the store holds keys, not spellings.
-fn shown_address_string(ecosystem: Ecosystem, should_checksum: bool, key: &[u8]) -> String {
+pub(crate) fn shown_address_string(
+    ecosystem: Ecosystem,
+    should_checksum: bool,
+    key: &[u8],
+) -> String {
     match ecosystem {
         Ecosystem::Evm if should_checksum => {
             let bytes = <[u8; 20]>::try_from(key).expect("EVM key width");

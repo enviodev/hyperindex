@@ -274,8 +274,7 @@ pub(crate) fn delete_addresses(pg_schema: &str, chain_id_mode: ChainIdMode) -> S
 /// in `$1`.
 pub(crate) fn read_addresses_of_chains(pg_schema: &str) -> String {
     format!(
-        "SELECT \"chain_id\" as \"chainId\",\n\"address\" as \"address\",\n\"contract_id\" as \
-         \"contractId\",\n\"registration_block\" as \"registrationBlock\"\nFROM \
+        "SELECT \"chain_id\"::int8, \"address\", \"contract_id\"::int4, \"registration_block\"\nFROM \
          \"{pg_schema}\".\"{ADDRESSES}\" WHERE \"chain_id\" = ANY($1::int8[]);"
     )
 }

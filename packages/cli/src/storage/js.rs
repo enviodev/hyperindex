@@ -17,10 +17,9 @@ use super::effect_cache::{CacheEvent, Scope, StoredCache};
 use super::rows::ResultSet;
 use super::schema::{effect_cache_fields, raw_event_fields, Encoding, Field, Schema};
 use super::types::{
-    Addresses, Bounds, ChainConfig, ChainMeta, Checkpoints, DiffCheckpoint, Frontier, Progress,
-    ResumedChain,
+    Addresses, Bounds, ChainMeta, Checkpoints, DiffCheckpoint, Frontier, Progress, ResumedChain,
 };
-use super::{AddChain, Holding, Initialize, Store, WriteError};
+use super::{Store, WriteError};
 use crate::config_parsing::system_config::ChainIdMode;
 use crate::entity_filter::Condition;
 use crate::indexer_env::HasuraEnv;
@@ -211,27 +210,6 @@ impl FromNapiValue for RegisteredAddressesInput {
 }
 
 #[napi(object)]
-pub struct InitializeInput {
-    pub chains: Vec<ChainConfig>,
-    pub envio_info: String,
-    pub contract_names: Vec<String>,
-    pub addresses: AddressesInput,
-}
-
-#[napi(object)]
-pub struct AddChainInput {
-    pub chain: ChainConfig,
-    pub addresses: AddressesInput,
-}
-
-#[napi(object)]
-pub struct StoredConfigOutput {
-    pub envio_info: Option<String>,
-    pub contract_names: Option<Vec<String>>,
-    pub chains: Vec<ChainConfig>,
-}
-
-#[napi(object)]
 pub struct ResumedChainOutput {
     pub id: i64,
     pub start_block: i32,
@@ -256,15 +234,7 @@ pub struct ReorgCheckpointOutput {
     pub block_hash: String,
 }
 
-#[napi(object)]
-pub struct ResumedOutput {
-    pub chains: Vec<ResumedChainOutput>,
-    pub addresses: QueryResult,
-    pub reorg_checkpoints: Vec<ReorgCheckpointOutput>,
-    pub caches: Vec<StoredEffectCache>,
-}
-
-fn resumed_chain_output(chain: ResumedChain) -> ResumedChainOutput {
+pub(crate) fn resumed_chain_output(chain: ResumedChain) -> ResumedChainOutput {
     ResumedChainOutput {
         id: chain.id,
         start_block: chain.start_block,
@@ -280,7 +250,7 @@ fn resumed_chain_output(chain: ResumedChain) -> ResumedChainOutput {
     }
 }
 
-fn stored_effect_cache(stored: StoredCache) -> StoredEffectCache {
+pub(crate) fn stored_effect_cache(stored: StoredCache) -> StoredEffectCache {
     StoredEffectCache {
         table_name: stored.cache.table_name(),
         chain_id: match stored.cache.scope {
@@ -395,9 +365,20 @@ pub struct FrontierRead {
     pub checkpoint_ids: Vec<BigInt>,
 }
 
+impl JsStorage {
+    /// The storage behind this handle, for the indexer's start.
+    pub(crate) fn service(&self) -> Arc<super::Storage> {
+        self.inner.clone()
+    }
+
+    pub(crate) fn logger(&self) -> BoundLogger {
+        self.logger.clone()
+    }
+}
+
 #[napi(js_name = "Storage")]
 pub struct JsStorage {
-    inner: super::Storage,
+    inner: Arc<super::Storage>,
     logger: BoundLogger,
     /// Result sets handed out but not yet read and released. An entry lives
     /// only between the call that returned it and `releaseResult`.
@@ -495,12 +476,12 @@ impl JsStorage {
             .transpose()?;
         Ok(Self {
             logger,
-            inner: super::Storage {
+            inner: Arc::new(super::Storage {
                 schema,
                 postgres,
                 clickhouse,
                 hasura,
-            },
+            }),
             results: Mutex::new(HashMap::new()),
             staged: Default::default(),
             next_handle: AtomicU32::new(0),
@@ -712,92 +693,6 @@ impl JsStorage {
     }
 
     #[napi]
-    pub async fn holding(&self) -> napi::Result<Holding> {
-        self.inner.holding().await.map_err(to_napi)
-    }
-
-    #[napi]
-    pub async fn initialize(&self, input: InitializeInput) -> napi::Result<()> {
-        let input = Initialize {
-            chains: input.chains,
-            envio_info: input.envio_info,
-            contract_names: input.contract_names,
-            addresses: addresses(input.addresses)?,
-        };
-        self.inner.initialize(input).await.map_err(to_napi)
-    }
-
-    #[napi]
-    pub async fn add_chain(&self, input: AddChainInput) -> napi::Result<()> {
-        let input = AddChain {
-            chain: input.chain,
-            addresses: addresses(input.addresses)?,
-        };
-        self.inner.add_chain(input).await.map_err(to_napi)
-    }
-
-    #[napi]
-    pub async fn read_stored_config(&self) -> napi::Result<StoredConfigOutput> {
-        let stored = self.inner.read_stored_config().await.map_err(to_napi)?;
-        Ok(StoredConfigOutput {
-            envio_info: stored.envio_info,
-            contract_names: stored.contract_names,
-            chains: stored.chains,
-        })
-    }
-
-    /// Resumes the chains this process indexes.
-    #[napi]
-    pub async fn resume(&self, chain_ids: Vec<i64>) -> napi::Result<ResumedOutput> {
-        let resumed = self.inner.resume(&chain_ids).await.map_err(to_napi)?;
-        Ok(ResumedOutput {
-            chains: resumed
-                .chains
-                .into_iter()
-                .map(resumed_chain_output)
-                .collect(),
-            addresses: self.hold(resumed.addresses),
-            reorg_checkpoints: resumed
-                .reorg_checkpoints
-                .into_iter()
-                .map(|checkpoint| ReorgCheckpointOutput {
-                    id: BigInt::from(checkpoint.id),
-                    chain_id: checkpoint.chain_id,
-                    block_number: checkpoint.block_number,
-                    block_hash: checkpoint.block_hash,
-                })
-                .collect(),
-            caches: resumed
-                .caches
-                .into_iter()
-                .map(stored_effect_cache)
-                .collect(),
-        })
-    }
-
-    #[napi]
-    pub async fn take_over_clickhouse(&self, committed: FrontierInput) -> napi::Result<()> {
-        let committed = frontier("committed frontier", committed)?;
-        self.inner
-            .take_over_clickhouse(committed)
-            .await
-            .map_err(to_napi)
-    }
-
-    #[napi]
-    pub async fn read_chain_progress(
-        &self,
-        chain_ids: Vec<i64>,
-    ) -> napi::Result<Vec<ResumedChainOutput>> {
-        let chains = self
-            .inner
-            .read_chain_progress(&chain_ids)
-            .await
-            .map_err(to_napi)?;
-        Ok(chains.into_iter().map(resumed_chain_output).collect())
-    }
-
-    #[napi]
     pub async fn read_frontier(&self) -> napi::Result<FrontierRead> {
         let frontier = self.inner.read_frontier().await.map_err(to_napi)?;
         Ok(FrontierRead {
@@ -921,24 +816,6 @@ impl JsStorage {
             removed: self.hold(removed),
             restored: self.hold(restored),
         })
-    }
-
-    /// Uploads the caches saved under `cacheDir`, then returns those serving
-    /// the chains.
-    #[napi]
-    pub async fn upload_effect_cache(
-        &self,
-        cache_dir: String,
-        chain_ids: Vec<i64>,
-    ) -> napi::Result<Vec<StoredEffectCache>> {
-        let cache_dir = PathBuf::from(cache_dir);
-        let report = |event: CacheEvent| event.log(&self.logger, &cache_dir);
-        let stored = self
-            .inner
-            .upload_effect_cache(&cache_dir, &chain_ids, &report)
-            .await
-            .map_err(to_napi)?;
-        Ok(stored.into_iter().map(stored_effect_cache).collect())
     }
 
     /// Never rejects: a dump that doesn't finish is logged.

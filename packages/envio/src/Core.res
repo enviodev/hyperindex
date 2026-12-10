@@ -9,6 +9,7 @@ type jsSourceCtor
 type chainSourceCtor
 type sourceManagerCtor
 type runtimeCtor
+type indexerCtor
 type clockCtor
 type chainBufferCtor
 type pageCtor
@@ -55,6 +56,8 @@ type addon = {
   sourceManager: sourceManagerCtor,
   @as("Runtime")
   runtime: runtimeCtor,
+  @as("Indexer")
+  indexer: indexerCtor,
   @as("Clock")
   clock: clockCtor,
   @as("ChainBuffer")

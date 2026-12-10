@@ -6,7 +6,7 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 
 - The runtime is moving from ReScript (`packages/envio/src`) to Rust (`packages/cli/src`). New runtime logic goes in Rust. ReScript changes are bindings, wiring and deletion. Judge a design against the all-Rust end state.
 - The napi boundary (`#[napi]` exports and `Core.addon`) is internal, not a published API. Change both sides for the better shape, and keep its surface small.
-- No in-place migrations: on a schema or config change the user resyncs from scratch. The one exception is a chain added to config.yaml, which `envio start --chain <id>` adds to an existing schema when it names only that chain (`ResumePlan`). `packages/envio-tests/test/storage/Migration_test.res` states what a restart does with each kind of config change.
+- No in-place migrations: on a schema or config change the user resyncs from scratch. The one exception is a chain added to config.yaml, which `envio start --chain <id>` adds to an existing schema when it names only that chain (`packages/cli/src/indexer/resume_plan.rs`). `packages/envio-tests/test/storage/Migration_test.res` states what a restart does with each kind of config change.
 
 ## A change
 

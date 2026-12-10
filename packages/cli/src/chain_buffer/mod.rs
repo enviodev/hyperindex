@@ -59,6 +59,15 @@ impl Ecosystem {
         })
     }
 
+    /// The name `parse` reads.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Ecosystem::Evm => "evm",
+            Ecosystem::Svm => "svm",
+            Ecosystem::Fuel => "fuel",
+        }
+    }
+
     /// The events, transactions and blocks tables.
     pub(crate) fn schemas(self) -> [Schema; 3] {
         match self {

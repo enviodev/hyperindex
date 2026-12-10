@@ -352,9 +352,9 @@ let run = async (
     clients->Array.push(sql)->ignore
     let client = Storage.clientFromEnv(~config, ~logger, ~pgSchema, ~port=?postgresPort)
     let storage =
-      mapStorage(
-        Storage.make(~client, ~cacheDir, ~ecosystem=config.ecosystem.name),
-      )->countStorageCalls(~inFlight=storageCallsInFlight)
+      mapStorage(Storage.make(~client, ~cacheDir))->countStorageCalls(
+        ~inFlight=storageCallsInFlight,
+      )
     storages->Array.push(storage)
     Main.setGlobalInitialState(None)
 
@@ -363,12 +363,14 @@ let run = async (
     | None => failWith
     }
 
-    let initialState = await storage->Persistence.initForRun(
-      ~logger,
+    let initialState = await Indexer.startingStateForIndexing(
+      ~client,
       ~config,
       ~reset,
       ~isDevelopmentMode=true,
-      ~startBlockRetry?,
+      ~logger,
+      ~cacheDir,
+      ~headRetry=?startBlockRetry,
       ~sourceTiming=?startupTiming,
     )
     // `Main.start` does this before handler modules load, so the exported

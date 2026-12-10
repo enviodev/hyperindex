@@ -181,33 +181,3 @@ expectType<TypeEqual<EvmOnEventContext["chain"]["id"], 2494104990>>(true);
     )->ignore
   )
 })
-
-describe("ChainIdMode compat check", () => {
-  it("reports a stored/current mode mismatch on its own", t => {
-    // Int32 omits the key entirely, so widening shows up as an added key.
-    let int32 = `{"version": "1.0.0", "name": "demo"}`->JSON.parseOrThrow
-    let int64 = `{"version": "1.0.0", "chainIdMode": "int64", "name": "demo"}`->JSON.parseOrThrow
-    t.expect((
-      Config.diffPaths(~stored=int32, ~current=int64),
-      Config.diffPaths(~stored=int64, ~current=int32),
-      Config.diffPaths(~stored=int32, ~current=int32),
-    )).toEqual((["chainIdMode"], ["chainIdMode"], []))
-  })
-
-  it("fails the resume with the standard incompatible-config message", t => {
-    t.expect(
-      Config.incompatibleMessage(
-        ["chainIdMode"],
-        ~resetCommand="envio local db-migrate setup",
-        ~runCommand=None,
-        ~hasClickhouse=false,
-      ),
-    ).toBe(`The following config changes are incompatible with the existing indexer data:
-
-    - chainIdMode
-
-Pick one:
-  1. Revert the changes above      # resume indexing where it left off
-  2. envio local db-migrate setup  # delete all indexed data and start over`)
-  })
-})

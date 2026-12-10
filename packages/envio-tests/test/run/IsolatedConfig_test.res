@@ -3,7 +3,7 @@ open Vitest
 // `envio start --chain` hands the runtime the public config with the selected
 // chains under `isolatedChains`. The config narrows to them without touching the
 // contract mapping, whose ids have to keep matching the ones the migration
-// stored, and the selection stays out of the fingerprint `envio_info` holds.
+// stored.
 
 let perChainSchema = `
 type Counter {
@@ -81,14 +81,6 @@ describe("Isolated config", () => {
       ),
     )
     t.expect((config.isolated, config->chainIds)).toEqual((true, ["1", "137"]))
-  })
-
-  it("Leaves the selection out of the stored fingerprint", t => {
-    t.expect(
-      Config.fromPublic(
-        publicJson(~schema=perChainSchema, ~isolatedChains=[JSON.Encode.int(137)]),
-      ).envioInfo->JSON.stringify,
-    ).toEqual(Config.fromPublic(publicJson(~schema=perChainSchema)).envioInfo->JSON.stringify)
   })
 
   it("Rejects a chain the config doesn't declare", t => {

@@ -55,12 +55,15 @@ describe("Dynamic contracts startup size", () => {
   ON CONFLICT DO NOTHING;`,
               )
 
-              let storage = Storage.make(~client=TestPgSchema.client(~pgSchema), ~ecosystem=Evm)
-              let resumed = await storage.resumeInitialState(
-                ~chainIds=[chainId],
-                ~contractMapping=ContractMapping.empty,
+              let client = TestPgSchema.client(~pgSchema, ~config=indexer.config)
+              let resumed = await Indexer.startingStateForIndexing(
+                ~client,
+                ~config=indexer.config,
+                ~reset=false,
+                ~isDevelopmentMode=true,
+                ~logger=Logger.makeInMemory(),
               )
-              await storage.close()
+              await client->StorageClient.close
               let chainState = resumed.chains->Array.getUnsafe(0)
 
               t.expect(
