@@ -118,14 +118,14 @@ struct ChainJson {
     contracts: BTreeMap<String, ChainContractJson>,
 }
 
-/// One less than the 200 blocks behind the head a source checks for a lagging
-/// node, so the backfill, which stops one block below the window, ends exactly
-/// where those checks begin. For SVM the window counts slots, which skipped
-/// slots make wider than the 32 blocks Tower BFT can replace. Fuel doesn't
-/// reorg.
-fn default_max_reorg_depth(ecosystem: Ecosystem) -> i64 {
+/// By default, one less than the 200 blocks behind the head a source checks
+/// for a lagging node, so the backfill, which stops one block below the
+/// window, ends exactly where those checks begin. For SVM the window counts
+/// slots, which skipped slots make wider than the 32 blocks Tower BFT can
+/// replace. Fuel doesn't reorg, whatever config.yaml sets.
+fn max_reorg_depth(ecosystem: Ecosystem, configured: Option<i64>) -> i64 {
     match ecosystem {
-        Ecosystem::Evm | Ecosystem::Svm => 199,
+        Ecosystem::Evm | Ecosystem::Svm => configured.unwrap_or(199),
         Ecosystem::Fuel => 0,
     }
 }
@@ -167,9 +167,7 @@ impl StartupConfig {
                 id: chain.id,
                 start_block: chain.start_block,
                 end_block: chain.end_block,
-                max_reorg_depth: chain
-                    .max_reorg_depth
-                    .unwrap_or_else(|| default_max_reorg_depth(ecosystem)),
+                max_reorg_depth: max_reorg_depth(ecosystem, chain.max_reorg_depth),
                 block_lag: chain.block_lag,
                 block_throttle: chain.block_throttle,
                 contracts: declared
@@ -325,6 +323,30 @@ mod tests {
                 true,
                 true,
             )
+        );
+    }
+
+    #[test]
+    fn a_fuel_chain_never_reorgs_whatever_config_yaml_sets() {
+        let json = json!({
+            "name": "indexer",
+            "storage": {"postgres": true},
+            "fuel": {
+                "contracts": {},
+                "chains": [
+                    {"name": "0", "id": 0, "startBlock": 0, "maxReorgDepth": 50},
+                    {"name": "9889", "id": 9889, "startBlock": 0}
+                ]
+            }
+        });
+        let config = StartupConfig::from_public_json(&json.to_string()).unwrap();
+        assert_eq!(
+            config
+                .chains
+                .iter()
+                .map(|chain| (chain.id, chain.max_reorg_depth))
+                .collect::<Vec<_>>(),
+            vec![(0, 0), (9889, 0)]
         );
     }
 }
