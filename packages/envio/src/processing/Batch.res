@@ -17,5 +17,5 @@ type t = {
   // Logs the block carries: one log matched to several registrations is one
   // event, however many items it made.
   checkpointEventsProcessed: array<int>,
-  registeredAddresses: array<AddressRows.staged>,
+  registeredAddresses: array<AddressRows.row>,
 }

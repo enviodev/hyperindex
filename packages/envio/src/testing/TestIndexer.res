@@ -84,7 +84,7 @@ let handleWriteBatch = (
   state: testIndexerState,
   ~config: Config.t,
   ~updatedEntities: array<Persistence.updatedEntity>,
-  ~registeredAddresses: array<AddressRows.staged>,
+  ~registeredAddresses: array<AddressRows.row>,
   ~checkpointChainIds: array<ChainId.t>,
   ~checkpointBlockNumbers: array<int>,
   ~checkpointEventsProcessed: array<int>,
@@ -97,11 +97,11 @@ let handleWriteBatch = (
   // the change log. Rendering is the Rust codec's job, so the rows keep their
   // keys right up to here.
   let addressesByCheckpoint: dict<array<{"address": Address.t, "contract": string}>> = Dict.make()
-  let rendered = registeredAddresses->Array.map(({row}) => row)->renderRows(~config)
-  registeredAddresses->Array.forEachWithIndex(({row, checkpointBlockNumber}, idx) => {
+  let rendered = registeredAddresses->renderRows(~config)
+  registeredAddresses->Array.forEachWithIndex((row, idx) => {
     state.addresses->AddressRows.Table.insert(row)
     addressesByCheckpoint->Utils.Dict.push(
-      checkpointKey(~chainId=row.chainId, ~blockNumber=checkpointBlockNumber),
+      checkpointKey(~chainId=row.chainId, ~blockNumber=row.registrationBlock),
       {
         "address": rendered->Array.getUnsafe(idx),
         "contract": state.contractMapping->ContractMapping.nameOfOrThrow(row.contractId),

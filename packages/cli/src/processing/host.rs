@@ -32,15 +32,13 @@ pub struct ChainItems {
     pub items: BuiltItems,
 }
 
-/// An address registration the batch writes, with the block of the
-/// checkpoint that covers it.
+/// An address registration the batch writes.
 #[napi(object, object_from_js = false)]
 pub struct StagedAddress {
     pub chain_id: i64,
     pub address: Buffer,
     pub contract_id: u32,
     pub registration_block: i64,
-    pub checkpoint_block_number: i64,
 }
 
 #[napi(object, object_from_js = false)]

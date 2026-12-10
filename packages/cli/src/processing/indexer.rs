@@ -637,7 +637,7 @@ impl Indexer {
     /// Hands the batch to JavaScript and waits for its handlers to run.
     /// Returns what Rust keeps of it.
     async fn ask_to_run(&self, batch: Batch) -> Step<Batch> {
-        let registered_addresses = self.drain_registered_addresses(&batch)?;
+        let registered_addresses = self.drain_registered_addresses(&batch);
         let is_realtime = self.chains.iter().all(Chain::is_ready);
         let Batch {
             total_batch_size,
@@ -710,10 +710,8 @@ impl Indexer {
         })
     }
 
-    /// The registrations each progressed chain's batch commits, each with the
-    /// block of the checkpoint that covers it. Fails with nothing drained when
-    /// one's block has no checkpoint in the batch.
-    fn drain_registered_addresses(&self, batch: &Batch) -> Result<Vec<StagedAddress>> {
+    /// The registrations each progressed chain's batch commits.
+    fn drain_registered_addresses(&self, batch: &Batch) -> Vec<StagedAddress> {
         let mut staged = Vec::new();
         for after in &batch.progressed_chains {
             let Some(chain) = self.chain(after.chain_id) else {
@@ -724,23 +722,15 @@ impl Indexer {
             if address_store.pending_count() == 0 {
                 continue;
             }
-            let checkpoints = &batch.checkpoints;
-            let blocks: Vec<i64> = (0..checkpoints.chain_ids.len())
-                .filter(|&index| checkpoints.chain_ids[index] == after.chain_id)
-                .map(|index| checkpoints.block_numbers[index])
-                .collect();
-            let drained = address_store
-                .drain_for_write(after.progress_block_number, blocks.clone())
-                .map_err(|error| anyhow::anyhow!("{}", error.reason))?;
+            let drained = address_store.drain_for_write(after.progress_block_number);
             staged.extend(drained.into_iter().map(|address| StagedAddress {
                 chain_id: u64_to_js(after.chain_id),
                 address: address.address,
                 contract_id: address.contract_id,
                 registration_block: address.registration_block,
-                checkpoint_block_number: blocks[address.checkpoint_idx as usize],
             }));
         }
-        Ok(staged)
+        staged
     }
 
     /// Builds ahead the items of the chain the next batch starts with.

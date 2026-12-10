@@ -11,13 +11,6 @@ type row = {
   registrationBlock: int,
 }
 
-// A registration a batch commits, with the block of the checkpoint that covers
-// it, which the write turns into that checkpoint's id.
-type staged = {
-  row: row,
-  checkpointBlockNumber: int,
-}
-
 type seedRows = {
   addresses: array<NodeJs.Buffer.t>,
   contractIds: array<int>,

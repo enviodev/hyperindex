@@ -470,15 +470,6 @@ type progressedChain = {
 
 type chainItems = {chainId: ChainId.t, items: ChainBuffer.builtItems}
 
-type stagedAddress = {
-  chainId: ChainId.t,
-  address: NodeJs.Buffer.t,
-  contractId: int,
-  registrationBlock: int,
-  // The block of the checkpoint that covers it.
-  checkpointBlockNumber: int,
-}
-
 type chainHistory = {chainId: ChainId.t, shouldSaveHistory: bool}
 
 // A batch to run: its items by chain in the order they run, and the blocks
@@ -492,7 +483,7 @@ type batch = {
   // napi gives a missing array element as null, a missing field as undefined.
   checkpointBlockHashes: array<Null.t<string>>,
   checkpointEventsProcessed: array<int>,
-  registeredAddresses: array<stagedAddress>,
+  registeredAddresses: array<AddressRows.row>,
   history: array<chainHistory>,
   // Every chain is ready: what `context.chain` says.
   isRealtime: bool,
