@@ -31,6 +31,7 @@ let makeHandlerRun = (
   checkpointId,
   mode,
   isResolved: false,
+  isAborted: false,
   chainLogger: runtime->HandlerRuntime.chainLoggerFor(item),
   ecosystem: runtime->HandlerRuntime.ecosystem,
 }

@@ -36,7 +36,30 @@ type Seen {
 }
 `,
   ~handlers=`
-import { indexer } from "envio";
+import { indexer, createEffect, S } from "envio";
+
+// Fails its first call for each input, then answers.
+const failedOnce = new Set<string>();
+const flaky = createEffect(
+  {
+    name: "flaky",
+    mode: "readWithSpeculativeInput",
+    crossChain: false,
+    input: S.string,
+    output: S.number,
+    cache: false,
+    rateLimit: false,
+    timeout: { seconds: 10 },
+    retry: { backoff: { initial: { milliseconds: 1 }, factor: 2, max: { milliseconds: 1 } }, giveUpAfter: "neverSoUnhandledErrorsBlockIndexing" },
+  },
+  async ({ input }) => {
+    if (!failedOnce.has(input)) {
+      failedOnce.add(input);
+      throw new Error("first call fails");
+    }
+    return 7;
+  }
+);
 
 const runsById = new Map<string, number>();
 let nextId = 0;
@@ -98,6 +121,16 @@ indexer.onEvent({ contract: "Gravatar", event: "FactoryEvent" }, async ({ event,
       const items = await context.Item.getWhere({ owner: { _eq: "bob" } });
       context.Seen.set({ id, value: items.length, isPreload: false });
       context.Run.set({ id, runs });
+      return;
+    }
+    case "catchAbortedEffect": {
+      context.Run.set({ id, runs });
+      try {
+        const value = await context.effect(flaky, runKey);
+        context.Seen.set({ id, value, isPreload: false });
+      } catch {
+        // Returns with only its first write made.
+      }
       return;
     }
     case "slowFinalRun": {
@@ -230,6 +263,16 @@ describe("Handler run count", () => {
       seen: (await indexer.Seen.getAll()).map(({ value }) => value),
       runs: await runsOf(indexer),
     }).toEqual({ seen: [1], runs: [2] });
+  });
+
+  it("runs again a handler that caught an effect its first run aborted", async (t) => {
+    const indexer = createTestIndexer();
+    await runCases(indexer, ["catchAbortedEffect"]);
+
+    t.expect({
+      seen: (await indexer.Seen.getAll()).map(({ value }) => value),
+      runs: await runsOf(indexer),
+    }).toEqual({ seen: [7], runs: [2] });
   });
 
   const takeLateErrors = () =>

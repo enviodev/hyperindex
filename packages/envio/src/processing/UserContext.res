@@ -57,10 +57,15 @@ let isCrossChain = (params: params, effect: Internal.effect) =>
 
 // A chain-scoped effect always resolves against the chain of the handler run
 // that triggered the call, even several effects deep.
+//
+// In a first run, a failed call aborts its caller: the handler run, whose
+// later `context` accesses then throw and whose event runs again, or the effect
+// run, whose output is then discarded. A handler's final run that joined a call
+// a first run started and that aborted calls again.
 let rec callEffect = (
   params: params,
   ~run: RunScope.handlerRun,
-  ~caller: option<Internal.effect>,
+  ~caller: option<(Internal.effect, RunScope.effectRun)>,
   effect: Internal.effect,
   input: Internal.effectInput,
 ) => {
@@ -68,7 +73,7 @@ let rec callEffect = (
   let scope = params->isCrossChain(effect) ? Internal.CrossChain : Internal.Chain(handlerChainId)
 
   switch (caller, scope) {
-  | (Some(callerEffect), Chain(_)) if params->isCrossChain(callerEffect) =>
+  | (Some((callerEffect, _)), Chain(_)) if params->isCrossChain(callerEffect) =>
     // A cross-chain effect isn't tied to a single chain, so it has no chain
     // to resolve a chain-scoped child against. Reject before any cache work.
     JsError.throwWithMessage(
@@ -77,30 +82,66 @@ let rec callEffect = (
   | _ => ()
   }
 
-  let effectContext = makeEffectContext(
-    ~chainId=switch scope {
-    | Internal.Chain(chainId) => Some(chainId)
-    | Internal.CrossChain => None
-    },
-    ~effectName=effect.name,
-    ~defaultShouldCache=effect.defaultShouldCache,
-    ~callEffect=(child, input) => params->callEffect(~run, ~caller=Some(effect), child, input),
-  )
-  effectContext->RunScope.attachEffectRun({caller: run, effectName: effect.name})
-  LoadLayer.loadEffect(
+  let makeContext = () => {
+    let effectRun: RunScope.effectRun = {caller: run, effectName: effect.name, sawAbort: false}
+    let effectContext = makeEffectContext(
+      ~chainId=switch scope {
+      | Internal.Chain(chainId) => Some(chainId)
+      | Internal.CrossChain => None
+      },
+      ~effectName=effect.name,
+      ~defaultShouldCache=effect.defaultShouldCache,
+      ~callEffect=(child, input) =>
+        params->callEffect(~run, ~caller=Some((effect, effectRun)), child, input),
+    )
+    effectContext->RunScope.attachEffectRun(effectRun)
+    effectContext
+  }
+  let mode = run->RunScope.modeOf
+  let isFirstRun = mode->RunScope.isFirstRun
+  let call = LoadLayer.loadEffect(
     ~loadManager=params.loadManager,
     ~effect,
     ~effectArgs={
       input,
-      context: effectContext,
+      makeContext,
       cacheKey: input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow,
       chainId: handlerChainId,
       checkpointId: run.checkpointId,
+      isPreload: isFirstRun,
     },
     ~scope,
     ~hostState=params.hostState,
-    ~shouldGroup=run->RunScope.modeOf->RunScope.isFirstRun,
+    ~shouldGroup=isFirstRun,
   )
+  if isFirstRun {
+    let aborted = call->Promise.catch(_ => {
+      // The handler may catch the abort and return: its writes are partial.
+      switch mode {
+      | Speculative(speculation) => speculation.mustRunAgain = true
+      | Preload | Final => ()
+      }
+      switch caller {
+      | Some((_, callerRun)) => callerRun.sawAbort = true
+      | None => run.isAborted = true
+      }
+      Promise.reject(PreloadAbort.error)
+    })
+    // The indexer exits on an unhandled rejection, and a handler may start a
+    // call without awaiting it.
+    aborted->Promise.catch(_ => Promise.resolve(%raw(`undefined`)))->ignore
+    aborted
+  } else {
+    call->Promise.catch(exn =>
+      if exn->PreloadAbort.is {
+        params->callEffect(~run, ~caller, effect, input)
+      } else {
+        // `Promise.catch` hands over a JavaScript error wrapped; the handler
+        // must get the effect's own error.
+        Promise.reject(exn->Utils.prettifyExn)
+      }
+    )
+  }
 }
 
 // A TTL drops an entity's rows whenever ClickHouse merges them, so for one kept
