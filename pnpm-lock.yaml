@@ -83,6 +83,9 @@ importers:
       '@types/ws':
         specifier: 8.18.2
         version: 8.18.2
+      bignumber.js:
+        specifier: 9.3.1
+        version: 9.3.1
       rescript:
         specifier: 12.3.1
         version: 12.3.1

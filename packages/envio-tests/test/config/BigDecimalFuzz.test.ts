@@ -1,17 +1,15 @@
-// Differential fuzz of envio's BigDecimal against the bignumber.js it was
-// rewritten from: every method and static, under random configs, with special
-// values and invalid arguments. Results, errors and the c/e/s fields must match.
+// Differential fuzz of envio's BigDecimal against bignumber.js, whose
+// interface it implements: every method and static, under random configs, with
+// special values and invalid arguments. Results, errors and the c/e/s fields
+// must match.
 import { expect, it } from "vitest";
 import { BigDecimal } from "envio";
-// @ts-expect-error The vendored original ships without its own types.
-import BigNumberJs from "envio/src/bigdecimal/bignumber.mjs";
+import BigNumberJs from "bignumber.js";
 
 type Lib = any;
-const ITERATIONS = 20000;
 
-it("BigDecimal matches bignumber.js 9.3.1 on random operations", () => {
-  // mulberry32: a seeded generator whose sequence doesn't repeat for 2^32 calls.
-  let seed = 1;
+// mulberry32: a seeded generator whose sequence doesn't repeat for 2^32 calls.
+const randomSource = (seed: number) => {
   const rnd = () => {
     seed = (seed + 0x6d2b79f5) | 0;
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -21,7 +19,47 @@ it("BigDecimal matches bignumber.js 9.3.1 on random operations", () => {
   const pick = <T>(xs: T[]): T => xs[Math.floor(rnd() * xs.length)]!;
   const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
   const digits = (n: number) => Array.from({ length: n }, () => int(0, 9)).join("");
+  return { rnd, pick, int, digits };
+};
 
+const describeResult = (r: any): string => {
+  if (r !== null && typeof r === "object" && typeof r.isNaN === "function")
+    return `${r.valueOf()}|${r.s}|${r.e}|${JSON.stringify(r.c)}`;
+  if (Array.isArray(r)) return r.map(describeResult).join(",");
+  if (r !== null && typeof r === "object") return JSON.stringify(r);
+  return `${typeof r}:${String(r)}`;
+};
+const attempt = (f: () => unknown) => {
+  try {
+    return describeResult(f());
+  } catch (e) {
+    return `Error: ${(e as Error).message}`;
+  }
+};
+// NaN, ±Infinity and -0 have a null coefficient and their JS number as scale.
+const isSpecial = (k: number) => k !== k || k === Infinity || k === -Infinity || Object.is(k, -0);
+
+// Runs `run` on both libraries and records any difference, and any result not
+// in its one canonical form (equal values must have equal fields for deep
+// equality in tests).
+const differences = () => {
+  const mismatches: string[] = [];
+  const check = (label: string, run: (L: Lib) => unknown, BN: Lib, Subject: Lib) => {
+    const expected = attempt(() => run(BN));
+    let result: any;
+    const actual = attempt(() => (result = run(Subject)));
+    if (expected !== actual) mismatches.push(`${label}: expected ${expected}, got ${actual}`);
+    if (
+      result?._c !== undefined &&
+      (result._c === null ? !isSpecial(result._k) : result._c === 0n ? result._k !== 0 : result._c % 10n === 0n)
+    )
+      mismatches.push(`${label}: not canonical ${result._c}e${-result._k}`);
+  };
+  return { mismatches, check };
+};
+
+it("BigDecimal matches bignumber.js 9.3.1 on random operations", () => {
+  const { rnd, pick, int, digits } = randomSource(1);
   const randomDecimal = () => {
     const sign = rnd() < 0.35 ? "-" : "";
     const r = rnd();
@@ -52,7 +90,7 @@ it("BigDecimal matches bignumber.js 9.3.1 on random operations", () => {
     const cfg: Record<string, unknown> = {};
     if (rnd() < 0.3) cfg.DECIMAL_PLACES = pick([0, 1, 5, 20, 40]);
     if (rnd() < 0.5) cfg.ROUNDING_MODE = int(0, 8);
-    if (rnd() < 0.15) cfg.EXPONENTIAL_AT = pick([5, [-3, 3], 1e9, [-20, 40]]);
+    if (rnd() < 0.15) cfg.EXPONENTIAL_AT = pick([5, [-3, 3], 1e9, [-20, 40], 0]);
     if (rnd() < 0.08) cfg.MODULO_MODE = pick([0, 1, 3, 6, 9]);
     if (rnd() < 0.08) cfg.POW_PRECISION = pick([0, 5, 30]);
     if (rnd() < 0.05) cfg.RANGE = pick([[-50, 50], 30]);
@@ -80,32 +118,7 @@ it("BigDecimal matches bignumber.js 9.3.1 on random operations", () => {
   };
   for (const m of binary) methodArgs[m] = () => (rnd() < 0.05 ? [pick(["ff", "101", "z"]), pick([16, 2, 36])] : ["Y"]);
   const methods = Object.keys(methodArgs);
-
-  const describeResult = (r: any): string => {
-    if (r !== null && typeof r === "object" && typeof r.isNaN === "function")
-      return `${r.valueOf()}|${r.s}|${r.e}|${JSON.stringify(r.c)}`;
-    if (Array.isArray(r)) return r.map(describeResult).join(",");
-    return `${typeof r}:${String(r)}`;
-  };
-  const attempt = (f: () => unknown) => {
-    try {
-      return describeResult(f());
-    } catch (e) {
-      return `Error: ${(e as Error).message}`;
-    }
-  };
-
-  const mismatches: string[] = [];
-  const check = (label: string, run: (L: Lib, own: Lib) => unknown, BN: Lib, Subject: Lib) => {
-    const expected = attempt(() => run(BN, BN));
-    let result: any;
-    const actual = attempt(() => (result = run(Subject, Subject)));
-    if (expected !== actual) mismatches.push(`${label}: expected ${expected}, got ${actual}`);
-    // Equal values must have equal fields, so that deep equality works: no
-    // trailing zero in the coefficient.
-    if (result?._c !== undefined && (result._c === 0n ? result._k !== 0 : result._c % 10n === 0n))
-      mismatches.push(`${label}: not canonical ${result._c}e${-result._k}`);
-  };
+  const { mismatches, check } = differences();
 
   // What code reads to tell a BigNumber apart from other objects.
   check(
@@ -135,7 +148,7 @@ it("BigDecimal matches bignumber.js 9.3.1 on random operations", () => {
     }
   }
 
-  for (let i = 0; i < ITERATIONS; i++) {
+  for (let i = 0; i < 20000; i++) {
     const cfg = randomConfig();
     const BN = BigNumberJs.clone(cfg);
     const Subject = (BigDecimal as Lib).clone(cfg);
@@ -147,7 +160,7 @@ it("BigDecimal matches bignumber.js 9.3.1 on random operations", () => {
     const method = pick(methods);
     const args = methodArgs[method]!();
     // bignumber.js 9.3.1 never returns from toFraction under ROUND_FLOOR for
-    // some values, e.g. 3405104519071851, and BigDecimal hands toFraction to it.
+    // some values, e.g. 3405104519071851. BigDecimal does.
     if (method === "toFraction" && cfg.ROUNDING_MODE === 3) continue;
     const label = `${JSON.stringify(cfg)} (${String(x.v)}).${method}(${args.map((a) => (a === "Y" ? String(y.v) : String(a))).join(", ")})`;
     check(label, (L) => new L(make(x, L) ?? x.v)[method](...args.map((a) => (a === "Y" ? make(y, L) : a))), BN, Subject);
@@ -160,6 +173,137 @@ it("BigDecimal matches bignumber.js 9.3.1 on random operations", () => {
       check(`isBigNumber(${x.kind} ${String(x.v)})`, (L) => L.isBigNumber(make(x, L)), BN, Subject);
       // bignumber.js reads a BigDecimal through its c, e and s fields.
       check(`new BigNumber(${String(x.v)})`, (L) => new BN(new L(make(x, L) ?? x.v)), BN, Subject);
+    }
+  }
+  expect(mismatches).toEqual([]);
+});
+
+it("BigDecimal matches bignumber.js 9.3.1 on bases, alphabets, config and formats", () => {
+  const { rnd, pick, int, digits } = randomSource(2);
+  const alphabets = [
+    "0123456789abcdefghijklmnopqrstuvwxyz",
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+    "01",
+    "abcdefghij",
+    "9876543210",
+  ];
+  const randomDecimal = () =>
+    (rnd() < 0.35 ? "-" : "") +
+    (rnd() < 0.4 ? "0" : String(BigInt(digits(int(1, 20))))) +
+    (rnd() < 0.3 ? "" : "." + digits(int(1, 25))) +
+    (rnd() < 0.2 ? "e" + pick(["", "+", "-"]) + int(0, 60) : "");
+  // A string in `base`, sometimes in the other case, with a stray character or a prefix.
+  const inBase = (alphabet: string, base: number) => {
+    const chars = [...alphabet.slice(0, base)];
+    let s = Array.from({ length: int(0, 12) }, () => pick(chars)).join("");
+    if (rnd() < 0.4) s += "." + Array.from({ length: int(0, 8) }, () => pick(chars)).join("");
+    if (rnd() < 0.15) s = s.toUpperCase();
+    if (rnd() < 0.05) s += pick(["!", ".", " ", "z", "Z", "_"]);
+    if (rnd() < 0.3) s = "-" + s;
+    if (rnd() < 0.05) s = pick([" ", "+", "0x", "0b", "0o", "-0x", " +"]) + s + pick(["", " "]);
+    return s;
+  };
+  const oddValues = [
+    " 12 ", "+5", "+.5", "+-5", "- 5", "0x1f", "0X1F", "-0x1F", "0b101", "0b101.1", "0o17", "0x", "0xg", "0x1f.8",
+    "1.", ".1", ".", "-.", "1e", "1e+", "e5", "1.2.3", "Infinity", "-Infinity", "+Infinity", " NaN ", "-NaN",
+    "infinity", "1e1000000000", "1e-1000000000", "-1e10000001", "1e-10000008", "\t7\n", "1_000", "-0.000e5",
+    "00012.3400", "1E5", 0.1 + 0.2, 1e21, -0, 2 ** 31, -(2 ** 31), 2 ** 53 + 2, 1 / 3, 5e-324, 12345678901234567,
+  ];
+  const randomFormat = () => {
+    const f: Record<string, unknown> = {};
+    if (rnd() < 0.5) f.prefix = pick(["$", "", "<"]);
+    if (rnd() < 0.7) f.groupSize = pick([0, 1, 2, 3, 4]);
+    if (rnd() < 0.5) f.secondaryGroupSize = pick([0, 1, 2, 3]);
+    if (rnd() < 0.6) f.groupSeparator = pick([",", " ", ""]);
+    if (rnd() < 0.6) f.decimalSeparator = pick([".", ",", ""]);
+    if (rnd() < 0.5) f.fractionGroupSize = pick([0, 1, 2, 3, 5]);
+    if (rnd() < 0.5) f.fractionGroupSeparator = pick([" ", "_", ""]);
+    if (rnd() < 0.4) f.suffix = pick(["%", "", " USD"]);
+    return f;
+  };
+  const randomConfigArgument = () => {
+    if (rnd() < 0.05) return pick([null, undefined, 5, "x", true]);
+    const cfg: Record<string, unknown> = {};
+    if (rnd() < 0.3) cfg.DECIMAL_PLACES = pick([0, 3, 20, -1, 1.5, 1e9 + 1, "5", NaN]);
+    if (rnd() < 0.3) cfg.ROUNDING_MODE = pick([0, 4, 8, 9, -1, 2.5, "1"]);
+    if (rnd() < 0.2) cfg.EXPONENTIAL_AT = pick([0, 5, -5, [-3, 3], [3, 3], [-3, -3], [0, 0], 1e9 + 1, "5", [1], [], null]);
+    if (rnd() < 0.2) cfg.RANGE = pick([0, 30, -30, [-50, 50], [0, 5], [-5, 0], [-1, 1], 1e9 + 1, null]);
+    if (rnd() < 0.1) cfg.CRYPTO = pick([false, 1, "true", undefined]);
+    if (rnd() < 0.15) cfg.MODULO_MODE = pick([0, 1, 3, 9, 10, -1]);
+    if (rnd() < 0.15) cfg.POW_PRECISION = pick([0, 5, -1, 1e9 + 1]);
+    if (rnd() < 0.1) cfg.FORMAT = pick([randomFormat(), "x", 5]);
+    if (rnd() < 0.15) cfg.ALPHABET = pick([...alphabets, "0", "", "0123456789+", "01.", "0 1", "0011", 12, null]);
+    return cfg;
+  };
+  const { mismatches, check } = differences();
+
+  for (let i = 0; i < 6000; i++) {
+    const alphabet = rnd() < 0.6 ? alphabets[0]! : pick(alphabets);
+    const cfg: Record<string, unknown> = { ALPHABET: alphabet };
+    if (rnd() < 0.4) cfg.DECIMAL_PLACES = pick([0, 1, 3, 10, 20, 40]);
+    if (rnd() < 0.5) cfg.ROUNDING_MODE = int(0, 8);
+    if (rnd() < 0.15) cfg.EXPONENTIAL_AT = pick([[-3, 3], 1e9, 0]);
+    const BN = BigNumberJs.clone(cfg);
+    const Subject = (BigDecimal as Lib).clone(cfg);
+    if (rnd() < 0.2) BN.DEBUG = Subject.DEBUG = true;
+    const both = (label: string, run: (L: Lib) => unknown) =>
+      check(`${JSON.stringify(cfg)}${BN.DEBUG ? " DEBUG" : ""} ${label}`, run, BN, Subject);
+
+    switch (i % 6) {
+      case 0: {
+        const base = rnd() < 0.1 ? pick([1, alphabet.length + 1, 2.5, "16", 10]) : int(2, alphabet.length);
+        const v = rnd() < 0.85 ? inBase(alphabet, typeof base === "number" && base >= 2 && base <= alphabet.length ? Math.floor(base) : 2) : pick(oddValues);
+        both(`new(${JSON.stringify(v)}, ${base})`, (L) => new L(v, base));
+        break;
+      }
+      case 1: {
+        const v = randomDecimal();
+        const base = rnd() < 0.1 ? pick([1, 37, 2.5, "16", null, 10]) : pick([2, 3, 7, 8, 10, 16, int(2, alphabet.length)]);
+        both(`(${v}).toString(${base})`, (L) => new L(v).toString(base));
+        break;
+      }
+      case 2: {
+        const argument = randomConfigArgument();
+        both(`config(${JSON.stringify(argument)})`, (L) => {
+          let error = "";
+          try {
+            L.config(argument);
+          } catch (e) {
+            error = (e as Error).message;
+          }
+          return [error, L.config(), new L("12345.6789").times(7).toFormat(), new L(0).toString(), new L("-1e-9").toPrecision()];
+        });
+        break;
+      }
+      case 3: {
+        const v = rnd() < 0.2 ? pick(["NaN", "Infinity", "-0", "0"]) : randomDecimal();
+        const format = randomFormat();
+        const dp = pick([undefined, null, int(0, 8)]);
+        const rm = pick([undefined, null, int(0, 8)]);
+        const args = pick([[], [dp], [dp, rm], [dp, rm, format], [format], [dp, format], [dp, rm, "x"], [null, null, format]]);
+        both(`(${v}).toFormat(${JSON.stringify(args)})`, (L) => new L(v).toFormat(...args));
+        both(`FORMAT ${JSON.stringify(format)} (${v}).toFormat(${dp})`, (L) => new (L.clone({ FORMAT: format }))(v).toFormat(dp));
+        break;
+      }
+      case 4: {
+        // DEBUG checks the c, e and s of anything marked _isBigNumber.
+        BN.DEBUG = Subject.DEBUG = rnd() < 0.8;
+        const fields = {
+          _isBigNumber: pick([true, true, 1, false]),
+          s: pick([1, -1, 0, null, 2]),
+          e: pick([0, 1, 2, 13, 14, -1, -15, 1.5, null, 1e9 + 1]),
+          c: pick([[1], [0], [0, 0], [12, 3], [1e14], [-1], [1.5], [123, 0], [1, 5], null, undefined, [], "1"]),
+        };
+        both(`isBigNumber(${JSON.stringify(fields)})`, (L) => L.isBigNumber(fields));
+        break;
+      }
+      case 5: {
+        const v = pick(oddValues);
+        both(`new(${JSON.stringify(v)})`, (L) => new L(v));
+        both(`1.plus(${JSON.stringify(v)})`, (L) => new L(1).plus(v));
+        if (typeof v === "string") both(`new(${JSON.stringify(v)}, 16)`, (L) => new L(v, 16));
+        break;
+      }
     }
   }
   expect(mismatches).toEqual([]);
