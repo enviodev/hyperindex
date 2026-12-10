@@ -25,7 +25,9 @@ let diff: t => array<StorageClient.diffCheckpoint>
 let batch: t => batchColumns
 // Where the write leaves each chain's sequence.
 let frontier: t => Frontier.t
-// How far each chain's changes are written once the write commits.
+// The last block of each chain with a checkpoint in the write. Every change
+// sits at a block that has one, so this is how far each chain's changes are
+// written once the write commits.
 let writtenBlocks: t => WrittenBlocks.t
 
 // The id of a block's checkpoint. Throws for a block the write has none for.

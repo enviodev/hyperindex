@@ -58,14 +58,6 @@ let make = (
     batch.checkpointChainIds->Array.mapWithIndex((chainId, index) =>
       assign(~chainId, ~blockNumber=batch.checkpointBlockNumbers->Array.getUnsafe(index))
     )
-  // A chain's progress can pass its last checkpoint: its blocks up to there
-  // are written once the write commits, with or without changes.
-  batch.progressedChainsById->Utils.Dict.forEach(chain =>
-    writtenBlocks->WrittenBlocks.set(
-      chain.chainId,
-      Pervasives.max(writtenBlocks->WrittenBlocks.get(chain.chainId), chain.progressBlockNumber),
-    )
-  )
   {
     diff,
     batch: {
