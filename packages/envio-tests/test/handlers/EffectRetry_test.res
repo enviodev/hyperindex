@@ -593,12 +593,32 @@ describe("A read in the handler's run", () => {
     await deliver(source(1), ~blocks=[5])
     // The preload attempt took the minute's only call.
     await indexer.advanceTime(59999)
-    let inFirstMinute = readState().executions->Array.length
+    let inFirstMinute = (
+      readState().executions->Array.length,
+      await metricValues(indexer, "envio_effect_queue"),
+    )
     await indexer.advanceTime(2000)
-    let afterBackoff = readState().executions->Array.length
+    // The retry waits in the rate-limit queue like a first attempt.
+    let afterBackoff = (
+      readState().executions->Array.length,
+      await metricValues(indexer, "envio_effect_queue"),
+    )
     await indexer.advanceTime(59000)
     await indexer.getBatchWritePromise()
-    t.expect((inFirstMinute, afterBackoff, readState().executions->Array.length)).toEqual((1, 2, 3))
+    t.expect((
+      inFirstMinute,
+      afterBackoff,
+      readState().executions->Array.length,
+      await metricValues(indexer, "envio_effect_queue"),
+      await metricValues(indexer, "envio_effect_queue_wait_seconds"),
+    )).toEqual((
+      (1, [(Some("limited"), "1")]),
+      (2, [(Some("limited"), "1")]),
+      3,
+      [(Some("limited"), "0")],
+      // 60 s for the first attempt's window, 59 s for the retry's.
+      [(Some("limited"), "119")],
+    ))
   })
 
   scenario->Scenario.it("stops retrying once the indexer stops", ~sources=[{chain: 1}], async (
