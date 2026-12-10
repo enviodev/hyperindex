@@ -92,6 +92,8 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
     case 2n:
       return;
     case 3n:
+      // Skips the preload pass, so outer's function runs in the handler's run.
+      if (context.isPreload) return;
       await context.effect(outer, "x");
       return;
     case 4n:
