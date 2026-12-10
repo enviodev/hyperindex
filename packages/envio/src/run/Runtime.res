@@ -393,8 +393,6 @@ type startConfig = {
   // threshold.
   reorgThresholdReadyTolerance: int,
   committedFrontier: array<chainCheckpoint>,
-  // Every chain's, ascending by id.
-  reorgCheckpoints: array<StorageClient.reorgCheckpoint>,
   sourceTiming: nativeTiming,
 }
 

@@ -18,10 +18,10 @@ pub(crate) mod storage;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use anyhow::Result;
-use napi::bindgen_prelude::{BigInt, Buffer, PromiseRaw};
+use napi::bindgen_prelude::{Buffer, PromiseRaw};
 use napi::Env;
 use napi_derive::napi;
 use serde_json::json;
@@ -30,15 +30,16 @@ use crate::clock::ClockHandle;
 use crate::fetching::source_manager_js::{timing, ChainSource, SourceTiming};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::processing::indexer::Indexer as Running;
+use crate::sources::source::ChainSourcesConfig;
 use crate::storage::effect_cache::CacheEvent;
-use crate::storage::types::{Frontier, ResumedChain};
+use crate::storage::types::{Frontier, ReorgCheckpoint, ResumedChain};
 use crate::storage::{AddChain, Holding, Initialize, Resumed};
 use latest_start_block::HeadRetry;
 use resume_plan::{Stored, StoredChain};
 use startup::{Options, Started, StartupError, StartupStorage};
 use storage::{
-    resumed_chain_output, stored_effect_cache, ReorgCheckpointOutput, ResumedChainOutput,
-    StorageHandle, StorageOptions, StoredEffectCache,
+    resumed_chain_output, stored_effect_cache, ResumedChainOutput, StorageHandle, StorageOptions,
+    StoredEffectCache,
 };
 
 /// What the start is for.
@@ -87,7 +88,6 @@ pub struct IndexerChain {
 #[napi(object)]
 pub struct IndexerState {
     pub chains: Vec<IndexerChain>,
-    pub reorg_checkpoints: Vec<ReorgCheckpointOutput>,
     pub effect_caches: Vec<StoredEffectCache>,
 }
 
@@ -97,6 +97,9 @@ pub struct Indexer {
     config_json: Option<String>,
     /// None when JavaScript keeps the entities in memory: the test indexer.
     storage: Option<StorageHandle>,
+    /// What `prepare` resumed every chain's reorg detection from, until
+    /// `start` takes it.
+    resumed_reorg_checkpoints: Arc<Mutex<Vec<ReorgCheckpoint>>>,
     running: OnceLock<Arc<Running>>,
 }
 
@@ -125,20 +128,23 @@ impl Indexer {
         Ok(Indexer {
             config_json,
             storage,
+            resumed_reorg_checkpoints: Arc::default(),
             running: OnceLock::new(),
         })
     }
 
     /// Makes the storage fit the config, then reads where each chain starts.
-    /// `latestStartBlockSources` are the sources of the chains whose
-    /// `start_block` is `latest`, with `latestStartBlockSourceChainIds` naming
-    /// each one's chain. Null after a migration, which starts nothing.
+    /// What reads the head of a chain whose `start_block` is `latest`: the
+    /// config of its Rust sources, and the sources JavaScript made, with
+    /// `latestStartBlockSourceChainIds` naming each one's chain. Null after a
+    /// migration, which starts nothing.
     #[napi(ts_return_type = "Promise<IndexerState | null>")]
     #[allow(clippy::too_many_arguments)]
     pub fn prepare<'env>(
         &self,
         env: &'env Env,
         options: PrepareOptions,
+        latest_start_block_sources_configs: Vec<ChainSourcesConfig>,
         latest_start_block_sources: Vec<&ChainSource>,
         latest_start_block_source_chain_ids: Vec<i64>,
         logger: &Logger,
@@ -153,18 +159,24 @@ impl Indexer {
             IndexerPurpose::Supervise => startup::Purpose::Supervise,
             IndexerPurpose::Migrate => startup::Purpose::Migrate,
         };
-        let mut sources_by_chain: HashMap<i64, Vec<_>> = HashMap::new();
+        let mut host_sources_by_chain: HashMap<i64, Vec<_>> = HashMap::new();
         for (source, chain_id) in latest_start_block_sources
             .iter()
             .zip(latest_start_block_source_chain_ids)
         {
-            sources_by_chain
+            host_sources_by_chain
                 .entry(chain_id)
                 .or_default()
                 .push(source.source.clone());
         }
         let heads = latest_start_block::SourceHeads {
-            sources_by_chain,
+            sources_configs_by_chain: latest_start_block_sources_configs
+                .into_iter()
+                .map(|sources| (sources.chain_id, sources))
+                .collect(),
+            host_sources_by_chain,
+            ecosystem: config.ecosystem,
+            should_checksum: !config.lowercase_addresses,
             retry: options.head_retry.unwrap_or(match purpose {
                 startup::Purpose::Migrate => HeadRetry::Once,
                 startup::Purpose::Index | startup::Purpose::Supervise => HeadRetry::UntilItAnswers,
@@ -189,11 +201,12 @@ impl Indexer {
             cache_dir: PathBuf::from(options.cache_dir),
             logger: storage.logger.clone(),
         };
+        let resumed_reorg_checkpoints = self.resumed_reorg_checkpoints.clone();
         env.spawn_future(async move {
             let started =
                 startup::start(&startup_storage, &heads, &config, &startup_options, &logger).await;
             match started {
-                Ok(started) => Ok(state_of(started)),
+                Ok(started) => Ok(state_of(started, &resumed_reorg_checkpoints)),
                 Err(StartupError::Refused(message)) => Err(napi::Error::from_reason(message)),
                 Err(StartupError::Failed(error)) => {
                     let message = format!("{error:#}");
@@ -226,7 +239,12 @@ impl Indexer {
     }
 }
 
-fn state_of(started: Started) -> Option<IndexerState> {
+/// What JavaScript starts from. The reorg checkpoints stay with the indexer,
+/// in `resumed_reorg_checkpoints`, for `start`.
+fn state_of(
+    started: Started,
+    resumed_reorg_checkpoints: &Mutex<Vec<ReorgCheckpoint>>,
+) -> Option<IndexerState> {
     let (chains, resumed) = match started {
         Started::Migrated => return None,
         Started::Supervising(chains) => (chains, None),
@@ -254,8 +272,8 @@ fn state_of(started: Started) -> Option<IndexerState> {
             )
         })
         .collect();
-    let (reorg_checkpoints, effect_caches) = match resumed {
-        None => (vec![], vec![]),
+    let effect_caches = match resumed {
+        None => vec![],
         Some((addresses, reorg_checkpoints, caches)) => {
             for row in 0..addresses.chain_ids.len() {
                 if let Some(rows) = rows_by_chain.get_mut(&addresses.chain_ids[row]) {
@@ -265,18 +283,10 @@ fn state_of(started: Started) -> Option<IndexerState> {
                         .push(addresses.registration_blocks[row]);
                 }
             }
-            (
-                reorg_checkpoints
-                    .into_iter()
-                    .map(|checkpoint| ReorgCheckpointOutput {
-                        id: BigInt::from(checkpoint.id),
-                        chain_id: checkpoint.chain_id,
-                        block_number: checkpoint.block_number,
-                        block_hash: checkpoint.block_hash,
-                    })
-                    .collect(),
-                caches.into_iter().map(stored_effect_cache).collect(),
-            )
+            *resumed_reorg_checkpoints
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = reorg_checkpoints;
+            caches.into_iter().map(stored_effect_cache).collect()
         }
     };
     Some(IndexerState {
@@ -289,7 +299,6 @@ fn state_of(started: Started) -> Option<IndexerState> {
                 progress: resumed_chain_output(chain),
             })
             .collect(),
-        reorg_checkpoints,
         effect_caches,
     })
 }
@@ -338,12 +347,11 @@ impl StartupStorage for ServiceStartup {
         self.storage.initialize(input).await
     }
 
-    async fn upload_effect_cache(&self, chain_ids: &[i64]) -> Result<()> {
+    async fn upload_effect_cache(&self) -> Result<()> {
         let report = |event: CacheEvent| event.log(&self.logger, &self.cache_dir);
         self.storage
-            .upload_effect_cache(&self.cache_dir, chain_ids, &report)
+            .upload_effect_cache(&self.cache_dir, &report)
             .await
-            .map(drop)
     }
 
     async fn add_chain(&self, input: AddChain) -> Result<()> {

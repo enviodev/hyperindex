@@ -120,13 +120,6 @@ type resumedChain = {
   checkpointId: bigint,
 }
 
-type reorgCheckpoint = {
-  id: bigint,
-  chainId: float,
-  blockNumber: int,
-  blockHash: string,
-}
-
 // `chainId` is left out for a cross-chain cache.
 type storedEffectCache = {
   effectName: string,

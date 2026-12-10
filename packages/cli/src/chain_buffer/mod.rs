@@ -384,6 +384,30 @@ impl ChainHandlers {
     }
 }
 
+impl ChainBufferConfig {
+    /// A buffer no handler reads, for sources asked only for the head.
+    pub(crate) fn without_handlers(ecosystem: Ecosystem, should_checksum: bool) -> Self {
+        ChainBufferConfig {
+            registrations: match ecosystem {
+                Ecosystem::Evm => RegistrationsInput::Evm {
+                    registrations: vec![],
+                },
+                Ecosystem::Svm => RegistrationsInput::Svm { programs: vec![] },
+                Ecosystem::Fuel => RegistrationsInput::Fuel {
+                    registrations: vec![],
+                },
+            },
+            should_checksum,
+            contract_register_indexes: vec![],
+            block_handlers: vec![],
+            chain_start_block: 0,
+            transaction_masks: vec![],
+            event_block_masks: vec![],
+            transaction_registrations: vec![],
+        }
+    }
+}
+
 #[napi(object)]
 pub struct MergedPage {
     /// The block whose received hash differs from the stored one. Unless the

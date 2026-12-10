@@ -14,11 +14,13 @@ use tokio::sync::oneshot;
 
 use super::config::Chain;
 use super::startup::Heads;
+use crate::address_store::AddressStore;
+use crate::chain_buffer::{ChainBuffer, ChainBufferConfig, Ecosystem};
 use crate::clock::Clock;
 use crate::fetching::source_manager::{SourceManager, Timing};
 use crate::logger::{BoundLogger, Level};
 use crate::sources::data_source::DataSource;
-use crate::sources::source::SourceFor;
+use crate::sources::source::{make_chain_sources, ChainSourcesConfig, SourceFor};
 
 /// How long to keep asking a chain that won't answer.
 #[napi(string_enum)]
@@ -40,24 +42,57 @@ pub enum HeadRetry {
 const NO_HISTORICAL_SOURCE: &str =
     "Invalid configuration, no data-source for historical sync provided";
 
-/// The heads of the chains whose sources it was given.
+/// The heads of the chains whose sources it was given. A chain's Rust sources
+/// are made only when its head is asked for: a resume reads none, and the
+/// config may lack what they need, such as an API token.
 pub(crate) struct SourceHeads {
-    pub sources_by_chain: HashMap<i64, Vec<Arc<dyn DataSource>>>,
+    pub sources_configs_by_chain: HashMap<i64, ChainSourcesConfig>,
+    /// The sources JavaScript made.
+    pub host_sources_by_chain: HashMap<i64, Vec<Arc<dyn DataSource>>>,
+    pub ecosystem: Ecosystem,
+    pub should_checksum: bool,
     pub retry: HeadRetry,
     pub logger: BoundLogger,
     pub timing: Timing,
     pub clock: Arc<dyn Clock>,
 }
 
+impl SourceHeads {
+    fn sources(
+        &self,
+        chain_id: i64,
+        logger: &BoundLogger,
+    ) -> Result<Vec<Arc<dyn DataSource>>, String> {
+        let mut sources = self
+            .host_sources_by_chain
+            .get(&chain_id)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(config) = self.sources_configs_by_chain.get(&chain_id) {
+            let to_message = |error: napi::Error| error.reason.clone();
+            let address_store =
+                AddressStore::with_ecosystem(self.ecosystem, vec![]).map_err(to_message)?;
+            let buffer = ChainBuffer::make(
+                ChainBufferConfig::without_handlers(self.ecosystem, self.should_checksum),
+                &address_store,
+            )
+            .map_err(to_message)?;
+            sources.extend(
+                make_chain_sources(config.clone(), &buffer, logger)
+                    .map_err(|error| format!("{error:#}"))?
+                    .into_iter()
+                    .map(|source| Arc::new(source) as Arc<dyn DataSource>),
+            );
+        }
+        Ok(sources)
+    }
+}
+
 impl Heads for SourceHeads {
     async fn head(&self, chain: &Chain) -> Result<i64, String> {
         let chain_id = chain.id;
         let logger = self.logger.with_fields(&json!({ "chainId": chain_id }));
-        let sources = self
-            .sources_by_chain
-            .get(&chain_id)
-            .cloned()
-            .unwrap_or_default();
+        let sources = self.sources(chain_id, &logger)?;
         let head = match self.retry {
             HeadRetry::Once => read_head_once(chain_id, sources, &self.clock).await?,
             // Waiting for a height above 0 is the same question as "what is

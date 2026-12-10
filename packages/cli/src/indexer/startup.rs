@@ -24,8 +24,8 @@ pub(crate) trait StartupStorage {
     async fn holding(&self) -> Result<Holding>;
     async fn read_stored_config(&self) -> Result<Stored>;
     async fn initialize(&self, input: Initialize) -> Result<()>;
-    /// Uploads the effect caches saved for the chains, once at initialize.
-    async fn upload_effect_cache(&self, chain_ids: &[i64]) -> Result<()>;
+    /// Uploads the saved effect caches, once at initialize.
+    async fn upload_effect_cache(&self) -> Result<()>;
     async fn add_chain(&self, input: AddChain) -> Result<()>;
     async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed>;
     async fn take_over_clickhouse(&self, committed: Frontier) -> Result<()>;
@@ -213,15 +213,7 @@ async fn prepare(
                     addresses,
                 })
                 .await?;
-            storage
-                .upload_effect_cache(
-                    &config
-                        .chains
-                        .iter()
-                        .map(|chain| chain.id)
-                        .collect::<Vec<_>>(),
-                )
-                .await?;
+            storage.upload_effect_cache().await?;
             logger.log(
                 Level::INFO,
                 "The indexer storage is ready. Starting indexing!",
@@ -385,7 +377,7 @@ mod tests {
             self.initialized.lock().unwrap().push(input.chains);
             Ok(())
         }
-        async fn upload_effect_cache(&self, _: &[i64]) -> Result<()> {
+        async fn upload_effect_cache(&self) -> Result<()> {
             Ok(())
         }
         async fn add_chain(&self, input: AddChain) -> Result<()> {

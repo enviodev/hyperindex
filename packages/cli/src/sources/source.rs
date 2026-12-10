@@ -49,6 +49,7 @@ pub enum SourceFor {
 
 /// `Config.hyperSync`.
 #[napi(object)]
+#[derive(Clone)]
 pub struct HyperSyncOptions {
     pub url: String,
     pub api_token: Option<String>,
@@ -62,6 +63,7 @@ pub struct HyperSyncOptions {
 /// `Config.sourceSyncOptions`: what config.yaml set, with environment
 /// overrides applied. Defaults are filled in here.
 #[napi(object)]
+#[derive(Clone)]
 pub struct RpcSyncOptions {
     pub initial_block_interval: Option<u32>,
     pub backoff_multiplicative: Option<f64>,
@@ -73,6 +75,7 @@ pub struct RpcSyncOptions {
 }
 
 #[napi(object)]
+#[derive(Clone)]
 pub struct RpcOptions {
     pub url: String,
     pub source_for: SourceFor,
@@ -82,6 +85,7 @@ pub struct RpcOptions {
 }
 
 #[napi(object)]
+#[derive(Clone)]
 pub struct ChainSourcesConfig {
     pub chain_id: i64,
     pub ecosystem: String,
@@ -237,7 +241,7 @@ impl Source {
         logger: &Logger,
         bound_fields_json: Vec<String>,
     ) -> napi::Result<Vec<Source>> {
-        make_chain_sources(config, buffer, logger, bound_fields_json)
+        make_chain_sources(config, buffer, &logger.bind(bound_fields_json))
             .map_err(|error| napi::Error::from_reason(format!("{error:#}")))
     }
 
@@ -659,15 +663,10 @@ fn describe(error: ClientError, other: impl FnOnce(String) -> SourceFailure) -> 
 pub(crate) fn make_chain_sources(
     config: ChainSourcesConfig,
     buffer: &ChainBuffer,
-    logger: &Logger,
-    bound_fields_json: Vec<String>,
+    chain_logger: &BoundLogger,
 ) -> anyhow::Result<Vec<Source>> {
     let ecosystem = Ecosystem::parse(&config.ecosystem)?;
-    let bind = |source: &str| {
-        let mut fields = bound_fields_json.clone();
-        fields.push(json!({ "source": source }).to_string());
-        logger.bind(fields)
-    };
+    let bind = |source: &str| chain_logger.with_fields(&json!({ "source": source }));
     let mut sources = Vec::new();
     if let Some(hyper_sync) = config.hyper_sync {
         let api_token = hyper_sync
@@ -757,8 +756,7 @@ pub(crate) fn make_chain_sources(
                     max_addresses_per_request: config.max_addresses_per_request,
                 },
                 buffer,
-                logger,
-                bound_fields_json.clone(),
+                chain_logger.clone(),
             )?;
             sources.push(Source {
                 client: Arc::new(SourceClient::EvmRpc(Box::new(client))),
@@ -838,7 +836,7 @@ mod tests {
             max_addresses_per_request: 1_000,
             user_agent: "test".to_string(),
         };
-        make_chain_sources(config, &buffer, &Logger::make_in_memory(), Vec::new())
+        make_chain_sources(config, &buffer, &Logger::make_in_memory().bind(Vec::new()))
             .unwrap()
             .iter()
             .map(|source| (source.name.clone(), source.height_stream().is_some()))

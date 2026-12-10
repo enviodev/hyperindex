@@ -9,15 +9,13 @@ describe("ContractMapping", () => {
       "idOfB": mapping->ContractMapping.idOfOrThrow("B"),
       "nameOf0": mapping->ContractMapping.nameOfOrThrow(0),
       // Declaration order must not reach the ids: both orders map identically.
-      "matchesReversedDeclaration": mapping->ContractMapping.isEqual(
-        ContractMapping.make(~names=["A", "B"]),
-      ),
+      "reversedDeclarationNames": ContractMapping.make(~names=["A", "B"])->ContractMapping.names,
     }).toEqual({
       "names": ["A", "B"],
       "idOfA": 0,
       "idOfB": 1,
       "nameOf0": "A",
-      "matchesReversedDeclaration": true,
+      "reversedDeclarationNames": ["A", "B"],
     })
   })
 
@@ -33,34 +31,6 @@ describe("ContractMapping", () => {
       () => ContractMapping.make(~names=["A"])->ContractMapping.nameOfOrThrow(1),
       `Contract id 1 is outside the indexer's contract list.`,
     )
-  )
-
-  // A comma-bearing name is unreachable from a real config.yaml, so the mapping
-  // is the only rung this can be tested from.
-  it("compares mappings elementwise, not as a joined string", t =>
-    t.expect({
-      "commaBearingNameVsTwoNames": ContractMapping.fromStoredNames([
-        "A,B",
-      ])->ContractMapping.isEqual(ContractMapping.fromStoredNames(["A", "B"])),
-      "same": ContractMapping.fromStoredNames(["A", "B"])->ContractMapping.isEqual(
-        ContractMapping.fromStoredNames(["A", "B"]),
-      ),
-      "reordered": ContractMapping.fromStoredNames(["A", "B"])->ContractMapping.isEqual(
-        ContractMapping.fromStoredNames(["B", "A"]),
-      ),
-      "shorter": ContractMapping.fromStoredNames(["A"])->ContractMapping.isEqual(
-        ContractMapping.fromStoredNames(["A", "B"]),
-      ),
-    }).toEqual({
-      "commaBearingNameVsTwoNames": false,
-      "same": true,
-      "reordered": false,
-      "shorter": false,
-    })
-  )
-
-  it("keeps a stored mapping in the order it was stored", t =>
-    t.expect(ContractMapping.fromStoredNames(["B", "A"])->ContractMapping.names).toEqual(["B", "A"])
   )
 
   it("refuses more contracts than a smallint id can hold", t =>

@@ -38,7 +38,6 @@ type chain = {
 
 type state = {
   chains: array<chain>,
-  reorgCheckpoints: array<StorageClient.reorgCheckpoint>,
   effectCaches: array<StorageClient.storedEffectCache>,
 }
 
@@ -47,6 +46,7 @@ type state = {
 external prepareNative: (
   t,
   options,
+  array<Runtime.sourcesConfig>,
   array<Runtime.chainSource>,
   array<ChainId.t>,
   Logger.native,
@@ -54,50 +54,36 @@ external prepareNative: (
   Clock.native,
 ) => promise<Null.t<state>> = "prepare"
 
-// Sources built only to read a `latest` chain's head. No registrations exist
-// yet, and none are needed to ask a backend how far it has got.
-let latestStartBlockSources = (config: Config.t, ~logger, ~clock) => {
-  let sources = []
-  let chainIds = []
+// What reads the head of a `latest` chain: the config of the sources Rust
+// makes, which it makes only when it resolves that head, and the sources
+// JavaScript makes. No registrations exist yet, and none are needed to ask a
+// backend how far it has got.
+let latestStartBlockSources = (config: Config.t, ~clock) => {
+  let sourcesConfigs = []
+  let hostSources = []
+  let hostSourceChainIds = []
   config.chainMap
   ->ChainMap.values
   ->Array.forEach(chainConfig =>
     switch chainConfig.startBlock {
     | Block(_) => ()
     | Latest =>
+      // Only the height is read, never an address-filtered range.
+      chainConfig
+      ->Runtime.sourcesConfigOf(~maxAddressesPerRequest=1)
+      ->Option.forEach(sourcesConfig => sourcesConfigs->Array.push(sourcesConfig)->ignore)
       let addressStore = AddressStore.make(~ecosystem=chainConfig.ecosystem, ~contracts=[])
+      chainConfig
       // With no block handler, nothing counts from the chain's start block.
-      let chainStartBlock = 0
-      let addonSources = switch chainConfig->Runtime.sourcesConfigOf(
-        // Only the height is read, never an address-filtered range.
-        ~maxAddressesPerRequest=1,
-      ) {
-      | Some(sourcesConfig) =>
-        sourcesConfig->Runtime.sourcesOfConfig(
-          ~chainBuffer=ChainBuffer.makeForChain(
-            ~ecosystem=chainConfig.ecosystem,
-            ~onEventRegistrations=[],
-            ~onBlockRegistrations=[],
-            ~chainStartBlock,
-            ~shouldChecksum=!config.lowercaseAddresses,
-            ~addressStore,
-          ),
-          ~logger=logger->Logger.withChainId(chainConfig.id),
-        )
-      | None => []
-      }
-      addonSources
-      ->Array.concat(
-        chainConfig->Runtime.hostSourcesOf(~chainStartBlock, ~addressStore=() => addressStore),
-      )
+      ->Runtime.hostSourcesOf(~chainStartBlock=0, ~addressStore=() => addressStore)
       ->Runtime.chainSourcesOf(~clock)
       ->Array.forEach(source => {
-        sources->Array.push(source)->ignore
-        chainIds->Array.push(chainConfig.id)->ignore
+        hostSources->Array.push(source)->ignore
+        hostSourceChainIds->Array.push(chainConfig.id)->ignore
       })
     }
   )
-  (sources, chainIds)
+  (sourcesConfigs, hostSources, hostSourceChainIds)
 }
 
 let make = async (
@@ -112,7 +98,7 @@ let make = async (
   ~sourceTiming: Runtime.timing={},
 ) => {
   let clock = sourceTiming.clock->Option.getOr(Clock.real)
-  let (sources, sourceChainIds) = config->latestStartBlockSources(~logger, ~clock)
+  let (sourcesConfigs, hostSources, hostSourceChainIds) = config->latestStartBlockSources(~clock)
 
   await client->prepareNative(
     {
@@ -123,8 +109,9 @@ let make = async (
       cacheDir: cacheDir->NodeJs.Path.toString,
       sourceTiming: sourceTiming->Runtime.nativeTimingOf,
     },
-    sources,
-    sourceChainIds,
+    sourcesConfigs,
+    hostSources,
+    hostSourceChainIds,
     logger.output.native,
     logger.boundFieldsJson,
     clock.native(),
@@ -144,12 +131,6 @@ let initialStateOf = (state: state, ~config: Config.t): Persistence.initialState
       progress.checkpointId,
     )),
   ),
-  reorgCheckpoints: state.reorgCheckpoints->Array.map((checkpoint): Internal.reorgCheckpoint => {
-    checkpointId: checkpoint.id,
-    chainId: checkpoint.chainId->ChainId.normalizeOrThrow,
-    blockNumber: checkpoint.blockNumber,
-    blockHash: checkpoint.blockHash,
-  }),
 }
 
 let stateOrThrow = state =>

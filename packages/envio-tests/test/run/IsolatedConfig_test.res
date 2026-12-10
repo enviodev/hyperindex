@@ -66,7 +66,8 @@ describe("Isolated config", () => {
         isolated.isolated,
         isolated->chainIds,
         isolated.defaultChain->Option.map(chain => chain.id->ChainId.toString),
-        isolated.contractMapping->ContractMapping.isEqual(whole.contractMapping),
+        isolated.contractMapping->ContractMapping.names ==
+          whole.contractMapping->ContractMapping.names,
       ),
     )).toEqual(((false, ["1", "137"]), (true, ["137"], Some("137"), true)))
   })

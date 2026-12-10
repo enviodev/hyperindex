@@ -279,7 +279,6 @@ let makeInitialState = (
     cache: Dict.make(),
     chains,
     checkpointFrontier: Frontier.empty(),
-    reorgCheckpoints: [],
   }
 }
 

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Result};
 
 use super::batch::Batch;
-use super::effect_cache::{self, CacheEvent, CacheFile, EffectCache, StoredCache};
+use super::effect_cache::{self, CacheEvent, CacheFile, EffectCache};
 use super::handoff::{Failure, Gate, Handoff, WriteError};
 use super::rows::ResultSet;
 use super::schema::{Entity, Schema};
@@ -323,15 +323,13 @@ impl Storage {
         self.clickhouse()?.history(entity).await
     }
 
-    /// Uploads the caches saved under `cache_dir`, then counts those serving
-    /// the chains. A failed upload is reported, and the run goes on without
-    /// them.
+    /// Uploads the caches saved under `cache_dir`. A failed upload is
+    /// reported, and the run goes on without them.
     pub(crate) async fn upload_effect_cache(
         &self,
         cache_dir: &Path,
-        chain_ids: &[i64],
         report: &(dyn Fn(CacheEvent) + Sync),
-    ) -> Result<Vec<StoredCache>> {
+    ) -> Result<()> {
         let files = effect_cache::saved(cache_dir)
             .await?
             .into_iter()
@@ -348,9 +346,7 @@ impl Storage {
                 Err(error) => CacheEvent::UploadFailed(error),
             }
         });
-        self.postgres
-            .effect_caches(|cache| cache.serves(chain_ids))
-            .await
+        Ok(())
     }
 
     /// Saves every cache holding an output under `cache_dir`. Never fails: a

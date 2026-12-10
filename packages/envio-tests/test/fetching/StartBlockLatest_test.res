@@ -178,6 +178,40 @@ describe("start_block: latest", () => {
       )).toEqual(([(1337, 500)], 0))
     },
   )
+
+  scenario->Scenario.it(
+    "migrates storage that exists without making a source to read the head",
+    ~sources=[{chain: 1337, methods, autoHeight: 500}],
+    async (~t, ~indexer, ~source as _) => {
+      // A HyperSync source can't be made without an API token, and the head
+      // is read only when storage is built.
+      let hyperSyncWithoutToken = {
+        ...Config.hyperSync("https://1337.hypersync.xyz", ~env=indexer.config.env),
+        apiToken: None,
+      }
+      let config = {
+        ...indexer.config,
+        chainMap: indexer.config.chainMap->ChainMap.mapWithKey(
+          (_, chain): Config.chain => {
+            ...chain,
+            sourceConfig: EvmSourceConfig({hypersync: Some(hyperSyncWithoutToken), rpcs: []}),
+          },
+        ),
+      }
+      let logger = Logger.makeInMemory()
+      let client = Storage.clientFromEnv(~config, ~logger, ~pgSchema=indexer.pgSchema)
+      let _: Null.t<Indexer.state> = await Indexer.make(
+        ~client,
+        ~config,
+        ~purpose=Migrate,
+        ~reset=false,
+        ~isDevelopmentMode=false,
+        ~logger,
+      )
+      await client->StorageClient.close
+      t.expect(await persistedStartBlocks(indexer)).toEqual([(1337, 500)])
+    },
+  )
 })
 
 // What startup refused with, without the line that says where its logs went.

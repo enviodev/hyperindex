@@ -227,14 +227,6 @@ pub struct ResumedChainOutput {
     pub checkpoint_id: BigInt,
 }
 
-#[napi(object)]
-pub struct ReorgCheckpointOutput {
-    pub id: BigInt,
-    pub chain_id: i64,
-    pub block_number: i32,
-    pub block_hash: String,
-}
-
 pub(crate) fn resumed_chain_output(chain: ResumedChain) -> ResumedChainOutput {
     ResumedChainOutput {
         id: chain.id,

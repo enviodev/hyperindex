@@ -47,15 +47,13 @@ let withAddressRows = (progress: chainProgress, addressRows): initialChainState 
 }
 
 type initialState = {
-  // On a resume this is what the database holds, not what the config would
-  // derive — the ids must never reshuffle under stored rows.
+  // The config's. A storage whose contracts differ is resynced before a run
+  // reads it, so the ids stored rows carry are the same.
   contractMapping: ContractMapping.t,
   cache: dict<effectCacheRecord>,
   chains: array<initialChainState>,
   // Where each chain's checkpoint sequence stands in the database.
   checkpointFrontier: Frontier.t,
-  // Needed to keep reorg detection logic between restarts
-  reorgCheckpoints: array<Internal.reorgCheckpoint>,
 }
 
 // Carries the already-resolved cache address (`table`) rather than an effect +

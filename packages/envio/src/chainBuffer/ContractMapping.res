@@ -32,15 +32,6 @@ let make = (~names: array<string>): t => {
   indexNames(canonical)
 }
 
-// What a storage holds before it has been initialized: no contract has an id
-// yet, so every lookup fails rather than resolving against a stale mapping.
-let empty = indexNames([])
-
-// A mapping read back from storage. Taken verbatim: the stored order *is* the
-// id order the stored rows were written against, so re-canonicalizing it would
-// paper over a mapping that no longer matches those rows.
-let fromStoredNames = indexNames
-
 let names = (mapping: t) => mapping.names
 
 let idOfOrThrow = (mapping: t, name) =>
@@ -58,7 +49,3 @@ let nameOfOrThrow = (mapping: t, id) =>
       `Contract id ${id->Int.toString} is outside the indexer's contract list.`,
     )
   }
-
-let isEqual = (a: t, b: t) =>
-  a.names->Array.length === b.names->Array.length &&
-    a.names->Array.everyWithIndex((name, idx) => b.names->Array.getUnsafe(idx) === name)

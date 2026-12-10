@@ -3,14 +3,13 @@
 //! only answers what they ask (`processing::host`) and reads what they report.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use napi::bindgen_prelude::{BigInt, Function};
 use napi::Env;
 use napi_derive::napi;
 
 use super::config::{Chain as ConfigChain, StartupConfig};
-use super::storage::ReorgCheckpointOutput;
 use super::{ChainAddressRows, Indexer};
 use crate::address_store::{AddressStore, AddressStoreContract};
 use crate::chain_buffer::page::ObservedBlock;
@@ -23,7 +22,7 @@ use crate::fetching::fetch_state::{
 };
 use crate::fetching::source_manager::{SourceManager, Timing};
 use crate::fetching::source_manager_js::{timing, ChainSource, SourceTiming};
-use crate::js_number::{checkpoint_id_from_js, u64_to_js};
+use crate::js_number::u64_to_js;
 use crate::js_thread::{run_woken, JsCallback, JsThread};
 use crate::logger::Logger;
 use crate::processing::chain::{is_progress_in_reorg_threshold, log_notice, Chain, ChainStart};
@@ -34,6 +33,7 @@ use crate::processing::host::{
 use crate::processing::indexer::{Indexer as Running, IndexerParts, RunConfig};
 use crate::sources::data_source::DataSource;
 use crate::sources::source::{make_chain_sources, ChainSourcesConfig};
+use crate::storage::types::ReorgCheckpoint;
 
 /// What a chain starts from: where storage left it, and its handlers as
 /// JavaScript registered them.
@@ -95,8 +95,6 @@ pub struct StartConfig {
     pub reorg_threshold_ready_tolerance: i64,
     /// Where each chain's committed checkpoints stand.
     pub committed_frontier: Vec<ChainCheckpoint>,
-    /// Every chain's, ascending by id.
-    pub reorg_checkpoints: Vec<ReorgCheckpointOutput>,
     pub source_timing: Option<SourceTiming>,
 }
 
@@ -248,6 +246,12 @@ impl Indexer {
                 .or_default()
                 .push(source.source.clone());
         }
+        let reorg_checkpoints = std::mem::take(
+            &mut *self
+                .resumed_reorg_checkpoints
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
         let mut built = Vec::with_capacity(chains.len());
         for chain in chains {
             let host_sources = host_sources_by_chain
@@ -256,6 +260,7 @@ impl Indexer {
             built.push(build_chain(
                 chain,
                 host_sources,
+                &reorg_checkpoints,
                 &startup,
                 &config,
                 is_in_reorg_threshold,
@@ -547,6 +552,8 @@ impl Indexer {
 fn build_chain(
     chain: StartChain,
     host_sources: Vec<Arc<dyn DataSource>>,
+    // Every chain's, ascending by id.
+    reorg_checkpoints: &[ReorgCheckpoint],
     startup: &StartupConfig,
     config: &StartConfig,
     is_in_reorg_threshold: bool,
@@ -574,7 +581,7 @@ fn build_chain(
                 progress.id
             ))
         })?;
-    let chain_logger = logger.bind(bound_fields_json.clone());
+    let chain_logger = logger.bind(bound_fields_json);
     let start_block = progress.start_block;
     // Before the buffer and the sources: the fetch loop registers the
     // chain's addresses into it, and every source client holds the same one.
@@ -590,7 +597,7 @@ fn build_chain(
     let mut chain_sources = host_sources;
     if let Some(sources) = sources {
         chain_sources.extend(
-            make_chain_sources(sources, &chain_buffer, logger, bound_fields_json)
+            make_chain_sources(sources, &chain_buffer, &chain_logger)
                 .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?
                 .into_iter()
                 .map(|source| Arc::new(source) as Arc<dyn DataSource>),
@@ -649,8 +656,7 @@ fn build_chain(
     for notice in notices {
         log_notice(&chain_logger, notice);
     }
-    let reorg_checkpoints: Vec<&ReorgCheckpointOutput> = config
-        .reorg_checkpoints
+    let reorg_checkpoints: Vec<&ReorgCheckpoint> = reorg_checkpoints
         .iter()
         .filter(|checkpoint| checkpoint.chain_id == progress.id)
         .collect();
@@ -659,8 +665,8 @@ fn build_chain(
         fetch_config.should_rollback_on_reorg,
         reorg_checkpoints
             .iter()
-            .map(|checkpoint| checkpoint_id_from_js(&checkpoint.id))
-            .collect::<napi::Result<_>>()?,
+            .map(|checkpoint| checkpoint.id)
+            .collect(),
         reorg_checkpoints
             .iter()
             .map(|checkpoint| checkpoint.block_number.into())
