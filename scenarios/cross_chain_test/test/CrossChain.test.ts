@@ -132,14 +132,17 @@ describe("effect scopes", () => {
     const { indexer } = await processBothChains();
 
     // `chainLabel` states no scope, so the config's disabled default makes it
-    // per-chain and its output differs per chain. `shared` is cross-chain and
-    // produces the same value everywhere.
+    // per-chain; `chainLabelRead` states `crossChain: false`. Their outputs
+    // differ per chain. `shared` and `sharedLegacy` are cross-chain and produce
+    // the same value everywhere.
     const labels = await indexer.Label.getAll();
     assert.deepEqual(
       labels.sort((a, b) => a.id.localeCompare(b.id)),
       [
-        { id: "counter@1", value: "COUNTER", chainId: 1 },
-        { id: "counter@137", value: "COUNTER", chainId: 137 },
+        { id: "legacy@1", value: "LEGACY", chainId: 1 },
+        { id: "legacy@137", value: "LEGACY", chainId: 137 },
+        { id: "read@1", value: "READ", chainId: 1 },
+        { id: "read@137", value: "READ", chainId: 137 },
       ],
     );
   });

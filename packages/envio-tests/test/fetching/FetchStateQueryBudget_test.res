@@ -63,6 +63,37 @@ indexer.onEvent({ contract: "Vault", event: "Transfer" }, async () => {});
 `,
   )
 
+// Two chains of one address each, sharing one buffer pool.
+let twoChainScenario = Scenario.make(
+  ~configYaml=`
+name: fetch-state-query-budget-two-chains
+rollback_on_reorg: false
+contracts:
+  - name: Token
+    events:
+      - event: Transfer()
+chains:
+  - id: 1
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 0
+    contracts:
+      - name: Token
+        address: "0x0000000000000000000000000000000000000001"
+  - id: 2
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 0
+    contracts:
+      - name: Token
+        address: "0x0000000000000000000000000000000000000001"
+`,
+)
+
 let sources: array<Scenario.sourceMock> = [{chain: 1}]
 
 type issuedQuery = {
@@ -255,6 +286,82 @@ describe("FetchState query budget over the indexer loop", () => {
           chunk(~partitionId="0", ~fromBlock=165, ~toBlock=182),
         ],
       })
+    },
+  )
+
+  twoChainScenario->Scenario.it(
+    "frees an answered chunk's reservation while it waits behind an earlier chunk",
+    ~sources=[{chain: 1}, {chain: 2}],
+    ~targetBufferSize=20_000,
+    async (~t, ~indexer, ~source) => {
+      let filling = source(1)
+      let waiting = source(2)
+      let fillingSeen = []
+      let waitingSeen = []
+      filling.resolveGetHeightOrThrow(100_000)
+      waiting.resolveGetHeightOrThrow(100_000)
+      await waiting.expectItemsQueries([{fromBlock: 1, reply: LeavePending}])
+      await filling.expectItemsQueries([
+        {
+          fromBlock: 1,
+          reply: Respond({
+            items: itemsAt(~blockNumber=10, ~count=1000),
+            latestFetchedBlockNumber: 10,
+          }),
+        },
+      ])
+      await filling.expectItemsQueries([
+        {
+          fromBlock: 11,
+          reply: Respond({
+            items: itemsAt(~blockNumber=15, ~count=1000),
+            latestFetchedBlockNumber: 20,
+          }),
+        },
+      ])
+      await indexer.waitUntilIdle()
+      let filled = filling->takeNewQueries(~indexer, ~seen=fillingSeen)
+      // Behind chain 1, so the cross-chain alignment never clamps it: only the
+      // pool holds it back.
+      await waiting.expectItemsQueries([
+        {fromBlock: 1, reply: Respond({items: [], latestFetchedBlockNumber: 5})},
+      ])
+      await indexer.waitUntilIdle()
+      let startedWhilePoolFull = waiting->MockSource.takeNewPendingItemsQueries(~seen=waitingSeen)
+      // Two chunks answer ahead of the one at 21: they wait behind it, owe
+      // nothing more, and free 3600 items of the pool.
+      await filling.expectItemsQueries([
+        {fromBlock: 39, reply: Respond({items: [], latestFetchedBlockNumber: 56})},
+        {fromBlock: 57, reply: Respond({items: [], latestFetchedBlockNumber: 74})},
+        {reply: LeavePending},
+      ])
+      await indexer.waitUntilIdle()
+      t.expect((
+        filled->Array.map(query => (query.fromBlock, query.toBlock)),
+        startedWhilePoolFull,
+        waiting
+        ->MockSource.takeNewPendingItemsQueries(~seen=waitingSeen)
+        ->Array.map(query => (query.fromBlock, query.toBlock)),
+      )).toEqual((
+        // 18-block chunks of 1800 items and one trimmed to 1600: with chain
+        // 2's 2000-item probe, 19600 of the 20000 pool, leaving less than the
+        // 10% a tick needs to admit anything.
+        [
+          (21, MockSource.Bounded(38)),
+          (39, Bounded(56)),
+          (57, Bounded(74)),
+          (75, Bounded(92)),
+          (93, Bounded(110)),
+          (111, Bounded(128)),
+          (129, Bounded(146)),
+          (147, Bounded(164)),
+          (165, Bounded(180)),
+          (181, Bounded(198)),
+          (199, Bounded(216)),
+        ],
+        [],
+        [(6, MockSource.Unbounded)],
+      ))
     },
   )
 

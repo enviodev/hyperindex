@@ -32,7 +32,6 @@ let fail = (mock: MockSource.t) => mock.rejectGetHeightOrThrow(JsError.make("hei
 
 let ramp: Runtime.retrySchedule = {
   initialMillis: 50,
-  backoffMultiplicative: 2,
   maxMillis: 10_000,
 }
 

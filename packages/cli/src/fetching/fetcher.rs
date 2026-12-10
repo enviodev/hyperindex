@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 
 use super::chain::{ChainFetch, TickView};
 use super::fetch_state::{NextQuery, Query};
-use super::source_manager::{Action, BlockRangeFetchResponse, Fatal};
+use super::source_manager::{BlockRangeFetchResponse, Fatal};
 use crate::clock::Task;
 use crate::js_number::u64_to_js;
 use crate::logger::Level;
@@ -46,6 +46,13 @@ pub(crate) enum FetchEvent {
 }
 
 pub(crate) type Notify = Box<dyn Fn(FetchEvent) + Send + Sync>;
+
+/// What a fetch tick decided a chain does, carried out by `fetch_chain`. A
+/// chain with nothing to query gets no action.
+pub(crate) enum Action {
+    WaitingForNewBlock,
+    Ready(Vec<Query>),
+}
 
 /// Where a chain's queries and waits run: one at a time, as the loop did in
 /// ReScript (see `js_thread`).
@@ -149,7 +156,7 @@ impl Fetcher {
     pub(crate) fn invalidate_inflight(&self) {
         self.run().epoch += 1;
         for chain in &self.chains {
-            chain.reset_pending_queries();
+            chain.fetch_state().reset_pending_queries();
         }
     }
 
@@ -166,11 +173,6 @@ impl Fetcher {
         if self.stop() {
             (self.notify)(FetchEvent::Failed { message, cause });
         }
-    }
-
-    /// In-flight estimated items across every chain.
-    fn total_reserved_size(&self) -> f64 {
-        self.chains.iter().map(|chain| chain.pending_budget()).sum()
     }
 
     /// Kicks a fetch tick. Plans nothing while a reorg is resolving: a query
@@ -196,12 +198,10 @@ impl Fetcher {
     /// to its head/end block, still draining in-flight queries, or holding
     /// ready items that batch processing will drain and re-schedule from. Any
     /// other chain must keep polling for new blocks instead of going silent.
-    fn idle_or_wait_action(chain: &ChainFetch, view: &TickView) -> Action<Query> {
-        if chain.is_fetching_at_head() || chain.pending_budget() > 0. || view.ready_count > 0 {
-            Action::NothingToQuery
-        } else {
-            Action::WaitingForNewBlock
-        }
+    fn idle_or_wait_action(chain: &ChainFetch, view: &TickView) -> Option<Action> {
+        let is_idle =
+            chain.is_fetching_at_head() || view.pending_budget > 0. || view.ready_count > 0;
+        (!is_idle).then_some(Action::WaitingForNewBlock)
     }
 
     /// A fetch tick across the whole indexer from one shared pool of about
@@ -213,14 +213,14 @@ impl Fetcher {
     /// 10% of the target pool to be free. Every other chain is additionally
     /// capped at the lowest-frontier-progress chain's progress mapped onto its
     /// own range, until the whole indexer has caught up.
-    fn check_and_fetch(&self) -> Vec<(Arc<ChainFetch>, Action<Query>)> {
+    fn check_and_fetch(&self) -> Vec<(Arc<ChainFetch>, Action)> {
         let target_budget = self.target_buffer_size;
         let views: Vec<TickView> = self.chains.iter().map(|chain| chain.tick_view()).collect();
         // Ready-to-process items across every chain: the live draw against
         // `target_buffer_size`.
         let total_ready_count: f64 = views.iter().map(|view| view.ready_count as f64).sum();
-        let mut remaining =
-            0f64.max(target_budget - total_ready_count - self.total_reserved_size());
+        let total_pending_budget: f64 = views.iter().map(|view| view.pending_budget).sum();
+        let mut remaining = 0f64.max(target_budget - total_ready_count - total_pending_budget);
 
         // New fetch work is admitted in units of 10% of the target pool.
         let minimum_admission_budget = target_budget * 0.1;
@@ -254,28 +254,27 @@ impl Fetcher {
         };
 
         // Indexed like `self.chains`.
-        let mut actions: Vec<Option<Action<Query>>> =
-            (0..self.chains.len()).map(|_| None).collect();
+        let mut actions: Vec<Option<Action>> = (0..self.chains.len()).map(|_| None).collect();
         for index in prioritized {
             let chain = &self.chains[index];
             let view = &views[index];
             let chain_id = chain.config.chain_id;
-            let action = if view.known_height == 0 {
+            actions[index] = if view.known_height == 0 {
                 // No height yet: there's nothing to size a query against, only
                 // height tracking to start.
-                Action::WaitingForNewBlock
+                Some(Action::WaitingForNewBlock)
             } else if remaining < minimum_admission_budget {
                 // More than 90% of the target pool is ready or reserved: a
                 // batch completion or a landing response schedules the next
                 // tick.
-                Action::NothingToQuery
+                None
             } else {
                 let is_cold = view.effective_density.is_none();
                 let chain_target_items = if is_cold {
                     remaining.min(cold_chain_budget)
                 } else {
                     remaining
-                } + chain.pending_budget();
+                } + view.pending_budget;
                 // 20% margin past the anchor's line, so chains tracking the
                 // anchor closely don't flap in and out of the clamp.
                 let max_target_block = match alignment {
@@ -289,7 +288,7 @@ impl Fetcher {
                     max_target_block,
                     view.effective_density,
                 ) {
-                    NextQuery::WaitingForNewBlock => Action::WaitingForNewBlock,
+                    NextQuery::WaitingForNewBlock => Some(Action::WaitingForNewBlock),
                     // A chain below its head can emit no query when its budget
                     // went to more-behind chains or the alignment clamped its
                     // range to nothing: keep it polling for new blocks.
@@ -313,73 +312,53 @@ impl Fetcher {
                             "Started querying",
                             &json!({ "partitions": partitions }),
                         );
-                        // Mark the queries in flight and reserve their size
-                        // against the shared budget; released as each response
-                        // lands.
-                        if let Err(message) = chain.start_fetching_queries(&queries) {
+                        // Marked in flight, the queries hold their size of the
+                        // shared budget until each response lands.
+                        let started = chain.fetch_state().start_fetching_queries(&queries);
+                        if let Err(message) = started {
                             self.error_exit(message, None);
                             return Vec::new();
                         }
                         remaining = 0f64.max(remaining - consumed);
-                        Action::Ready(queries)
+                        Some(Action::Ready(queries))
                     }
                 }
             };
-            actions[index] = Some(action);
         }
 
         self.chains
             .iter()
             .zip(actions)
-            .filter_map(|(chain, action)| match action {
-                Some(Action::NothingToQuery) | None => None,
-                Some(action) => Some((chain.clone(), action)),
-            })
+            .filter_map(|(chain, action)| action.map(|action| (chain.clone(), action)))
             .collect()
     }
 
     /// Runs a chain's action against its sources.
-    async fn fetch_chain(
-        self: Arc<Self>,
-        chain: Arc<ChainFetch>,
-        action: Action<Query>,
-        state_id: u64,
-    ) {
+    async fn fetch_chain(self: Arc<Self>, chain: Arc<ChainFetch>, action: Action, state_id: u64) {
         // A reorg or a stop since this was planned moved the epoch on.
         if self.is_stale(state_id) {
             return;
         }
         let is_realtime = self.run().is_realtime;
-        let known_height = chain.known_height();
-        let reduced_polling = !is_realtime && known_height > 0;
-        chain
-            .source_manager
-            .dispatch(
-                action,
-                u64::try_from(known_height).unwrap_or(0),
-                state_id,
-                |query: Query| {
-                    let fetcher = self.clone();
-                    let chain = chain.clone();
-                    async move {
-                        fetcher
-                            .execute_query(chain, query, is_realtime, state_id)
-                            .await
-                    }
-                },
-                |known_height| {
-                    let source_manager = chain.source_manager.clone();
-                    async move {
-                        source_manager
-                            .wait_for_new_block(known_height, is_realtime, reduced_polling)
-                            .await
-                    }
-                },
-                |known_height| {
-                    self.finish_waiting_for_new_block(&chain, u64_to_js(known_height), state_id)
-                },
-            )
-            .await;
+        match action {
+            Action::WaitingForNewBlock => {
+                let known_height = u64::try_from(chain.known_height()).unwrap_or(0);
+                if let Some(known_height) = chain
+                    .source_manager
+                    .wait_for_new_block_of_state(known_height, state_id, is_realtime)
+                    .await
+                {
+                    self.finish_waiting_for_new_block(&chain, u64_to_js(known_height), state_id);
+                }
+            }
+            Action::Ready(queries) => {
+                let executions = queries
+                    .into_iter()
+                    .map(|query| self.execute_query(chain.clone(), query, is_realtime, state_id))
+                    .collect();
+                chain.source_manager.run_queries(executions).await;
+            }
+        }
     }
 
     async fn execute_query(

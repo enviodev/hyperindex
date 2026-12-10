@@ -966,6 +966,7 @@ let createTestIndexer = (): t<'processConfig> => {
                 ~initialState,
                 ~registrationsByChainId,
                 ~exitAfterFirstEventBlock,
+                ~effectRetries=false,
                 ~onError=errHandler => {
                   errHandler->ErrorHandling.log
                   reject(errHandler->ErrorHandling.toExn)
