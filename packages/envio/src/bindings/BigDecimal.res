@@ -13,11 +13,11 @@ type rec t = {
 }
 
 // Constructors
-@new @module("bignumber.js") external fromBigInt: bigint => t = "default"
-@new @module("bignumber.js") external fromFloat: float => t = "default"
-@new @module("bignumber.js") external fromInt: int => t = "default"
-@new @module("bignumber.js") external fromStringUnsafe: string => t = "default"
-@new @module("bignumber.js") external fromString: string => option<t> = "default"
+@new @module("../bigdecimal/BigDecimal.js") external fromBigInt: bigint => t = "BigDecimal"
+@new @module("../bigdecimal/BigDecimal.js") external fromFloat: float => t = "BigDecimal"
+@new @module("../bigdecimal/BigDecimal.js") external fromInt: int => t = "BigDecimal"
+@new @module("../bigdecimal/BigDecimal.js") external fromStringUnsafe: string => t = "BigDecimal"
+@new @module("../bigdecimal/BigDecimal.js") external fromString: string => option<t> = "BigDecimal"
 
 // Methods
 @send external toString: t => string = "toString"
