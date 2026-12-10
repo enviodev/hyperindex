@@ -358,12 +358,6 @@ impl Runtime {
     /// later prune knows how far back it may go.
     #[napi]
     pub fn record_written_checkpoints(&self, written: WrittenCheckpoints) -> napi::Result<()> {
-        let count = written.ids.len();
-        if written.chain_ids.len() != count || written.block_numbers.len() != count {
-            return Err(napi::Error::from_reason(
-                "The written checkpoints' columns differ in length",
-            ));
-        }
         // Chains are sorted by id, so a checkpoint finds its chain by search.
         let chains = &self.indexer.chains;
         let mut written_by_chain = vec![WrittenOnChain::default(); chains.len()];

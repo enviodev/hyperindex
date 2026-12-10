@@ -210,7 +210,8 @@ module Entity = {
   }
 
   // Only writes when the id isn't already present, so set always takes its
-  // None branch here and never reads the written blocks.
+  // None branch here. A row from the db counts as written whatever the written
+  // blocks say, so none are needed.
   let initValue = (inMemTable: t, ~entityId: EntityId.t, ~entity: option<Internal.entity>) =>
     if !(inMemTable.latestEntityChangeById->Utils.Map.has(inMemTable.entityIdToKey(entityId))) {
       let chainId = Change.loadedFromDbChainId

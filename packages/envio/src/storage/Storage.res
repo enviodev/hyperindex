@@ -695,8 +695,8 @@ let make = (
       addresses: registeredAddresses->addressColumns,
       frontier: {chainIds: frontierChainIds, checkpointIds: frontierCheckpointIds},
       // A checkpoint anchors the history its chain keeps, which the batch
-      // decides chain by chain.
-      // The rollback diff's checkpoints go with the rollback.
+      // decides chain by chain. The rollback diff's checkpoints go with the
+      // rollback.
       checkpoints: {
         let {ids, chainIds, blockNumbers, blockHashes, eventsProcessed} =
           checkpoints->WriteCheckpoints.batch
