@@ -423,7 +423,7 @@ impl ChainFetch {
                 items_count + block_handler_runs,
                 registering_block_numbers,
             )?;
-            fetch_state.update_known_height(self.stored_height(known_height)?);
+            fetch_state.update_known_height(known_height);
             fetch_state.known_height > previous_known_height
         };
         // The query is no longer in flight, so release its reservation.
@@ -483,18 +483,17 @@ impl ChainFetch {
 
     /// A chain waiting at its head enters head fetching before querying the new
     /// block.
-    pub(crate) fn update_known_height(&self, known_height: i64) -> Result<(), String> {
-        self.fetch_state()
-            .update_known_height(self.stored_height(known_height)?);
+    pub(crate) fn update_known_height(&self, known_height: i64) {
+        self.fetch_state().update_known_height(known_height);
         self.enter_head_fetching_near_head();
-        Ok(())
     }
 
-    /// Every height a source reports passes here. Storage keeps block numbers
-    /// in 32-bit columns, and every block the indexer stores is at or below
-    /// the known height, so this one check keeps them all in range. Config
-    /// validation refuses a configured start or end block past the same limit.
-    fn stored_height(&self, known_height: i64) -> Result<i64, String> {
+    /// The fetcher passes every height a source reports through here before
+    /// using it. Storage keeps block numbers in 32-bit columns, and every
+    /// block the indexer stores is at or below the known height, so this one
+    /// check keeps them all in range. Config validation refuses a configured
+    /// start or end block past the same limit.
+    pub(crate) fn stored_height(&self, known_height: i64) -> Result<i64, String> {
         if known_height > MAX_STORED_BLOCK {
             return Err(format!(
                 "Chain {} is at block {known_height}, past {MAX_STORED_BLOCK}, the highest block \
