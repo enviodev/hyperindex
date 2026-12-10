@@ -2455,7 +2455,8 @@ type EntityChange<Config extends IndexerConfigTypes = GlobalConfig> = {
    * - Calls made from inside another effect's function and the preload pass
    *   are not listed.
    * - The same input called twice is two entries, though the function ran once.
-   * - `input` is the value the handler passed, `output` the value it received.
+   * - `input` is the value the handler passed, `output` the value it received,
+   *   the same objects: a handler that mutates one changes the entry.
    *   No `output` on a call that failed, or that the handler did not await and
    *   that had not resolved.
    */
