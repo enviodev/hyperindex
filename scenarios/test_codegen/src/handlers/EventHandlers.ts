@@ -23,6 +23,13 @@ import { bytesToHex } from "viem";
 const noopEffect = createEffect(
   {
     name: "noopEffect",
+    mode: "readWithSpeculativeInput",
+    crossChain: true,
+    timeout: { seconds: 10 },
+    retry: {
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
     input: undefined,
     output: undefined,
     rateLimit: false,
@@ -42,6 +49,13 @@ const noopEffect = createEffect(
 const getFiles = createEffect(
   {
     name: "getFiles",
+    mode: "readWithSpeculativeInput",
+    crossChain: true,
+    timeout: { seconds: 10 },
+    retry: {
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
     input: {
       foo: S.string,
       bar: S.optional(S.string),
@@ -87,6 +101,13 @@ const getFiles = createEffect(
 const getBalance = createEffect(
   {
     name: "getBalance",
+    mode: "readWithSpeculativeInput",
+    crossChain: true,
+    timeout: { seconds: 10 },
+    retry: {
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
     input: {
       address: S.address,
       blockNumber: S.optional(S.bigint),
@@ -577,6 +598,13 @@ indexer.contractRegister({ contract: "Gravatar", event: "FactoryEvent" }, async 
 const testEffectWithCache = createEffect(
   {
     name: "testEffectWithCache",
+    mode: "readWithSpeculativeInput",
+    crossChain: true,
+    timeout: { seconds: 10 },
+    retry: {
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
     input: {
       id: S.string,
     },
@@ -610,6 +638,13 @@ const testEffectWithCache = createEffect(
 const throwingEffect = createEffect(
   {
     name: "throwingEffect",
+    mode: "readWithSpeculativeInput",
+    crossChain: true,
+    timeout: { seconds: 10 },
+    retry: {
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
     input: {
       id: S.string,
     },

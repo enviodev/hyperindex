@@ -25,6 +25,7 @@ let handlerScope = (runtime: HandlerRuntime.t, ~item, ~isPreload) => RunScope.Ha
   item,
   isPreload,
   isResolved: false,
+  isAborted: false,
   chainLogger: runtime->HandlerRuntime.chainLoggerFor(item),
   ecosystem: runtime->HandlerRuntime.ecosystem,
 })

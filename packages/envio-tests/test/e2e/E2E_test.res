@@ -523,9 +523,10 @@ describe("E2E tests", () => {
       ],
     ))
     t.expect(
-      await Promise.all2((
+      await Promise.all3((
         restarted.metric("envio_effect_call_total"),
         restarted.metric("envio_effect_cache"),
+        restarted.metric("envio_effect_cache_invalidations"),
       )),
       ~message="Should recompute the invalidated entry and keep the cache count",
     ).toEqual((
@@ -541,6 +542,8 @@ describe("E2E tests", () => {
           labels: dict{"effect": "testEffectWithCache", "scope": "crossChain"},
         },
       ],
+      // Counted across scopes, so it has no scope label.
+      [{value: "1", labels: dict{"effect": "testEffectWithCache"}}],
     ))
 
     // Sorted: rows come back in whatever order the storage holds them, which
