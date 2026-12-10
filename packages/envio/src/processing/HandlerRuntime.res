@@ -41,9 +41,14 @@ let make = (hostState: HostState.t, ~isRealtime) => {
 
 let speculationPolicyFor = (runtime: t, item: Internal.item) => {
   let handler = switch item {
-  | Block({onBlockRegistration: {handler}}) => handler->Utils.magic
-  | Transaction({onTransactionRegistration: {handler}}) => handler->Utils.magic
-  | Event(_) => (item->Internal.castUnsafeEventItem).onEventRegistration.handler->Utils.magic
+  | Block({onBlockRegistration: {handler}}) =>
+    handler->(Utils.magic: (Internal.onBlockArgs => promise<unit>) => unknown)
+  | Transaction({onTransactionRegistration: {handler}}) =>
+    handler->(Utils.magic: (Internal.onTransactionArgs => promise<unit>) => unknown)
+  | Event(_) =>
+    (item->Internal.castUnsafeEventItem).onEventRegistration.handler->(
+      Utils.magic: option<Internal.handler> => unknown
+    )
   }
   switch runtime.speculationPolicyByHandler->Utils.Map.get(handler) {
   | Some(policy) => policy
