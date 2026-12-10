@@ -21,19 +21,19 @@ let invokeHandler = (runtime: HandlerRuntime.t, item: Internal.item) => {
   }
 }
 
-let handlerScope = (
+let makeHandlerRun = (
   runtime: HandlerRuntime.t,
   ~item,
   ~checkpointId,
-  ~isPreload,
-) => RunScope.Handler({
+  ~mode,
+): RunScope.handlerRun => {
   item,
   checkpointId,
-  isPreload,
+  mode,
   isResolved: false,
   chainLogger: runtime->HandlerRuntime.chainLoggerFor(item),
   ecosystem: runtime->HandlerRuntime.ecosystem,
-})
+}
 
 let eventStat = (runtime: HandlerRuntime.t, item: Internal.item) =>
   switch item {
@@ -53,55 +53,64 @@ let handlerErrorMessage = (item: Internal.item) =>
     | Transaction({onTransactionRegistration: {name}}) => `"${name}" transaction`
     }} handler. Please handle the error to keep the indexer running smoothly.`
 
-let runHandlerOrThrow = async (item: Internal.item, ~checkpointId, ~runtime: HandlerRuntime.t) =>
-  if item->hasHandler {
-    //Include the load in time before handler
-    let clock = runtime.params.hostState->HostState.clock
-    let timeBeforeHandler = clock->Clock.readTimeRef
-    let scope = runtime->handlerScope(~item, ~checkpointId, ~isPreload=false)
-    switch await RunScope.enter(scope, invokeHandler, runtime, item) {
-    | exception exn =>
-      scope->RunScope.resolve
-      throw(ProcessingError({message: item->handlerErrorMessage, item, exn}))
-    | () =>
-      scope->RunScope.resolve
-      switch runtime->eventStat(item) {
-      | Some(stat) =>
-        stat->HostState.recordHandlerDuration(
-          ~duration=clock->Clock.secondsSince(timeBeforeHandler),
-        )
-      | None => ()
-      }
-    }
-  }
-
-// A preload run's errors are dropped: the run proper reports them. It is still
-// timed either way, so one that throws doesn't leave its handler's timing open.
-let preload = async (runtime, ~item, ~checkpointId) => {
-  let scope = runtime->handlerScope(~item, ~checkpointId, ~isPreload=true)
-  switch runtime->eventStat(item) {
-  | Some(stat) =>
-    let timerRef = stat->HostState.startPreloadHandler
-    try await RunScope.enter(scope, invokeHandler, runtime, item) catch {
-    | _ => ()
-    }
+// The event's final run, for an event whose first run wasn't kept.
+let runHandlerOrThrow = async (runtime: HandlerRuntime.t, firstRun: RunScope.handlerRun) => {
+  let {item, checkpointId} = firstRun
+  //Include the load in time before handler
+  let clock = runtime.params.hostState->HostState.clock
+  let timeBeforeHandler = clock->Clock.readTimeRef
+  let scope = RunScope.Handler(runtime->makeHandlerRun(~item, ~checkpointId, ~mode=Final))
+  switch await RunScope.enter(scope, invokeHandler, runtime, item) {
+  | exception exn =>
     scope->RunScope.resolve
-    stat->HostState.endPreloadHandler(timerRef)
-  | None =>
-    try await RunScope.enter(scope, invokeHandler, runtime, item) catch {
-    | _ => ()
-    }
+    throw(ProcessingError({message: item->handlerErrorMessage, item, exn}))
+  | () =>
     scope->RunScope.resolve
+    switch runtime->eventStat(item) {
+    | Some(stat) =>
+      stat->HostState.recordHandlerDuration(~duration=clock->Clock.secondsSince(timeBeforeHandler))
+    | None => ()
+    }
   }
 }
 
-let preloadBatchOrThrow = async (batch: Batch.t, ~runtime) => {
-  // On the first run of loaders, we don't care about the result,
-  // whether it's an error or a return type.
-  // We'll rerun the loader again right before the handler run,
-  // to avoid having a stale data returned from the loader.
+// A first run's error isn't reported: the event runs again, and its final run
+// reports it if it still throws.
+let enterFirstRun = async (runtime: HandlerRuntime.t, run: RunScope.handlerRun) => {
+  let scope = RunScope.Handler(run)
+  try await RunScope.enter(scope, invokeHandler, runtime, run.item) catch {
+  | _ =>
+    switch run.mode {
+    | Speculative(speculation) => speculation.mustRunAgain = true
+    | Preload | Final => ()
+    }
+  }
+  scope->RunScope.resolve
+}
 
-  let promises = []
+let runFirst = async (runtime: HandlerRuntime.t, ~item, ~checkpointId) => {
+  let policy = runtime->HandlerRuntime.speculationPolicyFor(item)
+  let mode: RunScope.mode =
+    policy->Speculation.Policy.shouldSpeculate ? Speculative(Speculation.make(~policy)) : Preload
+  let run = runtime->makeHandlerRun(~item, ~checkpointId, ~mode)
+  switch runtime->eventStat(item) {
+  | Some(stat) =>
+    let timerRef = stat->HostState.startPreloadHandler
+    await runtime->enterFirstRun(run)
+    let seconds = stat->HostState.endPreloadHandler(timerRef)
+    switch mode {
+    | Speculative(speculation) => speculation.seconds = seconds
+    | Preload | Final => ()
+    }
+  | None => await runtime->enterFirstRun(run)
+  }
+  run
+}
+
+// Runs every handler of the batch at once, so their loads go out together.
+// One run per item with a handler, in batch order.
+let firstRunBatch = async (batch: Batch.t, ~runtime) => {
+  let runs = []
   let itemIdx = ref(0)
 
   for checkpointIdx in 0 to batch.checkpointIds->Array.length - 1 {
@@ -111,30 +120,52 @@ let preloadBatchOrThrow = async (batch: Batch.t, ~runtime) => {
     for idx in 0 to checkpointItemsCount - 1 {
       let item = batch.items->Array.getUnsafe(itemIdx.contents + idx)
       if item->hasHandler {
-        promises->Array.push(runtime->preload(~item, ~checkpointId))
+        runs->Array.push(runtime->runFirst(~item, ~checkpointId))
       }
     }
 
     itemIdx := itemIdx.contents + checkpointItemsCount
   }
 
-  let _ = await Promise.all(promises)
+  await Promise.all(runs)
 }
 
-let runBatchHandlersOrThrow = async (batch: Batch.t, ~runtime) => {
-  let itemIdx = ref(0)
-
-  for checkpointIdx in 0 to batch.checkpointIds->Array.length - 1 {
-    let checkpointId = batch.checkpointIds->Array.getUnsafe(checkpointIdx)
-    let checkpointItemsCount = batch.checkpointItemsCount->Array.getUnsafe(checkpointIdx)
-
-    for idx in 0 to checkpointItemsCount - 1 {
-      let item = batch.items->Array.getUnsafe(itemIdx.contents + idx)
-      await runHandlerOrThrow(item, ~checkpointId, ~runtime)
-    }
-    itemIdx := itemIdx.contents + checkpointItemsCount
+// Puts a kept run's writes in the store, and makes it final, so its context is
+// refused from here on like any resolved run's. It is its event's handler run,
+// so its time counts as one.
+let keep = (run: RunScope.handlerRun, ~speculation: Speculation.t, ~runtime) => {
+  let hostState = runtime.HandlerRuntime.params.hostState
+  speculation.writes->Array.forEach(({table, scope, change}) =>
+    table->InMemoryTable.Entity.setFromHandler(
+      ~committedCheckpointId=hostState->HostState.committedCheckpointIdFor(~scope),
+      change,
+    )
+  )
+  run.mode = Final
+  switch runtime->eventStat(run.item) {
+  | Some(stat) => stat->HostState.recordHandlerDuration(~duration=speculation.seconds)
+  | None => ()
   }
 }
+
+// In event order, keeps each speculative first run that is still valid and
+// runs every other event again, against the writes of every event before it.
+let runBatchHandlersOrThrow = async (
+  firstRuns: array<RunScope.handlerRun>,
+  ~runtime: HandlerRuntime.t,
+) =>
+  for idx in 0 to firstRuns->Array.length - 1 {
+    let run = firstRuns->Array.getUnsafe(idx)
+    switch run.mode {
+    | Speculative(speculation) =>
+      if speculation->Speculation.settle {
+        run->keep(~speculation, ~runtime)
+      } else {
+        await runtime->runHandlerOrThrow(run)
+      }
+    | Preload | Final => await runtime->runHandlerOrThrow(run)
+    }
+  }
 
 let registerProcessEventBatchMetrics = (
   ~logger,
@@ -177,15 +208,11 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
     let clock = hostState->HostState.clock
     let timeRef = clock->Clock.readTimeRef
 
-    if batch.items->Utils.Array.notEmpty {
-      await batch->preloadBatchOrThrow(~runtime)
-    }
+    let firstRuns = await batch->firstRunBatch(~runtime)
 
     let elapsedTimeAfterLoaders = clock->Clock.secondsSince(timeRef)
 
-    if batch.items->Utils.Array.notEmpty {
-      await batch->runBatchHandlersOrThrow(~runtime)
-    }
+    await firstRuns->runBatchHandlersOrThrow(~runtime)
 
     let elapsedTimeAfterProcessing = clock->Clock.secondsSince(timeRef)
 

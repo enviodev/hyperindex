@@ -776,14 +776,17 @@ let startPreloadHandler = (stat: handlerStat) => {
   timerRef
 }
 
+// Returns how long the run took.
 let endPreloadHandler = (stat: handlerStat, timerRef) => {
   stat.preloadPendingCount = stat.preloadPendingCount - 1
   if stat.preloadPendingCount === 0 {
     stat.preloadSeconds =
       stat.preloadSeconds +. stat.clock->Clock.secondsSince(stat.preloadPendingTimerRef)
   }
-  stat.preloadSecondsTotal = stat.preloadSecondsTotal +. stat.clock->Clock.secondsSince(timerRef)
+  let seconds = stat.clock->Clock.secondsSince(timerRef)
+  stat.preloadSecondsTotal = stat.preloadSecondsTotal +. seconds
   stat.preloadCount = stat.preloadCount +. 1.
+  seconds
 }
 
 let getStorageLoadStat = (state: t, ~storage, ~operation) => {

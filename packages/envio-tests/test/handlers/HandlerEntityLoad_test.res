@@ -1,5 +1,5 @@
 // `context.<Entity>` inside a handler: getOrCreate / getOrThrow, and the
-// preload semantics that make a handler run twice per batch.
+// first-run semantics that can make a handler run more than once per batch.
 let _ = InternalTestIndexer.fromUserApi(
   ~configYaml=`
 name: handler-entity-load

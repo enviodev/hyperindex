@@ -44,6 +44,7 @@ type mockSourceContractRegister = Internal.contractRegisterArgs => promise<unit>
 type mockCallbacks = {
   handler?: mockSourceHandler,
   preloadHandler?: mockSourceHandler,
+  everyRunHandler?: mockSourceHandler,
   contractRegister?: mockSourceContractRegister,
 }
 // Fetched items wait in the Rust event store as plain data, which can't hold a
@@ -74,15 +75,19 @@ let makeMockSourceRegistration = (
 ): Internal.onEventRegistration => {
   let handler: Internal.handler = args => {
     let callbacks = args.event->(Utils.magic: Internal.event => mockSourceEvent)->callbacksOf
-    if args.context.isPreload {
-      switch callbacks {
-      | Some({preloadHandler: handler}) => handler(args)
-      | _ => Promise.resolve()
-      }
-    } else {
-      switch callbacks {
-      | Some({handler}) => handler(args)
-      | _ => Promise.resolve()
+    switch callbacks {
+    | Some({everyRunHandler: handler}) => handler(args)
+    | _ =>
+      if args.context.isPreload {
+        switch callbacks {
+        | Some({preloadHandler: handler}) => handler(args)
+        | _ => Promise.resolve()
+        }
+      } else {
+        switch callbacks {
+        | Some({handler}) => handler(args)
+        | _ => Promise.resolve()
+        }
       }
     }
   }
@@ -238,6 +243,9 @@ type itemMock = {
   // Run in the handler's place while its batch preloads; the handler itself
   // only runs once preloading is done.
   preloadHandler?: mockSourceHandler,
+  // Runs on each run of the event, without reading `context.isPreload`, so its
+  // first run can be kept. In place of `handler` and `preloadHandler`.
+  everyRunHandler?: mockSourceHandler,
   contractRegister?: mockSourceContractRegister,
   // "Contract.Event": the item runs the handler and contract register the
   // scenario's own handlers registered for it, with `params` as its params,
@@ -785,14 +793,14 @@ let make = (
         )
       ),
     }
-    switch (item.handler, item.preloadHandler, item.contractRegister) {
-    | (None, None, None) => ()
-    | (handler, preloadHandler, contractRegister) =>
+    switch (item.handler, item.preloadHandler, item.everyRunHandler, item.contractRegister) {
+    | (None, None, None, None) => ()
+    | (handler, preloadHandler, everyRunHandler, contractRegister) =>
       payload
       ->(Utils.magic: Evm.payload => dict<int>)
       ->Dict.set(
         "__mockCallbacksId",
-        registerCallbacks({?handler, ?preloadHandler, ?contractRegister}),
+        registerCallbacks({?handler, ?preloadHandler, ?everyRunHandler, ?contractRegister}),
       )
     }
     Internal.Event({

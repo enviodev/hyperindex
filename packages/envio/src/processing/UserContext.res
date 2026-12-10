@@ -99,7 +99,7 @@ let rec callEffect = (
     },
     ~scope,
     ~hostState=params.hostState,
-    ~shouldGroup=run.isPreload,
+    ~shouldGroup=run->RunScope.modeOf->RunScope.isFirstRun,
   )
 }
 
@@ -135,47 +135,69 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   let scopeOf = (run: RunScope.handlerRun) =>
     entityConfig->InMemoryStore.entityScope(~chainId=run.item->Internal.getItemChainId)
 
+  let tableFor = scope => params.hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
+
   let loadById = entityId => {
     let run = RunScope.currentHandlerRunOrThrow(~prop)
-    LoadLayer.loadById(
+    let scope = run->scopeOf
+    let mode = run->RunScope.modeOf
+    let loaded = LoadLayer.loadById(
       ~loadManager=params.loadManager,
       ~entityConfig,
-      ~scope=run->scopeOf,
+      ~scope,
       ~hostState=params.hostState,
-      ~shouldGroup=run.isPreload,
+      ~shouldGroup=mode->RunScope.isFirstRun,
       ~entityId,
     )
+    switch mode {
+    | Speculative(speculation) =>
+      let table = scope->tableFor
+      // The id is typed as a string but holds whatever scalar the id is.
+      let key = table.entityIdToKey(entityId->EntityId.unsafeOfString)
+      if speculation->Speculation.holdsWriteTo(~table, ~key) {
+        speculation.mustRunAgain = true
+        loaded
+      } else {
+        loaded->Promise.thenResolve(seen => {
+          speculation.reads->Array.push(ById({table, key, seen}))
+          seen
+        })
+      }
+    | Preload | Final => loaded
+    }
   }
 
-  let write = (run, change: Change.t<Internal.entity>) => {
-    let scope = run->scopeOf
-    params.hostState
-    ->InMemoryStore.getInMemTable(~entityConfig, ~scope)
-    ->InMemoryTable.Entity.set(
-      ~committedCheckpointId=params.hostState->HostState.committedCheckpointIdFor(~scope),
-      change,
-    )
-  }
-
-  // A preload run's writes are no-ops: its run proper makes them.
-  let set = (entity: Internal.entity) => {
-    let run = RunScope.currentHandlerRunOrThrow(~prop)
-    if !run.isPreload {
-      run->write(
-        Set({
-          entityId: entity.id->EntityId.unsafeOfString,
-          checkpointId: run.checkpointId,
-          entity,
-        }),
+  // A preload run's writes are dropped: the event's final run makes them.
+  let write = (run: RunScope.handlerRun, change: Change.t<Internal.entity>) =>
+    switch run->RunScope.modeOf {
+    | Speculative(speculation) =>
+      let scope = run->scopeOf
+      speculation.writes->Array.push({table: scope->tableFor, scope, change})
+    | Preload => ()
+    | Final =>
+      let scope = run->scopeOf
+      scope
+      ->tableFor
+      ->InMemoryTable.Entity.setFromHandler(
+        ~committedCheckpointId=params.hostState->HostState.committedCheckpointIdFor(~scope),
+        change,
       )
     }
+
+  let set = (entity: Internal.entity) => {
+    let run = RunScope.currentHandlerRunOrThrow(~prop)
+    run->write(
+      Set({
+        entityId: entity.id->EntityId.unsafeOfString,
+        checkpointId: run.checkpointId,
+        entity,
+      }),
+    )
   }
 
   let deleteUnsafe = entityId => {
     let run = RunScope.currentHandlerRunOrThrow(~prop)
-    if !run.isPreload {
-      run->write(Delete({entityId, checkpointId: run.checkpointId}))
-    }
+    run->write(Delete({entityId, checkpointId: run.checkpointId}))
   }
 
   let entityContext: entityContext = if entityConfig->expiresUnread {
@@ -192,12 +214,25 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
       get: loadById,
       getWhere: filter => {
         let run = RunScope.currentHandlerRunOrThrow(~prop)
+        let scope = run->scopeOf
+        let mode = run->RunScope.modeOf
+        switch mode {
+        | Speculative(speculation) =>
+          let table = scope->tableFor
+
+          // The run's held writes aren't in the table the filter reads.
+          if speculation.writes->Array.some(write => write.table === table) {
+            speculation.mustRunAgain = true
+          }
+          speculation.reads->Array.push(ByFilter({table, handlerWrites: table.handlerWrites}))
+        | Preload | Final => ()
+        }
         LoadLayer.loadByFilter(
           ~loadManager=params.loadManager,
           ~entityConfig,
-          ~scope=run->scopeOf,
+          ~scope,
           ~hostState=params.hostState,
-          ~shouldGroup=run.isPreload,
+          ~shouldGroup=mode->RunScope.isFirstRun,
           ~filter,
         )
       },
@@ -251,10 +286,16 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
     )
     ->ignore
 
+  // A first run that logs runs again, so its lines come from the run that is kept.
   define("log", (run: RunScope.handlerRun) =>
-    (run.isPreload ? Logger.silentContextLog : run->RunScope.handlerLogger->Logger.asContextLog)->(
-      Utils.magic: Envio.logger => unknown
-    )
+    switch run.mode {
+    | Speculative(speculation) =>
+      speculation.mustRunAgain = true
+      Logger.silentContextLog->(Utils.magic: Envio.logger => unknown)
+    | Preload => Logger.silentContextLog->(Utils.magic: Envio.logger => unknown)
+    | Final =>
+      run->RunScope.handlerLogger->Logger.asContextLog->(Utils.magic: Envio.logger => unknown)
+    }
   )
   // Reads the run when called, so a kept `context.effect` is refused once its
   // handler resolved, like a kept entity accessor.
@@ -278,7 +319,17 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
     },
   )
   ->ignore
-  define("isPreload", run => run.isPreload->(Utils.magic: bool => unknown))
+  // A handler that asks may act on the answer outside its context, so the
+  // run that is kept is one where it is false.
+  define("isPreload", run =>
+    switch run.mode {
+    | Speculative(speculation) =>
+      speculation.mustRunAgain = true
+      true->(Utils.magic: bool => unknown)
+    | Preload => true->(Utils.magic: bool => unknown)
+    | Final => false->(Utils.magic: bool => unknown)
+    }
+  )
   define("chain", run =>
     params.chains
     ->ChainId.Dict.dangerouslyGetNonOption(run.item->Internal.getItemChainId)

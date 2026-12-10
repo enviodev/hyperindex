@@ -594,7 +594,13 @@ type BaseHandlerContext<Config extends IndexerConfigTypes = GlobalConfig, ChainI
   readonly log: Logger;
   /** Call an Effect with the given input. */
   readonly effect: EffectCaller;
-  /** True when running in preload mode (parallel pre-run for cache population). */
+  /**
+   * True on a handler's first run, where every handler of the batch runs at
+   * once. A first run can be kept as the event's only run when no earlier
+   * event of the batch wrote an entity it read; otherwise the event runs again
+   * in order, with this false.
+   * Reading it, logging or throwing in a first run also makes the event run again.
+   */
   readonly isPreload: boolean;
   /** Chain state for the current event's chain. */
   readonly chain: {

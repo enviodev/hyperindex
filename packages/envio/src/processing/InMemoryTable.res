@@ -31,6 +31,10 @@ module Entity = {
     // Recorded changes (new latest ids + prevEntityChanges pushes), tracked
     // manually so InMemoryStore can gauge size without scanning every dict.
     mutable changesCount: float,
+    // Counts the handler writes the table took, and not the rows a load seeds,
+    // so a first run's getWhere can tell whether an earlier event of its batch
+    // wrote the entity since.
+    mutable handlerWrites: int,
     // Ids set since the last snapshot, so a write reads its changes without
     // scanning every entity the table keeps warm.
     mutable dirtyIds: Utils.Set.t<string>,
@@ -68,6 +72,7 @@ module Entity = {
     entityIdToKey,
     latestEntityChangeById: Utils.Map.make(),
     changesCount: 0.,
+    handlerWrites: 0,
     dirtyIds: Utils.Set.make(),
     prevEntityChanges: [],
     indexesByEntityId: Dict.make(),
@@ -208,6 +213,11 @@ module Entity = {
     if change->Change.getCheckpointId > committedCheckpointId {
       inMemTable.dirtyIds->Utils.Set.add(entityKey)->ignore
     }
+  }
+
+  let setFromHandler = (inMemTable: t, ~committedCheckpointId, change) => {
+    inMemTable->set(~committedCheckpointId, change)
+    inMemTable.handlerWrites = inMemTable.handlerWrites + 1
   }
 
   // Only writes when the id isn't already present, so set always takes its

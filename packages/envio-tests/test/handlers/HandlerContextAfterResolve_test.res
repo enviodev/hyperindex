@@ -31,10 +31,12 @@ const state = globalThis as unknown as { lateErrors: string[] };
 state.lateErrors = [];
 
 indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
+  // Read by both events, so both run again after their first run, and the
+  // second's final run is the one running when the first's late work fires.
+  const isPreload = context.isPreload;
   if (event.params.value === 1n) {
     const Account = context.Account;
     const effect = context.effect;
-    const isPreload = context.isPreload;
     setTimeout(() => {
       try {
         Account.set({ id: "late", balance: 1n });
