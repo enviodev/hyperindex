@@ -1,3 +1,4 @@
+/// <reference path="./src/bigdecimal/BigNumberModule.d.ts" />
 import * as Sury from "rescript-schema";
 import type { BigDecimal as BigDecimalT } from "./src/bigdecimal/BigDecimal.js";
 export { BigDecimal } from "./src/bigdecimal/BigDecimal.js";
