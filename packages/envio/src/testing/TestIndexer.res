@@ -81,7 +81,7 @@ let handleWriteBatch = (
   state: testIndexerState,
   ~config: Config.t,
   ~updatedEntities: array<Persistence.updatedEntity>,
-  ~registeredAddresses: array<AddressRows.staged>,
+  ~registeredAddresses: array<AddressRows.registered>,
   ~checkpointIds: array<bigint>,
   ~checkpointChainIds: array<ChainId.t>,
   ~checkpointBlockNumbers: array<int>,
@@ -95,8 +95,16 @@ let handleWriteBatch = (
   // change log. Rendering is the Rust codec's job, so the rows keep their keys
   // right up to here.
   let addressesByCheckpoint: dict<array<{"address": Address.t, "contract": string}>> = Dict.make()
-  let rendered = registeredAddresses->Array.map(({row}) => row)->renderRows(~config)
-  registeredAddresses->Array.forEachWithIndex(({row, checkpointId}, idx) => {
+  let registeredRows = registeredAddresses->Array.flatMap(AddressRows.registeredRows)
+  let rows = registeredRows->Array.map(({chainId, address, contractId, registrationBlock}) => {
+    AddressRows.chainId,
+    address,
+    contractId,
+    registrationBlock,
+  })
+  let rendered = rows->renderRows(~config)
+  registeredRows->Array.forEachWithIndex(({checkpointId}, idx) => {
+    let row = rows->Array.getUnsafe(idx)
     state.addresses->AddressRows.Table.insert(row)
     addressesByCheckpoint->Utils.Dict.push(
       checkpointId->BigInt.toString,
@@ -958,6 +966,7 @@ let createTestIndexer = (): t<'processConfig> => {
                 ~initialState,
                 ~registrationsByChainId,
                 ~exitAfterFirstEventBlock,
+                ~effectRetries=false,
                 ~onError=errHandler => {
                   errHandler->ErrorHandling.log
                   reject(errHandler->ErrorHandling.toExn)

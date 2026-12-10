@@ -80,6 +80,16 @@ pub(crate) enum StartBlockTag {
     Latest,
 }
 
+impl StartBlock {
+    /// The configured block number; none for "latest", resolved at runtime.
+    pub(crate) fn number(self) -> Option<u64> {
+        match self {
+            StartBlock::Number(block) => Some(block),
+            StartBlock::Tag(_) => None,
+        }
+    }
+}
+
 impl Default for StartBlock {
     fn default() -> Self {
         StartBlock::Number(0)

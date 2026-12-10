@@ -2860,6 +2860,66 @@ mod test {
     }
 
     #[test]
+    fn refuses_a_block_number_past_what_storage_keeps() {
+        let parse_error = |yaml: &str| {
+            SystemConfig::parse_yaml(
+                yaml,
+                Some("type A { id: ID! }"),
+                &HashMap::new(),
+                &HashMap::new(),
+            )
+            .expect_err("a block past the storage limit should be refused")
+            .to_string()
+        };
+
+        let errors = vec![
+            parse_error(
+                "name: x\nchains:\n  - id: 1\n    rpc: https://rpc.example.test\n    start_block: \
+                 3000000000\n",
+            ),
+            parse_error(
+                "name: x\nchains:\n  - id: 1\n    rpc: https://rpc.example.test\n    start_block: \
+                 0\n    end_block: 3000000000\n",
+            ),
+            parse_error(
+                "name: x\necosystem: fuel\nchains:\n  - id: 0\n    start_block: 3000000000\n",
+            ),
+            parse_error(
+                "name: x\necosystem: svm\nchains:\n  - id: solana\n    rpc: \
+                 https://api.mainnet-beta.solana.com\n    start_slot: 0\n    end_slot: \
+                 3000000000\n",
+            ),
+        ];
+
+        let message = |chain_id: &str, field: &str| {
+            format!(
+                "Chain {chain_id} has {field} 3000000000, past 2147483647, the highest block \
+                 number envio's storage keeps. Set {field} to 2147483647 or lower in config.yaml."
+            )
+        };
+        let at_the_limit = SystemConfig::parse_yaml(
+            "name: x\nchains:\n  - id: 1\n    rpc: https://rpc.example.test\n    start_block: \
+             2147483647\n",
+            Some("type A { id: ID! }"),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .is_ok();
+        assert_eq!(
+            (errors, at_the_limit),
+            (
+                vec![
+                    message("1", "start_block"),
+                    message("1", "end_block"),
+                    message("0", "start_block"),
+                    message("solana", "end_slot"),
+                ],
+                true
+            )
+        );
+    }
+
+    #[test]
     fn in_memory_fuel_abi_matches_filesystem_public_config() {
         let test_dir = format!("{}/test", env!("CARGO_MANIFEST_DIR"));
         let project_paths =

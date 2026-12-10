@@ -17,6 +17,7 @@ use crate::chain_buffer::{ChainBuffer, MergedPage};
 use crate::js_number::u64_to_js;
 use crate::logger::{BoundLogger, Level};
 use crate::sources::source::ItemsQuery;
+use crate::storage::types::MAX_STORED_BLOCK;
 
 /// How far past the frontier a chain with no density signal targets while it
 /// takes its first measurements.
@@ -453,6 +454,23 @@ impl ChainFetch {
     pub(crate) fn update_known_height(&self, known_height: i64) {
         self.fetch_state().update_known_height(known_height);
         self.enter_head_fetching_near_head();
+    }
+
+    /// The fetcher passes every height a source reports through here before
+    /// using it. Storage keeps block numbers in 32-bit columns, and every
+    /// block the indexer stores is at or below the known height, so this one
+    /// check keeps them all in range. Config validation refuses a configured
+    /// start or end block past the same limit.
+    pub(crate) fn stored_height(&self, known_height: i64) -> Result<i64, String> {
+        if known_height > MAX_STORED_BLOCK {
+            return Err(format!(
+                "Chain {} is at block {known_height}, past {MAX_STORED_BLOCK}, the highest block \
+                 number envio's storage keeps. Indexing this chain isn't supported yet: report it \
+                 at https://github.com/enviodev/hyperindex/issues.",
+                self.config.chain_id
+            ));
+        }
+        Ok(known_height)
     }
 
     /// In auto-exit mode, pin the end block to the earliest observed event

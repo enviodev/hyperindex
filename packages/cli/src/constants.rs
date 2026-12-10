@@ -58,6 +58,8 @@ pub(crate) mod reserved_keywords {
     pub(crate) const ENVIO_TYPE_EXPORTS: &[&str] = &[
         "Address",
         "BigDecimal",
+        "DeprecatedReadWithSpeculativeInputOptions",
+        "Duration",
         "Effect",
         "EffectArgs",
         "EffectCaller",
@@ -145,6 +147,8 @@ pub(crate) mod reserved_keywords {
         "Prettify",
         "RateLimit",
         "RateLimitDuration",
+        "ReadWithSpeculativeInputOptions",
+        "RetryBackoff",
         "S",
         "SingleOrMultiple",
         "StrictHex",

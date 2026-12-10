@@ -1,0 +1,19 @@
+// Ends a handler's preload run early. One instance is thrown for every abort and
+// recognised by identity, as React does with its SuspenseException, so it is not
+// exported: user code is not meant to test for it. Not frozen: test runners and
+// stack-trace tools assign properties to the errors they handle.
+%%raw(`
+class EnvioPreloadAbort extends Error {
+  constructor() {
+    super("Not a real error. Envio aborted this handler's preload run, and the handler still runs normally afterwards. Do not rely on catching this: \`context\` no longer works in the aborted run.");
+    this.name = "EnvioPreloadAbort";
+    // Every frame would be inside Envio.
+    this.stack = this.name + ": " + this.message;
+  }
+}
+`)
+
+let error: exn = %raw(`new EnvioPreloadAbort()`)
+
+let is = (exn: exn) =>
+  exn->Utils.prettifyExn->(Utils.magic: exn => unknown) === error->(Utils.magic: exn => unknown)

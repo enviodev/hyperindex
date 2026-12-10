@@ -36,6 +36,44 @@ const throwingEffect = createEffect(
   }
 );
 
+const policy = {
+  backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+  giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+} as const;
+
+const readAlwaysThrows = createEffect(
+  {
+    name: "readAlwaysThrows",
+    mode: "readWithSpeculativeInput",
+    crossChain: false,
+    input: { id: S.string },
+    output: S.string,
+    rateLimit: false,
+    timeout: { seconds: 30 },
+    retry: policy,
+  },
+  async () => {
+    readAttempts.count += 1;
+    throw new Error("Error from read");
+  }
+);
+
+const readNeverSettles = createEffect(
+  {
+    name: "readNeverSettles",
+    mode: "readWithSpeculativeInput",
+    crossChain: false,
+    input: { id: S.string },
+    output: S.string,
+    rateLimit: false,
+    timeout: { milliseconds: 50 },
+    retry: policy,
+  },
+  () => new Promise<string>(() => {})
+);
+
+const readAttempts = ((globalThis as any).readAttempts ??= { count: 0 }) as { count: number };
+
 indexer.contractRegister({ contract: "Gravatar", event: "FactoryEvent" }, async ({ event, context }) => {
   if (event.params.testCase === "registerAndCachedEffect") {
     context.chain.SimpleNft.add(event.params.contract);
@@ -56,6 +94,12 @@ indexer.onEvent({ contract: "Gravatar", event: "FactoryEvent" }, async ({ event,
     }
     case "throwingEffect":
       await context.effect(throwingEffect, { id: "1" });
+      return;
+    case "readAlwaysThrows":
+      await context.effect(readAlwaysThrows, { id: "1" });
+      return;
+    case "readNeverSettles":
+      await context.effect(readNeverSettles, { id: "1" });
       return;
     case "throwInHandler":
       throw new Error("Error from handler");
@@ -131,6 +175,34 @@ describe("Effects through a test indexer", () => {
         })
       )
       .rejects.toThrow("Error from effect");
+  });
+
+  // retry is ignored by the test indexer: one attempt in the handler's run.
+  it("rejects with a read's error after one attempt in the handler's run", async (t) => {
+    const indexer = createTestIndexer();
+    const attempts = (globalThis as any).readAttempts as { count: number };
+    attempts.count = 0;
+
+    const error = await indexer
+      .process({
+        chains: { 1: { startBlock: 1, endBlock: 100, simulate: [item("readAlwaysThrows", 2)] } },
+      })
+      .catch((error: Error) => error.message);
+
+    t.expect({ error, attempts: attempts.count }).toEqual({ error: "Error from read", attempts: 1 });
+  });
+
+  // Real time: the test indexer runs on the real clock
+  it("rejects with the timeout message for a read that never settles", async (t) => {
+    const indexer = createTestIndexer();
+
+    await t
+      .expect(
+        indexer.process({
+          chains: { 1: { startBlock: 1, endBlock: 100, simulate: [item("readNeverSettles", 2)] } },
+        })
+      )
+      .rejects.toThrow('Effect "readNeverSettles" did not finish within its timeout of 50 milliseconds.');
   });
 
   it("propagates a handler throw to the process() call site with its message", async (t) => {

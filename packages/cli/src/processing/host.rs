@@ -16,6 +16,7 @@ use crate::chain_buffer::deliver::BuiltItems;
 use crate::clock::Clock;
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js};
 use crate::js_thread::{JsCallback, JsThread};
+use crate::storage::RegisteredAddresses;
 
 /// Where a batch or a rollback leaves a chain, as storage writes it.
 #[napi(object, object_from_js = false)]
@@ -32,17 +33,6 @@ pub struct ProgressedChain {
 pub struct ChainItems {
     pub chain_id: i64,
     pub items: BuiltItems,
-}
-
-/// An address registration the batch writes, with the checkpoint of its
-/// block.
-#[napi(object, object_from_js = false)]
-pub struct StagedAddress {
-    pub chain_id: i64,
-    pub address: Buffer,
-    pub contract_id: u32,
-    pub registration_block: i64,
-    pub checkpoint_id: BigInt,
 }
 
 #[napi(object, object_from_js = false)]
@@ -64,7 +54,8 @@ pub struct BatchToRun {
     pub checkpoint_block_hashes: Vec<Option<String>>,
     pub checkpoint_items_count: Vec<u32>,
     pub checkpoint_events_processed: Vec<u32>,
-    pub registered_addresses: Vec<StagedAddress>,
+    /// None when the batch registered no address, as most don't.
+    pub registered_addresses: Option<RegisteredAddresses>,
     /// Whether each chain's writes keep history, which the history policy is
     /// decided from.
     pub history: Vec<ChainHistory>,

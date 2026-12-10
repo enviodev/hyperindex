@@ -120,6 +120,9 @@ type t = {
   onArrivedAtHead: option<unit => unit>,
   // Set once on any fatal error, so a single failure quiesces the indexer.
   mutable isStopped: bool,
+  // Whether a read effect's failed attempt in a handler's run is retried. Off
+  // for the test indexer, which reports the function's error instead.
+  effectRetries: bool,
   // A batch's handlers are running. They run on after a stop, until their
   // work settles.
   mutable isRunningHandlers: bool,
@@ -156,6 +159,7 @@ let make = (
   ~onExit=?,
   ~onArrivedAtHead=?,
   ~clock=Clock.real,
+  ~effectRetries=true,
 ) => {
   let chainMetaThrottler = {
     let intervalMillis = config.env.throttle.chainMetadataIntervalMillis
@@ -229,6 +233,7 @@ let make = (
     onExit,
     onArrivedAtHead,
     isStopped: false,
+    effectRetries,
     isRunningHandlers: false,
     simulateDeadInputTracker: SimulateDeadInputTracker.makeFromConfig(config),
     preloadSeconds: 0.,
@@ -423,6 +428,7 @@ let makeFromDbState = (
   ~onError,
   ~onExit=?,
   ~onArrivedAtHead=?,
+  ~effectRetries=?,
 ) => {
   let isInReorgThreshold = if initialState.cleanRun {
     false
@@ -469,6 +475,7 @@ let makeFromDbState = (
     ~targetBufferSize,
     ~inMemoryObjectsTarget?,
     ~holdRealtime,
+    ~effectRetries?,
     ~committedFrontier=initialState.checkpointFrontier,
     ~storedEffectCaches=initialState.cache,
     ~isDevelopmentMode,
@@ -610,6 +617,7 @@ let loadManager = (state: t) => state.loadManager
 let onExit = (state: t) => state.onExit
 let onArrivedAtHead = (state: t) => state.onArrivedAtHead
 let isStopped = (state: t) => state.isStopped
+let effectRetries = (state: t) => state.effectRetries
 let isRunningHandlers = (state: t) => state.isRunningHandlers
 let setRunningHandlers = (state: t, isRunningHandlers) =>
   state.isRunningHandlers = isRunningHandlers

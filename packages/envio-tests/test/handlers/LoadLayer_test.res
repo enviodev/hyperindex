@@ -1,5 +1,16 @@
 open Vitest
 
+// A context as `UserContext` makes one, with the effect run it carries.
+let effectContextForTest = () => {
+  let context = {"cache": false}->(Utils.magic: {..} => Internal.effectContext)
+  context->RunScope.attachEffectRun({
+    caller: %raw(`undefined`),
+    effectName: "test",
+    sawAbort: false,
+  })
+  context
+}
+
 // `User` restates the generated entity record: a linked field is stored as its
 // `_id` column, and an enum column is a plain string outside a generated
 // project.
@@ -762,10 +773,11 @@ describe("LoadLayer effect cache", () => {
           ~effect,
           ~effectArgs={
             input: "test"->(Utils.magic: string => Internal.effectInput),
-            context: {"cache": false}->(Utils.magic: {..} => Internal.effectContext),
+            makeContext: effectContextForTest,
             cacheKey: "test",
             chainId: 1337->ChainId.fromInt,
             checkpointId: 0n,
+            isPreload: false,
           },
           ~scope=Internal.CrossChain,
           ~hostState,
@@ -790,10 +802,11 @@ describe("LoadLayer effect scope isolation", () => {
         ~effect,
         ~effectArgs={
           input: input->(Utils.magic: string => Internal.effectInput),
-          context: {"cache": false}->(Utils.magic: {..} => Internal.effectContext),
+          makeContext: effectContextForTest,
           cacheKey: input,
           chainId: 1337->ChainId.fromInt,
           checkpointId: 0n,
+          isPreload: false,
         },
         ~scope,
         ~hostState,
@@ -971,10 +984,11 @@ chains:
       ~effect,
       ~effectArgs={
         input: "a"->(Utils.magic: string => Internal.effectInput),
-        context: {"cache": false}->(Utils.magic: {..} => Internal.effectContext),
+        makeContext: effectContextForTest,
         cacheKey: "a",
         chainId: 1337->ChainId.fromInt,
         checkpointId: 5n,
+        isPreload: false,
       },
       ~scope=CrossChain,
       ~hostState,

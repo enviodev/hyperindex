@@ -31,6 +31,7 @@ let handlerScope = (
   checkpointId,
   isPreload,
   isResolved: false,
+  isAborted: false,
   chainLogger: runtime->HandlerRuntime.chainLoggerFor(item),
   ecosystem: runtime->HandlerRuntime.ecosystem,
 })
