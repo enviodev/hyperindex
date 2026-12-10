@@ -536,6 +536,9 @@ exception FatalError(exn)
       ~holdRealtime=Worker.config()->Option.mapOr(false, worker => worker.holdRealtime),
       ~onError,
     )
+    setHostState(state)
+    // Before what reads the run's metrics: the TUI draws its first frame at once.
+    state->RuntimeHost.start
     if shouldUseTui {
       Tui.start(~config, ~logger, ~getMetrics=() => state->HostState.toMetrics)
     }
@@ -543,8 +546,6 @@ exception FatalError(exn)
       ~getMetrics=() => state->HostState.toMetrics,
       ~onReleaseRealtime=() => state->HostState.runtime->Runtime.releaseRealtime,
     )
-    setHostState(state)
-    state->RuntimeHost.start
     await runUntilFatalError
   }
 )
