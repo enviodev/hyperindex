@@ -108,7 +108,7 @@ describe("Waiting for the first height", () => {
     "Backs a failing height poll off further each time, starting over after an answer",
     ~sources=[{chain: 1337, pollingInterval: 1}],
     ~sourceTiming={
-      heightRetry: {initialMillis: 4, backoffMultiplicative: 2, maxMillis: 10},
+      heightRetry: {initialMillis: 4, maxMillis: 10},
     },
     async (~t, ~indexer, ~source) => {
       let sync = source(1337)
@@ -137,7 +137,7 @@ describe("Waiting for the first height", () => {
     "Keeps polling a healthy source at its own interval while another one's polls fail",
     ~sources=[{chain: 1337, pollingInterval: 1}, {chain: 1337, pollingInterval: 1}],
     ~sourceTiming={
-      heightRetry: {initialMillis: 4, backoffMultiplicative: 2, maxMillis: 10},
+      heightRetry: {initialMillis: 4, maxMillis: 10},
     },
     async (~t, ~indexer, ~source) => {
       let failing = source(1337)
