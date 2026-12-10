@@ -1,16 +1,24 @@
-//! The indexer as JavaScript makes it: `Indexer.make` reads the config, makes
-//! the storage fit it and reads back what the process starts from. JavaScript
-//! hosts the rest: handlers, entity storage, the server and the display.
+//! The indexer, JavaScript's one handle on Rust: `Indexer.make` connects the
+//! storage, `prepare` makes it fit the config and reads back where each chain
+//! starts, and `start` runs the fetch and processing loops from there. Every
+//! storage call goes through it too (`storage`). JavaScript hosts the rest:
+//! handlers, the in-memory entity store, the server and the display.
 
 pub(crate) mod config;
 mod config_diff;
 mod latest_start_block;
 mod resume_plan;
+// The addon registers these; a test build has no registration and would see
+// every export as dead.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) mod runtime;
 mod startup;
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) mod storage;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use napi::bindgen_prelude::{BigInt, Buffer, PromiseRaw};
@@ -21,16 +29,17 @@ use serde_json::json;
 use crate::clock::ClockHandle;
 use crate::fetching::source_manager_js::{timing, ChainSource, SourceTiming};
 use crate::logger::{BoundLogger, Level, Logger};
+use crate::processing::indexer::Indexer as Running;
 use crate::storage::effect_cache::CacheEvent;
-use crate::storage::js::{
-    resumed_chain_output, stored_effect_cache, JsStorage, ReorgCheckpointOutput,
-    ResumedChainOutput, StoredEffectCache,
-};
 use crate::storage::types::{Frontier, ResumedChain};
 use crate::storage::{AddChain, Holding, Initialize, Resumed};
 use latest_start_block::HeadRetry;
 use resume_plan::{Stored, StoredChain};
 use startup::{Options, Started, StartupError, StartupStorage};
+use storage::{
+    resumed_chain_output, stored_effect_cache, ReorgCheckpointOutput, ResumedChainOutput,
+    StorageHandle, StorageOptions, StoredEffectCache,
+};
 
 /// What the start is for.
 #[napi(string_enum)]
@@ -45,9 +54,7 @@ pub enum IndexerPurpose {
 }
 
 #[napi(object)]
-pub struct IndexerOptions {
-    /// The public config the CLI writes.
-    pub config_json: String,
+pub struct PrepareOptions {
     pub purpose: IndexerPurpose,
     /// Wipes the storage first: `envio start -r`.
     pub reset: bool,
@@ -86,29 +93,60 @@ pub struct IndexerState {
 
 #[napi]
 pub struct Indexer {
-    state: Mutex<Option<IndexerState>>,
+    /// The public config the CLI writes.
+    config_json: Option<String>,
+    /// None when JavaScript keeps the entities in memory: the test indexer.
+    storage: Option<StorageHandle>,
+    running: OnceLock<Arc<Running>>,
 }
 
 #[napi]
 impl Indexer {
-    /// Makes the storage fit the config, then reads what the process starts
-    /// from. `latestStartBlockSources` are the sources of the chains whose
+    /// The indexer of the entities `configJson` declares, or of none, kept in
+    /// the stores `storage` names, or in JavaScript's memory without it. Logs
+    /// what Postgres's indexes are doing and what ClickHouse retried through
+    /// `logger`, with `boundFieldsJson` as the JavaScript logger binds them.
+    #[napi(factory)]
+    pub fn make(
+        storage: Option<StorageOptions>,
+        config_json: Option<String>,
+        logger: &Logger,
+        bound_fields_json: Vec<String>,
+    ) -> napi::Result<Indexer> {
+        let storage = storage
+            .map(|options| {
+                StorageHandle::connect(
+                    options,
+                    config_json.as_deref(),
+                    logger.bind(bound_fields_json),
+                )
+            })
+            .transpose()?;
+        Ok(Indexer {
+            config_json,
+            storage,
+            running: OnceLock::new(),
+        })
+    }
+
+    /// Makes the storage fit the config, then reads where each chain starts.
+    /// `latestStartBlockSources` are the sources of the chains whose
     /// `start_block` is `latest`, with `latestStartBlockSourceChainIds` naming
-    /// each one's chain.
-    #[napi(ts_return_type = "Promise<Indexer>")]
+    /// each one's chain. Null after a migration, which starts nothing.
+    #[napi(ts_return_type = "Promise<IndexerState | null>")]
     #[allow(clippy::too_many_arguments)]
-    pub fn make<'env>(
+    pub fn prepare<'env>(
+        &self,
         env: &'env Env,
-        storage: &JsStorage,
-        options: IndexerOptions,
+        options: PrepareOptions,
         latest_start_block_sources: Vec<&ChainSource>,
         latest_start_block_source_chain_ids: Vec<i64>,
         logger: &Logger,
         bound_fields_json: Vec<String>,
         clock: &ClockHandle,
-    ) -> napi::Result<PromiseRaw<'env, Indexer>> {
-        let config = config::StartupConfig::from_public_json(&options.config_json)
-            .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?;
+    ) -> napi::Result<PromiseRaw<'env, Option<IndexerState>>> {
+        let config = self.config()?;
+        let storage = self.storage()?;
         let logger = logger.bind(bound_fields_json);
         let purpose = match options.purpose {
             IndexerPurpose::Index => startup::Purpose::Index,
@@ -135,7 +173,7 @@ impl Indexer {
             timing: timing(options.source_timing),
             clock: clock.clock(),
         };
-        let service = storage.service();
+        let service = storage.inner.clone();
         let startup_options = Options {
             purpose,
             reset: options.reset,
@@ -149,15 +187,13 @@ impl Indexer {
         let startup_storage = ServiceStartup {
             storage: service,
             cache_dir: PathBuf::from(options.cache_dir),
-            logger: storage.logger(),
+            logger: storage.logger.clone(),
         };
         env.spawn_future(async move {
             let started =
                 startup::start(&startup_storage, &heads, &config, &startup_options, &logger).await;
             match started {
-                Ok(started) => Ok(Indexer {
-                    state: Mutex::new(state_of(started)),
-                }),
+                Ok(started) => Ok(state_of(started)),
                 Err(StartupError::Refused(message)) => Err(napi::Error::from_reason(message)),
                 Err(StartupError::Failed(error)) => {
                     let message = format!("{error:#}");
@@ -171,12 +207,22 @@ impl Indexer {
             }
         })
     }
+}
 
-    /// What the process starts from, handed over once. `None` after a
-    /// migration, which starts nothing.
-    #[napi]
-    pub fn take_state(&self) -> Option<IndexerState> {
-        self.state.lock().expect("indexer state lock").take()
+impl Indexer {
+    fn config(&self) -> napi::Result<config::StartupConfig> {
+        let json = self
+            .config_json
+            .as_deref()
+            .ok_or_else(|| napi::Error::from_reason("The indexer was made without a config."))?;
+        config::StartupConfig::from_public_json(json)
+            .map_err(|error| napi::Error::from_reason(format!("{error:#}")))
+    }
+
+    fn storage(&self) -> napi::Result<&StorageHandle> {
+        self.storage.as_ref().ok_or_else(|| {
+            napi::Error::from_reason("The indexer keeps its entities in memory, with no storage.")
+        })
     }
 }
 

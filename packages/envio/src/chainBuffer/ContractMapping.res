@@ -43,13 +43,11 @@ let fromStoredNames = indexNames
 
 let names = (mapping: t) => mapping.names
 
-let idOfOrThrow = (mapping: t, name, ~context="") =>
+let idOfOrThrow = (mapping: t, name) =>
   switch mapping.idByName->Utils.Dict.dangerouslyGetNonOption(name) {
   | Some(id) => id
   | None =>
-    JsError.throwWithMessage(
-      `Contract "${name}"${context} is missing from the indexer's contract list.`,
-    )
+    JsError.throwWithMessage(`Contract "${name}" is missing from the indexer's contract list.`)
   }
 
 let nameOfOrThrow = (mapping: t, id) =>

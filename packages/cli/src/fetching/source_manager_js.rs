@@ -4,9 +4,7 @@ use std::sync::Arc;
 
 use napi_derive::napi;
 
-use super::source_manager::{SourceManager, Timing};
-use crate::clock::ClockHandle;
-use crate::logger::Logger;
+use super::source_manager::Timing;
 use crate::sources::data_source::DataSource;
 use crate::sources::heights::feed::RetrySchedule;
 use crate::sources::js_source::JsSource;
@@ -35,7 +33,7 @@ impl ChainSource {
     }
 }
 
-/// `SourceManager.timing`: every field defaults to the production value.
+/// A chain's source timing: every field defaults to the production value.
 #[napi(object)]
 pub struct SourceTiming {
     pub new_block_stall_timeout: Option<u32>,
@@ -83,32 +81,5 @@ pub(crate) fn timing(timing: Option<SourceTiming>) -> Timing {
             ),
         },
         height_poll_timeout: millis(timing.height_poll_timeout, default.height_poll_timeout),
-    }
-}
-
-/// A chain's sources, as the runtime fetches from them.
-#[napi(js_name = "SourceManager")]
-pub struct SourceManagerHandle {
-    pub(crate) manager: Arc<SourceManager>,
-}
-
-#[napi]
-impl SourceManagerHandle {
-    #[napi(factory)]
-    pub fn make(
-        sources: Vec<&ChainSource>,
-        logger: &Logger,
-        bound_fields_json: Vec<String>,
-        clock: &ClockHandle,
-        timing: Option<SourceTiming>,
-    ) -> napi::Result<SourceManagerHandle> {
-        SourceManager::new(
-            sources.iter().map(|source| source.source.clone()).collect(),
-            logger.bind(bound_fields_json),
-            self::timing(timing),
-            clock.clock(),
-        )
-        .map(|manager| SourceManagerHandle { manager })
-        .map_err(napi::Error::from_reason)
     }
 }

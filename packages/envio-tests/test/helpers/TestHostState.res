@@ -37,9 +37,11 @@ let setEntity = (
 }
 
 let make = (~config=config, ~storage=?, ~entities=[]) => {
+  let logger = Logger.makeInMemory()
   let hostState = HostState.make(
-    ~logger=Logger.makeInMemory(),
+    ~logger,
     ~config,
+    ~indexer=StorageClient.inMemory(~configJson=config.publicJson->JSON.stringify, ~logger),
     ~storage=switch storage {
     | Some(storage) => storage
     | None => defaultStorage(~config)

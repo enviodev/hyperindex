@@ -71,7 +71,7 @@ let eventItemsMatching = (
   ~toBlock,
   ~addressSet,
   ~selection: Source.selection,
-  ~addressStore,
+  ~addressStore: AddressStore.t,
   ~ecosystem: Ecosystem.name,
 ) => {
   // By registration index, not by event: two registrations of the same
@@ -166,7 +166,8 @@ let make = (
   ~endBlock: int,
   // Where a block handler without its own start counts its interval from.
   ~chainStartBlock: int,
-  ~addressStore: AddressStore.t,
+  // The chain's store, which exists once the indexer starts.
+  ~addressStore: unit => AddressStore.t,
   ~ecosystem: Ecosystem.name=Evm,
   // Rows the items read from the buffer rather than carry: SVM transactions,
   // their account activity, and slots. Handed over with the first response.
@@ -207,7 +208,7 @@ let make = (
             ~toBlock=toBlockQueried,
             ~addressSet,
             ~selection,
-            ~addressStore,
+            ~addressStore=addressStore(),
             ~ecosystem,
           )
           ->Array.concat(

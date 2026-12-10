@@ -39,7 +39,7 @@ let hyperSync = (url, ~env: IndexerEnv.t) => {
   logFilter: env.hyperSync.logFilter,
 }
 
-// Sources are instantiated lazily in `Runtime.makeSources` from this config.
+// `indexer.start` makes a chain's sources from this config.
 type evmRpcConfig = {
   url: string,
   sourceFor: Source.sourceFor,

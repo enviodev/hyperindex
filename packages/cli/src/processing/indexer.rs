@@ -17,17 +17,16 @@ use super::chain::{log_notice, Chain, Finished, RolledBackTo, REORG_THRESHOLD_EN
 use super::checkpoints::{CheckpointCursor, CheckpointSequence, Frontier};
 use super::host::{
     frontier_from_js, BatchToRun, ChainBlock, ChainHistory, ChainItems, ChainMeta, Host,
-    HostAnswer, HostRequest, ProgressedChain, RolledBackAddressKey, Stopped,
+    HostAnswer, HostRequest, ProgressedChain, RolledBackAddressKey, RuntimeActivity, Stopped,
 };
-use super::runtime::RuntimeActivity;
 use crate::address_store::AddressRegistration;
 use crate::clock::{Clock, Task};
 use crate::fetching::fetcher::{FetchEvent, Fetcher};
+use crate::indexer::storage::RegisteredAddresses;
 use crate::js_number::{chain_id_from_js, u64_to_js};
 use crate::js_thread::JsThread;
 use crate::logger::{BoundLogger, Level};
 use crate::storage::types::Addresses;
-use crate::storage::RegisteredAddresses;
 use futures_util::FutureExt;
 use napi::bindgen_prelude::BigInt;
 use std::panic::AssertUnwindSafe;

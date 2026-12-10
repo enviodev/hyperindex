@@ -37,46 +37,6 @@ let make = (~ecosystem: Ecosystem.name, ~contracts: array<contract>): t => {
   }
 }
 
-let contractsOf = (
-  ~onEventRegistrations: array<Internal.onEventRegistration>,
-  ~contractMapping: ContractMapping.t,
-): array<contract> => {
-  // Only ever holds a declared start block, so a missing key is unambiguous.
-  // Storing None in a dict would be indistinguishable from "not seen yet".
-  let startBlocks: dict<int> = Dict.make()
-  let unrestricted = Utils.Set.make()
-  let addressDependent = Utils.Set.make()
-  onEventRegistrations->Array.forEach(reg => {
-    let name = reg.eventConfig.contractName
-    contractMapping
-    ->ContractMapping.idOfOrThrow(name, ~context=" has event registrations but")
-    ->ignore
-    if reg.dependsOnAddresses {
-      addressDependent->Utils.Set.add(name)->ignore
-    }
-    switch reg.startBlock {
-    | None => unrestricted->Utils.Set.add(name)->ignore
-    | Some(startBlock) =>
-      startBlocks->Dict.set(
-        name,
-        switch startBlocks->Utils.Dict.dangerouslyGetNonOption(name) {
-        | Some(existing) => Pervasives.min(existing, startBlock)
-        | None => startBlock
-        },
-      )
-    }
-  })
-  contractMapping
-  ->ContractMapping.names
-  ->Array.map(name => {
-    name,
-    startBlock: unrestricted->Utils.Set.has(name)
-      ? None
-      : startBlocks->Utils.Dict.dangerouslyGetNonOption(name),
-    dependsOnAddresses: addressDependent->Utils.Set.has(name),
-  })
-}
-
 @send
 external seedRowsRaw: (
   t,

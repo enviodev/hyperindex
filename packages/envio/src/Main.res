@@ -102,9 +102,10 @@ let buildChainsObject = (~config: Config.t) => {
           get: () => {
             switch getHostState() {
             | Some(state) =>
-              (
-                state->HostState.getChain(~chainId=chainConfig.id)
-              ).handles.addressStore->AddressStore.contractAddresses(
+              state
+              ->HostState.runtime
+              ->Runtime.addressStore(chainConfig.id)
+              ->AddressStore.contractAddresses(
                 contract.name,
                 ~shouldChecksum=!(state->HostState.config).lowercaseAddresses,
               )
@@ -526,6 +527,7 @@ exception FatalError(exn)
       ~config,
       ~logger,
       ~storage,
+      ~indexer=client,
       ~initialState,
       ~registrationsByChainId,
       ~isDevelopmentMode,

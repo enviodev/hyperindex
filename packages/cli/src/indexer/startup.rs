@@ -450,6 +450,8 @@ mod tests {
             start_block,
             end_block: None,
             max_reorg_depth: 199,
+            block_lag: 0,
+            block_throttle: 0,
             contracts: vec![],
         }
     }

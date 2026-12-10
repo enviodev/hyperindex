@@ -48,17 +48,58 @@ let toTransactionRegistrationInputs = (
     blockFieldMask,
   })
 
-type config = {
+// What a chain's handlers match and decode. `indexer.start` builds the
+// chain's buffer from it.
+type handlers = {
   registrations: registrations,
-  shouldChecksum: bool,
   contractRegisterIndexes: array<int>,
   blockHandlers: array<BlockItem.blockHandlerInput>,
-  // Where a block handler without its own start counts its interval from.
-  chainStartBlock: int,
   // By event registration index.
   transactionMasks: array<float>,
   eventBlockMasks: array<float>,
   transactionRegistrations: array<onTransactionRegistrationInput>,
+}
+
+type config = {
+  ...handlers,
+  shouldChecksum: bool,
+  // Where a block handler without its own start counts its interval from.
+  chainStartBlock: int,
+}
+
+let handlersOf = (
+  ~ecosystem: Ecosystem.name,
+  ~onEventRegistrations: array<Internal.onEventRegistration>,
+  ~onBlockRegistrations: array<Internal.onBlockRegistration>,
+  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>=[],
+): handlers => {
+  registrations: switch ecosystem {
+  | Evm =>
+    Evm({
+      registrations: onEventRegistrations
+      ->(Utils.magic: array<Internal.onEventRegistration> => array<Internal.evmOnEventRegistration>)
+      ->ChainRegistrations.Evm.fromOnEventRegistrations,
+    })
+  | Svm =>
+    Svm({
+      programs: onEventRegistrations
+      ->(Utils.magic: array<Internal.onEventRegistration> => array<Internal.svmOnEventRegistration>)
+      ->ChainRegistrations.Svm.fromOnEventRegistrations,
+    })
+  | Fuel =>
+    Fuel({
+      registrations: onEventRegistrations->ChainRegistrations.Fuel.fromOnEventRegistrations,
+    })
+  },
+  contractRegisterIndexes: onEventRegistrations->contractRegisterIndexesOf,
+  blockHandlers: onBlockRegistrations->BlockItem.toBlockHandlerInputs,
+  transactionMasks: onEventRegistrations->Array.map(registration =>
+    registration.fieldSelection.transactionMask
+  ),
+  eventBlockMasks: onEventRegistrations->Array.map(registration =>
+    registration.fieldSelection.blockMask
+  ),
+  transactionRegistrations: onTransactionRegistrations->toTransactionRegistrationInputs,
 }
 
 @send external make: (Core.chainBufferCtor, config, AddressStore.t) => t = "make"
@@ -141,42 +182,24 @@ let makeForChain = (
   ~chainStartBlock,
   ~shouldChecksum,
   ~addressStore,
-) =>
+) => {
+  let handlers = handlersOf(
+    ~ecosystem,
+    ~onEventRegistrations,
+    ~onBlockRegistrations,
+    ~onTransactionRegistrations,
+  )
   Core.getAddon().chainBuffer->make(
     {
-      registrations: switch ecosystem {
-      | Evm =>
-        Evm({
-          registrations: onEventRegistrations
-          ->(Utils.magic: array<Internal.onEventRegistration> => array<
-            Internal.evmOnEventRegistration,
-          >)
-          ->ChainRegistrations.Evm.fromOnEventRegistrations,
-        })
-      | Svm =>
-        Svm({
-          programs: onEventRegistrations
-          ->(Utils.magic: array<Internal.onEventRegistration> => array<
-            Internal.svmOnEventRegistration,
-          >)
-          ->ChainRegistrations.Svm.fromOnEventRegistrations,
-        })
-      | Fuel =>
-        Fuel({
-          registrations: onEventRegistrations->ChainRegistrations.Fuel.fromOnEventRegistrations,
-        })
-      },
+      registrations: handlers.registrations,
+      contractRegisterIndexes: handlers.contractRegisterIndexes,
+      blockHandlers: handlers.blockHandlers,
+      transactionMasks: handlers.transactionMasks,
+      eventBlockMasks: handlers.eventBlockMasks,
+      transactionRegistrations: handlers.transactionRegistrations,
       shouldChecksum,
-      contractRegisterIndexes: onEventRegistrations->contractRegisterIndexesOf,
-      blockHandlers: onBlockRegistrations->BlockItem.toBlockHandlerInputs,
       chainStartBlock,
-      transactionMasks: onEventRegistrations->Array.map(registration =>
-        registration.fieldSelection.transactionMask
-      ),
-      eventBlockMasks: onEventRegistrations->Array.map(registration =>
-        registration.fieldSelection.blockMask
-      ),
-      transactionRegistrations: onTransactionRegistrations->toTransactionRegistrationInputs,
     },
     addressStore,
   )
+}

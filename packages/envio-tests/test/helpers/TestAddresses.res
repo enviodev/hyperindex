@@ -1,6 +1,7 @@
 // Address-store scaffolding for the source tests. `makeStore` mirrors what
-// `Runtime.makeChain` does in production: one store per chain, built from
-// that chain's registrations, holding every address the chain indexes.
+// `indexer.start` does in production (`address_store_contracts` in
+// `cli/src/indexer/runtime.rs`): one store per chain, built from that chain's
+// registrations, holding every address the chain indexes.
 
 // The contract mapping a chain's store is built from — every contract the
 // config declares, under the ids their names canonicalize to.
@@ -64,7 +65,31 @@ let storeOf = (
   store
 }
 
-// A store built from a chain's registrations, the way `Runtime.makeChain` does.
+// Each contract's earliest registration start block, None when any of its
+// registrations has none.
+let contractsOf = (
+  ~onEventRegistrations: array<Internal.onEventRegistration>,
+  ~contractMapping: ContractMapping.t,
+): array<AddressStore.contract> =>
+  contractMapping
+  ->ContractMapping.names
+  ->Array.map((name): AddressStore.contract => {
+    let registrations =
+      onEventRegistrations->Array.filter(reg => reg.eventConfig.contractName === name)
+    {
+      name,
+      startBlock: registrations->Array.some(reg => reg.startBlock->Option.isNone)
+        ? None
+        : registrations
+          ->Array.filterMap(reg => reg.startBlock)
+          ->Array.reduce(None, (earliest, startBlock) => Some(
+            earliest->Option.mapOr(startBlock, earliest => Pervasives.min(earliest, startBlock)),
+          )),
+      dependsOnAddresses: registrations->Array.some(reg => reg.dependsOnAddresses),
+    }
+  })
+
+// A store built from a chain's registrations, the way `indexer.start` does.
 let makeStore = (
   ~onEventRegistrations: array<Internal.onEventRegistration>=[],
   ~addresses: array<Internal.indexingAddress>=[],
@@ -72,7 +97,7 @@ let makeStore = (
   ~configContractNames: array<string>=[],
 ) =>
   storeOf(
-    ~contracts=AddressStore.contractsOf(
+    ~contracts=contractsOf(
       ~onEventRegistrations,
       ~contractMapping=contractMapping(~onEventRegistrations, ~configContractNames),
     ),

@@ -1,11 +1,12 @@
-// The one module that talks to the Rust runtime. The indexer's loops run in
-// Rust (`cli/src/processing/`): fetching, building batches, rolling back,
-// running contractRegister handlers, and the moves between backfill and
-// realtime. ReScript builds each chain's Rust parts here (`makeChain`), makes
-// the runtime from them, starts it, and from then on only answers what it asks
-// through one dispatch function, and reads what it reports.
+// The indexer's running loops, in Rust (`cli/src/processing/`): fetching,
+// building batches, rolling back, running contractRegister handlers, and the
+// moves between backfill and realtime. `start` hands Rust each chain's
+// registrations and where it starts; Rust builds the chain's address store,
+// buffer, sources and fetch state (`cli/src/indexer/runtime.rs`). From then on
+// ReScript only answers what the loops ask through one dispatch function, and
+// reads what they report.
 
-type t
+type t = Core.indexer
 
 type eventRegistrationRecord = {
   index: int,
@@ -23,136 +24,25 @@ type blockRegistrationRecord = {
 
 type transactionRegistrationRecord = {index: int}
 
-type contractStartBlock = {contractName: string, startBlock: int}
-
-// What a chain's fetching is made from.
-type fetchParams = {
-  chainId: ChainId.t,
+// Where a chain's processing stands.
+type chainProgress = {
+  id: ChainId.t,
   startBlock: int,
   endBlock: option<int>,
-  onEventRegistrations: array<eventRegistrationRecord>,
-  maxAddrInPartition: int,
-  knownHeight: int,
-  // The last block processing committed, as storage keeps it: -1 for a chain
-  // that has processed nothing.
-  storedProgressBlockNumber: int,
-  onBlockRegistrations: array<blockRegistrationRecord>,
-  onTransactionRegistrations: array<transactionRegistrationRecord>,
-  // The configured lag. Rust keeps a larger one before the reorg threshold.
-  blockLag: int,
-  blockThrottle: int,
-  firstEventBlock: option<int>,
-  clientFilterAddressThreshold: int,
-  isResumed: bool,
-  shouldRollbackOnReorg: bool,
   // The resumed depth, not the config one.
   maxReorgDepth: int,
-  hasContractRegister: bool,
-  // The start blocks config.yaml gives the chain's contracts.
-  contractStartBlocks: array<contractStartBlock>,
-  // How close to the head the frontier counts as ready to enter the reorg
-  // threshold.
-  reorgThresholdReadyTolerance: int,
-  addressLengths: array<int>,
-  addressContractIds: array<int>,
-  addressRegistrationBlocks: array<int>,
-}
-
-// What a chain starts from.
-type chain = {
-  fetch: fetchParams,
-  // The chain's stored addresses, laid out as `fetch` says.
-  addresses: NodeJs.Buffer.t,
-  boundFieldsJson: array<string>,
-  committedProgressBlockTime: option<int>,
+  // -1 for a chain that has processed nothing.
+  progressBlockNumber: int,
+  // Unix seconds.
+  progressBlockTime: option<int>,
   numEventsProcessed: float,
-  // Milliseconds since the epoch.
+  firstEventBlockNumber: option<int>,
+  // Unix milliseconds.
   readyAt: option<float>,
+  sourceBlockNumber: int,
 }
 
 type chainCheckpoint = {chainId: ChainId.t, checkpointId: Internal.checkpointId}
-
-type config = {
-  targetBufferSize: float,
-  batchSize: int,
-  exitAfterFirstEventBlock: bool,
-  // Set on a process driving part of a split run.
-  holdRealtime: bool,
-  keepProcessAlive: bool,
-  sharesCheckpointsAcrossChains: bool,
-  shouldRollbackOnReorg: bool,
-  committedFrontier: array<chainCheckpoint>,
-  // Every chain's, ascending by id.
-  reorgCheckpoints: array<Internal.reorgCheckpoint>,
-}
-
-// The chain's params, and its stored addresses packed into one buffer for
-// Rust to seed the address store with.
-let fetchParams = (
-  ~chainId: ChainId.t,
-  ~startBlock,
-  ~endBlock,
-  ~onEventRegistrations: array<Internal.onEventRegistration>,
-  ~addressRows: AddressRows.seedRows,
-  ~maxAddrInPartition,
-  ~knownHeight,
-  ~storedProgressBlockNumber,
-  ~onBlockRegistrations: array<Internal.onBlockRegistration>,
-  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
-  ~blockLag,
-  ~blockThrottle,
-  ~firstEventBlock,
-  ~clientFilterAddressThreshold,
-  ~isResumed,
-  ~shouldRollbackOnReorg,
-  ~maxReorgDepth,
-  ~contracts: array<Config.contract>,
-  ~reorgThresholdReadyTolerance,
-): (fetchParams, NodeJs.Buffer.t) => {
-  let (addressBytes, addressLengths) = AddressRows.packBuffers(addressRows.addresses)
-  (
-    {
-      chainId,
-      startBlock,
-      endBlock,
-      onEventRegistrations: onEventRegistrations->Array.map((reg): eventRegistrationRecord => {
-        index: reg.index,
-        contractName: reg.eventConfig.contractName,
-        dependsOnAddresses: reg.dependsOnAddresses,
-        startBlock: reg.startBlock,
-      }),
-      maxAddrInPartition,
-      knownHeight,
-      storedProgressBlockNumber,
-      onBlockRegistrations: onBlockRegistrations->Array.map((reg): blockRegistrationRecord => {
-        index: reg.index,
-        startBlock: reg.startBlock,
-        isFetched: reg->BlockItem.isFetched,
-      }),
-      onTransactionRegistrations: onTransactionRegistrations->Array.map((
-        reg
-      ): transactionRegistrationRecord => {index: reg.index}),
-      blockLag,
-      blockThrottle,
-      firstEventBlock,
-      clientFilterAddressThreshold,
-      isResumed,
-      shouldRollbackOnReorg,
-      maxReorgDepth,
-      hasContractRegister: onEventRegistrations->Array.some(registration =>
-        registration.contractRegister !== None
-      ),
-      contractStartBlocks: contracts->Array.filterMap(contract =>
-        contract.startBlock->Option.map(startBlock => {contractName: contract.name, startBlock})
-      ),
-      reorgThresholdReadyTolerance,
-      addressLengths,
-      addressContractIds: addressRows.contractIds,
-      addressRegistrationBlocks: addressRows.registrationBlocks,
-    },
-    addressBytes,
-  )
-}
 
 // --- A chain's sources. ---
 
@@ -225,30 +115,19 @@ let sourcesOfConfig = (
   ->makeAddonSources(config, chainBuffer, logger.output.native, logger.boundFieldsJson)
   ->Array.map(fromAddonSource)
 
-// The sources config.yaml names for a chain. Building them is where a missing
-// API token is reported.
-let makeSources = (
-  ~chainConfig: Config.chain,
-  // As storage resolved it, which config.yaml's may not say.
-  ~chainStartBlock: int,
-  ~addressStore: AddressStore.t,
-  ~chainBuffer: ChainBuffer.t,
-  ~logger: Logger.t,
-  ~maxAddressesPerRequest: int,
-): array<Source.t> => {
-  let fromChainConfig = (~hyperSync=?, ~rpcs=[]) =>
-    sourcesOfConfig(
-      {
-        chainId: chainConfig.id->ChainId.toInt,
-        ecosystem: chainConfig.ecosystem,
-        ?hyperSync,
-        rpcs,
-        maxAddressesPerRequest,
-        userAgent,
-      },
-      ~chainBuffer,
-      ~logger,
-    )
+// The addon sources config.yaml names for a chain, which Rust builds. None for
+// a chain whose sources JavaScript makes (`hostSourcesOf`).
+let sourcesConfigOf = (chainConfig: Config.chain, ~maxAddressesPerRequest: int): option<
+  sourcesConfig,
+> => {
+  let fromChainConfig = (~hyperSync=?, ~rpcs=[]) => Some({
+    chainId: chainConfig.id->ChainId.toInt,
+    ecosystem: chainConfig.ecosystem,
+    ?hyperSync,
+    rpcs,
+    maxAddressesPerRequest,
+    userAgent,
+  })
   switch chainConfig.sourceConfig {
   | Config.EvmSourceConfig({hypersync, rpcs}) =>
     fromChainConfig(
@@ -264,6 +143,23 @@ let makeSources = (
   | Config.FuelSourceConfig({hypersync})
   | Config.SvmSourceConfig({hypersync}) =>
     fromChainConfig(~hyperSync=hypersync)
+  | Config.SimulateSourceConfig(_)
+  | Config.CustomSources(_) =>
+    None
+  }
+}
+
+// The sources JavaScript makes for a chain: the test indexer's simulated one,
+// and the ready-made ones tests hand over.
+let hostSourcesOf = (
+  chainConfig: Config.chain,
+  // As storage resolved it, which config.yaml's may not say.
+  ~chainStartBlock: int,
+  // The chain's store, which Rust builds at the start, before a source is
+  // asked for anything.
+  ~addressStore: unit => AddressStore.t,
+): array<Source.t> =>
+  switch chainConfig.sourceConfig {
   | Config.SimulateSourceConfig({items, getBlock, endBlock, ?page}) => [
       SimulateSource.make(
         ~items,
@@ -275,19 +171,16 @@ let makeSources = (
         ~page,
       ),
     ]
-  // For tests: use ready-to-use sources directly
   | Config.CustomSources(sources) => sources
+  | Config.EvmSourceConfig(_)
+  | Config.FuelSourceConfig(_)
+  | Config.SvmSourceConfig(_) => []
   }
-}
 
-// --- A chain's source manager. ---
+// --- A chain's source timing. ---
 
 // A chain's sources run in Rust (`cli/src/fetching/source_manager.rs`): which
 // source each request goes to, retries and failover, and waits for new blocks.
-// The fetch loop calls it there directly; this binds what runs outside the loop:
-// a `latest` start block's height.
-
-type sourceManager
 
 // The wait a failing height poll earns: the first retry waits `initialMillis`,
 // the n-th `initialMillis * n * 2`, never past `maxMillis`.
@@ -323,16 +216,6 @@ type chainSource
 @send external chainSourceOfAddon: (Core.chainSourceCtor, Source.native) => chainSource = "ofAddon"
 @send external chainSourceOfJs: (Core.chainSourceCtor, JsSource.native) => chainSource = "ofJs"
 
-@send
-external makeSourceManagerNative: (
-  Core.sourceManagerCtor,
-  array<chainSource>,
-  Logger.native,
-  array<string>,
-  Clock.native,
-  nativeTiming,
-) => sourceManager = "make"
-
 let chainSourcesOf = (
   sources: array<Source.t>,
   ~clock: Clock.t,
@@ -360,88 +243,53 @@ let nativeTimingOf = (timing: timing): nativeTiming => {
   heightPollTimeout: ?timing.heightPollTimeout,
 }
 
-let makeSourceManager = (
-  ~sources: array<Source.t>,
-  ~logger: Logger.t,
-  ~timing: timing={},
-  ~resolveSelection=?,
-): sourceManager => {
-  let clock = timing.clock->Option.getOr(Clock.real)
-  Core.getAddon().sourceManager->makeSourceManagerNative(
-    sources->chainSourcesOf(~clock, ~resolveSelection?),
-    logger.output.native,
-    logger.boundFieldsJson,
-    clock.native(),
-    timing->nativeTimingOf,
-  )
+// --- What a chain starts from. ---
+
+type startChain = {
+  progress: chainProgress,
+  addressRows: AddressRows.seedRows,
+  handlers: ChainBuffer.handlers,
+  onEventRegistrations: array<eventRegistrationRecord>,
+  onBlockRegistrations: array<blockRegistrationRecord>,
+  onTransactionRegistrations: array<transactionRegistrationRecord>,
+  sources?: sourcesConfig,
+  boundFieldsJson: array<string>,
 }
 
-// --- A chain's Rust parts. ---
-
-// What the runtime runs a chain on, each a Rust object JavaScript holds a
-// handle to.
-type chainHandles = {
-  // The chain-wide address index. The same handle this chain's source clients
-  // hold.
-  addressStore: AddressStore.t,
-  // The chain's fetched rows, kept from a response's merge until the runtime
-  // removes them.
-  chainBuffer: ChainBuffer.t,
-  sourceManager: sourceManager,
-}
-
-let makeChain = (
+let startChainOf = (
+  progress: chainProgress,
+  ~addressRows: AddressRows.seedRows,
   ~chainConfig: Config.chain,
-  ~config: Config.t,
-  // The mapping storage holds: the ids stored rows carry, not the ids this
-  // config derives.
-  ~contractMapping: ContractMapping.t,
   ~onEventRegistrations: array<Internal.onEventRegistration>,
   ~onBlockRegistrations: array<Internal.onBlockRegistration>,
   ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
-  // As storage resolved it, which config.yaml's may not say.
-  ~chainStartBlock: int,
+  ~maxAddressesPerRequest,
   ~logger: Logger.t,
-  ~sourceTiming=?,
-): chainHandles => {
-  // Before the buffer and the sources: the runtime registers this chain's
-  // addresses into it, and every source client holds the same handle.
-  let addressStore = AddressStore.make(
-    ~ecosystem=config.ecosystem.name,
-    ~contracts=AddressStore.contractsOf(~onEventRegistrations, ~contractMapping),
-  )
-  // Before the sources, which take their compiled registrations from it.
-  let chainBuffer = ChainBuffer.makeForChain(
-    ~ecosystem=config.ecosystem.name,
+): startChain => {
+  progress,
+  addressRows,
+  handlers: ChainBuffer.handlersOf(
+    ~ecosystem=chainConfig.ecosystem,
     ~onEventRegistrations,
     ~onBlockRegistrations,
     ~onTransactionRegistrations,
-    ~chainStartBlock,
-    ~shouldChecksum=!config.lowercaseAddresses,
-    ~addressStore,
-  )
-  let sources = makeSources(
-    ~chainConfig,
-    ~chainStartBlock,
-    ~addressStore,
-    ~chainBuffer,
-    ~logger,
-    ~maxAddressesPerRequest=config.maxAddrInPartition,
-  )
-  {
-    addressStore,
-    chainBuffer,
-    sourceManager: makeSourceManager(
-      ~sources,
-      ~logger,
-      ~timing=?sourceTiming,
-      ~resolveSelection=JsSource.resolveSelectionOf(
-        ~onEventRegistrations,
-        ~onBlockRegistrations,
-        ~onTransactionRegistrations,
-      ),
-    ),
-  }
+  ),
+  onEventRegistrations: onEventRegistrations->Array.map((reg): eventRegistrationRecord => {
+    index: reg.index,
+    contractName: reg.eventConfig.contractName,
+    dependsOnAddresses: reg.dependsOnAddresses,
+    startBlock: reg.startBlock,
+  }),
+  onBlockRegistrations: onBlockRegistrations->Array.map((reg): blockRegistrationRecord => {
+    index: reg.index,
+    startBlock: reg.startBlock,
+    isFetched: reg->BlockItem.isFetched,
+  }),
+  onTransactionRegistrations: onTransactionRegistrations->Array.map((
+    reg
+  ): transactionRegistrationRecord => {index: reg.index}),
+  sources: ?(chainConfig->sourcesConfigOf(~maxAddressesPerRequest)),
+  boundFieldsJson: logger.boundFieldsJson,
 }
 
 // --- What the runtime asks. ---
@@ -530,40 +378,61 @@ type answer =
 
 // --- The class. ---
 
+type startConfig = {
+  targetBufferSize: float,
+  batchSize: int,
+  exitAfterFirstEventBlock: bool,
+  // Set on a process driving part of a split run.
+  holdRealtime: bool,
+  keepProcessAlive: bool,
+  sharesCheckpointsAcrossChains: bool,
+  shouldRollbackOnReorg: bool,
+  maxAddrInPartition: int,
+  clientFilterAddressThreshold: int,
+  // How close to the head the frontier counts as ready to enter the reorg
+  // threshold.
+  reorgThresholdReadyTolerance: int,
+  committedFrontier: array<chainCheckpoint>,
+  // Every chain's, ascending by id.
+  reorgCheckpoints: array<StorageClient.reorgCheckpoint>,
+  sourceTiming: nativeTiming,
+}
+
 @send
-external makeNative: (
-  Core.runtimeCtor,
-  config,
-  array<chain>,
-  array<ChainBuffer.t>,
-  array<AddressStore.t>,
-  array<sourceManager>,
+external startNative: (
+  t,
+  startConfig,
+  array<startChain>,
+  array<chainSource>,
+  array<ChainId.t>,
   Logger.native,
   Clock.native,
   request => unit,
-) => t = "make"
+) => unit = "start"
 
-let make = (
+// Builds every chain and starts fetching and processing. `hostSources` are
+// the sources JavaScript made, each with its chain's id.
+let start = (
+  indexer: t,
   ~config,
-  ~chains: array<(chain, chainHandles)>,
+  ~chains,
+  ~hostSources: array<(ChainId.t, chainSource)>,
   ~logger: Logger.t,
   ~clock: Clock.t,
   ~dispatch,
-) => {
-  let handles = chains->Array.map(((_, handles)) => handles)
-  Core.getAddon().runtime->makeNative(
+) =>
+  indexer->startNative(
     config,
-    chains->Array.map(((chain, _)) => chain),
-    handles->Array.map(handles => handles.chainBuffer),
-    handles->Array.map(handles => handles.addressStore),
-    handles->Array.map(handles => handles.sourceManager),
+    chains,
+    hostSources->Array.map(((_, source)) => source),
+    hostSources->Array.map(((chainId, _)) => chainId),
     logger.output.native,
     clock.native(),
     dispatch,
   )
-}
 
-@send external start: t => unit = "start"
+// The chain's address store, shared with its fetch loop and sources.
+@send external addressStore: (t, ChainId.t) => AddressStore.t = "addressStore"
 @send external answer: (t, int, answer) => unit = "answer"
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"

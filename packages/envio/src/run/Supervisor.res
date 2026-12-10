@@ -378,7 +378,7 @@ let releaseIfAtHead = group =>
   }
 
 // The run's chains as a worker reports them before it has fetched anything:
-// where `HostState.makeChainFromDbState` resumes them. A display draws these for a
+// where `HostState.makeFromDbState` resumes them. A display draws these for a
 // worker it hasn't heard from yet, and its first sight of a chain is what it
 // measures the sync pace from, so a resumed chain drawn from its start block
 // would pass the earlier runs' progress off as this one's.

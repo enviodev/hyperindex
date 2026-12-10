@@ -1,9 +1,5 @@
-//! How a chain's fetching crosses napi into `Runtime.make`: one record of what
-//! the chain is made from, with the registrations as the plain records fetch
-//! state reads.
-
-use napi::bindgen_prelude::Buffer;
-use napi_derive::napi;
+//! What a chain's fetching starts from, as `indexer.start` reads it off the
+//! config and the chain's stored progress.
 
 use super::chain::{resumed_chain_density, ChainFetchConfig, ProcessingFacts};
 use super::fetch_state::{
@@ -15,48 +11,40 @@ use crate::chain_buffer::schedule::block_handler_start;
 use crate::chain_buffer::Ecosystem;
 use crate::js_number::chain_id_from_js;
 
-/// What a chain's fetching is made from: what `HostState.makeChainFromDbState`
-/// read of the config and storage.
-#[napi(object, object_to_js = false)]
-pub struct ChainFetchParams {
+pub(crate) struct ChainFetchParams {
     /// Any safe integer: config.yaml accepts chain ids past 32 bits.
-    pub chain_id: i64,
-    pub start_block: i64,
-    pub end_block: Option<i64>,
-    pub on_event_registrations: Vec<EventRegistration>,
-    pub max_addr_in_partition: i64,
-    pub known_height: i64,
+    pub(crate) chain_id: i64,
+    pub(crate) start_block: i64,
+    pub(crate) end_block: Option<i64>,
+    pub(crate) on_event_registrations: Vec<EventRegistration>,
+    pub(crate) max_addr_in_partition: i64,
+    pub(crate) known_height: i64,
     /// The last block processing committed, as storage keeps it: -1 for a
     /// chain that has processed nothing.
-    pub stored_progress_block_number: i64,
-    pub on_block_registrations: Vec<BlockRegistration>,
-    pub on_transaction_registrations: Vec<TransactionRegistration>,
+    pub(crate) stored_progress_block_number: i64,
+    pub(crate) on_block_registrations: Vec<BlockRegistration>,
+    pub(crate) on_transaction_registrations: Vec<TransactionRegistration>,
     /// The configured lag, which entering the reorg threshold leaves in place.
-    pub block_lag: i64,
-    pub block_throttle: i64,
-    pub first_event_block: Option<i64>,
+    pub(crate) block_lag: i64,
+    pub(crate) block_throttle: i64,
+    pub(crate) first_event_block: Option<i64>,
     /// The configured address count past which a contract's addresses are
     /// filtered client-side.
-    pub client_filter_address_threshold: i64,
-    pub is_resumed: bool,
-    pub should_rollback_on_reorg: bool,
+    pub(crate) client_filter_address_threshold: i64,
+    pub(crate) should_rollback_on_reorg: bool,
     /// The resumed depth, not the config one.
-    pub max_reorg_depth: i64,
-    pub has_contract_register: bool,
+    pub(crate) max_reorg_depth: i64,
+    pub(crate) has_contract_register: bool,
     /// The start blocks config.yaml gives the chain's contracts.
-    pub contract_start_blocks: Vec<ContractStartBlock>,
+    pub(crate) contract_start_blocks: Vec<ContractStartBlock>,
     /// How close to the head the frontier counts as ready to enter the reorg
     /// threshold.
-    pub reorg_threshold_ready_tolerance: i64,
-    pub address_lengths: Vec<u32>,
-    pub address_contract_ids: Vec<u32>,
-    pub address_registration_blocks: Vec<i64>,
+    pub(crate) reorg_threshold_ready_tolerance: i64,
 }
 
-#[napi(object, object_to_js = false)]
-pub struct ContractStartBlock {
-    pub contract_name: String,
-    pub start_block: i64,
+pub(crate) struct ContractStartBlock {
+    pub(crate) contract_name: String,
+    pub(crate) start_block: i64,
 }
 
 /// Against the chain's start block as storage resolved it: config.yaml's may
@@ -124,7 +112,7 @@ pub(crate) fn make_chain_parts(
     is_in_reorg_threshold: bool,
     num_events_processed: f64,
     address_store: &AddressStore,
-    addresses: &Buffer,
+    address_rows: SeedRows<'_>,
     on_notice: &mut dyn FnMut(Notice),
 ) -> napi::Result<(ChainFetchConfig, ProcessingFacts, FetchState)> {
     let chain_id = chain_id_from_js(params.chain_id)?;
@@ -143,15 +131,11 @@ pub(crate) fn make_chain_parts(
         block_throttle,
         first_event_block,
         client_filter_address_threshold,
-        is_resumed,
         should_rollback_on_reorg,
         max_reorg_depth,
         has_contract_register,
         contract_start_blocks,
         reorg_threshold_ready_tolerance,
-        address_lengths,
-        address_contract_ids,
-        address_registration_blocks,
     } = params;
     check_contract_start_blocks(&contract_start_blocks, start_block)?;
     let progress_block_number = progress_block_number(stored_progress_block_number, start_block);
@@ -196,13 +180,7 @@ pub(crate) fn make_chain_parts(
             address_store.ecosystem(),
             client_filter_address_threshold,
         ),
-        is_resumed,
-    };
-    let address_rows = SeedRows {
-        addresses,
-        lengths: &address_lengths,
-        contract_ids: &address_contract_ids,
-        registration_blocks: &address_registration_blocks,
+        is_resumed: true,
     };
     let fetch_state = FetchState::make(params, address_store, address_rows, on_notice)
         .map_err(napi::Error::from_reason)?;

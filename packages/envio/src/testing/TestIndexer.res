@@ -935,6 +935,10 @@ let createTestIndexer = (): t<'processConfig> => {
                 ~config=runConfig,
                 ~logger,
                 ~storage,
+                ~indexer=StorageClient.inMemory(
+                  ~configJson=runConfig.publicJson->JSON.stringify,
+                  ~logger,
+                ),
                 ~initialState,
                 ~registrationsByChainId,
                 ~exitAfterFirstEventBlock,

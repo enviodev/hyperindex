@@ -181,7 +181,8 @@ let stageChainMeta = (state: HostState.t, chains: array<Runtime.chainMeta>) => {
 // Starts the runtime, answering what it asks from then on.
 let start = (state: HostState.t) => {
   let runtime = state->HostState.runtime
-  let handlerRuntime = HandlerRuntime.make(state, ~isRealtime=runtime->Runtime.isRealtime)
+  // Whether the run resumes in realtime is known once the runtime starts.
+  let handlerRuntime = HandlerRuntime.make(state, ~isRealtime=false)
   // Between a rollback's prepare and its commit, which the runtime asks for in
   // turn.
   let rollbackFloors = ref(None)
@@ -259,12 +260,14 @@ let start = (state: HostState.t) => {
     }
   )
 
+  state->HostState.startRuntime
+  let isRealtime = runtime->Runtime.isRealtime
+  handlerRuntime->HandlerRuntime.refreshChains(~isRealtime)
+
   // Resuming already ready means the FinalizingIndexes phase is behind us and
   // won't run again, so this is the only pass that can restore an index the
   // database lost while the indexer was down.
-  if runtime->Runtime.isRealtime {
+  if isRealtime {
     state->FinalizeBackfill.repairSchemaIndexes->Promise.ignore
   }
-
-  runtime->Runtime.start
 }

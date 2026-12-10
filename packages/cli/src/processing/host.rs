@@ -14,9 +14,21 @@ use super::checkpoints::Frontier;
 use crate::address_store::AddressRegistration;
 use crate::chain_buffer::deliver::BuiltItems;
 use crate::clock::Clock;
+use crate::indexer::storage::RegisteredAddresses;
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js};
 use crate::js_thread::{JsCallback, JsThread};
-use crate::storage::RegisteredAddresses;
+
+/// What the loops are doing now, for a caller waiting on them to settle.
+#[napi(object, object_from_js = false)]
+pub struct RuntimeActivity {
+    /// A batch is being built or run, or the phase it led to is being
+    /// finalized or exited.
+    pub is_processing: bool,
+    pub is_registering_contracts: bool,
+    /// Caught up, owing the indexes and `ready_at` the next pass commits.
+    pub should_finalize_indexes: bool,
+    pub processed_batches_count: f64,
+}
 
 /// Where a batch or a rollback leaves a chain, as storage writes it.
 #[napi(object, object_from_js = false)]

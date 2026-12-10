@@ -656,7 +656,7 @@ fn describe(error: ClientError, other: impl FnOnce(String) -> SourceFailure) -> 
     }
 }
 
-fn make_chain_sources(
+pub(crate) fn make_chain_sources(
     config: ChainSourcesConfig,
     buffer: &ChainBuffer,
     logger: &Logger,

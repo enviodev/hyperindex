@@ -45,6 +45,8 @@ pub(crate) struct Chain {
     pub start_block: StartBlock,
     pub end_block: Option<i64>,
     pub max_reorg_depth: i64,
+    pub block_lag: i64,
+    pub block_throttle: i64,
     pub contracts: Vec<Contract>,
 }
 
@@ -109,6 +111,10 @@ struct ChainJson {
     end_block: Option<i64>,
     max_reorg_depth: Option<i64>,
     #[serde(default)]
+    block_lag: i64,
+    #[serde(default)]
+    block_throttle: i64,
+    #[serde(default)]
     contracts: BTreeMap<String, ChainContractJson>,
 }
 
@@ -164,6 +170,8 @@ impl StartupConfig {
                 max_reorg_depth: chain
                     .max_reorg_depth
                     .unwrap_or_else(|| default_max_reorg_depth(ecosystem)),
+                block_lag: chain.block_lag,
+                block_throttle: chain.block_throttle,
                 contracts: declared
                     .iter()
                     // An SVM program the config left off a chain has nothing
@@ -261,6 +269,8 @@ mod tests {
                         "startBlock": "latest",
                         "endBlock": 500,
                         "maxReorgDepth": 50,
+                        "blockLag": 3,
+                        "blockThrottle": 7,
                         "contracts": {"Token": {"addresses": ["0xAb"], "startBlock": 20}}
                     }
                 ]
@@ -287,6 +297,8 @@ mod tests {
                     start_block: StartBlock::Latest,
                     end_block: Some(500),
                     max_reorg_depth: 50,
+                    block_lag: 3,
+                    block_throttle: 7,
                     contracts: vec![
                         Contract {
                             name: "Pool".to_string(),

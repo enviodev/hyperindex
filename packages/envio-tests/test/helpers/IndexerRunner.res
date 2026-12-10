@@ -413,6 +413,7 @@ let run = async (
       ~config,
       ~logger,
       ~storage,
+      ~indexer=client,
       ~registrationsByChainId,
       ~sourceTiming?,
       ~targetBufferSize?,
@@ -732,9 +733,10 @@ let run = async (
       waitUntilIdle,
       isRegisteringContracts: () => activity().isRegisteringContracts,
       isIndexedAt: (~chainId, address, ~contractName, ~blockNumber) =>
-        (
-          state->HostState.getChain(~chainId=chainId->ChainId.fromInt)
-        ).handles.addressStore->AddressStore.isIndexedAt(address, contractName, blockNumber),
+        state
+        ->HostState.runtime
+        ->Runtime.addressStore(chainId->ChainId.fromInt)
+        ->AddressStore.isIndexedAt(address, contractName, blockNumber),
       isResolvingReorg: () => state->HostState.runtime->Runtime.isResolvingReorg,
       isWaitingOnStorage,
       advanceTime: millis =>

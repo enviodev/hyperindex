@@ -11,30 +11,31 @@ use napi::Env;
 use napi_derive::napi;
 use serde_json::json;
 
-use super::batch::{Batch, EffectCacheWrite, RollbackWrite};
-use super::changes::{self, ChangeSet};
-use super::effect_cache::{CacheEvent, Scope, StoredCache};
-use super::rows::ResultSet;
-use super::schema::{effect_cache_fields, raw_event_fields, Encoding, Field, Schema};
-use super::types::{
-    Addresses, Bounds, ChainMeta, Checkpoints, DiffCheckpoint, Frontier, Progress, ResumedChain,
-};
-use super::{Store, WriteError};
+use super::Indexer;
 use crate::config_parsing::system_config::ChainIdMode;
 use crate::entity_filter::Condition;
 use crate::indexer_env::HasuraEnv;
 use crate::js_number::{checkpoint_id_from_js, count_to_js, exact_integer};
-use crate::logger::{BoundLogger, Level, Logger};
+use crate::logger::{BoundLogger, Level};
+use crate::storage::batch::{Batch, EffectCacheWrite, RollbackWrite};
+use crate::storage::changes::{self, ChangeSet};
 use crate::storage::clickhouse;
 use crate::storage::clickhouse::client::{Connection, Tuning};
 use crate::storage::columnar::js::StagedLayout;
 use crate::storage::columnar::{self, Arena, ColumnKind};
+use crate::storage::effect_cache::{CacheEvent, Scope, StoredCache};
 use crate::storage::postgres;
 use crate::storage::postgres::client::{self, PgConnectionOptions, SslSetting};
 use crate::storage::postgres::error::{message_of, to_napi};
 use crate::storage::postgres::hasura::Hasura;
 use crate::storage::postgres::indexes::IndexEvent;
 use crate::storage::postgres::param::Param;
+use crate::storage::rows::ResultSet;
+use crate::storage::schema::{effect_cache_fields, raw_event_fields, Encoding, Field, Schema};
+use crate::storage::types::{
+    Addresses, Bounds, ChainMeta, Checkpoints, DiffCheckpoint, Frontier, Progress, ResumedChain,
+};
+use crate::storage::{Failure, Store, WriteError};
 
 #[napi(object)]
 pub struct PostgresOptions {
@@ -365,21 +366,11 @@ pub struct FrontierRead {
     pub checkpoint_ids: Vec<BigInt>,
 }
 
-impl JsStorage {
-    /// The storage behind this handle, for the indexer's start.
-    pub(crate) fn service(&self) -> Arc<super::Storage> {
-        self.inner.clone()
-    }
-
-    pub(crate) fn logger(&self) -> BoundLogger {
-        self.logger.clone()
-    }
-}
-
-#[napi(js_name = "Storage")]
-pub struct JsStorage {
-    inner: Arc<super::Storage>,
-    logger: BoundLogger,
+/// The stores an indexer writes to, and what JavaScript holds of them between
+/// calls.
+pub(crate) struct StorageHandle {
+    pub(crate) inner: Arc<crate::storage::Storage>,
+    pub(crate) logger: BoundLogger,
     /// Result sets handed out but not yet read and released. An entry lives
     /// only between the call that returned it and `releaseResult`.
     results: Mutex<HashMap<u32, Arena>>,
@@ -388,22 +379,17 @@ pub struct JsStorage {
     next_handle: AtomicU32,
 }
 
-#[napi]
-impl JsStorage {
-    /// The storage of the entities `configJson` — the config the CLI wrote —
+impl StorageHandle {
+    /// The storage of the entities `config_json` (the config the CLI wrote)
     /// declares, or of none. Logs what Postgres's indexes are doing and what
-    /// ClickHouse retried through `logger`, with `boundFieldsJson` as the
-    /// JavaScript logger binds them.
-    #[napi(factory)]
-    pub fn create(
+    /// ClickHouse retried through `logger`.
+    pub(crate) fn connect(
         options: StorageOptions,
-        config_json: Option<String>,
-        logger: &Logger,
-        bound_fields_json: Vec<String>,
+        config_json: Option<&str>,
+        logger: BoundLogger,
     ) -> napi::Result<Self> {
-        let logger = logger.bind(bound_fields_json);
         let schema = Arc::new(match config_json {
-            Some(json) => Schema::from_config_json(&json).map_err(to_napi)?,
+            Some(json) => Schema::from_config_json(json).map_err(to_napi)?,
             None => Schema::empty(ChainIdMode::Int32),
         });
         let pg = options.postgres;
@@ -476,7 +462,7 @@ impl JsStorage {
             .transpose()?;
         Ok(Self {
             logger,
-            inner: Arc::new(super::Storage {
+            inner: Arc::new(crate::storage::Storage {
                 schema,
                 postgres,
                 clickhouse,
@@ -487,19 +473,25 @@ impl JsStorage {
             next_handle: AtomicU32::new(0),
         })
     }
+}
 
+/// The storage calls. An indexer whose entities JavaScript keeps in memory
+/// has no stores, and refuses them.
+#[napi]
+impl Indexer {
     /// How every batch JavaScript stages is laid out.
     #[napi]
-    pub fn layouts(&self) -> Layouts {
-        Layouts {
-            entities: self
+    pub fn layouts(&self) -> napi::Result<Layouts> {
+        let storage = self.storage()?;
+        Ok(Layouts {
+            entities: storage
                 .inner
                 .schema
                 .entities
                 .iter()
                 .map(|entity| EntityLayout {
                     name: entity.name.clone(),
-                    home: self.inner.home(entity).ok(),
+                    home: storage.inner.home(entity).ok(),
                     fields: entity.fields.iter().map(StagedField::from).collect(),
                 })
                 .collect(),
@@ -508,11 +500,11 @@ impl JsStorage {
                 .iter()
                 .map(StagedField::from)
                 .collect(),
-        }
+        })
     }
 
     /// Lays out an entity's change set and lends JavaScript the memory to fill
-    /// it in. Nothing may await between here and `commitStage` — see the phase
+    /// it in. Nothing may await between here and `commitStage`: see the phase
     /// rules in `columnar`.
     #[napi]
     pub fn begin_changes<'env>(
@@ -521,8 +513,9 @@ impl JsStorage {
         entity: u32,
         rows: u32,
     ) -> napi::Result<Object<'env>> {
-        let (names, kinds) = changes::layout(self.inner.schema.entity(entity).map_err(to_napi)?);
-        self.begin(env, rows, &kinds, names, StagedLayout::Changes(entity))
+        let storage = self.storage()?;
+        let (names, kinds) = changes::layout(storage.inner.schema.entity(entity).map_err(to_napi)?);
+        storage.begin(env, rows, &kinds, names, StagedLayout::Changes(entity))
     }
 
     #[napi]
@@ -540,7 +533,7 @@ impl JsStorage {
             .iter()
             .map(|field| (field.name.clone(), field.encoding().kind()))
             .unzip();
-        self.begin(env, rows, &kinds, names, layout)
+        self.storage()?.begin(env, rows, &kinds, names, layout)
     }
 
     #[napi]
@@ -552,12 +545,14 @@ impl JsStorage {
         needed: u32,
         stale: ArrayBuffer,
     ) -> napi::Result<ArrayBuffer<'env>> {
-        self.staged.grow(env, handle, column, needed, stale)
+        self.storage()?
+            .staged
+            .grow(env, handle, column, needed, stale)
     }
 
     #[napi]
     pub fn commit_stage(&self, handle: u32, buffers: Vec<ArrayBuffer>) -> napi::Result<()> {
-        self.staged.commit(handle, buffers)
+        self.storage()?.staged.commit(handle, buffers)
     }
 
     /// Gives up on a batch. Whatever sent the caller here is the error worth
@@ -565,15 +560,19 @@ impl JsStorage {
     /// reported over the top of it.
     #[napi]
     pub fn abort_stage(&self, handle: u32, buffers: Vec<ArrayBuffer>) {
-        let _ = self.staged.abort(handle, buffers);
+        if let Ok(storage) = self.storage() {
+            let _ = storage.staged.abort(handle, buffers);
+        }
     }
 
     /// Frees batches staged for a write the addon never took: one whose next
     /// table failed to stage, or one `writeBatch` refused before reading.
     #[napi]
     pub fn discard_staged(&self, handles: Vec<u32>) {
-        for handle in handles {
-            let _ = self.staged.take_sealed(handle);
+        if let Ok(storage) = self.storage() {
+            for handle in handles {
+                let _ = storage.staged.take_sealed(handle);
+            }
         }
     }
 
@@ -586,40 +585,47 @@ impl JsStorage {
         sql: String,
         params: Vec<Option<String>>,
     ) -> napi::Result<QueryResult> {
+        let storage = self.storage()?;
         let params = params
             .into_iter()
             .map(|param| param.map_or(Param::Null, Param::Text))
             .collect::<Vec<_>>();
-        let (rows, columns) = self
+        let (rows, columns) = storage
             .inner
             .postgres
             .client
             .query(&sql, &params)
             .await
             .map_err(to_napi)?;
-        Ok(self.hold(postgres::rows::into_result(&rows, &columns).map_err(to_napi)?))
+        Ok(storage.hold(postgres::rows::into_result(&rows, &columns).map_err(to_napi)?))
     }
 
     /// Every committed history row of an entity ClickHouse keeps, for tests to
     /// read back.
     #[napi]
     pub async fn history_for_tests(&self, entity: u32) -> napi::Result<QueryResult> {
-        let entity = self.entity(entity)?;
-        let result = self
+        let storage = self.storage()?;
+        let entity = storage.entity(entity)?;
+        let result = storage
             .inner
             .clickhouse_history(&entity)
             .await
             .map_err(to_napi)?;
-        Ok(self.hold(result))
+        Ok(storage.hold(result))
     }
 
     /// Every current row of an entity's ClickHouse copy, wherever it is read
     /// from, for tests to hold it to Postgres's.
     #[napi]
     pub async fn clickhouse_rows_for_tests(&self, entity: u32) -> napi::Result<QueryResult> {
-        let entity = self.entity(entity)?;
-        let result = self.inner.clickhouse_rows(&entity).await.map_err(to_napi)?;
-        Ok(self.hold(result))
+        let storage = self.storage()?;
+        let entity = storage.entity(entity)?;
+        let result = storage
+            .inner
+            .clickhouse_rows(&entity)
+            .await
+            .map_err(to_napi)?;
+        Ok(storage.hold(result))
     }
 
     #[napi]
@@ -628,13 +634,14 @@ impl JsStorage {
         entity: u32,
         conditions: Vec<Condition>,
     ) -> napi::Result<QueryResult> {
-        let entity = self.entity(entity)?;
-        let result = self
+        let storage = self.storage()?;
+        let entity = storage.entity(entity)?;
+        let result = storage
             .inner
             .load_where(&entity, conditions)
             .await
             .map_err(to_napi)?;
-        Ok(self.hold(result))
+        Ok(storage.hold(result))
     }
 
     #[napi]
@@ -643,12 +650,13 @@ impl JsStorage {
         table: String,
         conditions: Vec<Condition>,
     ) -> napi::Result<QueryResult> {
-        let result = self
+        let storage = self.storage()?;
+        let result = storage
             .inner
             .load_effect_cache(&table, conditions)
             .await
             .map_err(to_napi)?;
-        Ok(self.hold(result))
+        Ok(storage.hold(result))
     }
 
     /// The buffers a result's columns live in. They stay valid until
@@ -660,7 +668,7 @@ impl JsStorage {
         env: &'env Env,
         handle: u32,
     ) -> napi::Result<Vec<ArrayBuffer<'env>>> {
-        let mut results = self.results.lock().unwrap();
+        let mut results = self.storage()?.results.lock().unwrap();
         let arena = results
             .get_mut(&handle)
             .ok_or_else(|| napi::Error::from_reason(format!("Unknown result {handle}")))?;
@@ -676,7 +684,7 @@ impl JsStorage {
     /// abandoned rather than freed.
     #[napi]
     pub fn release_result(&self, handle: u32, buffers: Vec<ArrayBuffer>) -> napi::Result<()> {
-        let mut results = self.results.lock().unwrap();
+        let mut results = self.storage()?.results.lock().unwrap();
         let Some(arena) = results.get_mut(&handle) else {
             return Ok(());
         };
@@ -694,7 +702,12 @@ impl JsStorage {
 
     #[napi]
     pub async fn read_frontier(&self) -> napi::Result<FrontierRead> {
-        let frontier = self.inner.read_frontier().await.map_err(to_napi)?;
+        let frontier = self
+            .storage()?
+            .inner
+            .read_frontier()
+            .await
+            .map_err(to_napi)?;
         Ok(FrontierRead {
             chain_ids: frontier.keys().copied().collect(),
             checkpoint_ids: frontier.values().map(|&id| BigInt::from(id)).collect(),
@@ -703,25 +716,34 @@ impl JsStorage {
 
     #[napi]
     pub async fn set_chain_meta(&self, chains: Vec<ChainMeta>) -> napi::Result<()> {
-        self.inner.set_chain_meta(&chains).await.map_err(to_napi)
+        self.storage()?
+            .inner
+            .set_chain_meta(&chains)
+            .await
+            .map_err(to_napi)
     }
 
     /// Builds every index the schema promises for the chains, then stamps
     /// them ready at `readyAt`, in unix milliseconds.
     #[napi]
     pub async fn finalize_backfill(&self, chain_ids: Vec<i64>, ready_at: f64) -> napi::Result<()> {
-        self.inner
+        self.storage()?
+            .inner
             .finalize_backfill(&chain_ids, ready_at)
             .await
             .map_err(to_napi)
     }
 
-    /// Restores whatever the schema promises and Postgres no longer has. Never
-    /// rejects: a failed build is reported, and its queries run unindexed
-    /// until the next restart.
+    /// Restores whatever the schema promises and Postgres no longer has.
+    /// Rejects only without stores: a failed build is reported, and its
+    /// queries run unindexed until the next restart.
     #[napi]
-    pub async fn ensure_schema_indexes(&self, chain_ids: Vec<i64>) {
-        self.inner.ensure_schema_indexes(&chain_ids).await
+    pub async fn ensure_schema_indexes(&self, chain_ids: Vec<i64>) -> napi::Result<()> {
+        self.storage()?
+            .inner
+            .ensure_schema_indexes(&chain_ids)
+            .await;
+        Ok(())
     }
 
     /// The single-column indexes a getWhere on `columns` wants. Null when the
@@ -737,8 +759,12 @@ impl JsStorage {
         chain_id: Option<i64>,
         columns: Vec<String>,
     ) -> napi::Result<Option<PromiseRaw<'env, ()>>> {
-        let entity = self.entity(entity)?;
-        match self.inner.ensure_query_indexes(&entity, chain_id, columns) {
+        let storage = self.storage()?;
+        let entity = storage.entity(entity)?;
+        match storage
+            .inner
+            .ensure_query_indexes(&entity, chain_id, columns)
+        {
             None => Ok(None),
             Some(building) => env
                 .spawn_future(async move {
@@ -751,15 +777,22 @@ impl JsStorage {
 
     #[napi]
     pub async fn prune_checkpoints(&self, bounds: FrontierInput) -> napi::Result<()> {
-        let bounds = self.bounds(bounds)?;
-        self.inner.prune_checkpoints(&bounds).await.map_err(to_napi)
+        let storage = self.storage()?;
+        let bounds = storage.bounds(bounds)?;
+        storage
+            .inner
+            .prune_checkpoints(&bounds)
+            .await
+            .map_err(to_napi)
     }
 
     #[napi]
     pub async fn prune_history(&self, entity: u32, bounds: FrontierInput) -> napi::Result<()> {
-        let entity = self.entity(entity)?;
-        let bounds = self.bounds(bounds)?;
-        self.inner
+        let storage = self.storage()?;
+        let entity = storage.entity(entity)?;
+        let bounds = storage.bounds(bounds)?;
+        storage
+            .inner
             .prune_history(&entity, &bounds)
             .await
             .map_err(to_napi)
@@ -772,6 +805,7 @@ impl JsStorage {
         block_number: i32,
     ) -> napi::Result<Option<BigInt>> {
         Ok(self
+            .storage()?
             .inner
             .rollback_target_checkpoint(chain_id, block_number)
             .await
@@ -784,8 +818,9 @@ impl JsStorage {
         &self,
         bounds: FrontierInput,
     ) -> napi::Result<Vec<ProgressDiffOutput>> {
-        let bounds = self.bounds(bounds)?;
-        Ok(self
+        let storage = self.storage()?;
+        let bounds = storage.bounds(bounds)?;
+        Ok(storage
             .inner
             .rollback_progress_diff(&bounds)
             .await
@@ -805,30 +840,33 @@ impl JsStorage {
         entity: u32,
         bounds: FrontierInput,
     ) -> napi::Result<RollbackDataOutput> {
-        let entity = self.entity(entity)?;
-        let bounds = self.bounds(bounds)?;
-        let (removed, restored) = self
+        let storage = self.storage()?;
+        let entity = storage.entity(entity)?;
+        let bounds = storage.bounds(bounds)?;
+        let (removed, restored) = storage
             .inner
             .rollback_data(&entity, &bounds)
             .await
             .map_err(to_napi)?;
         Ok(RollbackDataOutput {
-            removed: self.hold(removed),
-            restored: self.hold(restored),
+            removed: storage.hold(removed),
+            restored: storage.hold(restored),
         })
     }
 
-    /// Never rejects: a dump that doesn't finish is logged.
+    /// Rejects only without stores: a dump that doesn't finish is logged.
     #[napi]
-    pub async fn dump_effect_cache(&self, cache_dir: String) {
+    pub async fn dump_effect_cache(&self, cache_dir: String) -> napi::Result<()> {
+        let storage = self.storage()?;
         let cache_dir = PathBuf::from(cache_dir);
-        let report = |event: CacheEvent| event.log(&self.logger, &cache_dir);
-        self.inner.dump_effect_cache(&cache_dir, &report).await
+        let report = |event: CacheEvent| event.log(&storage.logger, &cache_dir);
+        storage.inner.dump_effect_cache(&cache_dir, &report).await;
+        Ok(())
     }
 
     #[napi]
     pub async fn reset(&self) -> napi::Result<()> {
-        self.inner.reset().await.map_err(to_napi)
+        self.storage()?.inner.reset().await.map_err(to_napi)
     }
 
     /// Writes a batch to every store, answering how long each one took. A
@@ -837,11 +875,11 @@ impl JsStorage {
     /// as `unwritten` or `uncertain` instead.
     #[napi]
     pub async fn write_batch(&self, batch: BatchInput) -> napi::Result<WriteOutcome> {
-        let batch = self.to_batch(batch)?;
-        let describe = |failure: &super::Failure| {
-            format!("{}: {}", failure.context, message_of(&failure.error))
-        };
-        match self.inner.write_batch(batch).await {
+        let storage = self.storage()?;
+        let batch = storage.to_batch(batch)?;
+        let describe =
+            |failure: &Failure| format!("{}: {}", failure.context, message_of(&failure.error));
+        match storage.inner.write_batch(batch).await {
             Ok(timings) => Ok(WriteOutcome {
                 timings: timings
                     .into_iter()
@@ -871,11 +909,13 @@ impl JsStorage {
 
     #[napi]
     pub async fn close(&self) {
-        self.inner.close();
+        if let Ok(storage) = self.storage() {
+            storage.inner.close();
+        }
     }
 }
 
-impl JsStorage {
+impl StorageHandle {
     fn begin<'env>(
         &self,
         env: &'env Env,
@@ -888,7 +928,7 @@ impl JsStorage {
         self.staged.begin(env, handle, rows, kinds, names, layout)
     }
 
-    fn entity(&self, index: u32) -> napi::Result<Arc<super::schema::Entity>> {
+    fn entity(&self, index: u32) -> napi::Result<Arc<crate::storage::schema::Entity>> {
         self.inner.schema.entity(index).cloned().map_err(to_napi)
     }
 

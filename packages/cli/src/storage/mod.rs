@@ -8,7 +8,8 @@
 //! - the stores themselves, [`postgres`] and [`clickhouse`], each
 //!   reading what it keeps off the same domain values.
 //!
-//! JavaScript reaches all of it through [`js`], which only converts.
+//! JavaScript reaches all of it through the indexer (`indexer::storage`),
+//! which only converts.
 
 #![allow(
     clippy::disallowed_methods,
@@ -27,16 +28,11 @@ pub(crate) mod schema;
 pub(crate) mod service;
 pub(crate) mod types;
 
-// The addon registers these; a test build has no registration and would see
-// every export as dead.
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) mod js;
 #[cfg(test)]
 mod live_tests;
 
 pub(crate) use batch::{Batch, RollbackWrite};
 pub(crate) use handoff::{Failure, Handoff, WriteError};
-pub(crate) use js::RegisteredAddresses;
 pub(crate) use service::Storage;
 
 use types::{Addresses, ChainConfig, ResumedChain};

@@ -350,6 +350,40 @@ pub struct ChainBufferConfig {
     pub transaction_registrations: Vec<OnTransactionRegistrationInput>,
 }
 
+/// What a chain's handlers match and decode, as JavaScript registered them:
+/// a `ChainBufferConfig` short of what the indexer decides.
+#[napi(object, object_to_js = false)]
+pub struct ChainHandlers {
+    pub registrations: RegistrationsInput,
+    pub contract_register_indexes: Vec<i64>,
+    pub block_handlers: Vec<BlockHandlerInput>,
+    /// By event registration index: the transaction fields each selects.
+    pub transaction_masks: Vec<f64>,
+    /// By event registration index: the block fields each selects.
+    pub event_block_masks: Vec<f64>,
+    /// EVM only.
+    pub transaction_registrations: Vec<OnTransactionRegistrationInput>,
+}
+
+impl ChainHandlers {
+    pub(crate) fn into_config(
+        self,
+        should_checksum: bool,
+        chain_start_block: i64,
+    ) -> ChainBufferConfig {
+        ChainBufferConfig {
+            registrations: self.registrations,
+            should_checksum,
+            contract_register_indexes: self.contract_register_indexes,
+            block_handlers: self.block_handlers,
+            chain_start_block,
+            transaction_masks: self.transaction_masks,
+            event_block_masks: self.event_block_masks,
+            transaction_registrations: self.transaction_registrations,
+        }
+    }
+}
+
 #[napi(object)]
 pub struct MergedPage {
     /// The block whose received hash differs from the stored one. Unless the

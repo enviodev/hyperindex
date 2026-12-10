@@ -1,7 +1,8 @@
-// The indexer as Rust makes it: `make` reads the config, makes the storage fit
-// it and reads back what this process starts from. JavaScript hosts the rest.
+// The indexer as Rust makes it: `prepare` reads the config, makes the storage
+// fit it and reads back where each chain starts; `Runtime.start` runs it from
+// there. JavaScript hosts the rest.
 
-type t
+type t = Core.indexer
 
 type purpose =
   | @as("Index") Index
@@ -20,7 +21,6 @@ type headRetry =
   | @as("Once") Once
 
 type options = {
-  configJson: string,
   purpose: purpose,
   reset: bool,
   // Names `envio dev` rather than `envio start` in what a refusal prints.
@@ -42,20 +42,17 @@ type state = {
   effectCaches: array<StorageClient.storedEffectCache>,
 }
 
+// Null after a migration, which starts nothing.
 @send
-external makeNative: (
-  Core.indexerCtor,
-  StorageClient.t,
+external prepareNative: (
+  t,
   options,
   array<Runtime.chainSource>,
   array<ChainId.t>,
   Logger.native,
   array<string>,
   Clock.native,
-) => promise<t> = "make"
-
-// Null after a migration, which starts nothing.
-@send external takeState: t => Null.t<state> = "takeState"
+) => promise<Null.t<state>> = "prepare"
 
 // Sources built only to read a `latest` chain's head. No registrations exist
 // yet, and none are needed to ask a backend how far it has got.
@@ -71,21 +68,27 @@ let latestStartBlockSources = (config: Config.t, ~logger, ~clock) => {
       let addressStore = AddressStore.make(~ecosystem=chainConfig.ecosystem, ~contracts=[])
       // With no block handler, nothing counts from the chain's start block.
       let chainStartBlock = 0
-      Runtime.makeSources(
-        ~chainConfig,
-        ~chainStartBlock,
-        ~addressStore,
-        ~chainBuffer=ChainBuffer.makeForChain(
-          ~ecosystem=chainConfig.ecosystem,
-          ~onEventRegistrations=[],
-          ~onBlockRegistrations=[],
-          ~chainStartBlock,
-          ~shouldChecksum=!config.lowercaseAddresses,
-          ~addressStore,
-        ),
-        ~logger=logger->Logger.withChainId(chainConfig.id),
+      let addonSources = switch chainConfig->Runtime.sourcesConfigOf(
         // Only the height is read, never an address-filtered range.
         ~maxAddressesPerRequest=1,
+      ) {
+      | Some(sourcesConfig) =>
+        sourcesConfig->Runtime.sourcesOfConfig(
+          ~chainBuffer=ChainBuffer.makeForChain(
+            ~ecosystem=chainConfig.ecosystem,
+            ~onEventRegistrations=[],
+            ~onBlockRegistrations=[],
+            ~chainStartBlock,
+            ~shouldChecksum=!config.lowercaseAddresses,
+            ~addressStore,
+          ),
+          ~logger=logger->Logger.withChainId(chainConfig.id),
+        )
+      | None => []
+      }
+      addonSources
+      ->Array.concat(
+        chainConfig->Runtime.hostSourcesOf(~chainStartBlock, ~addressStore=() => addressStore),
       )
       ->Runtime.chainSourcesOf(~clock)
       ->Array.forEach(source => {
@@ -111,25 +114,21 @@ let make = async (
   let clock = sourceTiming.clock->Option.getOr(Clock.real)
   let (sources, sourceChainIds) = config->latestStartBlockSources(~logger, ~clock)
 
-  (
-    await Core.getAddon().indexer->makeNative(
-      client,
-      {
-        configJson: config.publicJson->JSON.stringify,
-        purpose,
-        reset,
-        isDevelopmentMode,
-        ?headRetry,
-        cacheDir: cacheDir->NodeJs.Path.toString,
-        sourceTiming: sourceTiming->Runtime.nativeTimingOf,
-      },
-      sources,
-      sourceChainIds,
-      logger.output.native,
-      logger.boundFieldsJson,
-      clock.native(),
-    )
-  )->takeState
+  await client->prepareNative(
+    {
+      purpose,
+      reset,
+      isDevelopmentMode,
+      ?headRetry,
+      cacheDir: cacheDir->NodeJs.Path.toString,
+      sourceTiming: sourceTiming->Runtime.nativeTimingOf,
+    },
+    sources,
+    sourceChainIds,
+    logger.output.native,
+    logger.boundFieldsJson,
+    clock.native(),
+  )
 }
 
 // What a process indexing the config's chains starts from.

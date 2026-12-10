@@ -3,9 +3,10 @@
 // a Rust-owned arena that `lendResult` hands over and `releaseResult` takes
 // back. Reading or writing through a buffer after it has been handed back is
 // what detaching prevents — the rules are the ones at the top of
-// `packages/cli/src/columnar/mod.rs`.
+// `packages/cli/src/columnar/mod.rs`. The calls are the indexer's: an indexer
+// made without stores (the test indexer's) refuses them.
 
-type t
+type t = Core.indexer
 
 type postgresOptions = {
   host: string,
@@ -194,21 +195,30 @@ type batch = {
 type writeTiming = {store: store, seconds: float}
 
 @send
-external classCreate: (
-  Core.storageCtor,
-  options,
+external makeIndexer: (
+  Core.indexerCtor,
+  Null.t<options>,
   Null.t<string>,
   Logger.native,
   array<string>,
-) => t = "create"
+) => t = "make"
 
-// The storage of the entities `configJson` declares — the config the CLI
-// wrote — or of none. The addon logs through `logger` itself, with the fields
-// bound to it.
+// The indexer of the entities `configJson` declares (the config the CLI
+// wrote), or of none, kept in the stores `options` names. The addon logs
+// through `logger` itself, with the fields bound to it.
 let make = (options, ~configJson=?, ~logger: Logger.t) =>
-  Core.getAddon().storage->classCreate(
-    options,
+  Core.getAddon().indexer->makeIndexer(
+    Null.make(options),
     configJson->Null.fromOption,
+    logger.output.native,
+    logger.boundFieldsJson,
+  )
+
+// The test indexer's: its entities stay in JavaScript's memory.
+let inMemory = (~configJson, ~logger: Logger.t) =>
+  Core.getAddon().indexer->makeIndexer(
+    Null.null,
+    Null.make(configJson),
     logger.output.native,
     logger.boundFieldsJson,
   )

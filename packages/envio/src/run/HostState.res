@@ -43,13 +43,12 @@ type historyPruneStat = {
 }
 
 // What JavaScript keeps of a chain: what turns built items back into what a
-// handler receives, the chain's logger and its in-memory entity partition, and
-// the handles of its Rust parts. Where the chain got to lives in the `Runtime`.
+// handler receives, the chain's logger and its in-memory entity partition.
+// Its fetching parts and where it got to live in the `Runtime`.
 type chain = {
   logger: Logger.t,
   // The chain's registrations, by the index built items carry.
   itemContext: StoredItems.context,
-  handles: Runtime.chainHandles,
   // In-memory tables for the entities whose rows belong to a single chain.
   // Empty in the default cross-chain mode.
   mutable entities: EntityTables.t,
@@ -64,9 +63,11 @@ type t = {
   inMemoryObjectsTarget: float,
   chains: dict<chain>,
   // Fetching, batching, rollback and the run's phases, in Rust. Asks what it
-  // needs through `dispatch`, which RuntimeHost wires when it starts.
+  // needs through `dispatch`, which RuntimeHost wires before `startRuntime`.
   runtime: Runtime.t,
   dispatch: ref<Runtime.request => unit>,
+  // Builds every chain in Rust and starts its loops. None once started.
+  mutable startRuntime: option<unit => unit>,
   // --- In-memory store: entity/effect tables and the pending-write queue. ---
   // Cross-chain entities only; each chain holds its own partition for the
   // per-chain ones.
@@ -145,7 +146,12 @@ let make = (
   ~config: Config.t,
   ~logger: Logger.t,
   ~storage: Persistence.storage,
-  ~chains: array<(chain, Runtime.chain)>,
+  ~indexer: Runtime.t,
+  ~chains: array<chain>,
+  // What Rust builds each chain from, and the sources JavaScript made for it.
+  ~startChains: array<Runtime.startChain>=[],
+  ~hostSources: array<(ChainId.t, Runtime.chainSource)>=[],
+  ~sourceTiming: Runtime.nativeTiming={},
   ~targetBufferSize=config.env.indexingMaxBufferSize,
   ~inMemoryObjectsTarget=config.env.inMemoryObjectsTarget->Int.toFloat,
   ~holdRealtime=false,
@@ -175,33 +181,44 @@ let make = (
 
   let dispatch = ref((_: Runtime.request) => ())
   let chainsById = Dict.make()
-  let runtimeChainsById = Dict.make()
-  chains->Array.forEach(((chain: chain, runtimeChain)) => {
+  chains->Array.forEach((chain: chain) => {
     chainsById->ChainId.Dict.set(chain.itemContext.chainId, chain)
-    runtimeChainsById->ChainId.Dict.set(chain.itemContext.chainId, (runtimeChain, chain.handles))
   })
-  let runtime = Runtime.make(
-    ~config={
-      targetBufferSize: targetBufferSize->Int.toFloat,
-      batchSize: config.batchSize,
-      exitAfterFirstEventBlock,
-      holdRealtime,
-      keepProcessAlive: isDevelopmentMode || shouldUseTui,
-      sharesCheckpointsAcrossChains: switch config.checkpointSequence {
-      | SharedAcrossChains => true
-      | PerChain => false
+  let startRuntime = () =>
+    indexer->Runtime.start(
+      ~config={
+        targetBufferSize: targetBufferSize->Int.toFloat,
+        batchSize: config.batchSize,
+        exitAfterFirstEventBlock,
+        holdRealtime,
+        keepProcessAlive: isDevelopmentMode || shouldUseTui,
+        sharesCheckpointsAcrossChains: switch config.checkpointSequence {
+        | SharedAcrossChains => true
+        | PerChain => false
+        },
+        shouldRollbackOnReorg: config.shouldRollbackOnReorg,
+        maxAddrInPartition: config.maxAddrInPartition,
+        clientFilterAddressThreshold: config.clientFilterAddressThreshold,
+        reorgThresholdReadyTolerance: config.reorgThresholdReadyTolerance,
+        committedFrontier: committedFrontier
+        ->Frontier.entries
+        ->Array.map(((chainId, checkpointId)): Runtime.chainCheckpoint => {chainId, checkpointId}),
+        reorgCheckpoints: reorgCheckpoints->Array.map((
+          checkpoint: Internal.reorgCheckpoint,
+        ): StorageClient.reorgCheckpoint => {
+          id: checkpoint.checkpointId,
+          chainId: checkpoint.chainId->ChainId.toInt->Int.toFloat,
+          blockNumber: checkpoint.blockNumber,
+          blockHash: checkpoint.blockHash,
+        }),
+        sourceTiming,
       },
-      shouldRollbackOnReorg: config.shouldRollbackOnReorg,
-      committedFrontier: committedFrontier
-      ->Frontier.entries
-      ->Array.map(((chainId, checkpointId)): Runtime.chainCheckpoint => {chainId, checkpointId}),
-      reorgCheckpoints,
-    },
-    ~chains=runtimeChainsById->Dict.valuesToArray,
-    ~logger,
-    ~clock,
-    ~dispatch=request => dispatch.contents(request),
-  )
+      ~chains=startChains,
+      ~hostSources,
+      ~logger,
+      ~clock,
+      ~dispatch=request => dispatch.contents(request),
+    )
   {
     config,
     logger,
@@ -209,8 +226,9 @@ let make = (
     storage,
     inMemoryObjectsTarget,
     chains: chainsById,
-    runtime,
+    runtime: indexer,
     dispatch,
+    startRuntime: Some(startRuntime),
     entities: EntityTables.make(config.userEntities->EntityTables.crossChain),
     effectState: EffectState.make(~clock, ()),
     storedEffectCaches,
@@ -247,102 +265,11 @@ let make = (
   }
 }
 
-// A chain resumed from storage, and what the runtime starts it from. The latter
-// carries the packed addresses, so nothing keeps it past `Runtime.make`. What
-// the chain starts in (its progress, density, the onBlock and contract start
-// blocks, the reorg checkpoints) Rust decides from these facts.
-let makeChainFromDbState = (
-  chainConfig: Config.chain,
-  ~resumedChainState: Persistence.initialChainState,
-  ~config: Config.t,
-  // Passed rather than read off `config`, because a resume must use the mapping
-  // storage holds: the ids stored rows carry, not the ids this config derives.
-  ~contractMapping: ContractMapping.t,
-  ~registrationsByChainId: HandlerRegister.registrationsByChainId,
-  // The indexer's root logger; the chain's own adds its id.
-  ~logger,
-  ~sourceTiming=?,
-): (chain, Runtime.chain) => {
-  let logger = logger->Logger.withChainId(chainConfig.id)
-  let startBlock = resumedChainState.startBlock
-
-  // Handler binding + `where`-derived fetch state, and onBlock registrations,
-  // are already collected by `HandlerRegister.finishRegistration`, keyed by
-  // chain - this just looks up this chain's slice.
-  let {onEventRegistrations, onBlockRegistrations, onTransactionRegistrations} =
-    registrationsByChainId
-    ->Utils.Dict.dangerouslyGetNonOption(chainConfig.id->ChainId.toString)
-    ->Option.getOr({
-      onEventRegistrations: [],
-      onBlockRegistrations: [],
-      onTransactionRegistrations: [],
-    })
-  let handles = Runtime.makeChain(
-    ~chainConfig,
-    ~config,
-    ~contractMapping,
-    ~onEventRegistrations,
-    ~onBlockRegistrations,
-    ~onTransactionRegistrations,
-    ~chainStartBlock=startBlock,
-    ~logger,
-    ~sourceTiming?,
-  )
-
-  let (fetch, addresses) = Runtime.fetchParams(
-    ~maxAddrInPartition=config.maxAddrInPartition,
-    ~addressRows=resumedChainState.addressRows,
-    ~storedProgressBlockNumber=resumedChainState.progressBlockNumber,
-    ~startBlock,
-    ~endBlock=resumedChainState.endBlock,
-    ~onEventRegistrations,
-    ~knownHeight=resumedChainState.sourceBlockNumber,
-    ~chainId=chainConfig.id,
-    ~blockLag=chainConfig.blockLag,
-    ~shouldRollbackOnReorg=config.shouldRollbackOnReorg,
-    // The resumed depth, not the config one: the pre-threshold lag Rust keeps
-    // must match the window reorg detection compares.
-    ~maxReorgDepth=resumedChainState.maxReorgDepth,
-    ~reorgThresholdReadyTolerance=config.reorgThresholdReadyTolerance,
-    ~blockThrottle=chainConfig.blockThrottle,
-    ~onBlockRegistrations,
-    ~onTransactionRegistrations,
-    ~firstEventBlock=resumedChainState.firstEventBlockNumber,
-    ~clientFilterAddressThreshold=config.clientFilterAddressThreshold,
-    ~contracts=chainConfig.contracts,
-    ~isResumed=true,
-  )
-
-  let chain = {
-    logger,
-    itemContext: {
-      chainId: chainConfig.id,
-      ecosystem: chainConfig.ecosystem,
-      onEventRegistrations,
-      onBlockRegistrations,
-      onTransactionRegistrations,
-    },
-    handles,
-    entities: EntityTables.make(config.userEntities->EntityTables.perChain),
-  }
-  let runtimeChain: Runtime.chain = {
-    fetch,
-    addresses,
-    boundFieldsJson: logger.boundFieldsJson,
-    // A block's time never changes, so the stored one stays true for the block
-    // progress is at - and keeps the metric reporting from the first scrape
-    // after a restart, rather than only once a batch commits.
-    committedProgressBlockTime: resumedChainState.progressBlockTime,
-    numEventsProcessed: resumedChainState.numEventsProcessed,
-    readyAt: resumedChainState.timestampCaughtUpToHeadOrEndblock->Option.map(Date.getTime),
-  }
-  (chain, runtimeChain)
-}
-
 let makeFromDbState = (
   ~config: Config.t,
   ~logger: Logger.t,
   ~storage: Persistence.storage,
+  ~indexer: Runtime.t,
   ~initialState: Persistence.initialState,
   ~registrationsByChainId,
   ~isDevelopmentMode=false,
@@ -359,25 +286,89 @@ let makeFromDbState = (
   ~onArrivedAtHead=?,
   ~effectRetries=?,
 ) => {
-  let chains =
-    initialState.chains->Array.map((resumedChainState: Persistence.initialChainState) => {
-      let chainId = Config.getChain(config, ~chainId=resumedChainState.id)
-      let chainConfig = config.chainMap->ChainMap.get(chainId)
-      chainConfig->makeChainFromDbState(
-        ~resumedChainState,
-        ~config,
-        ~contractMapping=initialState.contractMapping,
-        ~registrationsByChainId,
-        ~logger,
-        ~sourceTiming?,
-      )
+  let clock =
+    sourceTiming->Option.flatMap((timing: Runtime.timing) => timing.clock)->Option.getOr(Clock.real)
+  let chains = []
+  let startChains = []
+  let hostSources = []
+  initialState.chains->Array.forEach((resumedChainState: Persistence.initialChainState) => {
+    let chainId = resumedChainState.id
+    let chainConfig = config.chainMap->ChainMap.get(Config.getChain(config, ~chainId))
+    let logger = logger->Logger.withChainId(chainId)
+    let {
+      onEventRegistrations,
+      onBlockRegistrations,
+      onTransactionRegistrations,
+    }: HandlerRegister.chainRegistrations =
+      registrationsByChainId
+      ->Utils.Dict.dangerouslyGetNonOption(chainId->ChainId.toString)
+      ->Option.getOr({
+        HandlerRegister.onEventRegistrations: [],
+        onBlockRegistrations: [],
+        onTransactionRegistrations: [],
+      })
+    chains
+    ->Array.push({
+      logger,
+      itemContext: {
+        chainId,
+        ecosystem: chainConfig.ecosystem,
+        onEventRegistrations,
+        onBlockRegistrations,
+        onTransactionRegistrations,
+      },
+      entities: EntityTables.make(config.userEntities->EntityTables.perChain),
     })
+    ->ignore
+    let progress: Runtime.chainProgress = {
+      id: chainId,
+      startBlock: resumedChainState.startBlock,
+      endBlock: resumedChainState.endBlock,
+      maxReorgDepth: resumedChainState.maxReorgDepth,
+      progressBlockNumber: resumedChainState.progressBlockNumber,
+      progressBlockTime: resumedChainState.progressBlockTime,
+      numEventsProcessed: resumedChainState.numEventsProcessed,
+      firstEventBlockNumber: resumedChainState.firstEventBlockNumber,
+      readyAt: resumedChainState.timestampCaughtUpToHeadOrEndblock->Option.map(Date.getTime),
+      sourceBlockNumber: resumedChainState.sourceBlockNumber,
+    }
+    startChains
+    ->Array.push(
+      progress->Runtime.startChainOf(
+        ~addressRows=resumedChainState.addressRows,
+        ~chainConfig,
+        ~onEventRegistrations,
+        ~onBlockRegistrations,
+        ~onTransactionRegistrations,
+        ~maxAddressesPerRequest=config.maxAddrInPartition,
+        ~logger,
+      ),
+    )
+    ->ignore
+    chainConfig
+    ->Runtime.hostSourcesOf(~chainStartBlock=resumedChainState.startBlock, ~addressStore=() =>
+      indexer->Runtime.addressStore(chainId)
+    )
+    ->Runtime.chainSourcesOf(
+      ~clock,
+      ~resolveSelection=JsSource.resolveSelectionOf(
+        ~onEventRegistrations,
+        ~onBlockRegistrations,
+        ~onTransactionRegistrations,
+      ),
+    )
+    ->Array.forEach(source => hostSources->Array.push((chainId, source))->ignore)
+  })
 
   let state = make(
     ~config,
     ~logger,
     ~storage,
+    ~indexer,
     ~chains,
+    ~startChains,
+    ~hostSources,
+    ~sourceTiming=?sourceTiming->Option.map(Runtime.nativeTimingOf),
     ~targetBufferSize,
     ~inMemoryObjectsTarget?,
     ~holdRealtime,
@@ -391,7 +382,7 @@ let makeFromDbState = (
     ~onError,
     ~onExit?,
     ~onArrivedAtHead?,
-    ~clock=?sourceTiming->Option.flatMap(timing => timing.clock),
+    ~clock,
   )
   initialState.cache->Utils.Dict.forEach(({effectName, count, scope}) => {
     state.effectState->EffectState.setUnregisteredCacheCount(~effectName, ~scope, ~count)
@@ -519,6 +510,16 @@ let chainMetaThrottler = (state: t) => state.chainMetaThrottler
 
 // RuntimeHost's answer to what the runtime asks.
 let bindDispatch = (state: t, dispatch) => state.dispatch := dispatch
+
+// Rust may ask its first questions before this returns, so the dispatch is
+// bound first.
+let startRuntime = (state: t) =>
+  switch state.startRuntime {
+  | Some(start) =>
+    state.startRuntime = None
+    start()
+  | None => ()
+  }
 
 let loadManager = (state: t) => state.loadManager
 let onExit = (state: t) => state.onExit

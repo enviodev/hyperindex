@@ -28,17 +28,6 @@ describe("ContractMapping", () => {
     )
   )
 
-  it("throws for a name no contract claims, naming what asked", t =>
-    t->toThrowErrorEqual(
-      () =>
-        ContractMapping.make(~names=["A"])->ContractMapping.idOfOrThrow(
-          "B",
-          ~context=" has event registrations but",
-        ),
-      `Contract "B" has event registrations but is missing from the indexer's contract list.`,
-    )
-  )
-
   it("throws for an id outside the list", t =>
     t->toThrowErrorEqual(
       () => ContractMapping.make(~names=["A"])->ContractMapping.nameOfOrThrow(1),

@@ -7,13 +7,13 @@
 type sourceCtor
 type jsSourceCtor
 type chainSourceCtor
-type sourceManagerCtor
-type runtimeCtor
 type indexerCtor
+// JavaScript's one handle on Rust: the storage, the start and the running
+// loops. `StorageClient` binds its storage calls, `Runtime` the rest.
+type indexer
 type clockCtor
 type chainBufferCtor
 type pageCtor
-type storageCtor
 type addressStoreCtor
 type tuiCtor
 type loggerCtor
@@ -52,10 +52,6 @@ type addon = {
   jsSource: jsSourceCtor,
   @as("ChainSource")
   chainSource: chainSourceCtor,
-  @as("SourceManager")
-  sourceManager: sourceManagerCtor,
-  @as("Runtime")
-  runtime: runtimeCtor,
   @as("Indexer")
   indexer: indexerCtor,
   @as("Clock")
@@ -66,8 +62,6 @@ type addon = {
   page: pageCtor,
   @as("AddressStore")
   addressStore: addressStoreCtor,
-  @as("Storage")
-  storage: storageCtor,
   @as("Tui")
   tui: tuiCtor,
   @as("Logger")
