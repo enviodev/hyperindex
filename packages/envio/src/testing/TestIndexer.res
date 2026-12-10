@@ -27,11 +27,21 @@ type testIndexerState = {
   mutable effectCallsByCheckpoint: dict<dict<array<HostState.effectCall>>>,
 }
 
+@val @scope("Object") external hasOwn: (dict<'a>, string) => bool = "hasOwn"
+
 let recordEffectCall = (state: testIndexerState): HostState.effectCallRecorder =>
-  (~effectName, ~checkpointId, call) =>
-    state.effectCallsByCheckpoint
-    ->Utils.Dict.getOrInsertEmptyDict(checkpointId->BigInt.toString)
-    ->Utils.Dict.push(effectName, call)
+  (~effectName, ~checkpointId, call) => {
+    let callsByEffectName =
+      state.effectCallsByCheckpoint->Utils.Dict.getOrInsertEmptyDict(checkpointId->BigInt.toString)
+
+    // An own-key check: an effect may be named `constructor` or `toString`,
+    // which a plain lookup finds on Object.prototype.
+    if callsByEffectName->hasOwn(effectName) {
+      callsByEffectName->Dict.getUnsafe(effectName)->Array.push(call)
+    } else {
+      callsByEffectName->Dict.set(effectName, [call])
+    }
+  }
 
 let addressRowsByChain = (state: testIndexerState) =>
   state.addresses->AddressRows.Table.groupByChain

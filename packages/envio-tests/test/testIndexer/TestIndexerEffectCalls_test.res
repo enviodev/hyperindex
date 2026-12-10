@@ -79,6 +79,18 @@ const returnsNothing = createEffect(
   async () => undefined
 );
 
+// Named after an Object.prototype key.
+const constructorEffect = createEffect(
+  { ...readOptions, name: "constructor", input: S.string, output: S.string },
+  async ({ input }) => input
+);
+
+// A Date has no cache key, so a call throws before it starts.
+const unhashable = createEffect(
+  { ...readOptions, name: "unhashable", input: S.unknown, output: S.string },
+  async () => "never"
+);
+
 indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
   switch (event.params.value) {
     case 1n:
@@ -113,6 +125,12 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
     }
     case 6n:
       await context.effect(getPrice, String(context.chain.id));
+      return;
+    case 7n:
+      try {
+        context.effect(unhashable, new Date(0));
+      } catch {}
+      await context.effect(constructorEffect, "x");
       return;
   }
 });
@@ -194,6 +212,29 @@ describe("Effect calls in result.changes", () => {
         effectCalls: {
           failing: [{ input: "x" }],
           returnsNothing: [{ input: "x", output: undefined }],
+        },
+      },
+    ]);
+  });
+
+  // https://github.com/enviodev/hyperindex/pull/1948#discussion_r4874002057
+  // https://github.com/enviodev/hyperindex/pull/1948#discussion_r4874002064
+  it("lists a call that threw before it started, and an effect named after an Object key", async (t) => {
+    const indexer = createTestIndexer();
+
+    const result = await indexer.process({
+      chains: { 1: { startBlock: 1, endBlock: 1, simulate: [transfer(7n, 1)] } },
+    });
+
+    // toEqual: toStrictEqual compares each object's \`constructor\`, the very key here.
+    t.expect(result.changes).toEqual([
+      {
+        block: 1,
+        chainId: 1,
+        eventsProcessed: 1,
+        effectCalls: {
+          unhashable: [{ input: new Date(0) }],
+          constructor: [{ input: "x", output: "x" }],
         },
       },
     ]);

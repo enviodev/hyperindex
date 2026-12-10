@@ -295,16 +295,18 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
   // `callEffect`, which calls itself again after a preload abort.
   let effect = (effect: Internal.effect, input) => {
     let run = RunScope.currentHandlerRunOrThrow(~prop="effect")
-    let output = params->callEffect(~run, ~caller=None, effect, input)
+    // Recorded before the call starts: building its cache key can throw.
     switch params.hostState->HostState.effectCallRecorder {
     | Some(record) if !run.isPreload =>
       let call: HostState.effectCall = {input: input}
       record(~effectName=effect.name, ~checkpointId=run.checkpointId, call)
-      output->Promise.thenResolve(output => {
+      params
+      ->callEffect(~run, ~caller=None, effect, input)
+      ->Promise.thenResolve(output => {
         call->HostState.setEffectCallOutput(output)
         output
       })
-    | _ => output
+    | _ => params->callEffect(~run, ~caller=None, effect, input)
     }
   }
   context

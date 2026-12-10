@@ -125,8 +125,8 @@ t.expect(result.changes).toEqual([
     Pool: { sets: [{ id: poolId, token0Decimals: 18, token1Decimals: 6 }] },
     effectCalls: {
       fetchTokenDetails: [
-        { input: token0, output: { decimals: 18 } },
-        { input: token1, output: { decimals: 6 } },
+        { input: token0, output: { decimal: 18 } },
+        { input: token1, output: { decimal: 6 } },
       ],
     },
   },
