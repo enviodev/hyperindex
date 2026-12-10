@@ -19,7 +19,7 @@ let makeProbeSources = (chainConfig: Config.chain, ~logger, ~lowercaseAddresses)
   let addressStore = AddressStore.make(~ecosystem=chainConfig.ecosystem, ~contracts=[])
   // With no block handler, nothing counts from the chain's start block.
   let chainStartBlock = 0
-  ChainSources.make(
+  Runtime.makeSources(
     ~chainConfig,
     ~chainStartBlock,
     ~addressStore,
@@ -62,7 +62,7 @@ let candidateSources = (sources: array<Source.t>) =>
 let readHeadOnceOrThrow = async (chainConfig: Config.chain, ~sources): int => {
   let candidates = candidateSources(sources)
   if candidates->Utils.Array.isEmpty {
-    // The condition `SourceManager.make` rejects on the retrying path. Sharing
+    // The condition `Runtime.makeSourceManager` rejects on the retrying path. Sharing
     // its wording keeps one misconfiguration from having two explanations - and
     // "no source answered" would be untrue here, since none was asked.
     JsError.throwWithMessage("Invalid configuration, no data-source for historical sync provided")
@@ -112,8 +112,8 @@ let resolveHeadOrThrow = async (
   switch retry {
   | Once => await chainConfig->readHeadOnceOrThrow(~sources)
   | UntilItAnswers =>
-    let sourceManager = SourceManager.make(~sources, ~logger, ~timing?)
-    await sourceManager->SourceManager.waitForNewBlock(
+    let sourceManager = Runtime.makeSourceManager(~sources, ~logger, ~timing?)
+    await sourceManager->Runtime.waitForNewBlock(
       ~knownHeight=0,
       ~isRealtime=false,
       ~reducedPolling=false,
@@ -152,7 +152,7 @@ let resolveAllOrThrow = async (
       | _ => ()
       }
       // Checked here, before anything is persisted: the same guard in
-      // `ChainState.makeInternal` would only fire after the resolved head is
+      // `HostState.makeChainFromDbState` would only fire after the resolved head is
       // written to envio_chains, and then again on every resume.
       chainConfig.contracts->Array.forEach(contract =>
         switch contract.startBlock {

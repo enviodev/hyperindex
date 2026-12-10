@@ -275,7 +275,7 @@ let make = (
   ): Persistence.initialState => {
     let rowsByChain =
       chainConfigs->Array.map(chainConfig =>
-        chainConfig->ChainState.configStorageRows(~ecosystem, ~contractMapping)
+        chainConfig->AddressRows.configStorageRows(~ecosystem, ~contractMapping)
       )
 
     await client->StorageClient.initialize({
@@ -423,7 +423,7 @@ let make = (
     client->StorageClient.addChain({
       chain: chainConfig->toChainConfig,
       addresses: chainConfig
-      ->ChainState.configStorageRows(~ecosystem, ~contractMapping)
+      ->AddressRows.configStorageRows(~ecosystem, ~contractMapping)
       ->addressColumns,
     })
 
@@ -575,7 +575,7 @@ let make = (
     ~config: Config.t,
     ~updatedEffectsCache: array<Persistence.updatedEffectCache>,
     ~updatedEntities: array<Persistence.updatedEntity>,
-    ~registeredAddresses: array<AddressRows.staged>,
+    ~registeredAddresses: array<AddressRows.registered>,
     ~chainMetaData,
     ~onWrite,
   ) => {
@@ -680,7 +680,7 @@ let make = (
         }
       ),
       chainMeta: chainMetaData->Option.mapOr([], chainMeta),
-      addresses: registeredAddresses->Array.map(staged => staged.row)->addressColumns,
+      registeredAddresses,
       frontier: {chainIds: frontierChainIds, checkpointIds: frontierCheckpointIds},
       // A checkpoint anchors the history its chain keeps, which the batch
       // decides chain by chain.

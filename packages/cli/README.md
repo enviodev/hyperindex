@@ -65,13 +65,13 @@ A few apps built with them, from the showcase:
 - Fallback RPC support for reliability without touching your indexer code
 
 **Multichain indexing**
-- Index EVM, SVM, and Fuel blockchains from a single indexer
+- Index multiple EVM chains from a single indexer, with Solana (SVM) and Fuel support via the same framework
 - Every chain on the [HyperSync network list](https://docs.envio.dev/docs/HyperSync/hypersync-supported-networks), plus any EVM chain via RPC
 - Real-time indexing with reorg handling built in
 
 **Developer experience**
 - Auto-generate an indexer directly from a smart contract address or ABI, no manual setup required
-- Write handlers in TypeScript, and plain JavaScript handler files load too
+- TypeScript-native handlers, fully typed, running on a Rust engine for Rust-native performance
 - Full local development environment with Docker
 - GraphQL API generated automatically from your schema
 - Wildcard topic indexing: index by event signatures across any contract, not just specified addresses
@@ -106,7 +106,7 @@ From there, three files define your indexer:
 
 - `config.yaml`: networks, contracts, events, and indexing behaviour
 - `schema.graphql`: the shape of your indexed data
-- `src/handlers`: your handler logic in TypeScript or JavaScript
+- `src/handlers`: your handler logic in TypeScript
 
 [Full getting started guide →](https://docs.envio.dev/docs/HyperIndex/getting-started)
 

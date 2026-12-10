@@ -1,10 +1,8 @@
 //! A chain's sources: which one takes each request, how a failing one is
 //! retried, benched and failed over, and how a wait for a new block is
-//! answered. A straight port of `SourceManager.res`, with its texts, timers,
-//! and order of decisions.
+//! answered.
 //!
-//! Sources are referred to by their index in `sources`, where the ReScript
-//! compared records. Nothing here holds the state lock across an `await` or a
+//! Sources are referred to by their index in `sources`. Nothing here holds the state lock across an `await` or a
 //! call into a height feed, which may answer a waiter before it returns.
 
 #![allow(
@@ -30,10 +28,8 @@ use crate::js_number::count_to_js;
 use crate::logger::{BoundLogger, Level};
 use crate::sources::data_source::DataSource;
 use crate::sources::failure::SourceFailure;
-use crate::sources::heights::feed::{
-    Feed, FeedOptions, RequestTotal, RetrySchedule, StreamSample, WaiterHandle,
-};
-use crate::sources::request_stats::RequestStat;
+use crate::sources::heights::feed::{Feed, FeedOptions, RetrySchedule, StreamSample, WaiterHandle};
+use crate::sources::request_stats::{RequestStat, RequestTotal};
 use crate::sources::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
 
 use super::fetch_state::{PartitionId, HEAD_FETCHING_DISTANCE};
@@ -43,17 +39,6 @@ enum Status {
     Idle,
     WaitingForNewBlock,
     Querying,
-}
-
-/// Cumulative per-method request stats for a source, aggregated from the
-/// request stats its methods return. Rendered into the
-/// envio_source_request_* and envio_source_response_* metrics.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct RequestStatAgg {
-    pub count: u32,
-    pub seconds: f64,
-    pub response_blocks: Option<i64>,
-    pub empty_response_count: u32,
 }
 
 /// Whether a source takes queries. A failing source is given another try once
@@ -79,7 +64,7 @@ enum Health {
 struct SourceState {
     disabled: bool,
     health: Health,
-    request_stats: IndexMap<String, RequestStatAgg>,
+    request_stats: IndexMap<String, RequestTotal>,
     /// The hold registered last, and the last hold its height answered. A
     /// feed answers on whichever thread moved the height, so the two can race
     /// a hold's registration: the answer's health stands.
@@ -116,7 +101,6 @@ impl Default for Timing {
             recovery_timeout: 60_000.0,
             height_retry: RetrySchedule {
                 initial_millis: 1_000,
-                backoff_multiplicative: 2,
                 max_millis: 60_000,
             },
             height_poll_timeout: 60_000,
@@ -393,53 +377,18 @@ fn failure_json(failure: &SourceFailure) -> Value {
     })
 }
 
-fn record_stats_into(
-    aggregates: &mut IndexMap<String, RequestStatAgg>,
-    request_stats: &[RequestStat],
-) {
+fn record_stats_into(totals: &mut IndexMap<String, RequestTotal>, request_stats: &[RequestStat]) {
     for stat in request_stats {
-        let agg = aggregates.entry(stat.method.clone()).or_default();
-        agg.count += 1;
-        agg.seconds += stat.seconds;
-        if let Some(response_blocks) = stat.response_blocks {
-            agg.response_blocks = Some(agg.response_blocks.unwrap_or(0) + response_blocks);
-            if response_blocks == 0 {
-                agg.empty_response_count += 1;
-            }
-        }
+        totals.entry(stat.method.clone()).or_default().record(stat);
     }
 }
 
-/// The height feed's requests, which it sums per method.
-fn add_totals_into(
-    aggregates: &mut IndexMap<String, RequestStatAgg>,
-    totals: impl IntoIterator<Item = (String, RequestTotal)>,
-) {
-    for (method, total) in totals {
-        let agg = aggregates.entry(method).or_default();
-        agg.count += total.count;
-        agg.seconds += total.seconds;
-        if let Some(response_blocks) = total.response_blocks {
-            agg.response_blocks = Some(agg.response_blocks.unwrap_or(0) + response_blocks);
-        }
-        agg.empty_response_count += total.empty_response_count;
-    }
-}
-
-/// Flattened (source, method) aggregates for the metrics render.
+/// Flattened (source, method) totals for the metrics render.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RequestStatSample {
     pub source_name: String,
     pub method: String,
-    pub agg: RequestStatAgg,
-}
-
-/// What a fetch tick decided for a chain, carried out by
-/// [`SourceManager::dispatch`].
-pub(crate) enum Action<Q> {
-    NothingToQuery,
-    WaitingForNewBlock,
-    Ready(Vec<Q>),
+    pub total: RequestTotal,
 }
 
 impl SourceManager {
@@ -550,15 +499,17 @@ impl SourceManager {
         let mut samples = Vec::new();
         for (index, managed) in self.sources.iter().enumerate() {
             // The height feed keeps the requests it made until asked.
-            let totals = managed.feed.take_request_totals();
+            let feed_totals = managed.feed.take_request_totals();
             let mut inner = self.inner();
-            let aggregates = &mut inner.states[index].request_stats;
-            add_totals_into(aggregates, totals);
-            for (method, agg) in aggregates.iter() {
+            let totals = &mut inner.states[index].request_stats;
+            for (method, feed_total) in feed_totals {
+                totals.entry(method).or_default().add(&feed_total);
+            }
+            for (method, total) in totals.iter() {
                 samples.push(RequestStatSample {
                     source_name: managed.source.name().to_string(),
                     method: method.clone(),
-                    agg: agg.clone(),
+                    total: total.clone(),
                 });
             }
         }
@@ -741,74 +692,58 @@ impl SourceManager {
         inner.status = new_status;
     }
 
-    /// Carry out the fetch decision made upstream: either execute the
-    /// admitted queries or start waiting for a new block.
-    pub(crate) async fn dispatch<Q, Exec, ExecFut, Wait, WaitFut, OnNewBlock>(
+    /// Waits for a block above `known_height` on behalf of fetch state
+    /// `state_id`, polling less often while backfilling. `None` when a wait for
+    /// this state or a later one is already out, or a later state took the wait
+    /// over before it was answered.
+    pub(crate) async fn wait_for_new_block_of_state(
         &self,
-        action: Action<Q>,
         known_height: u64,
         state_id: u64,
-        execute_query: Exec,
-        wait_for_new_block: Wait,
-        on_new_block: OnNewBlock,
-    ) where
-        Exec: Fn(Q) -> ExecFut,
-        ExecFut: Future<Output = ()>,
-        Wait: FnOnce(u64) -> WaitFut,
-        WaitFut: Future<Output = u64>,
-        OnNewBlock: FnOnce(u64),
-    {
-        match action {
-            Action::NothingToQuery => {}
-            Action::WaitingForNewBlock => {
-                {
-                    let mut inner = self.inner();
-                    if matches!(inner.waiting_for_new_block_state_id, Some(waiting) if waiting >= state_id)
-                    {
-                        return;
-                    }
-                    // Also the case of the prev state before a rollback.
-                    self.track_new_status(&mut inner, Status::WaitingForNewBlock);
-                    inner.waiting_for_new_block_state_id = Some(state_id);
-                }
-                let known_height = wait_for_new_block(known_height).await;
-                let answered = {
-                    let mut inner = self.inner();
-                    if inner.waiting_for_new_block_state_id == Some(state_id) {
-                        self.track_new_status(&mut inner, Status::Idle);
-                        inner.waiting_for_new_block_state_id = None;
-                        true
-                    } else {
-                        // Don't reset it if we are waiting for another state.
-                        false
-                    }
-                };
-                if answered {
-                    on_new_block(known_height);
-                }
+        is_realtime: bool,
+    ) -> Option<u64> {
+        let reduced_polling = !is_realtime && known_height > 0;
+        {
+            let mut inner = self.inner();
+            if matches!(inner.waiting_for_new_block_state_id, Some(waiting) if waiting >= state_id)
+            {
+                return None;
             }
-            Action::Ready(queries) => {
-                // Queries are already marked in flight when they were
-                // admitted; here we just execute them.
-                {
-                    let mut inner = self.inner();
-                    inner.fetching_partitions_count += count_to_js(queries.len());
-                    self.track_new_status(&mut inner, Status::Querying);
-                }
-                join_all(queries.into_iter().map(|query| {
-                    let executed = execute_query(query);
-                    async move {
-                        executed.await;
-                        let mut inner = self.inner();
-                        inner.fetching_partitions_count -= 1;
-                        if inner.fetching_partitions_count == 0 {
-                            self.track_new_status(&mut inner, Status::Idle);
-                        }
-                    }
-                }))
-                .await;
-            }
+            // Also the case of the prev state before a rollback.
+            self.track_new_status(&mut inner, Status::WaitingForNewBlock);
+            inner.waiting_for_new_block_state_id = Some(state_id);
         }
+        let known_height = self
+            .wait_for_new_block(known_height, is_realtime, reduced_polling)
+            .await;
+        let mut inner = self.inner();
+        if inner.waiting_for_new_block_state_id == Some(state_id) {
+            self.track_new_status(&mut inner, Status::Idle);
+            inner.waiting_for_new_block_state_id = None;
+            Some(known_height)
+        } else {
+            // Don't reset it if we are waiting for another state.
+            None
+        }
+    }
+
+    /// Runs queries already marked in flight when they were admitted, counting
+    /// the time as querying.
+    pub(crate) async fn run_queries(&self, queries: Vec<impl Future<Output = ()>>) {
+        {
+            let mut inner = self.inner();
+            inner.fetching_partitions_count += count_to_js(queries.len());
+            self.track_new_status(&mut inner, Status::Querying);
+        }
+        join_all(queries.into_iter().map(|executed| async move {
+            executed.await;
+            let mut inner = self.inner();
+            inner.fetching_partitions_count -= 1;
+            if inner.fetching_partitions_count == 0 {
+                self.track_new_status(&mut inner, Status::Idle);
+            }
+        }))
+        .await;
     }
 
     /// Answering clears a recovery but not a hold: a held source can still

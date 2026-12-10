@@ -93,7 +93,11 @@ describe("Client-side address filtering item dedup", () => {
           reply: Respond({items: [], latestFetchedBlockNumber: 200}),
         },
       ])
-      await indexer.getBatchWritePromise()
+      // Not the next written batch: the batch that registered the addresses
+      // asked for these ranges before its handlers ran, so it can still be
+      // running here, and it would be that next batch.
+      // https://github.com/enviodev/hyperindex/actions/runs/48309795685/job/148325129939
+      await indexer.waitUntilIdle()
 
       t.expect(
         (await indexer.query("Processed"): array<processed>),

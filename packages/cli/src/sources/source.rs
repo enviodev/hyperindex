@@ -17,7 +17,7 @@ use super::evm_hypersync::{self, config::SerializationFormat, EvmHyperSyncClient
 use super::evm_rpc::{EvmRpcClient, EvmRpcClientConfig, NextPageParams};
 use super::failure::{block_u32, ClientError, SourceFailure};
 use super::fuel_hypersync::{self, FuelHyperSyncClient};
-use super::heights::feed::{HeightDone, HeightOutcome, HeightSource, StreamHandle};
+use super::heights::feed::{HeightDone, HeightOutcome, HeightSource, HeightStream, StreamHandle};
 use super::heights::hypersync_sse::HyperSyncSse;
 use super::heights::rpc_ws::RpcWs;
 use super::heights::stream::{self, StreamSink, Transport};
@@ -606,16 +606,16 @@ impl HeightSource for Source {
         ));
     }
 
-    fn can_stream(&self) -> bool {
-        self.height_subscription.is_some()
+    fn height_stream(&self) -> Option<Arc<dyn HeightStream>> {
+        self.height_subscription
+            .clone()
+            .map(|target| Arc::new(target) as Arc<dyn HeightStream>)
     }
+}
 
-    fn open_stream(
-        &self,
-        clock: Arc<dyn Clock>,
-        sink: Arc<dyn StreamSink>,
-    ) -> Option<StreamHandle> {
-        let transport: Arc<dyn Transport> = match self.height_subscription.clone()? {
+impl HeightStream for HeightSubscriptionTarget {
+    fn open(&self, clock: Arc<dyn Clock>, sink: Arc<dyn StreamSink>) -> StreamHandle {
+        let transport: Arc<dyn Transport> = match self.clone() {
             HeightSubscriptionTarget::HyperSyncSse {
                 url,
                 api_token,
@@ -623,7 +623,7 @@ impl HeightSource for Source {
             } => Arc::new(HyperSyncSse::new(url, api_token, user_agent)),
             HeightSubscriptionTarget::RpcWs { url } => Arc::new(RpcWs::new(url)),
         };
-        Some(Box::new(stream::subscribe(clock, transport, sink)))
+        Box::new(stream::subscribe(clock, transport, sink))
     }
 }
 
@@ -841,7 +841,7 @@ mod tests {
         make_chain_sources(config, &buffer, &Logger::make_in_memory(), Vec::new())
             .unwrap()
             .iter()
-            .map(|source| (source.name.clone(), HeightSource::can_stream(source)))
+            .map(|source| (source.name.clone(), source.height_stream().is_some()))
             .collect()
     }
 

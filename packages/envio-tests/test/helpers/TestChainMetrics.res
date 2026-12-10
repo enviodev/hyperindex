@@ -11,7 +11,7 @@ let registrationsByChainId: HandlerRegister.registrationsByChainId = {
     (
       {
         onEventRegistrations: [],
-        // FetchState needs something to index; an onBlock registration is the
+        // The fetch state needs something to index; an onBlock registration is the
         // cheapest thing that doesn't require real event configs.
         onBlockRegistrations: [
           {
@@ -34,7 +34,7 @@ let registrationsByChainId: HandlerRegister.registrationsByChainId = {
   d
 }
 
-let makeChainState = (
+let makeChain = (
   ~endBlock=None,
   ~progressBlockNumber,
   ~firstEventBlockNumber,
@@ -43,7 +43,7 @@ let makeChainState = (
   ~maxReorgDepth=200,
   ~config=TestConfig.default,
 ) =>
-  ChainState.makeFromDbState(
+  HostState.makeChainFromDbState(
     ~logger=Logger.makeInMemory(),
     chainConfig,
     ~resumedChainState={
@@ -72,12 +72,12 @@ let make = (
   ~sourceBlockNumber=1000,
 ): Metrics.chainMetrics => {
   let metrics =
-    IndexerState.make(
+    HostState.make(
       ~logger=Logger.makeInMemory(),
       ~config=TestConfig.default,
-      ~storage=TestIndexerState.defaultStorage(),
+      ~storage=TestHostState.defaultStorage(),
       ~chains=[
-        makeChainState(
+        makeChain(
           ~endBlock,
           ~progressBlockNumber,
           ~firstEventBlockNumber,
@@ -86,7 +86,7 @@ let make = (
         ),
       ],
       ~onError=errHandler => errHandler->ErrorHandling.toExn->throw,
-    )->IndexerState.toMetrics
+    )->HostState.toMetrics
   metrics.chains->Utils.Array.firstUnsafe
 }
 

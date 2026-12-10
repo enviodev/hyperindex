@@ -7,10 +7,10 @@ let streaming: array<MockSource.method> = [
   #createHeightSubscription,
 ]
 
-// A failing height poll retried after the same wait every time.
-let retryEvery = (millis): SourceManager.retrySchedule => {
+// A failing height poll retried after the same wait every time: the ramp's cap
+// is its first wait.
+let retryEvery = (millis): Runtime.retrySchedule => {
   initialMillis: millis,
-  backoffMultiplicative: 1,
   maxMillis: millis,
 }
 

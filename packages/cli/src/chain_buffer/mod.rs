@@ -757,16 +757,14 @@ impl ChainBuffer {
     }
 
     /// The bytes the buffer's tables hold.
-    #[napi]
-    pub fn heap_bytes(&self) -> f64 {
+    pub(crate) fn heap_bytes(&self) -> f64 {
         let tables = self.tables();
         (tables.events.heap_bytes() + tables.transactions.heap_bytes() + tables.blocks.heap_bytes())
             as f64
     }
 
     /// Every stored row a build makes items from.
-    #[napi]
-    pub fn row_count(&self) -> u32 {
+    pub(crate) fn row_count(&self) -> u32 {
         let tables = self.tables();
         let transactions = if self.counts_transaction_rows() {
             tables.transactions.len()

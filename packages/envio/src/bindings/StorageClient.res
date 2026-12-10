@@ -226,7 +226,7 @@ type batch = {
   rawEvents?: int,
   changes: array<changes>,
   chainMeta: array<chainMeta>,
-  addresses: addresses,
+  registeredAddresses: array<AddressRows.registered>,
   frontier: frontier,
   checkpoints: checkpoints,
   effectCaches: array<effectCacheWrite>,

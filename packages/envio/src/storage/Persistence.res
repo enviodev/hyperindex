@@ -226,8 +226,9 @@ type storage = {
     ~config: Config.t,
     ~updatedEffectsCache: array<updatedEffectCache>,
     ~updatedEntities: array<updatedEntity>,
-    // Addresses this batch registered, with the checkpoint that covers them.
-    ~registeredAddresses: array<AddressRows.staged>,
+    // The addresses registered by the batches this write takes, one handle per
+    // batch that registered any.
+    ~registeredAddresses: array<AddressRows.registered>,
     // Chain metadata stale since the last write, persisted in the same
     // transaction so it never races the batch write.
     ~chainMetaData: option<dict<InternalTable.Chains.metaFields>>,

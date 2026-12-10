@@ -349,7 +349,8 @@ type fieldSelection = {
   instructionFields: Utils.Set.t<string>,
   accountActivityFields: Utils.Set.t<string>,
   logFields: Utils.Set.t<string>,
-  // The sets precompiled to the store selections `ChainState` materialises with.
+  // The sets precompiled to the store selections a chain's buffer
+  // materialises with.
   blockMask: float,
   transactionMask: float,
 }
@@ -583,7 +584,7 @@ type indexingAddress = {
 
 // Duplicate the type from item to keep item properly unboxed. Runtime event
 // items carry the registration their source already resolved from the
-// ChainState-owned registration array.
+// chain's registration array.
 type eventItem = private {
   kind: [#0],
   onEventRegistration: onEventRegistration,
@@ -803,15 +804,23 @@ external fromGenericEntityConfig: genericEntityConfig<'entity> => entityConfig =
 type effectInput
 type effectOutput
 type effectContext = private {mutable cache: bool}
+// What the effect's function is called with.
+type effectHandlerArgs = {input: effectInput, context: effectContext}
 type effectArgs = {
   input: effectInput,
-  context: effectContext,
+  // A fresh context for each attempt, so a timed-out attempt that is still
+  // running can't change the context of the attempt after it.
+  makeContext: unit => effectContext,
   cacheKey: string,
   // The processing checkpoint that referenced this effect, on the chain whose
   // handler ran it; stamped on the in-memory cache entry so it's evicted once
   // that chain commits the checkpoint.
   chainId: ChainId.t,
   checkpointId: bigint,
+  // Whether a handler's preload run asked for this call. A call is shared by
+  // the runs that ask for the same input, and the first decides: a preload
+  // call makes one attempt, a handler run's call retries.
+  isPreload: bool,
 }
 type effectCacheItem = {id: string, output: effectOutput}
 type effectCacheStorageMeta = {
@@ -822,9 +831,17 @@ type rateLimitOptions = {
   callsPerDuration: int,
   durationMs: int,
 }
+// Waits between attempts: after the n-th failed attempt,
+// min(initialMs * factor^(n-1), maxMs).
+type effectBackoff = {initialMs: int, factor: float, maxMs: int}
+type effectMode =
+  | ReadWithSpeculativeInput({timeoutMs: int, backoff: effectBackoff})
+  // `createEffect` without `mode`: no timeout and no retry.
+  | DeprecatedReadWithSpeculativeInput
 type effect = {
   name: string,
-  handler: effectArgs => promise<effectOutput>,
+  mode: effectMode,
+  handler: effectHandlerArgs => promise<effectOutput>,
   storageMeta: effectCacheStorageMeta,
   defaultShouldCache: bool,
   // When true a single cache is shared across every chain and the handler must

@@ -1,5 +1,5 @@
 // One in-memory table per entity, for a single chain scope. The indexer holds
-// the cross-chain partition; each ChainState holds the per-chain one.
+// the cross-chain partition; each of its chains holds the per-chain one.
 
 type t = dict<InMemoryTable.Entity.t>
 
@@ -23,7 +23,7 @@ let get = (self: t, ~entityName: string) => {
 }
 
 // Entities whose rows are shared by every chain, so their tables live on the
-// indexer rather than on a ChainState.
+// indexer rather than on a chain.
 let crossChain = (entities: array<Internal.entityConfig>) =>
   entities->Array.filter((entityConfig: Internal.entityConfig) => entityConfig.crossChain)
 

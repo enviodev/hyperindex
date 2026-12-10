@@ -4,11 +4,11 @@
 // errorExit, which stops the runtime.
 
 // The batch as handlers run it and storage writes it.
-let toBatch = (state: IndexerState.t, batch: Runtime.batch): Batch.t => {
+let toBatch = (state: HostState.t, batch: Runtime.batch): Batch.t => {
   let items = []
   batch.chains->Array.forEach(({chainId, items: built}) =>
     items->Array.pushMany(
-      built->StoredItems.read(~context=(state->IndexerState.getChainState(~chainId)).itemContext),
+      built->StoredItems.read(~context=(state->HostState.getChain(~chainId)).itemContext),
     )
   )
   let progressedChainsById = Dict.make()
@@ -23,37 +23,29 @@ let toBatch = (state: IndexerState.t, batch: Runtime.batch): Batch.t => {
     totalBatchSize: batch.totalBatchSize,
     items,
     progressedChainsById,
-    history: state->IndexerState.config->HistoryPolicy.decide(~shouldSaveHistory),
+    history: state->HostState.config->HistoryPolicy.decide(~shouldSaveHistory),
     checkpointIds: batch.checkpointIds,
     checkpointChainIds: batch.checkpointChainIds,
     checkpointBlockNumbers: batch.checkpointBlockNumbers,
     checkpointBlockHashes: batch.checkpointBlockHashes,
     checkpointItemsCount: batch.checkpointItemsCount,
     checkpointEventsProcessed: batch.checkpointEventsProcessed,
-    registeredAddresses: batch.registeredAddresses->Array.map((address): AddressRows.staged => {
-      row: {
-        chainId: address.chainId,
-        address: address.address,
-        contractId: address.contractId,
-        registrationBlock: address.registrationBlock,
-      },
-      checkpointId: address.checkpointId,
-    }),
+    registeredAddresses: batch.registeredAddresses->Option.mapOr([], registered => [registered]),
   }
 }
 
-let runBatch = async (state: IndexerState.t, ~handlerRuntime, ~batch: Runtime.batch) => {
+let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch) => {
   handlerRuntime->HandlerRuntime.refreshChains(~isRealtime=batch.isRealtime)
   let batch = state->toBatch(batch)
-  state->IndexerState.setRunningHandlers(true)
+  state->HostState.setRunningHandlers(true)
   let result = await EventProcessing.processEventBatch(~batch, ~runtime=handlerRuntime)
-  state->IndexerState.setRunningHandlers(false)
+  state->HostState.setRunningHandlers(false)
   switch result {
   | Error(errHandler) =>
-    state->IndexerState.errorExit(errHandler)
+    state->HostState.errorExit(errHandler)
     None
   | Ok() =>
-    switch state->IndexerState.simulateDeadInputTracker {
+    switch state->HostState.simulateDeadInputTracker {
     | Some(tracker) => tracker->SimulateDeadInputTracker.recordProcessed(~batch)
     | None => ()
     }
@@ -62,21 +54,21 @@ let runBatch = async (state: IndexerState.t, ~handlerRuntime, ~batch: Runtime.ba
 }
 
 let runContractRegister = async (
-  state: IndexerState.t,
+  state: HostState.t,
   ~handlerRuntime,
   ~chainId,
   ~items: ChainBuffer.builtItems,
 ) => {
-  let chainState = state->IndexerState.getChainState(~chainId)
-  let items = items->StoredItems.read(~context=chainState.itemContext)
+  let chain = state->HostState.getChain(~chainId)
+  let items = items->StoredItems.read(~context=chain.itemContext)
   switch await ContractRegistration.runOrThrow(
     items,
     ~runtime=handlerRuntime,
-    ~chainLogger=chainState.logger,
+    ~chainLogger=chain.logger,
   ) {
   | registrations => Some(Runtime.Registrations({registrations: registrations}))
   | exception exn =>
-    state->IndexerState.errorExit(exn->ErrorHandling.make(~logger=chainState.logger))
+    state->HostState.errorExit(exn->ErrorHandling.make(~logger=chain.logger))
     None
   }
 }
@@ -86,9 +78,9 @@ let runContractRegister = async (
 // batch lands after the progress reads and its entity changes get reverted
 // without the chain progress being rolled back, so the events are never
 // reprocessed.
-let prepareRollback = async (state: IndexerState.t, ~reorgChainId, ~targetBlockNumber) => {
+let prepareRollback = async (state: HostState.t, ~reorgChainId, ~targetBlockNumber) => {
   await state->Writing.flush
-  let storage = state->IndexerState.storage
+  let storage = state->HostState.storage
   let floorCheckpointId = switch await storage.getRollbackTargetCheckpoint(
     ~reorgChainId,
     ~lastKnownValidBlockNumber=targetBlockNumber,
@@ -101,7 +93,7 @@ let prepareRollback = async (state: IndexerState.t, ~reorgChainId, ~targetBlockN
   // flush above leaves a diff pending only when no batch has come along to
   // carry it.
   let floors = {
-    let config = state->IndexerState.config
+    let config = state->HostState.config
     let next = RollbackFloors.make(
       ~sequence=config.checkpointSequence,
       ~chainIds=config.chainMap->ChainMap.keys,
@@ -109,7 +101,7 @@ let prepareRollback = async (state: IndexerState.t, ~reorgChainId, ~targetBlockN
       ~floorCheckpointId,
       ~forkBlockNumber=targetBlockNumber,
     )
-    switch state->IndexerState.pendingRollback {
+    switch state->HostState.pendingRollback {
     | None => next
     | Some({floors: pending}) => RollbackFloors.merge(pending, next)
     }
@@ -123,7 +115,7 @@ let prepareRollback = async (state: IndexerState.t, ~reorgChainId, ~targetBlockN
   })
   let forkBlocks =
     state
-    ->IndexerState.chainIds
+    ->HostState.chainIds
     ->Array.filterMap(chainId =>
       floors
       ->RollbackFloors.forkBlockNumber(chainId)
@@ -133,7 +125,7 @@ let prepareRollback = async (state: IndexerState.t, ~reorgChainId, ~targetBlockN
 }
 
 let commitRollback = async (
-  state: IndexerState.t,
+  state: HostState.t,
   ~floors,
   ~progressedChains: array<Runtime.progressedChain>,
   ~rolledBackAddresses: array<Runtime.rolledBackAddressKey>,
@@ -156,7 +148,7 @@ let commitRollback = async (
     ~committedProgress,
   )
   state
-  ->IndexerState.logger
+  ->HostState.logger
   ->Logger.trace(
     "Rollback entity changes",
     ~params={"deleted": diff["deletedEntities"], "upserted": diff["setEntities"]},
@@ -168,7 +160,7 @@ let commitRollback = async (
   })
 }
 
-let stageChainMeta = (state: IndexerState.t, chains: array<Runtime.chainMeta>) => {
+let stageChainMeta = (state: HostState.t, chains: array<Runtime.chainMeta>) => {
   let chainsData: dict<InternalTable.Chains.metaFields> = Dict.make()
   chains->Array.forEach(chain =>
     chainsData->ChainId.Dict.set(
@@ -187,19 +179,16 @@ let stageChainMeta = (state: IndexerState.t, chains: array<Runtime.chainMeta>) =
 }
 
 // Starts the runtime, answering what it asks from then on.
-let start = (state: IndexerState.t) => {
-  let runtime = state->IndexerState.runtime
+let start = (state: HostState.t) => {
+  let runtime = state->HostState.runtime
   let handlerRuntime = HandlerRuntime.make(state, ~isRealtime=runtime->Runtime.isRealtime)
   // Between a rollback's prepare and its commit, which the runtime asks for in
   // turn.
   let rollbackFloors = ref(None)
 
   let failUnexpectedly = exn =>
-    state->IndexerState.errorExit(
-      exn->ErrorHandling.make(
-        ~logger=state->IndexerState.logger,
-        ~msg=IndexerState.unexpectedErrorMsg,
-      ),
+    state->HostState.errorExit(
+      exn->ErrorHandling.make(~logger=state->HostState.logger, ~msg=HostState.unexpectedErrorMsg),
     )
 
   // Answers once the work is done. None when the work stopped the indexer.
@@ -207,7 +196,7 @@ let start = (state: IndexerState.t) => {
     work()
     ->Promise.thenResolve(answer =>
       switch answer {
-      | Some(answer) if !(state->IndexerState.isStopped) => runtime->Runtime.answer(request, answer)
+      | Some(answer) if !(state->HostState.isStopped) => runtime->Runtime.answer(request, answer)
       | _ => ()
       }
     )
@@ -219,7 +208,7 @@ let start = (state: IndexerState.t) => {
 
   // A throw here would otherwise land in the Rust turn that delivered the
   // request, with nothing to report it.
-  state->IndexerState.bindDispatch((request: Runtime.request) =>
+  state->HostState.bindDispatch((request: Runtime.request) =>
     try switch request {
     | RunBatch({request, batch}) =>
       answerWith(request, () => runBatch(state, ~handlerRuntime, ~batch))
@@ -255,15 +244,15 @@ let start = (state: IndexerState.t) => {
       })
     | StageChainMeta({chains}) => state->stageChainMeta(chains)
     | ArrivedAtHead(_) =>
-      switch state->IndexerState.onArrivedAtHead {
+      switch state->HostState.onArrivedAtHead {
       | Some(onArrivedAtHead) => onArrivedAtHead()
       | None => ()
       }
     | Failed({message, ?cause}) =>
-      state->IndexerState.errorExit(
+      state->HostState.errorExit(
         JsError.make(cause->Option.getOr(message))
         ->(Utils.magic: JsError.t => exn)
-        ->ErrorHandling.make(~logger=state->IndexerState.logger, ~msg=message),
+        ->ErrorHandling.make(~logger=state->HostState.logger, ~msg=message),
       )
     } catch {
     | exn => failUnexpectedly(exn)

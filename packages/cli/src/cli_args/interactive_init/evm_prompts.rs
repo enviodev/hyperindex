@@ -26,7 +26,6 @@ use crate::{
 use alloy_json_abi::{Event as AlloyEvent, JsonAbi};
 use anyhow::{Context, Result};
 use inquire::{validator::Validation, CustomType, Select, Text};
-use serde::{Deserialize, Serialize};
 use std::{env, fmt, path::PathBuf};
 use strum::IntoEnumIterator;
 
@@ -196,7 +195,7 @@ impl ContractImportArgs {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Debug, Clone)]
 enum NetworkSelection {
     EnterNetworkId,
     Network(HypersyncChain),

@@ -19,15 +19,15 @@ let defaultStorage = (~config=config) =>
   }
 
 let setEntity = (
-  indexerState,
+  hostState,
   ~entityConfig: Internal.entityConfig,
   ~scope=Internal.CrossChain,
   entity,
 ) => {
-  let inMemTable = indexerState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
+  let inMemTable = hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
   let entity = entity->(Utils.magic: 'a => Internal.entity)
   inMemTable->InMemoryTable.Entity.set(
-    ~committedCheckpointId=indexerState->IndexerState.committedCheckpointIdFor(~scope),
+    ~committedCheckpointId=hostState->HostState.committedCheckpointIdFor(~scope),
     Set({
       entityId: (entity: Internal.entity).id->EntityId.unsafeOfString,
       checkpointId: 0n,
@@ -37,7 +37,7 @@ let setEntity = (
 }
 
 let make = (~config=config, ~storage=?, ~entities=[]) => {
-  let indexerState = IndexerState.make(
+  let hostState = HostState.make(
     ~logger=Logger.makeInMemory(),
     ~config,
     ~storage=switch storage {
@@ -51,8 +51,8 @@ let make = (~config=config, ~storage=?, ~entities=[]) => {
   )
   entities->Array.forEach(((entityConfig, items)) => {
     items->Array.forEach(entity => {
-      indexerState->setEntity(~entityConfig, entity)
+      hostState->setEntity(~entityConfig, entity)
     })
   })
-  indexerState
+  hostState
 }

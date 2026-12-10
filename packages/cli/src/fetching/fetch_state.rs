@@ -1760,14 +1760,25 @@ impl FetchState {
         } else {
             self.start_block - 1
         };
-        let fetched = match self.optimized_partitions.get_latest_fully_fetched_block() {
+        match self.latest_fetched_and_registered_block() {
+            Some(block) => head_cap.min(block),
             None => head_cap,
-            Some(latest_fully_fetched_block) => head_cap.min(latest_fully_fetched_block),
-        };
-        match self.contract_register_backlog.first() {
-            Some(lowest_backlog_block) => fetched.min(lowest_backlog_block - 1),
-            None => fetched,
         }
+    }
+
+    /// The lowest partition frontier, kept below the lowest block whose
+    /// contractRegister hasn't run: a contract registered there has no partition
+    /// yet, and is fetched from that block. None with no partition and no backlog.
+    fn latest_fetched_and_registered_block(&self) -> Option<i64> {
+        self.optimized_partitions
+            .get_latest_fully_fetched_block()
+            .into_iter()
+            .chain(
+                self.contract_register_backlog
+                    .first()
+                    .map(|lowest_backlog_block| lowest_backlog_block - 1),
+            )
+            .min()
     }
 
     /// The furthest any partition has fetched.
@@ -2104,7 +2115,7 @@ impl FetchState {
     }
 
     /// Candidate queries are sized against chain_target_block, the soft querying
-    /// horizon the owning chain wants to reach this tick, derived by ChainState
+    /// horizon the owning chain wants to reach this tick, derived by `ChainFetch`
     /// from its share of the indexer-wide buffer budget and its chain-level event
     /// density. chain_target_block is never used as a hard query end, only to (a)
     /// select which partitions are "in range" this tick and (b) size an open-ended
@@ -2163,8 +2174,8 @@ impl FetchState {
         // waiting-for-new-block bookkeeping, in-flight accounting, and the
         // id → index lookup the acceptance pass uses.
         //
-        // In-flight means fetched_block === None: a query whose response already
-        // landed has had its reservation released by ChainState even while it
+        // In-flight means fetched_block === None, as in `in_flight_items_est`: a
+        // query whose response already landed holds no reservation even while it
         // lingers in mut_pending_queries behind an unfilled gap, so counting it would
         // understate the budget and hold a concurrency slot it no longer uses.
         let mut in_flight_counts: Vec<i64> = Vec::with_capacity(partitions_count);
@@ -2353,6 +2364,17 @@ impl FetchState {
         self.optimized_partitions.count()
     }
 
+    /// The items the queries still owed a response are estimated to bring:
+    /// their share of the shared buffer budget.
+    pub(crate) fn in_flight_items_est(&self) -> f64 {
+        self.optimized_partitions
+            .entities()
+            .flat_map(|p| &p.mut_pending_queries)
+            .filter(|pq| pq.fetched_block.is_none())
+            .map(|pq| pq.items_est as f64)
+            .sum()
+    }
+
     /// Rolls back fetch state to the given valid block.
     /// Prunes the store first, then rebuilds partitions from it: an address survives iff
     /// `filter_by_registration_block` keeps it, so the partitions and the rows the caller
@@ -2539,19 +2561,18 @@ impl FetchState {
             }
     }
 
-    /// Every partition is within `HEAD_FETCHING_DISTANCE` of the fetch target. A
-    /// chain with no head to follow never is: no known height yet, or an end block it
-    /// stops at before the head.
+    /// Every partition, and every block contractRegister has still to run on, is
+    /// within `HEAD_FETCHING_DISTANCE` of the fetch target. A chain with no head to
+    /// follow never is: no known height yet, or an end block it stops at before the
+    /// head.
     pub(crate) fn is_within_head_fetching_distance(&self) -> bool {
         self.known_height != 0
             && match self.end_block {
                 Some(end_block) => end_block > self.known_height - self.block_lag,
                 None => true,
             }
-            && match self.optimized_partitions.get_latest_fully_fetched_block() {
-                Some(latest_fetched_block) => {
-                    self.head_fetch_target() - latest_fetched_block <= HEAD_FETCHING_DISTANCE
-                }
+            && match self.latest_fetched_and_registered_block() {
+                Some(block) => self.head_fetch_target() - block <= HEAD_FETCHING_DISTANCE,
                 None => true,
             }
     }

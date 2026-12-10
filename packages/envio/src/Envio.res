@@ -176,6 +176,18 @@ let createEffect = (
       `Invalid effect name "${options.name}". Effect names may contain letters, numbers, underscores, hyphens and dots (but must not start with a dot or contain a path separator), because the name is used as the cache table name and cache file path.`,
     )
   }
+  let mode = EffectOptions.parseOrThrow(
+    ~name=options.name,
+    options->(Utils.magic: effectOptions<'input, 'output> => dict<unknown>),
+  )
+  switch mode {
+  | DeprecatedReadWithSpeculativeInput =>
+    switch EnvioGlobal.value.deprecatedEffectNames {
+    | Some(names) => names->Array.push(options.name)->ignore
+    | None => ()
+    }
+  | ReadWithSpeculativeInput(_) => ()
+  }
   let outputSchema =
     S.schema(_ => options.output)->(Utils.magic: S.t<S.t<'output>> => S.t<Internal.effectOutput>)
   let itemSchema = S.schema((s): Internal.effectCacheItem => {
@@ -184,10 +196,11 @@ let createEffect = (
   })
   {
     name: options.name,
+    mode,
     handler: handler->(
-      Utils.magic: (effectArgs<'input> => promise<'output>) => Internal.effectArgs => promise<
-        Internal.effectOutput,
-      >
+      Utils.magic: (
+        effectArgs<'input> => promise<'output>
+      ) => Internal.effectHandlerArgs => promise<Internal.effectOutput>
     ),
     // This is the way to make the createEffect API
     // work without the need for users to call S.schema themselves,

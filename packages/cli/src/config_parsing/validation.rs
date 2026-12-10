@@ -2,6 +2,7 @@
 use super::human_config::svm::{ArgDef, ArgType};
 use super::human_config::{self, evm::HumanConfig, StartBlock};
 use crate::constants::reserved_keywords::RESERVED_NAMES;
+use crate::storage::types::MAX_STORED_BLOCK;
 use anyhow::{anyhow, Context};
 use regex::Regex;
 
@@ -93,17 +94,15 @@ fn is_valid_identifier(s: &str) -> bool {
     true
 }
 
-// Check if all names in the config file are valid.
-pub(crate) fn validate_names_are_identifiers(
+fn validate_names_are_not_reserved(
     names_from_config: &[String],
-    part_of_config: String,
+    part_of_config: &str,
 ) -> anyhow::Result<()> {
     let detected_reserved_words = check_reserved_words(names_from_config);
     if !detected_reserved_words.is_empty() {
         return Err(anyhow!(
-            "The config contains reserved words for {} names: {}. They are used for the generated \
-             code and must be valid identifiers, containing only alphanumeric characters and \
-             underscores.",
+            "The config uses reserved {} names: {}. The generated code would read a built-in \
+             JavaScript property in place of each one. Rename them in config.yaml.",
             part_of_config,
             detected_reserved_words
                 .iter()
@@ -112,6 +111,15 @@ pub(crate) fn validate_names_are_identifiers(
                 .join(", "),
         ));
     }
+    Ok(())
+}
+
+// Check if all names in the config file are valid.
+pub(crate) fn validate_names_are_identifiers(
+    names_from_config: &[String],
+    part_of_config: String,
+) -> anyhow::Result<()> {
+    validate_names_are_not_reserved(names_from_config, &part_of_config)?;
 
     let mut invalid_names = Vec::new();
     for name in names_from_config {
@@ -164,10 +172,36 @@ pub(crate) fn validate_no_contract_start_block_with_latest<T>(
     Ok(())
 }
 
+/// Refuses a configured block that storage's 32-bit block columns can't hold.
+/// Heights a source reports are checked at runtime, in `ChainFetch`.
+fn validate_blocks_fit_storage(
+    chain: &str,
+    blocks: [(&str, Option<u64>); 2],
+) -> anyhow::Result<()> {
+    for (field, block) in blocks {
+        let Some(block) = block else { continue };
+        if !i64::try_from(block).is_ok_and(|block| block <= MAX_STORED_BLOCK) {
+            return Err(anyhow!(
+                "Chain {chain} has {field} {block}, past {MAX_STORED_BLOCK}, the highest block \
+                 number envio's storage keeps. Set {field} to {MAX_STORED_BLOCK} or lower in \
+                 config.yaml."
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_deserialized_fuel_config_yaml(
     fuel_config: &human_config::fuel::HumanConfig,
 ) -> anyhow::Result<()> {
     for chain in &fuel_config.chains {
+        validate_blocks_fit_storage(
+            &chain.id.to_string(),
+            [
+                ("start_block", chain.start_block.number()),
+                ("end_block", chain.end_block),
+            ],
+        )?;
         validate_no_contract_start_block_with_latest(
             chain.id,
             chain.start_block,
@@ -218,6 +252,13 @@ impl human_config::evm::Chain {
 
 pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> anyhow::Result<()> {
     for chain in &evm_config.chains {
+        validate_blocks_fit_storage(
+            &chain.id.to_string(),
+            [
+                ("start_block", chain.start_block.number()),
+                ("end_block", chain.end_block),
+            ],
+        )?;
         // validate endblock is a greater than the startblock
         chain.validate_endblock_lte_startblock()?;
         chain.validate_no_contract_start_block_with_latest()?;
@@ -304,7 +345,6 @@ pub(crate) fn validate_svm_discriminator(s: &str) -> anyhow::Result<()> {
 /// Every name a config.yaml gives an Svm program, instruction or arg becomes a
 /// property of the generated types, so they are held to one rule. Account
 /// slots carry their own grammar, read where the config is deserialized.
-/// Unlike EVM and Fuel names, they are not checked against `RESERVED_NAMES`.
 fn validate_svm_name(name: &str, what: &str) -> anyhow::Result<()> {
     if is_valid_identifier(name) {
         return Ok(());
@@ -415,9 +455,23 @@ pub(crate) fn validate_deserialized_svm_config_yaml(
 ) -> anyhow::Result<()> {
     use super::human_config::svm::{ChainProgramId, ProgramId};
 
+    for chain in &svm_config.chains {
+        validate_blocks_fit_storage(
+            &chain.id.token(),
+            [
+                ("start_slot", chain.start_slot.number()),
+                ("end_slot", chain.end_slot),
+            ],
+        )?;
+    }
+
     let mut all_program_names: Vec<String> = Vec::new();
 
     for program in &svm_config.programs {
+        // Program and instruction names key generated objects, so a prototype
+        // property would be looked up instead of what was stored. Arg, field
+        // and variant names are not keys.
+        validate_names_are_not_reserved(std::slice::from_ref(&program.name), "program")?;
         validate_svm_name(&program.name, "a program name")?;
         // A per-chain mapping has one address per chain, so the chain key is
         // what tells the user which entry to go fix.
@@ -454,7 +508,8 @@ pub(crate) fn validate_deserialized_svm_config_yaml(
 
         let mut instruction_names = std::collections::HashSet::new();
         for instr in &program.instructions {
-            validate_svm_name(&instr.name, "an instruction name")
+            validate_names_are_not_reserved(std::slice::from_ref(&instr.name), "instruction")
+                .and_then(|()| validate_svm_name(&instr.name, "an instruction name"))
                 .with_context(|| format!("Program '{}'", program.name))?;
             if !instruction_names.insert(instr.name.clone()) {
                 return Err(anyhow!(
@@ -739,9 +794,8 @@ mod tests {
         );
         assert_eq!(
             result.unwrap_err().to_string(),
-            "The config contains reserved words for contract names: \"__proto__\". They are used \
-             for the generated code and must be valid identifiers, containing only alphanumeric \
-             characters and underscores."
+            "The config uses reserved contract names: \"__proto__\". The generated code would \
+             read a built-in JavaScript property in place of each one. Rename them in config.yaml."
         );
     }
 
@@ -771,9 +825,8 @@ mod tests {
         );
         assert_eq!(
             reserved_names.unwrap_err().to_string(),
-            "The config contains reserved words for contract names: \"constructor\". They are \
-             used for the generated code and must be valid identifiers, containing only \
-             alphanumeric characters and underscores."
+            "The config uses reserved contract names: \"constructor\". The generated code would \
+             read a built-in JavaScript property in place of each one. Rename them in config.yaml."
         );
 
         let invalid_names = super::validate_names_are_identifiers(

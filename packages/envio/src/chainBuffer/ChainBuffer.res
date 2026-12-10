@@ -113,12 +113,6 @@ type builtItems = {
   lastBlock: option<int>,
 }
 
-// Every stored event row.
-@send external rowCount: t => int = "rowCount"
-
-// The bytes the buffer's tables hold.
-@send external heapBytes: t => float = "heapBytes"
-
 @send external lendRowsRaw: (Core.chainBufferCtor, int) => array<ArrayBuffer.t> = "lendRows"
 @send
 external releaseRowsRaw: (Core.chainBufferCtor, int, array<ArrayBuffer.t>) => unit = "releaseRows"

@@ -1,6 +1,13 @@
 import { createEffect, S } from "envio";
 import { indexer } from "envio";
-import { createPublicClient, http, parseAbi } from "viem";
+import {
+  BaseError,
+  ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
+  createPublicClient,
+  http,
+  parseAbi,
+} from "viem";
 import { arbitrum, mainnet } from "viem/chains";
 
 // Create Viem clients per chain for RPC reads
@@ -22,40 +29,51 @@ const ERC20_ABI = parseAbi(["function decimals() view returns (uint8)"]);
 const fetchTokenDetails = createEffect(
   {
     name: "fetchTokenDetails", // Name used internally for the effect
-    input: {
-      token: S.string, // Input: token address as string
-      chainId: S.number, // Input: chain ID to select the right RPC client
-    },
+    mode: "readWithSpeculativeInput", // Returns data to the handler that calls it
+    crossChain: false, // Each chain gets its own cache, and context.chain.id picks the RPC client
+    input: S.string, // Input: token address
     output: {
       decimal: S.number, // Output: decimal value for the token
     },
     rateLimit: false, // Disable rate limiting for this effect
+    timeout: { seconds: 10 }, // Limits one attempt
+    // A throw is retried until an attempt returns, and indexing waits for it
+    retry: {
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
   },
   async ({ input, context }) => {
     try {
-      const client = CHAIN_CLIENTS[input.chainId];
+      const client = CHAIN_CLIENTS[context.chain.id];
       if (!client) {
         context.log.warn(
-          `No RPC client configured for chainId ${input.chainId}`,
+          `No RPC client configured for chainId ${context.chain.id}`,
         );
         return { decimal: 18 };
       }
 
       // Call token.decimals() via RPC
       const decimals = await client.readContract({
-        address: input.token as `0x${string}`,
+        address: input as `0x${string}`,
         abi: ERC20_ABI,
         functionName: "decimals",
       });
 
       return { decimal: Number(decimals) };
-    } catch (err) {
-      // Log a warning instead of failing the entire event
-      context.log.warn(
-        `⚠️ Failed to fetch token decimals for ${input.token}: ${err}`,
-      );
-
-      // Fallback: most tokens use 18 decimals
+    } catch (error) {
+      // A revert, or an address with no contract code, won't pass for this
+      // token: fall back to 18 decimals, which most tokens use. Anything else
+      // (network, rate limit) is thrown, retried, and indexing waits for it.
+      const notAToken =
+        error instanceof BaseError &&
+        error.walk(
+          (cause) =>
+            cause instanceof ContractFunctionRevertedError ||
+            cause instanceof ContractFunctionZeroDataError,
+        );
+      if (!notAToken) throw error;
+      context.log.warn(`Token ${input} has no decimals(): using 18`);
       return { decimal: 18 };
     }
   },
@@ -67,14 +85,8 @@ indexer.onEvent(
   async ({ event, context }) => {
     // Run both token decimal fetches in parallel
     const [token0Details, token1Details] = await Promise.all([
-      context.effect(fetchTokenDetails, {
-        token: event.params.token0,
-        chainId: event.chainId,
-      }),
-      context.effect(fetchTokenDetails, {
-        token: event.params.token1,
-        chainId: event.chainId,
-      }),
+      context.effect(fetchTokenDetails, event.params.token0),
+      context.effect(fetchTokenDetails, event.params.token1),
     ]);
 
     // Entity data for indexing

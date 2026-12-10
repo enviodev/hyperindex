@@ -17,7 +17,6 @@ use crate::chain_buffer::page::ObservedBlock;
 use crate::chain_buffer::ChainBuffer;
 use crate::clock::ClockHandle;
 use crate::fetching::chain::ChainFetch;
-use crate::fetching::fetch_state::MAX_CHAIN_CONCURRENCY;
 use crate::fetching::fetch_state_js::{make_chain_parts, ChainFetchParams};
 use crate::fetching::source_manager_js::SourceManagerHandle;
 use crate::js_number::{checkpoint_id_from_js, u64_to_js};
@@ -112,6 +111,53 @@ pub struct ChainMetrics {
     pub reorg_count: u32,
     pub reorg_detected_block: Option<i64>,
     pub rollback_target_block: Option<i64>,
+    pub powered_by_hyper_sync: bool,
+    /// Every live registration, an address registered for two contracts
+    /// counted twice.
+    pub num_addresses: i64,
+    /// Contract name and count, in the chain's contract-id order.
+    pub addresses_by_contract: Vec<(String, i64)>,
+    pub address_store_bytes: f64,
+    pub buffer_row_count: u32,
+    pub buffer_bytes: f64,
+    /// Partition queries in flight on the chain's sources.
+    pub in_flight_count: u32,
+    /// The status times count the status the sources are in now up to this
+    /// reading.
+    pub idle_seconds: f64,
+    pub waiting_for_new_block_seconds: f64,
+    pub querying_seconds: f64,
+    /// Rate-limit waits, the one in progress included.
+    pub rate_limit_time_ms: f64,
+    /// Until the longest rate-limit window in progress resets.
+    pub rate_limit_reset_in_ms: Option<f64>,
+}
+
+/// One method's requests on one source, summed.
+#[napi(object, object_from_js = false)]
+pub struct SourceRequestMetrics {
+    pub source: String,
+    pub chain_id: i64,
+    pub method: String,
+    pub count: u32,
+    pub seconds: f64,
+    pub response_blocks: Option<i64>,
+    pub empty_response_count: u32,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct SourceHeightMetrics {
+    pub source: String,
+    pub chain_id: i64,
+    pub height: f64,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct SourceHeightStreamMetrics {
+    pub source: String,
+    pub chain_id: i64,
+    pub connect_count: u32,
+    pub disconnects_by_reason: Vec<(String, u32)>,
 }
 
 #[napi(object, object_from_js = false)]
@@ -123,6 +169,12 @@ pub struct RuntimeMetrics {
     pub rollback_count: u32,
     pub rollback_events_count: f64,
     pub chains: Vec<ChainMetrics>,
+    pub source_requests: Vec<SourceRequestMetrics>,
+    /// A source with no height yet is left out.
+    pub source_heights: Vec<SourceHeightMetrics>,
+    /// Every source a wait has asked for a height stream, one that never
+    /// connected included.
+    pub source_height_streams: Vec<SourceHeightStreamMetrics>,
 }
 
 #[napi]
@@ -262,13 +314,6 @@ impl Runtime {
         })
     }
 
-    /// Most parallel in-flight queries a single chain may have at once,
-    /// across all its partitions.
-    #[napi]
-    pub fn max_chain_concurrency() -> i64 {
-        MAX_CHAIN_CONCURRENCY
-    }
-
     /// Starts fetching and processing.
     #[napi]
     pub fn start(&self, env: Env) -> napi::Result<()> {
@@ -299,12 +344,12 @@ impl Runtime {
 
     #[napi]
     pub fn is_realtime(&self) -> bool {
-        self.indexer.is_realtime()
+        self.indexer.fetcher.is_realtime()
     }
 
     #[napi]
     pub fn is_resolving_reorg(&self) -> bool {
-        self.indexer.is_resolving_reorg()
+        self.indexer.fetcher.is_resolving_reorg()
     }
 
     /// What the loops are doing now, for a caller waiting on them to settle.
@@ -388,6 +433,9 @@ impl Runtime {
                         Some(end_block) if chain.has_processed_to_end_block() => end_block,
                         _ => known_height,
                     };
+                    let source_manager = &chain.fetch.source_manager;
+                    let address_store = &chain.fetch.address_store;
+                    let chain_buffer = &chain.fetch.chain_buffer;
                     let state = chain.state();
                     ChainMetrics {
                         chain_id: u64_to_js(chain.id),
@@ -411,7 +459,82 @@ impl Runtime {
                         reorg_count: state.reorg_count,
                         reorg_detected_block: state.reorg_detected_block,
                         rollback_target_block: state.rollback_target_block,
+                        powered_by_hyper_sync: source_manager
+                            .active_source()
+                            .powered_by_hyper_sync(),
+                        num_addresses: address_store.size(),
+                        addresses_by_contract: address_store.contract_counts(),
+                        address_store_bytes: address_store.heap_bytes(),
+                        buffer_row_count: chain_buffer.row_count(),
+                        buffer_bytes: chain_buffer.heap_bytes(),
+                        in_flight_count: source_manager.in_flight_count(),
+                        idle_seconds: source_manager.idle_seconds(),
+                        waiting_for_new_block_seconds: source_manager
+                            .waiting_for_new_block_seconds(),
+                        querying_seconds: source_manager.querying_seconds(),
+                        rate_limit_time_ms: source_manager.rate_limit_time_ms(),
+                        rate_limit_reset_in_ms: source_manager.rate_limit_reset_in_ms(),
                     }
+                })
+                .collect(),
+            source_requests: indexer
+                .chains
+                .iter()
+                .flat_map(|chain| {
+                    let chain_id = u64_to_js(chain.id);
+                    chain
+                        .fetch
+                        .source_manager
+                        .request_stat_samples()
+                        .into_iter()
+                        .map(move |sample| SourceRequestMetrics {
+                            source: sample.source_name,
+                            chain_id,
+                            method: sample.method,
+                            count: sample.total.count,
+                            seconds: sample.total.seconds,
+                            response_blocks: sample.total.response_blocks,
+                            empty_response_count: sample.total.empty_response_count,
+                        })
+                })
+                .collect(),
+            source_heights: indexer
+                .chains
+                .iter()
+                .flat_map(|chain| {
+                    let chain_id = u64_to_js(chain.id);
+                    chain
+                        .fetch
+                        .source_manager
+                        .source_height_samples()
+                        .into_iter()
+                        .map(move |(source, height)| SourceHeightMetrics {
+                            source,
+                            chain_id,
+                            height: height as f64,
+                        })
+                })
+                .collect(),
+            source_height_streams: indexer
+                .chains
+                .iter()
+                .flat_map(|chain| {
+                    let chain_id = u64_to_js(chain.id);
+                    chain
+                        .fetch
+                        .source_manager
+                        .height_stream_samples()
+                        .into_iter()
+                        .map(move |(source, sample)| SourceHeightStreamMetrics {
+                            source,
+                            chain_id,
+                            connect_count: sample.connect_count,
+                            disconnects_by_reason: sample
+                                .disconnects
+                                .into_iter()
+                                .map(|(reason, count)| (reason.label(), count))
+                                .collect(),
+                        })
                 })
                 .collect(),
         }
