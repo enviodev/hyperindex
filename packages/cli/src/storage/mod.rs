@@ -36,6 +36,7 @@ mod live_tests;
 
 pub(crate) use batch::{Batch, RollbackWrite};
 pub(crate) use handoff::{Failure, Handoff, WriteError};
+pub(crate) use js::RegisteredAddresses;
 pub(crate) use service::Storage;
 
 use rows::ResultSet;
