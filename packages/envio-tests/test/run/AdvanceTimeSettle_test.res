@@ -1,5 +1,21 @@
 open Vitest
 
+// A proxy in front of the test Postgres, for a database slower than any spell
+// of quiet `advanceTime` allows a call a test holds.
+let proxyPort = 18567
+
+let proxyRef = ref(None)
+Async.beforeAll(async () => {
+  proxyRef :=
+    Some(await PostgresOutage.start(~port=proxyPort, ~upstreamPort=IndexerEnv.read().db.port))
+})
+Async.afterAll(async () =>
+  switch proxyRef.contents {
+  | Some(proxy) => await proxy.close()
+  | None => ()
+  }
+)
+
 // What `advanceTime` waits for before it fires a timer: everything the indexer
 // is doing that the timer could otherwise land in the middle of.
 let scenario = Scenario.make(
@@ -55,6 +71,27 @@ describe("advanceTime", () => {
       // realtime and polls every millisecond: its first poll, then two more.
       await indexer.advanceTime(2)
       await mock.expectNewHeightCalls(3)
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/actions/runs/48564586959/job/149217755032
+  scenario->Scenario.it(
+    "Waits out a slow database call before firing a timer",
+    ~sources=[{chain: 1337, pollingInterval: 1}],
+    ~postgresPort=proxyPort,
+    async (~t as _, ~indexer, ~source) => {
+      let proxy = proxyRef.contents->Option.getOrThrow
+      let mock = source(1337)
+      mock.resolveGetHeightOrThrow(100)
+      // The write that catching up waits on outlasts the quiet spell after
+      // which a write counts as held by the test, as on a loaded CI runner.
+      proxy.answerAfter(~millis=100)
+      await mock->RealtimeChain.answerQuery(~fromBlock=1, ~toBlock=100)
+      mock.setAutoHeight(100)
+      await indexer.advanceTime(2)
+      proxy.answerAfter(~millis=0)
+      // The backfill's head and the poll its last wait left, then realtime's.
+      await mock.expectNewHeightCalls(5)
     },
   )
 })
