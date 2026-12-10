@@ -645,10 +645,9 @@ let run = async (
       state->HostState.writeFiber->Option.isNone &&
       storageCallsInFlight.contents === 0
 
-    // Not the committed frontier catching up with the processed one: a
-    // rollback moves the processed frontier with a diff that is written only
-    // beside the next batch, so after a rollback the two stay apart until the
-    // source answers, and an indexer waiting on the source is idle.
+    // Not whether storage holds everything processed: a rollback's diff is
+    // written only beside the next batch, so after a rollback it waits until
+    // the source answers, and an indexer waiting on the source is idle.
     let hasUnwrittenBatches = () => state->HostState.processedBatches->Utils.Array.notEmpty
 
     let isWaitingOnStorage = () =>

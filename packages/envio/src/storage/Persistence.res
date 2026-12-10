@@ -70,9 +70,9 @@ type updatedEffectCache = {
 }
 
 type rollback = {
-  // The block each chain the rollback moved stamps its diff rows with: where
-  // the rollback left the chain. The write gives each its checkpoint ahead of
-  // the batch's own, in this order.
+  // Where the rollback left each chain it moved. The write gives each a diff
+  // checkpoint at that block, ahead of the batch's own, in this order, and the
+  // rows marked `RollbackDiff` take it.
   diffBlocks: array<Runtime.chainBlock>,
   // How far back the deletes reach on each chain, travelling with the diff so
   // the write leaves an untouched sibling's rows alone.

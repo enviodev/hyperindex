@@ -183,6 +183,14 @@ module Entity = {
       self.indexesByEntityId->Utils.Dict.deleteInPlace(entityId)
     }
 
+  let storeLatest = (inMemTable: t, ~entityKey, change: Change.t<Internal.entity>) => {
+    switch change {
+    | Set({entity}) => inMemTable->updateIndexes(~entityId=entityKey, ~entity)
+    | Delete(_) => inMemTable->deleteEntityFromIndexes(~entityId=entityKey)
+    }
+    inMemTable.latestEntityChangeById->Utils.Map.set(entityKey, change)->ignore
+  }
+
   let set = (inMemTable: t, ~writtenBlocks, change: Change.t<Internal.entity>) => {
     let entityKey = inMemTable.entityIdToKey(change->Change.getEntityId)
     switch inMemTable.latestEntityChangeById->Utils.Map.get(entityKey) {
@@ -198,29 +206,26 @@ module Entity = {
       }
     | None => inMemTable.changesCount = inMemTable.changesCount +. 1.
     }
-
-    switch change {
-    | Set({entity}) => inMemTable->updateIndexes(~entityId=entityKey, ~entity)
-    | Delete(_) => inMemTable->deleteEntityFromIndexes(~entityId=entityKey)
-    }
-    inMemTable.latestEntityChangeById->Utils.Map.set(entityKey, change)->ignore
+    inMemTable->storeLatest(~entityKey, change)
     if !(change->Change.isWritten(~writtenBlocks)) {
       inMemTable.dirtyIds->Utils.Set.add(entityKey)->ignore
     }
   }
 
-  // Only writes when the id isn't already present, so set always takes its
-  // None branch here. A row from the db counts as written whatever the written
-  // blocks say, so none are needed.
-  let initValue = (inMemTable: t, ~entityId: EntityId.t, ~entity: option<Internal.entity>) =>
-    if !(inMemTable.latestEntityChangeById->Utils.Map.has(inMemTable.entityIdToKey(entityId))) {
+  // Seeds an entity read from the db, unless the table already has it. A row
+  // from the db is written, so it is neither history nor dirty.
+  let initValue = (inMemTable: t, ~entityId: EntityId.t, ~entity: option<Internal.entity>) => {
+    let entityKey = inMemTable.entityIdToKey(entityId)
+    if !(inMemTable.latestEntityChangeById->Utils.Map.has(entityKey)) {
       let chainId = Change.noChainId
       let change: Change.t<Internal.entity> = switch entity {
       | Some(entity) => Set({entityId, entity, chainId, block: LoadedFromDb})
       | None => Delete({entityId, chainId, block: LoadedFromDb})
       }
-      inMemTable->set(~writtenBlocks=WrittenBlocks.make(), change)
+      inMemTable.changesCount = inMemTable.changesCount +. 1.
+      inMemTable->storeLatest(~entityKey, change)
     }
+  }
 
   let mapChangeToEntity = (change: Change.t<Internal.entity>) =>
     switch change {
