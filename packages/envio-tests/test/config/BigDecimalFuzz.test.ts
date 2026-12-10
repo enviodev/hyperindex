@@ -150,6 +150,18 @@ it("BigDecimal matches bignumber.js 9.3.1 on random operations", () => {
     }
   }
 
+  // Signed zeros under every rounding mode: the sign of a zero sum depends on
+  // ROUND_FLOOR, and random values seldom cancel exactly.
+  const operands = ["0", "-0", "1", "-1"];
+  for (let rm = 0; rm <= 8; rm++) {
+    const BN = BigNumberJs.clone({ ROUNDING_MODE: rm });
+    const Subject = (BigDecimal as Lib).clone({ ROUNDING_MODE: rm });
+    for (const a of operands)
+      for (const b of operands)
+        for (const op of ["plus", "minus", "times", "div", "mod"])
+          check(`ROUNDING_MODE ${rm} (${a}).${op}(${b})`, (L) => new L(a)[op](b), BN, Subject);
+  }
+
   for (let i = 0; i < 20000; i++) {
     const cfg = randomConfig();
     const BN = BigNumberJs.clone(cfg);

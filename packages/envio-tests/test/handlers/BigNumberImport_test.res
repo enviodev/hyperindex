@@ -1,6 +1,7 @@
 // A project that imports `bignumber.js` itself gets envio's BigDecimal: in
-// handlers loaded through `HandlerLoader`, and in its types. A test file's own
-// import goes through vite, which the redirect doesn't reach.
+// handlers loaded through `HandlerLoader`, and in its types. A dependency keeps
+// the package it installed, and a test file's own import goes through vite,
+// which the redirect doesn't reach.
 let _ = InternalTestIndexer.fromUserApi(
   ~configYaml=`
 name: bignumber-import
@@ -19,6 +20,7 @@ type Transfer {
   id: ID!
   amount: BigDecimal!
   isEnvioBigDecimal: Boolean!
+  dependencyIsEnvioBigDecimal: Boolean!
 }
 `,
   ~test=`
@@ -48,7 +50,7 @@ describe("bignumber.js import", () => {
 
     // Assignable both ways: the two imports are one type.
     const amount: BigNumber = new BigDecimal("0.25");
-    const expected: Transfer = { id: "1_0_0", amount, isEnvioBigDecimal: true };
+    const expected: Transfer = { id: "1_0_0", amount, isEnvioBigDecimal: true, dependencyIsEnvioBigDecimal: false };
     t.expect(await indexer.Transfer.getAll()).toEqual([expected]);
   });
 });
