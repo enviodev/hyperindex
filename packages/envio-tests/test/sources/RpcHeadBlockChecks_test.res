@@ -147,9 +147,8 @@ let getLogs = (request, filter, ~fault, ~calls) => {
       )
     }
   | RangeHoleCappingUnfiltered(hole)
-    if hole.block == fromBlock &&
-    filter->Dict.has("blockHash") &&
-    !(filter->Dict.has("address")) => envelope(
+    if hole.block == fromBlock && filter->Dict.has("blockHash") && !(filter->Dict.has("address")) =>
+    envelope(
       request,
       "error",
       JSON.Object(
@@ -388,6 +387,7 @@ indexer.onEvent(
   },
 );
 `,
+  // A real RPC source against a local server: its requests resolve on real I/O.
   ~virtualTime=false,
 )
 

@@ -134,6 +134,8 @@ let getServer = RpcE2eChain.serveDuringSuite(() =>
 )
 
 let scenario = Scenario.make(
+  // A real RPC source against a local server: its requests resolve on real I/O.
+  ~virtualTime=false,
   ~configYaml=`
 name: rpc-merged-range-reads
 contracts:
@@ -174,7 +176,6 @@ indexer.onEvent({ contract: "Token2", event: "Transfer" }, async ({ event, conte
 });
 `,
   // A real RPC source against a local server: its requests resolve on real I/O.
-  ~virtualTime=false,
 )
 
 type seen = {id: string}
