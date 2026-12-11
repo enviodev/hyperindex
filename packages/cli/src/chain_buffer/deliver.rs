@@ -2,7 +2,8 @@
 //! column, the way storage hands JavaScript a query result, and lent to it
 //! until it has read them.
 
-use std::sync::{LazyLock, Mutex};
+use parking_lot::Mutex;
+use std::sync::LazyLock;
 
 use alloy_primitives::U256;
 use anyhow::{Context, Result};
@@ -807,7 +808,7 @@ static RESULTS: LazyLock<Mutex<Results>> = LazyLock::new(Default::default);
 /// Keeps sealed arenas until JavaScript has read them through `lend_rows` and
 /// `release_rows`, by the handle this returns.
 pub(crate) fn hold(arenas: Vec<Arena>) -> Result<u32> {
-    RESULTS.lock().unwrap().insert(Lent {
+    RESULTS.lock().insert(Lent {
         arenas,
         buffer_counts: Vec::new(),
     })
@@ -815,11 +816,11 @@ pub(crate) fn hold(arenas: Vec<Arena>) -> Result<u32> {
 
 /// Frees a result JavaScript never read.
 pub(crate) fn discard(handle: u32) {
-    RESULTS.lock().unwrap().remove(handle);
+    RESULTS.lock().remove(handle);
 }
 
 pub(crate) fn lend_rows<'env>(env: &'env Env, handle: u32) -> napi::Result<Vec<ArrayBuffer<'env>>> {
-    let mut results = RESULTS.lock().unwrap();
+    let mut results = RESULTS.lock();
     let lent = results
         .entry(handle)
         .and_then(Option::as_mut)
@@ -832,7 +833,9 @@ pub(crate) fn lend_rows<'env>(env: &'env Env, handle: u32) -> napi::Result<Vec<A
                 buffers.extend(lent_buffers);
             }
             Err(error) => {
-                let lent = results.remove(handle).unwrap();
+                let lent = results
+                    .remove(handle)
+                    .expect("the handle was found above under the same lock");
                 give_back(lent, buffers).ok();
                 return Err(error);
             }
@@ -842,7 +845,7 @@ pub(crate) fn lend_rows<'env>(env: &'env Env, handle: u32) -> napi::Result<Vec<A
 }
 
 pub(crate) fn release_rows(handle: u32, buffers: Vec<ArrayBuffer>) -> napi::Result<()> {
-    let Some(lent) = RESULTS.lock().unwrap().remove(handle) else {
+    let Some(lent) = RESULTS.lock().remove(handle) else {
         return Ok(());
     };
     give_back(lent, buffers)

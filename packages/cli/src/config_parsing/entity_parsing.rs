@@ -2258,14 +2258,13 @@ impl Field {
             match underlying_scalar {
                 GqlScalar::BigInt(_) => {
                     // Process precision for BigInt
-                    if config_directive.arguments.len() != 1 {
+                    let [(arg_name, arg_value)] = config_directive.arguments.as_slice() else {
                         return Err(anyhow!(
                             "The config directive on a BigInt should only take a single integer \
                              argument called 'precision'. Field '{}'",
                             field.name
                         ));
-                    }
-                    let (arg_name, arg_value) = config_directive.arguments.first().unwrap();
+                    };
                     if arg_name != "precision" {
                         return Err(anyhow!(
                             "The config directive on a BigInt should only have a 'precision' \
@@ -2312,16 +2311,15 @@ impl Field {
                         ));
                     }
 
-                    if precision.is_none() || scale.is_none() {
+                    let (Some(precision), Some(scale)) = (precision, scale) else {
                         return Err(anyhow!(
                             "The config directive on a BigDecimal must have both 'precision' and \
                              'scale' parameters. Field '{}'",
                             field.name
                         ));
-                    }
+                    };
 
-                    pg_type_modifications.big_decimal_precision_scale =
-                        Some((precision.unwrap(), scale.unwrap()));
+                    pg_type_modifications.big_decimal_precision_scale = Some((precision, scale));
                 }
                 _ => {
                     return Err(anyhow!(

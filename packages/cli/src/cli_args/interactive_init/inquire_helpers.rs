@@ -48,11 +48,12 @@ impl FilePathCompleter {
         }?
         .collect::<Result<Vec<_>, _>>()?;
 
-        let mut idx = 0;
         let limit = 15;
 
-        while idx < entries.len() && self.paths.len() < limit {
-            let entry = entries.get(idx).unwrap();
+        for entry in &entries {
+            if self.paths.len() >= limit {
+                break;
+            }
 
             let path = entry.path();
             let path_str = if path.is_dir() {
@@ -64,8 +65,6 @@ impl FilePathCompleter {
             if path_str.starts_with(&self.input) && path_str.len() != self.input.len() {
                 self.paths.push(path_str);
             }
-
-            idx = idx.saturating_add(1);
         }
 
         self.lcp = self.longest_common_prefix();
@@ -78,12 +77,12 @@ impl FilePathCompleter {
 
         let mut sorted = self.paths.clone();
         sorted.sort();
-        if sorted.is_empty() {
+        let (Some(first), Some(last)) = (sorted.first(), sorted.last()) else {
             return ret;
-        }
+        };
 
-        let mut first_word = sorted.first().unwrap().chars();
-        let mut last_word = sorted.last().unwrap().chars();
+        let mut first_word = first.chars();
+        let mut last_word = last.chars();
 
         loop {
             match (first_word.next(), last_word.next()) {

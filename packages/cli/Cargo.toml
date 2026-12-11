@@ -75,6 +75,7 @@ faster-hex = "0.9"
 ruint = "1"
 env_logger = "0.11"
 log = "0.4"
+parking_lot = "0.12.5"
 arrayvec = "0.7"
 schemars = { version = "1.2", features = ["preserve_order"] }
 convert_case = "0.6.0"
@@ -139,6 +140,9 @@ match_wildcard_for_single_variants = "deny"
 option_option = "deny"
 ref_option = "deny"
 todo = "deny"
+# An `unwrap` says nothing about why the value is there: an `expect` says it,
+# or the error is handled.
+unwrap_used = "deny"
 # A HashMap or HashSet yields its entries in a different order each run, which
 # a log line, a query or a test would then depend on.
 iter_over_hash_type = "deny"

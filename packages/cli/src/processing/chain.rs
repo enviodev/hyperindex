@@ -2,7 +2,8 @@
 //! and what it says when it gets somewhere. Its fetching half is
 //! `ChainFetch`, which owns the facts both read (`ProcessingFacts`).
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use parking_lot::{Mutex, MutexGuard};
+use std::sync::Arc;
 
 use anyhow::Result;
 use serde_json::json;
@@ -173,7 +174,7 @@ impl Chain {
     }
 
     pub(crate) fn state(&self) -> MutexGuard<'_, ChainState> {
-        self.state.lock().unwrap()
+        self.state.lock()
     }
 
     pub(crate) fn logger(&self) -> &BoundLogger {

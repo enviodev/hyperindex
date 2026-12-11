@@ -5,13 +5,17 @@ use crate::constants::reserved_keywords::RESERVED_NAMES;
 use crate::storage::types::MAX_STORED_BLOCK;
 use anyhow::{anyhow, Context};
 use regex::Regex;
+use std::sync::LazyLock;
 
 // It must start with a letter or underscore.
 // It can contain letters, numbers, and underscores.
 // It must have a maximum length of 63 characters (the first character + 62 subsequent characters)
+static POSTGRES_DB_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[a-zA-Z_][a-zA-Z0-9_]{0,62}$").expect("a literal pattern compiles")
+});
+
 pub(crate) fn is_valid_postgres_db_name(name: &str) -> bool {
-    let re = Regex::new(r"^[a-zA-Z_][a-zA-Z0-9_]{0,62}$").unwrap();
-    re.is_match(name)
+    POSTGRES_DB_NAME.is_match(name)
 }
 
 pub(crate) fn is_valid_ethereum_address(address: &str) -> bool {
@@ -72,13 +76,11 @@ fn check_reserved_words(words: &[String]) -> Vec<String> {
 }
 
 fn is_valid_identifier(s: &str) -> bool {
-    // Check if the string is empty
-    if s.is_empty() {
+    let Some(first_char) = s.chars().next() else {
         return false;
-    }
+    };
 
     // Check the first character to ensure it's not a digit
-    let first_char = s.chars().next().unwrap();
     if let '0'..='9' = first_char {
         return false;
     }

@@ -5,10 +5,11 @@
 use super::logo;
 use super::render::{ColorLevel, Palette};
 use super::session::{Session, Size};
+use parking_lot::Mutex;
 use std::{
     fmt::Write as _,
     io::{self, Write},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 #[derive(Clone)]
@@ -19,8 +20,8 @@ pub(super) struct Emulator {
 
 impl Write for Emulator {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.parser.lock().unwrap().process(buf);
-        *self.written.lock().unwrap() += buf.len();
+        self.parser.lock().process(buf);
+        *self.written.lock() += buf.len();
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -41,12 +42,12 @@ impl Emulator {
     }
 
     pub(super) fn written(&self) -> usize {
-        *self.written.lock().unwrap()
+        *self.written.lock()
     }
 
     /// Scrollback followed by the screen, trailing blanks trimmed.
     pub(super) fn lines(&self) -> Vec<String> {
-        let mut parser = self.parser.lock().unwrap();
+        let mut parser = self.parser.lock();
         parser.screen_mut().set_scrollback(usize::MAX);
         let scrolled = parser.screen().scrollback();
         let (rows, cols) = parser.screen().size();
@@ -68,7 +69,7 @@ impl Emulator {
 
     /// The screen as text, without the colours.
     pub(super) fn screen_text(&self) -> Vec<String> {
-        let parser = self.parser.lock().unwrap();
+        let parser = self.parser.lock();
         let mut lines: Vec<String> = parser
             .screen()
             .rows(0, parser.screen().size().1)
@@ -81,7 +82,7 @@ impl Emulator {
     }
 
     pub(super) fn cursor(&self) -> (u16, u16) {
-        self.parser.lock().unwrap().screen().cursor_position()
+        self.parser.lock().screen().cursor_position()
     }
 
     pub(super) fn session(&self) -> Session<Emulator> {
@@ -94,7 +95,7 @@ impl Emulator {
 
     /// The screen as a dark-themed terminal would draw it.
     pub(super) fn svg(&self) -> String {
-        let parser = self.parser.lock().unwrap();
+        let parser = self.parser.lock();
         let screen = parser.screen();
         let (rows, cols) = screen.size();
         let rows = (0..rows)

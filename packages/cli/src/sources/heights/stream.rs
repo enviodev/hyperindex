@@ -327,7 +327,7 @@ async fn drive(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use parking_lot::Mutex;
 
     use super::*;
     use crate::clock::VirtualClock;
@@ -358,7 +358,7 @@ mod tests {
         ) -> BoxFuture<'static, Ending> {
             let (end, ended) = tokio::sync::oneshot::channel();
             let hung_up = events.clone();
-            self.connections.lock().unwrap().push(Connection {
+            self.connections.lock().push(Connection {
                 events,
                 end: Some(end),
             });
@@ -379,11 +379,11 @@ mod tests {
 
     impl StreamSink for Recorded {
         fn on_height(&self, height: u64) {
-            self.0.lock().unwrap().push(format!("height:{height}"));
+            self.0.lock().push(format!("height:{height}"));
         }
 
         fn on_status(&self, status: StreamStatus) {
-            self.0.lock().unwrap().push(match status {
+            self.0.lock().push(match status {
                 StreamStatus::Live => "live".to_string(),
                 StreamStatus::Down {
                     reason,
@@ -444,23 +444,23 @@ mod tests {
         }
 
         fn connects(&self) -> usize {
-            self.transport.connections.lock().unwrap().len()
+            self.transport.connections.lock().len()
         }
 
         fn send(&self, connection: usize, event: TransportEvent) {
-            let connections = self.transport.connections.lock().unwrap();
+            let connections = self.transport.connections.lock();
             let _ = connections[connection].events.send(event);
         }
 
         fn end(&self, connection: usize, reason: DownReason) {
-            let mut connections = self.transport.connections.lock().unwrap();
+            let mut connections = self.transport.connections.lock();
             if let Some(end) = connections[connection].end.take() {
                 let _ = end.send((reason, None));
             }
         }
 
         fn reported(&self) -> Vec<String> {
-            self.sink.0.lock().unwrap().clone()
+            self.sink.0.lock().clone()
         }
 
         /// Nothing has reconnected before the earliest instant the jittered
@@ -512,7 +512,7 @@ mod tests {
             tokio::task::yield_now().await;
         }
         assert_eq!(
-            sink.0.lock().unwrap().clone(),
+            sink.0.lock().clone(),
             vec![
                 "live".to_string(),
                 "height:7".to_string(),

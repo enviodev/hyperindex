@@ -2,7 +2,8 @@
 //! fetched instruction belongs to. Like EVM matching it reads the address
 //! store and nothing else.
 
-use std::sync::{Arc, RwLock, RwLockReadGuard};
+use parking_lot::{RwLock, RwLockReadGuard};
+use std::sync::Arc;
 
 use anyhow::Result;
 
@@ -36,7 +37,7 @@ impl SvmMatcher {
     }
 
     pub(crate) fn read_store(&self) -> RwLockReadGuard<'_, StoreInner> {
-        self.store.read().unwrap()
+        self.store.read()
     }
 
     /// Every (instruction, registration) the call belongs to, in registration

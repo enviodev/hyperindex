@@ -178,7 +178,11 @@ impl<'a> Reader<'a> {
     }
 
     fn u64(&mut self) -> napi::Result<u64> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+        Ok(u64::from_le_bytes(
+            self.take(8)?
+                .try_into()
+                .expect("take(8) returns eight bytes"),
+        ))
     }
 
     fn len(&mut self) -> napi::Result<usize> {

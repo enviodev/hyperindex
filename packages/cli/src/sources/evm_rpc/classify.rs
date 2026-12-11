@@ -10,15 +10,16 @@ use std::sync::LazyLock;
 // the max range down.
 static TOO_LARGE_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     vec![
-        Regex::new(r"(?i)more than \d+ logs").unwrap(),
-        Regex::new(r"(?i)\d+ logs returned").unwrap(),
-        Regex::new(r"(?i)too many logs").unwrap(),
-        Regex::new(r"(?i)query returned more than \d+ results").unwrap(),
-        Regex::new(r"(?i)query exceeds max results").unwrap(),
-        Regex::new(r"(?i)response size should not").unwrap(),
-        Regex::new(r"(?i)(backend )?response too large").unwrap(),
-        Regex::new(r"(?i)logs matched by query exceeds limit").unwrap(),
-        Regex::new(r"(?i)block range is too wide").unwrap(),
+        Regex::new(r"(?i)more than \d+ logs").expect("a literal pattern compiles"),
+        Regex::new(r"(?i)\d+ logs returned").expect("a literal pattern compiles"),
+        Regex::new(r"(?i)too many logs").expect("a literal pattern compiles"),
+        Regex::new(r"(?i)query returned more than \d+ results")
+            .expect("a literal pattern compiles"),
+        Regex::new(r"(?i)query exceeds max results").expect("a literal pattern compiles"),
+        Regex::new(r"(?i)response size should not").expect("a literal pattern compiles"),
+        Regex::new(r"(?i)(backend )?response too large").expect("a literal pattern compiles"),
+        Regex::new(r"(?i)logs matched by query exceeds limit").expect("a literal pattern compiles"),
+        Regex::new(r"(?i)block range is too wide").expect("a literal pattern compiles"),
     ]
 });
 
@@ -35,7 +36,7 @@ static RESULT_CAP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)more than \d+ (logs|results)|\d+ logs returned|too many (logs|results)|exceeds max results|response size|result size|response too large|logs matched by query exceeds limit",
     )
-    .unwrap()
+    .expect("a literal pattern compiles")
 });
 // A bare "limit exceeded" is geth's own throttling message, as BSC's public
 // endpoints send it under HTTP 200.
@@ -43,7 +44,7 @@ static RATE_LIMITED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)rate.?limit|too many requests|request rate|compute units|throughput|^limit exceeded$",
     )
-    .unwrap()
+    .expect("a literal pattern compiles")
 });
 
 /// Whether a provider refused a request for how often it is asked rather than
@@ -72,7 +73,7 @@ pub(super) fn is_result_cap_message(message: &str) -> bool {
 // `eth_getLogs` by `blockHash` with "Archive requests require a personal token".
 static UNSUPPORTED_REQUEST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)archive|not supported|unsupported|not available|not allowed|method not found")
-        .unwrap()
+        .expect("a literal pattern compiles")
 });
 
 /// Whether a provider refused a request as one it doesn't serve, invalid
@@ -84,45 +85,56 @@ pub(super) fn is_unsupported_request(code: i64, message: &str) -> bool {
 }
 
 // Unknown provider: "retry with the range 123-456"
-static SUGGESTED_RANGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"retry with the range (\d+)-(\d+)").unwrap());
+static SUGGESTED_RANGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"retry with the range (\d+)-(\d+)").expect("a literal pattern compiles")
+});
 // QuickNode, 1RPC, Blast: "limited to a 1000 blocks range"
-static BLOCK_RANGE_LIMIT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"limited to a (\d+) blocks range").unwrap());
+static BLOCK_RANGE_LIMIT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"limited to a (\d+) blocks range").expect("a literal pattern compiles")
+});
 // Alchemy: "up to a 500 block range"
 static ALCHEMY_RANGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"up to a (\d+) block range").unwrap());
+    LazyLock::new(|| Regex::new(r"up to a (\d+) block range").expect("a literal pattern compiles"));
 // Cloudflare: "Max range: 3500"
 static CLOUDFLARE_RANGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"Max range: (\d+)").unwrap());
+    LazyLock::new(|| Regex::new(r"Max range: (\d+)").expect("a literal pattern compiles"));
 // Thirdweb: "Maximum allowed number of requested blocks is 3500"
-static THIRDWEB_RANGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"Maximum allowed number of requested blocks is (\d+)").unwrap());
+static THIRDWEB_RANGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"Maximum allowed number of requested blocks is (\d+)")
+        .expect("a literal pattern compiles")
+});
 // BlockPI: "limited to 2000 block"
 static BLOCKPI_RANGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"limited to (\d+) block").unwrap());
+    LazyLock::new(|| Regex::new(r"limited to (\d+) block").expect("a literal pattern compiles"));
 // Base: "block range too large" - fixed 2000 block limit
 static BASE_RANGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"block range too large").unwrap());
+    LazyLock::new(|| Regex::new(r"block range too large").expect("a literal pattern compiles"));
 // evm-rpc.sei-apis.com: "block range too large (2000), maximum allowed is 1000 blocks"
-static MAX_ALLOWED_BLOCKS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"maximum allowed is (\d+) blocks").unwrap());
+static MAX_ALLOWED_BLOCKS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"maximum allowed is (\d+) blocks").expect("a literal pattern compiles")
+});
 // Blast (paid): "exceeds the range allowed for your plan (5000 > 3000)"
 static BLAST_PAID: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"exceeds the range allowed for your plan \(\d+ > (\d+)\)").unwrap()
+    Regex::new(r"exceeds the range allowed for your plan \(\d+ > (\d+)\)")
+        .expect("a literal pattern compiles")
 });
 // Chainstack: "Block range limit exceeded" - 10000 block limit
-static CHAINSTACK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"Block range limit exceeded\.").unwrap());
+static CHAINSTACK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"Block range limit exceeded\.").expect("a literal pattern compiles")
+});
 // Coinbase: "please limit the query to at most 1000 blocks"
-static COINBASE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"please limit the query to at most (\d+) blocks").unwrap());
+static COINBASE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"please limit the query to at most (\d+) blocks")
+        .expect("a literal pattern compiles")
+});
 // PublicNode: "maximum block range: 2000"
-static PUBLIC_NODE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"maximum block range: (\d+)").unwrap());
+static PUBLIC_NODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"maximum block range: (\d+)").expect("a literal pattern compiles")
+});
 // Hyperliquid: "query exceeds max block range 1000"
-static HYPERLIQUID: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"query exceeds max block range (\d+)").unwrap());
+static HYPERLIQUID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"query exceeds max block range (\d+)").expect("a literal pattern compiles")
+});
 
 fn extract_positive_u64(re: &Regex, message: &str) -> Option<u64> {
     let n: u64 = re.captures(message)?.get(1)?.as_str().parse().ok()?;

@@ -17,10 +17,11 @@
 //! source's response) waits for a turn of its own, as a promise settled there
 //! did: it never lands inside a JavaScript step.
 
+use parking_lot::{Mutex, MutexGuard};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::task::{Context, Wake, Waker};
 use std::thread::{self, ThreadId};
 
@@ -151,28 +152,24 @@ impl JsThread {
     /// Hands `delivery` to JavaScript on its next turn, wherever it was made,
     /// as a promise settled there would be. `busy` is held until it ran.
     pub(crate) fn deliver_next_turn(&self, busy: Busy, delivery: Delivery) {
-        self.elsewhere
-            .lock()
-            .unwrap()
-            .deliveries
-            .push_back((delivery, busy));
+        self.elsewhere.lock().deliveries.push_back((delivery, busy));
         self.ask_turn();
     }
 
     fn push(&self, task: Arc<JsTask>, next_turn: bool) {
         if next_turn {
-            self.elsewhere.lock().unwrap().tasks.push_back(task);
+            self.elsewhere.lock().tasks.push_back(task);
         } else {
             self.queues().tasks.push_back(task);
         }
         self.ask_turn();
     }
 
-    fn queues(&self) -> std::sync::MutexGuard<'_, Queues> {
+    fn queues(&self) -> MutexGuard<'_, Queues> {
         if thread::current().id() == self.thread {
-            self.here.lock().unwrap()
+            self.here.lock()
         } else {
-            self.elsewhere.lock().unwrap()
+            self.elsewhere.lock()
         }
     }
 
@@ -204,13 +201,13 @@ impl JsThread {
         let _running = Running(&self.running);
         if is_turn {
             self.turn_asked.store(false, Ordering::SeqCst);
-            let elsewhere = std::mem::take(&mut *self.elsewhere.lock().unwrap());
-            let mut here = self.here.lock().unwrap();
+            let elsewhere = std::mem::take(&mut *self.elsewhere.lock());
+            let mut here = self.here.lock();
             here.tasks.extend(elsewhere.tasks);
             here.deliveries.extend(elsewhere.deliveries);
         }
         loop {
-            let delivery = self.here.lock().unwrap().deliveries.pop_front();
+            let delivery = self.here.lock().deliveries.pop_front();
             if let Some((delivery, busy)) = delivery {
                 let delivered = delivery(env);
                 drop(busy);
@@ -220,7 +217,7 @@ impl JsThread {
                 }
                 continue;
             }
-            let task = self.here.lock().unwrap().tasks.pop_front();
+            let task = self.here.lock().tasks.pop_front();
             match task {
                 Some(task) => task.poll(),
                 None => return self.ask_event_loop_turn(env),
@@ -238,7 +235,6 @@ impl JsThread {
         let (turned, on_turn) = oneshot::channel();
         self.after_event_loop_turn
             .lock()
-            .unwrap()
             .parked
             .push((turned, busy));
         // Dropped unsent only with the thread, which ends the wait too.
@@ -248,7 +244,7 @@ impl JsThread {
     /// One `setImmediate` for every task parked since the last one.
     fn ask_event_loop_turn(&self, env: Env) -> napi::Result<()> {
         {
-            let mut after_turn = self.after_event_loop_turn.lock().unwrap();
+            let mut after_turn = self.after_event_loop_turn.lock();
             if after_turn.parked.is_empty() || after_turn.asked {
                 return Ok(());
             }
@@ -262,7 +258,7 @@ impl JsThread {
                     return Ok(());
                 };
                 let parked = {
-                    let mut after_turn = js_thread.after_event_loop_turn.lock().unwrap();
+                    let mut after_turn = js_thread.after_event_loop_turn.lock();
                     after_turn.asked = false;
                     std::mem::take(&mut after_turn.parked)
                 };
@@ -281,7 +277,7 @@ impl JsThread {
         // Not asked after all: the next run asks again, rather than every
         // later wait parking behind a turn that never comes.
         if asked.is_err() {
-            self.after_event_loop_turn.lock().unwrap().asked = false;
+            self.after_event_loop_turn.lock().asked = false;
         }
         asked.map(drop)
     }
@@ -307,7 +303,7 @@ impl<Args: JsValuesTupleIntoVec + Send + 'static> JsCallback<Args> {
 
     /// An error is the function throwing.
     pub(crate) fn call(&self, env: Env, args: Args) -> napi::Result<()> {
-        match self.0.lock().unwrap().as_ref() {
+        match self.0.lock().as_ref() {
             Some(function) => function.borrow_back(&env)?.call(args),
             None => Ok(()),
         }
@@ -318,7 +314,7 @@ impl<Args: JsValuesTupleIntoVec + Send + 'static> JsCallback<Args> {
     pub(crate) fn release(&self, js_thread: &JsThread, busy: Busy, next_turn: bool) {
         let callback = self.0.clone();
         let delivery: Delivery = Box::new(move |_| {
-            callback.lock().unwrap().take();
+            callback.lock().take();
             Ok(())
         });
         if next_turn {
@@ -332,8 +328,8 @@ impl<Args: JsValuesTupleIntoVec + Send + 'static> JsCallback<Args> {
 impl JsTask {
     fn poll(self: &Arc<Self>) {
         self.polling.store(true, Ordering::SeqCst);
-        let busy = self.queued.lock().unwrap().take();
-        let mut slot = self.future.lock().unwrap();
+        let busy = self.queued.lock().take();
+        let mut slot = self.future.lock();
         if let Some(future) = slot.as_mut() {
             let waker = Waker::from(self.clone());
             let mut context = Context::from_waker(&waker);
@@ -362,7 +358,7 @@ impl Wake for JsTask {
         // Taken outside the lock: the clock may wake tasks under its own.
         let busy = self.clock.busy();
         let newly_queued = {
-            let mut queued = self.queued.lock().unwrap();
+            let mut queued = self.queued.lock();
             if queued.is_none() {
                 *queued = Some(busy);
                 true

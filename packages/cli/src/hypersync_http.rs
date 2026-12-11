@@ -5,8 +5,9 @@
 //! Nothing here retries or sleeps: a failure goes straight back to the caller,
 //! which owns backoff.
 
+use parking_lot::Mutex;
 use std::ptr::NonNull;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -79,7 +80,7 @@ impl HttpClient {
     }
 
     fn current_client(&self) -> Result<reqwest::Client> {
-        let mut connections = self.connections.lock().unwrap();
+        let mut connections = self.connections.lock();
         // Real time on purpose: this ages TCP connections to the real server,
         // it isn't a timer the indexer waits on.
         if connections.built_at.elapsed() > MAX_CONNECTION_AGE {

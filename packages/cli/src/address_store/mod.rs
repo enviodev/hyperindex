@@ -5,8 +5,9 @@
 pub(crate) mod client_filtered_contracts;
 mod columns;
 
+use parking_lot::{RwLock, RwLockReadGuard};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard};
+use std::sync::{Arc, OnceLock};
 
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
@@ -512,7 +513,7 @@ impl AddressStore {
     /// at or below `to_block_inclusive`, everything the batch being written
     /// covers. What sits above that block stays pending for a later batch.
     pub(crate) fn drain_for_write(&self, to_block_inclusive: i64) -> Vec<DrainedAddress> {
-        let mut store = self.inner.write().unwrap();
+        let mut store = self.inner.write();
         let mut drained = Vec::new();
         let mut pending = Vec::new();
         for &id in store.unwritten.iter() {
@@ -636,7 +637,7 @@ impl AddressStore {
     /// queued for insert never reached it, and config addresses are never
     /// dropped at all (their registration block is below every target).
     pub(crate) fn rollback(&self, target_block: i64) -> Vec<RolledBackAddress> {
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write();
         let store = &mut *guard;
         let pending_insert: HashSet<Id> = store.unwritten.iter().copied().collect();
         let mut rolled_back = Vec::new();
@@ -741,7 +742,7 @@ impl AddressStore {
     }
 
     fn read(&self) -> RwLockReadGuard<'_, StoreInner> {
-        self.inner.read().unwrap()
+        self.inner.read()
     }
 
     /// Registers rows the database already holds, columnar: one packed buffer of
@@ -757,7 +758,7 @@ impl AddressStore {
         contract_ids: &[u32],
         registration_blocks: &[i64],
     ) -> napi::Result<Vec<RejectedRow>> {
-        let mut store = self.inner.write().unwrap();
+        let mut store = self.inner.write();
         let count = contract_ids.len();
         if lengths.len() != count || registration_blocks.len() != count {
             return Err(napi::Error::from_reason(format!(
@@ -803,7 +804,7 @@ impl AddressStore {
         registrations: Vec<AddressRegistration>,
         track_unwritten: bool,
     ) -> napi::Result<Vec<RegistrationVerdict>> {
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write();
         let store = &mut *guard;
         for reg in registrations.iter() {
             if store.contract_idx(&reg.contract_name).is_none() {
@@ -917,7 +918,7 @@ impl AddressSet {
     /// start at the same block).
     #[napi]
     pub fn contains_at(&self, address: String, contract_name: String, block_number: i64) -> bool {
-        let store = self.store.read().unwrap();
+        let store = self.store.read();
         let (Some(key), Some(contract_idx)) = (
             address_key(store.ecosystem, &address),
             store.contract_idx(&contract_name),
@@ -932,7 +933,7 @@ impl AddressSet {
 
     /// How many of one contract's addresses this set holds.
     pub(crate) fn count_for(&self, contract_name: String) -> i64 {
-        let Some(contract_idx) = self.store.read().unwrap().contract_idx(&contract_name) else {
+        let Some(contract_idx) = self.store.read().contract_idx(&contract_name) else {
             return 0;
         };
         self.counts()
@@ -942,7 +943,7 @@ impl AddressSet {
     }
 
     pub(crate) fn contract_names(&self) -> Vec<String> {
-        let store = self.store.read().unwrap();
+        let store = self.store.read();
         self.counts()
             .iter()
             .map(|(idx, _)| store.contract_name(*idx).to_string())
@@ -953,7 +954,7 @@ impl AddressSet {
     /// built from the set asks for.
     #[napi]
     pub fn addresses(&self) -> Vec<String> {
-        let store = self.store.read().unwrap();
+        let store = self.store.read();
         self.ids
             .iter()
             .map(|&id| address_string(store.ecosystem, store.entries.key(id)))
@@ -962,7 +963,7 @@ impl AddressSet {
 
     /// Distinct effective start blocks in this set, ascending.
     pub(crate) fn start_block_groups(&self) -> Vec<StartBlockGroup> {
-        let store = self.store.read().unwrap();
+        let store = self.store.read();
         group_start_blocks(&store, &self.ids)
     }
 
@@ -973,7 +974,7 @@ impl AddressSet {
 
     /// Keeps only the named contracts' addresses, in set order.
     pub(crate) fn filter_by_contracts(&self, contract_names: Vec<String>) -> AddressSet {
-        let store = self.store.read().unwrap();
+        let store = self.store.read();
         let kept: HashSet<u32> = contract_names
             .iter()
             .filter_map(|name| store.contract_idx(name))
@@ -992,7 +993,7 @@ impl AddressSet {
     /// since tombstoned. Ordering is preserved, so the result is still a valid
     /// set without re-sorting.
     pub(crate) fn filter_by_registration_block(&self, target_block: i64) -> AddressSet {
-        let store = self.store.read().unwrap();
+        let store = self.store.read();
         let ids = self
             .ids
             .iter()
@@ -1015,7 +1016,7 @@ impl AddressSet {
             Arc::ptr_eq(&self.store, &other.store),
             "merging address sets from different stores",
         );
-        let store = self.store.read().unwrap();
+        let store = self.store.read();
         let (left, right) = (&self.ids, &other.ids);
         let mut ids = Vec::with_capacity(left.len() + right.len());
         let (mut i, mut j) = (0, 0);
@@ -1062,7 +1063,7 @@ impl AddressSet {
 
     fn counts(&self) -> &[(u32, u32)] {
         self.counts.get_or_init(|| {
-            let store = self.store.read().unwrap();
+            let store = self.store.read();
             let mut counts: Vec<(u32, u32)> = Vec::new();
             for &id in self.ids.iter() {
                 let contract_idx = store.entries.contract_idx(id);
@@ -1080,7 +1081,7 @@ impl AddressSet {
     /// each, for a query's address filter. A chunk holding one contract
     /// becomes one request rather than one per contract.
     pub fn contract_chunks(&self, contract_names: &[String], max_addresses: usize) -> Vec<Self> {
-        let store = self.store.read().unwrap();
+        let store = self.store.read();
         let ids_by_contract: Vec<Vec<Id>> = contract_names
             .iter()
             .filter_map(|name| store.contract_idx(name))
@@ -1104,7 +1105,7 @@ impl AddressSet {
 
     /// The set's addresses by contract, in set order, rendered for a query.
     pub fn render(&self) -> RenderedSet {
-        let store = self.store.read().unwrap();
+        let store = self.store.read();
         let mut by_contract: HashMap<String, ContractAddresses> = HashMap::new();
         for &id in self.ids.iter() {
             let entry = store.entry(id);

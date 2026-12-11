@@ -3,7 +3,8 @@
     reason = "real time outside the source layer: request timeouts against the ClickHouse server"
 )]
 
-use std::sync::{Arc, Mutex, RwLock};
+use parking_lot::{Mutex, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -188,12 +189,12 @@ impl Client {
     }
 
     fn http(&self) -> reqwest::Client {
-        self.http.read().unwrap().0.clone()
+        self.http.read().0.clone()
     }
 
     #[cfg(test)]
     fn idle_timeout(&self) -> Duration {
-        self.http.read().unwrap().1
+        self.http.read().1
     }
 
     /// Keeps idle sockets as long as the answer says the server does. A pool
@@ -207,7 +208,7 @@ impl Client {
         else {
             return;
         };
-        let mut http = self.http.write().unwrap();
+        let mut http = self.http.write();
         if http.1 == timeout {
             return;
         }
@@ -303,7 +304,7 @@ impl Client {
         else {
             return Ok(());
         };
-        let mut served_by = self.served_by.lock().unwrap();
+        let mut served_by = self.served_by.lock();
         match served_by.as_deref() {
             None => {
                 *served_by = Some(node.to_string());
@@ -682,7 +683,7 @@ mod tests {
 
     impl TestClient {
         fn warnings(&self) -> Vec<String> {
-            self.warnings.lock().unwrap().clone()
+            self.warnings.lock().clone()
         }
     }
 
@@ -699,7 +700,7 @@ mod tests {
         let client = Client::new(
             connection(url),
             tuning,
-            Arc::new(move |message: &str| collected.lock().unwrap().push(message.to_string())),
+            Arc::new(move |message: &str| collected.lock().push(message.to_string())),
         )
         .unwrap();
         TestClient { client, warnings }
