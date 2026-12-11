@@ -119,8 +119,8 @@ pub enum HostRequest {
         target_block_number: i64,
     },
     /// Reset the in-memory store to where the rollback left the chains, run
-    /// `indexer.onRollback`, and write the rollback. Answered
-    /// `RollbackCommitted` once it is written.
+    /// `indexer.onRollback`, and start writing the rollback. Answered
+    /// `RollbackCommitted`.
     RollbackCommit {
         request: u32,
         progressed_chains: Vec<ProgressedChain>,

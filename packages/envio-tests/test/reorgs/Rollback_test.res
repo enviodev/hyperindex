@@ -1373,9 +1373,10 @@ describe("E2E rollback tests", () => {
 
       await indexer.getRollbackReadyPromise()
 
+      await indexer.waitUntilIdle()
       t.expect(
         (await queryDynamicAddresses(indexer))->Array.length,
-        ~message="The rollback is written as it commits, before any batch",
+        ~message="The rollback is written without waiting for a batch to carry it",
       ).toEqual(1)
 
       // The fetch state is rolled back and the ChainWide partition, which

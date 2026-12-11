@@ -168,10 +168,11 @@ let commitRollback = async (
     state->HostState.errorExit(errHandler)
     None
   | Ok() =>
-    // Written before the runtime resumes: nothing of a rollback is left pending
-    // when the next reorg comes.
-    await state->Writing.flush
-    state->HostState.hasFailedWrite ? None : Some(Runtime.RollbackCommitted())
+    // Written from here, alongside the refetch rather than ahead of it. The
+    // next rollback's flush waits for it, so no rollback is ever computed
+    // against one still pending.
+    state->Writing.schedule
+    Some(Runtime.RollbackCommitted())
   }
 }
 

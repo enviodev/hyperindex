@@ -113,8 +113,8 @@ type t = {
   // The effect cache tables the storage holds, by table name, each with the
   // row count read at startup plus what this process has written since.
   storedEffectCaches: dict<Persistence.effectCacheRecord>,
-  // Armed by a rollback's commit and written by that same commit, so it is
-  // never pending once the runtime resumes.
+  // Armed by a rollback's commit, which starts its write. The write loop takes
+  // it with whatever batch is queued by then, or on its own.
   mutable rollback: option<Persistence.rollback>,
   // Last checkpoint each chain has persisted to the db. The next write numbers
   // its checkpoints from here.
