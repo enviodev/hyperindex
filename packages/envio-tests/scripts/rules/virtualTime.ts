@@ -120,7 +120,8 @@ export const findRealTimeOnVirtualTime = (files: file[]): violation[] =>
       if (!onRealTime) {
         code.forEach((line, offset) => {
           const delay = line.match(realDelay);
-          if (delay && !isFixedDelayAt(start + offset) && !isRealTimeAt(lines, start + offset)) {
+          const isReportedAsFixed = isScenarioTest && isFixedDelayAt(start + offset);
+          if (delay && !isReportedAsFixed && !isRealTimeAt(lines, start + offset)) {
             found.push({
               file: path,
               line: start + offset + 1,

@@ -242,6 +242,7 @@ describe("A pushed height, end to end", () => {
           () => subscribers->Array.length > 0,
           ~message="the newHeads subscription",
         )
+        await indexer->waitForStream
 
         rpcHeight := newBlock
         pushHead(newBlock)

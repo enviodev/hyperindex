@@ -130,6 +130,7 @@ test("a zero delay or a poll ahead of a mock step", () => {
 test("real time in a scenario on virtual time", () => {
   const path = "packages/envio-tests/test/Timing_test.res";
   const backOnTheClock = "packages/envio-tests/test/BackOnTheClock_test.res";
+  const helper = "packages/envio-tests/test/helpers/Settle.res";
   const advanceInstead = (millis: number) =>
     `Replace it with \`await indexer.advanceTime(${millis})\`: the source layer's timers only fire when the test advances the clock.`;
   const bad = [
@@ -158,6 +159,12 @@ test("real time in a scenario on virtual time", () => {
       "",
       'realScenario->Scenario.it("one test on virtual time", ~virtualTime=true, async (~indexer, ~source) => {',
       "  while !handled.contents { await Utils.delay(5) }",
+      "})",
+    ),
+    fileOf(
+      helper,
+      'scenario->Scenario.it("settles", async (~indexer, ~source) => {',
+      "  await Utils.delay(5)",
       "})",
     ),
   ];
@@ -248,6 +255,7 @@ test("real time in a scenario on virtual time", () => {
           [14, "Utils.delay(7) on virtual time", advanceInstead(7)],
         ),
         ...violationsIn(backOnTheClock)([5, "Utils.delay(5) on virtual time", advanceInstead(5)]),
+        ...violationsIn(helper)([2, "Utils.delay(5) on virtual time", advanceInstead(5)]),
       ],
       good: [],
     },
