@@ -53,8 +53,8 @@ fn failing_on_panic(me: Weak<Indexer>, step: Task) -> Task {
                 let failed = std::panic::catch_unwind(AssertUnwindSafe(|| {
                     indexer.fail(UNEXPECTED_ERROR_MESSAGE, Some(cause.clone()))
                 }));
-                // The step panicked holding a lock `fail` takes: still report
-                // it, through the one path that takes none of them.
+                // `fail` panicked in turn: still report the failure, through
+                // the one path that takes no lock.
                 if failed.is_err() {
                     indexer.host.tell(HostRequest::Failed {
                         message: UNEXPECTED_ERROR_MESSAGE.to_string(),

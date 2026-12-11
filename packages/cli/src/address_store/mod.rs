@@ -943,8 +943,11 @@ impl AddressSet {
     }
 
     pub(crate) fn contract_names(&self) -> Vec<String> {
+        // Counted before reading the store: counting reads it too, and a second
+        // read on this thread waits behind any writer queued in between.
+        let counts = self.counts();
         let store = self.store.read();
-        self.counts()
+        counts
             .iter()
             .map(|(idx, _)| store.contract_name(*idx).to_string())
             .collect()
