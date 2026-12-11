@@ -15,16 +15,8 @@ type row = {
 // batch to the storage write, which reads them in Rust.
 type registered
 
-type registeredRow = {
-  chainId: ChainId.t,
-  address: NodeJs.Buffer.t,
-  contractId: int,
-  registrationBlock: int,
-  checkpointId: Internal.checkpointId,
-}
-
 // For the test indexer's in-memory storage, which keeps rows in JavaScript.
-@send external registeredRows: registered => array<registeredRow> = "rows"
+@send external registeredRows: registered => array<row> = "rows"
 
 type seedRows = {
   addresses: array<NodeJs.Buffer.t>,

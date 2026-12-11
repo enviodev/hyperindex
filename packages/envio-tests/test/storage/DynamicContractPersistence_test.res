@@ -189,6 +189,7 @@ describe("Dynamic contract persistence", () => {
       writeBatch: async (
         ~batch,
         ~rollback,
+        ~checkpoints,
         ~config,
         ~updatedEffectsCache,
         ~updatedEntities,
@@ -204,6 +205,7 @@ describe("Dynamic contract persistence", () => {
         await storage.writeBatch(
           ~batch,
           ~rollback,
+          ~checkpoints,
           ~config,
           ~updatedEffectsCache,
           ~updatedEntities,

@@ -59,6 +59,7 @@ describe("A chain metadata snapshot from before the indexer was ready", () => {
         writeBatch: (
           ~batch,
           ~rollback,
+          ~checkpoints,
           ~config,
           ~updatedEffectsCache,
           ~updatedEntities,
@@ -73,6 +74,7 @@ describe("A chain metadata snapshot from before the indexer was ready", () => {
           storage.writeBatch(
             ~batch,
             ~rollback,
+            ~checkpoints,
             ~config,
             ~updatedEffectsCache,
             ~updatedEntities,

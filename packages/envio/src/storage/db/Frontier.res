@@ -52,8 +52,6 @@ let chainIds = (frontier: t): array<ChainId.t> =>
 // A frontier naming no chain has committed nothing anywhere.
 let max = (frontier: t) =>
   frontier->fold(Pervasives.max)->Option.getOr(Internal.initialCheckpointId)
-let min = (frontier: t) =>
-  frontier->fold(Pervasives.min)->Option.getOr(Internal.initialCheckpointId)
 
 let mergeMin = (a: t, b: t): t => Utils.Dict.mergeWith(a, b, Pervasives.min)
 let mergeMax = (a: t, b: t): t => Utils.Dict.mergeWith(a, b, Pervasives.max)
