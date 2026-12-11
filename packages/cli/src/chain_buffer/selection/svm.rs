@@ -281,7 +281,7 @@ fn parse_accounts(values: Option<Vec<String>>, position: usize) -> Result<Vec<Ad
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct BuiltInstructionSelection {
     program_id: String,
-    /// 0, 1, 2, 4 or 8 bytes — see `Instruction::wire_prefix`.
+    /// 0, 1, 2, 4 or 8 bytes; see `Instruction::wire_prefix`.
     prefix: Vec<u8>,
     accounts: [Option<Vec<String>>; 10],
     is_inner: Option<bool>,
@@ -482,7 +482,7 @@ impl SelectionBuilder {
                 fields::push_unique(&mut instruction_columns, column);
             }
 
-            // Placeholder configs carry no real program — skip rather than
+            // Placeholder configs carry no real program: skip rather than
             // ship a degenerate match-all selection.
             if instruction.program_id.is_empty() {
                 continue;
@@ -1005,7 +1005,7 @@ mod tests {
         // PROG_A registered for "Owned": its registration plus the wildcard.
         let (store, set, built) = build(&programs, &[0, 1, 2], &[("Owned", PROG_A)]);
         let with_owner = route_indexes(&store, &set, &built, &instr);
-        // Nothing registered: the wildcard only — no fallback into
+        // Nothing registered: the wildcard only, no fallback into
         // program-bound registrations.
         let (store, set, built) = build(&programs, &[0, 1, 2], &[]);
         let without_owner = route_indexes(&store, &set, &built, &instr);

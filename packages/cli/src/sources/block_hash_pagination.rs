@@ -232,7 +232,7 @@ mod tests {
     async fn a_rewound_page_covering_no_new_ground_resumes_from_the_cursor() {
         // The overlap request can come back capped at the block it re-requested.
         // That is our own rewind failing to advance, not a source stuck behind
-        // the head — drop the anchor and ask again from the cursor.
+        // the head: drop the anchor and ask again from the cursor.
         let (result, requested, collected) = run(
             &[100, 400],
             vec![

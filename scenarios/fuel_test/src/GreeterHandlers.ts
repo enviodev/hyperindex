@@ -5,7 +5,7 @@ import { indexer, type User } from "envio";
 // re-registering events. The `@ts-expect-error` assertions catch the
 // class of bug where `FuelOnEventWhere` was previously aliased to
 // `EvmOnEventWhere`, bypassing `FuelOnEventWhereFilter` and typing Fuel
-// users against EVM's `block.number` shape — a silent runtime no-op.
+// users against EVM's `block.number` shape: a silent runtime no-op.
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 function _typeCheckFuelWhereBlockShape() {
   indexer.onEvent(

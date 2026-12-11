@@ -1,7 +1,7 @@
 open Vitest
 
 // RowBinary carries no "absent", so a column the handler set nothing for has
-// nowhere to go but the type's zero — a number the handler never chose, and one
+// nowhere to go but the type's zero: a number the handler never chose, and one
 // nothing downstream can tell from a number it did. The write refuses it.
 
 let scenario = Scenario.make(
@@ -23,8 +23,8 @@ chains:
         events:
           - event: Transfer(address indexed from, address indexed to, uint256 value)
 `,
-  // ClickHouse-only, so Postgres — which would reject the missing column with
-  // its own NOT NULL error — never sees the row and the refusal is ClickHouse's.
+  // ClickHouse-only, so Postgres (which would reject the missing column with
+  // its own NOT NULL error) never sees the row and the refusal is ClickHouse's.
   ~schema=`
 type Plain {
   id: ID!

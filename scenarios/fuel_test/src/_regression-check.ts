@@ -34,7 +34,7 @@ void _fuelNotEvm; void _evmNotFuel;
 // Inner-range invariant: only `_gte` is public; `_lte` and `_every`
 // would be caught by `S.strict` at runtime, but document the TS surface
 // too so handler authors see the same constraint at edit time.
-// Bidirectional equality check — `[never] extends ["_gte"]` is `true`
+// Bidirectional equality check: `[never] extends ["_gte"]` is `true`
 // (never is the bottom type), so a one-way check would silently pass if
 // `_gte` were accidentally removed. `_ExactlyGte` requires the keyset
 // to be exactly `"_gte"`, rejecting both `never` and any wider union.

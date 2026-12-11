@@ -124,7 +124,7 @@ fn parse_byte_array(node: &Value) -> Result<Vec<u8>> {
 }
 
 /// Composite account groups (`{ name, accounts: [...] }`) flatten into the
-/// parent's list — Anchor inlines them at the call site. A group is a namespace
+/// parent's list: Anchor inlines them at the call site. A group is a namespace
 /// in the program's source, and two of them nesting the same inner name is
 /// ordinary: Kamino's `depositAccounts` and `withdrawAccounts` each carry an
 /// `owner`. So a member is named for the group that declares it, the way
@@ -254,7 +254,7 @@ fn parse_type(node: &Value, path: &str) -> Result<FieldType> {
     }
     // A generic parameter is bound at the use site. `defined_types` is keyed
     // by declared type names, so a parameter could only ever resolve by
-    // coincidence — and would then decode with another type's layout.
+    // coincidence, and would then decode with another type's layout.
     if let Some(name) = obj.get("generic").and_then(Value::as_str) {
         bail!("{path}: generic parameter '{name}' has no concrete layout to decode against");
     }

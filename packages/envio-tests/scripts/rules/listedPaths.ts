@@ -18,8 +18,7 @@ export const listedPaths = [
     path: `${runtimeRoot}${module}`,
     listedIn: "environmentReads.ts",
   })),
-  ...Object.keys(loggingAllowed).map((path) => ({ path, listedIn: "testLogging.ts" })),
-];
+  ...Object.keys(loggingAllowed).map((path) => ({ path, listedIn: "testLogging.ts" })),];
 
 export const findListedPathsThatMoved = (files: file[]): violation[] => {
   const paths = new Set(files.map(({ path }) => path));

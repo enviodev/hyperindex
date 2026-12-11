@@ -329,7 +329,7 @@ impl TypeIdent {
                 format!("[{}]", inner_types_str)
             }
             Self::Record(fields) => {
-                // Match the other TypeIdent::Record arms — Solidity forbids
+                // Match the other TypeIdent::Record arms: Solidity forbids
                 // zero-component structs, so an empty Record here would be a
                 // codegen bug. Fail fast instead of silently emitting `{}`.
                 if fields.is_empty() {

@@ -49,7 +49,7 @@ let eventItemsOnePerLog = (items: array<Internal.item>, ~keep: Internal.eventIte
 }
 
 // Block and transaction are passed already extracted from the ecosystem's
-// concrete payload (EVM or Fuel) — `RawEvent` stays payload-shape-agnostic and
+// concrete payload (EVM or Fuel): `RawEvent` stays payload-shape-agnostic and
 // only needs them as opaque field bags to serialise. The dedicated
 // `block_hash`/`block_timestamp` column values are extracted from the payload
 // block by the ecosystem caller (the field names differ per ecosystem).

@@ -163,7 +163,7 @@ impl SvmHyperSyncClient {
                     let (next, last_returned, mut page) = block_hash_page(response)?;
                     // Each advancing cursor proves its half-open range was
                     // processed; block rows missing inside it are skipped slots.
-                    // A cursor that didn't advance proves nothing — leave it to
+                    // A cursor that didn't advance proves nothing: leave it to
                     // the paginator, which reports it as a source behind the
                     // head rather than a malformed coverage range.
                     if next > request_from {
@@ -221,7 +221,7 @@ impl SvmHyperSyncClient {
             ..Default::default()
         };
         // Under the server's default merge mode, requesting a table's columns
-        // is what opts the matched result set into that join — a table with an
+        // is what opts the matched result set into that join: a table with an
         // empty field list returns no rows (instructions and blocks are
         // exempt), so each opted-into table needs its columns spelled out.
         if !built.transaction_columns.is_empty() {
@@ -376,7 +376,7 @@ type CallKey = (u64, u32, Vec<u32>);
 /// Builds the page: the instructions some registration matches now, the
 /// transactions they belong to with the accounts those touched, and the
 /// blocks of the range. A slot a kept instruction or a block handler reads
-/// keeps every field fetched; any other keeps slot, hash and time — the hash
+/// keeps every field fetched; any other keeps slot, hash and time: the hash
 /// backs reorg detection, and the time tells a slot that produced a block
 /// from one the chain skipped. The program logs of a kept instruction ride
 /// on its row.

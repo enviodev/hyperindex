@@ -1,8 +1,8 @@
 open Vitest
 
 // A batch write can fail before Postgres sees anything: a value the staging
-// buffer refuses is caught in JavaScript. The rest of the batch — the
-// checkpoint, the chain's progress — must not commit without it, or the
+// buffer refuses is caught in JavaScript. The rest of the batch (the
+// checkpoint, the chain's progress) must not commit without it, or the
 // indexer resumes past entities it never wrote.
 
 let scenario = Scenario.make(

@@ -28,23 +28,23 @@ import { indexer } from "envio";
 indexer.onEvent(
   { contract: "MyContract", event: "Transfer" },
   async ({ event, context }) => {
-    // event.params.<name>  — decoded event parameters
-    // event.chainId        — chain ID
-    // event.srcAddress     — emitting contract address (checksummed)
-    // event.logIndex       — log index within block
-    // event.block          — block fields; `number` always, others via `fields`
-    // event.transaction    — transaction fields selected via `fields`
+    // event.params.<name>: decoded event parameters
+    // event.chainId: chain ID
+    // event.srcAddress: emitting contract address (checksummed)
+    // event.logIndex: log index within block
+    // event.block: block fields; `number` always, others via `fields`
+    // event.transaction: transaction fields selected via `fields`
   },
 );
 ```
 
-The first argument is the options object — `contract` and `event` names plus
+The first argument is the options object: `contract` and `event` names plus
 optional `wildcard` / `where` / `fields` (see `indexer-wildcard`,
 `indexer-filters` and `indexer-transactions` skills). The second argument is the
 handler.
 
 `fields` lists the block and transaction fields this handler reads. Anything not
-listed is a type error — see the `indexer-transactions` skill.
+listed is a type error. See the `indexer-transactions` skill.
 
 ```ts
 indexer.onEvent(
@@ -76,18 +76,18 @@ const list = await context.Entity.getWhere({ fieldName: { _gte: min, _lte: max }
 const list = await context.Entity.getWhere({ fieldA: { _eq: a }, fieldB: { _eq: b } });
 
 // Write
-context.Entity.set(entity);          // create or update (sync — no await)
-context.Entity.deleteUnsafe(id);     // delete (sync — no await)
+context.Entity.set(entity);          // create or update (sync, no await)
+context.Entity.deleteUnsafe(id);     // delete (sync, no await)
 ```
 
-`getWhere` operators: `_eq`, `_gt`, `_lt`, `_gte`, `_lte`, `_in`. Multiple fields and operators combine with AND semantics. Any non-derived field is queryable — the indexer creates the matching index the first time it's queried, which pauses indexing while the index builds. Marking a field `@index` in `schema.graphql` normally avoids that pause: those indexes are created together when the backfill finishes, before the indexer reports ready. A `getWhere` on an `@index` field during backfill still builds it there and then. See `indexer-schema` for @index syntax.
+`getWhere` operators: `_eq`, `_gt`, `_lt`, `_gte`, `_lte`, `_in`. Multiple fields and operators combine with AND semantics. Any non-derived field is queryable: the indexer creates the matching index the first time it's queried, which pauses indexing while the index builds. Marking a field `@index` in `schema.graphql` normally avoids that pause: those indexes are created together when the backfill finishes, before the indexer reports ready. A `getWhere` on an `@index` field during backfill still builds it there and then. See `indexer-schema` for @index syntax.
 
 ### Context Properties
 
 ```ts
-context.chain.id           // number — current chain ID
-context.chain.isRealtime   // boolean — true when ALL chains have caught up to head
-context.isPreload      // boolean — true during preload phase
+context.chain.id           // number: current chain ID
+context.chain.isRealtime   // boolean: true when ALL chains have caught up to head
+context.isPreload      // boolean: true during preload phase
 context.log            // { debug, info, warn, error }
 context.effect(fn, input)  // external call via Effect API (see indexer-external-calls)
 ```
@@ -121,18 +121,18 @@ indexer.chains[1].MyContract.abi;    // [...]
 
 ## Common Pitfalls
 
-**Entity IDs** — with `disable_default_cross_chain: true` a row is identified by `(id, chainId)`, so the id only has to be unique within its chain:
+**Entity IDs**: with `disable_default_cross_chain: true` a row is identified by `(id, chainId)`, so the id only has to be unique within its chain:
 ```ts
 const id = `${event.block.number}_${event.logIndex}`;
 ```
-Without the flag — or on an entity marked `@crossChain` — the id is the whole key, so prefix it with `${event.chainId}_` to keep chains apart.
+Without the flag, or on an entity marked `@crossChain`, the id is the whole key, so prefix it with `${event.chainId}_` to keep chains apart.
 
-**Entity relationships** — schema uses the entity reference (`token0: Token!`); handlers use the `_id` suffix codegen adds (`token0_id: token0.id`), typed as the referenced entity's id. Never write the bare name (`token0`) in the handler, and never put `_id` in the schema.
+**Entity relationships**: schema uses the entity reference (`token0: Token!`); handlers use the `_id` suffix codegen adds (`token0_id: token0.id`), typed as the referenced entity's id. Never write the bare name (`token0`) in the handler, and never put `_id` in the schema.
 
-**Optionals** — `string | undefined`, not `string | null`
+**Optionals**: `string | undefined`, not `string | null`
 
-**Decimal normalization** — ALWAYS normalize when adding tokens with different decimals.
+**Decimal normalization**: ALWAYS normalize when adding tokens with different decimals.
 
-**Schema & config** — see `indexer-schema` and `indexer-configuration` skills for full reference.
+**Schema & config**: see `indexer-schema` and `indexer-configuration` skills for full reference.
 
 > If something is unclear, use the `envio-docs` skill to search and read the latest documentation.

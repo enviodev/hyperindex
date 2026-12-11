@@ -45,8 +45,8 @@ function buildDevAddon(): void {
 }
 
 // `fromUserApi` keeps its generated modules for the whole run so vitest
-// can render code frames from them. Clearing here — once, before any worker
-// starts — is what stops them accumulating, without a worker ever deleting a
+// can render code frames from them. Clearing here (once, before any worker
+// starts) is what stops them accumulating, without a worker ever deleting a
 // sibling worker's files mid-run.
 export default function setup(): void {
   const tmpDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".tmp");

@@ -25,12 +25,12 @@ pub(crate) mod links {
 pub(crate) mod reserved_keywords {
     /// Names a config or schema may not use. Every other identifier codegen
     /// emits is capitalized first, which is why a keyword of the generated
-    /// languages is not on this list — only names that stay broken after that.
+    /// languages is not on this list, only names that stay broken after that.
     pub(crate) const RESERVED_NAMES: &[&str] = &[
         // Every own property of `Object.prototype`. Generated code indexes
         // plain objects by these names, and an object answers a prototype key
         // from its prototype rather than from what was stored, so the lookup
-        // resolves to a bogus value instead of the one assigned to it — an
+        // resolves to a bogus value instead of the one assigned to it: an
         // entity named `toString` reaches the test indexer's per-entity change
         // bucket as `Object.prototype.toString` and the write throws on its
         // missing `sets` array. The whole family, not the subset that happens

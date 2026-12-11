@@ -3,8 +3,8 @@
 %%private(let isDate: unknown => bool = %raw(`(value) => value instanceof Date`))
 @send external toISOString: unknown => string = "toISOString"
 
-// A plain object's keys in one order. Anything else — an array, a Uint8Array, a
-// boxed primitive — is left for `JSON.stringify` to spell as it always does.
+// A plain object's keys in one order. Anything else (an array, a Uint8Array, a
+// boxed primitive) is left for `JSON.stringify` to spell as it always does.
 %%private(
   let withSortedKeys: (string, unknown) => unknown = %raw(`(_, value) => {
     if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
@@ -38,7 +38,7 @@ let sortedDocument = (value: unknown): string => value->stringifyWith(withSorted
 // their text.
 let canonicalDocument = (value: unknown): string => value->sortedDocument->storable
 
-// Every parameter reaches the server as text — the statement's own casts say
+// Every parameter reaches the server as text: the statement's own casts say
 // what type to read it back as, so a value only has to render itself.
 let rec render = (value: unknown): string =>
   if isArray(value) {
@@ -72,7 +72,7 @@ let rec render = (value: unknown): string =>
   }
 // Inside quotes only the quote and the backslash still mean anything, so
 // quoting spares this from knowing which characters the element type treats as
-// special — a comma in a text element, a brace in JSON, the `\x` a bytea
+// special: a comma in a text element, a brace in JSON, the `\x` a bytea
 // literal starts with.
 and quote = rendered => {
   let escaped = rendered->String.replaceAll("\\", "\\\\")->String.replaceAll("\"", "\\\"")

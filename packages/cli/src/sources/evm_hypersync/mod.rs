@@ -208,7 +208,7 @@ impl EvmHyperSyncClient {
         // Force-add the always-required block fields, then validate the full
         // set. Validating the forced fields (not just the selection's) is what
         // guarantees the consumer's unconditional number/timestamp/hash reads
-        // — the presence check, not the request, is the guarantee.
+        // (the presence check, not the request, is the guarantee).
         for field in BlockField::in_store_mask(block_selection.mask())
             .into_iter()
             .chain(built_transactions.block_fields.iter().copied())
@@ -1021,7 +1021,7 @@ mod tests {
         )
     }
 
-    /// Same shape as `full_log`, but on a topic0 no fixture registration pins —
+    /// Same shape as `full_log`, but on a topic0 no fixture registration pins,
     /// so it routes nowhere.
     fn unmatched_log(block_number: u64) -> simple_types::Log {
         let mut topic0 = [0u8; 32];
@@ -1119,7 +1119,7 @@ mod tests {
 
     #[test]
     fn nullable_block_field_not_reported() {
-        // BaseFeePerGas is inherently nullable — server omitting it must not
+        // BaseFeePerGas is inherently nullable: server omitting it must not
         // trigger MissingFields, regardless of whether the user requested it.
         // base_fee_per_gas left None
         let block = simple_types::Block {
@@ -1328,7 +1328,7 @@ mod tests {
 
     #[test]
     fn unreferenced_block_is_judged_only_on_its_required_fields() {
-        // Block 2 backs no item, so its absent `gasUsed` can't fail the page —
+        // Block 2 backs no item, so its absent `gasUsed` can't fail the page:
         // nothing can read it. The required trio is still demanded of every
         // returned block, referenced or not.
         let block = |number: u64| simple_types::Block {

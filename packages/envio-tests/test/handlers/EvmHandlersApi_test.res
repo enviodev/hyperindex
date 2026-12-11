@@ -169,7 +169,7 @@ expectType<
       readonly wildcard?: boolean;
       readonly where?: EvmOnEventWhere<{}, "Token">;
       // The alias can't infer the selection the way a call site does, so it
-      // defaults to naming no fields rather than to the widened selection —
+      // defaults to naming no fields rather than to the widened selection,
       // which \`onEvent\` would only reject.
       readonly fields?: undefined;
     }
@@ -432,7 +432,7 @@ if (0) {
   )
 
   // A contextual type can type-check perfectly and still offer the editor
-  // nothing — an over-eager default on the `fields` type parameter did exactly
+  // nothing: an over-eager default on the `fields` type parameter did exactly
   // that, leaving `fields: {}` with global-scope completions instead of the two
   // knobs. No type assertion catches it, so the language service is asked
   // directly.
