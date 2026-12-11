@@ -20,7 +20,7 @@ import type { file, violation } from "./rules/shared.ts";
 import { blankComments } from "./rules/shared.ts";
 import { findRealClockInSources } from "./rules/sourceClock.ts";
 import { findLoggingInTests } from "./rules/testLogging.ts";
-import { findRealTimeOnVirtualTime } from "./rules/virtualTime.ts";
+import { findHandWrittenPolls, findRealTimeOnVirtualTime } from "./rules/virtualTime.ts";
 
 // A fixture holds one line for every pattern a rule matches and one for every
 // case it spares, so a rule that loses either fails here.
@@ -131,6 +131,7 @@ test("a zero delay or a poll ahead of a mock step", () => {
 test("real time in a scenario on virtual time", () => {
   const path = "packages/envio-tests/test/Timing_test.res";
   const backOnTheClock = "packages/envio-tests/test/BackOnTheClock_test.res";
+  const helper = "packages/envio-tests/test/helpers/Settle.res";
   const advanceInstead = (millis: number) =>
     `Replace it with \`await indexer.advanceTime(${millis})\`: the source layer's timers only fire when the test advances the clock.`;
   const bad = [
@@ -139,7 +140,7 @@ test("real time in a scenario on virtual time", () => {
       'let scenario = Scenario.make(~name="timing")',
       "",
       'scenario->Scenario.it("waits", ~virtualTime=true, async (~indexer, ~source) => {',
-      "  await Utils.delay(50)",
+      "  while !handled.contents { await Utils.delay(50) }",
       "  let startedAt = Date.now()",
       "  let before = mock.getHeightOrThrowCalls->Array.length",
       "})",
@@ -149,7 +150,7 @@ test("real time in a scenario on virtual time", () => {
       "})",
       "",
       "Scenario.run(scenario, async (~indexer, ~source) => {",
-      "  await Utils.delay(7)",
+      "  while !handled.contents { await Utils.delay(7) }",
       "})",
     ),
     fileOf(
@@ -158,6 +159,12 @@ test("real time in a scenario on virtual time", () => {
       'let realScenario = Scenario.make(~name="real", ~virtualTime=false)',
       "",
       'realScenario->Scenario.it("one test on virtual time", ~virtualTime=true, async (~indexer, ~source) => {',
+      "  while !handled.contents { await Utils.delay(5) }",
+      "})",
+    ),
+    fileOf(
+      helper,
+      'scenario->Scenario.it("settles", async (~indexer, ~source) => {',
       "  await Utils.delay(5)",
       "})",
     ),
@@ -169,26 +176,33 @@ test("real time in a scenario on virtual time", () => {
       'let realScenario = Scenario.make(~name="real", ~virtualTime=false)',
       "",
       'realScenario->Scenario.it("talks to the server", async (~indexer, ~source) => {',
-      "  await Utils.delay(50)",
+      "  while !served.contents {",
+      "    await Utils.delay(50)",
+      "  }",
       "})",
       "",
       "Scenario.run(realScenario, async (~indexer, ~source) => {",
-      "  await Utils.delay(50)",
+      "  while !served.contents {",
+      "    await Utils.delay(50)",
+      "  }",
       "})",
       "",
       'let scenario = Scenario.make(~name="virtual")',
       "",
       'scenario->Scenario.it("advances", async (~indexer, ~source) => {',
       "  await indexer.advanceTime(50)",
-      "  await Utils.delay(0)",
       "  // Real time: the handler body runs off the clock.",
-      "  await Utils.delay(5)",
+      "  while !handled.contents {",
+      "    await Utils.delay(5)",
+      "  }",
       "  let startedAt = Date.now()",
       "  let latest = mock.getHeightOrThrowCalls->Array.length - 1",
       "})",
       "",
       'scenario->Scenario.it("off the clock", ~virtualTime=false, async (~indexer, ~source) => { // a real server',
-      "  await Utils.delay(50)",
+      "  while !served.contents {",
+      "    await Utils.delay(50)",
+      "  }",
       "})",
       "",
       "// A real server answers these too.",
@@ -199,7 +213,9 @@ test("real time in a scenario on virtual time", () => {
       ")->Scenario.it(",
       '  "made by a function of the file\'s own",',
       "  async (~indexer, ~source) => {",
-      "    await Utils.delay(50)",
+      "    while !served.contents {",
+      "      await Utils.delay(50)",
+      "    }",
       "  },",
       ")",
     ),
@@ -239,7 +255,244 @@ test("real time in a scenario on virtual time", () => {
           [14, "Utils.delay(7) on virtual time", advanceInstead(7)],
         ),
         ...violationsIn(backOnTheClock)([5, "Utils.delay(5) on virtual time", advanceInstead(5)]),
+        ...violationsIn(helper)([2, "Utils.delay(5) on virtual time", advanceInstead(5)]),
       ],
+      good: [],
+    },
+  );
+});
+
+test("a fixed real delay in a scenario test", () => {
+  const path = "packages/envio-tests/test/Absence_test.res";
+  const fix =
+    "Replace it with `await indexer.advanceTime(ms)`, which fires what is due and returns once the " +
+    "indexer has settled. Wait for real I/O by polling for what it brings.";
+  const bad = [
+    fileOf(
+      path,
+      'let scenario = Scenario.make(~name="absence", ~virtualTime=false) // a real server',
+      "",
+      'Async.it("stops polling for a new block", async t => {',
+      "  await scenario->Scenario.run(async (~indexer, ~source) => {",
+      "    // Real time: a handler that would run does so within a few turns.",
+      "    await Utils.delay(50)",
+      "  })",
+      "  await Utils.delay(1_000)",
+      "  while Date.now() -. quietSince.contents < 1_000. {",
+      "    await Utils.delay(10)",
+      "  }",
+      "})",
+    ),
+  ];
+  const good = [
+    fileOf(
+      path,
+      'let scenario = Scenario.make(~name="absence")',
+      "",
+      'scenario->Scenario.it("waits for what it asserts", async (~indexer, ~source) => {',
+      "  // Real time: the server answers over local I/O.",
+      "  while (",
+      "    !(await served()) &&",
+      "      Date.now() < deadline",
+      "  ) {",
+      "    await Utils.delay(10)",
+      "  }",
+      "  let rec waitForRow = async () =>",
+      "    if !(await hasRow()) {",
+      "      // Real time: the row lands over local I/O.",
+      "      await Utils.delay(10)",
+      "      await waitForRow()",
+      "    }",
+      "  let item = {",
+      "    handler: async _ => {",
+      "      // Real time: a handler still running when its batch would time out.",
+      "      await Utils.delay(1)",
+      "    },",
+      "  }",
+      "})",
+    ),
+    fileOf(
+      "packages/envio-tests/test/Throttler_test.res",
+      'it("throttles", async () => {',
+      "  await Utils.delay(50)",
+      "})",
+    ),
+    fileOf(
+      "packages/envio-tests/test/helpers/Scenario.res",
+      "let waitUntil = async predicate => {",
+      "  await Utils.delay(1)",
+      "}",
+      "let run = (scenario, body) => Scenario.run(scenario, body)",
+    ),
+  ];
+  deepEqual(
+    { bad: findRealTimeOnVirtualTime(bad), good: findRealTimeOnVirtualTime(good) },
+    {
+      bad: violationsIn(path)(
+        [6, "A fixed Utils.delay(50) in a scenario test", fix],
+        [8, "A fixed Utils.delay(1_000) in a scenario test", fix],
+        [10, "A fixed Utils.delay(10) in a scenario test", fix],
+      ),
+      good: [],
+    },
+  );
+});
+
+test("a real wait after advanceTime", () => {
+  const path = "packages/envio-tests/test/Stepping_test.res";
+  const fix =
+    "Delete it: `advanceTime` returns once the indexer has settled, its source requests out on the " +
+    "network included.";
+  const bad = [
+    fileOf(
+      path,
+      'scenario->Scenario.it("steps", async (~indexer, ~source) => {',
+      "  while !exited.contents {",
+      "    await indexer.advanceTime(500)",
+      "    // Real time: every request resolves on real local I/O.",
+      "    await Utils.delay(5)",
+      "  }",
+      "})",
+    ),
+  ];
+  const good = [
+    fileOf(
+      path,
+      'scenario->Scenario.it("steps", async (~indexer, ~source) => {',
+      "  while !exited.contents {",
+      "    await indexer.advanceTime(500)",
+      "  }",
+      "  // Real time: the server answers over local I/O.",
+      "  while !served.contents {",
+      "    await Utils.delay(5)",
+      "  }",
+      "})",
+    ),
+  ];
+  deepEqual(
+    { bad: findRealTimeOnVirtualTime(bad), good: findRealTimeOnVirtualTime(good) },
+    { bad: violationsIn(path)([5, "A real wait after advanceTime", fix]), good: [] },
+  );
+});
+
+test("one event loop turn in a scenario test", () => {
+  const path = "packages/envio-tests/test/Turn_test.res";
+  const fix =
+    "Replace it with `await indexer.advanceTime(0)`, which returns once the indexer has settled, " +
+    "however many turns that takes.";
+  const bad = [
+    fileOf(
+      path,
+      'scenario->Scenario.it("turns", async (~indexer, ~source) => {',
+      "  source.resolveGetHeightOrThrow(100)",
+      "  await Utils.delay(0)",
+      "})",
+    ),
+  ];
+  const good = [
+    fileOf(
+      path,
+      'scenario->Scenario.it("turns", async (~indexer, ~source) => {',
+      "  await indexer.advanceTime(0)",
+      "  while !served.contents {",
+      "    await Utils.delay(0)",
+      "  }",
+      "})",
+    ),
+    fileOf("packages/envio-tests/test/helpers/Turns.res", "let turn = () => Utils.delay(0)"),
+  ];
+  deepEqual(
+    { bad: findRealTimeOnVirtualTime(bad), good: findRealTimeOnVirtualTime(good) },
+    { bad: violationsIn(path)([3, "One event loop turn in a scenario test", fix]), good: [] },
+  );
+});
+
+test("a real sleep in a test", () => {
+  const path = "packages/envio-tests/test/handlers/Late_test.res";
+  const fix =
+    "Await what the sleep waits for: have the code that runs late resolve a promise the test awaits. " +
+    "For a delay that is the point of the test, such as a slow store, say so on a `// Real time:` line above.";
+  const bad = [
+    fileOf(
+      path,
+      "await indexer.process({ chains: {} });",
+      "await new Promise((resolve) => setTimeout(resolve, 10));",
+      'new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3000)),',
+    ),
+  ];
+  const good = [
+    fileOf(
+      path,
+      "await Promise.all(state.lateAdds);",
+      "await new Promise((resolve) => setTimeout(resolve, 0));",
+      "// Real time: every storage call answers 25 ms late.",
+      "const slow = () => new Promise(resolve => setTimeout(resolve, 25));",
+    ),
+  ];
+  deepEqual(
+    { bad: findHandWrittenPolls(bad), good: findHandWrittenPolls(good) },
+    {
+      bad: violationsIn(path)([2, "A real sleep in a test", fix], [3, "A real sleep in a test", fix]),
+      good: [],
+    },
+  );
+});
+
+test("a deadline poll written by hand", () => {
+  const path = "packages/envio-tests/test/Served_test.res";
+  const fix =
+    "Poll with `Scenario.waitUntil(predicate, ~message)`, or `Scenario.waitUntilAsync` for a condition that " +
+    "awaits: it is bounded, and when it times out it names what it waited for.";
+  const bad = [
+    fileOf(
+      path,
+      "let waitForSeen = async (indexer, id) => {",
+      "  let deadline = Date.now() +. 10_000.",
+      "  while !(await seen(indexer, id)) {",
+      "    if Date.now() > deadline {",
+      '      JsError.throwWithMessage("Timed out")',
+      "    }",
+      "    await Utils.delay(10)",
+      "  }",
+      "}",
+      "let untilGone = async child => {",
+      "  let rec until = async deadline =>",
+      "    if child.connected && Date.now() < deadline {",
+      "      await Utils.delay(10)",
+      "      await until(deadline)",
+      "    }",
+      "  await until(Date.now() +. 3000.)",
+      "}",
+    ),
+  ];
+  const good = [
+    fileOf(
+      path,
+      "let waitForSeen = (indexer, id) =>",
+      "  Scenario.waitUntilAsync(async () => await seen(indexer, id), ~message=`${id} to be indexed`)",
+      "let serialize = value => {",
+      "  // Real time: serialization that burns CPU for a while.",
+      "  let until = Date.now() +. serializeMillis",
+      "  while Date.now() < until {",
+      "    ()",
+      "  }",
+      "  value",
+      "}",
+    ),
+    fileOf(
+      "packages/envio-tests/test/helpers/Scenario.res",
+      "let waitUntilAsync = async (predicate, ~message, ~timeoutMs=5000.) => {",
+      "  let deadline = Date.now() +. timeoutMs",
+      "  while !(await predicate()) {",
+      "    await Utils.delay(1)",
+      "  }",
+      "}",
+    ),
+  ];
+  deepEqual(
+    { bad: findHandWrittenPolls(bad), good: findHandWrittenPolls(good) },
+    {
+      bad: violationsIn(path)([2, "A deadline poll written by hand", fix], [16, "A deadline poll written by hand", fix]),
       good: [],
     },
   );
@@ -399,6 +652,14 @@ test("a duration nothing set", () => {
       '  metric("envio_stall_seconds")',
       "  ->Option.getOr(0.)",
       "Assert.ok(stalled > 0.)",
+      "",
+      "let item = {",
+      "  handler: async args => {",
+      '    args.context.entity.set({id: "1"})',
+      "    // Real time: a handler still running when its batch would time out.",
+      "    await Utils.delay(1)",
+      "  },",
+      "}",
     ),
   ];
   const good = [
@@ -413,6 +674,14 @@ test("a duration nothing set", () => {
       "",
       "let count = events->Array.length",
       "Assert.ok(count > 0)",
+      "",
+      "let item = {",
+      "  handler: async _ => {",
+      "    while !released.contents {",
+      "      await Utils.delay(1)",
+      "    }",
+      "  },",
+      "}",
     ),
     fileOf("packages/envio-tests/test/helpers/SlowHandler.res", "handler: async _ => await Utils.delay(5),"),
   ];
@@ -426,6 +695,7 @@ test("a duration nothing set", () => {
         [4, "A duration metric asserted as more than zero", assertTheValue],
         [5, "A duration metric asserted as more than zero", assertTheValue],
         [10, "A duration metric asserted as more than zero", assertTheValue],
+        [16, "A handler that takes time with Utils.delay(1)", waitOnTheClock(1)],
       ),
       good: [],
     },
@@ -778,6 +1048,7 @@ test("the lint command on a repo with one violation of every rule, then without"
         "handler: async _ => await Utils.delay(5),",
         'Console.log("planted")',
         'scenario->Scenario.it("planted", ~virtualTime=true, body)',
+        "await Utils.delay(20)",
       ],
       ["packages/envio-tests/test/Planted.test.ts", "vi.useFakeTimers();"],
       ["packages/envio/src/sources/Planted.res", "let now = Date.now()"],
@@ -804,6 +1075,7 @@ test("the lint command on a repo with one violation of every rule, then without"
           annotations: [
             "::error file=packages/envio-tests/test/Planted_test.res,line=1,title=Utils.delay(0) before expectItemsQueries",
             "::error file=packages/envio-tests/test/Planted_test.res,line=6,title=~virtualTime=true is the default",
+            "::error file=packages/envio-tests/test/Planted_test.res,line=7,title=A fixed Utils.delay(20) in a scenario test",
             "::error file=packages/envio-tests/test/Planted_test.res,line=3,title=waitForHeightCall in a test",
             "::error file=packages/envio-tests/test/Planted.test.ts,line=1,title=vi.useFakeTimers fakes vitest's timers",
             "::error file=packages/envio-tests/test/Planted_test.res,line=4,title=A handler that takes time with Utils.delay(5)",
@@ -823,6 +1095,7 @@ test("the lint command on a repo with one violation of every rule, then without"
             "",
             "packages/envio-tests/test/Planted_test.res:1: Utils.delay(0) before expectItemsQueries",
             "packages/envio-tests/test/Planted_test.res:6: ~virtualTime=true is the default",
+            "packages/envio-tests/test/Planted_test.res:7: A fixed Utils.delay(20) in a scenario test",
             "packages/envio-tests/test/Planted_test.res:3: waitForHeightCall in a test",
             "packages/envio-tests/test/Planted.test.ts:1: vi.useFakeTimers fakes vitest's timers",
             "packages/envio-tests/test/Planted_test.res:4: A handler that takes time with Utils.delay(5)",

@@ -20,6 +20,7 @@ module Native = {
   @send external describe: t => string = "describe"
   @send external activity: t => int = "activity"
   @send external busy: t => int = "busy"
+  @send external networkCalls: t => int = "networkCalls"
   @send external asClock: t => Clock.native = "asClock"
 }
 
@@ -101,6 +102,8 @@ let activity = (clock: t) => clock.events + clock.native->Native.activity
 // run yet. Nothing has settled while it is.
 let busyCount = (clock: t) => clock.native->Native.busy
 let isBusy = (clock: t) => clock->busyCount > 0
+// Source requests out on the network, which no busy count can show.
+let networkCalls = (clock: t) => clock.native->Native.networkCalls
 
 // Puts something the test did on the timeline, between the timers around it.
 let note = (clock: t, event) => {

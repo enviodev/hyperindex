@@ -595,37 +595,21 @@ describe("E2E rollback tests", () => {
 
       // getBatchWritePromise can observe the loop between the response resolving
       // and processing starting, so wait until this specific batch is visible.
-      let shouldKeepWaiting = ref(true)
-      let rec waitForRecreatedEntity = async () => {
-        if shouldKeepWaiting.contents {
-          let isRecreated =
+      // An indexer error ends the wait too: the poll stops at its next check.
+      let failed = ref(false)
+      let waitResult = await Promise.race([
+        Scenario.waitUntilAsync(
+          async () =>
+            failed.contents ||
             (await (indexer.query("SimpleEntity"): promise<array<simpleEntity>>)) == [
                 {id: "1", value: "after-recreate"},
-              ]
-
-          // Real time: polls the database for the recreated row.
-          if shouldKeepWaiting.contents && !isRecreated {
-            await Utils.delay(1)
-            await waitForRecreatedEntity()
-          }
-        }
-      }
-      let waitTimeoutId = ref(None)
-      let waitTimeout = Promise.make((resolve, _reject) => {
-        waitTimeoutId := Some(setTimeout(resolve, 5_000))
-      })
-      let waitResult = await Promise.race([
-        waitForRecreatedEntity()->Promise.thenResolve(_ => Ok()),
-        indexerErrorPromise->Promise.thenResolve(errHandler => Error(Some(errHandler))),
-        waitTimeout->Promise.thenResolve(_ => Error(None)),
+              ],
+          ~message="the recreated entity",
+        )->Promise.thenResolve(_ => None),
+        indexerErrorPromise->Promise.thenResolve(errHandler => Some(errHandler)),
       ])
-      shouldKeepWaiting := false
-      waitTimeoutId.contents->Option.forEach(clearTimeout)
-      switch waitResult {
-      | Ok() => ()
-      | Error(Some(errHandler)) => errHandler->ErrorHandling.toExn->throw
-      | Error(None) => JsError.throwWithMessage("Timed out waiting for the recreated entity")
-      }
+      failed := true
+      waitResult->Option.forEach(errHandler => errHandler->ErrorHandling.toExn->throw)
 
       t.expect(
         await Promise.all2((
@@ -2630,7 +2614,7 @@ describe("E2E rollback tests", () => {
       // Restart immediately without writing any batches
       // At this point: progressBlockNumber=-1, sourceBlockNumber=0 in DB
       let restarted = await indexer.restart()
-      await Utils.delay(0)
+      await restarted.advanceTime(0)
 
       t.expect(
         await restarted.metric("envio_reorg_threshold"),
@@ -2787,14 +2771,6 @@ describe("E2E rollback tests", () => {
           }),
         },
       ])
-
-      // Allow microtask queue to process the fetch response callbacks,
-      // which dispatch ValidatePartitionQueryResponse and transition
-      // the state from RollbackReady → ReorgDetected.
-      // Without this, getRollbackReadyPromise would immediately resolve
-      // from the FIRST rollback's RollbackReady state.
-      await Utils.delay(0)
-      await Utils.delay(0)
 
       await indexer.getRollbackReadyPromise()
 
@@ -3012,9 +2988,6 @@ describe("E2E rollback tests", () => {
           }),
         },
       ])
-
-      await Utils.delay(0)
-      await Utils.delay(0)
 
       await indexer.getRollbackReadyPromise()
 

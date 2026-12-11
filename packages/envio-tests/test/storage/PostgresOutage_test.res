@@ -132,24 +132,18 @@ let holdCommitUntilRewriteBlocks = async (
   await indexer.advanceTime(0)
   await indexer.advanceTime(5_000)
   await indexer.usePostgresSql(async sql => {
-    let rec waitForBlockedRewrite = async (~attempts) => {
-      let waiting =
-        (
-          await sql->StorageClient.queryForTests(
-            `SELECT count(*)::int AS waiting ${indexer->lockWaitersOf}`,
-          )
-        )->Array.map(row => row->Dict.getUnsafe("waiting")->(Utils.magic: unknown => int))
-      switch waiting {
-      | [count] if count > 0 => ()
-      | _ if attempts > 0 =>
-        // Real time: the batch is looked for and written again over the
-        // network, off the indexer's clock.
-        await Utils.delay(10)
-        await waitForBlockedRewrite(~attempts=attempts - 1)
-      | _ => JsError.throwWithMessage("The batch was never written again")
+    // The batch is looked for and written again over the network, off the
+    // indexer's clock.
+    await Scenario.waitUntilAsync(async () =>
+      switch (
+        await sql->StorageClient.queryForTests(
+          `SELECT count(*)::int AS waiting ${indexer->lockWaitersOf}`,
+        )
+      )->Array.map(row => row->Dict.getUnsafe("waiting")->(Utils.magic: unknown => int)) {
+      | [count] => count > 0
+      | _ => false
       }
-    }
-    await waitForBlockedRewrite(~attempts=500)
+    , ~message="the batch to be written again", ~timeoutMs=10_000.)
   })
   commitArrives
 }
@@ -610,14 +604,11 @@ describe("Postgres going away mid-run", () => {
           row =>
             cancelled->Array.push(row->Dict.getUnsafe("cancelled")->(Utils.magic: unknown => bool)),
         )
-        let rec waitForStop = async (~attempts) =>
-          if failedRewriteErrors->Utils.Array.isEmpty && attempts > 0 {
-            // Real time: the batch is looked for over the network, off the
-            // indexer's clock.
-            await Utils.delay(10)
-            await waitForStop(~attempts=attempts - 1)
-          }
-        await waitForStop(~attempts=200)
+        // The batch is looked for over the network, off the indexer's clock.
+        await Scenario.waitUntil(
+          () => failedRewriteErrors->Utils.Array.notEmpty,
+          ~message="the failed rewrite to stop the indexer",
+        )
       })
       commitArrives.release()
 

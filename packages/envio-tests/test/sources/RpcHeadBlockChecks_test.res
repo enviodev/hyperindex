@@ -315,32 +315,31 @@ let seenIds = async (indexer: IndexerRunner.t) => {
   rows->Array.map(row => row.id)->Array.toSorted(String.compare)
 }
 
-let waitForSeen = async (indexer, id, ~timeoutMs=10_000.) => {
-  let deadline = Date.now() +. timeoutMs
-  while !((await indexer->seenIds)->Array.includes(id)) {
-    if Date.now() > deadline {
-      JsError.throwWithMessage(
-        `Timed out waiting for ${id} to be indexed. Indexed: ${(await indexer->seenIds)->Array.join(
-            ", ",
-          )}`,
-      )
-    }
-    await Utils.delay(10)
+let waitForSeen = async (indexer, id, ~timeoutMs=10_000.) =>
+  try {
+    await Scenario.waitUntilAsync(
+      async () => (await indexer->seenIds)->Array.includes(id),
+      ~message=`${id} to be indexed`,
+      ~timeoutMs,
+    )
+  } catch {
+  | JsExn(error) =>
+    JsError.throwWithMessage(
+      `${error->JsExn.message->Option.getOr("")}. Indexed: ${(await indexer->seenIds)->Array.join(
+          ", ",
+        )}`,
+    )
   }
-}
 
 // The progress block's timestamp once progress has reached `atLeast`: the
 // metric moves with the batch write, a moment after the batch's events land.
 let progressBlockTime = async (indexer: IndexerRunner.t, ~atLeast) => {
   let read = async name =>
     (await indexer.metric(name))->Array.map(metric => metric.value)->Array.join(",")
-  let deadline = Date.now() +. 5_000.
-  while (
-    (await read("envio_progress_block"))->Int.fromString->Option.getOr(0) < atLeast &&
-      Date.now() < deadline
-  ) {
-    await Utils.delay(10)
-  }
+  await Scenario.waitUntilAsync(
+    async () => (await read("envio_progress_block"))->Int.fromString->Option.getOr(0) >= atLeast,
+    ~message=`progress to reach block ${atLeast->Int.toString}`,
+  )
   await read("envio_progress_block_time_seconds")
 }
 

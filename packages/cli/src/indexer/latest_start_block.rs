@@ -78,7 +78,7 @@ impl SourceHeads {
             )
             .map_err(to_message)?;
             sources.extend(
-                make_chain_sources(config.clone(), &buffer, logger)
+                make_chain_sources(config.clone(), &buffer, logger, &self.clock)
                     .map_err(|error| format!("{error:#}"))?
                     .into_iter()
                     .map(|source| Arc::new(source) as Arc<dyn DataSource>),

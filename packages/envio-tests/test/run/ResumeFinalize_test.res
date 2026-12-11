@@ -568,12 +568,11 @@ describe("Resuming a backfill that never finalized", () => {
         await restarted.waitUntilReady()
         // The repair runs alongside indexing rather than blocking the loop, so it
         // isn't done by the time readiness is observable.
-        let attempts = ref(0)
-        // Real time: the repair is a database index build, polled until it lands.
-        while !(await hasIndex(aBIdIndex, ~sql, ~pgSchema)) && attempts.contents < 100 {
-          attempts := attempts.contents + 1
-          await Utils.delay(10)
-        }
+        // The repair is a database index build, polled until it lands.
+        await Scenario.waitUntilAsync(
+          () => hasIndex(aBIdIndex, ~sql, ~pgSchema),
+          ~message="the index to be restored",
+        )
 
         t.expect(
           (

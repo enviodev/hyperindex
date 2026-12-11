@@ -1,16 +1,31 @@
 // A scenario on virtual time only moves when it advances its clock, so real
 // time spent between steps changes nothing it can observe, and a count taken
 // before a step stands in for what `expectNewHeightCalls` checks exactly.
-// A zero delay is a turn of the event loop, not time.
+//
+// A fixed real wait in a scenario test, on either clock, is a guess that what
+// it waits for is done by then. When the test then asserts that something did
+// not happen, a slow machine passes it with the bug present. A `// Real time:`
+// comment doesn't change that: only a poll, which ends when what it waits for
+// arrives, may wait on real time. A handler taking time is the handler rule's.
 
+import { guessedWaitBefore } from "./mockSteps.ts";
 import type { file, violation } from "./shared.ts";
-import { blankComments, isRealTimeAt, isTestHelper, testRescriptFiles } from "./shared.ts";
+import {
+  blankComments,
+  isInHandler,
+  isInPoll,
+  isRealTimeAt,
+  isTestHelper,
+  realDelay,
+  testRescriptFiles,
+} from "./shared.ts";
 
-const realDelay = /\bUtils\.delay\((?!0\))([^)]*)\)/;
 const realClock = /\bDate\.now\(/;
 // `length - 1` indexes the latest call, which is how a test answers one poll.
 const pollSnapshot = /\bgetHeightOrThrowCalls->Array\.length\b(?!\s*-\s*1)/;
 const scenarioStart = /\bScenario\.(?:it|run)\(/;
+// A step that counts turns breaks when the work it waits for takes one more.
+const oneTurn = /\bUtils\.delay\(0\)/;
 
 // Scenarios run on virtual time unless `~virtualTime=false` takes them off it,
 // on `Scenario.make` for every test of that scenario or on one test. Scenarios
@@ -42,8 +57,58 @@ export const findRealTimeOnVirtualTime = (files: file[]): violation[] =>
     const codeLines = blankComments(text).split("\n");
     const isHelper = isTestHelper(path);
     const realTimeScenarios = realTimeScenariosOf(lines, codeLines);
+    const isScenarioTest = !isHelper && codeLines.some((line) => scenarioStart.test(line));
+    // Without strings, so a test named "waits for ..." opens no loop.
+    const bareCode = blankComments(text, { andStrings: true }).split("\n");
+    const isFixedDelayAt = (index: number) => !isInPoll(bareCode, index) && !isInHandler(bareCode, index);
+    // The step before it, past blank and comment lines, advanced the clock.
+    const followsAdvanceAt = (index: number) =>
+      /\.advanceTime\(/.test(
+        codeLines
+          .slice(0, index)
+          .reverse()
+          .find((line) => line.trim() !== "") ?? "",
+      );
+    // Either check below reports it, so the per-scenario one doesn't.
+    const isReportedInTestAt = (index: number) =>
+      isScenarioTest && (followsAdvanceAt(index) || isFixedDelayAt(index));
     lines.forEach((line, index) => {
       const code = codeLines[index];
+      const delay = code.match(realDelay);
+      if (isScenarioTest && delay && followsAdvanceAt(index)) {
+        found.push({
+          file: path,
+          line: index + 1,
+          title: "A real wait after advanceTime",
+          fix:
+            "Delete it: `advanceTime` returns once the indexer has settled, its source requests out on the " +
+            "network included.",
+        });
+      } else if (
+        isScenarioTest &&
+        oneTurn.test(code) &&
+        isFixedDelayAt(index) &&
+        // The mock step rule reports it with a better fix: delete it.
+        guessedWaitBefore(codeLines, index) === undefined
+      ) {
+        found.push({
+          file: path,
+          line: index + 1,
+          title: "One event loop turn in a scenario test",
+          fix:
+            "Replace it with `await indexer.advanceTime(0)`, which returns once the indexer has settled, " +
+            "however many turns that takes.",
+        });
+      } else if (isScenarioTest && delay && isFixedDelayAt(index)) {
+        found.push({
+          file: path,
+          line: index + 1,
+          title: `A fixed Utils.delay(${delay[1]}) in a scenario test`,
+          fix:
+            "Replace it with `await indexer.advanceTime(ms)`, which fires what is due and returns once the " +
+            "indexer has settled. Wait for real I/O by polling for what it brings.",
+        });
+      }
       // Helpers declare the default, and a test of a real-time scenario turns
       // virtual time back on with it.
       if (/~virtualTime=true\b/.test(code) && realTimeScenarios.size === 0 && !isHelper) {
@@ -92,7 +157,7 @@ export const findRealTimeOnVirtualTime = (files: file[]): violation[] =>
       if (!onRealTime) {
         code.forEach((line, offset) => {
           const delay = line.match(realDelay);
-          if (delay && !isRealTimeAt(lines, start + offset)) {
+          if (delay && !isReportedInTestAt(start + offset) && !isRealTimeAt(lines, start + offset)) {
             found.push({
               file: path,
               line: start + offset + 1,
@@ -133,3 +198,46 @@ export const findRealTimeOnVirtualTime = (files: file[]): violation[] =>
     });
     return found;
   });
+
+// A deadline and a delay next to each other is a poll written by hand. Each
+// one words its timeout differently, and some return quietly when it passes,
+// leaving the assertion after it to fail on a state nobody waited for.
+// `Scenario.waitUntil` is the one bounded poll; helpers implement it.
+const handWrittenDeadline = /\bDate\.now\(\)\s*\+\./;
+// A promise that settles after real milliseconds: a sleep, or a timeout raced
+// against the run, as user-API tests write them in TypeScript.
+const realSleep = /\bsetTimeout\(\s*(?:resolve|\(\)\s*=>\s*(?:resolve|reject)\(.*?\))\s*,\s*[1-9]/;
+const pollReach = 10;
+
+export const findHandWrittenPolls = (files: file[]): violation[] =>
+  testRescriptFiles(files)
+    .filter(({ path }) => !isTestHelper(path))
+    .flatMap(({ path, text }) => {
+      const lines = text.split("\n");
+      const codeLines = blankComments(text).split("\n");
+      return codeLines.flatMap((code, index) => {
+        const found: violation[] = [];
+        const nearby = codeLines.slice(Math.max(0, index - pollReach), index + pollReach + 1);
+        if (handWrittenDeadline.test(code) && nearby.some((line) => /\bUtils\.delay\(/.test(line))) {
+          found.push({
+            file: path,
+            line: index + 1,
+            title: "A deadline poll written by hand",
+            fix:
+              "Poll with `Scenario.waitUntil(predicate, ~message)`, or `Scenario.waitUntilAsync` for a " +
+              "condition that awaits: it is bounded, and when it times out it names what it waited for.",
+          });
+        }
+        if (realSleep.test(code) && !isRealTimeAt(lines, index)) {
+          found.push({
+            file: path,
+            line: index + 1,
+            title: "A real sleep in a test",
+            fix:
+              "Await what the sleep waits for: have the code that runs late resolve a promise the test awaits. " +
+              "For a delay that is the point of the test, such as a slow store, say so on a `// Real time:` line above.",
+          });
+        }
+        return found;
+      });
+    });

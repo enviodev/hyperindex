@@ -69,18 +69,16 @@ describe("HyperSync's height stream, live", () => {
           // The first new head may still come by poll while the stream proves
           // itself; one pushed after ready, and a block indexed past it, is what
           // the stream owes.
-          let deadline = Date.now() +. 90_000.
-          let pushedAndIndexed = async () =>
-            (await pushes()) > pushesAtReady && (await indexer->highestSeen) > readyAt
-          while !(await pushedAndIndexed()) && Date.now() < deadline {
-            await Utils.delay(500)
-          }
+          await Scenario.waitUntilAsync(
+            async () => (await pushes()) > pushesAtReady && (await indexer->highestSeen) > readyAt,
+            ~message="a pushed head and a block indexed past ready",
+            ~timeoutMs=90_000.,
+          )
 
           t.expect((
             await indexer->values("envio_source_height_stream_connects_total"),
             await indexer->values("envio_source_height_stream_disconnects_total"),
-            await pushedAndIndexed(),
-          )).toEqual((["1"], [], true))
+          )).toEqual((["1"], []))
         },
       )
     },

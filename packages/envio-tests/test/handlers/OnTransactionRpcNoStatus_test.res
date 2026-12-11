@@ -87,11 +87,9 @@ describe("onTransaction over RPC on a receipt without status", () => {
         ->ignore,
       ~onExit=() => exited := true,
       async (~indexer, ~source as _) => {
-        // Real time: the RPC server answers off the indexer's clock.
         for _ in 0 to 100 {
           if errors->Array.length === 0 && !exited.contents {
             await indexer.advanceTime(1000)
-            await Utils.delay(5)
           }
         }
         let sent: array<{"id": string}> = await indexer.query("Sent")

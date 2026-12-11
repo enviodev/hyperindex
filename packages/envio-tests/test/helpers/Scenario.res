@@ -150,15 +150,30 @@ let makeWithEnvironmentVariable = (name, value: option<string>, make) => {
   }
 }
 
+// Polls until `predicate` holds. Bounded so a condition that never arrives
+// fails with what it was waiting for, rather than as a suite-level timeout.
+let waitUntilAsync = async (predicate, ~message, ~timeoutMs=5000.) => {
+  let deadline = Date.now() +. timeoutMs
+  while !(await predicate()) {
+    if Date.now() > deadline {
+      JsError.throwWithMessage(`Timed out waiting for ${message}`)
+    }
+    await Utils.delay(1)
+  }
+}
+
+let waitUntil = (predicate, ~message, ~timeoutMs=?) =>
+  waitUntilAsync(async () => predicate(), ~message, ~timeoutMs?)
+
 // Every source's known height, as `envio_source_known_height` reports them
 // once the first is known, for a run whose sources answer over real I/O.
 let firstKnownHeights = async (indexer: IndexerRunner.t) => {
   let knownHeights = ref([])
-  while knownHeights.contents->Array.length === 0 {
-    // Real time: the height is read over real I/O.
-    await Utils.delay(5)
+  // The height is read over real I/O.
+  await waitUntilAsync(async () => {
     knownHeights := (await indexer.metric("envio_source_known_height"))
-  }
+    knownHeights.contents->Utils.Array.notEmpty
+  }, ~message="a source to report its known height")
   knownHeights.contents
 }
 
@@ -555,18 +570,6 @@ let enterReorgThreshold = async (
   await indexer.getBatchWritePromise()
 }
 
-// Polls until `predicate` holds. Bounded so a condition that never arrives
-// fails with what it was waiting for, rather than as a suite-level timeout.
-let waitUntil = async (predicate, ~message, ~timeoutMs=5000.) => {
-  let deadline = Date.now() +. timeoutMs
-  while !predicate() {
-    if Date.now() > deadline {
-      JsError.throwWithMessage(`Timed out waiting for ${message}`)
-    }
-    await Utils.delay(1)
-  }
-}
-
 // A refused write reaches the indexer's error boundary rather than a promise the
 // test could await, so `onError` captures it there. `awaitStorageError` answers
 // with what an operator would have been shown: the storage error's own message
@@ -605,6 +608,28 @@ let captureRefusal = () => {
     awaitStorageError,
     awaitRefusalReason: async () =>
       (await awaitStorageError())->Option.map(((_, reason)) => reason),
+  }
+}
+
+// Runs `answer` over what the source has pending, then settles the indexer, in
+// waves until a settle leaves nothing to answer. Ends on the indexer's state
+// rather than after a number of turns, which slow storage outlasts.
+let answerUntilSettled = async (~indexer: IndexerRunner.t, ~source: MockSource.t, answer) => {
+  let hasPending = () =>
+    source.pendingItemsQueries->Utils.Array.notEmpty ||
+      source.getBlockHashesCalls->Utils.Array.notEmpty
+  let waves = ref(0)
+  let isDone = ref(false)
+  while !isDone.contents && waves.contents < 1000 {
+    waves := waves.contents + 1
+    answer()
+    await indexer.advanceTime(0)
+    isDone := !hasPending()
+  }
+  if !isDone.contents {
+    JsError.throwWithMessage(
+      `The indexer kept asking the source after ${waves.contents->Int.toString} answered waves`,
+    )
   }
 }
 

@@ -105,8 +105,8 @@ describe("A rollback", () => {
       )
 
       releaseRegister()
-      // Real time: a second pass, if one starts, reads the diff within a few turns.
-      await Utils.delay(50)
+      // A second pass, if one starts, reads the diff before this returns.
+      await indexer.advanceTime(0)
       releaseProgressDiff()
       await indexer.getRollbackReadyPromise()
 
