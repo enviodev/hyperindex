@@ -269,18 +269,14 @@ fn stalled_log(retry: u32, warn_after: u32, msg: String, stalled: &str) -> (Leve
 /// An object's fields without the ones a ReScript record would leave
 /// `undefined`, which `JSON.stringify` drops.
 fn without_nulls(value: Value) -> Value {
-    match value {
-        Value::Object(map) => Value::Object(
-            map.into_iter()
-                .filter(|(_, value)| !value.is_null())
-                .collect::<Map<String, Value>>(),
-        ),
-        other @ (Value::Null
-        | Value::Bool(_)
-        | Value::Number(_)
-        | Value::String(_)
-        | Value::Array(_)) => other,
-    }
+    let Value::Object(map) = value else {
+        return value;
+    };
+    Value::Object(
+        map.into_iter()
+            .filter(|(_, value)| !value.is_null())
+            .collect::<Map<String, Value>>(),
+    )
 }
 
 /// The provider's own words about a failure, logged as an error object so a

@@ -311,15 +311,12 @@ fn rows(result: &ResultSet) -> Vec<Vec<String>> {
                     if column.is_null(row) {
                         return "null".to_string();
                     }
-                    match read.kind {
-                        ReadKind::Text | ReadKind::Json => column.str_at(row).unwrap().to_string(),
-                        ReadKind::Bytes => format!("{:?}", column.bytes_at(row)),
-                        ReadKind::Float
-                        | ReadKind::Bool
-                        | ReadKind::Timestamp
-                        | ReadKind::List
-                        | ReadKind::BigInt
-                        | ReadKind::Tape => column.f64_at(row).to_string(),
+                    if matches!(read.kind, ReadKind::Text | ReadKind::Json) {
+                        column.str_at(row).unwrap().to_string()
+                    } else if matches!(read.kind, ReadKind::Bytes) {
+                        format!("{:?}", column.bytes_at(row))
+                    } else {
+                        column.f64_at(row).to_string()
                     }
                 })
                 .collect()

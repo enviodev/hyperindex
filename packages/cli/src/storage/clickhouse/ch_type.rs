@@ -49,42 +49,21 @@ pub(crate) const MAX_DECIMAL_PRECISION: u32 = 76;
 impl ChType {
     /// The type a value has once it is known to be there.
     pub fn base(&self) -> &ChType {
-        match self {
-            ChType::Nullable(inner) => inner,
-            other @ (ChType::Int32
-            | ChType::Int64
-            | ChType::UInt32
-            | ChType::UInt64
-            | ChType::Float64
-            | ChType::Bool
-            | ChType::String
-            | ChType::Bytes
-            | ChType::DateTime64
-            | ChType::Decimal { .. }
-            | ChType::Enum { .. }
-            | ChType::Array(_)) => other,
+        if let ChType::Nullable(inner) = self {
+            inner
+        } else {
+            self
         }
     }
 
     pub fn enum_value(&self, name: &str) -> Option<i16> {
-        match self {
-            ChType::Enum { variants } => variants
-                .iter()
-                .position(|variant| variant == name)
-                .and_then(|index| i16::try_from(index + 1).ok()),
-            ChType::Int32
-            | ChType::Int64
-            | ChType::UInt32
-            | ChType::UInt64
-            | ChType::Float64
-            | ChType::Bool
-            | ChType::String
-            | ChType::Bytes
-            | ChType::DateTime64
-            | ChType::Decimal { .. }
-            | ChType::Nullable(_)
-            | ChType::Array(_) => None,
-        }
+        let ChType::Enum { variants } = self else {
+            return None;
+        };
+        variants
+            .iter()
+            .position(|variant| variant == name)
+            .and_then(|index| i16::try_from(index + 1).ok())
     }
 
     pub fn enum_bytes(variants: &[String]) -> usize {

@@ -506,6 +506,13 @@ impl Source {
     }
 
     fn warn_once_if_unauthorized(&self, error: &ClientError) {
+        let product = match &*self.client {
+            SourceClient::FuelHyperSync(_) => "HyperFuel",
+            SourceClient::EvmHyperSync(_) | SourceClient::SvmHyperSync(_) => "HyperSync",
+            // An RPC source never sends the ENVIO_API_TOKEN, so its 401 is about
+            // the url's own credentials, which its error already reports.
+            SourceClient::EvmRpc(_) => return,
+        };
         let ClientError::Other(error) = error else {
             return;
         };
@@ -514,13 +521,6 @@ impl Source {
         {
             return;
         }
-        let product = match &*self.client {
-            SourceClient::FuelHyperSync(_) => "HyperFuel",
-            SourceClient::EvmHyperSync(_) | SourceClient::SvmHyperSync(_) => "HyperSync",
-            // An RPC source never sends the ENVIO_API_TOKEN, so its 401 is about
-            // the url's own credentials, which its error already reports.
-            SourceClient::EvmRpc(_) => return,
-        };
         self.logger.log(
             Level::ERROR,
             &format!(
@@ -814,8 +814,20 @@ mod tests {
             .into_iter()
             .next()
             .unwrap();
-        rpc.read_height().await;
-        assert_eq!(logger.in_memory_lines(), Vec::<serde_json::Value>::new());
+        assert_eq!(
+            (rpc.read_height().await.result, logger.in_memory_lines()),
+            (
+                Err(SourceFailure::Backoff {
+                    message: "invalid JSON-RPC response for eth_blockNumber (HTTP 401 \
+                              Unauthorized): expected value at line 1 column 1; body: \
+                              unauthorized"
+                        .to_string(),
+                    backoff_millis: None,
+                    cause: None,
+                }),
+                Vec::<serde_json::Value>::new()
+            )
+        );
     }
 
     #[test]

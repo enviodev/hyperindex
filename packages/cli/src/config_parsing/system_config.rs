@@ -662,23 +662,13 @@ const CLICKHOUSE_DECIMAL_MAX_PRECISION: u32 =
 /// BigDecimal needs both parameters: `@config(precision:)` alone is rejected
 /// by the field parser, so naming only it would send the user in a circle.
 fn precision_fix(stored: &GqlScalar) -> String {
-    match stored {
-        GqlScalar::BigDecimal(_) => format!(
+    if matches!(stored, GqlScalar::BigDecimal(_)) {
+        format!(
             "Add `@config(precision: N, scale: M)` with M <= N <= \
              {CLICKHOUSE_DECIMAL_MAX_PRECISION}"
-        ),
-        GqlScalar::ID
-        | GqlScalar::String
-        | GqlScalar::Int
-        | GqlScalar::Float
-        | GqlScalar::Boolean
-        | GqlScalar::BigInt(_)
-        | GqlScalar::Timestamp
-        | GqlScalar::Bytes
-        | GqlScalar::Json
-        | GqlScalar::Custom(_) => {
-            format!("Add `@config(precision: N)` with N <= {CLICKHOUSE_DECIMAL_MAX_PRECISION}")
-        }
+        )
+    } else {
+        format!("Add `@config(precision: N)` with N <= {CLICKHOUSE_DECIMAL_MAX_PRECISION}")
     }
 }
 

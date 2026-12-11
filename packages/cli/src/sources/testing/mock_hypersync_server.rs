@@ -1073,14 +1073,14 @@ fn as_bytes(value: &Value, kind: Kind) -> Result<Vec<u8>> {
             bail!("expected a hex string, got {value}")
         }
     };
-    Ok(match kind {
-        // The client rejects a leading zero byte on a quantity, and an empty
-        // one; zero itself is a single zero byte.
-        Kind::Quantity => match bytes.iter().position(|byte| *byte != 0) {
-            Some(start) => bytes[start..].to_vec(),
-            None => vec![0],
-        },
-        Kind::U64 | Kind::U8 | Kind::Bool | Kind::Bytes => bytes,
+    if kind != Kind::Quantity {
+        return Ok(bytes);
+    }
+    // The client rejects a leading zero byte on a quantity, and an empty one;
+    // zero itself is a single zero byte.
+    Ok(match bytes.iter().position(|byte| *byte != 0) {
+        Some(start) => bytes[start..].to_vec(),
+        None => vec![0],
     })
 }
 

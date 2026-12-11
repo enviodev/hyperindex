@@ -405,28 +405,15 @@ fn encode_cell(
     values: &columnar::Column,
     row: usize,
 ) -> Result<()> {
-    let (ch_type, is_nullable) = match ch_type {
-        ChType::Nullable(inner) => {
-            if values.is_null(row) {
-                out.push(1);
-                return Ok(());
-            }
-            out.push(0);
-            (inner.as_ref(), true)
+    let is_nullable = matches!(ch_type, ChType::Nullable(_));
+    if is_nullable {
+        if values.is_null(row) {
+            out.push(1);
+            return Ok(());
         }
-        other @ (ChType::Int32
-        | ChType::Int64
-        | ChType::UInt32
-        | ChType::UInt64
-        | ChType::Float64
-        | ChType::Bool
-        | ChType::String
-        | ChType::Bytes
-        | ChType::DateTime64
-        | ChType::Decimal { .. }
-        | ChType::Enum { .. }
-        | ChType::Array(_)) => (other, false),
-    };
+        out.push(0);
+    }
+    let ch_type = ch_type.base();
     if !is_nullable && values.is_null(row) {
         return put_default(out, ch_type);
     }
@@ -718,19 +705,13 @@ fn decode_value<'a>(reader: &mut Reader<'a>, ch_type: &ChType, kind: ReadKind) -
             let length =
                 usize::try_from(reader.varint()?).context("a string longer than memory")?;
             let bytes = reader.take(length)?;
-            match kind {
-                ReadKind::Bytes => Cell::Bytes(Cow::Borrowed(bytes)),
-                ReadKind::Float
-                | ReadKind::Bool
-                | ReadKind::Timestamp
-                | ReadKind::Text
-                | ReadKind::List
-                | ReadKind::Json
-                | ReadKind::BigInt
-                | ReadKind::Tape => Cell::Str(Cow::Borrowed(
+            if matches!(kind, ReadKind::Bytes) {
+                Cell::Bytes(Cow::Borrowed(bytes))
+            } else {
+                Cell::Str(Cow::Borrowed(
                     std::str::from_utf8(bytes)
                         .context("a text column holds bytes that are not UTF-8")?,
-                )),
+                ))
             }
         }
     })
@@ -792,23 +773,11 @@ pub(crate) fn encode_changes(
                 Some(field) => {
                     let values = &fields[index];
                     if is_delete && index != changes.id_index() {
-                        match ch_type {
-                            ChType::Nullable(_) => {
-                                body.push(1);
-                                Ok(())
-                            }
-                            other @ (ChType::Int32
-                            | ChType::Int64
-                            | ChType::UInt32
-                            | ChType::UInt64
-                            | ChType::Float64
-                            | ChType::Bool
-                            | ChType::String
-                            | ChType::Bytes
-                            | ChType::DateTime64
-                            | ChType::Decimal { .. }
-                            | ChType::Enum { .. }
-                            | ChType::Array(_)) => put_default(body, other),
+                        if matches!(ch_type, ChType::Nullable(_)) {
+                            body.push(1);
+                            Ok(())
+                        } else {
+                            put_default(body, ch_type)
                         }
                     } else if field.field_type == FieldType::Json && !field.is_array {
                         if values.is_null(row) {

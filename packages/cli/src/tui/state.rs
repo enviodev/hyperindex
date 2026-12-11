@@ -108,31 +108,27 @@ pub(super) struct Chain {
 }
 
 /// Chain ids name networks only on EVM.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "every network but Ethereum is shown by its own name, so a network added to the \
-              list needs nothing here"
-)]
 fn chain_name(ecosystem: &str, chain_id: &str) -> Option<String> {
     use crate::config_parsing::chain_helpers::Network;
     if ecosystem != "evm" {
         return None;
     }
+    let network = Network::from_network_id(chain_id.parse().ok()?).ok()?;
+    if network == Network::EthereumMainnet {
+        return Some("Ethereum".to_string());
+    }
     Some(
-        match Network::from_network_id(chain_id.parse().ok()?).ok()? {
-            Network::EthereumMainnet => "Ethereum".to_string(),
-            network => network
-                .to_string()
-                .split('-')
-                .map(|word| {
-                    let mut chars = word.chars();
-                    chars.next().map_or(String::new(), |first| {
-                        first.to_uppercase().chain(chars).collect()
-                    })
+        network
+            .to_string()
+            .split('-')
+            .map(|word| {
+                let mut chars = word.chars();
+                chars.next().map_or(String::new(), |first| {
+                    first.to_uppercase().chain(chars).collect()
                 })
-                .collect::<Vec<_>>()
-                .join(" "),
-        },
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
     )
 }
 

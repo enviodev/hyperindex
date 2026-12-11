@@ -29,12 +29,9 @@ impl ProjectEnv {
             .get_or_init(|| match dotenv::from_path(self.project_root.join(".env")) {
                 Ok(env_map) => env_map,
                 Err(err) => {
-                    match err {
-                        dotenv::Error::Io(_, _) => (),
-                        dotenv::Error::LineParse(..) | dotenv::Error::NotPresent(_) => eprintln!(
-                            "Warning: Failed loading .env file with unexpected error: {err}"
-                        ),
-                    };
+                    if !matches!(err, dotenv::Error::Io(..)) {
+                        eprintln!("Warning: Failed loading .env file with unexpected error: {err}");
+                    }
                     EnvMap::new()
                 }
             })

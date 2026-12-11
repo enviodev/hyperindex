@@ -645,20 +645,14 @@ mod tests {
             .columns
             .iter()
             .map(|(name, column)| {
-                (
-                    *name,
-                    match column {
-                        Column::I64(values) => format!("{values:?}"),
-                        Column::Big(values) => format!("{values:?}"),
-                        Column::F64(_)
-                        | Column::Bool(_)
-                        | Column::Str(_)
-                        | Column::StrVec(_)
-                        | Column::AccessList(_)
-                        | Column::AuthList(_)
-                        | Column::AccountActivities(_) => "other".to_string(),
-                    },
-                )
+                let described = if let Column::I64(values) = column {
+                    format!("{values:?}")
+                } else if let Column::Big(values) = column {
+                    format!("{values:?}")
+                } else {
+                    "other".to_string()
+                };
+                (*name, described)
             })
             .collect();
         assert_eq!(

@@ -561,6 +561,7 @@ mod tests {
     use super::*;
     use crate::address_store::test_support::svm_store;
     use crate::address_store::AddressStore;
+    use crate::chain_buffer::deliver::Column;
     use crate::chain_buffer::matching::ContractRegisters;
     use crate::chain_buffer::tables::svm::{block_columns, transaction_columns, SvmTxField};
     use crate::chain_buffer::tables::table::make_key;
@@ -716,11 +717,12 @@ mod tests {
             // spin straight back into the closed window.
             failure_for(serde_json::json!({"status": 429})).await,
         ]
-        .map(|error| match error {
-            ClientError::RateLimited { reset_ms } => Some(reset_ms),
-            ClientError::BehindHead { .. }
-            | ClientError::MissingFields(_)
-            | ClientError::Other(_) => None,
+        .map(|error| {
+            if let ClientError::RateLimited { reset_ms } = error {
+                Some(reset_ms)
+            } else {
+                None
+            }
         });
         assert_eq!(resets, [Some(42_000), Some(1_000)]);
     }
@@ -1298,28 +1300,26 @@ mod tests {
         let described: Vec<String> = columns
             .columns
             .iter()
-            .map(|(name, column)| match column {
-                crate::chain_buffer::deliver::Column::Str(values) => format!("{name} {values:?}"),
-                crate::chain_buffer::deliver::Column::AccountActivities(rows) => format!(
-                    "{name} {:?}",
-                    rows.iter()
-                        .map(|row| row.as_ref().map(|activities| activities
-                            .iter()
-                            .map(|a| (
-                                a.address.clone(),
-                                a.lamports.is_some(),
-                                a.token.as_ref().map(|t| t.mint.clone())
-                            ))
-                            .collect::<Vec<_>>()))
-                        .collect::<Vec<_>>()
-                ),
-                crate::chain_buffer::deliver::Column::I64(_)
-                | crate::chain_buffer::deliver::Column::F64(_)
-                | crate::chain_buffer::deliver::Column::Bool(_)
-                | crate::chain_buffer::deliver::Column::Big(_)
-                | crate::chain_buffer::deliver::Column::StrVec(_)
-                | crate::chain_buffer::deliver::Column::AccessList(_)
-                | crate::chain_buffer::deliver::Column::AuthList(_) => name.to_string(),
+            .map(|(name, column)| {
+                if let Column::Str(values) = column {
+                    format!("{name} {values:?}")
+                } else if let Column::AccountActivities(rows) = column {
+                    format!(
+                        "{name} {:?}",
+                        rows.iter()
+                            .map(|row| row.as_ref().map(|activities| activities
+                                .iter()
+                                .map(|a| (
+                                    a.address.clone(),
+                                    a.lamports.is_some(),
+                                    a.token.as_ref().map(|t| t.mint.clone())
+                                ))
+                                .collect::<Vec<_>>()))
+                            .collect::<Vec<_>>()
+                    )
+                } else {
+                    name.to_string()
+                }
             })
             .collect();
 
@@ -1334,16 +1334,14 @@ mod tests {
         let blocks: Vec<String> = blocks
             .columns
             .iter()
-            .map(|(name, column)| match column {
-                crate::chain_buffer::deliver::Column::I64(values) => format!("{name} {values:?}"),
-                crate::chain_buffer::deliver::Column::Str(values) => format!("{name} {values:?}"),
-                crate::chain_buffer::deliver::Column::F64(_)
-                | crate::chain_buffer::deliver::Column::Bool(_)
-                | crate::chain_buffer::deliver::Column::Big(_)
-                | crate::chain_buffer::deliver::Column::StrVec(_)
-                | crate::chain_buffer::deliver::Column::AccessList(_)
-                | crate::chain_buffer::deliver::Column::AuthList(_)
-                | crate::chain_buffer::deliver::Column::AccountActivities(_) => name.to_string(),
+            .map(|(name, column)| {
+                if let Column::I64(values) = column {
+                    format!("{name} {values:?}")
+                } else if let Column::Str(values) = column {
+                    format!("{name} {values:?}")
+                } else {
+                    name.to_string()
+                }
             })
             .collect();
 

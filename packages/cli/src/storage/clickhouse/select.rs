@@ -252,27 +252,17 @@ fn element(
                 .with_context(|| format!("`{text}` is not hex bytes to filter by"))?;
             format!("unhex('{hex}')")
         }
-        ValueKind::Number => match ch_type {
-            // A bound wider than any Decimal keeps the number as its text, so
-            // it is compared as the number it spells rather than as text,
-            // which orders "9" after "10".
-            ChType::String if matches!(field_type, FieldType::BigInt { .. }) => {
+        // A bound wider than any Decimal keeps the number as its text, so it
+        // is compared as the number it spells rather than as text, which
+        // orders "9" after "10".
+        ValueKind::Number if matches!(ch_type, ChType::String) => {
+            if matches!(field_type, FieldType::BigInt { .. }) {
                 literal(&integer_key(&integer(text)?))
+            } else {
+                literal(&decimal_key(text)?)
             }
-            ChType::String => literal(&decimal_key(text)?),
-            ChType::Int32
-            | ChType::Int64
-            | ChType::UInt32
-            | ChType::UInt64
-            | ChType::Float64
-            | ChType::Bool
-            | ChType::Bytes
-            | ChType::DateTime64
-            | ChType::Decimal { .. }
-            | ChType::Enum { .. }
-            | ChType::Nullable(_)
-            | ChType::Array(_) => number(text)?.to_string(),
-        },
+        }
+        ValueKind::Number => number(text)?.to_string(),
     };
     Ok(Spelled { sql, exact: true })
 }

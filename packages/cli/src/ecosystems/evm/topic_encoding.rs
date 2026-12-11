@@ -21,36 +21,18 @@ fn encode_indexed_topic_inner(abi_type: &str, value: Value) -> Result<String> {
         .with_context(|| format!("Invalid filter value for indexed ABI type `{abi_type}`"))?;
 
     let topic = match ty {
-        DynSolType::String => match value {
-            DynSolValue::String(value) => keccak256(value.as_bytes()).to_vec(),
-            DynSolValue::Bool(_)
-            | DynSolValue::Int(..)
-            | DynSolValue::Uint(..)
-            | DynSolValue::FixedBytes(..)
-            | DynSolValue::Address(_)
-            | DynSolValue::Function(_)
-            | DynSolValue::Bytes(_)
-            | DynSolValue::Array(_)
-            | DynSolValue::FixedArray(_)
-            | DynSolValue::Tuple(_) => {
+        DynSolType::String => {
+            let DynSolValue::String(value) = value else {
                 unreachable!("value was coerced from the matching type")
-            }
-        },
-        DynSolType::Bytes => match value {
-            DynSolValue::Bytes(value) => keccak256(value).to_vec(),
-            DynSolValue::Bool(_)
-            | DynSolValue::Int(..)
-            | DynSolValue::Uint(..)
-            | DynSolValue::FixedBytes(..)
-            | DynSolValue::Address(_)
-            | DynSolValue::Function(_)
-            | DynSolValue::String(_)
-            | DynSolValue::Array(_)
-            | DynSolValue::FixedArray(_)
-            | DynSolValue::Tuple(_) => {
+            };
+            keccak256(value.as_bytes()).to_vec()
+        }
+        DynSolType::Bytes => {
+            let DynSolValue::Bytes(value) = value else {
                 unreachable!("value was coerced from the matching type")
-            }
-        },
+            };
+            keccak256(value).to_vec()
+        }
         DynSolType::Array(_) | DynSolType::FixedArray(_, _) | DynSolType::Tuple(_) => {
             let mut preimage = Vec::new();
             encode_topic_preimage(&value, &mut preimage)?;

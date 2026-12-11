@@ -386,9 +386,12 @@ mod tests {
         );
         let printed: Vec<String> = received
             .try_iter()
-            .filter_map(|command| match command {
-                Command::Print(text) => Some(text),
-                Command::Update(_) | Command::Messages(_) | Command::Stop(_) => None,
+            .filter_map(|command| {
+                if let Command::Print(text) = command {
+                    Some(text)
+                } else {
+                    None
+                }
             })
             .collect();
         let without_display = print_above(b"after\n", None, true);

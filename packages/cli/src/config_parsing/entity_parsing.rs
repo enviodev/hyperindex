@@ -88,19 +88,12 @@ impl Schema {
         let entities = document
             .definitions
             .iter()
-            .filter_map(|d| match d {
-                Definition::TypeDefinition(type_def) => Some(type_def),
-                Definition::SchemaDefinition(_)
-                | Definition::TypeExtension(_)
-                | Definition::DirectiveDefinition(_) => None,
-            })
-            .filter_map(|type_def| match type_def {
-                TypeDefinition::Object(obj) => Some(obj),
-                TypeDefinition::Scalar(_)
-                | TypeDefinition::Interface(_)
-                | TypeDefinition::Union(_)
-                | TypeDefinition::Enum(_)
-                | TypeDefinition::InputObject(_) => None,
+            .filter_map(|d| {
+                if let Definition::TypeDefinition(TypeDefinition::Object(obj)) = d {
+                    Some(obj)
+                } else {
+                    None
+                }
             })
             .map(|obj| Entity::from_object(obj, default_scope, source))
             .collect::<anyhow::Result<Vec<Entity>>>()?;
@@ -108,19 +101,12 @@ impl Schema {
         let enums = document
             .definitions
             .iter()
-            .filter_map(|d| match d {
-                Definition::TypeDefinition(type_def) => Some(type_def),
-                Definition::SchemaDefinition(_)
-                | Definition::TypeExtension(_)
-                | Definition::DirectiveDefinition(_) => None,
-            })
-            .filter_map(|type_def| match type_def {
-                TypeDefinition::Enum(obj) => Some(obj),
-                TypeDefinition::Scalar(_)
-                | TypeDefinition::Object(_)
-                | TypeDefinition::Interface(_)
-                | TypeDefinition::Union(_)
-                | TypeDefinition::InputObject(_) => None,
+            .filter_map(|d| {
+                if let Definition::TypeDefinition(TypeDefinition::Enum(obj)) = d {
+                    Some(obj)
+                } else {
+                    None
+                }
             })
             .map(|obj| GraphQLEnum::from_enum(obj))
             .collect::<anyhow::Result<Vec<GraphQLEnum>>>()
@@ -293,21 +279,12 @@ impl Schema {
     /// Storage validation has to reason about the stored column type, which for
     /// a relation is not the schema-level type.
     pub(crate) fn resolve_stored_scalar(&self, scalar: &GqlScalar) -> anyhow::Result<GqlScalar> {
-        match scalar {
-            GqlScalar::Custom(name) => match self.try_get_type_def(name)? {
-                TypeDef::Entity(entity) => entity.get_id_scalar(),
-                TypeDef::Enum => Ok(scalar.clone()),
-            },
-            GqlScalar::ID
-            | GqlScalar::String
-            | GqlScalar::Int
-            | GqlScalar::Float
-            | GqlScalar::Boolean
-            | GqlScalar::BigInt(_)
-            | GqlScalar::BigDecimal(_)
-            | GqlScalar::Timestamp
-            | GqlScalar::Bytes
-            | GqlScalar::Json => Ok(scalar.clone()),
+        let GqlScalar::Custom(name) = scalar else {
+            return Ok(scalar.clone());
+        };
+        match self.try_get_type_def(name)? {
+            TypeDef::Entity(entity) => entity.get_id_scalar(),
+            TypeDef::Enum => Ok(scalar.clone()),
         }
     }
 
@@ -368,42 +345,32 @@ impl Schema {
                                     ))?,
                                     Some(field) => {
                                         let scalar = field.field_type.get_underlying_scalar();
-                                        match &scalar {
-                                            // A relation back to this entity stores its id, so the
-                                            // two columns match by construction.
-                                            GqlScalar::Custom(related)
-                                                if related == &entity.name => {}
-                                            // Hasura maps this entity's `id` onto the derived column
-                                            // (see `relationships` in storage/postgres/hasura.rs),
-                                            // so a scalar column has to hold the same kind of id.
-                                            GqlScalar::ID
-                                            | GqlScalar::String
-                                            | GqlScalar::Int
-                                            | GqlScalar::Float
-                                            | GqlScalar::Boolean
-                                            | GqlScalar::BigInt(_)
-                                            | GqlScalar::BigDecimal(_)
-                                            | GqlScalar::Timestamp
-                                            | GqlScalar::Bytes
-                                            | GqlScalar::Json
-                                            | GqlScalar::Custom(_) => {
-                                                let entity_id_scalar = entity.get_id_scalar()?;
-                                                // The entity's id is validated to an id scalar, so
-                                                // its kind is always known; a mismatch (or a field
-                                                // that isn't an id scalar at all) fails here.
-                                                if Self::id_scalar_kind(&scalar)
-                                                    != Self::id_scalar_kind(&entity_id_scalar)
-                                                {
-                                                    Err(anyhow!(
-                                                        "Derived field '{derived_from_field}' on \
-                                                         entity '{name}' is a {scalar}, but it is \
-                                                         matched against the id of '{0}', which \
-                                                         is a {entity_id_scalar}. Give it the \
-                                                         same type as '{0}'.id, or make it an \
-                                                         Object relationship with Entity '{0}'.",
-                                                        entity.name
-                                                    ))?
-                                                }
+                                        // A relation back to this entity stores its id, so the
+                                        // two columns match by construction.
+                                        let is_relation_back = matches!(
+                                            &scalar,
+                                            GqlScalar::Custom(related) if related == &entity.name
+                                        );
+                                        // Hasura maps this entity's `id` onto the derived column
+                                        // (see `relationships` in storage/postgres/hasura.rs),
+                                        // so a scalar column has to hold the same kind of id.
+                                        if !is_relation_back {
+                                            let entity_id_scalar = entity.get_id_scalar()?;
+                                            // The entity's id is validated to an id scalar, so
+                                            // its kind is always known; a mismatch (or a field
+                                            // that isn't an id scalar at all) fails here.
+                                            if Self::id_scalar_kind(&scalar)
+                                                != Self::id_scalar_kind(&entity_id_scalar)
+                                            {
+                                                Err(anyhow!(
+                                                    "Derived field '{derived_from_field}' on \
+                                                     entity '{name}' is a {scalar}, but it is \
+                                                     matched against the id of '{0}', which \
+                                                     is a {entity_id_scalar}. Give it the \
+                                                     same type as '{0}'.id, or make it an \
+                                                     Object relationship with Entity '{0}'.",
+                                                    entity.name
+                                                ))?
                                             }
                                         }
                                     }
@@ -1424,19 +1391,15 @@ fn parse_index_directive_include(
         None => Ok(None),
         Some((_, Value::List(columns))) => columns
             .iter()
-            .map(|column| match column {
-                Value::String(name) => Ok(name.clone()),
-                Value::Variable(_)
-                | Value::Int(_)
-                | Value::Float(_)
-                | Value::Boolean(_)
-                | Value::Null
-                | Value::Enum(_)
-                | Value::List(_)
-                | Value::Object(_) => Err(anyhow!(
-                    "`include` should list field names as strings, e.g. `include: [\"balance\"]`. \
-                     An included column has no direction."
-                )),
+            .map(|column| {
+                if let Value::String(name) = column {
+                    Ok(name.clone())
+                } else {
+                    Err(anyhow!(
+                        "`include` should list field names as strings, e.g. `include: \
+                         [\"balance\"]`. An included column has no direction."
+                    ))
+                }
             })
             .collect::<anyhow::Result<Vec<_>>>()
             .map(Some),
@@ -1468,23 +1431,18 @@ fn parse_index_directive_where(
     };
     let mut conditions = Vec::new();
     for (field, operators) in fields {
-        let operators = match operators {
-            Value::Object(operators) if !operators.is_empty() => operators,
-            Value::Variable(_)
-            | Value::Int(_)
-            | Value::Float(_)
-            | Value::String(_)
-            | Value::Boolean(_)
-            | Value::Null
-            | Value::Enum(_)
-            | Value::List(_)
-            | Value::Object(_) => {
-                return Err(anyhow!(
-                    "`where` compares `{field}` by no operator. Give it one, e.g. `{field}: {{ \
-                     _eq: ... }}`."
-                ))
-            }
+        let no_operator = || {
+            anyhow!(
+                "`where` compares `{field}` by no operator. Give it one, e.g. `{field}: {{ \
+                 _eq: ... }}`."
+            )
         };
+        let Value::Object(operators) = operators else {
+            return Err(no_operator());
+        };
+        if operators.is_empty() {
+            return Err(no_operator());
+        }
         for (name, value) in operators {
             let operator = IndexOperator::from_name(name).ok_or_else(|| {
                 anyhow!(
@@ -1536,47 +1494,28 @@ fn parse_index_directive_columns(
                             parts.len()
                         ));
                     }
-                    let field_name = match &parts[0] {
-                        Value::String(name) => name.clone(),
-                        Value::Variable(_)
-                        | Value::Int(_)
-                        | Value::Float(_)
-                        | Value::Boolean(_)
-                        | Value::Null
-                        | Value::Enum(_)
-                        | Value::List(_)
-                        | Value::Object(_) => {
+                    let Value::String(field_name) = &parts[0] else {
+                        return Err(anyhow!(
+                            "First element of index field must be a string field name"
+                        ));
+                    };
+                    let Value::String(dir) = &parts[1] else {
+                        return Err(anyhow!(
+                            "Second element of index field must be a string direction (\"ASC\" \
+                             or \"DESC\")"
+                        ));
+                    };
+                    let direction = match dir.to_uppercase().as_str() {
+                        "ASC" => IndexFieldDirection::Asc,
+                        "DESC" => IndexFieldDirection::Desc,
+                        _ => {
                             return Err(anyhow!(
-                                "First element of index field must be a string field name"
+                                "Index direction must be \"ASC\" or \"DESC\", got \"{}\"",
+                                dir
                             ))
                         }
                     };
-                    let direction = match &parts[1] {
-                        Value::String(dir) => match dir.to_uppercase().as_str() {
-                            "ASC" => IndexFieldDirection::Asc,
-                            "DESC" => IndexFieldDirection::Desc,
-                            _ => {
-                                return Err(anyhow!(
-                                    "Index direction must be \"ASC\" or \"DESC\", got \"{}\"",
-                                    dir
-                                ))
-                            }
-                        },
-                        Value::Variable(_)
-                        | Value::Int(_)
-                        | Value::Float(_)
-                        | Value::Boolean(_)
-                        | Value::Null
-                        | Value::Enum(_)
-                        | Value::List(_)
-                        | Value::Object(_) => {
-                            return Err(anyhow!(
-                                "Second element of index field must be a string direction (\"ASC\" \
-                                 or \"DESC\")"
-                            ))
-                        }
-                    };
-                    Ok((field_name, direction))
+                    Ok((field_name.clone(), direction))
                 }
                 Value::Variable(_)
                 | Value::Int(_)
@@ -2055,21 +1994,20 @@ fn parse_clickhouse_table_options(
     resolver: &ColumnResolver,
 ) -> anyhow::Result<ClickHouseTableOptions> {
     let entity_name = resolver.entity;
-    let expression = |key: &str, value: &Value<'_, String>| match value {
-        Value::String(expr) if !expr.trim().is_empty() => Ok(expr.trim().to_string()),
-        Value::Variable(_)
-        | Value::Int(_)
-        | Value::Float(_)
-        | Value::String(_)
-        | Value::Boolean(_)
-        | Value::Null
-        | Value::Enum(_)
-        | Value::List(_)
-        | Value::Object(_) => Err(anyhow!(
-            "Invalid @storage directive on `{entity_name}`. `clickhouse.{key}` must be a \
-             non-empty string with a ClickHouse expression, e.g. clickhouse: {{{key}: \
-             \"toYYYYMM(timestamp)\"}}."
-        )),
+    let expression = |key: &str, value: &Value<'_, String>| {
+        let expr = if let Value::String(expr) = value {
+            expr.trim()
+        } else {
+            ""
+        };
+        if expr.is_empty() {
+            return Err(anyhow!(
+                "Invalid @storage directive on `{entity_name}`. `clickhouse.{key}` must be a \
+                 non-empty string with a ClickHouse expression, e.g. clickhouse: {{{key}: \
+                 \"toYYYYMM(timestamp)\"}}."
+            ));
+        }
+        Ok(expr.to_string())
     };
 
     let mut options = ClickHouseTableOptions::default();
@@ -2078,79 +2016,58 @@ fn parse_clickhouse_table_options(
             "partitionBy" => options.partition_by = Some(expression(key, value)?),
             "ttl" => options.ttl = Some(expression(key, value)?),
             "orderBy" => {
-                let field_names = match value {
-                    Value::List(items) if !items.is_empty() => items
-                        .iter()
-                        .map(|item| match item {
-                            Value::String(field_name) => Ok(field_name.trim().to_string()),
-                            Value::Variable(_)
-                            | Value::Int(_)
-                            | Value::Float(_)
-                            | Value::Boolean(_)
-                            | Value::Null
-                            | Value::Enum(_)
-                            | Value::List(_)
-                            | Value::Object(_) => Err(anyhow!(
+                let items = if let Value::List(items) = value {
+                    items.as_slice()
+                } else {
+                    &[]
+                };
+                if items.is_empty() {
+                    return Err(anyhow!(
+                        "Invalid @storage directive on `{entity_name}`. `clickhouse.orderBy` \
+                         must be a non-empty list of entity field names, e.g. clickhouse: \
+                         {{orderBy: [\"timestamp\"]}}."
+                    ));
+                }
+                let field_names = items
+                    .iter()
+                    .map(|item| {
+                        if let Value::String(field_name) = item {
+                            Ok(field_name.trim().to_string())
+                        } else {
+                            Err(anyhow!(
                                 "Invalid @storage directive on `{entity_name}`. \
                                  `clickhouse.orderBy` must be a list of entity field names, e.g. \
                                  clickhouse: {{orderBy: [\"timestamp\"]}}."
-                            )),
-                        })
-                        .collect::<anyhow::Result<Vec<String>>>()?,
-                    Value::Variable(_)
-                    | Value::Int(_)
-                    | Value::Float(_)
-                    | Value::String(_)
-                    | Value::Boolean(_)
-                    | Value::Null
-                    | Value::Enum(_)
-                    | Value::List(_)
-                    | Value::Object(_) => {
-                        return Err(anyhow!(
-                            "Invalid @storage directive on `{entity_name}`. `clickhouse.orderBy` \
-                             must be a non-empty list of entity field names, e.g. clickhouse: \
-                             {{orderBy: [\"timestamp\"]}}."
-                        ));
-                    }
-                };
+                            ))
+                        }
+                    })
+                    .collect::<anyhow::Result<Vec<String>>>()?;
                 options.order_by = Some(resolve_order_by(resolver, field_names)?);
             }
             "skippingIndexes" => {
-                let items = match value {
-                    Value::List(items) if !items.is_empty() => items,
-                    Value::Variable(_)
-                    | Value::Int(_)
-                    | Value::Float(_)
-                    | Value::String(_)
-                    | Value::Boolean(_)
-                    | Value::Null
-                    | Value::Enum(_)
-                    | Value::List(_)
-                    | Value::Object(_) => {
-                        return Err(anyhow!(
-                            "Invalid @storage directive on `{entity_name}`. `clickhouse.skippingIndexes` \
-                             must be a non-empty list of index objects, \
-                             {CLICKHOUSE_SKIPPING_INDEX_HINT}."
-                        ));
-                    }
+                let items = if let Value::List(items) = value {
+                    items.as_slice()
+                } else {
+                    &[]
                 };
+                if items.is_empty() {
+                    return Err(anyhow!(
+                        "Invalid @storage directive on `{entity_name}`. `clickhouse.skippingIndexes` \
+                         must be a non-empty list of index objects, \
+                         {CLICKHOUSE_SKIPPING_INDEX_HINT}."
+                    ));
+                }
                 let indices = items
                     .iter()
-                    .map(|item| match item {
-                        Value::Object(index_fields) => {
+                    .map(|item| {
+                        if let Value::Object(index_fields) = item {
                             parse_clickhouse_skipping_index(entity_name, index_fields)
+                        } else {
+                            Err(anyhow!(
+                                "Invalid @storage directive on `{entity_name}`. `clickhouse.skippingIndexes` \
+                                 must be a list of index objects, {CLICKHOUSE_SKIPPING_INDEX_HINT}."
+                            ))
                         }
-                        Value::Variable(_)
-                        | Value::Int(_)
-                        | Value::Float(_)
-                        | Value::String(_)
-                        | Value::Boolean(_)
-                        | Value::Null
-                        | Value::Enum(_)
-                        | Value::List(_) => Err(anyhow!(
-                            "Invalid @storage directive on `{entity_name}`. `clickhouse.skippingIndexes` \
-                             must be a list of index objects, {CLICKHOUSE_SKIPPING_INDEX_HINT}."
-                        )),
                     })
                     .collect::<anyhow::Result<Vec<ClickHouseSkippingIndex>>>()?;
                 let mut seen = HashSet::new();
@@ -2189,21 +2106,18 @@ fn parse_clickhouse_skipping_index(
     fields: &std::collections::BTreeMap<String, Value<'_, String>>,
 ) -> anyhow::Result<ClickHouseSkippingIndex> {
     let string_value = |key: &str, value: &Value<'_, String>| {
-        match value {
-        Value::String(s) if !s.trim().is_empty() => Ok(s.trim().to_string()),
-        Value::Variable(_)
-        | Value::Int(_)
-        | Value::Float(_)
-        | Value::String(_)
-        | Value::Boolean(_)
-        | Value::Null
-        | Value::Enum(_)
-        | Value::List(_)
-        | Value::Object(_) => Err(anyhow!(
-            "Invalid @storage directive on `{entity_name}`. `clickhouse.skippingIndexes` entry field \
-             `{key}` must be a non-empty string, {CLICKHOUSE_SKIPPING_INDEX_HINT}."
-        )),
-    }
+        let s = if let Value::String(s) = value {
+            s.trim()
+        } else {
+            ""
+        };
+        if s.is_empty() {
+            return Err(anyhow!(
+                "Invalid @storage directive on `{entity_name}`. `clickhouse.skippingIndexes` entry \
+                 field `{key}` must be a non-empty string, {CLICKHOUSE_SKIPPING_INDEX_HINT}."
+            ));
+        }
+        Ok(s.to_string())
     };
 
     let mut name = None;
@@ -2216,16 +2130,10 @@ fn parse_clickhouse_skipping_index(
             "expr" => expr = Some(string_value(key, value)?),
             "type" => index_type = Some(string_value(key, value)?),
             "granularity" => {
-                let parsed = match value {
-                    Value::Int(i) => i.as_i64().and_then(non_negative_int32).filter(|v| *v >= 1),
-                    Value::Variable(_)
-                    | Value::Float(_)
-                    | Value::String(_)
-                    | Value::Boolean(_)
-                    | Value::Null
-                    | Value::Enum(_)
-                    | Value::List(_)
-                    | Value::Object(_) => None,
+                let parsed = if let Value::Int(i) = value {
+                    i.as_i64().and_then(non_negative_int32).filter(|v| *v >= 1)
+                } else {
+                    None
                 };
                 match parsed {
                     Some(v) => granularity = Some(v),
@@ -2288,16 +2196,10 @@ fn non_negative_int32(value: i64) -> Option<u32> {
 }
 
 fn directive_integer(argument: &str, arg_value: &Value<String>) -> anyhow::Result<i64> {
-    match arg_value {
-        Value::Int(i) => i.as_i64(),
-        Value::Variable(_)
-        | Value::Float(_)
-        | Value::String(_)
-        | Value::Boolean(_)
-        | Value::Null
-        | Value::Enum(_)
-        | Value::List(_)
-        | Value::Object(_) => None,
+    if let Value::Int(i) = arg_value {
+        i.as_i64()
+    } else {
+        None
     }
     .with_context(|| {
         format!(
@@ -2373,21 +2275,14 @@ impl Field {
                         field.name
                     )
                 })?;
-                match &field_arg.1 {
-                    Value::String(val) => Some(val.clone()),
-                    Value::Variable(_)
-                    | Value::Int(_)
-                    | Value::Float(_)
-                    | Value::Boolean(_)
-                    | Value::Null
-                    | Value::Enum(_)
-                    | Value::List(_)
-                    | Value::Object(_) => Err(anyhow!(
+                let Value::String(val) = &field_arg.1 else {
+                    return Err(anyhow!(
                         "'field' argument in @derivedFrom directive on field {} needs to contain \
                          a string",
                         field.name
-                    ))?,
-                }
+                    ));
+                };
+                Some(val.clone())
             }
         };
 
@@ -2506,18 +2401,10 @@ impl Field {
     }
 
     fn get_relationship(&self) -> Option<Relationship> {
-        match self.field_type.get_underlying_scalar() {
-            GqlScalar::Custom(name) => Some(Relationship::TypeDef { name }),
-            GqlScalar::ID
-            | GqlScalar::String
-            | GqlScalar::Int
-            | GqlScalar::Float
-            | GqlScalar::Boolean
-            | GqlScalar::BigInt(_)
-            | GqlScalar::BigDecimal(_)
-            | GqlScalar::Timestamp
-            | GqlScalar::Bytes
-            | GqlScalar::Json => None,
+        if let GqlScalar::Custom(name) = self.field_type.get_underlying_scalar() {
+            Some(Relationship::TypeDef { name })
+        } else {
+            None
         }
     }
 
@@ -2701,16 +2588,10 @@ impl IndexCondition {
             .collect::<Vec<_>>()
             .join(", ");
         let name = self.column.field_name();
-        match self.operator {
-            IndexOperator::In => format!("`{name}` _in [{values}]"),
-            operator @ (IndexOperator::Eq
-            | IndexOperator::Gt
-            | IndexOperator::Gte
-            | IndexOperator::Lt
-            | IndexOperator::Lte
-            | IndexOperator::IsNull) => {
-                format!("`{name}` {} {values}", operator.name())
-            }
+        if matches!(self.operator, IndexOperator::In) {
+            format!("`{name}` _in [{values}]")
+        } else {
+            format!("`{name}` {} {values}", self.operator.name())
         }
     }
 }
@@ -2901,9 +2782,10 @@ impl UserDefinedFieldType {
     }
 
     fn strip_non_null(&self) -> &Self {
-        match self {
-            Self::NonNullType(inner) => inner.as_ref(),
-            other @ (Self::Single(_) | Self::ListType(_)) => other,
+        if let Self::NonNullType(inner) = self {
+            inner
+        } else {
+            self
         }
     }
 
@@ -2918,13 +2800,13 @@ impl UserDefinedFieldType {
     /// the one-to-one `Child @derivedFrom(...)` is refused rather than quietly
     /// answered with an array.
     fn get_name_of_derived_from_entity(&self) -> Option<String> {
-        match self.strip_non_null() {
-            Self::ListType(item) => match item.strip_non_null() {
-                Self::Single(GqlScalar::Custom(name)) => Some(name.clone()),
-                Self::Single(_) | Self::ListType(_) | Self::NonNullType(_) => None,
-            },
-            Self::Single(_) | Self::NonNullType(_) => None,
-        }
+        let Self::ListType(item) = self.strip_non_null() else {
+            return None;
+        };
+        let Self::Single(GqlScalar::Custom(name)) = item.strip_non_null() else {
+            return None;
+        };
+        Some(name.clone())
     }
 
     pub(crate) fn from_dyn_sol_type(sol_type: &DynSolType) -> anyhow::Result<Self> {
@@ -3187,21 +3069,10 @@ pub(crate) enum Relationship {
 
 impl GqlScalar {
     fn is_entity(&self, schema: &Schema) -> anyhow::Result<bool> {
-        match self {
-            GqlScalar::Custom(name) => {
-                Ok(matches!(schema.try_get_type_def(name)?, TypeDef::Entity(_)))
-            }
-            GqlScalar::ID
-            | GqlScalar::String
-            | GqlScalar::Int
-            | GqlScalar::Float
-            | GqlScalar::Boolean
-            | GqlScalar::BigInt(_)
-            | GqlScalar::BigDecimal(_)
-            | GqlScalar::Timestamp
-            | GqlScalar::Bytes
-            | GqlScalar::Json => Ok(false),
-        }
+        let GqlScalar::Custom(name) = self else {
+            return Ok(false);
+        };
+        Ok(matches!(schema.try_get_type_def(name)?, TypeDef::Entity(_)))
     }
 
     fn from_str(name: &str, pg_type_modifications: &PgTypeModifications) -> Self {
@@ -3279,19 +3150,14 @@ impl GqlScalar {
                 // alias: every entity module declares its own `type id`, which
                 // shadows the shared alias and would silently retype a string
                 // foreign key as the owning entity's numeric id.
-                TypeDef::Entity(entity) => match entity.get_id_scalar()? {
-                    GqlScalar::ID => TypeIdent::String,
-                    id_scalar @ (GqlScalar::String
-                    | GqlScalar::Int
-                    | GqlScalar::Float
-                    | GqlScalar::Boolean
-                    | GqlScalar::BigInt(_)
-                    | GqlScalar::BigDecimal(_)
-                    | GqlScalar::Timestamp
-                    | GqlScalar::Bytes
-                    | GqlScalar::Json
-                    | GqlScalar::Custom(_)) => id_scalar.to_type_ident(schema)?,
-                },
+                TypeDef::Entity(entity) => {
+                    let id_scalar = entity.get_id_scalar()?;
+                    if matches!(id_scalar, GqlScalar::ID) {
+                        TypeIdent::String
+                    } else {
+                        id_scalar.to_type_ident(schema)?
+                    }
+                }
                 TypeDef::Enum => TypeIdent::SchemaEnum(name.to_capitalized_options()),
             },
         };
@@ -3299,24 +3165,13 @@ impl GqlScalar {
     }
 
     fn get_linked_entity(&self, schema: &Schema) -> anyhow::Result<Option<String>> {
-        let opt_entity_name = match self {
-            Self::Custom(name) => match schema.try_get_type_def(name)? {
-                TypeDef::Entity(entity) => Some(entity.name.clone()),
-                TypeDef::Enum => None,
-            },
-            Self::ID
-            | Self::String
-            | Self::Int
-            | Self::Float
-            | Self::Boolean
-            | Self::BigInt(_)
-            | Self::BigDecimal(_)
-            | Self::Timestamp
-            | Self::Bytes
-            | Self::Json => None,
+        let Self::Custom(name) = self else {
+            return Ok(None);
         };
-
-        Ok(opt_entity_name)
+        Ok(match schema.try_get_type_def(name)? {
+            TypeDef::Entity(entity) => Some(entity.name.clone()),
+            TypeDef::Enum => None,
+        })
     }
 }
 
@@ -4003,93 +3858,77 @@ type post { id: ID! }
 
                     // Handle non-null types
                     if is_required {
-                        match current_type {
-                            UserDefinedFieldType::NonNullType(inner) => {
-                                current_type = inner.as_ref();
-                            }
-                            UserDefinedFieldType::Single(_) | UserDefinedFieldType::ListType(_) => {
-                                panic!("Field '{}' is expected to be non-null", field.name)
-                            }
-                        }
+                        let UserDefinedFieldType::NonNullType(inner) = current_type else {
+                            panic!("Field '{}' is expected to be non-null", field.name)
+                        };
+                        current_type = inner.as_ref();
                     } else if matches!(current_type, UserDefinedFieldType::NonNullType(_)) {
                         panic!("Field '{}' should be nullable", field.name);
                     }
 
                     // Handle array types
                     if is_array {
-                        match current_type {
-                            UserDefinedFieldType::ListType(inner) => {
-                                current_type = inner.as_ref();
-                            }
-                            UserDefinedFieldType::Single(_)
-                            | UserDefinedFieldType::NonNullType(_) => {
-                                panic!("Field '{}' is expected to be an array", field.name)
-                            }
-                        }
+                        let UserDefinedFieldType::ListType(inner) = current_type else {
+                            panic!("Field '{}' is expected to be an array", field.name)
+                        };
+                        current_type = inner.as_ref();
                         // Array elements should be non-null (e.g., [Type!])
-                        match current_type {
-                            UserDefinedFieldType::NonNullType(inner) => {
-                                current_type = inner.as_ref();
-                            }
-                            UserDefinedFieldType::Single(_) | UserDefinedFieldType::ListType(_) => {
-                                panic!(
-                                    "Array elements of field '{}' are expected to be non-null",
-                                    field.name
-                                )
-                            }
-                        }
+                        let UserDefinedFieldType::NonNullType(inner) = current_type else {
+                            panic!(
+                                "Array elements of field '{}' are expected to be non-null",
+                                field.name
+                            )
+                        };
+                        current_type = inner.as_ref();
                     } else if matches!(current_type, UserDefinedFieldType::ListType(_)) {
                         panic!("Field '{}' should not be an array", field.name);
                     }
 
                     // Check the scalar type and precision/scale
-                    match current_type {
-                        UserDefinedFieldType::Single(scalar) => match (scalar, expected_scalar) {
-                            (GqlScalar::BigInt(Some(precision)), "BigInt") => {
-                                if let Some(expected_precision) = expected_precision {
-                                    assert_eq!(
-                                        precision.get(),
-                                        expected_precision,
-                                        "Field '{}' has precision {}, expected {}",
-                                        field.name,
-                                        precision,
-                                        expected_precision
-                                    );
-                                } else {
-                                    panic!("Expected precision for BigInt field '{}'", field.name);
-                                }
+                    let UserDefinedFieldType::Single(scalar) = current_type else {
+                        panic!("Field '{}' has unexpected field type", field.name)
+                    };
+                    match (scalar, expected_scalar) {
+                        (GqlScalar::BigInt(Some(precision)), "BigInt") => {
+                            if let Some(expected_precision) = expected_precision {
+                                assert_eq!(
+                                    precision.get(),
+                                    expected_precision,
+                                    "Field '{}' has precision {}, expected {}",
+                                    field.name,
+                                    precision,
+                                    expected_precision
+                                );
+                            } else {
+                                panic!("Expected precision for BigInt field '{}'", field.name);
                             }
-                            (GqlScalar::BigDecimal(Some((precision, scale))), "BigDecimal") => {
-                                if let (Some(expected_precision), Some(expected_scale)) =
-                                    (expected_precision, expected_scale)
-                                {
-                                    assert_eq!(
-                                        (precision.get(), scale.get()),
-                                        (expected_precision, expected_scale),
-                                        "Field '{}' has precision {}, scale {}, expected \
-                                         precision {}, scale {}",
-                                        field.name,
-                                        precision,
-                                        scale,
-                                        expected_precision,
-                                        expected_scale
-                                    );
-                                } else {
-                                    panic!(
-                                        "Expected precision and scale for BigDecimal field '{}'",
-                                        field.name
-                                    );
-                                }
-                            }
-                            _ => panic!(
-                                "Field '{}' has unexpected scalar type or missing precision/scale",
-                                field.name
-                            ),
-                        },
-                        UserDefinedFieldType::ListType(_)
-                        | UserDefinedFieldType::NonNullType(_) => {
-                            panic!("Field '{}' has unexpected field type", field.name)
                         }
+                        (GqlScalar::BigDecimal(Some((precision, scale))), "BigDecimal") => {
+                            if let (Some(expected_precision), Some(expected_scale)) =
+                                (expected_precision, expected_scale)
+                            {
+                                assert_eq!(
+                                    (precision.get(), scale.get()),
+                                    (expected_precision, expected_scale),
+                                    "Field '{}' has precision {}, scale {}, expected \
+                                         precision {}, scale {}",
+                                    field.name,
+                                    precision,
+                                    scale,
+                                    expected_precision,
+                                    expected_scale
+                                );
+                            } else {
+                                panic!(
+                                    "Expected precision and scale for BigDecimal field '{}'",
+                                    field.name
+                                );
+                            }
+                        }
+                        _ => panic!(
+                            "Field '{}' has unexpected scalar type or missing precision/scale",
+                            field.name
+                        ),
                     }
                 }
                 FieldType::DerivedFromField { .. } => {

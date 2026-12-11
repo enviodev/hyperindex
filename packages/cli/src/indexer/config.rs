@@ -21,18 +21,14 @@ pub(crate) enum StartBlock {
 
 impl<'de> Deserialize<'de> for StartBlock {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match Value::deserialize(deserializer)? {
-            Value::String(tag) if tag == "latest" => Ok(StartBlock::Latest),
-            value @ (Value::Null
-            | Value::Bool(_)
-            | Value::Number(_)
-            | Value::String(_)
-            | Value::Array(_)
-            | Value::Object(_)) => value
-                .as_i64()
-                .map(StartBlock::Block)
-                .ok_or_else(|| serde::de::Error::custom("expected a block number or \"latest\"")),
+        let value = Value::deserialize(deserializer)?;
+        if value.as_str() == Some("latest") {
+            return Ok(StartBlock::Latest);
         }
+        value
+            .as_i64()
+            .map(StartBlock::Block)
+            .ok_or_else(|| serde::de::Error::custom("expected a block number or \"latest\""))
     }
 }
 

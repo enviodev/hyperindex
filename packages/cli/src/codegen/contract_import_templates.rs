@@ -598,24 +598,11 @@ impl Param {
         // Detect tuple / array-of-tuple params. These get flattened to a
         // single JSON entity column instead of per-field expansion, so the
         // contract-import path handles every ABI shape uniformly.
-        let json_type = match &flattened_event_param.event_param.kind {
-            AbiType::Tuple(_) => Some(type_ident),
-            AbiType::Array(inner) | AbiType::FixedArray(inner, _)
-                if matches!(inner.as_ref(), AbiType::Tuple(_)) =>
-            {
-                Some(type_ident)
-            }
-            AbiType::Bool
-            | AbiType::Uint(_)
-            | AbiType::Int(_)
-            | AbiType::Address
-            | AbiType::String
-            | AbiType::Bytes
-            | AbiType::FixedBytes(_)
-            | AbiType::Function
-            | AbiType::Array(_)
-            | AbiType::FixedArray(..) => None,
-        };
+        let is_tuple = |kind: &AbiType| matches!(kind, AbiType::Tuple(_));
+        let kind = &flattened_event_param.event_param.kind;
+        let holds_tuples = is_tuple(kind)
+            || matches!(kind, AbiType::Array(inner) | AbiType::FixedArray(inner, _) if is_tuple(inner));
+        let json_type = holds_tuples.then_some(type_ident);
 
         Ok(Param {
             js_name,

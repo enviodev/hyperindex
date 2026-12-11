@@ -146,18 +146,17 @@ async fn reads_a_sparse_handlers_block_alone_and_claims_the_gap_after_it() {
         .buffer
         .build_items_for_test(10, u64::from(fetched.latest_fetched_block_number))
         .into_iter()
-        .filter_map(|item| match item {
-            Item::Block {
+        .filter_map(|item| {
+            if let Item::Block {
                 block_number,
                 registration: SPARSE,
                 ..
-            } => Some(block_number),
-            Item::EvmLog { .. }
-            | Item::Fuel { .. }
-            | Item::Svm { .. }
-            | Item::Block { .. }
-            | Item::Transaction { .. }
-            | Item::Decoded { .. } => None,
+            } = item
+            {
+                Some(block_number)
+            } else {
+                None
+            }
         })
         .collect();
     assert_eq!(
