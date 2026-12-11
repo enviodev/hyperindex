@@ -234,8 +234,12 @@ impl Storage {
         self.postgres.set_chain_meta(chains).await
     }
 
-    pub(crate) async fn finalize_backfill(&self, chain_ids: &[i64], ready_at: f64) -> Result<()> {
-        self.postgres.finalize_backfill(chain_ids, ready_at).await
+    pub(crate) async fn build_schema_indexes(&self, chain_ids: &[i64]) -> Result<()> {
+        self.postgres.build_schema_indexes(chain_ids).await
+    }
+
+    pub(crate) async fn set_ready_at(&self, chain_ids: &[i64], ready_at: f64) -> Result<()> {
+        self.postgres.set_ready_at(chain_ids, ready_at).await
     }
 
     /// Restores whatever the schema promises and Postgres no longer has. A

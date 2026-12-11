@@ -313,8 +313,10 @@ let make = (
   // already carry theirs.
   let ensureSchemaIndexes = (~chainIds) => client->StorageClient.ensureSchemaIndexes(chainIds)
 
-  let finalizeBackfill = (~chainIds, ~readyAt: Date.t) =>
-    client->StorageClient.finalizeBackfill(chainIds, readyAt->Date.getTime)
+  let buildSchemaIndexes = (~chainIds) => client->StorageClient.buildSchemaIndexes(chainIds)
+
+  let setReadyAt = (~chainIds, ~readyAt: Date.t) =>
+    client->StorageClient.setReadyAt(chainIds, readyAt->Date.getTime)
 
   let dumpEffectCache = () =>
     client->StorageClient.dumpEffectCache(cacheDirPath->NodeJs.Path.toString)
@@ -633,7 +635,8 @@ let make = (
     loadOrThrow,
     ensureQueryIndexes,
     ensureSchemaIndexes,
-    finalizeBackfill,
+    buildSchemaIndexes,
+    setReadyAt,
     dumpEffectCache,
     reset,
     setChainMeta,

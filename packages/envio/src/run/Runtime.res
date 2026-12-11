@@ -302,7 +302,9 @@ type request =
       committedProgress: array<chainBlock>,
       progressBeforeRollback: array<chainBlock>,
     })
-  | FinalizeBackfill({request: int, chainIds: array<ChainId.t>})
+  | Flush({request: int})
+  | BuildSchemaIndexes({request: int, chainIds: array<ChainId.t>})
+  | SetReadyAt({request: int, chainIds: array<ChainId.t>})
   | Exit({request: int})
   | StageChainMeta({chains: array<chainMeta>})
   | ArrivedAtHead({})
@@ -320,7 +322,7 @@ type answer =
   | Registrations({registrations: array<AddressStore.registration>})
   | RollbackPrepared({progressDiffs: array<progressDiff>, forkBlocks: array<chainBlock>})
   | RollbackCommitted(unit)
-  | Finalized({readyAt: float})
+  | ReadyAt({readyAt: float})
 
 // --- The class. ---
 
@@ -381,7 +383,7 @@ let start = (
 // The supervisor's go-ahead: every chain of the run reached the head.
 @send external releaseRealtime: t => unit = "releaseRealtime"
 @send external isRealtime: t => bool = "isRealtime"
-// From when a reorg is detected until its rollback target is resolved.
+// From when a reorg is detected until its rollback is written.
 @send external isResolvingReorg: t => bool = "isResolvingReorg"
 // What the loops are doing now, for a caller waiting on them to settle.
 type activity = {

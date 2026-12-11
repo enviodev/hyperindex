@@ -53,7 +53,6 @@ let chainIds = (frontier: t): array<ChainId.t> =>
 let max = (frontier: t) =>
   frontier->fold(Pervasives.max)->Option.getOr(Internal.initialCheckpointId)
 
-let mergeMin = (a: t, b: t): t => Utils.Dict.mergeWith(a, b, Pervasives.min)
 let mergeMax = (a: t, b: t): t => Utils.Dict.mergeWith(a, b, Pervasives.max)
 
 let equals = (a: t, b: t) => {

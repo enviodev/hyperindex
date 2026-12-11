@@ -229,6 +229,14 @@ let registerProcessEventBatchMetrics = (
   hostState->HostState.recordBatchDurations(~loadDuration, ~handlerDuration)
 }
 
+// What a handler run threw, as the error to stop the indexer with.
+let toErrorHandler = (exn, ~logger, ~msg) =>
+  switch exn {
+  | Persistence.StorageError({message, reason}) => reason->ErrorHandling.make(~msg=message, ~logger)
+  | ProcessingError({message, exn, logger}) => exn->ErrorHandling.make(~msg=message, ~logger)
+  | exn => exn->ErrorHandling.make(~msg, ~logger)
+  }
+
 let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
   let hostState = runtime.params.hostState
 
@@ -249,27 +257,11 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
     let clock = hostState->HostState.clock
     let timeRef = clock->Clock.readTimeRef
 
-    // The first batch after a rollback reports it before its own handlers run,
-    // and is the one whose write commits the rollback diff.
-    let rollbackRuns = switch hostState->HostState.takeRollbackForHandlers {
-    | Some(rollback) => runtime->makeRollbackRuns(rollback)
-    | None => []
-    }
-
-    if rollbackRuns->Utils.Array.notEmpty || batch.items->Utils.Array.notEmpty {
-      let _ = await Promise.all2((
-        rollbackRuns->Array.flat->Array.map(run => runtime->preloadRollback(run))->Promise.all,
-        batch.items->Utils.Array.notEmpty
-          ? batch->preloadBatchOrThrow(~runtime)
-          : Promise.resolve(),
-      ))
+    if batch.items->Utils.Array.notEmpty {
+      await batch->preloadBatchOrThrow(~runtime)
     }
 
     let elapsedTimeAfterLoaders = clock->Clock.secondsSince(timeRef)
-
-    if rollbackRuns->Utils.Array.notEmpty {
-      await runtime->runRollbackHandlersOrThrow(rollbackRuns)
-    }
 
     if batch.items->Utils.Array.notEmpty {
       await batch->runBatchHandlersOrThrow(~runtime)
@@ -302,9 +294,30 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
     )
     Ok()
   } catch {
-  | Persistence.StorageError({message, reason}) =>
-    reason->ErrorHandling.make(~msg=message, ~logger)->Error
-  | ProcessingError({message, exn, logger}) => exn->ErrorHandling.make(~msg=message, ~logger)->Error
-  | exn => exn->ErrorHandling.make(~msg="Failed processing batch", ~logger)->Error
+  | exn => exn->toErrorHandler(~logger, ~msg="Failed processing batch")->Error
+  }
+}
+
+// Runs `indexer.onRollback` for a rollback whose diff the in-memory store
+// holds, before the rollback is written: a stop in between leaves both to run
+// again after a restart.
+let processRollback = async (
+  rollback: HostState.rollbackForHandlers,
+  ~runtime: HandlerRuntime.t,
+) => {
+  let logger = runtime.params.hostState->HostState.logger
+  switch runtime->makeRollbackRuns(rollback) {
+  | [] => Ok()
+  | rollbackRuns =>
+    try {
+      let _ = await rollbackRuns
+      ->Array.flat
+      ->Array.map(run => runtime->preloadRollback(run))
+      ->Promise.all
+      await runtime->runRollbackHandlersOrThrow(rollbackRuns)
+      Ok()
+    } catch {
+    | exn => exn->toErrorHandler(~logger, ~msg="Failed processing rollback")->Error
+    }
   }
 }

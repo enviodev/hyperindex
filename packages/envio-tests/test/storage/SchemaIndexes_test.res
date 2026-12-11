@@ -255,8 +255,8 @@ describe("Deferred schema indexes", () => {
     ~sources=[{chain: 1337}],
     ~mapStorage=storage => {
       ...storage,
-      finalizeBackfill: (~chainIds, ~readyAt) =>
-        gate.contents.wait()->Promise.then(() => storage.finalizeBackfill(~chainIds, ~readyAt)),
+      buildSchemaIndexes: (~chainIds) =>
+        gate.contents.wait()->Promise.then(() => storage.buildSchemaIndexes(~chainIds)),
     },
     async (~t, ~indexer, ~source) => {
       let gate = gate.contents
@@ -305,9 +305,9 @@ describe("Deferred schema indexes", () => {
     ~sources=[{chain: 1337}],
     ~mapStorage=storage => {
       ...storage,
-      finalizeBackfill: (~chainIds, ~readyAt) => {
+      buildSchemaIndexes: (~chainIds) => {
         joinFinalizeCalls := joinFinalizeCalls.contents + 1
-        joinGate.contents.wait()->Promise.then(() => storage.finalizeBackfill(~chainIds, ~readyAt))
+        joinGate.contents.wait()->Promise.then(() => storage.buildSchemaIndexes(~chainIds))
       },
     },
     async (~t, ~indexer, ~source) => {
@@ -363,9 +363,9 @@ describe("Deferred schema indexes", () => {
     ~sources=[{chain: 100}, {chain: 1337}],
     ~mapStorage=storage => {
       ...storage,
-      finalizeBackfill: (~chainIds, ~readyAt) => {
+      buildSchemaIndexes: (~chainIds) => {
         multichainFinalizeCalls := multichainFinalizeCalls.contents + 1
-        storage.finalizeBackfill(~chainIds, ~readyAt)
+        storage.buildSchemaIndexes(~chainIds)
       },
     },
     async (~t, ~indexer, ~source) => {

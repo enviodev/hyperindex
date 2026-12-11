@@ -1,8 +1,9 @@
 open Vitest
 
-// `indexer.onRollback` runs once for each chain a rollback moved, first in the
-// batch that carries the rollback: after preload, before that batch's onEvent.
-// Its reads see the rolled-back state although the rollback isn't written yet.
+// `indexer.onRollback` runs once for each chain a rollback moved, as the
+// rollback commits: preload first, then the run, then the rollback is written,
+// before any batch after it. Its reads see the rolled-back state although the
+// rollback isn't written yet.
 
 let registryYaml = `
   - name: Registry
@@ -205,14 +206,14 @@ let indexToHead = async (~indexer: IndexerRunner.t, ~source: MockSource.t) => {
   await indexer.getBatchWritePromise()
 }
 
-// The preload and the run of the handler for the rollback from block 300 to
-// block 101, then the onEvent of the batch it ran in.
-let rolledBackTo101AndRefetched = {
+// The preload and the run of the handler for a rollback to block 101, then the
+// onEvent of the refetched batch.
+let rolledBackTo101AndRefetched = (~from) => {
   let rolledBack = (~isPreload) =>
     {
       "chainId": 1,
       "isPreload": isPreload,
-      "progressBlockBefore": {"number": 300},
+      "progressBlockBefore": {"number": from},
       "progressBlockAfter": {"number": 101},
       "pools": [("a", Nullable.make("1")), ("b", Nullable.null), ("d", Nullable.make("1"))],
       "poolsWithValueOne": ["a", "d"],
@@ -259,14 +260,16 @@ describe("indexer.onRollback", () => {
           ~scope=Chain(1->ChainId.fromInt),
         ),
       )).toEqual((
-        rolledBackTo101AndRefetched->Array.concat(["onEvent c=1 at block 302"->toUnknown]),
+        rolledBackTo101AndRefetched(~from=300)->Array.concat([
+          "onEvent c=1 at block 302"->toUnknown,
+        ]),
         [{"id": `"101"`, "output": "rolled back to 101"->JSON.String}],
       ))
     },
   )
 
   singleChainScenario->Scenario.it(
-    "reports two rollbacks before a batch as one, from where the first found the chain",
+    "reports each of two rollbacks before a batch as it commits",
     ~sources=[{chain: 1, methods}],
     async (~t, ~indexer, ~source) => {
       let source = source(1)
@@ -309,7 +312,22 @@ describe("indexer.onRollback", () => {
       t.expect((
         indexer.snapshot().rollbackCount,
         readLog()->(Utils.magic: array<JSON.t> => array<unknown>),
-      )).toEqual((2, rolledBackTo101AndRefetched))
+      )).toEqual((
+        2,
+        [true, false]
+        ->Array.map(
+          isPreload =>
+            {
+              "chainId": 1,
+              "isPreload": isPreload,
+              "progressBlockBefore": {"number": 300},
+              "progressBlockAfter": {"number": 220},
+              "pools": [],
+              "poolsWithValueOne": ["b"],
+            }->toUnknown,
+        )
+        ->Array.concat(rolledBackTo101AndRefetched(~from=220)),
+      ))
     },
   )
 
@@ -442,7 +460,24 @@ describe("indexer.onRollback", () => {
       ])
       await indexer.getBatchWritePromise()
 
-      await Scenario.reorgAbove(~indexer, ~source, ~head=300, ~validUpTo=101)
+      source.resolveGetHeightOrThrow(301)
+      await source.expectItemsQueries([
+        {
+          reply: Respond({
+            items: [],
+            latestFetchedBlockNumber: 301,
+            prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
+          }),
+        },
+      ])
+      await Scenario.waitUntil(
+        () => source->Scenario.answerBlockHashLookups(~validUpTo=101),
+        ~message="the rollback's depth search",
+      )
+      await Scenario.waitUntil(
+        () => errors->Utils.Array.notEmpty,
+        ~message="the onRollback handler to fail",
+      )
 
       t.expect((errors->Array.copy, await indexer.query("Pool"))).toEqual((
         [
@@ -453,7 +488,8 @@ describe("indexer.onRollback", () => {
             "context.Pool.set() is unavailable in indexer.onRollback: the rollback already restored the entities. Only read them there, with get, getOrThrow or getWhere.",
           ),
         ],
-        // As before the rollback: its diff never got written.
+        // As before the rollback: the handler runs before the rollback is
+        // written, so a stop there redoes both after a restart.
         [{"id": "a", "value": 2n, "chainId": 1}->toUnknown],
       ))
     },

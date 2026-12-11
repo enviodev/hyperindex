@@ -274,10 +274,12 @@ let historyForTests = async (client, ~entity) =>
 
 @send external setChainMeta: (t, array<chainMeta>) => promise<unit> = "setChainMeta"
 
-// Builds every index the schema promises for the chains, then stamps them
-// ready at the given unix milliseconds.
+// Builds every index the schema promises for the chains, verifying each.
 @send
-external finalizeBackfill: (t, array<ChainId.t>, float) => promise<unit> = "finalizeBackfill"
+external buildSchemaIndexes: (t, array<ChainId.t>) => promise<unit> = "buildSchemaIndexes"
+
+// Stamps the chains ready at the given unix milliseconds, unless already.
+@send external setReadyAt: (t, array<ChainId.t>, float) => promise<unit> = "setReadyAt"
 
 @send external ensureSchemaIndexes: (t, array<ChainId.t>) => promise<unit> = "ensureSchemaIndexes"
 

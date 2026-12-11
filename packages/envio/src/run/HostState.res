@@ -67,13 +67,11 @@ type changedEntityId = {
   scope: Internal.chainScope,
 }
 
-// What the next batch reports to `indexer.onRollback`, before its own handlers
-// run. Rollbacks that land before a batch runs merge into one.
+// What a rollback reports to `indexer.onRollback`.
 type rollbackForHandlers = {
   // By chain id.
   chains: dict<rolledBackChain>,
-  // Everything the pending rollback diff changes, all the merged rollbacks
-  // included: each rollback recomputes the diff from the merged floors.
+  // Everything the rollback diff changes.
   changedEntityIds: array<changedEntityId>,
 }
 
@@ -115,10 +113,9 @@ type t = {
   // The effect cache tables the storage holds, by table name, each with the
   // row count read at startup plus what this process has written since.
   storedEffectCaches: dict<Persistence.effectCacheRecord>,
+  // Armed by a rollback's commit, which starts its write. The write loop takes
+  // it with whatever batch is queued by then, or on its own.
   mutable rollback: option<Persistence.rollback>,
-  // Taken by the next batch to run, which may be processed well before the
-  // write that takes `rollback`.
-  mutable rollbackForHandlers: option<rollbackForHandlers>,
   // Last checkpoint each chain has persisted to the db. The next write numbers
   // its checkpoints from here.
   mutable committedFrontier: Frontier.t,
@@ -267,7 +264,6 @@ let make = (
     effectState: EffectState.make(~clock, ()),
     storedEffectCaches,
     rollback: None,
-    rollbackForHandlers: None,
     committedFrontier,
     writtenBlocks,
     processedBatches: [],
@@ -858,43 +854,12 @@ let drainBatchRun = (state: t): Batch.t => {
   }
 }
 
-let pendingRollback = (state: t): option<Persistence.rollback> => state.rollback
+let hasPendingRollback = (state: t) => state.rollback->Option.isSome
 
 // Take the pending rollback diff to write, clearing it from the store.
 let takeRollback = (state: t): option<Persistence.rollback> => {
   let rollback = state.rollback
   state.rollback = None
-  rollback
-}
-
-// Keeps the rollback for the next batch's onRollback handlers. A chain moved by
-// a rollback still waiting for its batch keeps where it was before that one.
-let recordRollbackForHandlers = (
-  state: t,
-  ~progressBeforeRollback: array<Runtime.chainBlock>,
-  ~progressedChains: array<Runtime.progressedChain>,
-  ~changedEntityIds,
-) => {
-  let chains = switch state.rollbackForHandlers {
-  | Some({chains}) => chains
-  | None => Dict.make()
-  }
-  progressBeforeRollback->Array.forEach(({chainId, blockNumber}) => {
-    let progressBlockAfter = (
-      progressedChains->Array.find(chain => chain.chainId === chainId)->Option.getOrThrow
-    ).progressBlockNumber
-    let progressBlockBefore = switch chains->ChainId.Dict.dangerouslyGetNonOption(chainId) {
-    | Some(pending) => pending.progressBlockBefore
-    | None => blockNumber
-    }
-    chains->ChainId.Dict.set(chainId, {chainId, progressBlockBefore, progressBlockAfter})
-  })
-  state.rollbackForHandlers = Some({chains, changedEntityIds})
-}
-
-let takeRollbackForHandlers = (state: t) => {
-  let rollback = state.rollbackForHandlers
-  state.rollbackForHandlers = None
   rollback
 }
 
@@ -914,11 +879,10 @@ let markCommitted = (state: t, ~checkpoints: WriteCheckpoints.t) => {
   )
 }
 
-// Reset the in-memory tables and arm the rollback diff that the next write
-// commits, at the block the rollback left each chain it moved on. The write
-// numbers the diff's checkpoints from the committed frontier, so a rollback
-// that supersedes an unwritten one takes over its ids along with its rows. A
-// sibling the rollback leaves alone gets no diff row.
+// Reset the in-memory tables and arm the rollback diff that the rollback's own
+// write commits, at the block the rollback left each chain it moved on. The
+// write numbers the diff's checkpoints from the committed frontier. A sibling
+// the rollback leaves alone gets no diff row.
 let beginRollbackDiff = (
   state: t,
   ~floors: RollbackFloors.t,
@@ -940,27 +904,6 @@ let beginRollbackDiff = (
   // rebuilt from scratch alongside the cross-chain one.
   state.chains->Utils.Dict.forEach(chain => chain.entities = EntityTables.make(perChainEntities))
   state.effectState->EffectState.resetForRollback
-  // The address store reports only what each rollback killed, and never
-  // re-reports a registration it already tombstoned. A rollback that lands
-  // before the previous one has been written must therefore carry the earlier
-  // keys too, or their rows outlive every rollback that could delete them.
-  let rolledBackAddresses = switch state.rollback {
-  | Some({rolledBackAddresses: pending}) => pending->Array.concat(rolledBackAddresses)
-  | None => rolledBackAddresses
-  }
-  // Same for the chains: this rollback recomputes progress from the checkpoints,
-  // so a chain the pending diff already moved can land on exactly the block it
-  // is now at and go unreported here. Its stored progress still needs
-  // correcting, so the pending rows carry over: this rollback's row for a
-  // chain wins, being the later reading of the same chain state.
-  let progressedChains = switch state.rollback {
-  | Some({progressedChains: pending}) =>
-    let byChainId = Dict.make()
-    pending->Array.forEach(chain => byChainId->ChainId.Dict.set(chain.chainId, chain))
-    progressedChains->Array.forEach(chain => byChainId->ChainId.Dict.set(chain.chainId, chain))
-    byChainId->Dict.valuesToArray
-  | None => progressedChains
-  }
   state.rollback = Some({
     diffBlocks,
     floors,

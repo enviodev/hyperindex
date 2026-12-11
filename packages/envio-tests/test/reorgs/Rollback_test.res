@@ -1373,14 +1373,11 @@ describe("E2E rollback tests", () => {
 
       await indexer.getRollbackReadyPromise()
 
-      // Asserted here rather than after the re-fetch below: the rollback is
-      // resolved but nothing has been written yet, and how many ticks a write
-      // takes is the storage's business, not this test's.
+      await indexer.waitUntilIdle()
       t.expect(
         (await queryDynamicAddresses(indexer))->Array.length,
-        ~message=`Nothing won't be rollbacked at this point. Since we need to process an event for this (rollback db only on batch write).
-  This might be wrong after we start exposing a block hash for progress block.`,
-      ).toEqual(2)
+        ~message="The rollback is written without waiting for a batch to carry it",
+      ).toEqual(1)
 
       // The fetch state is rolled back and the ChainWide partition, which
       // asks for the config address and the dynamic contracts together,

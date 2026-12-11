@@ -485,7 +485,7 @@ impl Storage {
     ///
     /// Only tables, keys, views and chain rows. The schema's read indexes make
     /// backfill writes far dearer, so they come later, from
-    /// `finalizeBackfill`.
+    /// `buildSchemaIndexes`.
     pub(crate) async fn initialize(
         &self,
         input: &Initialize,
@@ -779,8 +779,9 @@ impl Storage {
     }
 
     /// One transaction for every chain: they caught up together, and a crash
-    /// part way through would leave some stamped and some not.
-    async fn set_ready_at(&self, chain_ids: &[i64], ready_at: f64) -> Result<()> {
+    /// part way through would leave some stamped and some not. Only after
+    /// `build_schema_indexes`: readiness is what the schema's indexes back.
+    pub(crate) async fn set_ready_at(&self, chain_ids: &[i64], ready_at: f64) -> Result<()> {
         let sql = internal::set_ready_at(self.schema());
         let transaction = self.client.begin().await?;
         let outcome = async {
@@ -801,23 +802,19 @@ impl Storage {
         finish(transaction, outcome).await
     }
 
-    /// Each index commits on its own rather than in one transaction with `ready_at`: a
-    /// build that dies half way through a large schema would otherwise roll
-    /// back every index before it and make the retry start over. Readiness is
-    /// stamped only once every one is verified, so a crash either leaves it
-    /// unset and the retry finds the indexes built, or commits readiness the
-    /// schema backs.
-    pub(crate) async fn finalize_backfill(&self, chain_ids: &[i64], ready_at: f64) -> Result<()> {
+    /// Builds every index the schema promises the chains and verifies it. Each
+    /// index commits on its own: a build that dies half way through a large
+    /// schema would otherwise roll back every index before it and make the
+    /// retry start over.
+    pub(crate) async fn build_schema_indexes(&self, chain_ids: &[i64]) -> Result<()> {
         let start = std::time::Instant::now();
         let built = self
             .indexes
             .finalize(self.schema_indexes(chain_ids))
             .await?;
-        self.set_ready_at(chain_ids, ready_at).await?;
-        // Only when something was built: the wait this closes is the build,
-        // and the stamp on its own is not one anybody waited through.
+        // Only when something was built: the wait this closes is the build.
         if built > 0 {
-            self.indexes.report(IndexEvent::Committed {
+            self.indexes.report(IndexEvent::SchemaBuilt {
                 count: count_to_js(built),
                 seconds: start.elapsed().as_secs_f64(),
             });
