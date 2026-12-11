@@ -1,4 +1,4 @@
-//! The one napi class every production source is. It owns a client, times
+//! The one type every production source is. It owns a client, times
 //! its requests, and says what each client error means for the caller as a
 //! `SourceFailure`; nothing a caller is expected to handle crosses as an
 //! exception.
@@ -27,7 +27,7 @@ use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
 use crate::chain_buffer::{ChainBuffer, Ecosystem};
 use crate::clock::Clock;
-use crate::logger::{BoundLogger, Level, Logger};
+use crate::logger::{BoundLogger, Level};
 
 /// How often a HyperSync source is asked for the height while nothing is
 /// pushing one: short enough that a chain at the head isn't held up behind
@@ -49,6 +49,7 @@ pub enum SourceFor {
 
 /// `Config.hyperSync`.
 #[napi(object)]
+#[derive(Clone)]
 pub struct HyperSyncOptions {
     pub url: String,
     pub api_token: Option<String>,
@@ -62,6 +63,7 @@ pub struct HyperSyncOptions {
 /// `Config.sourceSyncOptions`: what config.yaml set, with environment
 /// overrides applied. Defaults are filled in here.
 #[napi(object)]
+#[derive(Clone)]
 pub struct RpcSyncOptions {
     pub initial_block_interval: Option<u32>,
     pub backoff_multiplicative: Option<f64>,
@@ -73,6 +75,7 @@ pub struct RpcSyncOptions {
 }
 
 #[napi(object)]
+#[derive(Clone)]
 pub struct RpcOptions {
     pub url: String,
     pub source_for: SourceFor,
@@ -82,6 +85,7 @@ pub struct RpcOptions {
 }
 
 #[napi(object)]
+#[derive(Clone)]
 pub struct ChainSourcesConfig {
     pub chain_id: i64,
     pub ecosystem: String,
@@ -143,18 +147,6 @@ impl ItemsQuery {
     }
 }
 
-#[napi(discriminant = "kind")]
-pub enum HeightAnswer {
-    Height {
-        height: u32,
-        request_stats: Vec<RequestStat>,
-    },
-    Failed {
-        failure: SourceFailure,
-        request_stats: Vec<RequestStat>,
-    },
-}
-
 // An answer lives for one call and is handed straight to the fetch loop, so the
 // page is kept by value rather than boxed.
 #[allow(clippy::large_enum_variant)]
@@ -190,9 +182,8 @@ enum SourceClient {
     SvmHyperSync(SvmHyperSyncClient),
 }
 
-#[napi]
 #[derive(Clone)]
-pub struct Source {
+pub(crate) struct Source {
     /// Shared with the source's height feed, which asks it for the height
     /// from tasks of its own.
     client: Arc<SourceClient>,
@@ -225,46 +216,6 @@ fn url_host(url: &str) -> Option<&str> {
 
 fn timed(method: &str, started: Instant) -> RequestStat {
     RequestStat::new(method, started.elapsed().as_secs_f64())
-}
-
-#[napi]
-impl Source {
-    /// Every source a chain's config names, HyperSync first.
-    #[napi]
-    pub fn make_chain_sources(
-        config: ChainSourcesConfig,
-        buffer: &ChainBuffer,
-        logger: &Logger,
-        bound_fields_json: Vec<String>,
-    ) -> napi::Result<Vec<Source>> {
-        make_chain_sources(config, buffer, logger, bound_fields_json)
-            .map_err(|error| napi::Error::from_reason(format!("{error:#}")))
-    }
-
-    #[napi(getter)]
-    pub fn name(&self) -> String {
-        self.name.clone()
-    }
-
-    #[napi(getter)]
-    pub fn source_for(&self) -> SourceFor {
-        self.source_for
-    }
-
-    #[napi(getter)]
-    pub fn polling_interval(&self) -> u32 {
-        self.polling_interval
-    }
-
-    #[napi(getter)]
-    pub fn powered_by_hyper_sync(&self) -> bool {
-        !matches!(*self.client, SourceClient::EvmRpc(_))
-    }
-
-    #[napi]
-    pub async fn get_height(&self) -> HeightAnswer {
-        self.read_height().await.into()
-    }
 }
 
 /// A page of items for `query`. An error is one no caller can handle: a bug,
@@ -472,7 +423,7 @@ impl DataSource for Source {
     }
 
     fn powered_by_hyper_sync(&self) -> bool {
-        Source::powered_by_hyper_sync(self)
+        !matches!(*self.client, SourceClient::EvmRpc(_))
     }
 
     /// HyperFuel can't read block hashes, and Fuel never rolls back.
@@ -523,21 +474,6 @@ fn on_runtime<T: Send + 'static>(
             .await
             .unwrap_or_else(|error| Err(format!("The source request panicked: {error}")))
     })
-}
-
-impl From<HeightOutcome> for HeightAnswer {
-    fn from(outcome: HeightOutcome) -> Self {
-        match outcome.result {
-            Ok(height) => HeightAnswer::Height {
-                height: block_u32(height),
-                request_stats: outcome.request_stats,
-            },
-            Err(failure) => HeightAnswer::Failed {
-                failure,
-                request_stats: outcome.request_stats,
-            },
-        }
-    }
 }
 
 impl Source {
@@ -656,18 +592,13 @@ fn describe(error: ClientError, other: impl FnOnce(String) -> SourceFailure) -> 
     }
 }
 
-fn make_chain_sources(
+pub(crate) fn make_chain_sources(
     config: ChainSourcesConfig,
     buffer: &ChainBuffer,
-    logger: &Logger,
-    bound_fields_json: Vec<String>,
+    chain_logger: &BoundLogger,
 ) -> anyhow::Result<Vec<Source>> {
     let ecosystem = Ecosystem::parse(&config.ecosystem)?;
-    let bind = |source: &str| {
-        let mut fields = bound_fields_json.clone();
-        fields.push(json!({ "source": source }).to_string());
-        logger.bind(fields)
-    };
+    let bind = |source: &str| chain_logger.with_fields(&json!({ "source": source }));
     let mut sources = Vec::new();
     if let Some(hyper_sync) = config.hyper_sync {
         let api_token = hyper_sync
@@ -757,8 +688,7 @@ fn make_chain_sources(
                     max_addresses_per_request: config.max_addresses_per_request,
                 },
                 buffer,
-                logger,
-                bound_fields_json.clone(),
+                chain_logger.clone(),
             )?;
             sources.push(Source {
                 client: Arc::new(SourceClient::EvmRpc(Box::new(client))),
@@ -779,6 +709,7 @@ fn make_chain_sources(
 mod tests {
     use super::*;
     use crate::chain_buffer::{ChainBufferConfig, RegistrationsInput};
+    use crate::logger::Logger;
 
     /// Each source a chain's config makes, by name, and whether it has a
     /// height stream to open.
@@ -798,6 +729,7 @@ mod tests {
                 should_checksum: false,
                 contract_register_indexes: vec![],
                 block_handlers: vec![],
+                chain_start_block: 0,
                 transaction_masks: vec![],
                 event_block_masks: vec![],
                 transaction_registrations: vec![],
@@ -837,7 +769,7 @@ mod tests {
             max_addresses_per_request: 1_000,
             user_agent: "test".to_string(),
         };
-        make_chain_sources(config, &buffer, &Logger::make_in_memory(), Vec::new())
+        make_chain_sources(config, &buffer, &Logger::make_in_memory().bind(Vec::new()))
             .unwrap()
             .iter()
             .map(|source| (source.name.clone(), source.height_stream().is_some()))

@@ -215,7 +215,7 @@ describe("Test indexer reports deleted ids with the entity's id type", () => {
       entities: Dict.make(),
       entityConfigs,
       addresses: AddressRows.Table.make(),
-      contractMapping: ContractMapping.empty,
+      contractMapping: ContractMapping.make(~names=[]),
       processChanges: [],
       effectCallsByCheckpoint: Dict.make(),
     }

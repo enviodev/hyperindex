@@ -472,9 +472,6 @@ fn switch_to_client_side_filtering(
     dynamic_contracts: &IndexSet<String>,
     address_store: &AddressStore,
     on_notice: &mut dyn FnMut(Notice),
-    // A resumed fetch state re-derives the switch from the persisted addresses,
-    // but it already happened - and was reported - in an earlier run.
-    is_already_reported: bool,
 ) -> IndexSet<String> {
     let mut switched = client_filtered_contracts.clone();
     for contract_name in contract_names {
@@ -485,13 +482,11 @@ fn switch_to_client_side_filtering(
                 let address_count = address_store.contract_count(contract_name.clone());
                 if address_count > threshold {
                     switched.insert(contract_name.clone());
-                    if !is_already_reported {
-                        on_notice(Notice::SwitchedToClientSideFiltering {
-                            contract_name: contract_name.clone(),
-                            address_count,
-                            threshold,
-                        });
-                    }
+                    on_notice(Notice::SwitchedToClientSideFiltering {
+                        contract_name: contract_name.clone(),
+                        address_count,
+                        threshold,
+                    });
                 }
             }
         }
@@ -1531,7 +1526,6 @@ pub(crate) struct MakeParams {
     pub(crate) block_throttle: i64,
     pub(crate) first_event_block: Option<i64>,
     pub(crate) client_filter_address_threshold: Option<i64>,
-    pub(crate) is_resumed: bool,
 }
 
 /// The stored address rows a chain starts with, columnar, as `AddressStore`
@@ -1565,7 +1559,6 @@ impl FetchState {
             block_throttle,
             first_event_block,
             client_filter_address_threshold,
-            is_resumed,
         } = params;
         let latest_fetched_block = progress_block_number;
 
@@ -1701,8 +1694,10 @@ impl FetchState {
             false,
             &dynamic_contracts,
             address_store,
-            on_notice,
-            is_resumed,
+            // A start re-derives the switch from the addresses it begins with
+            // and reports nothing: for stored addresses the switch was
+            // reported in the run that registered them.
+            &mut |_| {},
         );
 
         let next_partition_index = i64::try_from(partitions.len()).unwrap_or(i64::MAX);
@@ -1964,7 +1959,6 @@ impl FetchState {
             &dynamic_contracts,
             address_store,
             on_notice,
-            false,
         );
 
         // Only this batch's additions need partitions; everything already

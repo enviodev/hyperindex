@@ -1,7 +1,7 @@
 open Vitest
 
-// An indexer that finds an existing storage never runs `initialize` — it takes
-// the `resumeInitialState` path instead. ClickHouse learns its table
+// An indexer that finds an existing storage never runs `initialize` — it only
+// resumes. ClickHouse learns its table
 // shapes at registration, so anything that only registers during initialize
 // leaves a resumed indexer unable to write a single row.
 

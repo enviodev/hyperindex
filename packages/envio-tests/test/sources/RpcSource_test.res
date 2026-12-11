@@ -9,35 +9,51 @@ let testApiToken =
     ~message="ENVIO_API_TOKEN env var must be set to run RpcSource tests",
   )
 
-let makeSource = (~url) =>
-  TestSources.rpc(
-    ~url,
-    ~chainBuffer=TestChainBuffer.forChain(
-      ~onEventRegistrations=[],
-      ~addressStore=TestAddresses.makeStore(),
-    ),
+// USDC on Ethereum, from the head, over HyperRPC with the token in the url's
+// path. A key in the query is the Rust test
+// `an_rpc_source_is_named_by_its_host_alone`.
+let scenario = Scenario.make(
+  ~configYaml=`
+name: rpc-height-live
+rollback_on_reorg: false
+chains:
+  - id: 1
+    start_block: latest
+    rpc:
+      url: https://eth.rpc.hypersync.xyz/${testApiToken}
+      for: sync
+    contracts:
+      - name: Token
+        address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+        events:
+          - event: Transfer(address indexed from, address indexed to, uint256 value)
+`,
+  ~schema=RpcE2eChain.schema,
+  ~handlers=RpcE2eChain.handlers,
+)
+
+describe("RpcSource (live)", () => {
+  Async.itWithOptions(
+    "names the source by the url's host alone and reads the chain's height",
+    {retry: 3},
+    async t => {
+      let heads = ref([])
+      await scenario->Scenario.run(
+        ~yamlSources=true,
+        // Real HyperRPC: the head is whatever Ethereum mined.
+        ~virtualTime=false,
+        async (~indexer, ~source as _) =>
+          heads :=
+            (await Scenario.firstKnownHeights(indexer))->Array.map(
+              ({labels, value}) => (
+                labels->Dict.get("source"),
+                value
+                ->Int.fromString
+                ->Option.mapOr(false, height => height > 21994218 && height < 30000000),
+              ),
+            ),
+      )
+      t.expect(heads.contents).toEqual([(Some("RPC (eth.rpc.hypersync.xyz)"), true)])
+    },
   )
-
-describe("RpcSource - name", () => {
-  it("Returns the name of the source including sanitized rpc url", t => {
-    let source = makeSource(~url="https://eth.rpc.hypersync.xyz?api_key=123")
-    t.expect(source.name).toBe("RPC (eth.rpc.hypersync.xyz)")
-  })
-})
-
-describe("RpcSource - getHeight", () => {
-  Async.itWithOptions("Returns the current height of the chain", {retry: 3}, async t => {
-    let source = makeSource(~url=`https://eth.rpc.hypersync.xyz/${testApiToken}`)
-    let height = switch (await source.getHeight()).result {
-    | Ok(height) => height
-    | Error(failure) => JsError.throwWithMessage(failure->Source.failureMessage)
-    }
-    t.expect({
-      "aboveLowerBound": height > 21994218,
-      "belowUpperBound": height < 30000000,
-    }).toEqual({
-      "aboveLowerBound": true,
-      "belowUpperBound": true,
-    })
-  })
 })

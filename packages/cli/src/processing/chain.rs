@@ -20,6 +20,20 @@ const DENSITY_BLEND_WINDOW: f64 = 100.;
 /// Only ever said by a chain the crossing lifts the fetch ceiling of.
 pub(crate) const REORG_THRESHOLD_ENTRY_MESSAGE: &str = "Indexing the latest blocks now. These can be reorged, so the indexer starts storing a history of every change to roll back with.";
 
+/// Whether stored progress is past the chain's safe block, the head less the
+/// reorg depth less one: the first block reorg detection compares is itself
+/// reorgable. `read_reorg_checkpoints` in `storage/postgres/internal.rs`
+/// selects chains by the same rule in SQL.
+pub(crate) fn is_progress_in_reorg_threshold(
+    progress_block_number: i64,
+    source_block_number: i64,
+    max_reorg_depth: i64,
+) -> bool {
+    max_reorg_depth > 0
+        && source_block_number > 0
+        && progress_block_number > source_block_number - max_reorg_depth - 1
+}
+
 pub(crate) fn log_notice(logger: &BoundLogger, notice: Notice) {
     match notice {
         Notice::SwitchedToClientSideFiltering {

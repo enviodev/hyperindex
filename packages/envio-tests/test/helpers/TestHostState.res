@@ -38,19 +38,26 @@ let setEntity = (
 }
 
 let make = (~config=config, ~storage=?, ~entities=[]) => {
+  let logger = Logger.makeInMemory()
   let hostState = HostState.make(
-    ~logger=Logger.makeInMemory(),
+    ~logger,
     ~config,
+    ~indexer=Indexer.inMemory(
+      ~config,
+      ~chains=[],
+      ~addresses={chainIds: [], addresses: [], contractIds: [], registrationBlocks: []},
+    ),
     ~storage=switch storage {
     | Some(storage) => storage
     | None => defaultStorage(~config)
     },
     // No chains, for store-only tests that never run the loop.
     ~chains=[],
-    ~isRealtime=false,
     // The cycle never runs here, so a write only means a test is wired wrong.
     ~onError=errHandler => errHandler->ErrorHandling.toExn->throw,
   )
+  // A run's writes record their checkpoints on the started indexer.
+  hostState->HostState.startRuntime
   entities->Array.forEach(((entityConfig, items)) => {
     items->Array.forEach(entity => {
       hostState->setEntity(~entityConfig, entity)

@@ -38,7 +38,7 @@ fn key_width(ecosystem: Ecosystem) -> Option<usize> {
 /// address for the ecosystem. Callers surface that as an `invalid` verdict
 /// rather than throwing: a malformed dynamic registration should be skipped
 /// with a warning, not take the indexer down.
-fn address_key(ecosystem: Ecosystem, address: &str) -> Option<Key> {
+pub(crate) fn address_key(ecosystem: Ecosystem, address: &str) -> Option<Key> {
     match key_width(ecosystem) {
         Some(width) => crate::hex::decode_fixed(address, width).map(|b| b.into_boxed_slice()),
         None => (!address.is_empty()).then(|| address.as_bytes().to_vec().into_boxed_slice()),
@@ -60,7 +60,11 @@ fn address_string(ecosystem: Ecosystem, key: &[u8]) -> String {
 /// chain's `lowercaseAddresses` setting — the spelling `chain.<Contract>.addresses`
 /// answers with, and the one every address the sources hand back is encoded in.
 /// The caller supplies the setting, because the store holds keys, not spellings.
-fn shown_address_string(ecosystem: Ecosystem, should_checksum: bool, key: &[u8]) -> String {
+pub(crate) fn shown_address_string(
+    ecosystem: Ecosystem,
+    should_checksum: bool,
+    key: &[u8],
+) -> String {
     match ecosystem {
         Ecosystem::Evm if should_checksum => {
             let bytes = <[u8; 20]>::try_from(key).expect("EVM key width");
@@ -176,36 +180,6 @@ pub(crate) fn render_addresses(
     Ok(key_slices(ecosystem, &bytes, &lengths)?
         .into_iter()
         .map(|key| shown_address_string(ecosystem, should_checksum, key))
-        .collect())
-}
-
-/// The addresses of one contract inside a packed column of seeded rows, as
-/// canonical strings — what `chain.<Contract>.addresses` answers before the
-/// indexer state exists and the resumed rows are all there is.
-#[cfg_attr(test, allow(dead_code))]
-#[napi]
-pub(crate) fn render_contract_addresses(
-    ecosystem: String,
-    should_checksum: bool,
-    bytes: Buffer,
-    lengths: Vec<u32>,
-    contract_ids: Vec<u32>,
-    contract_id: u32,
-) -> napi::Result<Vec<String>> {
-    let ecosystem = Ecosystem::parse(&ecosystem).map_err(crate::chain_buffer::to_napi)?;
-    let keys = key_slices(ecosystem, &bytes, &lengths)?;
-    if keys.len() != contract_ids.len() {
-        return Err(napi::Error::from_reason(format!(
-            "Packed addresses hold {} keys but {} contract ids.",
-            keys.len(),
-            contract_ids.len()
-        )));
-    }
-    Ok(keys
-        .into_iter()
-        .zip(contract_ids)
-        .filter(|&(_, id)| id == contract_id)
-        .map(|(key, _)| shown_address_string(ecosystem, should_checksum, key))
         .collect())
 }
 
@@ -468,8 +442,7 @@ pub(crate) struct DrainedAddress {
     pub registration_block: i64,
 }
 
-#[napi(object)]
-pub struct RejectedRow {
+pub(crate) struct RejectedRow {
     pub address: String,
     pub contract_name: String,
     pub effective_start_block: i64,
@@ -513,6 +486,10 @@ impl AddressStore {
         Self::with_ecosystem(Ecosystem::Fuel, contracts)
     }
 
+    pub(crate) fn ecosystem(&self) -> Ecosystem {
+        self.read().ecosystem
+    }
+
     /// The id the next added address will get. Captured before a batch, it
     /// becomes the `minId` that selects exactly that batch's additions.
     pub(crate) fn next_id(&self) -> i64 {
@@ -529,23 +506,6 @@ impl AddressStore {
         registrations: Vec<AddressRegistration>,
     ) -> napi::Result<Vec<RegistrationVerdict>> {
         self.register_all(registrations, true)
-    }
-
-    /// Registers rows the database already holds, columnar: one packed buffer of
-    /// address keys with their `lengths`, plus the parallel contract ids and
-    /// registration blocks. The only way in for a stored address — config ones
-    /// and the dynamic ones a resume restores — and nothing it adds is marked
-    /// pending, so nothing is ever written back. Only the (defensive)
-    /// rejections come back rendered.
-    #[napi]
-    pub fn seed_rows(
-        &self,
-        addresses: Buffer,
-        lengths: Vec<u32>,
-        contract_ids: Vec<u32>,
-        registration_blocks: Vec<i64>,
-    ) -> napi::Result<Vec<RejectedRow>> {
-        self.seed_columns(&addresses, &lengths, &contract_ids, &registration_blocks)
     }
 
     /// Drains the registrations awaiting persistence whose registration block is
@@ -737,7 +697,7 @@ impl AddressStore {
 }
 
 impl AddressStore {
-    fn with_ecosystem(
+    pub(crate) fn with_ecosystem(
         ecosystem: Ecosystem,
         contracts: Vec<AddressStoreContract>,
     ) -> napi::Result<Self> {
@@ -784,7 +744,12 @@ impl AddressStore {
         self.inner.read().unwrap()
     }
 
-    /// `seed_rows` over borrowed columns, for a caller already in Rust.
+    /// Registers rows the database already holds, columnar: one packed buffer of
+    /// address keys with their `lengths`, plus the parallel contract ids and
+    /// registration blocks. The only way in for a stored address — config ones
+    /// and the dynamic ones a resume restores — and nothing it adds is marked
+    /// pending, so nothing is ever written back. Only the (defensive)
+    /// rejections come back rendered.
     pub(crate) fn seed_columns(
         &self,
         addresses: &[u8],

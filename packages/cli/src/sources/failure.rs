@@ -48,6 +48,24 @@ pub(crate) enum ClientError {
     Other(anyhow::Error),
 }
 
+impl SourceFailure {
+    /// What the failure says, for an operator reading why a source gave up.
+    pub(crate) fn message(&self) -> String {
+        match self {
+            SourceFailure::RateLimited { reset_ms } => format!("Rate limited for {reset_ms}ms"),
+            SourceFailure::BehindHead { block_number } => {
+                format!("Hasn't reached block {block_number} yet")
+            }
+            SourceFailure::NarrowRange { to_block, .. } => {
+                format!("Asked for a range ending at block {to_block} instead")
+            }
+            SourceFailure::Backoff { message, .. }
+            | SourceFailure::WrongSourceForQuery { message }
+            | SourceFailure::Unusable { message, .. } => message.clone(),
+        }
+    }
+}
+
 impl From<anyhow::Error> for ClientError {
     fn from(error: anyhow::Error) -> Self {
         ClientError::Other(error)

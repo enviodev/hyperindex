@@ -657,7 +657,6 @@ describe("Per-chain history prune", () => {
 
           let storage = Storage.make(
             ~client=TestPgSchema.client(~pgSchema, ~config=pruneScenario.config),
-            ~ecosystem=Evm,
           )
           let prune = entityConfig =>
             storage.pruneStaleEntityHistory(

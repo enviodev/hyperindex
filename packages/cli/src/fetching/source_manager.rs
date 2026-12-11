@@ -392,10 +392,11 @@ pub(crate) struct RequestStatSample {
 }
 
 impl SourceManager {
+    /// Starts on the backfill's primary source; `start_in_realtime` moves a
+    /// run resumed in realtime to the realtime one.
     pub(crate) fn new(
         sources: Vec<Arc<dyn DataSource>>,
         logger: BoundLogger,
-        is_realtime: bool,
         timing: Timing,
         clock: Arc<dyn Clock>,
     ) -> Result<Arc<SourceManager>, String> {
@@ -405,7 +406,7 @@ impl SourceManager {
         let initial_active_source = sources
             .iter()
             .position(|source| {
-                get_source_role(source.source_for(), is_realtime, has_realtime)
+                get_source_role(source.source_for(), false, has_realtime)
                     == Some(SourceRole::Primary)
             })
             .ok_or_else(|| {
@@ -478,6 +479,20 @@ impl SourceManager {
 
     pub(crate) fn active_source(&self) -> Arc<dyn DataSource> {
         self.sources[self.inner().active_source].source.clone()
+    }
+
+    /// For a run resumed in realtime, before its first query: starts on the
+    /// realtime primary instead of the backfill one.
+    pub(crate) fn start_in_realtime(&self) {
+        let mut inner = self.inner();
+        let realtime_primary = self.sources.iter().position(|managed| {
+            get_source_role(managed.source.source_for(), true, inner.has_realtime)
+                == Some(SourceRole::Primary)
+        });
+        if let Some(index) = realtime_primary {
+            inner.active_source = index;
+            inner.queried_source = index;
+        }
     }
 
     pub(crate) fn request_stat_samples(&self) -> Vec<RequestStatSample> {

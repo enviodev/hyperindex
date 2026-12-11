@@ -338,6 +338,22 @@ describe("Waiting for a new block in realtime", () => {
       await live.expectItemsQueries([{fromBlock: 101, reply: LeavePending}])
     },
   )
+
+  scenario->Scenario.it(
+    "Starts a restart that is already realtime on the live source, with no switch to it",
+    ~sources=[{chain: 1337}, {chain: 1337, sourceFor: Realtime}],
+    async (~t, ~indexer, ~source) => {
+      let sync = source(1337)
+      let live = source(1337, ~index=1)
+      await backfill(~sync)
+      await indexer.getBatchWritePromise()
+
+      let _ = await indexer.restart()
+      live.resolveGetHeightOrThrow(101)
+      await live.expectItemsQueries([{fromBlock: 101, reply: LeavePending}])
+      t.expect(indexer->hasLog("Switching data-source")).toBe(false)
+    },
+  )
 })
 
 describe("Chain sources", () => {

@@ -12,8 +12,8 @@ use crate::sources::evm_hypersync::config::SerializationFormat;
 use crate::sources::failure::SourceFailure;
 use crate::sources::request_stats::RequestStat;
 use crate::sources::source::{
-    BlockHashesAnswer, ChainSourcesConfig, HyperSyncOptions, ItemsAnswer, ItemsQuery, RpcOptions,
-    RpcSyncOptions, Source, SourceFor,
+    make_chain_sources, BlockHashesAnswer, ChainSourcesConfig, HyperSyncOptions, ItemsAnswer,
+    ItemsQuery, RpcOptions, RpcSyncOptions, Source, SourceFor,
 };
 
 /// The token the mock HyperSync server's clients send: the client rejects one
@@ -33,6 +33,7 @@ pub(crate) fn evm_buffer(
             should_checksum,
             contract_register_indexes: vec![],
             block_handlers: vec![],
+            chain_start_block: 0,
             transaction_masks: vec![],
             event_block_masks: vec![],
             transaction_registrations: vec![],
@@ -64,21 +65,21 @@ pub(crate) fn block_handlers() -> Vec<BlockHandlerInput> {
     vec![
         BlockHandlerInput {
             index: i64::from(HEADERS),
-            start_block: 10,
+            start_block: Some(10),
             end_block: None,
             interval: 2,
             block_field_mask: mask(&[EvmBlockField::Timestamp, EvmBlockField::Miner]),
         },
         BlockHandlerInput {
             index: i64::from(SPARSE),
-            start_block: 10,
+            start_block: Some(10),
             end_block: None,
             interval: 5_000,
             block_field_mask: mask(&[EvmBlockField::Miner]),
         },
         BlockHandlerInput {
             index: i64::from(EARLY),
-            start_block: 0,
+            start_block: Some(0),
             end_block: Some(5),
             interval: 1,
             block_field_mask: mask(&[EvmBlockField::Miner]),
@@ -112,6 +113,7 @@ pub(crate) fn evm_block_handler_buffer(block_handlers: Vec<BlockHandlerInput>) -
             should_checksum: false,
             contract_register_indexes: vec![],
             block_handlers,
+            chain_start_block: 0,
             transaction_masks: vec![],
             event_block_masks: vec![],
             transaction_registrations: vec![],
@@ -123,7 +125,7 @@ pub(crate) fn evm_block_handler_buffer(block_handlers: Vec<BlockHandlerInput>) -
 
 fn only_source(config: ChainSourcesConfig, buffer: &ChainBuffer) -> Source {
     let mut sources =
-        Source::make_chain_sources(config, buffer, &Logger::make_in_memory(), Vec::new()).unwrap();
+        make_chain_sources(config, buffer, &Logger::make_in_memory().bind(Vec::new())).unwrap();
     assert_eq!(sources.len(), 1, "the config names one source");
     sources.remove(0)
 }

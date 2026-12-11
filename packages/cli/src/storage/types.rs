@@ -41,9 +41,8 @@ impl Bounds {
 }
 
 /// What a chain starts out as.
-#[napi_derive::napi(object)]
-#[derive(Clone, Debug)]
-pub struct ChainConfig {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ChainConfig {
     pub id: i64,
     pub ecosystem: String,
     pub start_block: i32,
@@ -165,7 +164,7 @@ pub(crate) struct ResumedChain {
     pub events_processed: f64,
     pub progress_block: i32,
     /// Unix seconds.
-    pub progress_block_time: Option<f64>,
+    pub progress_block_time: Option<i64>,
     pub source_block: i32,
     pub checkpoint_id: i64,
 }

@@ -51,6 +51,23 @@ pub(crate) struct ProcessingFacts {
     pub is_in_reorg_threshold: bool,
 }
 
+/// The density a resumed chain starts from: the events it processed over the
+/// blocks past its first event, refined per batch afterwards.
+pub(crate) fn resumed_chain_density(
+    first_event_block: Option<i64>,
+    progress_block_number: i64,
+    num_events_processed: f64,
+) -> Option<f64> {
+    match first_event_block {
+        Some(first_event_block)
+            if progress_block_number > first_event_block && num_events_processed > 0. =>
+        {
+            Some(num_events_processed / (progress_block_number - first_event_block) as f64)
+        }
+        _ => None,
+    }
+}
+
 /// The per-chain counters behind the block-range metrics.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FetchCounters {

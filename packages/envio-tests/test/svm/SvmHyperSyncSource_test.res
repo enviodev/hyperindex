@@ -61,31 +61,6 @@ let mockItem: SvmEventItem.item = {
   logs: Nullable.undefined,
 }
 
-// The chain's address index.
-let addressStore = TestAddresses.storeOf(
-  ~contracts=[{name: "TokenMetadata", startBlock: None, dependsOnAddresses: true}],
-  ~addresses=[
-    {
-      address: metaplexProgramId->Address.unsafeFromString,
-      contractName: "TokenMetadata",
-      registrationBlock: -1,
-    },
-  ],
-  ~ecosystem=Svm,
-)
-
-let makeSource = (
-  ~onEventRegistrations=[makeReg()],
-  ~url="https://solana.hypersync.xyz",
-  ~apiToken=IndexerEnv.read().envioApiToken,
-) =>
-  TestSources.hyperSync(
-    ~url,
-    ~ecosystem=Svm,
-    ~apiToken,
-    ~chainBuffer=TestChainBuffer.forChain(~ecosystem=Svm, ~onEventRegistrations, ~addressStore),
-  )
-
 describe("SvmEventItem", () => {
   it("builds an instruction item for its registration", t => {
     let reg = makeReg()
@@ -224,12 +199,40 @@ describe("ChainRegistrations.Svm", () => {
 })
 
 describe("SvmHyperSyncSource api token", () => {
-  it("Throws the same actionable error as the EVM source when the token is missing", t => {
-    t->toThrowErrorEqual(
-      () => makeSource(~apiToken=None)->ignore,
-      `An Envio API token is required for using HyperSync as a data-source.
+  Async.it(
+    "Stops with the same actionable error as the EVM source when the token is missing",
+    async t => {
+      let scenario = Scenario.makeWithEnvironmentVariable(
+        "ENVIO_API_TOKEN",
+        None,
+        () =>
+          Scenario.make(
+            ~configYaml=`
+name: svm-without-token
+ecosystem: svm
+chains:
+  - id: solana
+    start_slot: 0
+`,
+            ~schema=`
+type SlotSeen {
+  id: ID!
+}
+`,
+            ~handlers=`
+import { indexer } from "envio";
+
+indexer.onSlot({ name: "seen" }, async ({ slot, context }) => {
+  context.SlotSeen.set({ id: String(slot) });
+});
+`,
+          ),
+      )
+      t.expect(await scenario->Scenario.startError).toEqual(
+        Some(`An Envio API token is required for using HyperSync as a data-source.
 Set the ENVIO_API_TOKEN environment variable in your .env file.
-Learn more or get a free Envio API token at: https://envio.dev/app/api-tokens`,
-    )
-  })
+Learn more or get a free Envio API token at: https://envio.dev/app/api-tokens`),
+      )
+    },
+  )
 })

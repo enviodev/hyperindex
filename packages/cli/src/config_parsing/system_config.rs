@@ -1267,7 +1267,8 @@ impl SystemConfig {
                         skip: network.skip.unwrap_or(false),
                         start_block: network.start_block,
                         end_block: network.end_block,
-                        max_reorg_depth: network.max_reorg_depth,
+                        // A Fuel chain never tracks reorgs.
+                        max_reorg_depth: None,
                         block_lag: network.block_lag,
                         block_throttle: network.block_throttle,
                         sync_source,
@@ -2826,7 +2827,7 @@ mod test {
 
     // `start_block: latest` has to survive the whole config pipeline on every
     // ecosystem, not just the one it was written against. The runtime half is
-    // covered in StartBlockResolver_test.
+    // covered in StartBlockLatest_test.
     #[test]
     fn latest_start_block_survives_parsing_on_every_ecosystem() {
         let schema = "type A { id: ID! }";

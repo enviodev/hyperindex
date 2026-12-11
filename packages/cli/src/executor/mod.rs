@@ -34,8 +34,8 @@ use schemars::schema_for;
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub(crate) enum Command {
     /// `reset: true` wipes the schema before the indexer's first init call;
-    /// the runtime always runs `Persistence.prepare` either way (DB compat and
-    /// migration decisions live in ReScript now).
+    /// the runtime makes the storage fit the config either way (see
+    /// `indexer::startup`).
     Start {
         reset: bool,
         cwd: String,

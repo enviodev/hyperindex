@@ -226,7 +226,7 @@ impl human_config::evm::Chain {
     pub(crate) fn validate_endblock_lte_startblock(&self) -> anyhow::Result<()> {
         // A `latest` start block isn't known until runtime, so it can't be
         // checked here - the indexer re-validates once it resolves "latest"
-        // to a concrete block (see StartBlockResolver.res).
+        // to a concrete block (see `indexer::latest_start_block`).
         if let (Some(network_endblock), StartBlock::Number(start_block)) =
             (self.end_block, self.start_block)
         {
@@ -575,7 +575,7 @@ mod tests {
     #[test]
     fn endblock_lte_startblock_cannot_check_latest_statically_so_it_always_passes() {
         // "latest" isn't known until runtime - the indexer re-validates once
-        // it resolves to a concrete block (see StartBlockResolver.res).
+        // it resolves to a concrete block (see `indexer::latest_start_block`).
         let chain = make_chain(
             super::StartBlock::Tag(super::human_config::StartBlockTag::Latest),
             Some(1),

@@ -936,14 +936,3 @@ type checkpointId = bigint
 
 // Committed checkpoint before any batch is written.
 let initialCheckpointId: checkpointId = 0n
-
-type reorgCheckpoint = {
-  @as("id")
-  checkpointId: bigint,
-  @as("chain_id")
-  chainId: ChainId.t,
-  @as("block_number")
-  blockNumber: int,
-  @as("block_hash")
-  blockHash: string,
-}

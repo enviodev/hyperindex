@@ -16,17 +16,16 @@ use super::batch::{self, Batch, Prebuilt};
 use super::chain::{log_notice, Chain, Finished, RolledBackTo, REORG_THRESHOLD_ENTRY_MESSAGE};
 use super::host::{
     BatchToRun, ChainBlock, ChainHistory, ChainItems, ChainMeta, Host, HostAnswer, HostRequest,
-    ProgressedChain, RolledBackAddressKey, Stopped,
+    ProgressedChain, RolledBackAddressKey, RuntimeActivity, Stopped,
 };
-use super::runtime::RuntimeActivity;
 use crate::address_store::AddressRegistration;
 use crate::clock::{Clock, Task};
 use crate::fetching::fetcher::{FetchEvent, Fetcher};
+use crate::indexer::storage::RegisteredAddresses;
 use crate::js_number::{chain_id_from_js, u64_to_js};
 use crate::js_thread::JsThread;
 use crate::logger::{BoundLogger, Level};
 use crate::storage::types::Addresses;
-use crate::storage::RegisteredAddresses;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
@@ -187,7 +186,6 @@ type Step<T = ()> = std::result::Result<T, StepError>;
 pub(crate) struct IndexerParts {
     pub(crate) chains: Vec<Chain>,
     pub(crate) config: RunConfig,
-    pub(crate) is_realtime: bool,
     pub(crate) hold_realtime: bool,
     pub(crate) target_buffer_size: f64,
     pub(crate) logger: BoundLogger,
@@ -201,7 +199,6 @@ impl Indexer {
         let IndexerParts {
             mut chains,
             config,
-            is_realtime,
             hold_realtime,
             target_buffer_size,
             logger,
@@ -210,6 +207,15 @@ impl Indexer {
             host,
         } = parts;
         chains.sort_by_key(|chain| chain.id);
+        // `ready_at` is durable: a run whose every chain once caught up resumes
+        // realtime, and the deferred indexes committed alongside that stamp are
+        // not owed again.
+        let is_realtime = !chains.is_empty() && chains.iter().all(Chain::is_ready);
+        if is_realtime {
+            for chain in &chains {
+                chain.fetch.source_manager.start_in_realtime();
+            }
+        }
         let indexer = Arc::new_cyclic(|me: &Weak<Indexer>| {
             let (spawning, spawn_clock, spawner) = (js_thread.clone(), clock.clone(), me.clone());
             let (delivering, busy_clock, notified) = (js_thread.clone(), clock.clone(), me.clone());
