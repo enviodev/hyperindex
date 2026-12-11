@@ -1,8 +1,3 @@
-#![expect(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: request timeouts against the ClickHouse server"
-)]
-
 use parking_lot::{Mutex, RwLock};
 use std::sync::Arc;
 use std::time::Duration;
@@ -244,6 +239,10 @@ impl Client {
     /// insert would be halved for: a statement can't be, and the same one runs
     /// out of the same memory or deadline again. One that timed out after
     /// reaching the server already spent the whole statement timeout.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "retries against the ClickHouse server wait in real time, outside any indexer clock"
+    )]
     async fn post(&self, read: Read) -> Result<reqwest::Response> {
         // External data goes as a form, and the statement with it: a body has
         // to be one or the other.
@@ -341,6 +340,10 @@ impl Client {
         self.insert_retrying(table, query, encoded, false).await
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "retries against the ClickHouse server wait in real time, outside any indexer clock"
+    )]
     async fn insert_retrying(
         &self,
         table: &str,
@@ -593,6 +596,10 @@ fn multipart(sql: &str, external: &[External]) -> (String, Vec<u8>) {
 }
 
 /// Unique to this insert among every process writing to the database.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the wall clock only makes the token unique across processes"
+)]
 fn insert_token() -> String {
     static STARTED: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
     static SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

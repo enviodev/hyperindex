@@ -7,11 +7,6 @@
 //! free, which keeps a page's concurrent reads stable. `verify` names every
 //! request nothing expected and every expected call that never came.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: a test server answering in real time"
-)]
-
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::net::TcpListener as StdTcpListener;
