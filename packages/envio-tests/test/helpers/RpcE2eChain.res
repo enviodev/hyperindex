@@ -145,7 +145,7 @@ chains:
 
 // Run one mock RPC server for a file's whole suite. The fixtures are parsed
 // while vitest collects, before any hook runs, so the url has to be known ahead
-// of the server — which is why each file names its own fixed port.
+// of the server, which is why each file names its own fixed port.
 let serveDuringSuite = (start: unit => promise<MockRpcServer.t>) => {
   let server: ref<option<MockRpcServer.t>> = ref(None)
   Vitest.Async.beforeAll(async () => server := Some(await start()))

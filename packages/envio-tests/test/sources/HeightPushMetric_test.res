@@ -1,6 +1,6 @@
 open Vitest
 
-// The height stream pushes heights over SSE, so there's no request to count —
+// The height stream pushes heights over SSE, so there's no request to count:
 // only the pushes themselves tell whether a subscribed chain is still being fed.
 // Accepted and ignored pushes are counted separately: a chain frozen at head
 // with `heightPush` flat means the stream went quiet, while `heightPushIgnored`
@@ -44,7 +44,7 @@ describe("Height subscription push metrics", () => {
     async (~t, ~indexer, ~source) => {
       let sourceMock = source(1337)
 
-      // Backfill to head so the indexer flips to realtime — the height
+      // Backfill to head so the indexer flips to realtime: the height
       // subscription is only created there.
       sourceMock.resolveGetHeightOrThrow(100)
       await sourceMock.expectItemsQueries([

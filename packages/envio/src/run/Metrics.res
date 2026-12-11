@@ -43,7 +43,7 @@ type chainMetrics = {
 }
 
 // Mirrors `Chain::has_processed_to_end_block` in `processing/chain.rs`, which is what clamps
-// `knownHeight` to the end block — the two must agree.
+// `knownHeight` to the end block, and the two must agree.
 let hasProcessedToEndblock = (m: chainMetrics) =>
   switch m.endBlock {
   | Some(endBlock) => m.progressBlockNumber >= endBlock
@@ -383,7 +383,7 @@ let renderMetrics = (b: builder, metrics: t) => {
   }
 
   // Two sources can share a name (e.g. primary and fallback RPC urls on the
-  // same host), so aggregate by label set — duplicate samples would make
+  // same host), so aggregate by label set: duplicate samples would make
   // Prometheus reject the scrape.
   let sourceRequests = {
     let byLabels: dict<sourceRequestMetrics> = Dict.make()
@@ -422,8 +422,8 @@ let renderMetrics = (b: builder, metrics: t) => {
   }
 
   // Zero connects is the one count worth rendering flat: it is a stream that
-  // has never come up, which the disconnects say nothing about — retries at a
-  // connection that never opened are not disconnections — and which is
+  // has never come up, which the disconnects say nothing about (retries at a
+  // connection that never opened are not disconnections), and which is
   // otherwise indistinguishable from a chain that was never configured to
   // stream at all.
   let heightStreamConnects = {
@@ -1112,7 +1112,7 @@ let sampleRuntime = (): runtimeSample => {
   // Nanoseconds in the histogram; reset after sampling so each scrape reports
   // the delay distribution since the previous one, matching prom-client. With
   // no samples yet (e.g. the first scrape, which starts the sampler) the
-  // histogram reports NaN means and a sentinel min — report 0 instead.
+  // histogram reports NaN means and a sentinel min, so report 0 instead.
   let hasLagSamples = eventLoopDelay.max > 0.
   let nsToSeconds = ns => hasLagSamples && !(ns->Float.isNaN) ? ns /. 1_000_000_000. : 0.
   let sample = {

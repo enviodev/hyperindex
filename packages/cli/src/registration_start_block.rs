@@ -4,7 +4,7 @@
 //!
 //! This can't be folded into the address store's gate. That one is
 //! contract-wide, so a sibling registration without a start block holds it open
-//! from the chain start for every registration of the contract alike — only a
+//! from the chain start for every registration of the contract alike. Only a
 //! per-registration check keeps the restricted one out. Every ecosystem's
 //! router applies the same rule, so it lives here rather than three times over.
 

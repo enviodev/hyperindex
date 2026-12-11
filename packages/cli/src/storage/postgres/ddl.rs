@@ -4,7 +4,7 @@ use super::pg_type::{pg_field_type, ChainIdMode};
 use crate::storage::schema::FieldType;
 
 /// One column of a table, as the caller describes it. `name` is already the
-/// database name — a `column_name_format` rename is resolved before the spec is
+/// database name: a `column_name_format` rename is resolved before the spec is
 /// built, so nothing here has to know the schema field it came from.
 #[derive(Clone)]
 pub(crate) struct ColumnSpec {

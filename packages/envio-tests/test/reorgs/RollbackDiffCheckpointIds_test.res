@@ -63,7 +63,7 @@ let setCounterAndTotal = (~block, ~count: bigint): MockSource.itemMock => {
 }
 
 // Installed by `mapStorage`, which is an argument to the test rather than part
-// of its body — so the handle lives out here, where both can reach it.
+// of its body, so the handle lives out here, where both can reach it.
 let stagedDiffs: array<StorageClient.diffCheckpoint> = []
 
 describe("Rollback diff checkpoint ids", () => {

@@ -9,8 +9,8 @@ let asArray = (v: unknown) => v->(Utils.magic: unknown => array<unknown>)
 // property a key needs.
 //
 // Every branch but the last is reached because the column's projection already
-// collapsed its values to a primitive — a Date to its epoch millis, a Bytea to
-// hex — so nothing here has to guess a value's type at runtime. JSON is the
+// collapsed its values to a primitive (a Date to its epoch millis, a Bytea to
+// hex), so nothing here has to guess a value's type at runtime. JSON is the
 // last resort, for a column whose values are objects in the first place.
 let encodeValueKey: unknown => string = %raw(`v => {
   if (v === null) return "z"
@@ -175,7 +175,7 @@ let parseOrThrow = (filter: dict<dict<unknown>>, ~entityName, ~table: Table.tabl
     }
 
     // Constant per field, and None for every column that accepts any runtime
-    // shape — so the per-value check below is a single comparison on the path
+    // shape, so the per-value check below is a single comparison on the path
     // that matters, an _in of many values that are all about to pass.
     let expectedType = field->expectedValueType
     let checkKeyable = field->keyUsesSerializer
@@ -298,7 +298,7 @@ let asSingleOperator = (filter: t) =>
 // Collapses filters sharing an operation key into fewer storage queries:
 // _eq and _in batches merge into a single _in on the field. The rest have no
 // lossless single-query form without an Or operator, so they stay as is.
-// Expects a homogeneous batch — filters with the same operation key.
+// Expects a homogeneous batch: filters with the same operation key.
 // A mismatched filter throws: dropping it would leave its already
 // registered index without the matching db rows, silently losing data.
 let throwUnmergeable = (filter: t) =>
@@ -373,7 +373,7 @@ let native = {eq: nativeEq, gt: nativeGt, lt: nativeLt, key: identityKey}
 // A nullable column holds null where a row has no value, and a comparison that
 // calls a method on it would throw. Matching nothing is what SQL does, and
 // saying so once here keeps every comparison below a plain two-value compare.
-// The filter's own value needs no such guard — parseOrThrow rejects a nullish one.
+// The filter's own value needs no such guard: parseOrThrow rejects a nullish one.
 let nullSafe = (compare: valueCompare): valueCompare => {
   eq: (a, b) => !(a->nullish) && compare.eq(a, b),
   gt: (a, b) => !(a->nullish) && compare.gt(a, b),

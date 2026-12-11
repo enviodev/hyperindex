@@ -45,7 +45,7 @@ pub(crate) struct Topology {
     pub replicated: bool,
     /// Whether table-level DDL carries its own `ON CLUSTER`. A `Replicated`
     /// database engine propagates DDL through its own log, and combining the two
-    /// is rejected — so the clause is only for the plain-database case.
+    /// is rejected, so the clause is only for the plain-database case.
     pub ddl_on_cluster: bool,
 }
 
@@ -74,8 +74,8 @@ impl Topology {
     /// ReplicatedMergeTree drops an insert whose block hash is already in
     /// Keeper, and mutations don't clear those hashes. Crash recovery trims the
     /// history tail past the committed checkpoint and replays it, so an
-    /// identical replayed block would be discarded while still reporting success
-    /// — a permanent gap nothing surfaces. Trim-then-replay is what makes
+    /// identical replayed block would be discarded while still reporting success:
+    /// a permanent gap nothing surfaces. Trim-then-replay is what makes
     /// recovery correct here, and the duplicates dedup would have caught are
     /// already collapsed by every read, which keeps one row per key and
     /// checkpoint. Plain MergeTree goes by
@@ -173,7 +173,7 @@ impl EntitySpec {
 
     /// Only the fields an expression cannot name as-is. A field whose column
     /// kept its name already reads as the column, and quoting it would also
-    /// claim every other meaning the bare word has — a field named `day` would
+    /// claim every other meaning the bare word has: a field named `day` would
     /// swallow the unit of `INTERVAL 30 day`.
     fn renamed_column_by_field_name(&self) -> HashMap<&str, &str> {
         self.columns
@@ -395,7 +395,7 @@ pub(crate) fn create_info_table(database: &str, topology: Topology) -> String {
 
 /// The rows an entity view reads as current: the latest at or below its
 /// chain's frontier, which a write raises only once the rows it covers have
-/// landed. A per-chain entity's row compares against its own chain's id — a
+/// landed. A per-chain entity's row compares against its own chain's id: a
 /// sibling's id says nothing about it, and under a per-chain sequence isn't
 /// even comparable. A cross-chain entity's rows belong to no one chain; they
 /// only exist under one shared sequence, where the highest id is the frontier
@@ -458,7 +458,7 @@ pub(crate) fn insert_query(
 
 /// One read that answers, for every table a resume could trim, whether any
 /// row sits above the checkpoint it trims to. A table answering no needs no
-/// mutation, and on a clean restart every one of them does — which is what
+/// mutation, and on a clean restart every one of them does, which is what
 /// keeps a resume from scheduling a part rewrite per entity for nothing.
 ///
 /// `count()` over a `LIMIT 1` subquery stops at the first matching row where a
@@ -660,7 +660,7 @@ mod tests {
     }
 
     // A field whose column keeps its name already reads as that column in the
-    // expression, so rewriting it buys nothing — and quoting it turns every
+    // expression, so rewriting it buys nothing, and quoting it turns every
     // other meaning the bare word has into the column: a field named `day`
     // would swallow the unit of `INTERVAL 30 day`.
     #[test]
@@ -791,7 +791,7 @@ mod tests {
     }
 
     // A sibling's id says nothing about this chain's rows, so each row is held
-    // to its own chain's frontier — read once as a scalar, looked up per row.
+    // to its own chain's frontier, read once as a scalar, looked up per row.
     #[test]
     fn a_per_chain_entity_view_holds_each_row_to_its_own_chains_frontier() {
         let entity = EntitySpec {

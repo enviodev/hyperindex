@@ -227,7 +227,7 @@ fn validate(idl: &mut ProgramIdl) {
     }
 
     // Codegen hands `defined_types` to the runtime's type registry whole, so a
-    // type that cannot be resolved must not be in it — even when no
+    // type that cannot be resolved must not be in it, even when no
     // instruction reaches it.
     for name in bad_types.keys() {
         idl.defined_types.remove(name);
@@ -283,7 +283,7 @@ fn duplicate_discriminators(mut by_bytes: Vec<(&[u8], &str)>) -> Unusable {
 
 /// Little-endian bytes of a discriminant at the width its type declares.
 /// Solana encodes multi-byte discriminators little-endian, same as Borsh, and
-/// a signed format is two's-complement at its own width — so the range check
+/// a signed format is two's-complement at its own width, so the range check
 /// belongs to the format rather than being "does it fit in u64".
 fn le_bytes(ty: &FieldType, value: i128) -> Result<Vec<u8>> {
     let (width, min, max): (usize, i128, i128) = match ty {
@@ -316,8 +316,8 @@ fn render_integer(ty: &FieldType) -> String {
 }
 
 /// The encoded width of a type, when it has one. `None` for anything whose
-/// width the bytes themselves decide — a vec's length, an option's tag, an
-/// enum's variant — none of which can sit under a fixed-width prefix.
+/// width the bytes themselves decide (a vec's length, an option's tag, an
+/// enum's variant), none of which can sit under a fixed-width prefix.
 fn encoded_width(ty: &FieldType) -> Option<usize> {
     Some(match ty {
         FieldType::Bool | FieldType::U8 | FieldType::I8 => 1,
@@ -450,8 +450,8 @@ fn collect_defined_names<'a>(ty: &'a FieldType, out: &mut BTreeSet<&'a str>) {
 /// A type this far down is refused rather than walked, and near the limit that
 /// verdict depends on what else the file declares: another type reaching the
 /// same chain lower down leaves its tail proven in `terminates`, and the walk
-/// then reaches the end within the budget. Both answers are safe — one
-/// decodes, the other declines to — and no real IDL comes close to the limit.
+/// then reaches the end within the budget. Both answers are safe (one
+/// decodes, the other declines to), and no real IDL comes close to the limit.
 const MAX_REFERENCE_DEPTH: usize = 256;
 
 /// Why the walk stopped. Reported against the type the walk started from,
@@ -546,7 +546,7 @@ fn unbounded_recursion<'a>(
 
 /// The instructions of one program: the ones that can be indexed, the reasons
 /// for the ones that cannot, and the bytes of those whose layout failed after
-/// their discriminator was read — kept so a collision can still name them.
+/// their discriminator was read, kept so a collision can still name them.
 fn collect_instructions(
     idl: &mut ProgramIdl,
     positions: &[(usize, usize)],
@@ -640,7 +640,7 @@ fn parse_defined_types(
 }
 
 /// A declared list of nodes. Absent means the file declares none; present but
-/// not an array is a defect, not an empty list — read as empty, whatever it
+/// not an array is a defect, not an empty list: read as empty, whatever it
 /// held disappears silently, and what disappears is a slot whose name every
 /// later account inherits, or a field the decoder then reads past.
 fn declared_array(node: Option<&Value>) -> Result<&[Value]> {
@@ -653,8 +653,8 @@ fn declared_array(node: Option<&Value>) -> Result<&[Value]> {
     }
 }
 
-/// One account slot. The dialects spell the optional flag differently — Anchor
-/// 0.30 `optional`, legacy Anchor and Codama `isOptional` — so both are read,
+/// One account slot. The dialects spell the optional flag differently (Anchor
+/// 0.30 `optional`, legacy Anchor and Codama `isOptional`), so both are read,
 /// and every spelling the node declares has to agree and be readable. Settling
 /// this quietly, by defaulting a non-boolean to `false` or by letting one
 /// spelling outrank the other, makes the slot required on a guess, and a

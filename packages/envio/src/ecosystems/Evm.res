@@ -30,7 +30,7 @@ let transactionFields =
 let eventTransactionFieldMask = FieldMask.makeMaskFn(transactionFields)
 
 // Ordered block field names. The index of each is the field code shared with the
-// Rust store (`EvmBlockField`) — keep this order in sync.
+// Rust store (`EvmBlockField`), so keep this order in sync.
 let blockFields = [
   "number",
   "timestamp",
@@ -111,7 +111,7 @@ let make = (): Ecosystem.t => {
         Utils.magic: Internal.eventConfig => Internal.evmEventConfig
       )
     // Store-backed payloads get `block` written at batch prep and inline
-    // sources carry it from the start, with hash/timestamp always selected —
+    // sources carry it from the start, with hash/timestamp always selected,
     // so both are present by the time a raw event is built.
     let header = switch payload.block {
     | Some(block) => block->(Utils.magic: Internal.eventBlock => {"hash": string, "timestamp": int})

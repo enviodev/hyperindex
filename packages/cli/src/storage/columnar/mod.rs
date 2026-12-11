@@ -12,7 +12,7 @@
 //! Every byte an arena lends out is Rust memory. The `ArrayBuffer`s from
 //! [`js::expose`] are *external* and their finalize callback does nothing, so
 //! garbage-collecting one frees nothing. The `Vec`s inside [`Column`] are the
-//! single owner and dropping the [`Arena`] is the single free — there is no
+//! single owner and dropping the [`Arena`] is the single free: there is no
 //! path on which both sides release the same allocation.
 //!
 //! The hazard that remains is the mirror image: a JavaScript view that outlives
@@ -29,13 +29,13 @@
 //!   reallocate anything except through [`js::grow`], which detaches the buffer
 //!   it supersedes before the `Vec` moves.
 //! * *Detached*, once [`js::detach_all`] has taken every buffer back. Nothing
-//!   outside the arena points into it, so it is safe both to read and to free —
+//!   outside the arena points into it, so it is safe both to read and to free,
 //!   and the step is what [`Arena::seal`] needs to have happened.
 //! * *Sealed*, from [`Arena::seal`] on. The values have been checked against the
 //!   row count, so the encoder may slice them.
 //!
-//! An arena that cannot reach *Detached* — a buffer was never handed back, so a
-//! view into it may still be live — must never be freed. Its owner drops it from
+//! An arena that cannot reach *Detached* (a buffer was never handed back, so a
+//! view into it may still be live) must never be freed. Its owner drops it from
 //! the registry and leaks the allocation instead; one leaked batch is the cheap
 //! side of that trade.
 //!
@@ -97,7 +97,7 @@ pub(crate) enum ColumnSpec {
 
 /// A zeroed vector of `len`, always holding at least one slot's worth of
 /// allocation. An empty `Vec` has no pointer to lend, and a result matching
-/// nothing — or an array with no elements — would otherwise have nothing to
+/// nothing (or an array with no elements) would otherwise have nothing to
 /// hand JavaScript.
 ///
 /// Allocated zeroed rather than filled: a large allocation then comes as pages
@@ -145,9 +145,9 @@ enum Storage {
     /// they start. `data` is a capacity, not a length: past `ends[rows - 1]` it
     /// holds whatever the last growth zeroed.
     Variable { data: Vec<u8>, ends: Vec<u32> },
-    /// The elements laid out as a column in their own right — so an array of
+    /// The elements laid out as a column in their own right (so an array of
     /// text and an array of bytes are the same shape twice over, rather than
-    /// two — and `row_ends[row]` saying which of them belong to that row.
+    /// two), and `row_ends[row]` saying which of them belong to that row.
     ///
     /// Sized from a count taken up front, which is what the reading direction
     /// has. Filling one from JavaScript would need the element column to grow
@@ -166,7 +166,7 @@ pub(crate) struct Column {
     /// and what that encodes to is the writer's business, not the arena's.
     nulls: Vec<u8>,
     /// Whether any of `nulls` is set, as sealing found it. Most batches mark
-    /// none, and the encoder asks once per cell — without this it would read a
+    /// none, and the encoder asks once per cell: without this it would read a
     /// second array, on its own cache lines, for every value it encodes.
     any_null: bool,
 }
@@ -288,7 +288,7 @@ impl Column {
 
     /// Checks what the arena lent out against what it promised, so a writer bug
     /// surfaces as an error on the batch rather than a panic deep in an
-    /// encoder — the slicing in [`Column::bytes_at`] trusts these invariants.
+    /// encoder: the slicing in [`Column::bytes_at`] trusts these invariants.
     fn seal(&mut self, name: &str, rows: usize) -> Result<()> {
         if self.nulls.len() != rows {
             bail!(
@@ -446,7 +446,7 @@ impl Arena {
         )
     }
 
-    /// An arena Rust fills and JavaScript reads — a result set on its way out,
+    /// An arena Rust fills and JavaScript reads: a result set on its way out,
     /// rather than a batch on its way in. Nothing is lent yet, so it starts
     /// where a filled one that has handed its buffers back would be.
     /// Unlike a staged batch, this one may hold no rows: a query matching
@@ -632,7 +632,7 @@ impl Arena {
     }
 
     /// The element column of a list, written by the same calls as a top-level
-    /// one — `element` counts across the whole column, not within a row.
+    /// one: `element` counts across the whole column, not within a row.
     pub(crate) fn set_element_f64(&mut self, column: usize, element: usize, value: f64) {
         self.columns[column]
             .elements_mut()
@@ -668,7 +668,7 @@ impl Arena {
         self.columns[column].write_word(row, value.cast_unsigned());
     }
 
-    /// Nothing was lent out — the values came from Rust, not from an isolate —
+    /// Nothing was lent out (the values came from Rust, not from an isolate),
     /// so there is no buffer to detach before sealing.
     #[cfg(test)]
     pub(crate) fn seal_unlent(&mut self, names: &[String]) -> Result<()> {

@@ -74,7 +74,7 @@ describe("Client-side address filtering item dedup", () => {
 
       // The addresses register after the response that carried them, so the
       // collapsed partition starts at their registration block and re-queries
-      // block 10 — the overlap the dedup must absorb. It re-delivers the
+      // block 10, the overlap the dedup must absorb. It re-delivers the
       // block-10 event; advance both partitions so the buffered block-10 event
       // becomes processable. The re-delivered copy must be deduped.
       await sourceMock.expectItemsQueries([

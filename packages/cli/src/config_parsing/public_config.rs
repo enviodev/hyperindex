@@ -21,7 +21,7 @@ fn is_false(v: &bool) -> bool {
 }
 
 // Int32 is what every config predating the field implies, so omitting it keeps
-// the JSON — and therefore the persisted envio_info fingerprint — byte-identical
+// the JSON (and therefore the persisted envio_info fingerprint) byte-identical
 // for small-id projects.
 fn is_default_chain_id_mode(v: &ChainIdMode) -> bool {
     matches!(v, ChainIdMode::Int32)
@@ -108,7 +108,7 @@ struct EntityJson {
     cross_chain: Option<bool>,
     // Mirrors the user's `@storage(...)` directive verbatim: only the args
     // they wrote are emitted. Without a directive the entity gets the
-    // backends marked `default` in config.yaml — stamped here, except when
+    // backends marked `default` in config.yaml, stamped here, except when
     // they coincide with the enabled backends: then the field is omitted
     // and the ReScript side falls back to the global storage, keeping the
     // JSON byte-identical for projects predating per-backend `default`.
@@ -400,7 +400,7 @@ struct EventParamComponent {
 /// Walk an `AbiType` to produce the `components` tree that the runtime needs to
 /// rebuild named records. Every tuple (Solidity struct, mixed-name, or fully
 /// anonymous) emits components so the runtime can remap positional decoder
-/// output into a keyed object — unnamed components use their positional index
+/// output into a keyed object: unnamed components use their positional index
 /// as the key (`"0"`, `"1"`, …).
 fn abi_type_to_components(
     ty: &crate::config_parsing::abi_compat::AbiType,
@@ -465,7 +465,7 @@ struct SvmEventItem {
 }
 
 /// One account slot. An unnamed slot carries neither key, so it reaches the
-/// runtime as `{}` — a position to skip over.
+/// runtime as `{}`: a position to skip over.
 #[derive(Serialize, Debug)]
 struct SvmAccountSlotItem {
     #[serde(skip_serializing_if = "Option::is_none")]

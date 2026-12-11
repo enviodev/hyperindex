@@ -285,7 +285,7 @@ describe("Supervisor.isRunAtHead", () => {
   // Every worker said it had arrived, and then one of them was gone. Its
   // snapshot outlives it, so a run read from the snapshots alone still looks
   // whole, and the release would be sent into a channel Node had already
-  // closed — which comes back as the error a supervisor reports as a worker
+  // closed, which comes back as the error a supervisor reports as a worker
   // failing to start.
   Async.it("Never releases a run a worker has left", async t => {
     let lingering = arrivingFixture(~chainIds=[1], ~mode="linger")

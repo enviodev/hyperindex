@@ -1,4 +1,4 @@
-// address_format: lowercase — what contractRegister does with a user-supplied
+// address_format: lowercase: what contractRegister does with a user-supplied
 // address. The checksum counterpart lives in ContractRegisterAddress_test.
 let _ = InternalTestIndexer.fromUserApi(
   ~configYaml=`

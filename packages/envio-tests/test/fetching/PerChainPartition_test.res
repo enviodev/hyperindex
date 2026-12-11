@@ -1,7 +1,7 @@
 open Vitest
 
 // A 60-character entity name: `$1` still fits Postgres' 63-byte identifier
-// limit, `$137` doesn't — so one entity exercises both naming branches.
+// limit, `$137` doesn't, so one entity exercises both naming branches.
 let longName = "CounterWith60CharacterName__________________________________"
 
 // `owner` is indexed so the schema's own index lands on a partitioned table:
@@ -131,7 +131,7 @@ describe("Per-chain entity partitions against Postgres", () => {
       await indexer.usePostgresSql(
         async sql => {
           // Every relation the Counter entity owns: the parent, its partitions, and
-          // its history table — with what each one is attached to.
+          // its history table, with what each one is attached to.
           let relations: array<relation> = await sql->Sql.queryForTests(
             `SELECT c.relname AS "name", c.relkind::text AS "kind", COALESCE(p.relname, '') AS "parent"
            FROM pg_class c
@@ -146,7 +146,7 @@ describe("Per-chain entity partitions against Postgres", () => {
 
           // Postgres cascades a partitioned index down to every partition. The
           // indexer declared its index on the parent, so that is what has to
-          // satisfy the declaration — a child's copy must never stand in for it.
+          // satisfy the declaration: a child's copy must never stand in for it.
           let catalog = await sql->PgCatalog.indexes(~pgSchema=indexer.pgSchema)
           let ownerIndex =
             catalog
@@ -162,7 +162,7 @@ describe("Per-chain entity partitions against Postgres", () => {
           t.expect((
             relations,
             ownerIndex,
-            // Nothing anywhere in the schema — partitions included — is unusable.
+            // Nothing anywhere in the schema, partitions included, is unusable.
             catalog->Array.filterMap(index => index.isValid ? None : Some(index.name)),
             // Only chain 137's partition survives planning; the other is pruned.
             plan

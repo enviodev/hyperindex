@@ -125,7 +125,7 @@ describe("EffectState unregistered cache count", () => {
       self
       ->EffectState.toMetrics
       ->Array.toSorted((a, b) => String.compare(a.effect, b.effect)),
-      ~message="one series per effect — the registered effect's table replaces its seed",
+      ~message="one series per effect: the registered effect's table replaces its seed",
     ).toEqual([
       cacheOnlyMetric(~effect="pending", ~count=2),
       cacheOnlyMetric(~effect="registered", ~count=1),

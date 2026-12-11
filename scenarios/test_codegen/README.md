@@ -10,5 +10,5 @@ per-event field selections, overloaded and aliased event names, and a contract
 shared across chains.
 
 `pnpm test` runs `envio codegen` output and the handlers through the
-TypeScript compiler. Nothing here asserts behaviour — that lives in
+TypeScript compiler. Nothing here asserts behaviour: that lives in
 `packages/envio-tests`.

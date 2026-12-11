@@ -7,8 +7,8 @@ module Entity = {
     ids: Utils.Set.t<relatedEntityId>,
   }
 
-  // Indexes on one field that a single value can resolve — _eq, and _in under
-  // each of its values — found by the field's value rather than by running
+  // Indexes on one field that a single value can resolve (_eq, and _in under
+  // each of its values) found by the field's value rather than by running
   // their matchers, so a write costs a lookup per indexed field instead of a
   // pass over every registered index. Several indexes can share a value: an
   // _in and an _eq naming it, or two _in filters overlapping on it.
@@ -279,8 +279,8 @@ module Entity = {
     }
 
   // The values a filter constrains a single field to exactly, which is what a
-  // bucket and the loaded set are keyed by. Everything else — ranges, several
-  // fields, several operators — has no such list.
+  // bucket and the loaded set are keyed by. Everything else (ranges, several
+  // fields, several operators) has no such list.
   let singleFieldValues = (filter: EntityFilter.t) =>
     switch filter->EntityFilter.asSingleOperator {
     | Some((fieldName, "_eq", fieldValue)) => Some((fieldName, [fieldValue]))

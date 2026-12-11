@@ -5,7 +5,7 @@ open Vitest
 // density)` exceeds 2^31 and the float-to-int truncation wraps negative, so
 // the target collapses below every partition's cursor and getNextQuery never
 // emits a query again. The wait loop keeps finding new blocks (knownHeight
-// advances) while the frontier and progress stay frozen — the chain-42161
+// advances) while the frontier and progress stay frozen: the chain-42161
 // incident on 3.5.1.
 //
 // One event across 30k blocks seeds chainDensity = 1/30000; with the 100k
@@ -66,7 +66,7 @@ describe("Sparse-density target overflow", () => {
       await indexer.getBatchWritePromise()
 
       // A new block arrives. The chain is one block behind the head and must
-      // query it — on the broken version the wrapped target block leaves every
+      // query it. On the broken version the wrapped target block leaves every
       // partition out of range and the chain only ever waits.
       sourceMock.setAutoHeight(30_001)
       await sourceMock.expectItemsQueries([{fromBlock: 30_001, reply: LeavePending}])

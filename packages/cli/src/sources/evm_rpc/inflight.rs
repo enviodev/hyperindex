@@ -3,7 +3,7 @@
 //! This is deduplication, not caching: an entry lives exactly as long as some
 //! caller is waiting on its request, so a key requested again afterwards is
 //! fetched again. What a response is worth keeping is the block and transaction
-//! stores' question — they own the merge, prune and rollback lifecycle that
+//! stores' question: they own the merge, prune and rollback lifecycle that
 //! decides when data stops being valid.
 //!
 //! Coalescing is not a bound on how much a page asks for: what survives it is
@@ -16,8 +16,8 @@ use std::sync::Mutex;
 
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 
-/// Waiters share one outcome, so whatever the request produced — including a
-/// failure — reaches all of them.
+/// Waiters share one outcome, so whatever the request produced (including a
+/// failure) reaches all of them.
 type SharedFetch<V> = Shared<BoxFuture<'static, V>>;
 
 struct Entry<V> {
@@ -66,8 +66,8 @@ impl<K: Eq + Hash + Clone, V: Clone> Inflight<K, V> {
         };
 
         // A drop guard rather than cleanup after the await: cancellation is
-        // routine here — a transaction's receipt read is dropped the moment its
-        // sibling fails — so the claim has to be released on every way out.
+        // routine here (a transaction's receipt read is dropped the moment its
+        // sibling fails), so the claim has to be released on every way out.
         let _retire = Retire {
             pending: &self.pending,
             key: &key,
@@ -228,7 +228,7 @@ mod tests {
         // Cancellation is routine here: one failed read drops its siblings. An
         // entry left behind would be joined
         // by the next request for that key and answered with the cancelled
-        // attempt's response — deduplication silently turned into a cache that
+        // attempt's response: deduplication silently turned into a cache that
         // nothing invalidates, holding a view of the chain from before a reorg.
         let inflight = TestInflight::default();
         let calls = Arc::new(AtomicUsize::new(0));

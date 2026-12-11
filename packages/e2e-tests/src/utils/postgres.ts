@@ -18,7 +18,7 @@ interface RunSqlResponse {
  * helper strips it so callers get just the data rows.
  *
  * For non-SELECT statements (DDL, UPDATE, etc.) Hasura returns
- * `result_type: "CommandOk"` with no `result` — callers get `[]`.
+ * `result_type: "CommandOk"` with no `result`, so callers get `[]`.
  */
 export async function runPgSql(sql: string): Promise<string[][]> {
   const res = await fetch(

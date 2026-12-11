@@ -2,7 +2,7 @@ open Vitest
 
 // Invalid `indexer.onBlock` options throw at the user's registration call site.
 //
-// This file must not import the handler fixtures — it drives the global
+// This file must not import the handler fixtures: it drives the global
 // registry lifecycle itself, relying on vitest's per-file isolation.
 
 let config = TestConfig.fromUserApi(`
@@ -32,7 +32,7 @@ chains:
 
 HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
 
-describe("HandlerRegister — onBlock validation at registration", () => {
+describe("HandlerRegister: onBlock validation at registration", () => {
   let noopBlockHandler = async (_: Internal.onBlockArgs) => ()
 
   // Stands in for the object `Main` builds: the predicates below read

@@ -75,7 +75,7 @@ impl Storage {
             None => None,
         };
         if !self.postgres.is_initialized().await? {
-            // Paired, it is another Postgres's — perhaps still running. An
+            // Paired, it is another Postgres's, perhaps still running. An
             // initialize that failed leaves one built but unpaired, and so does
             // an older envio, which paired nothing: only the batches tell its
             // data apart from none.
@@ -103,8 +103,8 @@ impl Storage {
     /// Both stores start from nothing. Each is checked before either is
     /// touched, so a refusal leaves both as they were.
     ///
-    /// ClickHouse's tables first: what a user writes into them — a `ttl`, an
-    /// `orderBy` — only its server checks, and a table it refuses then leaves
+    /// ClickHouse's tables first: what a user writes into them (a `ttl`, an
+    /// `orderBy`) only its server checks, and a table it refuses then leaves
     /// Postgres untouched. Its pairing record last, once Postgres committed:
     /// a ClickHouse built for a Postgres that then failed is left unpaired,
     /// which the next start sets up again.
@@ -151,7 +151,7 @@ impl Storage {
     /// would revert the batches before the reorg threshold, which no chain's
     /// progress is rewound to redo: the rollback only replays what Postgres
     /// keeps. So with ClickHouse it lands on the last checkpoint below those
-    /// Postgres keeps — every chain's under a shared counter, where one
+    /// Postgres keeps: every chain's under a shared counter, where one
     /// chain's rollback reverts them all.
     pub(crate) async fn rollback_target_checkpoint(
         &self,
@@ -249,7 +249,7 @@ impl Storage {
     }
 
     /// The build a getWhere on `columns` still needs, if any. None when the
-    /// catalog already covers them, which is every call but the first — and
+    /// catalog already covers them, which is every call but the first, and
     /// every call for an entity Postgres doesn't keep, which builds none.
     pub(crate) fn ensure_query_indexes(
         &self,

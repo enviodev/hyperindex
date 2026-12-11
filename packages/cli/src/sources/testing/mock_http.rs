@@ -1,6 +1,6 @@
 //! HTTP/1.1 framing for the crate's mock servers.
 //!
-//! Both of them — the HyperSync one and the ClickHouse one — need the same two
+//! Both of them (the HyperSync one and the ClickHouse one) need the same two
 //! things off a socket: read one request, write one response. Everything they do
 //! between those is what actually differs, so only the framing lives here.
 

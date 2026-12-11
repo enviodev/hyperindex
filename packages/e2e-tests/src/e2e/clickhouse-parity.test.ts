@@ -6,7 +6,7 @@
  * entity tables hold. That is the only assertion that covers the whole write
  * path at once: the RowBinary encoder against real on-chain values, the
  * per-entity storage routing, the chain-id column under two different column
- * name formats, and the views' checkpoint dedup — which is what a reader
+ * name formats, and the views' checkpoint dedup, which is what a reader
  * actually queries and which nothing else exercises.
  *
  * Needs Postgres and ClickHouse but no Docker: it drives `envio start` with
@@ -91,7 +91,7 @@ describe.skipIf(!reachable)("E2E: ClickHouse mirrors Postgres", () => {
   // keeps the schema's spelling, so each side is listed explicitly: the
   // assertion covers the naming as well as the values.
   //
-  // Both sides order by id under `COLLATE "C"`, which is byte order — what
+  // Both sides order by id under `COLLATE "C"`, which is byte order: what
   // ClickHouse sorts a String by. Postgres would otherwise use the database's
   // own collation, where en_US largely ignores `-` at the primary level and ids
   // like `1-…` and `137-…` interleave differently than ClickHouse puts them,
@@ -124,7 +124,7 @@ describe.skipIf(!reachable)("E2E: ClickHouse mirrors Postgres", () => {
 
   // The one entity written repeatedly under the same id, and deleted on some
   // events. Postgres holds one upserted row per id; ClickHouse holds every
-  // change and its view has to resolve to the same answer — the highest
+  // change and its view has to resolve to the same answer: the highest
   // checkpoint per id, with deletes dropped.
   it("Holder matches after repeated writes and deletes", async () =>
     expectParity(
@@ -219,7 +219,7 @@ describe.skipIf(!reachable)("E2E: ClickHouse mirrors Postgres", () => {
   });
 
   // The view reads rows up to `max(id)` in the checkpoints table, so a history
-  // row above it is invisible — the failure mode of a batch whose rows landed
+  // row above it is invisible: the failure mode of a batch whose rows landed
   // but whose checkpoints did not. Postgres is not compared here: it writes no
   // checkpoints during a backfill, while ClickHouse always needs them.
   it("leaves no ClickHouse history row above the last checkpoint", async () => {

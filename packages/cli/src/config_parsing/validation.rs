@@ -266,7 +266,7 @@ pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> any
 
         // Addresses are compared case-insensitively: checksum and lowercase
         // spellings of the same address are one address at runtime. The same
-        // address under two different contracts is allowed — each contract
+        // address under two different contracts is allowed: each contract
         // indexes it with its own events.
         let mut addresses_by_contract: std::collections::HashSet<(String, String)> =
             std::collections::HashSet::new();
@@ -357,7 +357,7 @@ fn validate_svm_name(name: &str, what: &str) -> anyhow::Result<()> {
 
 /// One instruction's Borsh args, as a config.yaml row wrote them. Every defect
 /// here would otherwise reach the decoder, which answers a layout it cannot
-/// walk by dropping the instruction — so a config that can never decode must
+/// walk by dropping the instruction, so a config that can never decode must
 /// not get past parsing. IDL-declared args come with their own checks in
 /// `svm_idl`, which set the instruction aside with a reason instead.
 pub(crate) fn validate_svm_args(args: &[ArgDef]) -> anyhow::Result<()> {

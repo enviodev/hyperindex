@@ -367,7 +367,7 @@ describe("Height poll failures", () => {
       await indexer.advanceTime(100)
       await mock.expectNewHeightCalls(1)
       // The stream connects while that poll is out. Asked before the connection,
-      // its answer can't prove it, so polling goes on — but the endpoint did
+      // its answer can't prove it, so polling goes on, but the endpoint did
       // answer, which is all the backoff measures.
       mock.setHeightSubscriptionStatus(Live)
       mock.resolveGetHeightOrThrow(100)

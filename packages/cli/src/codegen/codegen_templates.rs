@@ -206,14 +206,14 @@ impl ProjectTemplate {
     }
 
     pub(crate) fn generate_templates(&self, project_paths: &ParsedProjectPaths) -> Result<()> {
-        // 1. `.envio/types.d.ts` — augments `envio` with project-derived
+        // 1. `.envio/types.d.ts`: augments `envio` with project-derived
         //    chains/contracts/entities/enums.
         std::fs::create_dir_all(&project_paths.envio_dir)
             .context("Failed to create .envio directory")?;
         write_if_changed(&project_paths.envio_types_dts(), &self.envio_types_dts)
             .context("Failed writing .envio/types.d.ts")?;
 
-        // 2. `.envio/.gitignore` — keeps `types.d.ts` out of git while leaving
+        // 2. `.envio/.gitignore`: keeps `types.d.ts` out of git while leaving
         //    sibling artifacts (like cache/) tracked. Written once; never
         //    overwritten so users may add their own entries.
         let gitignore_path = project_paths.envio_dir.join(".gitignore");
@@ -226,7 +226,7 @@ impl ProjectTemplate {
             .context("Failed writing .envio/.gitignore")?;
         }
 
-        // 3. `envio-env.d.ts` — committed glue file at the project root. Pulls
+        // 3. `envio-env.d.ts`: committed glue file at the project root. Pulls
         //    `.envio/types.d.ts` into the TS program so the augmented `envio`
         //    module surface is visible to user handlers.
         let envio_env = format!(
@@ -245,7 +245,7 @@ impl ProjectTemplate {
     }
 
     /// Convert a TypeScript type string for use in envio.d.ts.
-    /// AccessList/AuthorizationList are internal HyperSync types — use `unknown[]` in .d.ts.
+    /// AccessList/AuthorizationList are internal HyperSync types; use `unknown[]` in .d.ts.
     fn to_envio_dts_type(ts_type: &str) -> String {
         if ts_type.contains("HyperSyncClient") {
             ts_type
@@ -363,14 +363,14 @@ readonly srcAddress: Address;
         )
     }
 
-    /// Build the `where` filter TS type for an event — a record of indexed
+    /// Build the `where` filter TS type for an event: a record of indexed
     /// params wrapped in SingleOrMultiple, nested under a `params` key so
     /// future filter dimensions (block, transaction, …) can be added as
     /// siblings. Only EVM events have indexed filters; Fuel events produce
     /// an empty record. Indexed-struct filters render as positional tuples:
     /// at runtime they're delivered as keccak256 topic hashes anyway.
     /// An anonymous event is marked `anonymous: true`, which makes `where`
-    /// required, and its first indexed param — its topic0 — is required in
+    /// required, and its first indexed param (its topic0) is required in
     /// every filter.
     fn generate_event_where_ts(event: &system_config::Event) -> String {
         let anonymous = event.sighash.is_none();
@@ -628,7 +628,7 @@ readonly srcAddress: Address;
             };
 
             // FuelTypes namespace at file scope (referenced by Fuel event
-            // payloads). No prefix — doesn't collide with envio.
+            // payloads). No prefix: doesn't collide with envio.
             let fuel_types_entries: Vec<String> = if cfg.get_ecosystem() == Ecosystem::Fuel {
                 cfg.contracts
                     .iter()
@@ -884,8 +884,8 @@ readonly srcAddress: Address;
     /// shadow it.
     ///
     /// Per-entity aliases are emitted so handlers can `import type { Foo }
-    /// from "envio"`. Enums skip aliasing — schema enum names commonly
-    /// collide with TS reserved words or envio exports — users go through
+    /// from "envio"`. Enums skip aliasing (schema enum names commonly
+    /// collide with TS reserved words or envio exports), so users go through
     /// `Enum<"Name">` instead.
     fn wrap_envio_module_augmentation(
         fuel_types_namespace: Option<&str>,
@@ -1200,7 +1200,7 @@ mod test {
     ///   );
     ///
     /// `commonParams` is a named struct containing a nested `timestamps`
-    /// struct, and `tranches` is an array of `Tranche` structs — this
+    /// struct, and `tranches` is an array of `Tranche` structs. This
     /// exercises every interesting code path for struct rendering.
     ///
     /// The synthetic `mixedTuple` param covers tuples that mix named and
@@ -1326,7 +1326,7 @@ mod test {
 
     // When the backends marked `default` coincide with the enabled ones,
     // the entity storage field must stay omitted (the runtime falls back to
-    // the global storage) — an added key would trip the persisted-config
+    // the global storage): an added key would trip the persisted-config
     // diff for projects predating per-backend `default`.
     #[test]
     fn internal_config_json_omits_entity_storage_matching_enabled_backends() {
@@ -1396,7 +1396,7 @@ mod test {
         );
     }
 
-    // `@internal` is stamped into the entity JSON only when set — an added
+    // `@internal` is stamped into the entity JSON only when set: an added
     // `"internal": false` key would trip the persisted-config diff for every
     // existing project.
     #[test]
@@ -1686,7 +1686,7 @@ mod test {
             ".envio/.gitignore should ignore types.d.ts",
         );
 
-        // Write-once: a user edits the .gitignore — codegen must not stomp it.
+        // Write-once: a user edits the .gitignore, so codegen must not stomp it.
         let user_edited = "types.d.ts\nmy-extra-rule\n";
         std::fs::write(&gitignore, user_edited).expect("user edits .gitignore");
 
