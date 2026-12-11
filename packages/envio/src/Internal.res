@@ -404,7 +404,6 @@ type eventConfig = private {
   name: string,
   contractName: string,
   paramsRawEventSchema: S.schema<eventParams>,
-  simulateParamsSchema: S.schema<eventParams>,
   // The `config.yaml` selection, which every registration of this event
   // inherits unless it names its own fields inline. Held by reference, so two
   // un-customized registrations share one set, which is what keeps a merge
@@ -599,7 +598,7 @@ type eventItem = private {
 }
 
 // The fields of a line about an event item, as a JSON object. `address` is the
-// event's source address, which simulate input can set to any string.
+// event's source address.
 let eventItemFieldsJson = (eventItem: eventItem, ~address: Address.t) =>
   `{${eventItem.onEventRegistration.eventConfig->contractAndEventJson},"block":${eventItem.blockNumber->Int.toString},"logIndex":${eventItem.logIndex->Int.toString},"address":${JSON.stringify(
       JSON.String(address->Address.toString),
@@ -712,7 +711,7 @@ type item =
   Block({
       onBlockRegistration: onBlockRegistration,
       blockNumber: int,
-      // The registration's selected fields: inline from a simulate source,
+      // The registration's selected fields: inline from a mock source,
       // otherwise joined by the build from the chain buffer's blocks. Absent
       // for a registration that selects none.
       block?: eventBlock,

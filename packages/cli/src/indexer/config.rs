@@ -50,6 +50,33 @@ pub(crate) struct Chain {
     pub contracts: Vec<Contract>,
 }
 
+/// One event (an SVM instruction) a contract (an SVM program) declares.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Deserialize)]
+pub(crate) struct ConfigEvent {
+    pub name: String,
+    /// SVM: the instruction's account slots, in order.
+    #[serde(default)]
+    pub svm: Option<ConfigSvmInstruction>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default, Deserialize)]
+pub(crate) struct ConfigSvmInstruction {
+    #[serde(default)]
+    pub accounts: Vec<ConfigAccountSlot>,
+}
+
+/// An unnamed slot is one the config skips over.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Deserialize)]
+pub(crate) struct ConfigAccountSlot {
+    pub name: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct ContractEventsJson {
+    #[serde(default)]
+    events: Vec<ConfigEvent>,
+}
+
 #[derive(Debug)]
 pub(crate) struct StartupConfig {
     pub ecosystem: Ecosystem,
@@ -61,6 +88,8 @@ pub(crate) struct StartupConfig {
     /// In id order, from every configured chain: an isolated process's ids
     /// must be the ones the whole schema was stored with.
     pub contract_names: Vec<String>,
+    /// Each declared contract's events, by capitalized contract name.
+    pub contract_events: BTreeMap<String, Vec<ConfigEvent>>,
     /// What `envio_info` records: the public config without the command's
     /// fields or its chains. A chain is recorded by its own `envio_chains` row
     /// and its config's `envio_addresses` rows instead, so adding one never
@@ -154,6 +183,18 @@ impl StartupConfig {
             _ => anyhow::bail!("Invalid indexer config: expected exactly one of evm, fuel or svm"),
         };
         let lowercase_addresses = ecosystem_json.address_format.as_deref() == Some("lowercase");
+        let contract_events = match ecosystem {
+            Ecosystem::Svm => &ecosystem_json.programs,
+            Ecosystem::Evm | Ecosystem::Fuel => &ecosystem_json.contracts,
+        }
+        .iter()
+        .map(|(name, contract)| {
+            let events = ContractEventsJson::deserialize(contract)
+                .with_context(|| format!("Invalid indexer config: contract {name}"))?
+                .events;
+            Ok((name.capitalize(), events))
+        })
+        .collect::<Result<BTreeMap<_, _>>>()?;
         let declared: Vec<String> = match ecosystem {
             Ecosystem::Svm => ecosystem_json.programs.keys(),
             Ecosystem::Evm | Ecosystem::Fuel => ecosystem_json.contracts.keys(),
@@ -212,6 +253,7 @@ impl StartupConfig {
             chains,
             isolated,
             contract_names,
+            contract_events,
             envio_info: envio_info_of(value),
             lowercase_addresses,
             has_clickhouse: config.storage.clickhouse,

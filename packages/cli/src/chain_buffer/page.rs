@@ -204,7 +204,7 @@ impl Page {
     }
 
     /// A page of blocks JS observed (RPC heads) and
-    /// of events built in JS (simulate and mock sources).
+    /// of events built in JS (the mock source).
     #[napi(factory)]
     pub fn from_js(
         ecosystem: String,
@@ -218,30 +218,6 @@ impl Page {
                 .insert(DecodedEvent::from_input(input).map_err(to_napi)?);
         }
         Ok(Page::from_data(data))
-    }
-
-    /// A page of simulated SVM transactions, their account activity and
-    /// slots, which simulated instructions read from the buffer as fetched
-    /// ones do.
-    #[napi(factory)]
-    pub fn from_svm_js(
-        transactions: Vec<crate::chain_buffer::tables::svm::SvmTxInput>,
-        activities: Vec<crate::chain_buffer::tables::svm::SvmActivityInput>,
-        blocks: Vec<ObservedBlock>,
-    ) -> napi::Result<Self> {
-        let page = Page::from_js("svm".to_string(), blocks, None)?;
-        {
-            let mut data = page.data.lock().unwrap();
-            let mut rows = data.transactions.builder();
-            crate::chain_buffer::tables::svm::push_simulated_transactions(
-                &mut rows,
-                transactions,
-                activities,
-            )
-            .map_err(to_napi)?;
-            data.add_transactions(rows.finish());
-        }
-        Ok(page)
     }
 
     /// A page of simulated EVM transactions and their blocks, as a JSON-RPC

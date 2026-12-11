@@ -57,31 +57,10 @@ type startBlock =
   | Block(int)
   | @as("latest") Latest
 
-type simulatedTransaction = {simulateIndex: int, blockNumber: int, transactionIndex: int}
-
 type sourceConfig =
   | EvmSourceConfig({hypersync: option<hyperSync>, rpcs: array<evmRpcConfig>})
   | FuelSourceConfig({hypersync: hyperSync})
   | SvmSourceConfig({hypersync: hyperSync})
-  // A `simulate` run: the items the test fed in, parsed against the chain's
-  // registrations. The source itself is built with the chain's address store,
-  // like every other source, so it can apply the same gates.
-  | SimulateSourceConfig({
-      items: array<Internal.item>,
-      // The index in the `simulate` array each of `items` came from: an event
-      // fans out to one item per registration, and a transaction or a block
-      // given on its own makes none.
-      itemSimulateIndexes: array<int>,
-      // The block a block handler selecting fields reads at a number, if the
-      // simulated chain has one there.
-      getBlock: int => option<Internal.eventBlock>,
-      endBlock: int,
-      page?: BufferPage.t,
-      // Where each simulated transaction sits, by its index in the `simulate`
-      // array: it enters as a raw row in `page`, so only the item a build
-      // makes of it shows a handler ran.
-      transactions: array<simulatedTransaction>,
-    })
   // For tests: pass custom sources directly
   | CustomSources(array<Source.t>)
 
@@ -206,7 +185,7 @@ let chainContractSchema = S.schema(s =>
 )
 
 // For the paths that have no chain to read a head from - the test indexer and
-// simulated items - where `Latest` never gets resolved and every simulated
+// its simulated items - where `Latest` never gets resolved and every simulated
 // block should be in range.
 let startBlockOrZero = (chain: chain) =>
   switch chain.startBlock {
@@ -1175,8 +1154,7 @@ let normalizeEvmAddress = (config: t, address: Address.t) =>
 
 // Canonicalize a user-provided address to the configured casing so it matches
 // addresses parsed from config.yaml during matching. HyperSync/RPC data arrives
-// already canonical; only user-land input (simulate srcAddress, contractRegister
-// add) can carry arbitrary casing and needs this before comparison.
+// already canonical; only user-land input (a contractRegister add) can carry arbitrary casing and needs this before comparison.
 let normalizeUserAddress = (config: t, address: Address.t): Address.t =>
   switch config.ecosystem.name {
   | Ecosystem.Evm =>
@@ -1188,29 +1166,6 @@ let normalizeUserAddress = (config: t, address: Address.t): Address.t =>
       )
     }
   // TODO: Ideally we should do the same for other ecosystems
-  | Ecosystem.Fuel | Ecosystem.Svm => address
-  }
-
-// Relaxed counterpart to normalizeUserAddress, used only for simulate srcAddress.
-// Tests commonly use short placeholder strings like "0xfoo" as a stand-in
-// identity (e.g. for a wildcard event whose srcAddress doesn't need to resolve
-// to any real contract), so only the "0x" prefix is enforced here. A real
-// address is normalized whatever its input casing; a placeholder that isn't
-// valid hex only follows the configured casing.
-let normalizeSimulateAddress = (config: t, address: Address.t): Address.t =>
-  switch config.ecosystem.name {
-  | Ecosystem.Evm =>
-    let str = address->Address.toString
-    if !(str->String.startsWith("0x")) {
-      JsError.throwWithMessage(
-        `simulate: srcAddress "${str}" is invalid. Expected a string starting with "0x".`,
-      )
-    }
-    switch config->normalizeEvmAddress(address) {
-    | Some(normalized) => normalized
-    | None if config.lowercaseAddresses => str->String.toLowerCase->Address.unsafeFromString
-    | None => address
-    }
   | Ecosystem.Fuel | Ecosystem.Svm => address
   }
 

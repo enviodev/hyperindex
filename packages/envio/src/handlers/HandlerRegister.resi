@@ -27,13 +27,7 @@ let setContractRegister: (
   Internal.genericContractRegister<Internal.genericContractRegisterArgs<'event, 'context>>,
   ~eventOptions: option<Internal.eventOptions<'where>>,
 ) => unit
-let isWildcard: (~contractName: string, ~eventName: string) => bool
 let isDroppedByWhere: (~config: Config.t, Internal.onEventRegistration) => bool
-let getSimulateOnEventRegistrations: (
-  ~config: Config.t,
-  ~chainId: ChainId.t,
-  ~eventConfig: Internal.eventConfig,
-) => array<Internal.onEventRegistration>
 
 type blockRange = {
   _gte: option<int>,

@@ -85,6 +85,21 @@ await indexer.process({
 });
 ```
 
+Each item becomes the log (Fuel receipt, SVM instruction) a chain would hold
+for it, and runs the handlers a fetched one would:
+
+- `srcAddress` defaults to the contract's first configured address. A handler
+  runs only if that address is indexed for the contract at the item's block,
+  or the handler is a wildcard.
+- `where` filters apply: params, SVM accounts, start blocks.
+- An indexed `string`, `bytes`, array or tuple param reaches the handler as
+  its keccak256 topic, as on chain.
+- A param (SVM arg) left out takes its type's zero value. A value that doesn't
+  fit its ABI type fails the run with its path, for example
+  `chains.1.simulate[0].params.amount: 256 does not fit in uint8`.
+- An item no handler runs on fails the run, naming its index. Fix the item or
+  the filter rather than dropping the check.
+
 ## Entity State API
 
 Preset state before processing and read entities after.

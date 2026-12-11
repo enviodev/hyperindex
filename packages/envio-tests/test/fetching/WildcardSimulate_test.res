@@ -62,15 +62,17 @@ describe("wildcard simulate", () => {
     });
   });
 
-  // simulate only requires srcAddress to start with "0x": a placeholder like
-  // "0xfoo" is accepted, unlike a real address which must be valid 20-byte hex.
-  it("accepts a non-address placeholder srcAddress starting with 0x", async (t) => {
+  // A simulated log is one a chain could hold, so its srcAddress is a real
+  // 20-byte address.
+  it("rejects a srcAddress that isn't an address", async (t) => {
     const indexer = createTestIndexer();
-    await indexer.process({
-      chains: { 1: { startBlock: 1, endBlock: 100, simulate: [{ ...transfer, srcAddress: "0xfoo" }] } },
-    });
-
-    t.expect(await indexer.Transferred.getAll()).toEqual([{ id: "0xfoo", amount: 0n }]);
+    await t
+      .expect(
+        indexer.process({
+          chains: { 1: { startBlock: 1, endBlock: 100, simulate: [{ ...transfer, srcAddress: "0xfoo" }] } },
+        }),
+      )
+      .rejects.toThrow('chains.1.simulate[0].srcAddress: expected a 20-byte 0x-hex address, got "0xfoo"');
   });
 });
 `,

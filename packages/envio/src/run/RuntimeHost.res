@@ -42,12 +42,7 @@ let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch
   | Error(errHandler) =>
     state->HostState.errorExit(errHandler)
     None
-  | Ok() =>
-    switch state->HostState.simulateDeadInputTracker {
-    | Some(tracker) => tracker->SimulateDeadInputTracker.recordProcessed(~batch)
-    | None => ()
-    }
-    Some(Runtime.Done())
+  | Ok() => Some(Runtime.Done())
   }
 }
 

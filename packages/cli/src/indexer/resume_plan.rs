@@ -291,6 +291,7 @@ mod tests {
             chains,
             isolated,
             contract_names: vec!["Token".to_string()],
+            contract_events: Default::default(),
             envio_info: json!({"name": "a"}),
             lowercase_addresses: false,
             has_clickhouse: false,

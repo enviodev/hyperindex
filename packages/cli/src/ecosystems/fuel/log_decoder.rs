@@ -13,7 +13,7 @@ use crate::js_value::JsTape;
 /// A logged type resolved against its ABI, with every generic parameter
 /// substituted, so decoding is a plain walk over the tree.
 #[derive(Clone)]
-enum Coder {
+pub(super) enum Coder {
     Unit,
     Bool,
     /// Big-endian unsigned integer of this many bytes, decoded to a JS number.
@@ -46,7 +46,7 @@ pub(crate) fn parse_abi(abi: &serde_json::Value) -> Result<UnifiedProgramABI> {
 }
 
 #[derive(Clone)]
-pub(crate) struct LogDecoder(Arc<Coder>);
+pub(crate) struct LogDecoder(pub(super) Arc<Coder>);
 
 impl LogDecoder {
     pub(crate) fn new(program: &UnifiedProgramABI, log_id: &str) -> Result<Self> {
@@ -288,7 +288,7 @@ pub(crate) fn test_abi(log_id: &str, logged: &str) -> serde_json::Value {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::js_value::test_value::JsValue;
     use proptest::prelude::*;
@@ -302,7 +302,7 @@ mod tests {
     }
 
     #[derive(Debug, Clone)]
-    enum Shape {
+    pub(in crate::ecosystems::fuel) enum Shape {
         Unit,
         Bool,
         U8,
@@ -590,13 +590,16 @@ mod tests {
         }
     }
 
-    const LOG_ID: &str = "4242";
+    pub(in crate::ecosystems::fuel) const LOG_ID: &str = "4242";
 
-    fn decoder(abi: &serde_json::Value, log_id: &str) -> Result<LogDecoder> {
+    pub(in crate::ecosystems::fuel) fn decoder(
+        abi: &serde_json::Value,
+        log_id: &str,
+    ) -> Result<LogDecoder> {
         LogDecoder::new(&parse_abi(abi)?, log_id)
     }
 
-    fn abi_logging(shape: &Shape) -> serde_json::Value {
+    pub(in crate::ecosystems::fuel) fn abi_logging(shape: &Shape) -> serde_json::Value {
         let mut builder = AbiBuilder::default();
         let logged = builder.add(shape).concrete;
         json!({
@@ -611,7 +614,7 @@ mod tests {
     }
 
     /// An encoded value alongside the JS value it must decode to.
-    type Sample = (Vec<u8>, JsValue);
+    pub(in crate::ecosystems::fuel) type Sample = (Vec<u8>, JsValue);
 
     fn obj(entries: Vec<(String, JsValue)>) -> JsValue {
         JsValue::Obj(entries)
@@ -777,7 +780,8 @@ mod tests {
         }
     }
 
-    fn shape_with_sample() -> impl Strategy<Value = (Shape, Sample)> {
+    pub(in crate::ecosystems::fuel) fn shape_with_sample() -> impl Strategy<Value = (Shape, Sample)>
+    {
         shape().prop_flat_map(|shape| (Just(shape.clone()), sample(&shape)))
     }
 

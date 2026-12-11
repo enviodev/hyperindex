@@ -26,7 +26,6 @@ let evmOnEventRegistration = (
     contractName,
     name: "EventWithoutFields",
     paramsRawEventSchema: EventConfigBuilder.buildParamsSchema(paramsMetadata),
-    simulateParamsSchema: EventConfigBuilder.buildSimulateParamsSchema(paramsMetadata),
     fieldSelection: Internal.makeFieldSelection(
       ~blockFields=Utils.Set.fromArray(blockFieldNames)->(
         Utils.magic: Utils.Set.t<Internal.evmBlockField> => Utils.Set.t<string>

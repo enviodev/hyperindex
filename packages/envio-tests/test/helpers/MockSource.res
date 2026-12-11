@@ -36,6 +36,66 @@ module Gate = {
 // rejects anything narrower. Widen the short markers fixtures use, both on the
 // way into a mocked response and in assertions that compare against
 // `ChainBuffer.getBlockHash` output (e.g. persisted reorg checkpoints).
+// A simulated value as a JSON-RPC node spells it: quantities in hex, the one
+// decimal field as a number, and nothing for a value the test left empty. A
+// block's nonce is 8 bytes of data rather than a quantity, so it keeps its
+// leading zeros.
+let toRpcValue = (value: unknown, ~key, ~isBlock): option<JSON.t> =>
+  switch typeof(value) {
+  | #bigint if isBlock && key === "nonce" =>
+    Some(
+      JSON.String(
+        "0x" ++
+        value
+        ->(Utils.magic: unknown => bigint)
+        ->BigInt.toString(~radix=16)
+        ->String.padStart(16, "0"),
+      ),
+    )
+  | #bigint =>
+    Some(JSON.String("0x" ++ value->(Utils.magic: unknown => bigint)->BigInt.toString(~radix=16)))
+  | #number if key === "l1FeeScalar" => Some(value->(Utils.magic: unknown => JSON.t))
+  | #number =>
+    Some(JSON.String("0x" ++ value->(Utils.magic: unknown => int)->Int.toString(~radix=16)))
+  | #string if value === %raw(`""`) => None
+  | #string | #object if value !== %raw(`null`) => Some(value->(Utils.magic: unknown => JSON.t))
+  | _ => None
+  }
+
+// The hash a simulated transaction given none takes: its block number, then
+// its index, each in 16 bytes.
+let defaultTransactionHash = (~blockNumber, ~transactionIndex) =>
+  `0x${blockNumber->Int.toString(~radix=16)->String.padStart(32, "0")}${transactionIndex
+    ->Int.toString(~radix=16)
+    ->String.padStart(32, "0")}`
+
+let toRpcObject = (fields: dict<unknown>, ~isBlock) => {
+  let object = Dict.make()
+  fields->Dict.forEachWithKey((value, key) =>
+    switch value->toRpcValue(~key, ~isBlock) {
+    | Some(value) => object->Dict.set(key, value)
+    | None => ()
+    }
+  )
+  object
+}
+
+// A simulated transaction as a JSON-RPC node spells it, at its place in the
+// block. A row is keyed and decoded with its hash, so one left out is made from
+// that place, and a mined transaction succeeded unless the test says it reverted.
+let transactionRow = (fields: dict<unknown>, ~blockNumber, ~transactionIndex) => {
+  let row = fields->toRpcObject(~isBlock=false)
+  row->Dict.set("blockNumber", JSON.String("0x" ++ blockNumber->Int.toString(~radix=16)))
+  row->Dict.set("transactionIndex", JSON.String("0x" ++ transactionIndex->Int.toString(~radix=16)))
+  if !(row->Dict.has("hash")) {
+    row->Dict.set("hash", JSON.String(defaultTransactionHash(~blockNumber, ~transactionIndex)))
+  }
+  if !(row->Dict.has("status")) {
+    row->Dict.set("status", JSON.String("0x1"))
+  }
+  row
+}
+
 let evmBlockHash = hex =>
   "0x" ++ hex->String.slice(~start=2, ~end=hex->String.length)->String.padStart(64, "0")
 
@@ -101,7 +161,6 @@ let makeMockSourceRegistration = (
       contractName,
       name: "MockEvent",
       paramsRawEventSchema: EventConfigBuilder.buildParamsSchema([]),
-      simulateParamsSchema: EventConfigBuilder.buildSimulateParamsSchema([]),
       fieldSelection: Internal.makeFieldSelection(
         ~blockFields=Utils.Set.make(),
         ~transactionFields=Utils.Set.make(),
@@ -899,7 +958,7 @@ let make = (
         page->BufferPage.append(
           BufferPage.fromEvmJs(
             ~transactions=transactions->Array.map(({blockNumber, transactionIndex, fields}) =>
-              fields->SimulateItems.transactionRow(~blockNumber, ~transactionIndex)
+              fields->transactionRow(~blockNumber, ~transactionIndex)
             ),
             ~blocks=[],
           ),

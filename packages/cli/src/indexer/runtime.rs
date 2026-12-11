@@ -27,6 +27,9 @@ use crate::processing::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
 use crate::processing::host::{ChainHistory, Host, HostAnswer, HostRequest, RuntimeActivity};
 use crate::processing::indexer::{Indexer as Running, IndexerParts, RunConfig};
 use crate::sources::data_source::DataSource;
+use crate::sources::simulate::{
+    self, DeclaredContract, DeclaredEvent, SimulateChain, SimulateSource,
+};
 use crate::sources::source::{make_chain_sources, ChainSourcesConfig};
 use crate::storage::types::ResumedChain;
 
@@ -45,6 +48,10 @@ pub struct StartChain {
     pub sources: Option<ChainSourcesConfig>,
     /// The fields the chain's log lines carry.
     pub bound_fields_json: Vec<String>,
+    /// The test indexer's `simulate` items for the chain, as JSON: the
+    /// chain's one source then. A bigint is its decimal string, bytes `0x`
+    /// hex.
+    pub simulate: Option<String>,
 }
 
 /// Where a chain's processing stands, as storage resumed it or, for the test
@@ -636,6 +643,7 @@ fn build_chain(
         on_transaction_registrations,
         sources,
         bound_fields_json,
+        simulate,
     } = chain;
     let chain_config = startup
         .chains
@@ -656,12 +664,27 @@ fn build_chain(
         address_store_contracts(&startup.contract_names, &on_event_registrations)?,
     )?;
     let has_contract_register = !handlers.contract_register_indexes.is_empty();
+    let simulate = simulate.map(|items_json| {
+        (
+            items_json,
+            simulate::registration_names(&handlers.registrations),
+        )
+    });
     let chain_buffer = ChainBuffer::make(
         handlers.into_config(!startup.lowercase_addresses, start_block),
         &address_store,
     )?;
     let mut chain_sources = host_sources;
-    if let Some(sources) = sources {
+    let mut simulate_delivery = None;
+    if let Some((items_json, registrations)) = simulate {
+        let source = SimulateSource::new(
+            &simulate_chain(startup, chain_config, progress, items_json, registrations),
+            &chain_buffer,
+        )
+        .map_err(napi::Error::from_reason)?;
+        simulate_delivery = Some(source.delivery());
+        chain_sources = vec![Arc::new(source) as Arc<dyn DataSource>];
+    } else if let Some(sources) = sources {
         chain_sources.extend(
             make_chain_sources(sources, &chain_buffer, &chain_logger)
                 .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?
@@ -751,8 +774,54 @@ fn build_chain(
             num_events_processed: progress.num_events_processed,
             ready_at: progress.ready_at,
             safe_checkpoint_tracking,
+            simulate_delivery,
         },
     ))
+}
+
+/// What a chain's `simulate` items are read against.
+fn simulate_chain(
+    startup: &StartupConfig,
+    chain_config: &ConfigChain,
+    progress: &ChainProgress,
+    items_json: String,
+    registrations: Vec<simulate::RegistrationName>,
+) -> SimulateChain {
+    SimulateChain {
+        chain_id: chain_config.id.unsigned_abs(),
+        items_json,
+        first_block: u64::try_from(progress.progress_block_number + 1).unwrap_or(0),
+        end_block: progress
+            .end_block
+            .and_then(|end_block| u64::try_from(end_block).ok())
+            .unwrap_or(0),
+        chain_count: startup.chains.len(),
+        contracts: startup
+            .contract_events
+            .iter()
+            .map(|(name, events)| DeclaredContract {
+                name: name.clone(),
+                first_address: chain_config
+                    .contracts
+                    .iter()
+                    .find(|contract| contract.name.eq_ignore_ascii_case(name))
+                    .and_then(|contract| contract.addresses.first().cloned()),
+                events: events
+                    .iter()
+                    .map(|event| DeclaredEvent {
+                        name: event.name.clone(),
+                        account_slots: event
+                            .svm
+                            .iter()
+                            .flat_map(|instruction| &instruction.accounts)
+                            .map(|slot| slot.name.clone())
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        registrations,
+    }
 }
 
 /// The start blocks config.yaml gives the chain's contracts.

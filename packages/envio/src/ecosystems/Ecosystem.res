@@ -43,7 +43,7 @@ type t = {
   onEventBlockFilterSchema: S.t<option<unknown>>,
   /** Materialise the user-facing event handed to handlers and contract
       registration from an item's opaque payload. `event.transaction` is written
-      onto the payload at batch prep (HyperSync) or inline (RPC/simulate). */
+      onto the payload at batch prep (HyperSync) or inline (RPC). */
   toEvent: Internal.eventItem => Internal.event,
   /** Build the per-item child logger for an event item, with
       ecosystem-specific log fields (EVM/Fuel: contract/event/address; SVM:

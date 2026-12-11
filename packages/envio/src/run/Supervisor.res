@@ -403,7 +403,7 @@ let resumedChains = (config: Config.t, ~resumed: array<Runtime.chainProgress>): 
       poweredByHyperSync: switch chain.sourceConfig {
       | EvmSourceConfig({hypersync}) => hypersync->Option.isSome
       | FuelSourceConfig(_) | SvmSourceConfig(_) => true
-      | SimulateSourceConfig(_) | CustomSources(_) => false
+      | CustomSources(_) => false
       },
       firstEventBlockNumber: row->Option.flatMap(row => row.firstEventBlockNumber),
       latestProcessedBlock: progressBlockNumber === -1 ? None : Some(progressBlockNumber),

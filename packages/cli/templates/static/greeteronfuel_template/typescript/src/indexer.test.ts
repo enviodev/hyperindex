@@ -1,12 +1,12 @@
 import { describe, it } from "vitest";
 import { createTestIndexer } from "envio";
-import { TestHelpers } from "envio";
-const { Addresses } = TestHelpers;
+// A Fuel identity is 32 bytes (b256).
+const userAddress =
+  "0x1111111111111111111111111111111111111111111111111111111111111111";
 
 describe("Greeter template tests", () => {
   it("A NewGreeting event creates a User entity", async (t) => {
     const indexer = createTestIndexer();
-    const userAddress = Addresses.defaultAddress;
     const greeting = "Hi there";
 
     await indexer.process({
@@ -41,7 +41,6 @@ describe("Greeter template tests", () => {
 
   it("2 Greetings from the same users results in that user having a greeter count of 2", async (t) => {
     const indexer = createTestIndexer();
-    const userAddress = Addresses.defaultAddress;
     const greeting = "Hi there";
 
     await indexer.process({
@@ -75,9 +74,8 @@ describe("Greeter template tests", () => {
 
   it("2 Greetings from the same users results in the latest greeting being the greeting from the second event", async (t) => {
     const indexer = createTestIndexer();
-    const userAddress = Addresses.defaultAddress;
     const greeting = "Hi there";
-    const greetingAgain = "Oh hello again";
+    const greetingAgain = "Hi again";
 
     await indexer.process({
       chains: {

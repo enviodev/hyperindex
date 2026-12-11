@@ -28,7 +28,6 @@ let networksBySource = (config: Config.t) => {
     | Config.EvmSourceConfig({hypersync: None}) => false
     | Config.FuelSourceConfig(_) => true // Fuel always uses HyperFuel
     | Config.SvmSourceConfig(_) => false
-    | Config.SimulateSourceConfig(_) => false
     | Config.CustomSources(sources) => sources->Array.some(s => s.poweredByHyperSync)
     }
     switch usesHyperSync {

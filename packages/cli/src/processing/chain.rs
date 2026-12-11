@@ -12,6 +12,7 @@ use super::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
 use crate::fetching::chain::ChainFetch;
 use crate::fetching::fetch_state::Notice;
 use crate::logger::{BoundLogger, Level};
+use crate::sources::simulate::SimulateDelivery;
 
 /// Block span over which a batch fully replaces the chain density estimate;
 /// smaller batches blend in proportionally.
@@ -140,12 +141,15 @@ pub(crate) struct ChainStart {
     pub(crate) num_events_processed: f64,
     pub(crate) ready_at: Option<f64>,
     pub(crate) safe_checkpoint_tracking: Option<SafeCheckpointTracking>,
+    /// A test indexer chain's `simulate` items no batch has run yet.
+    pub(crate) simulate_delivery: Option<Arc<SimulateDelivery>>,
 }
 
 pub(crate) struct Chain {
     pub(crate) id: u64,
     pub(crate) fetch: Arc<ChainFetch>,
     state: Mutex<ChainState>,
+    pub(crate) simulate_delivery: Option<Arc<SimulateDelivery>>,
 }
 
 impl Chain {
@@ -169,6 +173,7 @@ impl Chain {
                 progress_latency_ms: None,
             }),
             fetch,
+            simulate_delivery: start.simulate_delivery,
         }
     }
 

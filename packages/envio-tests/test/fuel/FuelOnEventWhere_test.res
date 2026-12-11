@@ -55,7 +55,7 @@ const user = { bits: "0x11111111111111111111111111111111111111111111111111111111
 const greeting = (height: number) => ({
   contract: "Greeter" as const,
   event: "NewGreeting" as const,
-  params: { greeting: { value: "hi" }, user },
+  params: { greeting: { value: "hi there" }, user },
   block: { height },
 });
 
