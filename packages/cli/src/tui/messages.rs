@@ -35,6 +35,10 @@ struct Answer {
 
 impl Asker {
     /// Asks off the drawing thread and hands the display what it learned.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the terminal UI asking a remote API, outside the indexer's loop"
+    )]
     pub(super) fn ask(self, display: mpsc::Sender<Command>) {
         napi::bindgen_prelude::spawn(async move {
             let _ = display.send(Command::Messages(self.messages().await));

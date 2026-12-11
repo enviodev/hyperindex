@@ -133,8 +133,10 @@ pub enum HostRequest {
     /// Flush, then build the indexes the schema promises these chains and
     /// commit their `ready_at`. Answered `Finalized`.
     FinalizeBackfill { request: u32, chain_ids: Vec<i64> },
-    /// Flush and exit, unless a reorg landed meanwhile. Answered `Done`.
-    Exit { request: u32 },
+    /// Write everything processed so far. Answered `Done`.
+    Flush { request: u32 },
+    /// Exit: every chain is processed to its end block and written.
+    Exit,
     /// Stage each chain's metadata for the next write.
     StageChainMeta { chains: Vec<ChainMeta> },
     /// A run holding its realtime transitions has got as far as it can.

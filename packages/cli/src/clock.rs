@@ -3,8 +3,11 @@
 //! A test runs on a [`VirtualClock`]: time only moves when the test advances
 //! it, so no timer can land between two steps of a test however busy the runner
 //! is, and the jitter comes from a seeded generator so a run replays from its
-//! seed. Rust code that sleeps takes a [`Clock`] rather than calling tokio
-//! directly, so the same tests drive it.
+//! seed. Rust code that sleeps or spawns takes a [`Clock`] rather than calling
+//! tokio directly, so the same tests drive it. On virtual time a spawned task
+//! runs on the test's JavaScript thread with the loop's own tasks, one at a
+//! time in the order they woke, so its steps never interleave with JavaScript
+//! or with the loop in an order the OS picks.
 //!
 //! The virtual clock holds one queue for timers armed from both sides of the
 //! addon. ReScript arms a timer by id and keeps the callback, which the test's
@@ -20,13 +23,16 @@ use std::{
     pin::Pin,
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+        Arc, Mutex, MutexGuard, OnceLock, Weak,
     },
-    task::{Context, Poll, Wake, Waker},
+    task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
 
+use napi::Env;
 use napi_derive::napi;
+
+use crate::js_thread::{run_woken, JsThread};
 
 pub(crate) type Sleep = Pin<Box<dyn Future<Output = ()> + Send>>;
 pub(crate) type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -37,8 +43,9 @@ pub(crate) trait Clock: Send + Sync {
     fn sleep(&self, label: &str, millis: u64) -> Sleep;
     /// Uniform in `[0, 1)`.
     fn random(&self) -> f64;
-    /// Runs `task` on the runtime. A virtual clock counts it as busy whenever
-    /// it is runnable, so a test settling between timers waits for it.
+    /// Runs `task`: on the runtime, or on a virtual clock with the loop's own
+    /// tasks. A virtual clock counts it as busy whenever it is runnable, so a
+    /// test settling between timers waits for it.
     fn spawn(&self, task: Task);
     /// Held while work this clock's caller started runs where no task of its
     /// own can show it: a call queued to JavaScript, until JavaScript ran it.
@@ -65,6 +72,10 @@ impl Drop for Busy {
 
 /// On the runtime the caller is already in, else on the addon's, which is
 /// where a call from JavaScript lands.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the one place a clock hands a task to the runtime"
+)]
 fn spawn_on_runtime(task: Task) {
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => drop(handle.spawn(task)),
@@ -264,10 +275,24 @@ pub(crate) struct VirtualClock {
     state: Arc<Mutex<State>>,
     /// Spawned tasks that are runnable, plus [`Busy`] guards held.
     busy: Arc<AtomicUsize>,
+    executor: Executor,
+}
+
+/// Where [`Clock::spawn`] runs a task on virtual time.
+#[derive(Clone)]
+enum Executor {
+    /// The test's JavaScript thread, which polls the loop's own tasks: a
+    /// spawned task runs one at a time with them, in the order they woke,
+    /// never on another thread beside JavaScript. Weak, as the thread holds
+    /// the tasks that hold this clock.
+    JsThread(Weak<JsThread>),
+    /// A Rust unit test, which has no JavaScript thread.
+    #[cfg(test)]
+    Runtime,
 }
 
 impl VirtualClock {
-    pub(crate) fn new(seed: u32) -> Self {
+    fn with_executor(seed: u32, executor: Executor) -> Self {
         VirtualClock {
             state: Arc::new(Mutex::new(State {
                 now: 0.,
@@ -278,7 +303,17 @@ impl VirtualClock {
                 timeline: Vec::new(),
             })),
             busy: Arc::new(AtomicUsize::new(0)),
+            executor,
         }
+    }
+
+    pub(crate) fn on_js_thread(seed: u32, js_thread: &Arc<JsThread>) -> Self {
+        VirtualClock::with_executor(seed, Executor::JsThread(Arc::downgrade(js_thread)))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new(seed: u32) -> Self {
+        VirtualClock::with_executor(seed, Executor::Runtime)
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -426,15 +461,16 @@ impl Clock for VirtualClock {
     }
 
     fn spawn(&self, task: Task) {
-        let state = Arc::new(TrackedState {
-            run: Mutex::new(TrackedRun {
-                scheduled: true,
-                done: false,
-            }),
-            busy: self.busy.clone(),
-        });
-        self.busy.fetch_add(1, Ordering::SeqCst);
-        spawn_on_runtime(Box::pin(Tracked { task, state }));
+        match &self.executor {
+            // Gone only with the thread, which takes the run with it.
+            Executor::JsThread(js_thread) => {
+                if let Some(js_thread) = js_thread.upgrade() {
+                    js_thread.spawn(Arc::new(self.clone()), task);
+                }
+            }
+            #[cfg(test)]
+            Executor::Runtime => tracked::spawn(&self.busy, task),
+        }
     }
 
     fn busy(&self) -> Busy {
@@ -442,90 +478,113 @@ impl Clock for VirtualClock {
     }
 }
 
-/// A task a virtual clock counts as busy from the moment it is woken until the
-/// poll that wake asked for has run.
-struct Tracked {
-    task: Task,
-    state: Arc<TrackedState>,
-}
+/// A Rust unit test's spawned tasks, on the tokio runtime: it has no
+/// JavaScript thread, whose [`JsThread`] counts its own tasks the same way.
+#[cfg(test)]
+mod tracked {
+    use std::sync::PoisonError;
+    use std::task::Wake;
 
-// One lock for both flags: a wake that lands as the task finishes (a timer
-// fired from another thread) must either count before the end or not at all.
-struct TrackedState {
-    run: Mutex<TrackedRun>,
-    busy: Arc<AtomicUsize>,
-}
+    use super::*;
 
-struct TrackedRun {
-    scheduled: bool,
-    done: bool,
-}
-
-impl TrackedState {
-    fn run(&self) -> MutexGuard<'_, TrackedRun> {
-        self.run.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Runs `task` on the runtime, counted on `busy` whenever it is runnable.
+    pub(super) fn spawn(busy: &Arc<AtomicUsize>, task: Task) {
+        let state = Arc::new(TrackedState {
+            run: Mutex::new(TrackedRun {
+                scheduled: true,
+                done: false,
+            }),
+            busy: busy.clone(),
+        });
+        busy.fetch_add(1, Ordering::SeqCst);
+        spawn_on_runtime(Box::pin(Tracked { task, state }));
     }
 
-    fn release(&self) {
-        self.busy.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-struct TrackingWaker {
-    state: Arc<TrackedState>,
-    inner: Waker,
-}
-
-impl Wake for TrackingWaker {
-    fn wake(self: Arc<Self>) {
-        self.wake_by_ref();
+    /// A task a virtual clock counts as busy from the moment it is woken until the
+    /// poll that wake asked for has run.
+    struct Tracked {
+        task: Task,
+        state: Arc<TrackedState>,
     }
 
-    fn wake_by_ref(self: &Arc<Self>) {
-        {
-            // Counted before the executor hears of it, so no poll can run
-            // while the clock reads idle.
-            let mut run = self.state.run();
-            if !run.done && !run.scheduled {
-                run.scheduled = true;
-                self.state.busy.fetch_add(1, Ordering::SeqCst);
-            }
+    // One lock for both flags: a wake that lands as the task finishes (a timer
+    // fired from another thread) must either count before the end or not at all.
+    struct TrackedState {
+        run: Mutex<TrackedRun>,
+        busy: Arc<AtomicUsize>,
+    }
+
+    struct TrackedRun {
+        scheduled: bool,
+        done: bool,
+    }
+
+    impl TrackedState {
+        fn run(&self) -> MutexGuard<'_, TrackedRun> {
+            self.run.lock().unwrap_or_else(PoisonError::into_inner)
         }
-        self.inner.wake_by_ref();
+
+        fn release(&self) {
+            self.busy.fetch_sub(1, Ordering::SeqCst);
+        }
     }
-}
 
-/// Releases the count of the wake a poll answers, even if the task panics.
-struct PollCount<'a>(&'a TrackedState);
-
-impl Drop for PollCount<'_> {
-    fn drop(&mut self) {
-        self.0.release();
+    struct TrackingWaker {
+        state: Arc<TrackedState>,
+        inner: Waker,
     }
-}
 
-impl Future for Tracked {
-    type Output = ();
+    impl Wake for TrackingWaker {
+        fn wake(self: Arc<Self>) {
+            self.wake_by_ref();
+        }
 
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        // Taken before polling, so a wake during the poll counts again.
-        let was_scheduled = std::mem::replace(&mut self.state.run().scheduled, false);
-        let state = self.state.clone();
-        let _count = was_scheduled.then(|| PollCount(&state));
-        let waker = Waker::from(Arc::new(TrackingWaker {
-            state: state.clone(),
-            inner: cx.waker().clone(),
-        }));
-        self.task.as_mut().poll(&mut Context::from_waker(&waker))
+        fn wake_by_ref(self: &Arc<Self>) {
+            {
+                // Counted before the executor hears of it, so no poll can run
+                // while the clock reads idle.
+                let mut run = self.state.run();
+                if !run.done && !run.scheduled {
+                    run.scheduled = true;
+                    self.state.busy.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            self.inner.wake_by_ref();
+        }
     }
-}
 
-impl Drop for Tracked {
-    fn drop(&mut self) {
-        let mut run = self.state.run();
-        run.done = true;
-        if std::mem::replace(&mut run.scheduled, false) {
-            self.state.release();
+    /// Releases the count of the wake a poll answers, even if the task panics.
+    struct PollCount<'a>(&'a TrackedState);
+
+    impl Drop for PollCount<'_> {
+        fn drop(&mut self) {
+            self.0.release();
+        }
+    }
+
+    impl Future for Tracked {
+        type Output = ();
+
+        fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+            // Taken before polling, so a wake during the poll counts again.
+            let was_scheduled = std::mem::replace(&mut self.state.run().scheduled, false);
+            let state = self.state.clone();
+            let _count = was_scheduled.then(|| PollCount(&state));
+            let waker = Waker::from(Arc::new(TrackingWaker {
+                state: state.clone(),
+                inner: cx.waker().clone(),
+            }));
+            self.task.as_mut().poll(&mut Context::from_waker(&waker))
+        }
+    }
+
+    impl Drop for Tracked {
+        fn drop(&mut self) {
+            let mut run = self.state.run();
+            run.done = true;
+            if std::mem::replace(&mut run.scheduled, false) {
+                self.state.release();
+            }
         }
     }
 }
@@ -574,10 +633,10 @@ pub struct VirtualClockHandle {
 #[napi]
 impl VirtualClockHandle {
     #[napi(factory)]
-    pub fn new(seed: u32) -> Self {
-        VirtualClockHandle {
-            clock: VirtualClock::new(seed),
-        }
+    pub fn new(env: Env, seed: u32) -> napi::Result<Self> {
+        Ok(VirtualClockHandle {
+            clock: VirtualClock::on_js_thread(seed, &JsThread::of(env)?),
+        })
     }
 
     #[napi]
@@ -605,9 +664,12 @@ impl VirtualClockHandle {
         self.clock.begin_advance(millis)
     }
 
+    /// A Rust sleep it fires has its task run before this returns.
     #[napi]
-    pub fn fire_next(&self, until: f64) -> Option<FiredTimer> {
-        self.clock.fire_next(until)
+    pub fn fire_next(&self, env: Env, until: f64) -> napi::Result<Option<FiredTimer>> {
+        let fired = self.clock.fire_next(until);
+        run_woken(env)?;
+        Ok(fired)
     }
 
     #[napi]
@@ -652,6 +714,8 @@ impl VirtualClockHandle {
 
 #[cfg(test)]
 mod tests {
+    use std::task::Wake;
+
     use super::*;
 
     fn fire_all(clock: &VirtualClock, millis: f64) -> Vec<String> {

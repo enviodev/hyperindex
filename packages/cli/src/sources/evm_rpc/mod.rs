@@ -1089,6 +1089,10 @@ impl EvmRpcClient {
         .map_err(|error| EnrichError::Rpc(Arc::new(error)))
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "CPU work off the polling thread; its result returns to the awaiting task as a wake"
+    )]
     async fn match_logs(
         raw_logs: Vec<RawLog>,
         evm: Arc<EvmRegistrations>,

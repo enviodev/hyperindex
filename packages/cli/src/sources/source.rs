@@ -470,6 +470,10 @@ impl DataSource for Source {
 
 /// Runs a request on the tokio runtime, whoever polls the answer: the fetch
 /// loop polls on the JavaScript thread, which mustn't decode pages.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "I/O and decoding off the polling thread; the answer returns to the awaiting task as a wake"
+)]
 fn on_runtime<T: Send + 'static>(
     request: impl std::future::Future<Output = Result<T, SourceBug>> + Send + 'static,
 ) -> BoxFuture<'static, Result<T, SourceBug>> {

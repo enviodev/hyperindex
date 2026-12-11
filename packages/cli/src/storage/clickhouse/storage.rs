@@ -192,6 +192,10 @@ impl Storage {
 
     /// Sends every change set of one table, in one insert. Encoding runs off
     /// the async workers: it is pure CPU over every cell of the batch.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "CPU work off the polling thread; its result returns to the awaiting task as a wake"
+    )]
     async fn insert_changes(&self, table: Arc<Table>, changes: Vec<Arc<ChangeSet>>) -> Result<()> {
         let encoding = table.clone();
         let encoded = tokio::task::spawn_blocking(move || {

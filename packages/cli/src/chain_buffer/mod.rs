@@ -519,6 +519,10 @@ impl ChainBuffer {
         self.build_for_test(from_block, to_block).items
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "CPU work off the polling thread; its result returns to the awaiting task as a wake"
+    )]
     async fn build(
         &self,
         range: walk::Range,
