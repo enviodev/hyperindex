@@ -129,7 +129,7 @@ pub(crate) struct RowWidths(Vec<usize>);
 
 /// Where a row of a variable or list column ends, as the `Uint32Array`
 /// JavaScript reads the offsets through.
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "one column of one batch's arena stays far below 4 GiB"
 )]

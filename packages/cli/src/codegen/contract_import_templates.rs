@@ -210,18 +210,9 @@ impl Contract {
         let mut imported_events = Vec::new();
 
         for event in &contract.events {
-            match Event::from_config_event(event, contract, is_fuel) {
-                Ok(Some(ev)) => imported_events.push(ev),
-                Ok(None) => {
-                    // Event was skipped due to unsupported types - warning already logged
-                }
-                Err(e) => {
-                    // Log warning and skip this event instead of failing the whole import
-                    eprintln!(
-                        "Warning: Skipping event '{}' in contract '{}': {}",
-                        event.name, contract.name, e
-                    );
-                }
+            // None is an event skipped for its unsupported types, already warned about.
+            if let Some(event) = Event::from_config_event(event, contract, is_fuel) {
+                imported_events.push(event);
             }
         }
 
@@ -475,7 +466,7 @@ impl Event {
         event: &system_config::Event,
         contract: &system_config::Contract,
         is_fuel: bool,
-    ) -> Result<Option<Self>> {
+    ) -> Option<Self> {
         let empty_params = vec![];
         let params = match &event.kind {
             EventKind::Params(params) => params,
@@ -508,14 +499,14 @@ impl Event {
 
         // If any parameter has unsupported types, skip the entire event
         if has_unsupported_types {
-            return Ok(None);
+            return None;
         }
 
-        Ok(Some(Event {
-            name: event.name.to_string(),
+        Some(Event {
+            name: event.name.clone(),
             entity_id_from_event_code: Event::get_entity_id_code(is_fuel),
             params: converted_params,
-        }))
+        })
     }
 }
 
@@ -541,7 +532,7 @@ impl Param {
     fn from_event_param(flattened_event_param: FlattenedEventParam) -> Result<Self> {
         use crate::config_parsing::abi_compat::AbiType;
 
-        let js_name = flattened_event_param.event_param.name.to_string();
+        let js_name = flattened_event_param.event_param.name.clone();
         let type_ident = abi_to_type_ident(&flattened_event_param.event_param.kind);
         let default_value_typescript = type_ident.get_default_value_typescript();
 
@@ -549,11 +540,11 @@ impl Param {
         // single JSON entity column instead of per-field expansion, so the
         // contract-import path handles every ABI shape uniformly.
         let json_type = match &flattened_event_param.event_param.kind {
-            AbiType::Tuple(_) => Some(type_ident.clone()),
+            AbiType::Tuple(_) => Some(type_ident),
             AbiType::Array(inner) | AbiType::FixedArray(inner, _)
                 if matches!(inner.as_ref(), AbiType::Tuple(_)) =>
             {
-                Some(type_ident.clone())
+                Some(type_ident)
             }
             _ => None,
         };
@@ -685,7 +676,7 @@ impl AutoSchemaHandlerTemplate {
     }
 
     fn render_env(&self) -> String {
-        env_template::render(&self.envio_api_token)
+        env_template::render(self.envio_api_token.as_deref())
     }
 
     fn render_schema_graphql(&self) -> String {

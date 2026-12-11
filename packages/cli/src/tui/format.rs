@@ -1,5 +1,5 @@
 pub(super) fn number(value: f64) -> String {
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "a number on screen, saturating past i64"
     )]
@@ -38,7 +38,7 @@ pub(super) fn compact(value: f64) -> String {
 /// width. Hours stay unbounded rather than rolling over into days, so a
 /// multi-day ETA reads as "50h 03m" instead of silently dropping the days.
 pub(super) fn duration(ms: f64) -> String {
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "a duration on screen, saturating past i64"
     )]

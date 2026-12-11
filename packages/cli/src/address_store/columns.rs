@@ -141,7 +141,7 @@ impl KeyIndex {
         self.slots.len() - 1
     }
 
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "the hash's low bits pick the slot"
     )]

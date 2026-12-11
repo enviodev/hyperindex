@@ -88,7 +88,7 @@ impl FuelAbi {
             None
         }
 
-        fn mk_type_id_name(type_id: &usize) -> String {
+        fn mk_type_id_name(type_id: usize) -> String {
             format!("type{}", type_id)
         }
 
@@ -119,7 +119,7 @@ impl FuelAbi {
                     //like "T", they should not be declared as types in resript
                     return Ok(None);
                 }
-                let name = mk_type_id_name(&abi_type_decl.type_id);
+                let name = mk_type_id_name(abi_type_decl.type_id);
 
                 let get_first_type_param = || match abi_type_decl
                     .type_parameters
@@ -127,9 +127,9 @@ impl FuelAbi {
                     .unwrap_or_default()
                     .as_slice()
                 {
-                    [type_id] => generic_param_name_map.get(type_id).cloned().ok_or(anyhow!(
-                        "type_id '{type_id}' should exist in generic_param_name_map"
-                    )),
+                    [type_id] => generic_param_name_map.get(type_id).cloned().ok_or_else(|| {
+                        anyhow!("type_id '{type_id}' should exist in generic_param_name_map")
+                    }),
                     params => Err(anyhow!(
                         "Expected single type param but got {}",
                         params.len()
@@ -140,7 +140,7 @@ impl FuelAbi {
                     unified_type_application: &UnifiedTypeApplication,
                     generic_param_name_map: &HashMap<usize, String>,
                 ) -> TypeIdent {
-                    let type_ident_name = mk_type_id_name(&unified_type_application.type_id);
+                    let type_ident_name = mk_type_id_name(unified_type_application.type_id);
 
                     match &unified_type_application.type_arguments {
                         //When there are no type arguments it is a named type or a generic param
@@ -163,17 +163,22 @@ impl FuelAbi {
                             let type_params = typ_args
                                 .iter()
                                 .map(|ta| {
-                                    generic_param_name_map.get(&ta.type_id).cloned().map_or(
-                                        //If the type_id is not a defined generic type it is
-                                        //a named type
-                                        unified_type_application_to_type_ident(
-                                            ta,
-                                            generic_param_name_map,
-                                        ),
-                                        //if the type_id is in the generic_param_name_map
-                                        //it is a generic param
-                                        TypeIdent::GenericParam,
-                                    )
+                                    generic_param_name_map
+                                        .get(&ta.type_id)
+                                        .cloned()
+                                        .map_or_else(
+                                            //If the type_id is not a defined generic type it is
+                                            //a named type
+                                            || {
+                                                unified_type_application_to_type_ident(
+                                                    ta,
+                                                    generic_param_name_map,
+                                                )
+                                            },
+                                            //if the type_id is in the generic_param_name_map
+                                            //it is a generic param
+                                            TypeIdent::GenericParam,
+                                        )
                                 })
                                 .collect();
                             TypeIdent::TypeApplication {
@@ -188,10 +193,12 @@ impl FuelAbi {
                     abi_type_decl
                         .components
                         .clone()
-                        .ok_or(anyhow!(
-                            "Expected type_id '{}' components to be 'Some'",
-                            abi_type_decl.type_id
-                        ))?
+                        .ok_or_else(|| {
+                            anyhow!(
+                                "Expected type_id '{}' components to be 'Some'",
+                                abi_type_decl.type_id
+                            )
+                        })?
                         .iter()
                         .map(|comp: &UnifiedTypeApplication| {
                             let name = comp.name.clone();
@@ -268,7 +275,7 @@ impl FuelAbi {
                                 ))?;
                             let element_name_and_type_ident = components
                                 .first()
-                                .ok_or(anyhow!("Missing array element type component"))?;
+                                .ok_or_else(|| anyhow!("Missing array element type component"))?;
                             Array(Box::new(element_name_and_type_ident.1.clone())).get_ok_expr()
                         }
                         type_field => {
@@ -286,10 +293,12 @@ impl FuelAbi {
                             .map(|tp| {
                                 generic_param_name_map
                                     .get(tp)
-                                    .ok_or(anyhow!(
-                                        "param name for type_id {tp} should exist in \
+                                    .ok_or_else(|| {
+                                        anyhow!(
+                                            "param name for type_id {tp} should exist in \
                                          generic_param_name_map"
-                                    ))
+                                        )
+                                    })
                                     .cloned()
                             })
                             .collect::<Result<Vec<_>>>()
@@ -450,14 +459,14 @@ impl FuelAbi {
             .values()
             .find(|&log| log.logged_type.id == type_id)
             .cloned()
-            .ok_or(anyhow!("Failed to find log by type id {type_id}"))
+            .ok_or_else(|| anyhow!("Failed to find log by type id {type_id}"))
     }
 
     pub(crate) fn get_logs(&self) -> Vec<FuelLog> {
         self.logs.values().cloned().collect()
     }
 
-    pub(crate) fn to_type_decl_multi(&self) -> Result<TypeDeclMulti> {
+    pub(crate) fn to_type_decl_multi(&self) -> TypeDeclMulti {
         let type_declerations = self
             .types
             .values()
@@ -465,6 +474,6 @@ impl FuelAbi {
             .map(|t| t.type_decl.clone())
             .collect();
 
-        Ok(TypeDeclMulti::new(type_declerations))
+        TypeDeclMulti::new(type_declerations)
     }
 }

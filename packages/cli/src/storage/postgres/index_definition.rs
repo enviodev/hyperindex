@@ -349,7 +349,7 @@ mod tests {
                 covering.describe(),
                 covering.create_query("test_schema"),
                 plain.name(),
-                including(plain.clone(), &["balance"]).name(),
+                including(plain, &["balance"]).name(),
             ),
             (
                 "Token|btree|owner,created_at DESC|include:balance,tokenId".to_string(),

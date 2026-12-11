@@ -1408,9 +1408,9 @@ async fn a_statement_cut_off_mid_flight_reports_what_ended_it() {
 /// Which of the two wordings comes back depends on whether the driver had read
 /// the server's parting message before the statement went out, which is not
 /// something the caller can arrange.
-fn says_the_connection_went(message: &Option<String>) -> bool {
+fn says_the_connection_went(message: Option<&str>) -> bool {
     matches!(
-        message.as_deref(),
+        message,
         Some("connection closed") | Some("terminating connection due to administrator command")
     )
 }
@@ -1472,8 +1472,8 @@ async fn a_transaction_whose_connection_dies_gives_its_slot_back() {
 
     assert_eq!(
         (
-            says_the_connection_went(&inside),
-            says_the_connection_went(&ending),
+            says_the_connection_went(inside.as_deref()),
+            says_the_connection_went(ending.as_deref()),
             after != pid
         ),
         (true, true, true),
@@ -2004,7 +2004,7 @@ fn a_large_write_holds_a_bounded_share_of_its_rows() {
     ));
     runtime
         .block_on(runtime.spawn({
-            let (storage, write) = (storage.clone(), write.clone());
+            let (storage, write) = (storage, write.clone());
             async move {
                 storage
                     .initialize(

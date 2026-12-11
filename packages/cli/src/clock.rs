@@ -14,6 +14,7 @@
 //! meaningful while the source layer moves from one side to the other.
 
 use std::{
+    fmt::Write as _,
     future::Future,
     hash::{BuildHasher, Hasher},
     pin::Pin,
@@ -80,7 +81,7 @@ pub(crate) struct SystemClock {
 impl SystemClock {
     pub(crate) fn new() -> Self {
         // A fresh hasher key is the standard library's own entropy.
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             reason = "any 32 bits of a random key make a seed"
         )]
@@ -103,8 +104,10 @@ impl Clock for SystemClock {
         process_start().elapsed().as_secs_f64() * 1000.
     }
 
-    // The one place real time is slept on: everything else sleeps on a Clock.
-    #[allow(clippy::disallowed_methods)]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one place real time is slept on: everything else sleeps on a Clock"
+    )]
     fn sleep(&self, _label: &str, millis: u64) -> Sleep {
         // Due from now, but built where it is polled: a timer armed from the
         // JavaScript thread has no tokio runtime to build it on.
@@ -160,7 +163,7 @@ impl ClockHandle {
 /// indexer pointed at one provider loses its stream in the same instant, and
 /// putting them all back on one schedule is how a blip becomes a stampede.
 pub(crate) fn jitter(clock: &dyn Clock, delay: u64) -> u64 {
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "random() is in [0, 1), so the product lies in [0, delay / 2)"
@@ -205,7 +208,7 @@ struct State {
     timeline: Vec<String>,
 }
 
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "a time in a message, shown in whole milliseconds"
 )]
@@ -351,28 +354,30 @@ impl VirtualClock {
         let pending = if pending.is_empty() {
             " none".to_string()
         } else {
-            pending
-                .iter()
-                .map(|timer| {
-                    format!(
-                        "\n    {} due t={} (in {}), armed t={}",
-                        timer.label,
-                        format_ms(timer.due),
-                        format_ms(timer.due - state.now),
-                        format_ms(timer.armed_at)
-                    )
-                })
-                .collect()
+            pending.iter().fold(String::new(), |mut out, timer| {
+                let _ = write!(
+                    out,
+                    "\n    {} due t={} (in {}), armed t={}",
+                    timer.label,
+                    format_ms(timer.due),
+                    format_ms(timer.due - state.now),
+                    format_ms(timer.armed_at)
+                );
+                out
+            })
         };
         let skipped = state.timeline.len().saturating_sub(TIMELINE_TAIL);
-        let timeline: String = state.timeline[skipped..]
+        let timeline = state.timeline[skipped..]
             .iter()
-            .map(|line| format!("\n    {line}"))
-            .collect();
+            .fold(String::new(), |mut out, line| {
+                out.push_str("\n    ");
+                out.push_str(line);
+                out
+            });
         let hint = match state.next_due(f64::INFINITY) {
             Some(position) => {
                 let timer = &state.timers[position];
-                #[allow(
+                #[expect(
                     clippy::cast_possible_truncation,
                     reason = "a time in a message, shown in whole milliseconds"
                 )]

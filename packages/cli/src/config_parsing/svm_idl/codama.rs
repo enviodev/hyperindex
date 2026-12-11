@@ -365,7 +365,7 @@ fn reject_misplaced_named_parts(
             bail!(
                 "the discriminator reads argument '{field}' at byte {offset}, where the arguments \
                  put {}",
-                found.map_or("nothing".to_string(), |name| format!("'{name}'"))
+                found.map_or_else(|| "nothing".to_string(), |name| format!("'{name}'"))
             );
         }
     }

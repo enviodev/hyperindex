@@ -276,7 +276,7 @@ fn json_integer(number: &serde_json::Number, ch_type: &ChType) -> Result<i128> {
 }
 
 /// A whole float as the integer an integer column takes.
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "one past i128 saturates, and `put_int` refuses it with every other value past \
               the column's bounds"
@@ -1024,8 +1024,8 @@ mod tests {
                 [[0xFEu8].as_slice(), &[0xFF; 31]].concat().as_slice(),
                 vec![
                     Cell::Str(Cow::Borrowed("-2")),
-                    Cell::Str(Cow::Owned(widest.clone())),
-                    Cell::Str(Cow::Owned(lowest.clone())),
+                    Cell::Str(Cow::Owned(widest)),
+                    Cell::Str(Cow::Owned(lowest)),
                 ]
             )
         );

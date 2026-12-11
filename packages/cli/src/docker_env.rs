@@ -1,4 +1,4 @@
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "real time outside the source layer: waiting on local Docker services"
 )]
@@ -1373,6 +1373,10 @@ pub(crate) async fn down() -> anyhow::Result<()> {
         // latter would be hostile (breaking a parallel dev session, etc.);
         // leaving it attached drops us into the warning path below.
         if let Some(containers) = inspect.containers {
+            #[expect(
+                clippy::iter_over_hash_type,
+                reason = "each container is checked on its own; the order shows nowhere"
+            )]
             for container_id in containers.keys() {
                 let is_envio_owned = get_container_config_hash(docker, container_id)
                     .await
