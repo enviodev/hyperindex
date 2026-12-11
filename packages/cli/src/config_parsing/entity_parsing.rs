@@ -8,7 +8,7 @@ use crate::{
     constants::project_paths::DEFAULT_SCHEMA_PATH,
     project_paths::{path_utils, ParsedProjectPaths},
     type_schema::TypeIdent,
-    utils::{text::Capitalize, unique_hashmap},
+    utils::{text::Capitalize, unique_map},
 };
 use alloy_dyn_abi::DynSolType;
 use anyhow::{anyhow, Context};
@@ -20,7 +20,7 @@ use graphql_parser::Pos;
 use serde::{Deserialize, Serialize, Serializer};
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashSet},
     fmt::{self},
     path::PathBuf,
 };
@@ -30,8 +30,8 @@ use super::human_config::BytesType;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Schema {
-    pub entities: HashMap<String, Entity>,
-    pub enums: HashMap<String, GraphQLEnum>,
+    pub entities: BTreeMap<String, Entity>,
+    pub enums: BTreeMap<String, GraphQLEnum>,
     pub bytes_type: BytesType,
 }
 
@@ -43,18 +43,14 @@ enum TypeDef<'a> {
 impl Schema {
     pub(crate) fn empty() -> Self {
         Schema {
-            entities: HashMap::new(),
-            enums: HashMap::new(),
+            entities: BTreeMap::new(),
+            enums: BTreeMap::new(),
             bytes_type: BytesType::Hex,
         }
     }
 
-    /// Entities in name order, so a validation error doesn't depend on which
-    /// one the hash map happened to yield first.
     pub(crate) fn entities_by_name(&self) -> Vec<&Entity> {
-        let mut entities: Vec<&Entity> = self.entities.values().collect();
-        entities.sort_by(|a, b| a.name.cmp(&b.name));
-        entities
+        self.entities.values().collect()
     }
 
     pub(crate) fn new(
@@ -62,11 +58,11 @@ impl Schema {
         enums: Vec<GraphQLEnum>,
         bytes_type: BytesType,
     ) -> anyhow::Result<Self> {
-        let entities = unique_hashmap::from_vec_no_duplicates(
+        let entities = unique_map::from_vec_no_duplicates(
             entities.into_iter().map(|e| (e.name.clone(), e)).collect(),
         )
         .context("Found entities with duplicate names")?;
-        let enums = unique_hashmap::from_vec_no_duplicates(
+        let enums = unique_map::from_vec_no_duplicates(
             enums.into_iter().map(|e| (e.name.clone(), e)).collect(),
         )
         .context("Found enums with duplicate names")?;
@@ -240,11 +236,7 @@ impl Schema {
     // letter's case (e.g. `user` and `User`) would map to the same accessor
     // and silently shadow each other at runtime.
     fn check_capitalized_entity_name_collisions(self) -> anyhow::Result<Self> {
-        let mut by_capitalized: HashMap<String, Vec<String>> = HashMap::new();
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "only groups names; the names and the collisions are sorted below"
-        )]
+        let mut by_capitalized: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for name in self.entities.keys() {
             by_capitalized
                 .entry(name.capitalize())
@@ -252,19 +244,15 @@ impl Schema {
                 .push(name.clone());
         }
 
-        let mut collisions = by_capitalized
+        let collisions = by_capitalized
             .into_iter()
             .filter(|(_, names)| names.len() > 1)
-            .map(|(capitalized, mut names)| {
-                names.sort();
-                format!("{} (from {})", capitalized, names.join(", "))
-            })
+            .map(|(capitalized, names)| format!("{} (from {})", capitalized, names.join(", ")))
             .collect::<Vec<_>>();
 
         if collisions.is_empty() {
             Ok(self)
         } else {
-            collisions.sort();
             Err(anyhow!(
                 "Schema contains entities whose names collide when capitalized. Each entity is \
                  exposed on the handler context under its capitalized name, so these must be \

@@ -513,6 +513,10 @@ fn build_page(
     }
     page.add_transactions(rows.finish());
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "collected into a set, the same in any order"
+    )]
     let mut referenced_slots: HashSet<u64> = referenced_transactions
         .iter()
         .map(|(slot, _)| *slot)
