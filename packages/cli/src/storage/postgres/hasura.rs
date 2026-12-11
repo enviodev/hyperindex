@@ -154,6 +154,10 @@ impl Hasura {
         self.logger.log(Level::TRACE, msg, &params);
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "retries against Hasura wait in real time, outside any indexer clock"
+    )]
     async fn send_with_retries(&self, operation: &Value) -> Result<Answer, String> {
         let mut delays = RETRY_DELAYS.iter();
         loop {

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -359,13 +359,13 @@ pub(crate) struct BuiltSelection {
 pub(crate) struct SelectionBuilder {
     instructions: Vec<Arc<Instruction>>,
     /// Registration index → (position in `instructions`, registration).
-    registrations: HashMap<i64, (usize, Arc<Registration>)>,
+    registrations: BTreeMap<i64, (usize, Arc<Registration>)>,
 }
 
 impl SelectionBuilder {
     pub(crate) fn from_programs(programs: &[SvmProgramInput], store: &StoreInner) -> Result<Self> {
         let mut instructions = Vec::new();
-        let mut registrations = HashMap::new();
+        let mut registrations = BTreeMap::new();
         for program in programs {
             let contract_idx = store.contract_idx(&program.name).with_context(|| {
                 format!(
@@ -441,9 +441,7 @@ impl SelectionBuilder {
 
     /// Every registration's index, ascending.
     pub(crate) fn registration_indexes(&self) -> Vec<i64> {
-        let mut indexes: Vec<i64> = self.registrations.keys().copied().collect();
-        indexes.sort_unstable();
-        indexes
+        self.registrations.keys().copied().collect()
     }
 
     pub(crate) fn build(&self, registration_indexes: &[i64]) -> Result<BuiltSelection> {
