@@ -65,7 +65,7 @@ indexer.onEvent({ contract: "Gravatar", event: "NewGravatar" }, async ({ event, 
   });
 });
 
-// https://github.com/enviodev/hyperindex/issues/538 — a struct param has to
+// https://github.com/enviodev/hyperindex/issues/538: a struct param has to
 // reach the handler as a named record. Delivered as a positional tuple, the
 // property reads below would be undefined.
 indexer.onEvent({ contract: "Gravatar", event: "TestEvent" }, async ({ event, context }) => {

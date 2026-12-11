@@ -1,7 +1,7 @@
 //! The test double that stands in for a chain's data source.
 //!
 //! It is the ledger of everything the indexer has asked a source and the test
-//! has not answered yet — height calls, item queries, block-hash lookups — and
+//! has not answered yet (height calls, item queries, block-hash lookups), and
 //! it decides what a test's expectations match and what is wrong with them. It
 //! answers nothing itself. Every call is recorded under an id, and every answer
 //! a test gives comes back as the ids to settle, so whoever holds the pending
@@ -230,6 +230,10 @@ fn describe_expected(entry: &MockExpectedQuery) -> String {
 }
 
 /// The `toBlock` an entry pins, if any: `Some(None)` for an unbounded query.
+#[expect(
+    clippy::option_option,
+    reason = "the outer None pins nothing, the inner one an unbounded query"
+)]
 fn expected_to_block(entry: &MockExpectedQuery) -> Option<Option<i64>> {
     if entry.to_block_unbounded == Some(true) {
         Some(None)
@@ -362,7 +366,7 @@ impl Ledger {
         }
     }
 
-    // Answers every call in flight, or — with none in flight — the next one to
+    // Answers every call in flight, or (with none in flight) the next one to
     // arrive. A chain has one head, so there is nothing to choose between.
     fn resolve_height(&mut self, height: i64, site: String) -> Vec<u32> {
         let indices = self.pending_height_indices();
@@ -713,7 +717,7 @@ impl Ledger {
             }
             let latest = reply
                 .latest_fetched_block_number
-                .unwrap_or(query.to_block.unwrap_or(query.from_block));
+                .unwrap_or_else(|| query.to_block.unwrap_or(query.from_block));
             if let Some(block) = reply
                 .item_block_numbers
                 .iter()
@@ -830,8 +834,11 @@ impl Ledger {
         } else {
             self.pending_queries
                 .iter()
-                .map(|query| format!("\n    {}", describe_query(query, &QUERY_FIELDS, None)))
-                .collect()
+                .fold(String::new(), |mut out, query| {
+                    out.push_str("\n    ");
+                    out.push_str(&describe_query(query, &QUERY_FIELDS, None));
+                    out
+                })
         };
         let lookups = if self.pending_lookups.is_empty() {
             "none".to_string()

@@ -2,7 +2,7 @@
 //!
 //! One table per SVM payload surface. A handler name is the public API;
 //! `columns` are the extra HyperSync fields it needs. Join keys are injected
-//! when the table is opted in (any selected name), not listed per field —
+//! when the table is opted in (any selected name), not listed per field,
 //! except the transaction table, which stays empty when the only selected
 //! names are store keys (`transactionIndex`) or the companion-table bit
 //! (`accountActivities`).
@@ -159,7 +159,7 @@ pub(crate) const LOG: &[HandlerField] = &[
 /// Instruction handler fields do not add HyperSync columns of their own.
 /// Matching uses [`INSTRUCTION_REQUIRED`]; `accounts` / `accountArguments`
 /// add `account_arguments` when selected. `programId` / `data` / `path` /
-/// `isInner` are payload-only — already covered by the required query set.
+/// `isInner` are payload-only, already covered by the required query set.
 pub(crate) const INSTRUCTION: &[HandlerField] = &[
     HandlerField {
         js_name: "args",
@@ -200,7 +200,7 @@ pub(crate) const LOG_KEYS: &[&str] = &["slot", "transaction_index", "instruction
 /// then decides which of `programId` / `data` / `path` / `isInner` land on
 /// the payload. HyperSync column is `instruction_address`; handler field is `path`.
 ///
-/// `d1`–`d8` and `a0`–`a9` are not listed — prefixes are derived from `data`,
+/// `d1`–`d8` and `a0`–`a9` are not listed: prefixes are derived from `data`,
 /// and account filters ride the query selection, not the response columns.
 pub(crate) const INSTRUCTION_REQUIRED: &[&str] = &[
     "slot",
@@ -251,7 +251,7 @@ pub(crate) fn transaction_query_columns(selected: &[String]) -> Result<Vec<&'sta
 }
 
 /// Account-activity columns including join keys. Empty iff no activity field
-/// was selected — including `address`, which is the companion-table key.
+/// was selected, including `address`, which is the companion-table key.
 pub(crate) fn account_activity_query_columns(selected: &[String]) -> Result<Vec<&'static str>> {
     if selected.is_empty() {
         Ok(Vec::new())
@@ -339,7 +339,7 @@ mod tests {
         let rest = &src[start + marker.len()..];
         let end = rest.find("export type").unwrap_or(rest.len());
         let mut names = Vec::new();
-        let mut chars = rest[..end].chars().peekable();
+        let mut chars = rest[..end].chars();
         while let Some(c) = chars.next() {
             if c == '"' {
                 let mut name = String::new();
@@ -438,7 +438,7 @@ mod tests {
             .find(end_marker)
             .unwrap_or_else(|| panic!("{end_marker}"));
         let mut names = Vec::new();
-        let mut chars = rest[..end].chars().peekable();
+        let mut chars = rest[..end].chars();
         while let Some(c) = chars.next() {
             if c == '"' {
                 let mut name = String::new();

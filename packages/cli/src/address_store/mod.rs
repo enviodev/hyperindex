@@ -20,11 +20,11 @@ use columns::{Entries, Id, KeyIndex};
 /// EVM and Fuel addresses are hex-decoded (20 and 32 bytes), so a checksummed
 /// spelling and a lowercase one are the same key. SVM pubkeys keep their base58
 /// bytes: that encoding is already canonical and case-sensitive, so decoding
-/// would buy nothing and would cost a decode per routed instruction — where the
+/// would buy nothing and would cost a decode per routed instruction, where the
 /// raw `programId` string is what the source hands us.
 type Key = Box<[u8]>;
 
-/// The fixed key width of an ecosystem, or `None` for SVM — whose base58 keys
+/// The fixed key width of an ecosystem, or `None` for SVM, whose base58 keys
 /// are the address text itself and vary in length.
 fn key_width(ecosystem: Ecosystem) -> Option<usize> {
     match ecosystem {
@@ -47,7 +47,7 @@ pub(crate) fn address_key(ecosystem: Ecosystem, address: &str) -> Option<Key> {
 
 /// Render a key back to its canonical string: lowercase hex for the hex
 /// ecosystems, the base58 text itself for SVM. Everything the store hands back
-/// is spelled this way — a query's address filter, a log line, a rejected row —
+/// is spelled this way (a query's address filter, a log line, a rejected row)
 /// except at the one user-facing boundary below.
 fn address_string(ecosystem: Ecosystem, key: &[u8]) -> String {
     match ecosystem {
@@ -57,7 +57,7 @@ fn address_string(ecosystem: Ecosystem, key: &[u8]) -> String {
 }
 
 /// Render a key the way the indexer shows addresses to the user, following the
-/// chain's `lowercaseAddresses` setting — the spelling `chain.<Contract>.addresses`
+/// chain's `lowercaseAddresses` setting: the spelling `chain.<Contract>.addresses`
 /// answers with, and the one every address the sources hand back is encoded in.
 /// The caller supplies the setting, because the store holds keys, not spellings.
 pub(crate) fn shown_address_string(
@@ -75,7 +75,7 @@ pub(crate) fn shown_address_string(
 }
 
 /// A user-supplied EVM address: `0x` and 40 hex digits. Any digit casing is
-/// accepted — a checksum is recomputed, never verified — but unlike
+/// accepted (a checksum is recomputed, never verified), but unlike
 /// `hex::decode_fixed` an uppercase `0X` prefix is not.
 pub(crate) fn parse_evm_address(address: &str) -> Option<[u8; 20]> {
     let digits = address.strip_prefix("0x")?;
@@ -126,8 +126,8 @@ pub(crate) fn encode_addresses(
 
 /// Walks a packed address column, yielding one key slice per row. Every column
 /// carries its keys' lengths, so this is also where a column that doesn't hold
-/// what it claims — a key of the wrong width for the ecosystem, or bytes the
-/// lengths don't account for — is rejected rather than decoded into keys that
+/// what it claims (a key of the wrong width for the ecosystem, or bytes the
+/// lengths don't account for) is rejected rather than decoded into keys that
 /// can never match a log address.
 fn key_slices<'a>(
     ecosystem: Ecosystem,
@@ -183,7 +183,7 @@ pub(crate) fn render_addresses(
         .collect())
 }
 
-/// The config's contract names in canonical order — their position is the id
+/// The config's contract names in canonical order: their position is the id
 /// `envio_contracts` stores and every address row references. Byte order, so
 /// the ids never depend on the order contracts happen to be declared in.
 #[cfg_attr(test, allow(dead_code))]
@@ -194,7 +194,7 @@ pub(crate) fn canonical_contract_names(mut names: Vec<String>) -> Vec<String> {
     names
 }
 
-/// `max(max(registrationBlock, 0), contractStartBlock)` — a config address
+/// `max(max(registrationBlock, 0), contractStartBlock)`: a config address
 /// (registration block -1) starts at its contract's start block, a dynamic one
 /// no earlier than the block that registered it.
 fn derive_effective_start_block(registration_block: i64, contract_start_block: i64) -> i64 {
@@ -362,7 +362,7 @@ impl StoreInner {
         None
     }
 
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "`with_ecosystem` holds at most u16::MAX contracts, and every caller checks the \
                   block with `check_registration_block` first"
@@ -468,7 +468,7 @@ pub struct AddressStore {
 
 #[napi]
 impl AddressStore {
-    /// `contracts` are every contract the config declares — registering an
+    /// `contracts` are every contract the config declares; registering an
     /// address for a name that isn't among them is a caller bug, not a
     /// user-facing rejection.
     #[napi(factory)]
@@ -537,7 +537,7 @@ impl AddressStore {
     }
 
     /// An ordered snapshot of one contract's addresses. Empty selections are
-    /// legal — a wildcard partition carries an empty set rather than none.
+    /// legal: a wildcard partition carries an empty set rather than none.
     #[napi]
     pub fn make_set(&self, contract_name: String, options: Option<MakeSetOptions>) -> AddressSet {
         let options = options.unwrap_or_default();
@@ -562,14 +562,14 @@ impl AddressStore {
         AddressSet::new(self.inner.clone(), ids)
     }
 
-    /// A set holding nothing — what an address-free (wildcard) partition
+    /// A set holding nothing: what an address-free (wildcard) partition
     /// carries, so every partition is queried through the same handle.
     pub(crate) fn empty_set(&self) -> AddressSet {
         AddressSet::new(self.inner.clone(), Vec::new())
     }
 
     /// Live registration counts for the contracts this chain has something to
-    /// say about — one it fetches by address, or one it holds addresses for.
+    /// say about: one it fetches by address, or one it holds addresses for.
     /// Every store holds every contract of every chain, so reporting all of
     /// them would give each chain a series per contract it never sees. Each
     /// is a contract name and its count.
@@ -600,7 +600,7 @@ impl AddressStore {
             as f64
     }
 
-    /// Every live registration across every contract — the count the chain
+    /// Every live registration across every contract: the count the chain
     /// reports as `numAddresses`. An address registered for two contracts
     /// counts twice, once per registration.
     pub(crate) fn size(&self) -> i64 {
@@ -612,7 +612,7 @@ impl AddressStore {
     }
 
     /// Whether an address is registered for a contract and already started at
-    /// `block_number` — the chain-wide gate, exposed for the simulate source,
+    /// `block_number`. It is the chain-wide gate, exposed for the simulate source,
     /// which has no real query boundary to gate at.
     #[napi]
     pub fn is_indexed_at(&self, address: String, contract_name: String, block_number: i64) -> bool {
@@ -678,7 +678,7 @@ impl AddressStore {
     }
 
     /// Every address registered under one contract, in set order, spelled the
-    /// way the chain shows addresses — what `chain.<Contract>.addresses` answers
+    /// way the chain shows addresses: what `chain.<Contract>.addresses` answers
     /// with.
     #[napi]
     pub fn contract_addresses(&self, contract_name: String, should_checksum: bool) -> Vec<String> {
@@ -746,8 +746,8 @@ impl AddressStore {
 
     /// Registers rows the database already holds, columnar: one packed buffer of
     /// address keys with their `lengths`, plus the parallel contract ids and
-    /// registration blocks. The only way in for a stored address — config ones
-    /// and the dynamic ones a resume restores — and nothing it adds is marked
+    /// registration blocks. The only way in for a stored address (config ones
+    /// and the dynamic ones a resume restores), and nothing it adds is marked
     /// pending, so nothing is ever written back. Only the (defensive)
     /// rejections come back rendered.
     pub(crate) fn seed_columns(
@@ -886,7 +886,7 @@ impl RenderedSet {
 
 /// A snapshot: the ids are fixed at construction, so a tombstoned entry stays
 /// in sets built before it died. Only `filter_by_registration_block` prunes
-/// those — everything else reports them, on purpose. Pruning here instead would
+/// those; everything else reports them, on purpose. Pruning here instead would
 /// shift the offsets `start_block_groups` hands to `slice` mid-flight.
 ///
 /// A rollback rebuilds the fetch state's partitions from filtered sets straight
@@ -1009,7 +1009,7 @@ impl AddressSet {
     /// ids collapse, so merging overlapping partitions can't double-count.
     pub(crate) fn merge(&self, other: &AddressSet) -> AddressSet {
         // Not a debug assert: ids are store-scoped, so a foreign id silently
-        // indexes into the wrong entry — or out of bounds — and the query
+        // indexes into the wrong entry (or out of bounds), and the query
         // built from the result fetches addresses nobody registered.
         assert!(
             Arc::ptr_eq(&self.store, &other.store),

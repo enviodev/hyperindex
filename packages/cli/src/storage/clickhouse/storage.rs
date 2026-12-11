@@ -5,7 +5,7 @@
 //! over them. A read only sees rows at or below its chain's frontier, and a
 //! resume trims away whatever a batch Postgres never committed left above it.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "real time outside the source layer: retries against the ClickHouse server"
 )]
@@ -42,7 +42,7 @@ pub(crate) struct Settings {
 /// How far a resume or an initialize moves the chains' version past the
 /// highest it read, or past the clock in microseconds when that is higher. A
 /// process that died mid-commit can still have its chains insert land after
-/// the next one started — with a version a little above what that one read —
+/// the next one started (with a version a little above what that one read),
 /// and the rows with the higher version are the ones that stand. Starting from
 /// the clock keeps versions behind it, so an initialize over tables a reset
 /// dropped, with nothing to read, still starts past every earlier run.
@@ -493,14 +493,14 @@ impl Storage {
     }
 
     /// Emptied rather than dropped, so a database the operator provisioned
-    /// keeps its engine and grants — except where emptying is not an option.
+    /// keeps its engine and grants, except where emptying is not an option.
     async fn reset_database(&self) -> Result<()> {
         let database = quoted(self.database());
         let statement = if self.settings.has_replicated_engine() {
             // TRUNCATE DATABASE is unsupported on Replicated databases, so a
             // reset has to DROP and recreate instead. ON CLUSTER removes the
-            // database from every node — the engine's own log can't replicate
-            // the drop of the database it lives in — and SYNC waits for the drop
+            // database from every node (the engine's own log can't replicate
+            // the drop of the database it lives in), and SYNC waits for the drop
             // to finish before anything is created again.
             format!("DROP DATABASE IF EXISTS {database} ON CLUSTER '{{cluster}}' SYNC")
         } else {
@@ -546,7 +546,7 @@ impl Storage {
             frontier: match sequence {
                 // Under one shared counter every chain counts from the same
                 // run of it, so the highest committed id is where all of them
-                // trim — a lower one would remove another chain's rows.
+                // trim: a lower one would remove another chain's rows.
                 Sequence::SharedAcrossChains => {
                     let highest = frontier.values().copied().max().unwrap_or(0);
                     frontier
@@ -1072,7 +1072,7 @@ mod tests {
 
     /// A per-chain entity stages each chain's rows apart, and every insert is
     /// a part the server has to merge: one table's rows go in one insert. Each
-    /// row is its id, its checkpoint and its change — 11 bytes for these.
+    /// row is its id, its checkpoint and its change: 11 bytes for these.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_write_sends_each_table_one_insert() {
         let server = accepting().await;

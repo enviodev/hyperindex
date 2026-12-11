@@ -91,7 +91,7 @@ impl Diff {
         for network in HypersyncChain::iter() {
             let network_id = network as u64;
             if !api_chain_ids.contains(&network_id) && !UNLISTED_BUT_SERVED.contains(&network_id) {
-                extra_chains.push(format_extra_chain(&network));
+                extra_chains.push(format_extra_chain(network));
             }
         }
 
@@ -132,8 +132,8 @@ impl Diff {
     }
 }
 
-fn format_extra_chain(chain: &HypersyncChain) -> String {
-    format!("{} (ID: {})", chain.get_plain_name(), *chain as u64)
+fn format_extra_chain(chain: HypersyncChain) -> String {
+    format!("{} (ID: {})", chain.get_plain_name(), chain as u64)
 }
 
 pub(crate) async fn run() -> Result<()> {

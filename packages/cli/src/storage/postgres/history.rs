@@ -175,8 +175,8 @@ impl History {
     ///
     /// Every data column is NULL because a delete says what the row stopped
     /// being, not what it was. The exception is the chain column of a per-chain
-    /// entity, which is part of the history key — a row keyed on a NULL chain
-    /// would not be the row that was deleted — and which is bound as `$3` when
+    /// entity, which is part of the history key (a row keyed on a NULL chain
+    /// would not be the row that was deleted), and which is bound as `$3` when
     /// the write names a chain.
     pub(crate) fn insert_delete_rows(&self, pg_schema: &str, with_chain: bool) -> String {
         let chain_id_column = self.chain_id_column.as_deref().filter(|_| with_chain);
@@ -255,7 +255,7 @@ impl History {
     }
 
     /// Keeps only what a rollback could still reach: per key, the newest row at
-    /// or before the safe checkpoint (the anchor) and everything after it — and
+    /// or before the safe checkpoint (the anchor) and everything after it, and
     /// not even the anchor when nothing came after it, since the entity table
     /// then already holds that state.
     ///
@@ -424,7 +424,7 @@ mod tests {
         );
     }
 
-    /// The chain is part of the history key, so it is bound rather than nulled —
+    /// The chain is part of the history key, so it is bound rather than nulled:
     /// a row keyed on a NULL chain is not the row that was deleted.
     #[test]
     fn a_per_chain_delete_row_keeps_its_chain() {

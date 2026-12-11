@@ -31,7 +31,7 @@ describe("EntityFilter.toOperationKey", () => {
         f(dict{"a": dict{"_in": [v]->toUnknown}}),
         f(dict{"a": dict{"_gt": v}, "b": dict{"_lt": v}}),
         // Operators on one field stay under that field, rather than repeating
-        // the key — the printed form is what the user sees in an error log.
+        // the key: the printed form is what the user sees in an error log.
         f(dict{"a": dict{"_gt": v, "_lt": v}}),
         f(dict{"a": dict{"_gt": v, "_eq": v}}),
       ]->Array.map(filter => filter->EntityFilter.toOperationKey(~entityName="User")),
@@ -87,7 +87,7 @@ describe("EntityFilter.parseOrThrow", () => {
       accepts(%raw(`{owner_id: {_eq: 1}}`)),
       // Primary key fields are allowed without an explicit index
       accepts(%raw(`{id: {_eq: 1}}`)),
-      // Any non-derived field is allowed — the index is created on demand
+      // Any non-derived field is allowed: the index is created on demand
       accepts(%raw(`{name: {_eq: 1}}`)),
     ]).toEqual(["ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok"])
   })
@@ -501,7 +501,7 @@ describe("EntityFilter.toString", () => {
         dict{"tag": dict{"_eq": u(Uint8Array.fromArray([0xab]))}},
         dict{"tags": dict{"_eq": u(["x", "y"])}},
         // An array keys by its elements' own keys, so a Date[] keys by epoch
-        // millis just as a Date does — no second rule for what is in an array.
+        // millis just as a Date does, no second rule for what is in an array.
         dict{"ats": dict{"_eq": u([Date.fromTime(1500.), Date.fromTime(20.)])}},
         dict{"num": dict{"_gt": u(5)}},
         dict{"num": dict{"_in": u([1, 2])}},

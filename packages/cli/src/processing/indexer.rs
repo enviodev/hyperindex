@@ -303,7 +303,7 @@ impl Indexer {
             .any(|chain| chain.fetch.is_registering_contracts());
         let should_finalize_indexes = self.should_finalize_indexes();
         let run = self.run();
-        #[allow(clippy::cast_precision_loss, reason = "a batch count, far below 2^53")]
+        #[expect(clippy::cast_precision_loss, reason = "a batch count, far below 2^53")]
         RuntimeActivity {
             is_processing: run.is_processing,
             is_registering_contracts,
@@ -797,13 +797,10 @@ impl Indexer {
     fn is_ready_to_enter_reorg_threshold(&self, batch: &Batch) -> bool {
         !self.run().hold_realtime
             && self.chains.iter().all(|chain| {
-                chain.is_ready_to_enter_reorg_threshold(
-                    batch
-                        .progressed(chain.id)
-                        .map_or(chain.processing_block_number(), |after| {
-                            after.progress_block_number
-                        }),
-                )
+                chain.is_ready_to_enter_reorg_threshold(batch.progressed(chain.id).map_or_else(
+                    || chain.processing_block_number(),
+                    |after| after.progress_block_number,
+                ))
             })
     }
 

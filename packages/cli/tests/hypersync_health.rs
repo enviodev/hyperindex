@@ -1,7 +1,7 @@
 //! HyperSync endpoint health checks that require network access.
 //! Run with: cargo test --features hypersync_health --test hypersync_health
 #![cfg(feature = "hypersync_health")]
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test against live endpoints, backing off on the real clock"
 )]

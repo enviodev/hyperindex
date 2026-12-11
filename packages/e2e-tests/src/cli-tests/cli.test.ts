@@ -2,7 +2,7 @@
  * CLI Subprocess Tests
  *
  * Drives the real envio binary against fixture projects that have no codegen
- * output — every command here parses the project files directly.
+ * output: every command here parses the project files directly.
  */
 
 import { describe, it, expect } from "vitest";

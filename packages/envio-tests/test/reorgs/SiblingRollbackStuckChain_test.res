@@ -3,7 +3,7 @@ open Vitest
 // A chain at head with a partition query in flight while a reorg on a sibling
 // chain triggers a rollback: the epoch bump drops the in-flight response and
 // prepareReorg/rollback rebuild the chain's partitions. Afterwards the chain
-// must keep fetching — the incident on chain 42161 froze here: waits kept
+// must keep fetching. The incident on chain 42161 froze here: waits kept
 // resolving block after block while getNextQuery never produced a query again.
 let configYaml = (~name, ~extra="") =>
   `
@@ -171,7 +171,7 @@ describe("Sibling-chain rollback with an in-flight query", () => {
 
     // New block on the victim chain. The first partition queries it; its
     // response lands, which schedules the tick that sends the second
-    // partition's query — that one stays in flight through the rollback,
+    // partition's query; that one stays in flight through the rollback,
     // like partition 7 in the incident.
     // The chain re-polls at its own cadence through the rollback, so give it a
     // standing answer rather than one answer per poll.
@@ -202,7 +202,7 @@ describe("Sibling-chain rollback with an in-flight query", () => {
       () => sibling.reorgCallCount() > reorgsBefore,
       ~message="the sibling's reorg to be detected",
     )
-    // The victim's in-flight response lands inside the rollback window —
+    // The victim's in-flight response lands inside the rollback window,
     // after the reorg was detected but before the rollback applied.
     await victim.expectItemsQueries([
       {

@@ -98,7 +98,7 @@ impl<F: FnMut(&str) -> Option<String>> Interpolator<F> {
     }
 
     /// Resolves the contents of a single `${...}`. The default expression
-    /// is itself interpolated, and only when its value is actually needed —
+    /// is itself interpolated, and only when its value is actually needed,
     /// so `${SET:-${UNSET}}` never evaluates UNSET.
     fn eval(&mut self, inner: &str) -> Result<String> {
         let (name, default) = split(inner);

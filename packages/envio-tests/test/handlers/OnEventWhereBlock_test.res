@@ -222,7 +222,7 @@ describe("onEvent where block", () => {
   )
 
   // The only event of a run is fetched from its start block, with no range
-  // below it asked for only to be thrown away — here below the contract's
+  // below it asked for only to be thrown away, here below the contract's
   // config.yaml start block. Above, events share their queries, and each one's
   // start block is enforced on what comes back.
   Async.it("starts fetching a lone event at its start block", async t =>

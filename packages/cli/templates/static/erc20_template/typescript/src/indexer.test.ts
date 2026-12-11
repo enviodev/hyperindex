@@ -86,8 +86,8 @@ describe("Transfers", () => {
     const userAddress2 = Addresses.mockAddresses[1]!;
 
     // Set an initial state for the user. Entities are per-chain (see
-    // `disable_default_cross_chain` in config.yaml), so outside a handler —
-    // where there is no chain in context — the row says which chain it is on.
+    // `disable_default_cross_chain` in config.yaml), so outside a handler,
+    // where there is no chain in context, the row says which chain it is on.
     indexer.Account.set({
       id: userAddress1,
       balance: 5n,

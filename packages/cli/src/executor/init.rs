@@ -128,7 +128,6 @@ pub(crate) async fn run_init_args(
                 ),
                 staged_paths.project_root.join("config.yaml"),
             )
-            .await
             .context("Failed writing imported config.yaml")?;
 
             for selected_contract in &contract_import_selection.contracts {
@@ -138,7 +137,6 @@ pub(crate) async fn run_init_args(
                         .project_root
                         .join(selected_contract.get_vendored_abi_file_path()),
                 )
-                .await
                 .context(format!(
                     "Failed vendoring ABI file for {} contract",
                     selected_contract.name
@@ -200,7 +198,6 @@ pub(crate) async fn run_init_args(
                 ),
                 staged_paths.project_root.join("config.yaml"),
             )
-            .await
             .context("failed writing imported config.yaml")?;
 
             //Use an empty schema config to generate auto_schema_handler_template
@@ -292,7 +289,7 @@ pub(crate) async fn run_init_args(
     let config = SystemConfig::parse_from_project_files(&parsed_project_paths)
         .context("Failed parsing config")?;
 
-    commands::codegen::run_codegen(&config).await?;
+    commands::codegen::run_codegen(&config)?;
 
     println!("Installing dependencies with {}...", pm);
     commands::pm::install(pm, &parsed_project_paths.project_root)

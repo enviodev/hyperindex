@@ -1,6 +1,6 @@
 // A JavaScript stand-in for the Rust staging arena, laying its buffers out the
 // same way `packages/cli/src/columnar` does so a test can read back what
-// `Staging` wrote. Nothing is detached here — the point is to look at the bytes
+// `Staging` wrote. Nothing is detached here: the point is to look at the bytes
 // afterwards.
 
 type staged =

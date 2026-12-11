@@ -6,7 +6,7 @@ const SAFE_INTEGER_BOUND: f64 = 9_007_199_254_740_992.0;
 /// `number` as an integer, when JavaScript holds it exactly: no fraction and
 /// below 2^53 in magnitude.
 pub(crate) fn exact_integer(number: f64) -> Option<i64> {
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "a whole number below 2^53 in magnitude fits an i64 exactly"
     )]

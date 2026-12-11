@@ -18,13 +18,13 @@ name: my-indexer
 description: Optional description
 schema: schema.graphql         # custom path (default: schema.graphql)
 address_format: checksum       # checksum (default) | lowercase
-bytes_type: hex                # hex (default) | uint8array — see bytes_type
-strict_hex_type: true          # false (default) | true — see strict_hex_type
+bytes_type: hex                # hex (default) | uint8array, see bytes_type
+strict_hex_type: true          # false (default) | true, see strict_hex_type
 
 contracts:
   - name: MyContract
     abi_file_path: ./abis/MyContract.json
-    handler: ./src/EventHandlers.ts  # optional — auto-discovered from src/handlers/
+    handler: ./src/EventHandlers.ts  # optional, auto-discovered from src/handlers/
     events:
       - event: Transfer(address indexed from, address indexed to, uint256 value)
 
@@ -51,11 +51,11 @@ Uses `chains` (not `networks`) and `max_reorg_depth` (not `confirmed_block_thres
     - "0xaaa..."
     - "0xbbb..."
 
-# No address — wildcard indexing (all contracts matching ABI)
+# No address: wildcard indexing (all contracts matching ABI)
 - name: Token
-  # address omitted — indexes all matching events chain-wide
+  # address omitted: indexes all matching events chain-wide
 
-# Factory-registered — see indexer-factory skill
+# Factory-registered: see indexer-factory skill
 ```
 
 For proxied contracts, use the **proxy address** (where events emit), not the implementation.
@@ -88,7 +88,7 @@ events:
 
 ## field_selection
 
-Selects transaction/block fields for every handler of an event — at the root
+Selects transaction/block fields for every handler of an event, at the root
 level (sibling to `contracts` and `chains`), or under an event entry. Prefer the
 handler's `fields` option, which lists them next to the code that reads them:
 
@@ -133,20 +133,20 @@ Fuel. Types only, so no resync is needed.
 
 ```yaml
 rpc:
-  - url: ${ENVIO_RPC_URL}                    # required — errors if missing
+  - url: ${ENVIO_RPC_URL}                    # required, errors if missing
   - url: ${ENVIO_RPC_URL:-http://localhost:8545}  # with default value
   - url: ${ENVIO_RPC_URL:-${ENVIO_FALLBACK_RPC_URL}}  # nested: fall back to another var
 ```
 
 Works in any string value in config. Set via `.env` file or shell environment. The default after `:-` (or `-`) may itself be a `${...}` expression and is only resolved when the default is actually used.
 
-**IMPORTANT:** All environment variables MUST use the `ENVIO_` prefix (e.g., `ENVIO_RPC_URL`, not `RPC_URL`). The hosted service requires the `ENVIO_` prefix — variables without it will not be available at runtime.
+**IMPORTANT:** All environment variables MUST use the `ENVIO_` prefix (e.g., `ENVIO_RPC_URL`, not `RPC_URL`). The hosted service requires the `ENVIO_` prefix. Variables without it will not be available at runtime.
 
 ## Runtime Environment Variables
 
 Set on the indexer process (not interpolated into config.yaml):
 
-- `ENVIO_TUI` — `true` forces the terminal UI on, `false` forces it off. Unset (default) auto-disables under agents, CI, and non-TTY stdout, so plain `pnpm dev` produces line-buffered output suitable for log capture without manual intervention.
+- `ENVIO_TUI`: `true` forces the terminal UI on, `false` forces it off. Unset (default) auto-disables under agents, CI, and non-TTY stdout, so plain `pnpm dev` produces line-buffered output suitable for log capture without manual intervention.
 
 ## YAML Validation
 
@@ -158,10 +158,10 @@ Add at top of file for IDE schema validation:
 
 ## Deprecated Options (Do NOT Use)
 
-- `loaders` / `preload_handlers` — replaced by async handler API
-- `preRegisterDynamicContracts` — replaced by `contractRegistrations` in factory pattern
-- `event_decoder` — removed
-- `rpc_config` — replaced by `rpc:` under chains
-- `unordered_multichain_mode` — removed
+- `loaders` / `preload_handlers`: replaced by async handler API
+- `preRegisterDynamicContracts`: replaced by `contractRegistrations` in factory pattern
+- `event_decoder`: removed
+- `rpc_config`: replaced by `rpc:` under chains
+- `unordered_multichain_mode`: removed
 
 > If something is unclear, use the `envio-docs` skill to search and read the latest documentation.

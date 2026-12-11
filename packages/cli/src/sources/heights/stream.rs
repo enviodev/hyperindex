@@ -290,7 +290,7 @@ async fn drive(
         // making, whatever ended it, so the backoff starts over. The bar rises
         // with the backoff, so an endpoint that always dies at the same age
         // keeps escalating rather than settling into a loop at a fixed delay.
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "a non-negative span of milliseconds, far below 2^53"

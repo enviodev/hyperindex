@@ -150,7 +150,7 @@ let expectedBetweenRows =
 let zeroTopic = zero->ServedEvmChain.addressTopic
 
 // The registry addresses each source asked for in Moved's from/to positions,
-// and whether any Moved filter left one of them open — which is how a filter
+// and whether any Moved filter left one of them open, which is how a filter
 // whose addresses are matched client-side goes out.
 let movedAddressTopics = (queries: array<ServedEvmChain.query>) => {
   let filters =

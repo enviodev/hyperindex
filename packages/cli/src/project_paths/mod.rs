@@ -15,7 +15,7 @@ pub(crate) mod path_utils;
 pub(crate) struct ParsedProjectPaths {
     pub project_root: PathBuf,
     pub config: PathBuf,
-    /// Project-root + `.envio/` — holds ephemeral codegen output and cache.
+    /// Project-root + `.envio/`: holds ephemeral codegen output and cache.
     pub envio_dir: PathBuf,
 }
 

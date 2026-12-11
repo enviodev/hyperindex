@@ -150,7 +150,7 @@ impl JsSource {
             inner: Arc::new(Inner {
                 info,
                 dispatch: JsCallback::new(dispatch.create_ref()?),
-                js_thread: JsThread::of(&env)?,
+                js_thread: JsThread::of(env)?,
                 clock: clock.clock(),
                 pending: Mutex::new(HashMap::new()),
                 next_call: AtomicU32::new(0),
@@ -174,7 +174,7 @@ impl JsSource {
                 request_stats,
             }));
         }
-        run_woken(&env)
+        run_woken(env)
     }
 
     #[napi]
@@ -195,7 +195,7 @@ impl JsSource {
                 request_stats,
             }));
         }
-        run_woken(&env)
+        run_woken(env)
     }
 
     #[napi]
@@ -212,7 +212,7 @@ impl JsSource {
                 request_stats,
             }));
         }
-        run_woken(&env)
+        run_woken(env)
     }
 
     /// The call failed the way a source does: the failure decides the retry.
@@ -243,7 +243,7 @@ impl JsSource {
             }
             None => {}
         }
-        run_woken(&env)
+        run_woken(env)
     }
 
     /// The call threw instead of answering: a bug in the source, which stops
@@ -260,7 +260,7 @@ impl JsSource {
             }
             None => {}
         }
-        run_woken(&env)
+        run_woken(env)
     }
 
     #[napi]
@@ -268,7 +268,7 @@ impl JsSource {
         if let Some(sink) = sink(&self.inner) {
             sink.on_height(u64::from(height));
         }
-        run_woken(&env)
+        run_woken(env)
     }
 
     #[napi]

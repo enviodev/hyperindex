@@ -1,6 +1,6 @@
 //! HTTP/1.1 framing for the crate's mock servers.
 //!
-//! Both of them — the HyperSync one and the ClickHouse one — need the same two
+//! Both of them (the HyperSync one and the ClickHouse one) need the same two
 //! things off a socket: read one request, write one response. Everything they do
 //! between those is what actually differs, so only the framing lives here.
 
@@ -10,7 +10,7 @@ use tokio::net::TcpStream;
 pub(crate) struct Request {
     /// The request line and headers verbatim, for a test that asserts on what
     /// was sent rather than on what it meant.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "read only by tests"))]
     pub head: String,
     pub method: String,
     /// The request target, query string included.

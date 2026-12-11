@@ -1,7 +1,7 @@
 @val external processChdir: string => unit = "process.chdir"
 let setEnvVar: (string, string) => unit = %raw(`(k, v) => { process.env[k] = v; }`)
 
-// Wire format mirrors the Rust `executor::Command` enum — a tagged JSON
+// Wire format mirrors the Rust `executor::Command` enum: a tagged JSON
 // object with a `kind` discriminator.
 type startCmd = {
   reset: bool,
@@ -59,7 +59,7 @@ let runWith = async (args, ~env, ~logger) => {
     } else {
       switch (await Core.runCli(args))->Null.toOption {
       // Rust-only command (codegen / init / stop / docker / metrics / help /
-      // version / scripts) — nothing for JS to do, exit cleanly.
+      // version / scripts): nothing for JS to do, exit cleanly.
       | None => ()
       | Some(json) =>
         switch decodeCommand(json->JSON.parseOrThrow) {
@@ -84,7 +84,7 @@ let runWith = async (args, ~env, ~logger) => {
     // Already logged with full context by Main.start's onError; just exit.
     NodeJs.process->NodeJs.exitWithCode(Failure)
   | exn =>
-    // Log just the exception's own message — wrapping it in "Failed at
+    // Log just the exception's own message. Wrapping it in "Failed at
     // initialization" and an `err` field buries the real cause under a nested
     // `err: { type, message, stack, ... }` block.
     let message = switch exn->JsExn.anyToExnInternal {

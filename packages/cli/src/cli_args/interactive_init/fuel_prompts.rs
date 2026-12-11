@@ -107,12 +107,16 @@ impl Contract for SelectedContract {
     }
 
     fn add_network(&mut self) -> Result<()> {
-        todo!("Fuel supports only one network at the moment")
+        unreachable!("the Fuel flow never offers to add a network")
     }
 }
 
 //Constructs SelectedContract via local prompt. Uses abis and manual
 //network/contract config
+#[expect(
+    clippy::unused_async,
+    reason = "`prompt_to_continue_adding` takes it as a future, as it takes the EVM one, which awaits"
+)]
 async fn get_contract_import_selection(mut args: ContractImportArgs) -> Result<SelectedContract> {
     let local_or_explorer_import = get_local_or_explorer_import(&args);
     let LocalOrExplorerImport::Local(local_import_args) = local_or_explorer_import;

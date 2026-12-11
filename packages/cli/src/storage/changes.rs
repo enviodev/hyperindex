@@ -1,6 +1,6 @@
 //! What one write group changed: an entity's changes within one chain scope,
 //! in the order they were made, as JavaScript staged them. Each store reads
-//! what it keeps straight off these rows — Postgres the latest state of every
+//! what it keeps straight off these rows: Postgres the latest state of every
 //! id and the history leading to it, ClickHouse every change.
 
 use std::collections::HashMap;
@@ -128,7 +128,7 @@ impl ChangeSet {
     }
 
     /// The latest change of every id, in the order the ids first changed, and
-    /// — when the scope keeps history — every change as a history row. A
+    /// (when the scope keeps history) every change as a history row. A
     /// rollback's diff restores an id's latest state rather than changing it,
     /// so a change at `diff` is no history of its own, and the id it restored
     /// already has the history its backfill would copy.

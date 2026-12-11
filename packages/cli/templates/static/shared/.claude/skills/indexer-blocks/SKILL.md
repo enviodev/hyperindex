@@ -76,7 +76,7 @@ In `createTestIndexer`, give the fields of a block as its own simulate item: `si
 
 ## Notes
 
-- `indexer.onBlock` self-registers — no `config.yaml` entry needed
+- `indexer.onBlock` self-registers: no `config.yaml` entry needed
 - No events or contract address required
 - The handler context has the same entity API as event handlers
 - If `where` returns `false` for every configured chain, a warning is logged at registration time

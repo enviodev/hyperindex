@@ -1,7 +1,7 @@
 // Live test against fuel-testnet.hypersync.xyz, driven through the user API:
 // real config, real handlers, the real source, routing and LogData decoding.
 // The pinned transaction logs one receipt per AllEvents logged type, so this
-// pins the JS values handlers receive for every shape the contract emits —
+// pins the JS values handlers receive for every shape the contract emits,
 // the shapes the generated types are tagged on: enums (Option included) as
 // `{case, payload}` with an undefined payload for unit variants, u64 and wider
 // as bigint, b256 as `0x` hex, Bytes as Uint8Array.

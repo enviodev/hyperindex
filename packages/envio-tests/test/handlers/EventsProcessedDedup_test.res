@@ -1,5 +1,5 @@
 // One log routed to two registrations runs two handlers but is still one
-// processed event — the count is of logs, not of handler runs.
+// processed event: the count is of logs, not of handler runs.
 let _ = InternalTestIndexer.fromUserApi(
   ~configYaml=`
 name: events-processed-dedup

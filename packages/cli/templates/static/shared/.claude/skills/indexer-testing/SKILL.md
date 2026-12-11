@@ -13,7 +13,7 @@ metadata:
 
 ## Setup
 
-The Envio Indexer uses Vitest with `createTestIndexer()` from `envio`. The simplest way to start is auto-exit mode — no block ranges needed. The indexer automatically finds the first block with events and processes it.
+The Envio Indexer uses Vitest with `createTestIndexer()` from `envio`. The simplest way to start is auto-exit mode: no block ranges needed. The indexer automatically finds the first block with events and processes it.
 
 ```ts
 import { describe, it } from "vitest";
@@ -36,7 +36,7 @@ describe("Indexer Testing", () => {
 });
 ```
 
-Run `pnpm test` — Vitest auto-fills the snapshots on first run. Review and commit.
+Run `pnpm test`. Vitest auto-fills the snapshots on first run. Review and commit.
 
 ## Process API
 
@@ -136,7 +136,7 @@ t.expect(result.changes).toEqual([
 ## Assertions
 
 ```ts
-// Snapshot (recommended — captures full output, auto-filled on first run)
+// Snapshot (recommended: captures full output, auto-filled on first run)
 t.expect(result.changes).toMatchInlineSnapshot(`...`);
 
 // Entity assertions
@@ -154,7 +154,7 @@ t.expect(indexer.chains[1].MyContract.addresses).toContain("0x1234...");
 
 1. **Write a failing test** with expected entity output
 2. **Implement the handler** until the test passes
-3. **Capture the snapshot** — run `pnpm test` to fill `toMatchInlineSnapshot`
+3. **Capture the snapshot**: run `pnpm test` to fill `toMatchInlineSnapshot`
 4. **Review and commit** the snapshot for regression testing
 
 ## Running Tests

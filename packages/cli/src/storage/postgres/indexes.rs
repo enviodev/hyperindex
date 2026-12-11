@@ -30,7 +30,7 @@ use crate::storage::schema::Direction;
 /// schema would hold different tables.
 ///
 /// An automatic getWhere index is an optimization nobody declared, so
-/// `LeadingColumns` is enough — an existing composite that already starts with
+/// `LeadingColumns` is enough: an existing composite that already starts with
 /// the column serves the query, and building a second one would only cost write
 /// amplification.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -108,7 +108,7 @@ fn seconds_text(seconds: f64) -> String {
     format!("{}", (seconds * 100.0).round() / 100.0)
 }
 
-fn failure(error: &str, code: &Option<String>) -> Value {
+fn failure(error: &str, code: Option<&str>) -> Value {
     match code {
         Some(code) => json!({"err": error, "code": code}),
         None => json!({"err": error}),
@@ -230,7 +230,7 @@ impl IndexEvent {
                         .collect::<Vec<_>>()
                         .join(", "),
                 ),
-                failure(error, code),
+                failure(error, code.as_deref()),
             ),
             IndexEvent::Failed {
                 purpose: Purpose::Schema,
@@ -244,7 +244,7 @@ impl IndexEvent {
                     "Failed to restore the schema index \"{name}\". Queries relying on it run \
                      unindexed until the next restart."
                 ),
-                failure(error, code),
+                failure(error, code.as_deref()),
             ),
             IndexEvent::ResyncFailed { name, error, code } => (
                 Level::TRACE,
@@ -252,7 +252,7 @@ impl IndexEvent {
                     "Could not re-read the index \"{name}\" after a failed build. The next \
                      attempt reads it again."
                 ),
-                failure(error, code),
+                failure(error, code.as_deref()),
             ),
             IndexEvent::Committed { count, seconds } => (
                 Level::INFO,
@@ -408,7 +408,7 @@ impl Entry {
 
 /// A build the catalog doesn't already cover. `is_rebuild` means an unusable
 /// index holds the generated name with exactly this identity, so it can only
-/// be one of ours — dropped and built again rather than left to block the name.
+/// be one of ours, dropped and built again rather than left to block the name.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Prepared {
     pub definition: IndexDefinition,
@@ -841,7 +841,7 @@ impl<D: Db> Indexes<D> {
     ///
     /// Not serialised with `ensure`: it runs with processing paused, so no
     /// getWhere can be building alongside it. A sibling process driving other
-    /// chains of the same schema can, though — it builds the same indexes at
+    /// chains of the same schema can, though: it builds the same indexes at
     /// the same moment, which is why a lost create is re-read rather than taken
     /// as a failure.
     pub(crate) async fn finalize(&self, definitions: Vec<IndexDefinition>) -> Result<usize> {
@@ -1189,7 +1189,7 @@ mod tests {
     }
 
     /// A btree on (a, b) is sorted by `a` first, so it serves everything a
-    /// btree on (a) does — for a getWhere. Nothing in it is ordered by `b`
+    /// btree on (a) does, for a getWhere. Nothing in it is ordered by `b`
     /// alone, and a declared index is held to exactly what it declares.
     #[test]
     fn a_composite_stands_in_for_its_leading_column_only() {

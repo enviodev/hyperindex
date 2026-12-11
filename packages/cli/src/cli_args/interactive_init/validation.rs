@@ -20,7 +20,10 @@ pub(crate) fn is_valid_folder_name(name: &str) -> bool {
     true
 }
 
-// todo: consider returning invalid rather than error ?
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the signature inquire's `with_validator` takes"
+)]
 pub(crate) fn is_valid_foldername_inquire_validator(
     name: &str,
 ) -> Result<Validation, CustomUserError> {
@@ -91,6 +94,10 @@ pub(crate) fn check_folder_can_hold_project(directory: &str) -> Result<(), Strin
     ))
 }
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the signature inquire's `with_validator` takes"
+)]
 pub(crate) fn folder_can_hold_project_validator(
     directory: &str,
 ) -> Result<Validation, CustomUserError> {
@@ -123,6 +130,10 @@ impl<T> UniqueValueValidator<T> {
     }
 }
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the signature inquire's `with_validator` takes"
+)]
 pub(crate) fn contains_no_whitespace_validator(s: &str) -> Result<Validation, CustomUserError> {
     if s.contains(char::is_whitespace) {
         Ok(Validation::Invalid(
@@ -133,6 +144,10 @@ pub(crate) fn contains_no_whitespace_validator(s: &str) -> Result<Validation, Cu
     }
 }
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the signature inquire's `with_validator` takes"
+)]
 pub(crate) fn is_only_alpha_numeric_characters_validator(
     s: &str,
 ) -> Result<Validation, CustomUserError> {
@@ -145,6 +160,10 @@ pub(crate) fn is_only_alpha_numeric_characters_validator(
     }
 }
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the signature inquire's `with_validator` takes"
+)]
 pub(crate) fn first_char_is_alphabet_validator(s: &str) -> Result<Validation, CustomUserError> {
     match s.chars().next() {
         Some(c) if c.is_ascii_alphabetic() => Ok(Validation::Valid),

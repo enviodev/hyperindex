@@ -409,7 +409,7 @@ impl Storage {
             .clone()
     }
 
-    fn create_table(&self, spec: &TableSpec) -> Result<String> {
+    fn create_table(&self, spec: &TableSpec) -> String {
         create_table_query(
             spec,
             self.schema(),
@@ -531,10 +531,10 @@ impl Storage {
             "CREATE TYPE \"{schema}\".{CHANGE_TYPE} AS ENUM('{SET}', '{DELETE}');"
         ));
         for spec in internal::tables(self.schema.sequence) {
-            ddl.push(self.create_table(&spec)?);
+            ddl.push(self.create_table(&spec));
         }
         for table in &tables {
-            ddl.push(self.create_table(&table.spec)?);
+            ddl.push(self.create_table(&table.spec));
         }
         ddl.extend(self.create_partitions(&chain_ids));
         // History stays unpartitioned: it is only ever read by checkpoint,
@@ -542,7 +542,7 @@ impl Storage {
         // nothing.
         for table in &tables {
             if let Some(entity) = &table.entity {
-                ddl.push(self.create_table(&entity.spec)?);
+                ddl.push(self.create_table(&entity.spec));
             }
         }
         ddl.push(internal::views(schema));
@@ -999,7 +999,7 @@ impl Storage {
         let schema = self.schema();
         let uploads = files.iter().map(|file| async move {
             let table = self.effect_cache_table(&file.table);
-            self.client.batch(&self.create_table(&table.spec)?).await?;
+            self.client.batch(&self.create_table(&table.spec)).await?;
             self.client
                 .copy_in(
                     &format!(
@@ -1131,7 +1131,7 @@ impl Storage {
                 let table = self.effect_cache_table(&write.table);
                 if write.create {
                     let fail = |error| Failure::new(insert_context(table.name()), error);
-                    let create = self.create_table(&table.spec).map_err(fail)?;
+                    let create = self.create_table(&table.spec);
                     self.client.batch(&create).await.map_err(fail)?;
                 }
                 self.insert(None, &table, &write.rows).await
@@ -1649,7 +1649,6 @@ mod tests {
                 false,
                 ChainIdMode::Int32,
             )
-            .unwrap()
         };
         assert_eq!(
             (

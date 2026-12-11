@@ -152,7 +152,7 @@ async fn a_clickhouse_built_alongside_another_postgres_schema_has_diverged() {
 }
 
 /// ClickHouse only ever holds what Postgres committed, so one whose Postgres
-/// schema is gone holds data nothing says how far it got — or is another
+/// schema is gone holds data nothing says how far it got, or is another
 /// deployment's, still backfilling towards its first event and holding no
 /// batch yet.
 #[tokio::test]
@@ -332,8 +332,8 @@ async fn clickhouse_commits_what_postgres_committed_whatever_its_caches_do() {
     );
 }
 
-/// What a user writes into a ClickHouse table's definition — a `ttl`, an
-/// `orderBy` — only the server checks. ClickHouse is built first, so a table it
+/// What a user writes into a ClickHouse table's definition (a `ttl`, an
+/// `orderBy`) only the server checks. ClickHouse is built first, so a table it
 /// refuses leaves Postgres as it was, and the next start sets both up again
 /// rather than refusing them as diverged.
 #[tokio::test]

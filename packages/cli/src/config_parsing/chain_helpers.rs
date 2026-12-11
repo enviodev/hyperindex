@@ -467,7 +467,7 @@ impl Network {
     }
 
     /// Returns the end block for this network if it is finite
-    pub(crate) fn get_finite_end_block(&self) -> Option<u64> {
+    pub(crate) fn get_finite_end_block(self) -> Option<u64> {
         match self {
             Self::Goerli => Some(10_387_962),
             Self::Mumbai => Some(47_002_303),
@@ -476,7 +476,7 @@ impl Network {
     }
 
     //TODO: research a sufficient threshold for all chains (some should be 0)
-    pub(crate) fn get_max_reorg_depth(&self) -> Option<u32> {
+    pub(crate) fn get_max_reorg_depth(self) -> Option<u32> {
         match self {
             //Reorgs do not happen on these networks
             Network::ArbitrumTestnet
@@ -631,8 +631,8 @@ impl Network {
 }
 
 impl HypersyncChain {
-    pub(crate) fn get_plain_name(&self) -> String {
-        Network::from(*self).to_string()
+    pub(crate) fn get_plain_name(self) -> String {
+        Network::from(self).to_string()
     }
 }
 

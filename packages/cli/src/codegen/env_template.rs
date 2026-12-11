@@ -1,5 +1,5 @@
 /// Renders the `.env` file scaffolded by both `envio init` and contract import.
-pub(crate) fn render(envio_api_token: &Option<String>) -> String {
+pub(crate) fn render(envio_api_token: Option<&str>) -> String {
     let mut out =
         String::from("# To create or update a token visit https://envio.dev/app/api-tokens\n");
     match envio_api_token {
@@ -18,11 +18,11 @@ mod test {
 
     #[test]
     fn renders_with_token() {
-        insta::assert_snapshot!(render(&Some("abc123".to_string())));
+        insta::assert_snapshot!(render(Some("abc123")));
     }
 
     #[test]
     fn renders_without_token() {
-        insta::assert_snapshot!(render(&None));
+        insta::assert_snapshot!(render(None));
     }
 }

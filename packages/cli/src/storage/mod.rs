@@ -11,7 +11,7 @@
 //! JavaScript reaches all of it through the indexer (`indexer::storage`),
 //! which only converts.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "real time outside the source layer: retries against the database"
 )]

@@ -20,8 +20,8 @@ external checkSources: (string, sources) => array<string> = "checkSources"
 // module and its bare `envio` import resolves to the instance already loaded.
 let importModule: string => promise<unit> = %raw(`(path) => import(path)`)
 
-// `file:line` of the fixture's own call — the first stack frame outside the
-// helpers — so a failing suite names the fixture that produced it.
+// `file:line` of the fixture's own call (the first stack frame outside the
+// helpers), so a failing suite names the fixture that produced it.
 let callSite: unit => string = %raw(`() => {
   const stack = new Error().stack ?? "";
   for (const frame of stack.split("\n").slice(1)) {
