@@ -695,7 +695,7 @@ let renderMetrics = (b: builder, metrics: t) => {
   // that only appears once the first empty response lands can't be alerted on.
   b->seriesOpt(
     ~name="envio_source_response_empty_total",
-    ~help="The number of responses that came back with no blocks at all — a range the source scanned and matched nothing in. Compare against envio_source_request_total for the share of requests that returned nothing.",
+    ~help="The number of responses that came back with no blocks at all: a range the source scanned and matched nothing in. Compare against envio_source_request_total for the share of requests that returned nothing.",
     ~kind="counter",
     ~entries=sourceRequests,
     ~value=s => s.responseBlocks->Option.map(_ => s.emptyResponseCount->Int.toFloat),

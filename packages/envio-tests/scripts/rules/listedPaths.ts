@@ -7,6 +7,7 @@ import type { file, violation } from "./shared.ts";
 import { runtimeRoot } from "./shared.ts";
 import { clockedModules } from "./sourceClock.ts";
 import { loggingAllowed } from "./testLogging.ts";
+import { readWhole } from "./userTextDashes.ts";
 
 export const listedPaths = [
   ...clockedModules.map((path) => ({ path, listedIn: "sourceClock.ts" })),
@@ -19,6 +20,7 @@ export const listedPaths = [
     listedIn: "environmentReads.ts",
   })),
   ...Object.keys(loggingAllowed).map((path) => ({ path, listedIn: "testLogging.ts" })),
+  ...readWhole.map((path) => ({ path, listedIn: "userTextDashes.ts" })),
 ];
 
 export const findListedPathsThatMoved = (files: file[]): violation[] => {

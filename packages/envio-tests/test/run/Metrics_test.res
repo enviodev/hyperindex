@@ -515,7 +515,7 @@ envio_source_request_seconds_total{source="HyperSync",chainId="1",method="getLog
 # TYPE envio_source_response_blocks_total counter
 envio_source_response_blocks_total{source="HyperSync",chainId="1",method="getLogs"} 1234
 
-# HELP envio_source_response_empty_total The number of responses that came back with no blocks at all — a range the source scanned and matched nothing in. Compare against envio_source_request_total for the share of requests that returned nothing.
+# HELP envio_source_response_empty_total The number of responses that came back with no blocks at all: a range the source scanned and matched nothing in. Compare against envio_source_request_total for the share of requests that returned nothing.
 # TYPE envio_source_response_empty_total counter
 envio_source_response_empty_total{source="HyperSync",chainId="1",method="getLogs"} 9
 

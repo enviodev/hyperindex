@@ -19,6 +19,7 @@ import { findUnsetDurations } from "./rules/reportedDurations.ts";
 import type { file, violation } from "./rules/shared.ts";
 import { findRealClockInSources } from "./rules/sourceClock.ts";
 import { findLoggingInTests } from "./rules/testLogging.ts";
+import { findEmDashesInUserText } from "./rules/userTextDashes.ts";
 import { findRealTimeOnVirtualTime } from "./rules/virtualTime.ts";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
@@ -62,6 +63,10 @@ const groups: { heading: string; rules: ((files: file[]) => violation[])[] }[] =
   {
     heading: "These name a path that isn't in the repo:",
     rules: [findMissingDocPaths, findListedPathsThatMoved],
+  },
+  {
+    heading: "Text a user reads:",
+    rules: [findEmDashesInUserText],
   },
 ];
 

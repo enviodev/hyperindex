@@ -19,6 +19,7 @@ import type { file, violation } from "./rules/shared.ts";
 import { blankComments } from "./rules/shared.ts";
 import { findRealClockInSources } from "./rules/sourceClock.ts";
 import { findLoggingInTests } from "./rules/testLogging.ts";
+import { findEmDashesInUserText } from "./rules/userTextDashes.ts";
 import { findRealTimeOnVirtualTime } from "./rules/virtualTime.ts";
 
 // A fixture holds one line for every pattern a rule matches and one for every
@@ -667,6 +668,47 @@ test("a doc naming a path that isn't there", () => {
   );
 });
 
+test("an em dash in text a user reads", () => {
+  const dash = "—";
+  const fix = "Text a user reads has no em dash. Use a comma, a colon or two sentences.";
+  const title = "An em dash in text a user reads";
+  const typings = "packages/envio/index.d.ts";
+  const skill = "packages/cli/templates/static/shared/.claude/skills/indexer-schema/SKILL.md";
+  const config = "packages/cli/src/config_parsing/human_config.rs";
+  const help = "packages/cli/src/cli_args/clap_definitions.rs";
+  const rust = "packages/cli/src/executor/mod.rs";
+  const rescript = "packages/envio/src/run/Metrics.res";
+  const bad = [
+    fileOf(typings, "type a = string;", `/** The chain ${dash} by id. */`),
+    fileOf(skill, `Entities ${dash} the tables.`),
+    fileOf(config, `/// The chain id ${dash} a number.`),
+    fileOf(help, `/// Start the indexer ${dash} resumes.`),
+    fileOf(rust, "fn fail() {", `    bail!("Config is broken ${dash} fix it")`, "}"),
+    fileOf(rescript, `let help = "No blocks ${dash} an empty range"`, `let template = \`Chain \${id} ${dash} gone\``),
+  ];
+  const good = [
+    fileOf(rust, `// A comment ${dash} for us.`, `/// A doc comment ${dash} for us.`, `let a = "a - b"; // ${dash}`),
+    fileOf(rescript, `// A comment ${dash} for us.`, `/* A block ${dash}`, `   comment. */`, 'let a = "a: b"'),
+    fileOf("packages/envio-tests/test/Dash_test.res", `let a = "a ${dash} b"`),
+    fileOf("README.md", `A readme ${dash} out of scope.`),
+    fileOf(typings, "/** The chain, by id. */", "/** A range: 1–2. */"),
+  ];
+  deepEqual(
+    { bad: findEmDashesInUserText(bad), good: findEmDashesInUserText(good) },
+    {
+      bad: [
+        ...violationsIn(typings)([2, title, fix]),
+        ...violationsIn(skill)([1, title, fix]),
+        ...violationsIn(config)([1, title, fix]),
+        ...violationsIn(help)([1, title, fix]),
+        ...violationsIn(rust)([2, title, fix]),
+        ...violationsIn(rescript)([1, title, fix], [2, title, fix]),
+      ],
+      good: [],
+    },
+  );
+});
+
 test("a path a rule lists that is no longer in the repo", () => {
   const renamed = [
     "packages/envio/src/processing/LoadLayer.res",
@@ -758,6 +800,7 @@ test("the lint command on a repo with one violation of every rule, then without"
       ],
       ["packages/envio/src/Cast.res", "let cast = value => value->Utils.magic", "let now = %raw(`performance.now`)"],
       ["CLAUDE.md", "See `packages/envio/src/Gone.res`."],
+      ["packages/cli/templates/static/Planted.md", "A planted line \u2014 in a scaffold."],
     ];
     violations.forEach(([path, ...lines]) => write(path, ...lines));
     rmSync(join(repo, renamed));
@@ -784,6 +827,7 @@ test("the lint command on a repo with one violation of every rule, then without"
             "::error file=packages/envio/src/Timed.res,line=2,title=Reads the environment in ReScript",
             "::error file=CLAUDE.md,line=1,title=`packages/envio/src/Gone.res` is not a path in the repo",
             "::error file=packages/envio-tests/scripts/rules/sourceClock.ts,line=1,title=`packages/envio/src/utils/Throttler.res` is listed here and is not in the repo",
+            "::error file=packages/cli/templates/static/Planted.md,line=1,title=An em dash in text a user reads",
             "",
           ],
           report: [
@@ -811,6 +855,10 @@ test("the lint command on a repo with one violation of every rule, then without"
             "",
             "CLAUDE.md:1: `packages/envio/src/Gone.res` is not a path in the repo",
             "packages/envio-tests/scripts/rules/sourceClock.ts:1: `packages/envio/src/utils/Throttler.res` is listed here and is not in the repo",
+            "",
+            "Text a user reads:",
+            "",
+            "packages/cli/templates/static/Planted.md:1: An em dash in text a user reads",
             "",
           ],
         },

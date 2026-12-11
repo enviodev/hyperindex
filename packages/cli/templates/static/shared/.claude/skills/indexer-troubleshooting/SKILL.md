@@ -54,8 +54,8 @@ rpc:
 
 ## Common Runtime Errors
 
-**"entity is read-only"** — Entities from `context.Entity.get()` are frozen. Spread to update: `context.Entity.set({ ...entity, field: newValue })`.
+**"entity is read-only"**: Entities from `context.Entity.get()` are frozen. Spread to update: `context.Entity.set({ ...entity, field: newValue })`.
 
-**"Cannot find module 'envio'"** — Run `pnpm install`.
+**"Cannot find module 'envio'"**: Run `pnpm install`.
 
-**Codegen output stale after `config.yaml` change** — Run `pnpm codegen` again.
+**Codegen output stale after `config.yaml` change**: Run `pnpm codegen` again.
