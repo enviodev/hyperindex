@@ -56,6 +56,7 @@ let make = () => {
 let toClock = (clock: t): Clock.t => {
   native: () => clock.native->Native.asClock,
   now: () => clock.native->Native.now,
+  wallTime: () => clock.native->Native.now,
   setTimeout: (~label, callback, millis) => {
     clock.events = clock.events + 1
     if millis <= 0 {

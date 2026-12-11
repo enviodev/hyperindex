@@ -109,3 +109,17 @@ let idOf = (checkpoints: t, ~scope: Internal.chainScope, ~chainId, ~block: Chang
   | LoadedFromDb =>
     JsError.throwWithMessage("Internal error: a row read from storage is never written back.")
   }
+
+let findIdOf = (checkpoints: t, ~scope: Internal.chainScope, ~chainId, ~block: ChangeBlock.t) =>
+  switch block {
+  | Block(blockNumber) =>
+    checkpoints.idByBlockByChain
+    ->ChainId.Dict.dangerouslyGetNonOption(chainId)
+    ->Option.flatMap(idByBlock => idByBlock->Map.get(blockNumber))
+  | RollbackDiff =>
+    switch scope {
+    | Chain(chainId) => checkpoints.diff->Array.find(diff => diff.chainId === chainId)
+    | CrossChain => checkpoints.diff->Array.at(-1)
+    }->Option.map(diff => diff.checkpointId)
+  | LoadedFromDb => None
+  }

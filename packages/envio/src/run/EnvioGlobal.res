@@ -24,6 +24,9 @@ type t = {
   // `createEffect` appends to while handler files load. `Envio` sits above
   // `HandlerRegister` in the dependency graph, so the list is handed over here.
   mutable deprecatedEffectNames: option<array<string>>,
+  // The active registration's effects by name, which `createEffect` adds to
+  // while handler files load: a delivery is saved under its effect's name.
+  mutable effects: option<Map.t<string, unknown>>,
 }
 
 // Record type with `mutable` so assignment typechecks; ReScript keeps the
@@ -49,6 +52,7 @@ let value: t = {
       hostState: None,
       indexer: None,
       deprecatedEffectNames: None,
+      effects: None,
     }
     globalThis.__envioGlobal = Nullable.make(fresh)
     fresh

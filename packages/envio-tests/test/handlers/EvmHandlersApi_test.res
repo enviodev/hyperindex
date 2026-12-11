@@ -796,7 +796,7 @@ import { createEffect, S } from "envio";
 import type {
   Effect,
   EffectArgs,
-  EffectCaller,
+  EffectReadCaller,
   EffectChain,
   EffectContext,
   EffectOptions,
@@ -821,7 +821,7 @@ const getBalance = createEffect(
       >
     >(true);
     expectType<TypeEqual<typeof context.log, Logger>>(true);
-    expectType<TypeEqual<typeof context.effect, EffectCaller>>(true);
+    expectType<TypeEqual<typeof context.effect, EffectReadCaller>>(true);
     expectType<TypeEqual<typeof context.chain, EffectChain>>(true);
     // @ts-expect-error - input is required for a non-undefined schema
     await context.effect(getBalance, undefined);

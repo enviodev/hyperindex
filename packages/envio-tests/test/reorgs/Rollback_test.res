@@ -3441,6 +3441,7 @@ describe("E2E rollback tests", () => {
         ~updatedEffectsCache,
         ~updatedEntities,
         ~registeredAddresses,
+        ~deliveries,
         ~chainMetaData,
         ~onWrite,
       ) => {
@@ -3458,6 +3459,7 @@ describe("E2E rollback tests", () => {
             ~updatedEffectsCache,
             ~updatedEntities,
             ~registeredAddresses,
+            ~deliveries,
             ~chainMetaData,
             ~onWrite,
           )

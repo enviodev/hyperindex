@@ -241,6 +241,7 @@ let make = (
   let entityWriters = layouts.entities->Array.map(layout => layout.fields->StagedRows.writersOf)
   let rawEventWriters = layouts.rawEvents->StagedRows.writersOf
   let effectCacheWriters = layouts.effectCache->StagedRows.writersOf
+  let deliveryWriters = layouts.deliveries->StagedRows.writersOf
 
   let loadOrThrow = async (~filter: EntityFilter.t, ~table: Table.table) => {
     let conditions = LoadFilter.make(~filter, ~table, ~column=field => field.pgDbFieldName)
@@ -436,6 +437,7 @@ let make = (
     ~updatedEffectsCache: array<Persistence.updatedEffectCache>,
     ~updatedEntities: array<Persistence.updatedEntity>,
     ~registeredAddresses: array<AddressRows.registered>,
+    ~deliveries: array<Persistence.delivery>,
     ~chainMetaData,
     ~onWrite,
   ) => {
@@ -468,6 +470,7 @@ let make = (
           floors,
           rolledBackAddresses,
           progressedChains,
+          cancelledAt,
         }): StorageClient.rollbackWrite => {
           bounds: floors.checkpointBounds->bounds,
           progress: progressedChains->Array.map(progress),
@@ -477,6 +480,7 @@ let make = (
             contractIds: rolledBackAddresses->Array.map(key => key.contractId),
           },
           diffCheckpoints: checkpoints->WriteCheckpoints.diff,
+          at: cancelledAt,
         })
       ),
       progress: batch.progressedChainsById->Utils.Dict.mapValuesToArray(chainAfterBatch =>
@@ -500,6 +504,41 @@ let make = (
                 throw(
                   Persistence.StorageError({
                     message: `Failed to insert items into table "${InternalTable.RawEvents.table.tableName}"`,
+                    reason: exn->Utils.prettifyExn,
+                  }),
+                )
+              },
+            )
+          : None
+      ),
+      deliveries: ?(
+        deliveries->Utils.Array.notEmpty
+          ? Some(
+              try stageRows(
+                ~table=Deliveries,
+                ~writers=deliveryWriters,
+                deliveries->Array.map(delivery =>
+                  dict{
+                    "chain_id": delivery.chainId->(Utils.magic: ChainId.t => unknown),
+                    "checkpoint_id": delivery.checkpointId->(
+                      Utils.magic: Internal.checkpointId => unknown
+                    ),
+                    "delivery_index_in_checkpoint": delivery.index->(Utils.magic: int => unknown),
+                    "effect_id": delivery.effectId->(Utils.magic: int => unknown),
+                    "is_rollback_boundary": delivery.isRollbackBoundary->(
+                      Utils.magic: bool => unknown
+                    ),
+                    "input": delivery.input->(Utils.magic: string => unknown),
+                    "requested_at": delivery.requestedAt
+                    ->Date.fromTime
+                    ->(Utils.magic: Date.t => unknown),
+                  }
+                ),
+              )->staged catch {
+              | exn =>
+                throw(
+                  Persistence.StorageError({
+                    message: `Failed to insert items into table "envio_deliveries"`,
                     reason: exn->Utils.prettifyExn,
                   }),
                 )
@@ -621,6 +660,33 @@ let make = (
     )
   }
 
+  let resumeEffects = async (~effects, ~chainIds) =>
+    switch await client->StorageClient.resumeEffects(effects, chainIds) {
+    | resumed => resumed
+    | exception exn => exn->throwConnectionLostOr(~otherwise=throw)
+    }
+
+  let readPendingDeliveries = async (~effectId, ~chainId, ~after, ~limit) =>
+    switch await client->StorageClient.readPendingDeliveries(
+      ~effectId,
+      ~chainId,
+      ~afterCheckpointId=after
+      ->Option.map(((checkpointId, _)) => checkpointId)
+      ->Nullable.fromOption,
+      ~afterIndex=after->Option.map(((_, index)) => index)->Nullable.fromOption,
+      ~limit,
+    ) {
+    | rows => rows
+    | exception exn => exn->throwConnectionLostOr(~otherwise=throw)
+    }
+
+  // The updates land the same however often they are sent.
+  let recordDeliveryOutcomes = async (~succeeded, ~failed, ~givenUp, ~at) =>
+    switch await client->StorageClient.recordDeliveryOutcomes(~succeeded, ~failed, ~givenUp, ~at) {
+    | () => ()
+    | exception exn => exn->throwConnectionLostOr(~otherwise=throw)
+    }
+
   let close = () => client->StorageClient.close
 
   {
@@ -644,6 +710,9 @@ let make = (
     getRollbackProgressDiff,
     getRollbackData,
     writeBatch,
+    resumeEffects,
+    readPendingDeliveries,
+    recordDeliveryOutcomes,
     close,
   }
 }

@@ -16,7 +16,8 @@ use super::handoff::{Failure, Gate, Handoff, WriteError};
 use super::rows::ResultSet;
 use super::schema::{Entity, Schema};
 use super::types::{
-    Bounds, ChainMeta, Frontier, ProgressDiff, ResumedChain, Sequence, StoredConfig,
+    Bounds, ChainMeta, DeliveryOutcomes, Frontier, ProgressDiff, ResumedChain, ResumedEffects,
+    Sequence, StoredConfig, StoredDelivery,
 };
 use super::{AddChain, Holding, Initialize, Resume, Resumed, Store};
 use crate::entity_filter::Condition;
@@ -232,6 +233,32 @@ impl Storage {
     /// Postgres holds the frontier of record; ClickHouse follows it.
     pub(crate) async fn read_frontier(&self) -> Result<Frontier> {
         self.postgres.read_frontier().await
+    }
+
+    /// Deliveries live in Postgres alone: they are the indexer's own state,
+    /// which no other store follows.
+    pub(crate) async fn resume_effects(
+        &self,
+        effects: &[(String, String)],
+        chain_ids: &[i64],
+    ) -> Result<ResumedEffects> {
+        self.postgres.resume_effects(effects, chain_ids).await
+    }
+
+    pub(crate) async fn read_pending_deliveries(
+        &self,
+        effect_id: i32,
+        chain_id: i64,
+        after: Option<(i64, i32)>,
+        limit: u32,
+    ) -> Result<Vec<StoredDelivery>> {
+        self.postgres
+            .read_pending_deliveries(effect_id, chain_id, after, limit)
+            .await
+    }
+
+    pub(crate) async fn record_delivery_outcomes(&self, outcomes: &DeliveryOutcomes) -> Result<()> {
+        self.postgres.record_delivery_outcomes(outcomes).await
     }
 
     pub(crate) async fn set_chain_meta(&self, chains: &[ChainMeta]) -> Result<()> {

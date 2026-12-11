@@ -167,6 +167,40 @@ let durationToMs = (duration: rateLimitDuration) =>
 // stays reversible.
 let effectNameRe = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/
 
+let maxEffectNameLength = 32
+
+// What the database records an effect's mode as.
+let modeName = (mode: Internal.effectMode) =>
+  switch mode {
+  | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput => EffectOptions.readMode
+  | DurableDeliveryAfterCommit(_) => EffectOptions.deliveryMode
+  }
+
+// Adds the effect to the active registration. Two reads may share a name, as
+// they share its cache; a delivery is matched to its saved calls by name, so
+// it must be the only effect under it.
+let register = (effect: Internal.effect) =>
+  switch EnvioGlobal.value.effects {
+  | None => ()
+  | Some(effects) =>
+    let effects = effects->(Utils.magic: Map.t<string, unknown> => Map.t<string, Internal.effect>)
+    switch effects->Map.get(effect.name) {
+    | None => effects->Map.set(effect.name, effect)
+    | Some(existing) =>
+      switch (existing.mode->modeName, effect.mode->modeName) {
+      | (existingMode, mode) if existingMode !== mode =>
+        JsError.throwWithMessage(
+          `Two effects are named "${effect.name}", one with mode "${EffectOptions.readMode}" and one with mode "${EffectOptions.deliveryMode}". An effect is saved in the database under its name. Rename one.`,
+        )
+      | (_, mode) if mode === EffectOptions.deliveryMode =>
+        JsError.throwWithMessage(
+          `Two effects with mode "${EffectOptions.deliveryMode}" are named "${effect.name}". A saved delivery is matched to its effect by name. Rename one.`,
+        )
+      | _ => ()
+      }
+    }
+  }
+
 let createEffect = (
   options: effectOptions<'input, 'output>,
   handler: effectArgs<'input> => promise<'output>,
@@ -179,6 +213,17 @@ let createEffect = (
   if options.name === "__proto__" {
     JsError.throwWithMessage(`Invalid effect name "__proto__". It is a reserved JavaScript property name, so the effect's calls could not be listed under it. Choose another name.`)
   }
+
+  // 63 (Postgres' identifier limit) - 6 ("envio_") - 16 (the digits of a
+  // chain id) - 8 ("_effect_") = 33 for a per-chain cache table's name, one
+  // spared.
+  if options.name->String.length > maxEffectNameLength {
+    JsError.throwWithMessage(
+      `Invalid effect name "${options.name}": it is ${options.name
+        ->String.length
+        ->Int.toString} characters long. An effect name can have at most ${maxEffectNameLength->Int.toString} characters, so that its table name fits in the database. Shorten the name. A renamed effect starts with an empty cache.`,
+    )
+  }
   let mode = EffectOptions.parseOrThrow(
     ~name=options.name,
     options->(Utils.magic: effectOptions<'input, 'output> => dict<unknown>),
@@ -189,15 +234,19 @@ let createEffect = (
     | Some(names) => names->Array.push(options.name)->ignore
     | None => ()
     }
-  | ReadWithSpeculativeInput(_) => ()
+  | ReadWithSpeculativeInput(_) | DurableDeliveryAfterCommit(_) => ()
   }
-  let outputSchema =
+  let outputSchema = switch mode {
+  // A delivery has no output; its cache table is never written.
+  | DurableDeliveryAfterCommit(_) => S.unit->(Utils.magic: S.t<unit> => S.t<Internal.effectOutput>)
+  | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
     S.schema(_ => options.output)->(Utils.magic: S.t<S.t<'output>> => S.t<Internal.effectOutput>)
+  }
   let itemSchema = S.schema((s): Internal.effectCacheItem => {
     id: s.matches(S.string),
     output: s.matches(outputSchema),
   })
-  {
+  let effect: Internal.effect = {
     name: options.name,
     mode,
     handler: handler->(
@@ -232,7 +281,9 @@ let createEffect = (
         durationMs: per->durationToMs,
       })
     },
-  }->(Utils.magic: Internal.effect => effect<'input, 'output>)
+  }
+  register(effect)
+  effect->(Utils.magic: Internal.effect => effect<'input, 'output>)
 }
 
 type evmSimulateItem = {

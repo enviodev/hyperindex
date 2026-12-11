@@ -172,6 +172,13 @@ type t = {
   effectRetries: bool,
   // Only the test indexer passes one, so a running indexer records nothing.
   effectCallRecorder: option<effectCallRecorder>,
+  // Whether a delivery a handler calls is saved and sent. Off for the test
+  // indexer, which only lists the call.
+  runsDeliveries: bool,
+  // Every effect the handler files created: the delivery loop registers them
+  // and sends the deliveries of those with mode "durableDeliveryAfterCommit".
+  effects: array<Internal.effect>,
+  deliveries: Delivery.t,
   // A batch's handlers are running. They run on after a stop, until their
   // work settles.
   mutable isRunningHandlers: bool,
@@ -215,6 +222,8 @@ let make = (
   ~clock=Clock.real,
   ~effectRetries=true,
   ~effectCallRecorder=?,
+  ~runsDeliveries=true,
+  ~effects=[],
 ) => {
   let chainMetaThrottler = {
     let intervalMillis = config.env.throttle.chainMetadataIntervalMillis
@@ -289,6 +298,9 @@ let make = (
     isStopped: false,
     effectRetries,
     effectCallRecorder,
+    runsDeliveries,
+    effects,
+    deliveries: Delivery.make(),
     isRunningHandlers: false,
     simulateDeadInputTracker: SimulateDeadInputTracker.makeFromConfig(config),
     preloadSeconds: 0.,
@@ -322,6 +334,8 @@ let makeFromDbState = (
   ~onArrivedAtHead=?,
   ~effectRetries=?,
   ~effectCallRecorder=?,
+  ~runsDeliveries=?,
+  ~effects=?,
 ) => {
   let clock =
     sourceTiming->Option.flatMap((timing: Runtime.timing) => timing.clock)->Option.getOr(Clock.real)
@@ -402,6 +416,8 @@ let makeFromDbState = (
     ~holdRealtime,
     ~effectRetries?,
     ~effectCallRecorder?,
+    ~runsDeliveries?,
+    ~effects?,
     ~committedFrontier=indexer->Indexer.committedFrontier,
     ~writtenBlocks=indexer
     ->Indexer.chains
@@ -556,6 +572,38 @@ let onArrivedAtHead = (state: t) => state.onArrivedAtHead
 let isStopped = (state: t) => state.isStopped
 let effectRetries = (state: t) => state.effectRetries
 let effectCallRecorder = (state: t) => state.effectCallRecorder
+let effects = (state: t) => state.effects
+let deliveries = (state: t) => state.deliveries
+
+let queueDelivery = (state: t, queued: Delivery.queued) =>
+  if state.runsDeliveries {
+    state.deliveries.queued->Array.push(queued)->ignore
+  }
+
+// The queued deliveries of the blocks a write takes, each with the checkpoint
+// it is saved under and its place among that checkpoint's, in call order.
+// Those of later blocks stay queued for the write that takes them.
+let takeDeliveriesFor = (state: t, ~checkpoints: WriteCheckpoints.t) => {
+  let taken = []
+  let kept = []
+  let countByCheckpoint = Map.make()
+  state.deliveries.queued->Array.forEach(queued =>
+    switch checkpoints->WriteCheckpoints.findIdOf(
+      ~scope=Chain(queued.chainId),
+      ~chainId=queued.chainId,
+      ~block=queued.block,
+    ) {
+    | Some(checkpointId) =>
+      let key = `${queued.chainId->ChainId.toString}.${checkpointId->BigInt.toString}`
+      let index = countByCheckpoint->Map.get(key)->Option.getOr(0)
+      countByCheckpoint->Map.set(key, index + 1)
+      taken->Array.push((queued, checkpointId, index))->ignore
+    | None => kept->Array.push(queued)->ignore
+    }
+  )
+  state.deliveries.queued = kept
+  taken
+}
 let isRunningHandlers = (state: t) => state.isRunningHandlers
 let setRunningHandlers = (state: t, isRunningHandlers) =>
   state.isRunningHandlers = isRunningHandlers
@@ -940,6 +988,9 @@ let beginRollbackDiff = (
   // rebuilt from scratch alongside the cross-chain one.
   state.chains->Utils.Dict.forEach(chain => chain.entities = EntityTables.make(perChainEntities))
   state.effectState->EffectState.resetForRollback
+
+  // Called by handlers whose changes the rollback discards.
+  state.deliveries.queued = []
   // The address store reports only what each rollback killed, and never
   // re-reports a registration it already tombstoned. A rollback that lands
   // before the previous one has been written must therefore carry the earlier
@@ -966,6 +1017,7 @@ let beginRollbackDiff = (
     floors,
     progressedChains,
     rolledBackAddresses,
+    cancelledAt: state.clock.wallTime(),
   })
 }
 

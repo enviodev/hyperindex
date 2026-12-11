@@ -5,11 +5,15 @@
 
 let readMode = "readWithSpeculativeInput"
 let readGiveUpAfter = "neverSoUnhandledErrorsBlockIndexing"
+let deliveryMode = "durableDeliveryAfterCommit"
+let deliveryNever = "never"
 
 let backoffExample = "backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } }"
 let policyExample = `retry: { ${backoffExample}, giveUpAfter: "${readGiveUpAfter}" }`
 
 let longestDurationMs = 86400000.
+// A delivery can wait out a long outage of what it is sent to.
+let longestGiveUpAfterMs = 365. *. longestDurationMs
 
 // The units are Temporal's, so a Temporal.Duration works too: its units are
 // getters, not own keys, so each unit is read as a property.
@@ -46,7 +50,13 @@ let field = (raw: dict<unknown>, key) =>
   | _ => None
   }
 
-let durationMsOrThrow = (~name, ~path, value: unknown) => {
+let durationMsFloatOrThrow = (
+  ~name,
+  ~path,
+  ~longestMs=longestDurationMs,
+  ~longest="1 day",
+  value: unknown,
+) => {
   let failNoUnit = received =>
     fail(
       ~name,
@@ -86,11 +96,17 @@ let durationMsOrThrow = (~name, ~path, value: unknown) => {
   switch ms {
   | None => failNoUnit(value->toText)
   | Some(ms) if ms <= 0. => fail(~name, `"${path}" adds up to 0 ms. It must be longer than that.`)
-  | Some(ms) if ms > longestDurationMs =>
-    fail(~name, `"${path}" adds up to ${ms->Float.toString} ms. The longest supported is 1 day.`)
-  | Some(ms) => ms->Float.toInt
+  | Some(ms) if ms > longestMs =>
+    fail(
+      ~name,
+      `"${path}" adds up to ${ms->Float.toString} ms. The longest supported is ${longest}.`,
+    )
+  | Some(ms) => ms
   }
 }
+
+let durationMsOrThrow = (~name, ~path, value) =>
+  durationMsFloatOrThrow(~name, ~path, value)->Float.toInt
 
 let crossChainHint = "false gives each chain its own cache and rate limit and makes context.chain.id available."
 
@@ -161,6 +177,60 @@ let retryOrThrow = (raw, ~name, ~mode) => {
 
 let deprecatedOptionsWithMode = ["timeout", "retry"]
 
+let failNotAllowed = (~name, option, reason) =>
+  fail(
+    ~name,
+    `the option "${option}" is not allowed with mode "${deliveryMode}". ${reason} Remove "${option}".`,
+  )
+
+let parseDeliveryOrThrow = (~name, raw: dict<unknown>): Internal.effectMode => {
+  let mode = deliveryMode
+  if raw->Dict.has("output") {
+    failNotAllowed(~name, "output", "A delivery returns nothing to the handler.")
+  }
+  if raw->Dict.has("cache") {
+    failNotAllowed(~name, "cache", "A delivery is never cached: every call is sent.")
+  }
+  if raw->field("crossChain") !== Some(false->(Utils.magic: bool => unknown)) {
+    fail(
+      ~name,
+      `"crossChain" must be false with mode "${mode}". Each chain saves and sends its own deliveries.`,
+    )
+  }
+  if raw->field("ordering") !== Some("unordered"->(Utils.magic: string => unknown)) {
+    fail(
+      ~name,
+      `the option "ordering" is required with mode "${mode}". Deliveries are sent in parallel and can arrive in any order. Write ordering: "unordered"`,
+    )
+  }
+  let timeout = raw->requireOrThrow(~name, ~mode, "timeout")
+  let (backoff, giveUpAfter) = raw->retryOrThrow(~name, ~mode)
+  let failGiveUpAfter = () =>
+    fail(
+      ~name,
+      `"retry.giveUpAfter" must be "${deliveryNever}" or a duration with mode "${mode}". "${deliveryNever}" retries a delivery until it succeeds. A duration, for example { hours: 1 }, drops the delivery once that long has passed since its first attempt.`,
+    )
+  let giveUpAfterMs = switch giveUpAfter {
+  | Some(never) if never === deliveryNever->(Utils.magic: string => unknown) => None
+  | Some(duration) if duration->isObject =>
+    Some(
+      durationMsFloatOrThrow(
+        ~name,
+        ~path="retry.giveUpAfter",
+        ~longestMs=longestGiveUpAfterMs,
+        ~longest="365 days",
+        duration,
+      ),
+    )
+  | _ => failGiveUpAfter()
+  }
+  DurableDeliveryAfterCommit({
+    timeoutMs: durationMsOrThrow(~name, ~path="timeout", timeout),
+    backoff,
+    giveUpAfterMs,
+  })
+}
+
 let parseOrThrow = (~name, raw: dict<unknown>): Internal.effectMode =>
   switch raw->field("mode") {
   | None =>
@@ -200,13 +270,19 @@ let parseOrThrow = (~name, raw: dict<unknown>): Internal.effectMode =>
       timeoutMs: durationMsOrThrow(~name, ~path="timeout", timeout),
       backoff,
     })
-  | Some(mode) => fail(~name, `unknown mode ${mode->toText}. Use mode: "${readMode}".`)
+  | Some(mode) if mode === deliveryMode->(Utils.magic: string => unknown) =>
+    parseDeliveryOrThrow(~name, raw)
+  | Some(mode) =>
+    fail(
+      ~name,
+      `unknown mode ${mode->toText}. Use mode: "${readMode}" for a call whose result the handler needs, or mode: "${deliveryMode}" for a message sent after the data is saved.`,
+    )
   }
 
-// "30 seconds", "1 minute 30 seconds", "50 milliseconds": how a timeout reads
+// "30 seconds", "1 minute 30 seconds", "50 milliseconds": how a duration reads
 // in a message.
-let formatDuration = (ms: int) => {
-  let remaining = ref(ms->Int.toFloat)
+let formatDuration = (ms: float) => {
+  let remaining = ref(ms)
   let parts = []
   units->Array.forEach(((unit, unitMs)) => {
     let count = Math.floor(remaining.contents /. unitMs)

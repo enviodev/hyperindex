@@ -12,6 +12,10 @@ type registration
 let makeRegistration: (~config: Config.t, ~logger: Logger.t) => registration
 let useRegistration: (registration, unit => promise<'a>) => promise<'a>
 let resetOnEventRegistrations: unit => unit
+// Every effect a registration's handler files created.
+let effectsOf: registration => array<Internal.effect>
+// The effects of the registration `startRegistration` installed.
+let activeEffects: unit => array<Internal.effect>
 let finishRegistration: (~config: Config.t) => registrationsByChainId
 let throwIfFinishedRegistration: (~methodName: string) => unit
 

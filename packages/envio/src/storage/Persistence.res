@@ -39,6 +39,25 @@ type rollback = {
   // blocks it never re-indexed. Also what `RollbackCommit.fire` reports once
   // the diff is durably written.
   progressedChains: array<InternalTable.Chains.progressedChain>,
+  // Unix milliseconds: when the deliveries of the removed blocks, never to be
+  // sent, are marked finished.
+  cancelledAt: float,
+}
+
+// A call of an effect with mode "durableDeliveryAfterCommit", saved with the
+// block that made it and sent once that block commits. Its key orders a
+// chain's deliveries the way they were called.
+type delivery = {
+  chainId: ChainId.t,
+  checkpointId: Internal.checkpointId,
+  index: int,
+  effectId: int,
+  // Called from onRollback, so sent before any later delivery of its chain.
+  isRollbackBoundary: bool,
+  // JSON text.
+  input: string,
+  // Unix milliseconds.
+  requestedAt: float,
 }
 
 // One flush group: the changes an entity accumulated within a single chain
@@ -141,12 +160,36 @@ type storage = {
     // The addresses registered by the batches this write takes, one handle per
     // batch that registered any.
     ~registeredAddresses: array<AddressRows.registered>,
+    // Saved in the same transaction as the blocks that called them.
+    ~deliveries: array<delivery>,
     // Chain metadata stale since the last write, persisted in the same
     // transaction so it never races the batch write.
     ~chainMetaData: option<dict<InternalTable.Chains.metaFields>>,
     // Reports each store's write duration (postgres and clickhouse
     // separately), accumulated into the write metrics.
     ~onWrite: (~storage: string, ~timeSeconds: float) => unit,
+  ) => promise<unit>,
+  // Registers the effects this run creates, as name and mode, and reads what
+  // the chains' deliveries start from.
+  resumeEffects: (
+    ~effects: array<StorageClient.effectRegistration>,
+    ~chainIds: array<ChainId.t>,
+  ) => promise<StorageClient.resumedEffects>,
+  // Up to `limit` of an effect's pending deliveries on a chain, in call order,
+  // after `after` (checkpoint id, index) when given.
+  readPendingDeliveries: (
+    ~effectId: int,
+    ~chainId: ChainId.t,
+    ~after: option<(Internal.checkpointId, int)>,
+    ~limit: int,
+  ) => promise<array<StorageClient.storedDelivery>>,
+  // In one transaction. `at` (Unix milliseconds) is when the succeeded and
+  // given-up ones finished.
+  recordDeliveryOutcomes: (
+    ~succeeded: array<StorageClient.deliveryOutcome>,
+    ~failed: array<StorageClient.deliveryOutcome>,
+    ~givenUp: array<StorageClient.deliveryOutcome>,
+    ~at: float,
   ) => promise<unit>,
   // Release any long-lived resources (e.g. the postgres connection pool) so
   // short-lived CLI commands like `db-migrate setup` can exit cleanly.

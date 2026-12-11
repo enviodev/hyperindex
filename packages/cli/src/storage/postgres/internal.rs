@@ -3,7 +3,9 @@
 use super::ddl::{ColumnSpec, TableSpec};
 use super::history::bounds;
 use super::pg_type::{pg_field_type, ChainIdMode};
-use crate::storage::schema::FieldType;
+use crate::storage::schema::{
+    effect_mode_type, FieldType, DELIVERIES_TABLE as DELIVERIES, EFFECTS_TABLE as EFFECTS,
+};
 use crate::storage::types::{
     ChainConfig, Sequence, CHAINS_TABLE as CHAINS, CHECKPOINTS_TABLE as CHECKPOINTS,
     INFO_TABLE as INFO,
@@ -140,7 +142,181 @@ pub(crate) fn tables(sequence: Sequence) -> Vec<TableSpec> {
                 column("events_processed", FieldType::Int32),
             ],
         ),
+        // Every effect the indexer ever created, so a saved delivery refers to
+        // its effect by a small id rather than repeating its name.
+        table(
+            EFFECTS,
+            vec![
+                key("effect_name", FieldType::String),
+                column("effect_id", FieldType::Serial),
+                column("mode", effect_mode_type()),
+            ],
+        ),
     ]
+}
+
+/// The CREATE TYPE statements the internal tables need before they are
+/// created.
+pub(crate) fn enum_types(pg_schema: &str) -> Vec<String> {
+    [
+        crate::storage::schema::effect_mode_type(),
+        crate::storage::schema::delivery_status_type(),
+    ]
+    .iter()
+    .filter_map(|field_type| match field_type {
+        FieldType::Enum { name, variants } => Some(format!(
+            "CREATE TYPE \"{pg_schema}\".{name} AS ENUM({});",
+            variants
+                .iter()
+                .map(|variant| format!("'{variant}'"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+        _ => None,
+    })
+    .collect()
+}
+
+/// What the delivery loop reads: a lane's pending deliveries in key order.
+/// Pending rows are a small share of a table that keeps every delivery ever
+/// sent, so the index holds only them.
+pub(crate) fn pending_deliveries_index(pg_schema: &str) -> String {
+    format!(
+        "CREATE INDEX IF NOT EXISTS \"{DELIVERIES}_pending\" ON \"{pg_schema}\".\"{DELIVERIES}\" \
+         (\"chain_id\", \"effect_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\") \
+         WHERE \"status\" = 'pending';"
+    )
+}
+
+/// Registers the effects by name, `$1` the names and `$2` their modes. A
+/// name that comes back with another mode takes the new one: the effect is
+/// matched by name, as its cache table is.
+pub(crate) fn upsert_effects(pg_schema: &str) -> String {
+    format!(
+        "INSERT INTO \"{pg_schema}\".\"{EFFECTS}\" (\"effect_name\", \"mode\")\nSELECT * FROM \
+         unnest($1::TEXT[], $2::TEXT[]::\"{pg_schema}\".{mode}[])\nON CONFLICT(\"effect_name\") DO \
+         UPDATE SET \"mode\" = EXCLUDED.\"mode\";",
+        mode = crate::storage::schema::EFFECT_MODE_TYPE
+    )
+}
+
+pub(crate) fn read_effects(pg_schema: &str) -> String {
+    format!(
+        "SELECT \"effect_name\", \"effect_id\", \"mode\"::TEXT FROM \"{pg_schema}\".\"{EFFECTS}\" \
+         ORDER BY \"effect_id\";"
+    )
+}
+
+/// How many deliveries wait to be sent, per effect and chain of `$1`.
+pub(crate) fn pending_delivery_counts(pg_schema: &str) -> String {
+    format!(
+        "SELECT \"effect_id\", \"chain_id\"::int8, COUNT(*)::int8 FROM \
+         \"{pg_schema}\".\"{DELIVERIES}\"\nWHERE \"status\" = 'pending' AND \"chain_id\" = \
+         ANY($1::int8[])\nGROUP BY \"effect_id\", \"chain_id\"\nORDER BY \"effect_id\", \
+         \"chain_id\";"
+    )
+}
+
+const DELIVERY_COLUMNS: &str = "\"chain_id\"::int8, \"checkpoint_id\"::int8, \
+     \"delivery_index_in_checkpoint\", \"effect_id\", \"is_rollback_boundary\", \"input\", \
+     \"attempt_count\", (extract(epoch FROM \"first_attempted_at\") * 1000)::float8";
+
+/// The pending deliveries called from onRollback on the chains of `$1`: few,
+/// and every one gates its chain, so a start reads them all.
+pub(crate) fn pending_rollback_boundaries(pg_schema: &str) -> String {
+    format!(
+        "SELECT {DELIVERY_COLUMNS}\nFROM \"{pg_schema}\".\"{DELIVERIES}\"\nWHERE \"status\" = \
+         'pending' AND \"is_rollback_boundary\" AND \"chain_id\" = ANY($1::int8[])\nORDER BY \
+         \"chain_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\";"
+    )
+}
+
+/// One lane's next pending deliveries after a key: effect `$1`, chain `$2`,
+/// past (`$3`, `$4`), at most `$5`.
+pub(crate) fn read_pending_deliveries(pg_schema: &str) -> String {
+    format!(
+        "SELECT {DELIVERY_COLUMNS}\nFROM \"{pg_schema}\".\"{DELIVERIES}\"\nWHERE \"status\" = \
+         'pending' AND NOT \"is_rollback_boundary\" AND \"effect_id\" = $1::int4 AND \
+         \"chain_id\" = $2::int8\n  AND (\"checkpoint_id\", \"delivery_index_in_checkpoint\") > \
+         ($3::int8, $4::int4)\nORDER BY \"chain_id\", \"effect_id\", \"checkpoint_id\", \
+         \"delivery_index_in_checkpoint\"\nLIMIT $5::int8;"
+    )
+}
+
+/// The deliveries of `$1`..`$3` (chain, checkpoint, index), with their
+/// attempt counts `$4` and first attempts `$5` (ms), and for `with_error` the
+/// last error `$6`, joined to the rows they update.
+fn delivery_outcomes(with_error: bool) -> String {
+    let (error_param, error_column) = if with_error {
+        (", $6::TEXT[]", ", last_error")
+    } else {
+        ("", "")
+    };
+    format!(
+        "unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[]{error_param}) AS \
+         o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at{error_column})"
+    )
+}
+
+fn delivery_match() -> &'static str {
+    "d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND \
+     d.\"delivery_index_in_checkpoint\" = o.delivery_index"
+}
+
+const FIRST_ATTEMPTED_AT: &str = "\"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", \
+     to_timestamp(o.first_attempted_at / 1000))";
+
+/// Deliveries sent, finished at `$6` (ms). A delivery a rollback cancelled
+/// while its attempt was on the way was sent all the same, and says so.
+pub(crate) fn record_succeeded_deliveries(pg_schema: &str) -> String {
+    format!(
+        "UPDATE \"{pg_schema}\".\"{DELIVERIES}\" d SET \"status\" = 'succeeded', \"finished_at\" = \
+         to_timestamp($6::float8 / 1000), \"attempt_count\" = o.attempt_count, {FIRST_ATTEMPTED_AT}\n\
+         FROM {}\nWHERE {} AND d.\"status\" IN ('pending', 'rolled_back');",
+        delivery_outcomes(false),
+        delivery_match()
+    )
+}
+
+/// Attempts that failed and are retried, with their errors.
+pub(crate) fn record_failed_deliveries(pg_schema: &str) -> String {
+    format!(
+        "UPDATE \"{pg_schema}\".\"{DELIVERIES}\" d SET \"attempt_count\" = o.attempt_count, \
+         {FIRST_ATTEMPTED_AT}, \"last_error\" = o.last_error\nFROM {}\nWHERE {};",
+        delivery_outcomes(true),
+        delivery_match()
+    )
+}
+
+/// Deliveries whose `retry.giveUpAfter` passed, finished at `$7` (ms). Only a
+/// pending one: a rollback's cancel already said it is never sent.
+pub(crate) fn record_given_up_deliveries(pg_schema: &str) -> String {
+    format!(
+        "UPDATE \"{pg_schema}\".\"{DELIVERIES}\" d SET \"status\" = 'given_up', \"finished_at\" = \
+         to_timestamp($7::float8 / 1000), \"attempt_count\" = o.attempt_count, \
+         {FIRST_ATTEMPTED_AT}, \"last_error\" = o.last_error\nFROM {}\nWHERE {} AND d.\"status\" = \
+         'pending';",
+        delivery_outcomes(true),
+        delivery_match()
+    )
+}
+
+/// Cancels the deliveries of the blocks a rollback removes, finished at the
+/// parameter after the bounds' (ms). One called from onRollback is the
+/// rollback's own report, so it stays, as does one already finished.
+pub(crate) fn cancel_deliveries(pg_schema: &str, sequence: Sequence) -> anyhow::Result<String> {
+    let table_ref = format!("\"{pg_schema}\".\"{DELIVERIES}\"");
+    let bounds = bounds(sequence, Some("chain_id"), &table_ref)?;
+    let at = match sequence {
+        Sequence::SharedAcrossChains => "$2",
+        Sequence::PerChain => "$3",
+    };
+    Ok(format!(
+        "UPDATE {table_ref} SET \"status\" = 'rolled_back', \"finished_at\" = \
+         to_timestamp({at}::float8 / 1000){}\nWHERE {table_ref}.\"checkpoint_id\" > {}{} AND \
+         {table_ref}.\"status\" = 'pending' AND NOT {table_ref}.\"is_rollback_boundary\";",
+        bounds.from, bounds.checkpoint_id, bounds.using_match
+    ))
 }
 
 pub(crate) fn chain_id_array(pg_schema: &str, chain_id_mode: ChainIdMode) -> String {
@@ -475,8 +651,8 @@ mod tests {
     fn the_checkpoints_key_follows_the_sequence() {
         assert_eq!(
             (
-                ddl(Sequence::PerChain).last().cloned(),
-                ddl(Sequence::SharedAcrossChains).last().cloned(),
+                ddl(Sequence::PerChain).get(4).cloned(),
+                ddl(Sequence::SharedAcrossChains).get(4).cloned(),
             ),
             (
                 Some(
@@ -598,6 +774,60 @@ mod tests {
         assert_eq!(
             count_rows("s", "envio_effect_a\"; DROP TABLE x; --"),
             "SELECT COUNT(*)::int FROM \"s\".\"envio_effect_a\"\"; DROP TABLE x; --\";"
+        );
+    }
+
+    #[test]
+    fn deliveries_are_saved_beside_the_effects_they_name() {
+        assert_eq!(
+            (
+                ddl_in(ChainIdMode::Int32, EFFECTS),
+                create_table_query(
+                    &crate::storage::postgres::storage::Table::deliveries().spec,
+                    "s",
+                    false,
+                    ChainIdMode::Int32
+                ),
+                enum_types("s"),
+                pending_deliveries_index("s"),
+            ),
+            ("CREATE TABLE IF NOT EXISTS \"test_schema\".\"envio_effects\"(\"effect_name\" TEXT NOT NULL, \"effect_id\" SERIAL NOT NULL, \"mode\" \"test_schema\".envio_effect_mode NOT NULL, PRIMARY KEY(\"effect_name\"));".to_string(), "CREATE TABLE IF NOT EXISTS \"s\".\"envio_deliveries\"(\"chain_id\" INTEGER NOT NULL, \"checkpoint_id\" BIGINT NOT NULL, \"delivery_index_in_checkpoint\" INTEGER NOT NULL, \"effect_id\" INTEGER NOT NULL, \"is_rollback_boundary\" BOOLEAN NOT NULL, \"input\" TEXT NOT NULL, \"requested_at\" TIMESTAMP WITH TIME ZONE NOT NULL, \"status\" \"s\".envio_delivery_status DEFAULT 'pending', \"attempt_count\" INTEGER DEFAULT 0, \"first_attempted_at\" TIMESTAMP WITH TIME ZONE NULL, \"finished_at\" TIMESTAMP WITH TIME ZONE NULL, \"last_error\" TEXT, PRIMARY KEY(\"chain_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\"));".to_string(), vec!["CREATE TYPE \"s\".envio_effect_mode AS ENUM('readWithSpeculativeInput', 'durableDeliveryAfterCommit');".to_string(), "CREATE TYPE \"s\".envio_delivery_status AS ENUM('pending', 'succeeded', 'given_up', 'rolled_back');".to_string()], "CREATE INDEX IF NOT EXISTS \"envio_deliveries_pending\" ON \"s\".\"envio_deliveries\" (\"chain_id\", \"effect_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\") WHERE \"status\" = 'pending';".to_string())
+        );
+    }
+
+    #[test]
+    fn a_rollback_cancels_only_the_unsent_deliveries_of_the_blocks_it_removes() {
+        assert_eq!(
+            (
+                cancel_deliveries("s", Sequence::PerChain).unwrap(),
+                cancel_deliveries("s", Sequence::SharedAcrossChains).unwrap(),
+            ),
+            ("UPDATE \"s\".\"envio_deliveries\" SET \"status\" = 'rolled_back', \"finished_at\" = to_timestamp($3::float8 / 1000) FROM unnest($1::BIGINT[],$2::BIGINT[]) AS envio_bounds(chain_id, checkpoint_id)\nWHERE \"s\".\"envio_deliveries\".\"checkpoint_id\" > envio_bounds.checkpoint_id AND envio_bounds.chain_id = \"s\".\"envio_deliveries\".\"chain_id\" AND \"s\".\"envio_deliveries\".\"status\" = 'pending' AND NOT \"s\".\"envio_deliveries\".\"is_rollback_boundary\";".to_string(), "UPDATE \"s\".\"envio_deliveries\" SET \"status\" = 'rolled_back', \"finished_at\" = to_timestamp($2::float8 / 1000)\nWHERE \"s\".\"envio_deliveries\".\"checkpoint_id\" > $1 AND \"s\".\"envio_deliveries\".\"status\" = 'pending' AND NOT \"s\".\"envio_deliveries\".\"is_rollback_boundary\";".to_string())
+        );
+    }
+
+    #[test]
+    fn outcomes_update_only_the_deliveries_they_may_finish() {
+        assert_eq!(
+            (
+                record_succeeded_deliveries("s"),
+                record_failed_deliveries("s"),
+                record_given_up_deliveries("s"),
+            ),
+            ("UPDATE \"s\".\"envio_deliveries\" d SET \"status\" = 'succeeded', \"finished_at\" = to_timestamp($6::float8 / 1000), \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000))\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index AND d.\"status\" IN ('pending', 'rolled_back');".to_string(), "UPDATE \"s\".\"envio_deliveries\" d SET \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_error\" = o.last_error\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::TEXT[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_error)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index;".to_string(), "UPDATE \"s\".\"envio_deliveries\" d SET \"status\" = 'given_up', \"finished_at\" = to_timestamp($7::float8 / 1000), \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_error\" = o.last_error\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::TEXT[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_error)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index AND d.\"status\" = 'pending';".to_string())
+        );
+    }
+
+    #[test]
+    fn a_lane_reads_its_pending_deliveries_in_key_order() {
+        assert_eq!(
+            (
+                upsert_effects("s"),
+                read_pending_deliveries("s"),
+                pending_rollback_boundaries("s"),
+                pending_delivery_counts("s"),
+            ),
+            ("INSERT INTO \"s\".\"envio_effects\" (\"effect_name\", \"mode\")\nSELECT * FROM unnest($1::TEXT[], $2::TEXT[]::\"s\".envio_effect_mode[])\nON CONFLICT(\"effect_name\") DO UPDATE SET \"mode\" = EXCLUDED.\"mode\";".to_string(), "SELECT \"chain_id\"::int8, \"checkpoint_id\"::int8, \"delivery_index_in_checkpoint\", \"effect_id\", \"is_rollback_boundary\", \"input\", \"attempt_count\", (extract(epoch FROM \"first_attempted_at\") * 1000)::float8\nFROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND NOT \"is_rollback_boundary\" AND \"effect_id\" = $1::int4 AND \"chain_id\" = $2::int8\n  AND (\"checkpoint_id\", \"delivery_index_in_checkpoint\") > ($3::int8, $4::int4)\nORDER BY \"chain_id\", \"effect_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\"\nLIMIT $5::int8;".to_string(), "SELECT \"chain_id\"::int8, \"checkpoint_id\"::int8, \"delivery_index_in_checkpoint\", \"effect_id\", \"is_rollback_boundary\", \"input\", \"attempt_count\", (extract(epoch FROM \"first_attempted_at\") * 1000)::float8\nFROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND \"is_rollback_boundary\" AND \"chain_id\" = ANY($1::int8[])\nORDER BY \"chain_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\";".to_string(), "SELECT \"effect_id\", \"chain_id\"::int8, COUNT(*)::int8 FROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND \"chain_id\" = ANY($1::int8[])\nGROUP BY \"effect_id\", \"chain_id\"\nORDER BY \"effect_id\", \"chain_id\";".to_string())
         );
     }
 }

@@ -73,9 +73,15 @@ let make = (methods: array<method>, ~dbEntities=[]) => {
         ~updatedEffectsCache as _,
         ~updatedEntities as _,
         ~registeredAddresses as _,
+        ~deliveries as _,
         ~chainMetaData as _,
         ~onWrite as _,
       ) => JsError.throwWithMessage("Not implemented"),
+      resumeEffects: (~effects as _, ~chainIds as _) => JsError.throwWithMessage("Not implemented"),
+      readPendingDeliveries: (~effectId as _, ~chainId as _, ~after as _, ~limit as _) =>
+        JsError.throwWithMessage("Not implemented"),
+      recordDeliveryOutcomes: (~succeeded as _, ~failed as _, ~givenUp as _, ~at as _) =>
+        JsError.throwWithMessage("Not implemented"),
       close: () => Promise.resolve(),
     },
   }

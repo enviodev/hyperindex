@@ -64,6 +64,7 @@ describe("A chain metadata snapshot from before the indexer was ready", () => {
           ~updatedEffectsCache,
           ~updatedEntities,
           ~registeredAddresses,
+          ~deliveries,
           ~chainMetaData,
           ~onWrite,
         ) => {
@@ -79,6 +80,7 @@ describe("A chain metadata snapshot from before the indexer was ready", () => {
             ~updatedEffectsCache,
             ~updatedEntities,
             ~registeredAddresses,
+            ~deliveries,
             ~chainMetaData,
             ~onWrite,
           )

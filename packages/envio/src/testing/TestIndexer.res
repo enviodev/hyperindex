@@ -609,6 +609,8 @@ let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
     ~updatedEffectsCache as _,
     ~updatedEntities,
     ~registeredAddresses,
+    // The test indexer only lists a delivery's call, so none is ever saved.
+    ~deliveries as _,
     ~chainMetaData as _,
     ~onWrite as _,
   ) =>
@@ -638,6 +640,18 @@ let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
   getRollbackData: async (~entityConfig as _, ~floors as _) =>
     JsError.throwWithMessage(
       "TestIndexer: Rollback is not supported. The runner forces rollbackOnReorg off, so this should be unreachable.",
+    ),
+  resumeEffects: async (~effects as _, ~chainIds as _) =>
+    JsError.throwWithMessage(
+      "TestIndexer: deliveries are never sent. The runner turns them off, so this should be unreachable.",
+    ),
+  readPendingDeliveries: async (~effectId as _, ~chainId as _, ~after as _, ~limit as _) =>
+    JsError.throwWithMessage(
+      "TestIndexer: deliveries are never sent. The runner turns them off, so this should be unreachable.",
+    ),
+  recordDeliveryOutcomes: async (~succeeded as _, ~failed as _, ~givenUp as _, ~at as _) =>
+    JsError.throwWithMessage(
+      "TestIndexer: deliveries are never sent. The runner turns them off, so this should be unreachable.",
     ),
   close: async () => (),
 }
@@ -962,6 +976,7 @@ let createTestIndexer = (): t<'processConfig> => {
                 ~exitAfterFirstEventBlock,
                 ~effectRetries=false,
                 ~effectCallRecorder=state->recordEffectCall,
+                ~runsDeliveries=false,
                 ~onError=errHandler => {
                   errHandler->ErrorHandling.log
                   reject(errHandler->ErrorHandling.toExn)

@@ -860,6 +860,14 @@ type effectMode =
   | ReadWithSpeculativeInput({timeoutMs: int, backoff: effectBackoff})
   // `createEffect` without `mode`: no timeout and no retry.
   | DeprecatedReadWithSpeculativeInput
+  // Saved with the block that called it and sent once that block commits, at
+  // least once. `giveUpAfterMs` counts from the first attempt; None retries
+  // until it succeeds.
+  | DurableDeliveryAfterCommit({
+      timeoutMs: int,
+      backoff: effectBackoff,
+      giveUpAfterMs: option<float>,
+    })
 type effect = {
   name: string,
   mode: effectMode,

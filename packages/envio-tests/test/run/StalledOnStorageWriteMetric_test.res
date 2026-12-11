@@ -49,6 +49,7 @@ describe("envio_processing_stalled_on_storage_write_seconds", () => {
         ~updatedEffectsCache,
         ~updatedEntities,
         ~registeredAddresses,
+        ~deliveries,
         ~chainMetaData,
         ~onWrite,
       ) => {
@@ -66,6 +67,7 @@ describe("envio_processing_stalled_on_storage_write_seconds", () => {
           ~updatedEffectsCache,
           ~updatedEntities,
           ~registeredAddresses,
+          ~deliveries,
           ~chainMetaData,
           ~onWrite,
         )

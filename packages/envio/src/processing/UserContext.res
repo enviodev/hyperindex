@@ -62,7 +62,55 @@ let isCrossChain = (params: params, effect: Internal.effect) =>
 // later `context` accesses then throw, or the effect run, whose output is then
 // discarded. A handler's own run that joined a call its preload run started and
 // that aborted calls again.
+let deliveryResult: promise<Internal.effectOutput> = Promise.resolve(%raw(`undefined`))
+
+// A delivery is saved with the handler's block and sent once that commits, so
+// the call returns nothing and starts nothing. A preload run's call is the same
+// call its handler run makes again, so only the handler run's is saved.
+let callDelivery = (
+  params: params,
+  ~run: RunScope.handlerRun,
+  ~caller: option<(Internal.effect, RunScope.effectRun)>,
+  effect: Internal.effect,
+  input: Internal.effectInput,
+) => {
+  switch caller {
+  | Some((callerEffect, _)) =>
+    JsError.throwWithMessage(
+      `The effect "${callerEffect.name}" cannot call "${effect.name}", an effect with mode "${EffectOptions.deliveryMode}": an effect's function also runs ahead of time, before anything is committed. Return the value from "${callerEffect.name}" and call "${effect.name}" from the handler.`,
+    )
+  | None => ()
+  }
+  if !run.isPreload {
+    let input = input->S.reverseConvertToJsonStringOrThrow(effect.input)
+    params.hostState->HostState.queueDelivery({
+      effect,
+      chainId: run->RunScope.handlerChainId,
+      block: run->RunScope.handlerChangeBlock,
+      isRollbackBoundary: switch run.subject {
+      | Rollback(_) => true
+      | Item(_) => false
+      },
+      input,
+      requestedAt: (params.hostState->HostState.clock).wallTime(),
+    })
+  }
+  deliveryResult
+}
+
 let rec callEffect = (
+  params: params,
+  ~run: RunScope.handlerRun,
+  ~caller: option<(Internal.effect, RunScope.effectRun)>,
+  effect: Internal.effect,
+  input: Internal.effectInput,
+) =>
+  switch effect.mode {
+  | DurableDeliveryAfterCommit(_) => params->callDelivery(~run, ~caller, effect, input)
+  | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
+    params->callRead(~run, ~caller, effect, input)
+  }
+and callRead = (
   params: params,
   ~run: RunScope.handlerRun,
   ~caller: option<(Internal.effect, RunScope.effectRun)>,
@@ -322,12 +370,17 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
         ~blockNumber=item->Internal.getItemBlockNumber,
         call,
       )
-      params
-      ->callEffect(~run, ~caller=None, effect, input)
-      ->Promise.thenResolve(output => {
-        call->HostState.setEffectCallOutput(output)
-        output
-      })
+      switch effect.mode {
+      // A delivery returns nothing, so its call lists no output.
+      | DurableDeliveryAfterCommit(_) => params->callEffect(~run, ~caller=None, effect, input)
+      | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
+        params
+        ->callEffect(~run, ~caller=None, effect, input)
+        ->Promise.thenResolve(output => {
+          call->HostState.setEffectCallOutput(output)
+          output
+        })
+      }
     | _ => params->callEffect(~run, ~caller=None, effect, input)
     }
   }

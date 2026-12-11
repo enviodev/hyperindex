@@ -4,7 +4,8 @@ description: >-
   Use when making RPC calls, fetch requests, or any external I/O from handlers.
   Effect API with createEffect, S schema validation, context.effect(), preload
   optimization (handlers run twice), mode, timeout, retry, cache and rateLimit
-  options, returning a failure, migrating an effect without mode.
+  options, returning a failure, migrating an effect without mode, sending a
+  webhook or message after the data is saved (durableDeliveryAfterCommit).
 metadata:
   managed-by: envio
 ---
@@ -94,6 +95,51 @@ Never `try/catch` around `context.effect(...)` in a handler: branch on the retur
 2. A throw is now retried without end and blocks indexing. Keep throwing for a failure that may pass; catch one that will not pass and return it through `output` (see "Returning a failure"), with `context.cache = false` unless it should be stored.
 3. Remove `try/catch` around `context.effect(...)` in handlers and branch on the returned value. The call no longer throws there.
 
+## Sending a message after the data is saved
+
+For a webhook, a notification or a queue message that must go out once the block's data is committed, use `mode: "durableDeliveryAfterCommit"`:
+
+```ts
+const notifySwap = createEffect(
+  {
+    name: "notifySwap",
+    mode: "durableDeliveryAfterCommit",
+    crossChain: false,
+    ordering: "unordered",
+    input: { pool: S.string, amount: S.bigint },
+    rateLimit: { calls: 10, per: "second" },
+    timeout: { seconds: 10 },
+    retry: {
+      backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 5 } },
+      giveUpAfter: "never", // or a duration, e.g. { hours: 1 }
+    },
+  },
+  async ({ input, context }) => {
+    const res = await fetch(process.env.WEBHOOK_URL!, {
+      method: "POST",
+      body: JSON.stringify({ chainId: context.chain.id, pool: input.pool, amount: input.amount.toString() }),
+    });
+    if (!res.ok) throw new Error(`Webhook: HTTP ${res.status}`); // retried
+  }
+);
+
+indexer.onEvent({ contract: "Pool", event: "Swap" }, async ({ event, context }) => {
+  context.effect(notifySwap, { pool: event.srcAddress, amount: event.params.amount });
+});
+```
+
+- The call is saved in the same database transaction as the block's entities and resolves at once with `undefined`. The function runs after the commit, never in the preload pass.
+- At least once: an attempt that throws or times out is retried with `retry.backoff`, and a restart sends what was saved and not yet sent. Make the receiver idempotent, for example by a key built from the input.
+- Indexing does not wait for a delivery. A failing one logs a warning at most once a minute.
+- `giveUpAfter: "never"` retries until it succeeds. A duration (at most 365 days) drops the delivery once that long has passed since its first attempt.
+- Reorgs: a delivery of a removed block that was not sent yet is never sent. One already sent is not taken back, and the replayed block sends its own. Call a delivery from `indexer.onRollback` to tell the receiver: it is sent after the removed blocks' running attempts end, and before the replayed blocks' deliveries.
+- Deliveries are sent in parallel and can arrive in any order (`ordering: "unordered"` is required). `crossChain` must be `false`: each chain saves and sends its own.
+- At the end block the indexer exits once every delivery is sent or given up.
+- Each call is a row in the table `envio_deliveries`, with `status` `pending`, `succeeded`, `given_up` or `rolled_back`, its input, attempt count and last error. Rows are kept.
+- Not allowed: `output`, `cache`, and calling a delivery from inside another effect's function (that function also runs ahead of time). Return a value from the read and call the delivery from the handler.
+- The function's `context` has `log` and `chain` only.
+- The effect name is how saved deliveries find their effect: renaming or removing it leaves its pending rows unsent, with a warning at start.
+
 ## Pass minimum input
 
 `input` carries only what varies per call. Bake static config (URLs, tokens, channel IDs, env vars) into the effect body. Build payloads/strings inside the effect.
@@ -178,8 +224,8 @@ const getTokenMetadata = createEffect(
 
 | Option | Type | |
 |---|---|---|
-| `name` | `string` | required |
-| `mode` | `"readWithSpeculativeInput"` | required |
+| `name` | `string` | required; at most 32 characters |
+| `mode` | `"readWithSpeculativeInput" \| "durableDeliveryAfterCommit"` | required; see "Sending a message after the data is saved" for the second |
 | `crossChain` | `boolean` | required |
 | `input` | `S.Schema` | required |
 | `output` | `S.Schema` | required |

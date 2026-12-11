@@ -43,6 +43,7 @@ let makeStore = () => {
       ~updatedEffectsCache as _,
       ~updatedEntities as _,
       ~registeredAddresses as _,
+      ~deliveries as _,
       ~chainMetaData,
       ~onWrite as _,
     ) => {

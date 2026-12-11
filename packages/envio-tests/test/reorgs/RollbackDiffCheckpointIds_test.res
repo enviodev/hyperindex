@@ -81,6 +81,7 @@ describe("Rollback diff checkpoint ids", () => {
         ~updatedEffectsCache,
         ~updatedEntities,
         ~registeredAddresses,
+        ~deliveries,
         ~chainMetaData,
         ~onWrite,
       ) => {
@@ -95,6 +96,7 @@ describe("Rollback diff checkpoint ids", () => {
           ~updatedEffectsCache,
           ~updatedEntities,
           ~registeredAddresses,
+          ~deliveries,
           ~chainMetaData,
           ~onWrite,
         )

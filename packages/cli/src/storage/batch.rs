@@ -16,6 +16,8 @@ pub(crate) struct RollbackWrite {
     pub removed_addresses: Addresses,
     /// The checkpoint each chain the rollback moved stamps its diff with.
     pub diff_checkpoints: Vec<DiffCheckpoint>,
+    /// Unix milliseconds: when the deliveries it cancels finished.
+    pub at: f64,
 }
 
 pub(crate) struct EffectCacheWrite {
@@ -31,6 +33,8 @@ pub(crate) struct Batch {
     pub rollback: Option<RollbackWrite>,
     pub progress: Vec<Progress>,
     pub raw_events: Option<Arena>,
+    /// The deliveries the batch's handlers called, sent once it commits.
+    pub deliveries: Option<Arena>,
     pub changes: Vec<Arc<ChangeSet>>,
     pub chain_meta: Vec<ChainMeta>,
     /// Addresses the batch registered, with the checkpoint covering each.
@@ -98,6 +102,7 @@ mod tests {
                         block_number: 15,
                     })
                     .collect(),
+                at: 0.0,
             }),
             checkpoints: Checkpoints {
                 ids: vec![5],

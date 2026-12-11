@@ -501,6 +501,7 @@ exception FatalError(exn)
       ~exitAfterFirstEventBlock,
       ~holdRealtime=Worker.config()->Option.mapOr(false, worker => worker.holdRealtime),
       ~onError,
+      ~effects=HandlerRegister.activeEffects(),
     )
     setHostState(state)
     // Before what reads the run's metrics: the TUI draws its first frame at once.

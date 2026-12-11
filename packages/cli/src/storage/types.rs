@@ -209,3 +209,71 @@ mod tests {
         );
     }
 }
+
+/// An effect as the schema registered it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StoredEffect {
+    pub name: String,
+    pub id: i32,
+    pub mode: String,
+}
+
+/// How many deliveries of an effect wait to be sent on a chain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingDeliveries {
+    pub effect_id: i32,
+    pub chain_id: i64,
+    pub count: i64,
+}
+
+/// A saved delivery waiting to be sent.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StoredDelivery {
+    pub chain_id: i64,
+    pub checkpoint_id: i64,
+    pub index: i32,
+    pub effect_id: i32,
+    pub is_rollback_boundary: bool,
+    /// JSON text.
+    pub input: String,
+    pub attempt_count: i32,
+    /// Unix milliseconds.
+    pub first_attempted_at: Option<f64>,
+}
+
+/// What a start sends its deliveries from.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ResumedEffects {
+    /// Every effect the schema ever registered, those this run no longer
+    /// creates included.
+    pub effects: Vec<StoredEffect>,
+    pub pending: Vec<PendingDeliveries>,
+    /// The pending deliveries called from onRollback, in key order.
+    pub rollback_boundaries: Vec<StoredDelivery>,
+}
+
+/// Where one delivery's attempts got to.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DeliveryOutcome {
+    pub chain_id: i64,
+    pub checkpoint_id: i64,
+    pub index: i32,
+    pub attempt_count: i32,
+    /// Unix milliseconds.
+    pub first_attempted_at: f64,
+    /// The last failure, for one that failed or was given up.
+    pub error: Option<String>,
+}
+
+/// Outcomes recorded together, in one transaction.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub(crate) struct DeliveryOutcomes {
+    pub succeeded: Vec<DeliveryOutcome>,
+    pub failed: Vec<DeliveryOutcome>,
+    pub given_up: Vec<DeliveryOutcome>,
+    /// Unix milliseconds: when the succeeded and given-up ones finished.
+    pub at: f64,
+}
+
+/// The longest error a delivery keeps, in characters.
+pub(crate) const DELIVERY_ERROR_CHARS: usize = 1000;

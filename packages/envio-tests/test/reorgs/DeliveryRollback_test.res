@@ -1,0 +1,345 @@
+open Vitest
+
+// Deliveries across a reorg: one saved for a block the rollback removes is
+// never sent, an attempt already running finishes and is not tried again, and
+// a delivery called from `indexer.onRollback` is sent after those attempts end
+// and before any delivery of the replayed blocks.
+
+let registryYaml = `
+  - name: Registry
+    events:
+      - event: Set(string id, uint256 value)
+`
+
+let chainYaml = (~id) =>
+  `
+  - id: ${id->Int.toString}
+    rpc:
+      url: https://rpc${id->Int.toString}.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 199
+    contracts:
+      - name: Registry
+        address: "0x0000000000000000000000000000000000000001"
+`
+
+let handlers = `
+import { indexer, createEffect, S } from "envio";
+
+type State = {
+  // Keys ("notify:<id>@<block>" or "rollback:<block>") whose attempts hang
+  // until the test settles them, or throw until the count runs out.
+  hang: string[];
+  failures: Record<string, number>;
+  attempts: string[];
+  sent: string[];
+  hung: Record<string, { resolve: () => void; reject: (error: Error) => void }>;
+};
+const state = () => (globalThis as unknown as { deliveryRollback: State }).deliveryRollback;
+
+const attempt = (key: string): Promise<void> => {
+  const s = state();
+  s.attempts.push(key);
+  if (s.hang.includes(key)) {
+    s.hang = s.hang.filter((k) => k !== key);
+    return new Promise((resolve, reject) => {
+      s.hung[key] = {
+        resolve: () => {
+          s.sent.push(key);
+          resolve();
+        },
+        reject,
+      };
+    });
+  }
+  const left = s.failures[key] ?? 0;
+  if (left > 0) {
+    s.failures[key] = left - 1;
+    return Promise.reject(new Error(key + " failed"));
+  }
+  s.sent.push(key);
+  return Promise.resolve();
+};
+
+const options = {
+  mode: "durableDeliveryAfterCommit",
+  crossChain: false,
+  ordering: "unordered",
+  rateLimit: false,
+  timeout: { minutes: 10 },
+  retry: { backoff: { initial: { seconds: 1 }, factor: 1, max: { seconds: 1 } }, giveUpAfter: "never" },
+} as const;
+
+const notify = createEffect(
+  { ...options, name: "notify", input: { id: S.string, block: S.number, chain: S.number } },
+  async ({ input }) => attempt("notify:" + input.id + "@" + input.block + (input.chain === 1 ? "" : " on " + input.chain)),
+);
+
+const notifyRollback = createEffect(
+  { ...options, name: "notifyRollback", input: { toBlock: S.number, chain: S.number } },
+  async ({ input }) => attempt("rollback:" + input.toBlock + (input.chain === 1 ? "" : " on " + input.chain)),
+);
+
+indexer.onEvent({ contract: "Registry", event: "Set" }, async ({ event, context }) => {
+  context.Pool.set({ id: event.params.id, value: event.params.value });
+  context.effect(notify, { id: event.params.id, block: event.block.number, chain: context.chain.id });
+});
+
+indexer.onRollback(async ({ rollback, context }) => {
+  context.effect(notifyRollback, { toBlock: rollback.progressBlockAfter.number, chain: context.chain.id });
+});
+`
+
+let schema = `
+type Pool {
+  id: ID!
+  value: BigInt!
+}
+`
+
+let singleChainScenario = Scenario.make(
+  ~configYaml=`
+name: delivery-rollback
+rollback_on_reorg: true
+disable_default_cross_chain: true
+contracts:${registryYaml}chains:${chainYaml(~id=1)}`,
+  ~schema,
+  ~handlers,
+)
+
+// No cross-chain entity, so each chain counts its own checkpoints and a reorg
+// on one leaves the other alone.
+let twoChainScenario = Scenario.make(
+  ~supervised=false,
+  ~configYaml=`
+name: delivery-rollback-two-chains
+rollback_on_reorg: true
+disable_default_cross_chain: true
+contracts:${registryYaml}chains:${chainYaml(~id=1)}${chainYaml(~id=10)}`,
+  ~schema,
+  ~handlers,
+)
+
+type state = {attempts: array<string>, sent: array<string>}
+
+let setState: (~hang: array<string>, ~failures: dict<int>) => unit = %raw(`(hang, failures) => {
+  globalThis.deliveryRollback = { hang, failures, attempts: [], sent: [], hung: {} };
+}`)
+let readState: unit => state = %raw(`() => globalThis.deliveryRollback`)
+let resolveHung: string => unit = %raw(`(key) => globalThis.deliveryRollback.hung[key].resolve()`)
+let rejectHung: string => unit = %raw(`(key) => globalThis.deliveryRollback.hung[key].reject(new Error(key + " failed"))`)
+
+let start = (~hang=[], ~failures=[]) => setState(~hang, ~failures=Dict.fromArray(failures))
+
+external toUnknown: 'a => unknown = "%identity"
+
+let set = (~block, ~id, ~value): MockSource.itemMock => {
+  event: "Registry.Set",
+  blockNumber: block,
+  logIndex: 0,
+  params: dict{"id": id->toUnknown, "value": value->toUnknown},
+}
+
+let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
+
+// Block 50 below the reorg threshold, blocks 200 and 210 inside it.
+let indexToHead = async (~indexer: IndexerRunner.t, ~source: MockSource.t) => {
+  source.resolveGetHeightOrThrow(300)
+  await source.expectItemsQueries([
+    {
+      fromBlock: 1,
+      toBlock: Bounded(100),
+      reply: Respond({items: [set(~block=50, ~id="a", ~value=1n)]}),
+    },
+  ])
+  await indexer.getBatchWritePromise()
+  await source.expectItemsQueries([
+    {
+      fromBlock: 101,
+      reply: Respond({
+        items: [set(~block=200, ~id="a", ~value=2n), set(~block=210, ~id="b", ~value=1n)],
+        latestFetchedBlockNumber: 300,
+      }),
+    },
+  ])
+  await indexer.getBatchWritePromise()
+}
+
+let statuses = async (indexer: IndexerRunner.t) =>
+  (await indexer.queryDeliveries())->Array.map(row => (
+    row.effect,
+    row.input,
+    row.isRollbackBoundary,
+    row.status,
+  ))
+
+let notifyRow = (~id, ~block, status) => (
+  "notify",
+  `{"id":"${id}","block":${block->Int.toString},"chain":1}`,
+  false,
+  status,
+)
+let rollbackRow = (~toBlock, status) => (
+  "notifyRollback",
+  `{"toBlock":${toBlock->Int.toString},"chain":1}`,
+  true,
+  status,
+)
+
+describe("A reorg", () => {
+  singleChainScenario->Scenario.it(
+    "never sends a delivery of a removed block that was still waiting to be sent",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notify:b@210", 1)])
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      await indexer.advanceTime(0)
+      await Scenario.reorgAbove(~indexer, ~source, ~head=300, ~validUpTo=101)
+      await indexer.advanceTime(5000)
+      t.expect((readState().attempts, await indexer->statuses)).toEqual((
+        ["notify:a@50", "notify:a@200", "notify:b@210", "rollback:101"],
+        [
+          notifyRow(~id="a", ~block=50, "succeeded"),
+          notifyRow(~id="a", ~block=200, "succeeded"),
+          notifyRow(~id="b", ~block=210, "rolled_back"),
+          rollbackRow(~toBlock=101, "succeeded"),
+        ],
+      ))
+    },
+  )
+
+  singleChainScenario->Scenario.it(
+    "lets a running attempt finish, sends onRollback's delivery after it, then the replayed blocks'",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      start(~hang=["notify:b@210", "rollback:101"])
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      await indexer.advanceTime(0)
+      await Scenario.reorgAbove(
+        ~indexer,
+        ~source,
+        ~head=300,
+        ~validUpTo=101,
+        ~refetched=[set(~block=150, ~id="c", ~value=1n)],
+      )
+      await indexer.advanceTime(0)
+      let whileRunning = readState().attempts->Array.copy
+      rejectHung("notify:b@210")
+      await indexer.advanceTime(0)
+      let afterItFailed = readState().attempts->Array.copy
+      resolveHung("rollback:101")
+      await indexer.advanceTime(5000)
+      t.expect((
+        whileRunning,
+        afterItFailed,
+        readState().attempts,
+        await indexer->statuses,
+      )).toEqual((
+        ["notify:a@50", "notify:a@200", "notify:b@210"],
+        ["notify:a@50", "notify:a@200", "notify:b@210", "rollback:101"],
+        ["notify:a@50", "notify:a@200", "notify:b@210", "rollback:101", "notify:c@150"],
+        [
+          notifyRow(~id="a", ~block=50, "succeeded"),
+          notifyRow(~id="a", ~block=200, "succeeded"),
+          notifyRow(~id="b", ~block=210, "rolled_back"),
+          rollbackRow(~toBlock=101, "succeeded"),
+          notifyRow(~id="c", ~block=150, "succeeded"),
+        ],
+      ))
+    },
+  )
+
+  singleChainScenario->Scenario.it(
+    "deeper than one whose onRollback delivery is unsent sends both, in order",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("rollback:200", 1)])
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      await indexer.advanceTime(0)
+      // Keeps block 200: onRollback is told the chain now ends there.
+      await Scenario.reorgAbove(~indexer, ~source, ~head=300, ~validUpTo=205)
+      await indexer.advanceTime(0)
+      await Scenario.reorgAbove(~indexer, ~source, ~head=301, ~validUpTo=101)
+      await indexer.advanceTime(5000)
+      t.expect((readState().sent, await indexer->statuses)).toEqual((
+        ["notify:a@50", "notify:a@200", "notify:b@210", "rollback:200", "rollback:102"],
+        [
+          notifyRow(~id="a", ~block=50, "succeeded"),
+          notifyRow(~id="a", ~block=200, "succeeded"),
+          notifyRow(~id="b", ~block=210, "succeeded"),
+          rollbackRow(~toBlock=200, "succeeded"),
+          rollbackRow(~toBlock=102, "succeeded"),
+        ],
+      ))
+    },
+  )
+
+  twoChainScenario->Scenario.it(
+    "of one chain leaves a sibling's deliveries flowing",
+    ~sources=[{chain: 1, methods}, {chain: 10, methods}],
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      start(~hang=["rollback:100"])
+      let source1 = source(1)
+      let source10 = source(10)
+      let _ = await Promise.all2((
+        Scenario.enterReorgThreshold(~indexer, ~source=source1),
+        Scenario.enterReorgThreshold(~indexer, ~source=source10),
+      ))
+      await source1.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [set(~block=102, ~id="a", ~value=1n)],
+            latestFetchedBlockNumber: 102,
+          }),
+        },
+      ])
+      await source10.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({items: [], latestFetchedBlockNumber: 101}),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      // Chain 1 reorgs back to block 100 and its onRollback delivery hangs.
+      source10.dropPendingCalls()
+      let reorgsBefore = source1.reorgCallCount()
+      await source1.expectItemsQueries([
+        {
+          coversBlock: 103,
+          reply: Respond({
+            items: [],
+            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
+          }),
+        },
+      ])
+      await Scenario.waitUntil(
+        () => source1.reorgCallCount() > reorgsBefore,
+        ~message="the rollback's depth search to start",
+      )
+      // Block 102 was the only one hashed, so the depth search falls back to
+      // the threshold's lower edge without a lookup.
+      await indexer.getRollbackReadyPromise()
+      await source10.expectItemsQueries([
+        {
+          coversBlock: 102,
+          reply: Respond({
+            items: [set(~block=102, ~id="x", ~value=1n)],
+            latestFetchedBlockNumber: 102,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      t.expect((readState().attempts, readState().sent)).toEqual((
+        ["notify:a@102", "rollback:100", "notify:x@102 on 10"],
+        ["notify:a@102", "notify:x@102 on 10"],
+      ))
+    },
+  )
+})

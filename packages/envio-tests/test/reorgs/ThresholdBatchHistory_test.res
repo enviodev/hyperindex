@@ -96,6 +96,7 @@ describe("A batch keeps the history decision it was created with", () => {
         ~updatedEffectsCache,
         ~updatedEntities,
         ~registeredAddresses,
+        ~deliveries,
         ~chainMetaData,
         ~onWrite,
       ) => {
@@ -119,6 +120,7 @@ describe("A batch keeps the history decision it was created with", () => {
             ~updatedEffectsCache,
             ~updatedEntities,
             ~registeredAddresses,
+            ~deliveries,
             ~chainMetaData,
             ~onWrite,
           )

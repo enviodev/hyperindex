@@ -43,10 +43,18 @@ type effectRun = {
   mutable sawAbort: bool,
 }
 
+// A saved delivery's function, run by the delivery loop after its block
+// committed. No handler is waiting on it.
+type deliveryRun = {
+  effectName: string,
+  chainLogger: Logger.t,
+}
+
 type t =
   | Handler(handlerRun)
   | ContractRegister(contractRegisterRun)
   | Effect(effectRun)
+  | Delivery(deliveryRun)
 
 type storage
 @module("node:async_hooks") @new external makeStorage: unit => storage = "AsyncLocalStorage"
@@ -84,11 +92,14 @@ let contractRegisterLogger = (run: contractRegisterRun) =>
 let effectLogger = (run: effectRun) =>
   run.caller->handlerLogger->Logger.withFields({"effect": run.effectName})
 
+let deliveryLogger = (run: deliveryRun) =>
+  run.chainLogger->Logger.withFields({"effect": run.effectName})
+
 let resolve = scope =>
   switch scope {
   | Handler(run) => run.isResolved = true
   | ContractRegister(run) => run.isResolved = true
-  | Effect(_) => ()
+  | Effect(_) | Delivery(_) => ()
   }
 
 // Runs user code inside `scope`. The caller awaits it and calls `resolve` once
@@ -122,7 +133,7 @@ let currentHandlerRunOrThrow = (~prop) =>
       throwResolved(~prop, ~runName="handler", ~logger=run->handlerLogger)
     }
     run
-  | Some(ContractRegister(_) | Effect(_)) | None => throwOutside(~prop)
+  | Some(ContractRegister(_) | Effect(_) | Delivery(_)) | None => throwOutside(~prop)
   }
 
 let currentContractRegisterRunOrThrow = (~prop) =>
@@ -132,7 +143,7 @@ let currentContractRegisterRunOrThrow = (~prop) =>
       throwResolved(~prop, ~runName="contract register", ~logger=run->contractRegisterLogger)
     }
     run
-  | Some(Handler(_) | Effect(_)) | None => throwOutside(~prop)
+  | Some(Handler(_) | Effect(_) | Delivery(_)) | None => throwOutside(~prop)
   }
 
 // The logger a `console` line goes through: the scope's, or `root` outside any.
@@ -145,6 +156,7 @@ let loggerFor = (root: Logger.t) =>
   | Some(Handler(run)) => Some(run->handlerLogger)
   | Some(ContractRegister(run)) => Some(run->contractRegisterLogger)
   | Some(Effect(run)) => Some(run->effectLogger)
+  | Some(Delivery(run)) => Some(run->deliveryLogger)
   | None => Some(root)
   }
 
@@ -158,3 +170,5 @@ let attachEffectRun = (context, run) => context->setEffectRun(effectRunKey, run)
 let effectRunOf = context => context->getEffectRun(effectRunKey)
 
 let enterEffect = (context, f) => storage->runInStorage(Effect(context->effectRunOf), f)
+
+let enterDelivery = (run: deliveryRun, f) => storage->runInStorage(Delivery(run), f)

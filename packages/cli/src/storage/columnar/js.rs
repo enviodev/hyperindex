@@ -131,6 +131,7 @@ pub(crate) enum StagedLayout {
     Changes(u32),
     RawEvents,
     EffectCache,
+    Deliveries,
 }
 
 /// A batch lent to JavaScript to fill, and the names its columns are sealed

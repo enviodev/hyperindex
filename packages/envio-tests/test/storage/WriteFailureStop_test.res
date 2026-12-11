@@ -48,6 +48,7 @@ describe("A refused batch write", () => {
         ~updatedEffectsCache as _,
         ~updatedEntities as _,
         ~registeredAddresses as _,
+        ~deliveries as _,
         ~chainMetaData as _,
         ~onWrite as _,
       ) => {

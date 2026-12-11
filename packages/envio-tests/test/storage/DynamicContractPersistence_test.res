@@ -194,6 +194,7 @@ describe("Dynamic contract persistence", () => {
         ~updatedEffectsCache,
         ~updatedEntities,
         ~registeredAddresses,
+        ~deliveries,
         ~chainMetaData,
         ~onWrite,
       ) => {
@@ -210,6 +211,7 @@ describe("Dynamic contract persistence", () => {
           ~updatedEffectsCache,
           ~updatedEntities,
           ~registeredAddresses,
+          ~deliveries,
           ~chainMetaData,
           ~onWrite,
         )

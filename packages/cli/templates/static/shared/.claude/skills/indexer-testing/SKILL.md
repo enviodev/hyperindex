@@ -114,7 +114,7 @@ and test in the file and persists between them. Reset it yourself (e.g. in a
 
 `result.changes` is an array of per-block change objects. Each entry has `block`, `chainId`, `eventsProcessed`, plus entity names as keys with `sets` arrays of created/updated entities. Dynamic contract registrations appear under `addresses.sets`.
 
-The `context.effect(...)` calls a handler made appear under `effectCalls`, by effect name, in call order: `input` is what the handler passed, `output` what it received, as the same objects, so a handler that mutates one changes the entry. A call that failed has no `output`. The same input twice is two entries, though the effect's function ran once. Calls made inside another effect's function are not listed. A block that made no call has no `effectCalls`.
+The `context.effect(...)` calls a handler made appear under `effectCalls`, by effect name, in call order: `input` is what the handler passed, `output` what it received, as the same objects, so a handler that mutates one changes the entry. A call that failed has no `output`. The same input twice is two entries, though the effect's function ran once. Calls made inside another effect's function are not listed. A block that made no call has no `effectCalls`. A delivery (`mode: "durableDeliveryAfterCommit"`) is listed as `{ input }` and its function is not run, so a test asserts what would be sent without sending it.
 
 ```ts
 t.expect(result.changes).toEqual([

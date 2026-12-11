@@ -38,3 +38,12 @@ let idOf: (
   ~chainId: ChainId.t,
   ~block: ChangeBlock.t,
 ) => Internal.checkpointId
+
+// The same, or None for a change the write has no checkpoint for: one of a
+// later block than the write takes.
+let findIdOf: (
+  t,
+  ~scope: Internal.chainScope,
+  ~chainId: ChainId.t,
+  ~block: ChangeBlock.t,
+) => option<Internal.checkpointId>

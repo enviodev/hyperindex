@@ -67,6 +67,23 @@ type chainRow = {
   readyAt: option<Date.t>,
 }
 
+// An `envio_deliveries` row, with its effect named and each time in
+// milliseconds since the Unix epoch: a virtual clock's start at 0.
+type deliveryRow = {
+  chainId: int,
+  checkpointId: int,
+  index: int,
+  effect: string,
+  isRollbackBoundary: bool,
+  input: string,
+  status: string,
+  attemptCount: int,
+  requestedAt: float,
+  firstAttemptedAt: option<float>,
+  finishedAt: option<float>,
+  lastError: option<string>,
+}
+
 // A logged line as a test reads it: what was said, and the fields said with it.
 type logEntry = {msg: string, params: dict<JSON.t>}
 
@@ -101,6 +118,10 @@ type rec t = {
   queryCheckpoints: unit => promise<array<InternalTable.Checkpoints.t>>,
   // Ordered by chain id.
   queryChains: unit => promise<array<chainRow>>,
+  // In key order: chain, checkpoint, then call order.
+  queryDeliveries: unit => promise<array<deliveryRow>>,
+  // `envio_effects` as each effect's name and mode, ordered by name.
+  queryEffects: unit => promise<array<(string, string)>>,
   queryEffectCache: 'input 'output. (
     Envio.effect<'input, 'output>,
     ~scope: Internal.chainScope,
@@ -241,6 +262,9 @@ let writeLogsForFailure = (logger, ~pgSchema) => {
 let run = async (
   ~config: Config.t,
   ~resolveRegistrations: (~config: Config.t) => promise<HandlerRegister.registrationsByChainId>,
+  // The effects the handlers created, as the run reads them after loading the
+  // handlers. Deliveries are sent only for these.
+  ~resolveEffects: unit => array<Internal.effect>=() => [],
   // One capture for the whole run, `restart` and siblings included, so a test
   // reads the resumed indexer's lines after the ones that led to them.
   ~logger=Logger.makeInMemory(),
@@ -430,6 +454,7 @@ let run = async (
       ~onError,
       ~onExit?,
       ~onArrivedAtHead?,
+      ~effects=resolveEffects(),
     )
     stateRef := Some(state)
     Clock.refuseReal := clock->Option.isSome
@@ -918,6 +943,47 @@ let run = async (
           firstEventBlock: row["firstEventBlock"]->Null.toOption,
           readyAt: row["readyAt"]->Null.toOption,
         })
+      },
+      queryDeliveries: async () => {
+        let rows: array<{
+          "chainId": int,
+          "checkpointId": int,
+          "index": int,
+          "effect": string,
+          "isRollbackBoundary": bool,
+          "input": string,
+          "status": string,
+          "attemptCount": int,
+          "requestedAt": float,
+          "firstAttemptedAt": Null.t<float>,
+          "finishedAt": Null.t<float>,
+          "lastError": Null.t<string>,
+        }> = await sql->Sql.queryForTests(
+          `SELECT d."chain_id"::int AS "chainId", d."checkpoint_id"::int AS "checkpointId", d."delivery_index_in_checkpoint" AS "index", e."effect_name" AS "effect", d."is_rollback_boundary" AS "isRollbackBoundary", d."input", d."status"::text AS "status", d."attempt_count" AS "attemptCount", (extract(epoch from d."requested_at") * 1000)::float8 AS "requestedAt", (extract(epoch from d."first_attempted_at") * 1000)::float8 AS "firstAttemptedAt", (extract(epoch from d."finished_at") * 1000)::float8 AS "finishedAt", d."last_error" AS "lastError" FROM "${pgSchema}"."envio_deliveries" d JOIN "${pgSchema}"."envio_effects" e ON e."effect_id" = d."effect_id" ORDER BY d."chain_id", d."checkpoint_id", d."delivery_index_in_checkpoint";`,
+        )
+        rows->Array.map(row => {
+          chainId: row["chainId"],
+          checkpointId: row["checkpointId"],
+          index: row["index"],
+          effect: row["effect"],
+          isRollbackBoundary: row["isRollbackBoundary"],
+          input: row["input"],
+          status: row["status"],
+          attemptCount: row["attemptCount"],
+          requestedAt: row["requestedAt"],
+          firstAttemptedAt: row["firstAttemptedAt"]->Null.toOption,
+          finishedAt: row["finishedAt"]->Null.toOption,
+          lastError: row["lastError"]->Null.toOption,
+        })
+      },
+      queryEffects: async () => {
+        let rows: array<{
+          "name": string,
+          "mode": string,
+        }> = await sql->Sql.queryForTests(
+          `SELECT "effect_name" AS "name", "mode"::text AS "mode" FROM "${pgSchema}"."envio_effects" ORDER BY "effect_name";`,
+        )
+        rows->Array.map(row => (row["name"], row["mode"]))
       },
       queryEffectCache: (type input output, effect: Envio.effect<input, output>, ~scope) => {
         let effect = effect->(Utils.magic: Envio.effect<input, output> => Internal.effect)

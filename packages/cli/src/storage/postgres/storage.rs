@@ -35,13 +35,14 @@ use crate::storage::rows::{self, ResultSet};
 use crate::storage::schema::Direction;
 use crate::storage::schema::FieldType;
 use crate::storage::schema::{
-    self, effect_cache_fields, raw_event_fields, raw_events_key, Entity, Field, Schema,
-    RAW_EVENTS_TABLE,
+    self, delivery_fields, delivery_outcome_fields, effect_cache_fields, raw_event_fields,
+    raw_events_key, Entity, Field, Schema, DELIVERIES_TABLE, RAW_EVENTS_TABLE,
 };
 use crate::storage::types::{
-    Addresses, Bounds, ChainConfig, ChainMeta, Checkpoints, Frontier, Progress, ProgressDiff,
-    ReorgCheckpoint, ResumedChain, Sequence, StoredConfig, CHAINS_TABLE, CHANGE_COLUMN,
-    CHECKPOINT_ID_COLUMN, DELETE, SET,
+    Addresses, Bounds, ChainConfig, ChainMeta, Checkpoints, DeliveryOutcome, DeliveryOutcomes,
+    Frontier, PendingDeliveries, Progress, ProgressDiff, ReorgCheckpoint, ResumedChain,
+    ResumedEffects, Sequence, StoredConfig, StoredDelivery, StoredEffect, CHAINS_TABLE,
+    CHANGE_COLUMN, CHECKPOINT_ID_COLUMN, DELETE, DELIVERY_ERROR_CHARS, SET,
 };
 use crate::storage::{
     AddChain, Batch, Failure, Handoff, Initialize, Resumed, RollbackWrite, WriteError,
@@ -122,6 +123,26 @@ impl Table {
             vec![raw_events_key()],
             true,
         )
+    }
+
+    /// Deliveries are only ever appended: a checkpoint id is never handed out
+    /// twice, so neither is a delivery's key. What the loop fills in later
+    /// starts at its default.
+    pub(crate) fn deliveries() -> Self {
+        let mut table = Self::internal(
+            DELIVERIES_TABLE,
+            delivery_fields(),
+            delivery_outcome_fields(),
+            true,
+        );
+        for column in &mut table.spec.columns {
+            column.default_value = match column.name.as_str() {
+                "status" => Some("'pending'".to_string()),
+                "attempt_count" => Some("0".to_string()),
+                _ => None,
+            };
+        }
+        table
     }
 
     pub(crate) fn effect_cache(name: &str) -> Self {
@@ -296,6 +317,7 @@ pub(crate) struct Storage {
     /// By entity index: None for an entity Postgres doesn't keep.
     entities: Vec<Option<Arc<Table>>>,
     raw_events: Table,
+    deliveries: Table,
     /// An effect's cache is written and read before anything else names it.
     caches: Mutex<HashMap<String, Arc<Table>>>,
 }
@@ -379,6 +401,7 @@ impl Storage {
             schema,
             entities,
             raw_events: Table::raw_events(),
+            deliveries: Table::deliveries(),
             caches: Mutex::new(HashMap::new()),
         })
     }
@@ -493,7 +516,8 @@ impl Storage {
         is_empty_schema: bool,
     ) -> Result<()> {
         let schema = self.schema();
-        let tables = std::iter::once(&self.raw_events)
+        let tables = [&self.raw_events, &self.deliveries]
+            .into_iter()
             .chain(self.entities.iter().flatten().map(Arc::as_ref))
             .collect::<Vec<_>>();
         let chain_ids = input
@@ -530,6 +554,7 @@ impl Storage {
         ddl.push(format!(
             "CREATE TYPE \"{schema}\".{CHANGE_TYPE} AS ENUM('{SET}', '{DELETE}');"
         ));
+        ddl.extend(internal::enum_types(schema));
         for spec in internal::tables(self.schema.sequence) {
             ddl.push(self.create_table(&spec));
         }
@@ -545,6 +570,7 @@ impl Storage {
                 ddl.push(self.create_table(&entity.spec));
             }
         }
+        ddl.push(internal::pending_deliveries_index(schema));
         ddl.push(internal::views(schema));
         ddl.extend(internal::insert_chains(schema, &input.chains));
 
@@ -764,6 +790,127 @@ impl Storage {
                 .collect::<Result<_>>()?,
             caches,
         })
+    }
+
+    /// Registers the effects this run creates, as (name, mode), and reads what
+    /// the chains' deliveries start from.
+    pub(crate) async fn resume_effects(
+        &self,
+        effects: &[(String, String)],
+        chain_ids: &[i64],
+    ) -> Result<ResumedEffects> {
+        let schema = self.schema();
+        // In name order, so two processes registering the same effects lock
+        // their rows in the same order.
+        let mut effects = effects.to_vec();
+        effects.sort();
+        if !effects.is_empty() {
+            self.client
+                .execute(
+                    &internal::upsert_effects(schema),
+                    &[
+                        array_literal(effects.iter().map(|(name, _)| Some(name.as_str()))),
+                        array_literal(effects.iter().map(|(_, mode)| Some(mode.as_str()))),
+                    ],
+                )
+                .await?;
+        }
+        let params = [chain_ids_param(chain_ids)];
+        let (read_effects, read_counts, read_boundaries) = (
+            internal::read_effects(schema),
+            internal::pending_delivery_counts(schema),
+            internal::pending_rollback_boundaries(schema),
+        );
+        let ((effects, _), (counts, _), (boundaries, _)) = futures_util::try_join!(
+            self.client.query(&read_effects, &[]),
+            self.client.query(&read_counts, &params),
+            self.client.query(&read_boundaries, &params),
+        )?;
+        Ok(ResumedEffects {
+            effects: effects
+                .iter()
+                .map(|row| {
+                    Ok(StoredEffect {
+                        name: cell(row, 0)?,
+                        id: cell(row, 1)?,
+                        mode: cell(row, 2)?,
+                    })
+                })
+                .collect::<Result<_>>()?,
+            pending: counts
+                .iter()
+                .map(|row| {
+                    Ok(PendingDeliveries {
+                        effect_id: cell(row, 0)?,
+                        chain_id: cell(row, 1)?,
+                        count: cell(row, 2)?,
+                    })
+                })
+                .collect::<Result<_>>()?,
+            rollback_boundaries: deliveries(&boundaries)?,
+        })
+    }
+
+    /// Up to `limit` of one effect's pending deliveries on a chain, in key
+    /// order after (`after_checkpoint_id`, `after_index`).
+    pub(crate) async fn read_pending_deliveries(
+        &self,
+        effect_id: i32,
+        chain_id: i64,
+        after: Option<(i64, i32)>,
+        limit: u32,
+    ) -> Result<Vec<StoredDelivery>> {
+        // Checkpoint ids start at 1, so (0, -1) is before every key.
+        let (after_checkpoint_id, after_index) = after.unwrap_or((0, -1));
+        let (rows, _) = self
+            .client
+            .query(
+                &internal::read_pending_deliveries(self.schema()),
+                &[
+                    Param::Text(effect_id.to_string()),
+                    Param::Text(chain_id.to_string()),
+                    Param::Text(after_checkpoint_id.to_string()),
+                    Param::Text(after_index.to_string()),
+                    Param::Text(limit.to_string()),
+                ],
+            )
+            .await?;
+        deliveries(&rows)
+    }
+
+    /// Records where deliveries' attempts got to, in one transaction.
+    pub(crate) async fn record_delivery_outcomes(&self, outcomes: &DeliveryOutcomes) -> Result<()> {
+        let schema = self.schema();
+        let at = Param::Text(outcomes.at.to_string());
+        let mut updates = Vec::new();
+        if !outcomes.succeeded.is_empty() {
+            let mut params = outcome_params(&outcomes.succeeded, false);
+            params.push(at.clone());
+            updates.push((internal::record_succeeded_deliveries(schema), params));
+        }
+        if !outcomes.failed.is_empty() {
+            updates.push((
+                internal::record_failed_deliveries(schema),
+                outcome_params(&outcomes.failed, true),
+            ));
+        }
+        if !outcomes.given_up.is_empty() {
+            let mut params = outcome_params(&outcomes.given_up, true);
+            params.push(at);
+            updates.push((internal::record_given_up_deliveries(schema), params));
+        }
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let transaction = self.client.begin().await?;
+        let outcome = async {
+            for (sql, params) in &updates {
+                transaction.execute(sql, params).await?;
+            }
+            anyhow::Ok(())
+        }
+        .await;
+        finish(transaction, outcome).await
     }
 
     pub(crate) async fn set_chain_meta(&self, chains: &[ChainMeta]) -> Result<()> {
@@ -1167,7 +1314,22 @@ impl Storage {
             "Failed rolling back the checkpoints",
             internal::rollback_checkpoints(schema, rollback.bounds.sequence)
                 .map_err(|error| Failure::new("Failed rolling back the checkpoints", error))?,
-            params,
+            params.clone(),
+        ));
+        // Before the batch's own inserts, so the deliveries of the blocks it
+        // replays are never taken for those of the blocks it removed.
+        let mut cancel_params = params;
+        cancel_params.push(Param::Text(rollback.at.to_string()));
+        statements.push(execute(
+            transaction,
+            "Failed cancelling the deliveries of the rolled back blocks",
+            internal::cancel_deliveries(schema, rollback.bounds.sequence).map_err(|error| {
+                Failure::new(
+                    "Failed cancelling the deliveries of the rolled back blocks",
+                    error,
+                )
+            })?,
+            cancel_params,
         ));
         // Before the batch's own progress write, so a chain the batch also
         // progressed keeps the batch's later value.
@@ -1215,6 +1377,13 @@ impl Storage {
             statements.push(Box::pin(self.insert(
                 Some(transaction),
                 &self.raw_events,
+                rows,
+            )));
+        }
+        if let Some(rows) = &batch.deliveries {
+            statements.push(Box::pin(self.insert(
+                Some(transaction),
+                &self.deliveries,
                 rows,
             )));
         }
@@ -1490,6 +1659,47 @@ impl Storage {
             })
         })
     }
+}
+
+fn deliveries(rows: &[Row]) -> Result<Vec<StoredDelivery>> {
+    rows.iter()
+        .map(|row| {
+            Ok(StoredDelivery {
+                chain_id: cell(row, 0)?,
+                checkpoint_id: cell(row, 1)?,
+                index: cell(row, 2)?,
+                effect_id: cell(row, 3)?,
+                is_rollback_boundary: cell(row, 4)?,
+                input: cell(row, 5)?,
+                attempt_count: cell(row, 6)?,
+                first_attempted_at: cell(row, 7)?,
+            })
+        })
+        .collect()
+}
+
+/// The outcomes as the arrays `internal::delivery_outcomes` unnests, each
+/// error cut to what a delivery keeps.
+fn outcome_params(outcomes: &[DeliveryOutcome], with_error: bool) -> Vec<Param> {
+    let mut params = vec![
+        array_literal(outcomes.iter().map(|o| Some(o.chain_id.to_string()))),
+        array_literal(outcomes.iter().map(|o| Some(o.checkpoint_id.to_string()))),
+        array_literal(outcomes.iter().map(|o| Some(o.index.to_string()))),
+        array_literal(outcomes.iter().map(|o| Some(o.attempt_count.to_string()))),
+        array_literal(
+            outcomes
+                .iter()
+                .map(|o| Some(o.first_attempted_at.to_string())),
+        ),
+    ];
+    if with_error {
+        params.push(array_literal(outcomes.iter().map(|o| {
+            o.error
+                .as_ref()
+                .map(|error| error.chars().take(DELIVERY_ERROR_CHARS).collect::<String>())
+        })));
+    }
+    params
 }
 
 /// A cell as the type its reader expects, or an error naming the column. A

@@ -371,6 +371,70 @@ pub(crate) fn raw_events_key() -> Field {
     }
 }
 
+pub(crate) const EFFECTS_TABLE: &str = "envio_effects";
+pub(crate) const DELIVERIES_TABLE: &str = "envio_deliveries";
+pub(crate) const EFFECT_MODE_TYPE: &str = "envio_effect_mode";
+pub(crate) const DELIVERY_STATUS_TYPE: &str = "envio_delivery_status";
+pub(crate) const EFFECT_MODES: [&str; 2] =
+    ["readWithSpeculativeInput", "durableDeliveryAfterCommit"];
+pub(crate) const DELIVERY_STATUSES: [&str; 4] = ["pending", "succeeded", "given_up", "rolled_back"];
+
+pub(crate) fn effect_mode_type() -> FieldType {
+    FieldType::Enum {
+        name: EFFECT_MODE_TYPE.to_string(),
+        variants: EFFECT_MODES.iter().map(|mode| mode.to_string()).collect(),
+    }
+}
+
+pub(crate) fn delivery_status_type() -> FieldType {
+    FieldType::Enum {
+        name: DELIVERY_STATUS_TYPE.to_string(),
+        variants: DELIVERY_STATUSES
+            .iter()
+            .map(|status| status.to_string())
+            .collect(),
+    }
+}
+
+/// What a batch stages for each delivery a handler called: the call, saved in
+/// the transaction of the block that made it. Its key orders a chain's
+/// deliveries the way they were called.
+pub(crate) fn delivery_fields() -> Vec<Field> {
+    let key = |name, field_type| Field {
+        is_primary_key: true,
+        ..Field::new(name, field_type)
+    };
+    vec![
+        key("chain_id", FieldType::ChainId),
+        key("checkpoint_id", FieldType::UInt64),
+        key("delivery_index_in_checkpoint", FieldType::Int32),
+        Field::new("effect_id", FieldType::Int32),
+        // Called from onRollback: sent before any later delivery of its chain,
+        // and never cancelled by a rollback, which is what it reports.
+        Field::new("is_rollback_boundary", FieldType::Boolean),
+        // The input as JSON text.
+        Field::new("input", FieldType::String),
+        Field::new("requested_at", FieldType::Date),
+    ]
+}
+
+/// What the delivery loop fills in as it sends: the staged fields lead, so an
+/// insert binds them and these take their defaults.
+pub(crate) fn delivery_outcome_fields() -> Vec<Field> {
+    let nullable = |name, field_type| Field {
+        is_nullable: true,
+        ..Field::new(name, field_type)
+    };
+    vec![
+        Field::new("status", delivery_status_type()),
+        Field::new("attempt_count", FieldType::Int32),
+        nullable("first_attempted_at", FieldType::Date),
+        nullable("finished_at", FieldType::Date),
+        // The last failure's message, cut to 1000 characters.
+        nullable("last_error", FieldType::String),
+    ]
+}
+
 /// Every effect's cache keeps the same two columns, whatever its output.
 pub(crate) fn effect_cache_fields() -> Vec<Field> {
     vec![

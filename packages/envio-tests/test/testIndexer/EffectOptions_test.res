@@ -23,7 +23,7 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async () => {});
 `,
   ~test=`
 import { describe, it } from "vitest";
-import { createEffect, S } from "envio";
+import { createEffect, S, type Effect } from "envio";
 
 const read = {
   name: "getSymbol",
@@ -39,7 +39,24 @@ const read = {
   },
 } as const;
 
+const delivery = {
+  name: "notifySwap",
+  mode: "durableDeliveryAfterCommit",
+  crossChain: false,
+  ordering: "unordered",
+  input: S.string,
+  rateLimit: false,
+  timeout: { seconds: 10 },
+  retry: {
+    backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } },
+    giveUpAfter: "never",
+  },
+} as const;
+
 const fn = async () => "x";
+// An annotation written before deliveries existed still compiles.
+export const annotated: Effect<string, string> = createEffect({ ...read, name: "annotated" }, fn);
+const send = async () => {};
 // The shape of a Temporal.Duration, which Node 22 lacks: every Temporal unit
 // is a getter on the prototype, none an own key.
 const temporalLike = (units: Record<string, number>) => {
@@ -72,6 +89,11 @@ describe("createEffect", () => {
       temporalDuration: message(() => createEffect({ ...read, timeout: temporalLike({ seconds: 10 }) }, fn)),
       returnsNothing: message(() => createEffect({ ...read, input: undefined, output: undefined }, async () => undefined)),
       legacy: message(() => createEffect({ name: "legacy", input: S.string, output: S.string, rateLimit: false }, fn)),
+      delivery: message(() => createEffect(delivery, send)),
+      deliveryGivesUp: message(() =>
+        createEffect({ ...delivery, name: "notifySwapBounded", retry: { ...delivery.retry, giveUpAfter: { days: 365 } } }, send)
+      ),
+      nameOf32: message(() => createEffect({ ...read, name: "getTokenMetadataFromRegistryOrNo" }, fn)),
     }).toEqual({
       severalUnits: "defined",
       backoffOfADay: "defined",
@@ -79,6 +101,9 @@ describe("createEffect", () => {
       temporalDuration: "defined",
       returnsNothing: "defined",
       legacy: "defined",
+      delivery: "defined",
+      deliveryGivesUp: "defined",
+      nameOf32: "defined",
     });
   });
 
@@ -142,8 +167,25 @@ describe("createEffect", () => {
       unknownMode: message(() => createEffect({ ...read, mode: "read" }, fn)),
       // @ts-expect-error retry needs a mode.
       retryWithoutMode: message(() => createEffect({ name: "legacy", input: S.string, output: S.string, rateLimit: false, retry: read.retry }, fn)),
-      // @ts-expect-error Deliveries are not supported yet.
-      delivery: message(() => createEffect({ ...read, mode: "durableDeliveryAfterCommit" }, fn)),
+      // @ts-expect-error A delivery returns nothing.
+      deliveryOutput: message(() => createEffect({ ...delivery, output: S.string }, send)),
+      // @ts-expect-error A delivery is never cached.
+      deliveryCache: message(() => createEffect({ ...delivery, cache: true }, send)),
+      // @ts-expect-error A delivery is per chain.
+      deliveryCrossChain: message(() => createEffect({ ...delivery, crossChain: true }, send)),
+      deliveryNoOrdering: message(() => {
+        const { ordering: _, ...options } = delivery;
+        // @ts-expect-error ordering is required.
+        return createEffect(options, send);
+      }),
+      deliveryGiveUpRead: message(() =>
+        // @ts-expect-error A delivery spells never differently.
+        createEffect({ ...delivery, retry: { ...delivery.retry, giveUpAfter: "neverSoUnhandledErrorsBlockIndexing" } }, send)
+      ),
+      deliveryGiveUpOverAYear: message(() =>
+        createEffect({ ...delivery, retry: { ...delivery.retry, giveUpAfter: { days: 366 } } }, send)
+      ),
+      longName: message(() => createEffect({ ...read, name: "getTokenMetadataFromRegistryWithFallback" }, fn)),
       protoName: message(() => createEffect({ ...read, name: "__proto__" }, fn)),
     }).toEqual({
       readGivesUp:
@@ -181,10 +223,23 @@ describe("createEffect", () => {
       maxBelowInitial:
         'Effect "getSymbol": "retry.backoff.max" (30000 ms) must not be shorter than "retry.backoff.initial" (60000 ms).',
       unknownMode:
-        'Effect "getSymbol": unknown mode "read". Use mode: "readWithSpeculativeInput".',
+        'Effect "getSymbol": unknown mode "read". Use mode: "readWithSpeculativeInput" for a call whose result the handler needs, or mode: "durableDeliveryAfterCommit" for a message sent after the data is saved.',
       retryWithoutMode:
         'Effect "legacy": the option "retry" needs a mode. Add mode: "readWithSpeculativeInput" and state "crossChain", "timeout" and "retry". A throw is then retried without end, so return a failure that will not pass through "output".',
-      delivery: 'Effect "getSymbol": unknown mode "durableDeliveryAfterCommit". Use mode: "readWithSpeculativeInput".',
+      deliveryOutput:
+        'Effect "notifySwap": the option "output" is not allowed with mode "durableDeliveryAfterCommit". A delivery returns nothing to the handler. Remove "output".',
+      deliveryCache:
+        'Effect "notifySwap": the option "cache" is not allowed with mode "durableDeliveryAfterCommit". A delivery is never cached: every call is sent. Remove "cache".',
+      deliveryCrossChain:
+        'Effect "notifySwap": "crossChain" must be false with mode "durableDeliveryAfterCommit". Each chain saves and sends its own deliveries.',
+      deliveryNoOrdering:
+        'Effect "notifySwap": the option "ordering" is required with mode "durableDeliveryAfterCommit". Deliveries are sent in parallel and can arrive in any order. Write ordering: "unordered"',
+      deliveryGiveUpRead:
+        'Effect "notifySwap": "retry.giveUpAfter" must be "never" or a duration with mode "durableDeliveryAfterCommit". "never" retries a delivery until it succeeds. A duration, for example { hours: 1 }, drops the delivery once that long has passed since its first attempt.',
+      deliveryGiveUpOverAYear:
+        'Effect "notifySwap": "retry.giveUpAfter" adds up to 31622400000 ms. The longest supported is 365 days.',
+      longName:
+        'Invalid effect name "getTokenMetadataFromRegistryWithFallback": it is 40 characters long. An effect name can have at most 32 characters, so that its table name fits in the database. Shorten the name. A renamed effect starts with an empty cache.',
       protoName:
         'Invalid effect name "__proto__". It is a reserved JavaScript property name, so the effect\\'s calls could not be listed under it. Choose another name.',
     });

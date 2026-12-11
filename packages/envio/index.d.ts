@@ -53,18 +53,36 @@ export type Logger = {
   ) => void;
 };
 
+/** How an {@link Effect} runs, set by its `mode` option. */
+export type EffectMode = "readWithSpeculativeInput" | "durableDeliveryAfterCommit";
+
 /** Handle for an external-call effect created via {@link createEffect}.
  * Effects provide automatic deduplication, error handling, and caching. */
-export declare abstract class Effect<I, O> {
+export declare abstract class Effect<
+  I,
+  O,
+  Mode extends EffectMode = "readWithSpeculativeInput"
+> {
   protected opaque: I | O;
+  protected mode: Mode;
 }
 
-/** Calls an {@link Effect} with the given input and returns its output. */
-export type EffectCaller = <I, O>(
-  effect: Effect<I, O>,
+/** Calls an {@link Effect} with the given input and returns its output. A
+ * delivery (`mode: "durableDeliveryAfterCommit"`) resolves at once with
+ * `undefined`: the call is saved with the block's data and sent after commit. */
+export type EffectCaller = <I, O, Mode extends EffectMode>(
+  effect: Effect<I, O, Mode>,
   // This is a hack to make the call complain on undefined
   // when it's not needed, instead of extending the input type.
   // Might be not needed if I misunderstand something in TS.
+  input: I extends undefined ? undefined : I
+) => Promise<O>;
+
+/** Calls an {@link Effect} from inside another effect's function. Only a read
+ * (`mode: "readWithSpeculativeInput"`): an effect's function also runs ahead of
+ * time, before anything is committed, so it can't send a delivery. */
+export type EffectReadCaller = <I, O>(
+  effect: Effect<I, O, "readWithSpeculativeInput">,
   input: I extends undefined ? undefined : I
 ) => Promise<O>;
 
@@ -78,8 +96,9 @@ export type EffectChain = {
 export type EffectContext = {
   /** Access the logger instance with the event as context. */
   readonly log: Logger;
-  /** Call another Effect from inside this one. */
-  readonly effect: EffectCaller;
+  /** Call another Effect from inside this one. Only a read: see
+   * {@link EffectReadCaller}. */
+  readonly effect: EffectReadCaller;
   /** Whether to cache this call's result. Defaults to the effect's `cache`
    * option; set to `false` to skip caching for this specific invocation. */
   cache: boolean;
@@ -124,6 +143,22 @@ export type EffectOptions<Input, Output> = {
 export type EffectArgs<Input> = {
   readonly input: Input;
   readonly context: EffectContext;
+};
+
+/** Context passed to a delivery's function
+ * (`mode: "durableDeliveryAfterCommit"`). */
+export type DeliveryContext = {
+  /** Logs with the chain and the effect's name as context. */
+  readonly log: Logger;
+  /** The chain the delivery was called on. */
+  readonly chain: EffectChain;
+};
+
+/** Arguments passed to a delivery's function
+ * (`mode: "durableDeliveryAfterCommit"`). */
+export type DeliveryArgs<Input> = {
+  readonly input: Input;
+  readonly context: DeliveryContext;
 };
 
 export const TestHelpers: {
@@ -209,9 +244,10 @@ type DurationUnits = {
   hours: number;
   days: number;
 };
-/** A length of time, at most 1 day, with Temporal's unit names. State at least
- * one unit, each a whole number; several units add up: `{ minutes: 1,
- * seconds: 30 }` is 90 seconds. A `Temporal.Duration` works too. */
+/** A length of time, at most 1 day unless the option says otherwise, with
+ * Temporal's unit names. State at least one unit, each a whole number; several
+ * units add up: `{ minutes: 1, seconds: 30 }` is 90 seconds. A
+ * `Temporal.Duration` works too. */
 export type Duration = {
   [Unit in keyof DurationUnits]: { readonly [K in Unit]: number } & {
     readonly [K in Exclude<keyof DurationUnits, Unit>]?: number;
@@ -280,6 +316,42 @@ export type ReadWithSpeculativeInputOptions<Input, Output> = EffectOptionsBase<I
   };
 };
 
+/** Options of an effect that sends a message once the data is saved:
+ * `mode: "durableDeliveryAfterCommit"`.
+ *
+ * - `context.effect(delivery, input)` in a handler or an onRollback handler
+ *   saves the call in the same database transaction as the block's entities,
+ *   and resolves at once with `undefined`.
+ * - The function runs after that commit, at least once: an attempt that throws
+ *   or times out is retried per `retry`, and a restart sends what was saved
+ *   and not yet sent. Make the receiver idempotent.
+ * - A saved call whose block a reorg removes is not sent if it has not been
+ *   yet. A call from onRollback is sent after the removed blocks' attempts
+ *   end and before the replayed blocks' calls.
+ * - At the end block, the indexer exits once every delivery is sent or given
+ *   up.
+ * - Each call is a row in the table `envio_deliveries`, with its status:
+ *   `pending`, `succeeded`, `given_up` or `rolled_back`.
+ */
+export type DurableDeliveryAfterCommitOptions<Input> = EffectOptionsBase<Input> & {
+  readonly mode: "durableDeliveryAfterCommit";
+  /** Each chain saves and sends its own deliveries. */
+  readonly crossChain: false;
+  /** Deliveries are sent in parallel and can arrive in any order. */
+  readonly ordering: "unordered";
+  readonly output?: undefined;
+  readonly cache?: undefined;
+  /** How a failed attempt is retried. Indexing does not wait for it. */
+  readonly retry: {
+    readonly backoff: RetryBackoff;
+    /** `"never"` retries a delivery until it succeeds. A duration, at most
+     * 365 days, for example `{ hours: 1 }`, drops the delivery once that long
+     * has passed since its first attempt: it stays in `envio_deliveries` with
+     * status `given_up` and its last error. */
+    readonly giveUpAfter: "never" | Duration;
+  };
+};
+
 /** Options of an effect defined without `mode`. */
 export type DeprecatedReadWithSpeculativeInputOptions<Input, Output> = {
   /** The name of the effect. Used for logging and debugging. */
@@ -328,6 +400,11 @@ export function createEffect<
   options: ReadWithSpeculativeInputOptions<IS, OS>,
   handler: (args: EffectArgs<I>) => Promise<R>
 ): Effect<I, O>;
+export function createEffect<IS, I = UnknownToOutput<IS>>(
+  options: DurableDeliveryAfterCommitOptions<IS>,
+  /** Sends the message. What it returns is ignored; a throw is retried. */
+  handler: (args: DeliveryArgs<I>) => Promise<unknown>
+): Effect<I, undefined, "durableDeliveryAfterCommit">;
 /**
  * @deprecated Use `mode: "readWithSpeculativeInput"`. To migrate an effect:
  *
@@ -2451,7 +2528,8 @@ type AddressRegistration = {
 type EffectCall = {
   /** The value the handler passed. */
   readonly input: unknown;
-  /** The value the handler received. Absent when the call failed or had not resolved. */
+  /** The value the handler received. Absent when the call failed or had not
+   * resolved, and on a delivery (`mode: "durableDeliveryAfterCommit"`). */
   readonly output?: unknown;
 };
 
@@ -2515,6 +2593,8 @@ type EntityChange<Config extends IndexerConfigTypes = GlobalConfig> = {
    *   the same objects: a handler that mutates one changes the entry.
    *   No `output` on a call that failed, or that the handler did not await and
    *   that had not resolved.
+   * - A delivery (`mode: "durableDeliveryAfterCommit"`) is listed as `{ input }`.
+   *   Its function is not run.
    */
   readonly effectCalls?: {
     readonly [effectName: string]: readonly EffectCall[];

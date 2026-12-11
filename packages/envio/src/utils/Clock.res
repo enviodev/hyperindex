@@ -18,6 +18,9 @@ module Native = {
 
 type t = {
   now: unit => float,
+  // Unix milliseconds, for a time stored where a person reads it. `now` is
+  // monotonic and has no epoch; a virtual clock has one timeline for both.
+  wallTime: unit => float,
   setTimeout: (~label: string, unit => unit, int) => timer,
   clearTimeout: timer => unit,
   random: unit => float,
@@ -53,6 +56,7 @@ let getRealNative = () =>
 // are JavaScript's, so going through Rust would only add a hop.
 let real: t = {
   now: () => refuseReal.contents ? refused("read the time") : Performance.now(),
+  wallTime: () => refuseReal.contents ? refused("read the wall time") : Date.now(),
   // A zero delay is a turn of the event loop on either clock.
   setTimeout: (~label, callback, millis) =>
     refuseReal.contents && millis > 0

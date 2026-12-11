@@ -25,6 +25,8 @@ type activeRegistration = {
   registrationsByChainId: dict<chainRegistrations>,
   // Effects the handler files defined without `mode`, named in one warning.
   deprecatedEffectNames: array<string>,
+  // Every effect the handler files created, by name.
+  effects: Map.t<string, Internal.effect>,
   mutable finished: bool,
 }
 
@@ -35,7 +37,12 @@ let getKey = (~contractName, ~eventName) => contractName ++ "." ++ eventName
 let resetOnEventRegistrations = () => {
   EnvioGlobal.value.activeRegistration = None
   EnvioGlobal.value.deprecatedEffectNames = None
+  EnvioGlobal.value.effects = None
 }
+
+let effectsSlot = (effects: Map.t<string, Internal.effect>) => Some(
+  effects->(Utils.magic: Map.t<string, Internal.effect> => Map.t<string, unknown>),
+)
 
 let getActiveRegistration = () =>
   EnvioGlobal.value.activeRegistration->(Utils.magic: option<unknown> => option<activeRegistration>)
@@ -79,10 +86,12 @@ let startRegistration = (~config: Config.t, ~logger) => {
       logger,
       registrationsByChainId: Dict.make(),
       deprecatedEffectNames: [],
+      effects: Map.make(),
       finished: false,
     }
     EnvioGlobal.value.activeRegistration = Some(r->(Utils.magic: activeRegistration => unknown))
     EnvioGlobal.value.deprecatedEffectNames = Some(r.deprecatedEffectNames)
+    EnvioGlobal.value.effects = effectsSlot(r.effects)
     // Replay pre-registered callbacks in source (FIFO) order, then clear. For
     // multiple handlers on one event this replay order is the dispatch order, so
     // it must not reverse (which `Array.pop` would).
@@ -103,8 +112,15 @@ let makeRegistration = (~config: Config.t, ~logger): registration => {
   logger,
   registrationsByChainId: Dict.make(),
   deprecatedEffectNames: [],
+  effects: Map.make(),
   finished: false,
 }
+
+// The effects a registration's handler files created.
+let effectsOf = (registration: registration) => registration.effects->Map.values->Array.fromIterator
+
+// The effects of the registration `startRegistration` installed.
+let activeEffects = () => getActiveRegistration()->Option.mapOr([], effectsOf)
 
 // Makes `registration` the target of `indexer.onEvent` & co. for the duration
 // of `fn`, restoring whatever was active before, so one caller's handlers
@@ -113,11 +129,14 @@ let makeRegistration = (~config: Config.t, ~logger): registration => {
 let useRegistration = async (registration: registration, fn) => {
   let previous = EnvioGlobal.value.activeRegistration
   let previousDeprecatedEffectNames = EnvioGlobal.value.deprecatedEffectNames
+  let previousEffects = EnvioGlobal.value.effects
   EnvioGlobal.value.activeRegistration = Some(registration->(Utils.magic: registration => unknown))
   EnvioGlobal.value.deprecatedEffectNames = Some(registration.deprecatedEffectNames)
+  EnvioGlobal.value.effects = effectsSlot(registration.effects)
   let restore = () => {
     EnvioGlobal.value.activeRegistration = previous
     EnvioGlobal.value.deprecatedEffectNames = previousDeprecatedEffectNames
+    EnvioGlobal.value.effects = previousEffects
   }
   switch await fn() {
   | result =>
