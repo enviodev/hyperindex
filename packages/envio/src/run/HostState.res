@@ -66,7 +66,8 @@ type effectCall = {input: Internal.effectInput, output?: Internal.effectOutput}
 // starts.
 type effectCallRecorder = (
   ~effectName: string,
-  ~checkpointId: Internal.checkpointId,
+  ~chainId: ChainId.t,
+  ~blockNumber: int,
   effectCall,
 ) => unit
 

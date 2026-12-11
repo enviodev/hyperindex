@@ -22,17 +22,22 @@ type testIndexerState = {
   addresses: AddressRows.Table.t,
   contractMapping: ContractMapping.t,
   mutable processChanges: array<unknown>,
-  // checkpointId -> effect name -> the calls its handlers made, in call order,
-  // until the checkpoint is written.
+  // chain and block -> effect name -> the calls its handlers made, in call
+  // order, until the checkpoint is written.
   mutable effectCallsByCheckpoint: dict<dict<array<HostState.effectCall>>>,
 }
+
+let checkpointKey = (~chainId, ~blockNumber) =>
+  `${chainId->ChainId.toString}:${blockNumber->Int.toString}`
 
 @val @scope("Object") external hasOwn: (dict<'a>, string) => bool = "hasOwn"
 
 let recordEffectCall = (state: testIndexerState): HostState.effectCallRecorder =>
-  (~effectName, ~checkpointId, call) => {
+  (~effectName, ~chainId, ~blockNumber, call) => {
     let callsByEffectName =
-      state.effectCallsByCheckpoint->Utils.Dict.getOrInsertEmptyDict(checkpointId->BigInt.toString)
+      state.effectCallsByCheckpoint->Utils.Dict.getOrInsertEmptyDict(
+        checkpointKey(~chainId, ~blockNumber),
+      )
 
     // An own-key check: an effect may be named `constructor` or `toString`,
     // which a plain lookup finds on Object.prototype.
@@ -95,9 +100,6 @@ let handleLoad = (state: testIndexerState, ~tableName: string, ~filter: EntityFi
     }
   }
 }
-
-let checkpointKey = (~chainId, ~blockNumber) =>
-  `${chainId->ChainId.toString}:${blockNumber->Int.toString}`
 
 let handleWriteBatch = (
   state: testIndexerState,
@@ -252,9 +254,9 @@ let handleWriteBatch = (
       })
     | None => ()
     }
-    switch state.effectCallsByCheckpoint->Utils.Dict.dangerouslyGetNonOption(checkpointKey) {
+    switch state.effectCallsByCheckpoint->Utils.Dict.dangerouslyGetNonOption(key) {
     | Some(callsByEffectName) =>
-      state.effectCallsByCheckpoint->Utils.Dict.deleteInPlace(checkpointKey)
+      state.effectCallsByCheckpoint->Utils.Dict.deleteInPlace(key)
       change->Dict.set(
         "effectCalls",
         callsByEffectName->(Utils.magic: dict<array<HostState.effectCall>> => unknown),

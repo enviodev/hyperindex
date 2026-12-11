@@ -303,7 +303,12 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
     switch params.hostState->HostState.effectCallRecorder {
     | Some(record) if !run.isPreload =>
       let call: HostState.effectCall = {input: input}
-      record(~effectName=effect.name, ~checkpointId=run.checkpointId, call)
+      record(
+        ~effectName=effect.name,
+        ~chainId=run.item->Internal.getItemChainId,
+        ~blockNumber=run.item->Internal.getItemBlockNumber,
+        call,
+      )
       params
       ->callEffect(~run, ~caller=None, effect, input)
       ->Promise.thenResolve(output => {

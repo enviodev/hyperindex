@@ -264,13 +264,13 @@ describe("Effect calls in result.changes", () => {
       .process({ chains: { 1: { startBlock: 1, endBlock: 1, simulate: [transfer(5n, 1)] } } })
       .catch((error: Error) => error.message);
     const result = await indexer.process({
-      chains: { 1: { startBlock: 2, endBlock: 2, simulate: [transfer(5n, 2)] } },
+      chains: { 1: { startBlock: 1, endBlock: 1, simulate: [transfer(5n, 1)] } },
     });
 
     t.expect({ error, changes: result.changes }).toEqual({
       error: "Handler failed",
       changes: [
-        { block: 2, chainId: 1, eventsProcessed: 1, effectCalls: { getPrice: [{ input: "once", output: 100 }] } },
+        { block: 1, chainId: 1, eventsProcessed: 1, effectCalls: { getPrice: [{ input: "once", output: 100 }] } },
       ],
     });
   });
