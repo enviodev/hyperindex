@@ -1267,7 +1267,8 @@ impl SystemConfig {
                         skip: network.skip.unwrap_or(false),
                         start_block: network.start_block,
                         end_block: network.end_block,
-                        max_reorg_depth: network.max_reorg_depth,
+                        // A Fuel chain never tracks reorgs.
+                        max_reorg_depth: None,
                         block_lag: network.block_lag,
                         block_throttle: network.block_throttle,
                         sync_source,

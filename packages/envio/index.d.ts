@@ -562,8 +562,6 @@ type FuelChainConfig<Id extends number = number> = {
   readonly startBlock: number;
   /** The block number indexing stops at (if configured). */
   readonly endBlock?: number;
-  /** Number of blocks to keep for reorg handling (default: 200). */
-  readonly maxReorgDepth?: number;
   /** Number of blocks behind the chain head to lag (default: 0). */
   readonly blockLag?: number;
   /** Once caught up, wait for this many new blocks before fetching them. Delays new events (default: 0). */
