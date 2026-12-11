@@ -231,9 +231,21 @@ describe("indexer.onRollback", () => {
         ~validUpTo=101,
         ~refetched=[set(~block=150, ~id="a", ~value=3n)],
       )
+      // A later batch reports the rollback no more.
+      source.resolveGetHeightOrThrow(302)
+      await source.expectItemsQueries([
+        {
+          fromBlock: 302,
+          reply: Respond({
+            items: [set(~block=302, ~id="c", ~value=1n)],
+            latestFetchedBlockNumber: 302,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
 
       t.expect(readLog()->(Utils.magic: array<JSON.t> => array<unknown>)).toEqual(
-        rolledBackTo101AndRefetched,
+        rolledBackTo101AndRefetched->Array.concat(["onEvent c=1 at block 302"->toUnknown]),
       )
     },
   )
