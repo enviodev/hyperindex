@@ -1,7 +1,7 @@
-// An em dash in text a user reads, which an AI agent acting on that text reads
-// too. The typings, the scaffolds and their skills, the config schema and the
-// CLI help are read whole. Elsewhere in the CLI and the runtime only a string
-// reaches a user: an error, a log line, a metric's help. Comments don't.
+// The typings, the scaffolds and their skills, the config schema and the CLI
+// help are read whole. Elsewhere in the CLI and the runtime only a string
+// reaches a user (an error, a log line, a metric's help), and code can't hold a
+// dash outside one, so a dash left once comments are blanked is in a string.
 
 import type { file, violation } from "./shared.ts";
 import { blankComments, runtimeRoot } from "./shared.ts";
@@ -16,30 +16,19 @@ export const readWhole = [
   "packages/cli/src/cli_args/clap_definitions.rs",
 ];
 
-const isReadWhole = ({ path }: file) =>
-  readWhole.includes(path) || path.startsWith("packages/cli/templates/");
+const isReadWhole = (path: string) => readWhole.includes(path) || path.startsWith("packages/cli/templates/");
 
-const hasUserStrings = ({ path }: file) =>
+const isSource = (path: string) =>
   (path.startsWith("packages/cli/src/") && path.endsWith(".rs")) ||
   (path.startsWith(runtimeRoot) && path.endsWith(".res"));
 
-// Code can't hold a dash outside a string, so one left once comments are
-// blanked sits in a string.
-const linesWithDashInStrings = (text: string) =>
-  blankComments(text)
-    .split("\n")
-    .map((code) => code.includes(emDash));
-
 export const findEmDashesInUserText = (files: file[]): violation[] =>
   files.flatMap((file) => {
-    const read = isReadWhole(file);
-    if (!read && !hasUserStrings(file)) return [];
-    if (!file.text.includes(emDash)) return [];
-    const isUserText = read
-      ? file.text.split("\n").map((line) => line.includes(emDash))
-      : linesWithDashInStrings(file.text);
-    return isUserText.flatMap((hit, index) =>
-      hit
+    // `text` reads the file, so it is only asked of files in scope.
+    if (!(isReadWhole(file.path) || isSource(file.path)) || !file.text.includes(emDash)) return [];
+    const userText = isReadWhole(file.path) ? file.text : blankComments(file.text);
+    return userText.split("\n").flatMap((line, index) =>
+      line.includes(emDash)
         ? [
             {
               file: file.path,
