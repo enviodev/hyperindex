@@ -306,6 +306,10 @@ type request =
   | Exit({request: int})
   | StageChainMeta({chains: array<chainMeta>})
   | ArrivedAtHead({})
+  // Report what only JavaScript counts, for a scrape. Answered `Metrics`,
+  // with a runtime sample when `runtime`: taking one resets the event loop
+  // histogram, so only a runtime scrape asks for it.
+  | ReportMetrics({request: int, runtime: bool})
   | Failed({message: string, cause?: string})
 
 // --- What ReScript answers. ---
@@ -321,6 +325,7 @@ type answer =
   | RollbackPrepared({progressDiffs: array<progressDiff>, forkBlocks: array<chainBlock>})
   | RollbackCommitted(unit)
   | Finalized({readyAt: float})
+  | Metrics({counters: HostCounters.t, runtime?: NodeRuntime.sample})
 
 // --- The class. ---
 
@@ -414,65 +419,3 @@ type writtenCheckpoints = {
 }
 @send
 external recordWrittenCheckpoints: (t, writtenCheckpoints) => unit = "recordWrittenCheckpoints"
-
-type chainMetrics = {
-  chainId: ChainId.t,
-  firstEventBlockNumber: option<int>,
-  committedProgressBlockNumber: int,
-  committedProgressBlockTime: option<int>,
-  progressLatencyMs: option<int>,
-  readyAt: option<float>,
-  numEventsProcessed: float,
-  bufferBlockNumber: int,
-  // The end block once the chain has processed to it, else the head.
-  knownHeight: int,
-  sourceBlockNumber: int,
-  startBlock: int,
-  endBlock: option<int>,
-  partitionsCount: int,
-  blockRangeFetchSeconds: float,
-  blockRangeFetchCount: float,
-  blockRangeFetchedEvents: float,
-  blockRangeFetchedBlocks: float,
-  parseSeconds: float,
-  reorgCount: int,
-  reorgDetectedBlock: option<int>,
-  rollbackTargetBlock: option<int>,
-  poweredByHyperSync: bool,
-  // Every live registration, an address registered for two contracts counted
-  // twice.
-  numAddresses: int,
-  // Contract name and count, in the chain's contract-id order.
-  addressesByContract: array<(string, int)>,
-  addressStoreBytes: float,
-  bufferRowCount: int,
-  bufferBytes: float,
-  // Partition queries in flight on the chain's sources.
-  inFlightCount: int,
-  // The status times count the status the sources are in now up to this
-  // reading.
-  idleSeconds: float,
-  waitingForNewBlockSeconds: float,
-  queryingSeconds: float,
-  // Rate-limit waits, the one in progress included.
-  rateLimitTimeMs: float,
-  // Until the longest rate-limit window in progress resets.
-  rateLimitResetInMs: option<float>,
-}
-
-type metrics = {
-  isInReorgThreshold: bool,
-  hasArrivedAtHead: bool,
-  processingStalledOnFetchSeconds: float,
-  rollbackSeconds: float,
-  rollbackCount: int,
-  rollbackEventsCount: float,
-  chains: array<chainMetrics>,
-  sourceRequests: array<Metrics.sourceRequestMetrics>,
-  // A source with no height yet is left out.
-  sourceHeights: array<Metrics.sourceHeightMetrics>,
-  // Every source a wait has asked for a height stream, one that never
-  // connected included.
-  sourceHeightStreams: array<Metrics.sourceHeightStreamMetrics>,
-}
-@send external metrics: t => metrics = "metrics"

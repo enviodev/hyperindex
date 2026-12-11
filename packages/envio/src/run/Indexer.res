@@ -20,6 +20,16 @@ type headRetry =
   // default for a migration, which nobody watches recover.
   | @as("Once") Once
 
+// Serves metrics, health and the dev console over HTTP from the start.
+type serve = {
+  // Overrides the port the environment names. 0 binds any free port, which
+  // `httpPort` then reads.
+  port?: int,
+  // Holds the process open while it serves, as a listening Node server does:
+  // off for a test's indexer.
+  keepProcessAlive: bool,
+}
+
 type options = {
   purpose: purpose,
   reset: bool,
@@ -28,6 +38,7 @@ type options = {
   headRetry?: headRetry,
   cacheDir: string,
   sourceTiming?: Runtime.nativeTiming,
+  serve?: serve,
 }
 
 @send
@@ -55,6 +66,22 @@ external inMemoryNative: (
 // Where each chain starts, or where it stood for a supervisor. Empty for an
 // indexer that runs no chain.
 @send external chains: t => array<Runtime.chainProgress> = "chains"
+
+// The port the indexer serves on: None for one that doesn't serve.
+@get external httpPort: t => Nullable.t<int> = "httpPort"
+
+// What JavaScript reports alongside Rust's own readings.
+type hostReport = {counters: HostCounters.t, runtime: NodeRuntime.sample}
+
+// What a split run's worker reports to its supervisor, as an opaque string.
+@send external metricsSnapshot: (t, hostReport) => string = "metricsSnapshot"
+
+// Keeps a worker's latest `metricsSnapshot`, which the supervisor's server and
+// display then read. The worker id labels the worker's runtime samples.
+@send external addWorkerSnapshot: (t, string, string) => unit = "addWorkerSnapshot"
+
+// Whether every chain has reached its head or end block.
+@send external hasArrivedAtHead: t => bool = "hasArrivedAtHead"
 
 @send
 external storedEffectCaches: t => array<StorageClient.storedEffectCache> = "storedEffectCaches"
@@ -107,6 +134,7 @@ let make = async (
   ~cacheDir=Storage.defaultCacheDir(),
   ~headRetry=?,
   ~sourceTiming: Runtime.timing={},
+  ~serve=?,
 ) => {
   let clock = sourceTiming.clock->Option.getOr(Clock.real)
   let (sourcesConfigs, hostSources, hostSourceChainIds) = config->latestStartBlockSources(~clock)
@@ -121,6 +149,7 @@ let make = async (
       ?headRetry,
       cacheDir: cacheDir->NodeJs.Path.toString,
       sourceTiming: sourceTiming->Runtime.nativeTimingOf,
+      ?serve,
     },
     sourcesConfigs,
     hostSources,

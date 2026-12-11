@@ -9,8 +9,6 @@ type fixtureReport = {
   bufferSize: string,
   objectsTarget: string,
   logFile: string,
-  startTime: Date.t,
-  hasArrivedAtHead: bool,
 }
 
 let fixturePath = `${NodeJs.Process.cwd()}/test/helpers/fakeWorker.mjs`
@@ -57,8 +55,8 @@ describe("Supervisor.fork", () => {
         running.child->NodeJs.ChildProcess.Child.onMessage(
           message =>
             switch message {
-            | Worker.Snapshot({metrics}) =>
-              resolve(metrics->(Utils.magic: Metrics.t => fixtureReport))
+            | Worker.Snapshot({snapshot}) =>
+              resolve(snapshot->JSON.parseOrThrow->(Utils.magic: JSON.t => fixtureReport))
             },
         ),
     )
@@ -76,10 +74,6 @@ describe("Supervisor.fork", () => {
       bufferSize: (IndexerEnv.read().indexingMaxBufferSize / 4)->Int.toString,
       objectsTarget: (IndexerEnv.read().inMemoryObjectsTarget / 4)->Int.toString,
       logFile: Supervisor.workerLogFilePath(~workerIndex=1, ~path=IndexerEnv.read().logger.file),
-      // Proof the channel clones rather than stringifies: a JSON round trip
-      // would have turned this into a string.
-      startTime: Date.fromTime(1700000000000.),
-      hasArrivedAtHead: false,
     })
   })
 })
@@ -236,7 +230,7 @@ describe("Supervisor.fork output", () => {
 describe("Supervisor.isRunAtHead", () => {
   let untilReported = async (running: array<Supervisor.running>) => {
     let rec until = async deadline =>
-      if !(running->Array.every(r => r.snapshot->Option.isSome)) && Date.now() < deadline {
+      if !(running->Array.every(r => r.hasArrivedAtHead->Option.isSome)) && Date.now() < deadline {
         await Utils.delay(10)
         await until(deadline)
       }
@@ -300,8 +294,8 @@ describe("Supervisor.isRunAtHead", () => {
 
     let readings = (
       group.running->Supervisor.isRunAtHead,
-      // Both snapshots are still there, and both of them still say arrived.
-      group.running->Array.filterMap(r => r.snapshot)->Array.length,
+      // Both reports are still there, and both of them still say arrived.
+      group.running->Array.filter(r => r.hasArrivedAtHead == Some(true))->Array.length,
     )
     group->Supervisor.stop
     await untilGone(lingering)
@@ -321,7 +315,7 @@ describe("Supervisor.isRunAtHead", () => {
           forkFixture(
             ~chainIds,
             ~holdRealtime=true,
-            ~onSnapshot=() => group->Supervisor.releaseIfAtHead,
+            ~onSnapshot=_ => group->Supervisor.releaseIfAtHead,
           ),
       )
 

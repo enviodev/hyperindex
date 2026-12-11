@@ -3,6 +3,62 @@ type metric = {
   labels: dict<string>,
 }
 
+// What a worker's metrics snapshot holds, as far as tests read it.
+type reportedChain = {chainId: ChainId.t, poweredByHyperSync: bool}
+type reportedHost = {effects: array<HostCounters.effectMetrics>}
+type reported = {rollbackCount: int, chains: array<reportedChain>, host: reportedHost}
+type workerReport = {snapshot: reported}
+let reported = (snapshot: string) =>
+  (snapshot->JSON.parseOrThrow->(Utils.magic: JSON.t => workerReport)).snapshot
+
+type response
+@val external fetch: string => promise<response> = "fetch"
+@send external text: response => promise<string> = "text"
+let scrape = async url => await (await fetch(url))->text
+
+// A metric's samples, parsed back out of a /metrics body.
+let samplesOf = (body: string, name) =>
+  body
+  ->String.split("\n")
+  ->Array.filterMap(line =>
+    if line->String.startsWith(name ++ "{") || line->String.startsWith(name ++ " ") {
+      let rest = line->String.slice(~start=name->String.length)
+      let (labelsPart, value) = switch rest->String.lastIndexOf(" ") {
+      | -1 => ("", rest)
+      | i => (rest->String.slice(~start=0, ~end=i), rest->String.slice(~start=i + 1))
+      }
+      let labels = Dict.make()
+      // Quoted values may contain escaped `\"`, `\\` and `\n`, so match
+      // label pairs instead of splitting on commas/equals.
+      let labelRe = RegExp.fromString(
+        `([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\\\]|\\\\.)*)"`,
+        ~flags="g",
+      )
+      let break = ref(false)
+      while !break.contents {
+        switch labelRe->RegExp.exec(labelsPart) {
+        | Some(result) =>
+          let matches = result->RegExp.Result.matches
+          switch (matches->Array.get(0), matches->Array.get(1)) {
+          | (Some(Some(key)), Some(Some(escaped))) =>
+            labels->Dict.set(
+              key,
+              escaped
+              ->String.replaceAll("\\n", "\n")
+              ->String.replaceAll("\\\"", "\"")
+              ->String.replaceAll("\\\\", "\\"),
+            )
+          | _ => ()
+          }
+        | None => break := true
+        }
+      }
+      Some({value, labels})
+    } else {
+      None
+    }
+  )
+
 // The entity as its stored rows hold it: the handler-visible schema, and the
 // chain-id column a per-chain entity's table carries.
 let storedRowSchema = (entityConfig: Internal.entityConfig): S.t<Internal.entity> =>
@@ -106,8 +162,11 @@ type rec t = {
     ~scope: Internal.chainScope,
   ) => promise<array<{"id": string, "output": JSON.t}>>,
   metric: string => promise<array<metric>>,
-  // The snapshot a worker reports to its supervisor.
-  snapshot: unit => Metrics.t,
+  // Every name's samples, from one scrape: the run moves on while a scrape is
+  // answered, so names read in separate scrapes can disagree.
+  metrics: array<string> => promise<array<array<metric>>>,
+  // The snapshot a worker reports to its supervisor, opaque to both.
+  snapshot: unit => string,
   pgSchema: string,
   // The config the indexer runs under, storage settings included.
   config: Config.t,
@@ -373,6 +432,8 @@ let run = async (
       ~cacheDir,
       ~headRetry=?startBlockRetry,
       ~sourceTiming=?startupTiming,
+      // Any free port: tests run side by side, and `metric` scrapes it.
+      ~serve={port: 0, keepProcessAlive: false},
     )
     let storage =
       Storage.make(~client, ~cacheDir)
@@ -698,6 +759,12 @@ let run = async (
       }
     }
 
+    // What /metrics serves the run now.
+    let scrapeMetrics = () => {
+      let port = client->Indexer.httpPort->Nullable.toOption->Option.getOrThrow
+      scrape(`http://127.0.0.1:${port->Int.toString}/metrics`)
+    }
+
     {
       getBatchWritePromise: () => {
         Utils.Promise.makeAsync(async (resolve, _reject) => {
@@ -926,49 +993,11 @@ let run = async (
         ->Sql.queryForTests(loadAllQuery(~pgSchema, ~tableName))
         ->(Utils.magic: promise<array<unknown>> => promise<array<{"id": string, "output": JSON.t}>>)
       },
-      snapshot: () => state->HostState.toMetrics,
-      metric: async name => {
-        // Parse the metric's samples back out of the rendered /metrics text.
-        Metrics.collect(~metrics=Some(state->HostState.toMetrics))
-        ->String.split("\n")
-        ->Array.filterMap(line =>
-          if line->String.startsWith(name ++ "{") || line->String.startsWith(name ++ " ") {
-            let rest = line->String.slice(~start=name->String.length)
-            let (labelsPart, value) = switch rest->String.lastIndexOf(" ") {
-            | -1 => ("", rest)
-            | i => (rest->String.slice(~start=0, ~end=i), rest->String.slice(~start=i + 1))
-            }
-            let labels = Dict.make()
-            // Quoted values may contain escaped `\"`, `\\` and `\n`, so match
-            // label pairs instead of splitting on commas/equals.
-            let labelRe = RegExp.fromString(
-              `([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\\\]|\\\\.)*)"`,
-              ~flags="g",
-            )
-            let break = ref(false)
-            while !break.contents {
-              switch labelRe->RegExp.exec(labelsPart) {
-              | Some(result) =>
-                let matches = result->RegExp.Result.matches
-                switch (matches->Array.get(0), matches->Array.get(1)) {
-                | (Some(Some(key)), Some(Some(escaped))) =>
-                  labels->Dict.set(
-                    key,
-                    escaped
-                    ->String.replaceAll("\\n", "\n")
-                    ->String.replaceAll("\\\"", "\"")
-                    ->String.replaceAll("\\\\", "\\"),
-                  )
-                | _ => ()
-                }
-              | None => break := true
-              }
-            }
-            Some({value, labels})
-          } else {
-            None
-          }
-        )
+      snapshot: () => state->HostState.metricsSnapshot,
+      metric: async name => (await scrapeMetrics())->samplesOf(name),
+      metrics: async names => {
+        let body = await scrapeMetrics()
+        names->Array.map(name => body->samplesOf(name))
       },
       pgSchema,
       config,

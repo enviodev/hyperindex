@@ -59,7 +59,9 @@ describe("Chain metrics scrape", () => {
         await indexer.metric("envio_indexing_buffer_size"),
         (await indexer.metric("envio_indexing_buffer_bytes"))->isPositive,
         (await indexer.metric("envio_indexing_address_store_bytes"))->isPositive,
-        indexer.snapshot().chains->Array.map(chain => chain.poweredByHyperSync),
+        (indexer.snapshot()->IndexerRunner.reported).chains->Array.map(
+          chain => chain.poweredByHyperSync,
+        ),
       )).toEqual((
         [{value: "2", labels: chainLabels}],
         [{value: "2", labels: chainLabels}],

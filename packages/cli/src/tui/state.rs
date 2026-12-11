@@ -1,5 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
+use crate::indexer::metrics::ChainMetrics;
+
 #[napi_derive::napi(object)]
 #[derive(Clone, Debug, Default)]
 pub struct TuiInfo {
@@ -7,8 +9,6 @@ pub struct TuiInfo {
     pub ecosystem: String,
     pub version: String,
     pub project_dir: String,
-    /// Indexer start, in epoch milliseconds.
-    pub start_time: f64,
     pub graphql_url: String,
     /// Shown next to the GraphQL link, only while it is the default password.
     pub graphql_password: Option<String>,
@@ -23,9 +23,9 @@ pub struct TuiInfo {
     pub rpc_networks: Vec<i64>,
 }
 
-#[napi_derive::napi(object)]
+/// What the display reads of a chain.
 #[derive(Clone, Debug, Default)]
-pub struct TuiChain {
+pub(super) struct TuiChain {
     pub chain_id: String,
     pub powered_by_hyper_sync: bool,
     pub start_block: i64,
@@ -44,6 +44,27 @@ pub struct TuiChain {
     pub num_events_processed: f64,
     pub rate_limit_time_ms: f64,
     pub rate_limit_reset_in_ms: Option<f64>,
+}
+
+impl From<&ChainMetrics> for TuiChain {
+    fn from(chain: &ChainMetrics) -> Self {
+        TuiChain {
+            chain_id: chain.chain_id.to_string(),
+            powered_by_hyper_sync: chain.powered_by_hyper_sync,
+            start_block: chain.start_block,
+            end_block: chain.end_block,
+            first_event_block_number: chain.first_event_block_number,
+            progress_block_number: chain.progress_block_number,
+            processed_to_endblock: chain.has_processed_to_end_block(),
+            latest_fetched_block_number: chain.latest_fetched_block_number(),
+            known_height: chain.known_height(),
+            source_block_number: chain.source_block_number,
+            timestamp_caught_up_to_head_or_endblock: chain.ready_at,
+            num_events_processed: chain.num_events_processed,
+            rate_limit_time_ms: chain.rate_limit_time_ms,
+            rate_limit_reset_in_ms: chain.rate_limit_reset_in_ms,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
@@ -217,6 +238,8 @@ const EVENTS_PER_SECOND_WINDOW_MS: f64 = 60_000.;
 #[derive(Clone, Debug)]
 pub(super) struct State {
     pub info: TuiInfo,
+    /// The run's start, in epoch milliseconds.
+    pub start_time: f64,
     pub chains: Vec<Chain>,
     pub messages: Messages,
     /// `(time, total events)` over the last minute.
@@ -231,9 +254,10 @@ pub(super) struct State {
 }
 
 impl State {
-    pub(super) fn new(info: TuiInfo) -> Self {
+    pub(super) fn new(info: TuiInfo, start_time: f64) -> Self {
         State {
             info,
+            start_time,
             chains: Vec::new(),
             messages: Messages::Loading,
             samples: VecDeque::new(),
@@ -323,14 +347,14 @@ impl State {
                     _ => None,
                 })
                 .fold(0., f64::max);
-            let took = caught_up_at - self.info.start_time;
+            let took = caught_up_at - self.start_time;
             return Eta::Synced((took > 0.).then(|| super::format::duration(took)));
         }
         let processed = self.processed_blocks();
         if !self.eta_ready || processed <= 0 {
             return Eta::Calculating;
         }
-        let elapsed = now - self.info.start_time;
+        let elapsed = now - self.start_time;
         let remaining_ms = elapsed / processed as f64 * self.remaining_blocks() as f64;
         Eta::Syncing(super::format::duration(remaining_ms))
     }
@@ -377,7 +401,7 @@ mod tests {
 
     /// Every chain is first seen at its start block, as on a fresh run.
     fn state(chains: &[TuiChain], now: f64) -> State {
-        let mut state = State::new(TuiInfo::default());
+        let mut state = State::new(TuiInfo::default(), 0.);
         let fresh: Vec<TuiChain> = chains
             .iter()
             .map(|chain| TuiChain {
@@ -622,7 +646,7 @@ mod tests {
             source_block_number: 1_000_100,
             ..chain_metrics()
         };
-        let mut state = State::new(TuiInfo::default());
+        let mut state = State::new(TuiInfo::default(), 0.);
         state.update(&[resumed(900_100)], 0.);
         state.update(&[resumed(910_100)], 10_000.);
         // 10,000 blocks in 10s, 90,000 to go.
@@ -672,10 +696,7 @@ mod tests {
             timestamp_caught_up_to_head_or_endblock: Some(30_000.),
             ..chain_metrics()
         };
-        let mut state = State::new(TuiInfo {
-            start_time: 60_000.,
-            ..TuiInfo::default()
-        });
+        let mut state = State::new(TuiInfo::default(), 60_000.);
         state.update(&[synced], 61_000.);
         assert_eq!(state.eta(61_000.), Eta::Synced(None));
     }

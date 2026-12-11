@@ -12,6 +12,8 @@ mod state;
 #[cfg(test)]
 mod testing;
 
+use crate::indexer::readings::Readings;
+use crate::indexer::Indexer;
 use crate::logger::Logger;
 use messages::{Asker, Question};
 use napi_derive::napi;
@@ -161,14 +163,23 @@ fn now_ms() -> f64 {
 }
 
 enum Command {
-    Update(Vec<TuiChain>),
     Messages(Messages),
     Print(String),
     Stop(mpsc::Sender<()>),
 }
 
-fn run(mut session: Session<Tty>, tty: Tty, mut state: State, commands: mpsc::Receiver<Command>) {
+/// How often the display reads the chains again.
+const POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+fn run(
+    mut session: Session<Tty>,
+    tty: Tty,
+    mut state: State,
+    readings: &Readings,
+    commands: mpsc::Receiver<Command>,
+) {
     let started = Instant::now();
+    let mut polled_at: Option<Instant> = None;
     loop {
         // The logo keeps flowing after the run is synced, so the frame ticks
         // even without updates; an unchanged frame isn't redrawn.
@@ -187,11 +198,20 @@ fn run(mut session: Session<Tty>, tty: Tty, mut state: State, commands: mpsc::Re
         let mut stop = None;
         for command in batch {
             match command {
-                Command::Update(chains) => state.update(&chains, now_ms()),
                 Command::Messages(messages) => state.messages = messages,
                 Command::Print(text) => printed.push(text),
                 Command::Stop(ack) => stop = Some(ack),
             }
+        }
+        // The frame it stops on stays on screen, so it can't be a poll behind.
+        if stop.is_some() || polled_at.is_none_or(|at| at.elapsed() >= POLL_INTERVAL) {
+            polled_at = Some(Instant::now());
+            let chains: Vec<TuiChain> = readings
+                .displayed_chains()
+                .iter()
+                .map(TuiChain::from)
+                .collect();
+            state.update(&chains, now_ms());
         }
         let tick = (started.elapsed().as_millis() / SPINNER_INTERVAL_MS as u128) as usize;
         let printed = (!printed.is_empty()).then(|| printed.join("\n"));
@@ -283,14 +303,20 @@ pub struct Tui {
 
 #[napi]
 impl Tui {
-    /// Logs what it can't load through `logger`, with `boundFieldsJson` as
-    /// the JavaScript logger binds them.
+    /// Draws `indexer`'s chains, from its start. Logs what it can't load
+    /// through `logger`, with `boundFieldsJson` as the JavaScript logger binds
+    /// them.
     #[napi(factory)]
     pub fn start(
         mut info: TuiInfo,
+        indexer: &Indexer,
         logger: &Logger,
         bound_fields_json: Vec<String>,
     ) -> napi::Result<Self> {
+        let readings = indexer.readings();
+        let start_time = readings.start_time().ok_or_else(|| {
+            napi::Error::from_reason("The TUI draws an indexer that has started.")
+        })?;
         let messages = Asker {
             url: format!("{}/api/hyperindex/init", info.envio_app_url),
             question: Question {
@@ -324,7 +350,13 @@ impl Tui {
             .name("envio-tui".to_string())
             .spawn(move || {
                 let _restore = ShowCursorOnPanic(tty.clone());
-                run(session, tty, State::new(info), receiver)
+                run(
+                    session,
+                    tty,
+                    State::new(info, start_time),
+                    &readings,
+                    receiver,
+                )
             })
             .map_err(to_napi)?;
         if let Ok(mut display) = DISPLAY.lock() {
@@ -335,11 +367,6 @@ impl Tui {
             commands,
             running: true,
         })
-    }
-
-    #[napi]
-    pub fn update(&self, chains: Vec<TuiChain>) {
-        let _ = self.commands.send(Command::Update(chains));
     }
 
     /// Draws the final frame and returns once it is on screen, so it can run

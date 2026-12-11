@@ -13,6 +13,7 @@ use tokio::sync::oneshot;
 use crate::address_store::AddressRegistration;
 use crate::chain_buffer::deliver::BuiltItems;
 use crate::clock::Clock;
+use crate::indexer::metrics::{HostCounters, RuntimeSample};
 use crate::indexer::storage::RegisteredAddresses;
 use crate::js_thread::{JsCallback, JsThread};
 
@@ -139,6 +140,10 @@ pub enum HostRequest {
     StageChainMeta { chains: Vec<ChainMeta> },
     /// A run holding its realtime transitions has got as far as it can.
     ArrivedAtHead,
+    /// Report what only JavaScript counts, for a scrape. Answered
+    /// `Metrics`, with a runtime sample when `runtime`: taking one resets the
+    /// event loop histogram, so only a runtime scrape asks for it.
+    ReportMetrics { request: u32, runtime: bool },
     /// A failure processing or fetching can't recover from, already logged.
     Failed {
         message: String,
@@ -155,6 +160,10 @@ pub struct ProgressDiff {
 
 /// JavaScript's answer to a request.
 #[napi(discriminant = "kind", object_to_js = false)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "made once per answer and consumed straight away"
+)]
 pub enum HostAnswer {
     Done,
     Registrations {
@@ -169,6 +178,10 @@ pub enum HostAnswer {
     Finalized {
         /// Milliseconds since the epoch of the committed `ready_at`.
         ready_at: f64,
+    },
+    Metrics {
+        counters: HostCounters,
+        runtime: Option<RuntimeSample>,
     },
 }
 

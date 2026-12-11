@@ -381,11 +381,13 @@ mod tests {
     };
 
     fn state() -> State {
-        let mut state = State::new(TuiInfo {
-            start_time: 0.,
-            graphql_url: "http://localhost:8080".to_string(),
-            ..TuiInfo::default()
-        });
+        let mut state = State::new(
+            TuiInfo {
+                graphql_url: "http://localhost:8080".to_string(),
+                ..TuiInfo::default()
+            },
+            0.,
+        );
         state.update(
             &[TuiChain {
                 chain_id: "1".to_string(),
@@ -646,10 +648,13 @@ mod tests {
         // Without colour, so the logo's flow doesn't change the frame too.
         let emulator = Emulator::new(SIZE);
         let mut session = emulator.session_with(ColorLevel::None);
-        let mut calculating = State::new(TuiInfo {
-            graphql_url: "http://localhost:8080".to_string(),
-            ..TuiInfo::default()
-        });
+        let mut calculating = State::new(
+            TuiInfo {
+                graphql_url: "http://localhost:8080".to_string(),
+                ..TuiInfo::default()
+            },
+            0.,
+        );
         calculating.update(
             &[TuiChain {
                 chain_id: "1".to_string(),

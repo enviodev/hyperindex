@@ -110,10 +110,10 @@ let traceThroughRollback = async (
     if answerRefetch && mock.pendingItemsQueries->Array.length > 0 {
       mock.drainPendingItemsQueries(~latestFetchedBlockNumber=301)
     }
-    let sample = `${await metricValue(indexer, "envio_progress_block")}|${await metricValue(
-        indexer,
-        "envio_progress_block_time_seconds",
-      )}`
+    let sample =
+      (await indexer.metrics(["envio_progress_block", "envio_progress_block_time_seconds"]))
+      ->Array.map(samples => samples->Array.map(m => m.value)->Array.join(","))
+      ->Array.join("|")
     if trace->Array.last != Some(sample) {
       trace->Array.push(sample)->ignore
     }

@@ -1,5 +1,5 @@
 // The worker side of a supervised run: a process the supervisor forked to drive
-// a subset of the chains. It has no server and no TUI of its own — it reports
+// a subset of the chains. It has no server and no TUI of its own: it reports
 // through the IPC channel, and the supervisor is the one operational surface.
 
 // Set by a supervisor in the environment of the workers it forks. Internal:
@@ -66,7 +66,10 @@ type parentMessage =
 
 @tag("kind")
 type workerMessage =
-  | @as("snapshot") Snapshot({metrics: Metrics.t, runtime: Metrics.runtimeSample})
+  // `snapshot` is the indexer's `metricsSnapshot`, which only the supervisor's
+  // indexer reads. Whether the worker has arrived at the head rides beside it,
+  // since that is what the supervisor decides on.
+  | @as("snapshot") Snapshot({snapshot: string, hasArrivedAtHead: bool})
 
 // How often a worker reports. Matches the TUI's own refresh, so the supervised
 // display moves at the same rate an unsplit run's does.
@@ -91,8 +94,8 @@ let bindToSupervisor = (~logger) => {
 // A worker done with its chains exits only once its final snapshot is on the
 // channel: the last periodic one can be up to an interval old, and the
 // supervisor would go on reporting those chains as it left them.
-let exitAfterReporting = (~metrics: Metrics.t) =>
-  NodeJs.Process.sendToParentThen(Snapshot({metrics, runtime: Metrics.sampleRuntime()}), () =>
+let exitAfterReporting = (~report: unit => workerMessage) =>
+  NodeJs.Process.sendToParentThen(report(), () =>
     NodeJs.process->NodeJs.exitWithCode(Success)
   )->ignore
 
@@ -100,13 +103,10 @@ let exitAfterReporting = (~metrics: Metrics.t) =>
 // the supervisor can merge every worker's into the one snapshot the run serves,
 // and listens for the one decision the supervisor makes on the run's behalf.
 // Does nothing in a process nobody forked.
-let bindRun = (~getMetrics: unit => Metrics.t, ~onReleaseRealtime: unit => unit) =>
+let bindRun = (~report: unit => workerMessage, ~onReleaseRealtime: unit => unit) =>
   if isEnabled() {
-    Metrics.startRuntimeCollectors()
-    let _intervalId = setInterval(
-      () => send(Snapshot({metrics: getMetrics(), runtime: Metrics.sampleRuntime()})),
-      snapshotIntervalMillis,
-    )
+    NodeRuntime.startCollectors()
+    let _intervalId = setInterval(() => send(report()), snapshotIntervalMillis)
     NodeJs.Process.onMessage((message: parentMessage) =>
       switch message {
       | ReleaseRealtime => onReleaseRealtime()

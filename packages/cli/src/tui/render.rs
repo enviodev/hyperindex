@@ -902,7 +902,6 @@ mod tests {
             ecosystem: "evm".to_string(),
             version: "2.32.0".to_string(),
             project_dir: "~/code/projects/envio/uniswap-indexer".to_string(),
-            start_time: START,
             graphql_url: "http://localhost:8080".to_string(),
             graphql_password: Some("testing".to_string()),
             dev_console_url: Some("https://envio.dev/console".to_string()),
@@ -1000,7 +999,7 @@ mod tests {
 
     /// Ten seconds of indexing at 5,000 events a second, ending at `NOW`.
     fn state(chains: &[TuiChain], messages: Messages) -> State {
-        let mut state = State::new(info());
+        let mut state = State::new(info(), START);
         let fresh: Vec<TuiChain> = chains
             .iter()
             .map(|chain| TuiChain {

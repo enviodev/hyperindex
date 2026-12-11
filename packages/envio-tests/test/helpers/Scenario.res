@@ -624,8 +624,9 @@ let driveRollback = async (
   ~refetched=[],
 ) => {
   let isDue = (query: MockSource.pendingItemsQuery) => query.fromBlock <= head
-  let rollbacksBefore = indexer.snapshot().rollbackCount
-  let hasRolledBack = () => indexer.snapshot().rollbackCount > rollbacksBefore
+  let rollbackCount = () => (indexer.snapshot()->IndexerRunner.reported).rollbackCount
+  let rollbacksBefore = rollbackCount()
+  let hasRolledBack = () => rollbackCount() > rollbacksBefore
   let isDone = ref(false)
   let waves = ref(0)
   while !isDone.contents && waves.contents < 1000 {

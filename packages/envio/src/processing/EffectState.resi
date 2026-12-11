@@ -65,4 +65,4 @@ let setUnregisteredCacheCount: (
   ~count: int,
 ) => unit
 
-let toMetrics: t => array<Metrics.effectMetrics>
+let toMetrics: t => array<HostCounters.effectMetrics>
