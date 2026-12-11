@@ -91,7 +91,7 @@ let writeUntilCommitted = async (state: HostState.t, ~operation, write) =>
   }
 
 // The chains whose frontier the batch moves, with where it moves them.
-let movedFrontier = (state: HostState.t, ~writtenFrontier) => {
+let movedFrontier = (state: HostState.t, ~writtenFrontier: Frontier.t) => {
   let committed = state->HostState.committedFrontier
   writtenFrontier
   ->Frontier.entries
@@ -142,18 +142,25 @@ let runOneWrite = async (state: HostState.t) => {
 
     let rollback = state->HostState.takeRollback
 
-    // Entity changes above it stay queued for the next write.
-    let writtenFrontier = Persistence.writtenFrontier(~batch, ~rollback)
+    // Numbered once, so a retried write carries the same ids.
+    let checkpoints = WriteCheckpoints.make(
+      ~sequence=config.checkpointSequence,
+      ~committedFrontier=state->HostState.committedFrontier,
+      ~diffBlocks=rollback->Option.mapOr([], rollback => rollback.diffBlocks),
+      ~batch,
+    )
 
+    // Entity changes of later blocks stay queued for the next write.
+    let upToBlocks = WrittenBlocks.mergeMax(
+      state->HostState.writtenBlocks,
+      checkpoints->WriteCheckpoints.writtenBlocks,
+    )
     let updatedEntities = []
     state->HostState.eachEntityTable((~entityConfig, ~scope, ~table) => {
       let changes =
         table->InMemoryTable.Entity.snapshotChanges(
-          ~committedCheckpointId=state->HostState.committedCheckpointIdFor(~scope),
-          ~upToCheckpointId=config.checkpointSequence->CheckpointSequence.forScope(
-            writtenFrontier,
-            ~scope,
-          ),
+          ~writtenBlocks=state->HostState.writtenBlocks,
+          ~upToBlocks,
         )
       if changes->Utils.Array.notEmpty {
         updatedEntities->Array.push(
@@ -190,7 +197,7 @@ let runOneWrite = async (state: HostState.t) => {
     // A COMMIT cut off on its way may have landed. The next attempt looks for
     // the batch first and writes it only if it is not there: written twice, it
     // would store its history and checkpoints twice.
-    let moved = state->movedFrontier(~writtenFrontier)
+    let moved = state->movedFrontier(~writtenFrontier=checkpoints->WriteCheckpoints.frontier)
     let mayHaveLanded = ref(false)
     let (isCommitted, ()) = await Promise.all2((
       state->writeUntilCommitted(~operation="batch write", async () =>
@@ -200,6 +207,7 @@ let runOneWrite = async (state: HostState.t) => {
           switch await storage.writeBatch(
             ~batch,
             ~rollback,
+            ~checkpoints,
             ~config,
             ~updatedEntities,
             ~registeredAddresses,
@@ -233,7 +241,9 @@ let runOneWrite = async (state: HostState.t) => {
     ))
 
     if isCommitted {
-      state->HostState.markCommitted(~writtenFrontier)
+      state->HostState.markCommitted(~checkpoints)
+      let {ids, chainIds, blockNumbers} = checkpoints->WriteCheckpoints.batch
+      state->HostState.runtime->Runtime.recordWrittenCheckpoints({ids, chainIds, blockNumbers})
 
       switch rollback {
       | Some({progressedChains}) if RollbackCommit.callbacks->Utils.Array.notEmpty =>
@@ -300,19 +310,14 @@ let commitBatch = (state: HostState.t, ~batch: Batch.t) => {
 // Drops committed entity and effect entries across all tables. With
 // keepLoadedFromDb, entries seeded from a db read are spared.
 let dropCommitted = (state: HostState.t, ~keepLoadedFromDb) => {
-  state->HostState.eachEntityTable((~entityConfig as _, ~scope, ~table) =>
-    table->InMemoryTable.Entity.dropCommittedChanges(
-      ~committedCheckpointId=state->HostState.committedCheckpointIdFor(~scope),
-      ~keepLoadedFromDb,
-    )
+  let writtenBlocks = state->HostState.writtenBlocks
+  state->HostState.eachEntityTable((~entityConfig as _, ~scope as _, ~table) =>
+    table->InMemoryTable.Entity.dropCommittedChanges(~writtenBlocks, ~keepLoadedFromDb)
   )
   state
   ->HostState.effectState
   ->EffectState.forEach(inMemTable =>
-    inMemTable->InMemoryStore.dropCommittedEffects(
-      ~committedFrontier=state->HostState.committedFrontier,
-      ~keepLoadedFromDb,
-    )
+    inMemTable->InMemoryStore.dropCommittedEffects(~writtenBlocks, ~keepLoadedFromDb)
   )
 }
 
