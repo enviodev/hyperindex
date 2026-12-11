@@ -93,8 +93,7 @@ struct IndexingChains {
     running: OnceLock<Arc<Running>>,
 }
 
-/// Each chain's stored rows, by chain id. Empty for a supervisor, which runs
-/// no chain.
+/// Each chain's stored rows, by chain id.
 #[derive(Default)]
 struct StartingRows {
     by_chain: HashMap<i64, ChainStartingRows>,
