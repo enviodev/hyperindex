@@ -186,26 +186,40 @@ export const findRealTimeOnVirtualTime = (files: file[]): violation[] =>
 // leaving the assertion after it to fail on a state nobody waited for.
 // `Scenario.waitUntil` is the one bounded poll; helpers implement it.
 const handWrittenDeadline = /\bDate\.now\(\)\s*\+\./;
+// A promise that resolves after real milliseconds: a sleep, as user-API tests
+// write it in TypeScript.
+const realSleep = /\bsetTimeout\(\s*(?:resolve|\(\)\s*=>\s*resolve\(\))\s*,\s*[1-9]/;
 const pollReach = 10;
 
 export const findHandWrittenPolls = (files: file[]): violation[] =>
   testRescriptFiles(files)
     .filter(({ path }) => !isTestHelper(path))
     .flatMap(({ path, text }) => {
+      const lines = text.split("\n");
       const codeLines = blankComments(text).split("\n");
       return codeLines.flatMap((code, index) => {
+        const found: violation[] = [];
         const nearby = codeLines.slice(Math.max(0, index - pollReach), index + pollReach + 1);
-        return handWrittenDeadline.test(code) && nearby.some((line) => /\bUtils\.delay\(/.test(line))
-          ? [
-              {
-                file: path,
-                line: index + 1,
-                title: "A deadline poll written by hand",
-                fix:
-                  "Poll with `Scenario.waitUntil(predicate, ~message)`, or `Scenario.waitUntilAsync` for a " +
-                  "condition that awaits: it is bounded, and when it times out it names what it waited for.",
-              },
-            ]
-          : [];
+        if (handWrittenDeadline.test(code) && nearby.some((line) => /\bUtils\.delay\(/.test(line))) {
+          found.push({
+            file: path,
+            line: index + 1,
+            title: "A deadline poll written by hand",
+            fix:
+              "Poll with `Scenario.waitUntil(predicate, ~message)`, or `Scenario.waitUntilAsync` for a " +
+              "condition that awaits: it is bounded, and when it times out it names what it waited for.",
+          });
+        }
+        if (realSleep.test(code) && !isRealTimeAt(lines, index)) {
+          found.push({
+            file: path,
+            line: index + 1,
+            title: "A real sleep in a test",
+            fix:
+              "Await what the sleep waits for: have the code that runs late resolve a promise the test awaits. " +
+              "For a delay that is the point of the test, such as a slow store, say so on a `// Real time:` line above.",
+          });
+        }
+        return found;
       });
     });

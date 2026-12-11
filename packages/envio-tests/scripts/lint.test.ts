@@ -376,6 +376,33 @@ test("a real wait after advanceTime", () => {
   );
 });
 
+test("a real sleep in a test", () => {
+  const path = "packages/envio-tests/test/handlers/Late_test.res";
+  const fix =
+    "Await what the sleep waits for: have the code that runs late resolve a promise the test awaits. " +
+    "For a delay that is the point of the test, such as a slow store, say so on a `// Real time:` line above.";
+  const bad = [
+    fileOf(
+      path,
+      "await indexer.process({ chains: {} });",
+      "await new Promise((resolve) => setTimeout(resolve, 10));",
+    ),
+  ];
+  const good = [
+    fileOf(
+      path,
+      "await Promise.all(state.lateAdds);",
+      "await new Promise((resolve) => setTimeout(resolve, 0));",
+      "// Real time: every storage call answers 25 ms late.",
+      "const slow = () => new Promise(resolve => setTimeout(resolve, 25));",
+    ),
+  ];
+  deepEqual(
+    { bad: findHandWrittenPolls(bad), good: findHandWrittenPolls(good) },
+    { bad: violationsIn(path)([2, "A real sleep in a test", fix]), good: [] },
+  );
+});
+
 test("a deadline poll written by hand", () => {
   const path = "packages/envio-tests/test/Served_test.res";
   const fix =

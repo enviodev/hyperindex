@@ -113,6 +113,7 @@ let slowStorage: Persistence.storage => Persistence.storage = %raw(`storage =>
     get: (target, key) => {
       const value = target[key];
       return typeof value === "function"
+        // Real time: the slow store is what the test is about.
         ? (...args) => new Promise(resolve => setTimeout(resolve, 25)).then(() => value.apply(target, args))
         : value;
     },
