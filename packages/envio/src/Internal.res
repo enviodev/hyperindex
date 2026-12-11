@@ -471,20 +471,6 @@ type evmEventConfig = {
   paramsMetadata: array<paramMeta>,
 }
 
-// Shared formula for a registration's `dependsOnAddresses`. Kept here so the
-// `EventConfigBuilder.build*OnEventRegistration` builders stay in sync. Fuel
-// and SVM events always have `filterByAddresses=false`, so callers there pass
-// it through as `false`.
-let dependsOnAddresses = (~isWildcard, ~filterByAddresses) => !isWildcard || filterByAddresses
-
-type svmAccountFilter = {
-  position: int,
-  values: array<SvmTypes.Pubkey.t>,
-}
-
-/** AND-group: every entry must match the same instruction. */
-type svmAccountFilterGroup = array<svmAccountFilter>
-
 /** One positional account slot of an instruction. An `Optional` slot is absent
  from the payload when the call carries no such slot, or fills it with the id of
  the program being invoked. `Unnamed` holds a position and surfaces nothing. */
@@ -519,17 +505,16 @@ type svmInstructionEventConfig = {
   definedTypes: JSON.t,
 }
 
-// Per-(event, chain) registration produced when user handler code registers an
-// event (`onEvent`) or a dynamic contract registers. References its definition
-// by value as `.eventConfig` and adds the handler binding plus the
-// registration/`where`-derived fetch state. Not `private`: the
-// ecosystem→base casts in sources are sound by ecosystem homogeneity: an EVM
-// chain only ever holds `evmOnEventRegistration`s.
+// Per-(event, chain) registration, as Rust compiled it from the handler
+// calls (`cli/src/indexer/registration.rs`). References its definition by
+// value as `.eventConfig` and adds the callbacks plus the `where`-derived
+// fetch state. Not `private`: the ecosystem→base casts in sources are sound by
+// ecosystem homogeneity: an EVM chain only ever holds `evmOnEventRegistration`s.
 type onEventRegistration = {
-  // Chain-scoped sequential index: the registration's position in the
-  // chain's onEventRegistrations array, assigned when registration finishes
-  // (-1 until then). Native-matched items reference their registration by this
-  // index across the napi boundary; sources resolve it before creating an item.
+  // Chain-scoped sequential index, the registration's position in the chain's
+  // onEventRegistrations array. Native-matched items reference their
+  // registration by this index across the napi boundary; sources resolve it
+  // before creating an item.
   index: int,
   eventConfig: eventConfig,
   // Keep at least one field optional: with every field required, ReScript
@@ -556,22 +541,6 @@ type onEventRegistration = {
 type evmOnEventRegistration = {
   ...onEventRegistration,
   resolvedWhere: resolvedWhere,
-}
-
-type fuelOnEventRegistration = {
-  ...onEventRegistration,
-  // The `where` is `false` for this chain. Kept until
-  // registration finishes so the event still counts as registered, then dropped.
-  skippedByWhere: bool,
-}
-
-type svmOnEventRegistration = {
-  ...onEventRegistration,
-  /** Disjunctive normal form: outer array is OR of AND-groups, inner array is
-   AND across positions. Empty outer array means "no account filter". */
-  accountFilters: array<svmAccountFilterGroup>,
-  /** `None` matches both outer and inner (CPI-invoked) instructions. */
-  isInner: option<bool>,
 }
 
 type indexingAddress = {

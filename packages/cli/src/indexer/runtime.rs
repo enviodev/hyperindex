@@ -12,13 +12,14 @@ use super::config::{Chain as ConfigChain, StartupConfig};
 use super::{ChainStartingRows, ConfigChains, Indexer, IndexerChains, StartingRows};
 use crate::address_store::{AddressStore, AddressStoreContract};
 use crate::chain_buffer::page::ObservedBlock;
-use crate::chain_buffer::{ChainBuffer, ChainHandlers};
+use crate::chain_buffer::ChainBuffer;
 use crate::clock::{Clock, ClockHandle};
 use crate::fetching::chain::ChainFetch;
 use crate::fetching::chain_parts::{make_chain_parts, ChainFetchParams, ContractStartBlock};
-use crate::fetching::fetch_state::{BlockRegistration, EventRegistration, TransactionRegistration};
+use crate::fetching::fetch_state::EventRegistration;
 use crate::fetching::source_manager::{SourceManager, Timing};
 use crate::fetching::source_manager_js::{sources_by_chain, timing, ChainSource, SourceTiming};
+use crate::indexer::registration::{ChainInputs, CompiledRegistrations};
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{run_woken, JsCallback, JsThread};
 use crate::logger::Logger;
@@ -30,16 +31,12 @@ use crate::sources::data_source::DataSource;
 use crate::sources::source::{make_chain_sources, ChainSourcesConfig};
 use crate::storage::types::ResumedChain;
 
-/// A chain's handlers as JavaScript registered them. Where the chain starts
-/// is the indexer's already.
+/// A chain to run. Its handlers are the compiled registrations'; where it
+/// starts is the indexer's already.
 #[napi(object, object_to_js = false)]
 pub struct StartChain {
     /// Any safe integer: config.yaml accepts chain ids past 32 bits.
     pub chain_id: i64,
-    pub handlers: ChainHandlers,
-    pub on_event_registrations: Vec<EventRegistration>,
-    pub on_block_registrations: Vec<BlockRegistration>,
-    pub on_transaction_registrations: Vec<TransactionRegistration>,
     /// The fields the chain's log lines carry.
     pub bound_fields_json: Vec<String>,
 }
@@ -228,6 +225,7 @@ impl Indexer {
         &self,
         env: Env,
         mut config: StartConfig,
+        registrations: &CompiledRegistrations,
         chains: Vec<StartChain>,
         host_sourced_chain_ids: Vec<i64>,
         host_sources: Vec<&ChainSource>,
@@ -286,8 +284,10 @@ impl Indexer {
             } else {
                 startup.chain_sources(chain.chain_id, max_addresses_per_request)
             };
+            let handlers = registrations.chain_handlers(chain.chain_id)?;
             built.push(build_chain(
                 chain,
+                handlers,
                 chain_progress,
                 host_sources,
                 config_sources,
@@ -625,6 +625,12 @@ impl Indexer {
 /// starts.
 fn build_chain(
     chain: StartChain,
+    ChainInputs {
+        handlers,
+        events: on_event_registrations,
+        blocks: on_block_registrations,
+        transactions: on_transaction_registrations,
+    }: ChainInputs,
     progress: &ChainProgress,
     host_sources: Vec<Arc<dyn DataSource>>,
     config_sources: Option<ChainSourcesConfig>,
@@ -638,10 +644,6 @@ fn build_chain(
 ) -> napi::Result<Chain> {
     let StartChain {
         chain_id: _,
-        handlers,
-        on_event_registrations,
-        on_block_registrations,
-        on_transaction_registrations,
         bound_fields_json,
     } = chain;
     let chain_config = startup

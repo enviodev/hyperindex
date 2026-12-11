@@ -74,73 +74,25 @@ indexer.onInstruction(
 
 let chainId = "7565164"
 
-let whereOf = index => {
-  let registrations =
-    parsed.registrations()
+// `block.slot._gte` is read in JavaScript; the account filters resolve in
+// Rust (`indexer::registration`).
+let startBlockOf = index => {
+  let registration: Internal.onEventRegistration = (
+    parsed.registrations().byChainId
     ->Utils.Dict.dangerouslyGetNonOption(chainId)
     ->Option.getOrThrow
-    ->((r: HandlerRegister.chainRegistrations) => r.onEventRegistrations)
-  let reg =
-    registrations
-    ->Array.getUnsafe(index)
-    ->(Utils.magic: Internal.onEventRegistration => Internal.svmOnEventRegistration)
-  {
-    "accountFilters": reg.accountFilters->Array.map(group =>
-      group->Array.map(filter =>
-        {
-          "position": filter.position,
-          "values": filter.values->SvmTypes.Pubkey.toStrings,
-        }
-      )
-    ),
-    "isInner": reg.isInner,
-    "startBlock": reg.startBlock,
-  }
+  ).onEventRegistrations->Array.getUnsafe(index)
+  registration.startBlock
 }
 
 describe("SVM onInstruction where", () => {
-  it("leaves the registration unfiltered without a where", t => {
-    t.expect(whereOf(0)).toEqual({
-      "accountFilters": [],
-      "isInner": None,
-      "startBlock": None,
-    })
-  })
-
-  it("resolves named accounts to positions, accepting a single pubkey or a list", t => {
-    t.expect(whereOf(1)).toEqual({
-      "accountFilters": [
-        [{"position": 0, "values": [sourcePk]}, {"position": 1, "values": [destPk, sourcePk]}],
-      ],
-      "isInner": Some(false),
-      "startBlock": None,
-    })
-  })
-
-  it("turns an array of groups into OR of AND-groups", t => {
-    t.expect(whereOf(2)).toEqual({
-      "accountFilters": [
-        [{"position": 0, "values": [sourcePk]}],
-        [{"position": 1, "values": [destPk]}],
-      ],
-      "isInner": None,
-      "startBlock": None,
-    })
-  })
-
-  it("promotes block.slot._gte to the registration start block", t => {
-    t.expect(whereOf(3)).toEqual({
-      "accountFilters": [],
-      "isInner": Some(true),
-      "startBlock": Some(250000000),
-    })
-  })
-
-  it("collapses a vacuous group to no account filter", t => {
-    t.expect(whereOf(4)).toEqual({
-      "accountFilters": [],
-      "isInner": None,
-      "startBlock": None,
-    })
+  it("promotes block.slot._gte to the registration start block, else keeps none", t => {
+    t.expect([0, 1, 2, 3, 4]->Array.map(startBlockOf)).toEqual([
+      None,
+      None,
+      None,
+      Some(250000000),
+      None,
+    ])
   })
 })

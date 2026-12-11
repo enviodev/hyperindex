@@ -4,7 +4,6 @@
 //! whichever source fetched it.
 
 use anyhow::{bail, ensure, Context, Result};
-use napi_derive::napi;
 
 use hypersync_client::simple_types::Transaction;
 
@@ -12,8 +11,7 @@ use crate::chain_buffer::tables::table::RowRef;
 use crate::ecosystems::evm::fields::EvmTxField;
 use crate::js_number::field_mask_from_js;
 
-/// One `indexer.onTransaction` registration, as JS resolved it for a chain.
-#[napi(object)]
+/// One `indexer.onTransaction` registration, as compiled for a chain.
 #[derive(Clone, Debug)]
 pub struct OnTransactionRegistrationInput {
     pub index: i64,

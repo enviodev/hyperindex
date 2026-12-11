@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use indexmap::IndexSet;
-use napi_derive::napi;
 
 use super::optimized_partitions::{self, OptimizedPartitions, TOO_FAR_BLOCK_RANGE};
 use crate::address_store::{
@@ -105,9 +104,8 @@ fn merge_sorted_unique(a: &[i64], b: &[i64]) -> Vec<i64> {
 /// What fetch state reads off an event registration. The registration itself
 /// stays with its caller, which resolves it by `index`: its chain-scoped
 /// position, the one sources and built items name it by.
-#[napi(object, object_to_js = false, js_name = "FetchStateEventRegistration")]
 #[derive(Clone)]
-pub struct EventRegistration {
+pub(crate) struct EventRegistration {
     pub index: u32,
     pub contract_name: String,
     // Whether the event's logs are fetched by the contract's addresses.
@@ -116,9 +114,8 @@ pub struct EventRegistration {
 }
 
 /// What fetch state reads off a block handler registration.
-#[napi(object, object_to_js = false, js_name = "FetchStateBlockRegistration")]
 #[derive(Clone)]
-pub struct BlockRegistration {
+pub(crate) struct BlockRegistration {
     pub index: u32,
     pub start_block: Option<i64>,
     // Whether the handler reads block fields, which a source has to fetch. One
@@ -127,13 +124,8 @@ pub struct BlockRegistration {
 }
 
 /// What fetch state reads off a transaction handler registration.
-#[napi(
-    object,
-    object_to_js = false,
-    js_name = "FetchStateTransactionRegistration"
-)]
 #[derive(Clone)]
-pub struct TransactionRegistration {
+pub(crate) struct TransactionRegistration {
     pub index: u32,
 }
 

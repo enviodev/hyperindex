@@ -7,6 +7,7 @@
 pub(crate) mod config;
 mod config_diff;
 mod latest_start_block;
+pub(crate) mod registration;
 mod resume_plan;
 pub(crate) mod runtime;
 mod startup;

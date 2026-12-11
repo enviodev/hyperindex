@@ -322,7 +322,6 @@ pub(crate) struct Tables {
 }
 
 /// A chain's event registrations, tagged by its ecosystem.
-#[napi(discriminant = "ecosystem", discriminant_case = "lowercase")]
 pub enum RegistrationsInput {
     Evm {
         registrations: Vec<OnEventRegistrationInput>,
@@ -349,10 +348,9 @@ pub struct ChainBufferConfig {
     pub transaction_registrations: Vec<OnTransactionRegistrationInput>,
 }
 
-/// What a chain's handlers match and decode, as JavaScript registered them:
+/// What a chain's handlers match and decode, as the registrations compiled them:
 /// a `ChainBufferConfig` short of what the indexer decides.
-#[napi(object, object_to_js = false)]
-pub struct ChainHandlers {
+pub(crate) struct ChainHandlers {
     pub registrations: RegistrationsInput,
     pub contract_register_indexes: Vec<i64>,
     pub block_handlers: Vec<BlockHandlerInput>,

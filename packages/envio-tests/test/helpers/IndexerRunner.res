@@ -240,7 +240,7 @@ let writeLogsForFailure = (logger, ~pgSchema) => {
 // configs and every knob the yaml owns are decided by the caller.
 let run = async (
   ~config: Config.t,
-  ~resolveRegistrations: (~config: Config.t) => promise<HandlerRegister.registrationsByChainId>,
+  ~resolveRegistrations: (~config: Config.t) => promise<HandlerRegister.registrations>,
   // One capture for the whole run, `restart` and siblings included, so a test
   // reads the resumed indexer's lines after the ones that led to them.
   ~logger=Logger.makeInMemory(),
@@ -388,11 +388,11 @@ let run = async (
     // Same order as `Main.start`: storage is initialized - which is where a
     // `start_block: latest` chain reads its head - before handler modules load,
     // so a registration-time `chain.startBlock` sees the resolved block.
-    let registrationsByChainId = await resolveRegistrations(~config)
+    let registrations = await resolveRegistrations(~config)
     // The client above is already in `clients`, so teardown still closes it;
     // only the loop must not start, since teardown may have passed `stops`.
     throwIfClosing()
-    MockSource.installMockSourceRegistrations(~config, ~registrationsByChainId)
+    MockSource.installMockSourceRegistrations(~config, ~registrations)
 
     // Only when the test didn't ask for the hold itself: one that did is
     // testing the barrier and owns its own release. The stand-in supervisor
@@ -420,7 +420,7 @@ let run = async (
       ~logger,
       ~storage,
       ~indexer=client,
-      ~registrationsByChainId,
+      ~registrations,
       ~sourceTiming?,
       ~targetBufferSize?,
       ~inMemoryObjectsTarget?,

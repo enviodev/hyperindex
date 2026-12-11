@@ -1,5 +1,4 @@
 use alloy_dyn_abi::{DecodedEvent, DynSolValue};
-use napi_derive::napi;
 
 use std::sync::Arc;
 
@@ -7,7 +6,6 @@ use crate::hex::to_hex;
 use crate::js_value::JsTape;
 use crate::storage::rows::ReadKind;
 
-#[napi(object)]
 #[derive(Clone)]
 pub struct ParamMeta {
     pub name: String,
@@ -20,7 +18,6 @@ pub struct ParamMeta {
 /// client construction: decode metadata (`sighash`/`topic_count`/`params`),
 /// matching identity (`id`/`contract_name`/`is_wildcard`), and the fetch state
 /// queries are built from (`topic_filters`, field selections).
-#[napi(object)]
 pub struct OnEventRegistrationInput {
     /// Chain-scoped sequential registration index; returned on every matched
     /// item so JS resolves the registration by array index.

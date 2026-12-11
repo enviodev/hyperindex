@@ -98,16 +98,15 @@ let typeCheck = async (~config: Config.t, ~logger, ~autoLoadFiles) => {
   }
 }
 
-// `Config` holds only event definitions; handler + per-chain `where`
-// registration state is layered on separately as `onEventRegistration`s by
-// `HandlerRegister.finishRegistration`. This loads the user handler files
-// (populating the global `HandlerRegister` registry as a side effect) and
-// returns the resulting per-chain registrations.
+// `Config` holds only event definitions; the handlers and their `where` are
+// layered on by `HandlerRegister.finishRegistration`. This loads the user
+// handler files (registering into the global `HandlerRegister` as a side
+// effect) and returns the compiled registrations.
 let registerAllHandlers = async (
   ~config: Config.t,
   ~logger,
   ~autoLoadFiles,
-): HandlerRegister.registrationsByChainId => {
+): HandlerRegister.registrations => {
   HandlerRegister.startRegistration(~config, ~logger)
   registerTsHooks()
 

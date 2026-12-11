@@ -402,7 +402,7 @@ exception FatalError(exn)
     ~reset=false,
     ~isTest=false,
     ~exitAfterFirstEventBlock=false,
-    ~patchConfig: option<(Config.t, HandlerRegister.registrationsByChainId) => Config.t>=?,
+    ~patchConfig: option<(Config.t, HandlerRegister.registrations) => Config.t>=?,
   ) => {
     // A worker reports to its supervisor, which draws for the whole run.
     let shouldUseTui = Tui.shouldUse(~suppressed=isTest || Worker.isEnabled(), ~config)
@@ -435,15 +435,10 @@ exception FatalError(exn)
     // top level, which should show the database's state.
     setGlobalIndexer(Some(indexer))
 
-    // Loads user handler files, which register handler/contractRegister/where
-    // state into the global `HandlerRegister` registry as a side effect; this
-    // returns that state resolved into per-chain registrations. `config` itself
-    // is never mutated by registration: it holds only event definitions.
-    let registrationsByChainId = await HandlerLoader.registerAllHandlers(
-      ~config,
-      ~logger,
-      ~autoLoadFiles,
-    )
+    // Loads user handler files, which register their calls into the global
+    // `HandlerRegister` as a side effect; this returns them compiled into
+    // per-chain registrations. `config` itself holds only event definitions.
+    let registrations = await HandlerLoader.registerAllHandlers(~config, ~logger, ~autoLoadFiles)
     let config = if isTest {
       {...config, shouldRollbackOnReorg: false}
     } else {
@@ -451,7 +446,7 @@ exception FatalError(exn)
     }
 
     let config = switch patchConfig {
-    | Some(patchConfig) => patchConfig(config, registrationsByChainId)
+    | Some(patchConfig) => patchConfig(config, registrations)
     | None => config
     }
     // The single fatal-error handler, invoked once via HostState.errorExit.
@@ -495,7 +490,7 @@ exception FatalError(exn)
       ~logger,
       ~storage,
       ~indexer,
-      ~registrationsByChainId,
+      ~registrations,
       ~isDevelopmentMode,
       ~shouldUseTui,
       ~exitAfterFirstEventBlock,
@@ -525,7 +520,7 @@ let start = async (
   ~reset=false,
   ~isTest=false,
   ~exitAfterFirstEventBlock=false,
-  ~patchConfig: option<(Config.t, HandlerRegister.registrationsByChainId) => Config.t>=?,
+  ~patchConfig: option<(Config.t, HandlerRegister.registrations) => Config.t>=?,
 ) => {
   // A worker parses the project's files itself rather than being handed the
   // config: it carries every contract's ABI, which is far more than a spawn

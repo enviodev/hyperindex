@@ -27,6 +27,11 @@ type virtualClockCtor
 // indexer.
 type projectConfig
 type projectConfigCtor
+// The handler registration calls, recorded as data (`cli/src/indexer/registration.rs`).
+type registry
+type registryCtor
+// The registrations of a set of chains, numbered as indexing runs them.
+type compiledRegistrations
 
 // What the command decided rather than the project's files.
 type commandFields = {
@@ -57,9 +62,10 @@ type fromUserApiOptions = {
 type addon = {
   readIndexerEnv: unit => string,
   encodeIndexedTopic: (~abiType: string, ~value: unknown) => EvmTypes.Hex.t,
-  isSvmPubkey: (~value: string) => bool,
   @as("ProjectConfig")
   projectConfig: projectConfigCtor,
+  @as("Registry")
+  registry: registryCtor,
   runCli: (~args: array<string>, ~envioPackageDir: Null.t<string>) => promise<Null.t<string>>,
   loadTs: string => string,
   tsCheckHandlerFormat: string => unit,
@@ -312,6 +318,108 @@ external fromUserApiRaw: (projectConfigCtor, string, fromUserApiOptions) => proj
   "fromUserApi"
 @send external isolateConfig: (projectConfig, array<ChainId.t>) => projectConfig = "isolate"
 @get external indexerTypesRaw: projectConfig => Null.t<string> = "indexerTypes"
+
+// One chain's `where` of an `onEvent`, `onInstruction` or `contractRegister`
+// call, as JavaScript ran it.
+type chainWhere = {
+  chainId: ChainId.t,
+  // `chain.<Contract>.addresses` replaced by `{"$addressesOf": "<Contract>"}`.
+  value: unknown,
+  // The `_gte` of its `block` filter.
+  startBlock?: int,
+  readsAddresses: bool,
+}
+
+type onEventCall = {
+  contractName: string,
+  eventName: string,
+  isContractRegister: bool,
+  isWildcard: bool,
+  fields?: unknown,
+  whereByChain?: array<chainWhere>,
+}
+
+type chainBlockRange = {
+  chainId: ChainId.t,
+  chainStartBlock: int,
+  startBlock?: int,
+  endBlock?: int,
+  interval: int,
+}
+
+type onBlockCall = {name: string, fields?: unknown, ranges: array<chainBlockRange>}
+
+type chainTransactionWhere = {chainId: ChainId.t, value: unknown}
+
+type onTransactionCall = {
+  name: string,
+  fields?: unknown,
+  whereByChain: array<chainTransactionWhere>,
+}
+
+// The fields a registration reads when it names its own.
+type compiledFields = {
+  blockFields: array<string>,
+  transactionFields: array<string>,
+  instructionFields: array<string>,
+  accountActivityFields: array<string>,
+  logFields: array<string>,
+  blockMask: float,
+  transactionMask: float,
+}
+
+type compiledEvent = {
+  index: int,
+  contractName: string,
+  eventName: string,
+  handlerSlot?: int,
+  contractRegisterSlot?: int,
+  isWildcard: bool,
+  filterByAddresses: bool,
+  dependsOnAddresses: bool,
+  startBlock?: int,
+  fields?: compiledFields,
+  // EVM only.
+  topicFilters?: array<Internal.topicFilter>,
+}
+
+type compiledBlock = {
+  index: int,
+  name: string,
+  slot: int,
+  startBlock?: int,
+  endBlock?: int,
+  interval: int,
+  blockFieldMask?: float,
+}
+
+type compiledTransaction = {
+  index: int,
+  name: string,
+  slot: int,
+  filter: Internal.transactionFilter,
+  transactionFieldMask: float,
+  blockFieldMask: float,
+}
+
+type compiledChain = {
+  events: array<compiledEvent>,
+  blocks: array<compiledBlock>,
+  transactions: array<compiledTransaction>,
+}
+
+@send external makeRegistryRaw: (registryCtor, projectConfig) => registry = "of"
+let makeRegistry = config => getAddon().registry->makeRegistryRaw(config)
+@send external registryOnEvent: (registry, onEventCall) => int = "onEvent"
+@send external registryOnBlock: (registry, onBlockCall) => int = "onBlock"
+@send external registryOnTransaction: (registry, onTransactionCall) => int = "onTransaction"
+@send
+external compileRegistrations: (registry, array<ChainId.t>) => compiledRegistrations = "compile"
+@send external compiledChain: (compiledRegistrations, ChainId.t) => compiledChain = "chain"
+@get
+external skippedEventsMessage: compiledRegistrations => Null.t<string> = "skippedEventsMessage"
+@send external copyRegistrations: compiledRegistrations => compiledRegistrations = "copy"
+@send external copyEventRegistration: (compiledRegistrations, ChainId.t, int) => int = "copyEvent"
 
 let loadProjectConfig = options => getAddon().projectConfig->loadProjectConfigRaw(options)
 

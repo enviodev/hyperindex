@@ -103,7 +103,7 @@ let setContractRegister = (
 // `(handlerLabel, contractRegisterLabel, index)` where labels resolve the
 // stored function back to the ones registered below.
 let describeRegistrations = (
-  registrations: HandlerRegister.registrationsByChainId,
+  registrations: HandlerRegister.registrations,
   ~chainKey="1",
   ~contractName="ERC20",
   ~eventName="Transfer",
@@ -118,7 +118,7 @@ let describeRegistrations = (
     ->Option.map(((_, label)) => label)
     ->Option.getOr("?")
   let chainRegistrations: HandlerRegister.chainRegistrations =
-    registrations->Utils.Dict.dangerouslyGetNonOption(chainKey)->Option.getOrThrow
+    registrations.byChainId->Utils.Dict.dangerouslyGetNonOption(chainKey)->Option.getOrThrow
   chainRegistrations.onEventRegistrations
   ->Array.filter(reg =>
     reg.eventConfig.contractName === contractName && reg.eventConfig.name === eventName

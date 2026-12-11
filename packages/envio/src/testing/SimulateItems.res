@@ -227,6 +227,7 @@ let deriveSrcAddress = (
   ~eventConfig: Internal.eventConfig,
   ~chainConfig: Config.chain,
   ~config: Config.t,
+  ~liveRegistrations: array<Internal.onEventRegistration>,
 ): Address.t => {
   switch providedSrcAddress {
   // Canonicalize to the configured casing; the fallback addresses below already
@@ -234,12 +235,7 @@ let deriveSrcAddress = (
   // Config.normalizeUserAddress) so test placeholders like "0xfoo" are allowed.
   | Some(addr) => config->Config.normalizeSimulateAddress(addr)
   | None =>
-    if (
-      HandlerRegister.isWildcard(
-        ~contractName=eventConfig.contractName,
-        ~eventName=eventConfig.name,
-      )
-    ) {
+    if liveRegistrations->Array.some(registration => registration.isWildcard) {
       dummySrcAddress
     } else {
       switch firstContractAddress(~chainConfig, ~contractName=eventConfig.contractName) {
@@ -288,16 +284,17 @@ type svmSimTransaction = {
   accountActivities?: array<svmSimActivity>,
 }
 
+// The registrations a simulated event runs on: the chain's compiled ones of
+// the event with a handler or contractRegister, as real matching finds them.
 let liveRegistrationsFor = (
-  ~config: Config.t,
-  ~chainId: ChainId.t,
+  compiledRegistrations: array<Internal.onEventRegistration>,
   ~eventConfig: Internal.eventConfig,
 ) =>
-  HandlerRegister.getSimulateOnEventRegistrations(
-    ~config,
-    ~chainId,
-    ~eventConfig,
-  )->Array.filter(reg => !HandlerRegister.isDroppedByWhere(~config, reg))
+  compiledRegistrations->Array.filter(reg =>
+    reg.eventConfig.contractName === eventConfig.contractName &&
+    reg.eventConfig.name === eventConfig.name &&
+    (reg.handler->Option.isSome || reg.contractRegister->Option.isSome)
+  )
 
 // A simulated block with the defaults filled in, and its number. An SVM slot
 // has no defaults to fill beyond the slot itself: every other field is one a
@@ -327,9 +324,19 @@ let parse = (
   ~simulateItems: array<JSON.t>,
   ~config: Config.t,
   ~chainConfig: Config.chain,
-  ~onEventRegistrations: array<Internal.onEventRegistration>,
+  ~registrations: HandlerRegister.registrations,
 ): parseResult => {
   let chainId = chainConfig.id
+  let onEventRegistrations = (registrations->HandlerRegister.chainOf(~chainId)).onEventRegistrations
+  // Before the copies each simulated item adds.
+  let compiledRegistrations = onEventRegistrations->Array.copy
+  // A copy of `reg` of its own, at the same index in Rust and here.
+  let copyRegistration = (reg: Internal.onEventRegistration) => {
+    let index = registrations.compiled->Core.copyEventRegistration(chainId, reg.index)
+    let onEventRegistration = {...reg, index}
+    onEventRegistrations->Array.push(onEventRegistration)->ignore
+    onEventRegistration
+  }
   let startBlock = chainConfig->Config.startBlockOrZero
   let currentBlock = ref(startBlock)
   let currentLogIndex = ref(0)
@@ -561,7 +568,7 @@ let parse = (
         )
       )
 
-      let liveRegistrations = liveRegistrationsFor(~config, ~chainId, ~eventConfig)
+      let liveRegistrations = compiledRegistrations->liveRegistrationsFor(~eventConfig)
       if liveRegistrations->Utils.Array.isEmpty {
         JsError.throwWithMessage(
           `simulate: no handler runs for instruction "${instructionName}" on program "${programName}". Register a handler with indexer.onInstruction before simulating it.`,
@@ -631,9 +638,7 @@ let parse = (
       ->ignore
 
       liveRegistrations->Array.forEach(reg => {
-        let onEventRegistrationIndex = onEventRegistrations->Array.length
-        let onEventRegistration = {...reg, index: onEventRegistrationIndex}
-        onEventRegistrations->Array.push(onEventRegistration)->ignore
+        let onEventRegistration = copyRegistration(reg)
         let payload = SvmEventItem.toSvmInstruction(
           {
             slot,
@@ -725,6 +730,7 @@ let parse = (
         ~eventConfig,
         ~chainConfig,
         ~config,
+        ~liveRegistrations=compiledRegistrations->liveRegistrationsFor(~eventConfig),
       )
 
       let rawItem = rawJson->(Utils.magic: JSON.t => {..})
@@ -773,14 +779,12 @@ let parse = (
       }
 
       // Fan the simulated event out to every registration that would actually
-      // run here the way real matching does (one item per registration).
-      // Registrations are built the same way `HandlerRegister.finishRegistration`
-      // does at startup (not stubs), so the address filter and `where` behave
-      // identically to real indexing: the dead-input tracker relies on the
-      // source's address gate actually dropping unmatched items. Drop registrations
-      // whose `where` excludes this chain (they wouldn't be fetched live), so a
-      // missing handler surfaces below instead of silently running nothing.
-      let liveRegistrations = liveRegistrationsFor(~config, ~chainId, ~eventConfig)
+      // run here the way real matching does (one item per registration). They
+      // are the compiled ones, so the address filter and `where` behave as in
+      // real indexing: the dead-input tracker relies on the source's address
+      // gate dropping unmatched items. One whose `where` excludes this chain
+      // is not compiled for it, so a missing handler surfaces below.
+      let liveRegistrations = compiledRegistrations->liveRegistrationsFor(~eventConfig)
       if liveRegistrations->Utils.Array.isEmpty {
         JsError.throwWithMessage(
           `simulate: no handler runs for event "${eventName}" on contract "${contractName}"${switch config.chainMap
@@ -794,9 +798,7 @@ let parse = (
       liveRegistrations->Array.forEach(reg => {
         // Append into the registration array that the chain state will own and
         // put that same registration object directly on the simulated item.
-        let onEventRegistrationIndex = onEventRegistrations->Array.length
-        let onEventRegistration = {...reg, index: onEventRegistrationIndex}
-        onEventRegistrations->Array.push(onEventRegistration)->ignore
+        let onEventRegistration = copyRegistration(reg)
 
         itemSimulateIndexes->Array.push(itemIndex)->ignore
         items
@@ -911,7 +913,7 @@ let parse = (
 let patchConfig = (
   ~config: Config.t,
   ~processConfig: JSON.t,
-  ~registrationsByChainId: HandlerRegister.registrationsByChainId,
+  ~registrations: HandlerRegister.registrations,
 ): Config.t => {
   let processChains: option<dict<JSON.t>> =
     (processConfig->(Utils.magic: JSON.t => {..}))["chains"]->Nullable.toOption
@@ -925,20 +927,6 @@ let patchConfig = (
         let simulateRaw: option<array<JSON.t>> = raw["simulate"]->Nullable.toOption
         switch simulateRaw {
         | Some(simulateItems) =>
-          let chainRegistrations = switch registrationsByChainId->Utils.Dict.dangerouslyGetNonOption(
-            chainIdStr,
-          ) {
-          | Some(registrations) => registrations
-          | None =>
-            let registrations: HandlerRegister.chainRegistrations = {
-              onEventRegistrations: [],
-              onBlockRegistrations: [],
-              onTransactionRegistrations: [],
-              onRollbackHandlers: [],
-            }
-            registrationsByChainId->Dict.set(chainIdStr, registrations)
-            registrations
-          }
           let startBlock: int = raw["startBlock"]->(Utils.magic: 'a => int)
           let endBlock: int = raw["endBlock"]->(Utils.magic: 'a => int)
           // Parse with the process's startBlock so items default into the range
@@ -948,7 +936,7 @@ let patchConfig = (
             ~simulateItems,
             ~config,
             ~chainConfig,
-            ~onEventRegistrations=chainRegistrations.onEventRegistrations,
+            ~registrations,
           )
           {
             ...chainConfig,

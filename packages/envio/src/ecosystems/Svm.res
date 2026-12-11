@@ -23,11 +23,6 @@ let blockFields = [
   "failedTransactionCount",
 ]
 
-// Counts over every transaction of a slot, which only a slot handler selects for
-// now: in an instruction's query, the instruction selection narrows the
-// transactions returned.
-let slotOnlyBlockFields = ["transactionCount", "failedTransactionCount"]
-
 // `slot` is always included (the item's key); every other block field is
 // opt-in via handler `fields.block`. All are materialised from the store.
 //
@@ -85,7 +80,7 @@ let make = (): Ecosystem.t => {
   contractNoun: "program",
   eventNoun: "instruction",
   // SVM filter shape: `{slot: {_gte?, _lte?, _every?}}`.
-  // Inner range chunk parsed by `blockRangeSchema` in `Main.res`.
+  // Inner range chunk parsed by `blockRangeSchema` in `HandlerRegister.res`.
   onBlockFilterSchema: S.object(s => s.field("slot", S.option(S.unknown))),
   // SVM has no event handlers, so there is no `onEvent` `where` value to
   // parse. The schema is a no-op object that always surfaces `None`.
