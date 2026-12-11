@@ -4,7 +4,10 @@ open Vitest
 // indexer runs: where it starts, whether it reached its head, and the addresses
 // config.yaml gives it.
 
-let configAddress = "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
+let configAddresses = [
+  "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3",
+  "0x6B175474E89094C44Da98b954EedeAC495271d0F",
+]
 
 let scenario = Scenario.make(
   ~supervised=false,
@@ -18,7 +21,9 @@ chains:
     start_block: 1
     contracts:
       - name: Gravatar
-        address: "${configAddress}"
+        address:
+          - "${configAddresses->Array.getUnsafe(0)}"
+          - "${configAddresses->Array.getUnsafe(1)}"
         events:
           - event: "TestEvent()"
 `,
@@ -62,7 +67,7 @@ describe("A where predicate", () => {
         t.expect(readSeen()).toEqual({
           startBlock: 1,
           isRealtime: false,
-          addresses: [configAddress],
+          addresses: configAddresses,
         })
       },
     )
