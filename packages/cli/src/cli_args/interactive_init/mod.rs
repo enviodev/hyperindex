@@ -238,7 +238,10 @@ pub(crate) async fn prompt_missing_init_args(
                         std::path::Component::Normal(s) => {
                             s.to_str().is_none_or(|s| !is_valid_folder_name(s))
                         }
-                        _ => false,
+                        std::path::Component::Prefix(_)
+                        | std::path::Component::RootDir
+                        | std::path::Component::CurDir
+                        | std::path::Component::ParentDir => false,
                     });
             if has_invalid_component {
                 anyhow::bail!(

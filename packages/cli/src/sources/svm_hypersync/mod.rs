@@ -718,7 +718,9 @@ mod tests {
         ]
         .map(|error| match error {
             ClientError::RateLimited { reset_ms } => Some(reset_ms),
-            _ => None,
+            ClientError::BehindHead { .. }
+            | ClientError::MissingFields(_)
+            | ClientError::Other(_) => None,
         });
         assert_eq!(resets, [Some(42_000), Some(1_000)]);
     }
@@ -882,18 +884,21 @@ mod tests {
     fn decoded_args(items: &[Item]) -> Vec<(u32, u32, Option<JsValue>)> {
         items
             .iter()
-            .map(|item| match item {
-                Item::Svm {
+            .map(|item| {
+                let Item::Svm {
                     transaction_index,
                     registration,
                     args,
                     ..
-                } => (
+                } = item
+                else {
+                    panic!("expected an instruction item")
+                };
+                (
                     *transaction_index,
                     *registration,
                     args.as_ref().map(JsValue::of),
-                ),
-                _ => panic!("expected an instruction item"),
+                )
             })
             .collect()
     }
@@ -901,11 +906,14 @@ mod tests {
     fn logs_of(items: &[Item]) -> Vec<(u32, Option<JsValue>)> {
         items
             .iter()
-            .map(|item| match item {
-                Item::Svm {
+            .map(|item| {
+                let Item::Svm {
                     registration, logs, ..
-                } => (*registration, logs.as_ref().map(JsValue::of)),
-                _ => panic!("expected an instruction item"),
+                } = item
+                else {
+                    panic!("expected an instruction item")
+                };
+                (*registration, logs.as_ref().map(JsValue::of))
             })
             .collect()
     }
@@ -1305,7 +1313,13 @@ mod tests {
                             .collect::<Vec<_>>()))
                         .collect::<Vec<_>>()
                 ),
-                _ => name.to_string(),
+                crate::chain_buffer::deliver::Column::I64(_)
+                | crate::chain_buffer::deliver::Column::F64(_)
+                | crate::chain_buffer::deliver::Column::Bool(_)
+                | crate::chain_buffer::deliver::Column::Big(_)
+                | crate::chain_buffer::deliver::Column::StrVec(_)
+                | crate::chain_buffer::deliver::Column::AccessList(_)
+                | crate::chain_buffer::deliver::Column::AuthList(_) => name.to_string(),
             })
             .collect();
 
@@ -1323,7 +1337,13 @@ mod tests {
             .map(|(name, column)| match column {
                 crate::chain_buffer::deliver::Column::I64(values) => format!("{name} {values:?}"),
                 crate::chain_buffer::deliver::Column::Str(values) => format!("{name} {values:?}"),
-                _ => name.to_string(),
+                crate::chain_buffer::deliver::Column::F64(_)
+                | crate::chain_buffer::deliver::Column::Bool(_)
+                | crate::chain_buffer::deliver::Column::Big(_)
+                | crate::chain_buffer::deliver::Column::StrVec(_)
+                | crate::chain_buffer::deliver::Column::AccessList(_)
+                | crate::chain_buffer::deliver::Column::AuthList(_)
+                | crate::chain_buffer::deliver::Column::AccountActivities(_) => name.to_string(),
             })
             .collect();
 
@@ -1397,13 +1417,16 @@ mod tests {
         let skipped: Vec<(u64, bool)> = buffer
             .build_items_for_test(10, 12)
             .iter()
-            .map(|item| match item {
-                Item::Block {
+            .map(|item| {
+                let Item::Block {
                     block_number,
                     skipped,
                     ..
-                } => (block_number.to_owned(), skipped.to_owned()),
-                _ => panic!("expected a block item"),
+                } = item
+                else {
+                    panic!("expected a block item")
+                };
+                (block_number.to_owned(), skipped.to_owned())
             })
             .collect();
         assert_eq!(skipped, vec![(10, false), (11, true), (12, false)]);
@@ -1479,15 +1502,18 @@ mod tests {
         let items: Vec<(u64, u32, Vec<i64>, u32)> = buffer
             .build_items_for_test(0, u64::MAX)
             .into_iter()
-            .map(|item| match item {
-                Item::Svm {
+            .map(|item| {
+                let Item::Svm {
                     slot,
                     transaction_index,
                     path,
                     registration,
                     ..
-                } => (slot, transaction_index, path, registration),
-                _ => panic!("expected an instruction item"),
+                } = item
+                else {
+                    panic!("expected an instruction item")
+                };
+                (slot, transaction_index, path, registration)
             })
             .collect();
         // An SVM page reports no height of its own.

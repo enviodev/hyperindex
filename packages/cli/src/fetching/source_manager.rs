@@ -275,7 +275,11 @@ fn without_nulls(value: Value) -> Value {
                 .filter(|(_, value)| !value.is_null())
                 .collect::<Map<String, Value>>(),
         ),
-        other => other,
+        other @ (Value::Null
+        | Value::Bool(_)
+        | Value::Number(_)
+        | Value::String(_)
+        | Value::Array(_)) => other,
     }
 }
 
@@ -551,7 +555,7 @@ impl SourceManager {
         inner.idle_seconds
             + match inner.status {
                 Status::Idle => self.seconds_since(inner.status_start),
-                _ => 0.,
+                Status::WaitingForNewBlock | Status::Querying => 0.,
             }
     }
 
@@ -560,7 +564,7 @@ impl SourceManager {
         inner.waiting_for_new_block_seconds
             + match inner.status {
                 Status::WaitingForNewBlock => self.seconds_since(inner.status_start),
-                _ => 0.,
+                Status::Idle | Status::Querying => 0.,
             }
     }
 
@@ -569,7 +573,7 @@ impl SourceManager {
         inner.querying_seconds
             + match inner.status {
                 Status::Querying => self.seconds_since(inner.status_start),
-                _ => 0.,
+                Status::Idle | Status::WaitingForNewBlock => 0.,
             }
     }
 
@@ -910,7 +914,7 @@ impl SourceManager {
     fn take_hold(state: &mut SourceState) -> Option<WaiterHandle> {
         match std::mem::replace(&mut state.health, Health::Working) {
             Health::Held { release, .. } => Some(release),
-            other => {
+            other @ (Health::Working | Health::Recovering { .. }) => {
                 state.health = other;
                 None
             }

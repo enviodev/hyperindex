@@ -235,21 +235,27 @@ impl Shared {
     pub(crate) fn evm(&self) -> Result<Arc<EvmRegistrations>> {
         match &self.registrations {
             Registrations::Evm(evm) => Ok(evm.clone()),
-            _ => anyhow::bail!("the chain buffer holds no EVM registrations"),
+            Registrations::Svm(_) | Registrations::Fuel(_) => {
+                anyhow::bail!("the chain buffer holds no EVM registrations")
+            }
         }
     }
 
     pub(crate) fn svm(&self) -> Result<Arc<SvmRegistrations>> {
         match &self.registrations {
             Registrations::Svm(svm) => Ok(svm.clone()),
-            _ => anyhow::bail!("the chain buffer holds no SVM registrations"),
+            Registrations::Evm(_) | Registrations::Fuel(_) => {
+                anyhow::bail!("the chain buffer holds no SVM registrations")
+            }
         }
     }
 
     pub(crate) fn fuel(&self) -> Result<Arc<FuelRegistrations>> {
         match &self.registrations {
             Registrations::Fuel(fuel) => Ok(fuel.clone()),
-            _ => anyhow::bail!("the chain buffer holds no Fuel registrations"),
+            Registrations::Evm(_) | Registrations::Svm(_) => {
+                anyhow::bail!("the chain buffer holds no Fuel registrations")
+            }
         }
     }
 
@@ -1331,7 +1337,13 @@ mod tests {
                     match column {
                         Column::I64(values) => format!("{values:?}"),
                         Column::Str(values) => format!("{values:?}"),
-                        _ => "other".to_string(),
+                        Column::F64(_)
+                        | Column::Bool(_)
+                        | Column::Big(_)
+                        | Column::StrVec(_)
+                        | Column::AccessList(_)
+                        | Column::AuthList(_)
+                        | Column::AccountActivities(_) => "other".to_string(),
                     },
                 )
             })

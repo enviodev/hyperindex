@@ -516,7 +516,10 @@ impl Source {
         }
         let product = match &*self.client {
             SourceClient::FuelHyperSync(_) => "HyperFuel",
-            _ => "HyperSync",
+            SourceClient::EvmHyperSync(_) | SourceClient::SvmHyperSync(_) => "HyperSync",
+            // An RPC source never sends the ENVIO_API_TOKEN, so its 401 is about
+            // the url's own credentials, which its error already reports.
+            SourceClient::EvmRpc(_) => return,
         };
         self.logger.log(
             Level::ERROR,
@@ -719,6 +722,24 @@ mod tests {
     /// Each source a chain's config makes, by name, and whether it has a
     /// height stream to open.
     fn streams(ecosystem: &str, hyper_sync: bool, rpc_ws: &[Option<&str>]) -> Vec<(String, bool)> {
+        let rpcs = rpc_ws
+            .iter()
+            .map(|ws| ("https://rpc.example.test".to_string(), *ws))
+            .collect::<Vec<_>>();
+        sources(ecosystem, hyper_sync, &rpcs, &Logger::make_in_memory())
+            .iter()
+            .map(|source| (source.name.clone(), source.height_stream().is_some()))
+            .collect()
+    }
+
+    /// The sources a chain's config makes, with an RPC source for each url and
+    /// its optional WebSocket url.
+    fn sources(
+        ecosystem: &str,
+        hyper_sync: bool,
+        rpcs: &[(String, Option<&str>)],
+        logger: &Logger,
+    ) -> Vec<Source> {
         let registrations = match ecosystem {
             "svm" => RegistrationsInput::Svm { programs: vec![] },
             "fuel" => RegistrationsInput::Fuel {
@@ -753,10 +774,10 @@ mod tests {
                 enable_query_caching: true,
                 log_filter: "error".to_string(),
             }),
-            rpcs: rpc_ws
+            rpcs: rpcs
                 .iter()
-                .map(|ws| RpcOptions {
-                    url: "https://rpc.example.test".to_string(),
+                .map(|(url, ws)| RpcOptions {
+                    url: url.clone(),
                     source_for: SourceFor::Sync,
                     ws: ws.map(str::to_string),
                     headers: None,
@@ -774,11 +795,27 @@ mod tests {
             max_addresses_per_request: 1_000,
             user_agent: "test".to_string(),
         };
-        make_chain_sources(config, &buffer, &Logger::make_in_memory().bind(Vec::new()))
-            .unwrap()
-            .iter()
-            .map(|source| (source.name.clone(), source.height_stream().is_some()))
-            .collect()
+        make_chain_sources(config, &buffer, &logger.bind(Vec::new())).unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_rpc_refusing_its_own_credentials_does_not_blame_the_envio_api_token() {
+        use crate::sources::testing::mock_rpc_server::{expect, MockRpcServer, Reply};
+        let server = MockRpcServer::new(vec![expect(
+            "eth_blockNumber",
+            Reply::Raw {
+                status: 401,
+                headers: vec![],
+                body: "unauthorized".to_string(),
+            },
+        )]);
+        let logger = Logger::make_in_memory();
+        let rpc = sources("evm", false, &[(server.url(), None)], &logger)
+            .into_iter()
+            .next()
+            .unwrap();
+        rpc.read_height().await;
+        assert_eq!(logger.in_memory_lines(), Vec::<serde_json::Value>::new());
     }
 
     #[test]

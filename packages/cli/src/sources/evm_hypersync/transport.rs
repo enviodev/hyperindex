@@ -142,7 +142,9 @@ impl Transport {
                 Ok(reply) => match attempt_of(reply, Root::Cached).await? {
                     // The server doesn't hold the query under its id yet.
                     Attempt::NotCached => {}
-                    attempt => return Ok(attempt),
+                    attempt @ (Attempt::Response(_)
+                    | Attempt::RateLimited(_)
+                    | Attempt::PayloadTooLarge) => return Ok(attempt),
                 },
                 Err(error) => {
                     log::warn!("Failed cache query, will retry full query. {error:#}")

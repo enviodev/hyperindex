@@ -638,7 +638,29 @@ fn parse_enum_variant(v: &Value, enum_path: &str) -> Result<EnumVariant> {
                 .ok_or_else(|| anyhow!("{path}: struct variant has no 'struct'"))?;
             match parse_type(inner, &path)? {
                 FieldType::Struct(fields) => Some(fields),
-                other => bail!("{path}: struct variant resolved to {other:?}"),
+                other @ (FieldType::Bool
+                | FieldType::U8
+                | FieldType::U16
+                | FieldType::U32
+                | FieldType::U64
+                | FieldType::U128
+                | FieldType::I8
+                | FieldType::I16
+                | FieldType::I32
+                | FieldType::I64
+                | FieldType::I128
+                | FieldType::F32
+                | FieldType::F64
+                | FieldType::String
+                | FieldType::Bytes
+                | FieldType::Pubkey
+                | FieldType::Option(_)
+                | FieldType::Vec(_)
+                | FieldType::Array { .. }
+                | FieldType::Enum(_)
+                | FieldType::Defined(_)) => {
+                    bail!("{path}: struct variant resolved to {other:?}")
+                }
             }
         }
         "enumTupleVariantTypeNode" => {
@@ -650,7 +672,29 @@ fn parse_enum_variant(v: &Value, enum_path: &str) -> Result<EnumVariant> {
             // key checks as any other type.
             match parse_type(inner, &path)? {
                 FieldType::Struct(fields) => Some(fields),
-                other => bail!("{path}: tuple variant resolved to {other:?}"),
+                other @ (FieldType::Bool
+                | FieldType::U8
+                | FieldType::U16
+                | FieldType::U32
+                | FieldType::U64
+                | FieldType::U128
+                | FieldType::I8
+                | FieldType::I16
+                | FieldType::I32
+                | FieldType::I64
+                | FieldType::I128
+                | FieldType::F32
+                | FieldType::F64
+                | FieldType::String
+                | FieldType::Bytes
+                | FieldType::Pubkey
+                | FieldType::Option(_)
+                | FieldType::Vec(_)
+                | FieldType::Array { .. }
+                | FieldType::Enum(_)
+                | FieldType::Defined(_)) => {
+                    bail!("{path}: tuple variant resolved to {other:?}")
+                }
             }
         }
         other => bail!("{path}: unsupported enum variant kind '{other}'"),

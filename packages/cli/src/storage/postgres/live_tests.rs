@@ -55,7 +55,12 @@ async fn both(client: &PgClient, expression: &str) -> (Cell<'static>, Option<Str
     let row = rows.first().expect("one row");
     let rendered = match row.get::<_, Cell>(1) {
         Cell::Str(rendered) => Some(rendered.into_owned()),
-        _ => None,
+        Cell::Null
+        | Cell::Bool(_)
+        | Cell::Num(_)
+        | Cell::Bytes(_)
+        | Cell::Timestamp(_)
+        | Cell::Arr(_) => None,
     };
     (row.get::<_, Cell>(0).into_owned(), rendered)
 }

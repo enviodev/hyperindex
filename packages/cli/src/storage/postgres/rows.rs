@@ -246,6 +246,10 @@ fn read_kind(ty: &Type) -> ReadKind {
 
 /// What JavaScript makes of a column: a list of its elements' reading where
 /// the type is an array, the scalar's own reading otherwise.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "`Kind` is non-exhaustive, and every kind but an array is read as a scalar"
+)]
 fn column_read(column: &Column) -> ColumnRead {
     match column.ty.kind() {
         Kind::Array(element) => ColumnRead::list(&column.name, read_kind(element)),

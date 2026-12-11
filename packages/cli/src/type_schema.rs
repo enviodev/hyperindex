@@ -231,7 +231,22 @@ impl TypeIdent {
                 format!("{{ {} }}", inner)
             }
             // Primitive types don't need namespace resolution
-            _ => self.to_ts_type_string(),
+            Self::Unit
+            | Self::ID
+            | Self::Int
+            | Self::Float
+            | Self::BigInt
+            | Self::BigDecimal
+            | Self::Address
+            | Self::String
+            | Self::StrictHex
+            | Self::Hex
+            | Self::Bytes
+            | Self::Json
+            | Self::Bool
+            | Self::Unknown
+            | Self::Timestamp
+            | Self::SchemaEnum(_) => self.to_ts_type_string(),
         }
     }
 

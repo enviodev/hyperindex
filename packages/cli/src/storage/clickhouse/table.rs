@@ -34,7 +34,14 @@ impl Field {
             FieldType::Bytea => ReadKind::Bytes,
             FieldType::Json => ReadKind::Json,
             FieldType::Date => ReadKind::Timestamp,
-            _ => ReadKind::Text,
+            FieldType::String
+            | FieldType::Uint32
+            | FieldType::UInt52
+            | FieldType::UInt64
+            | FieldType::BigInt { .. }
+            | FieldType::BigDecimal { .. }
+            | FieldType::BigSerial
+            | FieldType::Enum { .. } => ReadKind::Text,
         }
     }
 }

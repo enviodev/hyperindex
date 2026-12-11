@@ -217,7 +217,7 @@ impl Column {
     pub(crate) fn list(&self) -> Result<(&Column, &[u32])> {
         match &self.storage {
             Storage::List { elements, row_ends } => Ok((elements, row_ends)),
-            _ => bail!("this column is not a list"),
+            Storage::Fixed(_) | Storage::Variable { .. } => bail!("this column is not a list"),
         }
     }
 
@@ -536,7 +536,7 @@ impl Arena {
         // they come to is only known as they are written.
         let storage = match &mut column.storage {
             Storage::List { elements, .. } => &mut elements.storage,
-            storage => storage,
+            storage @ (Storage::Fixed(_) | Storage::Variable { .. }) => storage,
         };
         let Storage::Variable { data, .. } = storage else {
             bail!("a fixed-width column is sized from the row count and never grows");
@@ -613,7 +613,7 @@ impl Column {
     fn elements_mut(&mut self) -> &mut Column {
         match &mut self.storage {
             Storage::List { elements, .. } => elements,
-            _ => panic!("this column holds no elements"),
+            Storage::Fixed(_) | Storage::Variable { .. } => panic!("this column holds no elements"),
         }
     }
 }
@@ -654,7 +654,7 @@ impl Arena {
     pub(crate) fn end_list_row(&mut self, column: usize, row: usize, elements: usize) {
         match &mut self.columns[column].storage {
             Storage::List { row_ends, .. } => row_ends[row] = arena_offset(elements),
-            _ => panic!("column {column} is not a list"),
+            Storage::Fixed(_) | Storage::Variable { .. } => panic!("column {column} is not a list"),
         }
     }
 

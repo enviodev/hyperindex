@@ -51,7 +51,18 @@ impl ChType {
     pub fn base(&self) -> &ChType {
         match self {
             ChType::Nullable(inner) => inner,
-            other => other,
+            other @ (ChType::Int32
+            | ChType::Int64
+            | ChType::UInt32
+            | ChType::UInt64
+            | ChType::Float64
+            | ChType::Bool
+            | ChType::String
+            | ChType::Bytes
+            | ChType::DateTime64
+            | ChType::Decimal { .. }
+            | ChType::Enum { .. }
+            | ChType::Array(_)) => other,
         }
     }
 
@@ -61,7 +72,18 @@ impl ChType {
                 .iter()
                 .position(|variant| variant == name)
                 .and_then(|index| i16::try_from(index + 1).ok()),
-            _ => None,
+            ChType::Int32
+            | ChType::Int64
+            | ChType::UInt32
+            | ChType::UInt64
+            | ChType::Float64
+            | ChType::Bool
+            | ChType::String
+            | ChType::Bytes
+            | ChType::DateTime64
+            | ChType::Decimal { .. }
+            | ChType::Nullable(_)
+            | ChType::Array(_) => None,
         }
     }
 

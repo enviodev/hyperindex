@@ -331,7 +331,9 @@ impl ProjectTemplate {
                 // prefix recursively.
                 type_ident.to_ts_type_string_with_namespace(&format!("FuelTypes.{}", contract_name))
             }
-            _ => "undefined".to_string(),
+            system_config::EventKind::Params(_) | system_config::EventKind::Svm(_) => {
+                "undefined".to_string()
+            }
         };
 
         format!(
@@ -400,7 +402,9 @@ readonly srcAddress: Address;
                     format!("{{ {} }}", indexed_fields.join("; "))
                 }
             }
-            _ => "{}".to_string(),
+            system_config::EventKind::Fuel(_) | system_config::EventKind::Svm(_) => {
+                "{}".to_string()
+            }
         };
         if anonymous {
             format!(
@@ -436,7 +440,9 @@ readonly srcAddress: Address;
                 transaction_fields: cfg.field_selection.transaction_fields.clone(),
                 block_fields: cfg.field_selection.block_fields.clone(),
             }),
-            _ => FieldSelection::global_selection(&cfg.field_selection),
+            Ecosystem::Evm | Ecosystem::Fuel => {
+                FieldSelection::global_selection(&cfg.field_selection)
+            }
         };
 
         // Helper function to convert kebab-case to camelCase
@@ -702,13 +708,13 @@ readonly srcAddress: Address;
                     use crate::config_parsing::system_config::{Abi, EventKind};
                     let svm_abi = match &contract.abi {
                         Abi::Svm(abi) => abi,
-                        _ => continue,
+                        Abi::Evm(_) | Abi::Fuel(_) => continue,
                     };
                     let mut instruction_entries: Vec<String> = Vec::new();
                     for event in &contract.events {
                         let svm_kind = match &event.kind {
                             EventKind::Svm(k) => k,
-                            _ => continue,
+                            EventKind::Params(_) | EventKind::Fuel(_) => continue,
                         };
                         // No declared layout means nothing to decode; registration
                         // rejects selecting the field, and `never` keeps a
@@ -1073,7 +1079,27 @@ fn ts_svm_field(
         match ty {
             F::Array { ty, len } if matches!(**ty, F::U8) => Some(*len),
             F::Option(inner) => fixed_bytes_len(inner),
-            _ => None,
+            F::Bool
+            | F::U8
+            | F::U16
+            | F::U32
+            | F::U64
+            | F::U128
+            | F::I8
+            | F::I16
+            | F::I32
+            | F::I64
+            | F::I128
+            | F::F32
+            | F::F64
+            | F::String
+            | F::Bytes
+            | F::Pubkey
+            | F::Vec(_)
+            | F::Array { .. }
+            | F::Struct(_)
+            | F::Enum(_)
+            | F::Defined(_) => None,
         }
     }
     let doc =

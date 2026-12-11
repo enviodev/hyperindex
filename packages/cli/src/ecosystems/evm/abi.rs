@@ -16,7 +16,7 @@ fn items_mut(abi: &mut Value) -> Option<&mut Vec<Value>> {
     match abi {
         Value::Array(items) => Some(items),
         Value::Object(object) => object.get_mut("abi")?.as_array_mut(),
-        _ => None,
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => None,
     }
 }
 

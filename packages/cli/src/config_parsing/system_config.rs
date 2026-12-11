@@ -667,7 +667,18 @@ fn precision_fix(stored: &GqlScalar) -> String {
             "Add `@config(precision: N, scale: M)` with M <= N <= \
              {CLICKHOUSE_DECIMAL_MAX_PRECISION}"
         ),
-        _ => format!("Add `@config(precision: N)` with N <= {CLICKHOUSE_DECIMAL_MAX_PRECISION}"),
+        GqlScalar::ID
+        | GqlScalar::String
+        | GqlScalar::Int
+        | GqlScalar::Float
+        | GqlScalar::Boolean
+        | GqlScalar::BigInt(_)
+        | GqlScalar::Timestamp
+        | GqlScalar::Bytes
+        | GqlScalar::Json
+        | GqlScalar::Custom(_) => {
+            format!("Add `@config(precision: N)` with N <= {CLICKHOUSE_DECIMAL_MAX_PRECISION}")
+        }
     }
 }
 
@@ -692,7 +703,15 @@ pub(crate) fn validate_clickhouse_sorting_key_scalars(
             }
             None => true,
         },
-        _ => false,
+        GqlScalar::ID
+        | GqlScalar::String
+        | GqlScalar::Int
+        | GqlScalar::Float
+        | GqlScalar::Boolean
+        | GqlScalar::Timestamp
+        | GqlScalar::Bytes
+        | GqlScalar::Json
+        | GqlScalar::Custom(_) => false,
     };
 
     for entity in schema.entities_by_name() {
@@ -3151,12 +3170,10 @@ chains:
             .iter()
             .find(|p| p.name == "playerBoostInfo")
             .expect("playerBoostInfo");
-        let names: Vec<Option<&str>> = match &tuple_param.kind {
-            crate::config_parsing::abi_compat::AbiType::Tuple(fields) => {
-                fields.iter().map(|f| f.name.as_deref()).collect()
-            }
-            other => panic!("expected Tuple, got {:?}", other),
+        let crate::config_parsing::abi_compat::AbiType::Tuple(fields) = &tuple_param.kind else {
+            panic!("expected Tuple, got {:?}", tuple_param.kind);
         };
+        let names: Vec<Option<&str>> = fields.iter().map(|f| f.name.as_deref()).collect();
         assert_eq!(
             names,
             vec![Some("a"), Some("b"), Some("c"), Some("d"), Some("e")]
@@ -3867,16 +3884,18 @@ type Foo {
                 .contracts
                 .values()
                 .flat_map(|c| &c.events)
-                .map(|e| match &e.kind {
-                    EventKind::Svm(k) => (
+                .map(|e| {
+                    let EventKind::Svm(k) = &e.kind else {
+                        panic!("expected an Svm event kind, got {:?}", e.kind)
+                    };
+                    (
                         e.name.clone(),
                         k.discriminator.clone(),
                         k.accounts.iter().map(ToString::to_string).collect(),
                         k.args
                             .as_ref()
                             .map(|args| args.iter().map(|a| a.name.clone()).collect()),
-                    ),
-                    other => panic!("expected an Svm event kind, got {other:?}"),
+                    )
                 })
                 .collect()
         }
@@ -4589,11 +4608,11 @@ type Foo {
             .expect("parse");
 
             let contract = config.contracts.values().next().expect("program");
+            let Abi::Svm(abi) = &contract.abi else {
+                panic!("expected Svm abi, got {:?}", contract.abi);
+            };
             assert_eq!(
-                match &contract.abi {
-                    Abi::Svm(abi) => (&abi.source, svm_events(&config)),
-                    other => panic!("expected Svm abi, got {other:?}"),
-                },
+                (&abi.source, svm_events(&config)),
                 (&SvmSchemaSource::Inline, vec![])
             );
         }
@@ -4615,9 +4634,11 @@ type Foo {
             let kinds: Vec<_> = token_metadata
                 .events
                 .iter()
-                .map(|e| match &e.kind {
-                    EventKind::Svm(k) => (e.name.clone(), k.discriminator.clone()),
-                    _ => panic!("expected Svm event kind, got {:?}", e.kind),
+                .map(|e| {
+                    let EventKind::Svm(k) = &e.kind else {
+                        panic!("expected Svm event kind, got {:?}", e.kind)
+                    };
+                    (e.name.clone(), k.discriminator.clone())
                 })
                 .collect();
             assert_eq!(

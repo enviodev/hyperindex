@@ -191,7 +191,7 @@ impl ColumnData {
         match &self.values {
             Values::U32(values) => Some(values[row] as u64),
             Values::U64(values) => Some(values[row]),
-            _ => panic!("not a number column"),
+            Values::Fixed { .. } | Values::Var { .. } => panic!("not a number column"),
         }
     }
 
@@ -201,7 +201,9 @@ impl ColumnData {
         }
         match &self.values {
             Values::U32(values) => Some(values[row]),
-            _ => panic!("not a u32 column"),
+            Values::U64(_) | Values::Fixed { .. } | Values::Var { .. } => {
+                panic!("not a u32 column")
+            }
         }
     }
 
@@ -215,7 +217,7 @@ impl ColumnData {
                 let start = if row == 0 { 0 } else { ends[row - 1] as usize };
                 Some(&bytes[start..ends[row] as usize])
             }
-            _ => panic!("not a bytes column"),
+            Values::U32(_) | Values::U64(_) => panic!("not a bytes column"),
         }
     }
 
@@ -376,7 +378,7 @@ impl ChunkBuilder {
                 values[row] = u32::try_from(value).expect("value fits a u32 column");
             }
             Values::U64(values) => values[row] = value,
-            _ => panic!("not a number column"),
+            Values::Fixed { .. } | Values::Var { .. } => panic!("not a number column"),
         }
         data.presence.set(row, true);
     }
@@ -400,7 +402,7 @@ impl ChunkBuilder {
                 bytes.extend_from_slice(value);
                 ends[row] = var_end(bytes);
             }
-            _ => panic!("not a bytes column"),
+            Values::U32(_) | Values::U64(_) => panic!("not a bytes column"),
         }
         data.presence.set(row, true);
     }

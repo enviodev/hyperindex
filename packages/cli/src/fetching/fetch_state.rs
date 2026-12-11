@@ -937,7 +937,10 @@ fn create_partitions(
             PartitionRole::ByAddress {
                 dynamic_contract: None,
             } => &mut non_dynamic_partitions,
-            _ => &mut dynamic_partitions,
+            PartitionRole::ByAddress { .. }
+            | PartitionRole::ChainWide
+            | PartitionRole::RegistrationCatchUp
+            | PartitionRole::BlocksOrTransactions => &mut dynamic_partitions,
         };
 
         // A set is ordered by effective_start_block, so its start-block groups are

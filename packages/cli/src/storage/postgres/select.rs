@@ -76,7 +76,11 @@ pub(crate) fn load_query(
                     None => format!("{column} = ANY({candidates})"),
                 }
             }
-            operator => {
+            operator @ (Operator::Eq
+            | Operator::Gt
+            | Operator::Lt
+            | Operator::Gte
+            | Operator::Lte) => {
                 let [value] = <[Vec<Option<String>>; 1]>::try_from(condition.values)
                     .map_err(|_| anyhow!("A {operator:?} filter takes exactly one value"))?;
                 let placeholder = bind(if condition.is_list {
@@ -92,7 +96,7 @@ pub(crate) fn load_query(
                     Operator::Lt => "<",
                     Operator::Gte => ">=",
                     Operator::Lte => "<=",
-                    _ => "=",
+                    Operator::Eq | Operator::In => "=",
                 };
                 format!("{column} {sql_operator} {placeholder}")
             }

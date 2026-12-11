@@ -305,7 +305,15 @@ async fn drive(
         // from the same clean end arriving early.
         let reason = match reason {
             DownReason::Closed if proven => DownReason::Rotated,
-            reason => reason,
+            reason @ (DownReason::Rotated
+            | DownReason::Closed
+            | DownReason::Stale
+            | DownReason::Unreadable
+            | DownReason::ConnectFailed
+            | DownReason::SubscribeRejected
+            | DownReason::TransportError
+            | DownReason::Http(_)
+            | DownReason::Unsubscribed) => reason,
         };
         // Armed before reporting, so the timeline shows the retry next to the
         // failure that earned it.

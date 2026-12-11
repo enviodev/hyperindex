@@ -214,7 +214,12 @@ fn int_bounds(ch_type: &ChType) -> Result<(i128, i128)> {
             };
             (1, (variants.len() as i128).min(width_max))
         }
-        other => bail!("{other:?} is not an integer column"),
+        other @ (ChType::Float64
+        | ChType::String
+        | ChType::Bytes
+        | ChType::Decimal { .. }
+        | ChType::Nullable(_)
+        | ChType::Array(_)) => bail!("{other:?} is not an integer column"),
     })
 }
 
@@ -252,7 +257,16 @@ fn encode_text_scalar(out: &mut Vec<u8>, ch_type: &ChType, text: &str) -> Result
                 .with_context(|| format!("`{text}` is not a variant of the enum column"))?;
             put_int(out, numeric as i128, ch_type)?;
         }
-        other => {
+        other @ (ChType::Int32
+        | ChType::Int64
+        | ChType::UInt32
+        | ChType::UInt64
+        | ChType::Float64
+        | ChType::Bool
+        | ChType::Bytes
+        | ChType::DateTime64
+        | ChType::Nullable(_)
+        | ChType::Array(_)) => {
             let value = decimal_to_i256(text, 0)?;
             let value = i128::try_from(value)
                 .map_err(|_| anyhow!("{value} is out of range for a {other:?} column"))?;
@@ -358,7 +372,9 @@ fn fixed_width(ch_type: &ChType) -> Result<usize> {
         ChType::Float64 => 8,
         ChType::Decimal { precision, .. } => decimal_bytes(*precision)?,
         ChType::Enum { variants } => ChType::enum_bytes(variants),
-        other => bail!("{other:?} has no fixed width"),
+        other @ (ChType::String | ChType::Bytes | ChType::Nullable(_) | ChType::Array(_)) => {
+            bail!("{other:?} has no fixed width")
+        }
     })
 }
 
@@ -371,7 +387,13 @@ fn put_default(out: &mut Vec<u8>, ch_type: &ChType) -> Result<()> {
         // An Enum's default is its first variant, numbered 1, which is how
         // ClickHouse fills an omitted enum column.
         ChType::Enum { variants } => put_int_raw(out, 1, ChType::enum_bytes(variants)),
-        other => out.extend(std::iter::repeat_n(0u8, fixed_width(other)?)),
+        other @ (ChType::Int32
+        | ChType::Int64
+        | ChType::UInt32
+        | ChType::UInt64
+        | ChType::Bool
+        | ChType::DateTime64
+        | ChType::Decimal { .. }) => out.extend(std::iter::repeat_n(0u8, fixed_width(other)?)),
     }
     Ok(())
 }
@@ -392,7 +414,18 @@ fn encode_cell(
             out.push(0);
             (inner.as_ref(), true)
         }
-        other => (other, false),
+        other @ (ChType::Int32
+        | ChType::Int64
+        | ChType::UInt32
+        | ChType::UInt64
+        | ChType::Float64
+        | ChType::Bool
+        | ChType::String
+        | ChType::Bytes
+        | ChType::DateTime64
+        | ChType::Decimal { .. }
+        | ChType::Enum { .. }
+        | ChType::Array(_)) => (other, false),
     };
     if !is_nullable && values.is_null(row) {
         return put_default(out, ch_type);
@@ -632,7 +665,13 @@ fn integer_cell(value: i128, kind: ReadKind) -> Cell<'static> {
     match kind {
         ReadKind::Text => Cell::Str(Cow::Owned(value.to_string())),
         ReadKind::Bool => Cell::Bool(value != 0),
-        _ => Cell::Num(value as f64),
+        ReadKind::Float
+        | ReadKind::Timestamp
+        | ReadKind::Bytes
+        | ReadKind::List
+        | ReadKind::Json
+        | ReadKind::BigInt
+        | ReadKind::Tape => Cell::Num(value as f64),
     }
 }
 
@@ -681,7 +720,14 @@ fn decode_value<'a>(reader: &mut Reader<'a>, ch_type: &ChType, kind: ReadKind) -
             let bytes = reader.take(length)?;
             match kind {
                 ReadKind::Bytes => Cell::Bytes(Cow::Borrowed(bytes)),
-                _ => Cell::Str(Cow::Borrowed(
+                ReadKind::Float
+                | ReadKind::Bool
+                | ReadKind::Timestamp
+                | ReadKind::Text
+                | ReadKind::List
+                | ReadKind::Json
+                | ReadKind::BigInt
+                | ReadKind::Tape => Cell::Str(Cow::Borrowed(
                     std::str::from_utf8(bytes)
                         .context("a text column holds bytes that are not UTF-8")?,
                 )),
@@ -751,7 +797,18 @@ pub(crate) fn encode_changes(
                                 body.push(1);
                                 Ok(())
                             }
-                            other => put_default(body, other),
+                            other @ (ChType::Int32
+                            | ChType::Int64
+                            | ChType::UInt32
+                            | ChType::UInt64
+                            | ChType::Float64
+                            | ChType::Bool
+                            | ChType::String
+                            | ChType::Bytes
+                            | ChType::DateTime64
+                            | ChType::Decimal { .. }
+                            | ChType::Enum { .. }
+                            | ChType::Array(_)) => put_default(body, other),
                         }
                     } else if field.field_type == FieldType::Json && !field.is_array {
                         if values.is_null(row) {
@@ -1733,7 +1790,10 @@ mod tests {
                             Cell::Str(text) => text.to_string(),
                             Cell::Num(number) => number.to_string(),
                             Cell::Null => "null".to_string(),
-                            other => format!("{other:?}"),
+                            other @ (Cell::Bool(_)
+                            | Cell::Bytes(_)
+                            | Cell::Timestamp(_)
+                            | Cell::Arr(_)) => format!("{other:?}"),
                         })
                         .collect::<Vec<_>>()
                 })

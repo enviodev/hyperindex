@@ -108,6 +108,11 @@ pub(super) struct Chain {
 }
 
 /// Chain ids name networks only on EVM.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "every network but Ethereum is shown by its own name, so a network added to the \
+              list needs nothing here"
+)]
 fn chain_name(ecosystem: &str, chain_id: &str) -> Option<String> {
     use crate::config_parsing::chain_helpers::Network;
     if ecosystem != "evm" {
@@ -320,7 +325,7 @@ impl State {
                 .iter()
                 .filter_map(|chain| match chain.progress {
                     Progress::Synced { caught_up_at, .. } => Some(caught_up_at),
-                    _ => None,
+                    Progress::SearchingForEvents | Progress::Syncing { .. } => None,
                 })
                 .fold(0., f64::max);
             let took = caught_up_at - self.info.start_time;

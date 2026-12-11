@@ -383,7 +383,10 @@ impl EvmTxField {
             TransactionIndex | Status | Type | L1FeeScalar => ColumnKind::U64,
             Hash | Root => ColumnKind::Fixed(32),
             From | To | ContractAddress => ColumnKind::Fixed(20),
-            _ => ColumnKind::Var,
+            Gas | GasPrice | MaxPriorityFeePerGas | MaxFeePerGas | CumulativeGasUsed
+            | EffectiveGasPrice | GasUsed | Input | Nonce | Value | V | R | S | LogsBloom
+            | YParity | MaxFeePerBlobGas | BlobVersionedHashes | L1Fee | L1GasPrice | L1GasUsed
+            | GasUsedForL1 | AccessList | AuthorizationList => ColumnKind::Var,
         }
     }
 }
@@ -647,7 +650,13 @@ mod tests {
                     match column {
                         Column::I64(values) => format!("{values:?}"),
                         Column::Big(values) => format!("{values:?}"),
-                        _ => "other".to_string(),
+                        Column::F64(_)
+                        | Column::Bool(_)
+                        | Column::Str(_)
+                        | Column::StrVec(_)
+                        | Column::AccessList(_)
+                        | Column::AuthList(_)
+                        | Column::AccountActivities(_) => "other".to_string(),
                     },
                 )
             })

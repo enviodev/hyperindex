@@ -435,7 +435,14 @@ fn abi_type_to_components(
         // For arrays, descend into the element type so struct arrays still surface
         // component metadata under the param.
         AbiType::Array(inner) | AbiType::FixedArray(inner, _) => abi_type_to_components(inner),
-        _ => None,
+        AbiType::Bool
+        | AbiType::Uint(_)
+        | AbiType::Int(_)
+        | AbiType::Address
+        | AbiType::String
+        | AbiType::Bytes
+        | AbiType::FixedBytes(_)
+        | AbiType::Function => None,
     }
 }
 
@@ -722,7 +729,7 @@ impl SystemConfig {
                                 SvmSchemaSource::Inline => "inline",
                             },
                         }),
-                        _ => None,
+                        Abi::Evm(_) | Abi::Fuel(_) => None,
                     };
 
                     Ok((

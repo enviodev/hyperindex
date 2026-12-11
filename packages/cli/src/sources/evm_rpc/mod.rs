@@ -616,7 +616,10 @@ impl EvmRpcClient {
             Err(PageError::Logs(err)) => {
                 let provider_message = match &err {
                     RpcError::JsonRpc { message, .. } => Some(message.clone()),
-                    _ => None,
+                    RpcError::RateLimited { .. }
+                    | RpcError::Timeout(_)
+                    | RpcError::MalformedResponse(_)
+                    | RpcError::Other(_) => None,
                 };
                 let message = provider_message.clone().unwrap_or_else(|| err.to_string());
                 (
@@ -672,7 +675,10 @@ impl EvmRpcClient {
                         RpcError::RateLimited {
                             retry_after_millis, ..
                         } => self.rate_limit_backoff_millis(retry_after_millis),
-                        _ => i64::from(self.sync_config.backoff_millis),
+                        RpcError::JsonRpc { .. }
+                        | RpcError::Timeout(_)
+                        | RpcError::MalformedResponse(_)
+                        | RpcError::Other(_) => i64::from(self.sync_config.backoff_millis),
                     },
                     Some(err.to_string()),
                     to_block,

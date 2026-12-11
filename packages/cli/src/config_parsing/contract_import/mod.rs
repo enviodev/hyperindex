@@ -327,9 +327,8 @@ mod tests {
         )
         .await;
 
-        let contract = match result.unwrap() {
-            ContractImportResult::Contract(contract) => contract,
-            _ => panic!("expected a decoded contract"),
+        let ContractImportResult::Contract(contract) = result.unwrap() else {
+            panic!("expected a decoded contract");
         };
         assert_eq!(
             (

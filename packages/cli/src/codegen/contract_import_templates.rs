@@ -90,7 +90,25 @@ mod json_value {
             TypeIdent::BigInt => true,
             TypeIdent::Array(inner) => holds_bigint(inner),
             TypeIdent::Record(fields) => fields.iter().any(|f| holds_bigint(&f.type_ident)),
-            _ => false,
+            TypeIdent::Unit
+            | TypeIdent::ID
+            | TypeIdent::Int
+            | TypeIdent::Float
+            | TypeIdent::BigDecimal
+            | TypeIdent::Address
+            | TypeIdent::String
+            | TypeIdent::StrictHex
+            | TypeIdent::Hex
+            | TypeIdent::Bytes
+            | TypeIdent::Json
+            | TypeIdent::Bool
+            | TypeIdent::Unknown
+            | TypeIdent::Timestamp
+            | TypeIdent::SchemaEnum(_)
+            | TypeIdent::Option(_)
+            | TypeIdent::Tuple(_)
+            | TypeIdent::GenericParam(_)
+            | TypeIdent::TypeApplication { .. } => false,
         }
     }
 
@@ -157,7 +175,27 @@ mod json_value {
                     typescript_at(&field.type_ident, &access, inner_indent, depth)
                 })
             }
-            other => unreachable!("a contract import param can't hold a bigint in {other:?}"),
+            other @ (TypeIdent::Unit
+            | TypeIdent::ID
+            | TypeIdent::Int
+            | TypeIdent::Float
+            | TypeIdent::BigDecimal
+            | TypeIdent::Address
+            | TypeIdent::String
+            | TypeIdent::StrictHex
+            | TypeIdent::Hex
+            | TypeIdent::Bytes
+            | TypeIdent::Json
+            | TypeIdent::Bool
+            | TypeIdent::Unknown
+            | TypeIdent::Timestamp
+            | TypeIdent::SchemaEnum(_)
+            | TypeIdent::Option(_)
+            | TypeIdent::Tuple(_)
+            | TypeIdent::GenericParam(_)
+            | TypeIdent::TypeApplication { .. }) => {
+                unreachable!("a contract import param can't hold a bigint in {other:?}")
+            }
         }
     }
 
@@ -172,7 +210,28 @@ mod json_value {
                     typescript_default(&field.type_ident, inner_indent)
                 })
             }
-            other => typescript(other, &other.get_default_value_typescript(), indent),
+            other @ (TypeIdent::Unit
+            | TypeIdent::ID
+            | TypeIdent::Int
+            | TypeIdent::Float
+            | TypeIdent::BigDecimal
+            | TypeIdent::Address
+            | TypeIdent::String
+            | TypeIdent::StrictHex
+            | TypeIdent::Hex
+            | TypeIdent::Bytes
+            | TypeIdent::Json
+            | TypeIdent::Bool
+            | TypeIdent::Unknown
+            | TypeIdent::Timestamp
+            | TypeIdent::SchemaEnum(_)
+            | TypeIdent::Option(_)
+            | TypeIdent::Tuple(_)
+            | TypeIdent::Record(_)
+            | TypeIdent::GenericParam(_)
+            | TypeIdent::TypeApplication { .. }) => {
+                typescript(other, &other.get_default_value_typescript(), indent)
+            }
         }
     }
 }
@@ -546,7 +605,16 @@ impl Param {
             {
                 Some(type_ident)
             }
-            _ => None,
+            AbiType::Bool
+            | AbiType::Uint(_)
+            | AbiType::Int(_)
+            | AbiType::Address
+            | AbiType::String
+            | AbiType::Bytes
+            | AbiType::FixedBytes(_)
+            | AbiType::Function
+            | AbiType::Array(_)
+            | AbiType::FixedArray(..) => None,
         };
 
         Ok(Param {

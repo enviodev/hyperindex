@@ -385,7 +385,9 @@ impl Client {
                     pending.push((mid, end, retries - 1));
                     pending.push((start, mid, retries - 1));
                 }
-                _ => pending.push((start, end, retries - 1)),
+                Retry::Never | Retry::SameRows | Retry::Halved => {
+                    pending.push((start, end, retries - 1))
+                }
             }
         }
         Ok(())

@@ -31,7 +31,7 @@ impl ProjectEnv {
                 Err(err) => {
                     match err {
                         dotenv::Error::Io(_, _) => (),
-                        _ => eprintln!(
+                        dotenv::Error::LineParse(..) | dotenv::Error::NotPresent(_) => eprintln!(
                             "Warning: Failed loading .env file with unexpected error: {err}"
                         ),
                     };

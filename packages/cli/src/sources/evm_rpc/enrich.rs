@@ -90,7 +90,7 @@ impl FetchKey {
     fn wider(&self) -> Option<FetchKey> {
         match self {
             FetchKey::Block(number) => Some(FetchKey::FullBlock(*number)),
-            _ => None,
+            FetchKey::FullBlock(_) | FetchKey::Transaction(_) | FetchKey::Receipt(_) => None,
         }
     }
 
@@ -633,7 +633,7 @@ fn check_trusted_log_timestamps(
              range."
                 .to_string(),
         )),
-        _ => Ok(()),
+        LogTimestampVerdict::Unverified | LogTimestampVerdict::Trusted => Ok(()),
     }
 }
 

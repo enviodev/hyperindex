@@ -388,7 +388,7 @@ mod tests {
             .try_iter()
             .filter_map(|command| match command {
                 Command::Print(text) => Some(text),
-                _ => None,
+                Command::Update(_) | Command::Messages(_) | Command::Stop(_) => None,
             })
             .collect();
         let without_display = print_above(b"after\n", None, true);

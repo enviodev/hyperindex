@@ -178,6 +178,11 @@ pub(crate) fn fill_effective_gas_price(tx: &mut Transaction, transaction: &Json)
 /// `accessList` unless it is typed, and no `authorizationList` unless it is
 /// EIP-7702, so their absence is the transaction's shape rather than a gap in
 /// the response. HyperSync serves both as columns and keeps flagging them.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "every other field defers to `transaction_field_missing`, whose exhaustive match \
+              decides for a new field"
+)]
 fn rpc_transaction_field_missing(
     tx: &Transaction,
     field: TransactionField,

@@ -645,14 +645,22 @@ impl Columns {
                     rows.account_activities = Some(values);
                     continue;
                 }
-                column => column,
+                column @ (Column::I64(_)
+                | Column::F64(_)
+                | Column::Bool(_)
+                | Column::Big(_)
+                | Column::Str(_)
+                | Column::StrVec(_)) => column,
             };
             reads.push(match &column {
                 Column::Bool(_) => ColumnRead::scalar(name, ReadKind::Bool),
                 Column::Big(_) => ColumnRead::scalar(name, ReadKind::BigInt),
                 Column::Str(_) => ColumnRead::scalar(name, ReadKind::Text),
                 Column::StrVec(_) => ColumnRead::list(name, ReadKind::Text),
-                _ => ColumnRead::scalar(name, ReadKind::Float),
+                Column::I64(_) | Column::F64(_) => ColumnRead::scalar(name, ReadKind::Float),
+                Column::AccessList(_) | Column::AuthList(_) | Column::AccountActivities(_) => {
+                    unreachable!("nested columns travel beside the arena")
+                }
             });
             flat.push(column);
         }
@@ -664,7 +672,14 @@ impl Columns {
                     element: ReadKind::Text.slot(),
                     elements: lists.iter().flatten().map(Vec::len).sum(),
                 },
-                _ => ColumnSpec::Scalar(read.kind.slot()),
+                Column::I64(_)
+                | Column::F64(_)
+                | Column::Bool(_)
+                | Column::Big(_)
+                | Column::Str(_) => ColumnSpec::Scalar(read.kind.slot()),
+                Column::AccessList(_) | Column::AuthList(_) | Column::AccountActivities(_) => {
+                    unreachable!("nested columns travel beside the arena")
+                }
             })
             .collect();
         let mut arena = Arena::new_filled(self.len, &specs);

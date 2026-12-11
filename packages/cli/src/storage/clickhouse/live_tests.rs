@@ -314,7 +314,12 @@ fn rows(result: &ResultSet) -> Vec<Vec<String>> {
                     match read.kind {
                         ReadKind::Text | ReadKind::Json => column.str_at(row).unwrap().to_string(),
                         ReadKind::Bytes => format!("{:?}", column.bytes_at(row)),
-                        _ => column.f64_at(row).to_string(),
+                        ReadKind::Float
+                        | ReadKind::Bool
+                        | ReadKind::Timestamp
+                        | ReadKind::List
+                        | ReadKind::BigInt
+                        | ReadKind::Tape => column.f64_at(row).to_string(),
                     }
                 })
                 .collect()

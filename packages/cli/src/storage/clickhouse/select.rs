@@ -260,7 +260,18 @@ fn element(
                 literal(&integer_key(&integer(text)?))
             }
             ChType::String => literal(&decimal_key(text)?),
-            _ => number(text)?.to_string(),
+            ChType::Int32
+            | ChType::Int64
+            | ChType::UInt32
+            | ChType::UInt64
+            | ChType::Float64
+            | ChType::Bool
+            | ChType::Bytes
+            | ChType::DateTime64
+            | ChType::Decimal { .. }
+            | ChType::Enum { .. }
+            | ChType::Nullable(_)
+            | ChType::Array(_) => number(text)?.to_string(),
         },
     };
     Ok(Spelled { sql, exact: true })
@@ -272,7 +283,22 @@ fn compared(column: &Column, kind: ValueKind) -> String {
     let name = quoted(column.ch_column());
     let as_number = |text: &str| match column.field.field_type {
         FieldType::BigInt { .. } => integer_order(text),
-        _ => decimal_order(text),
+        FieldType::String
+        | FieldType::Boolean
+        | FieldType::Uint32
+        | FieldType::UInt52
+        | FieldType::SmallInt
+        | FieldType::Bytea
+        | FieldType::UInt64
+        | FieldType::Int32
+        | FieldType::ChainId
+        | FieldType::Number
+        | FieldType::BigDecimal { .. }
+        | FieldType::Serial
+        | FieldType::BigSerial
+        | FieldType::Json
+        | FieldType::Date
+        | FieldType::Enum { .. } => decimal_order(text),
     };
     match (kind, column.ch_type.base()) {
         (ValueKind::Number, ChType::String) => as_number(&name),
@@ -394,7 +420,7 @@ fn condition(
                 format!("{compared} IN ({})", candidates.join(", "))
             }
         }
-        operator => {
+        operator @ (Operator::Eq | Operator::Gt | Operator::Lt | Operator::Gte | Operator::Lte) => {
             let [candidate] = condition.values.as_slice() else {
                 bail!("A {operator:?} filter takes exactly one value");
             };
