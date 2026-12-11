@@ -47,11 +47,17 @@ let start: (
     client.on("close", closeUpstream);
     upstream.on("close", () => client.destroy());
     let isCut = false;
-    // Timers of one delay fire in the order they were set, so replies keep theirs.
+    // Each reply waits for the one before it, so a change of delay can't
+    // reorder the stream.
+    let replies = Promise.resolve();
     upstream.on("data", (chunk) => {
-      const reply = () => isCut || client.write(chunk);
-      if (replyDelay > 0) setTimeout(reply, replyDelay);
-      else reply();
+      const dueAt = Date.now() + replyDelay;
+      replies = replies
+        .then(() => {
+          const wait = dueAt - Date.now();
+          return wait > 0 ? new Promise((resolve) => setTimeout(resolve, wait)) : undefined;
+        })
+        .then(() => isCut || client.write(chunk));
     });
     client.on("data", (chunk) => {
       if (commitCut && chunk.includes(commitMessage)) {

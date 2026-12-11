@@ -812,9 +812,11 @@ let run = async (
               let activity = clock->VirtualClock.activity
               still := (activity === events.contents && !busy ? still.contents + 1 : 0)
               events := activity
+              // Read on busy turns too, so a call's wait starts when it does.
+              let waitingOnDatabaseCall = isWaitingOnDatabaseCall()
               settling :=
                 busy ||
-                isWaitingOnDatabaseCall() ||
+                waitingOnDatabaseCall ||
                 (idle.contents < 5 && still.contents < quietLimit())
             }
           }
