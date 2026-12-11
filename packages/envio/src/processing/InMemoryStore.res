@@ -68,7 +68,7 @@ let getEffectOutputUnsafe = (
 let setEffectOutput = (
   inMemTable: EffectState.effectCacheInMemTable,
   ~chainId,
-  ~blockNumber,
+  ~block: ChangeBlock.t,
   ~cacheKey,
   ~output,
   ~shouldCache,
@@ -77,7 +77,7 @@ let setEffectOutput = (
   | Some(_) => ()
   | None => inMemTable.changesCount = inMemTable.changesCount +. 1.
   }
-  inMemTable.dict->Dict.set(cacheKey, {output, chainId, block: Block(blockNumber)})
+  inMemTable.dict->Dict.set(cacheKey, {output, chainId, block})
   if shouldCache {
     inMemTable.idsToStore->Array.push(cacheKey)->ignore
   }
@@ -134,6 +134,7 @@ let prepareRollbackDiff = async (
 
   let deletedEntities = Dict.make()
   let setEntities = Dict.make()
+  let changedEntityIds: array<HostState.changedEntityId> = []
 
   let _ = await (state->HostState.config).userEntities
   ->Array.map(async entityConfig => {
@@ -141,6 +142,9 @@ let prepareRollbackDiff = async (
 
     removals->Array.forEach(({entityId, scope}: Persistence.rollbackRemoval) => {
       deletedEntities->Utils.Dict.push(entityConfig.name, entityId)
+      changedEntityIds
+      ->Array.push({entityName: entityConfig.name, entityId, scope})
+      ->ignore
       state
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
@@ -152,6 +156,13 @@ let prepareRollbackDiff = async (
     restoredEntities->Array.forEach((entity: Internal.entity) => {
       let scope = entity->takeRowScope(~entityConfig)
       setEntities->Utils.Dict.push(entityConfig.name, entity.id)
+      changedEntityIds
+      ->Array.push({
+        entityName: entityConfig.name,
+        entityId: entity.id->EntityId.unsafeOfString,
+        scope,
+      })
+      ->ignore
       state
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
@@ -170,5 +181,6 @@ let prepareRollbackDiff = async (
   {
     "deletedEntities": deletedEntities,
     "setEntities": setEntities,
+    "changedEntityIds": changedEntityIds,
   }
 }
