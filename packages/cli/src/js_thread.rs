@@ -1,7 +1,7 @@
 //! The JavaScript thread, as Rust code that works with JavaScript reaches it:
-//! the fetch loop's tasks run here, and everything Rust hands to JavaScript
-//! (a call to a JavaScript source, a fetch event) is delivered here, all in
-//! one order.
+//! the fetch loop's tasks run here, then what the loop does next on its own
+//! (a fetch event handled by processing), then everything Rust hands to
+//! JavaScript (a call to a JavaScript source), all in one order.
 //!
 //! The loop shares its chains' fetch state, buffer and address store with
 //! ReScript, which reads and changes them between its own steps. Polled here,
@@ -53,9 +53,14 @@ pub(crate) fn run_woken(env: Env) -> napi::Result<()> {
     }
 }
 
+/// What the loop does next on its own, with no JavaScript in it: a fetch
+/// event handled by processing.
+pub(crate) type FollowUp = Box<dyn FnOnce() + Send>;
+
 #[derive(Default)]
 struct Queues {
     tasks: VecDeque<Arc<JsTask>>,
+    follow_ups: VecDeque<(FollowUp, Busy)>,
     deliveries: VecDeque<(Delivery, Busy)>,
 }
 
@@ -148,6 +153,14 @@ impl JsThread {
         self.ask_turn();
     }
 
+    /// Runs `follow_up` once the step now running is done, before anything
+    /// that step handed to JavaScript and before the next task. `busy` is
+    /// held until it ran.
+    pub(crate) fn after_poll(&self, busy: Busy, follow_up: FollowUp) {
+        self.queues().follow_ups.push_back((follow_up, busy));
+        self.ask_turn();
+    }
+
     /// Hands `delivery` to JavaScript on its next turn, wherever it was made,
     /// as a promise settled there would be. `busy` is held until it ran.
     pub(crate) fn deliver_next_turn(&self, busy: Busy, delivery: Delivery) {
@@ -182,13 +195,15 @@ impl JsThread {
         }
     }
 
-    /// Runs what is queued, and what that queues, until nothing is left:
-    /// every delivery before the next poll, so what a step handed to
-    /// JavaScript arrives before the next step runs. A turn also takes up
-    /// what other threads queued since the last one. A delivery that throws
-    /// ends the run with its error, for the caller to throw, and what is left
-    /// waits for the next turn: napi took the exception off the call, and
-    /// JavaScript refuses every call while it is thrown again.
+    /// Runs what is queued, and what that queues, until nothing is left: a
+    /// step's follow-ups first, then every delivery, before the next poll, so
+    /// the loop finishes its own reaction to a step without waiting on
+    /// JavaScript, and what a step handed to JavaScript arrives before the
+    /// next step runs. A turn also takes up what other threads queued since
+    /// the last one. A delivery that throws ends the run with its error, for
+    /// the caller to throw, and what is left waits for the next turn: napi
+    /// took the exception off the call, and JavaScript refuses every call
+    /// while it is thrown again.
     fn run(&self, env: Env, is_turn: bool) -> napi::Result<()> {
         if self.running.swap(true, Ordering::SeqCst) {
             return Ok(());
@@ -207,9 +222,16 @@ impl JsThread {
             let elsewhere = std::mem::take(&mut *self.elsewhere.lock().unwrap());
             let mut here = self.here.lock().unwrap();
             here.tasks.extend(elsewhere.tasks);
+            here.follow_ups.extend(elsewhere.follow_ups);
             here.deliveries.extend(elsewhere.deliveries);
         }
         loop {
+            let follow_up = self.here.lock().unwrap().follow_ups.pop_front();
+            if let Some((follow_up, busy)) = follow_up {
+                follow_up();
+                drop(busy);
+                continue;
+            }
             let delivery = self.here.lock().unwrap().deliveries.pop_front();
             if let Some((delivery, busy)) = delivery {
                 let delivered = delivery(env);
