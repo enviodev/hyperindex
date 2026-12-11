@@ -1,98 +1,42 @@
-let chainId = 1->ChainId.fromInt
-let chainConfig = {
-  ...TestConfig.default.chainMap->ChainMap.values->Utils.Array.firstUnsafe,
-  id: chainId,
-}
-
-let registrationsByChainId: HandlerRegister.registrationsByChainId = {
-  let d = Dict.make()
-  d->Dict.set(
-    chainId->ChainId.toString,
-    (
-      {
-        onEventRegistrations: [],
-        // FetchState needs something to index; an onBlock registration is the
-        // cheapest thing that doesn't require real event configs.
-        onBlockRegistrations: [
-          {
-            Internal.index: 0,
-            name: "test-chain-metrics",
-            chainId,
-            startBlock: None,
-            endBlock: None,
-            interval: 1,
-            blockFieldMask: None,
-            handler: "mock onBlock handler"->(
-              Utils.magic: string => Internal.onBlockArgs => promise<unit>
-            ),
-          },
-        ],
-        onTransactionRegistrations: [],
-      }: HandlerRegister.chainRegistrations
-    ),
-  )
-  d
-}
-
-let makeChainState = (
-  ~endBlock=None,
-  ~progressBlockNumber,
-  ~firstEventBlockNumber,
-  ~timestampCaughtUpToHeadOrEndblock=None,
-  ~sourceBlockNumber=1000,
-  ~isInReorgThreshold=false,
-  ~maxReorgDepth=200,
-  ~config=TestConfig.default,
-) =>
-  ChainState.makeFromDbState(
-    ~logger=Logger.makeInMemory(),
-    chainConfig,
-    ~resumedChainState={
-      id: chainId,
-      startBlock: 100,
-      endBlock,
-      maxReorgDepth,
-      progressBlockNumber,
-      progressBlockTime: None,
-      numEventsProcessed: 7.,
-      firstEventBlockNumber,
-      timestampCaughtUpToHeadOrEndblock,
-      addressRows: AddressRows.emptySeedRows(),
-      sourceBlockNumber,
-    },
-    ~reorgCheckpoints=[],
-    ~isInReorgThreshold,
-    ~isRealtime=false,
-    ~config,
-    ~contractMapping=TestConfig.default.contractMapping,
-    ~registrationsByChainId,
-  )
-
-let make = (
-  ~endBlock=None,
-  ~progressBlockNumber,
-  ~firstEventBlockNumber,
-  ~timestampCaughtUpToHeadOrEndblock=None,
-  ~sourceBlockNumber=1000,
-): Metrics.chainMetrics => {
-  let metrics =
-    IndexerState.make(
-      ~logger=Logger.makeInMemory(),
-      ~config=TestConfig.default,
-      ~storage=TestIndexerState.defaultStorage(),
-      ~chains=[
-        makeChainState(
-          ~endBlock,
-          ~progressBlockNumber,
-          ~firstEventBlockNumber,
-          ~timestampCaughtUpToHeadOrEndblock,
-          ~sourceBlockNumber,
-        ),
-      ],
-      ~isRealtime=false,
-      ~onError=errHandler => errHandler->ErrorHandling.toExn->throw,
-    )->IndexerState.toMetrics
-  metrics.chains->Utils.Array.firstUnsafe
+// A chain's metrics as a run reports them, for tests that fold reports
+// together. Only the two progress fields vary.
+let make = (~progressBlockNumber, ~firstEventBlockNumber): Metrics.chainMetrics => {
+  chainId: 1->ChainId.fromInt,
+  poweredByHyperSync: true,
+  firstEventBlockNumber,
+  latestProcessedBlock: Some(progressBlockNumber),
+  timestampCaughtUpToHeadOrEndblock: None,
+  numEventsProcessed: 7.,
+  latestFetchedBlockNumber: progressBlockNumber,
+  knownHeight: 1000,
+  startBlock: 100,
+  endBlock: None,
+  numAddresses: 0,
+  addressesByContract: [],
+  isReady: false,
+  sourceBlockNumber: 1000,
+  progressBlockNumber,
+  progressLatencyMs: None,
+  progressBlockTime: None,
+  concurrency: 0,
+  partitionsCount: 1,
+  bufferSize: 0,
+  bufferBytes: 0.,
+  addressStoreBytes: 0.,
+  bufferBlockNumber: progressBlockNumber,
+  idleSeconds: 0.,
+  waitingForNewBlockSeconds: 0.,
+  queryingSeconds: 0.,
+  blockRangeFetchSeconds: 0.,
+  parseSeconds: 0.,
+  blockRangeFetchCount: 0.,
+  blockRangeFetchedEvents: 0.,
+  blockRangeFetchedBlocks: 0.,
+  reorgCount: 0,
+  reorgDetectedBlock: None,
+  rollbackTargetBlock: None,
+  rateLimitTimeMs: 0.,
+  rateLimitResetInMs: None,
 }
 
 // The snapshot a run reports when nothing has happened yet. Tests spread this

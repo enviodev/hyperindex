@@ -1267,7 +1267,8 @@ impl SystemConfig {
                         skip: network.skip.unwrap_or(false),
                         start_block: network.start_block,
                         end_block: network.end_block,
-                        max_reorg_depth: network.max_reorg_depth,
+                        // A Fuel chain never tracks reorgs.
+                        max_reorg_depth: None,
                         block_lag: network.block_lag,
                         block_throttle: network.block_throttle,
                         sync_source,
@@ -2047,7 +2048,7 @@ impl Contract {
         // Every ecosystem builds its contracts through here, unlike
         // `validate_deserialized_config_yaml`, which only sees EVM configs. Svm
         // is the exception: its program and
-        // instruction names are held to the identifier rule in
+        // instruction names are held to the same rules in
         // `validation::validate_deserialized_svm_config_yaml` instead.
         if !matches!(abi, Abi::Svm(_)) {
             validate_names_are_identifiers(std::slice::from_ref(&name), "contract".to_string())?;
@@ -2826,7 +2827,7 @@ mod test {
 
     // `start_block: latest` has to survive the whole config pipeline on every
     // ecosystem, not just the one it was written against. The runtime half is
-    // covered in StartBlockResolver_test.
+    // covered in StartBlockLatest_test.
     #[test]
     fn latest_start_block_survives_parsing_on_every_ecosystem() {
         let schema = "type A { id: ID! }";
@@ -2857,6 +2858,66 @@ mod test {
             super::human_config::StartBlockTag::Latest,
         )];
         assert_eq!((evm, fuel, svm), (latest.clone(), latest.clone(), latest));
+    }
+
+    #[test]
+    fn refuses_a_block_number_past_what_storage_keeps() {
+        let parse_error = |yaml: &str| {
+            SystemConfig::parse_yaml(
+                yaml,
+                Some("type A { id: ID! }"),
+                &HashMap::new(),
+                &HashMap::new(),
+            )
+            .expect_err("a block past the storage limit should be refused")
+            .to_string()
+        };
+
+        let errors = vec![
+            parse_error(
+                "name: x\nchains:\n  - id: 1\n    rpc: https://rpc.example.test\n    start_block: \
+                 3000000000\n",
+            ),
+            parse_error(
+                "name: x\nchains:\n  - id: 1\n    rpc: https://rpc.example.test\n    start_block: \
+                 0\n    end_block: 3000000000\n",
+            ),
+            parse_error(
+                "name: x\necosystem: fuel\nchains:\n  - id: 0\n    start_block: 3000000000\n",
+            ),
+            parse_error(
+                "name: x\necosystem: svm\nchains:\n  - id: solana\n    rpc: \
+                 https://api.mainnet-beta.solana.com\n    start_slot: 0\n    end_slot: \
+                 3000000000\n",
+            ),
+        ];
+
+        let message = |chain_id: &str, field: &str| {
+            format!(
+                "Chain {chain_id} has {field} 3000000000, past 2147483647, the highest block \
+                 number envio's storage keeps. Set {field} to 2147483647 or lower in config.yaml."
+            )
+        };
+        let at_the_limit = SystemConfig::parse_yaml(
+            "name: x\nchains:\n  - id: 1\n    rpc: https://rpc.example.test\n    start_block: \
+             2147483647\n",
+            Some("type A { id: ID! }"),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .is_ok();
+        assert_eq!(
+            (errors, at_the_limit),
+            (
+                vec![
+                    message("1", "start_block"),
+                    message("1", "end_block"),
+                    message("0", "start_block"),
+                    message("solana", "end_slot"),
+                ],
+                true
+            )
+        );
     }
 
     #[test]

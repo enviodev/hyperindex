@@ -10,22 +10,22 @@ type t = {
   mutable isRealtime: bool,
 }
 
-let makeChains = (chainStates: dict<ChainState.t>, ~isRealtime): Internal.chains => {
-  let chains = Dict.make()
-  chainStates->Utils.Dict.forEach(cs => {
-    let id = cs.chainConfig.id
-    chains->Dict.set(id->ChainId.toString, ({id, isRealtime}: Internal.chainInfo))
+let makeChains = (hostChains: dict<HostState.chain>, ~isRealtime): Internal.chains => {
+  let chainInfos = Dict.make()
+  hostChains->Utils.Dict.forEach(chain => {
+    let id = chain.itemContext.chainId
+    chainInfos->Dict.set(id->ChainId.toString, ({id, isRealtime}: Internal.chainInfo))
   })
-  chains
+  chainInfos
 }
 
-let make = (indexerState: IndexerState.t, ~isRealtime) => {
-  let config = indexerState->IndexerState.config
+let make = (hostState: HostState.t, ~isRealtime) => {
+  let config = hostState->HostState.config
   let params: UserContext.params = {
-    indexerState,
-    loadManager: indexerState->IndexerState.loadManager,
+    hostState,
+    loadManager: hostState->HostState.loadManager,
     config,
-    chains: indexerState->IndexerState.chainStates->makeChains(~isRealtime),
+    chains: hostState->HostState.chains->makeChains(~isRealtime),
   }
   {
     params,
@@ -41,13 +41,10 @@ let make = (indexerState: IndexerState.t, ~isRealtime) => {
 let refreshChains = (runtime: t, ~isRealtime) =>
   if isRealtime !== runtime.isRealtime {
     runtime.isRealtime = isRealtime
-    runtime.params.chains =
-      runtime.params.indexerState->IndexerState.chainStates->makeChains(~isRealtime)
+    runtime.params.chains = runtime.params.hostState->HostState.chains->makeChains(~isRealtime)
   }
 
 let ecosystem = (runtime: t) => runtime.params.config.ecosystem
 
 let chainLoggerFor = (runtime: t, item: Internal.item) =>
-  (
-    runtime.params.indexerState->IndexerState.getChainState(~chainId=item->Internal.getItemChainId)
-  ).logger
+  (runtime.params.hostState->HostState.getChain(~chainId=item->Internal.getItemChainId)).logger

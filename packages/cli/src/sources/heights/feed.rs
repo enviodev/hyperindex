@@ -28,11 +28,11 @@ use super::stream::{DownReason, StreamSink, StreamStatus};
 use crate::clock::{Clock, Sleep};
 use crate::logger::{BoundLogger, Level};
 use crate::sources::failure::SourceFailure;
-use crate::sources::request_stats::RequestStat;
+use crate::sources::request_stats::{RequestStat, RequestTotal};
 
 /// A height request's answer with the requests it made, which count towards
 /// the source's metrics either way.
-pub struct HeightOutcome {
+pub(crate) struct HeightOutcome {
     pub result: Result<u64, SourceFailure>,
     pub request_stats: Vec<RequestStat>,
 }
@@ -47,22 +47,28 @@ pub(crate) trait HeightSource: Send + Sync + 'static {
     fn name(&self) -> &str;
     fn polling_interval_millis(&self) -> u32;
     fn request_height(&self, clock: &Arc<dyn Clock>, done: HeightDone);
-    /// Whether [`HeightSource::open_stream`] opens anything.
-    fn can_stream(&self) -> bool;
+    /// The stream of a source whose server pushes heights, `None` for one
+    /// that is only polled.
+    fn height_stream(&self) -> Option<Arc<dyn HeightStream>>;
+}
+
+/// Opens a source's height stream.
+pub(crate) trait HeightStream: Send + Sync + 'static {
     /// Starts pushing heights to `sink` until the handle is dropped.
-    fn open_stream(&self, clock: Arc<dyn Clock>, sink: Arc<dyn StreamSink>)
-        -> Option<StreamHandle>;
+    fn open(&self, clock: Arc<dyn Clock>, sink: Arc<dyn StreamSink>) -> StreamHandle;
 }
 
 /// Keeps a stream open until dropped.
 pub(crate) type StreamHandle = Box<dyn Send + Sync>;
 
+const RETRY_BACKOFF_MULTIPLICATIVE: u64 = 2;
+
 /// The wait a failing poll earns: the first retry waits `initial_millis`, the
-/// n-th `initial_millis * n * backoff_multiplicative`, never past `max_millis`.
+/// n-th `initial_millis * n * RETRY_BACKOFF_MULTIPLICATIVE`, never past
+/// `max_millis`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RetrySchedule {
     pub initial_millis: u64,
-    pub backoff_multiplicative: u64,
     pub max_millis: u64,
 }
 
@@ -71,7 +77,7 @@ impl RetrySchedule {
         let backoff = if retry == 0 {
             1
         } else {
-            retry.saturating_mul(self.backoff_multiplicative)
+            retry.saturating_mul(RETRY_BACKOFF_MULTIPLICATIVE)
         };
         self.initial_millis
             .saturating_mul(backoff)
@@ -251,32 +257,19 @@ enum Outbound {
     /// `generation`.
     CatchUp { generation: u64 },
     /// Open the stream `stream_id`.
-    OpenStream { stream_id: u64 },
-}
-
-/// The requests of one method, summed: the shape the source's request metrics
-/// take.
-#[derive(Debug, Default, PartialEq)]
-pub(crate) struct RequestTotal {
-    pub count: u32,
-    pub seconds: f64,
-    /// Absent until a request of this method reports blocks.
-    pub response_blocks: Option<i64>,
-    pub empty_response_count: u32,
+    OpenStream {
+        stream_id: u64,
+        height_stream: Arc<dyn HeightStream>,
+    },
 }
 
 impl State {
     fn count_requests(&mut self, request_stats: Vec<RequestStat>) {
         for stat in request_stats {
-            let total = self.request_totals.entry(stat.method).or_default();
-            total.count += 1;
-            total.seconds += stat.seconds;
-            if let Some(blocks) = stat.response_blocks {
-                total.response_blocks = Some(total.response_blocks.unwrap_or(0) + blocks);
-                if blocks == 0 {
-                    total.empty_response_count += 1;
-                }
-            }
+            self.request_totals
+                .entry(stat.method.clone())
+                .or_default()
+                .record(&stat);
         }
     }
 }
@@ -294,6 +287,7 @@ pub(crate) struct StreamSample {
 
 pub(crate) struct Feed {
     source: Arc<dyn HeightSource>,
+    height_stream: Option<Arc<dyn HeightStream>>,
     clock: Arc<dyn Clock>,
     logger: BoundLogger,
     options: FeedOptions,
@@ -372,6 +366,7 @@ impl Feed {
         options: FeedOptions,
     ) -> Arc<Feed> {
         Arc::new_cyclic(|me| Feed {
+            height_stream: source.height_stream(),
             source,
             clock,
             logger,
@@ -496,19 +491,22 @@ impl Feed {
             Outbound::CatchUp { generation } => {
                 self.request(move |feed, outcome| feed.on_catch_up_answer(generation, outcome))
             }
-            Outbound::OpenStream { stream_id } => {
+            Outbound::OpenStream {
+                stream_id,
+                height_stream,
+            } => {
                 let sink = Arc::new(FeedSink {
                     feed: self.me.clone(),
                     stream_id,
                 });
-                let handle = self.source.open_stream(self.clock.clone(), sink);
+                let handle = height_stream.open(self.clock.clone(), sink);
                 // Stopped, or reopened, while it was opening: it closes again.
                 let mut state = self.state();
                 if state.stream_open && state.stream_id == stream_id {
                     // One stream at a time: `stream_open` keeps a second open
                     // from being asked for, and `stop` takes the handle.
                     debug_assert!(state.stream_handle.is_none());
-                    state.stream_handle = handle;
+                    state.stream_handle = Some(handle);
                 } else {
                     drop(state);
                     drop(handle);
@@ -831,8 +829,11 @@ impl Feed {
     /// in realtime. Idempotent, because after a rollback two waits run for the
     /// same source and both reach this.
     pub(crate) fn enable_stream(&self) {
+        let Some(height_stream) = &self.height_stream else {
+            return;
+        };
         self.change(|state, _| {
-            if state.shut_down || state.benched || state.stream_open || !self.source.can_stream() {
+            if state.shut_down || state.benched || state.stream_open {
                 return;
             }
             // Before connecting, so a transport that fails at once reports
@@ -844,6 +845,7 @@ impl Feed {
             state.stream_id += 1;
             state.outbound.push(Outbound::OpenStream {
                 stream_id: state.stream_id,
+                height_stream: height_stream.clone(),
             });
         });
     }
@@ -1109,15 +1111,7 @@ mod tests {
             }));
         }
 
-        fn can_stream(&self) -> bool {
-            false
-        }
-
-        fn open_stream(
-            &self,
-            _clock: Arc<dyn Clock>,
-            _sink: Arc<dyn StreamSink>,
-        ) -> Option<StreamHandle> {
+        fn height_stream(&self) -> Option<Arc<dyn HeightStream>> {
             None
         }
     }
@@ -1133,7 +1127,6 @@ mod tests {
             FeedOptions {
                 retry: RetrySchedule {
                     initial_millis: 1_000,
-                    backoff_multiplicative: 2,
                     max_millis: 60_000,
                 },
                 poll_timeout_millis: 60_000,
@@ -1179,7 +1172,17 @@ mod tests {
     #[derive(Default)]
     struct Counts {
         height_requests: AtomicU64,
-        stream_opens: AtomicU64,
+        stream_opens: Arc<CountsOpens>,
+    }
+
+    #[derive(Default)]
+    struct CountsOpens(AtomicU64);
+
+    impl HeightStream for CountsOpens {
+        fn open(&self, _clock: Arc<dyn Clock>, _sink: Arc<dyn StreamSink>) -> StreamHandle {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::new(())
+        }
     }
 
     impl HeightSource for Counts {
@@ -1195,17 +1198,8 @@ mod tests {
             self.height_requests.fetch_add(1, Ordering::SeqCst);
         }
 
-        fn can_stream(&self) -> bool {
-            true
-        }
-
-        fn open_stream(
-            &self,
-            _clock: Arc<dyn Clock>,
-            _sink: Arc<dyn StreamSink>,
-        ) -> Option<StreamHandle> {
-            self.stream_opens.fetch_add(1, Ordering::SeqCst);
-            None
+        fn height_stream(&self) -> Option<Arc<dyn HeightStream>> {
+            Some(self.stream_opens.clone())
         }
     }
 
@@ -1220,7 +1214,6 @@ mod tests {
             FeedOptions {
                 retry: RetrySchedule {
                     initial_millis: 1_000,
-                    backoff_multiplicative: 2,
                     max_millis: 60_000,
                 },
                 poll_timeout_millis: 60_000,
@@ -1252,7 +1245,6 @@ mod tests {
             FeedOptions {
                 retry: RetrySchedule {
                     initial_millis: 1_000,
-                    backoff_multiplicative: 2,
                     max_millis: 60_000,
                 },
                 poll_timeout_millis: 60_000,
@@ -1271,7 +1263,7 @@ mod tests {
         let (feed, source, _waiter) = feed_on_a_proven_stream();
         feed.shut_down();
         feed.enable_stream();
-        assert_eq!(source.stream_opens.load(Ordering::SeqCst), 1);
+        assert_eq!(source.stream_opens.0.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -1279,6 +1271,6 @@ mod tests {
         let (feed, source, _waiter) = feed_on_a_proven_stream();
         feed.stop();
         feed.enable_stream();
-        assert_eq!(source.stream_opens.load(Ordering::SeqCst), 1);
+        assert_eq!(source.stream_opens.0.load(Ordering::SeqCst), 1);
     }
 }

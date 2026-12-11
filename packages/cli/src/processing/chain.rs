@@ -1,7 +1,6 @@
 //! One chain's processing: where its batches got to, what it has committed,
-//! and what it says when it gets somewhere. The processing half of
-//! `ChainState.res`, ported as it was. Its fetching half is `ChainFetch`,
-//! which owns the facts both read (`ProcessingFacts`).
+//! and what it says when it gets somewhere. Its fetching half is
+//! `ChainFetch`, which owns the facts both read (`ProcessingFacts`).
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -9,7 +8,7 @@ use anyhow::Result;
 use serde_json::json;
 
 use super::batch::{Batch, ChainBeforeBatch, Prebuilt, ScannedHashes};
-use super::checkpoints::SafeCheckpointTracking;
+use super::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
 use crate::fetching::chain::ChainFetch;
 use crate::fetching::fetch_state::Notice;
 use crate::logger::{BoundLogger, Level};
@@ -20,6 +19,20 @@ const DENSITY_BLEND_WINDOW: f64 = 100.;
 
 /// Only ever said by a chain the crossing lifts the fetch ceiling of.
 pub(crate) const REORG_THRESHOLD_ENTRY_MESSAGE: &str = "Indexing the latest blocks now. These can be reorged, so the indexer starts storing a history of every change to roll back with.";
+
+/// Whether stored progress is past the chain's safe block, the head less the
+/// reorg depth less one: the first block reorg detection compares is itself
+/// reorgable. `read_reorg_checkpoints` in `storage/postgres/internal.rs`
+/// selects chains by the same rule in SQL.
+pub(crate) fn is_progress_in_reorg_threshold(
+    progress_block_number: i64,
+    source_block_number: i64,
+    max_reorg_depth: i64,
+) -> bool {
+    max_reorg_depth > 0
+        && source_block_number > 0
+        && progress_block_number > source_block_number - max_reorg_depth - 1
+}
 
 pub(crate) fn log_notice(logger: &BoundLogger, notice: Notice) {
     match notice {
@@ -438,14 +451,13 @@ impl Chain {
                 .min(known_height - self.max_reorg_depth() - 1),
         );
         state.is_progress_at_head |= after.is_progress_at_head_when_batch_created;
-        if let Some(tracking) = state.safe_checkpoint_tracking.as_mut() {
-            tracking.update_on_new_batch(
-                known_height,
-                self.id,
-                &batch.checkpoints.ids,
-                &batch.checkpoints.block_numbers,
-                &batch.checkpoints.chain_ids,
-            );
+    }
+
+    /// Tracks the chain's checkpoints among those a write committed.
+    pub(crate) fn record_written_checkpoints(&self, written: &WrittenOnChain) {
+        let known_height = self.known_height();
+        if let Some(tracking) = self.state().safe_checkpoint_tracking.as_mut() {
+            tracking.update_on_write(known_height, written);
         }
     }
 

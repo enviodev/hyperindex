@@ -39,6 +39,7 @@ Async.it("reports a failing body while a write it stalled is still pending", asy
         writeBatch: (
           ~batch,
           ~rollback,
+          ~checkpoints,
           ~config,
           ~updatedEffectsCache,
           ~updatedEntities,
@@ -50,6 +51,7 @@ Async.it("reports a failing body while a write it stalled is still pending", asy
             storage.writeBatch(
               ~batch,
               ~rollback,
+              ~checkpoints,
               ~config,
               ~updatedEffectsCache,
               ~updatedEntities,

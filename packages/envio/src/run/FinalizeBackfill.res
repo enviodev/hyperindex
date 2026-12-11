@@ -15,15 +15,15 @@
 // takes no answer. A reorg that landed during the flush parks a rollback that
 // rewinds what the indexer caught up to, so nothing is committed and the
 // indexer finalizes again once it has caught up after the rollback.
-let run = async (state: IndexerState.t, ~chainIds) => {
+let run = async (state: HostState.t, ~chainIds) => {
   await Writing.flush(state)
-  if state->IndexerState.hasFailedWrite {
+  if state->HostState.hasFailedWrite {
     None
-  } else if state->IndexerState.isResolvingReorg {
+  } else if state->HostState.runtime->Runtime.isResolvingReorg {
     Some(Runtime.Finalized({}))
   } else {
     let readyAt = Date.make()
-    await (state->IndexerState.storage).finalizeBackfill(~chainIds, ~readyAt)
+    await (state->HostState.storage).finalizeBackfill(~chainIds, ~readyAt)
     Some(Runtime.Finalized({readyAt: readyAt->Date.getTime}))
   }
 }
@@ -33,5 +33,5 @@ let run = async (state: IndexerState.t, ~chainIds) => {
 // down. `ensureQueryIndexes` only covers what a getWhere actually asks for.
 // Best-effort and not awaited: indexing is already live and correct without
 // the index, just slower.
-let repairSchemaIndexes = (state: IndexerState.t) =>
-  (state->IndexerState.storage).ensureSchemaIndexes(~chainIds=state->IndexerState.chainIds)
+let repairSchemaIndexes = (state: HostState.t) =>
+  (state->HostState.storage).ensureSchemaIndexes(~chainIds=state->HostState.chainIds)

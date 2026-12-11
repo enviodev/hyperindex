@@ -219,7 +219,7 @@ describe("A chain-scoped load", () => {
         ->EntityFilter.parseOrThrow(~entityName=counter.name, ~table=counter.table)
         ->EntityFilter.scoped(~table=counter.table, ~scope=Chain(137->ChainId.fromInt))
       let client = TestPgSchema.client(~pgSchema, ~maxConnections=1, ~config)
-      let storage = Storage.make(~client, ~ecosystem=Evm)
+      let storage = Storage.make(~client)
       let _ = await storage.loadOrThrow(~filter, ~table=counter.table)
       let prepared: array<{
         "statement": string,

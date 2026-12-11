@@ -934,6 +934,7 @@ let patchConfig = (
               onEventRegistrations: [],
               onBlockRegistrations: [],
               onTransactionRegistrations: [],
+              onRollbackHandlers: [],
             }
             registrationsByChainId->Dict.set(chainIdStr, registrations)
             registrations

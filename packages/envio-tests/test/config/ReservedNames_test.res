@@ -1,6 +1,6 @@
-// Names that are keywords in the generated languages reach codegen capitalized,
+// Names that are keywords, like `module`, `lazy` and `type`, reach codegen capitalized,
 // so they land in identifier positions as `Module`/`Lazy`/`Type` and the
-// generated ReScript and TypeScript both accept them.
+// generated TypeScript accepts them.
 let _ = InternalTestIndexer.fromUserApi(
   ~configYaml=`
 name: reserved-names

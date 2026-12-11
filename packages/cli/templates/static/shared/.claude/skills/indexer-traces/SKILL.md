@@ -35,9 +35,17 @@ import { createEffect, S } from "envio";
 const getTraces = createEffect(
   {
     name: "getTraces",
+    mode: "readWithSpeculativeInput",
+    crossChain: false,
     input: S.schema({ blockNumber: S.number }),
     output: S.unknown,
     cache: true,
+    rateLimit: false,
+    timeout: { seconds: 10 },
+    retry: {
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
   },
   async ({ input }) => {
     const res = await fetch(RPC_URL, {

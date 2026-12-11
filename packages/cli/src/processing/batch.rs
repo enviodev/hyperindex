@@ -8,16 +8,15 @@ use std::time::Instant;
 
 use anyhow::Result;
 
-use super::checkpoints::CheckpointCursor;
 use crate::chain_buffer::{ChainBuffer, HeldItems};
 use crate::js_number::u64_to_js;
 
 /// One checkpoint per block a chain's items cover, plus one per scanned
 /// block between them while the chain can roll back, so a reorg finds the
-/// hash of every block it could fork at.
+/// hash of every block it could fork at. In the order the blocks' handlers
+/// run: the write numbers them in this order.
 #[derive(Default, Debug, PartialEq)]
 pub(crate) struct Checkpoints {
-    pub(crate) ids: Vec<i64>,
     pub(crate) chain_ids: Vec<u64>,
     pub(crate) block_numbers: Vec<i64>,
     pub(crate) block_hashes: Vec<Option<String>>,
@@ -29,8 +28,7 @@ pub(crate) struct Checkpoints {
 }
 
 impl Checkpoints {
-    fn push(&mut self, id: i64, chain_id: u64, block_number: i64, hash: Option<String>) {
-        self.ids.push(id);
+    fn push(&mut self, chain_id: u64, block_number: i64, hash: Option<String>) {
         self.chain_ids.push(chain_id);
         self.block_numbers.push(block_number);
         self.block_hashes.push(hash);
@@ -40,15 +38,9 @@ impl Checkpoints {
 
     /// The block of the chain's first checkpoint carrying an item.
     pub(crate) fn first_item_block(&self, chain_id: u64) -> Option<i64> {
-        (0..self.ids.len())
+        (0..self.chain_ids.len())
             .find(|&index| self.chain_ids[index] == chain_id && self.items_count[index] > 0)
             .map(|index| self.block_numbers[index])
-    }
-
-    /// Where the batch leaves each chain it handed ids to. Ids ascend within
-    /// a chain, so the last one per chain is its highest.
-    pub(crate) fn frontier(&self) -> impl Iterator<Item = (u64, i64)> + '_ {
-        self.chain_ids.iter().copied().zip(self.ids.iter().copied())
     }
 }
 
@@ -63,14 +55,6 @@ pub(crate) struct ScannedHashes {
 }
 
 impl ScannedHashes {
-    pub(crate) fn empty() -> ScannedHashes {
-        ScannedHashes {
-            block_numbers: Vec::new(),
-            hashes: Vec::new(),
-            checkpoint_every_block: false,
-        }
-    }
-
     fn hash_of(&self, block_number: i64) -> Option<String> {
         self.block_numbers
             .binary_search(&block_number)
@@ -82,7 +66,6 @@ impl ScannedHashes {
     /// to_exclusive)`.
     fn add_checkpoints(
         &self,
-        cursor: &mut CheckpointCursor,
         checkpoints: &mut Checkpoints,
         chain_id: u64,
         from_exclusive: i64,
@@ -99,12 +82,7 @@ impl ScannedHashes {
             if block_number >= to_exclusive {
                 break;
             }
-            checkpoints.push(
-                cursor.next(chain_id),
-                chain_id,
-                block_number,
-                Some(self.hashes[index].clone()),
-            );
+            checkpoints.push(chain_id, block_number, Some(self.hashes[index].clone()));
         }
     }
 }
@@ -191,8 +169,30 @@ impl Batch {
     }
 }
 
+/// What a batch's chain order reads of a chain.
+pub(crate) struct ChainOrderInput<'a> {
+    pub(crate) buffer: &'a ChainBuffer,
+    /// The latest block whose items are all in the buffer.
+    pub(crate) buffer_block_number: i64,
+    /// How far the chain's next item sits along its range: lower goes first.
+    pub(crate) progress_percentage: f64,
+    /// The last block a batch has taken.
+    pub(crate) progress_block_number: i64,
+}
+
+impl ChainBeforeBatch {
+    fn order_input(&self) -> ChainOrderInput<'_> {
+        ChainOrderInput {
+            buffer: &self.buffer,
+            buffer_block_number: self.buffer_block_number,
+            progress_percentage: self.progress_percentage,
+            progress_block_number: self.progress_block_number,
+        }
+    }
+}
+
 /// Whether the chain's next `target_items` rows all sit in its ready range.
-fn has_full_batch(chain: &ChainBeforeBatch, target_items: u32) -> bool {
+fn has_full_batch(chain: &ChainOrderInput, target_items: u32) -> bool {
     chain
         .buffer
         .get_block_number_of_row_at(
@@ -204,7 +204,7 @@ fn has_full_batch(chain: &ChainBeforeBatch, target_items: u32) -> bool {
 
 /// Orders a batch's chains: those with a full batch ready first, then the
 /// furthest behind. Returns indexes into `chains`.
-pub(crate) fn sort_for_batch(chains: &[&ChainBeforeBatch], target_items: u32) -> Vec<usize> {
+pub(crate) fn sort_for_batch(chains: &[ChainOrderInput], target_items: u32) -> Vec<usize> {
     let keys: Vec<(bool, f64)> = chains
         .iter()
         .map(|chain| {
@@ -245,16 +245,20 @@ async fn build_items(chain: &mut ChainBeforeBatch, target_items: u32) -> Result<
         .await
 }
 
-/// Builds a batch from `chains`, by chain id. Within a chain, checkpoint ids
-/// ascend with block order, and a rollback keeps that by deleting the chain's
-/// ids above its target before any higher one is handed out.
+/// Builds a batch from `chains`, by chain id. Within a chain, checkpoints
+/// ascend with block order.
 pub(crate) async fn make(
     mut chains: Vec<ChainBeforeBatch>,
-    mut cursor: CheckpointCursor,
     target_items: u32,
     is_realtime: bool,
 ) -> Result<Batch> {
-    let order = sort_for_batch(&chains.iter().collect::<Vec<_>>(), target_items);
+    let order = sort_for_batch(
+        &chains
+            .iter()
+            .map(ChainBeforeBatch::order_input)
+            .collect::<Vec<_>>(),
+        target_items,
+    );
     let mut total_batch_size: u32 = 0;
     let mut checkpoints = Checkpoints::default();
     let mut built_chains = Vec::new();
@@ -307,17 +311,16 @@ pub(crate) async fn make(
                 }
                 if block_number != previous_block {
                     chain.scanned_hashes.add_checkpoints(
-                        &mut cursor,
                         &mut checkpoints,
                         chain_id,
                         previous_block,
                         block_number,
                     );
                     let hash = chain.scanned_hashes.hash_of(block_number);
-                    checkpoints.push(cursor.next(chain_id), chain_id, block_number, hash);
+                    checkpoints.push(chain_id, block_number, hash);
                     previous_block = block_number;
                 }
-                let last = checkpoints.ids.len() - 1;
+                let last = checkpoints.chain_ids.len() - 1;
                 checkpoints.items_count[last] += 1;
                 if is_new_event {
                     checkpoints.events_processed[last] += 1;
@@ -336,7 +339,6 @@ pub(crate) async fn make(
         }
 
         chain.scanned_hashes.add_checkpoints(
-            &mut cursor,
             &mut checkpoints,
             chain_id,
             previous_block,

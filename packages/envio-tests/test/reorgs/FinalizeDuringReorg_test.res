@@ -69,6 +69,7 @@ describe("Finalizing the backfill", () => {
       writeBatch: async (
         ~batch,
         ~rollback,
+        ~checkpoints,
         ~config,
         ~updatedEffectsCache,
         ~updatedEntities,
@@ -83,6 +84,7 @@ describe("Finalizing the backfill", () => {
         await storage.writeBatch(
           ~batch,
           ~rollback,
+          ~checkpoints,
           ~config,
           ~updatedEntities,
           ~registeredAddresses,

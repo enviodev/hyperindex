@@ -63,7 +63,7 @@ type ChainId = u64;
 /// literal "latest". Config parsing never touches the network, so `Latest`
 /// stays unresolved here — it's resolved once at runtime, right before the
 /// indexer's first-ever persisted state is written, and never re-resolved
-/// on a normal resume (see packages/envio/src/sources/StartBlockResolver.res).
+/// on a normal resume.
 /// Note: this repo's `-r`/`--restart` CLI flag wipes the DB and re-deploys
 /// from scratch, so it re-resolves "latest" too — "resume" here means the
 /// opposite: recovering from a crash or process restart without `-r`.
@@ -78,6 +78,16 @@ pub(crate) enum StartBlock {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum StartBlockTag {
     Latest,
+}
+
+impl StartBlock {
+    /// The configured block number; none for "latest", resolved at runtime.
+    pub(crate) fn number(self) -> Option<u64> {
+        match self {
+            StartBlock::Number(block) => Some(block),
+            StartBlock::Tag(_) => None,
+        }
+    }
 }
 
 impl Default for StartBlock {
@@ -1050,12 +1060,6 @@ pub(crate) mod fuel {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[schemars(description = "Optional HyperFuel Config for additional fine-tuning")]
         pub hyperfuel_config: Option<HyperfuelConfig>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[schemars(
-            description = "The number of blocks from the head that the indexer should account for \
-                           in case of reorgs."
-        )]
-        pub max_reorg_depth: Option<u32>,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[schemars(
             description = "The number of blocks behind the chain head that the indexer should \
@@ -2236,7 +2240,6 @@ address: ["0x2E645469f354BB4F5c8a05B3b30A929361cf77eC"]
                 start_block: StartBlock::Number(0),
                 end_block: None,
                 hyperfuel_config: None,
-                max_reorg_depth: None,
                 block_lag: None,
                 block_throttle: None,
                 contracts: Some(vec![ChainContract {
@@ -2438,6 +2441,17 @@ programs:
 
             assert_eq!(parse("12345"), StartBlock::Number(12345));
             assert_eq!(parse("latest"), StartBlock::Tag(StartBlockTag::Latest));
+        }
+
+        #[test]
+        fn fuel_rejects_max_reorg_depth() {
+            let yaml = "name: x\necosystem: fuel\nchains:\n  - id: 0\n    start_block: 0\n    \
+                        max_reorg_depth: 10\n";
+            let result: Result<fuel::HumanConfig, _> = serde_yaml::from_str(yaml);
+            assert!(
+                result.is_err(),
+                "a Fuel chain never tracks reorgs, so config.yaml can't set a depth"
+            );
         }
 
         #[test]

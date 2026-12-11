@@ -94,7 +94,7 @@ type rec t = {
   delay: int => promise<unit>,
   waitUntilReady: unit => promise<unit>,
   query: 'entity. string => promise<array<'entity>>,
-  queryHistory: 'entity. string => promise<array<Change.t<'entity>>>,
+  queryHistory: 'entity. string => promise<array<HistoryRow.t<'entity>>>,
   // `envio_addresses` isn't an entity, so it has a read path of its own. The
   // stored key is rendered back here, the only place a test needs a string.
   queryAddresses: unit => promise<array<addressRow>>,
@@ -139,6 +139,10 @@ type rec t = {
   // `~holdRealtime`.
   releaseRealtime: unit => unit,
 }
+
+// How long `advanceTime` waits on a database call before counting it as held
+// by the test, as a row lock a test keeps open holds it.
+let databaseCallLimitMillis = 2_000.
 
 // Storage the indexer awaits outside a processing pass or a write, as
 // catching up does on its way to realtime, is still the indexer at work. A
@@ -240,7 +244,7 @@ let run = async (
   // One capture for the whole run, `restart` and siblings included, so a test
   // reads the resumed indexer's lines after the ones that led to them.
   ~logger=Logger.makeInMemory(),
-  ~sourceTiming: option<SourceManager.timing>=?,
+  ~sourceTiming: option<Runtime.timing>=?,
   // Runs the source layer's timers on this clock instead of real time.
   ~clock: option<VirtualClock.t>=?,
   ~startBlockRetry=?,
@@ -332,6 +336,8 @@ let run = async (
     // Startup runs on the real clock, a restart's included.
     Clock.refuseReal := false
     let storageCallsInFlight = ref(0)
+    // The calls that reached the database, past whatever `mapStorage` holds.
+    let databaseCallsInFlight = ref(0)
     let config = switch chains {
     | Some(chainIds) => baseConfig->Config.isolate(~chainIds)
     | None => baseConfig
@@ -350,31 +356,34 @@ let run = async (
     }
     let sql = TestPgSchema.client(~logger)
     clients->Array.push(sql)->ignore
-    let client = Storage.clientFromEnv(~config, ~logger, ~pgSchema, ~port=?postgresPort)
-    let storage =
-      mapStorage(
-        Storage.make(~client, ~cacheDir, ~ecosystem=config.ecosystem.name),
-      )->countStorageCalls(~inFlight=storageCallsInFlight)
-    storages->Array.push(storage)
-    Main.setGlobalInitialState(None)
+    Main.setGlobalIndexer(None)
 
     let onError = switch onError {
     | Some(onError) => onError
     | None => failWith
     }
 
-    let initialState = await storage->Persistence.initForRun(
-      ~logger,
+    let client = await Indexer.make(
+      ~storage=Storage.optionsFromEnv(~config, ~pgSchema, ~port=?postgresPort),
       ~config,
+      ~purpose=Index,
       ~reset,
       ~isDevelopmentMode=true,
-      ~startBlockRetry?,
+      ~logger,
+      ~cacheDir,
+      ~headRetry=?startBlockRetry,
       ~sourceTiming=?startupTiming,
     )
+    let storage =
+      Storage.make(~client, ~cacheDir)
+      ->countStorageCalls(~inFlight=databaseCallsInFlight)
+      ->mapStorage
+      ->countStorageCalls(~inFlight=storageCallsInFlight)
+    storages->Array.push(storage)
     // `Main.start` does this before handler modules load, so the exported
     // indexer can expose persisted state. Without it every `indexer.chains[N]`
     // getter silently falls back to static config.
-    Main.setGlobalInitialState(Some(initialState))
+    Main.setGlobalIndexer(Some(client))
 
     // Same order as `Main.start`: storage is initialized - which is where a
     // `start_block: latest` chain reads its head - before handler modules load,
@@ -397,18 +406,20 @@ let run = async (
         () =>
           Promise.resolve()
           ->Promise.thenResolve(() =>
-            stateRef.contents->Option.forEach(IndexerState.releaseRealtime)
+            stateRef.contents->Option.forEach(state =>
+              state->HostState.runtime->Runtime.releaseRealtime
+            )
           )
           ->ignore,
       )
     } else {
       None
     }
-    let state = IndexerState.makeFromDbState(
-      ~initialState,
+    let state = HostState.makeFromDbState(
       ~config,
       ~logger,
       ~storage,
+      ~indexer=client,
       ~registrationsByChainId,
       ~sourceTiming?,
       ~targetBufferSize?,
@@ -422,7 +433,7 @@ let run = async (
     )
     stateRef := Some(state)
     Clock.refuseReal := clock->Option.isSome
-    state->IndexerLoop.start
+    state->RuntimeHost.start
 
     // Persist before stopping, else a resumed indexer loses uncommitted state,
     // then let any in-flight batch or write settle so nothing from this run
@@ -437,12 +448,12 @@ let run = async (
         let promise = (
           async () => {
             await state->Writing.flush
-            state->IndexerState.stop
+            state->HostState.stop
             // Tests deliberately leave handlers that never resolve, which pins
             // `isRunningHandlers` for good, so that wait is short and giving up
             // on it is expected.
             let processingDeadline = Date.now() +. 2000.
-            while state->IndexerState.isRunningHandlers && Date.now() < processingDeadline {
+            while state->HostState.isRunningHandlers && Date.now() < processingDeadline {
               await Utils.delay(1)
             }
             // A write is different: `run` drops the schema straight after, and
@@ -450,7 +461,7 @@ let run = async (
             // test blocks one indefinitely, so this bound is a backstop rather
             // than something any run is expected to hit.
             let writeDeadline = Date.now() +. 30_000.
-            while state->IndexerState.writeFiber->Option.isSome && Date.now() < writeDeadline {
+            while state->HostState.writeFiber->Option.isSome && Date.now() < writeDeadline {
               await Utils.delay(1)
             }
           }
@@ -574,9 +585,9 @@ let run = async (
         let changes = items->S.parseOrThrow(
           S.array(
             S.union([
-              S.object((s): Change.t<Internal.entity> => {
+              S.object((s): HistoryRow.t<Internal.entity> => {
                 s.tag(EntityHistory.changeFieldName, EntityHistory.RowAction.SET)
-                Change.Set({
+                Set({
                   checkpointId: s.field(
                     EntityHistory.checkpointIdFieldName,
                     EntityHistory.unsafeCheckpointIdSchema,
@@ -585,7 +596,7 @@ let run = async (
                   entity: s.flatten(entityConfig->storedRowSchema),
                 })
               }),
-              S.object((s): Change.t<Internal.entity> => {
+              S.object((s): HistoryRow.t<Internal.entity> => {
                 s.tag(EntityHistory.changeFieldName, EntityHistory.RowAction.DELETE)
                 Delete({
                   entityId: s.field("id", entityConfig.table->Table.getIdSchema),
@@ -605,13 +616,16 @@ let run = async (
         ))
         ->Array.toSorted(((a, aChain), (b, bChain)) => {
           switch String.compare(
-            entityIdToKey(a->Change.getEntityId),
-            entityIdToKey(b->Change.getEntityId),
+            entityIdToKey(a->HistoryRow.getEntityId),
+            entityIdToKey(b->HistoryRow.getEntityId),
           ) {
           | 0. =>
             // Compared as bigints: checkpoint ids are unbounded, and past 2^53
             // a float comparison would call distinct ids equal.
-            let (aCheckpoint, bCheckpoint) = (a->Change.getCheckpointId, b->Change.getCheckpointId)
+            let (aCheckpoint, bCheckpoint) = (
+              a->HistoryRow.getCheckpointId,
+              b->HistoryRow.getCheckpointId,
+            )
             if aCheckpoint < bCheckpoint {
               -1.
             } else if aCheckpoint > bCheckpoint {
@@ -632,22 +646,21 @@ let run = async (
 
     // Nothing in the indexer's hands: no pass, no write, no storage call. Each
     // wait below adds what else it needs settled.
-    let activity = () => state->IndexerState.activity
-    let isProcessing = () => activity().isProcessing || state->IndexerState.isRunningHandlers
+    let activity = () => state->HostState.runtime->Runtime.activity
+    let isProcessing = () => activity().isProcessing || state->HostState.isRunningHandlers
     let isQuiet = () =>
       !isProcessing() &&
       !activity().isRegisteringContracts &&
-      state->IndexerState.writeFiber->Option.isNone &&
+      state->HostState.writeFiber->Option.isNone &&
       storageCallsInFlight.contents === 0
 
-    // Not the committed frontier catching up with the processed one: a
-    // rollback moves the processed frontier with a diff that is written only
-    // beside the next batch, so after a rollback the two stay apart until the
-    // source answers, and an indexer waiting on the source is idle.
-    let hasUnwrittenBatches = () => state->IndexerState.processedBatches->Utils.Array.notEmpty
+    // Not whether storage holds everything processed: a rollback's diff is
+    // written only beside the next batch, so after a rollback it waits until
+    // the source answers, and an indexer waiting on the source is idle.
+    let hasUnwrittenBatches = () => state->HostState.processedBatches->Utils.Array.notEmpty
 
     let isWaitingOnStorage = () =>
-      state->IndexerState.writeFiber->Option.isSome || storageCallsInFlight.contents > 0
+      state->HostState.writeFiber->Option.isSome || storageCallsInFlight.contents > 0
 
     let waitUntilIdle = async () => {
       await state->Writing.flush
@@ -672,7 +685,7 @@ let run = async (
           [
             (isProcessing(), "processing a batch"),
             (activity().isRegisteringContracts, "registering contracts"),
-            (state->IndexerState.writeFiber->Option.isSome, "writing"),
+            (state->HostState.writeFiber->Option.isSome, "writing"),
             (storageCallsInFlight.contents > 0, "waiting on a storage call"),
             (activity().shouldFinalizeIndexes, "due to finalize indexes"),
             (hasUnwrittenBatches(), "holding processed batches not yet written"),
@@ -706,7 +719,7 @@ let run = async (
               before < activity().processedBatchesCount &&
               !activity().shouldFinalizeIndexes &&
               !hasUnwrittenBatches() &&
-              state->IndexerState.writeFiber->Option.isNone
+              state->HostState.writeFiber->Option.isNone
             ) {
               ()
             } else if isIdle && idleChecks.contents >= 5 {
@@ -728,10 +741,11 @@ let run = async (
       waitUntilIdle,
       isRegisteringContracts: () => activity().isRegisteringContracts,
       isIndexedAt: (~chainId, address, ~contractName, ~blockNumber) =>
-        (
-          state->IndexerState.getChainState(~chainId=chainId->ChainId.fromInt)
-        ).addressStore->AddressStore.isIndexedAt(address, contractName, blockNumber),
-      isResolvingReorg: () => state->IndexerState.isResolvingReorg,
+        state
+        ->HostState.runtime
+        ->Runtime.addressStore(chainId->ChainId.fromInt)
+        ->AddressStore.isIndexedAt(address, contractName, blockNumber),
+      isResolvingReorg: () => state->HostState.runtime->Runtime.isResolvingReorg,
       isWaitingOnStorage,
       advanceTime: millis =>
         switch clock {
@@ -755,11 +769,23 @@ let run = async (
             // on the database, so it gets the short spell.
             let quietLimit = () =>
               isProcessing() ||
-              state->IndexerState.writeFiber->Option.isSome &&
-                state->IndexerState.waitingOnDatabase === 0 ||
+              state->HostState.writeFiber->Option.isSome &&
+                state->HostState.waitingOnDatabase === 0 ||
               storageCallsInFlight.contents > 0
                 ? 500
                 : 50
+            // A database call is waited out on the real clock, however few
+            // turns its round trips take: a slow server answers in its own
+            // time. One a test keeps blocked on a lock counts as held after
+            // `databaseCallLimitMillis`.
+            let databaseIdleAt = ref(Date.now())
+            let isWaitingOnDatabaseCall = () =>
+              if databaseCallsInFlight.contents > 0 {
+                Date.now() -. databaseIdleAt.contents < databaseCallLimitMillis
+              } else {
+                databaseIdleAt := Date.now()
+                false
+              }
             // Each observation follows a yield, so the one that ends the wait
             // is read after the last yield: a batch started or Rust work woken
             // during it keeps the wait going, and the next timer never fires
@@ -791,7 +817,12 @@ let run = async (
               let activity = clock->VirtualClock.activity
               still := (activity === events.contents && !busy ? still.contents + 1 : 0)
               events := activity
-              settling := busy || (idle.contents < 5 && still.contents < quietLimit())
+              // Read on busy turns too, so a call's wait starts when it does.
+              let waitingOnDatabaseCall = isWaitingOnDatabaseCall()
+              settling :=
+                busy ||
+                waitingOnDatabaseCall ||
+                (idle.contents < 5 && still.contents < quietLimit())
             }
           }
           clock->VirtualClock.advance(millis, ~settle)
@@ -808,9 +839,9 @@ let run = async (
             "indexer.delay waits on virtual time, and this run opted out of it.",
           )
         },
-      releaseRealtime: () => state->IndexerState.releaseRealtime,
+      releaseRealtime: () => state->HostState.runtime->Runtime.releaseRealtime,
       waitUntilReady: async () => {
-        let isReady = () => state->IndexerState.isRealtime
+        let isReady = () => state->HostState.runtime->Runtime.isRealtime
         let attempts = ref(0)
         while !isReady() && attempts.contents < 5000 {
           attempts := attempts.contents + 1
@@ -825,7 +856,7 @@ let run = async (
           // Wait for the in-progress rollback to be fully applied. RollbackReady
           // itself is transient (the reprocessing batch consumes it), so observe
           // the rollback flag clearing instead.
-          while state->IndexerState.isResolvingReorg {
+          while state->HostState.runtime->Runtime.isResolvingReorg {
             await Utils.delay(1)
           }
           // Skip an extra microtask for indexer to fire actions
@@ -858,7 +889,9 @@ let run = async (
       },
       queryHistory: (type entity, name) =>
         queryEntityHistory(config->entityConfigByName(name))->(
-          Utils.magic: promise<array<Change.t<Internal.entity>>> => promise<array<Change.t<entity>>>
+          Utils.magic: promise<array<HistoryRow.t<Internal.entity>>> => promise<
+            array<HistoryRow.t<entity>>,
+          >
         ),
       queryCheckpoints: () =>
         sql
@@ -893,10 +926,10 @@ let run = async (
         ->Sql.queryForTests(loadAllQuery(~pgSchema, ~tableName))
         ->(Utils.magic: promise<array<unknown>> => promise<array<{"id": string, "output": JSON.t}>>)
       },
-      snapshot: () => state->IndexerState.toMetrics,
+      snapshot: () => state->HostState.toMetrics,
       metric: async name => {
         // Parse the metric's samples back out of the rendered /metrics text.
-        Metrics.collect(~metrics=Some(state->IndexerState.toMetrics))
+        Metrics.collect(~metrics=Some(state->HostState.toMetrics))
         ->String.split("\n")
         ->Array.filterMap(line =>
           if line->String.startsWith(name ++ "{") || line->String.startsWith(name ++ " ") {

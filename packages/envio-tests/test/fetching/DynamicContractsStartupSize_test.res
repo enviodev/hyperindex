@@ -55,18 +55,16 @@ describe("Dynamic contracts startup size", () => {
   ON CONFLICT DO NOTHING;`,
               )
 
-              let storage = Storage.make(~client=TestPgSchema.client(~pgSchema), ~ecosystem=Evm)
-              let resumed = await storage.resumeInitialState(
-                ~chainIds=[chainId],
-                ~contractMapping=ContractMapping.empty,
-              )
-              await storage.close()
-              let chainState = resumed.chains->Array.getUnsafe(0)
+              let resumed = await indexer.restart()
+              let addresses =
+                (await resumed.metric("envio_indexing_addresses"))->Array.map(
+                  ({value}) => value->Float.parseFloat,
+                )
 
               t.expect(
-                chainState.addressRows.contractIds->Array.length,
+                addresses,
                 ~message=`Every stored address should load, however many a chain has`,
-              ).toBeGreaterThanOrEqual(rowCount)
+              ).toEqual([(rowCount + 1)->Int.toFloat])
             },
           ),
       )

@@ -378,11 +378,11 @@ let releaseIfAtHead = group =>
   }
 
 // The run's chains as a worker reports them before it has fetched anything:
-// where `ChainState.makeFromDbState` resumes them. A display draws these for a
+// where `HostState.makeFromDbState` resumes them. A display draws these for a
 // worker it hasn't heard from yet, and its first sight of a chain is what it
 // measures the sync pace from, so a resumed chain drawn from its start block
 // would pass the earlier runs' progress off as this one's.
-let resumedChains = (config: Config.t, ~resumed: array<Persistence.chainProgress>): array<
+let resumedChains = (config: Config.t, ~resumed: array<Runtime.chainProgress>): array<
   Metrics.chainMetrics,
 > =>
   config.chainMap
@@ -397,7 +397,7 @@ let resumedChains = (config: Config.t, ~resumed: array<Persistence.chainProgress
     }
     let sourceBlockNumber = row->Option.mapOr(0, row => row.sourceBlockNumber)
     let timestampCaughtUpToHeadOrEndblock =
-      row->Option.flatMap(row => row.timestampCaughtUpToHeadOrEndblock)
+      row->Option.flatMap(row => row.readyAt)->Option.map(Date.fromTime)
     let metrics: Metrics.chainMetrics = {
       chainId: chain.id,
       poweredByHyperSync: switch chain.sourceConfig {
@@ -411,7 +411,6 @@ let resumedChains = (config: Config.t, ~resumed: array<Persistence.chainProgress
       numEventsProcessed: row->Option.mapOr(0., row => row.numEventsProcessed),
       latestFetchedBlockNumber: Pervasives.max(progressBlockNumber, 0),
       knownHeight: sourceBlockNumber,
-      numBatchesFetched: 0,
       startBlock,
       endBlock,
       numAddresses: 0,
@@ -476,14 +475,20 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
   // chains and leave the chains it skipped with nothing to resume. The
   // supervisor closes its connections before forking, so its workers get the
   // whole budget.
-  let storage = Storage.makeStorageFromEnv(~config, ~logger)
   // Checked here once, so the workers don't each check the same handlers.
   let autoLoadFiles = await HandlerLoader.getAutoLoadFiles(~config)
-  let (resumed, ()) = await Promise.all2((
-    storage->Persistence.initForSupervisor(~logger, ~config, ~reset),
+  let (indexer, ()) = await Promise.all2((
+    Indexer.make(
+      ~storage=Storage.optionsFromEnv(~config),
+      ~config,
+      ~purpose=Supervise,
+      ~reset,
+      ~isDevelopmentMode=config.isDev,
+      ~logger,
+    ),
     HandlerLoader.typeCheck(~config, ~logger, ~autoLoadFiles),
   ))
-  await storage.close()
+  await indexer->StorageClient.close
 
   let startTime = Date.make()
   let startTimeRef = Performance.now()
@@ -505,8 +510,7 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
   let shouldUseTui = Tui.shouldUse(~config)
   // A run that resumed with every chain already caught up owes nobody a wait:
   // its workers start realtime and there is no barrier to open.
-  let holdRealtime =
-    resumed->Array.some(chain => chain.timestampCaughtUpToHeadOrEndblock->Option.isNone)
+  let holdRealtime = !(indexer->Runtime.isRealtime)
   let group = {running: [], stopping: false, holdingRealtime: holdRealtime}
   group.running =
     workers->Array.mapWithIndex((worker, workerIndex) =>
@@ -558,7 +562,7 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
   )
 
   if shouldUseTui {
-    let resumedChains = resumedChains(config, ~resumed)
+    let resumedChains = resumedChains(config, ~resumed=indexer->Indexer.chains)
     Tui.start(~config, ~logger, ~getMetrics=() =>
       group.running->displayedSnapshots(~resumedChains, ~empty=[]->merge)->merge
     )

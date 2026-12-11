@@ -4,6 +4,7 @@ import { unsupportedNodeMessage } from "./NodeVersion.mjs";
 
 const TS_URL = /\.[cm]?tsx?$/;
 const JSON_URL = /\.json($|\?)/;
+const BIG_DECIMAL_URL = new URL("./bigdecimal/BigDecimal.js", import.meta.url).href;
 const NOT_FOUND_CODES = new Set([
   "ERR_MODULE_NOT_FOUND",
   "ERR_PACKAGE_PATH_NOT_EXPORTED",
@@ -76,6 +77,11 @@ export const register = (addon) => {
       // exports. It resolves as it would without the hooks.
       if (specifier.startsWith("node:") || context.conditions?.includes("require")) {
         return nextResolve(specifier, context);
+      }
+      // The project's own `bignumber.js` is envio's BigDecimal, so values from
+      // both imports are one class. A dependency keeps the package it installed.
+      if (specifier === "bignumber.js" && !context.parentURL?.includes("/node_modules/")) {
+        return { url: BIG_DECIMAL_URL, format: "module", shortCircuit: true };
       }
       const [path, query] = specifier.split("?");
       let resolved = firstResolved(

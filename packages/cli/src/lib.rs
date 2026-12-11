@@ -12,6 +12,9 @@ mod ecosystems;
 mod entity_filter;
 mod env;
 mod fetching;
+// The addon registers its class; a test build sees it as dead.
+#[cfg_attr(test, allow(dead_code))]
+mod indexer;
 mod js_thread;
 pub(crate) use cli_args::clap_definitions;
 pub(crate) use cli_args::init_config;

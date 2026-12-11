@@ -42,5 +42,5 @@ let forScope = (t: t, ~scope: Internal.chainScope): bool =>
 
 // Whether a run has stale history to prune at all: history it keeps but doesn't
 // keep forever.
-let mayPrune = (config: Config.t, ~shouldSaveHistory: dict<bool>) =>
-  !config.shouldSaveFullHistory && shouldSaveHistory->anyChainSaves
+let mayPrune = (config: Config.t, ~anyChainSavesHistory) =>
+  !config.shouldSaveFullHistory && anyChainSavesHistory
