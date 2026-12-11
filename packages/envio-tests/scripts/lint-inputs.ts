@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findMissingDocPaths } from "./rules/docReferences.ts";
+import { findEmDashes } from "./rules/emDashes.ts";
 import { findEnvironmentReads } from "./rules/environmentReads.ts";
 import { findFakedTimers } from "./rules/fakeTimers.ts";
 import { findUnnamedHeightWaits } from "./rules/heightCalls.ts";
@@ -19,7 +20,6 @@ import { findUnsetDurations } from "./rules/reportedDurations.ts";
 import type { file, violation } from "./rules/shared.ts";
 import { findRealClockInSources } from "./rules/sourceClock.ts";
 import { findLoggingInTests } from "./rules/testLogging.ts";
-import { findEmDashesInUserText } from "./rules/userTextDashes.ts";
 import { findRealTimeOnVirtualTime } from "./rules/virtualTime.ts";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
@@ -65,8 +65,8 @@ const groups: { heading: string; rules: ((files: file[]) => violation[])[] }[] =
     rules: [findMissingDocPaths, findListedPathsThatMoved],
   },
   {
-    heading: "Text a user reads:",
-    rules: [findEmDashesInUserText],
+    heading: "These lines hold an em dash:",
+    rules: [findEmDashes],
   },
 ];
 
@@ -102,6 +102,7 @@ for (const { heading, rules } of groups) {
   }
 }
 
+// Not `process.exit`: it drops the report still queued for a piped stderr.
 if (failed) {
-  process.exit(1);
+  process.exitCode = 1;
 }
