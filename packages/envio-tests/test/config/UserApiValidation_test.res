@@ -1143,7 +1143,7 @@ chains:
 describe("config YAML success cases", () => {
   it("allows distinct events on one contract and the same event across contracts", t => {
     // Distinct signatures on one contract are fine, and the same event on two
-    // different contracts is allowed — routing scopes matches by contract.
+    // different contracts is allowed: routing scopes matches by contract.
     let {config} = InternalTestIndexer.fromUserApi(
       ~configYaml=`
 name: distinct-and-cross-contract-events
@@ -2075,7 +2075,7 @@ type User { id: ID! }
     ),
     (
       // The test indexer buckets a batch's changes in a dict keyed by entity
-      // name, and a plain object answers `constructor` from its prototype — so
+      // name, and a plain object answers `constructor` from its prototype, so
       // the bucket comes back as `Object` and the write throws on a missing
       // `sets` array.
       "rejects an entity named like an Object prototype key",

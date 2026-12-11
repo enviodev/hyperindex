@@ -43,7 +43,7 @@ type rollback = {
 
 // One flush group: the changes an entity accumulated within a single chain
 // scope. A per-chain entity contributes one group per chain, and the scope is
-// what stamps the chain id onto the rows — it's never re-derived downstream.
+// what stamps the chain id onto the rows. It's never re-derived downstream.
 type updatedEntity = {
   entityConfig: Internal.entityConfig,
   scope: Internal.chainScope,

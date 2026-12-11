@@ -352,7 +352,7 @@ impl EvmRpcClient {
         // `queryTimeoutMillis` is documented as how long to wait before
         // cancelling an RPC request, so it bounds each one. Bounding the page
         // instead would cancel reads the provider was answering fine, over a
-        // total the caller's only lever — the block range — does not decide.
+        // total the caller's only lever (the block range) does not decide.
         let request_timeout_millis =
             u64::from(positive(cfg.query_timeout_millis, "queryTimeoutMillis")?);
         let max_addresses_per_request =
@@ -398,6 +398,10 @@ impl EvmRpcClient {
             .collect();
         // Registrations are fixed once the client is built, so what a response
         // is read for is too.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a union of masks, the same in any order"
+        )]
         let chain_fields =
             registration_fields
                 .values()
@@ -467,8 +471,8 @@ impl EvmRpcClient {
     /// fills the page's blocks and transactions for the fields the matched
     /// items selected. On success, grows the partition's interval when the full
     /// suggested range was applied. Everything a caller is expected to handle
-    /// — a narrower range to retry, a backoff, a selection the provider cannot
-    /// serve — comes back as a value; the page returned alongside a non-"ok"
+    /// (a narrower range to retry, a backoff, a selection the provider cannot
+    /// serve) comes back as a value; the page returned alongside a non-"ok"
     /// result is empty.
     pub(crate) async fn get_next_page(
         &self,
@@ -660,8 +664,8 @@ impl EvmRpcClient {
                 ),
                 None,
             ),
-            // A block or transaction read failed. The range is fine — the logs
-            // came back — so the interval is left alone and the page waits out
+            // A block or transaction read failed. The range is fine (the logs
+            // came back), so the interval is left alone and the page waits out
             // the configured backoff, like a provider erroring on any request.
             Err(PageError::Enrich(EnrichError::Rpc(err))) => (
                 NextPageResult::backoff(
@@ -815,7 +819,8 @@ impl EvmRpcClient {
     fn rate_limit_backoff_millis(&self, retry_after_millis: Option<u64>) -> i64 {
         // ReScript reads this as a 32-bit int; the source manager caps the wait
         // far below that anyway.
-        let millis = retry_after_millis.unwrap_or(u64::from(self.sync_config.backoff_millis));
+        let millis =
+            retry_after_millis.unwrap_or_else(|| u64::from(self.sync_config.backoff_millis));
         i64::from(i32::try_from(millis).unwrap_or(i32::MAX))
     }
 
@@ -839,14 +844,14 @@ impl EvmRpcClient {
             interval::shrink(executed_interval, self.sync_config.backoff_multiplicative);
 
         match provider_message.and_then(suggested_block_interval_from_message) {
-            // "limited to N blocks" — a structural cap on the whole source; only tighten.
+            // "limited to N blocks": a structural cap on the whole source; only tighten.
             Some((suggested, true)) => {
                 let capped = self
                     .intervals
                     .tighten_source_max(self.sync_config.interval_ceiling, suggested);
                 NextPageResult::suggested_to_block(from_block + capped - 1, to_block, request_stats)
             }
-            // A one-off suggested range ("retry with the range X-Y") — apply to this partition.
+            // A one-off suggested range ("retry with the range X-Y"): apply to this partition.
             Some((suggested, false)) => {
                 self.intervals.set_partition(partition_id, suggested);
                 NextPageResult::suggested_to_block(
@@ -946,6 +951,10 @@ impl EvmRpcClient {
         if checked_blocks.is_empty() {
             return Ok(());
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "collected into a map keyed by block, the same in any order"
+        )]
         let checked_headers: HashMap<u64, head_checks::CheckedHeader> = headers
             .iter()
             .map(|(&block, header)| (block, head_checks::CheckedHeader::read(header)))

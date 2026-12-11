@@ -39,8 +39,8 @@ const PG_MAX_IDENTIFIER_LENGTH: usize = 63;
 const MAX_PREFIX_LENGTH: usize = PG_MAX_IDENTIFIER_LENGTH - HASH_LENGTH - 1;
 
 /// Hashes the UTF-16 code units of `input`: deployed index names were built
-/// that way. Every key is ASCII in practice — table and column names come from
-/// GraphQL — but the encoding is part of the identity either way.
+/// that way. Every key is ASCII in practice (table and column names come from
+/// GraphQL), but the encoding is part of the identity either way.
 fn fnv1a(input: &str, seed: i32) -> i32 {
     let mut hash = seed;
     for unit in input.encode_utf16() {
@@ -158,7 +158,7 @@ impl IndexDefinition {
     /// Postgres truncates identifiers past 63 bytes on its own, and two long
     /// field names would then collapse onto one name. Truncating only the
     /// readable half and keeping the hash whole makes every generated name
-    /// distinct by construction. Prefixes are ASCII — GraphQL names are — so
+    /// distinct by construction. Prefixes are ASCII (GraphQL names are), so
     /// characters and Postgres' byte limit line up.
     pub(crate) fn name(&self) -> String {
         let prefix = self.readable_prefix();
@@ -186,7 +186,7 @@ impl IndexDefinition {
     /// queries keep being served while it runs. The indexer is the only writer,
     /// and every caller is happy to wait on it.
     ///
-    /// No `IF NOT EXISTS` either — a skipped create is indistinguishable from a
+    /// No `IF NOT EXISTS` either: a skipped create is indistinguishable from a
     /// successful one, and the whole point of the generated name is that nothing
     /// else can hold it.
     pub(crate) fn create_query(&self, pg_schema: &str) -> String {
@@ -349,7 +349,7 @@ mod tests {
                 covering.describe(),
                 covering.create_query("test_schema"),
                 plain.name(),
-                including(plain.clone(), &["balance"]).name(),
+                including(plain, &["balance"]).name(),
             ),
             (
                 "Token|btree|owner,created_at DESC|include:balance,tokenId".to_string(),

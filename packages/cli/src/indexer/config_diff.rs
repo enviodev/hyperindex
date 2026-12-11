@@ -2,6 +2,7 @@
 //! storage holds, and what the operator can do about it.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use serde_json::Value;
 
@@ -144,10 +145,10 @@ fn pick_one_of(ways: &[Way]) -> String {
                 }
                 Way::Steps(title, lines) => format!(
                     "{number}{title}:{}",
-                    lines
-                        .iter()
-                        .map(|line| format!("\n       {line}"))
-                        .collect::<String>()
+                    lines.iter().fold(String::new(), |mut text, line| {
+                        let _ = write!(text, "\n       {line}");
+                        text
+                    })
                 ),
             }
         })

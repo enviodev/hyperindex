@@ -35,7 +35,7 @@ pub(super) fn width() -> usize {
     BITMAP[0].len() / 2
 }
 
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "the position is clamped to [0, 1], so the index fits GRADIENT and each mix lies \

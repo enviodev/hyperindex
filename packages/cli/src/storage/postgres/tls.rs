@@ -18,8 +18,8 @@ use tokio_rustls::TlsConnector;
 
 /// TLS for the pool, on rustls.
 ///
-/// A verifying connection trusts what Node does — the Mozilla roots and
-/// `NODE_EXTRA_CA_CERTS` — and the operating system's store besides, so a CA an
+/// A verifying connection trusts what Node does (the Mozilla roots and
+/// `NODE_EXTRA_CA_CERTS`) and the operating system's store besides, so a CA an
 /// operator installed the usual way is trusted too. Nothing here depends on
 /// where a C library was told to look at build time.
 #[derive(Clone)]
@@ -216,7 +216,7 @@ mod tests {
     const SSL_REQUEST: i32 = 80877103;
 
     /// A server that answers a connection's TLS request and then refuses its
-    /// startup with a message saying whether the connection was encrypted —
+    /// startup with a message saying whether the connection was encrypted:
     /// enough of Postgres to see what each SSL mode does on a handshake.
     struct FakeServer {
         port: u16,

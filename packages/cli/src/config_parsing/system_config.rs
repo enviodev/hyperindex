@@ -29,7 +29,7 @@ use crate::{
     },
     project_paths::{path_utils, ParsedProjectPaths},
     type_schema::TypeIdent,
-    utils::unique_hashmap,
+    utils::unique_map,
 };
 use alloy_json_abi::{Event as AlloyEvent, JsonAbi};
 use anyhow::{anyhow, Context, Result};
@@ -55,7 +55,7 @@ type ContractNameKey = String;
 type NetworkIdKey = u64;
 // Keeps config.yaml order: the run splits chains across workers in that order.
 type ChainMap = IndexMap<NetworkIdKey, Chain>;
-type ContractMap = HashMap<ContractNameKey, Contract>;
+type ContractMap = BTreeMap<ContractNameKey, Contract>;
 
 // Chains are inserted in the order config.yaml lists them, so map positions are
 // the YAML item positions.
@@ -100,7 +100,7 @@ trait ConfigSource {
     /// chain-id column to resolve against depends on it.
     fn load_schema(
         &self,
-        configured_path: &Option<String>,
+        configured_path: Option<&str>,
         default_scope: DefaultChainScope,
         bytes_type: BytesType,
     ) -> Result<Schema>;
@@ -150,7 +150,7 @@ impl ConfigSource for FilesystemConfigSource<'_> {
 
     fn load_schema(
         &self,
-        configured_path: &Option<String>,
+        configured_path: Option<&str>,
         default_scope: DefaultChainScope,
         bytes_type: BytesType,
     ) -> Result<Schema> {
@@ -197,6 +197,11 @@ impl<'a> MemoryConfigSource<'a> {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "finds the one file a path names; two keys naming the same file is the caller's \
+                  mistake"
+    )]
     fn read_virtual_file(&self, path: &str) -> Result<ResolvedConfigFile> {
         let normalized = path_utils::normalize_path(PathBuf::from(path));
         let raw = self
@@ -228,7 +233,7 @@ impl ConfigSource for MemoryConfigSource<'_> {
 
     fn load_schema(
         &self,
-        configured_path: &Option<String>,
+        configured_path: Option<&str>,
         default_scope: DefaultChainScope,
         bytes_type: BytesType,
     ) -> Result<Schema> {
@@ -269,7 +274,7 @@ pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// - Dev builds → `file:{envio_package_dir}`, where the caller (NAPI host
 ///   or a test) supplies the absolute path to `packages/envio`.
 ///
-/// A dev build without an `envio_package_dir` is a configuration error —
+/// A dev build without an `envio_package_dir` is a configuration error:
 /// there's no reliable way to locate the JS package from inside Rust alone.
 pub(crate) fn get_envio_version(envio_package_dir: Option<&str>) -> Result<String> {
     if is_valid_release_version_number(VERSION) {
@@ -316,8 +321,8 @@ pub(crate) const MAX_SAFE_CHAIN_ID: u64 = 9_007_199_254_740_991;
 impl ChainIdMode {
     /// Skipped chains count: codegen emits a `chainId` case for every chain in
     /// config.yaml regardless of `skip`, so a skipped wide id still has to be
-    /// representable. Including them also keeps the mode — and therefore the
-    /// physical column types — stable when a chain is skipped and unskipped.
+    /// representable. Including them also keeps the mode (and therefore the
+    /// physical column types) stable when a chain is skipped and unskipped.
     fn resolve(chains: &ChainMap) -> Result<Self> {
         let max_id = chains.values().map(|chain| chain.id).max().unwrap_or(0);
         if max_id > MAX_SAFE_CHAIN_ID {
@@ -351,7 +356,7 @@ pub(crate) struct SystemConfig {
     pub contracts: ContractMap,
     pub rollback_on_reorg: bool,
     pub save_full_history: bool,
-    // `PerChain` when `disable_default_cross_chain: true` — entities and
+    // `PerChain` when `disable_default_cross_chain: true`: entities and
     // effect caches are then per-chain unless they opt back in.
     pub default_chain_scope: DefaultChainScope,
     pub schema: Schema,
@@ -418,7 +423,7 @@ impl Storage {
 
 /// Check per-entity `@storage` directives against the resolved global storage.
 /// Malformed directives are raised earlier, during schema parsing.
-pub(crate) fn validate_entity_storage(storage: &Storage, schema: &Schema) -> anyhow::Result<()> {
+pub(crate) fn validate_entity_storage(storage: Storage, schema: &Schema) -> anyhow::Result<()> {
     let entities = schema.entities_by_name();
 
     // Entities without @storage fall back to the backends marked `default`
@@ -479,7 +484,7 @@ pub(crate) fn validate_entity_storage(storage: &Storage, schema: &Schema) -> any
 /// Whether an entity ends up in Postgres, mirroring how `EntityJson.storage` is
 /// emitted: a `@storage` directive is taken literally, otherwise the entity
 /// follows the backends marked `default` in config.yaml.
-fn is_stored_in_postgres(entity: &Entity, storage: &Storage) -> bool {
+fn is_stored_in_postgres(entity: &Entity, storage: Storage) -> bool {
     if entity.has_storage_directive() {
         entity.postgres == Some(true)
     } else {
@@ -493,7 +498,7 @@ fn is_stored_in_postgres(entity: &Entity, storage: &Storage) -> bool {
 /// it here rather than letting table creation (or the end-of-backfill index
 /// pass) fail on an entity it can't resolve.
 pub(crate) fn validate_relationship_storage(
-    storage: &Storage,
+    storage: Storage,
     schema: &Schema,
 ) -> anyhow::Result<()> {
     let mut invalid: Vec<String> = Vec::new();
@@ -537,7 +542,7 @@ pub(crate) fn validate_relationship_storage(
 /// the reserved `envio_*` columns added to entity history tables, or exceed
 /// Postgres's identifier length limit. Catch all of these at codegen time
 /// instead of failing on table creation.
-pub(crate) fn validate_db_column_names(storage: &Storage, schema: &Schema) -> anyhow::Result<()> {
+pub(crate) fn validate_db_column_names(storage: Storage, schema: &Schema) -> anyhow::Result<()> {
     let mut formats: Vec<human_config::ColumnNameFormat> = vec![];
     for backend in std::iter::once(&storage.postgres).chain(&storage.clickhouse) {
         if !formats.contains(&backend.column_name_format) {
@@ -659,7 +664,7 @@ const CLICKHOUSE_DECIMAL_MAX_PRECISION: u32 =
     crate::storage::clickhouse::ch_type::MAX_DECIMAL_PRECISION;
 
 /// What to add to a field so ClickHouse stores it as a numeric Decimal. A
-/// BigDecimal needs both parameters — `@config(precision:)` alone is rejected
+/// BigDecimal needs both parameters: `@config(precision:)` alone is rejected
 /// by the field parser, so naming only it would send the user in a circle.
 fn precision_fix(stored: &GqlScalar) -> String {
     match stored {
@@ -673,14 +678,14 @@ fn precision_fix(stored: &GqlScalar) -> String {
 
 /// ClickHouse stores a BigInt or BigDecimal whose precision is unset (or
 /// outside what its `Decimal` can express) as a String, which sorts
-/// lexicographically — wrong for anything in the sorting key.
+/// lexicographically, wrong for anything in the sorting key.
 ///
 /// Which column that applies to depends on `@storage(clickhouse: {orderBy})`:
 /// without it the sorting key is `id`, with it the listed columns replace `id`.
 /// Runs on the resolved schema, so a relation in the sorting key resolves to
 /// the id it actually stores.
 pub(crate) fn validate_clickhouse_sorting_key_scalars(
-    storage: &Storage,
+    storage: Storage,
     schema: &Schema,
 ) -> anyhow::Result<()> {
     let clickhouse_default = storage.clickhouse.is_some_and(|b| b.entity_default);
@@ -713,7 +718,7 @@ pub(crate) fn validate_clickhouse_sorting_key_scalars(
                     let EntityColumn::Declared(field_name) = column else {
                         continue;
                     };
-                    // A resolved entity cannot name a column its table lacks —
+                    // A resolved entity cannot name a column its table lacks:
                     // the parser rejects that with the schema position in hand.
                     let Some(field) = entity.get_field(field_name) else {
                         continue;
@@ -826,7 +831,7 @@ pub(crate) fn validate_cross_chain_relationships(
 /// exposed entity to it cannot be served: an object reference would break
 /// Hasura relationship creation against the untracked table, and a
 /// @derivedFrom field would silently vanish from the API. Reject both at
-/// codegen. References from @internal entities are fine — nothing is exposed
+/// codegen. References from @internal entities are fine: nothing is exposed
 /// on their side.
 pub(crate) fn validate_internal_relationships(schema: &Schema) -> anyhow::Result<()> {
     let mut invalid: Vec<String> = vec![];
@@ -891,7 +896,7 @@ pub(crate) fn validate_chain_id_field_names(
 // ClickHouse-backed entity is rejected when its history table is created.
 // Catch it during validation with an actionable message instead.
 pub(crate) fn validate_clickhouse_nullable_arrays(
-    storage: &Storage,
+    storage: Storage,
     schema: &Schema,
 ) -> anyhow::Result<()> {
     let Some(clickhouse) = storage.clickhouse else {
@@ -929,9 +934,7 @@ pub(crate) fn validate_clickhouse_nullable_arrays(
 //Getter methods for system config
 impl SystemConfig {
     pub(crate) fn get_contracts(&self) -> Vec<&Contract> {
-        let mut contracts: Vec<&Contract> = self.contracts.values().collect();
-        contracts.sort_by_key(|c| c.name.clone());
-        contracts
+        self.contracts.values().collect()
     }
 
     pub(crate) fn get_ecosystem(&self) -> Ecosystem {
@@ -943,17 +946,11 @@ impl SystemConfig {
     }
 
     pub(crate) fn get_entities(&self) -> Vec<&Entity> {
-        let mut entities: Vec<&Entity> = self.schema.entities.values().collect();
-        //For consistent templating in alphabetical order
-        entities.sort_by_key(|e| e.name.clone());
-        entities
+        self.schema.entities_by_name()
     }
 
     pub(crate) fn get_gql_enums(&self) -> Vec<&GraphQLEnum> {
-        let mut enums: Vec<&GraphQLEnum> = self.schema.enums.values().collect();
-        //For consistent templating in alphabetical order
-        enums.sort_by_key(|e| e.name.clone());
-        enums
+        self.schema.enums.values().collect()
     }
 
     pub(crate) fn from_human_config(
@@ -971,21 +968,21 @@ impl SystemConfig {
         source: &dyn ConfigSource,
     ) -> Result<Self> {
         let mut chains: ChainMap = IndexMap::new();
-        let mut contracts: ContractMap = HashMap::new();
+        let mut contracts: ContractMap = BTreeMap::new();
 
         let base_config = human_config.get_base_config();
         let default_scope = base_config.default_chain_scope();
         let storage = Storage::resolve(base_config.storage.as_ref())?;
-        validate_entity_storage(&storage, &schema)?;
-        validate_relationship_storage(&storage, &schema)?;
+        validate_entity_storage(storage, &schema)?;
+        validate_relationship_storage(storage, &schema)?;
         validate_cross_chain_directives(default_scope, &schema)?;
         validate_chain_id_field_names(&schema, default_scope)?;
         validate_cross_chain_relationships(&schema, default_scope)?;
         validate_internal_relationships(&schema)?;
-        validate_clickhouse_nullable_arrays(&storage, &schema)?;
+        validate_clickhouse_nullable_arrays(storage, &schema)?;
 
-        validate_db_column_names(&storage, &schema)?;
-        validate_clickhouse_sorting_key_scalars(&storage, &schema)?;
+        validate_db_column_names(storage, &schema)?;
+        validate_clickhouse_sorting_key_scalars(storage, &schema)?;
 
         let final_project_paths = source.project_paths().clone();
 
@@ -998,7 +995,7 @@ impl SystemConfig {
                     for g_contract in global_contracts {
                         let (events, evm_abi) = Event::from_evm_events_config(
                             g_contract.config.events.clone(),
-                            &g_contract.config.abi_file_path,
+                            g_contract.config.abi_file_path.as_deref(),
                             source,
                         )
                         .context(format!(
@@ -1015,7 +1012,7 @@ impl SystemConfig {
                         .context("Failed parsing globally defined contract")?;
 
                         //Check if contract exists
-                        unique_hashmap::try_insert(&mut contracts, contract.name.clone(), contract)
+                        unique_map::try_insert(&mut contracts, contract.name.clone(), contract)
                             .context("Failed inserting globally defined contract")?;
                     }
                 }
@@ -1033,7 +1030,7 @@ impl SystemConfig {
                             Some(l_contract) => {
                                 let (events, evm_abi) = Event::from_evm_events_config(
                                     l_contract.events,
-                                    &l_contract.abi_file_path,
+                                    l_contract.abi_file_path.as_deref(),
                                     source,
                                 )
                                 .context(format!(
@@ -1055,7 +1052,7 @@ impl SystemConfig {
                                 ))?;
 
                                 //Check if contract exists
-                                unique_hashmap::try_insert(
+                                unique_map::try_insert(
                                     &mut contracts,
                                     contract.name.clone(),
                                     contract,
@@ -1177,7 +1174,7 @@ impl SystemConfig {
                         )?;
 
                         //Check if contract exists
-                        unique_hashmap::try_insert(&mut contracts, contract.name.clone(), contract)
+                        unique_map::try_insert(&mut contracts, contract.name.clone(), contract)
                             .context("Failed inserting globally defined contract")?;
                     }
                 }
@@ -1206,7 +1203,7 @@ impl SystemConfig {
                                 )?;
 
                                 //Check if contract exists
-                                unique_hashmap::try_insert(
+                                unique_map::try_insert(
                                     &mut contracts,
                                     contract.name.clone(),
                                     contract,
@@ -1494,7 +1491,7 @@ impl SystemConfig {
         let base_config = human_config.get_base_config();
         let default_scope = base_config.default_chain_scope();
         let schema = source.load_schema(
-            &base_config.schema,
+            base_config.schema.as_deref(),
             default_scope,
             human_config.bytes_type(),
         )?;
@@ -1553,16 +1550,16 @@ impl DataSource {
     fn from_evm_network_config(network: EvmChain) -> Result<Self> {
         let default_for = default_rpc_for(&network);
         let hypersync_endpoint_url = match &network.hypersync_config {
-            Some(config) => Some(config.url.to_string()),
+            Some(config) => Some(config.url.clone()),
             None => hypersync_endpoints::get_default_hypersync_endpoint(network.id).ok(),
         };
         let resolve_for = |rpc: Rpc| Rpc {
-            source_for: Some(rpc.source_for.unwrap_or(default_for.clone())),
+            source_for: Some(rpc.source_for.unwrap_or_else(|| default_for.clone())),
             ..rpc
         };
         let raw_rpcs = match network.rpc {
             Some(RpcSelection::Url(url)) => vec![Rpc {
-                url: url.to_string(),
+                url,
                 source_for: Some(default_for.clone()),
                 ws: None,
                 headers: None,
@@ -1627,7 +1624,8 @@ impl DataSource {
                 MainEvmDataSource::Rpc(rpc.clone())
             }
             None => {
-                let url = hypersync_endpoint_url.ok_or(anyhow!(
+                let url = hypersync_endpoint_url.ok_or_else(|| {
+                    anyhow!(
                     "Failed to automatically find HyperSync endpoint for the chain {chain_id}. \
                      If the chain is supported by HyperSync, provide the endpoint manually:\n\n\
                      chains:\n  - id: {chain_id}\n    hypersync_config:\n      \
@@ -1638,9 +1636,10 @@ impl DataSource {
                      Read more: {docs_url}",
                     chain_id = network.id,
                     docs_url = links::DOC_CONFIGURATION_SCHEMA_HYPERSYNC_CONFIG
-                ))?;
+                )
+                })?;
 
-                let parsed_url = parse_url(&url).ok_or(anyhow!(
+                let parsed_url = parse_url(&url).ok_or_else(|| anyhow!(
                   "The HyperSync URL \"{}\" is in incorrect format. The URL needs to start with either http:// or https://",
                   url
                 ))?;
@@ -1706,11 +1705,8 @@ impl EvmAbi {
         )
     }
 
-    fn from_source(
-        abi_file_path: &Option<String>,
-        source: &dyn ConfigSource,
-    ) -> Result<Option<Self>> {
-        match &abi_file_path {
+    fn from_source(abi_file_path: Option<&str>, source: &dyn ConfigSource) -> Result<Option<Self>> {
+        match abi_file_path {
             None => Ok(None),
             Some(abi_file_path) => {
                 let resolved = source
@@ -1738,7 +1734,7 @@ impl EvmAbi {
 }
 
 /// Places every program on the chains it is deployed to, in `chains` order.
-/// A program's `program_id` must name every chain the config declares — the
+/// A program's `program_id` must name every chain the config declares: the
 /// mapping is the single place that says where a program lives, so a chain it
 /// forgets is a config the user cannot read off the page.
 fn resolve_svm_program_addresses(
@@ -2060,7 +2056,7 @@ impl Contract {
 
         // Codegen keys the generated event modules by name and routing looks
         // events up by name, so two events on one contract can't share a name.
-        // Overloads (same name, different signature) are the usual cause — point
+        // Overloads (same name, different signature) are the usual cause; point
         // at the `name` alias as the fix; a byte-identical copy just needs
         // removing.
         let mut seen_by_name: HashMap<&str, &Event> = HashMap::new();
@@ -2126,7 +2122,7 @@ impl Contract {
         }
 
         // Two events on one contract that share a dispatch key are
-        // indistinguishable at routing time — one log would decode to both —
+        // indistinguishable at routing time (one log would decode to both),
         // so reject them here. Routing keys on the sighash plus indexed-topic
         // count for EVM, and on the sighash for Fuel (a `LogData`
         // logId or a fixed `mint`/`burn`/…). SVM instructions are exempt: a
@@ -2255,7 +2251,7 @@ impl Event {
         result
     }
 
-    fn get_abi_event(event_string: &str, opt_abi: &Option<EvmAbi>) -> Result<AlloyEvent> {
+    fn get_abi_event(event_string: &str, opt_abi: Option<&EvmAbi>) -> Result<AlloyEvent> {
         let parse_event_sig = |sig: &str| -> Result<AlloyEvent> {
             crate::config_parsing::abi_compat::parse_event_signature_to_alloy(sig).map_err(|err| {
                 anyhow!(
@@ -2315,7 +2311,7 @@ impl Event {
 
     fn from_evm_events_config(
         events_config: Vec<EvmEventConfig>,
-        abi_file_path: &Option<String>,
+        abi_file_path: Option<&str>,
         source: &dyn ConfigSource,
     ) -> Result<(Vec<Self>, EvmAbi)> {
         let abi_from_file = EvmAbi::from_source(abi_file_path, source)?;
@@ -2324,13 +2320,16 @@ impl Event {
         let mut events_abi = JsonAbi::new();
 
         for event_config in events_config.iter() {
-            let alloy_event = Event::get_abi_event(&event_config.event, &abi_from_file)?;
+            let alloy_event = Event::get_abi_event(&event_config.event, abi_from_file.as_ref())?;
             // selector() is keccak256 of the signature, a B256 formatted as
             // lowercase 0x-prefixed hex.
             let sighash = (!alloy_event.anonymous).then(|| alloy_event.selector().to_string());
 
             let abi_name = alloy_event.name.clone();
-            let name = event_config.name.clone().unwrap_or(abi_name.clone());
+            let name = event_config
+                .name
+                .clone()
+                .unwrap_or_else(|| abi_name.clone());
             let event_signature = EvmAbi::event_signature_from_abi_event(&alloy_event);
 
             // Convert alloy params to our abi_compat EventParam
@@ -2792,7 +2791,7 @@ mod test {
             SystemConfig::parse_yaml(&yaml, Some(schema), &HashMap::new(), &HashMap::new())
                 .expect("svm config");
         let mut ids: Vec<_> = config.chains.keys().copied().collect();
-        ids.sort();
+        ids.sort_unstable();
         assert_eq!(ids, vec![SOLANA_MAINNET_CHAIN_ID, SOLANA_DEVNET_CHAIN_ID]);
     }
 
@@ -3129,11 +3128,11 @@ chains:
         // signature (component names stripped per ABI spec).
         let event_string = "ConsumeBoostVial(address from, uint256 playerId, (uint40 a, uint24 b, \
                             uint16 c, uint16 d, uint8 e) playerBoostInfo)";
-        let parsed = Event::get_abi_event(event_string, &None).unwrap();
+        let parsed = Event::get_abi_event(event_string, None).unwrap();
 
         let canonical = "ConsumeBoostVial(address from, uint256 playerId, \
                          (uint40,uint24,uint16,uint16,uint8) playerBoostInfo)";
-        let canonical_parsed = Event::get_abi_event(canonical, &None).unwrap();
+        let canonical_parsed = Event::get_abi_event(canonical, None).unwrap();
 
         // Selector is computed from the canonical (unnamed) signature so the
         // two forms must match.
@@ -3457,13 +3456,13 @@ chains:
         #[test]
         fn single_storage_no_directive_ok() {
             let schema = make_schema(vec![entity("Transfer", None, None)]);
-            assert!(validate_entity_storage(&postgres_only(), &schema).is_ok());
+            assert!(validate_entity_storage(postgres_only(), &schema).is_ok());
         }
 
         #[test]
         fn single_storage_matching_directive_ok() {
             let schema = make_schema(vec![entity("Transfer", Some(true), None)]);
-            assert!(validate_entity_storage(&postgres_only(), &schema).is_ok());
+            assert!(validate_entity_storage(postgres_only(), &schema).is_ok());
         }
 
         #[test]
@@ -3473,7 +3472,7 @@ chains:
                 entity("Snapshot", None, Some(true)),
                 entity("Audit", Some(true), Some(true)),
             ]);
-            assert!(validate_entity_storage(&multi(false, false), &schema).is_ok());
+            assert!(validate_entity_storage(multi(false, false), &schema).is_ok());
         }
 
         #[test]
@@ -3482,8 +3481,8 @@ chains:
                 entity("Transfer", None, None),
                 entity("Snapshot", None, Some(true)),
             ]);
-            assert!(validate_entity_storage(&multi(true, false), &schema).is_ok());
-            assert!(validate_entity_storage(&multi(false, true), &schema).is_ok());
+            assert!(validate_entity_storage(multi(true, false), &schema).is_ok());
+            assert!(validate_entity_storage(multi(false, true), &schema).is_ok());
         }
 
         // The table options object form opts the entity into ClickHouse, so
@@ -3497,8 +3496,8 @@ chains:
                 })),
                 ..entity("Transfer", Some(true), None)
             }]);
-            assert!(validate_entity_storage(&postgres_only(), &schema).is_err());
-            assert!(validate_entity_storage(&multi(false, false), &schema).is_ok());
+            assert!(validate_entity_storage(postgres_only(), &schema).is_err());
+            assert!(validate_entity_storage(multi(false, false), &schema).is_ok());
         }
 
         // A @derivedFrom is served by joining the two entities in Postgres and
@@ -3524,7 +3523,7 @@ chains:
                 },
                 entity("Order", Some(true), None),
             ]);
-            assert!(validate_relationship_storage(&multi(false, false), &schema).is_ok());
+            assert!(validate_relationship_storage(multi(false, false), &schema).is_ok());
         }
 
         #[test]
@@ -3536,7 +3535,7 @@ chains:
                 },
                 entity("Order", None, Some(true)),
             ]);
-            let err = validate_relationship_storage(&multi(false, false), &schema)
+            let err = validate_relationship_storage(multi(false, false), &schema)
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -3556,7 +3555,7 @@ chains:
                 },
                 entity("Order", None, Some(true)),
             ]);
-            assert!(validate_relationship_storage(&multi(false, false), &schema).is_ok());
+            assert!(validate_relationship_storage(multi(false, false), &schema).is_ok());
         }
     }
 
@@ -3675,7 +3674,7 @@ type Token {
 }"#,
             );
             assert!(
-                validate_db_column_names(&storage(ColumnNameFormat::SnakeCase), &schema).is_ok()
+                validate_db_column_names(storage(ColumnNameFormat::SnakeCase), &schema).is_ok()
             );
         }
 
@@ -3704,9 +3703,9 @@ type Token {{
                     column_name_format: ColumnNameFormat::SnakeCase,
                 }),
             };
-            assert!(validate_db_column_names(&pg_original_ch_snake, &schema).is_ok());
+            assert!(validate_db_column_names(pg_original_ch_snake, &schema).is_ok());
             assert!(
-                validate_db_column_names(&storage(ColumnNameFormat::SnakeCase), &schema).is_err()
+                validate_db_column_names(storage(ColumnNameFormat::SnakeCase), &schema).is_err()
             );
         }
 
@@ -3726,9 +3725,7 @@ type Transfer {
   tokenId: BigInt!
 }"#,
             );
-            assert!(
-                validate_db_column_names(&storage(ColumnNameFormat::Original), &schema).is_ok()
-            );
+            assert!(validate_db_column_names(storage(ColumnNameFormat::Original), &schema).is_ok());
         }
     }
 
@@ -3768,7 +3765,7 @@ type Foo @storage(postgres: true, clickhouse: true) {
                 BytesType::Hex,
             )
             .unwrap();
-            assert!(validate_clickhouse_nullable_arrays(&multi(false, false), &schema).is_ok());
+            assert!(validate_clickhouse_nullable_arrays(multi(false, false), &schema).is_ok());
         }
 
         // A nullable array is valid on Postgres, so an entity routed only to
@@ -3785,7 +3782,7 @@ type Foo @storage(postgres: true) {
                 BytesType::Hex,
             )
             .unwrap();
-            assert!(validate_clickhouse_nullable_arrays(&multi(false, true), &schema).is_ok());
+            assert!(validate_clickhouse_nullable_arrays(multi(false, true), &schema).is_ok());
         }
 
         // Without a storage directive the entity follows the backend `default`:
@@ -3803,8 +3800,8 @@ type Foo {
                 BytesType::Hex,
             )
             .unwrap();
-            assert!(validate_clickhouse_nullable_arrays(&multi(false, true), &schema).is_err());
-            assert!(validate_clickhouse_nullable_arrays(&multi(true, false), &schema).is_ok());
+            assert!(validate_clickhouse_nullable_arrays(multi(false, true), &schema).is_err());
+            assert!(validate_clickhouse_nullable_arrays(multi(true, false), &schema).is_ok());
         }
 
         #[test]
@@ -3823,7 +3820,7 @@ type Foo {
                 postgres: backend(true),
                 clickhouse: None,
             };
-            assert!(validate_clickhouse_nullable_arrays(&storage, &schema).is_ok());
+            assert!(validate_clickhouse_nullable_arrays(storage, &schema).is_ok());
         }
     }
 
@@ -3859,7 +3856,7 @@ type Foo {
         }
 
         /// Name, discriminator, account slots as YAML tokens, and the arg
-        /// names of the attached layout — `None` where none is attached.
+        /// names of the attached layout, `None` where none is attached.
         type SvmEvent = (String, Option<String>, Vec<String>, Option<Vec<String>>);
 
         fn svm_events(config: &SystemConfig) -> Vec<SvmEvent> {
@@ -4011,15 +4008,16 @@ type Foo {
 
         /// The same slots as a block sequence under `accounts:`.
         fn block_list(slots: &[&str]) -> String {
-            slots
-                .iter()
-                .map(|slot| format!("\n                - {slot}"))
-                .collect()
+            slots.iter().fold(String::new(), |mut out, slot| {
+                out.push_str("\n                - ");
+                out.push_str(slot);
+                out
+            })
         }
 
         /// `?name` marks a slot optional and `_` holds a position without a
         /// name. YAML reads a leading `?` as a plain scalar in a block
-        /// sequence, but as its explicit-key indicator in a flow one — where
+        /// sequence, but as its explicit-key indicator in a flow one, where
         /// the slot arrives as a one-entry mapping with no value instead.
         #[test]
         fn reads_optional_and_unnamed_slots_in_either_yaml_style() {
@@ -4383,8 +4381,8 @@ type Foo {
             );
         }
 
-        /// Codama is what describes the non-Anchor programs — SPL Token among
-        /// them — and reaching it through `idl:` is the whole point of a second
+        /// Codama is what describes the non-Anchor programs (SPL Token among
+        /// them), and reaching it through `idl:` is the whole point of a second
         /// dialect. The upstream Anchor-only parser rejected such a file.
         #[test]
         fn reads_a_codama_idl_through_the_config() {

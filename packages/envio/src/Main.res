@@ -266,8 +266,8 @@ let getGlobalIndexer = (): 'indexer => {
   }
 
   // Ecosystem-specific surface: EVM/Fuel expose event + block handlers; SVM
-  // exposes slot handlers only. The TS `.d.ts` already models this separation
-  // — the Proxy mirrors it at runtime so `Object.keys(indexer)` reflects the
+  // exposes slot handlers only. The TS `.d.ts` already models this separation.
+  // The Proxy mirrors it at runtime so `Object.keys(indexer)` reflects the
   // actually-callable methods and typos surface via the unknown-prop throw
   // rather than silent `undefined` returns.
   //
@@ -341,7 +341,7 @@ let getGlobalIndexer = (): 'indexer => {
 
   let traps: Utils.Proxy.traps<{..}> = {
     // Engine internals (`Symbol.toStringTag`, `Symbol.toPrimitive`, inspect
-    // hooks, etc.) read symbol-keyed properties — fall through to the
+    // hooks, etc.) read symbol-keyed properties: fall through to the
     // underlying null-proto target so stringification / inspection of the
     // indexer value stays well-behaved instead of throwing.
     get: (~target, ~prop) =>
@@ -438,7 +438,7 @@ exception FatalError(exn)
     // Loads user handler files, which register handler/contractRegister/where
     // state into the global `HandlerRegister` registry as a side effect; this
     // returns that state resolved into per-chain registrations. `config` itself
-    // is never mutated by registration — it holds only event definitions.
+    // is never mutated by registration: it holds only event definitions.
     let registrationsByChainId = await HandlerLoader.registerAllHandlers(
       ~config,
       ~logger,
@@ -456,7 +456,7 @@ exception FatalError(exn)
     }
     // The single fatal-error handler, invoked once via HostState.errorExit.
     // It logs the failure once (with chain context) and rejects the run wrapped in
-    // `FatalError` so callers know it's already logged — `Bin.res` just exits, the
+    // `FatalError` so callers know it's already logged: `Bin.res` just exits, the
     // test worker unwraps and re-throws it to the parent thread. `runUntilFatalError`
     // only ever rejects: on a clean run it stays pending and the process exits via
     // ExitOnCaughtUp / when the indexer loop drains.
@@ -519,7 +519,7 @@ exception FatalError(exn)
 // Starts this process's part of a run: the group's supervisor when the budget
 // and the schema afford splitting the chains across processes, and the indexer
 // itself otherwise. A worker is already one process's part, so it never splits
-// again — `planForRun` refuses an isolated config.
+// again: `planForRun` refuses an isolated config.
 let start = async (
   ~logger,
   ~reset=false,

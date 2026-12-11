@@ -22,13 +22,13 @@ use super::tls::MakeRustlsConnect;
 /// on this.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SslSetting {
-    /// `false` — never TLS.
+    /// `false`: never TLS.
     Disable,
-    /// `true` or `verify-full` — TLS, certificate and hostname checked.
+    /// `true` or `verify-full`: TLS, certificate and hostname checked.
     Verify,
-    /// `require` or `allow` — TLS, nothing checked.
+    /// `require` or `allow`: TLS, nothing checked.
     NoVerify,
-    /// `prefer` — TLS if the server offers it, plaintext if not, nothing checked.
+    /// `prefer`: TLS if the server offers it, plaintext if not, nothing checked.
     PreferNoVerify,
 }
 
@@ -264,8 +264,8 @@ impl Transaction {
 }
 
 /// How many statement shapes a connection keeps prepared. What fills it is a
-/// per-chain entity's loads and history writes — the chain id is written into
-/// those — about a thousand on 10 entities across 30 chains. Past this the
+/// per-chain entity's loads and history writes (the chain id is written into
+/// those): about a thousand on 10 entities across 30 chains. Past this the
 /// cache is dropped rather than grown without bound, and the shapes that repeat
 /// are prepared again on their next use.
 pub(super) const MAX_PREPARED_STATEMENTS: usize = 2048;
@@ -273,7 +273,7 @@ pub(super) const MAX_PREPARED_STATEMENTS: usize = 2048;
 /// The statement, prepared once per connection rather than once per call.
 ///
 /// A statement given as text is parsed, described and planned by the server
-/// every time it is sent — a round trip and a plan for a statement the
+/// every time it is sent: a round trip and a plan for a statement the
 /// connection has already run a thousand times.
 async fn prepared(client: &deadpool_postgres::Object, sql: &str) -> Result<Statement> {
     if client.statement_cache.size() > MAX_PREPARED_STATEMENTS {
@@ -340,7 +340,7 @@ impl PgClient {
     pub(crate) fn connect(options: PgConnectionOptions) -> Result<Self> {
         let config = build_config(&options);
         // A returned connection is checked for being closed and nothing more.
-        // Nothing here leaves session state behind to reset — the one thing
+        // Nothing here leaves session state behind to reset: the one thing
         // that would, an unfinished transaction, is kept out of the pool by
         // `Transaction::finish` rather than cleaned up after.
         let manager_config = ManagerConfig {
@@ -369,8 +369,8 @@ impl PgClient {
 
     async fn client(&self) -> Result<deadpool_postgres::Object> {
         // Built from the error rather than its text: a connection that would
-        // not open says why in its source chain — a name that does not
-        // resolve, a certificate the trust store does not vouch for — and
+        // not open says why in its source chain (a name that does not
+        // resolve, a certificate the trust store does not vouch for), and
         // formatting it away leaves the caller with "error performing TLS
         // handshake" and nothing to act on.
         self.pool
@@ -454,7 +454,7 @@ impl PgClient {
     /// a reset gives the schema's enums new ones. Executing a statement
     /// prepared before it is then refused with "cached plan must not change
     /// result type", mid-statement, aborting whatever transaction the caller
-    /// was in — so the caches are dropped rather than recovered from.
+    /// was in, so the caches are dropped rather than recovered from.
     pub(crate) fn forget_prepared(&self) {
         self.pool.manager().statement_caches.clear();
     }
@@ -562,8 +562,8 @@ mod tests {
         );
     }
 
-    /// A server that takes the connection and never answers it — a firewall
-    /// swallowing the handshake, a proxy with nothing behind it — has to end
+    /// A server that takes the connection and never answers it (a firewall
+    /// swallowing the handshake, a proxy with nothing behind it) has to end
     /// in an error rather than an indexer waiting on it forever.
     #[tokio::test]
     async fn a_connection_that_never_opens_is_given_up_on() {

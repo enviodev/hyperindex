@@ -21,7 +21,9 @@ impl CommandLineArgs {
         let options = MarkdownOptions::new()
             .show_footer(false)
             .title("Command-Line Help for `envio`".to_string());
-        clap_markdown::help_markdown_custom::<Self>(&options)
+        // clap-markdown puts an em dash between a command or flag and its help,
+        // with no option to change it. The repo writes no em dash.
+        clap_markdown::help_markdown_custom::<Self>(&options).replace("` \u{2014} ", "`: ")
     }
 }
 
@@ -114,7 +116,7 @@ pub(crate) enum SkillsSubcommand {
 }
 
 #[derive(Debug, Subcommand)]
-#[allow(
+#[expect(
     clippy::enum_variant_names,
     reason = "each variant name is the subcommand a developer types"
 )]

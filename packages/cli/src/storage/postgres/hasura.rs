@@ -154,6 +154,10 @@ impl Hasura {
         self.logger.log(Level::TRACE, msg, &params);
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "retries against Hasura wait in real time, outside any indexer clock"
+    )]
     async fn send_with_retries(&self, operation: &Value) -> Result<Answer, String> {
         let mut delays = RETRY_DELAYS.iter();
         loop {
@@ -359,8 +363,7 @@ fn relationships<'a>(entity: &'a Entity, schema: &'a Schema) -> Vec<Relationship
             entity,
             name: &derived.name,
             target,
-            columns: [("id", reference)]
-                .into_iter()
+            columns: std::iter::once(("id", reference))
                 .chain(shared_chain_id(target))
                 .collect(),
             is_array: true,
@@ -374,8 +377,7 @@ fn relationships<'a>(entity: &'a Entity, schema: &'a Schema) -> Vec<Relationship
             entity,
             name: &field.schema_name,
             target,
-            columns: [(field.pg_column.as_str(), "id")]
-                .into_iter()
+            columns: std::iter::once((field.pg_column.as_str(), "id"))
                 .chain(shared_chain_id(target))
                 .collect(),
             is_array: false,

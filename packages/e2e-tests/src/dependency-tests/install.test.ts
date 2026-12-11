@@ -46,7 +46,7 @@ describe("Isolated dependency e2e", () => {
     //    "file:../../packages/envio" relative path resolves naturally.
     tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "envio-iso-"));
 
-    // Copy envio package — prefer the pre-built artifact when available
+    // Copy envio package: prefer the pre-built artifact when available
     // (CI), fall back to the dev workspace member (local dev).
     const envioSource = fs.existsSync(path.join(config.rootDir, ".envio-artifacts/envio"))
       ? path.join(config.rootDir, ".envio-artifacts/envio")

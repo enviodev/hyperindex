@@ -3,11 +3,10 @@ use serde::{Deserialize, Serialize};
 use strum::{Display, EnumIter, EnumString};
 
 pub(crate) mod evm {
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
 
     use anyhow::{Context, Result};
     use clap::ValueEnum;
-    use itertools::Itertools;
     use strum::{Display, EnumIter, EnumString};
 
     use crate::{
@@ -20,7 +19,7 @@ pub(crate) mod evm {
             },
             system_config::EvmAbi,
         },
-        utils::unique_hashmap,
+        utils::unique_map,
     };
 
     use super::InitConfig;
@@ -47,9 +46,9 @@ pub(crate) mod evm {
     type ContractName = String;
     impl ContractImportSelection {
         pub(crate) fn to_human_config(&self, init_config: &InitConfig) -> Result<HumanConfig> {
-            let mut chains_map: HashMap<u64, Chain> = HashMap::new();
-            let mut global_contracts: HashMap<ContractName, GlobalContract<ContractConfig>> =
-                HashMap::new();
+            let mut chains_map: BTreeMap<u64, Chain> = BTreeMap::new();
+            let mut global_contracts: BTreeMap<ContractName, GlobalContract<ContractConfig>> =
+                BTreeMap::new();
 
             for selected_contract in self.selected_contracts.clone() {
                 let is_multi_chain_contract = selected_contract.chains.len() > 1;
@@ -76,7 +75,7 @@ pub(crate) mod evm {
                         },
                     };
 
-                    unique_hashmap::try_insert(
+                    unique_map::try_insert(
                         &mut global_contracts,
                         selected_contract.name.clone(),
                         global_contract,
@@ -106,11 +105,11 @@ pub(crate) mod evm {
 
                     let chain = chains_map
                         .entry(selected_chain.network.get_network_id())
-                        .or_insert({
+                        .or_insert_with(|| {
                             let rpc = match &selected_chain.network {
                                 NetworkKind::Supported(_) => None,
                                 NetworkKind::Unsupported { rpc_url, .. } => {
-                                    Some(RpcSelection::Url(rpc_url.to_string()))
+                                    Some(RpcSelection::Url(rpc_url.clone()))
                                 }
                             };
 
@@ -152,11 +151,7 @@ pub(crate) mod evm {
                 }
             }
 
-            let contracts = match global_contracts
-                .into_values()
-                .sorted_by_key(|v| v.name.clone())
-                .collect::<Vec<_>>()
-            {
+            let contracts = match global_contracts.into_values().collect::<Vec<_>>() {
                 values if values.is_empty() => None,
                 values => Some(values),
             };
@@ -175,7 +170,7 @@ pub(crate) mod evm {
                 },
                 ecosystem: None,
                 contracts,
-                chains: chains_map.into_values().sorted_by_key(|v| v.id).collect(),
+                chains: chains_map.into_values().collect(),
                 rollback_on_reorg: None,
                 save_full_history: None,
                 field_selection: None,
@@ -405,7 +400,7 @@ pub(crate) enum PackageManager {
 
 impl PackageManager {
     /// Shell command used for `install` and `run <script>` invocations.
-    pub(crate) fn cmd(&self) -> &'static str {
+    pub(crate) fn cmd(self) -> &'static str {
         match self {
             PackageManager::Pnpm => "pnpm",
             PackageManager::Npm => "npm",
@@ -416,19 +411,19 @@ impl PackageManager {
 
     /// What a user types to run a package.json script. npm and bun only run
     /// custom scripts through `run`.
-    pub(crate) fn run_script_command(&self, script: &str) -> String {
+    pub(crate) fn run_script_command(self, script: &str) -> String {
         match self {
             PackageManager::Pnpm | PackageManager::Yarn => format!("{} {script}", self.cmd()),
             PackageManager::Npm | PackageManager::Bun => format!("{} run {script}", self.cmd()),
         }
     }
 
-    pub(crate) fn install_command(&self) -> String {
+    pub(crate) fn install_command(self) -> String {
         format!("{} install", self.cmd())
     }
 
     /// Runs a binary installed in the project's node_modules.
-    pub(crate) fn exec_command(&self, binary: &str) -> String {
+    pub(crate) fn exec_command(self, binary: &str) -> String {
         match self {
             PackageManager::Pnpm | PackageManager::Yarn => format!("{} {binary}", self.cmd()),
             PackageManager::Npm => format!("npx {binary}"),
@@ -453,7 +448,7 @@ impl PackageManager {
     /// The templates' docs spell commands with pnpm. This rewrites the ones
     /// they use, scripts, `install` and `tsc`, and leaves any other `pnpm`
     /// command as written.
-    pub(crate) fn rewrite_commands(&self, text: &str) -> String {
+    pub(crate) fn rewrite_commands(self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
         while let Some(at) = rest.find("pnpm ") {

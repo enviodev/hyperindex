@@ -1,6 +1,6 @@
 // The four shapes a config.yaml row can now ask for, through the user API.
 // The empty prefix is what every call carries, so a row dispatching on it takes
-// the whole program — SPL Memo's shape. `accounts` and `args` are independent:
+// the whole program, SPL Memo's shape. `accounts` and `args` are independent:
 // one names slots the call already carries, the other attaches a decoder, and a
 // row asks for either without the other. Omitting `args` attaches no decoder;
 // writing `args: []` attaches an empty one, which asserts the instruction takes
@@ -108,7 +108,7 @@ indexer.onInstruction(
 );
 
 // An empty layout is still a layout, so \`args\` is selectable and decodes to an
-// empty object — where a row that omits \`args\` types it \`never\`.
+// empty object, where a row that omits \`args\` types it \`never\`.
 indexer.onInstruction(
   { program: "NoArgs", instruction: "tick", fields: { instruction: ["args"] } },
   async ({ instruction, context }) => {
@@ -123,7 +123,7 @@ import { createTestIndexer } from "envio";
 
 describe("SVM instruction layout through the user API", () => {
   // Nothing was dispatched on, so there is no prefix to report and the whole
-  // data is what the call was keyed by — a different value per call, where a
+  // data is what the call was keyed by: a different value per call, where a
   // row with a prefix reports the same one every time.
   it("reports the whole data as the key of a row on the empty prefix", async (t) => {
     const indexer = createTestIndexer();

@@ -61,11 +61,11 @@ type ChainId = u64;
 
 /// A chain's configured start block: either a concrete block number or the
 /// literal "latest". Config parsing never touches the network, so `Latest`
-/// stays unresolved here — it's resolved once at runtime, right before the
+/// stays unresolved here. It's resolved once at runtime, right before the
 /// indexer's first-ever persisted state is written, and never re-resolved
 /// on a normal resume.
 /// Note: this repo's `-r`/`--restart` CLI flag wipes the DB and re-deploys
-/// from scratch, so it re-resolves "latest" too — "resume" here means the
+/// from scratch, so it re-resolves "latest" too. "Resume" here means the
 /// opposite: recovering from a crash or process restart without `-r`.
 #[derive(Debug, Serialize, Clone, Copy, PartialEq, JsonSchema)]
 #[serde(untagged)]
@@ -185,7 +185,7 @@ pub(crate) struct BaseConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(
         description = "Make entities and effect caches per-chain instead of shared across every \
-                       chain (recommended). Sharing then becomes explicit — add `@crossChain` to \
+                       chain (recommended). Sharing then becomes explicit: add `@crossChain` to \
                        an entity in schema.graphql or `crossChain: true` to an effect. (default: \
                        false)"
     )]
@@ -418,11 +418,11 @@ pub(crate) struct ConfigDiscriminant {
 
 /// `serde_yaml::to_string` emits hex strings unquoted. yaml-language-server
 /// and Prettier then resolve the unquoted scalar as a YAML 1.1 hex integer
-/// and round-trip through f64 on save — silently truncating the address.
+/// and round-trip through f64 on save, silently truncating the address.
 /// Subsequent runs query HyperSync for a contract that doesn't exist and
 /// every event is dropped.
 ///
-/// Must only run on the init write path — `Display` feeds the persisted
+/// Must only run on the init write path: `Display` feeds the persisted
 /// `config_hash` and quoting there would force a spurious re-migration
 /// on every existing user.
 pub(crate) fn quote_known_addresses(
@@ -1300,7 +1300,7 @@ pub(crate) mod svm {
 
     /// A program id as written in YAML: one pubkey shared by the only chain, or
     /// one entry per chain. `BTreeMap` orders the entries by chain id token,
-    /// which is not the `chains` order — resolution walks `chains` instead, so
+    /// which is not the `chains` order. Resolution walks `chains` instead, so
     /// diagnostics keep the order the user wrote their chains in.
     #[derive(Debug, Clone, PartialEq)]
     pub(crate) enum ProgramId {
@@ -1436,7 +1436,7 @@ pub(crate) mod svm {
             description = "Instructions to index. With `idl:`, omit this list to take the full \
                            usable IDL catalog. A row whose name the IDL declares replaces that \
                            instruction, and must spell out `accounts` and `args`; every other row \
-                           adds one. Give `accounts` where you want the slots named — an empty \
+                           adds one. Give `accounts` where you want the slots named. An empty \
                            list names none, the same as leaving it out. `args` is not the same \
                            shape: setting it attaches a decoder that also filters, so leaving it \
                            out and setting it to `[]` are different asks."
@@ -1483,7 +1483,7 @@ pub(crate) mod svm {
                            declared order, and a call whose data the layout rejects is skipped. \
                            Setting it is therefore also a filter: `[]` says the instruction takes \
                            no arguments, so only calls carrying nothing past the discriminator \
-                           are indexed. Omit it instead to attach no decoder at all — every \
+                           are indexed. Omit it instead to attach no decoder at all: every \
                            matched call is indexed and the payload stays raw, reachable as \
                            `instruction.data`. An `idl` always declares the layout of the \
                            instructions it names, empty included. Required on a row that replaces \
@@ -1500,7 +1500,7 @@ pub(crate) mod svm {
         Unnamed,
         Required(String),
         /// Absent when the call carries no such slot, or fills it with the id
-        /// of the program being invoked — the convention Anchor and Codama
+        /// of the program being invoked, the convention Anchor and Codama
         /// both use.
         Optional(String),
     }
@@ -1771,7 +1771,7 @@ pub(crate) mod svm {
         Option(Box<ArgType>),
         #[serde(rename = "vec")]
         Vec(Box<ArgType>),
-        /// `[ <element type>, <length> ]` — same shape Anchor IDLs use.
+        /// `[ <element type>, <length> ]`, the same shape Anchor IDLs use.
         #[serde(rename = "array")]
         Array(Box<ArgType>, usize),
         /// Reference into the program-level `defined_types` registry, which
@@ -2162,7 +2162,7 @@ address: ["0x2E645469f354BB4F5c8a05B3b30A929361cf77eC"]
         let a = "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984".to_string();
         let yaml = format!("address: {a}\n");
         let once = super::quote_known_addresses(yaml, [a.clone()]);
-        let twice = super::quote_known_addresses(once.clone(), [a.clone()]);
+        let twice = super::quote_known_addresses(once.clone(), [a]);
         assert_eq!(once, twice);
     }
 
@@ -2190,7 +2190,7 @@ address: ["0x2E645469f354BB4F5c8a05B3b30A929361cf77eC"]
             format!("# yaml-language-server: $schema=./node_modules/envio/evm.schema.json\n{raw}");
         assert_eq!(
             out, expected,
-            "Display output must remain byte-identical for config_hash stability — header and \
+            "Display output must remain byte-identical for config_hash stability, header and \
              body both."
         );
     }

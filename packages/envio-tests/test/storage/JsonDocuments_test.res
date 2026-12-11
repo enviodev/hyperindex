@@ -1,7 +1,7 @@
 open Vitest
 
 // A json field holds a document, which is as readily a string or a boolean as
-// an object — alone or as an element of a list. Written inside the reorg
+// an object, alone or as an element of a list. Written inside the reorg
 // threshold, so both the entity's table and its history table take it.
 
 let scenario = Scenario.make(

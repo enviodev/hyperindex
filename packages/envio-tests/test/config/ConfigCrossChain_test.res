@@ -162,7 +162,7 @@ type Counter {
   })
 
   // A derived field has no column of its own, so a check that only looked at
-  // physical columns let it through — and the appended chain id then collided
+  // physical columns let it through, and the appended chain id then collided
   // with it on the entity's GraphQL surface.
   it("Rejects a @derivedFrom field that claims the chain-id name", t => {
     t.expect(

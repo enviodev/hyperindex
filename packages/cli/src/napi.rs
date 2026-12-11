@@ -60,7 +60,7 @@ pub(crate) async fn run_cli(
     {
         Ok(m) => m,
         Err(e) if !e.use_stderr() => {
-            // Help / version — clap writes to stdout; nothing for JS to do.
+            // Help / version: clap writes to stdout; nothing for JS to do.
             print!("{e}");
             return Ok(None);
         }

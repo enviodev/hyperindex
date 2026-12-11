@@ -92,7 +92,7 @@ pub(crate) struct JsonRpcClient {
     permits: Semaphore,
     /// The timing of every request that finished and has not been reported
     /// yet. Requests are billed per source rather than per call, so whichever
-    /// call reports next carries what finished since the last one did — a
+    /// call reports next carries what finished since the last one did: a
     /// read that several partitions shared counts once, whoever issued it.
     stats: Stats,
 }
@@ -122,6 +122,10 @@ impl JsonRpcClient {
             http_client_builder().timeout(std::time::Duration::from_millis(request_timeout_millis));
         if let Some(headers) = headers {
             let mut header_map = HeaderMap::with_capacity(headers.len());
+            #[expect(
+                clippy::iter_over_hash_type,
+                reason = "into a HeaderMap, which keeps no order of its own"
+            )]
             for (name, value) in headers {
                 let header_name = HeaderName::try_from(name.as_str())
                     .with_context(|| format!("invalid RPC header name {name:?}"))?;

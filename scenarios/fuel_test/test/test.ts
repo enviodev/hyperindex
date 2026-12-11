@@ -111,7 +111,7 @@ describe("Greeter template tests", () => {
     const userAddress = Addresses.defaultAddress;
     const greeting = "Hi there";
 
-    // Omit endBlock — should default to block height 50 from the simulate item
+    // Omit endBlock: should default to block height 50 from the simulate item
     const result = await indexer.process({
       chains: {
         0: {

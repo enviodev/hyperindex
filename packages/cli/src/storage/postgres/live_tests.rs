@@ -149,7 +149,7 @@ async fn text_bytea_and_json_come_back_as_themselves() {
 }
 
 /// Postgres counts from 2000 and JavaScript from 1970, so an epoch that is not
-/// shifted lands thirty years out — far enough to be obvious in a test and
+/// shifted lands thirty years out: far enough to be obvious in a test and
 /// quiet enough to miss in a column.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
@@ -242,7 +242,7 @@ async fn a_text_parameter_round_trips() {
 }
 
 /// An array parameter is one text literal, and the elements have to survive the
-/// characters that literal reads — a comma, a brace, a quote, a backslash.
+/// characters that literal reads: a comma, a brace, a quote, a backslash.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
 async fn an_array_parameter_survives_its_own_punctuation() {
@@ -738,7 +738,7 @@ async fn a_statement_that_returns_no_columns_is_an_empty_result() {
 
 /// A prepared statement carries the plan the server made for it, and the plan
 /// describes the columns it returns. Change the table under it and executing it
-/// again is refused with "cached plan must not change result type" — which
+/// again is refused with "cached plan must not change result type", which
 /// would arrive inside whatever transaction the caller was in and abort it.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
@@ -1374,7 +1374,7 @@ async fn a_connection_the_server_dropped_is_not_handed_out_again() {
 
 /// The statement that was in flight when the connection went is the one failure
 /// there is no hiding: it may have reached the server or not, so it is reported
-/// rather than repeated — as the server's own parting message, rather than a
+/// rather than repeated, as the server's own parting message, rather than a
 /// socket error that says nothing about what happened.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
@@ -1407,9 +1407,9 @@ async fn a_statement_cut_off_mid_flight_reports_what_ended_it() {
 /// Which of the two wordings comes back depends on whether the driver had read
 /// the server's parting message before the statement went out, which is not
 /// something the caller can arrange.
-fn says_the_connection_went(message: &Option<String>) -> bool {
+fn says_the_connection_went(message: Option<&str>) -> bool {
     matches!(
-        message.as_deref(),
+        message,
         Some("connection closed") | Some("terminating connection due to administrator command")
     )
 }
@@ -1471,8 +1471,8 @@ async fn a_transaction_whose_connection_dies_gives_its_slot_back() {
 
     assert_eq!(
         (
-            says_the_connection_went(&inside),
-            says_the_connection_went(&ending),
+            says_the_connection_went(inside.as_deref()),
+            says_the_connection_went(ending.as_deref()),
             after != pid
         ),
         (true, true, true),
@@ -1512,7 +1512,7 @@ async fn a_statement_waits_for_the_transaction_holding_the_only_connection() {
 /// where it is and how it writes dates down.
 ///
 /// Both settings change the text the server renders a timestamp as. The binary
-/// read here is always microseconds from 2000 in UTC — so the column moves with
+/// read here is always microseconds from 2000 in UTC, so the column moves with
 /// neither, while the text beside it moves with both.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
@@ -1551,7 +1551,7 @@ async fn a_timestamp_is_the_same_instant_in_any_session_the_server_keeps() {
 /// A hosted database usually sets `statement_timeout`, and a batch write is
 /// exactly the statement it cuts short. The cancellation is the server's, so it
 /// arrives as the server's message and not as a connection that merely stopped
-/// answering — and the connection is still good afterwards.
+/// answering, and the connection is still good afterwards.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
 async fn a_statement_the_server_cancels_says_so_and_leaves_the_connection() {
@@ -1582,7 +1582,7 @@ async fn a_statement_the_server_cancels_says_so_and_leaves_the_connection() {
 /// A schema with many entities sends more statement shapes than a connection
 /// keeps prepared, so the cache is dropped and refilled while the indexer is
 /// running. Every statement still answers across that, including the one
-/// prepared before the drop — a statement the server no longer knows about
+/// prepared before the drop: a statement the server no longer knows about
 /// would be the failure this is here for.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
@@ -1702,8 +1702,8 @@ async fn a_table_copies_out_to_a_file_and_back_in() {
 }
 
 /// A transaction's connection goes back to the pool only once the transaction
-/// has been seen to end. One let go any other way — its commit failed while a
-/// statement still held it, or it was dropped with nothing sent — may still be
+/// has been seen to end. One let go any other way (its commit failed while a
+/// statement still held it, or it was dropped with nothing sent) may still be
 /// inside that transaction, and the next caller handed it would be too.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
@@ -1722,8 +1722,8 @@ async fn a_transaction_that_never_ended_does_not_hand_its_connection_on() {
     assert_eq!(seen, "envio-live-test");
 }
 
-/// A dump that fails part way — the server erroring after rows have already
-/// streamed — must leave the file it was replacing as it was. A truncated TSV
+/// A dump that fails part way (the server erroring after rows have already
+/// streamed) must leave the file it was replacing as it was. A truncated TSV
 /// would load on the next start as a cache holding only its first rows.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
@@ -2003,7 +2003,7 @@ fn a_large_write_holds_a_bounded_share_of_its_rows() {
     ));
     runtime
         .block_on(runtime.spawn({
-            let (storage, write) = (storage.clone(), write.clone());
+            let (storage, write) = (storage, write.clone());
             async move {
                 storage
                     .initialize(

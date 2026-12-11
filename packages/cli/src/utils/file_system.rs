@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use std::{fs, path::PathBuf};
 
-pub(crate) async fn write_file_string_to_system(
+pub(crate) fn write_file_string_to_system(
     file_string: String,
     fs_file_path: PathBuf,
 ) -> Result<()> {

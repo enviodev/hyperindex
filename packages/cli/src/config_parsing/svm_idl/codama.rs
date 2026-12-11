@@ -1,9 +1,9 @@
 //! Codama describes the non-Anchor programs, which is why it is worth a second
 //! parser: an instruction's discriminator can be a plain constant, or a regular
-//! argument singled out by name, or several such fields packed together — none
+//! argument singled out by name, or several such fields packed together, none
 //! of which Anchor's fixed 8-byte prefix can express.
 //!
-//! It also describes the data differently — see `parse_arguments`.
+//! It also describes the data differently: see `parse_arguments`.
 
 use std::collections::HashSet;
 
@@ -82,7 +82,7 @@ fn parse_instructions(
 }
 
 /// One discriminator part that names an argument, and the byte offset it
-/// claims — checked against where that argument actually starts.
+/// claims, checked against where that argument actually starts.
 type NamedPart = (u64, String);
 
 /// The instruction's discriminator bytes, plus the parts that named an
@@ -220,7 +220,7 @@ fn parse_accounts(node: Option<&Value>) -> Result<Vec<IdlAccount>> {
 /// `optionalAccountStrategy` decides what an absent optional account leaves
 /// behind. Codama's default fills the slot with the program id, so every later
 /// account keeps its declared position. Under `omitted` there is no slot, and a
-/// non-trailing optional shifts everything after it — this parser pairs names
+/// non-trailing optional shifts everything after it. This parser pairs names
 /// to accounts by position, as the runtime does, so it has no way to say which
 /// name such a slot carries.
 fn reject_ambiguous_optional_accounts(ix: &Value, accounts: &[IdlAccount]) -> Result<()> {
@@ -246,7 +246,7 @@ fn reject_ambiguous_optional_accounts(ix: &Value, accounts: &[IdlAccount]) -> Re
 /// been accounted for.
 ///
 /// Codama builds an instruction's data out of its arguments alone and treats
-/// every discriminator — a literal constant no differently from a named field —
+/// every discriminator (a literal constant no differently from a named field)
 /// as a match against those same bytes at an offset. Dispatch here works the
 /// other way round: it reads a prefix and the runtime decodes the body after it.
 /// So the arguments the prefix covers are already spent, and decoding them again
@@ -334,7 +334,7 @@ fn arguments_under_prefix(arr: &[Value], prefix_len: usize) -> Result<Vec<(usize
     // arguments it has to land on exactly those: short of that the file
     // describes a layout this reading does not fit, and the rest of the
     // arguments would decode from the wrong offset. An instruction declaring
-    // none is the one case with nothing to get wrong — no argument can be
+    // none is the one case with nothing to get wrong: no argument can be
     // mistaken for the prefix, and the body is empty either way.
     if offset != prefix_len && !arr.is_empty() {
         bail!(
@@ -365,7 +365,7 @@ fn reject_misplaced_named_parts(
             bail!(
                 "the discriminator reads argument '{field}' at byte {offset}, where the arguments \
                  put {}",
-                found.map_or("nothing".to_string(), |name| format!("'{name}'"))
+                found.map_or_else(|| "nothing".to_string(), |name| format!("'{name}'"))
             );
         }
     }
@@ -383,8 +383,8 @@ const DESCRIPTIVE_KEYS: [&str; 3] = ["kind", "docs", "display"];
 /// after it, so each arm lists the keys it models and refuses the rest.
 ///
 /// Account and discriminator nodes are deliberately not held to this. They
-/// carry keys deciding which pubkey fills which slot — `remainingAccounts`,
-/// per-account `defaultValue` — which this parser does not model: it pairs
+/// carry keys deciding which pubkey fills which slot (`remainingAccounts`,
+/// per-account `defaultValue`), which this parser does not model: it pairs
 /// names to accounts by position, as the runtime does. SPL Token declares
 /// those keys on nearly every instruction, so refusing them would cost the
 /// whole program to describe something no name lookup here depends on. The one
@@ -412,7 +412,7 @@ fn reject_unmodelled_keys(node: &Value, path: &str, modelled: &[&str]) -> Result
 /// keys shape the client-side API, not the encoded bytes.
 const FIELD_KEYS: [&str; 4] = ["name", "type", "defaultValue", "defaultValueStrategy"];
 
-/// Borsh is little-endian throughout, and `le` is Codama's default — but a
+/// Borsh is little-endian throughout, and `le` is Codama's default, but a
 /// node may say otherwise, and the runtime has no way to honour it.
 fn require_little_endian(node: &Value, path: &str) -> Result<()> {
     match node.get("endian").and_then(Value::as_str) {
@@ -477,7 +477,7 @@ fn parse_type(node: &Value, path: &str) -> Result<FieldType> {
         }
         // A link carrying a `program` names a type another program declares.
         // Resolution here is against the registry of the program being parsed,
-        // where the same name is a different type — and decoding against it
+        // where the same name is a different type, and decoding against it
         // would be right only by coincidence.
         "definedTypeLinkNode" => {
             reject_unmodelled_keys(node, path, &["name", "program"])?;
@@ -515,7 +515,7 @@ fn parse_type(node: &Value, path: &str) -> Result<FieldType> {
             }
             Ok(FieldType::Option(Box::new(inner)))
         }
-        // A zeroable option carries no tag at all — presence is encoded by the
+        // A zeroable option carries no tag at all: presence is encoded by the
         // value being non-zero. There is no Borsh shape for that, and reading
         // it as a tagged option would consume a byte that isn't there.
         "zeroableOptionTypeNode" => {

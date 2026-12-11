@@ -4,20 +4,20 @@
 //! Whether a response is fetched is decided by what the page itself wants; how
 //! much of it is decoded is not. A response already carries every field of what
 //! it describes, so it is read for everything any registration on the chain
-//! selects — never, though, for a field that would drag in a second response.
+//! selects, but never for a field that would drag in a second response.
 //!
 //! Serving a field from the store rather than refetching it is safe because
 //! every log carries its own `blockHash` into the page: a stored row from a
 //! dead fork disagrees with the response, and the merge reports a reorg before
-//! anything is materialised. Where a reorg is not handled at all — detect-only
-//! mode, or a fork deeper than the configured window — such a row keeps the
+//! anything is materialised. Where a reorg is not handled at all (detect-only
+//! mode, or a fork deeper than the configured window), such a row keeps the
 //! dead fork's values until it is pruned.
 //!
 //! The checked head blocks are the exception. The comparison rests on them, so
 //! they are never answered from the store. Each one's parent hash observes the
 //! block below it, the seam to the previous range included.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
@@ -65,7 +65,7 @@ pub(crate) type Fetches = Inflight<FetchKey, Fetched>;
 pub(crate) type TxKey = (u64, u32);
 
 /// One outstanding JSON-RPC read, as the deduplication map keys it. A hash is
-/// held as its bytes — the one canonical form — and rendered where the request
+/// held as its bytes (the one canonical form) and rendered where the request
 /// is built.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum FetchKey {
@@ -179,7 +179,7 @@ impl EnrichError {
 
 /// The most severe of several failures, rather than whichever settled first. A
 /// page's reads are grouped by field selection in a `HashMap`, so "first" is
-/// not stable between runs — and the choice decides whether the source is
+/// not stable between runs, and the choice decides whether the source is
 /// disabled or merely backs off.
 fn worst_of(errors: impl IntoIterator<Item = EnrichError>) -> Option<EnrichError> {
     errors.into_iter().max_by_key(EnrichError::severity)
@@ -290,7 +290,7 @@ struct ReferencedTransaction {
     mask: u64,
     /// The hash the first log of this transaction reported. Two logs sharing a
     /// (block, index) but naming different transactions could only come from
-    /// different forks, and their blocks disagree too — which the block
+    /// different forks, and their blocks disagree too, which the block
     /// observations above catch before anything is materialised.
     hash: format::Hash,
 }
@@ -299,8 +299,8 @@ struct ReferencedTransaction {
 /// their items selected unioned per key.
 #[derive(Default)]
 pub(crate) struct PageRefs {
-    blocks: HashMap<u64, ReferencedBlock>,
-    transactions: HashMap<TxKey, ReferencedTransaction>,
+    blocks: BTreeMap<u64, ReferencedBlock>,
+    transactions: BTreeMap<TxKey, ReferencedTransaction>,
 }
 
 impl PageRefs {
@@ -659,7 +659,7 @@ fn add_transactions(
 /// Merge a plan's results into a page: the observations first, each covering
 /// its hash and any timestamp it holds, then the fetched blocks under the fields
 /// they were read for. Every fetched block contributes its parent as one more
-/// observation — this response's own view of the block below, which
+/// observation: this response's own view of the block below, which
 /// cross-validates against the stored chain at no extra request.
 fn fill_block_page(
     page: &mut PageData,
@@ -729,8 +729,8 @@ impl BlockRead {
 }
 
 /// The transactions to read from one pair of responses. Unlike blocks, what a
-/// transaction costs depends on its selection — a receipt, a transaction, or
-/// both — so the page's rows are grouped by that and each group is read for as
+/// transaction costs depends on its selection (a receipt, a transaction, or
+/// both), so the page's rows are grouped by that and each group is read for as
 /// much as its own responses happen to carry.
 struct TxReadPlan {
     covering: u64,
@@ -772,7 +772,7 @@ fn plan_blocks(
 ///
 /// Whether to read is decided by what the page itself wants; how much to decode
 /// is not. Once a response is being fetched anyway it is read for everything
-/// the chain selects that it happens to carry — but never for a field that
+/// the chain selects that it happens to carry, but never for a field that
 /// would drag in a second response, which would turn a wider selection
 /// elsewhere into requests this page does not need.
 fn plan_transactions(refs: &PageRefs, known: &dyn Known, chain_mask: u64) -> Vec<TxReadPlan> {
@@ -1121,7 +1121,7 @@ mod tests {
     #[test]
     fn a_checked_head_block_is_read_once_even_when_the_store_covers_it() {
         // A checked block is this range's reorg observation, so a stored answer
-        // — which is some earlier response's view of it — will not do.
+        // (which is some earlier response's view of it) will not do.
         let known = TestKnown::default();
         known.insert_evm_blocks_covering(
             vec![Block {
@@ -1378,7 +1378,7 @@ mod tests {
     #[test]
     fn a_transaction_is_read_for_every_chain_field_its_responses_carry() {
         // `input` rides the same `eth_getTransactionByHash` the page already
-        // pays for, so it is decoded too — but `gasUsed` is on the receipt, and
+        // pays for, so it is decoded too, but `gasUsed` is on the receipt, and
         // widening to it would cost a request this page never needed.
         let gas = tx_bit(EvmTxField::Gas);
         let input = tx_bit(EvmTxField::Input);

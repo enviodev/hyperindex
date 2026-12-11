@@ -139,7 +139,7 @@ type t = {
   isDev: bool,
   // An `envio start --chain` process: drives a subset of the schema's chains
   // while sibling processes drive the rest, so it only touches what its own
-  // chains own — their partitions' indexes, their `ready_at`, their resume.
+  // chains own: their partitions' indexes, their `ready_at`, their resume.
   isolated: bool,
   userEntitiesByName: dict<Internal.entityConfig>,
   userEntities: array<Internal.entityConfig>,
@@ -433,7 +433,7 @@ let parseEntitiesFromJson = (
     // Resolve per-entity storage against the global config. The CLI
     // validates that an entity never opts into a backend the global
     // config didn't enable, and that at least one backend stays true
-    // for an annotated entity — so `getOr(false)` is safe here.
+    // for an annotated entity, so `getOr(false)` is safe here.
     let storage: Internal.entityStorage = switch entityJson.storage {
     | Some(s) =>
       let postgres = s.postgres->Option.getOr(false)

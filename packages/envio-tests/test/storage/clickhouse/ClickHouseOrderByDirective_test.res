@@ -111,7 +111,7 @@ type Transfer @storage(clickhouse: true) {
 })
 
 describe("clickhouse.orderBy on columns ClickHouse stores as String", () => {
-  // A BigInt/BigDecimal only keeps numeric ordering when it fits a Decimal —
+  // A BigInt/BigDecimal only keeps numeric ordering when it fits a Decimal:
   // see getClickHouseFieldType in ClickHouse.res.
   let schema = (type_, config) =>
     `

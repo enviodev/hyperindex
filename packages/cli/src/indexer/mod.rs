@@ -8,12 +8,8 @@ pub(crate) mod config;
 mod config_diff;
 mod latest_start_block;
 mod resume_plan;
-// The addon registers these; a test build has no registration and would see
-// every export as dead.
-#[cfg_attr(test, allow(dead_code))]
 pub(crate) mod runtime;
 mod startup;
-#[cfg_attr(test, allow(dead_code))]
 pub(crate) mod storage;
 
 use std::collections::HashMap;
@@ -178,7 +174,6 @@ impl Indexer {
     /// `latestStartBlockSourceChainIds` naming each one's chain. Logs through
     /// `logger`, with `boundFieldsJson` as the JavaScript logger binds them.
     #[napi(ts_return_type = "Promise<Indexer>")]
-    #[allow(clippy::too_many_arguments)]
     pub fn make<'env>(
         env: &'env Env,
         storage: StorageOptions,

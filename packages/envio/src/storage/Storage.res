@@ -309,7 +309,7 @@ let make = (
     }
 
   // Runs on a resumed indexer that is already ready, so handlers may be issuing
-  // getWhere queries alongside it. Nothing here writes `ready_at` — the chains
+  // getWhere queries alongside it. Nothing here writes `ready_at`: the chains
   // already carry theirs.
   let ensureSchemaIndexes = (~chainIds) => client->StorageClient.ensureSchemaIndexes(chainIds)
 

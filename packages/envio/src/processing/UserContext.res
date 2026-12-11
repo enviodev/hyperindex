@@ -1,5 +1,5 @@
-// What every handler run of an indexer shares. The run itself — its item and
-// whether it's a preload — is read from the RunScope it was
+// What every handler run of an indexer shares. The run itself (its item and
+// whether it's a preload) is read from the RunScope it was
 // entered with, so one context object serves every run, concurrent ones and
 // both passes included.
 type params = {

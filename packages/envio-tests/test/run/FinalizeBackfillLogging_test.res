@@ -147,7 +147,7 @@ describe("A supervised worker resumed at the head", () => {
 
 describe("A chain resumed already ready", () => {
   // It didn't backfill in this run and owes the schema nothing, so it has
-  // nothing to announce — the resume already said where indexing continues
+  // nothing to announce: the resume already said where indexing continues
   // from. Only a chain that gets there while this run watches says so.
   headScenario->Scenario.it(
     "Says nothing about a backfill it didn't do",
@@ -336,7 +336,7 @@ chains:${chainYaml(1, "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3")}`,
   )
 
   // Rollback on: held, the chain can only reach the safe block, and finishes
-  // only after the release — when no other process is waited on any more.
+  // only after the release, when no other process is waited on any more.
   singleChainScenario->Scenario.it(
     "Says nothing about waiting when it finishes after the release",
     ~sources=[{chain: 1}],

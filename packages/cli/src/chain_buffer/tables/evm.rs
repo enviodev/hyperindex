@@ -290,7 +290,7 @@ fn quantity_bytes(value: u64) -> Vec<u8> {
 /// The time of a stored block row.
 pub(crate) fn block_timestamp(row: &RowRef) -> Option<i64> {
     row.bytes_at(BLOCK_TIMESTAMP_COLUMN)
-        .and_then(|bytes| map_i64(&Some(bytes)).ok().flatten())
+        .and_then(|bytes| map_i64(Some(&bytes)).ok().flatten())
 }
 
 fn block_column(
@@ -312,7 +312,7 @@ fn block_column(
                 .collect(),
         ),
         Timestamp => Column::I64(cells(rows, masks, bit, |row| {
-            row.bytes_at(column).map_or(Ok(None), |b| map_i64(&Some(b)))
+            row.bytes_at(column).map_or(Ok(None), |b| map_i64(Some(&b)))
         })?),
         Hash
         | ParentHash

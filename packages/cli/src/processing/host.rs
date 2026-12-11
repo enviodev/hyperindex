@@ -97,7 +97,7 @@ pub struct ChainMeta {
 /// What processing asks of JavaScript. One with a `request` waits for
 /// `Runtime.answer` with it.
 #[napi(discriminant = "kind", object_from_js = false)]
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "made once per request and moved straight into JavaScript"
 )]

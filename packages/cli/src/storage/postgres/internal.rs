@@ -170,7 +170,7 @@ pub(crate) fn insert_chains(pg_schema: &str, chains: &[ChainConfig]) -> Option<S
                 chain.start_block,
                 chain
                     .end_block
-                    .map_or("NULL".to_string(), |block| block.to_string()),
+                    .map_or_else(|| "NULL".to_string(), |block| block.to_string()),
                 chain.max_reorg_depth,
             )
         })
@@ -466,7 +466,7 @@ mod tests {
     fn ddl(sequence: Sequence) -> Vec<String> {
         tables(sequence)
             .iter()
-            .map(|table| create_table_query(table, "s", false, ChainIdMode::Int32).unwrap())
+            .map(|table| create_table_query(table, "s", false, ChainIdMode::Int32))
             .collect()
     }
 
@@ -502,7 +502,7 @@ mod tests {
             .into_iter()
             .find(|table| table.table_name == table_name)
             .unwrap();
-        create_table_query(&table, "test_schema", false, mode).unwrap()
+        create_table_query(&table, "test_schema", false, mode)
     }
 
     #[test]

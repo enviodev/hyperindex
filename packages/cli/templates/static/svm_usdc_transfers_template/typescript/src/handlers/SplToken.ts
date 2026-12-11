@@ -45,7 +45,7 @@ indexer.onInstruction(
 
 // Plain `transfer` does not, so the mint comes from the token balances
 // `fields.accountActivity` joins onto the accounts. Either one answers it, and a
-// source the transaction itself opened has no balance to report — hence both.
+// source the transaction itself opened has no balance to report, hence both.
 indexer.onInstruction(
   { program: "SplToken", instruction: "transfer", fields },
   async ({ instruction, context }) => {

@@ -37,7 +37,7 @@ type parsed = {
 @val external importMetaUrl: string = "import.meta.url"
 
 // Vitest awaits a suite's callback while building the suite tree, so tests
-// registered by a module imported inside it land in this suite — without the
+// registered by a module imported inside it land in this suite, without the
 // caller having to await anything. That is what keeps `fromUserApi` synchronous
 // and lets fixtures be ordinary `_test.res` files.
 @module("vitest")
@@ -47,8 +47,8 @@ external describeAsync: (string, unit => promise<unit>) => unit = "describe"
 // module and its bare `envio` import resolves to the instance already loaded.
 let importModule: string => promise<unit> = %raw(`(path) => import(path)`)
 
-// `file:line` of the `fromUserApi` call — the first stack frame outside this
-// helper — so a failing suite names the fixture that produced it.
+// `file:line` of the `fromUserApi` call (the first stack frame outside this
+// helper), so a failing suite names the fixture that produced it.
 let callSite: unit => string = %raw(`() => {
   const stack = new Error().stack ?? "";
   for (const frame of stack.split("\n").slice(1)) {
@@ -99,8 +99,8 @@ let completionsAt = (~schema=?, ~env=?, ~files=?, ~handlers, ~configYaml): array
   }
 }
 
-// Parse the same YAML a user supplies, the way the runtime parses config.yaml. `handlers` and `test` are ordinary user modules — the same source
-// a project puts in `src/handlers/*.ts` and `src/indexer.test.ts` — type-checked
+// Parse the same YAML a user supplies, the way the runtime parses config.yaml. `handlers` and `test` are ordinary user modules (the same source
+// a project puts in `src/handlers/*.ts` and `src/indexer.test.ts`), type-checked
 // against the config's generated types, and with `test`, evaluated: priming the
 // config is what lets the real `createTestIndexer` from "envio" run with no
 // project on disk.
@@ -225,7 +225,7 @@ let fromUserApi = (
       })
       // Registering the tests depends on vitest awaiting the suite callback
       // while collecting. If that ever stops holding, the imported `it()`s
-      // simply never register — the suite shrinks instead of failing, which no
+      // simply never register: the suite shrinks instead of failing, which no
       // reporter flags. This sentinel is registered outside the callback, so it
       // still runs and turns that silence into a failure.
       Vitest.it(`${suiteName} collected`, t =>

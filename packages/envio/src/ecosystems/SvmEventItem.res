@@ -143,7 +143,7 @@ let toInternalItem = (
     onEventRegistration,
     chainId,
     blockNumber: item.slot,
-    // A slot orders by `(transactionIndex, path)` — the
+    // A slot orders by `(transactionIndex, path)`: the
     // transaction, then the instruction's position in its CPI tree. Both
     // ride the item so the buffer comparator can order on the pair
     // directly; no single integer can hold it (Solana allows a CPI depth

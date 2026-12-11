@@ -425,6 +425,10 @@ impl StorageHandle {
 
 /// The storage calls. An indexer whose entities JavaScript keeps in memory
 /// has no stores, and refuses them.
+#[expect(
+    clippy::unused_async,
+    reason = "JavaScript awaits `close` as a promise, as it does every storage call"
+)]
 #[napi]
 impl Indexer {
     /// How every batch JavaScript stages is laid out.

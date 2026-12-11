@@ -57,7 +57,7 @@ jobs:
 
   # Build envio NAPI addon + wrap it as envio-linux-x64, and build the base
   # envio npm package (ReScript compilation). Fused so we pay for toolchain
-  # setup + checkout once — the addon build dominates total time, and the
+  # setup + checkout once: the addon build dominates total time, and the
   # envio package build has no Rust dependency.
   build-envio-package:
     runs-on: ubuntu-22.04

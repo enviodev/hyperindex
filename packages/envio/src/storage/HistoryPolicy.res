@@ -21,7 +21,7 @@ let decide = (config: Config.t, ~shouldSaveHistory: dict<bool>): t =>
     }
   }
 
-// Every chain the run indexes was decided for, so an absent one is a bug —
+// Every chain the run indexes was decided for, so an absent one is a bug:
 // answering `false` for it would silently leave the chain with nothing to roll
 // back to.
 let forChain = (t: t, chainId: ChainId.t): bool =>

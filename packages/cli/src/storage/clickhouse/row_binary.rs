@@ -196,7 +196,7 @@ fn put_decimal(out: &mut Vec<u8>, value: I256, precision: u32, scale: u32) -> Re
 
 /// What the column accepts. RowBinary is just the raw integer, so nothing on the
 /// server side rejects an out-of-range value: it wraps into whatever the bytes
-/// happen to mean. Checking here is the only check there is — without it an
+/// happen to mean. Checking here is the only check there is: without it an
 /// `Int!` set to 3e9 lands as a negative number.
 fn int_bounds(ch_type: &ChType) -> Result<(i128, i128)> {
     Ok(match ch_type {
@@ -276,7 +276,7 @@ fn json_integer(number: &serde_json::Number, ch_type: &ChType) -> Result<i128> {
 }
 
 /// A whole float as the integer an integer column takes.
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "one past i128 saturates, and `put_int` refuses it with every other value past \
               the column's bounds"
@@ -691,7 +691,7 @@ fn decode_value<'a>(reader: &mut Reader<'a>, ch_type: &ChType, kind: ReadKind) -
 }
 
 /// Reads a RowBinary answer whose columns are `columns`: each a type and what
-/// its values read as — a list's elements, for an `Array`. Returns every row's
+/// its values read as (a list's elements, for an `Array`). Returns every row's
 /// cells in turn.
 pub(crate) fn decode<'a>(body: &'a [u8], columns: &[(ChType, ReadKind)]) -> Result<Vec<Cell<'a>>> {
     let mut reader = Reader { bytes: body, at: 0 };
@@ -1024,8 +1024,8 @@ mod tests {
                 [[0xFEu8].as_slice(), &[0xFF; 31]].concat().as_slice(),
                 vec![
                     Cell::Str(Cow::Borrowed("-2")),
-                    Cell::Str(Cow::Owned(widest.clone())),
-                    Cell::Str(Cow::Owned(lowest.clone())),
+                    Cell::Str(Cow::Owned(widest)),
+                    Cell::Str(Cow::Owned(lowest)),
                 ]
             )
         );

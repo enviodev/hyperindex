@@ -125,6 +125,45 @@ disallowed_methods = "deny"
 cast_possible_truncation = "deny"
 cast_sign_loss = "deny"
 cast_possible_wrap = "deny"
+# A lint is silenced with `#[expect(lint, reason = "...")]`: the reason says why
+# here, and the build fails once the lint no longer fires, so it can't go stale.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+# A signature or a match says what the code does: no `async` without an await,
+# no `Result` that is never `Err`, no `self` unread, no `_` arm standing for one
+# variant, no `Option<Option<_>>`.
+unused_async = "deny"
+unnecessary_wraps = "deny"
+unused_self = "deny"
+match_wildcard_for_single_variants = "deny"
+option_option = "deny"
+ref_option = "deny"
+todo = "deny"
+# A HashMap or HashSet yields its entries in a different order each run, which
+# a log line, a query or a test would then depend on.
+iter_over_hash_type = "deny"
+# Each of these points at a form that does less work: no clone or allocation
+# that isn't needed, no argument built before it is known to be used, small
+# `Copy` values passed by value.
+redundant_clone = "deny"
+implicit_clone = "deny"
+assigning_clones = "deny"
+or_fun_call = "deny"
+format_collect = "deny"
+needless_collect = "deny"
+iter_on_single_items = "deny"
+unused_peekable = "deny"
+stable_sort_primitive = "deny"
+trivially_copy_pass_by_ref = "deny"
+rc_buffer = "deny"
+inefficient_to_string = "deny"
+large_types_passed_by_value = "deny"
+large_stack_arrays = "deny"
+unnecessary_box_returns = "deny"
+set_contains_or_insert = "deny"
+iter_with_drain = "deny"
+naive_bytecount = "deny"
+linkedlist = "deny"
 
 [features]
 hypersync_health = []

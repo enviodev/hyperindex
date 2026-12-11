@@ -174,7 +174,7 @@ struct RegistrationSelection {
 /// their topic0s, keeping the common case at a single log selection/request.
 /// Any other selection stays on its own: folding one that leaves topic0
 /// unconstrained would widen the fold to every log. Repeated topic0s and
-/// identical selections are deduplicated — several registrations may select
+/// identical selections are deduplicated: several registrations may select
 /// the same signature now that matching fans one log out to all of them. Each
 /// selection keeps the tags of everything folded into it.
 fn compress<Tag>(
@@ -216,7 +216,7 @@ pub(crate) struct BuiltSelection {
     pub log_selections: Vec<BuiltLogSelection>,
     /// Union over the selection's registrations; unsorted, deduplicated.
     pub block_fields: Vec<BlockField>,
-    /// Union over the selection's registrations; `TransactionIndex` excluded —
+    /// Union over the selection's registrations; `TransactionIndex` excluded:
     /// it's read off the log (the store key), and requesting it alone would
     /// pull the whole transaction table for nothing.
     pub transaction_fields: Vec<TransactionField>,
@@ -452,7 +452,7 @@ mod tests {
         }
     }
 
-    /// A store over `entries` plus a set spanning all of them — the pair a
+    /// A store over `entries` plus a set spanning all of them: the pair a
     /// query is built from.
     fn addresses(entries: &[(&str, &[&str])]) -> (crate::address_store::AddressStore, AddressSet) {
         let store = evm_store(entries);
