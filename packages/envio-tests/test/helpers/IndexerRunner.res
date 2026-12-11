@@ -350,22 +350,17 @@ let run = async (
     }
     let sql = TestPgSchema.client(~logger)
     clients->Array.push(sql)->ignore
-    let client = Storage.clientFromEnv(~config, ~logger, ~pgSchema, ~port=?postgresPort)
-    let storage =
-      mapStorage(Storage.make(~client, ~cacheDir))->countStorageCalls(
-        ~inFlight=storageCallsInFlight,
-      )
-    storages->Array.push(storage)
-    Main.setGlobalInitialState(None)
+    Main.setGlobalIndexer(None)
 
     let onError = switch onError {
     | Some(onError) => onError
     | None => failWith
     }
 
-    let initialState = await Indexer.startingStateForIndexing(
-      ~client,
+    let client = await Indexer.make(
+      ~storage=Storage.optionsFromEnv(~config, ~pgSchema, ~port=?postgresPort),
       ~config,
+      ~purpose=Index,
       ~reset,
       ~isDevelopmentMode=true,
       ~logger,
@@ -373,10 +368,15 @@ let run = async (
       ~headRetry=?startBlockRetry,
       ~sourceTiming=?startupTiming,
     )
+    let storage =
+      mapStorage(Storage.make(~client, ~cacheDir))->countStorageCalls(
+        ~inFlight=storageCallsInFlight,
+      )
+    storages->Array.push(storage)
     // `Main.start` does this before handler modules load, so the exported
     // indexer can expose persisted state. Without it every `indexer.chains[N]`
     // getter silently falls back to static config.
-    Main.setGlobalInitialState(Some(initialState))
+    Main.setGlobalIndexer(Some(client))
 
     // Same order as `Main.start`: storage is initialized - which is where a
     // `start_block: latest` chain reads its head - before handler modules load,
@@ -409,7 +409,6 @@ let run = async (
       None
     }
     let state = HostState.makeFromDbState(
-      ~initialState,
       ~config,
       ~logger,
       ~storage,

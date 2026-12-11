@@ -33,7 +33,7 @@ use crate::storage::postgres::param::Param;
 use crate::storage::rows::ResultSet;
 use crate::storage::schema::{effect_cache_fields, raw_event_fields, Encoding, Field, Schema};
 use crate::storage::types::{
-    Addresses, Bounds, ChainMeta, Checkpoints, DiffCheckpoint, Frontier, Progress, ResumedChain,
+    Addresses, Bounds, ChainMeta, Checkpoints, DiffCheckpoint, Frontier, Progress,
 };
 use crate::storage::{Failure, Store, WriteError};
 
@@ -210,39 +210,6 @@ impl FromNapiValue for RegisteredAddressesInput {
     }
 }
 
-#[napi(object)]
-pub struct ResumedChainOutput {
-    pub id: i64,
-    pub start_block: i32,
-    pub end_block: Option<i32>,
-    pub max_reorg_depth: i32,
-    pub first_event_block: Option<i32>,
-    /// Unix milliseconds.
-    pub ready_at: Option<f64>,
-    pub events_processed: f64,
-    pub progress_block: i32,
-    /// Unix seconds.
-    pub progress_block_time: Option<f64>,
-    pub source_block: i32,
-    pub checkpoint_id: BigInt,
-}
-
-pub(crate) fn resumed_chain_output(chain: ResumedChain) -> ResumedChainOutput {
-    ResumedChainOutput {
-        id: chain.id,
-        start_block: chain.start_block,
-        end_block: chain.end_block,
-        max_reorg_depth: chain.max_reorg_depth,
-        first_event_block: chain.first_event_block,
-        ready_at: chain.ready_at,
-        events_processed: chain.events_processed,
-        progress_block: chain.progress_block,
-        progress_block_time: chain.progress_block_time,
-        source_block: chain.source_block,
-        checkpoint_id: BigInt::from(chain.checkpoint_id),
-    }
-}
-
 pub(crate) fn stored_effect_cache(stored: StoredCache) -> StoredEffectCache {
     StoredEffectCache {
         table_name: stored.cache.table_name(),
@@ -268,7 +235,8 @@ pub struct RollbackDataOutput {
     pub restored: QueryResult,
 }
 
-#[napi(object)]
+#[napi(object, object_from_js = false)]
+#[derive(Clone)]
 pub struct StoredEffectCache {
     pub effect_name: String,
     /// The chain whose cache it is, for a per-chain one.
@@ -1092,7 +1060,7 @@ fn frontier(rows: &str, input: FrontierInput) -> napi::Result<Frontier> {
     Ok(frontier)
 }
 
-fn addresses(addresses: AddressesInput) -> napi::Result<Addresses> {
+pub(crate) fn addresses(addresses: AddressesInput) -> napi::Result<Addresses> {
     let mut lengths = vec![
         addresses.chain_ids.len(),
         addresses.addresses.len(),

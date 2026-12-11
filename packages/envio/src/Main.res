@@ -3,20 +3,19 @@ let getHostState = () =>
 let setHostState = (state: HostState.t) =>
   EnvioGlobal.value.hostState = Some(state->(Utils.magic: HostState.t => unknown))
 
-// The initial state is set by Main.start before handler modules load, so that
-// the exported indexer value can lazily expose DB state (startBlock,
-// endBlock, isRealtime, dynamic contract addresses) once it's ready.
-let getInitialState = () =>
-  EnvioGlobal.value.initialState->(Utils.magic: option<unknown> => option<Persistence.initialState>)
+// Set by Main.start before handler modules load, so the exported indexer value
+// shows where each chain starts (startBlock, endBlock, isRealtime, contract
+// addresses) and, once it runs, where it is.
+let getGlobalIndexer = () =>
+  EnvioGlobal.value.indexer->(Utils.magic: option<unknown> => option<Indexer.t>)
 // None while a run is starting, so the getters read the config rather than a
-// previous run's state.
-let setGlobalInitialState = (initialState: option<Persistence.initialState>) =>
-  EnvioGlobal.value.initialState =
-    initialState->(Utils.magic: option<Persistence.initialState> => option<unknown>)
+// previous run's indexer.
+let setGlobalIndexer = (indexer: option<Indexer.t>) =>
+  EnvioGlobal.value.indexer = indexer->(Utils.magic: option<Indexer.t> => option<unknown>)
 
-let getInitialChainState = (~chainId: ChainId.t): option<Persistence.initialChainState> =>
-  getInitialState()->Option.flatMap(initialState =>
-    initialState.chains->Array.find(c => c.id === chainId)
+let getStartingChain = (~chainId: ChainId.t): option<Runtime.chainProgress> =>
+  getGlobalIndexer()->Option.flatMap(indexer =>
+    indexer->Indexer.chains->Array.find(chain => chain.id === chainId)
   )
 
 // Importing `generated` must not trigger `Config.load()`,
@@ -39,9 +38,9 @@ let buildChainsObject = (~config: Config.t) => {
       {
         enumerable: true,
         get: () => {
-          switch getInitialChainState(~chainId=chainConfig.id) {
-          | Some(chainState) => chainState.startBlock
-          // Only before persistence is ready, which in a real run is before any
+          switch getStartingChain(~chainId=chainConfig.id) {
+          | Some(chain) => chain.startBlock
+          // Only before the indexer is made, which in a real run is before any
           // handler module has loaded. The test indexer sits here for good.
           | None => chainConfig->Config.startBlockOrZero
           }
@@ -53,11 +52,9 @@ let buildChainsObject = (~config: Config.t) => {
       {
         enumerable: true,
         get: () => {
-          // Persistence may store endBlock=None (eg the test indexer's
-          // auto-exit mode where the user didn't specify an endBlock).
-          // Only override the config when persistence has an explicit value.
-          switch getInitialChainState(~chainId=chainConfig.id) {
-          | Some({endBlock: Some(_) as eb}) => eb
+          // Only override the config when storage has an explicit value.
+          switch getStartingChain(~chainId=chainConfig.id) {
+          | Some({endBlock: Some(_) as endBlock}) => endBlock
           | _ => chainConfig.endBlock
           }
         },
@@ -68,23 +65,7 @@ let buildChainsObject = (~config: Config.t) => {
       "isRealtime",
       {
         enumerable: true,
-        get: () => {
-          switch getHostState() {
-          | Some(state) => state->HostState.runtime->Runtime.isRealtime
-          // Before the global state is available (eg during handler
-          // module load after resume), derive from persistence: every chain
-          // must have previously caught up to head or endBlock.
-          | None =>
-            config.chainMap
-            ->ChainMap.values
-            ->Array.every(c =>
-              switch getInitialChainState(~chainId=c.id) {
-              | Some(chainState) => chainState.timestampCaughtUpToHeadOrEndblock->Option.isSome
-              | None => false
-              }
-            )
-          }
-        },
+        get: () => getGlobalIndexer()->Option.mapOr(false, Runtime.isRealtime),
       },
     )
     ->ignore
@@ -99,38 +80,11 @@ let buildChainsObject = (~config: Config.t) => {
         "addresses",
         {
           enumerable: true,
-          get: () => {
-            switch getHostState() {
-            | Some(state) =>
-              state
-              ->HostState.runtime
-              ->Runtime.addressStore(chainConfig.id)
-              ->AddressStore.contractAddresses(
-                contract.name,
-                ~shouldChecksum=!(state->HostState.config).lowercaseAddresses,
-              )
-            // Before the global state is available (eg during handler
-            // module load after resume), read them off what persistence
-            // restored — which already holds the config's own addresses
-            // alongside the dynamically registered ones.
-            | None =>
-              switch getInitialState() {
-              | Some(initialState) =>
-                switch initialState.chains->Array.find(c => c.id === chainConfig.id) {
-                | Some(chainState) =>
-                  chainState.addressRows->AddressRows.renderOfContract(
-                    ~ecosystem=(config.ecosystem.name :> string),
-                    ~shouldChecksum=!config.lowercaseAddresses,
-                    ~contractId=initialState.contractMapping->ContractMapping.idOfOrThrow(
-                      contract.name,
-                    ),
-                  )
-                | None => contract.addresses
-                }
-              | None => contract.addresses
-              }
-            }
-          },
+          get: () =>
+            switch getGlobalIndexer() {
+            | Some(indexer) => indexer->Indexer.contractAddresses(chainConfig.id, contract.name)
+            | None => contract.addresses
+            },
         },
       )
       ->ignore
@@ -411,16 +365,15 @@ let getGlobalIndexer = (): 'indexer => {
 
 let migrate = async (~logger, ~reset) => {
   let config = Config.load()
-  let client = Storage.clientFromEnv(~config, ~logger)
-  let _: Null.t<Indexer.state> = await Indexer.make(
-    ~client,
+  let indexer = await Indexer.make(
+    ~storage=Storage.optionsFromEnv(~config),
     ~config,
     ~purpose=Migrate,
     ~reset,
     ~isDevelopmentMode=false,
     ~logger,
   )
-  await client->StorageClient.close
+  await indexer->StorageClient.close
 }
 
 let dropSchema = async (~logger) => {
@@ -450,9 +403,7 @@ exception FatalError(exn)
     // Set by `envio dev` via the public config's `isDev` field; `envio start`
     // leaves it false so the process exits cleanly when indexing completes.
     let isDevelopmentMode = !isTest && config.isDev
-    let client = Storage.clientFromEnv(~config, ~logger)
-    let storage = Storage.make(~client)
-    setGlobalInitialState(None)
+    setGlobalIndexer(None)
     let autoLoadFiles = await HandlerLoader.getAutoLoadFiles(~config)
     // A worker's supervisor has checked the handlers already, and the test
     // indexer leaves type checking to the user's test setup.
@@ -460,13 +411,21 @@ exception FatalError(exn)
       isTest || Worker.isEnabled()
         ? Promise.resolve()
         : HandlerLoader.typeCheck(~config, ~logger, ~autoLoadFiles)
-    let (initialState, ()) = await Promise.all2((
-      Indexer.startingStateForIndexing(~client, ~config, ~reset, ~isDevelopmentMode, ~logger),
+    let (indexer, ()) = await Promise.all2((
+      Indexer.make(
+        ~storage=Storage.optionsFromEnv(~config),
+        ~config,
+        ~purpose=Index,
+        ~reset,
+        ~isDevelopmentMode,
+        ~logger,
+      ),
       typeCheck,
     ))
+    let storage = Storage.make(~client=indexer)
     // Before handler files load: they may read the indexer's chains at module
     // top level, which should show the database's state.
-    setGlobalInitialState(Some(initialState))
+    setGlobalIndexer(Some(indexer))
 
     // Loads user handler files, which register handler/contractRegister/where
     // state into the global `HandlerRegister` registry as a side effect; this
@@ -527,8 +486,7 @@ exception FatalError(exn)
       ~config,
       ~logger,
       ~storage,
-      ~indexer=client,
-      ~initialState,
+      ~indexer,
       ~registrationsByChainId,
       ~isDevelopmentMode,
       ~shouldUseTui,

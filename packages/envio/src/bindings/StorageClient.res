@@ -104,22 +104,6 @@ type addresses = {
   registrationBlocks?: array<int>,
 }
 
-type resumedChain = {
-  id: float,
-  startBlock: int,
-  endBlock?: int,
-  maxReorgDepth: int,
-  firstEventBlock?: int,
-  // Unix milliseconds.
-  readyAt?: float,
-  eventsProcessed: float,
-  progressBlock: int,
-  // Unix seconds.
-  progressBlockTime?: float,
-  sourceBlock: int,
-  checkpointId: bigint,
-}
-
 // `chainId` is left out for a cross-chain cache.
 type storedEffectCache = {
   effectName: string,
@@ -188,30 +172,21 @@ type batch = {
 type writeTiming = {store: store, seconds: float}
 
 @send
-external makeIndexer: (
+external openNative: (
   Core.indexerCtor,
-  Null.t<options>,
+  options,
   Null.t<string>,
   Logger.native,
   array<string>,
-) => t = "make"
+) => t = "open"
 
 // The indexer of the entities `configJson` declares (the config the CLI
-// wrote), or of none, kept in the stores `options` names. The addon logs
-// through `logger` itself, with the fields bound to it.
+// wrote), or of none, kept in the stores `options` names, made only for its
+// storage. The addon logs through `logger` itself, with the fields bound to it.
 let make = (options, ~configJson=?, ~logger: Logger.t) =>
-  Core.getAddon().indexer->makeIndexer(
-    Null.make(options),
+  Core.getAddon().indexer->openNative(
+    options,
     configJson->Null.fromOption,
-    logger.output.native,
-    logger.boundFieldsJson,
-  )
-
-// The test indexer's: its entities stay in JavaScript's memory.
-let inMemory = (~configJson, ~logger: Logger.t) =>
-  Core.getAddon().indexer->makeIndexer(
-    Null.null,
-    Null.make(configJson),
     logger.output.native,
     logger.boundFieldsJson,
   )

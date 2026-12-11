@@ -295,7 +295,7 @@ pub(crate) fn read_resumed_chains(pg_schema: &str) -> String {
         "SELECT \"id\"::int8, \"start_block\", \"end_block\", \"max_reorg_depth\", \
          \"first_event_block\", (extract(epoch from \"ready_at\") * 1000)::float8, \
          \"events_processed\"::float8, \"progress_block\", \
-         extract(epoch from \"progress_block_time\")::float8, \"source_block\", \
+         trunc(extract(epoch from \"progress_block_time\"))::int8, \"source_block\", \
          \"checkpoint_id\"::int8 FROM \"{pg_schema}\".\"{CHAINS}\" \
          WHERE \"id\" = ANY($1::int8[]);"
     )

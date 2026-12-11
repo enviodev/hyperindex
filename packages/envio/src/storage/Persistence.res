@@ -1,6 +1,6 @@
 // The type reflects an cache table in the db
 // It might be present even if the effect is not used in the application.
-// `initialState.cache` is keyed by `tableName` (the full cache address), so a
+// The stored caches are keyed by `tableName` (the full cache address), so a
 // cross-chain and a chain-scoped cache for the same effect are tracked
 // independently.
 type effectCacheRecord = {
@@ -9,51 +9,6 @@ type effectCacheRecord = {
   tableName: string,
   // Number of rows in the table
   mutable count: int,
-}
-
-// Where a chain stands, as its row in the storage holds it.
-type chainProgress = {
-  id: ChainId.t,
-  startBlock: int,
-  endBlock: option<int>,
-  maxReorgDepth: int,
-  progressBlockNumber: int,
-  progressBlockTime: option<int>,
-  numEventsProcessed: float,
-  firstEventBlockNumber: option<int>,
-  timestampCaughtUpToHeadOrEndblock: option<Date.t>,
-  sourceBlockNumber: int,
-}
-
-type initialChainState = {
-  ...chainProgress,
-  // Every address the chain indexes, columnar — config-declared and dynamically
-  // registered alike. The chain's address store seeds straight from it.
-  addressRows: AddressRows.seedRows,
-}
-
-let withAddressRows = (progress: chainProgress, addressRows): initialChainState => {
-  id: progress.id,
-  startBlock: progress.startBlock,
-  endBlock: progress.endBlock,
-  maxReorgDepth: progress.maxReorgDepth,
-  progressBlockNumber: progress.progressBlockNumber,
-  progressBlockTime: progress.progressBlockTime,
-  numEventsProcessed: progress.numEventsProcessed,
-  firstEventBlockNumber: progress.firstEventBlockNumber,
-  timestampCaughtUpToHeadOrEndblock: progress.timestampCaughtUpToHeadOrEndblock,
-  sourceBlockNumber: progress.sourceBlockNumber,
-  addressRows,
-}
-
-type initialState = {
-  // The config's. A storage whose contracts differ is resynced before a run
-  // reads it, so the ids stored rows carry are the same.
-  contractMapping: ContractMapping.t,
-  cache: dict<effectCacheRecord>,
-  chains: array<initialChainState>,
-  // Where each chain's checkpoint sequence stands in the database.
-  checkpointFrontier: Frontier.t,
 }
 
 // Carries the already-resolved cache address (`table`) rather than an effect +

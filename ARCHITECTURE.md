@@ -10,7 +10,7 @@ imports from a layer above it.
 
 | Layer | Rust (`cli/src/`) | ReScript (`envio/src/`) |
 | --- | --- | --- |
-| The indexer: storage, startup, building and starting each chain | `indexer/` (the one napi class, `Indexer`, in `mod.rs`; its storage methods in `storage.rs`; `start` and the running indexer's methods in `runtime.rs`) | `run/Indexer` (`prepare`), `bindings/StorageClient`, `run/Runtime` (`start`, the requests and answers) |
+| The indexer: storage, startup, building and starting each chain | `indexer/` (the one napi class, `Indexer`, in `mod.rs`; its storage methods in `storage.rs`; `start` and the running indexer's methods in `runtime.rs`) | `run/Indexer` (`make`), `bindings/StorageClient`, `run/Runtime` (`start`, the requests and answers) |
 | Processing loop: batches, rollbacks, contractRegister runs, backfill to realtime | `processing/` (`indexer.rs`, `chain.rs`, `batch.rs`, `checkpoints.rs`; what it asks of JavaScript in `host.rs`) | answered in `run/RuntimeHost` |
 | Fetch loop: cross-chain budget, each chain's queries and responses | `fetching/` (`fetcher.rs`, `chain.rs`) | |
 | Fetch planning: partitions, next queries, frontier | `fetching/` (`fetch_state.rs`, `optimized_partitions.rs`; what a chain starts from in `chain_parts.rs`) | |
@@ -28,11 +28,11 @@ below `fetching/` imports that; nothing in Rust reads the environment but
 
 ## The processing loop
 
-Rust leads. JavaScript holds one `Indexer`. `indexer.prepare` opens the
-storage and decides where each chain starts; `indexer.start` takes each chain's
-registrations, where it got to and the sources JavaScript made for it, builds
-the chain's address store, buffer, Rust sources and fetch state, and starts the
-loops. From then on JavaScript answers what the indexer asks through one
+Rust leads. JavaScript holds one `Indexer`. `Indexer.make` opens the
+storage, makes it fit the config and resumes where each chain starts and the
+addresses it indexes, which stay in Rust; `indexer.start` takes each chain's
+registrations and the sources JavaScript made for it, builds the chain's
+address store, buffer, Rust sources and fetch state, and starts the loops. From then on JavaScript answers what the indexer asks through one
 dispatch function. The
 runtime decides when a batch runs and builds it, finds a reorg's depth and
 rolls the chains back, runs contractRegister handlers over a chain's backlog,

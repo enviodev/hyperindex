@@ -19,7 +19,7 @@ type t = {
   preRegistered: array<unknown>,
   rollbackCommitCallbacks: array<unknown>,
   mutable hostState: option<unknown>,
-  mutable initialState: option<unknown>,
+  mutable indexer: option<unknown>,
   // The active registration's list of effects defined without `mode`, which
   // `createEffect` appends to while handler files load. `Envio` sits above
   // `HandlerRegister` in the dependency graph, so the list is handed over here.
@@ -47,7 +47,7 @@ let value: t = {
       preRegistered: [],
       rollbackCommitCallbacks: [],
       hostState: None,
-      initialState: None,
+      indexer: None,
       deprecatedEffectNames: None,
     }
     globalThis.__envioGlobal = Nullable.make(fresh)

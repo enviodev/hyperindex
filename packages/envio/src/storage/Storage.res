@@ -60,19 +60,6 @@ let progress = (chain: InternalTable.Chains.progressedChain): StorageClient.prog
   sourceBlock: chain.sourceBlockNumber,
 }
 
-let chainProgressOf = (chain: StorageClient.resumedChain): Persistence.chainProgress => {
-  id: chain.id->ChainId.normalizeOrThrow,
-  startBlock: chain.startBlock,
-  endBlock: chain.endBlock,
-  maxReorgDepth: chain.maxReorgDepth,
-  firstEventBlockNumber: chain.firstEventBlock,
-  timestampCaughtUpToHeadOrEndblock: chain.readyAt->Option.map(Date.fromTime),
-  numEventsProcessed: chain.eventsProcessed,
-  progressBlockNumber: chain.progressBlock,
-  progressBlockTime: chain.progressBlockTime->Option.map(Float.toInt),
-  sourceBlockNumber: chain.sourceBlock,
-}
-
 let effectCacheRecordsOf = (stored: array<StorageClient.storedEffectCache>) => {
   let cache = Dict.make()
   stored->Array.forEach(({effectName, ?chainId, tableName, rows}) =>
@@ -643,27 +630,37 @@ let make = (
   }
 }
 
-let clientFromEnv = (
+// The stores the environment names for the config's entities.
+let optionsFromEnv = (
   ~config: Config.t,
-  ~logger,
   ~pgSchema=config.env.db.schema,
   ~maxConnections=?,
   ~port=?,
+): StorageClient.options => {
+  postgres: postgresOptions(
+    ~db=config.env.db,
+    ~pgSchema,
+    ~hasura=config.env.hasura,
+    ~maxConnections?,
+    ~isolated=config.isolated,
+    ~port?,
+  ),
+  clickhouse: ?(
+    config.storage.clickhouse ? Some(ClickHouse.optionsOrThrow(config.env.clickHouse)) : None
+  ),
+}
+
+let clientFromEnv = (
+  ~config: Config.t,
+  ~logger: Logger.t,
+  ~pgSchema=?,
+  ~maxConnections=?,
+  ~port=?,
 ) =>
-  makeClient(
+  StorageClient.make(
+    optionsFromEnv(~config, ~pgSchema?, ~maxConnections?, ~port?),
+    ~configJson=config.publicJson->JSON.stringify,
     ~logger,
-    ~config,
-    ~postgres=postgresOptions(
-      ~db=config.env.db,
-      ~pgSchema,
-      ~hasura=config.env.hasura,
-      ~maxConnections?,
-      ~isolated=config.isolated,
-      ~port?,
-    ),
-    ~clickhouse=?config.storage.clickhouse
-      ? Some(ClickHouse.optionsOrThrow(config.env.clickHouse))
-      : None,
   )
 
 let makeStorageFromEnv = (

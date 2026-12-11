@@ -199,9 +199,6 @@ let make = (
         maxAddrInPartition: config.maxAddrInPartition,
         clientFilterAddressThreshold: config.clientFilterAddressThreshold,
         reorgThresholdReadyTolerance: config.reorgThresholdReadyTolerance,
-        committedFrontier: committedFrontier
-        ->Frontier.entries
-        ->Array.map(((chainId, checkpointId)): Runtime.chainCheckpoint => {chainId, checkpointId}),
         sourceTiming,
       },
       ~chains=startChains,
@@ -260,8 +257,7 @@ let makeFromDbState = (
   ~config: Config.t,
   ~logger: Logger.t,
   ~storage: Persistence.storage,
-  ~indexer: Runtime.t,
-  ~initialState: Persistence.initialState,
+  ~indexer: Indexer.t,
   ~registrationsByChainId,
   ~isDevelopmentMode=false,
   ~shouldUseTui=false,
@@ -282,8 +278,9 @@ let makeFromDbState = (
   let chains = []
   let startChains = []
   let hostSources = []
-  initialState.chains->Array.forEach((resumedChainState: Persistence.initialChainState) => {
-    let chainId = resumedChainState.id
+  indexer
+  ->Indexer.chains
+  ->Array.forEach(({id: chainId, startBlock}) => {
     let chainConfig = config.chainMap->ChainMap.get(Config.getChain(config, ~chainId))
     let logger = logger->Logger.withChainId(chainId)
     let {
@@ -311,23 +308,9 @@ let makeFromDbState = (
       entities: EntityTables.make(config.userEntities->EntityTables.perChain),
     })
     ->ignore
-    let progress: Runtime.chainProgress = {
-      id: chainId,
-      startBlock: resumedChainState.startBlock,
-      endBlock: resumedChainState.endBlock,
-      maxReorgDepth: resumedChainState.maxReorgDepth,
-      progressBlockNumber: resumedChainState.progressBlockNumber,
-      progressBlockTime: resumedChainState.progressBlockTime,
-      numEventsProcessed: resumedChainState.numEventsProcessed,
-      firstEventBlockNumber: resumedChainState.firstEventBlockNumber,
-      readyAt: resumedChainState.timestampCaughtUpToHeadOrEndblock->Option.map(Date.getTime),
-      sourceBlockNumber: resumedChainState.sourceBlockNumber,
-    }
     startChains
     ->Array.push(
-      progress->Runtime.startChainOf(
-        ~addressRows=resumedChainState.addressRows,
-        ~chainConfig,
+      chainConfig->Runtime.startChainOf(
         ~onEventRegistrations,
         ~onBlockRegistrations,
         ~onTransactionRegistrations,
@@ -337,7 +320,7 @@ let makeFromDbState = (
     )
     ->ignore
     chainConfig
-    ->Runtime.hostSourcesOf(~chainStartBlock=resumedChainState.startBlock, ~addressStore=() =>
+    ->Runtime.hostSourcesOf(~chainStartBlock=startBlock, ~addressStore=() =>
       indexer->Runtime.addressStore(chainId)
     )
     ->Runtime.chainSourcesOf(
@@ -351,6 +334,7 @@ let makeFromDbState = (
     ->Array.forEach(source => hostSources->Array.push((chainId, source))->ignore)
   })
 
+  let storedEffectCaches = indexer->Indexer.storedEffectCaches->Storage.effectCacheRecordsOf
   let state = make(
     ~config,
     ~logger,
@@ -364,8 +348,8 @@ let makeFromDbState = (
     ~inMemoryObjectsTarget?,
     ~holdRealtime,
     ~effectRetries?,
-    ~committedFrontier=initialState.checkpointFrontier,
-    ~storedEffectCaches=initialState.cache,
+    ~committedFrontier=indexer->Indexer.committedFrontier,
+    ~storedEffectCaches,
     ~isDevelopmentMode,
     ~shouldUseTui,
     ~exitAfterFirstEventBlock,
@@ -374,7 +358,7 @@ let makeFromDbState = (
     ~onArrivedAtHead?,
     ~clock,
   )
-  initialState.cache->Utils.Dict.forEach(({effectName, count, scope}) => {
+  storedEffectCaches->Utils.Dict.forEach(({effectName, count, scope}) => {
     state.effectState->EffectState.setUnregisteredCacheCount(~effectName, ~scope, ~count)
   })
   state

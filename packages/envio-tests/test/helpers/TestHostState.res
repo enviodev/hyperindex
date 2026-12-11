@@ -41,7 +41,11 @@ let make = (~config=config, ~storage=?, ~entities=[]) => {
   let hostState = HostState.make(
     ~logger,
     ~config,
-    ~indexer=StorageClient.inMemory(~configJson=config.publicJson->JSON.stringify, ~logger),
+    ~indexer=Indexer.inMemory(
+      ~config,
+      ~chains=[],
+      ~addresses={chainIds: [], addresses: [], contractIds: [], registrationBlocks: []},
+    ),
     ~storage=switch storage {
     | Some(storage) => storage
     | None => defaultStorage(~config)

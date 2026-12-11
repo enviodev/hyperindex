@@ -348,7 +348,7 @@ let resumedRow = (
   ~firstEventBlockNumber=?,
   ~numEventsProcessed=0.,
   ~sourceBlockNumber=0,
-): Persistence.chainProgress => {
+): Runtime.chainProgress => {
   id: id->ChainId.fromInt,
   startBlock,
   endBlock,
@@ -357,8 +357,9 @@ let resumedRow = (
   progressBlockTime: None,
   numEventsProcessed,
   firstEventBlockNumber,
-  timestampCaughtUpToHeadOrEndblock: None,
+  readyAt: None,
   sourceBlockNumber,
+  checkpointId: 0n,
 }
 
 // https://github.com/enviodev/hyperindex/issues/497

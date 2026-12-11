@@ -1,8 +1,8 @@
 //! The indexer, JavaScript's one handle on Rust: `Indexer.make` connects the
-//! storage, `prepare` makes it fit the config and reads back where each chain
-//! starts, and `start` runs the fetch and processing loops from there. Every
-//! storage call goes through it too (`storage`). JavaScript hosts the rest:
-//! handlers, the in-memory entity store, the server and the display.
+//! storage, makes it fit the config and resumes where each chain starts, and
+//! `start` runs the fetch and processing loops from there. Every storage call
+//! goes through it too (`storage`). JavaScript hosts the rest: handlers, the
+//! in-memory entity store, the server and the display.
 
 pub(crate) mod config;
 mod config_diff;
@@ -21,25 +21,26 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use anyhow::Result;
-use napi::bindgen_prelude::{Buffer, PromiseRaw};
+use napi::bindgen_prelude::PromiseRaw;
 use napi::Env;
 use napi_derive::napi;
 use serde_json::json;
 
+use crate::address_store::shown_address_string;
 use crate::clock::ClockHandle;
 use crate::fetching::source_manager_js::{timing, ChainSource, SourceTiming};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::processing::indexer::Indexer as Running;
 use crate::sources::source::ChainSourcesConfig;
 use crate::storage::effect_cache::CacheEvent;
-use crate::storage::types::{Frontier, ReorgCheckpoint, ResumedChain};
+use crate::storage::types::{Addresses, Frontier, ReorgCheckpoint, ResumedChain};
 use crate::storage::{AddChain, Holding, Initialize, Resumed};
 use latest_start_block::HeadRetry;
 use resume_plan::{Stored, StoredChain};
+use runtime::ChainProgress;
 use startup::{Options, Started, StartupError, StartupStorage};
 use storage::{
-    resumed_chain_output, stored_effect_cache, ResumedChainOutput, StorageHandle, StorageOptions,
-    StoredEffectCache,
+    stored_effect_cache, AddressesInput, StorageHandle, StorageOptions, StoredEffectCache,
 };
 
 /// What the start is for.
@@ -55,7 +56,7 @@ pub enum IndexerPurpose {
 }
 
 #[napi(object)]
-pub struct PrepareOptions {
+pub struct MakeOptions {
     pub purpose: IndexerPurpose,
     /// Wipes the storage first: `envio start -r`.
     pub reset: bool,
@@ -69,91 +70,59 @@ pub struct PrepareOptions {
     pub source_timing: Option<SourceTiming>,
 }
 
-/// A chain's stored addresses, one buffer per address.
-#[napi(object)]
-pub struct ChainAddressRows {
-    pub addresses: Vec<Buffer>,
-    pub contract_ids: Vec<u32>,
-    pub registration_blocks: Vec<i32>,
-}
-
-#[napi(object)]
-pub struct IndexerChain {
-    pub progress: ResumedChainOutput,
-    /// Empty for a supervisor, which reads no addresses.
-    pub address_rows: ChainAddressRows,
-}
-
-/// What the process starts from.
-#[napi(object)]
-pub struct IndexerState {
-    pub chains: Vec<IndexerChain>,
-    pub effect_caches: Vec<StoredEffectCache>,
-}
-
 #[napi]
 pub struct Indexer {
-    /// The public config the CLI writes.
-    config_json: Option<String>,
     /// None when JavaScript keeps the entities in memory: the test indexer.
     storage: Option<StorageHandle>,
-    /// What `prepare` resumed every chain's reorg detection from, until
-    /// `start` takes it.
-    resumed_reorg_checkpoints: Arc<Mutex<Vec<ReorgCheckpoint>>>,
+    /// None for an indexer made only for its storage, or after a migration.
+    chains: Option<ConfigChains>,
+    effect_caches: Vec<StoredEffectCache>,
+    /// The rows the chains start from, until `start` takes them.
+    starting_rows: Mutex<StartingRows>,
     running: OnceLock<Arc<Running>>,
+}
+
+/// The config's chains, from where each starts.
+struct ConfigChains {
+    config: config::StartupConfig,
+    progress: Vec<ChainProgress>,
+}
+
+/// Every chain's stored addresses and the checkpoints its reorg detection
+/// resumes from. Empty for a supervisor, which runs no chain.
+#[derive(Default)]
+struct StartingRows {
+    addresses: Addresses,
+    reorg_checkpoints: Vec<ReorgCheckpoint>,
 }
 
 #[napi]
 impl Indexer {
-    /// The indexer of the entities `configJson` declares, or of none, kept in
-    /// the stores `storage` names, or in JavaScript's memory without it. Logs
-    /// what Postgres's indexes are doing and what ClickHouse retried through
-    /// `logger`, with `boundFieldsJson` as the JavaScript logger binds them.
-    #[napi(factory)]
-    pub fn make(
-        storage: Option<StorageOptions>,
-        config_json: Option<String>,
-        logger: &Logger,
-        bound_fields_json: Vec<String>,
-    ) -> napi::Result<Indexer> {
-        let storage = storage
-            .map(|options| {
-                StorageHandle::connect(
-                    options,
-                    config_json.as_deref(),
-                    logger.bind(bound_fields_json),
-                )
-            })
-            .transpose()?;
-        Ok(Indexer {
-            config_json,
-            storage,
-            resumed_reorg_checkpoints: Arc::default(),
-            running: OnceLock::new(),
-        })
-    }
-
-    /// Makes the storage fit the config, then reads where each chain starts.
-    /// What reads the head of a chain whose `start_block` is `latest`: the
-    /// config of its Rust sources, and the sources JavaScript made, with
-    /// `latestStartBlockSourceChainIds` naming each one's chain. Null after a
-    /// migration, which starts nothing.
-    #[napi(ts_return_type = "Promise<IndexerState | null>")]
+    /// The indexer of the chains `configJson` declares, kept in the stores
+    /// `storage` names: connects them, makes them fit the config, and resumes
+    /// where each chain starts. What reads the head of a chain whose
+    /// `start_block` is `latest`: the config of its Rust sources, and the
+    /// sources JavaScript made, with `latestStartBlockSourceChainIds` naming
+    /// each one's chain. Logs through `logger`, with `boundFieldsJson` as the
+    /// JavaScript logger binds them.
+    #[napi(ts_return_type = "Promise<Indexer>")]
     #[allow(clippy::too_many_arguments)]
-    pub fn prepare<'env>(
-        &self,
+    pub fn make<'env>(
         env: &'env Env,
-        options: PrepareOptions,
+        storage: StorageOptions,
+        config_json: String,
+        options: MakeOptions,
         latest_start_block_sources_configs: Vec<ChainSourcesConfig>,
         latest_start_block_sources: Vec<&ChainSource>,
         latest_start_block_source_chain_ids: Vec<i64>,
         logger: &Logger,
         bound_fields_json: Vec<String>,
         clock: &ClockHandle,
-    ) -> napi::Result<PromiseRaw<'env, Option<IndexerState>>> {
-        let config = self.config()?;
-        let storage = self.storage()?;
+    ) -> napi::Result<PromiseRaw<'env, Indexer>> {
         let logger = logger.bind(bound_fields_json);
+        let config = config::StartupConfig::from_public_json(&config_json)
+            .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?;
+        let storage = StorageHandle::connect(storage, Some(&config_json), logger.clone())?;
         let purpose = match options.purpose {
             IndexerPurpose::Index => startup::Purpose::Index,
             IndexerPurpose::Supervise => startup::Purpose::Supervise,
@@ -201,12 +170,11 @@ impl Indexer {
             cache_dir: PathBuf::from(options.cache_dir),
             logger: storage.logger.clone(),
         };
-        let resumed_reorg_checkpoints = self.resumed_reorg_checkpoints.clone();
         env.spawn_future(async move {
             let started =
                 startup::start(&startup_storage, &heads, &config, &startup_options, &logger).await;
             match started {
-                Ok(started) => Ok(state_of(started, &resumed_reorg_checkpoints)),
+                Ok(started) => Ok(Indexer::started(config, storage, started)),
                 Err(StartupError::Refused(message)) => Err(napi::Error::from_reason(message)),
                 Err(StartupError::Failed(error)) => {
                     let message = format!("{error:#}");
@@ -220,16 +188,153 @@ impl Indexer {
             }
         })
     }
+
+    /// The indexer of `configJson`'s entities kept in the stores `storage`
+    /// names, made only for its storage: it runs no chain. Without
+    /// `configJson` it keeps no entities.
+    #[napi(factory)]
+    pub fn open(
+        storage: StorageOptions,
+        config_json: Option<String>,
+        logger: &Logger,
+        bound_fields_json: Vec<String>,
+    ) -> napi::Result<Indexer> {
+        let storage = StorageHandle::connect(
+            storage,
+            config_json.as_deref(),
+            logger.bind(bound_fields_json),
+        )?;
+        Ok(Indexer::new(Some(storage), None))
+    }
+
+    /// The test indexer's: its entities stay in JavaScript's memory, and its
+    /// chains start where the run's block range puts them, from `addresses`.
+    #[napi(factory)]
+    pub fn in_memory(
+        config_json: String,
+        chains: Vec<ChainProgress>,
+        addresses: AddressesInput,
+    ) -> napi::Result<Indexer> {
+        let config = config::StartupConfig::from_public_json(&config_json)
+            .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?;
+        let mut indexer = Indexer::new(
+            None,
+            Some(ConfigChains {
+                config,
+                progress: chains,
+            }),
+        );
+        indexer.starting_rows = Mutex::new(StartingRows {
+            addresses: storage::addresses(addresses)?,
+            reorg_checkpoints: vec![],
+        });
+        Ok(indexer)
+    }
+
+    /// Where each chain starts, or where it stood for a supervisor.
+    #[napi]
+    pub fn chains(&self) -> Vec<ChainProgress> {
+        self.chains
+            .as_ref()
+            .map(|chains| chains.progress.clone())
+            .unwrap_or_default()
+    }
+
+    /// The effect caches storage holds, as the indexer resumed them.
+    #[napi]
+    pub fn stored_effect_caches(&self) -> Vec<StoredEffectCache> {
+        self.effect_caches.clone()
+    }
+
+    /// Every address of `contractName` on the chain, spelled the way the chain
+    /// shows addresses: from the stored rows before the start, from the
+    /// chain's address store after it.
+    #[napi]
+    pub fn contract_addresses(
+        &self,
+        chain_id: i64,
+        contract_name: String,
+    ) -> napi::Result<Vec<String>> {
+        let config = &self.config_chains()?.config;
+        let should_checksum = !config.lowercase_addresses;
+        if self.running.get().is_some() {
+            return Ok(self
+                .address_store(chain_id)?
+                .contract_addresses(contract_name, should_checksum));
+        }
+        let Some(contract_id) = config
+            .contract_names
+            .iter()
+            .position(|name| *name == contract_name)
+        else {
+            return Ok(vec![]);
+        };
+        let rows = self.starting_rows();
+        let addresses = &rows.addresses;
+        Ok((0..addresses.chain_ids.len())
+            .filter(|&row| {
+                addresses.chain_ids[row] == chain_id
+                    && addresses.contract_ids[row] as usize == contract_id
+            })
+            .map(|row| {
+                shown_address_string(config.ecosystem, should_checksum, &addresses.addresses[row])
+            })
+            .collect())
+    }
 }
 
 impl Indexer {
-    fn config(&self) -> napi::Result<config::StartupConfig> {
-        let json = self
-            .config_json
-            .as_deref()
-            .ok_or_else(|| napi::Error::from_reason("The indexer was made without a config."))?;
-        config::StartupConfig::from_public_json(json)
-            .map_err(|error| napi::Error::from_reason(format!("{error:#}")))
+    fn new(storage: Option<StorageHandle>, chains: Option<ConfigChains>) -> Indexer {
+        Indexer {
+            storage,
+            chains,
+            effect_caches: vec![],
+            starting_rows: Mutex::default(),
+            running: OnceLock::new(),
+        }
+    }
+
+    /// The indexer a start leaves: what it resumed stays here for `start`.
+    fn started(config: config::StartupConfig, storage: StorageHandle, started: Started) -> Indexer {
+        let config_chains = |chains: Vec<ResumedChain>| {
+            Some(ConfigChains {
+                config,
+                progress: chains.into_iter().map(ChainProgress::from).collect(),
+            })
+        };
+        let mut indexer = Indexer::new(Some(storage), None);
+        match started {
+            Started::Migrated => {}
+            Started::Supervising(chains) => {
+                indexer.chains = config_chains(chains);
+            }
+            Started::Indexing(Resumed {
+                chains,
+                addresses,
+                reorg_checkpoints,
+                caches,
+            }) => {
+                indexer.chains = config_chains(chains);
+                indexer.effect_caches = caches.into_iter().map(stored_effect_cache).collect();
+                indexer.starting_rows = Mutex::new(StartingRows {
+                    addresses,
+                    reorg_checkpoints,
+                });
+            }
+        }
+        indexer
+    }
+
+    fn starting_rows(&self) -> std::sync::MutexGuard<'_, StartingRows> {
+        self.starting_rows
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn config_chains(&self) -> napi::Result<&ConfigChains> {
+        self.chains.as_ref().ok_or_else(|| {
+            napi::Error::from_reason("The indexer was made only for its storage: it runs no chain.")
+        })
     }
 
     fn storage(&self) -> napi::Result<&StorageHandle> {
@@ -237,70 +342,6 @@ impl Indexer {
             napi::Error::from_reason("The indexer keeps its entities in memory, with no storage.")
         })
     }
-}
-
-/// What JavaScript starts from. The reorg checkpoints stay with the indexer,
-/// in `resumed_reorg_checkpoints`, for `start`.
-fn state_of(
-    started: Started,
-    resumed_reorg_checkpoints: &Mutex<Vec<ReorgCheckpoint>>,
-) -> Option<IndexerState> {
-    let (chains, resumed) = match started {
-        Started::Migrated => return None,
-        Started::Supervising(chains) => (chains, None),
-        Started::Indexing(resumed) => {
-            let Resumed {
-                chains,
-                addresses,
-                reorg_checkpoints,
-                caches,
-            } = resumed;
-            (chains, Some((addresses, reorg_checkpoints, caches)))
-        }
-    };
-    let chain_ids: Vec<i64> = chains.iter().map(|chain| chain.id).collect();
-    let mut rows_by_chain: HashMap<i64, ChainAddressRows> = chain_ids
-        .iter()
-        .map(|&id| {
-            (
-                id,
-                ChainAddressRows {
-                    addresses: vec![],
-                    contract_ids: vec![],
-                    registration_blocks: vec![],
-                },
-            )
-        })
-        .collect();
-    let effect_caches = match resumed {
-        None => vec![],
-        Some((addresses, reorg_checkpoints, caches)) => {
-            for row in 0..addresses.chain_ids.len() {
-                if let Some(rows) = rows_by_chain.get_mut(&addresses.chain_ids[row]) {
-                    rows.addresses.push(addresses.addresses[row].clone().into());
-                    rows.contract_ids.push(addresses.contract_ids[row]);
-                    rows.registration_blocks
-                        .push(addresses.registration_blocks[row]);
-                }
-            }
-            *resumed_reorg_checkpoints
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = reorg_checkpoints;
-            caches.into_iter().map(stored_effect_cache).collect()
-        }
-    };
-    Some(IndexerState {
-        chains: chains
-            .into_iter()
-            .map(|chain: ResumedChain| IndexerChain {
-                address_rows: rows_by_chain
-                    .remove(&chain.id)
-                    .expect("every chain has its rows"),
-                progress: resumed_chain_output(chain),
-            })
-            .collect(),
-        effect_caches,
-    })
 }
 
 /// The storage a start reads and builds.

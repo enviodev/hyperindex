@@ -24,9 +24,6 @@ type testIndexerState = {
   mutable processChanges: array<unknown>,
 }
 
-let addressRowsByChain = (state: testIndexerState) =>
-  state.addresses->AddressRows.Table.groupByChain
-
 let renderRows = (rows: array<AddressRows.row>, ~config: Config.t) =>
   rows->AddressRows.render(
     ~ecosystem=(config.ecosystem.name :> string),
@@ -237,49 +234,43 @@ let handleWriteBatch = (
   }
 }
 
-let makeInitialState = (
+// Where the run's chain starts, with every address the test indexer holds.
+let makeIndexer = (
   ~config: Config.t,
-  ~processConfigChains: dict<chainConfig>,
-  ~addressRowsByChain: dict<AddressRows.seedRows>,
-  ~contractMapping: ContractMapping.t,
-): Persistence.initialState => {
-  let chainKeys = processConfigChains->Dict.keysToArray
-  let chains = chainKeys->Array.map(chainIdStr => {
-    let chain = chainIdStr->ChainId.normalizeOrThrow
-
-    if !(config.chainMap->ChainMap.has(chain)) {
-      JsError.throwWithMessage(`Chain ${chainIdStr} is not configured in config.yaml`)
-    }
-
-    let processChainConfig = processConfigChains->Dict.getUnsafe(chainIdStr)
-    let addressRows =
-      addressRowsByChain
-      ->Utils.Dict.dangerouslyGetNonOption(chainIdStr)
-      ->Option.getOr(AddressRows.emptySeedRows())
-    // The pinned startBlock resumes the chain rather than moving its start, so
-    // contract start blocks and onBlock intervals stay what config.yaml says.
-    // https://github.com/enviodev/hyperindex/issues/1656
-    {
-      Persistence.id: chain,
-      startBlock: config.chainMap->ChainMap.get(chain)->Config.startBlockOrZero,
-      endBlock: processChainConfig.endBlock,
-      sourceBlockNumber: processChainConfig.endBlock->Option.getOr(0),
-      maxReorgDepth: 0, // No reorg support in test indexer
-      progressBlockNumber: processChainConfig.startBlock - 1,
-      progressBlockTime: None,
-      numEventsProcessed: 0.,
-      firstEventBlockNumber: None,
-      timestampCaughtUpToHeadOrEndblock: None,
-      addressRows,
-    }
-  })
-
-  {
-    contractMapping,
-    cache: Dict.make(),
-    chains,
-    checkpointFrontier: Frontier.empty(),
+  ~chainId as chainIdStr,
+  ~processChainConfig: chainConfig,
+  ~addresses: array<AddressRows.row>,
+) => {
+  let chainId = chainIdStr->ChainId.normalizeOrThrow
+  if !(config.chainMap->ChainMap.has(chainId)) {
+    JsError.throwWithMessage(`Chain ${chainIdStr} is not configured in config.yaml`)
   }
+  // The pinned startBlock resumes the chain rather than moving its start, so
+  // contract start blocks and onBlock intervals stay what config.yaml says.
+  // https://github.com/enviodev/hyperindex/issues/1656
+  let chain: Runtime.chainProgress = {
+    id: chainId,
+    startBlock: config.chainMap->ChainMap.get(chainId)->Config.startBlockOrZero,
+    endBlock: processChainConfig.endBlock,
+    sourceBlockNumber: processChainConfig.endBlock->Option.getOr(0),
+    maxReorgDepth: 0, // No reorg support in test indexer
+    progressBlockNumber: processChainConfig.startBlock - 1,
+    progressBlockTime: None,
+    numEventsProcessed: 0.,
+    firstEventBlockNumber: None,
+    readyAt: None,
+    checkpointId: 0n,
+  }
+  Indexer.inMemory(
+    ~config,
+    ~chains=[chain],
+    ~addresses={
+      chainIds: addresses->Array.map(row => row.chainId),
+      addresses: addresses->Array.map(row => row.address),
+      contractIds: addresses->Array.map(row => row.contractId),
+      registrationBlocks: addresses->Array.map(row => row.registrationBlock),
+    },
+  )
 }
 
 type rawChainConfig = {
@@ -854,20 +845,8 @@ let createTestIndexer = (): t<'processConfig> => {
         let runChainInProcess = async ((
           chainIdStr,
           rawChainConfig: rawChainConfig,
-          processChainConfig,
+          processChainConfig: chainConfig,
         )) => {
-          // Build initialState from resolved block range. Rebuilt per chain so
-          // later chains in the same process() call see contracts registered
-          // by earlier ones.
-          let chains: dict<chainConfig> = Dict.make()
-          chains->Dict.set(chainIdStr, processChainConfig)
-          let initialState = makeInitialState(
-            ~config,
-            ~processConfigChains=chains,
-            ~addressRowsByChain=addressRowsByChain(state),
-            ~contractMapping=state.contractMapping,
-          )
-
           // No endBlock means auto-exit mode: process one block checkpoint at a
           // time and stop after the first block with events.
           let exitAfterFirstEventBlock = processChainConfig.endBlock->Option.isNone
@@ -934,11 +913,14 @@ let createTestIndexer = (): t<'processConfig> => {
                 ~config=runConfig,
                 ~logger,
                 ~storage,
-                ~indexer=StorageClient.inMemory(
-                  ~configJson=runConfig.publicJson->JSON.stringify,
-                  ~logger,
+                // Made per chain, so later chains in the same process() call
+                // see contracts registered by earlier ones.
+                ~indexer=makeIndexer(
+                  ~config=runConfig,
+                  ~chainId=chainIdStr,
+                  ~processChainConfig,
+                  ~addresses=state.addresses->AddressRows.Table.rows,
                 ),
-                ~initialState,
                 ~registrationsByChainId,
                 ~exitAfterFirstEventBlock,
                 ~effectRetries=false,

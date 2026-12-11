@@ -183,36 +183,6 @@ pub(crate) fn render_addresses(
         .collect())
 }
 
-/// The addresses of one contract inside a packed column of seeded rows, as
-/// canonical strings — what `chain.<Contract>.addresses` answers before the
-/// indexer state exists and the resumed rows are all there is.
-#[cfg_attr(test, allow(dead_code))]
-#[napi]
-pub(crate) fn render_contract_addresses(
-    ecosystem: String,
-    should_checksum: bool,
-    bytes: Buffer,
-    lengths: Vec<u32>,
-    contract_ids: Vec<u32>,
-    contract_id: u32,
-) -> napi::Result<Vec<String>> {
-    let ecosystem = Ecosystem::parse(&ecosystem).map_err(crate::chain_buffer::to_napi)?;
-    let keys = key_slices(ecosystem, &bytes, &lengths)?;
-    if keys.len() != contract_ids.len() {
-        return Err(napi::Error::from_reason(format!(
-            "Packed addresses hold {} keys but {} contract ids.",
-            keys.len(),
-            contract_ids.len()
-        )));
-    }
-    Ok(keys
-        .into_iter()
-        .zip(contract_ids)
-        .filter(|&(_, id)| id == contract_id)
-        .map(|(key, _)| shown_address_string(ecosystem, should_checksum, key))
-        .collect())
-}
-
 /// The config's contract names in canonical order — their position is the id
 /// `envio_contracts` stores and every address row references. Byte order, so
 /// the ids never depend on the order contracts happen to be declared in.

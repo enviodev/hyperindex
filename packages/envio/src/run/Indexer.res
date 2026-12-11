@@ -1,5 +1,5 @@
-// The indexer as Rust makes it: `prepare` reads the config, makes the storage
-// fit it and reads back where each chain starts; `Runtime.start` runs it from
+// The indexer as Rust makes it: `make` connects the storage, makes it fit the
+// config and resumes where each chain starts; `Runtime.start` runs it from
 // there. JavaScript hosts the rest.
 
 type t = Core.indexer
@@ -30,21 +30,11 @@ type options = {
   sourceTiming?: Runtime.nativeTiming,
 }
 
-type chain = {
-  progress: StorageClient.resumedChain,
-  // Empty for a supervisor, which reads no addresses.
-  addressRows: AddressRows.seedRows,
-}
-
-type state = {
-  chains: array<chain>,
-  effectCaches: array<StorageClient.storedEffectCache>,
-}
-
-// Null after a migration, which starts nothing.
 @send
-external prepareNative: (
-  t,
+external makeNative: (
+  Core.indexerCtor,
+  StorageClient.options,
+  string,
   options,
   array<Runtime.sourcesConfig>,
   array<Runtime.chainSource>,
@@ -52,7 +42,27 @@ external prepareNative: (
   Logger.native,
   array<string>,
   Clock.native,
-) => promise<Null.t<state>> = "prepare"
+) => promise<t> = "make"
+
+@send
+external inMemoryNative: (
+  Core.indexerCtor,
+  string,
+  array<Runtime.chainProgress>,
+  StorageClient.addresses,
+) => t = "inMemory"
+
+// Where each chain starts, or where it stood for a supervisor. Empty for an
+// indexer that runs no chain.
+@send external chains: t => array<Runtime.chainProgress> = "chains"
+
+@send
+external storedEffectCaches: t => array<StorageClient.storedEffectCache> = "storedEffectCaches"
+
+// Every address of the contract on the chain, as the chain shows addresses:
+// from the stored rows before the start, from the address store after it.
+@send
+external contractAddresses: (t, ChainId.t, string) => array<Address.t> = "contractAddresses"
 
 // What reads the head of a `latest` chain: the config of the sources Rust
 // makes, which it makes only when it resolves that head, and the sources
@@ -86,8 +96,9 @@ let latestStartBlockSources = (config: Config.t, ~clock) => {
   (sourcesConfigs, hostSources, hostSourceChainIds)
 }
 
+// The indexer of the config's chains, kept in the stores `storage` names.
 let make = async (
-  ~client: StorageClient.t,
+  ~storage: StorageClient.options,
   ~config: Config.t,
   ~purpose,
   ~reset,
@@ -100,7 +111,9 @@ let make = async (
   let clock = sourceTiming.clock->Option.getOr(Clock.real)
   let (sourcesConfigs, hostSources, hostSourceChainIds) = config->latestStartBlockSources(~clock)
 
-  await client->prepareNative(
+  await Core.getAddon().indexer->makeNative(
+    storage,
+    config.publicJson->JSON.stringify,
     {
       purpose,
       reset,
@@ -118,68 +131,11 @@ let make = async (
   )
 }
 
-// What a process indexing the config's chains starts from.
-let initialStateOf = (state: state, ~config: Config.t): Persistence.initialState => {
-  contractMapping: config.contractMapping,
-  cache: state.effectCaches->Storage.effectCacheRecordsOf,
-  chains: state.chains->Array.map(({progress, addressRows}) =>
-    progress->Storage.chainProgressOf->Persistence.withAddressRows(addressRows)
-  ),
-  checkpointFrontier: Frontier.fromEntries(
-    state.chains->Array.map(({progress}) => (
-      progress.id->ChainId.normalizeOrThrow,
-      progress.checkpointId,
-    )),
-  ),
-}
+// The test indexer's: its entities stay in JavaScript's memory, and its chains
+// start where the run's block range puts them, from `addresses`.
+let inMemory = (~config: Config.t, ~chains, ~addresses) =>
+  Core.getAddon().indexer->inMemoryNative(config.publicJson->JSON.stringify, chains, addresses)
 
-let stateOrThrow = state =>
-  switch state->Null.toOption {
-  | Some(state) => state
-  | None =>
-    JsError.throwWithMessage(
-      "The indexer started without a state to run from. This is a bug in envio.",
-    )
-  }
-
-// What a process about to index the config's chains starts from.
-let startingStateForIndexing = async (
-  ~client,
-  ~config,
-  ~reset,
-  ~isDevelopmentMode,
-  ~logger,
-  ~cacheDir=?,
-  ~headRetry=?,
-  ~sourceTiming=?,
-) =>
-  (
-    await make(
-      ~client,
-      ~config,
-      ~purpose=Index,
-      ~reset,
-      ~isDevelopmentMode,
-      ~logger,
-      ~cacheDir?,
-      ~headRetry?,
-      ~sourceTiming?,
-    )
-  )
-  ->stateOrThrow
-  ->initialStateOf(~config)
-
-// Where every chain of a split run stands. Each worker resumes its own.
-let chainProgressForSupervising = async (~client, ~config: Config.t, ~reset, ~logger) =>
-  (
-    (
-      await make(
-        ~client,
-        ~config,
-        ~purpose=Supervise,
-        ~reset,
-        ~isDevelopmentMode=config.isDev,
-        ~logger,
-      )
-    )->stateOrThrow
-  ).chains->Array.map(chain => chain.progress->Storage.chainProgressOf)
+// Where each chain's checkpoint sequence stands in the storage.
+let committedFrontier = (indexer: t) =>
+  Frontier.fromEntries(indexer->chains->Array.map(chain => (chain.id, chain.checkpointId)))

@@ -3,14 +3,14 @@
 //! only answers what they ask (`processing::host`) and reads what they report.
 
 use std::collections::HashMap;
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use napi::bindgen_prelude::{BigInt, Function};
 use napi::Env;
 use napi_derive::napi;
 
 use super::config::{Chain as ConfigChain, StartupConfig};
-use super::{ChainAddressRows, Indexer};
+use super::{ConfigChains, Indexer, StartingRows};
 use crate::address_store::{AddressStore, AddressStoreContract};
 use crate::chain_buffer::page::ObservedBlock;
 use crate::chain_buffer::{ChainBuffer, ChainHandlers};
@@ -33,14 +33,14 @@ use crate::processing::host::{
 use crate::processing::indexer::{Indexer as Running, IndexerParts, RunConfig};
 use crate::sources::data_source::DataSource;
 use crate::sources::source::{make_chain_sources, ChainSourcesConfig};
-use crate::storage::types::ReorgCheckpoint;
+use crate::storage::types::{ReorgCheckpoint, ResumedChain};
 
-/// What a chain starts from: where storage left it, and its handlers as
-/// JavaScript registered them.
+/// A chain's handlers as JavaScript registered them. Where the chain starts
+/// is the indexer's already.
 #[napi(object, object_to_js = false)]
 pub struct StartChain {
-    pub progress: ChainProgress,
-    pub address_rows: ChainAddressRows,
+    /// Any safe integer: config.yaml accepts chain ids past 32 bits.
+    pub chain_id: i64,
     pub handlers: ChainHandlers,
     pub on_event_registrations: Vec<EventRegistration>,
     pub on_block_registrations: Vec<BlockRegistration>,
@@ -54,7 +54,8 @@ pub struct StartChain {
 
 /// Where a chain's processing stands, as storage resumed it or, for the test
 /// indexer, as the run's block range puts it.
-#[napi(object, object_to_js = false)]
+#[napi(object)]
+#[derive(Clone)]
 pub struct ChainProgress {
     /// Any safe integer: config.yaml accepts chain ids past 32 bits.
     pub id: i64,
@@ -72,6 +73,26 @@ pub struct ChainProgress {
     /// Unix milliseconds.
     pub ready_at: Option<f64>,
     pub source_block_number: i64,
+    /// The last checkpoint processing committed on the chain.
+    pub checkpoint_id: BigInt,
+}
+
+impl From<ResumedChain> for ChainProgress {
+    fn from(chain: ResumedChain) -> Self {
+        ChainProgress {
+            id: chain.id,
+            start_block: chain.start_block.into(),
+            end_block: chain.end_block.map(Into::into),
+            max_reorg_depth: chain.max_reorg_depth.into(),
+            progress_block_number: chain.progress_block.into(),
+            progress_block_time: chain.progress_block_time,
+            num_events_processed: chain.events_processed,
+            first_event_block_number: chain.first_event_block.map(Into::into),
+            ready_at: chain.ready_at,
+            source_block_number: chain.source_block.into(),
+            checkpoint_id: BigInt::from(chain.checkpoint_id),
+        }
+    }
 }
 
 #[napi(object, object_to_js = false)]
@@ -93,8 +114,6 @@ pub struct StartConfig {
     /// How close to the head the frontier counts as ready to enter the reorg
     /// threshold.
     pub reorg_threshold_ready_tolerance: i64,
-    /// Where each chain's committed checkpoints stand.
-    pub committed_frontier: Vec<ChainCheckpoint>,
     pub source_timing: Option<SourceTiming>,
 }
 
@@ -221,7 +240,10 @@ impl Indexer {
         if self.running.get().is_some() {
             return Err(napi::Error::from_reason("The indexer has already started."));
         }
-        let startup = self.config()?;
+        let ConfigChains {
+            config: startup,
+            progress,
+        } = self.config_chains()?;
         let source_timing = timing(config.source_timing.take());
         let clock = clock.clock();
         let js_thread = JsThread::of(&env)?;
@@ -232,11 +254,11 @@ impl Indexer {
         );
         // A resumed run starts in the reorg threshold once any chain's stored
         // progress is past its safe block.
-        let is_in_reorg_threshold = chains.iter().any(|chain| {
+        let is_in_reorg_threshold = progress.iter().any(|chain| {
             is_progress_in_reorg_threshold(
-                chain.progress.progress_block_number,
-                chain.progress.source_block_number,
-                chain.progress.max_reorg_depth,
+                chain.progress_block_number,
+                chain.source_block_number,
+                chain.max_reorg_depth,
             )
         });
         let mut host_sources_by_chain: HashMap<i64, Vec<Arc<dyn DataSource>>> = HashMap::new();
@@ -246,22 +268,27 @@ impl Indexer {
                 .or_default()
                 .push(source.source.clone());
         }
-        let reorg_checkpoints = std::mem::take(
-            &mut *self
-                .resumed_reorg_checkpoints
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
+        let rows = std::mem::take(&mut *self.starting_rows());
         let mut built = Vec::with_capacity(chains.len());
         for chain in chains {
+            let chain_progress = progress
+                .iter()
+                .find(|progress| progress.id == chain.chain_id)
+                .ok_or_else(|| {
+                    napi::Error::from_reason(format!(
+                        "The indexer resumed no chain {}.",
+                        chain.chain_id
+                    ))
+                })?;
             let host_sources = host_sources_by_chain
-                .remove(&chain.progress.id)
+                .remove(&chain.chain_id)
                 .unwrap_or_default();
             built.push(build_chain(
                 chain,
+                chain_progress,
                 host_sources,
-                &reorg_checkpoints,
-                &startup,
+                &rows,
+                startup,
                 &config,
                 is_in_reorg_threshold,
                 source_timing,
@@ -283,7 +310,15 @@ impl Indexer {
                 exit_after_first_event_block: config.exit_after_first_event_block,
             },
             hold_realtime: config.hold_realtime,
-            committed_frontier: frontier_from_js(&config.committed_frontier)?,
+            committed_frontier: frontier_from_js(
+                &progress
+                    .iter()
+                    .map(|chain| ChainCheckpoint {
+                        chain_id: chain.id,
+                        checkpoint_id: chain.checkpoint_id.clone(),
+                    })
+                    .collect::<Vec<_>>(),
+            )?,
             target_buffer_size: config.target_buffer_size,
             logger: logger.bind(Vec::new()),
             clock,
@@ -335,9 +370,17 @@ impl Indexer {
         run_woken(&env)
     }
 
+    /// Before the start, whether every chain had reached its head or end
+    /// block when it was stored.
     #[napi]
-    pub fn is_realtime(&self) -> napi::Result<bool> {
-        Ok(self.running()?.fetcher.is_realtime())
+    pub fn is_realtime(&self) -> bool {
+        match self.running.get() {
+            Some(running) => running.fetcher.is_realtime(),
+            None => self.chains.as_ref().is_some_and(|chains| {
+                !chains.progress.is_empty()
+                    && chains.progress.iter().all(|chain| chain.ready_at.is_some())
+            }),
+        }
     }
 
     #[napi]
@@ -551,9 +594,10 @@ impl Indexer {
 /// starts.
 fn build_chain(
     chain: StartChain,
+    progress: &ChainProgress,
     host_sources: Vec<Arc<dyn DataSource>>,
-    // Every chain's, ascending by id.
-    reorg_checkpoints: &[ReorgCheckpoint],
+    // Every chain's.
+    rows: &StartingRows,
     startup: &StartupConfig,
     config: &StartConfig,
     is_in_reorg_threshold: bool,
@@ -562,8 +606,7 @@ fn build_chain(
     clock: &Arc<dyn Clock>,
 ) -> napi::Result<Chain> {
     let StartChain {
-        progress,
-        address_rows,
+        chain_id: _,
         handlers,
         on_event_registrations,
         on_block_registrations,
@@ -632,12 +675,28 @@ fn build_chain(
         contract_start_blocks: contract_start_blocks(chain_config),
         reorg_threshold_ready_tolerance: config.reorg_threshold_ready_tolerance,
     };
-    let (address_bytes, address_lengths) = packed_addresses(&address_rows)?;
-    let registration_blocks: Vec<i64> = address_rows
-        .registration_blocks
+    let addresses = &rows.addresses;
+    let chain_rows: Vec<usize> = (0..addresses.chain_ids.len())
+        .filter(|&row| addresses.chain_ids[row] == progress.id)
+        .collect();
+    let address_bytes: Vec<u8> = chain_rows
         .iter()
-        .copied()
-        .map(Into::into)
+        .flat_map(|&row| addresses.addresses[row].iter().copied())
+        .collect();
+    let address_lengths = chain_rows
+        .iter()
+        .map(|&row| {
+            u32::try_from(addresses.addresses[row].len())
+                .map_err(|_| napi::Error::from_reason("A stored address is too long."))
+        })
+        .collect::<napi::Result<Vec<u32>>>()?;
+    let contract_ids: Vec<u32> = chain_rows
+        .iter()
+        .map(|&row| addresses.contract_ids[row])
+        .collect();
+    let registration_blocks: Vec<i64> = chain_rows
+        .iter()
+        .map(|&row| addresses.registration_blocks[row].into())
         .collect();
     let mut notices = Vec::new();
     let (fetch_config, facts, fetch_state) = make_chain_parts(
@@ -648,7 +707,7 @@ fn build_chain(
         SeedRows {
             addresses: &address_bytes,
             lengths: &address_lengths,
-            contract_ids: &address_rows.contract_ids,
+            contract_ids: &contract_ids,
             registration_blocks: &registration_blocks,
         },
         &mut |notice| notices.push(notice),
@@ -656,7 +715,8 @@ fn build_chain(
     for notice in notices {
         log_notice(&chain_logger, notice);
     }
-    let reorg_checkpoints: Vec<&ReorgCheckpoint> = reorg_checkpoints
+    let reorg_checkpoints: Vec<&ReorgCheckpoint> = rows
+        .reorg_checkpoints
         .iter()
         .filter(|checkpoint| checkpoint.chain_id == progress.id)
         .collect();
@@ -716,25 +776,6 @@ fn contract_start_blocks(chain: &ConfigChain) -> Vec<ContractStartBlock> {
             })
         })
         .collect()
-}
-
-/// The chain's stored addresses as one buffer, with each one's length.
-fn packed_addresses(rows: &ChainAddressRows) -> napi::Result<(Vec<u8>, Vec<u32>)> {
-    let lengths = rows
-        .addresses
-        .iter()
-        .map(|address| {
-            u32::try_from(address.len())
-                .map_err(|_| napi::Error::from_reason("A stored address is too long."))
-        })
-        .collect::<napi::Result<_>>()?;
-    Ok((
-        rows.addresses
-            .iter()
-            .flat_map(|address| address.iter().copied())
-            .collect(),
-        lengths,
-    ))
 }
 
 /// Every contract the config declares, in id order, with what the chain's

@@ -24,7 +24,8 @@ type blockRegistrationRecord = {
 
 type transactionRegistrationRecord = {index: int}
 
-// Where a chain's processing stands.
+// Where a chain's processing stands, as storage resumed it or, for the test
+// indexer, as the run's block range puts it.
 type chainProgress = {
   id: ChainId.t,
   startBlock: int,
@@ -40,6 +41,8 @@ type chainProgress = {
   // Unix milliseconds.
   readyAt: option<float>,
   sourceBlockNumber: int,
+  // The last checkpoint processing committed on the chain.
+  checkpointId: Internal.checkpointId,
 }
 
 type chainCheckpoint = {chainId: ChainId.t, checkpointId: Internal.checkpointId}
@@ -245,9 +248,10 @@ let nativeTimingOf = (timing: timing): nativeTiming => {
 
 // --- What a chain starts from. ---
 
+// A chain's handlers as JavaScript registered them. Where the chain starts is
+// the indexer's already.
 type startChain = {
-  progress: chainProgress,
-  addressRows: AddressRows.seedRows,
+  chainId: ChainId.t,
   handlers: ChainBuffer.handlers,
   onEventRegistrations: array<eventRegistrationRecord>,
   onBlockRegistrations: array<blockRegistrationRecord>,
@@ -257,17 +261,14 @@ type startChain = {
 }
 
 let startChainOf = (
-  progress: chainProgress,
-  ~addressRows: AddressRows.seedRows,
-  ~chainConfig: Config.chain,
+  chainConfig: Config.chain,
   ~onEventRegistrations: array<Internal.onEventRegistration>,
   ~onBlockRegistrations: array<Internal.onBlockRegistration>,
   ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
   ~maxAddressesPerRequest,
   ~logger: Logger.t,
 ): startChain => {
-  progress,
-  addressRows,
+  chainId: chainConfig.id,
   handlers: ChainBuffer.handlersOf(
     ~ecosystem=chainConfig.ecosystem,
     ~onEventRegistrations,
@@ -392,7 +393,6 @@ type startConfig = {
   // How close to the head the frontier counts as ready to enter the reorg
   // threshold.
   reorgThresholdReadyTolerance: int,
-  committedFrontier: array<chainCheckpoint>,
   sourceTiming: nativeTiming,
 }
 

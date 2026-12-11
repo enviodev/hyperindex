@@ -164,7 +164,7 @@ pub(crate) struct ResumedChain {
     pub events_processed: f64,
     pub progress_block: i32,
     /// Unix seconds.
-    pub progress_block_time: Option<f64>,
+    pub progress_block_time: Option<i64>,
     pub source_block: i32,
     pub checkpoint_id: i64,
 }
