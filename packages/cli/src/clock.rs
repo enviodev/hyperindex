@@ -43,6 +43,10 @@ pub(crate) trait Clock: Send + Sync {
     /// Held while work this clock's caller started runs where no task of its
     /// own can show it: a call queued to JavaScript, until JavaScript ran it.
     fn busy(&self) -> Busy;
+    /// Held while a source's request is out on the network. Waiting on the
+    /// answer leaves its task asleep, so [`Clock::busy`] can't show it; a test
+    /// settling between timers waits on these apart, on the real clock.
+    fn network_call(&self) -> Busy;
 }
 
 /// See [`Clock::busy`]. Inert on the system clock.
@@ -130,6 +134,10 @@ impl Clock for SystemClock {
     }
 
     fn busy(&self) -> Busy {
+        Busy(None)
+    }
+
+    fn network_call(&self) -> Busy {
         Busy(None)
     }
 }
@@ -264,6 +272,8 @@ pub(crate) struct VirtualClock {
     state: Arc<Mutex<State>>,
     /// Spawned tasks that are runnable, plus [`Busy`] guards held.
     busy: Arc<AtomicUsize>,
+    /// [`Clock::network_call`] guards held.
+    network_calls: Arc<AtomicUsize>,
 }
 
 impl VirtualClock {
@@ -278,6 +288,7 @@ impl VirtualClock {
                 timeline: Vec::new(),
             })),
             busy: Arc::new(AtomicUsize::new(0)),
+            network_calls: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -345,6 +356,10 @@ impl VirtualClock {
 
     pub(crate) fn busy_count(&self) -> u32 {
         u32::try_from(self.busy.load(Ordering::SeqCst)).unwrap_or(u32::MAX)
+    }
+
+    pub(crate) fn network_call_count(&self) -> u32 {
+        u32::try_from(self.network_calls.load(Ordering::SeqCst)).unwrap_or(u32::MAX)
     }
 
     pub(crate) fn describe(&self) -> String {
@@ -439,6 +454,10 @@ impl Clock for VirtualClock {
 
     fn busy(&self) -> Busy {
         Busy::on(&self.busy)
+    }
+
+    fn network_call(&self) -> Busy {
+        Busy::on(&self.network_calls)
     }
 }
 
@@ -636,6 +655,13 @@ impl VirtualClockHandle {
     #[napi]
     pub fn busy(&self) -> u32 {
         self.clock.busy_count()
+    }
+
+    /// Source requests out on the network, which a test waits out on the
+    /// real clock.
+    #[napi]
+    pub fn network_calls(&self) -> u32 {
+        self.clock.network_call_count()
     }
 }
 

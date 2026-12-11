@@ -58,10 +58,30 @@ export const findRealTimeOnVirtualTime = (files: file[]): violation[] =>
     // Without strings, so a test named "waits for ..." opens no loop.
     const bareCode = blankComments(text, { andStrings: true }).split("\n");
     const isFixedDelayAt = (index: number) => !isInPoll(bareCode, index) && !isInHandler(bareCode, index);
+    // The step before it, past blank and comment lines, advanced the clock.
+    const followsAdvanceAt = (index: number) =>
+      /\.advanceTime\(/.test(
+        codeLines
+          .slice(0, index)
+          .reverse()
+          .find((line) => line.trim() !== "") ?? "",
+      );
+    // Either check below reports it, so the per-scenario one doesn't.
+    const isReportedInTestAt = (index: number) =>
+      isScenarioTest && (followsAdvanceAt(index) || isFixedDelayAt(index));
     lines.forEach((line, index) => {
       const code = codeLines[index];
       const delay = code.match(realDelay);
-      if (isScenarioTest && delay && isFixedDelayAt(index)) {
+      if (isScenarioTest && delay && followsAdvanceAt(index)) {
+        found.push({
+          file: path,
+          line: index + 1,
+          title: "A real wait after advanceTime",
+          fix:
+            "Delete it: `advanceTime` returns once the indexer has settled, its source requests out on the " +
+            "network included.",
+        });
+      } else if (isScenarioTest && delay && isFixedDelayAt(index)) {
         found.push({
           file: path,
           line: index + 1,
@@ -119,8 +139,7 @@ export const findRealTimeOnVirtualTime = (files: file[]): violation[] =>
       if (!onRealTime) {
         code.forEach((line, offset) => {
           const delay = line.match(realDelay);
-          const isReportedAsFixed = isScenarioTest && isFixedDelayAt(start + offset);
-          if (delay && !isReportedAsFixed && !isRealTimeAt(lines, start + offset)) {
+          if (delay && !isReportedInTestAt(start + offset) && !isRealTimeAt(lines, start + offset)) {
             found.push({
               file: path,
               line: start + offset + 1,

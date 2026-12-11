@@ -114,8 +114,6 @@ describe("A HyperSync instance that stopped following its chain", () => {
               rpcHeight := rpcHeight.contents + 1
             }
             await indexer.advanceTime(500)
-            // Real time: both sources' requests resolve on real local I/O.
-            await Utils.delay(5)
             steps := steps.contents + 1
           }
           let rows: array<seen> = await indexer.query("Seen")

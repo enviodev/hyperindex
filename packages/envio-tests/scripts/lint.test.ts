@@ -339,6 +339,43 @@ test("a fixed real delay in a scenario test", () => {
   );
 });
 
+test("a real wait after advanceTime", () => {
+  const path = "packages/envio-tests/test/Stepping_test.res";
+  const fix =
+    "Delete it: `advanceTime` returns once the indexer has settled, its source requests out on the " +
+    "network included.";
+  const bad = [
+    fileOf(
+      path,
+      'scenario->Scenario.it("steps", async (~indexer, ~source) => {',
+      "  while !exited.contents {",
+      "    await indexer.advanceTime(500)",
+      "    // Real time: every request resolves on real local I/O.",
+      "    await Utils.delay(5)",
+      "  }",
+      "})",
+    ),
+  ];
+  const good = [
+    fileOf(
+      path,
+      'scenario->Scenario.it("steps", async (~indexer, ~source) => {',
+      "  while !exited.contents {",
+      "    await indexer.advanceTime(500)",
+      "  }",
+      "  // Real time: the server answers over local I/O.",
+      "  while !served.contents {",
+      "    await Utils.delay(5)",
+      "  }",
+      "})",
+    ),
+  ];
+  deepEqual(
+    { bad: findRealTimeOnVirtualTime(bad), good: findRealTimeOnVirtualTime(good) },
+    { bad: violationsIn(path)([5, "A real wait after advanceTime", fix]), good: [] },
+  );
+});
+
 test("a deadline poll written by hand", () => {
   const path = "packages/envio-tests/test/Served_test.res";
   const fix =

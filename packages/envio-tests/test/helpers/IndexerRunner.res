@@ -140,9 +140,10 @@ type rec t = {
   releaseRealtime: unit => unit,
 }
 
-// How long `advanceTime` waits on a database call before counting it as held
-// by the test, as a row lock a test keeps open holds it.
-let databaseCallLimitMillis = 2_000.
+// How long `advanceTime` waits on a database call or a source's request before
+// counting it as held by the test, as a row lock or a server it keeps from
+// answering holds it.
+let realCallLimitMillis = 2_000.
 
 // Storage the indexer awaits outside a processing pass or a write, as
 // catching up does on its way to realtime, is still the indexer at work. A
@@ -774,18 +775,22 @@ let run = async (
               storageCallsInFlight.contents > 0
                 ? 500
                 : 50
-            // A database call is waited out on the real clock, however few
-            // turns its round trips take: a slow server answers in its own
-            // time. One a test keeps blocked on a lock counts as held after
-            // `databaseCallLimitMillis`.
-            let databaseIdleAt = ref(Date.now())
-            let isWaitingOnDatabaseCall = () =>
-              if databaseCallsInFlight.contents > 0 {
-                Date.now() -. databaseIdleAt.contents < databaseCallLimitMillis
-              } else {
-                databaseIdleAt := Date.now()
-                false
-              }
+            // A database call or a source's request is waited out on the real
+            // clock, however few turns its round trips take: a slow server
+            // answers in its own time. One a test keeps from answering counts
+            // as held after `realCallLimitMillis`.
+            let waitsOnRealCalls = inFlight => {
+              let idleAt = ref(Date.now())
+              () =>
+                if inFlight() > 0 {
+                  Date.now() -. idleAt.contents < realCallLimitMillis
+                } else {
+                  idleAt := Date.now()
+                  false
+                }
+            }
+            let isWaitingOnDatabaseCall = waitsOnRealCalls(() => databaseCallsInFlight.contents)
+            let isWaitingOnNetworkCall = waitsOnRealCalls(() => clock->VirtualClock.networkCalls)
             // Each observation follows a yield, so the one that ends the wait
             // is read after the last yield: a batch started or Rust work woken
             // during it keeps the wait going, and the next timer never fires
@@ -819,9 +824,11 @@ let run = async (
               events := activity
               // Read on busy turns too, so a call's wait starts when it does.
               let waitingOnDatabaseCall = isWaitingOnDatabaseCall()
+              let waitingOnNetworkCall = isWaitingOnNetworkCall()
               settling :=
                 busy ||
                 waitingOnDatabaseCall ||
+                waitingOnNetworkCall ||
                 (idle.contents < 5 && still.contents < quietLimit())
             }
           }

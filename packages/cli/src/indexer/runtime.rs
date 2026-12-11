@@ -663,7 +663,7 @@ fn build_chain(
     let mut chain_sources = host_sources;
     if let Some(sources) = sources {
         chain_sources.extend(
-            make_chain_sources(sources, &chain_buffer, &chain_logger)
+            make_chain_sources(sources, &chain_buffer, &chain_logger, clock)
                 .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?
                 .into_iter()
                 .map(|source| Arc::new(source) as Arc<dyn DataSource>),

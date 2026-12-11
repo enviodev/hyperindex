@@ -203,6 +203,8 @@ pub(crate) struct Source {
     /// The chain's buffer, which a client reads to know the blocks and
     /// transactions it already holds.
     buffer: ChainBuffer,
+    /// Shows each request while it is out on the network.
+    clock: Arc<dyn Clock>,
 }
 
 fn indexes(indexes: &[u32]) -> Vec<i64> {
@@ -447,12 +449,13 @@ impl DataSource for Source {
         query: ItemsQuery,
         address_set: AddressSet,
     ) -> BoxFuture<'static, Result<ItemsAnswer, SourceBug>> {
-        on_runtime(fetch_items(
-            self.client.clone(),
-            self.buffer.clone(),
-            query,
-            address_set,
-        ))
+        let fetching = fetch_items(self.client.clone(), self.buffer.clone(), query, address_set);
+        let call = self.clock.network_call();
+        on_runtime(async move {
+            let answer = fetching.await;
+            drop(call);
+            answer
+        })
     }
 
     fn get_block_hashes(
@@ -460,7 +463,12 @@ impl DataSource for Source {
         block_numbers: Vec<u32>,
     ) -> BoxFuture<'static, Result<BlockHashesAnswer, SourceBug>> {
         let client = self.client.clone();
-        on_runtime(async move { Ok(fetch_block_hashes(client, block_numbers).await) })
+        let call = self.clock.network_call();
+        on_runtime(async move {
+            let answer = fetch_block_hashes(client, block_numbers).await;
+            drop(call);
+            Ok(answer)
+        })
     }
 
     fn height_source(&self) -> Arc<dyn HeightSource> {
@@ -542,9 +550,12 @@ impl HeightSource for Source {
 
     fn request_height(&self, clock: &Arc<dyn Clock>, done: HeightDone) {
         let source = self.clone();
-        clock.spawn(Box::pin(
-            async move { done(Ok(source.read_height().await)) },
-        ));
+        let call = clock.network_call();
+        clock.spawn(Box::pin(async move {
+            let outcome = source.read_height().await;
+            drop(call);
+            done(Ok(outcome));
+        }));
     }
 
     fn height_stream(&self) -> Option<Arc<dyn HeightStream>> {
@@ -601,6 +612,7 @@ pub(crate) fn make_chain_sources(
     config: ChainSourcesConfig,
     buffer: &ChainBuffer,
     chain_logger: &BoundLogger,
+    clock: &Arc<dyn Clock>,
 ) -> anyhow::Result<Vec<Source>> {
     let ecosystem = Ecosystem::parse(&config.ecosystem)?;
     let bind = |source: &str| chain_logger.with_fields(&json!({ "source": source }));
@@ -667,6 +679,7 @@ pub(crate) fn make_chain_sources(
             logger: bind(name),
             warned_unauthorized: Arc::new(AtomicBool::new(false)),
             buffer: buffer.clone(),
+            clock: clock.clone(),
         });
     }
     if ecosystem == Ecosystem::Evm {
@@ -704,6 +717,7 @@ pub(crate) fn make_chain_sources(
                 name,
                 warned_unauthorized: Arc::new(AtomicBool::new(false)),
                 buffer: buffer.clone(),
+                clock: clock.clone(),
             });
         }
     }
@@ -774,11 +788,17 @@ mod tests {
             max_addresses_per_request: 1_000,
             user_agent: "test".to_string(),
         };
-        make_chain_sources(config, &buffer, &Logger::make_in_memory().bind(Vec::new()))
-            .unwrap()
-            .iter()
-            .map(|source| (source.name.clone(), source.height_stream().is_some()))
-            .collect()
+        let clock: Arc<dyn Clock> = Arc::new(crate::clock::SystemClock::new());
+        make_chain_sources(
+            config,
+            &buffer,
+            &Logger::make_in_memory().bind(Vec::new()),
+            &clock,
+        )
+        .unwrap()
+        .iter()
+        .map(|source| (source.name.clone(), source.height_stream().is_some()))
+        .collect()
     }
 
     #[test]
