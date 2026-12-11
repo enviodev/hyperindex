@@ -55,6 +55,22 @@ type chain = {
   mutable entities: EntityTables.t,
 }
 
+// One `context.effect(...)` call of a handler's run, in the shape the test
+// indexer lists it. `output` is set once the call resolves.
+type effectCall = {input: Internal.effectInput, output?: Internal.effectOutput}
+
+// A plain assignment: an output may be undefined, which `Some` would box.
+@set external setEffectCallOutput: (effectCall, Internal.effectOutput) => unit = "output"
+
+// Told of every effect call a handler makes in its run proper, as the call
+// starts.
+type effectCallRecorder = (
+  ~effectName: string,
+  ~chainId: ChainId.t,
+  ~blockNumber: int,
+  effectCall,
+) => unit
+
 type t = {
   config: Config.t,
   logger: Logger.t,
@@ -127,6 +143,8 @@ type t = {
   // Whether a read effect's failed attempt in a handler's run is retried. Off
   // for the test indexer, which reports the function's error instead.
   effectRetries: bool,
+  // Only the test indexer passes one, so a running indexer records nothing.
+  effectCallRecorder: option<effectCallRecorder>,
   // A batch's handlers are running. They run on after a stop, until their
   // work settles.
   mutable isRunningHandlers: bool,
@@ -165,6 +183,7 @@ let make = (
   ~onArrivedAtHead=?,
   ~clock=Clock.real,
   ~effectRetries=true,
+  ~effectCallRecorder=?,
 ) => {
   let chainMetaThrottler = {
     let intervalMillis = config.env.throttle.chainMetadataIntervalMillis
@@ -233,6 +252,7 @@ let make = (
     onArrivedAtHead,
     isStopped: false,
     effectRetries,
+    effectCallRecorder,
     isRunningHandlers: false,
     simulateDeadInputTracker: SimulateDeadInputTracker.makeFromConfig(config),
     preloadSeconds: 0.,
@@ -428,6 +448,7 @@ let makeFromDbState = (
   ~onExit=?,
   ~onArrivedAtHead=?,
   ~effectRetries=?,
+  ~effectCallRecorder=?,
 ) => {
   let isInReorgThreshold = if initialState.cleanRun {
     false
@@ -475,6 +496,7 @@ let makeFromDbState = (
     ~inMemoryObjectsTarget?,
     ~holdRealtime,
     ~effectRetries?,
+    ~effectCallRecorder?,
     ~committedFrontier=initialState.checkpointFrontier,
     ~writtenBlocks=initialState.chains
     ->Array.map(chain => (chain.id, chain.progressBlockNumber))
@@ -617,6 +639,7 @@ let onExit = (state: t) => state.onExit
 let onArrivedAtHead = (state: t) => state.onArrivedAtHead
 let isStopped = (state: t) => state.isStopped
 let effectRetries = (state: t) => state.effectRetries
+let effectCallRecorder = (state: t) => state.effectCallRecorder
 let isRunningHandlers = (state: t) => state.isRunningHandlers
 let setRunningHandlers = (state: t, isRunningHandlers) =>
   state.isRunningHandlers = isRunningHandlers
