@@ -1,4 +1,6 @@
 node_modules/
+# A dependency a fixture handler imports, as a project's node_modules holds it
+!test/fixtures/node_modules/
 
 # ReScript artifacts
 lib
