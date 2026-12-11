@@ -2,7 +2,6 @@
 //! sources and fetch state, and the loops over them. From then on JavaScript
 //! only answers what they ask (`processing::host`) and reads what they report.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use napi::bindgen_prelude::{BigInt, Function};
@@ -10,18 +9,16 @@ use napi::Env;
 use napi_derive::napi;
 
 use super::config::{Chain as ConfigChain, StartupConfig};
-use super::{ConfigChains, Indexer, StartingRows};
+use super::{ChainStartingRows, ConfigChains, Indexer, StartingRows};
 use crate::address_store::{AddressStore, AddressStoreContract};
 use crate::chain_buffer::page::ObservedBlock;
 use crate::chain_buffer::{ChainBuffer, ChainHandlers};
 use crate::clock::{Clock, ClockHandle};
 use crate::fetching::chain::ChainFetch;
 use crate::fetching::chain_parts::{make_chain_parts, ChainFetchParams, ContractStartBlock};
-use crate::fetching::fetch_state::{
-    BlockRegistration, EventRegistration, SeedRows, TransactionRegistration,
-};
+use crate::fetching::fetch_state::{BlockRegistration, EventRegistration, TransactionRegistration};
 use crate::fetching::source_manager::{SourceManager, Timing};
-use crate::fetching::source_manager_js::{timing, ChainSource, SourceTiming};
+use crate::fetching::source_manager_js::{sources_by_chain, timing, ChainSource, SourceTiming};
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{run_woken, JsCallback, JsThread};
 use crate::logger::Logger;
@@ -31,7 +28,7 @@ use crate::processing::host::{ChainHistory, Host, HostAnswer, HostRequest, Runti
 use crate::processing::indexer::{Indexer as Running, IndexerParts, RunConfig};
 use crate::sources::data_source::DataSource;
 use crate::sources::source::{make_chain_sources, ChainSourcesConfig};
-use crate::storage::types::{ReorgCheckpoint, ResumedChain};
+use crate::storage::types::ResumedChain;
 
 /// A chain's handlers as JavaScript registered them. Where the chain starts
 /// is the indexer's already.
@@ -265,14 +262,8 @@ impl Indexer {
                 chain.max_reorg_depth,
             )
         });
-        let mut host_sources_by_chain: HashMap<i64, Vec<Arc<dyn DataSource>>> = HashMap::new();
-        for (source, chain_id) in host_sources.iter().zip(host_source_chain_ids) {
-            host_sources_by_chain
-                .entry(chain_id)
-                .or_default()
-                .push(source.source.clone());
-        }
-        let rows = std::mem::take(&mut *self.starting_rows());
+        let mut host_sources_by_chain = sources_by_chain(&host_sources, host_source_chain_ids);
+        let mut rows = self.starting_rows();
         let mut built = Vec::with_capacity(chains.len());
         for chain in chains {
             let chain_progress = progress
@@ -287,11 +278,13 @@ impl Indexer {
             let host_sources = host_sources_by_chain
                 .remove(&chain.chain_id)
                 .unwrap_or_default();
+            let no_rows = ChainStartingRows::default();
+            let chain_rows = rows.by_chain.get(&chain.chain_id).unwrap_or(&no_rows);
             built.push(build_chain(
                 chain,
                 chain_progress,
                 host_sources,
-                &rows,
+                chain_rows,
                 startup,
                 &config,
                 is_in_reorg_threshold,
@@ -300,6 +293,10 @@ impl Indexer {
                 &clock,
             )?);
         }
+        // Dropped only once every chain is built: a start that fails leaves
+        // `contractAddresses` answering from them.
+        *rows = StartingRows::default();
+        drop(rows);
         let running = Running::new(IndexerParts {
             chains: built,
             config: RunConfig {
@@ -615,8 +612,7 @@ fn build_chain(
     chain: StartChain,
     progress: &ChainProgress,
     host_sources: Vec<Arc<dyn DataSource>>,
-    // Every chain's.
-    rows: &StartingRows,
+    rows: &ChainStartingRows,
     startup: &StartupConfig,
     config: &StartConfig,
     is_in_reorg_threshold: bool,
@@ -694,51 +690,19 @@ fn build_chain(
         contract_start_blocks: contract_start_blocks(chain_config),
         reorg_threshold_ready_tolerance: config.reorg_threshold_ready_tolerance,
     };
-    let addresses = &rows.addresses;
-    let chain_rows: Vec<usize> = (0..addresses.chain_ids.len())
-        .filter(|&row| addresses.chain_ids[row] == progress.id)
-        .collect();
-    let address_bytes: Vec<u8> = chain_rows
-        .iter()
-        .flat_map(|&row| addresses.addresses[row].iter().copied())
-        .collect();
-    let address_lengths = chain_rows
-        .iter()
-        .map(|&row| {
-            u32::try_from(addresses.addresses[row].len())
-                .map_err(|_| napi::Error::from_reason("A stored address is too long."))
-        })
-        .collect::<napi::Result<Vec<u32>>>()?;
-    let contract_ids: Vec<u32> = chain_rows
-        .iter()
-        .map(|&row| addresses.contract_ids[row])
-        .collect();
-    let registration_blocks: Vec<i64> = chain_rows
-        .iter()
-        .map(|&row| addresses.registration_blocks[row].into())
-        .collect();
     let mut notices = Vec::new();
     let (fetch_config, facts, fetch_state) = make_chain_parts(
         params,
         is_in_reorg_threshold,
         progress.num_events_processed,
         &address_store,
-        SeedRows {
-            addresses: &address_bytes,
-            lengths: &address_lengths,
-            contract_ids: &contract_ids,
-            registration_blocks: &registration_blocks,
-        },
+        rows.seed_rows(),
         &mut |notice| notices.push(notice),
     )?;
     for notice in notices {
         log_notice(&chain_logger, notice);
     }
-    let reorg_checkpoints: Vec<&ReorgCheckpoint> = rows
-        .reorg_checkpoints
-        .iter()
-        .filter(|checkpoint| checkpoint.chain_id == progress.id)
-        .collect();
+    let reorg_checkpoints = &rows.reorg_checkpoints;
     let safe_checkpoint_tracking = SafeCheckpointTracking::new(
         fetch_config.max_reorg_depth,
         fetch_config.should_rollback_on_reorg,

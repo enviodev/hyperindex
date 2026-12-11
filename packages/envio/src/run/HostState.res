@@ -44,7 +44,7 @@ type historyPruneStat = {
 
 // What JavaScript keeps of a chain: what turns built items back into what a
 // handler receives, the chain's logger and its in-memory entity partition.
-// Its fetching parts and where it got to live in the `Runtime`.
+// Its fetching parts and where it got to live in the Rust indexer.
 type chain = {
   logger: Logger.t,
   // The chain's registrations, by the index built items carry.

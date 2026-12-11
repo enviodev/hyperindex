@@ -28,36 +28,25 @@ use serde_json::json;
 
 use crate::address_store::shown_address_string;
 use crate::clock::ClockHandle;
-use crate::fetching::source_manager_js::{timing, ChainSource, SourceTiming};
+use crate::fetching::fetch_state::SeedRows;
+use crate::fetching::source_manager_js::{sources_by_chain, timing, ChainSource, SourceTiming};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::processing::indexer::Indexer as Running;
 use crate::sources::source::ChainSourcesConfig;
 use crate::storage::effect_cache::CacheEvent;
-use crate::storage::types::{Addresses, Frontier, ReorgCheckpoint, ResumedChain};
+use crate::storage::types::{Addresses, Frontier, ReorgCheckpoint, ResumedChain, Sequence};
 use crate::storage::{AddChain, Holding, Initialize, Resumed};
 use latest_start_block::HeadRetry;
 use resume_plan::{Stored, StoredChain};
 use runtime::ChainProgress;
-use startup::{Options, Started, StartupError, StartupStorage};
+use startup::{Options, Purpose, Started, StartupError, StartupStorage};
 use storage::{
     stored_effect_cache, AddressesInput, StorageHandle, StorageOptions, StoredEffectCache,
 };
 
-/// What the start is for.
-#[napi(string_enum)]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum IndexerPurpose {
-    /// A process about to index the config's chains.
-    Index,
-    /// A split run's supervisor, which indexes none of them.
-    Supervise,
-    /// `envio local db-migrate up/setup`.
-    Migrate,
-}
-
 #[napi(object)]
 pub struct MakeOptions {
-    pub purpose: IndexerPurpose,
+    pub purpose: Purpose,
     /// Wipes the storage first: `envio start -r`.
     pub reset: bool,
     /// Names `envio dev` rather than `envio start` in what a refusal prints.
@@ -88,12 +77,81 @@ struct ConfigChains {
     progress: Vec<ChainProgress>,
 }
 
-/// Every chain's stored addresses and the checkpoints its reorg detection
-/// resumes from. Empty for a supervisor, which runs no chain.
+/// Each chain's stored rows, by chain id. Empty for a supervisor, which runs
+/// no chain.
 #[derive(Default)]
 struct StartingRows {
-    addresses: Addresses,
+    by_chain: HashMap<i64, ChainStartingRows>,
+}
+
+/// A chain's stored addresses, flat as its address store is seeded, and the
+/// checkpoints its reorg detection resumes from.
+#[derive(Default)]
+struct ChainStartingRows {
+    address_bytes: Vec<u8>,
+    address_lengths: Vec<u32>,
+    contract_ids: Vec<u32>,
+    registration_blocks: Vec<i64>,
     reorg_checkpoints: Vec<ReorgCheckpoint>,
+}
+
+impl StartingRows {
+    fn new(addresses: Addresses, reorg_checkpoints: Vec<ReorgCheckpoint>) -> napi::Result<Self> {
+        let mut by_chain: HashMap<i64, ChainStartingRows> = HashMap::new();
+        let Addresses {
+            chain_ids,
+            addresses,
+            contract_ids,
+            registration_blocks,
+        } = addresses;
+        for (((chain_id, address), contract_id), registration_block) in chain_ids
+            .into_iter()
+            .zip(addresses)
+            .zip(contract_ids)
+            .zip(registration_blocks)
+        {
+            let rows = by_chain.entry(chain_id).or_default();
+            rows.address_lengths.push(
+                u32::try_from(address.len())
+                    .map_err(|_| napi::Error::from_reason("A stored address is too long."))?,
+            );
+            rows.address_bytes.extend_from_slice(&address);
+            rows.contract_ids.push(contract_id);
+            rows.registration_blocks.push(registration_block.into());
+        }
+        for checkpoint in reorg_checkpoints {
+            by_chain
+                .entry(checkpoint.chain_id)
+                .or_default()
+                .reorg_checkpoints
+                .push(checkpoint);
+        }
+        Ok(StartingRows { by_chain })
+    }
+}
+
+impl ChainStartingRows {
+    fn seed_rows(&self) -> SeedRows<'_> {
+        SeedRows {
+            addresses: &self.address_bytes,
+            lengths: &self.address_lengths,
+            contract_ids: &self.contract_ids,
+            registration_blocks: &self.registration_blocks,
+        }
+    }
+
+    /// Each row's contract id and address key.
+    fn addresses(&self) -> impl Iterator<Item = (u32, &[u8])> {
+        let mut offset = 0;
+        self.address_lengths
+            .iter()
+            .zip(&self.contract_ids)
+            .map(move |(&length, &contract_id)| {
+                let start = offset;
+                offset += length as usize;
+                (contract_id, &self.address_bytes[start..offset])
+            })
+    }
 }
 
 #[napi]
@@ -123,21 +181,11 @@ impl Indexer {
         let config = config::StartupConfig::from_public_json(&config_json)
             .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?;
         let storage = StorageHandle::connect(storage, Some(&config_json), logger.clone())?;
-        let purpose = match options.purpose {
-            IndexerPurpose::Index => startup::Purpose::Index,
-            IndexerPurpose::Supervise => startup::Purpose::Supervise,
-            IndexerPurpose::Migrate => startup::Purpose::Migrate,
-        };
-        let mut host_sources_by_chain: HashMap<i64, Vec<_>> = HashMap::new();
-        for (source, chain_id) in latest_start_block_sources
-            .iter()
-            .zip(latest_start_block_source_chain_ids)
-        {
-            host_sources_by_chain
-                .entry(chain_id)
-                .or_default()
-                .push(source.source.clone());
-        }
+        let purpose = options.purpose;
+        let host_sources_by_chain = sources_by_chain(
+            &latest_start_block_sources,
+            latest_start_block_source_chain_ids,
+        );
         let heads = latest_start_block::SourceHeads {
             sources_configs_by_chain: latest_start_block_sources_configs
                 .into_iter()
@@ -147,8 +195,8 @@ impl Indexer {
             ecosystem: config.ecosystem,
             should_checksum: !config.lowercase_addresses,
             retry: options.head_retry.unwrap_or(match purpose {
-                startup::Purpose::Migrate => HeadRetry::Once,
-                startup::Purpose::Index | startup::Purpose::Supervise => HeadRetry::UntilItAnswers,
+                Purpose::Migrate => HeadRetry::Once,
+                Purpose::Index | Purpose::Supervise => HeadRetry::UntilItAnswers,
             }),
             logger: logger.clone(),
             timing: timing(options.source_timing),
@@ -159,11 +207,7 @@ impl Indexer {
             purpose,
             reset: options.reset,
             is_development_mode: options.is_development_mode,
-            is_per_chain: service
-                .schema
-                .entities
-                .iter()
-                .all(|entity| entity.chain_id.is_some()),
+            is_per_chain: service.schema.sequence == Sequence::PerChain,
         };
         let startup_storage = ServiceStartup {
             storage: service,
@@ -174,7 +218,7 @@ impl Indexer {
             let started =
                 startup::start(&startup_storage, &heads, &config, &startup_options, &logger).await;
             match started {
-                Ok(started) => Ok(Indexer::started(config, storage, started)),
+                Ok(started) => Indexer::started(config, storage, started),
                 Err(StartupError::Refused(message)) => Err(napi::Error::from_reason(message)),
                 Err(StartupError::Failed(error)) => {
                     let message = format!("{error:#}");
@@ -224,10 +268,8 @@ impl Indexer {
                 progress: chains,
             }),
         );
-        indexer.starting_rows = Mutex::new(StartingRows {
-            addresses: storage::addresses(addresses)?,
-            reorg_checkpoints: vec![],
-        });
+        indexer.starting_rows =
+            Mutex::new(StartingRows::new(storage::addresses(addresses)?, vec![])?);
         Ok(indexer)
     }
 
@@ -270,15 +312,13 @@ impl Indexer {
             return Ok(vec![]);
         };
         let rows = self.starting_rows();
-        let addresses = &rows.addresses;
-        Ok((0..addresses.chain_ids.len())
-            .filter(|&row| {
-                addresses.chain_ids[row] == chain_id
-                    && addresses.contract_ids[row] as usize == contract_id
-            })
-            .map(|row| {
-                shown_address_string(config.ecosystem, should_checksum, &addresses.addresses[row])
-            })
+        let Some(chain_rows) = rows.by_chain.get(&chain_id) else {
+            return Ok(vec![]);
+        };
+        Ok(chain_rows
+            .addresses()
+            .filter(|&(row_contract_id, _)| row_contract_id as usize == contract_id)
+            .map(|(_, key)| shown_address_string(config.ecosystem, should_checksum, key))
             .collect())
     }
 }
@@ -295,7 +335,11 @@ impl Indexer {
     }
 
     /// The indexer a start leaves: what it resumed stays here for `start`.
-    fn started(config: config::StartupConfig, storage: StorageHandle, started: Started) -> Indexer {
+    fn started(
+        config: config::StartupConfig,
+        storage: StorageHandle,
+        started: Started,
+    ) -> napi::Result<Indexer> {
         let config_chains = |chains: Vec<ResumedChain>| {
             Some(ConfigChains {
                 config,
@@ -316,13 +360,11 @@ impl Indexer {
             }) => {
                 indexer.chains = config_chains(chains);
                 indexer.effect_caches = caches.into_iter().map(stored_effect_cache).collect();
-                indexer.starting_rows = Mutex::new(StartingRows {
-                    addresses,
-                    reorg_checkpoints,
-                });
+                indexer.starting_rows =
+                    Mutex::new(StartingRows::new(addresses, reorg_checkpoints)?);
             }
         }
-        indexer
+        Ok(indexer)
     }
 
     fn starting_rows(&self) -> std::sync::MutexGuard<'_, StartingRows> {
@@ -440,15 +482,16 @@ mod tests {
             }),
         );
         // Pool is contract 0 and Token contract 1: ids follow the names' order.
-        *indexer.starting_rows() = StartingRows {
-            addresses: Addresses {
+        *indexer.starting_rows() = StartingRows::new(
+            Addresses {
                 chain_ids: vec![1, 1, 10, 1],
                 addresses: vec![key(1), key(2), key(3), key(4)],
                 contract_ids: vec![1, 0, 1, 1],
                 registration_blocks: vec![-1, 5, 6, 7],
             },
-            reorg_checkpoints: vec![],
-        };
+            vec![],
+        )
+        .unwrap();
         assert_eq!(
             indexer.contract_addresses(1, "Token".to_string()).unwrap(),
             vec![

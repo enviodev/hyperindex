@@ -180,7 +180,6 @@ pub(crate) fn make_chain_parts(
             address_store.ecosystem(),
             client_filter_address_threshold,
         ),
-        is_resumed: true,
     };
     let fetch_state = FetchState::make(params, address_store, address_rows, on_notice)
         .map_err(napi::Error::from_reason)?;

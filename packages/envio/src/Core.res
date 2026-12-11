@@ -9,7 +9,8 @@ type jsSourceCtor
 type chainSourceCtor
 type indexerCtor
 // JavaScript's one handle on Rust: the storage, the start and the running
-// loops. `StorageClient` binds its storage calls, `Runtime` the rest.
+// loops. `Indexer` binds how it is made, `StorageClient` its storage calls and
+// `Runtime` the running loops.
 type indexer
 type clockCtor
 type chainBufferCtor

@@ -4,6 +4,7 @@
 //! start block the one time a chain's row is written.
 
 use anyhow::{anyhow, Result};
+use napi_derive::napi;
 use serde_json::json;
 
 use super::config::{Chain, StartBlock, StartupConfig};
@@ -38,8 +39,9 @@ pub(crate) trait Heads {
 }
 
 /// What the start is for.
+#[napi(string_enum, js_name = "IndexerPurpose")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Purpose {
+pub enum Purpose {
     /// A process about to index the config's chains.
     Index,
     /// A split run's supervisor, which indexes none of them: each worker

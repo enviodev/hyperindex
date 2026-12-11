@@ -1,5 +1,7 @@
 //! Whether the config a run starts under continues what storage holds.
 
+use std::collections::HashMap;
+
 use serde_json::{Map, Value};
 
 use super::config::{Chain, StartBlock, StartupConfig};
@@ -196,26 +198,27 @@ pub(crate) fn changed_config_address_paths(
         }
         serde_json::json!({ "contracts": contracts })
     };
+    let mut stored_by_chain: HashMap<i64, Vec<(&str, String)>> = HashMap::new();
+    for row in 0..stored_addresses.chain_ids.len() {
+        if stored_addresses.registration_blocks[row] == CONFIG_REGISTRATION_BLOCK {
+            stored_by_chain
+                .entry(stored_addresses.chain_ids[row])
+                .or_default()
+                .push((
+                    config.contract_names[stored_addresses.contract_ids[row] as usize].as_str(),
+                    shown_address_string(
+                        config.ecosystem,
+                        should_checksum,
+                        &stored_addresses.addresses[row],
+                    ),
+                ));
+        }
+    }
     let stored_entries = config
         .chains
         .iter()
         .map(|chain| {
-            let addresses = (0..stored_addresses.chain_ids.len())
-                .filter(|&row| {
-                    stored_addresses.chain_ids[row] == chain.id
-                        && stored_addresses.registration_blocks[row] == CONFIG_REGISTRATION_BLOCK
-                })
-                .map(|row| {
-                    (
-                        config.contract_names[stored_addresses.contract_ids[row] as usize].as_str(),
-                        shown_address_string(
-                            config.ecosystem,
-                            should_checksum,
-                            &stored_addresses.addresses[row],
-                        ),
-                    )
-                })
-                .collect();
+            let addresses = stored_by_chain.remove(&chain.id).unwrap_or_default();
             (chain.id, entry(addresses))
         })
         .collect();

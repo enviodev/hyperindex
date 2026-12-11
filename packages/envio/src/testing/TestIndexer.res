@@ -238,10 +238,8 @@ let handleWriteBatch = (
 }
 
 // Where the run's chain starts, with every address the test indexer holds.
-// `runConfig` is the one the run's simulate items patched.
 let makeIndexer = (
   ~config: Config.t,
-  ~runConfig: Config.t,
   ~chainId as chainIdStr,
   ~processChainConfig: chainConfig,
   ~addresses: array<AddressRows.row>,
@@ -267,7 +265,7 @@ let makeIndexer = (
     checkpointId: 0n,
   }
   Indexer.inMemory(
-    ~config=runConfig,
+    ~config,
     ~chains=[chain],
     ~addresses={
       chainIds: addresses->Array.map(row => row.chainId),
@@ -922,7 +920,6 @@ let createTestIndexer = (): t<'processConfig> => {
                 // see contracts registered by earlier ones.
                 ~indexer=makeIndexer(
                   ~config,
-                  ~runConfig,
                   ~chainId=chainIdStr,
                   ~processChainConfig,
                   ~addresses=state.addresses->AddressRows.Table.rows,

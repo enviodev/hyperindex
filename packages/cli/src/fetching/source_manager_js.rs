@@ -1,5 +1,6 @@
 //! The fetch loop as JavaScript sees it.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use napi_derive::napi;
@@ -14,6 +15,22 @@ use crate::sources::source::Source;
 #[napi]
 pub struct ChainSource {
     pub(crate) source: Arc<dyn DataSource>,
+}
+
+/// JavaScript's sources by chain, from the sources and their chain ids side by
+/// side.
+pub(crate) fn sources_by_chain(
+    sources: &[&ChainSource],
+    chain_ids: Vec<i64>,
+) -> HashMap<i64, Vec<Arc<dyn DataSource>>> {
+    let mut by_chain: HashMap<i64, Vec<Arc<dyn DataSource>>> = HashMap::new();
+    for (source, chain_id) in sources.iter().zip(chain_ids) {
+        by_chain
+            .entry(chain_id)
+            .or_default()
+            .push(source.source.clone());
+    }
+    by_chain
 }
 
 #[napi]
