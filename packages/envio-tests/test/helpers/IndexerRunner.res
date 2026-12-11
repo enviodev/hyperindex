@@ -505,27 +505,43 @@ let run = async (
     // An entity kept in both stores is read from Postgres, and its ClickHouse
     // copy is held to the same rows: each store is written apart, and this is
     // where a copy that drifted shows up. ClickHouse publishes a batch just
-    // after Postgres commits it, so a read right behind a commit can find the
-    // copy a batch short for a moment. Both stores are read again on every
-    // attempt: while the indexer runs, the next batch can commit between the
-    // two reads and leave the copy ahead of a Postgres read that went stale.
-    let rec postgresRowsClickHouseAgreesWith = async (entityConfig, ~attempts) => {
+    // after Postgres commits it, inside the same write, so the copies may
+    // differ only while a write is in flight or when one committed between
+    // the two reads. Then both are read again once that write is done; with
+    // no write in between, a difference is a drift.
+    let rec postgresRowsClickHouseAgreesWith = async (entityConfig, ~rounds) => {
+      let frontierBefore = state->HostState.committedFrontier
+      let writeBefore = state->HostState.writeFiber
       let rows = parseRows(entityConfig, await postgresRows(entityConfig))
       let copy = parseRows(entityConfig, await clickHouseRows(entityConfig))
-      let agrees = try {
+      let writeAfter = state->HostState.writeFiber
+      let isWrittenMeanwhile =
+        writeBefore->Option.isSome ||
+        writeAfter->Option.isSome ||
+        state->HostState.committedFrontier !== frontierBefore
+      let assertAgrees = () =>
         Vitest.expect(
           sortedRows(entityConfig, copy),
           ~message=`ClickHouse's copy of ${entityConfig.name} holds what Postgres does`,
         ).toEqual(sortedRows(entityConfig, rows))
-        true
-      } catch {
-      | _ if attempts > 1 => false
-      }
-      if agrees {
-        rows
-      } else {
-        await Utils.delay(50)
-        await postgresRowsClickHouseAgreesWith(entityConfig, ~attempts=attempts - 1)
+      switch assertAgrees() {
+      | () => rows
+      | exception _ if isWrittenMeanwhile && rounds > 1 =>
+        switch writeAfter {
+        | Some(write) =>
+          // The write's own failure is the run's to report, not this read's.
+          // Bounded on the real clock: a write the test holds fails the
+          // comparison instead of hanging the test.
+          let isDone = await Promise.race([
+            write->Promise.thenResolve(() => true)->Promise.catch(_ => Promise.resolve(true)),
+            Utils.delay(5000)->Promise.thenResolve(() => false),
+          ])
+          if !isDone {
+            assertAgrees()
+          }
+        | None => ()
+        }
+        await postgresRowsClickHouseAgreesWith(entityConfig, ~rounds=rounds - 1)
       }
     }
 
@@ -533,7 +549,7 @@ let run = async (
       switch entityConfig.storage {
       | {postgres: false} => parseRows(entityConfig, await clickHouseRows(entityConfig))
       | {clickhouse: false} => parseRows(entityConfig, await postgresRows(entityConfig))
-      | _ => await postgresRowsClickHouseAgreesWith(entityConfig, ~attempts=40)
+      | _ => await postgresRowsClickHouseAgreesWith(entityConfig, ~rounds=100)
       }
 
     // Which chain a stored row belongs to, for a table that has chains at all.
