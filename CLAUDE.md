@@ -43,5 +43,4 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 
 - `prod-ready`: the final pass on a change. Review, verify from outside, update the pull request, build the overview page.
 - `testing`: the three test rungs, the commands, virtual time, captured logs.
-- `config-option`: adding or changing a `config.yaml` option end to end.
 - `handover`: a plan a fresh session can implement.
