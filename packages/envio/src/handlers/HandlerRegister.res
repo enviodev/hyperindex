@@ -6,6 +6,7 @@ type chainRegistrations = {
   onEventRegistrations: array<Internal.onEventRegistration>,
   onBlockRegistrations: array<Internal.onBlockRegistration>,
   onTransactionRegistrations: array<Internal.onTransactionRegistration>,
+  onRollbackHandlers: array<Internal.onRollbackHandler>,
 }
 
 // The finished registration state returned by `finishRegistration`.
@@ -137,6 +138,7 @@ let getChainRegistrations = (r: activeRegistration, ~chainId: ChainId.t): chainR
       onEventRegistrations: [],
       onBlockRegistrations: [],
       onTransactionRegistrations: [],
+      onRollbackHandlers: [],
     }
     r.registrationsByChainId->Dict.set(key, fresh)
     fresh
@@ -612,6 +614,9 @@ let finishRegistration = (~config: Config.t): registrationsByChainId => {
             onTransactionRegistrations: stored->Option.mapOr([], chainRegs =>
               chainRegs.onTransactionRegistrations->Array.copy
             ),
+            onRollbackHandlers: stored->Option.mapOr([], chainRegs =>
+              chainRegs.onRollbackHandlers->Array.copy
+            ),
           },
         )
       })
@@ -835,6 +840,18 @@ let registerOnBlock = (
     }
   })
 }
+
+// Runs for every chain a rollback moves.
+let registerOnRollback = (handler: Internal.onRollbackHandler) =>
+  withRegistration(registration =>
+    registration.config.chainMap
+    ->ChainMap.values
+    ->Array.forEach(chainConfig =>
+      (registration->getChainRegistrations(~chainId=chainConfig.id)).onRollbackHandlers
+      ->Array.push(handler)
+      ->ignore
+    )
+  )
 
 let addressPattern = RegExp.fromString(`^0x[0-9a-fA-F]{40}$`)
 

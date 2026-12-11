@@ -513,6 +513,7 @@ type request =
       progressedChains: array<progressedChain>,
       rolledBackAddresses: array<rolledBackAddressKey>,
       committedProgress: array<chainBlock>,
+      progressBeforeRollback: array<chainBlock>,
     })
   | FinalizeBackfill({request: int, chainIds: array<ChainId.t>})
   | Exit({request: int})
