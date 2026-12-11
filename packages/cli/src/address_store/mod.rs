@@ -440,7 +440,6 @@ pub(crate) struct DrainedAddress {
     pub address: Vec<u8>,
     pub contract_id: u32,
     pub registration_block: i64,
-    pub checkpoint_idx: u32,
 }
 
 #[napi(object)]
@@ -528,24 +527,10 @@ impl AddressStore {
     }
 
     /// Drains the registrations awaiting persistence whose registration block is
-    /// at or below `to_block_inclusive` — everything the batch being written
-    /// covers — pairing each with the checkpoint at its registration block.
-    /// What sits above that block stays pending for a later batch.
-    ///
-    /// A drained registration with no checkpoint at its block means it came from
-    /// an event this batch never processed, so the caller has no write to
-    /// attribute it to. That errors with the queue untouched, so the caller can
-    /// fail without the store having lied about what is still pending.
-    pub(crate) fn drain_for_write(
-        &self,
-        to_block_inclusive: i64,
-        checkpoint_block_numbers: Vec<i64>,
-    ) -> napi::Result<Vec<DrainedAddress>> {
+    /// at or below `to_block_inclusive`, everything the batch being written
+    /// covers. What sits above that block stays pending for a later batch.
+    pub(crate) fn drain_for_write(&self, to_block_inclusive: i64) -> Vec<DrainedAddress> {
         let mut store = self.inner.write().unwrap();
-        let mut checkpoint_by_block: HashMap<i64, u32> = HashMap::new();
-        for (idx, &block) in (0u32..).zip(&checkpoint_block_numbers) {
-            checkpoint_by_block.entry(block).or_insert(idx);
-        }
         let mut drained = Vec::new();
         let mut pending = Vec::new();
         for &id in store.unwritten.iter() {
@@ -554,23 +539,14 @@ impl AddressStore {
                 pending.push(id);
                 continue;
             }
-            let Some(&checkpoint_idx) = checkpoint_by_block.get(&entry.registration_block) else {
-                return Err(napi::Error::from_reason(format!(
-                    "Registered address {} at block {} has no checkpoint in the batch that writes \
-                     it.",
-                    address_string(store.ecosystem, entry.key),
-                    entry.registration_block
-                )));
-            };
             drained.push(DrainedAddress {
                 address: entry.key.to_vec(),
                 contract_id: entry.contract_idx,
                 registration_block: entry.registration_block,
-                checkpoint_idx,
             });
         }
         store.unwritten = pending;
-        Ok(drained)
+        drained
     }
 
     /// How many registrations await persistence.
@@ -1232,7 +1208,6 @@ mod tests {
     use super::*;
 
     const CHILD: &str = "0x00000000000000000000000000000000000000c1";
-    const BLOCKS: [i64; 3] = [30, 10, 20];
     const ORDERS: [[i64; 3]; 6] = [
         [30, 10, 20],
         [30, 20, 10],
@@ -1284,10 +1259,9 @@ mod tests {
             .collect()
     }
 
-    fn drained_blocks(store: &AddressStore, checkpoint_block_numbers: &[i64]) -> Vec<i64> {
+    fn drained_blocks(store: &AddressStore) -> Vec<i64> {
         store
-            .drain_for_write(1000, checkpoint_block_numbers.to_vec())
-            .unwrap()
+            .drain_for_write(1000)
             .into_iter()
             .map(|drained| drained.registration_block)
             .collect()
@@ -1309,7 +1283,7 @@ mod tests {
             store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 10),
             store.contract_count("Child".to_string()),
             groups(&child_set(store, id_cursor)),
-            drained_blocks(store, &BLOCKS),
+            drained_blocks(store),
         )
     }
 
@@ -1399,7 +1373,7 @@ mod tests {
                 verdicts,
                 store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 199),
                 store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 200),
-                drained_blocks(&store, &[110, 150]),
+                drained_blocks(&store),
             ),
             (vec![ADDED, ADDED], false, true, vec![110],),
         );

@@ -45,8 +45,6 @@ type chainProgress = {
   checkpointId: Internal.checkpointId,
 }
 
-type chainCheckpoint = {chainId: ChainId.t, checkpointId: Internal.checkpointId}
-
 // --- A chain's sources. ---
 
 // Every production source is one Rust `Source` from the addon: HyperSync for
@@ -313,18 +311,16 @@ type chainItems = {chainId: ChainId.t, items: ChainBuffer.builtItems}
 
 type chainHistory = {chainId: ChainId.t, shouldSaveHistory: bool}
 
-// A batch to run: its items by chain in the order they run, and its
-// checkpoints as columns.
+// A batch to run: its items by chain in the order they run, and the blocks
+// they cover as columns, which become checkpoints when the batch is written.
 type batch = {
   totalBatchSize: int,
   chains: array<chainItems>,
   progressedChains: array<progressedChain>,
-  checkpointIds: array<Internal.checkpointId>,
   checkpointChainIds: array<ChainId.t>,
   checkpointBlockNumbers: array<int>,
   // napi gives a missing array element as null, a missing field as undefined.
   checkpointBlockHashes: array<Null.t<string>>,
-  checkpointItemsCount: array<int>,
   checkpointEventsProcessed: array<int>,
   // Left out when the batch registered no address, as most don't.
   registeredAddresses: option<AddressRows.registered>,
@@ -374,7 +370,7 @@ type answer =
   | Done(unit)
   | Registrations({registrations: array<AddressStore.registration>})
   | RollbackPrepared({progressDiffs: array<progressDiff>, forkBlocks: array<chainBlock>})
-  | RollbackCommitted({diffFrontier: array<chainCheckpoint>})
+  | RollbackCommitted(unit)
   | Finalized({readyAt: float})
 
 // --- The class. ---
@@ -386,7 +382,6 @@ type startConfig = {
   // Set on a process driving part of a split run.
   holdRealtime: bool,
   keepProcessAlive: bool,
-  sharesCheckpointsAcrossChains: bool,
   shouldRollbackOnReorg: bool,
   maxAddrInPartition: int,
   clientFilterAddressThreshold: int,
@@ -460,6 +455,16 @@ type safeCheckpoint = {
   checkpointId: option<Internal.checkpointId>,
 }
 @send external safeCheckpoints: t => array<safeCheckpoint> = "safeCheckpoints"
+
+// The checkpoints a write committed, as columns: what tells a later prune how
+// far back it may go.
+type writtenCheckpoints = {
+  ids: array<Internal.checkpointId>,
+  chainIds: array<ChainId.t>,
+  blockNumbers: array<int>,
+}
+@send
+external recordWrittenCheckpoints: (t, writtenCheckpoints) => unit = "recordWrittenCheckpoints"
 
 type chainMetrics = {
   chainId: ChainId.t,

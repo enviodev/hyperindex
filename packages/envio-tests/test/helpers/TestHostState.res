@@ -27,10 +27,11 @@ let setEntity = (
   let inMemTable = hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
   let entity = entity->(Utils.magic: 'a => Internal.entity)
   inMemTable->InMemoryTable.Entity.set(
-    ~committedCheckpointId=hostState->HostState.committedCheckpointIdFor(~scope),
+    ~writtenBlocks=hostState->HostState.writtenBlocks,
     Set({
       entityId: (entity: Internal.entity).id->EntityId.unsafeOfString,
-      checkpointId: 0n,
+      chainId: ChainId.fromInt(0),
+      block: Block(0),
       entity,
     }),
   )
@@ -55,6 +56,8 @@ let make = (~config=config, ~storage=?, ~entities=[]) => {
     // The cycle never runs here, so a write only means a test is wired wrong.
     ~onError=errHandler => errHandler->ErrorHandling.toExn->throw,
   )
+  // A run's writes record their checkpoints on the started indexer.
+  hostState->HostState.startRuntime
   entities->Array.forEach(((entityConfig, items)) => {
     items->Array.forEach(entity => {
       hostState->setEntity(~entityConfig, entity)

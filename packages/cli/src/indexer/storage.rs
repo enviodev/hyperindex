@@ -156,9 +156,6 @@ pub struct AddressesInput {
 #[napi]
 pub struct RegisteredAddresses {
     columns: Arc<Addresses>,
-    /// The checkpoint of each address's block, which only the test indexer
-    /// reads.
-    checkpoint_ids: Vec<i64>,
 }
 
 /// One address of a `RegisteredAddresses`, for the test indexer's in-memory
@@ -169,14 +166,12 @@ pub struct RegisteredAddressRow {
     pub address: Buffer,
     pub contract_id: u32,
     pub registration_block: i32,
-    pub checkpoint_id: BigInt,
 }
 
 impl RegisteredAddresses {
-    pub(crate) fn new(columns: Addresses, checkpoint_ids: Vec<i64>) -> Self {
+    pub(crate) fn new(columns: Addresses) -> Self {
         Self {
             columns: Arc::new(columns),
-            checkpoint_ids,
         }
     }
 }
@@ -192,7 +187,6 @@ impl RegisteredAddresses {
                 address: columns.addresses[index].clone().into(),
                 contract_id: columns.contract_ids[index],
                 registration_block: columns.registration_blocks[index],
-                checkpoint_id: BigInt::from(self.checkpoint_ids[index]),
             })
             .collect()
     }

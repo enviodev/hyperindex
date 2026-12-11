@@ -46,9 +46,13 @@ rest (stage chain metadata, arrived at the head, failed) it only takes note of.
 An error answering a request goes to `HostState.errorExit`, which stops the
 runtime.
 
-The processed frontier, the safe checkpoints and every chain's progress live in
-Rust; the committed frontier, the pending writes and the in-memory store stay in
-ReScript. Items cross as built columns, read into handler items in JavaScript.
+The safe checkpoints and every chain's progress live in Rust; the committed
+frontier, the pending writes and the in-memory store stay in ReScript. A batch
+carries the blocks it covers, not checkpoint ids: handlers stamp each change
+with its chain and block, and the write numbers the checkpoints from the
+committed frontier (`storage/WriteCheckpoints`), then reports them back to Rust
+once committed. Items cross as built columns, read into handler items in
+JavaScript.
 
 ## The fetch loop
 

@@ -6,16 +6,14 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use napi::bindgen_prelude::{BigInt, Buffer};
+use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
 use tokio::sync::oneshot;
 
-use super::checkpoints::Frontier;
 use crate::address_store::AddressRegistration;
 use crate::chain_buffer::deliver::BuiltItems;
 use crate::clock::Clock;
 use crate::indexer::storage::RegisteredAddresses;
-use crate::js_number::{chain_id_from_js, checkpoint_id_from_js};
 use crate::js_thread::{JsCallback, JsThread};
 
 /// What the loops are doing now, for a caller waiting on them to settle.
@@ -53,18 +51,16 @@ pub struct ChainHistory {
     pub should_save_history: bool,
 }
 
-/// A batch to run: its items by chain in the order they run, and its
-/// checkpoints as columns.
+/// A batch to run: its items by chain in the order they run, and the blocks
+/// they cover as columns, which become checkpoints when the batch is written.
 #[napi(object, object_from_js = false)]
 pub struct BatchToRun {
     pub total_batch_size: u32,
     pub chains: Vec<ChainItems>,
     pub progressed_chains: Vec<ProgressedChain>,
-    pub checkpoint_ids: Vec<BigInt>,
     pub checkpoint_chain_ids: Vec<i64>,
     pub checkpoint_block_numbers: Vec<i64>,
     pub checkpoint_block_hashes: Vec<Option<String>>,
-    pub checkpoint_items_count: Vec<u32>,
     pub checkpoint_events_processed: Vec<u32>,
     /// None when the batch registered no address, as most don't.
     pub registered_addresses: Option<RegisteredAddresses>,
@@ -154,26 +150,6 @@ pub struct ProgressDiff {
     pub events_processed: f64,
 }
 
-#[napi(object, object_to_js = false)]
-pub struct ChainCheckpoint {
-    pub chain_id: i64,
-    pub checkpoint_id: BigInt,
-}
-
-/// Each chain's checkpoint, as processing keys them.
-pub(crate) fn frontier_from_js(checkpoints: &[ChainCheckpoint]) -> napi::Result<Frontier> {
-    checkpoints
-        .iter()
-        .map(|checkpoint| {
-            Ok((
-                chain_id_from_js(checkpoint.chain_id)?,
-                checkpoint_id_from_js(&checkpoint.checkpoint_id)?,
-            ))
-        })
-        .collect::<napi::Result<Vec<_>>>()
-        .map(Frontier::from_entries)
-}
-
 /// JavaScript's answer to a request.
 #[napi(discriminant = "kind", object_to_js = false)]
 pub enum HostAnswer {
@@ -186,9 +162,7 @@ pub enum HostAnswer {
         /// The block each chain the rollback forks is cut back to.
         fork_blocks: Vec<ChainBlock>,
     },
-    RollbackCommitted {
-        diff_frontier: Vec<ChainCheckpoint>,
-    },
+    RollbackCommitted,
     Finalized {
         /// Milliseconds since the epoch of the committed `ready_at`.
         ready_at: f64,

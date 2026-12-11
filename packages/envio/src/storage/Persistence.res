@@ -22,11 +22,10 @@ type updatedEffectCache = {
 }
 
 type rollback = {
-  // The id each chain's diff rows are stamped with: the first after what that
-  // chain has committed.
-  diffFrontier: Frontier.t,
-  // The same ids as checkpoint rows. Postgres ignores these.
-  diffCheckpoints: array<InternalTable.Checkpoints.diffCheckpoint>,
+  // Where the rollback left each chain it moved. The write gives each a diff
+  // checkpoint at that block, ahead of the batch's own, in this order, and the
+  // rows marked `RollbackDiff` take it.
+  diffBlocks: array<Runtime.chainBlock>,
   // How far back the deletes reach on each chain, travelling with the diff so
   // the write leaves an untouched sibling's rows alone.
   floors: RollbackFloors.t,
@@ -41,14 +40,6 @@ type rollback = {
   // the diff is durably written.
   progressedChains: array<InternalTable.Chains.progressedChain>,
 }
-
-// Where a write leaves each chain's sequence. A rollback's diff rows sit on
-// chains the batch may not have progressed at all, so the write reaches them too.
-let writtenFrontier = (~batch: Batch.t, ~rollback: option<rollback>) =>
-  switch rollback {
-  | Some({diffFrontier}) => Frontier.mergeMax(batch->Batch.checkpointFrontier, diffFrontier)
-  | None => batch->Batch.checkpointFrontier
-  }
 
 // One flush group: the changes an entity accumulated within a single chain
 // scope. A per-chain entity contributes one group per chain, and the scope is
@@ -142,6 +133,8 @@ type storage = {
   writeBatch: (
     ~batch: Batch.t,
     ~rollback: option<rollback>,
+    // The checkpoints the write creates, changes look their ids up in.
+    ~checkpoints: WriteCheckpoints.t,
     ~config: Config.t,
     ~updatedEffectsCache: array<updatedEffectCache>,
     ~updatedEntities: array<updatedEntity>,

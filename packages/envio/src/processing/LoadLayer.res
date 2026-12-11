@@ -66,10 +66,8 @@ let loadById = (
         let entity = dbEntities->Array.getUnsafe(idx)
         entitiesMap->Dict.set(entityIdToKey(entity.id), entity)
       }
-      let committedCheckpointId = hostState->HostState.committedCheckpointIdFor(~scope)
       idsToLoad->Array.forEach(entityId => {
         inMemTable->InMemoryTable.Entity.initValue(
-          ~committedCheckpointId,
           ~entityId=entityId->EntityId.unsafeOfString,
           ~entity=entitiesMap->Utils.Dict.dangerouslyGetNonOption(entityIdToKey(entityId)),
         )
@@ -319,7 +317,7 @@ let rec runCall = (
     | Returned({output, shouldCache}) =>
       inMemTable->InMemoryStore.setEffectOutput(
         ~chainId=arg.chainId,
-        ~checkpointId=arg.checkpointId,
+        ~blockNumber=arg.blockNumber,
         ~cacheKey=arg.cacheKey,
         ~output,
         ~shouldCache,
@@ -531,10 +529,8 @@ let loadByParsedFilter = (
             )
           )->(Utils.magic: array<unknown> => array<Internal.entity>)
 
-        let committedCheckpointId = hostState->HostState.committedCheckpointIdFor(~scope)
         entities->Array.forEach(entity => {
           inMemTable->InMemoryTable.Entity.initValue(
-            ~committedCheckpointId,
             ~entityId=entity.id->EntityId.unsafeOfString,
             ~entity=Some(entity),
           )

@@ -171,7 +171,7 @@ let setCounter = (~block, ~count: bigint): MockSource.itemMock => {
   params: dict{"count": count->toUnknown},
 }
 
-let counterHistory = (indexer: IndexerRunner.t): promise<array<Change.t<counter>>> =>
+let counterHistory = (indexer: IndexerRunner.t): promise<array<HistoryRow.t<counter>>> =>
   indexer.queryHistory("Counter")
 
 // Checkpoints are pruned on the same bound as the history they anchor, so the
@@ -220,7 +220,7 @@ let driveChain100Ahead = async (~indexer: IndexerRunner.t, ~source100, ~lagging)
   await indexer.waitUntilIdle()
 }
 
-let counterSet = (~checkpointId, ~chain, ~count): Change.t<counter> => Set({
+let counterSet = (~checkpointId, ~chain, ~count): HistoryRow.t<counter> => Set({
   checkpointId,
   entityId: "total"->EntityId.unsafeOfString,
   entity: {id: "total", count, chainId: chain},

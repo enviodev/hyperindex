@@ -22,14 +22,12 @@ use crate::fetching::fetch_state::{
 };
 use crate::fetching::source_manager::{SourceManager, Timing};
 use crate::fetching::source_manager_js::{timing, ChainSource, SourceTiming};
-use crate::js_number::u64_to_js;
+use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{run_woken, JsCallback, JsThread};
 use crate::logger::Logger;
 use crate::processing::chain::{is_progress_in_reorg_threshold, log_notice, Chain, ChainStart};
-use crate::processing::checkpoints::{CheckpointSequence, SafeCheckpointTracking};
-use crate::processing::host::{
-    frontier_from_js, ChainCheckpoint, ChainHistory, Host, HostAnswer, HostRequest, RuntimeActivity,
-};
+use crate::processing::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
+use crate::processing::host::{ChainHistory, Host, HostAnswer, HostRequest, RuntimeActivity};
 use crate::processing::indexer::{Indexer as Running, IndexerParts, RunConfig};
 use crate::sources::data_source::DataSource;
 use crate::sources::source::{make_chain_sources, ChainSourcesConfig};
@@ -104,8 +102,6 @@ pub struct StartConfig {
     /// Set on a process driving part of a split run.
     pub hold_realtime: bool,
     pub keep_process_alive: bool,
-    /// One checkpoint counter for every chain, else one per chain.
-    pub shares_checkpoints_across_chains: bool,
     pub should_rollback_on_reorg: bool,
     pub max_addr_in_partition: i64,
     /// The address count past which a contract's addresses are filtered
@@ -115,6 +111,14 @@ pub struct StartConfig {
     /// threshold.
     pub reorg_threshold_ready_tolerance: i64,
     pub source_timing: Option<SourceTiming>,
+}
+
+/// The checkpoints a write committed, as columns.
+#[napi(object, object_to_js = false)]
+pub struct WrittenCheckpoints {
+    pub ids: Vec<BigInt>,
+    pub chain_ids: Vec<i64>,
+    pub block_numbers: Vec<i64>,
 }
 
 /// A chain's safe checkpoint: the last one a reorg can no longer reach.
@@ -300,25 +304,11 @@ impl Indexer {
             chains: built,
             config: RunConfig {
                 batch_size: config.batch_size,
-                sequence: if config.shares_checkpoints_across_chains {
-                    CheckpointSequence::SharedAcrossChains
-                } else {
-                    CheckpointSequence::PerChain
-                },
                 should_rollback_on_reorg: config.should_rollback_on_reorg,
                 keep_process_alive: config.keep_process_alive,
                 exit_after_first_event_block: config.exit_after_first_event_block,
             },
             hold_realtime: config.hold_realtime,
-            committed_frontier: frontier_from_js(
-                &progress
-                    .iter()
-                    .map(|chain| ChainCheckpoint {
-                        chain_id: chain.id,
-                        checkpoint_id: chain.checkpoint_id.clone(),
-                    })
-                    .collect::<Vec<_>>(),
-            )?,
             target_buffer_size: config.target_buffer_size,
             logger: logger.bind(Vec::new()),
             clock,
@@ -392,6 +382,35 @@ impl Indexer {
     #[napi]
     pub fn activity(&self) -> napi::Result<RuntimeActivity> {
         Ok(self.running()?.activity())
+    }
+
+    /// Tracks the checkpoints a write committed, each on its own chain, so a
+    /// later prune knows how far back it may go.
+    #[napi]
+    pub fn record_written_checkpoints(&self, written: WrittenCheckpoints) -> napi::Result<()> {
+        // Chains are sorted by id, so a checkpoint finds its chain by search.
+        let chains = &self.running()?.chains;
+        let mut written_by_chain = vec![WrittenOnChain::default(); chains.len()];
+        for ((id, &chain_id), &block_number) in written
+            .ids
+            .iter()
+            .zip(&written.chain_ids)
+            .zip(&written.block_numbers)
+        {
+            let chain_id = chain_id_from_js(chain_id)?;
+            let chain_index = chains
+                .binary_search_by_key(&chain_id, |chain| chain.id)
+                .map_err(|_| {
+                    napi::Error::from_reason(format!(
+                        "A written checkpoint names chain {chain_id}, which is not indexed"
+                    ))
+                })?;
+            written_by_chain[chain_index].push(checkpoint_id_from_js(id)?, block_number);
+        }
+        for (chain, written) in chains.iter().zip(&written_by_chain) {
+            chain.record_written_checkpoints(written);
+        }
+        Ok(())
     }
 
     /// Whether each chain's writes keep history now.

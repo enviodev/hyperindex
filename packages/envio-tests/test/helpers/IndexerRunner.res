@@ -94,7 +94,7 @@ type rec t = {
   delay: int => promise<unit>,
   waitUntilReady: unit => promise<unit>,
   query: 'entity. string => promise<array<'entity>>,
-  queryHistory: 'entity. string => promise<array<Change.t<'entity>>>,
+  queryHistory: 'entity. string => promise<array<HistoryRow.t<'entity>>>,
   // `envio_addresses` isn't an entity, so it has a read path of its own. The
   // stored key is rendered back here, the only place a test needs a string.
   queryAddresses: unit => promise<array<addressRow>>,
@@ -139,6 +139,10 @@ type rec t = {
   // `~holdRealtime`.
   releaseRealtime: unit => unit,
 }
+
+// How long `advanceTime` waits on a database call before counting it as held
+// by the test, as a row lock a test keeps open holds it.
+let databaseCallLimitMillis = 2_000.
 
 // Storage the indexer awaits outside a processing pass or a write, as
 // catching up does on its way to realtime, is still the indexer at work. A
@@ -332,6 +336,8 @@ let run = async (
     // Startup runs on the real clock, a restart's included.
     Clock.refuseReal := false
     let storageCallsInFlight = ref(0)
+    // The calls that reached the database, past whatever `mapStorage` holds.
+    let databaseCallsInFlight = ref(0)
     let config = switch chains {
     | Some(chainIds) => baseConfig->Config.isolate(~chainIds)
     | None => baseConfig
@@ -369,9 +375,10 @@ let run = async (
       ~sourceTiming=?startupTiming,
     )
     let storage =
-      mapStorage(Storage.make(~client, ~cacheDir))->countStorageCalls(
-        ~inFlight=storageCallsInFlight,
-      )
+      Storage.make(~client, ~cacheDir)
+      ->countStorageCalls(~inFlight=databaseCallsInFlight)
+      ->mapStorage
+      ->countStorageCalls(~inFlight=storageCallsInFlight)
     storages->Array.push(storage)
     // `Main.start` does this before handler modules load, so the exported
     // indexer can expose persisted state. Without it every `indexer.chains[N]`
@@ -578,9 +585,9 @@ let run = async (
         let changes = items->S.parseOrThrow(
           S.array(
             S.union([
-              S.object((s): Change.t<Internal.entity> => {
+              S.object((s): HistoryRow.t<Internal.entity> => {
                 s.tag(EntityHistory.changeFieldName, EntityHistory.RowAction.SET)
-                Change.Set({
+                Set({
                   checkpointId: s.field(
                     EntityHistory.checkpointIdFieldName,
                     EntityHistory.unsafeCheckpointIdSchema,
@@ -589,7 +596,7 @@ let run = async (
                   entity: s.flatten(entityConfig->storedRowSchema),
                 })
               }),
-              S.object((s): Change.t<Internal.entity> => {
+              S.object((s): HistoryRow.t<Internal.entity> => {
                 s.tag(EntityHistory.changeFieldName, EntityHistory.RowAction.DELETE)
                 Delete({
                   entityId: s.field("id", entityConfig.table->Table.getIdSchema),
@@ -609,13 +616,16 @@ let run = async (
         ))
         ->Array.toSorted(((a, aChain), (b, bChain)) => {
           switch String.compare(
-            entityIdToKey(a->Change.getEntityId),
-            entityIdToKey(b->Change.getEntityId),
+            entityIdToKey(a->HistoryRow.getEntityId),
+            entityIdToKey(b->HistoryRow.getEntityId),
           ) {
           | 0. =>
             // Compared as bigints: checkpoint ids are unbounded, and past 2^53
             // a float comparison would call distinct ids equal.
-            let (aCheckpoint, bCheckpoint) = (a->Change.getCheckpointId, b->Change.getCheckpointId)
+            let (aCheckpoint, bCheckpoint) = (
+              a->HistoryRow.getCheckpointId,
+              b->HistoryRow.getCheckpointId,
+            )
             if aCheckpoint < bCheckpoint {
               -1.
             } else if aCheckpoint > bCheckpoint {
@@ -644,10 +654,9 @@ let run = async (
       state->HostState.writeFiber->Option.isNone &&
       storageCallsInFlight.contents === 0
 
-    // Not the committed frontier catching up with the processed one: a
-    // rollback moves the processed frontier with a diff that is written only
-    // beside the next batch, so after a rollback the two stay apart until the
-    // source answers, and an indexer waiting on the source is idle.
+    // Not whether storage holds everything processed: a rollback's diff is
+    // written only beside the next batch, so after a rollback it waits until
+    // the source answers, and an indexer waiting on the source is idle.
     let hasUnwrittenBatches = () => state->HostState.processedBatches->Utils.Array.notEmpty
 
     let isWaitingOnStorage = () =>
@@ -765,6 +774,18 @@ let run = async (
               storageCallsInFlight.contents > 0
                 ? 500
                 : 50
+            // A database call is waited out on the real clock, however few
+            // turns its round trips take: a slow server answers in its own
+            // time. One a test keeps blocked on a lock counts as held after
+            // `databaseCallLimitMillis`.
+            let databaseIdleAt = ref(Date.now())
+            let isWaitingOnDatabaseCall = () =>
+              if databaseCallsInFlight.contents > 0 {
+                Date.now() -. databaseIdleAt.contents < databaseCallLimitMillis
+              } else {
+                databaseIdleAt := Date.now()
+                false
+              }
             // Each observation follows a yield, so the one that ends the wait
             // is read after the last yield: a batch started or Rust work woken
             // during it keeps the wait going, and the next timer never fires
@@ -796,7 +817,12 @@ let run = async (
               let activity = clock->VirtualClock.activity
               still := (activity === events.contents && !busy ? still.contents + 1 : 0)
               events := activity
-              settling := busy || (idle.contents < 5 && still.contents < quietLimit())
+              // Read on busy turns too, so a call's wait starts when it does.
+              let waitingOnDatabaseCall = isWaitingOnDatabaseCall()
+              settling :=
+                busy ||
+                waitingOnDatabaseCall ||
+                (idle.contents < 5 && still.contents < quietLimit())
             }
           }
           clock->VirtualClock.advance(millis, ~settle)
@@ -863,7 +889,9 @@ let run = async (
       },
       queryHistory: (type entity, name) =>
         queryEntityHistory(config->entityConfigByName(name))->(
-          Utils.magic: promise<array<Change.t<Internal.entity>>> => promise<array<Change.t<entity>>>
+          Utils.magic: promise<array<HistoryRow.t<Internal.entity>>> => promise<
+            array<HistoryRow.t<entity>>,
+          >
         ),
       queryCheckpoints: () =>
         sql

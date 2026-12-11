@@ -167,7 +167,7 @@ let counters = async (indexer: IndexerRunner.t): array<counter> =>
   (await indexer.query("Counter"))->Array.toSorted((a: counter, b) =>
     Int.compare(a.chainId, b.chainId)
   )
-let counterHistory = (indexer: IndexerRunner.t): promise<array<Change.t<counter>>> =>
+let counterHistory = (indexer: IndexerRunner.t): promise<array<HistoryRow.t<counter>>> =>
   indexer.queryHistory("Counter")
 
 // Brings both chains into the reorg threshold and up to block 102, with chain
@@ -403,7 +403,7 @@ let checkpoint = (~id, ~chain, ~block, ~events): InternalTable.Checkpoints.t => 
   eventsProcessed: events,
 }
 
-let counterSet = (~checkpointId, ~chain, ~count): Change.t<counter> => Set({
+let counterSet = (~checkpointId, ~chain, ~count): HistoryRow.t<counter> => Set({
   checkpointId,
   entityId: "total"->EntityId.unsafeOfString,
   entity: {id: "total", count, chainId: chain},
