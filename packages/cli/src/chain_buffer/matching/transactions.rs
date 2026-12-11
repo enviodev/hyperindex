@@ -123,7 +123,7 @@ impl TransactionFilter {
     }
 }
 
-fn parse_addresses(values: &Option<Vec<String>>, name: &str) -> Result<Vec<[u8; 20]>> {
+fn parse_addresses(values: Option<&[String]>, name: &str) -> Result<Vec<[u8; 20]>> {
     let Some(values) = values else {
         return Ok(Vec::new());
     };
@@ -165,8 +165,8 @@ impl OnTransactionRegistration {
         Ok(OnTransactionRegistration {
             index: u32::try_from(input.index).context("a negative registration index")?,
             filter: TransactionFilter {
-                from: parse_addresses(&input.from, "from")?,
-                to: parse_addresses(&input.to, "to")?,
+                from: parse_addresses(input.from.as_deref(), "from")?,
+                to: parse_addresses(input.to.as_deref(), "to")?,
                 status,
             },
             transaction_mask: field_mask_from_js(input.transaction_field_mask)?,

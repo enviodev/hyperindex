@@ -100,7 +100,7 @@ trait ConfigSource {
     /// chain-id column to resolve against depends on it.
     fn load_schema(
         &self,
-        configured_path: &Option<String>,
+        configured_path: Option<&str>,
         default_scope: DefaultChainScope,
         bytes_type: BytesType,
     ) -> Result<Schema>;
@@ -150,7 +150,7 @@ impl ConfigSource for FilesystemConfigSource<'_> {
 
     fn load_schema(
         &self,
-        configured_path: &Option<String>,
+        configured_path: Option<&str>,
         default_scope: DefaultChainScope,
         bytes_type: BytesType,
     ) -> Result<Schema> {
@@ -228,7 +228,7 @@ impl ConfigSource for MemoryConfigSource<'_> {
 
     fn load_schema(
         &self,
-        configured_path: &Option<String>,
+        configured_path: Option<&str>,
         default_scope: DefaultChainScope,
         bytes_type: BytesType,
     ) -> Result<Schema> {
@@ -418,7 +418,7 @@ impl Storage {
 
 /// Check per-entity `@storage` directives against the resolved global storage.
 /// Malformed directives are raised earlier, during schema parsing.
-pub(crate) fn validate_entity_storage(storage: &Storage, schema: &Schema) -> anyhow::Result<()> {
+pub(crate) fn validate_entity_storage(storage: Storage, schema: &Schema) -> anyhow::Result<()> {
     let entities = schema.entities_by_name();
 
     // Entities without @storage fall back to the backends marked `default`
@@ -479,7 +479,7 @@ pub(crate) fn validate_entity_storage(storage: &Storage, schema: &Schema) -> any
 /// Whether an entity ends up in Postgres, mirroring how `EntityJson.storage` is
 /// emitted: a `@storage` directive is taken literally, otherwise the entity
 /// follows the backends marked `default` in config.yaml.
-fn is_stored_in_postgres(entity: &Entity, storage: &Storage) -> bool {
+fn is_stored_in_postgres(entity: &Entity, storage: Storage) -> bool {
     if entity.has_storage_directive() {
         entity.postgres == Some(true)
     } else {
@@ -493,7 +493,7 @@ fn is_stored_in_postgres(entity: &Entity, storage: &Storage) -> bool {
 /// it here rather than letting table creation (or the end-of-backfill index
 /// pass) fail on an entity it can't resolve.
 pub(crate) fn validate_relationship_storage(
-    storage: &Storage,
+    storage: Storage,
     schema: &Schema,
 ) -> anyhow::Result<()> {
     let mut invalid: Vec<String> = Vec::new();
@@ -537,7 +537,7 @@ pub(crate) fn validate_relationship_storage(
 /// the reserved `envio_*` columns added to entity history tables, or exceed
 /// Postgres's identifier length limit. Catch all of these at codegen time
 /// instead of failing on table creation.
-pub(crate) fn validate_db_column_names(storage: &Storage, schema: &Schema) -> anyhow::Result<()> {
+pub(crate) fn validate_db_column_names(storage: Storage, schema: &Schema) -> anyhow::Result<()> {
     let mut formats: Vec<human_config::ColumnNameFormat> = vec![];
     for backend in std::iter::once(&storage.postgres).chain(&storage.clickhouse) {
         if !formats.contains(&backend.column_name_format) {
@@ -680,7 +680,7 @@ fn precision_fix(stored: &GqlScalar) -> String {
 /// Runs on the resolved schema, so a relation in the sorting key resolves to
 /// the id it actually stores.
 pub(crate) fn validate_clickhouse_sorting_key_scalars(
-    storage: &Storage,
+    storage: Storage,
     schema: &Schema,
 ) -> anyhow::Result<()> {
     let clickhouse_default = storage.clickhouse.is_some_and(|b| b.entity_default);
@@ -891,7 +891,7 @@ pub(crate) fn validate_chain_id_field_names(
 // ClickHouse-backed entity is rejected when its history table is created.
 // Catch it during validation with an actionable message instead.
 pub(crate) fn validate_clickhouse_nullable_arrays(
-    storage: &Storage,
+    storage: Storage,
     schema: &Schema,
 ) -> anyhow::Result<()> {
     let Some(clickhouse) = storage.clickhouse else {
@@ -976,16 +976,16 @@ impl SystemConfig {
         let base_config = human_config.get_base_config();
         let default_scope = base_config.default_chain_scope();
         let storage = Storage::resolve(base_config.storage.as_ref())?;
-        validate_entity_storage(&storage, &schema)?;
-        validate_relationship_storage(&storage, &schema)?;
+        validate_entity_storage(storage, &schema)?;
+        validate_relationship_storage(storage, &schema)?;
         validate_cross_chain_directives(default_scope, &schema)?;
         validate_chain_id_field_names(&schema, default_scope)?;
         validate_cross_chain_relationships(&schema, default_scope)?;
         validate_internal_relationships(&schema)?;
-        validate_clickhouse_nullable_arrays(&storage, &schema)?;
+        validate_clickhouse_nullable_arrays(storage, &schema)?;
 
-        validate_db_column_names(&storage, &schema)?;
-        validate_clickhouse_sorting_key_scalars(&storage, &schema)?;
+        validate_db_column_names(storage, &schema)?;
+        validate_clickhouse_sorting_key_scalars(storage, &schema)?;
 
         let final_project_paths = source.project_paths().clone();
 
@@ -998,7 +998,7 @@ impl SystemConfig {
                     for g_contract in global_contracts {
                         let (events, evm_abi) = Event::from_evm_events_config(
                             g_contract.config.events.clone(),
-                            &g_contract.config.abi_file_path,
+                            g_contract.config.abi_file_path.as_deref(),
                             source,
                         )
                         .context(format!(
@@ -1033,7 +1033,7 @@ impl SystemConfig {
                             Some(l_contract) => {
                                 let (events, evm_abi) = Event::from_evm_events_config(
                                     l_contract.events,
-                                    &l_contract.abi_file_path,
+                                    l_contract.abi_file_path.as_deref(),
                                     source,
                                 )
                                 .context(format!(
@@ -1494,7 +1494,7 @@ impl SystemConfig {
         let base_config = human_config.get_base_config();
         let default_scope = base_config.default_chain_scope();
         let schema = source.load_schema(
-            &base_config.schema,
+            base_config.schema.as_deref(),
             default_scope,
             human_config.bytes_type(),
         )?;
@@ -1553,16 +1553,16 @@ impl DataSource {
     fn from_evm_network_config(network: EvmChain) -> Result<Self> {
         let default_for = default_rpc_for(&network);
         let hypersync_endpoint_url = match &network.hypersync_config {
-            Some(config) => Some(config.url.to_string()),
+            Some(config) => Some(config.url.clone()),
             None => hypersync_endpoints::get_default_hypersync_endpoint(network.id).ok(),
         };
         let resolve_for = |rpc: Rpc| Rpc {
-            source_for: Some(rpc.source_for.unwrap_or(default_for.clone())),
+            source_for: Some(rpc.source_for.unwrap_or_else(|| default_for.clone())),
             ..rpc
         };
         let raw_rpcs = match network.rpc {
             Some(RpcSelection::Url(url)) => vec![Rpc {
-                url: url.to_string(),
+                url,
                 source_for: Some(default_for.clone()),
                 ws: None,
                 headers: None,
@@ -1627,7 +1627,8 @@ impl DataSource {
                 MainEvmDataSource::Rpc(rpc.clone())
             }
             None => {
-                let url = hypersync_endpoint_url.ok_or(anyhow!(
+                let url = hypersync_endpoint_url.ok_or_else(|| {
+                    anyhow!(
                     "Failed to automatically find HyperSync endpoint for the chain {chain_id}. \
                      If the chain is supported by HyperSync, provide the endpoint manually:\n\n\
                      chains:\n  - id: {chain_id}\n    hypersync_config:\n      \
@@ -1638,9 +1639,10 @@ impl DataSource {
                      Read more: {docs_url}",
                     chain_id = network.id,
                     docs_url = links::DOC_CONFIGURATION_SCHEMA_HYPERSYNC_CONFIG
-                ))?;
+                )
+                })?;
 
-                let parsed_url = parse_url(&url).ok_or(anyhow!(
+                let parsed_url = parse_url(&url).ok_or_else(|| anyhow!(
                   "The HyperSync URL \"{}\" is in incorrect format. The URL needs to start with either http:// or https://",
                   url
                 ))?;
@@ -1706,11 +1708,8 @@ impl EvmAbi {
         )
     }
 
-    fn from_source(
-        abi_file_path: &Option<String>,
-        source: &dyn ConfigSource,
-    ) -> Result<Option<Self>> {
-        match &abi_file_path {
+    fn from_source(abi_file_path: Option<&str>, source: &dyn ConfigSource) -> Result<Option<Self>> {
+        match abi_file_path {
             None => Ok(None),
             Some(abi_file_path) => {
                 let resolved = source
@@ -2255,7 +2254,7 @@ impl Event {
         result
     }
 
-    fn get_abi_event(event_string: &str, opt_abi: &Option<EvmAbi>) -> Result<AlloyEvent> {
+    fn get_abi_event(event_string: &str, opt_abi: Option<&EvmAbi>) -> Result<AlloyEvent> {
         let parse_event_sig = |sig: &str| -> Result<AlloyEvent> {
             crate::config_parsing::abi_compat::parse_event_signature_to_alloy(sig).map_err(|err| {
                 anyhow!(
@@ -2315,7 +2314,7 @@ impl Event {
 
     fn from_evm_events_config(
         events_config: Vec<EvmEventConfig>,
-        abi_file_path: &Option<String>,
+        abi_file_path: Option<&str>,
         source: &dyn ConfigSource,
     ) -> Result<(Vec<Self>, EvmAbi)> {
         let abi_from_file = EvmAbi::from_source(abi_file_path, source)?;
@@ -2324,13 +2323,16 @@ impl Event {
         let mut events_abi = JsonAbi::new();
 
         for event_config in events_config.iter() {
-            let alloy_event = Event::get_abi_event(&event_config.event, &abi_from_file)?;
+            let alloy_event = Event::get_abi_event(&event_config.event, abi_from_file.as_ref())?;
             // selector() is keccak256 of the signature, a B256 formatted as
             // lowercase 0x-prefixed hex.
             let sighash = (!alloy_event.anonymous).then(|| alloy_event.selector().to_string());
 
             let abi_name = alloy_event.name.clone();
-            let name = event_config.name.clone().unwrap_or(abi_name.clone());
+            let name = event_config
+                .name
+                .clone()
+                .unwrap_or_else(|| abi_name.clone());
             let event_signature = EvmAbi::event_signature_from_abi_event(&alloy_event);
 
             // Convert alloy params to our abi_compat EventParam
@@ -2792,7 +2794,7 @@ mod test {
             SystemConfig::parse_yaml(&yaml, Some(schema), &HashMap::new(), &HashMap::new())
                 .expect("svm config");
         let mut ids: Vec<_> = config.chains.keys().copied().collect();
-        ids.sort();
+        ids.sort_unstable();
         assert_eq!(ids, vec![SOLANA_MAINNET_CHAIN_ID, SOLANA_DEVNET_CHAIN_ID]);
     }
 
@@ -3129,11 +3131,11 @@ chains:
         // signature (component names stripped per ABI spec).
         let event_string = "ConsumeBoostVial(address from, uint256 playerId, (uint40 a, uint24 b, \
                             uint16 c, uint16 d, uint8 e) playerBoostInfo)";
-        let parsed = Event::get_abi_event(event_string, &None).unwrap();
+        let parsed = Event::get_abi_event(event_string, None).unwrap();
 
         let canonical = "ConsumeBoostVial(address from, uint256 playerId, \
                          (uint40,uint24,uint16,uint16,uint8) playerBoostInfo)";
-        let canonical_parsed = Event::get_abi_event(canonical, &None).unwrap();
+        let canonical_parsed = Event::get_abi_event(canonical, None).unwrap();
 
         // Selector is computed from the canonical (unnamed) signature so the
         // two forms must match.
@@ -3457,13 +3459,13 @@ chains:
         #[test]
         fn single_storage_no_directive_ok() {
             let schema = make_schema(vec![entity("Transfer", None, None)]);
-            assert!(validate_entity_storage(&postgres_only(), &schema).is_ok());
+            assert!(validate_entity_storage(postgres_only(), &schema).is_ok());
         }
 
         #[test]
         fn single_storage_matching_directive_ok() {
             let schema = make_schema(vec![entity("Transfer", Some(true), None)]);
-            assert!(validate_entity_storage(&postgres_only(), &schema).is_ok());
+            assert!(validate_entity_storage(postgres_only(), &schema).is_ok());
         }
 
         #[test]
@@ -3473,7 +3475,7 @@ chains:
                 entity("Snapshot", None, Some(true)),
                 entity("Audit", Some(true), Some(true)),
             ]);
-            assert!(validate_entity_storage(&multi(false, false), &schema).is_ok());
+            assert!(validate_entity_storage(multi(false, false), &schema).is_ok());
         }
 
         #[test]
@@ -3482,8 +3484,8 @@ chains:
                 entity("Transfer", None, None),
                 entity("Snapshot", None, Some(true)),
             ]);
-            assert!(validate_entity_storage(&multi(true, false), &schema).is_ok());
-            assert!(validate_entity_storage(&multi(false, true), &schema).is_ok());
+            assert!(validate_entity_storage(multi(true, false), &schema).is_ok());
+            assert!(validate_entity_storage(multi(false, true), &schema).is_ok());
         }
 
         // The table options object form opts the entity into ClickHouse, so
@@ -3497,8 +3499,8 @@ chains:
                 })),
                 ..entity("Transfer", Some(true), None)
             }]);
-            assert!(validate_entity_storage(&postgres_only(), &schema).is_err());
-            assert!(validate_entity_storage(&multi(false, false), &schema).is_ok());
+            assert!(validate_entity_storage(postgres_only(), &schema).is_err());
+            assert!(validate_entity_storage(multi(false, false), &schema).is_ok());
         }
 
         // A @derivedFrom is served by joining the two entities in Postgres and
@@ -3524,7 +3526,7 @@ chains:
                 },
                 entity("Order", Some(true), None),
             ]);
-            assert!(validate_relationship_storage(&multi(false, false), &schema).is_ok());
+            assert!(validate_relationship_storage(multi(false, false), &schema).is_ok());
         }
 
         #[test]
@@ -3536,7 +3538,7 @@ chains:
                 },
                 entity("Order", None, Some(true)),
             ]);
-            let err = validate_relationship_storage(&multi(false, false), &schema)
+            let err = validate_relationship_storage(multi(false, false), &schema)
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -3556,7 +3558,7 @@ chains:
                 },
                 entity("Order", None, Some(true)),
             ]);
-            assert!(validate_relationship_storage(&multi(false, false), &schema).is_ok());
+            assert!(validate_relationship_storage(multi(false, false), &schema).is_ok());
         }
     }
 
@@ -3675,7 +3677,7 @@ type Token {
 }"#,
             );
             assert!(
-                validate_db_column_names(&storage(ColumnNameFormat::SnakeCase), &schema).is_ok()
+                validate_db_column_names(storage(ColumnNameFormat::SnakeCase), &schema).is_ok()
             );
         }
 
@@ -3704,9 +3706,9 @@ type Token {{
                     column_name_format: ColumnNameFormat::SnakeCase,
                 }),
             };
-            assert!(validate_db_column_names(&pg_original_ch_snake, &schema).is_ok());
+            assert!(validate_db_column_names(pg_original_ch_snake, &schema).is_ok());
             assert!(
-                validate_db_column_names(&storage(ColumnNameFormat::SnakeCase), &schema).is_err()
+                validate_db_column_names(storage(ColumnNameFormat::SnakeCase), &schema).is_err()
             );
         }
 
@@ -3726,9 +3728,7 @@ type Transfer {
   tokenId: BigInt!
 }"#,
             );
-            assert!(
-                validate_db_column_names(&storage(ColumnNameFormat::Original), &schema).is_ok()
-            );
+            assert!(validate_db_column_names(storage(ColumnNameFormat::Original), &schema).is_ok());
         }
     }
 
@@ -3768,7 +3768,7 @@ type Foo @storage(postgres: true, clickhouse: true) {
                 BytesType::Hex,
             )
             .unwrap();
-            assert!(validate_clickhouse_nullable_arrays(&multi(false, false), &schema).is_ok());
+            assert!(validate_clickhouse_nullable_arrays(multi(false, false), &schema).is_ok());
         }
 
         // A nullable array is valid on Postgres, so an entity routed only to
@@ -3785,7 +3785,7 @@ type Foo @storage(postgres: true) {
                 BytesType::Hex,
             )
             .unwrap();
-            assert!(validate_clickhouse_nullable_arrays(&multi(false, true), &schema).is_ok());
+            assert!(validate_clickhouse_nullable_arrays(multi(false, true), &schema).is_ok());
         }
 
         // Without a storage directive the entity follows the backend `default`:
@@ -3803,8 +3803,8 @@ type Foo {
                 BytesType::Hex,
             )
             .unwrap();
-            assert!(validate_clickhouse_nullable_arrays(&multi(false, true), &schema).is_err());
-            assert!(validate_clickhouse_nullable_arrays(&multi(true, false), &schema).is_ok());
+            assert!(validate_clickhouse_nullable_arrays(multi(false, true), &schema).is_err());
+            assert!(validate_clickhouse_nullable_arrays(multi(true, false), &schema).is_ok());
         }
 
         #[test]
@@ -3823,7 +3823,7 @@ type Foo {
                 postgres: backend(true),
                 clickhouse: None,
             };
-            assert!(validate_clickhouse_nullable_arrays(&storage, &schema).is_ok());
+            assert!(validate_clickhouse_nullable_arrays(storage, &schema).is_ok());
         }
     }
 
@@ -4011,10 +4011,11 @@ type Foo {
 
         /// The same slots as a block sequence under `accounts:`.
         fn block_list(slots: &[&str]) -> String {
-            slots
-                .iter()
-                .map(|slot| format!("\n                - {slot}"))
-                .collect()
+            slots.iter().fold(String::new(), |mut out, slot| {
+                out.push_str("\n                - ");
+                out.push_str(slot);
+                out
+            })
         }
 
         /// `?name` marks a slot optional and `_` holds a position without a

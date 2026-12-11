@@ -5,7 +5,7 @@
 //! over them. A read only sees rows at or below its chain's frontier, and a
 //! resume trims away whatever a batch Postgres never committed left above it.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "real time outside the source layer: retries against the ClickHouse server"
 )]

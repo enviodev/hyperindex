@@ -12,10 +12,18 @@ use anyhow::{anyhow, Result};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's `skip_serializing_if` passes a reference"
+)]
 fn is_true(v: &bool) -> bool {
     *v
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's `skip_serializing_if` passes a reference"
+)]
 fn is_false(v: &bool) -> bool {
     !v
 }
@@ -23,6 +31,10 @@ fn is_false(v: &bool) -> bool {
 // Int32 is what every config predating the field implies, so omitting it keeps
 // the JSON (and therefore the persisted envio_info fingerprint) byte-identical
 // for small-id projects.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's `skip_serializing_if` passes a reference"
+)]
 fn is_default_chain_id_mode(v: &ChainIdMode) -> bool {
     matches!(v, ChainIdMode::Int32)
 }
@@ -82,7 +94,7 @@ struct StorageConfig {
 fn non_default_format(backend: system_config::StorageBackend) -> Option<ColumnNameFormat> {
     match backend.column_name_format {
         ColumnNameFormat::Original => None,
-        format => Some(format),
+        format @ ColumnNameFormat::SnakeCase => Some(format),
     }
 }
 

@@ -119,7 +119,7 @@ impl Schema {
 
     pub(crate) fn parse_from_file(
         project_paths: &ParsedProjectPaths,
-        maybe_custom_path: &Option<String>,
+        maybe_custom_path: Option<&str>,
         default_scope: DefaultChainScope,
         bytes_type: BytesType,
     ) -> anyhow::Result<Self> {
@@ -243,6 +243,10 @@ impl Schema {
     // and silently shadow each other at runtime.
     fn check_capitalized_entity_name_collisions(self) -> anyhow::Result<Self> {
         let mut by_capitalized: HashMap<String, Vec<String>> = HashMap::new();
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "only groups names; the names and the collisions are sorted below"
+        )]
         for name in self.entities.keys() {
             by_capitalized
                 .entry(name.capitalize())
@@ -313,7 +317,7 @@ impl Schema {
     }
 
     fn check_related_type_defs_exist(self) -> anyhow::Result<Self> {
-        for entity in self.entities.values() {
+        for entity in self.entities_by_name() {
             for rel in entity.get_relationships() {
                 match &rel {
                     Relationship::TypeDef { name } => {
@@ -383,7 +387,7 @@ impl Schema {
     /// This function will return an error if there is a defined related type where the type does
     /// not exist on the schema.
     fn validate_entity_field_types(self) -> anyhow::Result<Self> {
-        for e in self.entities.values() {
+        for e in self.entities_by_name() {
             e.validate_field_types(&self)?;
             e.validate_index_conditions(&self)?;
         }
@@ -401,7 +405,7 @@ fn at(source: &str, position: Pos) -> String {
 /// How errors name the schema when the file itself isn't resolved against a
 /// project on disk: the `schema:` path config.yaml set, normalized so
 /// `./db/schema.graphql` reads the way the project would write it.
-pub(crate) fn schema_source_label(configured_path: &Option<String>) -> String {
+pub(crate) fn schema_source_label(configured_path: Option<&str>) -> String {
     match configured_path {
         Some(path) => path_utils::normalize_path(PathBuf::from(path))
             .display()
@@ -1353,7 +1357,7 @@ impl Entity {
         let (postgres, clickhouse) = parse_storage_directive(obj, &resolver, source)?;
 
         Ok(Self {
-            name: name.to_string(),
+            name: name.clone(),
             fields,
             multi_field_indexes,
             description: obj.description.clone(),
@@ -1581,7 +1585,7 @@ impl Entity {
                     name: entity_name.clone(),
                     derived_from_field: derived_from_field.clone(),
                 }),
-                _ => None,
+                FieldType::RegularField { .. } => None,
             })
             .collect();
         let object_relationship_fields: Vec<Relationship> = self
@@ -2177,11 +2181,11 @@ impl Field {
             .filter(|&directive| directive.name == "derivedFrom")
             .collect::<Vec<&Directive<'_, String>>>();
 
-        let indexed_directives = field
+        let indexed_count = field
             .directives
             .iter()
             .filter(|&directive| directive.name == "index")
-            .collect::<Vec<&Directive<'_, String>>>();
+            .count();
 
         let config_directives = field
             .directives
@@ -2191,7 +2195,6 @@ impl Field {
 
         // Validate directive usage
         let derived_from_count = derived_from_directives.len();
-        let indexed_count = indexed_directives.len();
         let config_count = config_directives.len();
 
         if derived_from_count > 1 || indexed_count > 1 || config_count > 1 {
@@ -2347,7 +2350,7 @@ impl Field {
 
     fn get_relationship(&self) -> Option<Relationship> {
         match self.field_type.get_underlying_scalar() {
-            GqlScalar::Custom(name) => Some(Relationship::TypeDef { name: name.clone() }),
+            GqlScalar::Custom(name) => Some(Relationship::TypeDef { name }),
             _ => None,
         }
     }
@@ -2421,7 +2424,7 @@ pub(crate) enum IndexFieldDirection {
 impl IndexFieldDirection {
     /// The spelling the stored config uses, as
     /// opposed to `Display`, which renders the lowercase SQL keyword.
-    pub(crate) fn as_pascal_str(&self) -> &'static str {
+    pub(crate) fn as_pascal_str(self) -> &'static str {
         match self {
             Self::Asc => "Asc",
             Self::Desc => "Desc",
@@ -3405,8 +3408,7 @@ type Blob {
     #[test]
     fn gql_enum_type_to_pgprimitive() {
         let name = String::from("TestEnum");
-        let test_enum =
-            GraphQLEnum::new(name.clone(), vec!["TEST_VALUE".to_string()], None).unwrap();
+        let test_enum = GraphQLEnum::new(name, vec!["TEST_VALUE".to_string()], None).unwrap();
         let field_type =
             get_field_type_helper_with_additional("TestEnum!", vec![test_enum.clone()]);
         let schema = Schema::new(vec![], vec![test_enum], BytesType::Hex).unwrap();
@@ -3878,7 +3880,9 @@ type post { id: ID! }
                         _ => panic!("Field '{}' has unexpected field type", field.name),
                     }
                 }
-                _ => panic!("Field '{}' is not a regular field", field.name),
+                FieldType::DerivedFromField { .. } => {
+                    panic!("Field '{}' is not a regular field", field.name)
+                }
             }
         }
 

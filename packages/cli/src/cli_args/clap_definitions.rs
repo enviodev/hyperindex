@@ -116,7 +116,7 @@ pub(crate) enum SkillsSubcommand {
 }
 
 #[derive(Debug, Subcommand)]
-#[allow(
+#[expect(
     clippy::enum_variant_names,
     reason = "each variant name is the subcommand a developer types"
 )]

@@ -1,4 +1,4 @@
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "real time outside the source layer: request timeouts against the ClickHouse server"
 )]

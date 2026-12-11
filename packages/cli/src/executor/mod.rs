@@ -130,7 +130,7 @@ async fn execute_command(
         }
 
         CommandType::Codegen => {
-            codegen::run_codegen(&parsed_project_paths).await?;
+            codegen::run_codegen(&parsed_project_paths)?;
             Ok(None)
         }
 
@@ -176,9 +176,7 @@ async fn execute_command(
             // codegen output (e.g. after an `envio` package upgrade).
             // Mirrors `envio dev`; the JS side handles DB compat via
             // `envio_info`.
-            commands::codegen::run_codegen(&config)
-                .await
-                .context("Failed running codegen")?;
+            commands::codegen::run_codegen(&config).context("Failed running codegen")?;
 
             // `envio start` doesn't manage Docker; users are expected to
             // have their own services and env vars set up (e.g. via .env).

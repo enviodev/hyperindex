@@ -359,7 +359,7 @@ mod tests {
                 boxed.clone().prop_map(Shape::Option),
                 prop::collection::vec(inner.clone(), 2..4).prop_map(Shape::Tuple),
                 prop::collection::vec(inner.clone(), 0..4).prop_map(Shape::Struct),
-                prop::collection::vec(inner.clone(), 1..4).prop_map(Shape::Enum),
+                prop::collection::vec(inner, 1..4).prop_map(Shape::Enum),
                 boxed.clone().prop_map(Shape::Wrapper),
                 (boxed.clone(), boxed).prop_map(|(t, e)| Shape::Result(t, e)),
             ]
@@ -653,7 +653,7 @@ mod tests {
     }
 
     fn hex(bytes: Vec<u8>) -> Sample {
-        let expected = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let expected = crate::hex::encode(&bytes);
         (bytes, JsValue::Str(format!("0x{expected}")))
     }
 
@@ -737,8 +737,8 @@ mod tests {
                 .boxed(),
             Shape::Struct(shapes) => fields(&shapes, |i| format!("f{i}"))
                 .prop_map(|samples| {
-                    let names: Vec<_> = samples.iter().map(|(n, _)| n.clone()).collect();
-                    let (bytes, values) = concat(samples.into_iter().map(|(_, s)| s).collect());
+                    let (names, samples): (Vec<_>, Vec<_>) = samples.into_iter().unzip();
+                    let (bytes, values) = concat(samples);
                     (bytes, obj(names.into_iter().zip(values).collect()))
                 })
                 .boxed(),

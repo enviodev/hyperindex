@@ -815,7 +815,8 @@ impl EvmRpcClient {
     fn rate_limit_backoff_millis(&self, retry_after_millis: Option<u64>) -> i64 {
         // ReScript reads this as a 32-bit int; the source manager caps the wait
         // far below that anyway.
-        let millis = retry_after_millis.unwrap_or(u64::from(self.sync_config.backoff_millis));
+        let millis =
+            retry_after_millis.unwrap_or_else(|| u64::from(self.sync_config.backoff_millis));
         i64::from(i32::try_from(millis).unwrap_or(i32::MAX))
     }
 

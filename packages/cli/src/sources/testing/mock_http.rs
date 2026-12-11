@@ -10,7 +10,7 @@ use tokio::net::TcpStream;
 pub(crate) struct Request {
     /// The request line and headers verbatim, for a test that asserts on what
     /// was sent rather than on what it meant.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "read only by tests"))]
     pub head: String,
     pub method: String,
     /// The request target, query string included.

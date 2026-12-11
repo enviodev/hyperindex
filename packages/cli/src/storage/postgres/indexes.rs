@@ -108,7 +108,7 @@ fn seconds_text(seconds: f64) -> String {
     format!("{}", (seconds * 100.0).round() / 100.0)
 }
 
-fn failure(error: &str, code: &Option<String>) -> Value {
+fn failure(error: &str, code: Option<&str>) -> Value {
     match code {
         Some(code) => json!({"err": error, "code": code}),
         None => json!({"err": error}),
@@ -230,7 +230,7 @@ impl IndexEvent {
                         .collect::<Vec<_>>()
                         .join(", "),
                 ),
-                failure(error, code),
+                failure(error, code.as_deref()),
             ),
             IndexEvent::Failed {
                 purpose: Purpose::Schema,
@@ -244,7 +244,7 @@ impl IndexEvent {
                     "Failed to restore the schema index \"{name}\". Queries relying on it run \
                      unindexed until the next restart."
                 ),
-                failure(error, code),
+                failure(error, code.as_deref()),
             ),
             IndexEvent::ResyncFailed { name, error, code } => (
                 Level::TRACE,
@@ -252,7 +252,7 @@ impl IndexEvent {
                     "Could not re-read the index \"{name}\" after a failed build. The next \
                      attempt reads it again."
                 ),
-                failure(error, code),
+                failure(error, code.as_deref()),
             ),
             IndexEvent::Committed { count, seconds } => (
                 Level::INFO,

@@ -1,5 +1,10 @@
-// Tests may sleep and time out on the real clock; the code they test may not.
-#![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::disallowed_methods,
+        reason = "tests may sleep and time out on the real clock; the code they test may not"
+    )
+)]
 
 mod address_store;
 #[cfg(test)]
@@ -12,8 +17,13 @@ mod ecosystems;
 mod entity_filter;
 mod env;
 mod fetching;
-// The addon registers its class; a test build sees it as dead.
-#[cfg_attr(test, allow(dead_code))]
+#[cfg_attr(
+    test,
+    expect(
+        dead_code,
+        reason = "the addon registers its class; a test build has no registration"
+    )
+)]
 mod indexer;
 mod js_thread;
 pub(crate) use cli_args::clap_definitions;
@@ -32,7 +42,13 @@ mod js_value;
 #[cfg(test)]
 mod layers;
 mod logger;
-#[cfg_attr(test, allow(dead_code))]
+#[cfg_attr(
+    test,
+    expect(
+        dead_code,
+        reason = "the addon registers these; a test build has no registration"
+    )
+)]
 mod napi;
 mod processing;
 mod project_paths;

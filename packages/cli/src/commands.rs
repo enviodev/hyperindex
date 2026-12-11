@@ -129,7 +129,7 @@ pub(crate) mod codegen {
     use crate::config_parsing::system_config::SystemConfig;
     use anyhow::{self, Context};
 
-    pub(crate) async fn run_codegen(config: &SystemConfig) -> anyhow::Result<()> {
+    pub(crate) fn run_codegen(config: &SystemConfig) -> anyhow::Result<()> {
         let template = crate::codegen::codegen_templates::ProjectTemplate::from_config(config)
             .context("Failed creating project template")?;
 

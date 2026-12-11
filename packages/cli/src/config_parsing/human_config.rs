@@ -2162,7 +2162,7 @@ address: ["0x2E645469f354BB4F5c8a05B3b30A929361cf77eC"]
         let a = "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984".to_string();
         let yaml = format!("address: {a}\n");
         let once = super::quote_known_addresses(yaml, [a.clone()]);
-        let twice = super::quote_known_addresses(once.clone(), [a.clone()]);
+        let twice = super::quote_known_addresses(once.clone(), [a]);
         assert_eq!(once, twice);
     }
 

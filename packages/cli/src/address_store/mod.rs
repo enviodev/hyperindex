@@ -362,7 +362,7 @@ impl StoreInner {
         None
     }
 
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         reason = "`with_ecosystem` holds at most u16::MAX contracts, and every caller checks the \
                   block with `check_registration_block` first"
