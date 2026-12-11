@@ -1,9 +1,9 @@
 use anyhow::anyhow;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
-pub(crate) fn try_insert<K, V>(map: &mut HashMap<K, V>, key: K, val: V) -> anyhow::Result<()>
+pub(crate) fn try_insert<K, V>(map: &mut BTreeMap<K, V>, key: K, val: V) -> anyhow::Result<()>
 where
-    K: std::cmp::Eq + std::hash::Hash + std::fmt::Display,
+    K: Ord + std::fmt::Display,
 {
     match map.get(&key) {
         //If value exists, error without updating
@@ -16,11 +16,11 @@ where
     }
 }
 
-pub(crate) fn from_vec_no_duplicates<K, V>(v: Vec<(K, V)>) -> anyhow::Result<HashMap<K, V>>
+pub(crate) fn from_vec_no_duplicates<K, V>(v: Vec<(K, V)>) -> anyhow::Result<BTreeMap<K, V>>
 where
-    K: std::cmp::Eq + std::hash::Hash + std::fmt::Display,
+    K: Ord + std::fmt::Display,
 {
-    let mut map = HashMap::new();
+    let mut map = BTreeMap::new();
 
     for (key, val) in v {
         try_insert(&mut map, key, val)?
