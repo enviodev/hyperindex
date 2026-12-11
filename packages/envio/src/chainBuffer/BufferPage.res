@@ -92,9 +92,6 @@ let fromItems = (items: array<Internal.item>, ~blocks, ~ecosystem: Ecosystem.nam
 // Moves another page's rows into this one.
 @send external append: (t, t) => unit = "append"
 
-// The lowest block whose received hash differs from the stored one.
-type hashMismatch = {blockNumber: int, storedHash: string, receivedHash: string}
-
 type svmTxInput = {
   slot: int,
   transactionIndex: int,

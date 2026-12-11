@@ -1,6 +1,7 @@
+/// <reference path="./src/bigdecimal/BigNumberModule.d.ts" />
 import * as Sury from "rescript-schema";
-import type { default as BigDecimalT } from "bignumber.js";
-export { default as BigDecimal } from "bignumber.js";
+import type { BigDecimal as BigDecimalT } from "./src/bigdecimal/BigDecimal.js";
+export { BigDecimal } from "./src/bigdecimal/BigDecimal.js";
 
 // Runtime value stubs used by the `S.*` namespace declarations further down
 // so the exported `S.bigDecimal` / `S.bigint` consts pick up typed schemas.
@@ -97,7 +98,8 @@ export type RateLimit =
   | false
   | { readonly calls: number; readonly per: RateLimitDuration };
 
-/** Options accepted by {@link createEffect}. */
+/** @deprecated The options of an effect without `mode`. Use
+ * {@link ReadWithSpeculativeInputOptions}. */
 export type EffectOptions<Input, Output> = {
   /** The name of the effect. Used for logging and debugging. */
   readonly name: string;
@@ -200,6 +202,109 @@ type Flatten<T> = T extends object
   ? { [K in keyof T as T[K] extends never ? never : K]: T[K] }
   : T;
 
+type DurationUnits = {
+  milliseconds: number;
+  seconds: number;
+  minutes: number;
+  hours: number;
+  days: number;
+};
+/** A length of time, at most 1 day, with Temporal's unit names. State at least
+ * one unit, each a whole number; several units add up: `{ minutes: 1,
+ * seconds: 30 }` is 90 seconds. A `Temporal.Duration` works too. */
+export type Duration = {
+  [Unit in keyof DurationUnits]: { readonly [K in Unit]: number } & {
+    readonly [K in Exclude<keyof DurationUnits, Unit>]?: number;
+  };
+}[keyof DurationUnits];
+
+/** How long to wait between attempts. After the n-th failed attempt the wait
+ * is `min(initial × factor^(n−1), max)`. */
+export type RetryBackoff = {
+  /** The wait after the first failed attempt. */
+  readonly initial: Duration;
+  /** What each wait is multiplied by. At least 1: use 1 for a fixed wait, 2 to
+   * double it after every failure. */
+  readonly factor: number;
+  /** The longest wait. */
+  readonly max: Duration;
+};
+
+type EffectOptionsBase<Input> = {
+  /** The name of the effect. Used for logging and debugging. */
+  readonly name: string;
+  /** The input schema of the effect. */
+  readonly input: Input;
+  /** Rate limit for the effect. Set to `false` to disable or provide
+   * `{calls, per: "second" | "minute"}` to enable. Every attempt, a retry
+   * included, counts against the limit. */
+  readonly rateLimit: RateLimit;
+  /** Whether the effect's cache and rate limit are shared across all chains.
+   * `false` gives each chain its own cache and rate limit and makes
+   * `context.chain.id` available: use it unless the result cannot depend on
+   * the chain. Changing this changes the effect's cache identity. */
+  readonly crossChain: boolean;
+  /** Limits one attempt of the effect's function, from the moment it starts.
+   * An attempt that takes longer fails, and its later result is ignored. The
+   * function itself is not stopped. */
+  readonly timeout: Duration;
+};
+
+/** Options of an effect that reads data for the handler that calls it:
+ * `mode: "readWithSpeculativeInput"`. To load a whole batch at once, Envio
+ * first runs the handlers ahead of time and calls the effect with the input
+ * they ask for, which may differ from the final one. The handler then gets the
+ * returned value, or calls the effect again if that early call failed. */
+export type ReadWithSpeculativeInputOptions<Input, Output> = EffectOptionsBase<Input> & {
+  readonly mode: "readWithSpeculativeInput";
+  /** The output schema of the effect. */
+  readonly output: Output;
+  /** Whether a returned value is stored and reused for the same input. Off
+   * when omitted. */
+  readonly cache?: boolean;
+  /** How a failed attempt is retried while the handler waits for it. */
+  readonly retry: {
+    readonly backoff: RetryBackoff;
+    /**
+     * A read is never given up: it is retried until its function returns, and
+     * indexing waits for it. An error the function keeps throwing therefore blocks
+     * indexing.
+     *
+     * Throw for a failure that may pass (network error, rate limit). For one that
+     * will not pass for this input, catch it and return it through `output`:
+     * `null` with `S.nullable(...)`, or a tagged union such as
+     * `{ status: "ok", ... } | { status: "failed", reason }`. Set
+     * `context.cache = false` first, unless the failure should be stored.
+     */
+    readonly giveUpAfter: "neverSoUnhandledErrorsBlockIndexing";
+  };
+};
+
+/** Options of an effect defined without `mode`. */
+export type DeprecatedReadWithSpeculativeInputOptions<Input, Output> = {
+  /** The name of the effect. Used for logging and debugging. */
+  readonly name: string;
+  /** The input schema of the effect. */
+  readonly input: Input;
+  /** The output schema of the effect. */
+  readonly output: Output;
+  /** Rate limit for the effect. Set to false to disable or provide {calls: number, per: "second" | "minute"} to enable. */
+  readonly rateLimit: RateLimit;
+  /** Whether the effect should be cached. */
+  readonly cache?: boolean;
+  /** Whether the effect's cache is shared across all chains. Defaults to
+   * `true`, or to `false` when config.yaml sets
+   * `disable_default_cross_chain: true`. Set to `false` to isolate the cache
+   * and rate limiting per chain and enable `context.chain.id` inside the
+   * handler. */
+  readonly crossChain?: boolean;
+  // Refused here so an options object that isn't a literal, and so escapes
+  // the excess-property check, can't fall through to this deprecated form.
+  readonly mode?: undefined;
+  readonly timeout?: undefined;
+  readonly retry?: undefined;
+};
+
 // All the type gymnastics with generics to be able to
 // define schema without an additional `S.schema` call in TS:
 // createEffect({
@@ -208,18 +313,6 @@ type Flatten<T> = T extends object
 // Instead of:
 // createEffect({
 //   input: S.schema(undefined),
-// })
-// Or for objects:
-// createEffect({
-//   input: {
-//     foo: S.string,
-//   },
-// })
-// Instead of:
-// createEffect({
-//   input: S.schema({
-//     foo: S.string,
-//   }),
 // })
 // The behaviour is inspired by Sury code:
 // https://github.com/DZakh/sury/blob/551f8ee32c1af95320936d00c086e5fb337f59fa/packages/sury/src/S.d.ts#L344C1-L355C50
@@ -232,24 +325,42 @@ export function createEffect<
   // matches the output schema type
   R extends O = O
 >(
-  options: {
-    /** The name of the effect. Used for logging and debugging. */
-    readonly name: string;
-    /** The input schema of the effect. */
-    readonly input: IS;
-    /** The output schema of the effect. */
-    readonly output: OS;
-    /** Rate limit for the effect. Set to false to disable or provide {calls: number, per: "second" | "minute"} to enable. */
-    readonly rateLimit: RateLimit;
-    /** Whether the effect should be cached. */
-    readonly cache?: boolean;
-    /** Whether the effect's cache is shared across all chains. Defaults to
-     * `true`, or to `false` when config.yaml sets
-     * `disable_default_cross_chain: true`. Set to `false` to isolate the cache
-     * and rate limiting per chain and enable `context.chain.id` inside the
-     * handler. */
-    readonly crossChain?: boolean;
-  },
+  options: ReadWithSpeculativeInputOptions<IS, OS>,
+  handler: (args: EffectArgs<I>) => Promise<R>
+): Effect<I, O>;
+/**
+ * @deprecated Use `mode: "readWithSpeculativeInput"`. To migrate an effect:
+ *
+ * 1. Add `mode`, `crossChain`, `timeout` and `retry`:
+ *
+ *      mode: "readWithSpeculativeInput",
+ *      crossChain: false,
+ *      timeout: { seconds: 10 },
+ *      retry: {
+ *        backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
+ *        giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+ *      },
+ *
+ * 2. A throw is now retried without end, and indexing waits for it. Keep
+ *    throwing for a failure that may pass (network error, rate limit). For one
+ *    that will not pass for this input, catch it in the effect's function and
+ *    return it through `output`: `null` with `S.nullable(...)`, or a tagged
+ *    union such as `{ status: "ok", ... } | { status: "failed", reason }`. Set
+ *    `context.cache = false` first, unless the failure should be stored.
+ *
+ * 3. Remove `try/catch` around `context.effect(...)` in handlers and branch on
+ *    the returned value. The call no longer throws there.
+ */
+export function createEffect<
+  IS,
+  OS,
+  I = UnknownToOutput<IS>,
+  O = UnknownToOutput<OS>,
+  // A hack to enforce that the inferred return type
+  // matches the output schema type
+  R extends O = O
+>(
+  options: DeprecatedReadWithSpeculativeInputOptions<IS, OS>,
   handler: (args: EffectArgs<I>) => Promise<R>
 ): Effect<I, O>;
 
@@ -452,8 +563,6 @@ type FuelChainConfig<Id extends number = number> = {
   readonly startBlock: number;
   /** The block number indexing stops at (if configured). */
   readonly endBlock?: number;
-  /** Number of blocks to keep for reorg handling (default: 200). */
-  readonly maxReorgDepth?: number;
   /** Number of blocks behind the chain head to lag (default: 0). */
   readonly blockLag?: number;
   /** Once caught up, wait for this many new blocks before fetching them. Delays new events (default: 0). */
@@ -632,6 +741,52 @@ type EntityOperations<Entity> = {
   readonly getOrCreate: (entity: Entity) => Promise<Entity>;
   readonly set: (entity: Entity) => void;
   readonly deleteUnsafe: (id: EntityId<Entity>) => void;
+};
+
+/** Where a chain had indexed to before the rollback. */
+export type RollbackProgressBlockBefore = {
+  readonly number: number;
+};
+
+/** Where the rollback left the chain: the last block it kept. Indexing goes on from the block after it. */
+export type RollbackProgressBlockAfter = {
+  readonly number: number;
+};
+
+/** Context for `indexer.onRollback` handlers. Entities are read-only and already rolled back. */
+export type OnRollbackContext<Config extends IndexerConfigTypes = GlobalConfig> = Prettify<
+  {
+    /** Access the logger instance. */
+    readonly log: Logger;
+    /** Call an Effect with the given input. */
+    readonly effect: EffectCaller;
+    /** True when running in preload mode (parallel pre-run for cache population). */
+    readonly isPreload: boolean;
+    /** The chain the rollback moved. */
+    readonly chain: {
+      readonly id: EvmChainIds<Config> | FuelChainIds<Config> | SvmChainIds<Config>;
+    };
+  } & {
+    readonly [K in keyof ConfigEntities<Config>]: Pick<
+      EntityOperations<ConfigEntities<Config>[K]>,
+      "get" | "getOrThrow" | "getWhere"
+    >;
+  }
+>;
+
+/** What `indexer.onRollback` receives for one chain the rollback moved. */
+export type OnRollbackArgs<Config extends IndexerConfigTypes = GlobalConfig> = {
+  readonly rollback: {
+    readonly progressBlockBefore: RollbackProgressBlockBefore;
+    readonly progressBlockAfter: RollbackProgressBlockAfter;
+    /** The ids of the entities the rollback changed: restored to an earlier version, or removed.
+     * Every entity is present, with an empty list when the rollback left it alone. Cross-chain
+     * entities are included for every chain the rollback moved. */
+    readonly changedEntityIds: {
+      readonly [K in keyof ConfigEntities<Config>]: readonly EntityId<ConfigEntities<Config>[K]>[];
+    };
+  };
+  readonly context: OnRollbackContext<Config>;
 };
 
 /** Contract registration handle. */
@@ -2082,6 +2237,17 @@ export type IndexerFromConfig<Config extends IndexerConfigTypes = GlobalConfig> 
     /** The indexer description from config.yaml. */
     readonly description: string | undefined;
     /**
+     * Register a handler that runs once for every chain a rollback moves back, for example on a
+     * reorg with `rollback_on_reorg: true`. It runs at the start of the next batch, before that
+     * batch's onEvent handlers, and reads entities as the rollback left them. It can't change
+     * entities. A throw stops the indexer like an onEvent handler error.
+     *
+     * Like onEvent, it first runs with `context.isPreload` true: guard side effects with it.
+     * If the indexer stops before the rollback is saved, the rollback and this handler can run again
+     * after a restart. `createTestIndexer` never rolls back, so it never runs this handler.
+     */
+    readonly onRollback: (handler: (args: OnRollbackArgs<Config>) => Promise<void>) => void;
+    /**
      * Internal, unstable API that will be removed without notice. Registers a
      * callback fired once per chain affected by a reorg rollback, after the
      * rollback is durably written to the database. A throwing callback crashes
@@ -2281,6 +2447,14 @@ type AddressRegistration = {
   readonly contract: string;
 };
 
+/** One `context.effect(...)` call of a handler. */
+type EffectCall = {
+  /** The value the handler passed. */
+  readonly input: unknown;
+  /** The value the handler received. Absent when the call failed or had not resolved. */
+  readonly output?: unknown;
+};
+
 /** Extract entities from config. */
 type ConfigEntities<Config extends IndexerConfigTypes = GlobalConfig> =
   Config["entities"] extends Record<string, object> ? Config["entities"] : {};
@@ -2329,6 +2503,21 @@ type EntityChange<Config extends IndexerConfigTypes = GlobalConfig> = {
   /** Dynamic contract address registrations for this block. */
   readonly addresses?: {
     readonly sets?: readonly AddressRegistration[];
+  };
+  /**
+   * The `context.effect(...)` calls handlers made in this block, by effect
+   * name, in call order. Absent when the block made no call.
+   *
+   * - Calls made from inside another effect's function and the preload pass
+   *   are not listed.
+   * - The same input called twice is two entries, though the function ran once.
+   * - `input` is the value the handler passed, `output` the value it received,
+   *   the same objects: a handler that mutates one changes the entry.
+   *   No `output` on a call that failed, or that the handler did not await and
+   *   that had not resolved.
+   */
+  readonly effectCalls?: {
+    readonly [effectName: string]: readonly EffectCall[];
   };
 } & {
   readonly [K in keyof ConfigEntities<Config>]?: EntityChangeValue<

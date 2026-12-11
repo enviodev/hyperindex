@@ -14,7 +14,7 @@ let runsOn = (
 
 type blockHandlerInput = {
   index: int,
-  startBlock: int,
+  startBlock: option<int>,
   endBlock: option<int>,
   interval: int,
   blockFieldMask: option<float>,
@@ -24,9 +24,7 @@ type blockHandlerInput = {
 let toBlockHandlerInputs = (onBlockRegistrations: array<Internal.onBlockRegistration>) =>
   onBlockRegistrations->Array.map(({index, startBlock, endBlock, interval, blockFieldMask}) => {
     index,
-    // Resolved to the chain's start block by `HostState.makeChainFromDbState`
-    // when absent.
-    startBlock: startBlock->Option.getOr(0),
+    startBlock,
     endBlock,
     interval,
     blockFieldMask,

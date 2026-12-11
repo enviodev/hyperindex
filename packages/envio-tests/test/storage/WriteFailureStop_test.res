@@ -43,6 +43,7 @@ describe("A refused batch write", () => {
       writeBatch: (
         ~batch as _,
         ~rollback as _,
+        ~checkpoints as _,
         ~config as _,
         ~updatedEffectsCache as _,
         ~updatedEntities as _,

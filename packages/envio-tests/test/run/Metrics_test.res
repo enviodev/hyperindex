@@ -90,6 +90,8 @@ envio_info{version="${Utils.EnvioPackage.value.version}"} 1
           invalidationsCount: 0.,
           cacheCount: None,
           cacheCountAtStart: 0,
+          retryCount: 0.,
+          timeoutCount: 0.,
         },
       ],
     }
@@ -292,6 +294,8 @@ envio_info{version="${Utils.EnvioPackage.value.version}"} 1
           invalidationsCount: 3.,
           cacheCount: Some(128),
           cacheCountAtStart: 0,
+          retryCount: 4.,
+          timeoutCount: 1.,
         },
       ],
       storageLoads: [
@@ -596,13 +600,21 @@ envio_effect_call_seconds{effect="getMetadata",scope="crossChain"} 8.4
 # TYPE envio_effect_call_seconds_total counter
 envio_effect_call_seconds_total{effect="getMetadata",scope="crossChain"} 20.9
 
-# HELP envio_effect_call_total Cumulative number of resolved Effect function calls during the indexing process.
+# HELP envio_effect_call_total Cumulative number of runs of the Effect function that finished, retries included.
 # TYPE envio_effect_call_total counter
 envio_effect_call_total{effect="getMetadata",scope="crossChain"} 300
 
 # HELP envio_effect_active_calls The number of Effect function calls that are currently running.
 # TYPE envio_effect_active_calls gauge
 envio_effect_active_calls{effect="getMetadata",scope="crossChain"} 1
+
+# HELP envio_effect_retry_total Failed attempts of the Effect function scheduled for retry.
+# TYPE envio_effect_retry_total counter
+envio_effect_retry_total{effect="getMetadata",scope="crossChain"} 4
+
+# HELP envio_effect_timeout_total Attempts of the Effect function ended by its timeout.
+# TYPE envio_effect_timeout_total counter
+envio_effect_timeout_total{effect="getMetadata",scope="crossChain"} 1
 
 # HELP envio_effect_cache The number of items in the effect cache.
 # TYPE envio_effect_cache gauge
@@ -687,6 +699,8 @@ describe("Metrics.merge", () => {
     invalidationsCount: 1.,
     cacheCount,
     cacheCountAtStart,
+    retryCount: 3.,
+    timeoutCount: 1.,
   }
 
   // https://github.com/enviodev/hyperindex/issues/1862
@@ -814,6 +828,8 @@ describe("Metrics.merge", () => {
           queueCount: 4,
           queueWaitSeconds: 0.5,
           invalidationsCount: 2.,
+          retryCount: 6.,
+          timeoutCount: 2.,
         },
       ],
       storageWrites: [{storage: "Postgres", seconds: 3., count: 7}],

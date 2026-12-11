@@ -48,9 +48,10 @@ let toTransactionRegistrationInputs = (
     blockFieldMask,
   })
 
-type config = {
+// What a chain's handlers match and decode. `indexer.start` builds the
+// chain's buffer from it.
+type handlers = {
   registrations: registrations,
-  shouldChecksum: bool,
   contractRegisterIndexes: array<int>,
   blockHandlers: array<BlockItem.blockHandlerInput>,
   // By event registration index.
@@ -59,21 +60,40 @@ type config = {
   transactionRegistrations: array<onTransactionRegistrationInput>,
 }
 
-@send external make: (Core.chainBufferCtor, config, AddressStore.t) => t = "make"
-
-type mergedPage = {
-  // The block whose received hash differs from the stored one. Unless the
-  // merge only reports, nothing was merged.
-  mismatch: option<Page.hashMismatch>,
-  rowsKept: int,
-  registeringBlockNumbers: array<int>,
+let handlersOf = (
+  ~ecosystem: Ecosystem.name,
+  ~onEventRegistrations: array<Internal.onEventRegistration>,
+  ~onBlockRegistrations: array<Internal.onBlockRegistration>,
+  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>=[],
+): handlers => {
+  registrations: switch ecosystem {
+  | Evm =>
+    Evm({
+      registrations: onEventRegistrations
+      ->(Utils.magic: array<Internal.onEventRegistration> => array<Internal.evmOnEventRegistration>)
+      ->ChainRegistrations.Evm.fromOnEventRegistrations,
+    })
+  | Svm =>
+    Svm({
+      programs: onEventRegistrations
+      ->(Utils.magic: array<Internal.onEventRegistration> => array<Internal.svmOnEventRegistration>)
+      ->ChainRegistrations.Svm.fromOnEventRegistrations,
+    })
+  | Fuel =>
+    Fuel({
+      registrations: onEventRegistrations->ChainRegistrations.Fuel.fromOnEventRegistrations,
+    })
+  },
+  contractRegisterIndexes: onEventRegistrations->contractRegisterIndexesOf,
+  blockHandlers: onBlockRegistrations->BlockItem.toBlockHandlerInputs,
+  transactionMasks: onEventRegistrations->Array.map(registration =>
+    registration.fieldSelection.transactionMask
+  ),
+  eventBlockMasks: onEventRegistrations->Array.map(registration =>
+    registration.fieldSelection.blockMask
+  ),
+  transactionRegistrations: onTransactionRegistrations->toTransactionRegistrationInputs,
 }
-
-// Compares the page's hashes at or above `reorgThreshold` with the stored
-// ones and merges the page unless one differs; with `reportOnly` it merges
-// either way. The page is left empty.
-@send
-external mergePage: (t, Page.t, ~reorgThreshold: int, ~reportOnly: bool) => mergedPage = "mergePage"
 
 // The columns of one arena, as `Reading` builds its views from them.
 type arenaShape = {
@@ -128,51 +148,3 @@ let readHandle = (handle, f: array<ArrayBuffer.t> => 'a): 'a => {
   ctor->releaseRowsRaw(handle, buffers)
   result
 }
-
-// A chain's buffer, from the registrations it matches and decodes against
-// and the address store it reads.
-let makeForChain = (
-  ~ecosystem: Ecosystem.name,
-  ~onEventRegistrations: array<Internal.onEventRegistration>,
-  ~onBlockRegistrations: array<Internal.onBlockRegistration>,
-  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>=[],
-  ~shouldChecksum,
-  ~addressStore,
-) =>
-  Core.getAddon().chainBuffer->make(
-    {
-      registrations: switch ecosystem {
-      | Evm =>
-        Evm({
-          registrations: onEventRegistrations
-          ->(Utils.magic: array<Internal.onEventRegistration> => array<
-            Internal.evmOnEventRegistration,
-          >)
-          ->ChainRegistrations.Evm.fromOnEventRegistrations,
-        })
-      | Svm =>
-        Svm({
-          programs: onEventRegistrations
-          ->(Utils.magic: array<Internal.onEventRegistration> => array<
-            Internal.svmOnEventRegistration,
-          >)
-          ->ChainRegistrations.Svm.fromOnEventRegistrations,
-        })
-      | Fuel =>
-        Fuel({
-          registrations: onEventRegistrations->ChainRegistrations.Fuel.fromOnEventRegistrations,
-        })
-      },
-      shouldChecksum,
-      contractRegisterIndexes: onEventRegistrations->contractRegisterIndexesOf,
-      blockHandlers: onBlockRegistrations->BlockItem.toBlockHandlerInputs,
-      transactionMasks: onEventRegistrations->Array.map(registration =>
-        registration.fieldSelection.transactionMask
-      ),
-      eventBlockMasks: onEventRegistrations->Array.map(registration =>
-        registration.fieldSelection.blockMask
-      ),
-      transactionRegistrations: onTransactionRegistrations->toTransactionRegistrationInputs,
-    },
-    addressStore,
-  )

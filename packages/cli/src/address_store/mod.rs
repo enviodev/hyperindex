@@ -38,7 +38,7 @@ fn key_width(ecosystem: Ecosystem) -> Option<usize> {
 /// address for the ecosystem. Callers surface that as an `invalid` verdict
 /// rather than throwing: a malformed dynamic registration should be skipped
 /// with a warning, not take the indexer down.
-fn address_key(ecosystem: Ecosystem, address: &str) -> Option<Key> {
+pub(crate) fn address_key(ecosystem: Ecosystem, address: &str) -> Option<Key> {
     match key_width(ecosystem) {
         Some(width) => crate::hex::decode_fixed(address, width).map(|b| b.into_boxed_slice()),
         None => (!address.is_empty()).then(|| address.as_bytes().to_vec().into_boxed_slice()),
@@ -60,7 +60,11 @@ fn address_string(ecosystem: Ecosystem, key: &[u8]) -> String {
 /// chain's `lowercaseAddresses` setting — the spelling `chain.<Contract>.addresses`
 /// answers with, and the one every address the sources hand back is encoded in.
 /// The caller supplies the setting, because the store holds keys, not spellings.
-fn shown_address_string(ecosystem: Ecosystem, should_checksum: bool, key: &[u8]) -> String {
+pub(crate) fn shown_address_string(
+    ecosystem: Ecosystem,
+    should_checksum: bool,
+    key: &[u8],
+) -> String {
     match ecosystem {
         Ecosystem::Evm if should_checksum => {
             let bytes = <[u8; 20]>::try_from(key).expect("EVM key width");
@@ -176,36 +180,6 @@ pub(crate) fn render_addresses(
     Ok(key_slices(ecosystem, &bytes, &lengths)?
         .into_iter()
         .map(|key| shown_address_string(ecosystem, should_checksum, key))
-        .collect())
-}
-
-/// The addresses of one contract inside a packed column of seeded rows, as
-/// canonical strings — what `chain.<Contract>.addresses` answers before the
-/// indexer state exists and the resumed rows are all there is.
-#[cfg_attr(test, allow(dead_code))]
-#[napi]
-pub(crate) fn render_contract_addresses(
-    ecosystem: String,
-    should_checksum: bool,
-    bytes: Buffer,
-    lengths: Vec<u32>,
-    contract_ids: Vec<u32>,
-    contract_id: u32,
-) -> napi::Result<Vec<String>> {
-    let ecosystem = Ecosystem::parse(&ecosystem).map_err(crate::chain_buffer::to_napi)?;
-    let keys = key_slices(ecosystem, &bytes, &lengths)?;
-    if keys.len() != contract_ids.len() {
-        return Err(napi::Error::from_reason(format!(
-            "Packed addresses hold {} keys but {} contract ids.",
-            keys.len(),
-            contract_ids.len()
-        )));
-    }
-    Ok(keys
-        .into_iter()
-        .zip(contract_ids)
-        .filter(|&(_, id)| id == contract_id)
-        .map(|(key, _)| shown_address_string(ecosystem, should_checksum, key))
         .collect())
 }
 
@@ -463,14 +437,12 @@ pub(crate) struct RolledBackAddress {
 }
 
 pub(crate) struct DrainedAddress {
-    pub address: Buffer,
+    pub address: Vec<u8>,
     pub contract_id: u32,
     pub registration_block: i64,
-    pub checkpoint_idx: u32,
 }
 
-#[napi(object)]
-pub struct RejectedRow {
+pub(crate) struct RejectedRow {
     pub address: String,
     pub contract_name: String,
     pub effective_start_block: i64,
@@ -514,6 +486,10 @@ impl AddressStore {
         Self::with_ecosystem(Ecosystem::Fuel, contracts)
     }
 
+    pub(crate) fn ecosystem(&self) -> Ecosystem {
+        self.read().ecosystem
+    }
+
     /// The id the next added address will get. Captured before a batch, it
     /// becomes the `minId` that selects exactly that batch's additions.
     pub(crate) fn next_id(&self) -> i64 {
@@ -532,42 +508,11 @@ impl AddressStore {
         self.register_all(registrations, true)
     }
 
-    /// Registers rows the database already holds, columnar: one packed buffer of
-    /// address keys with their `lengths`, plus the parallel contract ids and
-    /// registration blocks. The only way in for a stored address — config ones
-    /// and the dynamic ones a resume restores — and nothing it adds is marked
-    /// pending, so nothing is ever written back. Only the (defensive)
-    /// rejections come back rendered.
-    #[napi]
-    pub fn seed_rows(
-        &self,
-        addresses: Buffer,
-        lengths: Vec<u32>,
-        contract_ids: Vec<u32>,
-        registration_blocks: Vec<i64>,
-    ) -> napi::Result<Vec<RejectedRow>> {
-        self.seed_columns(&addresses, &lengths, &contract_ids, &registration_blocks)
-    }
-
     /// Drains the registrations awaiting persistence whose registration block is
-    /// at or below `to_block_inclusive` — everything the batch being written
-    /// covers — pairing each with the checkpoint at its registration block.
-    /// What sits above that block stays pending for a later batch.
-    ///
-    /// A drained registration with no checkpoint at its block means it came from
-    /// an event this batch never processed, so the caller has no write to
-    /// attribute it to. That errors with the queue untouched, so the caller can
-    /// fail without the store having lied about what is still pending.
-    pub(crate) fn drain_for_write(
-        &self,
-        to_block_inclusive: i64,
-        checkpoint_block_numbers: Vec<i64>,
-    ) -> napi::Result<Vec<DrainedAddress>> {
+    /// at or below `to_block_inclusive`, everything the batch being written
+    /// covers. What sits above that block stays pending for a later batch.
+    pub(crate) fn drain_for_write(&self, to_block_inclusive: i64) -> Vec<DrainedAddress> {
         let mut store = self.inner.write().unwrap();
-        let mut checkpoint_by_block: HashMap<i64, u32> = HashMap::new();
-        for (idx, &block) in (0u32..).zip(&checkpoint_block_numbers) {
-            checkpoint_by_block.entry(block).or_insert(idx);
-        }
         let mut drained = Vec::new();
         let mut pending = Vec::new();
         for &id in store.unwritten.iter() {
@@ -576,23 +521,14 @@ impl AddressStore {
                 pending.push(id);
                 continue;
             }
-            let Some(&checkpoint_idx) = checkpoint_by_block.get(&entry.registration_block) else {
-                return Err(napi::Error::from_reason(format!(
-                    "Registered address {} at block {} has no checkpoint in the batch that writes \
-                     it.",
-                    address_string(store.ecosystem, entry.key),
-                    entry.registration_block
-                )));
-            };
             drained.push(DrainedAddress {
-                address: entry.key.to_vec().into(),
+                address: entry.key.to_vec(),
                 contract_id: entry.contract_idx,
                 registration_block: entry.registration_block,
-                checkpoint_idx,
             });
         }
         store.unwritten = pending;
-        Ok(drained)
+        drained
     }
 
     /// How many registrations await persistence.
@@ -761,7 +697,7 @@ impl AddressStore {
 }
 
 impl AddressStore {
-    fn with_ecosystem(
+    pub(crate) fn with_ecosystem(
         ecosystem: Ecosystem,
         contracts: Vec<AddressStoreContract>,
     ) -> napi::Result<Self> {
@@ -808,7 +744,12 @@ impl AddressStore {
         self.inner.read().unwrap()
     }
 
-    /// `seed_rows` over borrowed columns, for a caller already in Rust.
+    /// Registers rows the database already holds, columnar: one packed buffer of
+    /// address keys with their `lengths`, plus the parallel contract ids and
+    /// registration blocks. The only way in for a stored address — config ones
+    /// and the dynamic ones a resume restores — and nothing it adds is marked
+    /// pending, so nothing is ever written back. Only the (defensive)
+    /// rejections come back rendered.
     pub(crate) fn seed_columns(
         &self,
         addresses: &[u8],
@@ -1254,7 +1195,6 @@ mod tests {
     use super::*;
 
     const CHILD: &str = "0x00000000000000000000000000000000000000c1";
-    const BLOCKS: [i64; 3] = [30, 10, 20];
     const ORDERS: [[i64; 3]; 6] = [
         [30, 10, 20],
         [30, 20, 10],
@@ -1306,10 +1246,9 @@ mod tests {
             .collect()
     }
 
-    fn drained_blocks(store: &AddressStore, checkpoint_block_numbers: &[i64]) -> Vec<i64> {
+    fn drained_blocks(store: &AddressStore) -> Vec<i64> {
         store
-            .drain_for_write(1000, checkpoint_block_numbers.to_vec())
-            .unwrap()
+            .drain_for_write(1000)
             .into_iter()
             .map(|drained| drained.registration_block)
             .collect()
@@ -1331,7 +1270,7 @@ mod tests {
             store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 10),
             store.contract_count("Child".to_string()),
             groups(&child_set(store, id_cursor)),
-            drained_blocks(store, &BLOCKS),
+            drained_blocks(store),
         )
     }
 
@@ -1421,7 +1360,7 @@ mod tests {
                 verdicts,
                 store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 199),
                 store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 200),
-                drained_blocks(&store, &[110, 150]),
+                drained_blocks(&store),
             ),
             (vec![ADDED, ADDED], false, true, vec![110],),
         );

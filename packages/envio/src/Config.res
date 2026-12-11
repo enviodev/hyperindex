@@ -39,7 +39,7 @@ let hyperSync = (url, ~env: IndexerEnv.t) => {
   logFilter: env.hyperSync.logFilter,
 }
 
-// Sources are instantiated lazily in `Runtime.makeSources` from this config.
+// `indexer.start` makes a chain's sources from this config.
 type evmRpcConfig = {
   url: string,
   sourceFor: Source.sourceFor,
@@ -95,9 +95,6 @@ type chain = {
   // reads.
   startBlock: startBlock,
   endBlock?: int,
-  maxReorgDepth: int,
-  blockLag: int,
-  blockThrottle: int,
   contracts: array<contract>,
   sourceConfig: sourceConfig,
 }
@@ -161,9 +158,6 @@ type t = {
   reorgThresholdReadyTolerance: int,
   lowercaseAddresses: bool,
   isDev: bool,
-  // The operator's `-d` / `--config` flags, repeated in every command printed
-  // for them to run next. Empty when they gave neither.
-  projectFlags: string,
   // An `envio start --chain` process: drives a subset of the schema's chains
   // while sibling processes drive the rest, so it only touches what its own
   // chains own — their partitions' indexes, their `ready_at`, their resume.
@@ -175,7 +169,9 @@ type t = {
   // the schema alone: a cross-chain entity has rows any chain's reorg can
   // reach, so its checkpoints have to be comparable across chains.
   checkpointSequence: CheckpointSequence.t,
-  envioInfo: JSON.t,
+  // The public config the CLI wrote, command fields included: what Rust reads
+  // the same config from.
+  publicJson: JSON.t,
   // Read by Rust where the config is built; nothing below reads the
   // environment itself.
   env: IndexerEnv.t,
@@ -209,18 +205,6 @@ let chainContractSchema = S.schema(s =>
   }
 )
 
-// For everything downstream of `StartBlockResolver`, which rewrites `Latest`
-// into the chain's head before storage is initialized. The throw is an
-// invariant check, not a case a user can reach.
-let startBlockOrThrow = (chain: chain) =>
-  switch chain.startBlock {
-  | Block(startBlock) => startBlock
-  | Latest =>
-    JsError.throwWithMessage(
-      `Chain ${chain.id->ChainId.toString}: the "latest" start block was read before it was resolved. This is a bug in envio - please report it.`,
-    )
-  }
-
 // For the paths that have no chain to read a head from - the test indexer and
 // simulated items - where `Latest` never gets resolved and every simulated
 // block should be in range.
@@ -241,9 +225,6 @@ let publicConfigChainSchema = S.schema(s =>
     "id": s.matches(ChainId.schema),
     "startBlock": s.matches(startBlockSchema),
     "endBlock": s.matches(S.option(S.int)),
-    "maxReorgDepth": s.matches(S.option(S.int)),
-    "blockLag": s.matches(S.option(S.int)),
-    "blockThrottle": s.matches(S.option(S.int)),
     // EVM/Fuel source config (hypersync for EVM, hyperfuel for Fuel)
     "hypersync": s.matches(S.option(S.string)),
     "rpcs": s.matches(S.option(S.array(rpcConfigSchema))),
@@ -651,7 +632,6 @@ let publicConfigSchema = S.schema(s =>
     "handlers": s.matches(S.option(S.string)),
     "isDev": s.matches(S.option(S.bool)),
     "isolatedChains": s.matches(S.option(S.array(ChainId.schema))),
-    "projectFlags": s.matches(S.option(S.string)),
     "fullBatchSize": s.matches(S.option(S.int)),
     "rollbackOnReorg": s.matches(S.option(S.bool)),
     "saveFullHistory": s.matches(S.option(S.bool)),
@@ -715,54 +695,23 @@ let isolate = (config: t, ~chainIds: array<ChainId.t>) => {
   // depend on how the flags were typed.
   let chains =
     config.chainMap->ChainMap.values->Array.filter(chain => chainIds->Array.includes(chain.id))
+  let publicJson = switch config.publicJson {
+  | Object(fields) =>
+    let fields = fields->Dict.copy
+    fields->Dict.set(
+      "isolatedChains",
+      chainIds->S.reverseConvertToJsonOrThrow(S.array(ChainId.schema)),
+    )
+    JSON.Object(fields)
+  | json => json
+  }
   {
     ...config,
     chainMap: chains->Array.map(chain => (chain.id, chain))->ChainMap.fromArrayUnsafe,
     defaultChain: chains->Array.get(0),
     isolated: true,
+    publicJson,
   }
-}
-
-// What the command decided rather than the project's files: `envio dev` vs
-// `envio start`, which chains this process drives, and how it found the
-// project.
-let commandFields = ["isDev", "isolatedChains", "projectFlags"]
-
-let withProjectFlags = (command, ~config: t) =>
-  switch config.projectFlags {
-  | "" => command
-  | flags => `${command} ${flags}`
-  }
-
-// Only a per-chain schema can take a chain into an existing database, under an
-// `envio start --chain` naming it alone.
-let addChainCommand = (config: t) =>
-  config->isPerChain
-    ? Some(chainId => `envio start --chain ${chainId->ChainId.toString}`->withProjectFlags(~config))
-    : None
-
-let ecosystemFields = ["evm", "fuel", "svm"]
-
-// What `envio_info` records: the public config without the command's fields
-// or its chains. A chain is recorded by its own `envio_chains` row and its
-// config's `envio_addresses` rows instead, so adding one never rewrites this
-// record. The rest of a chain's config — its sources, its block lag, a
-// contract's start block — is read from config.yaml on every start.
-let toEnvioInfo = (publicConfigJson: JSON.t): JSON.t => {
-  let envioInfo = publicConfigJson->JSON.stringify->JSON.parseOrThrow
-  switch envioInfo {
-  | Object(obj) => {
-      commandFields->Array.forEach(field => obj->Utils.Dict.deleteInPlace(field))
-      ecosystemFields->Array.forEach(ecosystem =>
-        switch obj->Dict.get(ecosystem) {
-        | Some(Object(ecosystemDict)) => ecosystemDict->Utils.Dict.deleteInPlace("chains")
-        | _ => ()
-        }
-      )
-    }
-  | _ => ()
-  }
-  envioInfo
 }
 
 let fromPublic = (publicConfigJson: JSON.t, ~env=IndexerEnv.read()) => {
@@ -1118,24 +1067,6 @@ let fromPublic = (publicConfigJson: JSON.t, ~env=IndexerEnv.read()) => {
       ecosystem: ecosystemName,
       startBlock: publicChainConfig["startBlock"],
       endBlock: ?publicChainConfig["endBlock"],
-      maxReorgDepth: switch ecosystemName {
-      // One less than the 200 blocks behind the head a source checks for a
-      // lagging node, so the backfill, which stops one block below the window,
-      // ends exactly where those checks begin.
-      | Ecosystem.Evm => publicChainConfig["maxReorgDepth"]->Option.getOr(199)
-      // Tower BFT roots a block once 32 votes lock it in (MAX_LOCKOUT_HISTORY
-      // is 31, plus the slot itself), which is what `finalized` waits for — so
-      // 32 is the protocol's own bound on how far a fork can be replaced. That
-      // bound counts *blocks* while the threshold here is measured in slot
-      // numbers, and skipped slots make the slot distance the larger of the
-      // two, so the default keeps a wide margin over it. Slots are ~0.4s, so
-      // even this spans well under two minutes of chain. One less than 200
-      // for the same reason as EVM: the backfill stops one slot below it.
-      | Ecosystem.Svm => publicChainConfig["maxReorgDepth"]->Option.getOr(199)
-      | Ecosystem.Fuel => 0
-      },
-      blockLag: publicChainConfig["blockLag"]->Option.getOr(0),
-      blockThrottle: publicChainConfig["blockThrottle"]->Option.getOr(0),
       contracts,
       sourceConfig,
     }
@@ -1221,13 +1152,12 @@ let fromPublic = (publicConfigJson: JSON.t, ~env=IndexerEnv.read()) => {
     reorgThresholdReadyTolerance: 100,
     lowercaseAddresses,
     isDev: publicConfig["isDev"]->Option.getOr(false),
-    projectFlags: publicConfig["projectFlags"]->Option.getOr(""),
     isolated: false,
     userEntitiesByName,
     userEntities,
     allEnums,
     checkpointSequence: CheckpointSequence.fromEntities(userEntities),
-    envioInfo: publicConfigJson->toEnvioInfo,
+    publicJson: publicConfigJson,
     env,
   }
 
@@ -1318,226 +1248,6 @@ let getPublicConfigJson = () =>
   | Some(json) => json
   | None => Core.getConfigJson()->JSON.parseOrThrow
   }
-
-// Postgres jsonb doesn't preserve key order, so canonicalize with sorted
-// keys before string-comparing.
-let rec canonicalJson = (json: JSON.t): JSON.t =>
-  switch json {
-  | Object(d) => {
-      let sorted = Dict.make()
-      d
-      ->Dict.keysToArray
-      ->Array.toSorted(String.compare)
-      ->Array.forEach(k => sorted->Dict.set(k, d->Dict.getUnsafe(k)->canonicalJson))
-      Object(sorted)
-    }
-  | Array(arr) => Array(arr->Array.map(canonicalJson))
-  | _ => json
-  }
-
-// Returns dotted leaf paths (`a.b[i].c`) where `stored` differs from
-// `current`, restricted to the highest-priority top-level tier with any
-// diff. Tiers in order: version → name → storage → ecosystem
-// (evm/fuel/svm, and the chains a resume puts beside them) → entities →
-// other top-level keys. The first tier containing a diff is the only one
-// rendered; lower tiers are silenced so a single noisy section doesn't bury
-// the actionable change.
-let diffPaths = (~stored: JSON.t, ~current: JSON.t): array<string> => {
-  let canonEq = (a: JSON.t, b: JSON.t) =>
-    JSON.stringify(canonicalJson(a)) === JSON.stringify(canonicalJson(b))
-
-  let acc = []
-  let rec go = (s: JSON.t, c: JSON.t, prefix: string) => {
-    if canonEq(s, c) {
-      ()
-    } else {
-      switch (s, c) {
-      | (Object(sObj), Object(cObj)) =>
-        let keys = Utils.Set.fromArray(Array.concat(sObj->Dict.keysToArray, cObj->Dict.keysToArray))
-        keys
-        ->Utils.Set.toArray
-        ->Array.toSorted(String.compare)
-        ->Array.forEach(k => {
-          let p = prefix === "" ? k : `${prefix}.${k}`
-          switch (sObj->Dict.get(k), cObj->Dict.get(k)) {
-          | (None, None) => ()
-          | (None, _) | (_, None) => acc->Array.push(p)->ignore
-          | (Some(sv), Some(cv)) => go(sv, cv, p)
-          }
-        })
-      | (Array(sArr), Array(cArr)) =>
-        let maxLen = Math.Int.max(sArr->Array.length, cArr->Array.length)
-        for i in 0 to maxLen - 1 {
-          let p = `${prefix}[${Int.toString(i)}]`
-          switch (sArr->Array.get(i), cArr->Array.get(i)) {
-          | (None, _) | (_, None) => acc->Array.push(p)->ignore
-          | (Some(sv), Some(cv)) => go(sv, cv, p)
-          }
-        }
-      | _ => acc->Array.push(prefix === "" ? "<root>" : prefix)->ignore
-      }
-    }
-  }
-
-  let getTopKey = (j: JSON.t, k: string) =>
-    switch j {
-    | Object(d) => d->Dict.get(k)
-    | _ => None
-    }
-  let topKeyDiffers = (k: string) =>
-    switch (getTopKey(stored, k), getTopKey(current, k)) {
-    | (None, None) => false
-    | (None, _) | (_, None) => true
-    | (Some(s), Some(c)) => !canonEq(s, c)
-    }
-  let runTier = (keys: array<string>) =>
-    keys->Array.forEach(k =>
-      switch (getTopKey(stored, k), getTopKey(current, k)) {
-      | (None, None) => ()
-      | (None, _) | (_, None) => acc->Array.push(k)->ignore
-      | (Some(s), Some(c)) => go(s, c, k)
-      }
-    )
-
-  switch (stored, current) {
-  | (Object(sObj), Object(cObj)) =>
-    // chainIdMode sits right after version: it decides the physical type of
-    // every chain-id column, so a change to it is reported on its own rather
-    // than buried under the chain diffs that always accompany it.
-    let tiers = [
-      ["version"],
-      ["chainIdMode"],
-      ["name"],
-      ["storage"],
-      ["evm", "fuel", "svm", "chains"],
-      ["entities"],
-    ]
-    let firstHit = tiers->Array.reduce(None, (acc, tier) =>
-      switch acc {
-      | Some(_) => acc
-      | None =>
-        switch tier->Array.filter(topKeyDiffers) {
-        | [] => None
-        | hits => Some(hits)
-        }
-      }
-    )
-    switch firstHit {
-    | Some(hits) => runTier(hits)
-    | None =>
-      let knownSet = Utils.Set.fromArray(tiers->Array.flat)
-      let extras =
-        Utils.Set.fromArray(Array.concat(sObj->Dict.keysToArray, cObj->Dict.keysToArray))
-        ->Utils.Set.toArray
-        ->Array.filter(k => !(knownSet->Utils.Set.has(k)))
-        ->Array.toSorted(String.compare)
-        ->Array.filter(topKeyDiffers)
-      runTier(extras)
-    }
-  | _ => go(stored, current, "")
-  }
-  acc
-}
-
-%%private(let resume = "resume indexing where it left off")
-%%private(let startOver = "delete all indexed data and start over")
-
-// A way forward is either one command with its effect beside it, or a title
-// over several lines to run.
-type way =
-  | Command(string, string)
-  | Steps(string, array<string>)
-
-%%private(
-  let pickOneOf = (ways: array<way>) => {
-    let col =
-      ways->Array.reduce(0, (col, way) =>
-        switch way {
-        | Command(command, _) => Math.Int.max(col, command->String.length)
-        | Steps(_) => col
-        }
-      ) + 2
-    ways
-    ->Array.mapWithIndex((way, index) => {
-      let number = `  ${(index + 1)->Int.toString}. `
-      switch way {
-      | Command(command, effect) =>
-        `${number}${command}${" "->String.repeat(col - command->String.length)}# ${effect}`
-      | Steps(title, lines) =>
-        `${number}${title}:${lines->Array.map(line => `\n       ${line}`)->Array.join("")}`
-      }
-    })
-    ->Array.join("\n")
-  }
-)
-
-%%private(
-  let pickOne = (ways: array<(string, string)>) =>
-    ways->Array.map(((command, effect)) => Command(command, effect))->pickOneOf
-)
-
-// `~runCommand` adds the parallel indexer recipe; the migrate flow leaves it
-// out because running a second indexer doesn't apply. `~hasClickhouse` adds the
-// env line that points a second indexer at a ClickHouse database of its own.
-// `~addChainCommands` is one `envio start --chain` per new chain, given only
-// when adding those chains is the whole of the change.
-let incompatibleMessage = (
-  changedPaths: array<string>,
-  ~resetCommand: string,
-  ~runCommand: option<string>,
-  ~hasClickhouse: bool,
-  ~addChainCommands: array<string>=[],
-) => {
-  let bullets = changedPaths->Array.map(p => `    - ${p}`)->Array.joinUnsafe("\n")
-  let addChains = switch addChainCommands {
-  | [] => []
-  | [command] => [
-      Command(command, "add the chain to this database, keeping what's already indexed"),
-    ]
-  | commands => [
-      Steps(
-        "Add the new chains to this database, keeping what's already indexed, one process per chain",
-        commands,
-      ),
-    ]
-  }
-  let secondIndexer = switch runCommand {
-  | None => []
-  | Some(command) => [
-      Steps(
-        "Run a second indexer alongside this one to keep both datasets",
-        Array.flat([
-          ["ENVIO_PG_SCHEMA=<new_schema> \\"],
-          hasClickhouse ? ["ENVIO_CLICKHOUSE_DATABASE=<new_db> \\"] : [],
-          ["ENVIO_INDEXER_PORT=<new_port> \\", command],
-        ]),
-      ),
-    ]
-  }
-  `The following config changes are incompatible with the existing indexer data:\n\n${bullets}\n\nPick one:\n${Array.flat([
-      addChains,
-      [Command("Revert the changes above", resume), Command(resetCommand, startOver)],
-      secondIndexer,
-    ])->pickOneOf}`
-}
-
-let strandedMessage = (~resetCommand) =>
-  `ClickHouse holds indexed data that Postgres has none of: ENVIO_PG_SCHEMA names another schema than the one it was indexed alongside, or that schema was dropped.\n\nPick one:\n${pickOne([
-      ("Point ENVIO_PG_SCHEMA at the schema it was indexed alongside", resume),
-      (resetCommand, "delete what ClickHouse holds, whichever indexer wrote it, and start over"),
-      (
-        "Point ENVIO_CLICKHOUSE_DATABASE at a new database",
-        "keep the existing data and index from scratch",
-      ),
-    ])}`
-
-let setUpMeanwhileMessage = `Another indexer set up this storage while this one waited on an RPC for a "latest" start block, so this one stops rather than build over it. Stop that indexer before starting this one, or point ENVIO_PG_SCHEMA (and ENVIO_CLICKHOUSE_DATABASE) at storage of this one's own.`
-
-let divergedMessage = (~resetCommand) =>
-  `ClickHouse doesn't hold the indexed data that Postgres does: ENVIO_CLICKHOUSE_DATABASE names another database than the one indexed alongside this ENVIO_PG_SCHEMA, or setting it up didn't finish.\n\nPick one:\n${pickOne([
-      ("Point ENVIO_CLICKHOUSE_DATABASE at the database indexed alongside it", resume),
-      (resetCommand, startOver),
-    ])}`
 
 // The returned value depends only on the JSON and the environment as it was at
 // the first load: it holds only event definitions, never

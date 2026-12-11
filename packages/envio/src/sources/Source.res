@@ -64,9 +64,6 @@ type itemsPage = {
 
 type sourceFor = Sync | Fallback | Realtime
 
-// The addon `Source` a production source is, whose height feed runs in Rust.
-type native
-
 // Why a height subscription's connection ended. Closed, so a consumer decides
 // what a failure means by matching on it rather than by recognising a string,
 // and so every transport describes an outage in the same words.
@@ -180,10 +177,8 @@ type js = {
   onReorg?: unit => unit,
 }
 
-// A production source is Rust's own, which the fetch loop reaches without
-// crossing back into JavaScript.
-type implementation = Native(native) | Js(js)
-
+// A production source is Rust's own, built by `indexer.start` from
+// config.yaml, and never reaches JavaScript. This is the one JavaScript makes.
 type t = {
   name: string,
   sourceFor: sourceFor,
@@ -191,5 +186,5 @@ type t = {
   /* Frequency (in ms) used when polling for new events on this network. */
   pollingInterval: int,
   getHeight: unit => promise<outcome<int>>,
-  implementation: implementation,
+  implementation: js,
 }

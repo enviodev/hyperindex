@@ -167,7 +167,7 @@ let counters = async (indexer: IndexerRunner.t): array<counter> =>
   (await indexer.query("Counter"))->Array.toSorted((a: counter, b) =>
     Int.compare(a.chainId, b.chainId)
   )
-let counterHistory = (indexer: IndexerRunner.t): promise<array<Change.t<counter>>> =>
+let counterHistory = (indexer: IndexerRunner.t): promise<array<HistoryRow.t<counter>>> =>
   indexer.queryHistory("Counter")
 
 // Brings both chains into the reorg threshold and up to block 102, with chain
@@ -177,6 +177,8 @@ let driveBothChainsToBlock102 = async (
   ~indexer: IndexerRunner.t,
   ~source100: MockSource.t,
   ~source1337: MockSource.t,
+  // Otherwise both chains report the same hash for every block number.
+  ~chain1337Block102Hash=?,
 ) => {
   let _ = await Promise.all2((
     Scenario.enterReorgThreshold(~indexer, ~source=source100),
@@ -202,7 +204,11 @@ let driveBothChainsToBlock102 = async (
   await source1337.expectItemsQueries([
     {
       fromBlock: 102,
-      reply: Respond({items: [transfer(~block=102, ~count=13372n)], latestFetchedBlockNumber: 102}),
+      reply: Respond({
+        items: [transfer(~block=102, ~count=13372n)],
+        latestFetchedBlockNumber: 102,
+        latestFetchedBlockHash: ?chain1337Block102Hash,
+      }),
     },
   ])
   await indexer.getBatchWritePromise()
@@ -397,7 +403,7 @@ let checkpoint = (~id, ~chain, ~block, ~events): InternalTable.Checkpoints.t => 
   eventsProcessed: events,
 }
 
-let counterSet = (~checkpointId, ~chain, ~count): Change.t<counter> => Set({
+let counterSet = (~checkpointId, ~chain, ~count): HistoryRow.t<counter> => Set({
   checkpointId,
   entityId: "total"->EntityId.unsafeOfString,
   entity: {id: "total", count, chainId: chain},
@@ -456,6 +462,102 @@ describe("Isolated multichain rollback", () => {
         (byChain(100), byChain(1337)),
         ~message="Each chain's ids are 1, 2 against its own ascending blocks",
       ).toEqual(([(1n, 101), (2n, 102)], [(1n, 101), (2n, 102)]))
+    },
+  )
+
+  // A resume checks each chain's blocks against the hashes that chain stored.
+  // Two chains share block numbers, not hashes, so a chain compared against its
+  // sibling's hashes reports a reorg that never happened.
+  scenario->Scenario.it(
+    "Resumes each chain against its own stored block hashes",
+    ~sources=[{chain: 100, methods}, {chain: 1337, methods}],
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      let source100 = source(100)
+      let source1337 = source(1337)
+
+      await driveBothChainsToBlock102(
+        ~indexer,
+        ~source100,
+        ~source1337,
+        ~chain1337Block102Hash="0x102b",
+      )
+
+      source100.setAutoHeight(300)
+      source1337.setAutoHeight(300)
+      let restarted = await indexer.restart()
+
+      await source1337.expectItemsQueries([
+        {
+          coversBlock: 103,
+          reply: Respond({
+            items: [transfer(~block=103, ~count=13373n)],
+            latestFetchedBlockNumber: 103,
+            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102b"},
+          }),
+        },
+      ])
+      await restarted.getBatchWritePromise()
+      await source100.expectItemsQueries([
+        {
+          coversBlock: 103,
+          reply: Respond({
+            items: [transfer(~block=103, ~count=1003n)],
+            latestFetchedBlockNumber: 103,
+          }),
+        },
+      ])
+      await restarted.getBatchWritePromise()
+
+      t.expect(
+        (
+          await counters(restarted),
+          await progressByChain(restarted),
+          source100.reorgCallCount(),
+          source1337.reorgCallCount(),
+        ),
+        ~message="Both chains index block 103 with no reorg",
+      ).toEqual((
+        [{id: "total", count: 1003n, chainId: 100}, {id: "total", count: 13373n, chainId: 1337}],
+        progress(~chain100="103", ~chain1337="103"),
+        0,
+        0,
+      ))
+    },
+  )
+
+  // The hashes a chain scanned before a restart are its only record of the
+  // blocks it indexed, so a reorg the restart slept through still shows up.
+  scenario->Scenario.it(
+    "Rolls back a reorg that happened while the indexer was stopped",
+    ~sources=[{chain: 100, methods}, {chain: 1337, methods}],
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      let source100 = source(100)
+      let source1337 = source(1337)
+
+      await driveBothChainsToBlock102(~indexer, ~source100, ~source1337)
+
+      source100.setAutoHeight(300)
+      source1337.setAutoHeight(300)
+      let restarted = await indexer.restart()
+      await reorgAt(
+        ~indexer=restarted,
+        ~source=source1337,
+        ~sibling=source100,
+        ~atBlock=102,
+        ~scanned=[(101, #valid)],
+        ~chunksAbove=false,
+      )
+      await reindexBlock102(~indexer=restarted, ~source=source1337, ~count=999n)
+
+      t.expect(
+        (await counters(restarted), await progressByChain(restarted)),
+        ~message="Chain 1337 re-indexes block 102 from the new chain",
+      ).toEqual((
+        [{id: "total", count: 1002n, chainId: 100}, {id: "total", count: 999n, chainId: 1337}],
+        progress(~chain100="102", ~chain1337="102"),
+      ))
     },
   )
 

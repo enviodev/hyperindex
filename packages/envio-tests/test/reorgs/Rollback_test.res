@@ -123,7 +123,7 @@ let querySimpleEntities = (indexer: IndexerRunner.t) =>
     rows->Array.toSorted((a, b) => String.compare(a.id, b.id))
   )
 
-let simpleEntityHistory = (indexer: IndexerRunner.t): promise<array<Change.t<simpleEntity>>> =>
+let simpleEntityHistory = (indexer: IndexerRunner.t): promise<array<HistoryRow.t<simpleEntity>>> =>
   indexer.queryHistory("SimpleEntity")
 
 describe("E2E rollback tests", () => {
@@ -2181,7 +2181,7 @@ describe("E2E rollback tests", () => {
           (indexer.query("EntityWithBigDecimal"): promise<array<entityWithBigDecimal>>),
           (
             indexer.queryHistory("EntityWithBigDecimal"): promise<
-              array<Change.t<entityWithBigDecimal>>,
+              array<HistoryRow.t<entityWithBigDecimal>>,
             >
           ),
         )),
@@ -2370,7 +2370,7 @@ describe("E2E rollback tests", () => {
           t.expect(
             await (
               indexer.queryHistory("EntityWithBigDecimal"): promise<
-                array<Change.t<entityWithBigDecimal>>,
+                array<HistoryRow.t<entityWithBigDecimal>>,
               >
             ),
             ~message="Should also add history for the non-reorg chain's entity",
@@ -3436,6 +3436,7 @@ describe("E2E rollback tests", () => {
       writeBatch: (
         ~batch,
         ~rollback,
+        ~checkpoints,
         ~config,
         ~updatedEffectsCache,
         ~updatedEntities,
@@ -3452,6 +3453,7 @@ describe("E2E rollback tests", () => {
           await storage.writeBatch(
             ~batch,
             ~rollback,
+            ~checkpoints,
             ~config,
             ~updatedEffectsCache,
             ~updatedEntities,

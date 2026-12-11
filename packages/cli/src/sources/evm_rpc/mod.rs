@@ -24,7 +24,7 @@ use crate::chain_buffer::tables::table::make_key;
 use crate::chain_buffer::{ChainBuffer, Ecosystem, EvmRegistrations, Shared};
 use crate::ecosystems::evm::fields::BlockField;
 use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
-use crate::logger::{BoundLogger, Level, Logger};
+use crate::logger::{BoundLogger, Level};
 use crate::sources::failure::{block_u32, ClientError, SourceFailure};
 use crate::sources::request_stats::RequestStat;
 use classify::{
@@ -341,8 +341,7 @@ impl EvmRpcClient {
     pub(crate) fn new(
         cfg: EvmRpcClientConfig,
         buffer: &ChainBuffer,
-        logger: &Logger,
-        bound_fields_json: Vec<String>,
+        chain_logger: BoundLogger,
     ) -> anyhow::Result<EvmRpcClient> {
         // A zero value would make `fromBlock + interval - 1` underflow, and a
         // zero timeout would cancel every request before it left.
@@ -412,7 +411,7 @@ impl EvmRpcClient {
             evm: evm.clone(),
             sync_config,
             max_addresses_per_request,
-            logger: logger.bind(bound_fields_json),
+            logger: chain_logger,
             intervals: IntervalState::new(),
             fetches: Fetches::default(),
             registration_fields,

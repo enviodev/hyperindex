@@ -274,8 +274,7 @@ pub(crate) fn delete_addresses(pg_schema: &str, chain_id_mode: ChainIdMode) -> S
 /// in `$1`.
 pub(crate) fn read_addresses_of_chains(pg_schema: &str) -> String {
     format!(
-        "SELECT \"chain_id\" as \"chainId\",\n\"address\" as \"address\",\n\"contract_id\" as \
-         \"contractId\",\n\"registration_block\" as \"registrationBlock\"\nFROM \
+        "SELECT \"chain_id\"::int8, \"address\", \"contract_id\"::int4, \"registration_block\"\nFROM \
          \"{pg_schema}\".\"{ADDRESSES}\" WHERE \"chain_id\" = ANY($1::int8[]);"
     )
 }
@@ -296,7 +295,7 @@ pub(crate) fn read_resumed_chains(pg_schema: &str) -> String {
         "SELECT \"id\"::int8, \"start_block\", \"end_block\", \"max_reorg_depth\", \
          \"first_event_block\", (extract(epoch from \"ready_at\") * 1000)::float8, \
          \"events_processed\"::float8, \"progress_block\", \
-         extract(epoch from \"progress_block_time\")::float8, \"source_block\", \
+         trunc(extract(epoch from \"progress_block_time\"))::int8, \"source_block\", \
          \"checkpoint_id\"::int8 FROM \"{pg_schema}\".\"{CHAINS}\" \
          WHERE \"id\" = ANY($1::int8[]);"
     )
@@ -353,7 +352,8 @@ pub(crate) fn insert_checkpoints(pg_schema: &str, chain_id_mode: ChainIdMode) ->
 }
 
 /// The checkpoints a reorg could still roll back to, the safe block's own
-/// included so the safe checkpoint can be tracked from it.
+/// included so the safe checkpoint can be tracked from it. Chains qualify by
+/// the comparison `processing::chain::is_progress_in_reorg_threshold` makes.
 ///
 /// Ordered by id, which within a chain is block order: both consumers read
 /// them ascending, and physical order can't stand in for it, since a rollback

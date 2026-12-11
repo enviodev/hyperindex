@@ -1,9 +1,9 @@
 import { expect, describe, it } from 'vitest';
-import { BigDecimal } from "envio";
+import { BigDecimal, S } from "envio";
 
 describe('BigDecimal', () => {
   it('should create BigDecimal from BigInt', () => {
-    const bigDecimal = new BigDecimal(123456789123456n as any); // The upstream types don't accept BigInt, but the code does work correctly.
+    const bigDecimal = new BigDecimal(123456789123456n);
     expect(bigDecimal.toString()).toBe('123456789123456');
   });
 
@@ -95,5 +95,33 @@ describe('BigDecimal', () => {
     const b = new BigDecimal(20);
     expect(a.lte(b)).toBe(true);
     expect(a.lte(a)).toBe(true);
+  });
+
+  it('S.bigDecimal parses decimal strings, NaN and Infinity, and rejects anything else', () => {
+    const parse = (input: string) => {
+      try {
+        return S.parseOrThrow(input, S.bigDecimal).valueOf();
+      } catch (e) {
+        return `error: ${(e as Error).message}`;
+      }
+    };
+    expect(["1.5", "-0.001", "NaN", "Infinity", "abc", ""].map(parse)).toEqual([
+      "1.5",
+      "-0.001",
+      "NaN",
+      "Infinity",
+      "error: Failed parsing at root. Reason: The string is not valid BigDecimal",
+      "error: Failed parsing at root. Reason: The string is not valid BigDecimal",
+    ]);
+  });
+
+  // bignumber.js throws a TypeError here, so the fuzz can't compare it.
+  it('formats a value that rounds past RANGE as Infinity', () => {
+    const Ranged = BigDecimal.clone({ RANGE: 1 });
+    expect([Ranged("99.9").toFixed(0), Ranged("-99.9").toPrecision(1), Ranged("0.4").toFixed(0)]).toEqual([
+      "Infinity",
+      "-Infinity",
+      "0",
+    ]);
   });
 });

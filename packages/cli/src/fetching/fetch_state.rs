@@ -472,9 +472,6 @@ fn switch_to_client_side_filtering(
     dynamic_contracts: &IndexSet<String>,
     address_store: &AddressStore,
     on_notice: &mut dyn FnMut(Notice),
-    // A resumed fetch state re-derives the switch from the persisted addresses,
-    // but it already happened - and was reported - in an earlier run.
-    is_already_reported: bool,
 ) -> IndexSet<String> {
     let mut switched = client_filtered_contracts.clone();
     for contract_name in contract_names {
@@ -485,13 +482,11 @@ fn switch_to_client_side_filtering(
                 let address_count = address_store.contract_count(contract_name.clone());
                 if address_count > threshold {
                     switched.insert(contract_name.clone());
-                    if !is_already_reported {
-                        on_notice(Notice::SwitchedToClientSideFiltering {
-                            contract_name: contract_name.clone(),
-                            address_count,
-                            threshold,
-                        });
-                    }
+                    on_notice(Notice::SwitchedToClientSideFiltering {
+                        contract_name: contract_name.clone(),
+                        address_count,
+                        threshold,
+                    });
                 }
             }
         }
@@ -1531,7 +1526,6 @@ pub(crate) struct MakeParams {
     pub(crate) block_throttle: i64,
     pub(crate) first_event_block: Option<i64>,
     pub(crate) client_filter_address_threshold: Option<i64>,
-    pub(crate) is_resumed: bool,
 }
 
 /// The stored address rows a chain starts with, columnar, as `AddressStore`
@@ -1565,7 +1559,6 @@ impl FetchState {
             block_throttle,
             first_event_block,
             client_filter_address_threshold,
-            is_resumed,
         } = params;
         let latest_fetched_block = progress_block_number;
 
@@ -1701,8 +1694,10 @@ impl FetchState {
             false,
             &dynamic_contracts,
             address_store,
-            on_notice,
-            is_resumed,
+            // A start re-derives the switch from the addresses it begins with
+            // and reports nothing: for stored addresses the switch was
+            // reported in the run that registered them.
+            &mut |_| {},
         );
 
         let next_partition_index = i64::try_from(partitions.len()).unwrap_or(i64::MAX);
@@ -1760,14 +1755,25 @@ impl FetchState {
         } else {
             self.start_block - 1
         };
-        let fetched = match self.optimized_partitions.get_latest_fully_fetched_block() {
+        match self.latest_fetched_and_registered_block() {
+            Some(block) => head_cap.min(block),
             None => head_cap,
-            Some(latest_fully_fetched_block) => head_cap.min(latest_fully_fetched_block),
-        };
-        match self.contract_register_backlog.first() {
-            Some(lowest_backlog_block) => fetched.min(lowest_backlog_block - 1),
-            None => fetched,
         }
+    }
+
+    /// The lowest partition frontier, kept below the lowest block whose
+    /// contractRegister hasn't run: a contract registered there has no partition
+    /// yet, and is fetched from that block. None with no partition and no backlog.
+    fn latest_fetched_and_registered_block(&self) -> Option<i64> {
+        self.optimized_partitions
+            .get_latest_fully_fetched_block()
+            .into_iter()
+            .chain(
+                self.contract_register_backlog
+                    .first()
+                    .map(|lowest_backlog_block| lowest_backlog_block - 1),
+            )
+            .min()
     }
 
     /// The furthest any partition has fetched.
@@ -1953,7 +1959,6 @@ impl FetchState {
             &dynamic_contracts,
             address_store,
             on_notice,
-            false,
         );
 
         // Only this batch's additions need partitions; everything already
@@ -2163,8 +2168,8 @@ impl FetchState {
         // waiting-for-new-block bookkeeping, in-flight accounting, and the
         // id → index lookup the acceptance pass uses.
         //
-        // In-flight means fetched_block === None: a query whose response already
-        // landed has had its reservation released by `ChainFetch` even while it
+        // In-flight means fetched_block === None, as in `in_flight_items_est`: a
+        // query whose response already landed holds no reservation even while it
         // lingers in mut_pending_queries behind an unfilled gap, so counting it would
         // understate the budget and hold a concurrency slot it no longer uses.
         let mut in_flight_counts: Vec<i64> = Vec::with_capacity(partitions_count);
@@ -2353,6 +2358,17 @@ impl FetchState {
         self.optimized_partitions.count()
     }
 
+    /// The items the queries still owed a response are estimated to bring:
+    /// their share of the shared buffer budget.
+    pub(crate) fn in_flight_items_est(&self) -> f64 {
+        self.optimized_partitions
+            .entities()
+            .flat_map(|p| &p.mut_pending_queries)
+            .filter(|pq| pq.fetched_block.is_none())
+            .map(|pq| pq.items_est as f64)
+            .sum()
+    }
+
     /// Rolls back fetch state to the given valid block.
     /// Prunes the store first, then rebuilds partitions from it: an address survives iff
     /// `filter_by_registration_block` keeps it, so the partitions and the rows the caller
@@ -2539,19 +2555,18 @@ impl FetchState {
             }
     }
 
-    /// Every partition is within `HEAD_FETCHING_DISTANCE` of the fetch target. A
-    /// chain with no head to follow never is: no known height yet, or an end block it
-    /// stops at before the head.
+    /// Every partition, and every block contractRegister has still to run on, is
+    /// within `HEAD_FETCHING_DISTANCE` of the fetch target. A chain with no head to
+    /// follow never is: no known height yet, or an end block it stops at before the
+    /// head.
     pub(crate) fn is_within_head_fetching_distance(&self) -> bool {
         self.known_height != 0
             && match self.end_block {
                 Some(end_block) => end_block > self.known_height - self.block_lag,
                 None => true,
             }
-            && match self.optimized_partitions.get_latest_fully_fetched_block() {
-                Some(latest_fetched_block) => {
-                    self.head_fetch_target() - latest_fetched_block <= HEAD_FETCHING_DISTANCE
-                }
+            && match self.latest_fetched_and_registered_block() {
+                Some(block) => self.head_fetch_target() - block <= HEAD_FETCHING_DISTANCE,
                 None => true,
             }
     }

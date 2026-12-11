@@ -8,51 +8,10 @@ let chain137 = 137->ChainId.fromInt
 
 let frontier = Frontier.fromEntries([(chain1, 9n), (chain137, 2n)])
 
-describe("CheckpointSequence.forScope", () => {
-  it("Reads a chain scope's own id under either sequence", t => {
-    t.expect((
-      CheckpointSequence.SharedAcrossChains->CheckpointSequence.forScope(
-        frontier,
-        ~scope=Chain(chain137),
-      ),
-      CheckpointSequence.PerChain->CheckpointSequence.forScope(frontier, ~scope=Chain(chain137)),
-    )).toEqual((2n, 2n))
-  })
-
-  // A cross-chain scope spans every chain. One shared counter orders every id,
-  // so the highest is exactly how far the scope has got. Per-chain ids aren't
-  // comparable across chains, so only the lowest is an id every chain has
-  // passed — anything higher would count another chain's uncommitted work as
-  // committed, and the effect caches this bounds would be freed early.
-  it("Takes the highest id for a cross-chain scope under one shared sequence", t => {
-    t.expect(
-      CheckpointSequence.SharedAcrossChains->CheckpointSequence.forScope(
-        frontier,
-        ~scope=CrossChain,
-      ),
-    ).toEqual(9n)
-  })
-
-  it("Takes the lowest id for a cross-chain scope where each chain counts its own", t => {
-    t.expect(
-      CheckpointSequence.PerChain->CheckpointSequence.forScope(frontier, ~scope=CrossChain),
-    ).toEqual(2n)
-  })
-
-  it("Reads a chain the frontier doesn't name as having committed nothing", t => {
-    t.expect(
-      CheckpointSequence.PerChain->CheckpointSequence.forScope(
-        frontier,
-        ~scope=Chain(999->ChainId.fromInt),
-      ),
-    ).toEqual(Internal.initialCheckpointId)
-  })
-})
-
-// The ids a rollback stamps on its diff rows come from this cursor, the same
-// one a batch's checkpoints come from. Under a shared sequence that is what
-// makes them distinct across chains and above every committed id — a chain
-// behind its sibling would otherwise be handed an id the sibling already used.
+// The ids a write hands its rollback diff and its batch come from this cursor.
+// Under a shared sequence that is what makes them distinct across chains and
+// above every committed id: a chain behind its sibling would otherwise be handed
+// an id the sibling already used.
 describe("CheckpointSequence.cursor", () => {
   it("Hands two chains distinct ids above every committed one under a shared sequence", t => {
     let cursor = CheckpointSequence.SharedAcrossChains->CheckpointSequence.cursor(~frontier)

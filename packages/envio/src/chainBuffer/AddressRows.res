@@ -11,22 +11,12 @@ type row = {
   registrationBlock: int,
 }
 
-type staged = {
-  row: row,
-  checkpointId: Internal.checkpointId,
-}
+// The addresses a batch registered, as columns Rust keeps. Carried from the
+// batch to the storage write, which reads them in Rust.
+type registered
 
-type seedRows = {
-  addresses: array<NodeJs.Buffer.t>,
-  contractIds: array<int>,
-  registrationBlocks: array<int>,
-}
-
-let emptySeedRows = (): seedRows => {
-  addresses: [],
-  contractIds: [],
-  registrationBlocks: [],
-}
+// For the test indexer's in-memory storage, which keeps rows in JavaScript.
+@send external registeredRows: registered => array<row> = "rows"
 
 // Config addresses are registered by no event. Rollback never reaches them.
 let configRegistrationBlock = -1
@@ -37,38 +27,9 @@ let keyOf = (row: row): key => {
   contractId: row.contractId,
 }
 
-let packBuffers = (addresses: array<NodeJs.Buffer.t>) => (
-  NodeJs.Buffer.concat(addresses),
-  addresses->Array.map(address => address->NodeJs.Buffer.length),
-)
-
-let packKeys = (rows: array<row>) => packBuffers(rows->Array.map(row => row.address))
-
-let seedRowsOf = (rows: array<row>): seedRows => {
-  let addresses = []
-  let contractIds = []
-  let registrationBlocks = []
-  rows->Array.forEach(row => {
-    addresses->Array.push(row.address)->ignore
-    contractIds->Array.push(row.contractId)->ignore
-    registrationBlocks->Array.push(row.registrationBlock)->ignore
-  })
-  {addresses, contractIds, registrationBlocks}
-}
-
-// Rows arrive clustered per chain. Normalizing a chain id is a schema parse.
-let group = (rows: array<row>): dict<seedRows> => {
-  let rowsByChain: dict<array<row>> = Dict.make()
-  let runChainId = ref(None)
-  let runKey = ref("")
-  rows->Array.forEach(row => {
-    if runChainId.contents !== Some(row.chainId) {
-      runChainId := Some(row.chainId)
-      runKey := row.chainId->ChainId.normalizeOrThrow->ChainId.toString
-    }
-    rowsByChain->Utils.Dict.push(runKey.contents, row)
-  })
-  rowsByChain->Utils.Dict.mapValues(seedRowsOf)
+let packKeys = (rows: array<row>) => {
+  let addresses = rows->Array.map(row => row.address)
+  (NodeJs.Buffer.concat(addresses), addresses->Array.map(address => address->NodeJs.Buffer.length))
 }
 
 module Table = {
@@ -94,8 +55,6 @@ module Table = {
   let delete = (table: t, key: key) => table->Utils.Dict.deleteInPlace(key->dictKey)
 
   let rows = (table: t): array<row> => table->Dict.valuesToArray
-
-  let groupByChain = (table: t) => table->rows->group
 }
 
 // The chain's config-declared addresses as storage rows: what a clean run
@@ -141,21 +100,4 @@ let seedConfigAddresses = (
 let render = (rows: array<row>, ~ecosystem: string, ~shouldChecksum: bool) => {
   let (bytes, lengths) = rows->packKeys
   Core.getAddon().renderAddresses(~ecosystem, ~shouldChecksum, ~bytes, ~lengths)
-}
-
-let renderOfContract = (
-  rows: seedRows,
-  ~ecosystem: string,
-  ~shouldChecksum: bool,
-  ~contractId: int,
-) => {
-  let (bytes, lengths) = packBuffers(rows.addresses)
-  Core.getAddon().renderContractAddresses(
-    ~ecosystem,
-    ~shouldChecksum,
-    ~bytes,
-    ~lengths,
-    ~contractIds=rows.contractIds,
-    ~contractId,
-  )
 }

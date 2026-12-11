@@ -43,17 +43,55 @@ type historyPruneStat = {
 }
 
 // What JavaScript keeps of a chain: what turns built items back into what a
-// handler receives, the chain's logger and its in-memory entity partition, and
-// the handles of its Rust parts. Where the chain got to lives in the `Runtime`.
+// handler receives, the chain's logger and its in-memory entity partition.
+// Its fetching parts and where it got to live in the Rust indexer.
 type chain = {
   logger: Logger.t,
   // The chain's registrations, by the index built items carry.
   itemContext: StoredItems.context,
-  handles: Runtime.chainHandles,
   // In-memory tables for the entities whose rows belong to a single chain.
   // Empty in the default cross-chain mode.
   mutable entities: EntityTables.t,
+  onRollbackHandlers: array<Internal.onRollbackHandler>,
 }
+
+type rolledBackChain = {
+  chainId: ChainId.t,
+  progressBlockBefore: int,
+  progressBlockAfter: int,
+}
+
+type changedEntityId = {
+  entityName: string,
+  entityId: EntityId.t,
+  scope: Internal.chainScope,
+}
+
+// What the next batch reports to `indexer.onRollback`, before its own handlers
+// run. Rollbacks that land before a batch runs merge into one.
+type rollbackForHandlers = {
+  // By chain id.
+  chains: dict<rolledBackChain>,
+  // Everything the pending rollback diff changes, all the merged rollbacks
+  // included: each rollback recomputes the diff from the merged floors.
+  changedEntityIds: array<changedEntityId>,
+}
+
+// One `context.effect(...)` call of a handler's run, in the shape the test
+// indexer lists it. `output` is set once the call resolves.
+type effectCall = {input: Internal.effectInput, output?: Internal.effectOutput}
+
+// A plain assignment: an output may be undefined, which `Some` would box.
+@set external setEffectCallOutput: (effectCall, Internal.effectOutput) => unit = "output"
+
+// Told of every effect call a handler makes in its run proper, as the call
+// starts.
+type effectCallRecorder = (
+  ~effectName: string,
+  ~chainId: ChainId.t,
+  ~blockNumber: int,
+  effectCall,
+) => unit
 
 type t = {
   config: Config.t,
@@ -64,9 +102,11 @@ type t = {
   inMemoryObjectsTarget: float,
   chains: dict<chain>,
   // Fetching, batching, rollback and the run's phases, in Rust. Asks what it
-  // needs through `dispatch`, which RuntimeHost wires when it starts.
+  // needs through `dispatch`, which RuntimeHost wires before `startRuntime`.
   runtime: Runtime.t,
   dispatch: ref<Runtime.request => unit>,
+  // Builds every chain in Rust and starts its loops. None once started.
+  mutable startRuntime: option<unit => unit>,
   // --- In-memory store: entity/effect tables and the pending-write queue. ---
   // Cross-chain entities only; each chain holds its own partition for the
   // per-chain ones.
@@ -76,8 +116,15 @@ type t = {
   // row count read at startup plus what this process has written since.
   storedEffectCaches: dict<Persistence.effectCacheRecord>,
   mutable rollback: option<Persistence.rollback>,
-  // Last checkpoint each chain has persisted to the db.
+  // Taken by the next batch to run, which may be processed well before the
+  // write that takes `rollback`.
+  mutable rollbackForHandlers: option<rollbackForHandlers>,
+  // Last checkpoint each chain has persisted to the db. The next write numbers
+  // its checkpoints from here.
   mutable committedFrontier: Frontier.t,
+  // Last block of each chain whose changes are in the db: what an in-memory
+  // change is compared against to tell whether it is written.
+  mutable writtenBlocks: WrittenBlocks.t,
   // Processed but unwritten. The cycle drains them, splitting each write at a
   // change in the history policy so it never mixes history-saving modes.
   mutable processedBatches: array<Batch.t>,
@@ -120,6 +167,11 @@ type t = {
   onArrivedAtHead: option<unit => unit>,
   // Set once on any fatal error, so a single failure quiesces the indexer.
   mutable isStopped: bool,
+  // Whether a read effect's failed attempt in a handler's run is retried. Off
+  // for the test indexer, which reports the function's error instead.
+  effectRetries: bool,
+  // Only the test indexer passes one, so a running indexer records nothing.
+  effectCallRecorder: option<effectCallRecorder>,
   // A batch's handlers are running. They run on after a stop, until their
   // work settles.
   mutable isRunningHandlers: bool,
@@ -142,12 +194,17 @@ let make = (
   ~config: Config.t,
   ~logger: Logger.t,
   ~storage: Persistence.storage,
-  ~chains: array<(chain, Runtime.chain)>,
-  ~isRealtime: bool,
+  ~indexer: Runtime.t,
+  ~chains: array<chain>,
+  // What Rust builds each chain from, and the sources JavaScript made for it.
+  ~startChains: array<Runtime.startChain>=[],
+  ~hostSources: array<(ChainId.t, Runtime.chainSource)>=[],
+  ~sourceTiming: Runtime.nativeTiming={},
   ~targetBufferSize=config.env.indexingMaxBufferSize,
   ~inMemoryObjectsTarget=config.env.inMemoryObjectsTarget->Int.toFloat,
   ~holdRealtime=false,
   ~committedFrontier=Frontier.empty(),
+  ~writtenBlocks=WrittenBlocks.make(),
   ~storedEffectCaches=Dict.make(),
   ~isDevelopmentMode=false,
   ~shouldUseTui=false,
@@ -156,6 +213,8 @@ let make = (
   ~onExit=?,
   ~onArrivedAtHead=?,
   ~clock=Clock.real,
+  ~effectRetries=true,
+  ~effectCallRecorder=?,
 ) => {
   let chainMetaThrottler = {
     let intervalMillis = config.env.throttle.chainMetadataIntervalMillis
@@ -171,33 +230,29 @@ let make = (
 
   let dispatch = ref((_: Runtime.request) => ())
   let chainsById = Dict.make()
-  let runtimeChainsById = Dict.make()
-  chains->Array.forEach(((chain: chain, runtimeChain)) => {
+  chains->Array.forEach((chain: chain) => {
     chainsById->ChainId.Dict.set(chain.itemContext.chainId, chain)
-    runtimeChainsById->ChainId.Dict.set(chain.itemContext.chainId, (runtimeChain, chain.handles))
   })
-  let runtime = Runtime.make(
-    ~config={
-      targetBufferSize: targetBufferSize->Int.toFloat,
-      batchSize: config.batchSize,
-      exitAfterFirstEventBlock,
-      isRealtime,
-      holdRealtime,
-      keepProcessAlive: isDevelopmentMode || shouldUseTui,
-      sharesCheckpointsAcrossChains: switch config.checkpointSequence {
-      | SharedAcrossChains => true
-      | PerChain => false
+  let startRuntime = () =>
+    indexer->Runtime.start(
+      ~config={
+        targetBufferSize: targetBufferSize->Int.toFloat,
+        batchSize: config.batchSize,
+        exitAfterFirstEventBlock,
+        holdRealtime,
+        keepProcessAlive: isDevelopmentMode || shouldUseTui,
+        shouldRollbackOnReorg: config.shouldRollbackOnReorg,
+        maxAddrInPartition: config.maxAddrInPartition,
+        clientFilterAddressThreshold: config.clientFilterAddressThreshold,
+        reorgThresholdReadyTolerance: config.reorgThresholdReadyTolerance,
+        sourceTiming,
       },
-      shouldRollbackOnReorg: config.shouldRollbackOnReorg,
-      committedFrontier: committedFrontier
-      ->Frontier.entries
-      ->Array.map(((chainId, checkpointId)): Runtime.chainCheckpoint => {chainId, checkpointId}),
-    },
-    ~chains=runtimeChainsById->Dict.valuesToArray,
-    ~logger,
-    ~clock,
-    ~dispatch=request => dispatch.contents(request),
-  )
+      ~chains=startChains,
+      ~hostSources,
+      ~logger,
+      ~clock,
+      ~dispatch=request => dispatch.contents(request),
+    )
   {
     config,
     logger,
@@ -205,13 +260,16 @@ let make = (
     storage,
     inMemoryObjectsTarget,
     chains: chainsById,
-    runtime,
+    runtime: indexer,
     dispatch,
+    startRuntime: Some(startRuntime),
     entities: EntityTables.make(config.userEntities->EntityTables.crossChain),
     effectState: EffectState.make(~clock, ()),
     storedEffectCaches,
     rollback: None,
+    rollbackForHandlers: None,
     committedFrontier,
+    writtenBlocks,
     processedBatches: [],
     writeFiber: None,
     hasFailedWrite: false,
@@ -229,6 +287,8 @@ let make = (
     onExit,
     onArrivedAtHead,
     isStopped: false,
+    effectRetries,
+    effectCallRecorder,
     isRunningHandlers: false,
     simulateDeadInputTracker: SimulateDeadInputTracker.makeFromConfig(config),
     preloadSeconds: 0.,
@@ -242,174 +302,11 @@ let make = (
   }
 }
 
-// Check if progress is past the reorg threshold (safe block).
-// A chain is in reorg threshold once its progress passes the safe block,
-// sourceBlockNumber - maxReorgDepth - 1. This matches the reorg checkpoints
-// query in packages/cli/src/postgres/internal.rs. Part of a chain's starting
-// state, see `makeChainFromDbState`.
-let isProgressInReorgThreshold = (~progressBlockNumber, ~sourceBlockNumber, ~maxReorgDepth) => {
-  maxReorgDepth > 0 &&
-  sourceBlockNumber > 0 &&
-  progressBlockNumber > sourceBlockNumber - maxReorgDepth - 1
-}
-
-// A chain resumed from storage, and what the runtime starts it from. The latter
-// carries the packed addresses, so nothing keeps it past `Runtime.make`.
-//
-// The decisions here (start-block defaults, the density seed, the reorg
-// checkpoints seeded into the buffer) are the chain's starting state, which
-// moves to Rust with the "Rust decides a chain's starting state" handover.
-let makeChainFromDbState = (
-  chainConfig: Config.chain,
-  ~resumedChainState: Persistence.initialChainState,
-  ~reorgCheckpoints: array<Internal.reorgCheckpoint>,
-  ~isInReorgThreshold,
-  ~isRealtime,
-  ~config: Config.t,
-  // Passed rather than read off `config`, because a resume must use the mapping
-  // storage holds: the ids stored rows carry, not the ids this config derives.
-  ~contractMapping: ContractMapping.t,
-  ~registrationsByChainId: HandlerRegister.registrationsByChainId,
-  // The indexer's root logger; the chain's own adds its id.
-  ~logger,
-  ~sourceTiming=?,
-): (chain, Runtime.chain) => {
-  let logger = logger->Logger.withChainId(chainConfig.id)
-  let startBlock = resumedChainState.startBlock
-  let firstEventBlock = resumedChainState.firstEventBlockNumber
-  let numEventsProcessed = resumedChainState.numEventsProcessed
-  let progressBlockNumber =
-    // Can be -1 when not set
-    resumedChainState.progressBlockNumber >= 0
-      ? resumedChainState.progressBlockNumber
-      : startBlock - 1
-
-  // Handler binding + `where`-derived fetch state, and onBlock registrations,
-  // are already collected by `HandlerRegister.finishRegistration`, keyed by
-  // chain - this just looks up this chain's slice.
-  let {onEventRegistrations, onBlockRegistrations, onTransactionRegistrations} =
-    registrationsByChainId
-    ->Utils.Dict.dangerouslyGetNonOption(chainConfig.id->ChainId.toString)
-    ->Option.getOr({
-      onEventRegistrations: [],
-      onBlockRegistrations: [],
-      onTransactionRegistrations: [],
-    })
-  // A block handler without `_gte` counts its interval from the chain's start
-  // block. Spelled out here because a source matching blocks to handlers needs
-  // the origin, and the chain's start block is only resolved by now.
-  let onBlockRegistrations = onBlockRegistrations->Array.map(reg => {
-    ...reg,
-    startBlock: Some(reg.startBlock->Option.getOr(startBlock)),
-  })
-
-  chainConfig.contracts->Array.forEach(contract => {
-    switch contract.startBlock {
-    // Against the resolved `startBlock`, which came from storage:
-    // `chainConfig.startBlock` still says whatever config.yaml said.
-    | Some(contractStartBlock) if contractStartBlock < startBlock =>
-      JsError.throwWithMessage(
-        `The start block for contract "${contract.name}" is less than the chain start block. This is not supported yet.`,
-      )
-    | _ => ()
-    }
-  })
-
-  let handles = Runtime.makeChain(
-    ~chainConfig,
-    ~config,
-    ~contractMapping,
-    ~onEventRegistrations,
-    ~onBlockRegistrations,
-    ~onTransactionRegistrations,
-    ~logger,
-    ~isRealtime,
-    ~sourceTiming?,
-  )
-
-  // Seed chain density from whatever progress this chain already has (from a
-  // resumed DB state, or 0 on a fresh chain) - refined per-batch afterwards.
-  let chainDensity = switch firstEventBlock {
-  | Some(firstEventBlock) if progressBlockNumber > firstEventBlock && numEventsProcessed > 0. =>
-    Some(numEventsProcessed /. (progressBlockNumber - firstEventBlock)->Int.toFloat)
-  | _ => None
-  }
-
-  let (fetch, addresses) = Runtime.fetchParams(
-    ~maxAddrInPartition=config.maxAddrInPartition,
-    ~addressRows=resumedChainState.addressRows,
-    ~progressBlockNumber,
-    ~startBlock,
-    ~endBlock=resumedChainState.endBlock,
-    ~onEventRegistrations,
-    ~knownHeight=resumedChainState.sourceBlockNumber,
-    ~chainId=chainConfig.id,
-    ~blockLag=chainConfig.blockLag,
-    ~shouldRollbackOnReorg=config.shouldRollbackOnReorg,
-    // The resumed depth, not the config one: the pre-threshold lag Rust keeps
-    // must match the window reorg detection compares.
-    ~maxReorgDepth=resumedChainState.maxReorgDepth,
-    ~isInReorgThreshold,
-    ~chainDensity,
-    ~reorgThresholdReadyTolerance=config.reorgThresholdReadyTolerance,
-    ~blockThrottle=chainConfig.blockThrottle,
-    ~onBlockRegistrations,
-    ~onTransactionRegistrations,
-    ~firstEventBlock,
-    ~clientFilterAddressThreshold=Runtime.clientFilterAddressThreshold(config),
-    ~isResumed=true,
-  )
-
-  // Seed the stored reorg checkpoints (hash-only rows) so detection resumes
-  // against the hashes scanned before the restart.
-  let chainReorgCheckpoints =
-    reorgCheckpoints->Array.filter(reorgCheckpoint => reorgCheckpoint.chainId === chainConfig.id)
-  if chainReorgCheckpoints->Utils.Array.notEmpty {
-    let seedPage = BufferPage.fromBlocks(
-      chainReorgCheckpoints->Array.map((cp): BufferPage.observedBlock => {
-        blockNumber: cp.blockNumber,
-        blockHash: cp.blockHash,
-      }),
-      ~ecosystem=config.ecosystem.name,
-    )
-    handles.chainBuffer
-    ->ChainBuffer.mergePage(seedPage, ~reorgThreshold=0, ~reportOnly=false)
-    ->ignore
-  }
-
-  let chain = {
-    logger,
-    itemContext: {
-      chainId: chainConfig.id,
-      ecosystem: chainConfig.ecosystem,
-      onEventRegistrations,
-      onBlockRegistrations,
-      onTransactionRegistrations,
-    },
-    handles,
-    entities: EntityTables.make(config.userEntities->EntityTables.perChain),
-  }
-  let runtimeChain: Runtime.chain = {
-    fetch,
-    addresses,
-    boundFieldsJson: logger.boundFieldsJson,
-    // A block's time never changes, so the stored one stays true for the block
-    // progress is at - and keeps the metric reporting from the first scrape
-    // after a restart, rather than only once a batch commits.
-    committedProgressBlockTime: resumedChainState.progressBlockTime,
-    numEventsProcessed,
-    readyAt: resumedChainState.timestampCaughtUpToHeadOrEndblock->Option.map(Date.getTime),
-    reorgCheckpointIds: chainReorgCheckpoints->Array.map(cp => cp.checkpointId),
-    reorgCheckpointBlockNumbers: chainReorgCheckpoints->Array.map(cp => cp.blockNumber),
-  }
-  (chain, runtimeChain)
-}
-
 let makeFromDbState = (
   ~config: Config.t,
   ~logger: Logger.t,
   ~storage: Persistence.storage,
-  ~initialState: Persistence.initialState,
+  ~indexer: Indexer.t,
   ~registrationsByChainId,
   ~isDevelopmentMode=false,
   ~shouldUseTui=false,
@@ -423,63 +320,103 @@ let makeFromDbState = (
   ~onError,
   ~onExit=?,
   ~onArrivedAtHead=?,
+  ~effectRetries=?,
+  ~effectCallRecorder=?,
 ) => {
-  let isInReorgThreshold = if initialState.cleanRun {
-    false
-  } else {
-    // Check if any chain is in reorg threshold by comparing progress with sourceBlock - maxReorgDepth.
-    initialState.chains->Array.some(resumedChainState =>
-      isProgressInReorgThreshold(
-        ~progressBlockNumber=resumedChainState.progressBlockNumber,
-        ~sourceBlockNumber=resumedChainState.sourceBlockNumber,
-        ~maxReorgDepth=resumedChainState.maxReorgDepth,
-      )
-    )
-  }
-
-  // `ready_at` is durable: a chain that once caught up resumes realtime, and the
-  // deferred indexes committed alongside that stamp are not owed again.
-  let isRealtime =
-    initialState.chains->Array.length > 0 &&
-      initialState.chains->Array.every(c => c.timestampCaughtUpToHeadOrEndblock->Option.isSome)
-
-  let chains =
-    initialState.chains->Array.map((resumedChainState: Persistence.initialChainState) => {
-      let chainId = Config.getChain(config, ~chainId=resumedChainState.id)
-      let chainConfig = config.chainMap->ChainMap.get(chainId)
-      chainConfig->makeChainFromDbState(
-        ~resumedChainState,
-        ~reorgCheckpoints=initialState.reorgCheckpoints,
-        ~isInReorgThreshold,
-        ~isRealtime,
-        ~config,
-        ~contractMapping=initialState.contractMapping,
-        ~registrationsByChainId,
-        ~logger,
-        ~sourceTiming?,
-      )
+  let clock =
+    sourceTiming->Option.flatMap((timing: Runtime.timing) => timing.clock)->Option.getOr(Clock.real)
+  let chains = []
+  let startChains = []
+  let hostSources = []
+  indexer
+  ->Indexer.chains
+  ->Array.forEach(({id: chainId, startBlock}) => {
+    let chainConfig = config.chainMap->ChainMap.get(Config.getChain(config, ~chainId))
+    let logger = logger->Logger.withChainId(chainId)
+    let {
+      onEventRegistrations,
+      onBlockRegistrations,
+      onTransactionRegistrations,
+      onRollbackHandlers,
+    }: HandlerRegister.chainRegistrations =
+      registrationsByChainId
+      ->Utils.Dict.dangerouslyGetNonOption(chainId->ChainId.toString)
+      ->Option.getOr({
+        HandlerRegister.onEventRegistrations: [],
+        onBlockRegistrations: [],
+        onTransactionRegistrations: [],
+        onRollbackHandlers: [],
+      })
+    chains
+    ->Array.push({
+      logger,
+      itemContext: {
+        chainId,
+        ecosystem: chainConfig.ecosystem,
+        onEventRegistrations,
+        onBlockRegistrations,
+        onTransactionRegistrations,
+      },
+      entities: EntityTables.make(config.userEntities->EntityTables.perChain),
+      onRollbackHandlers,
     })
+    ->ignore
+    startChains
+    ->Array.push(
+      chainConfig->Runtime.startChainOf(
+        ~onEventRegistrations,
+        ~onBlockRegistrations,
+        ~onTransactionRegistrations,
+        ~maxAddressesPerRequest=config.maxAddrInPartition,
+        ~logger,
+      ),
+    )
+    ->ignore
+    chainConfig
+    ->Runtime.hostSourcesOf(~chainStartBlock=startBlock, ~addressStore=() =>
+      indexer->Runtime.addressStore(chainId)
+    )
+    ->Runtime.chainSourcesOf(
+      ~clock,
+      ~resolveSelection=JsSource.resolveSelectionOf(
+        ~onEventRegistrations,
+        ~onBlockRegistrations,
+        ~onTransactionRegistrations,
+      ),
+    )
+    ->Array.forEach(source => hostSources->Array.push((chainId, source))->ignore)
+  })
 
+  let storedEffectCaches = indexer->Indexer.storedEffectCaches->Storage.effectCacheRecordsOf
   let state = make(
     ~config,
     ~logger,
     ~storage,
+    ~indexer,
     ~chains,
-    ~isRealtime,
+    ~startChains,
+    ~hostSources,
+    ~sourceTiming=?sourceTiming->Option.map(Runtime.nativeTimingOf),
     ~targetBufferSize,
     ~inMemoryObjectsTarget?,
     ~holdRealtime,
-    ~committedFrontier=initialState.checkpointFrontier,
-    ~storedEffectCaches=initialState.cache,
+    ~effectRetries?,
+    ~effectCallRecorder?,
+    ~committedFrontier=indexer->Indexer.committedFrontier,
+    ~writtenBlocks=indexer
+    ->Indexer.chains
+    ->Array.map(chain => (chain.id, chain.progressBlockNumber))
+    ->WrittenBlocks.fromEntries,
+    ~storedEffectCaches,
     ~isDevelopmentMode,
     ~shouldUseTui,
     ~exitAfterFirstEventBlock,
     ~onError,
     ~onExit?,
     ~onArrivedAtHead?,
-    ~clock=?sourceTiming->Option.flatMap(timing => timing.clock),
+    ~clock,
   )
-  initialState.cache->Utils.Dict.forEach(({effectName, count, scope}) => {
+  storedEffectCaches->Utils.Dict.forEach(({effectName, count, scope}) => {
     state.effectState->EffectState.setUnregisteredCacheCount(~effectName, ~scope, ~count)
   })
   state
@@ -592,10 +529,7 @@ let eachEntityTable = (
 let effectState = (state: t) => state.effectState
 let storedEffectCaches = (state: t) => state.storedEffectCaches
 let committedFrontier = (state: t) => state.committedFrontier
-
-// The committed id a scope's in-memory rows compare against.
-let committedCheckpointIdFor = (state: t, ~scope) =>
-  state.config.checkpointSequence->CheckpointSequence.forScope(state.committedFrontier, ~scope)
+let writtenBlocks = (state: t) => state.writtenBlocks
 
 let processedBatches = (state: t) => state.processedBatches
 let writeFiber = (state: t) => state.writeFiber
@@ -606,10 +540,22 @@ let chainMetaThrottler = (state: t) => state.chainMetaThrottler
 // RuntimeHost's answer to what the runtime asks.
 let bindDispatch = (state: t, dispatch) => state.dispatch := dispatch
 
+// Rust may ask its first questions before this returns, so the dispatch is
+// bound first.
+let startRuntime = (state: t) =>
+  switch state.startRuntime {
+  | Some(start) =>
+    state.startRuntime = None
+    start()
+  | None => ()
+  }
+
 let loadManager = (state: t) => state.loadManager
 let onExit = (state: t) => state.onExit
 let onArrivedAtHead = (state: t) => state.onArrivedAtHead
 let isStopped = (state: t) => state.isStopped
+let effectRetries = (state: t) => state.effectRetries
+let effectCallRecorder = (state: t) => state.effectCallRecorder
 let isRunningHandlers = (state: t) => state.isRunningHandlers
 let setRunningHandlers = (state: t, isRunningHandlers) =>
   state.isRunningHandlers = isRunningHandlers
@@ -874,11 +820,9 @@ let drainBatchRun = (state: t): Batch.t => {
   let progressedChainsById = Dict.make()
   let totalBatchSize = ref(0)
   let items = []
-  let checkpointIds = []
   let checkpointChainIds = []
   let checkpointBlockNumbers = []
   let checkpointBlockHashes = []
-  let checkpointItemsCount = []
   let checkpointEventsProcessed = []
   let registeredAddresses = []
   all->Array.forEach(batch => {
@@ -889,11 +833,9 @@ let drainBatchRun = (state: t): Batch.t => {
       )
       totalBatchSize := totalBatchSize.contents + batch.totalBatchSize
       items->Array.pushMany(batch.items)
-      checkpointIds->Array.pushMany(batch.checkpointIds)
       checkpointChainIds->Array.pushMany(batch.checkpointChainIds)
       checkpointBlockNumbers->Array.pushMany(batch.checkpointBlockNumbers)
       checkpointBlockHashes->Array.pushMany(batch.checkpointBlockHashes)
-      checkpointItemsCount->Array.pushMany(batch.checkpointItemsCount)
       checkpointEventsProcessed->Array.pushMany(batch.checkpointEventsProcessed)
       registeredAddresses->Array.pushMany(batch.registeredAddresses)
     } else {
@@ -907,11 +849,9 @@ let drainBatchRun = (state: t): Batch.t => {
     items,
     progressedChainsById,
     history,
-    checkpointIds,
     checkpointChainIds,
     checkpointBlockNumbers,
     checkpointBlockHashes,
-    checkpointItemsCount,
     checkpointEventsProcessed,
     registeredAddresses,
     // Read already: a run is drained from batches that were processed.
@@ -927,20 +867,58 @@ let takeRollback = (state: t): option<Persistence.rollback> => {
   rollback
 }
 
-// Advance the committed (durably persisted) frontier after a successful write.
-// Written rows leave the buffer only once the transaction that holds them has
-// committed. A failed write keeps them, and re-inserting a row the database
-// already has is a no-op. Rows staged while the write was in flight belong to
-// later checkpoints — ids only ever grow — so this can't drop one unwritten.
-let markCommitted = (state: t, ~writtenFrontier) => {
-  state.committedFrontier = Frontier.mergeMax(state.committedFrontier, writtenFrontier)
+// Keeps the rollback for the next batch's onRollback handlers. A chain moved by
+// a rollback still waiting for its batch keeps where it was before that one.
+let recordRollbackForHandlers = (
+  state: t,
+  ~progressBeforeRollback: array<Runtime.chainBlock>,
+  ~progressedChains: array<Runtime.progressedChain>,
+  ~changedEntityIds,
+) => {
+  let chains = switch state.rollbackForHandlers {
+  | Some({chains}) => chains
+  | None => Dict.make()
+  }
+  progressBeforeRollback->Array.forEach(({chainId, blockNumber}) => {
+    let progressBlockAfter = (
+      progressedChains->Array.find(chain => chain.chainId === chainId)->Option.getOrThrow
+    ).progressBlockNumber
+    let progressBlockBefore = switch chains->ChainId.Dict.dangerouslyGetNonOption(chainId) {
+    | Some(pending) => pending.progressBlockBefore
+    | None => blockNumber
+    }
+    chains->ChainId.Dict.set(chainId, {chainId, progressBlockBefore, progressBlockAfter})
+  })
+  state.rollbackForHandlers = Some({chains, changedEntityIds})
+}
+
+let takeRollbackForHandlers = (state: t) => {
+  let rollback = state.rollbackForHandlers
+  state.rollbackForHandlers = None
+  rollback
+}
+
+// Advance the committed (durably persisted) frontier and written blocks after a
+// successful write. Written rows leave the buffer only once the transaction
+// that holds them has committed. A failed write keeps them, and re-inserting a
+// row the database already has is a no-op. Rows staged while the write was in
+// flight belong to later blocks, so this can't drop one unwritten.
+let markCommitted = (state: t, ~checkpoints: WriteCheckpoints.t) => {
+  state.committedFrontier = Frontier.mergeMax(
+    state.committedFrontier,
+    checkpoints->WriteCheckpoints.frontier,
+  )
+  state.writtenBlocks = WrittenBlocks.mergeMax(
+    state.writtenBlocks,
+    checkpoints->WriteCheckpoints.writtenBlocks,
+  )
 }
 
 // Reset the in-memory tables and arm the rollback diff that the next write
-// commits. The diff ids start from the committed frontier — a rollback that
-// supersedes an unwritten one takes over its ids along with its rows. A sibling
-// the rollback leaves alone gets no diff row: burning an id on it would leave a
-// hole in its sequence.
+// commits, at the block the rollback left each chain it moved on. The write
+// numbers the diff's checkpoints from the committed frontier, so a rollback
+// that supersedes an unwritten one takes over its ids along with its rows. A
+// sibling the rollback leaves alone gets no diff row.
 let beginRollbackDiff = (
   state: t,
   ~floors: RollbackFloors.t,
@@ -948,19 +926,14 @@ let beginRollbackDiff = (
   ~rolledBackAddresses,
   // Every chain's committed progress block after the rollback.
   ~committedProgress: array<Runtime.chainBlock>,
-): Frontier.t => {
-  let diffFrontier = {
-    let cursor =
-      state.config.checkpointSequence->CheckpointSequence.cursor(~frontier=state.committedFrontier)
+) => {
+  let diffBlocks =
     floors.checkpointBounds.byChain
     ->Frontier.chainIds
-    ->Array.map(chainId => (chainId, cursor->CheckpointSequence.next(~chainId)))
-    ->Frontier.fromEntries
-  }
-  let committedProgressBlockNumber = chainId =>
-    (
+    ->Array.map(chainId =>
       committedProgress->Array.find(chain => chain.chainId === chainId)->Option.getOrThrow
-    ).blockNumber
+    )
+  state.writtenBlocks = state.writtenBlocks->WrittenBlocks.rollBack(~to=diffBlocks)
   let perChainEntities = state.config.userEntities->EntityTables.perChain
   state.entities = EntityTables.make(state.config.userEntities->EntityTables.crossChain)
   // Rollback discards every uncommitted change, so each chain's partition is
@@ -989,19 +962,11 @@ let beginRollbackDiff = (
   | None => progressedChains
   }
   state.rollback = Some({
-    diffFrontier,
-    diffCheckpoints: diffFrontier
-    ->Frontier.entries
-    ->Array.map(((chainId, checkpointId)): InternalTable.Checkpoints.diffCheckpoint => {
-      chainId,
-      checkpointId,
-      blockNumber: committedProgressBlockNumber(chainId),
-    }),
+    diffBlocks,
     floors,
     progressedChains,
     rolledBackAddresses,
   })
-  diffFrontier
 }
 
 // Stops the write loop and the indexer: the runtime asks nothing more of a run

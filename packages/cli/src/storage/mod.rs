@@ -8,7 +8,8 @@
 //! - the stores themselves, [`postgres`] and [`clickhouse`], each
 //!   reading what it keeps off the same domain values.
 //!
-//! JavaScript reaches all of it through [`js`], which only converts.
+//! JavaScript reaches all of it through the indexer (`indexer::storage`),
+//! which only converts.
 
 #![allow(
     clippy::disallowed_methods,
@@ -27,10 +28,6 @@ pub(crate) mod schema;
 pub(crate) mod service;
 pub(crate) mod types;
 
-// The addon registers these; a test build has no registration and would see
-// every export as dead.
-#[cfg_attr(test, allow(dead_code))]
-mod js;
 #[cfg(test)]
 mod live_tests;
 
@@ -38,7 +35,6 @@ pub(crate) use batch::{Batch, RollbackWrite};
 pub(crate) use handoff::{Failure, Handoff, WriteError};
 pub(crate) use service::Storage;
 
-use rows::ResultSet;
 use types::{Addresses, ChainConfig, ResumedChain};
 
 #[napi_derive::napi(string_enum)]
@@ -49,9 +45,8 @@ pub enum Store {
 }
 
 /// What the stores hold before anything is initialized or resumed.
-#[napi_derive::napi(string_enum)]
-#[derive(Debug, PartialEq, Eq)]
-pub enum Holding {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Holding {
     Nothing,
     Initialized,
     /// ClickHouse holds indexed data Postgres has none of.
@@ -85,7 +80,7 @@ pub(crate) struct Resume {
 
 pub(crate) struct Resumed {
     pub chains: Vec<ResumedChain>,
-    pub addresses: ResultSet,
+    pub addresses: Addresses,
     pub reorg_checkpoints: Vec<types::ReorgCheckpoint>,
     pub caches: Vec<effect_cache::StoredCache>,
 }

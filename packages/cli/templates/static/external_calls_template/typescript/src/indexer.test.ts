@@ -36,6 +36,22 @@ describe("UniswapV3Factory PoolCreated (integration)", () => {
           },
           "block": 12369739,
           "chainId": 1,
+          "effectCalls": {
+            "fetchTokenDetails": [
+              {
+                "input": "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984",
+                "output": {
+                  "decimal": 18,
+                },
+              },
+              {
+                "input": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+                "output": {
+                  "decimal": 18,
+                },
+              },
+            ],
+          },
           "eventsProcessed": 1,
         },
       ]

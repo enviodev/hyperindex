@@ -1,28 +1,14 @@
 type method = [
-  | #holding
-  | #initialize
-  | #readStoredConfig
   | #dumpEffectCache
   | #loadOrThrow
 ]
 
 type t = {
-  holdingCalls: array<bool>,
-  resolveHolding: Persistence.holding => unit,
-  initializeCalls: array<{"chainConfigs": array<Config.chain>, "envioInfo": JSON.t}>,
-  resolveInitialize: Persistence.initialState => unit,
   loadOrThrowCalls: array<{"filter": dict<dict<unknown>>, "tableName": string}>,
   storage: Persistence.storage,
 }
 
-// What a resume finds stored: by default, a storage an empty config built.
-let emptyStored: ResumePlan.stored = {
-  envioInfo: Some(JSON.Encode.object(Dict.make())),
-  chains: [],
-  contractMapping: ContractMapping.empty,
-}
-
-let make = (methods: array<method>, ~dbEntities=[], ~stored=emptyStored) => {
+let make = (methods: array<method>, ~dbEntities=[]) => {
   let implement = (method: method, fn) => {
     if methods->Array.includes(method) {
       fn
@@ -39,49 +25,13 @@ let make = (methods: array<method>, ~dbEntities=[], ~stored=emptyStored) => {
     }
   }
 
-  let holdingCalls = []
-  let initializeCalls = []
-  let holdingResolveFns = []
-  let initializeResolveFns = []
   let loadOrThrowCalls = []
 
   {
-    holdingCalls,
-    initializeCalls,
     loadOrThrowCalls,
-    resolveHolding: holding => {
-      holdingResolveFns->Array.forEach(resolve => resolve(holding))
-    },
-    resolveInitialize: (initialState: Persistence.initialState) => {
-      initializeResolveFns->Array.forEach(resolve => resolve(initialState))
-    },
     storage: {
       name: "mock",
       entityStoreName: _ => "mock",
-      holding: implement(#holding, () => {
-        holdingCalls->Array.push(true)->ignore
-        Promise.make((resolve, _reject) => {
-          holdingResolveFns->Array.push(resolve)->ignore
-        })
-      }),
-      initialize: implement(#initialize, (~chainConfigs=[], ~contractMapping as _, ~envioInfo) => {
-        initializeCalls
-        ->Array.push({
-          "chainConfigs": chainConfigs,
-          "envioInfo": envioInfo,
-        })
-        ->ignore
-        Promise.make((resolve, _reject) => {
-          initializeResolveFns->Array.push(resolve)->ignore
-        })
-      }),
-      readStoredConfig: implement(#readStoredConfig, () => Promise.resolve(stored)),
-      addChain: (~chainConfig as _, ~contractMapping as _) =>
-        JsError.throwWithMessage("Not implemented"),
-      resumeInitialState: (~chainIds as _, ~contractMapping as _) =>
-        JsError.throwWithMessage("Not implemented"),
-      takeOver: (~committed as _) => JsError.throwWithMessage("Not implemented"),
-      readChainProgress: (~chainIds as _) => JsError.throwWithMessage("Not implemented"),
       dumpEffectCache: implement(#dumpEffectCache, () => Promise.resolve()),
       loadOrThrow: (~filter, ~table: Table.table) => {
         implementBody(#loadOrThrow, () => {
@@ -118,6 +68,7 @@ let make = (methods: array<method>, ~dbEntities=[], ~stored=emptyStored) => {
       writeBatch: (
         ~batch as _,
         ~rollback as _,
+        ~checkpoints as _,
         ~config as _,
         ~updatedEffectsCache as _,
         ~updatedEntities as _,

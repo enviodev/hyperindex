@@ -1,5 +1,5 @@
-// What every handler run of an indexer shares. The run itself — its item,
-// checkpoint and whether it's a preload — is read from the RunScope it was
+// What every handler run of an indexer shares. The run itself — its item and
+// whether it's a preload — is read from the RunScope it was
 // entered with, so one context object serves every run, concurrent ones and
 // both passes included.
 type params = {
@@ -57,18 +57,23 @@ let isCrossChain = (params: params, effect: Internal.effect) =>
 
 // A chain-scoped effect always resolves against the chain of the handler run
 // that triggered the call, even several effects deep.
+//
+// In a preload run, a failed call aborts its caller: the handler run, whose
+// later `context` accesses then throw, or the effect run, whose output is then
+// discarded. A handler's own run that joined a call its preload run started and
+// that aborted calls again.
 let rec callEffect = (
   params: params,
   ~run: RunScope.handlerRun,
-  ~caller: option<Internal.effect>,
+  ~caller: option<(Internal.effect, RunScope.effectRun)>,
   effect: Internal.effect,
   input: Internal.effectInput,
 ) => {
-  let handlerChainId = run.item->Internal.getItemChainId
+  let handlerChainId = run->RunScope.handlerChainId
   let scope = params->isCrossChain(effect) ? Internal.CrossChain : Internal.Chain(handlerChainId)
 
   switch (caller, scope) {
-  | (Some(callerEffect), Chain(_)) if params->isCrossChain(callerEffect) =>
+  | (Some((callerEffect, _)), Chain(_)) if params->isCrossChain(callerEffect) =>
     // A cross-chain effect isn't tied to a single chain, so it has no chain
     // to resolve a chain-scoped child against. Reject before any cache work.
     JsError.throwWithMessage(
@@ -77,30 +82,59 @@ let rec callEffect = (
   | _ => ()
   }
 
-  let effectContext = makeEffectContext(
-    ~chainId=switch scope {
-    | Internal.Chain(chainId) => Some(chainId)
-    | Internal.CrossChain => None
-    },
-    ~effectName=effect.name,
-    ~defaultShouldCache=effect.defaultShouldCache,
-    ~callEffect=(child, input) => params->callEffect(~run, ~caller=Some(effect), child, input),
-  )
-  effectContext->RunScope.attachEffectRun({caller: run, effectName: effect.name})
-  LoadLayer.loadEffect(
+  let makeContext = () => {
+    let effectRun: RunScope.effectRun = {caller: run, effectName: effect.name, sawAbort: false}
+    let effectContext = makeEffectContext(
+      ~chainId=switch scope {
+      | Internal.Chain(chainId) => Some(chainId)
+      | Internal.CrossChain => None
+      },
+      ~effectName=effect.name,
+      ~defaultShouldCache=effect.defaultShouldCache,
+      ~callEffect=(child, input) =>
+        params->callEffect(~run, ~caller=Some((effect, effectRun)), child, input),
+    )
+    effectContext->RunScope.attachEffectRun(effectRun)
+    effectContext
+  }
+  let call = LoadLayer.loadEffect(
     ~loadManager=params.loadManager,
     ~effect,
     ~effectArgs={
       input,
-      context: effectContext,
+      makeContext,
       cacheKey: input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow,
       chainId: handlerChainId,
-      checkpointId: run.checkpointId,
+      block: run->RunScope.handlerChangeBlock,
+      isPreload: run.isPreload,
     },
     ~scope,
     ~hostState=params.hostState,
     ~shouldGroup=run.isPreload,
   )
+  if run.isPreload {
+    let aborted = call->Promise.catch(_ => {
+      switch caller {
+      | Some((_, callerRun)) => callerRun.sawAbort = true
+      | None => run.isAborted = true
+      }
+      Promise.reject(PreloadAbort.error)
+    })
+    // The indexer exits on an unhandled rejection, and a handler may start a
+    // call without awaiting it.
+    aborted->Promise.catch(_ => Promise.resolve(%raw(`undefined`)))->ignore
+    aborted
+  } else {
+    call->Promise.catch(exn =>
+      if exn->PreloadAbort.is {
+        params->callEffect(~run, ~caller, effect, input)
+      } else {
+        // `Promise.catch` hands over a JavaScript error wrapped; the handler
+        // must get the effect's own error.
+        Promise.reject(exn->Utils.prettifyExn)
+      }
+    )
+  }
 }
 
 // A TTL drops an entity's rows whenever ClickHouse merges them, so for one kept
@@ -133,7 +167,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   // to the chain the handler runs on and a cross-chain one to the shared
   // partition.
   let scopeOf = (run: RunScope.handlerRun) =>
-    entityConfig->InMemoryStore.entityScope(~chainId=run.item->Internal.getItemChainId)
+    entityConfig->InMemoryStore.entityScope(~chainId=run->RunScope.handlerChainId)
 
   let loadById = entityId => {
     let run = RunScope.currentHandlerRunOrThrow(~prop)
@@ -151,30 +185,46 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     let scope = run->scopeOf
     params.hostState
     ->InMemoryStore.getInMemTable(~entityConfig, ~scope)
-    ->InMemoryTable.Entity.set(
-      ~committedCheckpointId=params.hostState->HostState.committedCheckpointIdFor(~scope),
-      change,
-    )
+    ->InMemoryTable.Entity.set(~writtenBlocks=params.hostState->HostState.writtenBlocks, change)
+  }
+
+  // An onRollback run only reads, preload included.
+  let writingRunOrThrow = (~op) => {
+    let run = RunScope.currentHandlerRunOrThrow(~prop)
+    switch run.subject {
+    | Rollback(_) =>
+      JsError.throwWithMessage(
+        `context.${prop}.${op}() is unavailable in indexer.onRollback: the rollback already restored the entities. Only read them there, with get, getOrThrow or getWhere.`,
+      )
+    | Item(item) => (run, item)
+    }
   }
 
   // A preload run's writes are no-ops: its run proper makes them.
   let set = (entity: Internal.entity) => {
-    let run = RunScope.currentHandlerRunOrThrow(~prop)
+    let (run, item) = writingRunOrThrow(~op="set")
     if !run.isPreload {
       run->write(
         Set({
           entityId: entity.id->EntityId.unsafeOfString,
-          checkpointId: run.checkpointId,
           entity,
+          chainId: item->Internal.getItemChainId,
+          block: Block(item->Internal.getItemBlockNumber),
         }),
       )
     }
   }
 
   let deleteUnsafe = entityId => {
-    let run = RunScope.currentHandlerRunOrThrow(~prop)
+    let (run, item) = writingRunOrThrow(~op="deleteUnsafe")
     if !run.isPreload {
-      run->write(Delete({entityId, checkpointId: run.checkpointId}))
+      run->write(
+        Delete({
+          entityId,
+          chainId: item->Internal.getItemChainId,
+          block: Block(item->Internal.getItemBlockNumber),
+        }),
+      )
     }
   }
 
@@ -257,14 +307,30 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
     )
   )
   // Reads the run when called, so a kept `context.effect` is refused once its
-  // handler resolved, like a kept entity accessor.
-  let effect = (effect, input) =>
-    params->callEffect(
-      ~run=RunScope.currentHandlerRunOrThrow(~prop="effect"),
-      ~caller=None,
-      effect,
-      input,
-    )
+  // handler resolved, like a kept entity accessor. Recorded here rather than in
+  // `callEffect`, which calls itself again after a preload abort.
+  let effect = (effect: Internal.effect, input) => {
+    let run = RunScope.currentHandlerRunOrThrow(~prop="effect")
+    // Recorded before the call starts: building its cache key can throw.
+    // createTestIndexer, the only recorder, never runs onRollback.
+    switch (params.hostState->HostState.effectCallRecorder, run.subject) {
+    | (Some(record), Item(item)) if !run.isPreload =>
+      let call: HostState.effectCall = {input: input}
+      record(
+        ~effectName=effect.name,
+        ~chainId=item->Internal.getItemChainId,
+        ~blockNumber=item->Internal.getItemBlockNumber,
+        call,
+      )
+      params
+      ->callEffect(~run, ~caller=None, effect, input)
+      ->Promise.thenResolve(output => {
+        call->HostState.setEffectCallOutput(output)
+        output
+      })
+    | _ => params->callEffect(~run, ~caller=None, effect, input)
+    }
+  }
   context
   ->Utils.Object.definePropertyWithValue(
     "effect",
@@ -281,7 +347,7 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
   define("isPreload", run => run.isPreload->(Utils.magic: bool => unknown))
   define("chain", run =>
     params.chains
-    ->ChainId.Dict.dangerouslyGetNonOption(run.item->Internal.getItemChainId)
+    ->ChainId.Dict.dangerouslyGetNonOption(run->RunScope.handlerChainId)
     ->(Utils.magic: option<Internal.chainInfo> => unknown)
   )
   params.config.userEntitiesByName->Utils.Dict.forEachWithKey((entityConfig, name) => {

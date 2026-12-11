@@ -2,6 +2,7 @@
 use super::human_config::svm::{ArgDef, ArgType};
 use super::human_config::{self, evm::HumanConfig, StartBlock};
 use crate::constants::reserved_keywords::RESERVED_NAMES;
+use crate::storage::types::MAX_STORED_BLOCK;
 use anyhow::{anyhow, Context};
 use regex::Regex;
 
@@ -171,10 +172,36 @@ pub(crate) fn validate_no_contract_start_block_with_latest<T>(
     Ok(())
 }
 
+/// Refuses a configured block that storage's 32-bit block columns can't hold.
+/// Heights a source reports are checked at runtime, in `ChainFetch`.
+fn validate_blocks_fit_storage(
+    chain: &str,
+    blocks: [(&str, Option<u64>); 2],
+) -> anyhow::Result<()> {
+    for (field, block) in blocks {
+        let Some(block) = block else { continue };
+        if !i64::try_from(block).is_ok_and(|block| block <= MAX_STORED_BLOCK) {
+            return Err(anyhow!(
+                "Chain {chain} has {field} {block}, past {MAX_STORED_BLOCK}, the highest block \
+                 number envio's storage keeps. Set {field} to {MAX_STORED_BLOCK} or lower in \
+                 config.yaml."
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_deserialized_fuel_config_yaml(
     fuel_config: &human_config::fuel::HumanConfig,
 ) -> anyhow::Result<()> {
     for chain in &fuel_config.chains {
+        validate_blocks_fit_storage(
+            &chain.id.to_string(),
+            [
+                ("start_block", chain.start_block.number()),
+                ("end_block", chain.end_block),
+            ],
+        )?;
         validate_no_contract_start_block_with_latest(
             chain.id,
             chain.start_block,
@@ -199,7 +226,7 @@ impl human_config::evm::Chain {
     pub(crate) fn validate_endblock_lte_startblock(&self) -> anyhow::Result<()> {
         // A `latest` start block isn't known until runtime, so it can't be
         // checked here - the indexer re-validates once it resolves "latest"
-        // to a concrete block (see StartBlockResolver.res).
+        // to a concrete block (see `indexer::latest_start_block`).
         if let (Some(network_endblock), StartBlock::Number(start_block)) =
             (self.end_block, self.start_block)
         {
@@ -225,6 +252,13 @@ impl human_config::evm::Chain {
 
 pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> anyhow::Result<()> {
     for chain in &evm_config.chains {
+        validate_blocks_fit_storage(
+            &chain.id.to_string(),
+            [
+                ("start_block", chain.start_block.number()),
+                ("end_block", chain.end_block),
+            ],
+        )?;
         // validate endblock is a greater than the startblock
         chain.validate_endblock_lte_startblock()?;
         chain.validate_no_contract_start_block_with_latest()?;
@@ -421,6 +455,16 @@ pub(crate) fn validate_deserialized_svm_config_yaml(
 ) -> anyhow::Result<()> {
     use super::human_config::svm::{ChainProgramId, ProgramId};
 
+    for chain in &svm_config.chains {
+        validate_blocks_fit_storage(
+            &chain.id.token(),
+            [
+                ("start_slot", chain.start_slot.number()),
+                ("end_slot", chain.end_slot),
+            ],
+        )?;
+    }
+
     let mut all_program_names: Vec<String> = Vec::new();
 
     for program in &svm_config.programs {
@@ -531,7 +575,7 @@ mod tests {
     #[test]
     fn endblock_lte_startblock_cannot_check_latest_statically_so_it_always_passes() {
         // "latest" isn't known until runtime - the indexer re-validates once
-        // it resolves to a concrete block (see StartBlockResolver.res).
+        // it resolves to a concrete block (see `indexer::latest_start_block`).
         let chain = make_chain(
             super::StartBlock::Tag(super::human_config::StartBlockTag::Latest),
             Some(1),

@@ -196,6 +196,7 @@ let installMockSourceRegistrations = (
           onEventRegistrations: [],
           onBlockRegistrations: [],
           onTransactionRegistrations: [],
+          onRollbackHandlers: [],
         }
         registrationsByChainId->Dict.set(key, registrations)
         registrations
@@ -1344,7 +1345,7 @@ let make = (
             )
           }
         }),
-        implementation: Js({
+        implementation: {
           getBlockHashes,
           getItems: implement(#getItemsOrThrow, (
             ~fromBlock,
@@ -1468,7 +1469,7 @@ let make = (
             )
           | false => None
           },
-        }),
+        },
       }
       setMockSourceState(source, state)
       source

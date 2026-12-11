@@ -24,21 +24,11 @@ let toBatch = (state: HostState.t, batch: Runtime.batch): Batch.t => {
     items,
     progressedChainsById,
     history: state->HostState.config->HistoryPolicy.decide(~shouldSaveHistory),
-    checkpointIds: batch.checkpointIds,
     checkpointChainIds: batch.checkpointChainIds,
     checkpointBlockNumbers: batch.checkpointBlockNumbers,
     checkpointBlockHashes: batch.checkpointBlockHashes,
-    checkpointItemsCount: batch.checkpointItemsCount,
     checkpointEventsProcessed: batch.checkpointEventsProcessed,
-    registeredAddresses: batch.registeredAddresses->Array.map((address): AddressRows.staged => {
-      row: {
-        chainId: address.chainId,
-        address: address.address,
-        contractId: address.contractId,
-        registrationBlock: address.registrationBlock,
-      },
-      checkpointId: address.checkpointId,
-    }),
+    registeredAddresses: batch.registeredAddresses->Option.mapOr([], registered => [registered]),
   }
 }
 
@@ -138,6 +128,7 @@ let commitRollback = async (
   ~progressedChains: array<Runtime.progressedChain>,
   ~rolledBackAddresses: array<Runtime.rolledBackAddressKey>,
   ~committedProgress,
+  ~progressBeforeRollback,
 ) => {
   let diff = await state->InMemoryStore.prepareRollbackDiff(
     ~floors,
@@ -161,11 +152,12 @@ let commitRollback = async (
     "Rollback entity changes",
     ~params={"deleted": diff["deletedEntities"], "upserted": diff["setEntities"]},
   )
-  Runtime.RollbackCommitted({
-    diffFrontier: diff["diffFrontier"]
-    ->Frontier.entries
-    ->Array.map(((chainId, checkpointId)): Runtime.chainCheckpoint => {chainId, checkpointId}),
-  })
+  state->HostState.recordRollbackForHandlers(
+    ~progressBeforeRollback,
+    ~progressedChains,
+    ~changedEntityIds=diff["changedEntityIds"],
+  )
+  Runtime.RollbackCommitted()
 }
 
 let stageChainMeta = (state: HostState.t, chains: array<Runtime.chainMeta>) => {
@@ -189,7 +181,8 @@ let stageChainMeta = (state: HostState.t, chains: array<Runtime.chainMeta>) => {
 // Starts the runtime, answering what it asks from then on.
 let start = (state: HostState.t) => {
   let runtime = state->HostState.runtime
-  let handlerRuntime = HandlerRuntime.make(state, ~isRealtime=runtime->Runtime.isRealtime)
+  let isRealtime = runtime->Runtime.isRealtime
+  let handlerRuntime = HandlerRuntime.make(state, ~isRealtime)
   // Between a rollback's prepare and its commit, which the runtime asks for in
   // turn.
   let rollbackFloors = ref(None)
@@ -228,7 +221,13 @@ let start = (state: HostState.t) => {
         rollbackFloors := Some(floors)
         Some(answer)
       })
-    | RollbackCommit({request, progressedChains, rolledBackAddresses, committedProgress}) =>
+    | RollbackCommit({
+        request,
+        progressedChains,
+        rolledBackAddresses,
+        committedProgress,
+        progressBeforeRollback,
+      }) =>
       answerWith(request, async () => {
         let answer = await commitRollback(
           state,
@@ -236,6 +235,7 @@ let start = (state: HostState.t) => {
           ~progressedChains,
           ~rolledBackAddresses,
           ~committedProgress,
+          ~progressBeforeRollback,
         )
         rollbackFloors := None
         Some(answer)
@@ -267,12 +267,12 @@ let start = (state: HostState.t) => {
     }
   )
 
+  state->HostState.startRuntime
+
   // Resuming already ready means the FinalizingIndexes phase is behind us and
   // won't run again, so this is the only pass that can restore an index the
   // database lost while the indexer was down.
-  if runtime->Runtime.isRealtime {
+  if isRealtime {
     state->FinalizeBackfill.repairSchemaIndexes->Promise.ignore
   }
-
-  runtime->Runtime.start
 }

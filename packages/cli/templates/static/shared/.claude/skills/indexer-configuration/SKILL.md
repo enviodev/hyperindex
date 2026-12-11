@@ -36,7 +36,7 @@ chains:
         address: "0x1234..."
 ```
 
-Uses `chains` (not `networks`) and `max_reorg_depth` (not `confirmed_block_threshold`).
+Uses `chains` (not `networks`) and `max_reorg_depth` (not `confirmed_block_threshold`). Fuel has no `max_reorg_depth`: a Fuel chain never reorgs.
 
 ## Contract Addresses
 

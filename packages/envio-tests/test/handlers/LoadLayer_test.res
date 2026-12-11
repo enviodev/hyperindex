@@ -1,5 +1,16 @@
 open Vitest
 
+// A context as `UserContext` makes one, with the effect run it carries.
+let effectContextForTest = () => {
+  let context = {"cache": false}->(Utils.magic: {..} => Internal.effectContext)
+  context->RunScope.attachEffectRun({
+    caller: %raw(`undefined`),
+    effectName: "test",
+    sawAbort: false,
+  })
+  context
+}
+
 // `User` restates the generated entity record: a linked field is stored as its
 // `_id` column, and an enum column is a plain string outside a generated
 // project.
@@ -762,10 +773,11 @@ describe("LoadLayer effect cache", () => {
           ~effect,
           ~effectArgs={
             input: "test"->(Utils.magic: string => Internal.effectInput),
-            context: {"cache": false}->(Utils.magic: {..} => Internal.effectContext),
+            makeContext: effectContextForTest,
             cacheKey: "test",
             chainId: 1337->ChainId.fromInt,
-            checkpointId: 0n,
+            block: Block(0),
+            isPreload: false,
           },
           ~scope=Internal.CrossChain,
           ~hostState,
@@ -790,10 +802,11 @@ describe("LoadLayer effect scope isolation", () => {
         ~effect,
         ~effectArgs={
           input: input->(Utils.magic: string => Internal.effectInput),
-          context: {"cache": false}->(Utils.magic: {..} => Internal.effectContext),
+          makeContext: effectContextForTest,
           cacheKey: input,
           chainId: 1337->ChainId.fromInt,
-          checkpointId: 0n,
+          block: Block(0),
+          isPreload: false,
         },
         ~scope,
         ~hostState,
@@ -971,10 +984,11 @@ chains:
       ~effect,
       ~effectArgs={
         input: "a"->(Utils.magic: string => Internal.effectInput),
-        context: {"cache": false}->(Utils.magic: {..} => Internal.effectContext),
+        makeContext: effectContextForTest,
         cacheKey: "a",
         chainId: 1337->ChainId.fromInt,
-        checkpointId: 5n,
+        block: Block(5),
+        isPreload: false,
       },
       ~scope=CrossChain,
       ~hostState,
@@ -983,13 +997,11 @@ chains:
     let inMemTable = hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope=CrossChain)
     let before = inMemTable.changesCount
 
-    // Chain 1337 committed the entry's checkpoint; chain 1 is only at its second.
-    hostState->HostState.markCommitted(
-      ~writtenFrontier=Frontier.fromEntries([
-        (1->ChainId.fromInt, 2n),
-        (1337->ChainId.fromInt, 5n),
-      ]),
-    )
+    // Chain 1337 wrote the entry's block; chain 1 is only at its second.
+    hostState.writtenBlocks = WrittenBlocks.fromEntries([
+      (1->ChainId.fromInt, 2),
+      (1337->ChainId.fromInt, 5),
+    ])
     hostState->Writing.dropCommitted(~keepLoadedFromDb=false)
 
     t.expect((config.checkpointSequence, before, inMemTable.changesCount)).toEqual((
@@ -1027,19 +1039,18 @@ chains:
     let _ = await call(~scope=Chain(1->ChainId.fromInt), ~input="a")
 
     // A reorg wipes the effect in-mem tables (HostState.beginRollbackDiff).
-    let _ =
-      hostState->HostState.beginRollbackDiff(
-        ~floors=RollbackFloors.make(
-          ~sequence=SharedAcrossChains,
-          ~chainIds=[],
-          ~floorCheckpointId=0n,
-          ~reorgChainId=1->ChainId.fromInt,
-          ~forkBlockNumber=0,
-        ),
-        ~progressedChains=[],
-        ~rolledBackAddresses=[],
-        ~committedProgress=[],
-      )
+    hostState->HostState.beginRollbackDiff(
+      ~floors=RollbackFloors.make(
+        ~sequence=SharedAcrossChains,
+        ~chainIds=[],
+        ~floorCheckpointId=0n,
+        ~reorgChainId=1->ChainId.fromInt,
+        ~forkBlockNumber=0,
+      ),
+      ~progressedChains=[],
+      ~rolledBackAddresses=[],
+      ~committedProgress=[],
+    )
 
     // The window hasn't elapsed, so the budget must still be spent: the next
     // call is queued (not run) rather than getting a fresh budget from the reset.

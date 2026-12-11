@@ -408,11 +408,14 @@ async fn a_resume_reads_only_the_chains_it_indexes() {
     let chain_ids =
         |chains: &[ResumedChain]| chains.iter().map(|chain| chain.id).collect::<Vec<_>>();
     let read = |resumed: super::Resumed| {
-        let columns = resumed.addresses.arena.columns();
         (
             chain_ids(&resumed.chains),
-            (0..resumed.addresses.arena.rows())
-                .map(|row| (columns[0].f64_at(row), columns[1].bytes_at(row).to_vec()))
+            resumed
+                .addresses
+                .chain_ids
+                .iter()
+                .zip(&resumed.addresses.addresses)
+                .map(|(&chain_id, address)| (chain_id as f64, address.clone()))
                 .collect::<Vec<_>>(),
             resumed
                 .caches
