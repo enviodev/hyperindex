@@ -312,13 +312,14 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
   let effect = (effect: Internal.effect, input) => {
     let run = RunScope.currentHandlerRunOrThrow(~prop="effect")
     // Recorded before the call starts: building its cache key can throw.
-    switch params.hostState->HostState.effectCallRecorder {
-    | Some(record) if !run.isPreload =>
+    // createTestIndexer, the only recorder, never runs onRollback.
+    switch (params.hostState->HostState.effectCallRecorder, run.subject) {
+    | (Some(record), Item(item)) if !run.isPreload =>
       let call: HostState.effectCall = {input: input}
       record(
         ~effectName=effect.name,
-        ~chainId=run.item->Internal.getItemChainId,
-        ~blockNumber=run.item->Internal.getItemBlockNumber,
+        ~chainId=item->Internal.getItemChainId,
+        ~blockNumber=item->Internal.getItemBlockNumber,
         call,
       )
       params
