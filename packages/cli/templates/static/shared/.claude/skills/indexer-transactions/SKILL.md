@@ -81,7 +81,8 @@ What the handler gets:
   with the names below. A field the filter compares is fetched but readable
   only when listed. Reading an unlisted field is a type error.
 - `context` is an event handler's: entities, effects, `log`, `chain.id`,
-  `isPreload`. The handler runs in the preload pass too.
+  `isPreload`. The handler runs in the preload pass too, and runs again when
+  that run can't be kept.
 - A transaction's handlers run before the event handlers of that transaction
   and after the events of earlier ones. Block handlers run last in the block.
 

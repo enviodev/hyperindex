@@ -8,6 +8,9 @@ type t = {
   handlerContext: Internal.handlerContext,
   contractRegisterContext: Internal.contractRegisterContext,
   mutable isRealtime: bool,
+  // Keyed by the user's handler function, which every chain's registration of
+  // it shares.
+  speculationPolicyByHandler: Utils.Map.t<unknown, Speculation.Policy.t>,
 }
 
 let makeChains = (hostChains: dict<HostState.chain>, ~isRealtime): Internal.chains => {
@@ -32,6 +35,27 @@ let make = (hostState: HostState.t, ~isRealtime) => {
     handlerContext: UserContext.makeHandlerContext(params),
     contractRegisterContext: ContractRegisterContext.make(~config),
     isRealtime,
+    speculationPolicyByHandler: Utils.Map.make(),
+  }
+}
+
+let speculationPolicyFor = (runtime: t, item: Internal.item) => {
+  let handler = switch item {
+  | Block({onBlockRegistration: {handler}}) =>
+    handler->(Utils.magic: (Internal.onBlockArgs => promise<unit>) => unknown)
+  | Transaction({onTransactionRegistration: {handler}}) =>
+    handler->(Utils.magic: (Internal.onTransactionArgs => promise<unit>) => unknown)
+  | Event(_) =>
+    (item->Internal.castUnsafeEventItem).onEventRegistration.handler->(
+      Utils.magic: option<Internal.handler> => unknown
+    )
+  }
+  switch runtime.speculationPolicyByHandler->Utils.Map.get(handler) {
+  | Some(policy) => policy
+  | None =>
+    let policy = Speculation.Policy.make()
+    runtime.speculationPolicyByHandler->Utils.Map.set(handler, policy)->ignore
+    policy
   }
 }
 

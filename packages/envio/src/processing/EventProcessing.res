@@ -21,14 +21,14 @@ let invokeHandler = (runtime: HandlerRuntime.t, item: Internal.item) => {
   }
 }
 
-let handlerScope = (runtime: HandlerRuntime.t, ~item, ~isPreload) => RunScope.Handler({
+let makeHandlerRun = (runtime: HandlerRuntime.t, ~item, ~mode): RunScope.handlerRun => {
   subject: Item(item),
-  isPreload,
+  mode,
   isResolved: false,
   isAborted: false,
   chainLogger: runtime->HandlerRuntime.chainLoggerFor(item),
   ecosystem: runtime->HandlerRuntime.ecosystem,
-})
+}
 
 let eventStat = (runtime: HandlerRuntime.t, item: Internal.item) =>
   switch item {
@@ -48,72 +48,116 @@ let handlerErrorMessage = (item: Internal.item) =>
     | Transaction({onTransactionRegistration: {name}}) => `"${name}" transaction`
     }} handler. Please handle the error to keep the indexer running smoothly.`
 
-let runHandlerOrThrow = async (item: Internal.item, ~runtime: HandlerRuntime.t) =>
-  if item->hasHandler {
-    //Include the load in time before handler
-    let clock = runtime.params.hostState->HostState.clock
-    let timeBeforeHandler = clock->Clock.readTimeRef
-    let scope = runtime->handlerScope(~item, ~isPreload=false)
-    switch await RunScope.enter(scope, invokeHandler, runtime, item) {
-    | exception exn =>
-      scope->RunScope.resolve
-      throw(
-        ProcessingError({
-          message: item->handlerErrorMessage,
-          exn,
-          logger: runtime.params.hostState->HostState.loggerForItem(item),
-        }),
-      )
-    | () =>
-      scope->RunScope.resolve
-      switch runtime->eventStat(item) {
-      | Some(stat) =>
-        stat->HostState.recordHandlerDuration(
-          ~duration=clock->Clock.secondsSince(timeBeforeHandler),
-        )
-      | None => ()
-      }
-    }
-  }
-
-// A preload run's errors are dropped: the run proper reports them. It is still
-// timed either way, so one that throws doesn't leave its handler's timing open.
-let preload = async (runtime, ~item) => {
-  let scope = runtime->handlerScope(~item, ~isPreload=true)
-  switch runtime->eventStat(item) {
-  | Some(stat) =>
-    let timerRef = stat->HostState.startPreloadHandler
-    try await RunScope.enter(scope, invokeHandler, runtime, item) catch {
-    | _ => ()
-    }
+// The event's final run, for an event whose first run wasn't kept.
+let runHandlerOrThrow = async (runtime: HandlerRuntime.t, item: Internal.item) => {
+  //Include the load in time before handler
+  let clock = runtime.params.hostState->HostState.clock
+  let timeBeforeHandler = clock->Clock.readTimeRef
+  let scope = RunScope.Handler(runtime->makeHandlerRun(~item, ~mode=Final))
+  switch await RunScope.enter(scope, invokeHandler, runtime, item) {
+  | exception exn =>
     scope->RunScope.resolve
-    stat->HostState.endPreloadHandler(timerRef)
-  | None =>
-    try await RunScope.enter(scope, invokeHandler, runtime, item) catch {
-    | _ => ()
-    }
+    throw(
+      ProcessingError({
+        message: item->handlerErrorMessage,
+        exn,
+        logger: runtime.params.hostState->HostState.loggerForItem(item),
+      }),
+    )
+  | () =>
     scope->RunScope.resolve
+    switch runtime->eventStat(item) {
+    | Some(stat) =>
+      stat->HostState.recordHandlerDuration(~duration=clock->Clock.secondsSince(timeBeforeHandler))
+    | None => ()
+    }
   }
 }
 
-let preloadBatchOrThrow = async (batch: Batch.t, ~runtime) => {
-  // On the first run of loaders, we don't care about the result,
-  // whether it's an error or a return type.
-  // We'll rerun the loader again right before the handler run,
-  // to avoid having a stale data returned from the loader.
+// A first run's error isn't reported: the event runs again, and its final run
+// reports it if it still throws.
+let runFirst = async (runtime: HandlerRuntime.t, item) => {
+  let policy = runtime->HandlerRuntime.speculationPolicyFor(item)
+  let mode: RunScope.mode =
+    policy->Speculation.Policy.shouldSpeculate ? Speculative(Speculation.make(~policy)) : Preload
+  let run = runtime->makeHandlerRun(~item, ~mode)
+  let scope = RunScope.Handler(run)
+  let stat = runtime->eventStat(item)
+  let timerRef = stat->Option.map(HostState.startPreloadHandler)
+  try await RunScope.enter(scope, invokeHandler, runtime, item) catch {
+  | _ =>
+    switch mode {
+    | Speculative(speculation) => speculation.mustRunAgain = true
+    | Preload | Final => ()
+    }
+  }
+  scope->RunScope.resolve
+  switch (stat, timerRef) {
+  | (Some(stat), Some(timerRef)) =>
+    let seconds = stat->HostState.endPreloadHandler(timerRef)
+    switch mode {
+    | Speculative(speculation) => speculation.seconds = seconds
+    | Preload | Final => ()
+    }
+  | _ => ()
+  }
+  run
+}
 
-  let promises = []
+// Runs every handler of the batch at once, so their loads go out together.
+// One run per item with a handler, in batch order.
+let firstRunBatch = async (batch: Batch.t, ~runtime) => {
+  let runs = []
   batch.items->Array.forEach(item =>
     if item->hasHandler {
-      promises->Array.push(runtime->preload(~item))
+      runs->Array.push(runtime->runFirst(item))
     }
   )
-  let _ = await Promise.all(promises)
+  await Promise.all(runs)
 }
 
-let runBatchHandlersOrThrow = async (batch: Batch.t, ~runtime) =>
-  for idx in 0 to batch.items->Array.length - 1 {
-    await runHandlerOrThrow(batch.items->Array.getUnsafe(idx), ~runtime)
+// Puts a kept run's writes in the store, and makes it final, so its context is
+// refused from here on like any resolved run's. It is its event's handler run,
+// so its time counts as one.
+let keep = (run: RunScope.handlerRun, ~item, ~speculation: Speculation.t, ~runtime) => {
+  let hostState = runtime.HandlerRuntime.params.hostState
+  let writtenBlocks = hostState->HostState.writtenBlocks
+  speculation.writes->Array.forEach(({table, change}) =>
+    table->InMemoryTable.Entity.setFromHandler(~writtenBlocks, change)
+  )
+  switch (hostState->HostState.effectCallRecorder, speculation.effectCalls) {
+  | (Some(record), Some(calls)) =>
+    let chainId = item->Internal.getItemChainId
+    let blockNumber = item->Internal.getItemBlockNumber
+    calls->Array.forEach(({effectName, call}) => record(~effectName, ~chainId, ~blockNumber, call))
+  | _ => ()
+  }
+  run.mode = Final
+  switch runtime->eventStat(item) {
+  | Some(stat) => stat->HostState.recordHandlerDuration(~duration=speculation.seconds)
+  | None => ()
+  }
+}
+
+// In event order, keeps each speculative first run that is still valid and
+// runs every other event again, against the writes of every event before it.
+let runBatchHandlersOrThrow = async (
+  firstRuns: array<RunScope.handlerRun>,
+  ~runtime: HandlerRuntime.t,
+) =>
+  for idx in 0 to firstRuns->Array.length - 1 {
+    let run = firstRuns->Array.getUnsafe(idx)
+    switch (run.subject, run.mode) {
+    | (Item(item), Speculative(speculation)) =>
+      if speculation->Speculation.settle {
+        run->keep(~item, ~speculation, ~runtime)
+      } else {
+        await runtime->runHandlerOrThrow(item)
+      }
+    | (Item(item), Preload | Final) => await runtime->runHandlerOrThrow(item)
+    // A batch's first runs are its items'; onRollback runs separately.
+    | (Rollback(_), _) => ()
+    }
   }
 
 // One `indexer.onRollback` call: a handler and a chain the rollback moved.
@@ -159,9 +203,10 @@ let makeRollbackRuns = (
   })
 }
 
-let rollbackScope = (runtime: HandlerRuntime.t, run: rollbackRun, ~isPreload) => RunScope.Handler({
+// onRollback only reads, so its first run never needs keeping.
+let rollbackScope = (runtime: HandlerRuntime.t, run: rollbackRun, ~mode) => RunScope.Handler({
   subject: Rollback({chainId: run.chainId}),
-  isPreload,
+  mode,
   isResolved: false,
   isAborted: false,
   chainLogger: (runtime.params.hostState->HostState.getChain(~chainId=run.chainId)).logger,
@@ -173,7 +218,7 @@ let invokeRollbackHandler = (runtime: HandlerRuntime.t, run: rollbackRun) =>
 
 // Errors dropped, as for an item's preload.
 let preloadRollback = async (runtime, run) => {
-  let scope = runtime->rollbackScope(run, ~isPreload=true)
+  let scope = runtime->rollbackScope(run, ~mode=Preload)
   try await RunScope.enter(scope, invokeRollbackHandler, runtime, run) catch {
   | _ => ()
   }
@@ -181,7 +226,7 @@ let preloadRollback = async (runtime, run) => {
 }
 
 let runRollbackHandlerOrThrow = async (runtime, run) => {
-  let scope = runtime->rollbackScope(run, ~isPreload=false)
+  let scope = runtime->rollbackScope(run, ~mode=Final)
   switch await RunScope.enter(scope, invokeRollbackHandler, runtime, run) {
   | exception exn =>
     scope->RunScope.resolve
@@ -256,14 +301,10 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
     | None => []
     }
 
-    if rollbackRuns->Utils.Array.notEmpty || batch.items->Utils.Array.notEmpty {
-      let _ = await Promise.all2((
-        rollbackRuns->Array.flat->Array.map(run => runtime->preloadRollback(run))->Promise.all,
-        batch.items->Utils.Array.notEmpty
-          ? batch->preloadBatchOrThrow(~runtime)
-          : Promise.resolve(),
-      ))
-    }
+    let (_, firstRuns) = await Promise.all2((
+      rollbackRuns->Array.flat->Array.map(run => runtime->preloadRollback(run))->Promise.all,
+      batch->firstRunBatch(~runtime),
+    ))
 
     let elapsedTimeAfterLoaders = clock->Clock.secondsSince(timeRef)
 
@@ -271,9 +312,7 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
       await runtime->runRollbackHandlersOrThrow(rollbackRuns)
     }
 
-    if batch.items->Utils.Array.notEmpty {
-      await batch->runBatchHandlersOrThrow(~runtime)
-    }
+    await firstRuns->runBatchHandlersOrThrow(~runtime)
 
     let elapsedTimeAfterProcessing = clock->Clock.secondsSince(timeRef)
 

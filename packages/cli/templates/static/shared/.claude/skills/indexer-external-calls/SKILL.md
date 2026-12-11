@@ -3,15 +3,15 @@ name: indexer-external-calls
 description: >-
   Use when making RPC calls, fetch requests, or any external I/O from handlers.
   Effect API with createEffect, S schema validation, context.effect(), preload
-  optimization (handlers run twice), mode, timeout, retry, cache and rateLimit
-  options, returning a failure, migrating an effect without mode.
+  optimization (a handler can run more than once), mode, timeout, retry, cache
+  and rateLimit options, returning a failure, migrating an effect without mode.
 metadata:
   managed-by: envio
 ---
 
 # External Calls (Effect API)
 
-Handlers run twice: parallel **preload pass** (warms caches), then **sequential pass** (state changes). All external I/O (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()` — otherwise it double-executes and blocks parallelization.
+Every handler of a batch first runs in a parallel **preload pass**, with `context.isPreload` true. In event order, a run can be kept when no earlier event of the batch wrote an entity it read; the others run again, one by one. So a handler can run more than once for an event. All external I/O (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`, otherwise it runs again with the handler and blocks parallelization.
 
 ## Define and call
 

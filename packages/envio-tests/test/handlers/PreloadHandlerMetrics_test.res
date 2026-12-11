@@ -55,4 +55,34 @@ describe("preload handler metrics", () => {
       },
     )
   })
+
+  // A kept first run is its event's handler run, so the handler metrics count
+  // it and its time, and the event doesn't run again.
+  Async.it("count a kept first run as the event's handler run", async t => {
+    await scenario->Scenario.run(
+      ~sources=[{chain: 1}],
+      async (~indexer, ~source) => {
+        let mock = source(1)
+        mock.resolveGetHeightOrThrow(300)
+        await mock.expectItemsQueries([
+          {
+            reply: Respond({
+              items: [
+                {blockNumber: 5, logIndex: 1, everyRunHandler: async _ => await indexer.delay(5)},
+              ],
+              latestFetchedBlockNumber: 100,
+            }),
+          },
+        ])
+        await indexer.advanceTime(5)
+        await indexer.getBatchWritePromise()
+        let valuesOf = async name => (await indexer.metric(name))->Array.map(({value}) => value)
+        t.expect({
+          "preloadRuns": await valuesOf("envio_preload_handler_total"),
+          "handlerRuns": await valuesOf("envio_processing_handler_total"),
+          "handlerSeconds": await valuesOf("envio_processing_handler_seconds"),
+        }).toEqual({"preloadRuns": ["1"], "handlerRuns": ["1"], "handlerSeconds": ["0.005"]})
+      },
+    )
+  })
 })

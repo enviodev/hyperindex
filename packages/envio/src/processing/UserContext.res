@@ -58,10 +58,10 @@ let isCrossChain = (params: params, effect: Internal.effect) =>
 // A chain-scoped effect always resolves against the chain of the handler run
 // that triggered the call, even several effects deep.
 //
-// In a preload run, a failed call aborts its caller: the handler run, whose
-// later `context` accesses then throw, or the effect run, whose output is then
-// discarded. A handler's own run that joined a call its preload run started and
-// that aborted calls again.
+// In a first run, a failed call aborts its caller: the handler run, whose
+// later `context` accesses then throw and whose event runs again, or the effect
+// run, whose output is then discarded. A handler's final run that joined a call
+// a first run started and that aborted calls again.
 let rec callEffect = (
   params: params,
   ~run: RunScope.handlerRun,
@@ -97,6 +97,8 @@ let rec callEffect = (
     effectContext->RunScope.attachEffectRun(effectRun)
     effectContext
   }
+  let mode = run->RunScope.modeOf
+  let isFirstRun = mode->RunScope.isFirstRun
   let call = LoadLayer.loadEffect(
     ~loadManager=params.loadManager,
     ~effect,
@@ -106,14 +108,19 @@ let rec callEffect = (
       cacheKey: input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow,
       chainId: handlerChainId,
       block: run->RunScope.handlerChangeBlock,
-      isPreload: run.isPreload,
+      isPreload: isFirstRun,
     },
     ~scope,
     ~hostState=params.hostState,
-    ~shouldGroup=run.isPreload,
+    ~shouldGroup=isFirstRun,
   )
-  if run.isPreload {
+  if isFirstRun {
     let aborted = call->Promise.catch(_ => {
+      // The handler may catch the abort and return: its writes are partial.
+      switch mode {
+      | Speculative(speculation) => speculation.mustRunAgain = true
+      | Preload | Final => ()
+      }
       switch caller {
       | Some((_, callerRun)) => callerRun.sawAbort = true
       | None => run.isAborted = true
@@ -169,23 +176,50 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   let scopeOf = (run: RunScope.handlerRun) =>
     entityConfig->InMemoryStore.entityScope(~chainId=run->RunScope.handlerChainId)
 
+  let tableFor = scope => params.hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
+
   let loadById = entityId => {
     let run = RunScope.currentHandlerRunOrThrow(~prop)
-    LoadLayer.loadById(
+    let scope = run->scopeOf
+    let mode = run->RunScope.modeOf
+    let loaded = LoadLayer.loadById(
       ~loadManager=params.loadManager,
       ~entityConfig,
-      ~scope=run->scopeOf,
+      ~scope,
       ~hostState=params.hostState,
-      ~shouldGroup=run.isPreload,
+      ~shouldGroup=mode->RunScope.isFirstRun,
       ~entityId,
     )
+    switch mode {
+    | Speculative(speculation) =>
+      let table = scope->tableFor
+      // The id is typed as a string but holds whatever scalar the id is.
+      let key = table.entityIdToKey(entityId->EntityId.unsafeOfString)
+      if speculation->Speculation.holdsWriteTo(~table, ~key) {
+        speculation.mustRunAgain = true
+        loaded
+      } else {
+        loaded->Promise.thenResolve(seen => {
+          speculation.reads->Array.push(ById({table, key, seen}))
+          seen
+        })
+      }
+    | Preload | Final => loaded
+    }
   }
 
-  let write = (run, change: Change.t<Internal.entity>) => {
-    let scope = run->scopeOf
-    params.hostState
-    ->InMemoryStore.getInMemTable(~entityConfig, ~scope)
-    ->InMemoryTable.Entity.set(~writtenBlocks=params.hostState->HostState.writtenBlocks, change)
+  // A preload run's writes are dropped: the event's final run makes them.
+  let write = (run: RunScope.handlerRun, change: Change.t<Internal.entity>) => {
+    let table = run->scopeOf->tableFor
+    switch run->RunScope.modeOf {
+    | Speculative(speculation) => speculation.writes->Array.push({table, change})
+    | Preload => ()
+    | Final =>
+      table->InMemoryTable.Entity.setFromHandler(
+        ~writtenBlocks=params.hostState->HostState.writtenBlocks,
+        change,
+      )
+    }
   }
 
   // An onRollback run only reads, preload included.
@@ -200,32 +234,27 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     }
   }
 
-  // A preload run's writes are no-ops: its run proper makes them.
   let set = (entity: Internal.entity) => {
     let (run, item) = writingRunOrThrow(~op="set")
-    if !run.isPreload {
-      run->write(
-        Set({
-          entityId: entity.id->EntityId.unsafeOfString,
-          entity,
-          chainId: item->Internal.getItemChainId,
-          block: Block(item->Internal.getItemBlockNumber),
-        }),
-      )
-    }
+    run->write(
+      Set({
+        entityId: entity.id->EntityId.unsafeOfString,
+        entity,
+        chainId: item->Internal.getItemChainId,
+        block: Block(item->Internal.getItemBlockNumber),
+      }),
+    )
   }
 
   let deleteUnsafe = entityId => {
     let (run, item) = writingRunOrThrow(~op="deleteUnsafe")
-    if !run.isPreload {
-      run->write(
-        Delete({
-          entityId,
-          chainId: item->Internal.getItemChainId,
-          block: Block(item->Internal.getItemBlockNumber),
-        }),
-      )
-    }
+    run->write(
+      Delete({
+        entityId,
+        chainId: item->Internal.getItemChainId,
+        block: Block(item->Internal.getItemBlockNumber),
+      }),
+    )
   }
 
   let entityContext: entityContext = if entityConfig->expiresUnread {
@@ -242,12 +271,25 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
       get: loadById,
       getWhere: filter => {
         let run = RunScope.currentHandlerRunOrThrow(~prop)
+        let scope = run->scopeOf
+        let mode = run->RunScope.modeOf
+        switch mode {
+        | Speculative(speculation) =>
+          let table = scope->tableFor
+
+          // The run's held writes aren't in the table the filter reads.
+          if speculation.writes->Array.some(write => write.table === table) {
+            speculation.mustRunAgain = true
+          }
+          speculation.reads->Array.push(ByFilter({table, handlerWrites: table.handlerWrites}))
+        | Preload | Final => ()
+        }
         LoadLayer.loadByFilter(
           ~loadManager=params.loadManager,
           ~entityConfig,
-          ~scope=run->scopeOf,
+          ~scope,
           ~hostState=params.hostState,
-          ~shouldGroup=run.isPreload,
+          ~shouldGroup=mode->RunScope.isFirstRun,
           ~filter,
         )
       },
@@ -301,20 +343,35 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
     )
     ->ignore
 
+  // A first run that logs runs again, so its lines come from the run that is kept.
   define("log", (run: RunScope.handlerRun) =>
-    (run.isPreload ? Logger.silentContextLog : run->RunScope.handlerLogger->Logger.asContextLog)->(
-      Utils.magic: Envio.logger => unknown
-    )
+    switch run.mode {
+    | Speculative(speculation) =>
+      speculation.mustRunAgain = true
+      Logger.silentContextLog->(Utils.magic: Envio.logger => unknown)
+    | Preload => Logger.silentContextLog->(Utils.magic: Envio.logger => unknown)
+    | Final =>
+      run->RunScope.handlerLogger->Logger.asContextLog->(Utils.magic: Envio.logger => unknown)
+    }
   )
   // Reads the run when called, so a kept `context.effect` is refused once its
   // handler resolved, like a kept entity accessor. Recorded here rather than in
-  // `callEffect`, which calls itself again after a preload abort.
+  // `callEffect`, which calls itself again after a preload abort. A speculative
+  // run's calls are held, like its writes, and recorded if the batch keeps it.
   let effect = (effect: Internal.effect, input) => {
     let run = RunScope.currentHandlerRunOrThrow(~prop="effect")
     // Recorded before the call starts: building its cache key can throw.
     // createTestIndexer, the only recorder, never runs onRollback.
-    switch (params.hostState->HostState.effectCallRecorder, run.subject) {
-    | (Some(record), Item(item)) if !run.isPreload =>
+    let recorded = switch (
+      params.hostState->HostState.effectCallRecorder,
+      run.subject,
+      run->RunScope.modeOf,
+    ) {
+    | (Some(_), Item(_), Speculative(speculation)) =>
+      let call: HostState.effectCall = {input: input}
+      speculation->Speculation.holdEffectCall({effectName: effect.name, call})
+      Some(call)
+    | (Some(record), Item(item), Final) =>
       let call: HostState.effectCall = {input: input}
       record(
         ~effectName=effect.name,
@@ -322,13 +379,17 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
         ~blockNumber=item->Internal.getItemBlockNumber,
         call,
       )
-      params
-      ->callEffect(~run, ~caller=None, effect, input)
-      ->Promise.thenResolve(output => {
+      Some(call)
+    | (Some(_), Item(_), Preload) | (Some(_), Rollback(_), _) | (None, _, _) => None
+    }
+    let output = params->callEffect(~run, ~caller=None, effect, input)
+    switch recorded {
+    | Some(call) =>
+      output->Promise.thenResolve(output => {
         call->HostState.setEffectCallOutput(output)
         output
       })
-    | _ => params->callEffect(~run, ~caller=None, effect, input)
+    | None => output
     }
   }
   context
@@ -344,7 +405,17 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
     },
   )
   ->ignore
-  define("isPreload", run => run.isPreload->(Utils.magic: bool => unknown))
+  // A handler that asks may act on the answer outside its context, so the
+  // run that is kept is one where it is false.
+  define("isPreload", run =>
+    switch run.mode {
+    | Speculative(speculation) =>
+      speculation.mustRunAgain = true
+      true->(Utils.magic: bool => unknown)
+    | Preload => true->(Utils.magic: bool => unknown)
+    | Final => false->(Utils.magic: bool => unknown)
+    }
+  )
   define("chain", run =>
     params.chains
     ->ChainId.Dict.dangerouslyGetNonOption(run->RunScope.handlerChainId)

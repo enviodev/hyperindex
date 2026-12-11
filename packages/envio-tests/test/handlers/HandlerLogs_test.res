@@ -528,6 +528,38 @@ describe("console in a handler", () => {
     )
   })
 
+  // A first run that could be kept is silent like any first run, so writing to
+  // the console makes its event run again, and the final run writes the line.
+  Async.it("writes a line once from a handler whose first run could be kept", async t => {
+    await scenario->Scenario.run(
+      ~sources=[{chain: 1}],
+      async (~indexer, ~source) => {
+        let mock = source(1)
+        mock.resolveGetHeightOrThrow(300)
+        await mock.expectItemsQueries([
+          {
+            reply: Respond({
+              items: [
+                {
+                  blockNumber: 5,
+                  logIndex: 1,
+                  everyRunHandler: async _ => HandlerConsole.log("once"),
+                },
+              ],
+              latestFetchedBlockNumber: 100,
+            }),
+          },
+        ])
+        await indexer.getBatchWritePromise()
+        t.expect(
+          indexer.allLogsAsJson()
+          ->Array.filter(isHandlerLine)
+          ->Array.map(line => (line->Dict.get("msg"), line->Dict.get("block"))),
+        ).toEqual([(Some(JSON.String("once")), Some(JSON.Number(5.)))])
+      },
+    )
+  })
+
   Async.it("names the event that started work it didn't await", async t => {
     let logLater: string => unit = %raw(`message => { setTimeout(() => console.log(message), 0) }`)
     await scenario->Scenario.run(
