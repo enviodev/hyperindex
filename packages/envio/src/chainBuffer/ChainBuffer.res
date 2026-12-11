@@ -104,20 +104,6 @@ let handlersOf = (
 
 @send external make: (Core.chainBufferCtor, config, AddressStore.t) => t = "make"
 
-type mergedPage = {
-  // The block whose received hash differs from the stored one. Unless the
-  // merge only reports, nothing was merged.
-  mismatch: option<Page.hashMismatch>,
-  rowsKept: int,
-  registeringBlockNumbers: array<int>,
-}
-
-// Compares the page's hashes at or above `reorgThreshold` with the stored
-// ones and merges the page unless one differs; with `reportOnly` it merges
-// either way. The page is left empty.
-@send
-external mergePage: (t, Page.t, ~reorgThreshold: int, ~reportOnly: bool) => mergedPage = "mergePage"
-
 // The columns of one arena, as `Reading` builds its views from them.
 type arenaShape = {
   names: array<string>,

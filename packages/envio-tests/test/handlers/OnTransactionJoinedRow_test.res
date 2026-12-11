@@ -109,6 +109,12 @@ indexer.onTransaction(
 
 type call = {id: string, name: string}
 
+// Every log and transaction row the fetches kept, by chain.
+let fetchedRowsByChain = async (indexer: IndexerRunner.t) =>
+  (await indexer.metric("envio_fetching_block_range_events_total"))
+  ->Array.map(({labels, value}) => (labels->Dict.getUnsafe("chainId"), value))
+  ->Array.toSorted(((a, _), (b, _)) => String.compare(a, b))
+
 describe("onTransaction over a row a log joined", () => {
   Async.it("runs once, on the row its own fetch brings", async t => {
     await served->ServedEvmChain.run(
@@ -136,6 +142,63 @@ describe("onTransaction over a row a log joined", () => {
         ]
         t.expect((sequenceOf(1), sequenceOf(2))).toEqual((expected, expected))
       },
+    )
+  })
+
+  // The rows a fetch keeps price the next queries. A transaction only a log
+  // joined is no row of its own.
+  Async.it("counts no row for a transaction only a log joined", async t => {
+    await served->ServedEvmChain.run(
+      scenario,
+      async indexer =>
+        t.expect(await indexer->fetchedRowsByChain).toEqual([("1", "6"), ("2", "6")]),
+    )
+  })
+})
+
+// The log at block 2 joins its transaction with every field the filter
+// compares, so the log's fetch and the transaction's own both bring a row the
+// handler runs on.
+let joinedWhole = Scenario.make(
+  ~configYaml=`
+name: on-transaction-joined-whole
+contracts:
+  - name: Token
+    events:
+      - event: Transfer(address indexed from, address indexed to, uint256 value)
+chains:${served->ServedEvmChain.chainsYaml(
+      ~hyperSync=[1],
+      ~rpc=[2],
+      ~contracts=`
+      - name: Token
+        address: "${token}"`,
+    )}
+`,
+  ~schema=`
+type Call {
+  id: ID!
+}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+indexer.onEvent(
+  { contract: "Token", event: "Transfer", fields: { transaction: ["from", "to"] } },
+  async ({ event, context }) => context.Call.set({ id: \`\${context.chain.id}-Transfer-\${event.block.number}\` }),
+);
+indexer.onTransaction(
+  { name: "alice-to-token", where: () => ({ transaction: { from: ["${alice}"], to: ["${token}"] } }) },
+  async ({ transaction, context }) => context.Call.set({ id: \`\${context.chain.id}-alice-to-token-\${transaction.block.number}\` }),
+);
+`,
+)
+
+describe("onTransaction over a row a log joined whole", () => {
+  Async.it("counts the transaction once, however many fetches bring it", async t => {
+    await served->ServedEvmChain.run(
+      joinedWhole,
+      async indexer =>
+        t.expect(await indexer->fetchedRowsByChain).toEqual([("1", "4"), ("2", "4")]),
     )
   })
 })

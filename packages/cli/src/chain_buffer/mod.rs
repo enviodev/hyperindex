@@ -408,7 +408,6 @@ impl ChainBufferConfig {
     }
 }
 
-#[napi(object)]
 pub struct MergedPage {
     /// The block whose received hash differs from the stored one. Unless the
     /// merge only reports, nothing was merged.
@@ -695,7 +694,6 @@ impl ChainBuffer {
     /// Compares the page's block hashes at or above `reorg_threshold` with
     /// the stored ones, and merges the page unless one differs; with
     /// `report_only` it merges either way. The page is left empty.
-    #[napi]
     pub fn merge_page(&self, page: &Page, reorg_threshold: i64, report_only: bool) -> MergedPage {
         let data = page.take();
         let merged = merge::merge_page(
@@ -1395,6 +1393,66 @@ mod tests {
                 (3, vec![Some(5), Some(5), Some(9), None], 3),
                 (0, vec![None, None, None, None], 0)
             )
+        );
+    }
+
+    /// The rows a merge reports kept price the next queries. A page bringing
+    /// a transaction the buffer already runs a handler on keeps it no
+    /// second time, while one completing a row a log joined does keep it.
+    /// No outside test reaches the second fetch of one transaction: a query
+    /// brings a block's logs and transactions together.
+    #[test]
+    fn a_transaction_row_is_kept_once_however_many_pages_bring_it() {
+        let sends = OnTransactionRegistrationInput {
+            index: 0,
+            from: Some(vec![SENDER.to_string()]),
+            to: None,
+            status: None,
+            transaction_field_mask: 0.0,
+            block_field_mask: 0.0,
+        };
+        let buffer = ChainBuffer::make(
+            ChainBufferConfig {
+                registrations: RegistrationsInput::Evm {
+                    registrations: vec![],
+                },
+                should_checksum: false,
+                contract_register_indexes: vec![],
+                block_handlers: vec![],
+                chain_start_block: 0,
+                transaction_masks: vec![],
+                event_block_masks: vec![],
+                transaction_registrations: vec![sends],
+            },
+            &evm_store(&[]),
+        )
+        .unwrap();
+        // A log joins a transaction with the fields its handler selects: here
+        // none the filter compares.
+        let merge = |block_number: u64, field_mask: u64| {
+            let mut page = PageData::new(Ecosystem::Evm);
+            let mut rows = page.transactions.builder();
+            let transaction = Transaction {
+                block_number: Some(block_number.into()),
+                transaction_index: Some(0u64.into()),
+                from: Some(Address::decode_hex(SENDER).unwrap()),
+                ..Default::default()
+            };
+            evm::push_transaction(&mut rows, &transaction, field_mask).unwrap();
+            page.add_transactions(rows.finish());
+            buffer
+                .merge_page(&Page::from_data(page), 0, false)
+                .rows_kept
+        };
+        let with_from = 1 << EvmTxField::From as u64;
+        assert_eq!(
+            [
+                merge(5, with_from),
+                merge(5, with_from),
+                merge(7, 0),
+                merge(7, with_from)
+            ],
+            [1, 0, 0, 1]
         );
     }
 }
