@@ -53,7 +53,46 @@ type chain = {
   // In-memory tables for the entities whose rows belong to a single chain.
   // Empty in the default cross-chain mode.
   mutable entities: EntityTables.t,
+  onRollbackHandlers: array<Internal.onRollbackHandler>,
 }
+
+type rolledBackChain = {
+  chainId: ChainId.t,
+  progressBlockBefore: int,
+  progressBlockAfter: int,
+}
+
+type changedEntityId = {
+  entityName: string,
+  entityId: EntityId.t,
+  scope: Internal.chainScope,
+}
+
+// What the next batch reports to `indexer.onRollback`, before its own handlers
+// run. Rollbacks that land before a batch runs merge into one.
+type rollbackForHandlers = {
+  // By chain id.
+  chains: dict<rolledBackChain>,
+  // Everything the pending rollback diff changes, all the merged rollbacks
+  // included: each rollback recomputes the diff from the merged floors.
+  changedEntityIds: array<changedEntityId>,
+}
+
+// One `context.effect(...)` call of a handler's run, in the shape the test
+// indexer lists it. `output` is set once the call resolves.
+type effectCall = {input: Internal.effectInput, output?: Internal.effectOutput}
+
+// A plain assignment: an output may be undefined, which `Some` would box.
+@set external setEffectCallOutput: (effectCall, Internal.effectOutput) => unit = "output"
+
+// Told of every effect call a handler makes in its run proper, as the call
+// starts.
+type effectCallRecorder = (
+  ~effectName: string,
+  ~chainId: ChainId.t,
+  ~blockNumber: int,
+  effectCall,
+) => unit
 
 type t = {
   config: Config.t,
@@ -76,6 +115,9 @@ type t = {
   // row count read at startup plus what this process has written since.
   storedEffectCaches: dict<Persistence.effectCacheRecord>,
   mutable rollback: option<Persistence.rollback>,
+  // Taken by the next batch to run, which may be processed well before the
+  // write that takes `rollback`.
+  mutable rollbackForHandlers: option<rollbackForHandlers>,
   // Last checkpoint each chain has persisted to the db. The next write numbers
   // its checkpoints from here.
   mutable committedFrontier: Frontier.t,
@@ -127,6 +169,8 @@ type t = {
   // Whether a read effect's failed attempt in a handler's run is retried. Off
   // for the test indexer, which reports the function's error instead.
   effectRetries: bool,
+  // Only the test indexer passes one, so a running indexer records nothing.
+  effectCallRecorder: option<effectCallRecorder>,
   // A batch's handlers are running. They run on after a stop, until their
   // work settles.
   mutable isRunningHandlers: bool,
@@ -165,6 +209,7 @@ let make = (
   ~onArrivedAtHead=?,
   ~clock=Clock.real,
   ~effectRetries=true,
+  ~effectCallRecorder=?,
 ) => {
   let chainMetaThrottler = {
     let intervalMillis = config.env.throttle.chainMetadataIntervalMillis
@@ -213,6 +258,7 @@ let make = (
     effectState: EffectState.make(~clock, ()),
     storedEffectCaches,
     rollback: None,
+    rollbackForHandlers: None,
     committedFrontier,
     writtenBlocks,
     processedBatches: [],
@@ -233,6 +279,7 @@ let make = (
     onArrivedAtHead,
     isStopped: false,
     effectRetries,
+    effectCallRecorder,
     isRunningHandlers: false,
     simulateDeadInputTracker: SimulateDeadInputTracker.makeFromConfig(config),
     preloadSeconds: 0.,
@@ -291,13 +338,14 @@ let makeChainFromDbState = (
   // Handler binding + `where`-derived fetch state, and onBlock registrations,
   // are already collected by `HandlerRegister.finishRegistration`, keyed by
   // chain - this just looks up this chain's slice.
-  let {onEventRegistrations, onBlockRegistrations, onTransactionRegistrations} =
+  let {onEventRegistrations, onBlockRegistrations, onTransactionRegistrations, onRollbackHandlers} =
     registrationsByChainId
     ->Utils.Dict.dangerouslyGetNonOption(chainConfig.id->ChainId.toString)
     ->Option.getOr({
       onEventRegistrations: [],
       onBlockRegistrations: [],
       onTransactionRegistrations: [],
+      onRollbackHandlers: [],
     })
   // A block handler without `_gte` counts its interval from the chain's start
   // block. Spelled out here because a source matching blocks to handlers needs
@@ -392,6 +440,7 @@ let makeChainFromDbState = (
     },
     handles,
     entities: EntityTables.make(config.userEntities->EntityTables.perChain),
+    onRollbackHandlers,
   }
   let runtimeChain: Runtime.chain = {
     fetch,
@@ -428,6 +477,7 @@ let makeFromDbState = (
   ~onExit=?,
   ~onArrivedAtHead=?,
   ~effectRetries=?,
+  ~effectCallRecorder=?,
 ) => {
   let isInReorgThreshold = if initialState.cleanRun {
     false
@@ -475,6 +525,7 @@ let makeFromDbState = (
     ~inMemoryObjectsTarget?,
     ~holdRealtime,
     ~effectRetries?,
+    ~effectCallRecorder?,
     ~committedFrontier=initialState.checkpointFrontier,
     ~writtenBlocks=initialState.chains
     ->Array.map(chain => (chain.id, chain.progressBlockNumber))
@@ -617,6 +668,7 @@ let onExit = (state: t) => state.onExit
 let onArrivedAtHead = (state: t) => state.onArrivedAtHead
 let isStopped = (state: t) => state.isStopped
 let effectRetries = (state: t) => state.effectRetries
+let effectCallRecorder = (state: t) => state.effectCallRecorder
 let isRunningHandlers = (state: t) => state.isRunningHandlers
 let setRunningHandlers = (state: t, isRunningHandlers) =>
   state.isRunningHandlers = isRunningHandlers
@@ -925,6 +977,37 @@ let pendingRollback = (state: t): option<Persistence.rollback> => state.rollback
 let takeRollback = (state: t): option<Persistence.rollback> => {
   let rollback = state.rollback
   state.rollback = None
+  rollback
+}
+
+// Keeps the rollback for the next batch's onRollback handlers. A chain moved by
+// a rollback still waiting for its batch keeps where it was before that one.
+let recordRollbackForHandlers = (
+  state: t,
+  ~progressBeforeRollback: array<Runtime.chainBlock>,
+  ~progressedChains: array<Runtime.progressedChain>,
+  ~changedEntityIds,
+) => {
+  let chains = switch state.rollbackForHandlers {
+  | Some({chains}) => chains
+  | None => Dict.make()
+  }
+  progressBeforeRollback->Array.forEach(({chainId, blockNumber}) => {
+    let progressBlockAfter = (
+      progressedChains->Array.find(chain => chain.chainId === chainId)->Option.getOrThrow
+    ).progressBlockNumber
+    let progressBlockBefore = switch chains->ChainId.Dict.dangerouslyGetNonOption(chainId) {
+    | Some(pending) => pending.progressBlockBefore
+    | None => blockNumber
+    }
+    chains->ChainId.Dict.set(chainId, {chainId, progressBlockBefore, progressBlockAfter})
+  })
+  state.rollbackForHandlers = Some({chains, changedEntityIds})
+}
+
+let takeRollbackForHandlers = (state: t) => {
+  let rollback = state.rollbackForHandlers
+  state.rollbackForHandlers = None
   rollback
 }
 

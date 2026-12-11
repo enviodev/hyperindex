@@ -31,7 +31,8 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 
 ## Where things are
 
-- Rust CLI: `packages/cli`. Runtime: `packages/envio`, with its tests in `packages/envio-tests`. `ARCHITECTURE.md` maps the fetching layers. Setup every contributor needs lives in the repo, not in one person's environment.
+- Rust CLI: `packages/cli`. Runtime: `packages/envio`, with its tests in `packages/envio-tests`. Setup every contributor needs lives in the repo, not in one person's environment.
+- Rust imports point down the layers that `packages/cli/src/layers.rs` checks: `packages/cli/src/processing` runs batches, rollbacks and backfill to realtime; `packages/cli/src/fetching` plans each chain's queries and picks its source; `packages/cli/src/sources` holds the source contract, height feeds and the HyperSync and RPC clients; `packages/cli/src/chain_buffer` and `packages/cli/src/address_store` keep fetched chain data; `packages/cli/src/ecosystems` holds what differs for EVM, Fuel and SVM. Outside the layers, `packages/cli/src/storage` holds the Postgres and ClickHouse backends, and `packages/cli/src/codegen`, `packages/cli/src/config_parsing` and `packages/cli/src/executor` are the CLI. In ReScript, `packages/envio/src/run` is the process and the binding to the Rust runtime, `packages/envio/src/processing` runs handlers and keeps the in-memory store, `packages/envio/src/handlers` loads user code, `packages/envio/src/storage` writes and reads, and `packages/envio/src/testing` is `createTestIndexer` and simulate.
 - Edit `packages/cli/templates/` or `packages/envio/`, never the output under `<project>/.envio/`. Read `.res` modules; ignore compiled `.js`.
 - Change `.res` and Rust with the Edit tool, never `sed` or a script: a scripted replace changes lines you never read.
 - Credentials come from the environment: `ENVIO_API_TOKEN` is the HyperSync and HyperRPC token that `test/live/` and open-indexer-benchmark read. Run `env` before saying one is missing.
@@ -42,5 +43,4 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 
 - `prod-ready`: the final pass on a change. Review, verify from outside, update the pull request, build the overview page.
 - `testing`: the three test rungs, the commands, virtual time, captured logs.
-- `config-option`: adding or changing a `config.yaml` option end to end.
 - `handover`: a plan a fresh session can implement.

@@ -317,7 +317,7 @@ let rec runCall = (
     | Returned({output, shouldCache}) =>
       inMemTable->InMemoryStore.setEffectOutput(
         ~chainId=arg.chainId,
-        ~blockNumber=arg.blockNumber,
+        ~block=arg.block,
         ~cacheKey=arg.cacheKey,
         ~output,
         ~shouldCache,

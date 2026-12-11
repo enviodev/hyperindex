@@ -22,7 +22,31 @@ type testIndexerState = {
   addresses: AddressRows.Table.t,
   contractMapping: ContractMapping.t,
   mutable processChanges: array<unknown>,
+  // chain and block -> effect name -> the calls its handlers made, in call
+  // order, until the checkpoint is written.
+  mutable effectCallsByCheckpoint: dict<dict<array<HostState.effectCall>>>,
 }
+
+let checkpointKey = (~chainId, ~blockNumber) =>
+  `${chainId->ChainId.toString}:${blockNumber->Int.toString}`
+
+@val @scope("Object") external hasOwn: (dict<'a>, string) => bool = "hasOwn"
+
+let recordEffectCall = (state: testIndexerState): HostState.effectCallRecorder =>
+  (~effectName, ~chainId, ~blockNumber, call) => {
+    let callsByEffectName =
+      state.effectCallsByCheckpoint->Utils.Dict.getOrInsertEmptyDict(
+        checkpointKey(~chainId, ~blockNumber),
+      )
+
+    // An own-key check: an effect may be named `constructor` or `toString`,
+    // which a plain lookup finds on Object.prototype.
+    if callsByEffectName->hasOwn(effectName) {
+      callsByEffectName->Dict.getUnsafe(effectName)->Array.push(call)
+    } else {
+      callsByEffectName->Dict.set(effectName, [call])
+    }
+  }
 
 let addressRowsByChain = (state: testIndexerState) =>
   state.addresses->AddressRows.Table.groupByChain
@@ -76,9 +100,6 @@ let handleLoad = (state: testIndexerState, ~tableName: string, ~filter: EntityFi
     }
   }
 }
-
-let checkpointKey = (~chainId, ~blockNumber) =>
-  `${chainId->ChainId.toString}:${blockNumber->Int.toString}`
 
 let handleWriteBatch = (
   state: testIndexerState,
@@ -231,6 +252,15 @@ let handleWriteBatch = (
           entityObj->(Utils.magic: dict<unknown> => unknown),
         )
       })
+    | None => ()
+    }
+    switch state.effectCallsByCheckpoint->Utils.Dict.dangerouslyGetNonOption(key) {
+    | Some(callsByEffectName) =>
+      state.effectCallsByCheckpoint->Utils.Dict.deleteInPlace(key)
+      change->Dict.set(
+        "effectCalls",
+        callsByEffectName->(Utils.magic: dict<array<HostState.effectCall>> => unknown),
+      )
     | None => ()
     }
 
@@ -667,6 +697,7 @@ let cloneRegistrations = (
         HandlerRegister.onEventRegistrations: chainRegistrations.onEventRegistrations->Array.copy,
         onBlockRegistrations: chainRegistrations.onBlockRegistrations->Array.copy,
         onTransactionRegistrations: chainRegistrations.onTransactionRegistrations->Array.copy,
+        onRollbackHandlers: chainRegistrations.onRollbackHandlers->Array.copy,
       },
     )
   )
@@ -728,6 +759,7 @@ let createTestIndexer = (): t<'processConfig> => {
     addresses,
     contractMapping,
     processChanges: [],
+    effectCallsByCheckpoint: Dict.make(),
   }
 
   // Per-instance in-memory storage over `state.entities`. Separate indexers
@@ -880,8 +912,10 @@ let createTestIndexer = (): t<'processConfig> => {
           (chainIdStr, rawChainConfig, processChainConfig)
         })
 
-        // Reset processChanges for this run
+        // Reset processChanges for this run, and drop the calls of a run that
+        // failed before its checkpoints were written.
         state.processChanges = []
+        state.effectCallsByCheckpoint = Dict.make()
 
         let runChainInProcess = async ((
           chainIdStr,
@@ -970,6 +1004,7 @@ let createTestIndexer = (): t<'processConfig> => {
                 ~registrationsByChainId,
                 ~exitAfterFirstEventBlock,
                 ~effectRetries=false,
+                ~effectCallRecorder=state->recordEffectCall,
                 ~onError=errHandler => {
                   errHandler->ErrorHandling.log
                   reject(errHandler->ErrorHandling.toExn)

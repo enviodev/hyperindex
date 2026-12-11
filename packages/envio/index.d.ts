@@ -745,6 +745,52 @@ type EntityOperations<Entity> = {
   readonly deleteUnsafe: (id: EntityId<Entity>) => void;
 };
 
+/** Where a chain had indexed to before the rollback. */
+export type RollbackProgressBlockBefore = {
+  readonly number: number;
+};
+
+/** Where the rollback left the chain: the last block it kept. Indexing goes on from the block after it. */
+export type RollbackProgressBlockAfter = {
+  readonly number: number;
+};
+
+/** Context for `indexer.onRollback` handlers. Entities are read-only and already rolled back. */
+export type OnRollbackContext<Config extends IndexerConfigTypes = GlobalConfig> = Prettify<
+  {
+    /** Access the logger instance. */
+    readonly log: Logger;
+    /** Call an Effect with the given input. */
+    readonly effect: EffectCaller;
+    /** True when running in preload mode (parallel pre-run for cache population). */
+    readonly isPreload: boolean;
+    /** The chain the rollback moved. */
+    readonly chain: {
+      readonly id: EvmChainIds<Config> | FuelChainIds<Config> | SvmChainIds<Config>;
+    };
+  } & {
+    readonly [K in keyof ConfigEntities<Config>]: Pick<
+      EntityOperations<ConfigEntities<Config>[K]>,
+      "get" | "getOrThrow" | "getWhere"
+    >;
+  }
+>;
+
+/** What `indexer.onRollback` receives for one chain the rollback moved. */
+export type OnRollbackArgs<Config extends IndexerConfigTypes = GlobalConfig> = {
+  readonly rollback: {
+    readonly progressBlockBefore: RollbackProgressBlockBefore;
+    readonly progressBlockAfter: RollbackProgressBlockAfter;
+    /** The ids of the entities the rollback changed: restored to an earlier version, or removed.
+     * Every entity is present, with an empty list when the rollback left it alone. Cross-chain
+     * entities are included for every chain the rollback moved. */
+    readonly changedEntityIds: {
+      readonly [K in keyof ConfigEntities<Config>]: readonly EntityId<ConfigEntities<Config>[K]>[];
+    };
+  };
+  readonly context: OnRollbackContext<Config>;
+};
+
 /** Contract registration handle. */
 type ContractRegistration = {
   /** Register a new contract address for dynamic indexing. */
@@ -2193,6 +2239,17 @@ export type IndexerFromConfig<Config extends IndexerConfigTypes = GlobalConfig> 
     /** The indexer description from config.yaml. */
     readonly description: string | undefined;
     /**
+     * Register a handler that runs once for every chain a rollback moves back, for example on a
+     * reorg with `rollback_on_reorg: true`. It runs at the start of the next batch, before that
+     * batch's onEvent handlers, and reads entities as the rollback left them. It can't change
+     * entities. A throw stops the indexer like an onEvent handler error.
+     *
+     * Like onEvent, it first runs with `context.isPreload` true: guard side effects with it.
+     * If the indexer stops before the rollback is saved, the rollback and this handler can run again
+     * after a restart. `createTestIndexer` never rolls back, so it never runs this handler.
+     */
+    readonly onRollback: (handler: (args: OnRollbackArgs<Config>) => Promise<void>) => void;
+    /**
      * Internal, unstable API that will be removed without notice. Registers a
      * callback fired once per chain affected by a reorg rollback, after the
      * rollback is durably written to the database. A throwing callback crashes
@@ -2392,6 +2449,14 @@ type AddressRegistration = {
   readonly contract: string;
 };
 
+/** One `context.effect(...)` call of a handler. */
+type EffectCall = {
+  /** The value the handler passed. */
+  readonly input: unknown;
+  /** The value the handler received. Absent when the call failed or had not resolved. */
+  readonly output?: unknown;
+};
+
 /** Extract entities from config. */
 type ConfigEntities<Config extends IndexerConfigTypes = GlobalConfig> =
   Config["entities"] extends Record<string, object> ? Config["entities"] : {};
@@ -2440,6 +2505,21 @@ type EntityChange<Config extends IndexerConfigTypes = GlobalConfig> = {
   /** Dynamic contract address registrations for this block. */
   readonly addresses?: {
     readonly sets?: readonly AddressRegistration[];
+  };
+  /**
+   * The `context.effect(...)` calls handlers made in this block, by effect
+   * name, in call order. Absent when the block made no call.
+   *
+   * - Calls made from inside another effect's function and the preload pass
+   *   are not listed.
+   * - The same input called twice is two entries, though the function ran once.
+   * - `input` is the value the handler passed, `output` the value it received,
+   *   the same objects: a handler that mutates one changes the entry.
+   *   No `output` on a call that failed, or that the handler did not await and
+   *   that had not resolved.
+   */
+  readonly effectCalls?: {
+    readonly [effectName: string]: readonly EffectCall[];
   };
 } & {
   readonly [K in keyof ConfigEntities<Config>]?: EntityChangeValue<

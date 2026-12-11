@@ -276,6 +276,11 @@ let getGlobalIndexer = (): 'indexer => {
     let _ = RollbackCommit.register(callback->(Utils.magic: 'a => RollbackCommit.callback))
   }
 
+  let onRollbackFn = (handler: 'a) => {
+    HandlerRegister.throwIfFinishedRegistration(~methodName="onRollback")
+    HandlerRegister.registerOnRollback(handler->(Utils.magic: 'a => Internal.onRollbackHandler))
+  }
+
   let getChainsObject = config => {
     let (chains, _) = buildChainsObject(~config)
     chains->(Utils.magic: {..} => dict<unknown>)
@@ -331,6 +336,7 @@ let getGlobalIndexer = (): 'indexer => {
             "contractRegister",
             "onBlock",
             ...ecosystem === Evm ? ["onTransaction"] : [],
+            "onRollback",
             "~internalAndWillBeRemovedSoon_onRollbackCommit",
           ]
         | Svm => [
@@ -340,6 +346,7 @@ let getGlobalIndexer = (): 'indexer => {
             "chains",
             "onInstruction",
             "onSlot",
+            "onRollback",
             "~internalAndWillBeRemovedSoon_onRollbackCommit",
           ]
         }
@@ -366,6 +373,7 @@ let getGlobalIndexer = (): 'indexer => {
     | "onBlock" | "onSlot" => onBlockFn->(Utils.magic: (('a, 'b) => unit) => unknown)
     // Reached on Fuel and SVM too, where registering says why it can't.
     | "onTransaction" => onTransactionFn->(Utils.magic: (('a, 'b) => unit) => unknown)
+    | "onRollback" => onRollbackFn->(Utils.magic: ('a => unit) => unknown)
     | "~internalAndWillBeRemovedSoon_onRollbackCommit" =>
       onRollbackCommitFn->(Utils.magic: ('a => unit) => unknown)
     | _ =>
