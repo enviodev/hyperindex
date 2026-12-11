@@ -1,7 +1,7 @@
 open Vitest
 
 // A chain with no reorg depth can never be rolled back, so nothing it writes
-// needs history — and with no history to anchor, no checkpoints either. The
+// needs history, and with no history to anchor, no checkpoints either. The
 // reorg threshold it enters immediately (its pre-threshold lag is zero) says
 // nothing about that.
 

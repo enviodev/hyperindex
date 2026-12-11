@@ -49,7 +49,7 @@ programs:
           - userSourceTokenAccount
           - userDestTokenAccount
           - userSourceOwner
-  # Orca + Meteora narrow swap match, as in config.yaml — Jupiter routes
+  # Orca + Meteora narrow swap match, as in config.yaml: Jupiter routes
   # CPI into both constantly, so the window carries cross-protocol nesting.
   - name: Orca
     program_id: whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc

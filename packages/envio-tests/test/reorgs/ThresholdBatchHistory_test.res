@@ -1,7 +1,7 @@
 open Vitest
 
 // Whether a batch's rows get history is decided when the batch is created, from
-// the chain states it was created against, and is carried on the batch — the
+// the chain states it was created against, and is carried on the batch: the
 // checkpoints it writes follow it. Re-deriving the same decision at write time
 // reads a threshold flag that may have flipped since, so a batch created below
 // the reorg threshold and flushed after the indexer entered it writes entity
@@ -58,7 +58,7 @@ let showPolicy = (policy: HistoryPolicy.t) =>
   ->Array.join(",")
 
 // The stall is driven from the test body but installed by `mapStorage`, which
-// is an argument to the test rather than part of its body — so the handles live
+// is an argument to the test rather than part of its body, so the handles live
 // out here, where both can reach them.
 let stallWriteBatch: ref<option<promise<unit>>> = ref(None)
 let writes: array<string> = []
@@ -159,7 +159,7 @@ describe("A batch keeps the history decision it was created with", () => {
       )
 
       // Reaching the pre-threshold head is what makes the indexer enter the
-      // threshold — while the batches below it are still unwritten.
+      // threshold, while the batches below it are still unwritten.
       await sourceMock.expectItemsQueries([
         {fromBlock: 51, toBlock: Bounded(68), reply: Respond({items: []})},
         {fromBlock: 69, toBlock: Bounded(86), reply: Respond({items: []})},

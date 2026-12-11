@@ -4,7 +4,7 @@ open Vitest
 //
 // envio appends a `chainId` column to every per-chain entity's table. It is a
 // column like any other by the time storage sees it, so `@storage(clickhouse:
-// {orderBy})` and `@index(fields:)` can name it — the directive namespace is
+// {orderBy})` and `@index(fields:)` can name it: the directive namespace is
 // the declared fields plus that appended column.
 
 let configYaml = (~perChain, ~columnNameFormat="original") =>

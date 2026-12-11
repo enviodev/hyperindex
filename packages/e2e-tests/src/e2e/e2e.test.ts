@@ -100,7 +100,7 @@ describe.skipIf(!dockerAvailable)("E2E: Indexer with GraphQL and ClickHouse", ()
       120_000
     );
 
-    // Poll Hasura until `_meta.isReady` lands in the DB — avoids the prior
+    // Poll Hasura until `_meta.isReady` lands in the DB. Avoids the prior
     // hard `setTimeout(3000)` that was tuned to CI throttle flushes and went
     // flaky under load. Throttle is disabled via env above, so isReady
     // should appear within a few seconds; we allow up to 30s for slow CI.
@@ -192,7 +192,7 @@ describe.skipIf(!dockerAvailable)("E2E: Indexer with GraphQL and ClickHouse", ()
 
   it("should expose schema descriptions via GraphQL introspection", async () => {
     // Pulls the whole introspected schema from the live Hasura endpoint and
-    // snapshots descriptions on user-defined entity types — covers entity
+    // snapshots descriptions on user-defined entity types. Covers entity
     // (table comment), regular fields (column comment), and indexed field
     // round-tripping from schema.graphql through to Hasura introspection.
     // `#` line comments are GraphQL comments (not descriptions) and must
@@ -426,7 +426,7 @@ describe.skipIf(!dockerAvailable)("E2E: Indexer with GraphQL and ClickHouse", ()
 
     // A per-chain entity's table is partitioned by chain id and only the
     // configured chains get a partition, so chain 999 needs one before a row
-    // can be routed to it. The name is this test's own — the indexer's
+    // can be routed to it. The name is this test's own: the indexer's
     // partitions are named elsewhere, and nothing here should depend on how.
     await runPgSql(
       `CREATE TABLE "ChainTransfer_planted"
@@ -434,7 +434,7 @@ describe.skipIf(!dockerAvailable)("E2E: Indexer with GraphQL and ClickHouse", ()
     );
 
     // Dropped before asserting, and in a `finally` so that a query throwing
-    // doesn't leave the partition behind either — the tests that follow count
+    // doesn't leave the partition behind either: the tests that follow count
     // rows in this table, and a leftover partition would also collide with the
     // `CREATE` above on the next run. Dropping it takes its row with it.
     let transfers: Array<{ id: string; chainId: number }>;
@@ -583,7 +583,7 @@ describe.skipIf(!dockerAvailable)("E2E: Indexer with GraphQL and ClickHouse", ()
 
     // The handler writes one row to each entity per Transfer event. Anchor
     // on the Transfer count being non-zero, then assert per-entity counts
-    // are exactly equal — that pins the row totals without needing the
+    // are exactly equal. That pins the row totals without needing the
     // historical block range's magic number, and catches dropped writes.
     const transferRows = await runPgSql(`SELECT count(*)::text FROM "Transfer"`);
     const transferCount = Number(transferRows[0]?.[0]);

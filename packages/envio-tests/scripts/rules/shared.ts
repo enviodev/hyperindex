@@ -1,5 +1,5 @@
 // Paths are repo-relative with forward slashes, so they mean the same thing
-// whether the lint runs from the package, from the root, or from CI — and so
+// whether the lint runs from the package, from the root, or from CI, and so
 // GitHub can attach an annotation to the line.
 export type file = { path: string; text: string };
 

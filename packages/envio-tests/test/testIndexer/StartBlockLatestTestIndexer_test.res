@@ -1,5 +1,5 @@
 // `start_block: latest` in config.yaml: the test indexer has no real chain to
-// resolve "latest" against, so the chain's start block stays 0 — any explicit
+// resolve "latest" against, so the chain's start block stays 0: any explicit
 // startBlock a test passes to process() is accepted, an onBlock handler
 // registers against it without complaint, and both `indexer.chains[N]`
 // surfaces (the exported indexer read from a handler, and the test indexer's

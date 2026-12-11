@@ -1,14 +1,14 @@
 open Vitest
 
 // `FieldMask.orMask` is `(a | b) >>> 0`, so a field whose code is 32 or higher
-// is silently dropped the moment two selections merge or two items group — the
+// is silently dropped the moment two selections merge or two items group. The
 // mask itself stays exact (it sums `2**code` in f64), which is what makes the
 // loss quiet. EVM transactions already sit exactly on the ceiling, so this is
 // the test that has to fail before a 33rd field lands.
 describe("field-code mask ceiling", () => {
   it("no ecosystem exceeds the 32 field codes a mask can hold", t => {
     t.expect({
-      // Pinned because it sits exactly on the ceiling — the next EVM
+      // Pinned because it sits exactly on the ceiling: the next EVM
       // transaction field is the one that breaks `orMask`.
       "evmTransaction": Evm.transactionFields->Array.length,
       "overCeiling": [

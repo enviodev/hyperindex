@@ -79,7 +79,7 @@ let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #g
 
 // Every case here pins `reorgThresholdReadyTolerance` to 0. The config default
 // is 100, which pulls a chain into the reorg threshold 100 blocks early and so
-// shifts which batches write checkpoints — these cases assert on checkpoint ids
+// shifts which batches write checkpoints: these cases assert on checkpoint ids
 // and history rows, so the boundary has to be the literal one.
 
 type simpleEntity = {id: string, value: string}
@@ -438,7 +438,7 @@ describe("E2E rollback tests", () => {
         Scenario.enterReorgThreshold(~indexer, ~source=sourceMock100),
       ))
 
-      // Only the most-behind chain (100 — the progress tie breaks by ascending
+      // Only the most-behind chain (100: the progress tie breaks by ascending
       // chain id) holds the post-threshold query; drive it to head first so the
       // budget releases and chain 1337 gets its own follow-up.
       await sourceMock100.expectItemsQueries([
@@ -1157,9 +1157,9 @@ describe("E2E rollback tests", () => {
         Scenario.enterReorgThreshold(~indexer, ~source=sourceMock2),
       ))
 
-      // The most-behind chain (100 — the progress tie breaks by ascending
+      // The most-behind chain (100: the progress tie breaks by ascending
       // chain id) holds the only post-threshold query, so the rollback runs on
-      // it while chain 1337 sits without budget — genuinely stale.
+      // it while chain 1337 sits without budget, genuinely stale.
       await testSingleChainRollback(
         ~t,
         ~sourceMock=sourceMock2,
@@ -1443,7 +1443,7 @@ describe("E2E rollback tests", () => {
         })
       }
 
-      // The most-behind chain (100 — the progress tie breaks by ascending chain
+      // The most-behind chain (100: the progress tie breaks by ascending chain
       // id) holds the only post-threshold query; chain 1337's appears once the
       // leader's response releases the budget.
       await sourceMock100.expectItemsQueries([
@@ -1721,7 +1721,7 @@ describe("E2E rollback tests", () => {
       ).toEqual([
         {value: "105", labels: dict{"chainId": "100"}},
         // Chain 1337 forked at 103. Blocks 104-105 held no events on the
-        // orphaned chain, so no checkpoint of its own survives between the two —
+        // orphaned chain, so no checkpoint of its own survives between the two,
         // but the chain replacing them can have events there, so the rollback
         // leaves it at the fork rather than at the block below its next
         // checkpoint.
@@ -1956,7 +1956,7 @@ describe("E2E rollback tests", () => {
         })
       }
 
-      // The most-behind chain (100 — the progress tie breaks by ascending
+      // The most-behind chain (100: the progress tie breaks by ascending
       // chain id) holds the only post-threshold query; chain 1337's appears
       // once the leader's response releases the budget.
       await sourceMock100.expectItemsQueries([
@@ -3233,7 +3233,7 @@ describe("E2E rollback tests", () => {
 
       await indexer.getRollbackReadyPromise()
 
-      // Block 115 is the deepest hash the search confirmed — 116 and 117 were
+      // Block 115 is the deepest hash the search confirmed: 116 and 117 were
       // fetched inside the reorged range but never hashed, so the rollback can't
       // vouch for them either. The partition refetches only from 116 onward and
       // never re-fetches the confirmed 107-115.
@@ -3259,7 +3259,7 @@ describe("E2E rollback tests", () => {
         Scenario.enterReorgThreshold(~indexer, ~source=sourceMock2),
       ))
 
-      // The most-behind chain (100 — the progress tie breaks by ascending
+      // The most-behind chain (100: the progress tie breaks by ascending
       // chain id) holds the only post-threshold query; chain 1337's appears
       // once the leader's response releases the budget.
       // Chain 100 fetches block 101 with 1 event.
@@ -3292,12 +3292,12 @@ describe("E2E rollback tests", () => {
       ])
 
       // Once both responses are processed:
-      // - NextQuery started a fetch for block 102 — but both chains are
+      // - NextQuery started a fetch for block 102, but both chains are
       //   equally behind now, so only the leader (chain 100, tie broken by
       //   ascending chain id) holds it; chain 1337's follow-up appears once
       //   chain 100's response releases the budget.
       // - ProcessEventBatch created batch: with batchSize=1, chain 100's
-      //   1 event fills the batch. Chain 1337 is SKIPPED — no checkpoint.
+      //   1 event fills the batch. Chain 1337 is SKIPPED: no checkpoint.
       //   The batch write is async and still in-flight.
 
       await sourceMock2.expectItemsQueries([
@@ -3337,7 +3337,7 @@ describe("E2E rollback tests", () => {
 
       // The rollback resets every chain's fetch frontier to a consistent
       // checkpoint, so chain 100 also has a fresh (and a stale pre-rollback)
-      // pending query competing for budget — clean those up so chain 1337
+      // pending query competing for budget; clean those up so chain 1337
       // gets its own.
       // Clean up chain 100's dangling pre-rollback query; its known density
       // caps the refetch reservation, so the budget reaches chain 1337 right
@@ -3359,7 +3359,7 @@ describe("E2E rollback tests", () => {
 
       // Resolve the re-fetch with the new (reorged) block hash.
       // With the fix: stale "0x101" was removed by rollbackToValidBlockNumber(100),
-      // so "0x101a" is stored fresh — no mismatch.
+      // so "0x101a" is stored fresh: no mismatch.
       // Without the fix: stored "0x101" vs received "0x101a" → another reorg!
       await sourceMock1.expectItemsQueries([
         {

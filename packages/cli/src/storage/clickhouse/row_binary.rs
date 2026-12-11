@@ -196,7 +196,7 @@ fn put_decimal(out: &mut Vec<u8>, value: I256, precision: u32, scale: u32) -> Re
 
 /// What the column accepts. RowBinary is just the raw integer, so nothing on the
 /// server side rejects an out-of-range value: it wraps into whatever the bytes
-/// happen to mean. Checking here is the only check there is — without it an
+/// happen to mean. Checking here is the only check there is: without it an
 /// `Int!` set to 3e9 lands as a negative number.
 fn int_bounds(ch_type: &ChType) -> Result<(i128, i128)> {
     Ok(match ch_type {
@@ -691,7 +691,7 @@ fn decode_value<'a>(reader: &mut Reader<'a>, ch_type: &ChType, kind: ReadKind) -
 }
 
 /// Reads a RowBinary answer whose columns are `columns`: each a type and what
-/// its values read as — a list's elements, for an `Array`. Returns every row's
+/// its values read as (a list's elements, for an `Array`). Returns every row's
 /// cells in turn.
 pub(crate) fn decode<'a>(body: &'a [u8], columns: &[(ChType, ReadKind)]) -> Result<Vec<Cell<'a>>> {
     let mut reader = Reader { bytes: body, at: 0 };

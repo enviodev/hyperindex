@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { findMissingDocPaths } from "./rules/docReferences.ts";
+import { findEmDashes } from "./rules/emDashes.ts";
 import { findEnvironmentReads } from "./rules/environmentReads.ts";
 import { findFakedTimers } from "./rules/fakeTimers.ts";
 import { findUnnamedHeightWaits } from "./rules/heightCalls.ts";
@@ -937,6 +938,35 @@ test("a doc naming a path that isn't there", () => {
   );
 });
 
+test("an em dash anywhere in the repo", () => {
+  const dash = "\u2014";
+  const fix = "The repo writes no em dash. Use a comma, a colon or two sentences.";
+  const title = "An em dash";
+  const comment = "packages/cli/src/executor/mod.rs";
+  const rescript = "packages/envio/src/run/Metrics.res";
+  const testFile = "packages/envio-tests/test/Dash_test.res";
+  const readme = "README.md";
+  const bad = [
+    fileOf(comment, "fn a() {}", `// A comment ${dash} read by contributors.`, `/// A doc comment ${dash} too.`),
+    fileOf(rescript, `/* A block ${dash}`, "   comment. */", `let help = "No blocks ${dash} an empty range"`),
+    fileOf(testFile, `let input = "a ${dash} b"`),
+    fileOf(readme, `A readme ${dash} for everyone.`),
+  ];
+  const good = [fileOf(comment, "// A range: 1\u20132, an en dash.")];
+  deepEqual(
+    { bad: findEmDashes(bad), good: findEmDashes(good) },
+    {
+      bad: [
+        ...violationsIn(comment)([2, title, fix], [3, title, fix]),
+        ...violationsIn(rescript)([1, title, fix], [3, title, fix]),
+        ...violationsIn(testFile)([1, title, fix]),
+        ...violationsIn(readme)([1, title, fix]),
+      ],
+      good: [],
+    },
+  );
+});
+
 test("a path a rule lists that is no longer in the repo", () => {
   const renamed = [
     "packages/envio/src/processing/LoadLayer.res",
@@ -1029,6 +1059,7 @@ test("the lint command on a repo with one violation of every rule, then without"
       ],
       ["packages/envio/src/Cast.res", "let cast = value => value->Utils.magic", "let now = %raw(`performance.now`)"],
       ["CLAUDE.md", "See `packages/envio/src/Gone.res`."],
+      ["packages/cli/templates/static/Planted.md", "A planted line \u2014 in a scaffold."],
     ];
     violations.forEach(([path, ...lines]) => write(path, ...lines));
     rmSync(join(repo, renamed));
@@ -1056,6 +1087,7 @@ test("the lint command on a repo with one violation of every rule, then without"
             "::error file=packages/envio/src/Timed.res,line=2,title=Reads the environment in ReScript",
             "::error file=CLAUDE.md,line=1,title=`packages/envio/src/Gone.res` is not a path in the repo",
             "::error file=packages/envio-tests/scripts/rules/sourceClock.ts,line=1,title=`packages/envio/src/utils/Throttler.res` is listed here and is not in the repo",
+            "::error file=packages/cli/templates/static/Planted.md,line=1,title=An em dash",
             "",
           ],
           report: [
@@ -1085,10 +1117,41 @@ test("the lint command on a repo with one violation of every rule, then without"
             "CLAUDE.md:1: `packages/envio/src/Gone.res` is not a path in the repo",
             "packages/envio-tests/scripts/rules/sourceClock.ts:1: `packages/envio/src/utils/Throttler.res` is listed here and is not in the repo",
             "",
+            "These lines hold an em dash:",
+            "",
+            "packages/cli/templates/static/Planted.md:1: An em dash",
+            "",
           ],
         },
         clean: { status: 0, annotations: [""], report: [""] },
       },
+    );
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+// Past a pipe's buffer, a report the process exits on is cut short.
+test("the lint command prints every violation of a long report", () => {
+  const repo = mkdtempSync(join(tmpdir(), "lint-inputs-"));
+  try {
+    execFileSync("git", ["init", "--quiet", repo]);
+    cpSync(fileURLToPath(new URL(".", import.meta.url)), join(repo, "packages/envio-tests/scripts"), {
+      recursive: true,
+    });
+    for (const { path } of listedPaths) {
+      mkdirSync(dirname(join(repo, path)), { recursive: true });
+      writeFileSync(join(repo, path), "");
+    }
+    const lineCount = 5000;
+    writeFileSync(join(repo, "Long.md"), Array.from({ length: lineCount }, () => "a \u2014 b").join("\n"));
+    const { status, stderr } = spawnSync(process.execPath, [join(repo, "packages/envio-tests/scripts/lint-inputs.ts")], {
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_ACTIONS: undefined },
+    });
+    deepEqual(
+      { status, reported: stderr.split("\n").filter((line) => line.startsWith("Long.md:")).length },
+      { status: 1, reported: lineCount },
     );
   } finally {
     rmSync(repo, { recursive: true, force: true });

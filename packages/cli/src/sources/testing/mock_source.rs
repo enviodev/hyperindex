@@ -1,7 +1,7 @@
 //! The test double that stands in for a chain's data source.
 //!
 //! It is the ledger of everything the indexer has asked a source and the test
-//! has not answered yet — height calls, item queries, block-hash lookups — and
+//! has not answered yet (height calls, item queries, block-hash lookups), and
 //! it decides what a test's expectations match and what is wrong with them. It
 //! answers nothing itself. Every call is recorded under an id, and every answer
 //! a test gives comes back as the ids to settle, so whoever holds the pending
@@ -366,7 +366,7 @@ impl Ledger {
         }
     }
 
-    // Answers every call in flight, or — with none in flight — the next one to
+    // Answers every call in flight, or (with none in flight) the next one to
     // arrive. A chain has one head, so there is nothing to choose between.
     fn resolve_height(&mut self, height: i64, site: String) -> Vec<u32> {
         let indices = self.pending_height_indices();

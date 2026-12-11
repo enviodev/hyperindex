@@ -1,6 +1,6 @@
 // Live test against solana.hypersync.xyz over a pinned slot window, driven
 // through the user API: real config, real handlers, the real source and
-// routing. Covers what the mocked tests can't — that a `where` resolved at
+// routing. Covers what the mocked tests can't: that a `where` resolved at
 // registration reaches the server query and comes back narrowed.
 //
 // The two filters are checked by invariants rather than fixed counts, so the

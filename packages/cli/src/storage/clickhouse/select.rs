@@ -134,8 +134,8 @@ fn integer(text: &str) -> Result<String> {
 }
 
 /// An integer kept as text, as text that sorts the way the number does: its
-/// sign, then how many digits it has, then the digits — below zero the count
-/// and digits complemented, where more is less. ClickHouse's own integers stop
+/// sign, then how many digits it has, then the digits. Below zero the count
+/// and digits are complemented, where more is less. ClickHouse's own integers stop
 /// at 2^255 and wrap past it rather than refuse, and a uint256 reaches 2^256.
 fn integer_order(text: &str) -> String {
     format!(
@@ -321,7 +321,7 @@ fn value(column: &Column, condition: &Condition, value: &[Option<String>]) -> Re
 }
 
 /// A list of text a String column is compared against, as rows of its own.
-/// Anything else a value can be — NULL, a number read off text — is spelled
+/// Anything else a value can be (NULL, a number read off text) is spelled
 /// in the statement.
 fn external_list(
     column: &Column,
@@ -596,7 +596,7 @@ pub(crate) fn rollback_removed(database: &str, table: &Table, bounds: &Bounds) -
     ))
 }
 
-/// The row each entity a rollback reaches held at the target — set or deleted.
+/// The row each entity a rollback reaches held at the target, set or deleted.
 pub(crate) fn rollback_restored(database: &str, table: &Table, bounds: &Bounds) -> Result<String> {
     let above = history_above(table, bounds)?;
     let key = quoted_list(table.entity.key());

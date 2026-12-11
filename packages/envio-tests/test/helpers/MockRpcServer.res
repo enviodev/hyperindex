@@ -1,5 +1,5 @@
 // A real local JSON-RPC server. eth_getLogs runs through the Rust client's own
-// HTTP stack, which a globalThis.fetch stub can't intercept — tests point the
+// HTTP stack, which a globalThis.fetch stub can't intercept, so tests point the
 // source/client at one of these instead.
 //
 // Prefer `withScenario` for behavior/contract tests. It accepts the expected
@@ -252,7 +252,7 @@ let verificationMessage = (~name, {failures, pending}: verification) => {
 
 // `port` defaults to 0, so the OS picks a free one and the caller reads it back
 // off `url`. Pass a fixed port only when the url has to be known before the
-// server can start — a config fixture parsed while vitest collects, say.
+// server can start: a config fixture parsed while vitest collects, say.
 let startInternal = (~name, ~calls: array<expectedCall>, ~dynamicHandler=?, ~port=0) =>
   Promise.make((resolve, reject) => {
     let requests = []

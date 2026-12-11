@@ -9,7 +9,7 @@ const TEXT: &str = "TEXT";
 ///
 /// `is_numeric_array_as_text` is the Hasura workaround from issue #788: Hasura
 /// cannot read a `numeric[]`, so a schema tracked by it stores those as `text[]`
-/// instead. It applies to arrays alone — a scalar `numeric` it reads fine.
+/// instead. It applies to arrays alone: a scalar `numeric` it reads fine.
 pub(crate) fn pg_field_type(
     field_type: &FieldType,
     pg_schema: &str,
@@ -43,7 +43,7 @@ pub(crate) fn pg_field_type(
         FieldType::BigSerial => "BIGSERIAL".to_string(),
         FieldType::Json => "JSONB".to_string(),
         // The `NULL` says the column takes one, which a column already does
-        // unless told otherwise — but it is what the schemas in the wild were
+        // unless told otherwise, but it is what the schemas in the wild were
         // created with, so it stays. Not on an array: there the type names the
         // element, and `TIMESTAMP WITH TIME ZONE NULL[]` is not a type at all.
         FieldType::Date => if is_nullable && !is_array {

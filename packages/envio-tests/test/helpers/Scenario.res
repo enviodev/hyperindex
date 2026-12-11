@@ -4,7 +4,7 @@
 type backend = IndexerRunner.backend
 
 // A backend this scenario can't run on, and why. The reason shows up in the
-// skip message — an opt-out nobody can explain is an opt-out nobody revisits.
+// skip message: an opt-out nobody can explain is an opt-out nobody revisits.
 type unsupported = {backend: backend, reason: string}
 
 let configuresOwnStorage = [#postgres, #both]->Array.map((backend): unsupported => {
@@ -58,7 +58,7 @@ let defaultMethods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrTh
 // ClickHouse alone, so every handler read, getWhere and rollback reads it there.
 // The both leg keeps every entity in Postgres and ClickHouse, so every batch
 // writes the two together. It's a config choice a user makes in YAML, so it's
-// made there rather than by patching the parsed config — that way the entities
+// made there rather than by patching the parsed config. That way the entities
 // pick up their storage flags through the same parse a user's would.
 let withLegStorage = configYaml =>
   if configYaml->String.match(/^storage:/m)->Option.isSome {
@@ -178,10 +178,10 @@ let firstKnownHeights = async (indexer: IndexerRunner.t) => {
 }
 
 // Swap every mocked chain's source for the test double. The rest of the config
-// — chains, contracts, block ranges, reorg settings — is whatever the YAML said.
+// (chains, contracts, block ranges, reorg settings) is whatever the YAML said.
 //
 // The runner starts every chain in the config, so a chain left unmocked would
-// query the source its YAML names — a live URL. Requiring the two sets to match
+// query the source its YAML names: a live URL. Requiring the two sets to match
 // exactly turns that into a failure at setup rather than a hanging test.
 let withMockSources = (config: Config.t, ~sources: array<(int, MockSource.t)>) => {
   let configured = config.chainMap->ChainMap.keys
@@ -211,7 +211,7 @@ let withMockSources = (config: Config.t, ~sources: array<(int, MockSource.t)>) =
     )
   }
 
-  // A chain may be given several mocks — a Sync and a Realtime one, say — and
+  // A chain may be given several mocks (a Sync and a Realtime one, say), and
   // they reach its source config in the order `~sources` listed them.
   let chainMap = config.chainMap->ChainMap.mapWithKey((chainId, chainConfig) =>
     switch sources->Array.filter(((mockedChain, _)) => mockedChain->ChainId.fromInt == chainId) {

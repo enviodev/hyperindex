@@ -1,8 +1,8 @@
 open Vitest
 
 // A database restart, a failover or a pooler in front of either drops the
-// indexer's connections mid-run. What is safe to send again — a load, the
-// chain metadata upsert, a batch that never reached COMMIT — is sent again once
+// indexer's connections mid-run. What is safe to send again (a load, the
+// chain metadata upsert, a batch that never reached COMMIT) is sent again once
 // the database answers, for up to a minute, rather than ending the run.
 let proxyPort = 18563
 

@@ -92,7 +92,7 @@ pub(crate) struct JsonRpcClient {
     permits: Semaphore,
     /// The timing of every request that finished and has not been reported
     /// yet. Requests are billed per source rather than per call, so whichever
-    /// call reports next carries what finished since the last one did — a
+    /// call reports next carries what finished since the last one did: a
     /// read that several partitions shared counts once, whoever issued it.
     stats: Stats,
 }

@@ -130,7 +130,7 @@ type rec t = {
   // next initialize uploads it from.
   dumpEffectCache: unit => promise<unit>,
   // What an operator sees by default: every line at info and above this run has
-  // logged so far, in order — the run's own and its chains'.
+  // logged so far, in order: the run's own and its chains'.
   infoAndAboveLogs: unit => array<logEntry>,
   // Every line this run has logged so far, trace included, as the JSON objects
   // the logger wrote: `level` and `msg`, then the fields.
@@ -233,7 +233,7 @@ let writeLogsForFailure = (logger, ~pgSchema) => {
 }
 
 // Runs `body` against a fresh indexer in a Postgres schema of its own, then
-// tears both down — so tests never stop an indexer by hand, and files can run
+// tears both down, so tests never stop an indexer by hand, and files can run
 // in parallel against one database. Cleanup runs even when the body throws,
 // otherwise a failing test would leave its schema and connections behind.
 //
@@ -258,9 +258,9 @@ let run = async (
   ~holdRealtime=false,
   // Runs it behind the same barrier with a stand-in supervisor releasing it on
   // the real predicate, so a scenario exercises the held path without a test
-  // having to drive it. A split run can't be simulated here — the sources a
+  // having to drive it. A split run can't be simulated here (the sources a
   // test drives are objects in this process, which a forked worker wouldn't
-  // have — but the hold, the predicate and the release are the production ones.
+  // have), but the hold, the predicate and the release are the production ones.
   ~superviseRun=false,
   ~onError=?,
   ~onExit=?,
@@ -325,7 +325,7 @@ let run = async (
     }
 
   // ClickHouse writes into a database of this run's own, whenever the config it
-  // runs under enables it — a restart's included. Only a run that pointed an
+  // runs under enables it, a restart's included. Only a run that pointed an
   // indexer at it drops it, so a run that never does needs no server.
   let clickHouseDatabase = provideClickHouse ? Some(TestClickHouse.make()) : None
   let usedClickHouse = ref(false)
@@ -809,7 +809,7 @@ let run = async (
             let isIdle = isQuiet() && !hasUnwrittenBatches()
 
             // Catching up hands off to the FinalizingIndexes phase, which is
-            // where readiness is decided — so a batch isn't settled until that
+            // where readiness is decided, so a batch isn't settled until that
             // phase is over. The idle fallback below still bounds the wait.
             // A batch processed after the flush above is still unwritten: the
             // next round flushes it.
@@ -1043,7 +1043,7 @@ let run = async (
   Clock.refuseReal := false
 
   // Every step runs even if an earlier one throws, and a teardown failure
-  // never replaces the body's — losing the real failure behind a cleanup
+  // never replaces the body's: losing the real failure behind a cleanup
   // error is how a broken test becomes unreadable.
   let teardownFailure = ref(None)
   let attempt = async step =>
@@ -1077,7 +1077,7 @@ let run = async (
     | None => ()
     }
   }
-  // Dropped whether the body passed or threw — a leaked schema outlives the
+  // Dropped whether the body passed or threw: a leaked schema outlives the
   // information it could have carried, and the sweeper only covers workers
   // that died before getting here.
   switch clients->Array.get(0) {

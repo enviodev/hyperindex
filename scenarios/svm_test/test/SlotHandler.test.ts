@@ -9,7 +9,7 @@ import { createTestIndexer, indexer } from "envio";
 //   2. `createTestIndexer()` reflects the SVM chain configured in
 //      `config.yaml`.
 // `indexer.onBlock` would be a TypeScript compile error on SVM and is
-// therefore not asserted at runtime — the type system covers it.
+// therefore not asserted at runtime: the type system covers it.
 describe("indexer.onSlot (SVM)", () => {
   it("exposes onSlot on the indexer", () => {
     expect(typeof indexer.onSlot).toBe("function");

@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findMissingDocPaths } from "./rules/docReferences.ts";
+import { findEmDashes } from "./rules/emDashes.ts";
 import { findEnvironmentReads } from "./rules/environmentReads.ts";
 import { findFakedTimers } from "./rules/fakeTimers.ts";
 import { findUnnamedHeightWaits } from "./rules/heightCalls.ts";
@@ -63,6 +64,10 @@ const groups: { heading: string; rules: ((files: file[]) => violation[])[] }[] =
     heading: "These name a path that isn't in the repo:",
     rules: [findMissingDocPaths, findListedPathsThatMoved],
   },
+  {
+    heading: "These lines hold an em dash:",
+    rules: [findEmDashes],
+  },
 ];
 
 // GitHub splits an annotation's properties on `,` and `:` and reads `%` as an
@@ -97,6 +102,7 @@ for (const { heading, rules } of groups) {
   }
 }
 
+// Not `process.exit`: it drops the report still queued for a piped stderr.
 if (failed) {
-  process.exit(1);
+  process.exitCode = 1;
 }

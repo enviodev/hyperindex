@@ -244,7 +244,7 @@ describe("Height subscription", () => {
         1,
         1,
         // The connection was delivering until it was closed, so it is counted
-        // as lost — otherwise the source would read as still pushing heights
+        // as lost; otherwise the source would read as still pushing heights
         // for the rest of the process.
         ([("-", "1")], [("unsubscribed", "1")]),
       ))
@@ -494,7 +494,7 @@ describe("Height subscription", () => {
       await indexer.advanceTime(0)
       mock.setHeightSubscriptionStatus(Live)
       // The catch-up's 105 lands with nobody left to hand it to, while the
-      // race settles on the push's 103 — which isn't enough to end the wait.
+      // race settles on the push's 103, which isn't enough to end the wait.
       mock.resolveGetHeightOrThrow(105)
       mock.triggerHeightSubscription(103)
       await mock.expectItemsQueries([{fromBlock: 105, reply: LeavePending}])

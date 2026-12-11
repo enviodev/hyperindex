@@ -185,7 +185,7 @@ describe("MockRpcServer scripted scenarios", () => {
         Dict.make(),
       )
       // Wait for the request to actually reach the server rather than for a fixed
-      // delay — under load it can take longer than any constant worth picking.
+      // delay: under load it can take longer than any constant worth picking.
       await Scenario.waitUntil(
         () => mock.verify().pending->Utils.Array.isEmpty,
         ~message="the request to reach the server",

@@ -635,7 +635,7 @@ mod tests {
             _ => panic!("expected tuple for amounts"),
         }
 
-        // `tranches` is `tuple[]` — `Array(Box<Tuple>)` with component names
+        // `tranches` is `tuple[]`: `Array(Box<Tuple>)` with component names
         // preserved on the inner tuple.
         let tranches = &event.inputs[8];
         assert_eq!(tranches.name, "tranches");

@@ -66,7 +66,7 @@ describe("Multichain: chain with height subscription stuck at head", () => {
       let stuckChain = source(100)
       let healthyChain = source(1337)
 
-      // Backfill both chains to head 100 so the indexer flips to realtime —
+      // Backfill both chains to head 100 so the indexer flips to realtime:
       // the height subscription is only created in realtime mode.
       stuckChain.resolveGetHeightOrThrow(100)
       healthyChain.resolveGetHeightOrThrow(100)
@@ -111,7 +111,7 @@ describe("Multichain: chain with height subscription stuck at head", () => {
       // The stream finds block 101.
       stuckChain.triggerHeightSubscription(101)
       // The new block from the subscription is queried. The getLogs response's
-      // archive height is already 102 — ahead of the stream's last height (101).
+      // archive height is already 102, ahead of the stream's last height (101).
       await stuckChain.expectItemsQueries([
         {
           fromBlock: 101,
@@ -144,7 +144,7 @@ describe("Multichain: chain with height subscription stuck at head", () => {
       stuckChain.triggerHeightSubscription(102)
 
       // Meanwhile the other chain keeps progressing, so the cross-chain
-      // scheduler keeps ticking — ticks alone must not be needed to heal the
+      // scheduler keeps ticking: ticks alone must not be needed to heal the
       // stuck chain's wait.
       try healthyChain.resolveGetHeightOrThrow(101) catch {
       | _ => ()
