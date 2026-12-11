@@ -611,6 +611,28 @@ let captureRefusal = () => {
   }
 }
 
+// Runs `answer` over what the source has pending, then settles the indexer, in
+// waves until a settle leaves nothing to answer. Ends on the indexer's state
+// rather than after a number of turns, which slow storage outlasts.
+let answerUntilSettled = async (~indexer: IndexerRunner.t, ~source: MockSource.t, answer) => {
+  let hasPending = () =>
+    source.pendingItemsQueries->Utils.Array.notEmpty ||
+      source.getBlockHashesCalls->Utils.Array.notEmpty
+  let waves = ref(0)
+  let isDone = ref(false)
+  while !isDone.contents && waves.contents < 1000 {
+    waves := waves.contents + 1
+    answer()
+    await indexer.advanceTime(0)
+    isDone := !hasPending()
+  }
+  if !isDone.contents {
+    JsError.throwWithMessage(
+      `The indexer kept asking the source after ${waves.contents->Int.toString} answered waves`,
+    )
+  }
+}
+
 // Answers whatever the reorg resolution asks for: block hashes for the depth
 // search (blocks past `validUpTo` come back re-orged), and, for every query up
 // to `head`, the `refetched` items of its range: what the new chain holds.

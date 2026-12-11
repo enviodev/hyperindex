@@ -2614,7 +2614,7 @@ describe("E2E rollback tests", () => {
       // Restart immediately without writing any batches
       // At this point: progressBlockNumber=-1, sourceBlockNumber=0 in DB
       let restarted = await indexer.restart()
-      await Utils.delay(0)
+      await restarted.advanceTime(0)
 
       t.expect(
         await restarted.metric("envio_reorg_threshold"),
@@ -2771,14 +2771,6 @@ describe("E2E rollback tests", () => {
           }),
         },
       ])
-
-      // Allow microtask queue to process the fetch response callbacks,
-      // which dispatch ValidatePartitionQueryResponse and transition
-      // the state from RollbackReady → ReorgDetected.
-      // Without this, getRollbackReadyPromise would immediately resolve
-      // from the FIRST rollback's RollbackReady state.
-      await Utils.delay(0)
-      await Utils.delay(0)
 
       await indexer.getRollbackReadyPromise()
 
@@ -2996,9 +2988,6 @@ describe("E2E rollback tests", () => {
           }),
         },
       ])
-
-      await Utils.delay(0)
-      await Utils.delay(0)
 
       await indexer.getRollbackReadyPromise()
 

@@ -163,7 +163,7 @@ describe("E2E tests", () => {
     ~source,
   ) => {
     let sourceMock = source(1337)
-    await Utils.delay(0)
+    await indexer.advanceTime(0)
 
     t.expect(await indexer.metric("envio_reorg_threshold")).toEqual([
       {value: "0", labels: Dict.make()},
@@ -333,7 +333,7 @@ describe("E2E tests", () => {
     ~source,
   ) => {
     let sourceMock = source(1337)
-    await Utils.delay(0)
+    await indexer.advanceTime(0)
 
     let testEffectWithCache = Envio.createEffect(
       {
@@ -430,7 +430,7 @@ describe("E2E tests", () => {
     ])
 
     let restarted = await indexer.restart()
-    await Utils.delay(0)
+    await restarted.advanceTime(0)
 
     t.expect(
       await restarted.metric("envio_effect_call_total"),
@@ -1404,8 +1404,7 @@ describe("E2E tests", () => {
         {partitionId: "0", reply: LeavePending},
       ])
       // Wait for chunk3's response to be processed
-      await Utils.delay(0)
-      await Utils.delay(0)
+      await indexer.advanceTime(0)
 
       // Item at 2000 should NOT be in DB yet — earlier chunks haven't completed,
       // so bufferBlockNumber=800 and 2000 > 800 means it's not ready.

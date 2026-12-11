@@ -197,7 +197,7 @@ describe("Height subscription", () => {
       // What a flapping stream re-emits on each reconnect.
       for _ in 1 to 20 {
         mock.triggerHeightSubscription(101)
-        await Utils.delay(0)
+        await indexer.advanceTime(0)
       }
       await mock.expectNewHeightCalls(0)
       // The stall poke allows one poll, which nothing answers.
@@ -293,7 +293,7 @@ describe("Height subscription", () => {
       await mock->goLive(~indexer)
       for _ in 1 to 5 {
         mock.setHeightSubscriptionStatus(Down({reason: Closed}))
-        await Utils.delay(0)
+        await indexer.advanceTime(0)
       }
       // A second loop would be a second call in flight.
       await mock.expectNewHeightCalls(1)
@@ -361,7 +361,7 @@ describe("Height subscription", () => {
       await reachRealtime(~sync=mock)
       await mock->goLive(~indexer)
       mock.setHeightSubscriptionStatus(Down({reason: Closed}))
-      await Utils.delay(0)
+      await indexer.advanceTime(0)
       mock.setHeightSubscriptionStatus(Live)
       // The chain moved to 102 while the stream was down. A newHeads
       // subscription would only deliver 103.
@@ -491,7 +491,7 @@ describe("Height subscription", () => {
       mock.triggerHeightSubscription(104)
       await mock->answerQuery(~fromBlock=102, ~toBlock=104)
       mock.setHeightSubscriptionStatus(Down({reason: Closed}))
-      await Utils.delay(0)
+      await indexer.advanceTime(0)
       mock.setHeightSubscriptionStatus(Live)
       // The catch-up's 105 lands with nobody left to hand it to, while the
       // race settles on the push's 103 — which isn't enough to end the wait.
@@ -516,12 +516,12 @@ describe("Height subscription", () => {
 
       mock.setHeightSubscriptionStatus(Down({reason: Closed}))
       mock.resolveGetHeightOrThrow(105)
-      await Utils.delay(0)
+      await indexer.advanceTime(0)
       mock.setHeightSubscriptionStatus(Live)
       await indexer.advanceTime(40)
 
       mock.setHeightSubscriptionStatus(Down({reason: Closed}))
-      await Utils.delay(0)
+      await indexer.advanceTime(0)
       // A load-balanced backend can report a head behind the one a poll saw.
       // It settles the wait without moving it forward, which must still retire
       // the poll loop the wait started.
@@ -782,7 +782,7 @@ describe("Height subscription", () => {
       mock.setHeightSubscriptionStatus(Down({reason: Http(401)}))
       mock.setHeightSubscriptionStatus(Down({reason: Closed}))
       mock.setHeightSubscriptionStatus(Live)
-      await Utils.delay(0)
+      await indexer.advanceTime(0)
       mock.setHeightSubscriptionStatus(Down({reason: Rotated}))
       mock.setHeightSubscriptionStatus(Live)
       // The one poll loop the first outage started.
@@ -806,7 +806,7 @@ describe("Height subscription", () => {
       // Retries at a connection that never existed: nothing disconnected.
       mock.setHeightSubscriptionStatus(Down({reason: ConnectFailed}))
       mock.setHeightSubscriptionStatus(Down({reason: ConnectFailed}))
-      await Utils.delay(0)
+      await indexer.advanceTime(0)
       let whileDown = await indexer->streamMetrics
       mock.setHeightSubscriptionStatus(Live)
       t.expect((whileDown, await indexer->streamMetrics)).toEqual((

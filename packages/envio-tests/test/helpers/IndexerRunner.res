@@ -699,6 +699,87 @@ let run = async (
       }
     }
 
+    // Lets whatever a timer started run to where it waits on the test or on
+    // another timer. Weaker than `waitUntilIdle`: a chain mid-rollback, or left
+    // waiting on a query, is settled without being idle. So is a batch or write
+    // a test keeps from finishing, once nothing has touched the clock or the
+    // sources for a while, which is why pending writes are only started here,
+    // not awaited.
+    let settleOn = async clock => {
+      state->Writing.schedule
+      let idle = ref(0)
+      let still = ref(0)
+      let events = ref(clock->VirtualClock.activity)
+      // A batch, write or storage call in flight gets a far longer quiet
+      // spell before it counts as held: a real one on a loaded runner can
+      // outlast the short one, and returning mid-flight would let the next
+      // step read stale rows.
+      // A write parked on its retry timer is waiting on this clock, not
+      // on the database, so it gets the short spell.
+      let quietLimit = () =>
+        isProcessing() ||
+        state->HostState.writeFiber->Option.isSome && state->HostState.waitingOnDatabase === 0 ||
+        storageCallsInFlight.contents > 0
+          ? 500
+          : 50
+      // A database call or a source's request is waited out on the real
+      // clock, however few turns its round trips take: a slow server
+      // answers in its own time. One a test keeps from answering counts
+      // as held after `realCallLimitMillis`.
+      let waitsOnRealCalls = inFlight => {
+        let idleAt = ref(Date.now())
+        () =>
+          if inFlight() > 0 {
+            Date.now() -. idleAt.contents < realCallLimitMillis
+          } else {
+            idleAt := Date.now()
+            false
+          }
+      }
+      let isWaitingOnDatabaseCall = waitsOnRealCalls(() => databaseCallsInFlight.contents)
+      let isWaitingOnNetworkCall = waitsOnRealCalls(() => clock->VirtualClock.networkCalls)
+      // Each observation follows a yield, so the one that ends the wait
+      // is read after the last yield: a batch started or Rust work woken
+      // during it keeps the wait going, and the next timer never fires
+      // under it.
+      let busyTurns = ref(0)
+      let settling = ref(true)
+      while settling.contents {
+        await Utils.delay(0)
+        // Rust work on the clock is the indexer still moving, the same as
+        // JavaScript work is.
+        let busy = clock->VirtualClock.isBusy
+        busyTurns := if busy {
+            busyTurns.contents + 1
+          } else {
+            0
+          }
+        if busyTurns.contents > 5000 {
+          JsError.throwWithMessage(
+            `advanceTime: Rust work on the virtual clock never settled. It may wake itself on every poll or hold a busy count it never releases. Busy: ${clock
+              ->VirtualClock.busyCount
+              ->Int.toString}.\n${clock->VirtualClock.describe}`,
+          )
+        }
+        idle := if isQuiet() && !busy {
+            idle.contents + 1
+          } else {
+            0
+          }
+        let activity = clock->VirtualClock.activity
+        still := (activity === events.contents && !busy ? still.contents + 1 : 0)
+        events := activity
+        // Read on busy turns too, so a call's wait starts when it does.
+        let waitingOnDatabaseCall = isWaitingOnDatabaseCall()
+        let waitingOnNetworkCall = isWaitingOnNetworkCall()
+        settling :=
+          busy ||
+          waitingOnDatabaseCall ||
+          waitingOnNetworkCall ||
+          (idle.contents < 5 && still.contents < quietLimit())
+      }
+    }
+
     {
       getBatchWritePromise: () => {
         Utils.Promise.makeAsync(async (resolve, _reject) => {
@@ -750,89 +831,7 @@ let run = async (
       isWaitingOnStorage,
       advanceTime: millis =>
         switch clock {
-        | Some(clock) =>
-          // Lets whatever a timer started run to where it waits on the test or
-          // on another timer. Weaker than `waitUntilIdle`: a chain mid-rollback,
-          // or left waiting on a query, is settled without being idle. So is a
-          // batch or write a test keeps from finishing, once nothing has touched
-          // the clock or the sources for a while — which is why pending writes
-          // are only started here, not awaited.
-          let settle = async () => {
-            state->Writing.schedule
-            let idle = ref(0)
-            let still = ref(0)
-            let events = ref(clock->VirtualClock.activity)
-            // A batch, write or storage call in flight gets a far longer quiet
-            // spell before it counts as held: a real one on a loaded runner can
-            // outlast the short one, and returning mid-flight would let the next
-            // step read stale rows.
-            // A write parked on its retry timer is waiting on this clock, not
-            // on the database, so it gets the short spell.
-            let quietLimit = () =>
-              isProcessing() ||
-              state->HostState.writeFiber->Option.isSome &&
-                state->HostState.waitingOnDatabase === 0 ||
-              storageCallsInFlight.contents > 0
-                ? 500
-                : 50
-            // A database call or a source's request is waited out on the real
-            // clock, however few turns its round trips take: a slow server
-            // answers in its own time. One a test keeps from answering counts
-            // as held after `realCallLimitMillis`.
-            let waitsOnRealCalls = inFlight => {
-              let idleAt = ref(Date.now())
-              () =>
-                if inFlight() > 0 {
-                  Date.now() -. idleAt.contents < realCallLimitMillis
-                } else {
-                  idleAt := Date.now()
-                  false
-                }
-            }
-            let isWaitingOnDatabaseCall = waitsOnRealCalls(() => databaseCallsInFlight.contents)
-            let isWaitingOnNetworkCall = waitsOnRealCalls(() => clock->VirtualClock.networkCalls)
-            // Each observation follows a yield, so the one that ends the wait
-            // is read after the last yield: a batch started or Rust work woken
-            // during it keeps the wait going, and the next timer never fires
-            // under it.
-            let busyTurns = ref(0)
-            let settling = ref(true)
-            while settling.contents {
-              await Utils.delay(0)
-              // Rust work on the clock is the indexer still moving, the same as
-              // JavaScript work is.
-              let busy = clock->VirtualClock.isBusy
-              busyTurns := if busy {
-                  busyTurns.contents + 1
-                } else {
-                  0
-                }
-              if busyTurns.contents > 5000 {
-                JsError.throwWithMessage(
-                  `advanceTime: Rust work on the virtual clock never settled. It may wake itself on every poll or hold a busy count it never releases. Busy: ${clock
-                    ->VirtualClock.busyCount
-                    ->Int.toString}.\n${clock->VirtualClock.describe}`,
-                )
-              }
-              idle := if isQuiet() && !busy {
-                  idle.contents + 1
-                } else {
-                  0
-                }
-              let activity = clock->VirtualClock.activity
-              still := (activity === events.contents && !busy ? still.contents + 1 : 0)
-              events := activity
-              // Read on busy turns too, so a call's wait starts when it does.
-              let waitingOnDatabaseCall = isWaitingOnDatabaseCall()
-              let waitingOnNetworkCall = isWaitingOnNetworkCall()
-              settling :=
-                busy ||
-                waitingOnDatabaseCall ||
-                waitingOnNetworkCall ||
-                (idle.contents < 5 && still.contents < quietLimit())
-            }
-          }
-          clock->VirtualClock.advance(millis, ~settle)
+        | Some(clock) => clock->VirtualClock.advance(millis, ~settle=() => settleOn(clock))
         | None =>
           JsError.throwWithMessage(
             "advanceTime needs a run on virtual time, and this one opted out of it.",
@@ -858,18 +857,24 @@ let run = async (
           JsError.throwWithMessage("Timed out waiting for the indexer to report ready")
         }
       },
-      getRollbackReadyPromise: () => {
-        Utils.Promise.makeAsync(async (resolve, _reject) => {
-          // Wait for the in-progress rollback to be fully applied. RollbackReady
-          // itself is transient (the reprocessing batch consumes it), so observe
-          // the rollback flag clearing instead.
-          while state->HostState.runtime->Runtime.isResolvingReorg {
-            await Utils.delay(1)
-          }
-          // Skip an extra microtask for indexer to fire actions
-          await Utils.delay(0)
-          resolve()
-        })
+      // Waits for the in-progress rollback to be fully applied. RollbackReady
+      // itself is transient (the reprocessing batch consumes it), so this
+      // observes the rollback flag clearing instead.
+      getRollbackReadyPromise: async () => {
+        let isResolvingReorg = () => state->HostState.runtime->Runtime.isResolvingReorg
+        switch clock {
+        | Some(clock) => await settleOn(clock)
+        | None => ()
+        }
+        // Bounded on the real clock: a rollback held on a storage call the test
+        // keeps from answering fails here instead of hanging the test.
+        let deadline = Date.now() +. 5000.
+        while isResolvingReorg() && Date.now() < deadline {
+          await Utils.delay(1)
+        }
+        if isResolvingReorg() {
+          JsError.throwWithMessage("Timed out waiting for the rollback to finish")
+        }
       },
       query: (type entity, name) =>
         queryEntity(config->entityConfigByName(name))->(

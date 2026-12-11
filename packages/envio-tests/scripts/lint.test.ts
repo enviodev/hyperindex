@@ -190,7 +190,6 @@ test("real time in a scenario on virtual time", () => {
       "",
       'scenario->Scenario.it("advances", async (~indexer, ~source) => {',
       "  await indexer.advanceTime(50)",
-      "  await Utils.delay(0)",
       "  // Real time: the handler body runs off the clock.",
       "  while !handled.contents {",
       "    await Utils.delay(5)",
@@ -290,7 +289,6 @@ test("a fixed real delay in a scenario test", () => {
       'let scenario = Scenario.make(~name="absence")',
       "",
       'scenario->Scenario.it("waits for what it asserts", async (~indexer, ~source) => {',
-      "  await Utils.delay(0)",
       "  // Real time: the server answers over local I/O.",
       "  while (",
       "    !(await served()) &&",
@@ -373,6 +371,38 @@ test("a real wait after advanceTime", () => {
   deepEqual(
     { bad: findRealTimeOnVirtualTime(bad), good: findRealTimeOnVirtualTime(good) },
     { bad: violationsIn(path)([5, "A real wait after advanceTime", fix]), good: [] },
+  );
+});
+
+test("one event loop turn in a scenario test", () => {
+  const path = "packages/envio-tests/test/Turn_test.res";
+  const fix =
+    "Replace it with `await indexer.advanceTime(0)`, which returns once the indexer has settled, " +
+    "however many turns that takes.";
+  const bad = [
+    fileOf(
+      path,
+      'scenario->Scenario.it("turns", async (~indexer, ~source) => {',
+      "  source.resolveGetHeightOrThrow(100)",
+      "  await Utils.delay(0)",
+      "})",
+    ),
+  ];
+  const good = [
+    fileOf(
+      path,
+      'scenario->Scenario.it("turns", async (~indexer, ~source) => {',
+      "  await indexer.advanceTime(0)",
+      "  while !served.contents {",
+      "    await Utils.delay(0)",
+      "  }",
+      "})",
+    ),
+    fileOf("packages/envio-tests/test/helpers/Turns.res", "let turn = () => Utils.delay(0)"),
+  ];
+  deepEqual(
+    { bad: findRealTimeOnVirtualTime(bad), good: findRealTimeOnVirtualTime(good) },
+    { bad: violationsIn(path)([3, "One event loop turn in a scenario test", fix]), good: [] },
   );
 });
 

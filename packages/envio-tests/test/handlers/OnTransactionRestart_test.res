@@ -66,8 +66,8 @@ let transactions = (~upTo) =>
 
 // Answers every pending query from a chain whose head is `head`, recording
 // where the transaction handler's partition asked to start.
-let answerUpTo = async (~source: MockSource.t, ~head, ~fromBlocks: array<int>) =>
-  for _ in 0 to 300 {
+let answerUpTo = async (~indexer, ~source: MockSource.t, ~head, ~fromBlocks: array<int>) =>
+  await Scenario.answerUntilSettled(~indexer, ~source, () => {
     source.pendingItemsQueries
     ->Array.copy
     ->Array.forEach(query => {
@@ -81,15 +81,15 @@ let answerUpTo = async (~source: MockSource.t, ~head, ~fromBlocks: array<int>) =
       (query->MockSource.control).respond({
         items: [],
         transactions: query.partitionId === "0"
-          ? transactions(~upTo=head)->Array.filter(transaction =>
-              transaction.blockNumber >= query.fromBlock && transaction.blockNumber <= toBlock
+          ? transactions(~upTo=head)->Array.filter(
+              transaction =>
+                transaction.blockNumber >= query.fromBlock && transaction.blockNumber <= toBlock,
             )
           : [],
         latestFetchedBlockNumber: toBlock,
       })
     })
-    await Utils.delay(0)
-  }
+  })
 
 describe("A restart under a transaction handler", () => {
   scenario->Scenario.it(
@@ -99,13 +99,13 @@ describe("A restart under a transaction handler", () => {
       let source = source(1)
       source.setAutoHeight(300)
       let beforeRestart = []
-      await answerUpTo(~source, ~head=300, ~fromBlocks=beforeRestart)
+      await answerUpTo(~indexer, ~source, ~head=300, ~fromBlocks=beforeRestart)
       await indexer.waitUntilIdle()
 
       source.setAutoHeight(600)
       let restarted = await indexer.restart()
       let afterRestart = []
-      await answerUpTo(~source, ~head=600, ~fromBlocks=afterRestart)
+      await answerUpTo(~indexer=restarted, ~source, ~head=600, ~fromBlocks=afterRestart)
       await restarted.waitUntilIdle()
 
       t.expect((afterRestart->Array.get(0), await sent(restarted))).toEqual((

@@ -8,6 +8,7 @@
 // comment doesn't change that: only a poll, which ends when what it waits for
 // arrives, may wait on real time. A handler taking time is the handler rule's.
 
+import { guessedWaitBefore } from "./mockSteps.ts";
 import type { file, violation } from "./shared.ts";
 import {
   blankComments,
@@ -23,6 +24,8 @@ const realClock = /\bDate\.now\(/;
 // `length - 1` indexes the latest call, which is how a test answers one poll.
 const pollSnapshot = /\bgetHeightOrThrowCalls->Array\.length\b(?!\s*-\s*1)/;
 const scenarioStart = /\bScenario\.(?:it|run)\(/;
+// A step that counts turns breaks when the work it waits for takes one more.
+const oneTurn = /\bUtils\.delay\(0\)/;
 
 // Scenarios run on virtual time unless `~virtualTime=false` takes them off it,
 // on `Scenario.make` for every test of that scenario or on one test. Scenarios
@@ -80,6 +83,21 @@ export const findRealTimeOnVirtualTime = (files: file[]): violation[] =>
           fix:
             "Delete it: `advanceTime` returns once the indexer has settled, its source requests out on the " +
             "network included.",
+        });
+      } else if (
+        isScenarioTest &&
+        oneTurn.test(code) &&
+        isFixedDelayAt(index) &&
+        // The mock step rule reports it with a better fix: delete it.
+        guessedWaitBefore(codeLines, index) === undefined
+      ) {
+        found.push({
+          file: path,
+          line: index + 1,
+          title: "One event loop turn in a scenario test",
+          fix:
+            "Replace it with `await indexer.advanceTime(0)`, which returns once the indexer has settled, " +
+            "however many turns that takes.",
         });
       } else if (isScenarioTest && delay && isFixedDelayAt(index)) {
         found.push({
