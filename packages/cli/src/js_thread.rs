@@ -199,11 +199,11 @@ impl JsThread {
     /// step's follow-ups first, then every delivery, before the next poll, so
     /// the loop finishes its own reaction to a step without waiting on
     /// JavaScript, and what a step handed to JavaScript arrives before the
-    /// next step runs. A turn also takes up
-    /// what other threads queued since the last one. A delivery that throws
-    /// ends the run with its error, for the caller to throw, and what is left
-    /// waits for the next turn: napi took the exception off the call, and
-    /// JavaScript refuses every call while it is thrown again.
+    /// next step runs. A turn also takes up what other threads queued since
+    /// the last one. A delivery that throws ends the run with its error, for
+    /// the caller to throw, and what is left waits for the next turn: napi
+    /// took the exception off the call, and JavaScript refuses every call
+    /// while it is thrown again.
     fn run(&self, env: Env, is_turn: bool) -> napi::Result<()> {
         if self.running.swap(true, Ordering::SeqCst) {
             return Ok(());
