@@ -159,6 +159,12 @@ const makeBigDecimal = (configObject) => {
   function BigNumber(v, b) {
     if (!(this instanceof BigNumber)) return new BigNumber(v, b);
     const x = toValue(v, b);
+    // A subclass keeps its own instance, so its methods stay on it.
+    if (new.target !== BigNumber) {
+      this._c = x._c;
+      this._k = x._k;
+      return;
+    }
     return x === v ? new Value(x._c, x._k) : x;
   }
   function Value(c, k) {
@@ -285,7 +291,9 @@ const makeBigDecimal = (configObject) => {
   const fromNumber = (v) => {
     if (Number.isSafeInteger(v)) {
       if (v === 0) return zero(Object.is(v, -0));
-      return v % 10 !== 0 ? new Value(BigInt(v), 0) : canonical(BigInt(v), 0);
+      if (v % 10 === 0) return canonical(BigInt(v), 0);
+      // A wide RANGE holds every safe integer.
+      return RANGE_IS_WIDE ? new Value(BigInt(v), 0) : finite(BigInt(v), 0);
     }
     if (!Number.isFinite(v)) return v !== v ? nan() : infinity(v < 0);
     const str = String(v);
@@ -305,7 +313,11 @@ const makeBigDecimal = (configObject) => {
   // The value of `v` read the way the BigNumber constructor reads it.
   const toValue = (v, b) => {
     if (b != null) return fromBase(v, b);
-    if (v instanceof Base) return inRange(v);
+    if (v instanceof Base) {
+      const x = inRange(v);
+      // Another clone's value takes this clone's settings for what follows.
+      return x instanceof BigNumber ? x : new Value(x._c, x._k);
+    }
     switch (typeof v) {
       case "string":
         return parseDecimal(v) ?? parseOther(v, false);
@@ -314,7 +326,8 @@ const makeBigDecimal = (configObject) => {
       case "bigint":
         return canonical(v, 0);
     }
-    const str = String(v);
+    // A bignumber.js value's toString writes -0 as 0; its valueOf keeps the sign.
+    const str = v !== null && typeof v === "object" && v._isBigNumber === true ? v.valueOf() : String(v);
     return parseDecimal(str) ?? parseOther(str, false);
   };
 
@@ -750,6 +763,8 @@ const makeBigDecimal = (configObject) => {
         : fixedNotation(digits, e, "0");
     } else {
       const r = mode === 0 ? roundToPlaces(x, n, rm) : roundToDigits(x, n, rm);
+      // Rounding past RANGE gives ±Infinity.
+      if (r._c === null && r._k !== 0) return valueString(r);
       const rounded = r._c !== null && r._c !== 0n;
       let digits = rounded ? digitsOf(r._c) : "0";
       const e = rounded ? digits.length - 1 - r._k : 0;
@@ -778,7 +793,8 @@ const makeBigDecimal = (configObject) => {
     let str;
     let showSign = x._c !== null && x._c !== 0n;
     if (b == null) {
-      str = valueString(x._c === null ? zero(false) : absolute(x));
+      // The value as stored: a RANGE set after it was made doesn't apply.
+      str = valueString(x._c === null ? zero(false) : x._c < 0n ? new Value(-x._c, x._k) : x);
     } else if (b === 10 && ALPHABET_IS_DECIMAL) {
       const r = roundToPlaces(x, DECIMAL_PLACES, ROUNDING_MODE);
       showSign = r._c !== null && r._c !== 0n;
@@ -948,7 +964,7 @@ const makeBigDecimal = (configObject) => {
       if (fraction) {
         const size = +fmt.fractionGroupSize;
         let fractionPart = fraction;
-        if (size) {
+        if (size > 0 && Number.isInteger(size)) {
           const chunks = [];
           for (let i = 0; i < fraction.length; i += size) chunks.push(fraction.slice(i, i + size));
           fractionPart = chunks.join(fmt.fractionGroupSeparator || "");
@@ -1083,6 +1099,8 @@ const makeBigDecimal = (configObject) => {
           MAX_EXP = v < 0 ? -v : v;
           MIN_EXP = -MAX_EXP;
         }
+        // Here, not at the end: an invalid option after RANGE throws, keeping the new RANGE.
+        RANGE_IS_WIDE = MIN_EXP <= -(SAFE_SCALE + 1001) && MAX_EXP >= SAFE_SCALE + 1001;
       }
       if (has("CRYPTO")) {
         v = obj.CRYPTO;
@@ -1113,7 +1131,6 @@ const makeBigDecimal = (configObject) => {
         ALPHABET_IS_DECIMAL = v.slice(0, 10) === "0123456789";
         ALPHABET = v;
       }
-      RANGE_IS_WIDE = MIN_EXP <= -(SAFE_SCALE + 1001) && MAX_EXP >= SAFE_SCALE + 1001;
     }
     return {
       DECIMAL_PLACES,

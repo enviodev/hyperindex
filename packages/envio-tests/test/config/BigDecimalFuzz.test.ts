@@ -28,6 +28,7 @@ const describeResult = (r: any): string => {
     return `${r.valueOf()}`;
   if (Array.isArray(r)) return r.map(describeResult).join(",");
   if (r !== null && typeof r === "object") return JSON.stringify(r);
+  if (Object.is(r, -0)) return "number:-0";
   return `${typeof r}:${String(r)}`;
 };
 const attempt = (f: () => unknown) => {
@@ -84,8 +85,7 @@ it("BigDecimal matches bignumber.js 9.3.1 on random operations", () => {
     if (r < 0.12) return { kind: "raw", v: pick([0.1, 0.5, -2.5, 1e21, 1.5e-10, 123456.789, 2 ** 53 + 2, -(2 ** 60), 7, -1000, 3e-7]) };
     if (r < 0.17) return { kind: "raw", v: BigInt(pick(["0", "-12", "1000", digits(25) || "1"])) };
     if (r < 0.45) return { kind: "inst", v: randomDecimal() };
-    // A bignumber.js value. BigDecimal reads it through its string, which writes -0 as 0.
-    if (r < 0.5) return { kind: "foreign", v: randomDecimal().replace(/^-(?=[0.]*(e|$))/, "") };
+    if (r < 0.5) return { kind: "foreign", v: randomDecimal() };
     return { kind: "raw", v: randomDecimal() };
   };
   const randomConfig = () => {
@@ -128,6 +128,20 @@ it("BigDecimal matches bignumber.js 9.3.1 on random operations", () => {
     (L) => {
       const x = new L("1.5");
       return [x.constructor.name, Object.prototype.toString.call(x), x instanceof L, x.constructor === L, L.name].join();
+    },
+    BigNumberJs,
+    BigDecimal,
+  );
+  check(
+    "subclass",
+    (L) => {
+      class Amount extends L {
+        label() {
+          return "amount";
+        }
+      }
+      const x = new Amount("-0");
+      return [x.label(), x instanceof Amount, x.plus(1) instanceof Amount, x.constructor.name, x.toNumber()];
     },
     BigNumberJs,
     BigDecimal,
@@ -234,7 +248,7 @@ it("BigDecimal matches bignumber.js 9.3.1 on bases, alphabets, config and format
     if (rnd() < 0.5) f.secondaryGroupSize = pick([0, 1, 2, 3]);
     if (rnd() < 0.6) f.groupSeparator = pick([",", " ", ""]);
     if (rnd() < 0.6) f.decimalSeparator = pick([".", ",", ""]);
-    if (rnd() < 0.5) f.fractionGroupSize = pick([0, 1, 2, 3, 5]);
+    if (rnd() < 0.5) f.fractionGroupSize = pick([0, 1, 2, 3, 5, -1, 1.5]);
     if (rnd() < 0.5) f.fractionGroupSeparator = pick([" ", "_", ""]);
     if (rnd() < 0.4) f.suffix = pick(["%", "", " USD"]);
     return f;
@@ -254,6 +268,17 @@ it("BigDecimal matches bignumber.js 9.3.1 on bases, alphabets, config and format
     return cfg;
   };
   const { mismatches, check } = differences();
+
+  // An invalid option after RANGE throws once RANGE is set, which random
+  // config arguments seldom combine.
+  for (const argument of [{ RANGE: 1, CRYPTO: 1 }, { RANGE: [-1, 1], MODULO_MODE: 10 }, { RANGE: 2, FORMAT: 5 }])
+    check(`config(${JSON.stringify(argument)}) then arithmetic`, (L) => {
+      const C = L.clone();
+      try {
+        C.config(argument);
+      } catch {}
+      return [C(123), C(99).times(2), C("1.5").plus("9.9")];
+    }, BigNumberJs, BigDecimal);
 
   for (let i = 0; i < 6000; i++) {
     const alphabet = rnd() < 0.6 ? alphabets[0]! : pick(alphabets);
@@ -283,13 +308,14 @@ it("BigDecimal matches bignumber.js 9.3.1 on bases, alphabets, config and format
       case 2: {
         const argument = randomConfigArgument();
         both(`config(${JSON.stringify(argument)})`, (L) => {
+          const before = new L("123.4");
           let error = "";
           try {
             L.config(argument);
           } catch (e) {
             error = (e as Error).message;
           }
-          return [error, L.config(), new L("12345.6789").times(7).toFormat(), new L(0).toString(), new L("-1e-9").toPrecision()];
+          return [error, L.config(), new L("12345.6789").times(7).toFormat(), new L(0).toString(), new L("-1e-9").toPrecision(), new L(123), new L(99).times(2), before.toString()];
         });
         break;
       }
@@ -306,11 +332,18 @@ it("BigDecimal matches bignumber.js 9.3.1 on bases, alphabets, config and format
       case 4: {
         // Arithmetic and comparison across a bignumber.js value and one of the
         // library's own, in both directions.
-        const a = randomDecimal().replace(/^-(?=[0.]*(e|$))/, "");
-        const b = randomDecimal().replace(/^-(?=[0.]*(e|$))/, "");
+        const a = randomDecimal();
+        const b = randomDecimal();
         const op = pick(["plus", "minus", "times", "div", "comparedTo", "eq", "lt"]);
-        both(`bignumber.js (${a}).${op}(${b})`, (L) => new BigNumberJs(a)[op](new L(b)));
+        // bignumber.js reads a BigDecimal through its string, which writes -0 as 0.
+        const unsignedZeroB = b.replace(/^-(?=[0.]*(e|$))/, "");
+        both(`bignumber.js (${a}).${op}(${unsignedZeroB})`, (L) => new BigNumberJs(a)[op](new L(unsignedZeroB)));
         both(`(${a}).${op}(bignumber.js ${b})`, (L) => new L(a)[op](new BigNumberJs(b)));
+        // A result takes the receiver's settings, not the argument's clone's.
+        both(`(${a}).${op}(other clone ${b}).div(3)`, (L) => {
+          const r = L.clone({ DECIMAL_PLACES: 2 })(a)[op](L.clone({ DECIMAL_PLACES: 5 })(b));
+          return typeof r === "object" ? r.div(3) : r;
+        });
         break;
       }
       case 5: {

@@ -114,4 +114,14 @@ describe('BigDecimal', () => {
       "error: Failed parsing at root. Reason: The string is not valid BigDecimal",
     ]);
   });
+
+  // bignumber.js throws a TypeError here, so the fuzz can't compare it.
+  it('formats a value that rounds past RANGE as Infinity', () => {
+    const Ranged = BigDecimal.clone({ RANGE: 1 });
+    expect([Ranged("99.9").toFixed(0), Ranged("-99.9").toPrecision(1), Ranged("0.4").toFixed(0)]).toEqual([
+      "Infinity",
+      "-Infinity",
+      "0",
+    ]);
+  });
 });
