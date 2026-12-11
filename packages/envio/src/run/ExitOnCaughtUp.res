@@ -14,7 +14,7 @@ let run = async (state: HostState.t) => {
       | None =>
         state->HostState.logger->Logger.info("Exiting with success")
         if Worker.isEnabled() {
-          Worker.exitAfterReporting(~report=() => state->HostState.workerReport)
+          Worker.exitAfterReporting(~report=state->HostState.workerReport)
         } else {
           NodeJs.process->NodeJs.exitWithCode(Success)
         }

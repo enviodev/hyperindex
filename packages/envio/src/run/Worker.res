@@ -94,8 +94,8 @@ let bindToSupervisor = (~logger) => {
 // A worker done with its chains exits only once its final snapshot is on the
 // channel: the last periodic one can be up to an interval old, and the
 // supervisor would go on reporting those chains as it left them.
-let exitAfterReporting = (~report: unit => workerMessage) =>
-  NodeJs.Process.sendToParentThen(report(), () =>
+let exitAfterReporting = (~report: workerMessage) =>
+  NodeJs.Process.sendToParentThen(report, () =>
     NodeJs.process->NodeJs.exitWithCode(Success)
   )->ignore
 
