@@ -28,6 +28,7 @@ let registrationsByChainId: HandlerRegister.registrationsByChainId = {
           },
         ],
         onTransactionRegistrations: [],
+        onRollbackHandlers: [],
       }: HandlerRegister.chainRegistrations
     ),
   )

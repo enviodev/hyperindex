@@ -645,6 +645,24 @@ type onBlockRegistration = {
   blockFieldMask: option<float>,
 }
 
+type rollbackProgressBlockBefore = {number: int}
+type rollbackProgressBlockAfter = {number: int}
+
+// What `indexer.onRollback` receives for one chain the rollback moved.
+type rollback = {
+  progressBlockBefore: rollbackProgressBlockBefore,
+  progressBlockAfter: rollbackProgressBlockAfter,
+  // Every entity name, each with the ids the rollback changed, possibly none.
+  changedEntityIds: dict<array<EntityId.t>>,
+}
+
+type onRollbackArgs = {
+  rollback: rollback,
+  context: handlerContext,
+}
+
+type onRollbackHandler = onRollbackArgs => promise<unit>
+
 // `transaction` carries its block as `transaction.block`.
 type onTransactionArgs = {
   transaction: eventTransaction,
@@ -817,10 +835,10 @@ type effectArgs = {
   // running can't change the context of the attempt after it.
   makeContext: unit => effectContext,
   cacheKey: string,
-  // The block whose handler called this effect; stamped on the in-memory cache
-  // entry so it's evicted once that chain writes the block.
+  // What the calling handler's changes belong to (its block, or an onRollback's
+  // diff); stamped on the in-memory cache entry so it's evicted once written.
   chainId: ChainId.t,
-  blockNumber: int,
+  block: ChangeBlock.t,
   // Whether a handler's preload run asked for this call. A call is shared by
   // the runs that ask for the same input, and the first decides: a preload
   // call makes one attempt, a handler run's call retries.
