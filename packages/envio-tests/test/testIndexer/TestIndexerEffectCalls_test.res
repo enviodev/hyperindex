@@ -79,6 +79,12 @@ const returnsNothing = createEffect(
   async () => undefined
 );
 
+// Returns undefined where its output schema wants a string.
+const breaksOutputSchema = createEffect(
+  { ...readOptions, name: "breaksOutputSchema", input: S.string, output: S.string },
+  async () => undefined as unknown as string
+);
+
 // Named after an Object.prototype key.
 const constructorEffect = createEffect(
   { ...readOptions, name: "constructor", input: S.string, output: S.string },
@@ -131,6 +137,14 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
         context.effect(unhashable, new Date(0));
       } catch {}
       await context.effect(constructorEffect, "x");
+      return;
+    case 8n:
+      try {
+        const output = await context.effect(breaksOutputSchema, "x");
+        (globalThis as any).breaksOutputSchemaResult = { output };
+      } catch (error) {
+        (globalThis as any).breaksOutputSchemaResult = { error: (error as Error).message };
+      }
       return;
   }
 });
@@ -238,6 +252,29 @@ describe("Effect calls in result.changes", () => {
         },
       },
     ]);
+  });
+
+  // toStrictEqual: tells a missing output from one set to undefined. The
+  // output schema only parses cached rows, so the function's own return
+  // reaches the handler unchecked, and the entry shows what the handler got.
+  it("lists the output the handler got, even one its schema does not allow", async (t) => {
+    const indexer = createTestIndexer();
+
+    const result = await indexer.process({
+      chains: { 1: { startBlock: 1, endBlock: 1, simulate: [transfer(8n, 1)] } },
+    });
+
+    t.expect({ handlerGot: (globalThis as any).breaksOutputSchemaResult, changes: result.changes }).toStrictEqual({
+      handlerGot: { output: undefined },
+      changes: [
+        {
+          block: 1,
+          chainId: 1,
+          eventsProcessed: 1,
+          effectCalls: { breaksOutputSchema: [{ input: "x", output: undefined }] },
+        },
+      ],
+    });
   });
 
   it("lists each chain's calls under its own block when one process() runs two chains", async (t) => {
