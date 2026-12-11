@@ -250,6 +250,16 @@ let start = (state: HostState.t) => {
         await ExitOnCaughtUp.run(state)
         Some(Runtime.Done())
       })
+    | ReportMetrics({request, runtime}) =>
+      state
+      ->HostState.runtime
+      ->Runtime.answer(
+        request,
+        Metrics({
+          counters: state->HostState.hostCounters,
+          runtime: ?(runtime ? Some(NodeRuntime.sample()) : None),
+        }),
+      )
     | StageChainMeta({chains}) => state->stageChainMeta(chains)
     | ArrivedAtHead(_) =>
       switch state->HostState.onArrivedAtHead {

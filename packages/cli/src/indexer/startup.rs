@@ -447,6 +447,7 @@ mod tests {
             block_lag: 0,
             block_throttle: 0,
             contracts: vec![],
+            powered_by_hyper_sync: false,
         }
     }
 

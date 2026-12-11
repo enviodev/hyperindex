@@ -307,7 +307,7 @@ describe("indexer.onRollback", () => {
       await indexer.waitUntilIdle()
 
       t.expect((
-        indexer.snapshot().rollbackCount,
+        (indexer.snapshot()->IndexerRunner.reported).rollbackCount,
         readLog()->(Utils.magic: array<JSON.t> => array<unknown>),
       )).toEqual((2, rolledBackTo101AndRefetched))
     },

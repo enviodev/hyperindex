@@ -7,18 +7,16 @@ const mode = process.env.FAKE_WORKER ?? "report";
 // started, since nothing tells it when its supervisor is listening.
 process.send({
   kind: "snapshot",
-  metrics: {
+  // Opaque to the supervisor, which hands it to its indexer.
+  snapshot: JSON.stringify({
     workerConfig: process.env.ENVIO_INTERNAL_WORKER,
     maxConnections: process.env.ENVIO_PG_MAX_CONNECTIONS,
     bufferSize: process.env.ENVIO_INDEXING_MAX_BUFFER_SIZE,
     objectsTarget: process.env.ENVIO_IN_MEMORY_OBJECTS_TARGET,
     logFile: process.env.LOG_FILE,
-    // A Date survives only under structured-clone serialization, which is
-    // what a metrics snapshot's timestamps need.
-    startTime: new Date(1700000000000),
-    // The one reading the supervisor's barrier asks each worker for.
-    hasArrivedAtHead: process.env.FAKE_WORKER_ARRIVED === "1",
-  },
+  }),
+  // The one reading the supervisor's barrier asks each worker for.
+  hasArrivedAtHead: process.env.FAKE_WORKER_ARRIVED === "1",
 });
 
 if (mode === "succeed") process.exit(0);

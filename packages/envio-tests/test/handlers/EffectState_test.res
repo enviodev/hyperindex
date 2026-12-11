@@ -54,7 +54,7 @@ describe("EffectState rollback", () => {
       2,
       [
         {
-          Metrics.effect: "withRateLimit",
+          HostCounters.effect: "withRateLimit",
           scope: "crossChain",
           callSeconds: 0.,
           callSecondsTotal: 0.,
@@ -74,7 +74,7 @@ describe("EffectState rollback", () => {
 })
 
 describe("EffectState unregistered cache count", () => {
-  let cacheOnlyMetric = (~effect, ~count, ~atStart=count): Metrics.effectMetrics => {
+  let cacheOnlyMetric = (~effect, ~count, ~atStart=count): HostCounters.effectMetrics => {
     effect,
     scope: "crossChain",
     callSeconds: 0.,

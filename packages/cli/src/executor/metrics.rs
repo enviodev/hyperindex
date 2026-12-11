@@ -2,16 +2,11 @@ use crate::utils::project_env::ProjectEnv;
 use anyhow::{anyhow, Context, Result};
 use std::{path::Path, time::Duration};
 
-const DEFAULT_PORT: u16 = 9898;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn resolve_port(project_root: &Path) -> Result<u16> {
-    match ProjectEnv::new(project_root).var("ENVIO_INDEXER_PORT") {
-        Some(raw) => raw.parse::<u16>().with_context(|| {
-            format!("Invalid ENVIO_INDEXER_PORT={raw:?}: expected a port number 0-65535")
-        }),
-        None => Ok(DEFAULT_PORT),
-    }
+    let env = ProjectEnv::new(project_root);
+    crate::indexer_env::server_port(&|name| env.var(name)).map_err(|message| anyhow!(message))
 }
 
 pub(super) async fn run(runtime: bool, project_root: &Path) -> Result<()> {
@@ -31,7 +26,7 @@ pub(super) async fn run(runtime: bool, project_root: &Path) -> Result<()> {
     let response = client.get(&url).send().await.map_err(|e| {
         anyhow!(
             "Failed to fetch metrics from {url}: {e}. Is the indexer running? Set \
-             ENVIO_INDEXER_PORT if it's listening on a different port."
+             ENVIO_INDEXER_PORT or METRICS_PORT if it's listening on a different port."
         )
     })?;
 
@@ -68,9 +63,15 @@ mod test {
     }
 
     #[test]
+    fn reads_the_port_the_indexer_falls_back_to_from_metrics_port() {
+        let project = project_with_env("METRICS_PORT=9899\n");
+        assert_eq!(resolve_port(project.path()).unwrap(), 9899);
+    }
+
+    #[test]
     fn falls_back_to_the_default_port_without_a_dotenv() {
         let project = TempDir::new("envio_metrics_port").expect("tempdir");
-        assert_eq!(resolve_port(project.path()).unwrap(), DEFAULT_PORT);
+        assert_eq!(resolve_port(project.path()).unwrap(), 9898);
     }
 
     #[test]
@@ -78,7 +79,10 @@ mod test {
         let project = project_with_env("ENVIO_INDEXER_PORT=not-a-port\n");
         assert_eq!(
             resolve_port(project.path()).unwrap_err().to_string(),
-            "Invalid ENVIO_INDEXER_PORT=\"not-a-port\": expected a port number 0-65535"
+            "========================================\n\
+             ❌ Invalid environment variables:\n    \
+             ENVIO_INDEXER_PORT: Expected a port between 1 and 65535, received \"not-a-port\"\n\
+             ========================================"
         );
     }
 }
