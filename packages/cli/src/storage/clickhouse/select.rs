@@ -252,16 +252,17 @@ fn element(
                 .with_context(|| format!("`{text}` is not hex bytes to filter by"))?;
             format!("unhex('{hex}')")
         }
-        ValueKind::Number => match ch_type {
-            // A bound wider than any Decimal keeps the number as its text, so
-            // it is compared as the number it spells rather than as text,
-            // which orders "9" after "10".
-            ChType::String if matches!(field_type, FieldType::BigInt { .. }) => {
+        // A bound wider than any Decimal keeps the number as its text, so it
+        // is compared as the number it spells rather than as text, which
+        // orders "9" after "10".
+        ValueKind::Number if matches!(ch_type, ChType::String) => {
+            if matches!(field_type, FieldType::BigInt { .. }) {
                 literal(&integer_key(&integer(text)?))
+            } else {
+                literal(&decimal_key(text)?)
             }
-            ChType::String => literal(&decimal_key(text)?),
-            _ => number(text)?.to_string(),
-        },
+        }
+        ValueKind::Number => number(text)?.to_string(),
     };
     Ok(Spelled { sql, exact: true })
 }
@@ -272,7 +273,22 @@ fn compared(column: &Column, kind: ValueKind) -> String {
     let name = quoted(column.ch_column());
     let as_number = |text: &str| match column.field.field_type {
         FieldType::BigInt { .. } => integer_order(text),
-        _ => decimal_order(text),
+        FieldType::String
+        | FieldType::Boolean
+        | FieldType::Uint32
+        | FieldType::UInt52
+        | FieldType::SmallInt
+        | FieldType::Bytea
+        | FieldType::UInt64
+        | FieldType::Int32
+        | FieldType::ChainId
+        | FieldType::Number
+        | FieldType::BigDecimal { .. }
+        | FieldType::Serial
+        | FieldType::BigSerial
+        | FieldType::Json
+        | FieldType::Date
+        | FieldType::Enum { .. } => decimal_order(text),
     };
     match (kind, column.ch_type.base()) {
         (ValueKind::Number, ChType::String) => as_number(&name),
@@ -394,7 +410,7 @@ fn condition(
                 format!("{compared} IN ({})", candidates.join(", "))
             }
         }
-        operator => {
+        operator @ (Operator::Eq | Operator::Gt | Operator::Lt | Operator::Gte | Operator::Lte) => {
             let [candidate] = condition.values.as_slice() else {
                 bail!("A {operator:?} filter takes exactly one value");
             };

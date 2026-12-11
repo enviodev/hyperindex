@@ -72,13 +72,13 @@ impl Palette {
     pub(super) fn brand(self, rgb: (u8, u8, u8)) -> Color {
         match self.level {
             ColorLevel::Basic => Color::Indexed(ansi256(rgb.0, rgb.1, rgb.2)),
-            _ => self.rgb(rgb),
+            ColorLevel::None | ColorLevel::Ansi256 | ColorLevel::TrueColor => self.rgb(rgb),
         }
     }
     fn named(self, color: Color) -> Color {
         match self.level {
             ColorLevel::None => Color::Reset,
-            _ => color,
+            ColorLevel::Basic | ColorLevel::Ansi256 | ColorLevel::TrueColor => color,
         }
     }
     #[expect(
@@ -302,7 +302,7 @@ fn blocks(chain: &Chain, form: Blocks, unit: &str, palette: Palette) -> Spans {
     };
     let label = |text: &str, rest: Spans| match form {
         Blocks::Tight => rest,
-        _ => [vec![span(text, palette.dim())], rest].concat(),
+        Blocks::WithUnit | Blocks::Plain => [vec![span(text, palette.dim())], rest].concat(),
     };
     match chain.progress {
         Progress::Synced {
@@ -456,7 +456,7 @@ fn chain_rows(
         move |chain: &Chain| {
             let align = match chain.progress {
                 Progress::Syncing { .. } => Align::Right,
-                _ => Align::Center,
+                Progress::SearchingForEvents | Progress::Synced { .. } => Align::Center,
             };
             let mut cells = Vec::with_capacity(4);
             if bar_width > 0 {

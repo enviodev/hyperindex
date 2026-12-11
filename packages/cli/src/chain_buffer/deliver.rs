@@ -624,6 +624,7 @@ impl Columns {
     /// beside it.
     pub(crate) fn into_arena(self) -> Result<(Arena, FieldRows)> {
         let mut reads = Vec::new();
+        let mut specs = Vec::new();
         let mut flat = Vec::new();
         let mut rows = FieldRows {
             shape: ArenaShape::of(&[], self.len),
@@ -632,7 +633,13 @@ impl Columns {
             account_activities: None,
         };
         for (name, column) in self.columns {
-            let column = match column {
+            let scalar = |kind: ReadKind| {
+                (
+                    ColumnRead::scalar(name, kind),
+                    ColumnSpec::Scalar(kind.slot()),
+                )
+            };
+            let (read, spec) = match column {
                 Column::AccessList(values) => {
                     rows.access_list = Some(values);
                     continue;
@@ -645,28 +652,22 @@ impl Columns {
                     rows.account_activities = Some(values);
                     continue;
                 }
-                column => column,
+                Column::Bool(_) => scalar(ReadKind::Bool),
+                Column::Big(_) => scalar(ReadKind::BigInt),
+                Column::Str(_) => scalar(ReadKind::Text),
+                Column::I64(_) | Column::F64(_) => scalar(ReadKind::Float),
+                Column::StrVec(ref lists) => (
+                    ColumnRead::list(name, ReadKind::Text),
+                    ColumnSpec::List {
+                        element: ReadKind::Text.slot(),
+                        elements: lists.iter().flatten().map(Vec::len).sum(),
+                    },
+                ),
             };
-            reads.push(match &column {
-                Column::Bool(_) => ColumnRead::scalar(name, ReadKind::Bool),
-                Column::Big(_) => ColumnRead::scalar(name, ReadKind::BigInt),
-                Column::Str(_) => ColumnRead::scalar(name, ReadKind::Text),
-                Column::StrVec(_) => ColumnRead::list(name, ReadKind::Text),
-                _ => ColumnRead::scalar(name, ReadKind::Float),
-            });
+            reads.push(read);
+            specs.push(spec);
             flat.push(column);
         }
-        let specs: Vec<ColumnSpec> = reads
-            .iter()
-            .zip(&flat)
-            .map(|(read, column)| match column {
-                Column::StrVec(lists) => ColumnSpec::List {
-                    element: ReadKind::Text.slot(),
-                    elements: lists.iter().flatten().map(Vec::len).sum(),
-                },
-                _ => ColumnSpec::Scalar(read.kind.slot()),
-            })
-            .collect();
         let mut arena = Arena::new_filled(self.len, &specs);
         for (index, column) in flat.into_iter().enumerate() {
             match column {

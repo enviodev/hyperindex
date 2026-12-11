@@ -495,15 +495,13 @@ mod tests {
         let event = parse_event("event MyEvent((uint256, bool) data)").unwrap();
         assert_eq!(event.name, "MyEvent");
         assert_eq!(event.inputs.len(), 1);
-        match &event.inputs[0].kind {
-            AbiType::Tuple(fields) => {
-                assert_eq!(fields.len(), 2);
-                assert!(fields.iter().all(|f| f.name.is_none()));
-                assert!(matches!(fields[0].kind, AbiType::Uint(256)));
-                assert!(matches!(fields[1].kind, AbiType::Bool));
-            }
-            _ => panic!("expected tuple"),
-        }
+        let AbiType::Tuple(fields) = &event.inputs[0].kind else {
+            panic!("expected tuple");
+        };
+        assert_eq!(fields.len(), 2);
+        assert!(fields.iter().all(|f| f.name.is_none()));
+        assert!(matches!(fields[0].kind, AbiType::Uint(256)));
+        assert!(matches!(fields[1].kind, AbiType::Bool));
     }
 
     #[test]
@@ -548,37 +546,31 @@ mod tests {
         let event = Event::try_from_alloy(alloy_event).unwrap();
         assert_eq!(event.inputs.len(), 2);
 
-        match &event.inputs[0].kind {
-            AbiType::Tuple(fields) => {
-                assert_eq!(
-                    fields.iter().map(|f| f.name.as_deref()).collect::<Vec<_>>(),
-                    vec![Some("funder"), Some("recipient"), Some("timestamps")]
-                );
-                match &fields[2].kind {
-                    AbiType::Tuple(inner) => {
-                        assert_eq!(
-                            inner.iter().map(|f| f.name.as_deref()).collect::<Vec<_>>(),
-                            vec![Some("start"), Some("end")]
-                        );
-                    }
-                    _ => panic!("expected nested tuple"),
-                }
-            }
-            _ => panic!("expected tuple for commonParams"),
-        }
+        let AbiType::Tuple(fields) = &event.inputs[0].kind else {
+            panic!("expected tuple for commonParams");
+        };
+        assert_eq!(
+            fields.iter().map(|f| f.name.as_deref()).collect::<Vec<_>>(),
+            vec![Some("funder"), Some("recipient"), Some("timestamps")]
+        );
+        let AbiType::Tuple(inner) = &fields[2].kind else {
+            panic!("expected nested tuple");
+        };
+        assert_eq!(
+            inner.iter().map(|f| f.name.as_deref()).collect::<Vec<_>>(),
+            vec![Some("start"), Some("end")]
+        );
 
-        match &event.inputs[1].kind {
-            AbiType::Array(inner) => match inner.as_ref() {
-                AbiType::Tuple(fields) => {
-                    assert_eq!(
-                        fields.iter().map(|f| f.name.as_deref()).collect::<Vec<_>>(),
-                        vec![Some("amount"), Some("timestamp")]
-                    );
-                }
-                _ => panic!("expected array of tuple"),
-            },
-            _ => panic!("expected array for tranches"),
-        }
+        let AbiType::Array(inner) = &event.inputs[1].kind else {
+            panic!("expected array for tranches");
+        };
+        let AbiType::Tuple(fields) = inner.as_ref() else {
+            panic!("expected array of tuple");
+        };
+        assert_eq!(
+            fields.iter().map(|f| f.name.as_deref()).collect::<Vec<_>>(),
+            vec![Some("amount"), Some("timestamp")]
+        );
     }
 
     #[test]
@@ -619,63 +611,57 @@ mod tests {
         // `amounts` is a named struct `(uint128 deposit, uint128 brokerFee)`.
         let amounts = &event.inputs[4];
         assert_eq!(amounts.name, "amounts");
-        match &amounts.kind {
-            AbiType::Tuple(fields) => {
-                assert_eq!(
-                    fields
-                        .iter()
-                        .map(|f| (f.name.as_deref(), &f.kind))
-                        .collect::<Vec<_>>(),
-                    vec![
-                        (Some("deposit"), &AbiType::Uint(128)),
-                        (Some("brokerFee"), &AbiType::Uint(128)),
-                    ]
-                );
-            }
-            _ => panic!("expected tuple for amounts"),
-        }
+        let AbiType::Tuple(fields) = &amounts.kind else {
+            panic!("expected tuple for amounts");
+        };
+        assert_eq!(
+            fields
+                .iter()
+                .map(|f| (f.name.as_deref(), &f.kind))
+                .collect::<Vec<_>>(),
+            vec![
+                (Some("deposit"), &AbiType::Uint(128)),
+                (Some("brokerFee"), &AbiType::Uint(128)),
+            ]
+        );
 
         // `tranches` is `tuple[]`: `Array(Box<Tuple>)` with component names
         // preserved on the inner tuple.
         let tranches = &event.inputs[8];
         assert_eq!(tranches.name, "tranches");
-        match &tranches.kind {
-            AbiType::Array(inner) => match inner.as_ref() {
-                AbiType::Tuple(fields) => {
-                    assert_eq!(
-                        fields
-                            .iter()
-                            .map(|f| (f.name.as_deref(), &f.kind))
-                            .collect::<Vec<_>>(),
-                        vec![
-                            (Some("amount"), &AbiType::Uint(128)),
-                            (Some("timestamp"), &AbiType::Uint(40)),
-                        ]
-                    );
-                }
-                _ => panic!("expected array of tuple"),
-            },
-            _ => panic!("expected array for tranches"),
-        }
+        let AbiType::Array(inner) = &tranches.kind else {
+            panic!("expected array for tranches");
+        };
+        let AbiType::Tuple(fields) = inner.as_ref() else {
+            panic!("expected array of tuple");
+        };
+        assert_eq!(
+            fields
+                .iter()
+                .map(|f| (f.name.as_deref(), &f.kind))
+                .collect::<Vec<_>>(),
+            vec![
+                (Some("amount"), &AbiType::Uint(128)),
+                (Some("timestamp"), &AbiType::Uint(40)),
+            ]
+        );
 
         // `timestamps` is a named struct `(uint40 start, uint40 end)`.
         let timestamps = &event.inputs[9];
         assert_eq!(timestamps.name, "timestamps");
-        match &timestamps.kind {
-            AbiType::Tuple(fields) => {
-                assert_eq!(
-                    fields
-                        .iter()
-                        .map(|f| (f.name.as_deref(), &f.kind))
-                        .collect::<Vec<_>>(),
-                    vec![
-                        (Some("start"), &AbiType::Uint(40)),
-                        (Some("end"), &AbiType::Uint(40)),
-                    ]
-                );
-            }
-            _ => panic!("expected tuple for timestamps"),
-        }
+        let AbiType::Tuple(fields) = &timestamps.kind else {
+            panic!("expected tuple for timestamps");
+        };
+        assert_eq!(
+            fields
+                .iter()
+                .map(|f| (f.name.as_deref(), &f.kind))
+                .collect::<Vec<_>>(),
+            vec![
+                (Some("start"), &AbiType::Uint(40)),
+                (Some("end"), &AbiType::Uint(40)),
+            ]
+        );
     }
 
     #[test]
@@ -693,9 +679,8 @@ mod tests {
             .iter()
             .find(|p| p.name == "playerBoostInfo")
             .expect("playerBoostInfo input");
-        let tuple_fields = match &tuple_field.kind {
-            AbiType::Tuple(fields) => fields,
-            other => panic!("expected Tuple, got {:?}", other),
+        let AbiType::Tuple(tuple_fields) = &tuple_field.kind else {
+            panic!("expected Tuple, got {:?}", tuple_field.kind);
         };
         assert_eq!(
             tuple_fields
@@ -719,22 +704,22 @@ mod tests {
         let event = parse_event(sig).expect("named tuple[] should parse");
         assert_eq!(event.name, "Trade");
         assert_eq!(event.inputs.len(), 2);
-        match &event.inputs[0].kind {
-            AbiType::Array(inner) => match inner.as_ref() {
-                AbiType::Tuple(fields) => assert_eq!(
-                    fields
-                        .iter()
-                        .map(|f| (f.name.as_deref(), f.kind.clone()))
-                        .collect::<Vec<_>>(),
-                    vec![
-                        (Some("amount"), AbiType::Uint(128)),
-                        (Some("fee"), AbiType::Uint(16)),
-                    ]
-                ),
-                other => panic!("expected tuple inside array, got {:?}", other),
-            },
-            other => panic!("expected array, got {:?}", other),
-        }
+        let AbiType::Array(inner) = &event.inputs[0].kind else {
+            panic!("expected array, got {:?}", event.inputs[0].kind);
+        };
+        let AbiType::Tuple(fields) = inner.as_ref() else {
+            panic!("expected tuple inside array, got {:?}", inner);
+        };
+        assert_eq!(
+            fields
+                .iter()
+                .map(|f| (f.name.as_deref(), f.kind.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                (Some("amount"), AbiType::Uint(128)),
+                (Some("fee"), AbiType::Uint(16)),
+            ]
+        );
         assert_eq!(event.inputs[1].name, "trader");
         assert!(event.inputs[1].indexed);
     }

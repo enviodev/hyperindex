@@ -146,13 +146,17 @@ async fn reads_a_sparse_handlers_block_alone_and_claims_the_gap_after_it() {
         .buffer
         .build_items_for_test(10, u64::from(fetched.latest_fetched_block_number))
         .into_iter()
-        .filter_map(|item| match item {
-            Item::Block {
+        .filter_map(|item| {
+            if let Item::Block {
                 block_number,
                 registration: SPARSE,
                 ..
-            } => Some(block_number),
-            _ => None,
+            } = item
+            {
+                Some(block_number)
+            } else {
+                None
+            }
         })
         .collect();
     assert_eq!(
@@ -253,13 +257,16 @@ async fn routes_the_blocks_the_handler_runs_on() {
     let routed: Vec<(u32, u64, bool)> = buffer
         .build_items_for_test(10, 13)
         .into_iter()
-        .map(|item| match item {
-            Item::Block {
+        .map(|item| {
+            let Item::Block {
                 block_number,
                 registration,
                 skipped,
-            } => (registration, block_number, skipped),
-            _ => panic!("expected a block item"),
+            } = item
+            else {
+                panic!("expected a block item")
+            };
+            (registration, block_number, skipped)
         })
         .collect();
     assert_eq!(routed, vec![(HEADERS, 10, false), (HEADERS, 12, false)]);

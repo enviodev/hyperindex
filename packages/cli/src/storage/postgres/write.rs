@@ -27,7 +27,13 @@ impl Render {
         match encoding {
             Encoding::Date => Render::Date,
             Encoding::List => Render::List(element),
-            _ => Render::Plain,
+            Encoding::Number
+            | Encoding::Bool
+            | Encoding::Text
+            | Encoding::Digits
+            | Encoding::Decimal
+            | Encoding::Document
+            | Encoding::Bytes => Render::Plain,
         }
     }
 }

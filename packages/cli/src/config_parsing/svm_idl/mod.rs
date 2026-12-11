@@ -295,7 +295,20 @@ fn le_bytes(ty: &FieldType, value: i128) -> Result<Vec<u8>> {
         FieldType::I16 => (2, i16::MIN as i128, i16::MAX as i128),
         FieldType::I32 => (4, i32::MIN as i128, i32::MAX as i128),
         FieldType::I64 => (8, i64::MIN as i128, i64::MAX as i128),
-        other => bail!(
+        other @ (FieldType::Bool
+        | FieldType::U128
+        | FieldType::I128
+        | FieldType::F32
+        | FieldType::F64
+        | FieldType::String
+        | FieldType::Bytes
+        | FieldType::Pubkey
+        | FieldType::Option(_)
+        | FieldType::Vec(_)
+        | FieldType::Array { .. }
+        | FieldType::Struct(_)
+        | FieldType::Enum(_)
+        | FieldType::Defined(_)) => bail!(
             "a discriminator is a whole number, and this one is typed {}",
             render_integer(other)
         ),
@@ -330,7 +343,12 @@ fn encoded_width(ty: &FieldType) -> Option<usize> {
         FieldType::Struct(fields) => fields
             .iter()
             .try_fold(0usize, |sum, f| sum.checked_add(encoded_width(&f.ty)?))?,
-        _ => return None,
+        FieldType::String
+        | FieldType::Bytes
+        | FieldType::Option(_)
+        | FieldType::Vec(_)
+        | FieldType::Enum(_)
+        | FieldType::Defined(_) => return None,
     })
 }
 
@@ -436,7 +454,22 @@ fn collect_defined_names<'a>(ty: &'a FieldType, out: &mut BTreeSet<&'a str>) {
             .iter()
             .flat_map(|v| v.fields.iter().flatten())
             .for_each(|f| collect_defined_names(&f.ty, out)),
-        _ => {}
+        FieldType::Bool
+        | FieldType::U8
+        | FieldType::U16
+        | FieldType::U32
+        | FieldType::U64
+        | FieldType::U128
+        | FieldType::I8
+        | FieldType::I16
+        | FieldType::I32
+        | FieldType::I64
+        | FieldType::I128
+        | FieldType::F32
+        | FieldType::F64
+        | FieldType::String
+        | FieldType::Bytes
+        | FieldType::Pubkey => {}
     }
 }
 
@@ -540,7 +573,22 @@ fn unbounded_recursion<'a>(
             .try_for_each(|f| {
                 unbounded_recursion(&f.ty, idl, stack, through_var_len, terminates, deeper)
             }),
-        _ => Ok(()),
+        FieldType::Bool
+        | FieldType::U8
+        | FieldType::U16
+        | FieldType::U32
+        | FieldType::U64
+        | FieldType::U128
+        | FieldType::I8
+        | FieldType::I16
+        | FieldType::I32
+        | FieldType::I64
+        | FieldType::I128
+        | FieldType::F32
+        | FieldType::F64
+        | FieldType::String
+        | FieldType::Bytes
+        | FieldType::Pubkey => Ok(()),
     }
 }
 

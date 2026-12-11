@@ -467,6 +467,10 @@ impl Network {
     }
 
     /// Returns the end block for this network if it is finite
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "a network added to the list is a live chain, which has no end block"
+    )]
     pub(crate) fn get_finite_end_block(self) -> Option<u64> {
         match self {
             Self::Goerli => Some(10_387_962),

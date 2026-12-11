@@ -90,7 +90,25 @@ mod json_value {
             TypeIdent::BigInt => true,
             TypeIdent::Array(inner) => holds_bigint(inner),
             TypeIdent::Record(fields) => fields.iter().any(|f| holds_bigint(&f.type_ident)),
-            _ => false,
+            TypeIdent::Unit
+            | TypeIdent::ID
+            | TypeIdent::Int
+            | TypeIdent::Float
+            | TypeIdent::BigDecimal
+            | TypeIdent::Address
+            | TypeIdent::String
+            | TypeIdent::StrictHex
+            | TypeIdent::Hex
+            | TypeIdent::Bytes
+            | TypeIdent::Json
+            | TypeIdent::Bool
+            | TypeIdent::Unknown
+            | TypeIdent::Timestamp
+            | TypeIdent::SchemaEnum(_)
+            | TypeIdent::Option(_)
+            | TypeIdent::Tuple(_)
+            | TypeIdent::GenericParam(_)
+            | TypeIdent::TypeApplication { .. } => false,
         }
     }
 
@@ -157,7 +175,27 @@ mod json_value {
                     typescript_at(&field.type_ident, &access, inner_indent, depth)
                 })
             }
-            other => unreachable!("a contract import param can't hold a bigint in {other:?}"),
+            other @ (TypeIdent::Unit
+            | TypeIdent::ID
+            | TypeIdent::Int
+            | TypeIdent::Float
+            | TypeIdent::BigDecimal
+            | TypeIdent::Address
+            | TypeIdent::String
+            | TypeIdent::StrictHex
+            | TypeIdent::Hex
+            | TypeIdent::Bytes
+            | TypeIdent::Json
+            | TypeIdent::Bool
+            | TypeIdent::Unknown
+            | TypeIdent::Timestamp
+            | TypeIdent::SchemaEnum(_)
+            | TypeIdent::Option(_)
+            | TypeIdent::Tuple(_)
+            | TypeIdent::GenericParam(_)
+            | TypeIdent::TypeApplication { .. }) => {
+                unreachable!("a contract import param can't hold a bigint in {other:?}")
+            }
         }
     }
 
@@ -172,7 +210,28 @@ mod json_value {
                     typescript_default(&field.type_ident, inner_indent)
                 })
             }
-            other => typescript(other, &other.get_default_value_typescript(), indent),
+            other @ (TypeIdent::Unit
+            | TypeIdent::ID
+            | TypeIdent::Int
+            | TypeIdent::Float
+            | TypeIdent::BigDecimal
+            | TypeIdent::Address
+            | TypeIdent::String
+            | TypeIdent::StrictHex
+            | TypeIdent::Hex
+            | TypeIdent::Bytes
+            | TypeIdent::Json
+            | TypeIdent::Bool
+            | TypeIdent::Unknown
+            | TypeIdent::Timestamp
+            | TypeIdent::SchemaEnum(_)
+            | TypeIdent::Option(_)
+            | TypeIdent::Tuple(_)
+            | TypeIdent::Record(_)
+            | TypeIdent::GenericParam(_)
+            | TypeIdent::TypeApplication { .. }) => {
+                typescript(other, &other.get_default_value_typescript(), indent)
+            }
         }
     }
 }
@@ -539,15 +598,11 @@ impl Param {
         // Detect tuple / array-of-tuple params. These get flattened to a
         // single JSON entity column instead of per-field expansion, so the
         // contract-import path handles every ABI shape uniformly.
-        let json_type = match &flattened_event_param.event_param.kind {
-            AbiType::Tuple(_) => Some(type_ident),
-            AbiType::Array(inner) | AbiType::FixedArray(inner, _)
-                if matches!(inner.as_ref(), AbiType::Tuple(_)) =>
-            {
-                Some(type_ident)
-            }
-            _ => None,
-        };
+        let is_tuple = |kind: &AbiType| matches!(kind, AbiType::Tuple(_));
+        let kind = &flattened_event_param.event_param.kind;
+        let holds_tuples = is_tuple(kind)
+            || matches!(kind, AbiType::Array(inner) | AbiType::FixedArray(inner, _) if is_tuple(inner));
+        let json_type = holds_tuples.then_some(type_ident);
 
         Ok(Param {
             js_name,

@@ -88,13 +88,16 @@ mod block_handlers {
         let routed: Vec<(u32, u64, bool)> = buffer
             .build_items_for_test(10, u64::from(fetched.latest_fetched_block_number))
             .into_iter()
-            .map(|item| match item {
-                Item::Block {
+            .map(|item| {
+                let Item::Block {
                     block_number,
                     registration,
                     skipped,
-                } => (registration, block_number, skipped),
-                _ => panic!("expected a block item"),
+                } = item
+                else {
+                    panic!("expected a block item")
+                };
+                (registration, block_number, skipped)
             })
             .collect();
         server.verify();
@@ -237,23 +240,26 @@ mod event_pages {
         buffer
             .build_items_for_test(0, u64::MAX)
             .into_iter()
-            .map(|item| match item {
-                Item::EvmLog {
+            .map(|item| {
+                let Item::EvmLog {
                     block_number,
                     log_index,
                     transaction_index,
                     registration,
                     src_address,
                     params,
-                } => (
+                } = item
+                else {
+                    panic!("expected a log item")
+                };
+                (
                     block_number,
                     transaction_index,
                     log_index,
                     registration,
                     src_address,
                     params.cells,
-                ),
-                _ => panic!("expected a log item"),
+                )
             })
             .collect()
     }
@@ -1315,22 +1321,25 @@ mod contract {
         buffer
             .build_items_for_test(0, u64::MAX)
             .into_iter()
-            .map(|item| match item {
-                Item::EvmLog {
+            .map(|item| {
+                let Item::EvmLog {
                     block_number,
                     log_index,
                     transaction_index,
                     registration,
                     src_address,
                     ..
-                } => (
+                } = item
+                else {
+                    panic!("expected a log item")
+                };
+                (
                     block_number,
                     transaction_index,
                     log_index,
                     registration,
                     src_address,
-                ),
-                _ => panic!("expected a log item"),
+                )
             })
             .collect()
     }

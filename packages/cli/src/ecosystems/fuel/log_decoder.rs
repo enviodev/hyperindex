@@ -833,9 +833,11 @@ mod tests {
             decoder(&abi_logging(&shape), LOG_ID)
                 .unwrap()
                 .decode_tree(data)
-                .map(|value| match value {
-                    JsValue::Arr(items) => items.len(),
-                    _ => unreachable!(),
+                .map(|value| {
+                    let JsValue::Arr(items) = value else {
+                        unreachable!()
+                    };
+                    items.len()
                 })
         };
         let unit_array = |n| Shape::Array(Box::new(Shape::Unit), n);

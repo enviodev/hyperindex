@@ -21,20 +21,29 @@ fn encode_indexed_topic_inner(abi_type: &str, value: Value) -> Result<String> {
         .with_context(|| format!("Invalid filter value for indexed ABI type `{abi_type}`"))?;
 
     let topic = match ty {
-        DynSolType::String => match value {
-            DynSolValue::String(value) => keccak256(value.as_bytes()).to_vec(),
-            _ => unreachable!("value was coerced from the matching type"),
-        },
-        DynSolType::Bytes => match value {
-            DynSolValue::Bytes(value) => keccak256(value).to_vec(),
-            _ => unreachable!("value was coerced from the matching type"),
-        },
+        DynSolType::String => {
+            let DynSolValue::String(value) = value else {
+                unreachable!("value was coerced from the matching type")
+            };
+            keccak256(value.as_bytes()).to_vec()
+        }
+        DynSolType::Bytes => {
+            let DynSolValue::Bytes(value) = value else {
+                unreachable!("value was coerced from the matching type")
+            };
+            keccak256(value).to_vec()
+        }
         DynSolType::Array(_) | DynSolType::FixedArray(_, _) | DynSolType::Tuple(_) => {
             let mut preimage = Vec::new();
             encode_topic_preimage(&value, &mut preimage)?;
             keccak256(preimage).to_vec()
         }
-        _ => {
+        DynSolType::Bool
+        | DynSolType::Int(_)
+        | DynSolType::Uint(_)
+        | DynSolType::FixedBytes(_)
+        | DynSolType::Address
+        | DynSolType::Function => {
             let encoded = value.abi_encode();
             if encoded.len() != 32 {
                 bail!(
@@ -147,7 +156,12 @@ fn encode_topic_preimage(value: &DynSolValue, out: &mut Vec<u8>) -> Result<()> {
                 encode_topic_preimage(value, out)?;
             }
         }
-        scalar => {
+        scalar @ (DynSolValue::Bool(_)
+        | DynSolValue::Int(..)
+        | DynSolValue::Uint(..)
+        | DynSolValue::FixedBytes(..)
+        | DynSolValue::Address(_)
+        | DynSolValue::Function(_)) => {
             let encoded = scalar.abi_encode();
             if encoded.len() != 32 {
                 bail!(

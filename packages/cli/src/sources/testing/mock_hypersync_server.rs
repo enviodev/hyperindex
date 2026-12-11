@@ -846,7 +846,22 @@ fn block_kind(name: &str) -> Result<Kind> {
         | BlockField::BlobGasUsed
         | BlockField::ExcessBlobGas
         | BlockField::SendCount => Kind::Quantity,
-        _ => Kind::Bytes,
+        BlockField::Hash
+        | BlockField::ParentHash
+        | BlockField::Sha3Uncles
+        | BlockField::LogsBloom
+        | BlockField::TransactionsRoot
+        | BlockField::StateRoot
+        | BlockField::ReceiptsRoot
+        | BlockField::Miner
+        | BlockField::ExtraData
+        | BlockField::MixHash
+        | BlockField::Nonce
+        | BlockField::Uncles
+        | BlockField::ParentBeaconBlockRoot
+        | BlockField::WithdrawalsRoot
+        | BlockField::Withdrawals
+        | BlockField::SendRoot => Kind::Bytes,
     })
 }
 
@@ -855,7 +870,14 @@ fn log_kind(name: &str) -> Result<Kind> {
     Ok(match field {
         LogField::BlockNumber | LogField::LogIndex | LogField::TransactionIndex => Kind::U64,
         LogField::Removed => Kind::Bool,
-        _ => Kind::Bytes,
+        LogField::TransactionHash
+        | LogField::BlockHash
+        | LogField::Address
+        | LogField::Data
+        | LogField::Topic0
+        | LogField::Topic1
+        | LogField::Topic2
+        | LogField::Topic3 => Kind::Bytes,
     })
 }
 
@@ -877,7 +899,35 @@ fn transaction_kind(name: &str) -> Result<Kind> {
         | TransactionField::AuthorizationList
         | TransactionField::BlobVersionedHashes
         | TransactionField::Sighash => Kind::Bytes,
-        _ => Kind::Quantity,
+        TransactionField::Gas
+        | TransactionField::Nonce
+        | TransactionField::Value
+        | TransactionField::CumulativeGasUsed
+        | TransactionField::EffectiveGasPrice
+        | TransactionField::GasUsed
+        | TransactionField::GasPrice
+        | TransactionField::V
+        | TransactionField::R
+        | TransactionField::S
+        | TransactionField::MaxPriorityFeePerGas
+        | TransactionField::MaxFeePerGas
+        | TransactionField::ChainId
+        | TransactionField::YParity
+        | TransactionField::L1Fee
+        | TransactionField::L1GasPrice
+        | TransactionField::L1GasUsed
+        | TransactionField::L1FeeScalar
+        | TransactionField::GasUsedForL1
+        | TransactionField::MaxFeePerBlobGas
+        | TransactionField::BlobGasPrice
+        | TransactionField::BlobGasUsed
+        | TransactionField::DepositNonce
+        | TransactionField::DepositReceiptVersion
+        | TransactionField::L1BaseFeeScalar
+        | TransactionField::L1BlobBaseFee
+        | TransactionField::L1BlobBaseFeeScalar
+        | TransactionField::L1BlockNumber
+        | TransactionField::Mint => Kind::Quantity,
     })
 }
 
@@ -1002,7 +1052,9 @@ fn as_u64(value: &Value) -> Result<u64> {
             }
             Ok(out)
         }
-        _ => bail!("expected a number or a hex string, got {value}"),
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => {
+            bail!("expected a number or a hex string, got {value}")
+        }
     }
 }
 
@@ -1016,16 +1068,18 @@ fn as_bytes(value: &Value, kind: Kind) -> Result<Vec<u8>> {
             let n = n.as_u64().context("expected a non-negative integer")?;
             n.to_be_bytes().to_vec()
         }
-        _ => bail!("expected a hex string, got {value}"),
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => {
+            bail!("expected a hex string, got {value}")
+        }
     };
-    Ok(match kind {
-        // The client rejects a leading zero byte on a quantity, and an empty
-        // one; zero itself is a single zero byte.
-        Kind::Quantity => match bytes.iter().position(|byte| *byte != 0) {
-            Some(start) => bytes[start..].to_vec(),
-            None => vec![0],
-        },
-        _ => bytes,
+    if kind != Kind::Quantity {
+        return Ok(bytes);
+    }
+    // The client rejects a leading zero byte on a quantity, and an empty one;
+    // zero itself is a single zero byte.
+    Ok(match bytes.iter().position(|byte| *byte != 0) {
+        Some(start) => bytes[start..].to_vec(),
+        None => vec![0],
     })
 }
 

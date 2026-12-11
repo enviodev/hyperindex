@@ -165,9 +165,11 @@ impl MockClickHouse {
                 super::row_binary::decode(body, &[(ChType::String, ReadKind::Text)])
                     .expect("accepted body is not a String column")
                     .into_iter()
-                    .map(|cell| match cell {
-                        Cell::Str(text) => text.into_owned(),
-                        other => panic!("a String column read back as {other:?}"),
+                    .map(|cell| {
+                        let Cell::Str(text) = cell else {
+                            panic!("a String column read back as {cell:?}")
+                        };
+                        text.into_owned()
                     })
                     .collect()
             })

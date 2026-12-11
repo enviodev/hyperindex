@@ -269,14 +269,14 @@ fn stalled_log(retry: u32, warn_after: u32, msg: String, stalled: &str) -> (Leve
 /// An object's fields without the ones a ReScript record would leave
 /// `undefined`, which `JSON.stringify` drops.
 fn without_nulls(value: Value) -> Value {
-    match value {
-        Value::Object(map) => Value::Object(
-            map.into_iter()
-                .filter(|(_, value)| !value.is_null())
-                .collect::<Map<String, Value>>(),
-        ),
-        other => other,
-    }
+    let Value::Object(map) = value else {
+        return value;
+    };
+    Value::Object(
+        map.into_iter()
+            .filter(|(_, value)| !value.is_null())
+            .collect::<Map<String, Value>>(),
+    )
 }
 
 /// The provider's own words about a failure, logged as an error object so a
@@ -551,7 +551,7 @@ impl SourceManager {
         inner.idle_seconds
             + match inner.status {
                 Status::Idle => self.seconds_since(inner.status_start),
-                _ => 0.,
+                Status::WaitingForNewBlock | Status::Querying => 0.,
             }
     }
 
@@ -560,7 +560,7 @@ impl SourceManager {
         inner.waiting_for_new_block_seconds
             + match inner.status {
                 Status::WaitingForNewBlock => self.seconds_since(inner.status_start),
-                _ => 0.,
+                Status::Idle | Status::Querying => 0.,
             }
     }
 
@@ -569,7 +569,7 @@ impl SourceManager {
         inner.querying_seconds
             + match inner.status {
                 Status::Querying => self.seconds_since(inner.status_start),
-                _ => 0.,
+                Status::Idle | Status::WaitingForNewBlock => 0.,
             }
     }
 
@@ -910,7 +910,7 @@ impl SourceManager {
     fn take_hold(state: &mut SourceState) -> Option<WaiterHandle> {
         match std::mem::replace(&mut state.health, Health::Working) {
             Health::Held { release, .. } => Some(release),
-            other => {
+            other @ (Health::Working | Health::Recovering { .. }) => {
                 state.health = other;
                 None
             }

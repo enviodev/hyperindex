@@ -70,7 +70,7 @@ pub(crate) fn shown_address_string(
             let bytes = <[u8; 20]>::try_from(key).expect("EVM key width");
             alloy_primitives::Address::from(bytes).to_checksum(None)
         }
-        _ => address_string(ecosystem, key),
+        Ecosystem::Evm | Ecosystem::Svm | Ecosystem::Fuel => address_string(ecosystem, key),
     }
 }
 

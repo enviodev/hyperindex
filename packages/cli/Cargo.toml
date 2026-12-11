@@ -131,11 +131,13 @@ allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 # A signature or a match says what the code does: no `async` without an await,
 # no `Result` that is never `Err`, no `self` unread, no `_` arm standing for one
-# variant, no `Option<Option<_>>`.
+# or several variants, no `Option<Option<_>>`. A new variant then fails to
+# compile at every match that has to decide what to do with it.
 unused_async = "deny"
 unnecessary_wraps = "deny"
 unused_self = "deny"
 match_wildcard_for_single_variants = "deny"
+wildcard_enum_match_arm = "deny"
 option_option = "deny"
 ref_option = "deny"
 todo = "deny"
