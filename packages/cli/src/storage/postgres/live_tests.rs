@@ -1114,8 +1114,7 @@ type Tx {index} {{
             &std::collections::HashMap::new(),
         )
         .unwrap();
-        let schema =
-            Schema::from_config_json(&config.to_public_config_json(false).unwrap()).unwrap();
+        let schema = Schema::from_system_config(&config).unwrap();
         schema_indexes(&schema, None)
             .into_iter()
             .find(|definition| definition.table_name == "Tx")

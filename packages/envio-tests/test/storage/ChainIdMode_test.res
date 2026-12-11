@@ -95,31 +95,6 @@ describe("ChainIdMode resolution", () => {
   })
 })
 
-describe("ChainIdMode public config JSON", () => {
-  let rawConfigJson = (~id) =>
-    Core.fromUserApi(
-      ~schema,
-      `
-name: raw-json
-chains:
-${evmChain(~id)}
-`,
-    ).config->JSON.parseOrThrow
-
-  let chainIdModeKey = json =>
-    switch json {
-    | JSON.Object(dict) => dict->Dict.get("chainIdMode")
-    | _ => None
-    }
-
-  it("omits the key on Int32 so existing configs keep the same fingerprint", t => {
-    t.expect((
-      rawConfigJson(~id="2147483647")->chainIdModeKey,
-      rawConfigJson(~id="2147483648")->chainIdModeKey,
-    )).toEqual((None, Some(JSON.String("int64"))))
-  })
-})
-
 describe("ChainId runtime representation", () => {
   it("round-trips BIGINT results returned as strings", t => {
     t.expect((

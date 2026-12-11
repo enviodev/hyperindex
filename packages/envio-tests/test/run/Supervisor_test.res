@@ -113,14 +113,8 @@ chains:
         address: "0x2222222222222222222222222222222222222222"
 `
 
-let config = (~schema, ~isolatedChains=?) => {
-  let json = Core.fromUserApi(~schema, configYaml).config->JSON.parseOrThrow
-  switch (json, isolatedChains) {
-  | (Object(obj), Some(chainIds)) => obj->Dict.set("isolatedChains", JSON.Encode.array(chainIds))
-  | _ => ()
-  }
-  Config.fromPublic(json)
-}
+let config = (~schema, ~isolatedChains=?) =>
+  Config.fromUserApi(~schema, ~command={isolatedChains: ?isolatedChains}, configYaml)
 
 let perChain = `
 type Counter {
@@ -157,7 +151,7 @@ describe("Supervisor.planForRun", () => {
       // The budget one process uses today buys nothing to split with.
       workerChains(~schema=perChain, ~maxConnections=2),
       // Already one chain's process: whoever started it owns the layout.
-      workerChains(~schema=perChain, ~maxConnections=100, ~isolatedChains=[JSON.Number(1.)]),
+      workerChains(~schema=perChain, ~maxConnections=100, ~isolatedChains=[1->ChainId.fromInt]),
     ]).toStrictEqual([Some(["1", "137"]), None, None, None])
   })
 
@@ -185,8 +179,7 @@ contracts:
       - event: Bumped(uint256 amount)
 chains:
 ${chainsYaml}`
-    let config =
-      Core.fromUserApi(~schema=perChain, configYaml).config->JSON.parseOrThrow->Config.fromPublic
+    let config = Config.fromUserApi(~schema=perChain, configYaml)
 
     t.expect(
       Supervisor.planForRun(~config, ~maxConnections=10)->Option.map(
@@ -199,42 +192,15 @@ ${chainsYaml}`
 })
 
 describe("Supervisor worker plumbing", () => {
-  // A worker's own parse of the project's files is what `envio start` would
-  // produce: no chain selection, and no dev run. Both are the command's to say.
-  it("Restores what the command decided onto a config it parsed itself", t => {
-    let parsedItself = JSON.Object(
-      Dict.fromArray([
-        ("name", JSON.String("indexer")),
-        ("isolatedChains", JSON.Null),
-        ("isDev", JSON.Boolean(false)),
-      ]),
-    )
-
-    t.expect(
-      parsedItself->Config.withCommandFields(
-        ~chainIds=[1, 137]->Array.map(ChainId.fromInt),
-        ~isDev=true,
-      ),
-    ).toStrictEqual(
-      JSON.Object(
-        Dict.fromArray([
-          ("name", JSON.String("indexer")),
-          ("isolatedChains", JSON.Array([JSON.Number(1.), JSON.Number(137.)])),
-          ("isDev", JSON.Boolean(true)),
-        ]),
-      ),
-    )
-  })
-
   // `envio dev` keeps the run up once every chain has reached its end block, so
   // the console it serves stays whole. A worker that read the run as a plain
   // `envio start` would exit there and take its chains out of that console.
   it("Keeps a dev run a dev run in the process that drives part of it", t => {
-    let devRun = Core.fromUserApi(~schema=perChain, configYaml).config->JSON.parseOrThrow
-    let workerConfig =
-      devRun
-      ->Config.withCommandFields(~chainIds=[1->ChainId.fromInt], ~isDev=true)
-      ->Config.fromPublic
+    let workerConfig = Config.fromUserApi(
+      ~schema=perChain,
+      ~command={isolatedChains: [1->ChainId.fromInt], isDev: true},
+      configYaml,
+    )
 
     t.expect((
       workerConfig.isDev,

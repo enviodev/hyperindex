@@ -528,11 +528,10 @@ let start = async (
   ~patchConfig: option<(Config.t, HandlerRegister.registrationsByChainId) => Config.t>=?,
 ) => {
   // A worker parses the project's files itself rather than being handed the
-  // config: a public config carries every contract's ABI, which is far more
-  // than a spawn environment should. What the command decided rides along
-  // instead, and re-applying it is what makes the two configs the same one.
+  // config: it carries every contract's ABI, which is far more than a spawn
+  // environment should. What the command decided rides along instead.
   Worker.config()->Option.forEach(({chainIds, isDev}) =>
-    Config.prime(Config.getPublicConfigJson()->Config.withCommandFields(~chainIds, ~isDev))
+    Config.setSource({command: {isolatedChains: chainIds, isDev}})
   )
   // Handler files log through `console` as they load and run; routed, their
   // lines reach the run's log, its levels and the display like the indexer's,

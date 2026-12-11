@@ -2747,8 +2747,8 @@ mod test {
             .expect("in-memory config");
 
         assert_eq!(
-            filesystem.to_public_config_json(false).unwrap(),
-            memory.to_public_config_json(false).unwrap(),
+            filesystem.to_public_config_json().unwrap(),
+            memory.to_public_config_json().unwrap(),
         );
     }
 
@@ -2938,8 +2938,8 @@ mod test {
             .expect("in-memory config");
 
         assert_eq!(
-            filesystem.to_public_config_json(false).unwrap(),
-            memory.to_public_config_json(false).unwrap(),
+            filesystem.to_public_config_json().unwrap(),
+            memory.to_public_config_json().unwrap(),
         );
     }
 
@@ -3920,7 +3920,7 @@ type Foo {
             .expect("config");
 
             let public: serde_json::Value =
-                serde_json::from_str(&config.to_public_config_json(false).expect("public config"))
+                serde_json::from_str(&config.to_public_config_json().expect("public config"))
                     .expect("json");
             let contract = &public["svm"]["programs"]["Pool"];
 

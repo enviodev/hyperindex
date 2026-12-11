@@ -421,10 +421,17 @@ impl Schema {
     /// The entities, enums and storage settings of the config the CLI wrote,
     /// read the way the runtime reads them: whatever the CLI left out because
     /// it is the default is resolved here, to the same default.
-    pub(crate) fn from_config_json(json: &str) -> Result<Self> {
-        let config: ConfigJson =
-            serde_json::from_str(json).context("Failed reading the config's entities")?;
+    pub(crate) fn from_config_value(record: &serde_json::Value) -> Result<Self> {
+        let config =
+            ConfigJson::deserialize(record).context("Failed reading the config's entities")?;
         config.resolve()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_system_config(
+        config: &crate::config_parsing::system_config::SystemConfig,
+    ) -> Result<Self> {
+        Self::from_config_value(&config.public_config_value()?)
     }
 }
 
@@ -760,7 +767,7 @@ mod tests {
         let config =
             SystemConfig::parse_yaml(yaml, Some(graphql), &HashMap::new(), &HashMap::new())
                 .unwrap();
-        Schema::from_config_json(&config.to_public_config_json(false).unwrap()).unwrap()
+        Schema::from_system_config(&config).unwrap()
     }
 
     const YAML: &str = r#"

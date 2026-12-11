@@ -28,7 +28,6 @@ use crate::fetching::fetch_state::SeedRows;
 use crate::fetching::source_manager_js::{sources_by_chain, timing, ChainSource, SourceTiming};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::processing::indexer::Indexer as Running;
-use crate::sources::source::ChainSourcesConfig;
 use crate::storage::effect_cache::CacheEvent;
 use crate::storage::types::{Addresses, Frontier, ReorgCheckpoint, ResumedChain, Sequence};
 use crate::storage::{AddChain, Holding, Initialize, Resumed};
@@ -74,7 +73,7 @@ enum IndexerChains {
 
 /// The config's chains, from where each starts.
 struct ConfigChains {
-    config: config::StartupConfig,
+    config: Arc<config::IndexerConfig>,
     progress: Vec<ChainProgress>,
 }
 
@@ -167,20 +166,20 @@ impl ChainStartingRows {
 
 #[napi]
 impl Indexer {
-    /// The indexer of the chains `configJson` declares, kept in the stores
+    /// The indexer of the chains `config` declares, kept in the stores
     /// `storage` names: connects them, makes them fit the config, and resumes
     /// where each chain starts. What reads the head of a chain whose
-    /// `start_block` is `latest`: the config of its Rust sources, and the
-    /// sources JavaScript made, with `latestStartBlockSourceChainIds` naming
-    /// each one's chain. Logs through `logger`, with `boundFieldsJson` as the
-    /// JavaScript logger binds them.
+    /// `start_block` is `latest`: the sources config.yaml names, or for a
+    /// chain `hostSourcedChainIds` names, the sources JavaScript made, with
+    /// `latestStartBlockSourceChainIds` naming each one's chain. Logs through
+    /// `logger`, with `boundFieldsJson` as the JavaScript logger binds them.
     #[napi(ts_return_type = "Promise<Indexer>")]
     pub fn make<'env>(
         env: &'env Env,
         storage: StorageOptions,
-        config_json: String,
+        config: &config::ProjectConfig,
         options: MakeOptions,
-        latest_start_block_sources_configs: Vec<ChainSourcesConfig>,
+        host_sourced_chain_ids: Vec<i64>,
         latest_start_block_sources: Vec<&ChainSource>,
         latest_start_block_source_chain_ids: Vec<i64>,
         logger: &Logger,
@@ -188,22 +187,26 @@ impl Indexer {
         clock: &ClockHandle,
     ) -> napi::Result<PromiseRaw<'env, Indexer>> {
         let logger = logger.bind(bound_fields_json);
-        let config = config::StartupConfig::from_public_json(&config_json)
-            .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?;
-        let storage = StorageHandle::connect(storage, Some(&config_json), logger.clone())?;
+        let config = config.inner.clone();
+        let storage = StorageHandle::connect(storage, config.schema.clone(), logger.clone())?;
         let purpose = options.purpose;
         let host_sources_by_chain = sources_by_chain(
             &latest_start_block_sources,
             latest_start_block_source_chain_ids,
         );
+        let startup = &config.startup;
         let heads = latest_start_block::SourceHeads {
-            sources_configs_by_chain: latest_start_block_sources_configs
-                .into_iter()
+            // Only the height is read, never an address-filtered range.
+            sources_configs_by_chain: startup
+                .chains
+                .iter()
+                .filter(|chain| !host_sourced_chain_ids.contains(&chain.id))
+                .filter_map(|chain| config.chain_sources(chain.id, 1))
                 .map(|sources| (sources.chain_id, sources))
                 .collect(),
             host_sources_by_chain,
-            ecosystem: config.ecosystem,
-            should_checksum: !config.lowercase_addresses,
+            ecosystem: startup.ecosystem,
+            should_checksum: !startup.lowercase_addresses,
             retry: options.head_retry.unwrap_or(match purpose {
                 Purpose::Migrate => HeadRetry::Once,
                 Purpose::Index | Purpose::Supervise => HeadRetry::UntilItAnswers,
@@ -225,8 +228,14 @@ impl Indexer {
             logger: storage.logger.clone(),
         };
         env.spawn_future(async move {
-            let started =
-                startup::start(&startup_storage, &heads, &config, &startup_options, &logger).await;
+            let started = startup::start(
+                &startup_storage,
+                &heads,
+                &config.startup,
+                &startup_options,
+                &logger,
+            )
+            .await;
             match started {
                 Ok(started) => Indexer::started(config, storage, started),
                 Err(StartupError::Refused(message)) => Err(napi::Error::from_reason(message)),
@@ -243,21 +252,23 @@ impl Indexer {
         })
     }
 
-    /// The indexer of `configJson`'s entities kept in the stores `storage`
-    /// names, made only for its storage: it runs no chain. Without
-    /// `configJson` it keeps no entities.
+    /// The indexer of `config`'s entities kept in the stores `storage`
+    /// names, made only for its storage: it runs no chain. Without `config` it
+    /// keeps no entities.
     #[napi(factory)]
     pub fn open(
         storage: StorageOptions,
-        config_json: Option<String>,
+        config: Option<&config::ProjectConfig>,
         logger: &Logger,
         bound_fields_json: Vec<String>,
     ) -> napi::Result<Indexer> {
-        let storage = StorageHandle::connect(
-            storage,
-            config_json.as_deref(),
-            logger.bind(bound_fields_json),
-        )?;
+        let schema = match config {
+            Some(config) => config.inner.schema.clone(),
+            None => Arc::new(crate::storage::schema::Schema::empty(
+                crate::config_parsing::system_config::ChainIdMode::Int32,
+            )),
+        };
+        let storage = StorageHandle::connect(storage, schema, logger.bind(bound_fields_json))?;
         Ok(Indexer {
             storage: Some(storage),
             chains: IndexerChains::None,
@@ -268,12 +279,11 @@ impl Indexer {
     /// chains start where the run's block range puts them, from `addresses`.
     #[napi(factory)]
     pub fn in_memory(
-        config_json: String,
+        config: &config::ProjectConfig,
         chains: Vec<ChainProgress>,
         addresses: AddressesInput,
     ) -> napi::Result<Indexer> {
-        let config = config::StartupConfig::from_public_json(&config_json)
-            .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?;
+        let config = config.inner.clone();
         Ok(Indexer {
             storage: None,
             chains: IndexerChains::indexing(
@@ -314,7 +324,7 @@ impl Indexer {
         contract_name: String,
     ) -> napi::Result<Vec<String>> {
         let indexing = self.indexing()?;
-        let config = &indexing.chains.config;
+        let config = &indexing.chains.config.startup;
         let should_checksum = !config.lowercase_addresses;
         if indexing.running.get().is_some() {
             return Ok(self
@@ -367,7 +377,7 @@ impl IndexingChains {
 impl Indexer {
     /// The indexer a start leaves: what it resumed stays here for `start`.
     fn started(
-        config: config::StartupConfig,
+        config: Arc<config::IndexerConfig>,
         storage: StorageHandle,
         started: Started,
     ) -> napi::Result<Indexer> {
@@ -500,19 +510,27 @@ mod tests {
 
     #[test]
     fn before_the_start_a_contract_shows_only_its_own_stored_addresses_on_the_chain() {
-        let config = config::StartupConfig::from_public_json(
-            &json!({
-                "name": "indexer",
-                "storage": {"postgres": true, "clickhouse": false},
-                "evm": {
-                    "addressFormat": "lowercase",
-                    "contracts": {"Pool": {"abi": []}, "Token": {"abi": []}},
-                    "chains": [{"name": "1", "id": 1, "startBlock": 0}]
-                }
-            })
-            .to_string(),
-        )
-        .unwrap();
+        let config = Arc::new(config::tests::config_of(
+            r#"
+name: indexer
+address_format: lowercase
+contracts:
+  - name: Pool
+    events:
+      - event: Swap()
+  - name: Token
+    events:
+      - event: Transfer()
+chains:
+  - id: 1
+    start_block: 0
+    contracts:
+      - name: Pool
+      - name: Token
+"#,
+            "",
+            config::CommandFields::default(),
+        ));
         let key = |byte: u8| vec![byte; 20];
         // Pool is contract 0 and Token contract 1: ids follow the names' order.
         let indexer = Indexer {

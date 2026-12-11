@@ -183,18 +183,14 @@ describe("start_block: latest", () => {
     "migrates storage that exists without making a source to read the head",
     ~sources=[{chain: 1337, methods, autoHeight: 500}],
     async (~t, ~indexer, ~source as _) => {
-      // A HyperSync source can't be made without an API token, and the head
-      // is read only when storage is built.
-      let hyperSyncWithoutToken = {
-        ...Config.hyperSync("https://1337.hypersync.xyz", ~env=indexer.config.env),
-        apiToken: None,
-      }
+      // Off the mock, the chain reads its head from config.yaml's RPC, which
+      // no one answers. Storage that exists already holds the head.
       let config = {
         ...indexer.config,
         chainMap: indexer.config.chainMap->ChainMap.mapWithKey(
           (_, chain): Config.chain => {
             ...chain,
-            sourceConfig: EvmSourceConfig({hypersync: Some(hyperSyncWithoutToken), rpcs: []}),
+            sourceConfig: EvmSourceConfig({hypersync: None, rpcs: []}),
           },
         ),
       }

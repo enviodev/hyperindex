@@ -48,8 +48,6 @@ pub(crate) struct PublicConfigJson<'a> {
     description: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     handlers: Option<&'a str>,
-    #[serde(skip_serializing_if = "is_false")]
-    is_dev: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     full_batch_size: Option<u64>,
     #[serde(skip_serializing_if = "is_true")]
@@ -532,7 +530,12 @@ fn chain_id_to_name(chain_id: u64, ecosystem: &Ecosystem) -> String {
 }
 
 impl SystemConfig {
-    pub(crate) fn to_public_config_json(&self, is_dev: bool) -> Result<String> {
+    /// The config as `envio_info` records it, chains included.
+    pub(crate) fn public_config_value(&self) -> Result<serde_json::Value> {
+        Ok(serde_json::from_str(&self.to_public_config_json()?)?)
+    }
+
+    pub(crate) fn to_public_config_json(&self) -> Result<String> {
         let cfg = self;
 
         // An array rather than a map keyed by name: JS iterates numeric keys
@@ -967,7 +970,6 @@ impl SystemConfig {
             name: &cfg.name,
             description: cfg.human_config.get_base_config().description.as_deref(),
             handlers: cfg.handlers.as_deref(),
-            is_dev,
             full_batch_size: cfg.human_config.get_base_config().full_batch_size,
             rollback_on_reorg: cfg.rollback_on_reorg,
             save_full_history: cfg.save_full_history,
@@ -1012,4 +1014,82 @@ struct ViewStorageConfig {
     postgres: bool,
     #[serde(skip_serializing_if = "is_false")]
     clickhouse: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config_parsing::system_config::SystemConfig;
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+
+    // `envio_info` is diffed path by path against the record stored on the last
+    // successful init, so a field that only ever repeats a default would force
+    // every project predating it to reset and reindex.
+    fn record_of(yaml: &str, schema: &str) -> Value {
+        SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new())
+            .unwrap()
+            .public_config_value()
+            .unwrap()
+    }
+
+    fn chain_id_mode_of(chain_id: &str) -> Option<Value> {
+        let yaml = format!(
+            "name: raw-json\nchains:\n  - id: {chain_id}\n    rpc:\n      url: https://rpc.example.test\n      for: sync\n    start_block: 0\n    contracts:\n      - name: Token\n        address: \"0x0000000000000000000000000000000000000001\"\n        events:\n          - event: Transfer(address indexed from, address indexed to, uint256 value)\n"
+        );
+        record_of(&yaml, "type A { id: ID! }")
+            .get("chainIdMode")
+            .cloned()
+    }
+
+    #[test]
+    fn the_record_omits_an_int32_chain_id_mode() {
+        assert_eq!(
+            (
+                chain_id_mode_of("2147483647"),
+                chain_id_mode_of("2147483648")
+            ),
+            (None, Some(json!("int64")))
+        );
+    }
+
+    fn cross_chain_scopes_of(disable_default_cross_chain: bool, schema: &str) -> Vec<Value> {
+        let yaml = format!(
+            "name: cross-chain\n{}\ncontracts:\n  - name: Counters\n    events:\n      - event: Bumped(uint256 amount)\nchains:\n  - id: 1\n    start_block: 0\n    contracts:\n      - name: Counters\n        address: \"0x1111111111111111111111111111111111111111\"\n",
+            if disable_default_cross_chain {
+                "disable_default_cross_chain: true"
+            } else {
+                ""
+            }
+        );
+        let record = record_of(&yaml, schema);
+        let mut scopes = vec![record
+            .get("defaultCrossChain")
+            .cloned()
+            .unwrap_or(Value::Null)];
+        scopes.extend(
+            record["entities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entity| entity.get("crossChain").cloned().unwrap_or(Value::Null)),
+        );
+        scopes
+    }
+
+    #[test]
+    fn the_record_holds_only_the_cross_chain_scopes_that_differ_from_the_default() {
+        let counter = "type Counter { id: ID! count: BigInt! }";
+        let with_global_counter =
+            format!("{counter}\ntype GlobalCounter @crossChain {{ id: ID! count: BigInt! }}");
+        assert_eq!(
+            (
+                cross_chain_scopes_of(false, counter),
+                cross_chain_scopes_of(true, &with_global_counter)
+            ),
+            (
+                vec![Value::Null, Value::Null],
+                vec![json!(false), Value::Null, json!(true)]
+            )
+        );
+    }
 }

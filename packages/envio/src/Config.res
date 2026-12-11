@@ -17,41 +17,18 @@ type contract = {
   startBlock: option<int>,
 }
 
-// A HyperSync endpoint with the client options the environment sets.
-type hyperSync = {
-  url: string,
-  // Required to reach the service; checked when a source is built, so commands
-  // that never fetch don't need one.
-  apiToken: option<string>,
-  httpReqTimeoutMillis: int,
-  serializationFormat: IndexerEnv.serializationFormat,
-  enableQueryCaching: bool,
-  // The client's own logging: RUST_LOG when set, else ENVIO_HYPERSYNC_LOG_LEVEL.
-  logFilter: string,
-}
-
-let hyperSync = (url, ~env: IndexerEnv.t) => {
-  url,
-  apiToken: env.envioApiToken,
-  httpReqTimeoutMillis: env.hyperSync.clientTimeoutMillis,
-  serializationFormat: env.hyperSync.serializationFormat,
-  enableQueryCaching: env.hyperSync.enableQueryCaching,
-  logFilter: env.hyperSync.logFilter,
-}
-
-// `indexer.start` makes a chain's sources from this config.
+// A source config.yaml names for a chain, which Rust makes.
 type evmRpcConfig = {
   url: string,
   sourceFor: Source.sourceFor,
   // With environment overrides applied.
   syncConfig: sourceSyncOptions,
-  ws: option<string>,
-  headers: option<dict<string>>,
+  ws?: string,
+  headers?: dict<string>,
 }
 
-// Unboxed so the runtime value is exactly what the public config JSON holds -
-// a number, or the string "latest" - which is why `startBlockSchema` only has
-// to validate it rather than convert it.
+// Unboxed so the runtime value is exactly what Rust's `HostConfig` holds: a
+// number, or the string "latest".
 @unboxed
 type startBlock =
   | Block(int)
@@ -59,10 +36,12 @@ type startBlock =
 
 type simulatedTransaction = {simulateIndex: int, blockNumber: int, transactionIndex: int}
 
+// The sources a chain fetches from. Rust makes the ones config.yaml names, by
+// HyperSync URL and RPCs.
 type sourceConfig =
-  | EvmSourceConfig({hypersync: option<hyperSync>, rpcs: array<evmRpcConfig>})
-  | FuelSourceConfig({hypersync: hyperSync})
-  | SvmSourceConfig({hypersync: hyperSync})
+  | EvmSourceConfig({hypersync: option<string>, rpcs: array<evmRpcConfig>})
+  | FuelSourceConfig({hypersync: string})
+  | SvmSourceConfig({hypersync: string})
   // A `simulate` run: the items the test fed in, parsed against the chain's
   // registrations. The source itself is built with the chain's address store,
   // like every other source, so it can apply the same gates.
@@ -101,7 +80,7 @@ type chain = {
 
 // How a backend spells column names, mirroring `column_name_format` in
 // config.yaml. Only the internal columns the runtime appends need it: user
-// field names arrive pre-resolved from the CLI.
+// field names arrive resolved from Rust.
 type columnNameFormat = | @as("original") Original | @as("snake_case") SnakeCase
 
 type storage = {
@@ -169,41 +148,11 @@ type t = {
   // the schema alone: a cross-chain entity has rows any chain's reorg can
   // reach, so its checkpoints have to be comparable across chains.
   checkpointSequence: CheckpointSequence.t,
-  // The public config the CLI wrote, command fields included: what Rust reads
-  // the same config from.
-  publicJson: JSON.t,
-  // Read by Rust where the config is built; nothing below reads the
-  // environment itself.
+  // The config as Rust decoded it, which makes the indexer.
+  native: Core.projectConfig,
+  // Nothing below reads the environment itself.
   env: IndexerEnv.t,
 }
-
-type rpcSourceFor = | @as("sync") Sync | @as("fallback") Fallback | @as("realtime") Realtime
-
-let rpcSourceForSchema = S.enum([Sync, Fallback, Realtime])
-
-let rpcConfigSchema = S.schema(s =>
-  {
-    "url": s.matches(S.string),
-    "for": s.matches(rpcSourceForSchema),
-    "ws": s.matches(S.option(S.string)),
-    "headers": s.matches(S.option(S.dict(S.string))),
-    "initialBlockInterval": s.matches(S.option(S.int)),
-    "backoffMultiplicative": s.matches(S.option(S.float)),
-    "accelerationAdditive": s.matches(S.option(S.int)),
-    "intervalCeiling": s.matches(S.option(S.int)),
-    "backoffMillis": s.matches(S.option(S.int)),
-    "fallbackStallTimeout": s.matches(S.option(S.int)),
-    "queryTimeoutMillis": s.matches(S.option(S.int)),
-    "pollingInterval": s.matches(S.option(S.int)),
-  }
-)
-
-let chainContractSchema = S.schema(s =>
-  {
-    "addresses": s.matches(S.option(S.array(S.string))),
-    "startBlock": s.matches(S.option(S.int)),
-  }
-)
 
 // For the paths that have no chain to read a head from - the test indexer and
 // simulated items - where `Latest` never gets resolved and every simulated
@@ -214,222 +163,140 @@ let startBlockOrZero = (chain: chain) =>
   | Latest => 0
   }
 
-let startBlockSchema = S.union([
-  S.int->S.shape(n => Block(n)),
-  S.literal("latest")->S.shape(_ => Latest),
-])
+// --- Rust's `HostConfig` (`cli/src/indexer/config.rs`). ---
 
-let publicConfigChainSchema = S.schema(s =>
-  {
-    "name": s.matches(S.string),
-    "id": s.matches(ChainId.schema),
-    "startBlock": s.matches(startBlockSchema),
-    "endBlock": s.matches(S.option(S.int)),
-    // EVM/Fuel source config (hypersync for EVM, hyperfuel for Fuel)
-    "hypersync": s.matches(S.option(S.string)),
-    "rpcs": s.matches(S.option(S.array(rpcConfigSchema))),
-    // SVM source config
-    // Per-chain contract data (addresses and optional start block)
-    "contracts": s.matches(S.option(S.dict(chainContractSchema))),
-  }
-)
-
-type svmAccountSlotItem = {"name": option<string>, "optional": option<bool>}
-
-let svmAccountSlotSchema: S.t<svmAccountSlotItem> = S.schema(s =>
-  {
-    "name": s.matches(S.option(S.string)),
-    "optional": s.matches(S.option(S.bool)),
-  }
-)
+type svmAccountSlotItem = {name?: string, optional?: bool}
 
 let svmAccountSlotFromItem = (slot: svmAccountSlotItem): Internal.svmAccountSlot =>
-  switch (slot["name"], slot["optional"]) {
+  switch (slot.name, slot.optional) {
   | (None, _) => Unnamed
   | (Some(name), Some(true)) => Optional(name)
   | (Some(name), _) => Required(name)
   }
 
-let svmEventDescriptorSchema = S.schema(s =>
-  {
-    "discriminator": s.matches(S.option(S.string)),
-    "accounts": s.matches(S.option(S.array(svmAccountSlotSchema))),
-    "args": s.matches(S.option(S.json(~validate=false))),
-  }
-)
+type hostSvmEvent = {
+  discriminator?: string,
+  accounts?: array<svmAccountSlotItem>,
+  args?: JSON.t,
+}
 
-let svmAbiSchema = S.schema(s =>
-  {
-    "definedTypes": s.matches(S.json(~validate=false)),
-    "source": s.matches(S.string),
-  }
-)
+type hostEvent = {
+  name: string,
+  // Absent for an anonymous EVM event.
+  sighash?: string,
+  params: array<Internal.paramMeta>,
+  kind?: string,
+  // EVM: what the event selects, the always-selected number, timestamp and
+  // hash first.
+  blockFields: array<Internal.evmBlockField>,
+  transactionFields: array<Internal.evmTransactionField>,
+  svm?: hostSvmEvent,
+}
 
-let contractEventItemSchema = S.schema(s =>
-  {
-    "name": s.matches(S.string),
-    // Absent for an anonymous EVM event.
-    "sighash": s.matches(S.option(S.string)),
-    "params": s.matches(S.option(S.array(EventConfigBuilder.paramMetaSchema))),
-    "kind": s.matches(S.option(S.string)),
-    "blockFields": s.matches(S.option(S.array(Internal.evmBlockFieldSchema))),
-    "transactionFields": s.matches(S.option(S.array(Internal.evmTransactionFieldSchema))),
-    "svm": s.matches(S.option(svmEventDescriptorSchema)),
-  }
-)
+type hostContract = {
+  name: string,
+  abi: EvmTypes.Abi.t,
+  handler?: string,
+  events: array<hostEvent>,
+  svmDefinedTypes?: JSON.t,
+}
 
-let contractConfigSchema = S.schema(s =>
-  {
-    "abi": s.matches(S.json(~validate=false)),
-    "handler": s.matches(S.option(S.string)),
-    // EVM-specific: event signatures for HyperSync queries
-    "events": s.matches(S.option(S.array(contractEventItemSchema))),
-    // SVM-only: program-level Borsh schema (defined-types registry, source).
-    "svmAbi": s.matches(S.option(svmAbiSchema)),
-  }
-)
+type hostSources = {hyperSync?: string, rpcs: array<evmRpcConfig>}
 
-let publicConfigEcosystemSchema = S.schema(s =>
-  {
-    "chains": s.matches(S.array(publicConfigChainSchema)),
-    "contracts": s.matches(S.option(S.dict(contractConfigSchema))),
-    // SVM-only alias: programs are the SVM analog of EVM/Fuel contracts.
-    // Parsed via the same `contractConfigSchema` and read in `fromPublic`'s
-    // `publicContractsConfig` switch.
-    "programs": s.matches(S.option(S.dict(contractConfigSchema))),
-  }
-)
+type hostChainContract = {name: string, addresses: array<string>, startBlock?: int}
 
-type addressFormat = | @as("lowercase") Lowercase | @as("checksum") Checksum
+type hostChain = {
+  id: ChainId.t,
+  name: string,
+  startBlock: startBlock,
+  endBlock?: int,
+  contracts: array<hostChainContract>,
+  sources: hostSources,
+}
 
-let publicConfigEvmSchema = S.schema(s =>
-  {
-    "chains": s.matches(S.array(publicConfigChainSchema)),
-    "contracts": s.matches(S.option(S.dict(contractConfigSchema))),
-    "addressFormat": s.matches(S.option(S.enum([Lowercase, Checksum]))),
-    "globalBlockFields": s.matches(S.option(S.array(Internal.evmBlockFieldSchema))),
-    "globalTransactionFields": s.matches(S.option(S.array(Internal.evmTransactionFieldSchema))),
-  }
-)
+type compositeIndexFieldJson = {fieldName: string, direction: string}
 
-let compositeIndexFieldSchema = S.schema(s =>
-  {
-    "fieldName": s.matches(S.string),
-    "direction": s.matches(S.string),
-  }
-)
+type propertyJson = {
+  name: string,
+  postgresDbName?: string,
+  clickhouseDbName?: string,
+  @as("type") type_: string,
+  isNullable?: bool,
+  isArray?: bool,
+  isIndex?: bool,
+  linkedEntity?: string,
+  @as("enum") enum_?: string,
+  precision?: int,
+  scale?: int,
+}
 
-let coveringIndexSchema = S.schema(s =>
-  {
-    "fields": s.matches(S.array(compositeIndexFieldSchema)),
-    "include": s.matches(S.array(S.string)),
-  }
-)
+type derivedFieldJson = {fieldName: string, derivedFromEntity: string, derivedFromField: string}
 
-let partialIndexSchema = S.schema(s =>
-  {
-    "fields": s.matches(S.array(compositeIndexFieldSchema)),
-    "include": s.matches(S.array(S.string)),
-    "where": s.matches(
-      S.array(
-        S.schema(s =>
-          {
-            "fieldName": s.matches(S.string),
-            "operator": s.matches(S.string),
-            "values": s.matches(S.array(S.json(~validate=false))),
-          }
-        ),
-      ),
-    ),
-  }
-)
+// The entity's `clickhouse` storage arg mirrors the @storage directive: either
+// a boolean or a table options object, which implies enabled.
+type entityStorageJson = {postgres?: bool, clickhouse?: unknown}
 
-let derivedFieldSchema = S.schema(s =>
-  {
-    "fieldName": s.matches(S.string),
-    "derivedFromEntity": s.matches(S.string),
-    "derivedFromField": s.matches(S.string),
-  }
-)
+type entityJson = {
+  name: string,
+  crossChain?: bool,
+  storage?: entityStorageJson,
+  internal?: bool,
+  properties: array<propertyJson>,
+  derivedFields?: array<derivedFieldJson>,
+  compositeIndices?: array<array<compositeIndexFieldJson>>,
+}
 
-let propertySchema = S.schema(s =>
-  {
-    "name": s.matches(S.string),
-    "postgresDbName": s.matches(S.option(S.string)),
-    "clickhouseDbName": s.matches(S.option(S.string)),
-    "type": s.matches(S.string),
-    "isNullable": s.matches(S.option(S.bool)),
-    "isArray": s.matches(S.option(S.bool)),
-    "isIndex": s.matches(S.option(S.bool)),
-    "linkedEntity": s.matches(S.option(S.string)),
-    "enum": s.matches(S.option(S.string)),
-    "entity": s.matches(S.option(S.string)),
-    "precision": s.matches(S.option(S.int)),
-    "scale": s.matches(S.option(S.int)),
-  }
-)
+type hostStorage = {
+  postgres: bool,
+  clickhouse: bool,
+  postgresColumnNameFormat: columnNameFormat,
+  clickhouseColumnNameFormat: columnNameFormat,
+}
 
-let clickhouseSkippingIndexSchema: S.t<Internal.clickhouseSkippingIndex> = S.object(s => {
-  Internal.name: s.field("name", S.string),
-  expr: s.field("expr", S.string),
-  type_: s.field("type", S.string),
-  granularity: ?s.field("granularity", S.option(S.int)),
-})
+type hostConfig = {
+  name: string,
+  description?: string,
+  handlers: string,
+  ecosystem: Ecosystem.name,
+  isDev: bool,
+  isolated: bool,
+  shouldRollbackOnReorg: bool,
+  shouldSaveFullHistory: bool,
+  enableRawEvents: bool,
+  defaultCrossChain: bool,
+  batchSize: int,
+  chainIdMode: ChainId.mode,
+  lowercaseAddresses: bool,
+  storage: hostStorage,
+  contracts: array<hostContract>,
+  // In id order, from every configured chain.
+  contractNames: array<string>,
+  // The chains this process drives, in config order.
+  chains: array<hostChain>,
+  enums: dict<array<string>>,
+  entities: array<entityJson>,
+}
 
-let clickhouseTableOptionsSchema: S.t<Internal.clickhouseTableOptions> = S.object(s => {
-  Internal.partitionBy: ?s.field("partitionBy", S.option(S.string)),
-  orderBy: ?s.field("orderBy", S.option(S.array(S.string))),
-  ttl: ?s.field("ttl", S.option(S.string)),
-  skippingIndexes: ?s.field("skippingIndexes", S.option(S.array(clickhouseSkippingIndexSchema))),
-})
+@send external hostOf: Core.projectConfig => hostConfig = "host"
 
-// The entity's `clickhouse` storage arg mirrors the @storage directive:
-// either a boolean or a table options object (which implies enabled).
-type entityClickhouseStorageJson =
-  | Enabled(bool)
-  | TableOptions(Internal.clickhouseTableOptions)
-
-let entityClickhouseStorageJsonSchema = S.union([
-  S.bool->S.shape(enabled => Enabled(enabled)),
-  clickhouseTableOptionsSchema->S.shape(options => TableOptions(options)),
-])
-
-let entityStorageSchema = S.schema(s =>
-  {
-    "postgres": s.matches(S.option(S.bool)),
-    "clickhouse": s.matches(S.option(entityClickhouseStorageJsonSchema)),
-  }
-)
-
-let entityJsonSchema = S.schema(s =>
-  {
-    "name": s.matches(S.string),
-    "crossChain": s.matches(S.option(S.bool)),
-    "storage": s.matches(S.option(entityStorageSchema)),
-    "internal": s.matches(S.option(S.bool)),
-    "properties": s.matches(S.array(propertySchema)),
-    "derivedFields": s.matches(S.option(S.array(derivedFieldSchema))),
-    "compositeIndices": s.matches(S.option(S.array(S.array(compositeIndexFieldSchema)))),
-    "coveringIndices": s.matches(S.option(S.array(coveringIndexSchema))),
-    "partialIndices": s.matches(S.option(S.array(partialIndexSchema))),
-  }
-)
-
-let getFieldTypeAndSchema = (prop, ~enumConfigsByName: dict<Table.enumConfig<Table.enum>>) => {
-  let typ = prop["type"]
-  let isNullable = prop["isNullable"]->Option.getOr(false)
-  let isArray = prop["isArray"]->Option.getOr(false)
-  let isIndex = prop["isIndex"]->Option.getOr(false)
+let getFieldTypeAndSchema = (
+  prop: propertyJson,
+  ~enumConfigsByName: dict<Table.enumConfig<Table.enum>>,
+) => {
+  let typ = prop.type_
+  let isNullable = prop.isNullable->Option.getOr(false)
+  let isArray = prop.isArray->Option.getOr(false)
+  let isIndex = prop.isIndex->Option.getOr(false)
 
   let (fieldType, baseSchema) = switch typ {
   | "string" => (Table.String, S.string->S.toUnknown)
   | "bytes" => (Table.Bytea, Utils.Schema.bytes->S.toUnknown)
   | "boolean" => (Table.Boolean, S.bool->S.toUnknown)
   | "int" => (Table.Int32, S.int->S.toUnknown)
-  | "bigint" => (Table.BigInt({precision: ?prop["precision"]}), Utils.BigInt.schema->S.toUnknown)
+  | "bigint" => (Table.BigInt({precision: ?prop.precision}), Utils.BigInt.schema->S.toUnknown)
   | "bigdecimal" => (
       Table.BigDecimal({
-        config: ?(prop["precision"]->Option.map(p => (p, prop["scale"]->Option.getOr(0)))),
+        config: ?(prop.precision->Option.map(p => (p, prop.scale->Option.getOr(0)))),
       }),
       BigDecimal.schema->S.toUnknown,
     )
@@ -438,19 +305,7 @@ let getFieldTypeAndSchema = (prop, ~enumConfigsByName: dict<Table.enumConfig<Tab
   | "json" => (Table.Json, S.json(~validate=false)->S.toUnknown)
   | "date" => (Table.Date, Utils.Schema.dbDate->S.toUnknown)
   | "enum" => {
-      let enumName = prop["enum"]->Option.getOrThrow
-
-      // Build contracts for this chain from per-chain contract data + contract configs
-
-      // Get per-chain contract data (addresses, startBlock)
-
-      // Build event configs from JSON (field selections resolved inline)
-
-      // Build sourceConfig from the parsed chain config
-
-      // Build syncConfig from flattened fields
-
-      // Fuel doesn't have reorgs, SVM reorg handling is not supported
+      let enumName = prop.enum_->Option.getOrThrow
       let enumConfig = enumConfigsByName->Dict.get(enumName)->Option.getOrThrow
       (Table.Enum({config: enumConfig}), enumConfig.schema->S.toUnknown)
     }
@@ -495,53 +350,53 @@ let makeChainIdField = (~globalStorage: storage) =>
   )
 
 let parseEntitiesFromJson = (
-  entitiesJson: array<'entityJson>,
+  entitiesJson: array<entityJson>,
   ~enumConfigsByName: dict<Table.enumConfig<Table.enum>>,
   ~globalStorage: storage,
   ~defaultCrossChain: bool,
 ): array<Internal.entityConfig> => {
   entitiesJson->Array.mapWithIndex((entityJson, index) => {
-    let entityName = entityJson["name"]
-    let crossChain = entityJson["crossChain"]->Option.getOr(defaultCrossChain)
+    let entityName = entityJson.name
+    let crossChain = entityJson.crossChain->Option.getOr(defaultCrossChain)
 
-    let fields: array<Table.fieldOrDerived> = entityJson["properties"]->Array.map(prop => {
+    let fields: array<Table.fieldOrDerived> = entityJson.properties->Array.map(prop => {
       let (fieldType, fieldSchema, isNullable, isArray, isIndex) = getFieldTypeAndSchema(
         prop,
         ~enumConfigsByName,
       )
       Table.mkField(
-        prop["name"],
+        prop.name,
         fieldType,
         ~fieldSchema,
-        ~isPrimaryKey=prop["name"] === "id",
+        ~isPrimaryKey=prop.name === "id",
         ~isNullable,
         ~isArray,
         ~isIndex,
-        ~linkedEntity=?prop["linkedEntity"],
-        ~postgresDbName=?prop["postgresDbName"],
-        ~clickhouseDbName=?prop["clickhouseDbName"],
+        ~linkedEntity=?prop.linkedEntity,
+        ~postgresDbName=?prop.postgresDbName,
+        ~clickhouseDbName=?prop.clickhouseDbName,
       )
     })
 
     let derivedFields: array<Table.fieldOrDerived> =
-      entityJson["derivedFields"]
+      entityJson.derivedFields
       ->Option.getOr([])
       ->Array.map(df =>
         Table.mkDerivedFromField(
-          df["fieldName"],
-          ~derivedFromEntity=df["derivedFromEntity"],
-          ~derivedFromField=df["derivedFromField"],
+          df.fieldName,
+          ~derivedFromEntity=df.derivedFromEntity,
+          ~derivedFromField=df.derivedFromField,
         )
       )
 
     let compositeIndexes =
-      entityJson["compositeIndices"]
+      entityJson.compositeIndices
       ->Option.getOr([])
       ->Array.map(ci =>
         ci->Array.map(
           f => {
-            Table.fieldName: f["fieldName"],
-            direction: f["direction"] == "Asc" ? Table.Asc : Table.Desc,
+            Table.fieldName: f.fieldName,
+            direction: f.direction == "Asc" ? Table.Asc : Table.Desc,
           },
         )
       )
@@ -555,10 +410,10 @@ let parseEntitiesFromJson = (
       ~compositeIndexes,
     )
 
-    let getApiFieldName = prop =>
-      switch prop["linkedEntity"] {
-      | Some(_) => prop["name"] ++ "_id"
-      | None => prop["name"]
+    let getApiFieldName = (prop: propertyJson) =>
+      switch prop.linkedEntity {
+      | Some(_) => prop.name ++ "_id"
+      | None => prop.name
       }
 
     // Build schema dynamically from properties
@@ -566,7 +421,7 @@ let parseEntitiesFromJson = (
     // locations to match the generated entity types
     let schema = S.schema(s => {
       let dict = Dict.make()
-      entityJson["properties"]->Array.forEach(
+      entityJson.properties->Array.forEach(
         prop => {
           let (_, fieldSchema, _, _, _) = getFieldTypeAndSchema(prop, ~enumConfigsByName)
           dict->Dict.set(prop->getApiFieldName, s.matches(fieldSchema))
@@ -579,22 +434,20 @@ let parseEntitiesFromJson = (
     // validates that an entity never opts into a backend the global
     // config didn't enable, and that at least one backend stays true
     // for an annotated entity, so `getOr(false)` is safe here.
-    let storage: Internal.entityStorage = switch entityJson["storage"] {
+    let storage: Internal.entityStorage = switch entityJson.storage {
     | Some(s) =>
-      switch s["clickhouse"] {
-      | Some(TableOptions(options)) => {
-          postgres: s["postgres"]->Option.getOr(false),
+      let postgres = s.postgres->Option.getOr(false)
+      switch s.clickhouse {
+      | Some(clickhouse) if typeof(clickhouse) === #boolean => {
+          postgres,
+          clickhouse: clickhouse->(Utils.magic: unknown => bool),
+        }
+      | Some(options) => {
+          postgres,
           clickhouse: true,
-          clickhouseOptions: options,
+          clickhouseOptions: options->(Utils.magic: unknown => Internal.clickhouseTableOptions),
         }
-      | Some(Enabled(clickhouse)) => {
-          postgres: s["postgres"]->Option.getOr(false),
-          clickhouse,
-        }
-      | None => {
-          postgres: s["postgres"]->Option.getOr(false),
-          clickhouse: false,
-        }
+      | None => {postgres, clickhouse: false}
       }
     | None => {
         postgres: globalStorage.postgres,
@@ -609,50 +462,9 @@ let parseEntitiesFromJson = (
       table,
       storage,
       crossChain,
-      internal: entityJson["internal"]->Option.getOr(false),
+      internal: entityJson.internal->Option.getOr(false),
     }->Internal.fromGenericEntityConfig
   })
-}
-
-let columnNameFormatSchema = S.enum([Original, SnakeCase])
-
-let publicConfigStorageSchema = S.schema(s =>
-  {
-    "postgres": s.matches(S.bool),
-    "clickhouse": s.matches(S.option(S.bool)),
-    "postgresColumnNameFormat": s.matches(S.option(columnNameFormatSchema)),
-    "clickhouseColumnNameFormat": s.matches(S.option(columnNameFormatSchema)),
-  }
-)
-
-let publicConfigSchema = S.schema(s =>
-  {
-    "name": s.matches(S.string),
-    "description": s.matches(S.option(S.string)),
-    "handlers": s.matches(S.option(S.string)),
-    "isDev": s.matches(S.option(S.bool)),
-    "isolatedChains": s.matches(S.option(S.array(ChainId.schema))),
-    "fullBatchSize": s.matches(S.option(S.int)),
-    "rollbackOnReorg": s.matches(S.option(S.bool)),
-    "saveFullHistory": s.matches(S.option(S.bool)),
-    "rawEvents": s.matches(S.option(S.bool)),
-    "chainIdMode": s.matches(S.option(ChainId.modeSchema)),
-    "defaultCrossChain": s.matches(S.option(S.bool)),
-    "storage": s.matches(publicConfigStorageSchema),
-    "evm": s.matches(S.option(publicConfigEvmSchema)),
-    "fuel": s.matches(S.option(publicConfigEcosystemSchema)),
-    "svm": s.matches(S.option(publicConfigEcosystemSchema)),
-    "enums": s.matches(S.option(S.dict(S.array(S.string)))),
-    "entities": s.matches(S.option(S.array(entityJsonSchema))),
-  }
-)
-
-let contractMappingOf = (~chainConfigs: array<chain>): ContractMapping.t => {
-  let names = []
-  chainConfigs->Array.forEach(chain =>
-    chain.contracts->Array.forEach(contract => names->Array.push(contract.name)->ignore)
-  )
-  ContractMapping.make(~names)
 }
 
 let getChain = (config, ~chainId) =>
@@ -672,500 +484,171 @@ let isPerChain = (config: t) =>
   | SharedAcrossChains => false
   }
 
-// Narrows a config to the chains one `envio start --chain` process drives.
-// `contractMapping` is deliberately left whole: its ids are what the migration
-// that created the schema stored, and one rebuilt from a subset would hand the
-// same contract a different id.
-let isolate = (config: t, ~chainIds: array<ChainId.t>) => {
-  // Chains indexed in separate processes each advance their own checkpoint
-  // counter, which only holds while no entity has rows another chain can reach.
-  switch config.userEntities->Array.filter(entityConfig => entityConfig.crossChain) {
-  | [] => ()
-  | shared =>
-    JsError.throwWithMessage(
-      `Only a schema whose entities are all per-chain can be split across processes. Shared across chains: ${shared
-        ->Array.map(entityConfig => entityConfig.name)
-        ->Array.joinUnsafe(", ")}.`,
-    )
-  }
-  chainIds->Array.forEach(chainId => config->getChain(~chainId)->ignore)
-
-  // Filtered out of the config's own chain order rather than built from the
-  // argument order, so a repeated `--chain` collapses and `defaultChain` doesn't
-  // depend on how the flags were typed.
-  let chains =
-    config.chainMap->ChainMap.values->Array.filter(chain => chainIds->Array.includes(chain.id))
-  let publicJson = switch config.publicJson {
-  | Object(fields) =>
-    let fields = fields->Dict.copy
-    fields->Dict.set(
-      "isolatedChains",
-      chainIds->S.reverseConvertToJsonOrThrow(S.array(ChainId.schema)),
-    )
-    JSON.Object(fields)
-  | json => json
-  }
-  {
-    ...config,
-    chainMap: chains->Array.map(chain => (chain.id, chain))->ChainMap.fromArrayUnsafe,
-    defaultChain: chains->Array.get(0),
-    isolated: true,
-    publicJson,
-  }
-}
-
-let fromPublic = (publicConfigJson: JSON.t, ~env=IndexerEnv.read()) => {
-  let maxAddrInPartition = env.maxPartitionSize
-  // Parse public config
-  let publicConfig = try publicConfigJson->S.parseOrThrow(publicConfigSchema) catch {
-  | S.Raised(exn) =>
-    JsError.throwWithMessage(
-      `Invalid indexer config: ${exn->Utils.prettifyExn->(Utils.magic: exn => string)}`,
-    )
-  }
-
-  // Determine ecosystem from publicConfig (extract just chains for unified handling)
-  let (publicChainsConfig, ecosystemName) = switch (
-    publicConfig["evm"],
-    publicConfig["fuel"],
-    publicConfig["svm"],
-  ) {
-  | (Some(ecosystemConfig), None, None) => (ecosystemConfig["chains"], Ecosystem.Evm)
-  | (None, Some(ecosystemConfig), None) => (ecosystemConfig["chains"], Ecosystem.Fuel)
-  | (None, None, Some(ecosystemConfig)) => (ecosystemConfig["chains"], Ecosystem.Svm)
-  | (None, None, None) =>
-    JsError.throwWithMessage("Invalid indexer config: No ecosystem configured (evm, fuel, or svm)")
-  | _ =>
-    JsError.throwWithMessage(
-      "Invalid indexer config: Multiple ecosystems are not supported for a single indexer",
-    )
-  }
-
-  let ecosystem = switch ecosystemName {
-  | Ecosystem.Evm => Evm.make()
-  | Ecosystem.Fuel => Fuel.make()
-  | Ecosystem.Svm => Svm.make()
-  }
-
-  // SVM has no raw-events representation (`Svm.toRawEvent` throws), so reject
-  // it at config time instead of failing mid-indexing.
-  if ecosystemName === Ecosystem.Svm && publicConfig["rawEvents"]->Option.getOr(false) {
-    JsError.throwWithMessage(
-      "Invalid indexer config: rawEvents is not supported for the SVM ecosystem",
-    )
-  }
-
-  // Extract EVM-specific options with defaults
-  let lowercaseAddresses = switch publicConfig["evm"] {
-  | Some(evm) => evm["addressFormat"]->Option.getOr(Checksum) == Lowercase
-  | None => false
-  }
-
-  // Parse contract configs (ABIs, events, handlers).
-  // SVM stores them under `svm.programs` in the public JSON: the per-program
-  // events drive `indexer.onInstruction` registration the same way EVM/Fuel
-  // contracts drive `onEvent`.
-  let publicContractsConfig = switch (
-    ecosystemName,
-    publicConfig["evm"],
-    publicConfig["fuel"],
-    publicConfig["svm"],
-  ) {
-  | (Ecosystem.Evm, Some(evm), _, _) => evm["contracts"]
-  | (Ecosystem.Fuel, _, Some(fuel), _) => fuel["contracts"]
-  | (Ecosystem.Svm, _, _, Some(svm)) => svm["programs"]
-  | _ => None
-  }
-
-  // Create global field selection Sets once (shared across events without per-event overrides)
-  let (globalBlockFieldsSet, globalTransactionFieldsSet) = switch publicConfig["evm"] {
-  | Some(evm) => (
-      Utils.Set.fromArray(
-        Array.concat(
-          EventConfigBuilder.alwaysIncludedBlockFields,
-          evm["globalBlockFields"]->Option.getOr([]),
-        ),
-      ),
-      Utils.Set.fromArray(evm["globalTransactionFields"]->Option.getOr([])),
-    )
-  | None => (Utils.Set.fromArray(EventConfigBuilder.alwaysIncludedBlockFields), Utils.Set.make())
-  }
-
-  let contractDataByName: dict<{
-    "abi": EvmTypes.Abi.t,
-    "events": option<array<_>>,
-    "svmAbi": option<{
-      "definedTypes": JSON.t,
-      "source": string,
-    }>,
-  }> = Dict.make()
-  switch publicContractsConfig {
-  | Some(contractsDict) =>
-    contractsDict
-    ->Dict.toArray
-    ->Array.forEach(((contractName, contractConfig)) => {
-      let capitalizedName = contractName->Utils.String.capitalize
-      let abi = contractConfig["abi"]->(Utils.magic: JSON.t => EvmTypes.Abi.t)
-      let widened =
-        contractConfig->(
-          Utils.magic: _ => {"svmAbi": option<{"definedTypes": JSON.t, "source": string}>}
-        )
-      contractDataByName->Dict.set(
-        capitalizedName,
-        {
-          "abi": abi,
-          "events": contractConfig["events"],
-          "svmAbi": widened["svmAbi"],
-        },
-      )
-    })
-  | None => ()
-  }
-
-  // Build event configs for a contract from JSON event items.
-  //
-  // `~addresses` is the chain-side address list. For SVM programs it's the
-  // single base58 program_id, wired onto each instruction's event config so
-  // the source can build `(programId, discriminator)`-keyed InstructionSelections.
-  // EVM and Fuel ignore it (the address lives in `ChainContract.addresses` and
-  // is looked up at dispatch time, not stamped on the event).
-  let buildContractEvents = (
-    ~contractName,
-    ~events: option<array<_>>,
-    ~abi,
-    ~chainId: ChainId.t,
-    ~addresses: array<string>,
-    ~svmDefinedTypes: JSON.t=JSON.Null,
-  ) => {
-    switch events {
-    | None => []
-    | Some(eventItems) =>
-      eventItems->Array.map(eventItem => {
-        let eventName = eventItem["name"]
-        let sighash = eventItem["sighash"]
-        let params = eventItem["params"]->Option.getOr([])
-        let kind = eventItem["kind"]
-
-        switch ecosystemName {
-        | Ecosystem.Fuel =>
-          switch kind {
-          | Some(fuelKind) =>
-            (EventConfigBuilder.buildFuelEventConfig(
-              ~contractName,
-              ~eventName,
-              ~kind=fuelKind,
-              ~sighash=switch sighash {
-              | Some(sighash) => sighash
-              | None =>
-                JsError.throwWithMessage(
-                  `Fuel event ${contractName}.${eventName} is missing "sighash" in internal config`,
-                )
-              },
-              ~rawAbi=abi->(Utils.magic: EvmTypes.Abi.t => JSON.t),
-            ) :> Internal.eventConfig)
-          | None =>
-            JsError.throwWithMessage(
-              `Fuel event ${contractName}.${eventName} is missing "kind" in internal config`,
-            )
-          }
-        | Ecosystem.Svm =>
-          let programId = switch addresses {
-          | [pid] => pid->SvmTypes.Pubkey.fromStringUnsafe
-          | [] =>
-            JsError.throwWithMessage(
-              `SVM program ${contractName} on chain ${chainId->ChainId.toString} is missing a program_id`,
-            )
-          | _ =>
-            JsError.throwWithMessage(
-              `SVM program ${contractName} on chain ${chainId->ChainId.toString} has multiple addresses; a program is uniquely identified by a single program_id`,
-            )
-          }
-          let widenedEventItem =
-            eventItem->(
-              Utils.magic: _ => {
-                "svm": option<{
-                  "discriminator": option<string>,
-                  "accounts": option<array<svmAccountSlotItem>>,
-                  "args": option<JSON.t>,
-                }>,
-              }
-            )
-          let svm = switch widenedEventItem["svm"] {
-          | Some(s) => s
-          | None =>
-            JsError.throwWithMessage(
-              `SVM instruction ${contractName}.${eventName} is missing the "svm" descriptor in internal config`,
-            )
-          }
-          (EventConfigBuilder.buildSvmInstructionEventConfig(
-            ~contractName,
-            ~instructionName=eventName,
-            ~programId,
-            ~discriminator=svm["discriminator"],
-            ~accounts=svm["accounts"]->Option.getOr([])->Array.map(svmAccountSlotFromItem),
-            ~args=svm["args"]->Option.getOr(JSON.Null),
-            ~definedTypes=svmDefinedTypes,
-          ) :> Internal.eventConfig)
-        | _ =>
-          (EventConfigBuilder.buildEvmEventConfig(
-            ~contractName,
-            ~eventName,
-            ~sighash,
-            ~params,
-            ~blockFields=?eventItem["blockFields"],
-            ~transactionFields=?eventItem["transactionFields"],
-            ~globalBlockFieldsSet,
-            ~globalTransactionFieldsSet,
-          ) :> Internal.eventConfig)
-        }
-      })
-    }
-  }
-
-  // Helper to convert parsed RPC config to evmRpcConfig
-  let parseRpcSourceFor = (sourceFor: rpcSourceFor): Source.sourceFor => {
-    switch sourceFor {
-    | Sync => Source.Sync
-    | Fallback => Source.Fallback
-    | Realtime => Source.Realtime
-    }
-  }
-
-  let chains = publicChainsConfig->Array.map(publicChainConfig => {
-    let chainName = publicChainConfig["name"]
-    let chainId = publicChainConfig["id"]
-
-    let chainContracts = publicChainConfig["contracts"]->Option.getOr(Dict.make())
-    let contracts =
-      contractDataByName
-      ->Dict.toArray
-      // Svm programs are defined once for the project and placed per chain by
-      // `program_id`. A program the config left off this chain has nothing to
-      // index here, and no dynamic registration can add it later.
-      ->Array.filter(((capitalizedName, _)) =>
-        switch ecosystemName {
-        | Ecosystem.Svm => chainContracts->Dict.get(capitalizedName)->Option.isSome
-        | _ => true
-        }
-      )
-      ->Array.map(((capitalizedName, contractData)) => {
-        let chainContract = chainContracts->Dict.get(capitalizedName)
-        let rawAddresses =
-          chainContract
-          ->Option.flatMap(cc => cc["addresses"])
-          ->Option.getOr([])
-        let addresses = rawAddresses->Array.map(Address.unsafeFromString)
-        let startBlock = chainContract->Option.flatMap(cc => cc["startBlock"])
-
-        // Build event definitions from JSON (field selections resolved
-        // inline). Handlers and per-chain `where` filters are layered on
-        // later as `onEventRegistration`s by `HandlerRegister`.
-        let events = buildContractEvents(
-          ~contractName=capitalizedName,
-          ~events=contractData["events"],
-          ~abi=contractData["abi"],
-          ~chainId,
-          ~addresses=rawAddresses,
-          ~svmDefinedTypes=contractData["svmAbi"]
-          ->Option.map(a => a["definedTypes"])
-          ->Option.getOr(JSON.Null),
-        )
-
-        {
-          name: capitalizedName,
-          abi: contractData["abi"],
-          addresses,
-          events,
-          startBlock,
-        }
-      })
-
-    // One address listed twice for the same contract would violate the
-    // (chainId, address, contract) primary key of envio_addresses with an
-    // opaque Postgres error, so fail fast instead. Two contracts may share an
-    // address: each indexes it with its own events. parseAddress already
-    // canonicalizes casing (checksum or lowercase), so an exact match
-    // catches case variants too.
-    let seen = Utils.Set.make()
-    contracts->Array.forEach(contract => {
-      contract.addresses->Array.forEach(
-        address => {
-          let addressString = address->Address.toString
-          let key = contract.name ++ "-" ++ addressString
-          if seen->Utils.Set.has(key) {
-            JsError.throwWithMessage(
-              `Address ${addressString} is listed multiple times for the contract ${contract.name} on chain ${chainId->ChainId.toString}. Please remove the duplicate from your config.`,
-            )
-          }
-          seen->Utils.Set.add(key)->ignore
-        },
-      )
-    })
-
-    let sourceConfig = switch ecosystemName {
-    | Ecosystem.Evm =>
-      let rpcs =
-        publicChainConfig["rpcs"]
-        ->Option.getOr([])
-        ->Array.map((rpcConfig): evmRpcConfig => {
-          // The environment overrides config.yaml for the range knobs.
-          let overridden = (fromEnv, fromYaml) =>
-            switch fromEnv {
-            | Some(_) => fromEnv
-            | None => fromYaml
-            }
-          {
-            url: rpcConfig["url"],
-            sourceFor: parseRpcSourceFor(rpcConfig["for"]),
-            syncConfig: {
-              initialBlockInterval: ?overridden(
-                env.rpcSync.initialBlockInterval,
-                rpcConfig["initialBlockInterval"],
-              ),
-              backoffMultiplicative: ?overridden(
-                env.rpcSync.backoffMultiplicative,
-                rpcConfig["backoffMultiplicative"],
-              ),
-              accelerationAdditive: ?overridden(
-                env.rpcSync.accelerationAdditive,
-                rpcConfig["accelerationAdditive"],
-              ),
-              intervalCeiling: ?overridden(
-                env.rpcSync.intervalCeiling,
-                rpcConfig["intervalCeiling"],
-              ),
-              backoffMillis: ?rpcConfig["backoffMillis"],
-              queryTimeoutMillis: ?rpcConfig["queryTimeoutMillis"],
-              fallbackStallTimeout: ?rpcConfig["fallbackStallTimeout"],
-              pollingInterval: ?rpcConfig["pollingInterval"],
-            },
-            ws: rpcConfig["ws"],
-            headers: rpcConfig["headers"],
-          }
-        })
-      EvmSourceConfig({
-        hypersync: publicChainConfig["hypersync"]->Option.map(url => hyperSync(url, ~env)),
-        rpcs,
-      })
-    | Ecosystem.Fuel =>
-      switch publicChainConfig["hypersync"] {
-      | Some(url) => FuelSourceConfig({hypersync: hyperSync(url, ~env)})
-      | None =>
-        JsError.throwWithMessage(`Chain ${chainName} is missing hypersync endpoint in config`)
-      }
-    | Ecosystem.Svm =>
-      switch publicChainConfig["hypersync"] {
-      | Some(url) => SvmSourceConfig({hypersync: hyperSync(url, ~env)})
-      | None =>
-        JsError.throwWithMessage(`Chain ${chainName} is missing hypersync endpoint in config`)
-      }
-    }
-
-    {
-      name: chainName,
-      id: chainId,
-      ecosystem: ecosystemName,
-      startBlock: publicChainConfig["startBlock"],
-      endBlock: ?publicChainConfig["endBlock"],
-      contracts,
-      sourceConfig,
+// The events a contract's chains index, as `HandlerRegister` resolves its
+// registrations against them.
+let buildContractEvents = (
+  contract: hostContract,
+  ~ecosystemName: Ecosystem.name,
+  ~chainId: ChainId.t,
+  ~addresses: array<string>,
+) =>
+  contract.events->Array.map((event): Internal.eventConfig => {
+    let contractName = contract.name
+    let eventName = event.name
+    switch ecosystemName {
+    | Fuel =>
+      (EventConfigBuilder.buildFuelEventConfig(
+        ~contractName,
+        ~eventName,
+        ~kind=event.kind->Option.getOrThrow,
+        ~sighash=event.sighash->Option.getOrThrow,
+        ~rawAbi=contract.abi->(Utils.magic: EvmTypes.Abi.t => JSON.t),
+      ) :> Internal.eventConfig)
+    | Svm =>
+      // Rust places a program on a chain by its one program_id.
+      let svm = event.svm->Option.getOrThrow
+      (EventConfigBuilder.buildSvmInstructionEventConfig(
+        ~contractName,
+        ~instructionName=eventName,
+        ~programId=addresses->Array.getUnsafe(0)->SvmTypes.Pubkey.fromStringUnsafe,
+        ~discriminator=svm.discriminator,
+        ~accounts=svm.accounts->Option.getOr([])->Array.map(svmAccountSlotFromItem),
+        ~args=svm.args->Option.getOr(JSON.Null),
+        ~definedTypes=contract.svmDefinedTypes->Option.getOr(JSON.Null),
+      ) :> Internal.eventConfig)
+    | Evm =>
+      (EventConfigBuilder.buildEvmEventConfig(
+        ~contractName,
+        ~eventName,
+        ~sighash=event.sighash,
+        ~params=event.params,
+        ~blockFields=event.blockFields,
+        ~transactionFields=event.transactionFields,
+      ) :> Internal.eventConfig)
     }
   })
 
-  let chainMap =
-    chains
-    ->Array.map(chain => {
-      (chain.id, chain)
-    })
-    ->ChainMap.fromArrayUnsafe
-
-  // Parse enums and entities from JSON config
-  let allEnums =
-    publicConfig["enums"]
-    ->Option.getOr(Dict.make())
-    ->parseEnumsFromJson
-
-  let enumConfigsByName =
-    allEnums->Array.map(enumConfig => (enumConfig.name, enumConfig))->Dict.fromArray
-
-  let globalStorage: storage = {
-    postgres: publicConfig["storage"]["postgres"],
-    clickhouse: publicConfig["storage"]["clickhouse"]->Option.getOr(false),
-    postgresColumnNameFormat: publicConfig["storage"]["postgresColumnNameFormat"]->Option.getOr(
-      Original,
-    ),
-    clickhouseColumnNameFormat: publicConfig["storage"]["clickhouseColumnNameFormat"]->Option.getOr(
-      Original,
-    ),
+// The config Rust decoded, as JavaScript reads it.
+let fromNative = (native: Core.projectConfig, ~env=IndexerEnv.read()) => {
+  let host = native->hostOf
+  let ecosystemName = host.ecosystem
+  let ecosystem = switch ecosystemName {
+  | Evm => Evm.make()
+  | Fuel => Fuel.make()
+  | Svm => Svm.make()
   }
 
-  let defaultCrossChain = publicConfig["defaultCrossChain"]->Option.getOr(true)
-
-  let userEntities =
-    publicConfig["entities"]
-    ->Option.getOr([])
-    ->parseEntitiesFromJson(~enumConfigsByName, ~globalStorage, ~defaultCrossChain)
-
-  // Keyed by the capitalized entity name to match the handler-context
-  // accessor (`context.Pool_snapshots`) the generated types expose, while
-  // entityConfig.name stays the original schema name used for the physical
-  // Postgres/ClickHouse tables.
-  let userEntitiesByName =
-    userEntities
-    ->Array.map(entityConfig => {
-      (entityConfig.name->Utils.String.capitalize, entityConfig)
-    })
-    ->Dict.fromArray
-
-  // Extract contract handlers from the public config
-  let contractHandlers = switch publicContractsConfig {
-  | Some(contractsDict) =>
-    contractsDict
-    ->Dict.toArray
-    ->Array.map(((contractName, contractConfig)) => {
+  let chains = host.chains->Array.map(hostChain => {
+    let chainId = hostChain.id
+    let contracts = hostChain.contracts->Array.map(chainContract => {
+      let contract =
+        host.contracts
+        ->Array.find(contract => contract.name === chainContract.name)
+        ->Option.getOrThrow
       {
-        name: contractName->Utils.String.capitalize,
-        handler: contractConfig["handler"],
+        name: contract.name,
+        abi: contract.abi,
+        addresses: chainContract.addresses->Array.map(Address.unsafeFromString),
+        events: contract->buildContractEvents(
+          ~ecosystemName,
+          ~chainId,
+          ~addresses=chainContract.addresses,
+        ),
+        startBlock: chainContract.startBlock,
       }
     })
-  | None => []
-  }
+    let {sources} = hostChain
+    {
+      name: hostChain.name,
+      id: chainId,
+      ecosystem: ecosystemName,
+      startBlock: hostChain.startBlock,
+      endBlock: ?hostChain.endBlock,
+      contracts,
+      sourceConfig: switch ecosystemName {
+      | Evm => EvmSourceConfig({hypersync: sources.hyperSync, rpcs: sources.rpcs})
+      | Fuel => FuelSourceConfig({hypersync: sources.hyperSync->Option.getOrThrow})
+      | Svm => SvmSourceConfig({hypersync: sources.hyperSync->Option.getOrThrow})
+      },
+    }
+  })
 
-  let config = {
-    name: publicConfig["name"],
-    description: publicConfig["description"],
-    handlers: publicConfig["handlers"]->Option.getOr("src/handlers"),
-    contractHandlers,
-    shouldRollbackOnReorg: publicConfig["rollbackOnReorg"]->Option.getOr(true),
-    shouldSaveFullHistory: publicConfig["saveFullHistory"]->Option.getOr(false),
-    defaultCrossChain,
+  let allEnums = host.enums->parseEnumsFromJson
+  let enumConfigsByName =
+    allEnums->Array.map(enumConfig => (enumConfig.name, enumConfig))->Dict.fromArray
+  let globalStorage: storage = {
+    postgres: host.storage.postgres,
+    clickhouse: host.storage.clickhouse,
+    postgresColumnNameFormat: host.storage.postgresColumnNameFormat,
+    clickhouseColumnNameFormat: host.storage.clickhouseColumnNameFormat,
+  }
+  let userEntities =
+    host.entities->parseEntitiesFromJson(
+      ~enumConfigsByName,
+      ~globalStorage,
+      ~defaultCrossChain=host.defaultCrossChain,
+    )
+
+  {
+    name: host.name,
+    description: host.description,
+    handlers: host.handlers,
+    contractHandlers: host.contracts->Array.map(({name, ?handler}) => {name, handler}),
+    shouldRollbackOnReorg: host.shouldRollbackOnReorg,
+    shouldSaveFullHistory: host.shouldSaveFullHistory,
+    defaultCrossChain: host.defaultCrossChain,
     storage: globalStorage,
-    chainIdMode: publicConfig["chainIdMode"]->Option.getOr(Int32),
-    chainMap,
-    contractMapping: contractMappingOf(~chainConfigs=chains),
+    chainIdMode: host.chainIdMode,
+    chainMap: chains->Array.map(chain => (chain.id, chain))->ChainMap.fromArrayUnsafe,
+    // Ids are what the migration that created the schema stored, so they come
+    // from every configured chain, not only the ones this process drives.
+    contractMapping: ContractMapping.make(~names=host.contractNames),
     defaultChain: chains->Array.get(0),
-    enableRawEvents: publicConfig["rawEvents"]->Option.getOr(false),
+    enableRawEvents: host.enableRawEvents,
     ecosystem,
-    maxAddrInPartition,
+    maxAddrInPartition: env.maxPartitionSize,
     clientFilterAddressThreshold: env.clientFilterAddressThreshold,
-    batchSize: publicConfig["fullBatchSize"]->Option.getOr(5000),
+    batchSize: host.batchSize,
     reorgThresholdReadyTolerance: 100,
-    lowercaseAddresses,
-    isDev: publicConfig["isDev"]->Option.getOr(false),
-    isolated: false,
-    userEntitiesByName,
+    lowercaseAddresses: host.lowercaseAddresses,
+    isDev: host.isDev,
+    isolated: host.isolated,
+    // Keyed by the capitalized entity name to match the handler-context
+    // accessor (`context.Pool_snapshots`) the generated types expose, while
+    // entityConfig.name stays the original schema name used for the physical
+    // Postgres/ClickHouse tables.
+    userEntitiesByName: userEntities
+    ->Array.map(entityConfig => (entityConfig.name->Utils.String.capitalize, entityConfig))
+    ->Dict.fromArray,
     userEntities,
     allEnums,
     checkpointSequence: CheckpointSequence.fromEntities(userEntities),
-    publicJson: publicConfigJson,
+    native,
     env,
   }
+}
 
-  switch publicConfig["isolatedChains"] {
-  | None => config
-  | Some(chainIds) => config->isolate(~chainIds)
+// Narrows a config to the chains one `envio start --chain` process drives.
+// Rust keeps the contract ids whole: they are what the migration that created
+// the schema stored.
+// Narrows the chains already built, so what a caller set on them stays.
+let isolate = (config: t, ~chainIds: array<ChainId.t>) => {
+  let native = config.native->Core.isolateConfig(chainIds)
+  let chains =
+    config.chainMap->ChainMap.values->Array.filter(chain => chainIds->Array.includes(chain.id))
+  {
+    ...config,
+    native,
+    chainMap: chains->Array.map(chain => (chain.id, chain))->ChainMap.fromArrayUnsafe,
+    defaultChain: chains->Array.get(0),
+    isolated: true,
   }
 }
+
+// A config parsed the way a user's project would, from `yaml` and what the
+// options give, never the filesystem or the process environment.
+let fromUserApi = (~schema=?, ~env=?, ~files=?, ~command=?, yaml) =>
+  Core.projectConfigFromUserApi(yaml, {?schema, ?env, ?files, ?command})->fromNative
 
 let normalizeEvmAddress = (config: t, address: Address.t) =>
   Core.getAddon().normalizeEvmAddress(
@@ -1214,51 +697,27 @@ let normalizeSimulateAddress = (config: t, address: Address.t): Address.t =>
   | Ecosystem.Fuel | Ecosystem.Svm => address
   }
 
-// A CLI command payload already contains the resolved JSON; priming lets
-// downstream callers skip the NAPI `getConfigJson` round-trip. Calling
-// `prime` again invalidates the memo.
-%%private(let primedJson: ref<option<JSON.t>> = ref(None))
+// Where this process loads its config from: the CLI command says, and a
+// worker or a test sets it before the first `load`. Setting it again
+// invalidates the memo.
+%%private(let source: ref<Core.loadConfigOptions> = ref(({}: Core.loadConfigOptions)))
 %%private(let cached: ref<option<t>> = ref(None))
 
-let prime = (json: JSON.t): unit => {
-  primedJson := Some(json)
+let setSource = (options: Core.loadConfigOptions): unit => {
+  source := options
   cached := None
 }
 
-// What the command decided rather than the project's files: which chains this
-// process drives, and whether the run is a dev run. A worker parses the same
-// files its supervisor did, so these are the only two it cannot arrive at on
-// its own.
-let withCommandFields = (json: JSON.t, ~chainIds, ~isDev) =>
-  switch json->JSON.Decode.object {
-  | Some(fields) => {
-      let narrowed = fields->Dict.copy
-      narrowed->Dict.set(
-        "isolatedChains",
-        chainIds->S.reverseConvertToJsonOrThrow(S.array(ChainId.schema)),
-      )
-      narrowed->Dict.set("isDev", JSON.Encode.bool(isDev))
-      JSON.Object(narrowed)
-    }
-  | None => JsError.throwWithMessage("Invalid indexer config: not an object")
-  }
+// Makes `load` return `config`: what a test indexer runs.
+let prime = (config: t): unit => cached := Some(config)
 
-let getPublicConfigJson = () =>
-  switch primedJson.contents {
-  | Some(json) => json
-  | None => Core.getConfigJson()->JSON.parseOrThrow
-  }
-
-// The returned value depends only on the JSON and the environment as it was at
-// the first load: it holds only event definitions, never
-// handler/contractRegister/where state (that's layered on separately as
-// `HandlerRegister.registrationsByChainId`). That is what lets this memoize
-// until the next `prime`.
+// Parsed once per process: what the command, or a worker's supervisor,
+// decided is part of what `setSource` gave.
 let load = () =>
   switch cached.contents {
   | Some(c) => c
   | None => {
-      let c = getPublicConfigJson()->fromPublic
+      let c = Core.loadProjectConfig(source.contents)->fromNative
       cached := Some(c)
       c
     }

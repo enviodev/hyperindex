@@ -43,23 +43,15 @@ chains:
         address: "0x2222222222222222222222222222222222222222"
 `
 
-let publicJson = (~schema, ~isolatedChains=?) => {
-  let json = Core.fromUserApi(~schema, configYaml).config->JSON.parseOrThrow
-  switch (json, isolatedChains) {
-  | (Object(obj), Some(chainIds)) => obj->Dict.set("isolatedChains", JSON.Encode.array(chainIds))
-  | _ => ()
-  }
-  json
-}
+let parse = (~schema, ~isolatedChains=?) =>
+  Config.fromUserApi(~schema, ~command={isolatedChains: ?isolatedChains}, configYaml)
 
 let chainIds = (config: Config.t) => config.chainMap->ChainMap.keys->Array.map(ChainId.toString)
 
 describe("Isolated config", () => {
   it("Narrows to the selected chains and keeps the contract mapping whole", t => {
-    let whole = Config.fromPublic(publicJson(~schema=perChainSchema))
-    let isolated = Config.fromPublic(
-      publicJson(~schema=perChainSchema, ~isolatedChains=[JSON.Encode.int(137)]),
-    )
+    let whole = parse(~schema=perChainSchema)
+    let isolated = parse(~schema=perChainSchema, ~isolatedChains=[137->ChainId.fromInt])
     t.expect((
       (whole.isolated, whole->chainIds),
       (
@@ -75,21 +67,16 @@ describe("Isolated config", () => {
   // Naming every chain is still an isolated run: it needs the database the
   // migration built rather than initializing one of its own.
   it("Is isolated even when the selection names every chain", t => {
-    let config = Config.fromPublic(
-      publicJson(
-        ~schema=perChainSchema,
-        ~isolatedChains=[JSON.Encode.int(1), JSON.Encode.int(137)],
-      ),
+    let config = parse(
+      ~schema=perChainSchema,
+      ~isolatedChains=[1->ChainId.fromInt, 137->ChainId.fromInt],
     )
     t.expect((config.isolated, config->chainIds)).toEqual((true, ["1", "137"]))
   })
 
   it("Rejects a chain the config doesn't declare", t => {
     t->toThrowErrorEqual(
-      () =>
-        Config.fromPublic(
-          publicJson(~schema=perChainSchema, ~isolatedChains=[JSON.Encode.int(42)]),
-        ),
+      () => parse(~schema=perChainSchema, ~isolatedChains=[42->ChainId.fromInt]),
       "No chain with id 42 found in config.yaml",
     )
   })
@@ -98,10 +85,7 @@ describe("Isolated config", () => {
   // invariant for a payload that skipped it.
   it("Rejects a schema that shares entities across chains", t => {
     t->toThrowErrorEqual(
-      () =>
-        Config.fromPublic(
-          publicJson(~schema=crossChainSchema, ~isolatedChains=[JSON.Encode.int(1)]),
-        ),
+      () => parse(~schema=crossChainSchema, ~isolatedChains=[1->ChainId.fromInt]),
       "Only a schema whose entities are all per-chain can be split across processes. Shared across chains: GlobalCounter.",
     )
   })
