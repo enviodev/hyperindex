@@ -1,13 +1,9 @@
 open Vitest
 
-// A rollback takes each chain's events counter down at once, but its rows reach
-// storage only beside the next batch. A second reorg detected before that write
-// gives the counter back, so the second rollback can take it again from the
-// state the first one never wrote. Once the batch carrying the first rollback
-// is running, the write is on its way: the second rollback's flush lands it,
-// and giving the counter back then counts the first rollback's events twice. A
-// chain the batch progresses has its counter overwritten by the batch anyway;
-// a chain it doesn't keeps the extra events.
+// Two reorgs close together, the second while a batch runs after the first
+// rollback: each chain's events counter in storage, live and after a restart,
+// is what its kept events add up to. Counted once per event, whichever chain
+// the batch progresses.
 let scenario = Scenario.make(
   ~supervised=false,
   ~configYaml=`

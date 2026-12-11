@@ -257,7 +257,7 @@ describe("Indexes on a database that already holds some", () => {
             built.contents->Array.map(index => index.name),
             [
               `Creating the 1 remaining schema indexes before the indexer reports ready. Writes are paused until they are committed. This can take a long time on a large database.`,
-              `Committed 1 schema indexes and the ready timestamp in Ns.`,
+              `Built 1 schema indexes in Ns.`,
               `All 1 schema indexes are already in place. Marking the indexer ready.`,
             ],
           )),

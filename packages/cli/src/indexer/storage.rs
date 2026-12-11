@@ -681,13 +681,23 @@ impl Indexer {
             .map_err(to_napi)
     }
 
-    /// Builds every index the schema promises for the chains, then stamps
-    /// them ready at `readyAt`, in unix milliseconds.
+    /// Builds every index the schema promises for the chains, verifying each.
     #[napi]
-    pub async fn finalize_backfill(&self, chain_ids: Vec<i64>, ready_at: f64) -> napi::Result<()> {
+    pub async fn build_schema_indexes(&self, chain_ids: Vec<i64>) -> napi::Result<()> {
         self.storage()?
             .inner
-            .finalize_backfill(&chain_ids, ready_at)
+            .build_schema_indexes(&chain_ids)
+            .await
+            .map_err(to_napi)
+    }
+
+    /// Stamps the chains ready at `readyAt`, in unix milliseconds, unless
+    /// already stamped. Only once `buildSchemaIndexes` has built their indexes.
+    #[napi]
+    pub async fn set_ready_at(&self, chain_ids: Vec<i64>, ready_at: f64) -> napi::Result<()> {
+        self.storage()?
+            .inner
+            .set_ready_at(&chain_ids, ready_at)
             .await
             .map_err(to_napi)
     }

@@ -461,14 +461,6 @@ impl Chain {
         }
     }
 
-    /// Restores the events-processed counter an uncommitted rollback took
-    /// from, before the next rollback takes from it again.
-    pub(crate) fn prepare_reorg(&self, events_processed_diff: Option<f64>) {
-        if let Some(diff) = events_processed_diff {
-            self.state().num_events_processed += diff;
-        }
-    }
-
     fn rollback_to(&self, target_block_number: i64) -> Result<Vec<RolledBackAddress>> {
         self.state().prebuilt = None;
         let rolled_back = self

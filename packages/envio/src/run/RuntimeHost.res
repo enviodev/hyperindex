@@ -86,23 +86,15 @@ let prepareRollback = async (state: HostState.t, ~reorgChainId, ~targetBlockNumb
   | Some(checkpointId) => checkpointId
   | None => 0n
   }
-  // The diff computed here replaces a pending one rather than merging with it,
-  // so its deletes have to cover everything that one would have deleted. The
-  // flush above leaves a diff pending only when no batch has come along to
-  // carry it.
   let floors = {
     let config = state->HostState.config
-    let next = RollbackFloors.make(
+    RollbackFloors.make(
       ~sequence=config.checkpointSequence,
       ~chainIds=config.chainMap->ChainMap.keys,
       ~reorgChainId,
       ~floorCheckpointId,
       ~forkBlockNumber=targetBlockNumber,
     )
-    switch state->HostState.pendingRollback {
-    | None => next
-    | Some({floors: pending}) => RollbackFloors.merge(pending, next)
-    }
   }
   let progressDiffs = (await storage.getRollbackProgressDiff(~floors))->Array.map((
     diff
@@ -124,6 +116,7 @@ let prepareRollback = async (state: HostState.t, ~reorgChainId, ~targetBlockNumb
 
 let commitRollback = async (
   state: HostState.t,
+  ~handlerRuntime,
   ~floors,
   ~progressedChains: array<Runtime.progressedChain>,
   ~rolledBackAddresses: array<Runtime.rolledBackAddressKey>,
@@ -152,12 +145,34 @@ let commitRollback = async (
     "Rollback entity changes",
     ~params={"deleted": diff["deletedEntities"], "upserted": diff["setEntities"]},
   )
-  state->HostState.recordRollbackForHandlers(
-    ~progressBeforeRollback,
-    ~progressedChains,
-    ~changedEntityIds=diff["changedEntityIds"],
+  let chains = Dict.make()
+  progressBeforeRollback->Array.forEach(({chainId, blockNumber}: Runtime.chainBlock) =>
+    chains->ChainId.Dict.set(
+      chainId,
+      (
+        {
+          chainId,
+          progressBlockBefore: blockNumber,
+          progressBlockAfter: (
+            progressedChains->Array.find(chain => chain.chainId === chainId)->Option.getOrThrow
+          ).progressBlockNumber,
+        }: HostState.rolledBackChain
+      ),
+    )
   )
-  Runtime.RollbackCommitted()
+  switch await EventProcessing.processRollback(
+    {chains, changedEntityIds: diff["changedEntityIds"]},
+    ~runtime=handlerRuntime,
+  ) {
+  | Error(errHandler) =>
+    state->HostState.errorExit(errHandler)
+    None
+  | Ok() =>
+    // Written before the runtime resumes: nothing of a rollback is left pending
+    // when the next reorg comes.
+    await state->Writing.flush
+    state->HostState.hasFailedWrite ? None : Some(Runtime.RollbackCommitted())
+  }
 }
 
 let stageChainMeta = (state: HostState.t, chains: array<Runtime.chainMeta>) => {
@@ -231,6 +246,7 @@ let start = (state: HostState.t) => {
       answerWith(request, async () => {
         let answer = await commitRollback(
           state,
+          ~handlerRuntime,
           ~floors=rollbackFloors.contents->Option.getOrThrow,
           ~progressedChains,
           ~rolledBackAddresses,
@@ -238,13 +254,21 @@ let start = (state: HostState.t) => {
           ~progressBeforeRollback,
         )
         rollbackFloors := None
-        Some(answer)
+        answer
       })
-    | FinalizeBackfill({request, chainIds}) =>
-      answerWith(request, () => FinalizeBackfill.run(state, ~chainIds))
+    | Flush({request}) =>
+      answerWith(request, async () => {
+        await state->Writing.flush
+        // A failed write stopped the indexer, which takes no answer.
+        state->HostState.hasFailedWrite ? None : Some(Runtime.Done())
+      })
+    | BuildSchemaIndexes({request, chainIds}) =>
+      answerWith(request, () => FinalizeBackfill.buildSchemaIndexes(state, ~chainIds))
+    | SetReadyAt({request, chainIds}) =>
+      answerWith(request, () => FinalizeBackfill.setReadyAt(state, ~chainIds))
     | Exit({request}) =>
       answerWith(request, async () => {
-        await ExitOnCaughtUp.run(state)
+        ExitOnCaughtUp.run(state)
         Some(Runtime.Done())
       })
     | StageChainMeta({chains}) => state->stageChainMeta(chains)

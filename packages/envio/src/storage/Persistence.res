@@ -79,15 +79,17 @@ type storage = {
   ) => promise<unit>,
   // Creates every index the schema promises for the given chains, without
   // touching `ready_at`. For a resumed indexer that is already ready and so
-  // never runs `finalizeBackfill`: an index dropped or invalidated while it was
+  // never runs `buildSchemaIndexes`: an index dropped or invalidated while it was
   // down would otherwise never be rebuilt. Best-effort, and safe to run with
   // indexing live.
   ensureSchemaIndexes: (~chainIds: array<ChainId.t>) => promise<unit>,
-  // Creates every index the schema promises for the given chains, then stamps
-  // `ready_at` on them. Called once those chains finish backfill. The indexes
-  // are committed one at a time so a failure part way through doesn't undo the
-  // ones already built; `ready_at` is only written once they all verify.
-  finalizeBackfill: (~chainIds: array<ChainId.t>, ~readyAt: Date.t) => promise<unit>,
+  // Creates every index the schema promises for the given chains and verifies
+  // each, once those chains finish backfill. The indexes are committed one at a
+  // time so a failure part way through doesn't undo the ones already built.
+  buildSchemaIndexes: (~chainIds: array<ChainId.t>) => promise<unit>,
+  // Stamps `ready_at` on the given chains that have none yet, in one
+  // transaction. Only once `buildSchemaIndexes` has built their indexes.
+  setReadyAt: (~chainIds: array<ChainId.t>, ~readyAt: Date.t) => promise<unit>,
   // This is to download cache from the database to .envio/cache
   dumpEffectCache: unit => promise<unit>,
   reset: unit => promise<unit>,

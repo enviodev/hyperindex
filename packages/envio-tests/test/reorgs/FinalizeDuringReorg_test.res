@@ -1,9 +1,12 @@
 open Vitest
 
-// The FinalizingIndexes phase flushes before it commits `ready_at`. A reorg
-// detected during that flush parks a rollback for when processing idles, so
-// committing `ready_at` then would make the indexer ready, and switch it to
-// realtime, ahead of a rollback that rewinds what it was ready for.
+// The FinalizingIndexes phase flushes the writes, builds the schema indexes and
+// then commits `ready_at`, each a step a reorg can land in. Wherever it lands,
+// the indexer ends where a run without it would: ready, with the new chain
+// indexed. Before the stamp the reorg's rollback goes first, since being ready
+// then would switch to realtime ahead of a rollback that rewinds what the
+// indexer was ready for. Once the stamp is on its way the reorg is one in
+// realtime.
 let scenario = Scenario.make(
   ~configYaml=`
 name: finalize-during-reorg
@@ -47,151 +50,167 @@ let setCounter = (~block, ~count): MockSource.itemMock => {
   params: dict{"value": count->toUnknown},
 }
 
-let makeGate = () => {
-  let release = ref(() => ())
-  let gate = Promise.make((resolve, _) => release := resolve)
-  (gate, () => release.contents())
-}
+// The storage call a case holds while the reorg lands.
+type step = Flush | BuildSchemaIndexes | SetReadyAt
 
-// Installed by `mapStorage`, an argument to the test rather than part of its
-// body, so the handles live out here where both reach them.
-let isWriteGateArmed = ref(false)
-let heldWrites = ref(0)
-let (writeGate, releaseWrites) = makeGate()
+let stepName = step =>
+  switch step {
+  | Flush => "the flush"
+  | BuildSchemaIndexes => "the index build"
+  | SetReadyAt => "the ready_at commit"
+  }
+
+let rollbackLog = "Started rollback on reorg"
+let readyLog = "Ready. Fully indexed for queries."
 
 describe("Finalizing the backfill", () => {
-  scenario->Scenario.it(
-    "waits for a rollback whose reorg was detected during its flush",
-    ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
-    ~reorgThresholdReadyTolerance=0,
-    ~mapStorage=storage => {
-      ...storage,
-      writeBatch: async (
-        ~batch,
-        ~rollback,
-        ~checkpoints,
-        ~config,
-        ~updatedEffectsCache,
-        ~updatedEntities,
-        ~registeredAddresses,
-        ~chainMetaData,
-        ~onWrite,
-      ) => {
-        if isWriteGateArmed.contents {
-          heldWrites := heldWrites.contents + 1
-          await writeGate
-        }
-        await storage.writeBatch(
+  [
+    (Flush, [rollbackLog], [rollbackLog, readyLog]),
+    (BuildSchemaIndexes, [rollbackLog], [rollbackLog, readyLog]),
+    (SetReadyAt, [readyLog, rollbackLog], [readyLog, rollbackLog]),
+  ]->Array.forEach(((step, logsBeforeRefetch, logs)) => {
+    // Installed by `mapStorage`, an argument to the test rather than part of
+    // its body, so the handles live out here where both reach them.
+    let isGateArmed = ref(false)
+    let heldCalls = ref(0)
+    let releaseGate = ref(() => ())
+    let gate = Promise.make((resolve, _) => releaseGate := resolve)
+    let hold = async (heldStep, call) => {
+      if isGateArmed.contents && heldStep == step {
+        heldCalls := heldCalls.contents + 1
+        await gate
+      }
+      await call()
+    }
+
+    scenario->Scenario.it(
+      `ends ready on the new chain when a reorg lands during ${step->stepName}`,
+      ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
+      ~reorgThresholdReadyTolerance=0,
+      ~mapStorage=storage => {
+        ...storage,
+        writeBatch: (
           ~batch,
           ~rollback,
           ~checkpoints,
           ~config,
+          ~updatedEffectsCache,
           ~updatedEntities,
           ~registeredAddresses,
-          ~updatedEffectsCache,
           ~chainMetaData,
           ~onWrite,
-        )
+        ) =>
+          hold(
+            Flush,
+            () =>
+              storage.writeBatch(
+                ~batch,
+                ~rollback,
+                ~checkpoints,
+                ~config,
+                ~updatedEntities,
+                ~registeredAddresses,
+                ~updatedEffectsCache,
+                ~chainMetaData,
+                ~onWrite,
+              ),
+          ),
+        buildSchemaIndexes: (~chainIds) =>
+          hold(BuildSchemaIndexes, () => storage.buildSchemaIndexes(~chainIds)),
+        setReadyAt: (~chainIds, ~readyAt) =>
+          hold(SetReadyAt, () => storage.setReadyAt(~chainIds, ~readyAt)),
       },
-    },
-    async (~t, ~indexer, ~source) => {
-      let mock = source(1)
-      await Scenario.enterReorgThreshold(~indexer, ~source=mock)
+      async (~t, ~indexer, ~source) => {
+        let mock = source(1)
+        await Scenario.enterReorgThreshold(~indexer, ~source=mock)
 
-      // The batch to the head catches the chain up, and its write holds the
-      // FinalizingIndexes flush.
-      isWriteGateArmed := true
-      await mock.expectItemsQueries([
-        {
-          fromBlock: 101,
-          reply: Respond({
-            items: [setCounter(~block=200, ~count=1n), setCounter(~block=280, ~count=2n)],
-            latestFetchedBlockNumber: 300,
-          }),
-        },
-      ])
-      await Scenario.waitUntil(() =>
-        heldWrites.contents > 0 &&
-          indexer.allLogsAsJson()->Array.some(
+        // The batch to the head catches the chain up, and finalizing stops at
+        // the held step.
+        isGateArmed := true
+        await mock.expectItemsQueries([
+          {
+            fromBlock: 101,
+            reply: Respond({
+              items: [setCounter(~block=200, ~count=1n), setCounter(~block=280, ~count=2n)],
+              latestFetchedBlockNumber: 300,
+            }),
+          },
+        ])
+        await Scenario.waitUntil(
+          () =>
+            heldCalls.contents > 0 &&
+              indexer.allLogsAsJson()->Array.some(
+                line =>
+                  switch line->Dict.get("msg") {
+                  | Some(String(msg)) => msg->String.startsWith("Building database indexes.")
+                  | _ => false
+                  },
+              ),
+          ~message=step->stepName,
+        )
+
+        // The next head's range reports a different hash for block 300: a
+        // reorg while the step is held.
+        mock.resolveGetHeightOrThrow(301)
+        await mock.expectItemsQueries([
+          {
+            fromBlock: 301,
+            reply: Respond({
+              items: [],
+              latestFetchedBlockNumber: 301,
+              prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
+            }),
+          },
+        ])
+        await Scenario.waitUntil(
+          () => mock.getBlockHashesCalls->Utils.Array.notEmpty,
+          ~message="the reorg depth lookup",
+        )
+        isGateArmed := false
+        releaseGate.contents()
+
+        // Blocks above 250 are orphaned, so the rollback goes back to block
+        // 200, the last one the chain scanned below them: the block-280 write
+        // rolls back.
+        let _ = mock->Scenario.answerBlockHashLookups(~validUpTo=250)
+        await indexer.getRollbackReadyPromise()
+        await mock.expectItemsQueries([{fromBlock: 201, reply: LeavePending}])
+        await indexer.waitUntilIdle()
+        let readLogs = () =>
+          indexer.allLogsAsJson()->Array.filterMap(
             line =>
               switch line->Dict.get("msg") {
-              | Some(String(msg)) => msg->String.startsWith("Building database indexes.")
-              | _ => false
+              | Some(String(msg)) if msg == rollbackLog || msg == readyLog => Some(msg)
+              | _ => None
               },
           )
-      , ~message="the FinalizingIndexes flush")
+        let logsBeforeRefetchRead = readLogs()
 
-      // The next head's range reports a different hash for block 300: a reorg
-      // while the flush is held.
-      mock.resolveGetHeightOrThrow(301)
-      await mock.expectItemsQueries([
-        {
-          fromBlock: 301,
-          reply: Respond({
-            items: [],
-            latestFetchedBlockNumber: 301,
-            prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
-          }),
-        },
-      ])
-      await Scenario.waitUntil(
-        () => mock.getBlockHashesCalls->Utils.Array.notEmpty,
-        ~message="the reorg depth lookup",
-      )
-      isWriteGateArmed := false
-      releaseWrites()
-
-      // Blocks above 250 are orphaned, so the rollback goes back to block 200,
-      // the last one the chain scanned below them: the block-280 write rolls
-      // back.
-      mock.resolveGetBlockHashes(
-        mock.getBlockHashesCalls
-        ->Array.flat
-        ->Array.map((blockNumber): BufferPage.observedBlock => {
-          blockNumber,
-          blockHash: blockNumber <= 250
-            ? `0x${blockNumber->Int.toString}`
-            : `0x${blockNumber->Int.toString}a`,
-          blockTimestamp: blockNumber,
-        }),
-      )
-      await indexer.getRollbackReadyPromise()
-      // Nothing is ready while the rolled back blocks are still to be indexed.
-      await mock.expectItemsQueries([{fromBlock: 201, reply: LeavePending}])
-      await indexer.waitUntilIdle()
-      let logs = () =>
-        indexer.allLogsAsJson()->Array.filterMap(line =>
-          switch line->Dict.get("msg") {
-          | Some(String(
-              ("Started rollback on reorg" | "Ready. Fully indexed for queries.") as msg,
-            )) =>
-            Some(msg)
-          | _ => None
-          }
+        // The new chain holds a block-290 write instead.
+        mock.pendingItemsQueries->Array.forEach(
+          query =>
+            (query->MockSource.control).respond({
+              items: [setCounter(~block=290, ~count=3n)],
+              latestFetchedBlockNumber: 301,
+            }),
         )
-      let logsBeforeRefetch = logs()
+        await indexer.waitUntilIdle()
 
-      // The new chain holds a block-290 write instead.
-      mock.pendingItemsQueries->Array.forEach(query =>
-        (query->MockSource.control).respond({
-          items: [setCounter(~block=290, ~count=3n)],
-          latestFetchedBlockNumber: 301,
+        let counters: array<counter> = await indexer.query("Counter")
+        t.expect({
+          "logsBeforeRefetch": logsBeforeRefetchRead,
+          "logs": readLogs(),
+          "isReady": (await indexer.queryChains())->Array.map(
+            chain => chain.readyAt->Option.isSome,
+          ),
+          "counters": counters,
+        }).toEqual({
+          "logsBeforeRefetch": logsBeforeRefetch,
+          "logs": logs,
+          "isReady": [true],
+          "counters": [{id: "total", count: 3n}],
         })
-      )
-      await indexer.waitUntilIdle()
-
-      let counters: array<counter> = await indexer.query("Counter")
-      t.expect({
-        "logsBeforeRefetch": logsBeforeRefetch,
-        "logs": logs(),
-        "isReady": (await indexer.queryChains())->Array.map(chain => chain.readyAt->Option.isSome),
-        "counters": counters,
-      }).toEqual({
-        "logsBeforeRefetch": ["Started rollback on reorg"],
-        "logs": ["Started rollback on reorg", "Ready. Fully indexed for queries."],
-        "isReady": [true],
-        "counters": [{id: "total", count: 3n}],
-      })
-    },
-  )
+      },
+    )
+  })
 })

@@ -600,7 +600,8 @@ let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
   // The in-memory storage has no indexes to build, and it's always ready.
   ensureQueryIndexes: async (~entityConfig as _, ~scope as _, ~filters as _) => (),
   ensureSchemaIndexes: async (~chainIds as _) => (),
-  finalizeBackfill: async (~chainIds as _, ~readyAt as _) => (),
+  buildSchemaIndexes: async (~chainIds as _) => (),
+  setReadyAt: async (~chainIds as _, ~readyAt as _) => (),
   writeBatch: async (
     ~batch,
     ~rollback as _,

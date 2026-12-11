@@ -616,6 +616,29 @@ let captureRefusal = () => {
 // database between lookups, so slow storage outlasts any fixed count, and a
 // refetch asked for after the count ran out left the rollback's diff, which
 // only lands beside the next batch, unwritten.
+// Answers the block-hash lookups the source was asked for so far, with the
+// chain orphaned past `validUpTo`. Whether there were any.
+let answerBlockHashLookups = (source: MockSource.t, ~validUpTo) => {
+  let requested = source.getBlockHashesCalls->Array.copy
+  if requested->Utils.Array.notEmpty {
+    source.resolveGetBlockHashes(
+      requested
+      ->Array.flat
+      ->Array.map((blockNumber): BufferPage.observedBlock => {
+        blockNumber,
+        // Past `validUpTo` the chain is orphaned, so the hash the source
+        // reports differs from the one the store recorded.
+        blockHash: blockNumber <= validUpTo
+          ? `0x${blockNumber->Int.toString}`
+          : `0x${blockNumber->Int.toString}a`,
+        blockTimestamp: blockNumber,
+      }),
+    )
+    source.getBlockHashesCalls->Utils.Array.clearInPlace
+  }
+  requested->Utils.Array.notEmpty
+}
+
 let driveRollback = async (
   ~indexer: IndexerRunner.t,
   ~source: MockSource.t,
@@ -630,25 +653,8 @@ let driveRollback = async (
   let waves = ref(0)
   while !isDone.contents && waves.contents < 1000 {
     waves := waves.contents + 1
-    let answeredLookups = source.getBlockHashesCalls->Utils.Array.notEmpty
+    let answeredLookups = source->answerBlockHashLookups(~validUpTo)
     let answeredQueries = source.pendingItemsQueries->Array.some(isDue)
-    if answeredLookups {
-      let requested = source.getBlockHashesCalls->Array.copy
-      source.resolveGetBlockHashes(
-        requested
-        ->Array.flat
-        ->Array.map((blockNumber): BufferPage.observedBlock => {
-          blockNumber,
-          // Past `validUpTo` the chain is orphaned, so the hash the source
-          // reports differs from the one the store recorded.
-          blockHash: blockNumber <= validUpTo
-            ? `0x${blockNumber->Int.toString}`
-            : `0x${blockNumber->Int.toString}a`,
-          blockTimestamp: blockNumber,
-        }),
-      )
-      source.getBlockHashesCalls->Utils.Array.clearInPlace
-    }
     // Replied to one by one, so a query past `head` stays pending for the
     // caller rather than failing a match that doesn't list it.
     source.pendingItemsQueries

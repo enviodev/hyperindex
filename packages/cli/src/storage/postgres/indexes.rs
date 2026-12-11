@@ -96,8 +96,8 @@ pub(crate) enum IndexEvent {
         error: String,
         code: Option<String>,
     },
-    /// A finalization's builds and the ready timestamp are committed.
-    Committed { count: u32, seconds: f64 },
+    /// A finalization built the schema indexes it found missing.
+    SchemaBuilt { count: u32, seconds: f64 },
 }
 
 pub(crate) type Report = Arc<dyn Fn(IndexEvent) + Send + Sync>;
@@ -254,10 +254,10 @@ impl IndexEvent {
                 ),
                 failure(error, code.as_deref()),
             ),
-            IndexEvent::Committed { count, seconds } => (
+            IndexEvent::SchemaBuilt { count, seconds } => (
                 Level::INFO,
                 format!(
-                    "Committed {count} schema indexes and the ready timestamp in {}s.",
+                    "Built {count} schema indexes in {}s.",
                     seconds_text(*seconds)
                 ),
                 json!({}),
@@ -1128,7 +1128,7 @@ mod tests {
                 IndexEvent::Built { .. } => "built",
                 IndexEvent::Failed { .. } => "failed",
                 IndexEvent::ResyncFailed { .. } => "resync failed",
-                IndexEvent::Committed { .. } => "committed",
+                IndexEvent::SchemaBuilt { .. } => "schema built",
             })
             .collect()
     }
@@ -1723,7 +1723,7 @@ mod tests {
                 error: "gone".to_string(),
                 code: None,
             },
-            IndexEvent::Committed {
+            IndexEvent::SchemaBuilt {
                 count: 3,
                 seconds: 0.5,
             },
@@ -1745,7 +1745,7 @@ mod tests {
                 serde_json::json!({"level": "warn", "msg": "Failed to create an index on \"Token\"(\"owner\", \"id\") for a getWhere query. The query runs without it.", "run": "a", "storage": "postgres", "err": "boom", "code": "42703"}),
                 serde_json::json!({"level": "warn", "msg": "Failed to restore the schema index \"Token_owner\". Queries relying on it run unindexed until the next restart.", "run": "a", "storage": "postgres", "err": "boom"}),
                 serde_json::json!({"level": "trace", "msg": "Could not re-read the index \"A_b\" after a failed build. The next attempt reads it again.", "run": "a", "storage": "postgres", "err": "gone"}),
-                serde_json::json!({"level": "info", "msg": "Committed 3 schema indexes and the ready timestamp in 0.5s.", "run": "a", "storage": "postgres"}),
+                serde_json::json!({"level": "info", "msg": "Built 3 schema indexes in 0.5s.", "run": "a", "storage": "postgres"}),
             ]
         );
     }

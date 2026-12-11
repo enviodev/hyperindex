@@ -35,10 +35,10 @@ let makeHeldStorage = () => {
   let released = Promise.make((resolve, _) => releaseFinalize := Some(resolve))
   let mapStorage = (storage: Persistence.storage) => {
     ...storage,
-    finalizeBackfill: async (~chainIds, ~readyAt) => {
+    buildSchemaIndexes: async (~chainIds) => {
       finalizeStarted.contents->Option.forEach(resolve => resolve())
       await released
-      await storage.finalizeBackfill(~chainIds, ~readyAt)
+      await storage.buildSchemaIndexes(~chainIds)
     },
     setChainMeta: chainsData => {
       if isStopped.contents {

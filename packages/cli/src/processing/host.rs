@@ -118,8 +118,9 @@ pub enum HostRequest {
         reorg_chain_id: i64,
         target_block_number: i64,
     },
-    /// Reset the in-memory store and arm the rollback diff with where the
-    /// rollback left the chains. Answered `RollbackCommitted`.
+    /// Reset the in-memory store to where the rollback left the chains, run
+    /// `indexer.onRollback`, and write the rollback. Answered
+    /// `RollbackCommitted` once it is written.
     RollbackCommit {
         request: u32,
         progressed_chains: Vec<ProgressedChain>,
@@ -130,11 +131,15 @@ pub enum HostRequest {
         /// before: what `indexer.onRollback` reports as `progressBlockBefore`.
         progress_before_rollback: Vec<ChainBlock>,
     },
-    /// Flush, then build the indexes the schema promises these chains and
-    /// commit their `ready_at`, unless a reorg landed meanwhile. Answered
-    /// `Finalized`.
-    FinalizeBackfill { request: u32, chain_ids: Vec<i64> },
-    /// Flush and exit, unless a reorg landed meanwhile. Answered `Done`.
+    /// Wait until every write queued so far is committed. Answered `Done`.
+    Flush { request: u32 },
+    /// Build and verify every index the schema promises these chains.
+    /// Answered `Done`.
+    BuildSchemaIndexes { request: u32, chain_ids: Vec<i64> },
+    /// Commit these chains' `ready_at`. Answered `ReadyAt`.
+    SetReadyAt { request: u32, chain_ids: Vec<i64> },
+    /// Exit with success: every chain is processed to its end block and
+    /// written. Answered `Done`.
     Exit { request: u32 },
     /// Stage each chain's metadata for the next write.
     StageChainMeta { chains: Vec<ChainMeta> },
@@ -167,11 +172,9 @@ pub enum HostAnswer {
         fork_blocks: Vec<ChainBlock>,
     },
     RollbackCommitted,
-    Finalized {
-        /// Milliseconds since the epoch of the committed `ready_at`. None when
-        /// a reorg landed during the flush: the rollback goes first, and the
-        /// indexer finalizes again once it has caught up after it.
-        ready_at: Option<f64>,
+    ReadyAt {
+        /// Milliseconds since the epoch of the committed `ready_at`.
+        ready_at: f64,
     },
 }
 

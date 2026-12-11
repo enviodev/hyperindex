@@ -102,12 +102,12 @@ let makeFlakyFinalize = (~failCount) => {
   let calls = ref(0)
   let mapStorage = (storage: Persistence.storage) => {
     ...storage,
-    finalizeBackfill: (~chainIds, ~readyAt) => {
+    buildSchemaIndexes: (~chainIds) => {
       calls := calls.contents + 1
       if calls.contents <= failCount {
         Promise.reject(Utils.Error.make("simulated crash before commit"))
       } else {
-        storage.finalizeBackfill(~chainIds, ~readyAt)
+        storage.buildSchemaIndexes(~chainIds)
       }
     },
   }
@@ -597,12 +597,12 @@ describe("Resuming a backfill that never finalized", () => {
   let finalizeCalls = ref(0)
   let mapStorage = (storage: Persistence.storage) => {
     ...storage,
-    finalizeBackfill: (~chainIds, ~readyAt) => {
+    buildSchemaIndexes: (~chainIds) => {
       finalizeCalls := finalizeCalls.contents + 1
       if finalizeCalls.contents == 1 {
         Promise.reject(Utils.Error.make("simulated crash before commit"))
       } else {
-        gate.wait()->Promise.then(() => storage.finalizeBackfill(~chainIds, ~readyAt))
+        gate.wait()->Promise.then(() => storage.buildSchemaIndexes(~chainIds))
       }
     },
   }

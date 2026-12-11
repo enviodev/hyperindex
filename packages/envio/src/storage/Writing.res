@@ -120,6 +120,27 @@ let hasBatchLanded = async (state: HostState.t, ~moved) => {
   }
 }
 
+// A rollback written on its own, with no batch to carry it. A rollback only
+// reaches what kept history, so every chain keeps it.
+let rollbackOnlyBatch = (state: HostState.t): Batch.t => {
+  totalBatchSize: 0,
+  items: [],
+  progressedChainsById: Dict.make(),
+  history: state
+  ->HostState.config
+  ->HistoryPolicy.decide(
+    ~shouldSaveHistory=state
+    ->HostState.chainIds
+    ->Array.map(chainId => (chainId->ChainId.toString, true))
+    ->Dict.fromArray,
+  ),
+  checkpointChainIds: [],
+  checkpointBlockNumbers: [],
+  checkpointBlockHashes: [],
+  checkpointEventsProcessed: [],
+  registeredAddresses: [],
+}
+
 let runOneWrite = async (state: HostState.t) => {
   let storage = state->HostState.storage
   let config = state->HostState.config
@@ -127,8 +148,8 @@ let runOneWrite = async (state: HostState.t) => {
   // Snapshot before the await: the batch write reads this later, in-transaction.
   let chainMetaData = state->HostState.takeChainMetaSnapshot
 
-  switch state->HostState.processedBatches {
-  | [] =>
+  switch (state->HostState.processedBatches, state->HostState.hasPendingRollback) {
+  | ([], false) =>
     // Metadata only: a cheap upsert, still serialized by the single write loop.
     switch chainMetaData {
     | Some(chainsData) =>
@@ -137,8 +158,11 @@ let runOneWrite = async (state: HostState.t) => {
       )
     | None => ()
     }
-  | _ =>
-    let batch = state->HostState.drainBatchRun
+  | (batches, _) =>
+    let batch = switch batches {
+    | [] => state->rollbackOnlyBatch
+    | _ => state->HostState.drainBatchRun
+    }
 
     let rollback = state->HostState.takeRollback
 
@@ -259,7 +283,9 @@ let runOneWrite = async (state: HostState.t) => {
 }
 
 let hasPendingWrite = (state: HostState.t) =>
-  state->HostState.processedBatches->Utils.Array.notEmpty || state->HostState.chainMetaDirty
+  state->HostState.processedBatches->Utils.Array.notEmpty ||
+  state->HostState.hasPendingRollback ||
+  state->HostState.chainMetaDirty
 
 let runWriteLoop = async (state: HostState.t) => {
   while state->hasPendingWrite && !(state->HostState.hasFailedWrite) {
@@ -337,8 +363,7 @@ let rec awaitCapacityLoop = async (state: HostState.t) => {
     }
 
     // Still over: what's left is uncommitted. Only wait if a queued batch can
-    // free it; otherwise (e.g. a large rollback diff with no batch) waiting
-    // would deadlock, so let processing proceed.
+    // free it; otherwise waiting would deadlock, so let processing proceed.
     if state->isAtChangesLimit && state->HostState.processedBatches->Utils.Array.notEmpty {
       state->schedule
       await state->waitForCommit

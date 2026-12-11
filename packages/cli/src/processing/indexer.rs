@@ -4,7 +4,6 @@
 //! task on the JavaScript thread, one at a time, between JavaScript's own
 //! steps (see `js_thread`).
 
-use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Instant;
@@ -21,8 +20,9 @@ use super::host::{
 use crate::address_store::AddressRegistration;
 use crate::clock::{Clock, Task};
 use crate::fetching::fetcher::{FetchEvent, Fetcher};
+use crate::fetching::run::{Phase, Reorg};
 use crate::indexer::storage::RegisteredAddresses;
-use crate::js_number::{chain_id_from_js, u64_to_js};
+use crate::js_number::u64_to_js;
 use crate::js_thread::JsThread;
 use crate::logger::{BoundLogger, Level};
 use crate::storage::types::Addresses;
@@ -73,28 +73,6 @@ pub(crate) struct RunConfig {
     pub(crate) exit_after_first_event_block: bool,
 }
 
-enum RollbackState {
-    None,
-    ReorgDetected {
-        chain_id: u64,
-        block_number: i64,
-    },
-    FindingReorgDepth,
-    FoundReorgDepth {
-        chain_id: u64,
-        target_block_number: i64,
-    },
-    /// Taken by the one pass that runs the rollback, so another pass the
-    /// same reorg scheduled finds it taken.
-    Executing,
-    /// The diff is armed for the next write, until the batch that carries it
-    /// is handed over. What the rollback took from each chain's events
-    /// counter, which a rollback redone before then gives back first.
-    Ready {
-        events_processed_diff: HashMap<u64, f64>,
-    },
-}
-
 /// Time processing sat idle waiting on fetching, for its metric. Settled
 /// whenever the reason for the idle changes, so it never spans time another
 /// counter owns (a rollback) or runs on past a stop.
@@ -126,23 +104,15 @@ impl FetchStall {
     }
 }
 
-/// Processing's own state. What the whole run shares (realtime, stopped, the
-/// reorg pause) is the fetcher's.
+/// Processing's own state. What the whole run shares (its phase, the reorg,
+/// stopped) is the fetcher's `run`.
 struct Run {
-    /// Every chain has caught up with nothing left to process, before the
-    /// deferred indexes and `ready_at` are committed: the gap to realtime is
-    /// the FinalizingIndexes phase.
-    is_caught_up: bool,
     /// Set on a process driving part of a split run, until its supervisor
     /// says every chain of the run has arrived.
     hold_realtime: bool,
     is_processing: bool,
     /// Asked for while a batch ran, which was built before whatever asked.
     is_processing_requested: bool,
-    /// Bumped on a reorg. A batch or a contractRegister run started on an
-    /// older one drops its result: the rollback changed what it read.
-    epoch: u64,
-    rollback: RollbackState,
     processed_batches_count: u64,
     reported_arrival_at_head: bool,
     stalled_on_fetch: FetchStall,
@@ -216,6 +186,11 @@ impl Indexer {
                 chain.fetch.source_manager.start_in_realtime();
             }
         }
+        let phase = if is_realtime {
+            Phase::Realtime
+        } else {
+            Phase::Backfill
+        };
         let indexer = Arc::new_cyclic(|me: &Weak<Indexer>| {
             let (spawning, spawn_clock, spawner) = (js_thread.clone(), clock.clone(), me.clone());
             let (delivering, busy_clock, notified) = (js_thread.clone(), clock.clone(), me.clone());
@@ -223,7 +198,7 @@ impl Indexer {
                 chains.iter().map(|chain| chain.fetch.clone()).collect(),
                 target_buffer_size,
                 config.exit_after_first_event_block,
-                is_realtime,
+                phase,
                 Box::new(move |task| {
                     spawning.spawn(spawn_clock.clone(), failing_on_panic(spawner.clone(), task));
                 }),
@@ -249,12 +224,9 @@ impl Indexer {
                 host,
                 config,
                 run: Mutex::new(Run {
-                    is_caught_up: is_realtime,
                     hold_realtime,
                     is_processing: false,
                     is_processing_requested: false,
-                    epoch: 0,
-                    rollback: RollbackState::None,
                     processed_batches_count: 0,
                     reported_arrival_at_head: false,
                     stalled_on_fetch: FetchStall::default(),
@@ -312,8 +284,20 @@ impl Indexer {
         }
     }
 
-    fn is_stale(&self, epoch: u64) -> bool {
-        self.fetcher.is_stopped() || self.run().epoch != epoch
+    /// For work that reads state a rollback changes: read before it starts,
+    /// and checked with `is_stale` once it is done.
+    fn reorg_epoch(&self) -> u64 {
+        self.fetcher.run().reorg_epoch()
+    }
+
+    /// A stop, or a reorg detected since `reorg_epoch` was read: the work's
+    /// result is dropped.
+    fn is_stale(&self, reorg_epoch: u64) -> bool {
+        self.fetcher.run().is_stale(reorg_epoch)
+    }
+
+    fn phase(&self) -> Phase {
+        self.fetcher.run().phase
     }
 
     /// Chains enter the threshold together: the run-wide reading.
@@ -330,7 +314,7 @@ impl Indexer {
     /// reorg threshold, which is as far as one fetches while the
     /// pre-threshold lag holds it.
     pub(crate) fn has_arrived_at_head(&self) -> bool {
-        if self.run().is_caught_up || self.fetcher.is_realtime() {
+        if self.phase() != Phase::Backfill {
             return true;
         }
         !self.chains.is_empty()
@@ -341,9 +325,7 @@ impl Indexer {
 
     /// The FinalizingIndexes phase, unless the run holds this process back.
     fn should_finalize_indexes(&self) -> bool {
-        let is_realtime = self.fetcher.is_realtime();
-        let run = self.run();
-        run.is_caught_up && !is_realtime && !run.hold_realtime
+        self.phase() == Phase::CaughtUp && !self.run().hold_realtime
     }
 
     fn settle_stalled_on_fetch(&self, run: &mut Run) {
@@ -421,36 +403,15 @@ impl Indexer {
                     chain.record_reorg_detected(block_number);
                 }
                 if rollback {
-                    self.begin_reorg(chain_id, block_number);
+                    // Settled here, or the rollback would count as a stall on
+                    // fetching.
+                    self.settle_stalled_on_fetch(&mut self.run());
                     self.schedule_rollback();
                 }
             }
             // Fetching stopped the run already, and reports only its first.
             FetchEvent::Failed { message, cause } => self.report_failure(&message, cause),
         }
-    }
-
-    /// Fetching already paused for the reorg. Gives back what a rollback no
-    /// batch has carried yet took from each events counter, before this one
-    /// takes again, and drops the batch and contractRegister work started on
-    /// the state the rollback changes.
-    fn begin_reorg(&self, chain_id: u64, block_number: i64) {
-        let mut run = self.run();
-        if let RollbackState::Ready {
-            events_processed_diff,
-        } = &run.rollback
-        {
-            for chain in &self.chains {
-                chain.prepare_reorg(events_processed_diff.get(&chain.id).copied());
-            }
-        }
-        // Settled here, or the rollback would count as a stall on fetching.
-        self.settle_stalled_on_fetch(&mut run);
-        run.epoch += 1;
-        run.rollback = RollbackState::ReorgDetected {
-            chain_id,
-            block_number,
-        };
     }
 
     // --- Processing. ---
@@ -525,7 +486,7 @@ impl Indexer {
         // this batch is made and processed against them as they are now.
         let is_in_reorg_threshold_before = self.is_in_reorg_threshold();
         let is_realtime_before = self.fetcher.is_realtime();
-        let epoch = self.run().epoch;
+        let reorg_epoch = self.reorg_epoch();
         let batch = batch::make(
             self.chains.iter().map(Chain::before_batch).collect(),
             self.config.batch_size,
@@ -538,9 +499,8 @@ impl Indexer {
             }
         }
         // A reorg that began, or a stop, while the items were built removed or
-        // replaced what they were built from. Only those move the epoch
-        // mid-batch: a rollback executes once processing is idle.
-        if self.is_stale(epoch) {
+        // replaced what they were built from.
+        if self.is_stale(reorg_epoch) {
             return Ok(());
         }
         self.process_built_batch(batch, is_in_reorg_threshold_before, is_realtime_before)
@@ -588,15 +548,6 @@ impl Indexer {
         // and the batch's progress only progress fields.
         self.fetcher.schedule_fetch();
 
-        // A batch handed over is written, and a pending rollback's rows with
-        // it, even if a reorg lands while it runs: from here that rollback's
-        // diff is storage's, and no later reorg may give it back.
-        {
-            let mut run = self.run();
-            if matches!(run.rollback, RollbackState::Ready { .. }) {
-                run.rollback = RollbackState::None;
-            }
-        }
         let batch = self.ask_to_run(batch).await?;
         self.run().processed_batches_count += 1;
 
@@ -828,13 +779,9 @@ impl Indexer {
                 every_chain_caught_up = false;
             }
         }
-        // A batch applied while a reorg resolves catches nothing up: the
-        // rollback rewinds it, and finalizing then would enter realtime
-        // before the rolled back blocks are indexed again.
-        let caught_up =
-            every_chain_caught_up && self.next_item_is_none() && !self.fetcher.is_resolving_reorg();
-        let mut run = self.run();
-        run.is_caught_up = run.is_caught_up || (!run.hold_realtime && caught_up);
+        if every_chain_caught_up && self.next_item_is_none() && !self.run().hold_realtime {
+            self.fetcher.run().catch_up();
+        }
     }
 
     /// Every chain buffered up to its head with nothing processable left.
@@ -847,7 +794,7 @@ impl Indexer {
     /// settled without having indexed anything.
     fn mark_caught_up_if_settled(&self) {
         if !self.run().hold_realtime && self.is_settled_at_head() {
-            self.run().is_caught_up = true;
+            self.fetcher.run().catch_up();
         }
     }
 
@@ -856,8 +803,8 @@ impl Indexer {
     fn mark_caught_up_on_resume(&self) {
         let every_chain_caught_up =
             !self.chains.is_empty() && self.chains.iter().all(Chain::has_caught_up);
-        if every_chain_caught_up && !self.fetcher.is_realtime() && self.next_item_is_none() {
-            self.run().is_caught_up = true;
+        if every_chain_caught_up && self.next_item_is_none() {
+            self.fetcher.run().catch_up();
         }
     }
 
@@ -877,7 +824,7 @@ impl Indexer {
                     .log(Level::INFO, "Ready. Fully indexed for queries.", &json!({}));
             }
         }
-        self.fetcher.enter_realtime();
+        self.fetcher.run().phase = Phase::Realtime;
     }
 
     /// What a caught-up chain waits on before its process can finalize.
@@ -953,9 +900,11 @@ impl Indexer {
         });
     }
 
-    /// The FinalizingIndexes phase: processing is paused while JavaScript
-    /// builds every index the schema promises these chains and commits their
-    /// `ready_at`.
+    /// The FinalizingIndexes phase: processing is paused while storage builds
+    /// every index the schema promises these chains and commits their
+    /// `ready_at`. A reorg detected before the stamp leaves the phase to its
+    /// rollback, which rewinds what the chains caught up to; one detected
+    /// after it is a reorg in realtime.
     async fn finalize_backfill(&self) -> Step {
         // Whatever brought the process here, its chains say where they
         // finished before it says what it does about that.
@@ -971,29 +920,62 @@ impl Indexer {
             chain_ids => json!({"chainIds": chain_ids}),
         };
         self.logger.log(Level::INFO, message, &params);
-        let HostAnswer::Finalized { ready_at } = self
+        let reorg_epoch = self.reorg_epoch();
+        // `ready_at` claims only what is durable.
+        self.flush().await?;
+        if self.is_stale(reorg_epoch) {
+            return Ok(());
+        }
+        let HostAnswer::Done = self
             .host
-            .ask(|request| HostRequest::FinalizeBackfill { request, chain_ids })
+            .ask(|request| HostRequest::BuildSchemaIndexes {
+                request,
+                chain_ids: chain_ids.clone(),
+            })
+            .await?
+        else {
+            return Err(anyhow::anyhow!("Expected the schema indexes to be built").into());
+        };
+        if self.is_stale(reorg_epoch) {
+            return Ok(());
+        }
+        let HostAnswer::ReadyAt { ready_at } = self
+            .host
+            .ask(|request| HostRequest::SetReadyAt { request, chain_ids })
             .await?
         else {
             return Err(anyhow::anyhow!("Expected the committed ready_at").into());
         };
-        match ready_at {
-            // Only after the commit: readiness never runs ahead of the
-            // `ready_at` a restart reads back.
-            Some(ready_at) => self.mark_ready(ready_at),
-            // A reorg landed during the flush. Its rollback rewinds what the
-            // indexer caught up to, so it catches up again before finalizing.
-            None => self.run().is_caught_up = false,
-        }
+        // Only after the commit: readiness never runs ahead of the `ready_at` a
+        // restart reads back.
+        self.mark_ready(ready_at);
         Ok(())
     }
 
+    /// Unless a reorg comes while the writes are flushed: its rollback
+    /// rewinds what the chains processed to their end blocks.
     async fn exit(&self) -> Step {
         self.stage_chain_meta();
+        let reorg_epoch = self.reorg_epoch();
+        self.flush().await?;
+        if self.is_stale(reorg_epoch) {
+            return Ok(());
+        }
         self.host
             .ask(|request| HostRequest::Exit { request })
             .await?;
+        Ok(())
+    }
+
+    /// Waits until every write queued so far is committed.
+    async fn flush(&self) -> Step {
+        let HostAnswer::Done = self
+            .host
+            .ask(|request| HostRequest::Flush { request })
+            .await?
+        else {
+            return Err(anyhow::anyhow!("Expected the writes to be flushed").into());
+        };
         Ok(())
     }
 
@@ -1015,25 +997,27 @@ impl Indexer {
             Execute(u64, i64),
         }
         let next = {
-            let mut run = self.run();
-            match run.rollback {
-                RollbackState::None | RollbackState::Ready { .. } => {
+            // Processing's lock before the run's, as everywhere both are held.
+            let is_processing = self.run().is_processing;
+            let mut run = self.fetcher.run();
+            match run.reorg {
+                Reorg::None => {
                     return Err(anyhow::anyhow!(
                         "Internal error: Rollback initiated with invalid state"
                     )
                     .into());
                 }
-                RollbackState::ReorgDetected {
+                Reorg::Detected {
                     chain_id,
                     block_number,
                 } => {
-                    run.rollback = RollbackState::FindingReorgDepth;
+                    run.reorg = Reorg::FindingDepth;
                     Next::FindDepth(chain_id, block_number)
                 }
                 // A batch finished while the depth wasn't found yet: finding
                 // it kicks the rollback again. Or another pass runs it.
-                RollbackState::FindingReorgDepth | RollbackState::Executing => Next::Wait,
-                RollbackState::FoundReorgDepth { .. } if run.is_processing => {
+                Reorg::FindingDepth | Reorg::RollingBack => Next::Wait,
+                Reorg::FoundDepth { .. } if is_processing => {
                     self.logger.log(
                         Level::TRACE,
                         "Waiting for batch to finish processing before executing rollback",
@@ -1041,11 +1025,11 @@ impl Indexer {
                     );
                     Next::Wait
                 }
-                RollbackState::FoundReorgDepth {
+                Reorg::FoundDepth {
                     chain_id,
                     target_block_number,
                 } => {
-                    run.rollback = RollbackState::Executing;
+                    run.reorg = Reorg::RollingBack;
                     Next::Execute(chain_id, target_block_number)
                 }
             }
@@ -1054,7 +1038,7 @@ impl Indexer {
             Next::FindDepth(chain_id, block_number) => {
                 let target_block_number =
                     self.last_known_valid_block(chain_id, block_number).await?;
-                self.run().rollback = RollbackState::FoundReorgDepth {
+                self.fetcher.run().reorg = Reorg::FoundDepth {
                     chain_id,
                     target_block_number,
                 };
@@ -1214,21 +1198,13 @@ impl Indexer {
             return Err(anyhow::anyhow!("Expected the rollback to be committed").into());
         };
 
-        let events_processed_diff = progress_diffs
-            .iter()
-            .map(|diff| Ok((chain_id_from_js(diff.chain_id)?, diff.events_processed)))
-            .collect::<napi::Result<HashMap<_, _>>>()
-            .map_err(|error| anyhow::anyhow!("{}", error.reason))?;
         {
             let mut run = self.run();
             run.rollback_seconds += started.elapsed().as_secs_f64();
             run.rollback_count += 1;
             run.rollback_events_count += rollbacked_events;
-            run.rollback = RollbackState::Ready {
-                events_processed_diff,
-            };
         }
-        self.fetcher.end_reorg();
+        self.fetcher.run().end_rollback();
         self.fetcher.schedule_fetch();
         self.schedule_processing();
         // A contractRegister run that ended during the rollback was dropped,
@@ -1260,7 +1236,7 @@ impl Indexer {
             return;
         };
         loop {
-            let epoch = self.run().epoch;
+            let reorg_epoch = self.reorg_epoch();
             let has_backlog = !chain
                 .fetch
                 .fetch_state()
@@ -1273,7 +1249,7 @@ impl Indexer {
             {
                 return;
             }
-            let ran = self.run_contract_register(chain, epoch).await;
+            let ran = self.run_contract_register(chain, reorg_epoch).await;
             chain.fetch.end_contract_register_run();
             match ran {
                 Ok(()) => {
@@ -1291,7 +1267,7 @@ impl Indexer {
 
     /// One run over the front of the chain's backlog. Its result is dropped
     /// when a rollback started meanwhile.
-    async fn run_contract_register(&self, chain: &Chain, epoch: u64) -> Step {
+    async fn run_contract_register(&self, chain: &Chain, reorg_epoch: u64) -> Step {
         let block_numbers = chain.fetch.begin_contract_register_run();
         let built = chain
             .fetch
@@ -1311,7 +1287,7 @@ impl Indexer {
         else {
             return Err(anyhow::anyhow!("Expected the run's registrations").into());
         };
-        let stale = self.is_stale(epoch);
+        let stale = self.is_stale(reorg_epoch);
         chain.logger().log(
             Level::TRACE,
             "Finished contractRegister run",

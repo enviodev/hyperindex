@@ -11,6 +11,7 @@ use serde_json::{json, Map, Value};
 
 use super::chain::{ChainFetch, TickView};
 use super::fetch_state::{NextQuery, Query};
+use super::run::{Phase, RunState};
 use super::source_manager::{BlockRangeFetchResponse, Fatal};
 use crate::clock::Task;
 use crate::js_number::u64_to_js;
@@ -58,30 +59,15 @@ pub(crate) enum Action {
 /// ReScript (see `js_thread`).
 pub(crate) type Spawn = Box<dyn Fn(Task) + Send + Sync>;
 
-/// The run's state, kept once for the whole indexer: fetching decides on it,
-/// and processing reads it through the accessors and changes it through the
-/// setters.
-#[derive(Clone, Copy, Debug)]
-struct Run {
-    /// A response or new-block wait carrying an older epoch than this is
-    /// discarded.
-    epoch: u64,
-    /// Set once on a fatal error or a stop: every loop stops at it.
-    stopped: bool,
-    /// From when a reorg is detected until its rollback is executed: fetching
-    /// plans nothing and processing runs no batch.
-    resolving_reorg: bool,
-    /// Every chain has caught up and the indexes they owe are committed.
-    is_realtime: bool,
-}
-
 pub(crate) struct Fetcher {
     /// By chain id, ascending: the order ReScript iterated its chain dict in.
     chains: Vec<Arc<ChainFetch>>,
     /// Indexer-wide fetch buffer pool (item count), shared across all chains.
     target_buffer_size: f64,
     exit_after_first_event_block: bool,
-    run: Mutex<Run>,
+    /// The whole run's, kept here: fetching decides on it, and processing
+    /// reads and moves it through `run`.
+    run: Mutex<RunState>,
     spawn: Spawn,
     notify: Notify,
 }
@@ -91,7 +77,7 @@ impl Fetcher {
         mut chains: Vec<Arc<ChainFetch>>,
         target_buffer_size: f64,
         exit_after_first_event_block: bool,
-        is_realtime: bool,
+        phase: Phase,
         spawn: Spawn,
         notify: Notify,
     ) -> Arc<Fetcher> {
@@ -100,40 +86,28 @@ impl Fetcher {
             chains,
             target_buffer_size,
             exit_after_first_event_block,
-            run: Mutex::new(Run {
-                epoch: 0,
-                stopped: false,
-                resolving_reorg: false,
-                is_realtime,
-            }),
+            run: Mutex::new(RunState::new(phase)),
             spawn,
             notify,
         })
     }
 
-    fn run(&self) -> MutexGuard<'_, Run> {
+    /// Held only for a read or a move: never across an await, nor while
+    /// taking a lock of fetching's.
+    pub(crate) fn run(&self) -> MutexGuard<'_, RunState> {
         self.run.lock().unwrap()
     }
 
     pub(crate) fn is_realtime(&self) -> bool {
-        self.run().is_realtime
+        self.run().phase == Phase::Realtime
     }
 
     pub(crate) fn is_stopped(&self) -> bool {
-        self.run().stopped
+        self.run().is_stopped()
     }
 
     pub(crate) fn is_resolving_reorg(&self) -> bool {
-        self.run().resolving_reorg
-    }
-
-    pub(crate) fn enter_realtime(&self) {
-        self.run().is_realtime = true;
-    }
-
-    /// Resumes fetching paused at a reorg's detection.
-    pub(crate) fn end_reorg(&self) {
-        self.run().resolving_reorg = false;
+        self.run().is_resolving_reorg()
     }
 
     /// Stops the run, and the chains' sources with it: their height streams
@@ -154,7 +128,7 @@ impl Fetcher {
     /// retire its query, and a partition that still holds one never asks for
     /// another range.
     pub(crate) fn invalidate_inflight(&self) {
-        self.run().epoch += 1;
+        self.run().fetch_epoch += 1;
         for chain in &self.chains {
             chain.fetch_state().reset_pending_queries();
         }
@@ -164,7 +138,7 @@ impl Fetcher {
     /// or the epoch moved on since the work was scheduled.
     fn is_stale(&self, state_id: u64) -> bool {
         let run = self.run();
-        run.stopped || state_id != run.epoch
+        run.stopped || state_id != run.fetch_epoch
     }
 
     /// The single fatal-error path: stops the run before reporting, and only
@@ -180,10 +154,10 @@ impl Fetcher {
     pub(crate) fn schedule_fetch(self: &Arc<Self>) {
         let state_id = {
             let run = self.run();
-            if run.stopped || run.resolving_reorg {
+            if run.stopped || run.is_resolving_reorg() {
                 return;
             }
-            run.epoch
+            run.fetch_epoch
         };
         for (chain, action) in self.check_and_fetch() {
             let fetcher = self.clone();
@@ -239,7 +213,7 @@ impl Fetcher {
         });
 
         // Alignment anchor: the first known-height chain in priority order.
-        let alignment = if self.run().is_realtime {
+        let alignment = if self.is_realtime() {
             None
         } else {
             prioritized
@@ -339,7 +313,7 @@ impl Fetcher {
         if self.is_stale(state_id) {
             return;
         }
-        let is_realtime = self.run().is_realtime;
+        let is_realtime = self.is_realtime();
         match action {
             Action::WaitingForNewBlock => {
                 let known_height = u64::try_from(chain.known_height()).unwrap_or(0);
@@ -482,10 +456,12 @@ impl Fetcher {
                 }),
             );
             if rollback {
-                // Paused and invalidated before ReScript hears of it: nothing
-                // fetched for the chain state about to be rolled back may land
-                // in between.
-                self.run().resolving_reorg = true;
+                // Recorded, paused and invalidated before processing hears of
+                // it: nothing fetched for the chain state about to be rolled
+                // back may land in between, and work processing started before
+                // it reads as stale from here.
+                self.run()
+                    .detect_reorg(chain.config.chain_id, reorg.block_number);
                 self.invalidate_inflight();
             }
             (self.notify)(FetchEvent::ReorgDetected {

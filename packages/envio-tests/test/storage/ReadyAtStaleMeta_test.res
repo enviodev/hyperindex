@@ -83,8 +83,8 @@ describe("A chain metadata snapshot from before the indexer was ready", () => {
             ~onWrite,
           )
         },
-        finalizeBackfill: async (~chainIds, ~readyAt) => {
-          await storage.finalizeBackfill(~chainIds, ~readyAt)
+        setReadyAt: async (~chainIds, ~readyAt) => {
+          await storage.setReadyAt(~chainIds, ~readyAt)
           switch state.beforeReady {
           | Some(meta) =>
             state.done = true

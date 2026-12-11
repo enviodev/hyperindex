@@ -32,17 +32,5 @@ let make = (
   forkBlockNumberByChain: Dict.fromArray([(reorgChainId->ChainId.toString, forkBlockNumber)]),
 }
 
-let merge = (pending: t, next: t) => {
-  checkpointBounds: {
-    CheckpointSequence.sequence: next.checkpointBounds.sequence,
-    byChain: Frontier.mergeMin(pending.checkpointBounds.byChain, next.checkpointBounds.byChain),
-  },
-  forkBlockNumberByChain: Utils.Dict.mergeWith(
-    pending.forkBlockNumberByChain,
-    next.forkBlockNumberByChain,
-    Pervasives.min,
-  ),
-}
-
 let forkBlockNumber = (floors: t, chainId) =>
   floors.forkBlockNumberByChain->ChainId.Dict.dangerouslyGetNonOption(chainId)
