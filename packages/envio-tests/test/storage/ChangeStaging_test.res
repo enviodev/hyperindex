@@ -182,7 +182,7 @@ describe("Change staging", () => {
 
   // A value bigger than the payload the arena guessed has to reach the column
   // whole: the growth swaps the buffer under the view that is mid-batch. The
-  // text is deliberately not ASCII — a string is given room for one byte per
+  // text is deliberately not ASCII: a string is given room for one byte per
   // UTF-16 unit first, and only the short encode says it needs more.
   it("keeps a value that outgrows the payload it was given", t => {
     let (mock, arena) = MockArena.make(~columns)
@@ -284,7 +284,7 @@ describe("Staged buffer checks", () => {
   }
 
   // A buffer left attached is a view into the arena, so the batch is dropped
-  // without freeing it — and the handle goes with it, which is what the abort
+  // without freeing it, and the handle goes with it, which is what the abort
   // that follows finds.
   it("refuses a commit that leaves a buffer attached, and abandons the batch", t => {
     let begun = staged()
@@ -292,7 +292,7 @@ describe("Staged buffer checks", () => {
       () => client->StorageClient.commitStage(~handle=begun.handle, ~buffers=[]),
     )
     // The caller that forgot a buffer forgets it here too, so the arena cannot
-    // be handed back — and must not be freed under the view that is still on it.
+    // be handed back, and must not be freed under the view that is still on it.
     let aborted = messageOf(
       () => client->StorageClient.abortStage(~handle=begun.handle, ~buffers=[]),
     )

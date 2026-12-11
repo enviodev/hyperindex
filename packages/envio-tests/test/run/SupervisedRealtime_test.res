@@ -182,7 +182,7 @@ describe("A supervised worker at its end block", () => {
 describe("A run whose chains have a reorg depth", () => {
   // The transition the barrier holds is the one that lifts the pre-threshold
   // lag. Held until its chains reach the head, a run would be waiting on
-  // progress only that transition makes reachable — so what a worker reports
+  // progress only that transition makes reachable, so what a worker reports
   // as arrived has to be the safe block, as far as it can fetch until then.
   rollbackScenario->Scenario.it(
     "Enters the reorg threshold once every chain is at its safe block",

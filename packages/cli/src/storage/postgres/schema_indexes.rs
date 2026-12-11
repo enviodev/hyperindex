@@ -326,7 +326,7 @@ type Child {{
     /// Each `@index(fields:)` keeps the order the entity declares its columns
     /// in and the direction each was given, ascending when none was; a lone
     /// column is a single index rather than a composite one, and only a lone
-    /// id is redundant — leading a composite is not.
+    /// id is redundant; leading a composite is not.
     #[test]
     fn an_index_directive_keeps_its_columns_order_and_directions() {
         let yaml = "name: entity-index-directive\nchains:\n  - id: 1\n    start_block: 0\n";

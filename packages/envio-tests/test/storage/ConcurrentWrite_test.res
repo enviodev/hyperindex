@@ -35,7 +35,7 @@ let contextOf = (args: Internal.handlerArgs) =>
   args.context->(Utils.magic: Internal.handlerContext => handlerContext)
 
 // The stall is driven from the test body but installed by `mapStorage`, which
-// is an argument to the test rather than part of its body — so the handles live
+// is an argument to the test rather than part of its body, so the handles live
 // out here, where both can reach them.
 let writeBatchCalls = ref(0)
 let writeBatchErrors = []

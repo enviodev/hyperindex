@@ -148,8 +148,8 @@ module Async = {
 @module("vitest")
 external expect: ('a, ~message: string=?) => expectation<'a> = "expect"
 
-// Runs `fn` and returns the thrown error's message — mirroring JS's
-// `e instanceof Error ? e.message : String(e)` — or `None` when nothing threw.
+// Runs `fn` and returns the thrown error's message (mirroring JS's
+// `e instanceof Error ? e.message : String(e)`), or `None` when nothing threw.
 let messageOfThrown: (unit => 'a) => option<string> = %raw(`function (fn) {
   try {
     fn();
@@ -165,7 +165,7 @@ let messageOfThrown: (unit => 'a) => option<string> = %raw(`function (fn) {
 // A plain ReScript function (not a custom `expect.extend` matcher), so it needs
 // no per-package vitest setup.
 // Compared as options rather than through a "didn't throw" placeholder string,
-// so a function that throws nothing can never match — not even when `expected`
+// so a function that throws nothing can never match, not even when `expected`
 // happens to equal the placeholder.
 let toThrowErrorEqual = (t: testContext, fn: unit => 'a, ~message=?, expected: string) =>
   t.expect(fn->messageOfThrown, ~message?).toEqual(Some(expected))

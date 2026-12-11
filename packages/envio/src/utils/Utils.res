@@ -443,7 +443,7 @@ module Bytes = {
 
 module Schema = {
   // A ReScript `option` is `undefined` at runtime, so `S.null`'s serializer
-  // treats only `undefined` as the empty case — a genuine `null`, which a JS
+  // treats only `undefined` as the empty case: a genuine `null`, which a JS
   // handler writes for a field it doesn't set, reaches the value serializer
   // and crashes it (`null.toString()` for a BigInt column). Collapse both to
   // `None` before the value serializer sees them.

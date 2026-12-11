@@ -3,8 +3,8 @@
 // same provider can only produce the same gap, so the run has to stop rather
 // than index events whose selected fields were never populated.
 //
-// The source pins the distinction — a missing selected field is an error, a
-// missing unselected one is a backoff — but only as a thrown variant. What no
+// The source pins the distinction (a missing selected field is an error, a
+// missing unselected one is a backoff) but only as a thrown variant. What no
 // test covered is what reaches a user: whether the run fails at all, whether
 // anything is written on the way down, and what the caller can learn from it.
 let port = 18547

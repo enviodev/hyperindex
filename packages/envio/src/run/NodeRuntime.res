@@ -97,7 +97,7 @@ let sample = (): sample => {
   // Nanoseconds in the histogram; reset after sampling so each scrape reports
   // the delay distribution since the previous one, matching prom-client. With
   // no samples yet (e.g. the first scrape, which starts the sampler) the
-  // histogram reports NaN means and a sentinel min — report 0 instead.
+  // histogram reports NaN means and a sentinel min, so report 0 instead.
   let hasLagSamples = eventLoopDelay.max > 0.
   let nsToSeconds = ns => hasLagSamples && !(ns->Float.isNaN) ? ns /. 1_000_000_000. : 0.
   let sample = {

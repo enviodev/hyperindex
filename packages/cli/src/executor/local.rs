@@ -18,7 +18,7 @@ pub(super) async fn run_local(
         LocalCommandTypes::Docker(subcommand) => match subcommand {
             LocalDockerSubcommands::Up => {
                 // local docker up intentionally doesn't propagate indexer_env
-                // since it doesn't spawn the indexer — callers are expected
+                // since it doesn't spawn the indexer; callers are expected
                 // to run `envio start`/`envio dev` afterwards, which will
                 // compute the indexer_env fresh.
                 docker_env::up(docker_env::UpOptions {

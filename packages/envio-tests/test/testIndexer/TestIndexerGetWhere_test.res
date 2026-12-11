@@ -50,7 +50,7 @@ indexer.onEvent({ contract: "Gravatar", event: "FactoryEvent" }, async ({ event,
     return;
   }
   switch (event.params.testCase) {
-    // https://github.com/enviodev/hyperindex/issues/1199 — filtering by the FK
+    // https://github.com/enviodev/hyperindex/issues/1199: filtering by the FK
     // db column (collection_id) of a relation whose logical name is
     // "collection". The in-memory store looked the field up by logical name and
     // threw "Field collection_id not found in entity Token".
@@ -62,8 +62,8 @@ indexer.onEvent({ contract: "Gravatar", event: "FactoryEvent" }, async ({ event,
       return;
     }
     // getWhere on a nullable relation registers an in-memory index on that
-    // column. A later set whose object simply omits the FK — the natural shape
-    // for an unset nullable relation — used to crash updateIndices with
+    // column. A later set whose object simply omits the FK (the natural shape
+    // for an unset nullable relation) used to crash updateIndices with
     // UndefinedKey("gravatar_id").
     case "getWhereThenSetNullableFk": {
       await context.User.getWhere({ gravatar_id: { _eq: "non-existent-gravatar" } });

@@ -188,7 +188,7 @@ impl<'a> TemplateDirs<'a> {
             .ok_or_else(|| anyhow!("Unexpected, shared dir does not exist"))
     }
 
-    ///Gets templates/static/shared/.claude/skills — the canonical set of
+    ///Gets templates/static/shared/.claude/skills: the canonical set of
     ///skills shipped by this CLI version. Reused by `envio init` (extracted
     ///as part of the shared dir) and `envio skills update`.
     pub(crate) fn get_shared_skills_dir(&self) -> Result<RelativeDir<'a>> {
@@ -471,7 +471,7 @@ mod test {
 
     /// Every Svm template is a config a user runs on day one, so each one has
     /// to parse and resolve to a HyperSync source: it is the only Svm source.
-    /// A template may not carry `rpc` either — the field is accepted and
+    /// A template may not carry `rpc` either: the field is accepted and
     /// ignored, so shipping one tells the reader it picks the data source.
     #[test]
     fn svm_template_configs_sync_over_hypersync() {

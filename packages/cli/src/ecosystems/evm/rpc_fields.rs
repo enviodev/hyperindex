@@ -1,7 +1,7 @@
 //! Per-field RPC knowledge: which store column a requested field lands in,
 //! which JSON-RPC response carries it, and how its raw value decodes.
 //!
-//! The store field enums are the single source of field identity — their
+//! The store field enums are the single source of field identity: their
 //! ordinal is the selection-mask bit and their `name()` is both the JS property
 //! and, for every EVM field, the JSON-RPC response key. Decoding targets
 //! `simple_types`, the same structs the HyperSync path fills, so both sources
@@ -153,7 +153,7 @@ pub(crate) fn tx_mask_of(carrier: Carrier) -> u64 {
     MASKS[carrier as usize]
 }
 
-/// The requested fields a selection mask stands for — the inverse of
+/// The requested fields a selection mask stands for: the inverse of
 /// `tx_mask`, for turning an accumulated need back into a fetch.
 pub(crate) fn tx_fields_in(mask: u64) -> Vec<TransactionField> {
     use strum::VariantArray;

@@ -16,7 +16,7 @@ export default defineConfig({
     include: ["test/**/*_test.res.mjs", "test/**/*.test.ts"],
     exclude: ["test/helpers/**"],
     // Files run in parallel: every scenario indexer gets a Postgres schema of
-    // its own (see IndexerRunner.run). Tests within a file stay sequential —
+    // its own (see IndexerRunner.run). Tests within a file stay sequential:
     // the handler registration a scenario activates is process-global.
     sequence: {
       concurrent: false,

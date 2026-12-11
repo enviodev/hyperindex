@@ -18,7 +18,7 @@ type config = {
   // not at all. Cleared by the supervisor's `ReleaseRealtime`.
   holdRealtime: bool,
   // Which command the run was started by. A worker re-parses the project's
-  // files, which say nothing about that, so it can only be told — and a worker
+  // files, which say nothing about that, so it can only be told, and a worker
   // that took a dev run for a plain one would exit at its end block and leave
   // the console it was still serving with a chain missing.
   isDev: bool,

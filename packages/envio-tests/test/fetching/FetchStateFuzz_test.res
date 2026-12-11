@@ -1,8 +1,8 @@
 open Vitest
 
-// Drives the indexer loop over a mocked source with random steps — partial,
+// Drives the indexer loop over a mocked source with random steps (partial,
 // empty and out-of-order replies, queries left pending or failed, height
-// bumps, clock moves and reorgs — over a generated chain whose logs register
+// bumps, clock moves and reorgs) over a generated chain whose logs register
 // addresses from handlers. Every reply is honest to the chain as it stands, so
 // whatever the steps did, the indexer must end up having handled exactly the
 // logs of registered addresses, and must reach the head once every query is

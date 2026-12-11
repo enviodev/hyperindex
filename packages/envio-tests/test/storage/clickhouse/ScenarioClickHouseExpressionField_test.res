@@ -1,8 +1,8 @@
 open Vitest
 
 // A table option's expression may name schema fields, which the DDL resolves to
-// their columns. A bare word in the expression can also be something else —
-// the unit of `INTERVAL 30 day` — and a field named `day` must not claim it.
+// their columns. A bare word in the expression can also be something else
+// (the unit of `INTERVAL 30 day`), and a field named `day` must not claim it.
 
 let scenario = Scenario.make(
   ~configYaml=`

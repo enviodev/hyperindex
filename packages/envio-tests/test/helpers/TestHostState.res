@@ -2,7 +2,7 @@ let config = TestConfig.default
 
 // The store requires a storage even when the cycle never runs; reuse one.
 // Lazy so importing the helper doesn't open a pg client for tests that never use
-// it. Its schema is never created — a query through this storage means a test
+// it. Its schema is never created: a query through this storage means a test
 // is wired wrong, and pointing it at a real schema would hide that.
 let defaultStorageRef = ref(None)
 let defaultStorage = (~config=config) =>

@@ -186,7 +186,7 @@ type nftCollection = {
 }
 type token = {id: string, tokenId: bigint, collection_id: string, owner_id: string}
 
-// A linked entity's filter key is the column, `owner_id` — the generated filter
+// A linked entity's filter key is the column, `owner_id`; the generated filter
 // type carries the same `@as`, so ReScript source reads `owner` either way.
 type tokenFilter = {
   @as("owner_id") owner?: Envio.whereOperator<string>,

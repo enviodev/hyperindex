@@ -49,7 +49,7 @@ let plan = (~chainIds: array<ChainId.t>, ~maxConnections: int): option<array<wor
 // Whether this run splits, and how. A schema that shares entities across chains
 // can't be split: workers each advance their own checkpoint sequence, which only
 // holds while no entity has rows another chain can reach. A run that is already
-// one chain's process doesn't split again — whoever started it owns the layout.
+// one chain's process doesn't split again: whoever started it owns the layout.
 let planForRun = (~config: Config.t, ~maxConnections=config.env.db.maxConnections) =>
   if config.isolated || !(config->Config.isPerChain) {
     None
@@ -93,7 +93,7 @@ let workerLogFilePath = (~workerIndex, ~path) => {
 // A pipe hands over whatever has been flushed, so a chunk boundary falls
 // wherever the OS put it: the tail of a chunk is a line only once the chunk
 // that ends it arrives. Reading pairs with a flush, since a process that dies
-// mid-line still wrote what it managed to — which is when it matters most.
+// mid-line still wrote what it managed to, which is when it matters most.
 let readLines = (~onLine) => {
   let pending = ref("")
   let read = chunk => {
@@ -250,7 +250,7 @@ type ending =
 // every process in it, so the workers get it directly and exit on it. Reading
 // that as a failure would fail every clean shutdown under systemd.
 //
-// The kernel's out-of-memory killer sends SIGKILL, which stays a failure — as
+// The kernel's out-of-memory killer sends SIGKILL, which stays a failure, as
 // does every non-zero exit of a worker the supervisor didn't ask to stop.
 //
 // Once the supervisor is stopping, though, every exit reads as expected and the

@@ -33,7 +33,7 @@ indexer.onSlot(
   },
 );
 
-// No-\`where\` registration — exercises the branch where the handler registers
+// No-\`where\` registration: exercises the branch where the handler registers
 // on every configured chain.
 indexer.onSlot({ name: "SlotPingDefault" }, async () => {});
 `,

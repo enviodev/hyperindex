@@ -64,13 +64,13 @@ const testPath = path.join(helpersDir, "__mock_indexer_test.ts");
 // The virtual inputs for the current call, injected as sibling files of this
 // module so bare imports (`envio`, `ts-expect`, ...) resolve through
 // envio-tests' node_modules, and the generated `declare module "envio"`
-// augmentation binds `indexer` to this fixture's config for this program only —
+// augmentation binds `indexer` to this fixture's config for this program only:
 // no shared global state, so independent configs never collide.
 let virtualFiles = new Map<string, string>();
 
 // The `envio`/`@types/node`/lib `.d.ts` graph is identical across fixtures, so
 // parse it once and reuse the SourceFiles (and the prior program's structure)
-// across calls — otherwise each fixture re-parses megabytes of declarations.
+// across calls. Otherwise each fixture re-parses megabytes of declarations.
 // Only the two virtual files are re-read every call.
 const sourceFileCache = new Map<string, ts.SourceFile>();
 let previousProgram: ts.Program | undefined;
@@ -78,7 +78,7 @@ let previousProgram: ts.Program | undefined;
 const host = ts.createCompilerHost(compilerOptions, true);
 // Anchor resolution to this package so `types: ["node"]` (and any other
 // type-root lookup) finds envio-tests' `@types/node` regardless of which
-// package's cwd launched the test — otherwise a caller without `@types/node`
+// package's cwd launched the test. Otherwise a caller without `@types/node`
 // reachable from its cwd gets a spurious global TS2688.
 host.getCurrentDirectory = () => helpersDir;
 const baseReadFile = host.readFile.bind(host);
@@ -91,7 +91,7 @@ host.fileExists = (fileName) =>
 host.getSourceFile = (fileName, languageVersionOrOptions, onError, shouldCreate) => {
   const virtual = virtualFiles.get(fileName);
   if (virtual !== undefined) {
-    // Fresh every call — the fixture's types/handlers differ, and returning a
+    // Fresh every call: the fixture's types/handlers differ, and returning a
     // new SourceFile is what tells the reused program these two files changed.
     return ts.createSourceFile(fileName, virtual, languageVersionOrOptions, true);
   }
@@ -157,7 +157,7 @@ export function checkSources(
   );
   previousProgram = program;
 
-  // Only diagnostics inferred in the user sources are of interest — the
+  // Only diagnostics inferred in the user sources are of interest: the
   // generated types are a `.d.ts` we trust (and skipLibCheck skips anyway). We
   // keep file-less diagnostics too, since those are global config/harness
   // errors (e.g. a missing `@types/node`) that must not be silently swallowed.
@@ -200,7 +200,7 @@ const service = ts.createLanguageService(serviceHost, ts.createDocumentRegistry(
  * The member names an editor offers at the `/*HERE*\/` marker in `handlers`,
  * sorted. Drives the language service rather than the checker, because a
  * contextual type can type-check perfectly and still offer the editor nothing
- * to complete — which is what an over-eager type-parameter default does.
+ * to complete, which is what an over-eager type-parameter default does.
  */
 export function completionsAt(typesDts: string, handlers: string): string[] {
   const marker = "/*HERE*/";

@@ -19,7 +19,7 @@ struct State {
     drop_next_reads: usize,
     reject_next_reads: usize,
     /// Inserts still to be accepted and then failed. The body is recorded as
-    /// landed — the server took the rows — but the client is told it did not.
+    /// landed (the server took the rows), but the client is told it did not.
     accept_then_error: usize,
     rejection: String,
     rejection_status: u16,
@@ -117,7 +117,7 @@ impl MockClickHouse {
         Self { url, state }
     }
 
-    /// Accepts connections and reads whatever is sent, but never answers —
+    /// Accepts connections and reads whatever is sent, but never answers:
     /// a server or load balancer that black-holes an established connection.
     /// Nothing short of a client-side timeout ends a request against this.
     pub(super) async fn start_unresponsive() -> Self {

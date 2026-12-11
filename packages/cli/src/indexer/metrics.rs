@@ -1002,7 +1002,7 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
     // only appears with the first empty response can't be alerted on.
     b.series_opt(
         "envio_source_response_empty_total",
-        "The number of responses that came back with no blocks at all — a range the source scanned and matched nothing in. Compare against envio_source_request_total for the share of requests that returned nothing.",
+        "The number of responses that came back with no blocks at all: a range the source scanned and matched nothing in. Compare against envio_source_request_total for the share of requests that returned nothing.",
         "counter",
         &source_requests,
         |s| s.response_blocks.map(|_| int(s.empty_response_count)),
