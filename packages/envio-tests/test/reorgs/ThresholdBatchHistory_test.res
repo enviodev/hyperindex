@@ -91,6 +91,7 @@ describe("A batch keeps the history decision it was created with", () => {
       writeBatch: (
         ~batch,
         ~rollback,
+        ~checkpoints,
         ~config,
         ~updatedEffectsCache,
         ~updatedEntities,
@@ -113,6 +114,7 @@ describe("A batch keeps the history decision it was created with", () => {
           await storage.writeBatch(
             ~batch,
             ~rollback,
+            ~checkpoints,
             ~config,
             ~updatedEffectsCache,
             ~updatedEntities,

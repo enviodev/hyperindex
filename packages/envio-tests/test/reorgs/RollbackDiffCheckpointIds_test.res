@@ -64,7 +64,7 @@ let setCounterAndTotal = (~block, ~count: bigint): MockSource.itemMock => {
 
 // Installed by `mapStorage`, which is an argument to the test rather than part
 // of its body — so the handle lives out here, where both can reach it.
-let stagedDiffs: array<InternalTable.Checkpoints.diffCheckpoint> = []
+let stagedDiffs: array<StorageClient.diffCheckpoint> = []
 
 describe("Rollback diff checkpoint ids", () => {
   scenario->Scenario.it(
@@ -76,6 +76,7 @@ describe("Rollback diff checkpoint ids", () => {
       writeBatch: (
         ~batch,
         ~rollback,
+        ~checkpoints,
         ~config,
         ~updatedEffectsCache,
         ~updatedEntities,
@@ -83,14 +84,13 @@ describe("Rollback diff checkpoint ids", () => {
         ~chainMetaData,
         ~onWrite,
       ) => {
-        switch rollback {
-        | Some({diffCheckpoints}) =>
-          diffCheckpoints->Array.forEach(diff => stagedDiffs->Array.push(diff)->ignore)
-        | None => ()
-        }
+        checkpoints
+        ->WriteCheckpoints.diff
+        ->Array.forEach(diff => stagedDiffs->Array.push(diff)->ignore)
         storage.writeBatch(
           ~batch,
           ~rollback,
+          ~checkpoints,
           ~config,
           ~updatedEffectsCache,
           ~updatedEntities,

@@ -94,7 +94,7 @@ type rec t = {
   delay: int => promise<unit>,
   waitUntilReady: unit => promise<unit>,
   query: 'entity. string => promise<array<'entity>>,
-  queryHistory: 'entity. string => promise<array<Change.t<'entity>>>,
+  queryHistory: 'entity. string => promise<array<HistoryRow.t<'entity>>>,
   // `envio_addresses` isn't an entity, so it has a read path of its own. The
   // stored key is rendered back here, the only place a test needs a string.
   queryAddresses: unit => promise<array<addressRow>>,
@@ -576,9 +576,9 @@ let run = async (
         let changes = items->S.parseOrThrow(
           S.array(
             S.union([
-              S.object((s): Change.t<Internal.entity> => {
+              S.object((s): HistoryRow.t<Internal.entity> => {
                 s.tag(EntityHistory.changeFieldName, EntityHistory.RowAction.SET)
-                Change.Set({
+                Set({
                   checkpointId: s.field(
                     EntityHistory.checkpointIdFieldName,
                     EntityHistory.unsafeCheckpointIdSchema,
@@ -587,7 +587,7 @@ let run = async (
                   entity: s.flatten(entityConfig->storedRowSchema),
                 })
               }),
-              S.object((s): Change.t<Internal.entity> => {
+              S.object((s): HistoryRow.t<Internal.entity> => {
                 s.tag(EntityHistory.changeFieldName, EntityHistory.RowAction.DELETE)
                 Delete({
                   entityId: s.field("id", entityConfig.table->Table.getIdSchema),
@@ -607,13 +607,16 @@ let run = async (
         ))
         ->Array.toSorted(((a, aChain), (b, bChain)) => {
           switch String.compare(
-            entityIdToKey(a->Change.getEntityId),
-            entityIdToKey(b->Change.getEntityId),
+            entityIdToKey(a->HistoryRow.getEntityId),
+            entityIdToKey(b->HistoryRow.getEntityId),
           ) {
           | 0. =>
             // Compared as bigints: checkpoint ids are unbounded, and past 2^53
             // a float comparison would call distinct ids equal.
-            let (aCheckpoint, bCheckpoint) = (a->Change.getCheckpointId, b->Change.getCheckpointId)
+            let (aCheckpoint, bCheckpoint) = (
+              a->HistoryRow.getCheckpointId,
+              b->HistoryRow.getCheckpointId,
+            )
             if aCheckpoint < bCheckpoint {
               -1.
             } else if aCheckpoint > bCheckpoint {
@@ -642,10 +645,9 @@ let run = async (
       state->HostState.writeFiber->Option.isNone &&
       storageCallsInFlight.contents === 0
 
-    // Not the committed frontier catching up with the processed one: a
-    // rollback moves the processed frontier with a diff that is written only
-    // beside the next batch, so after a rollback the two stay apart until the
-    // source answers, and an indexer waiting on the source is idle.
+    // Not whether storage holds everything processed: a rollback's diff is
+    // written only beside the next batch, so after a rollback it waits until
+    // the source answers, and an indexer waiting on the source is idle.
     let hasUnwrittenBatches = () => state->HostState.processedBatches->Utils.Array.notEmpty
 
     let isWaitingOnStorage = () =>
@@ -860,7 +862,9 @@ let run = async (
       },
       queryHistory: (type entity, name) =>
         queryEntityHistory(config->entityConfigByName(name))->(
-          Utils.magic: promise<array<Change.t<Internal.entity>>> => promise<array<Change.t<entity>>>
+          Utils.magic: promise<array<HistoryRow.t<Internal.entity>>> => promise<
+            array<HistoryRow.t<entity>>,
+          >
         ),
       queryCheckpoints: () =>
         sql

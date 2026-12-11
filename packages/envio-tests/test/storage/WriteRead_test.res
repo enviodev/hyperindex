@@ -318,7 +318,9 @@ describe("Write/read tests", () => {
       ).toEqual([entityWithAllTypes])
       t.expect(
         await (
-          indexer.queryHistory("EntityWithAllTypes"): promise<array<Change.t<entityWithAllTypes>>>
+          indexer.queryHistory("EntityWithAllTypes"): promise<
+            array<HistoryRow.t<entityWithAllTypes>>,
+          >
         ),
       ).toEqual([
         Set({
@@ -336,7 +338,7 @@ describe("Write/read tests", () => {
       t.expect(
         await (
           indexer.queryHistory("EntityWithAllNonArrayTypes"): promise<
-            array<Change.t<entityWithAllNonArrayTypes>>,
+            array<HistoryRow.t<entityWithAllNonArrayTypes>>,
           >
         ),
       ).toEqual([
@@ -358,7 +360,7 @@ describe("Write/read tests", () => {
         await (
           indexer.queryHistory(
             "EntityWith63LenghtName______________________________________one",
-          ): promise<array<Change.t<idOnly>>>
+          ): promise<array<HistoryRow.t<idOnly>>>
         ),
       ).toEqual([
         Set({checkpointId: 1n, entityId: "1"->EntityId.unsafeOfString, entity: {id: "1"}}),
@@ -374,7 +376,7 @@ describe("Write/read tests", () => {
         await (
           indexer.queryHistory(
             "EntityWith63LenghtName______________________________________two",
-          ): promise<array<Change.t<idOnly>>>
+          ): promise<array<HistoryRow.t<idOnly>>>
         ),
       ).toEqual([
         Set({checkpointId: 1n, entityId: "2"->EntityId.unsafeOfString, entity: {id: "2"}}),
@@ -429,7 +431,7 @@ describe("Write/read tests", () => {
       await indexer.getBatchWritePromise()
 
       t.expect(
-        await (indexer.queryHistory("SimpleEntity"): promise<array<Change.t<simpleEntity>>>),
+        await (indexer.queryHistory("SimpleEntity"): promise<array<HistoryRow.t<simpleEntity>>>),
       ).toEqual([
         Set({
           checkpointId: 1n,
@@ -450,22 +452,31 @@ describe("Write/read tests", () => {
     },
   )
 
-  it("dropCommittedChanges keeps only uncommitted changes (checkpointId > committed)", t => {
+  it("dropCommittedChanges keeps only changes of blocks not yet written", t => {
     let makeEntity = (id): Internal.entity =>
       {"id": id}->(Utils.magic: {"id": string} => Internal.entity)
+    let chainId = ChainId.fromInt(1)
 
     let table = InMemoryTable.Entity.make(~entityIdToKey=Table.stringEntityIdToKey)
-    let add = (id, checkpointId) =>
+    table->InMemoryTable.Entity.initValue(
+      ~entityId="loaded"->EntityId.unsafeOfString,
+      ~entity=Some(makeEntity("loaded")),
+    )
+    let add = (id, blockNumber) =>
       table->InMemoryTable.Entity.set(
-        ~committedCheckpointId=Internal.initialCheckpointId,
-        Set({entityId: id->EntityId.unsafeOfString, entity: makeEntity(id), checkpointId}),
+        ~writtenBlocks=WrittenBlocks.make(),
+        Set({
+          entityId: id->EntityId.unsafeOfString,
+          entity: makeEntity(id),
+          chainId,
+          block: Block(blockNumber),
+        }),
       )
-    add("loaded", Internal.loadedFromDbCheckpointId)
-    add("committed", 5n)
-    add("uncommitted", 6n)
+    add("committed", 5)
+    add("uncommitted", 6)
 
     table->InMemoryTable.Entity.dropCommittedChanges(
-      ~committedCheckpointId=5n,
+      ~writtenBlocks=WrittenBlocks.fromEntries([(chainId, 5)]),
       ~keepLoadedFromDb=false,
     )
 
@@ -479,18 +490,28 @@ describe("Write/read tests", () => {
     let makeEntity = (id): Internal.entity =>
       {"id": id}->(Utils.magic: {"id": string} => Internal.entity)
 
+    let chainId = ChainId.fromInt(1)
+
     let table = InMemoryTable.Entity.make(~entityIdToKey=Table.stringEntityIdToKey)
-    let add = (id, checkpointId) =>
+    table->InMemoryTable.Entity.initValue(
+      ~entityId="loaded"->EntityId.unsafeOfString,
+      ~entity=Some(makeEntity("loaded")),
+    )
+    let add = (id, blockNumber) =>
       table->InMemoryTable.Entity.set(
-        ~committedCheckpointId=Internal.initialCheckpointId,
-        Set({entityId: id->EntityId.unsafeOfString, entity: makeEntity(id), checkpointId}),
+        ~writtenBlocks=WrittenBlocks.make(),
+        Set({
+          entityId: id->EntityId.unsafeOfString,
+          entity: makeEntity(id),
+          chainId,
+          block: Block(blockNumber),
+        }),
       )
-    add("loaded", Internal.loadedFromDbCheckpointId)
-    add("committed", 5n)
-    add("uncommitted", 6n)
+    add("committed", 5)
+    add("uncommitted", 6)
 
     table->InMemoryTable.Entity.dropCommittedChanges(
-      ~committedCheckpointId=5n,
+      ~writtenBlocks=WrittenBlocks.fromEntries([(chainId, 5)]),
       ~keepLoadedFromDb=true,
     )
 
