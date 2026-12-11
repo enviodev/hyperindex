@@ -115,7 +115,7 @@ describe("Scenario rollback and history", () => {
       let source = source(1)
       await enterThresholdAndIndex(~indexer, ~source)
 
-      let history: array<Change.t<counter>> = await indexer.queryHistory("Counter")
+      let history: array<HistoryRow.t<counter>> = await indexer.queryHistory("Counter")
       t.expect(
         history->Array.map(
           change =>

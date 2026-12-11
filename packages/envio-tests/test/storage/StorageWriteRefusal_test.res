@@ -57,7 +57,7 @@ type stored = {tallies: array<tally>, history: int, checkpoints: int, progress: 
 
 let read = async (indexer: IndexerRunner.t) => {
   let tallies: array<tally> = await indexer.query("Tally")
-  let history: array<Change.t<tally>> = await indexer.queryHistory("Tally")
+  let history: array<HistoryRow.t<tally>> = await indexer.queryHistory("Tally")
   {
     tallies: tallies->Array.toSorted((a, b) => String.compare(a.id, b.id)),
     history: history->Array.length,

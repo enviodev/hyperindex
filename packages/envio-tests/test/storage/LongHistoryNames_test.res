@@ -89,7 +89,7 @@ type named = {id: string}
 
 let setBoth: MockSource.itemMock = {event: "Gravatar.TestEvent", blockNumber: 1, logIndex: 0}
 
-let ids = (changes: array<Change.t<named>>) =>
+let ids = (changes: array<HistoryRow.t<named>>) =>
   changes->Array.map(change =>
     switch change {
     | Set({entityId}) | Delete({entityId}) => entityId->(Utils.magic: EntityId.t => string)
