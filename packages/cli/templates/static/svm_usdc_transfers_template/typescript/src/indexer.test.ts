@@ -77,8 +77,8 @@ describe("USDC transfers", () => {
         signature: SIGNATURE,
         transactionIndex,
         // The source was opened by this very transaction, so only the
-        // destination reports a balance — the case reading both accounts exists
-        // to cover.
+        // destination reports a balance. Covering that case is why both accounts
+        // are read.
         accountActivities: [{ address: DESTINATION, token: { mint } }],
       },
     });

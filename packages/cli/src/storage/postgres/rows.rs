@@ -3,8 +3,8 @@
 //! `tokio_postgres` asks the server for binary (its Bind always sends result
 //! format 1), while the schemas on the other side are written against each
 //! type's text form. So each type is decoded from binary here and rendered into
-//! the JavaScript value its text form parses to. Where the two could differ —
-//! `numeric` above all — the text rendering is reproduced digit for digit
+//! the JavaScript value its text form parses to. Where the two could differ
+//! (`numeric` above all), the text rendering is reproduced digit for digit
 //! rather than approximated through a float.
 //!
 //! `int8` and `numeric` arrive as strings: only int2, int4, oid, float4 and
@@ -75,7 +75,7 @@ fn be_i64(raw: &[u8], at: usize) -> Result<i64> {
 ///
 /// The wire form is base-10000: a count of digits, the power of 10000 the first
 /// of them sits at, a sign, and how many decimal places the value was declared
-/// to carry. That last one is why this cannot go through a float — `1.50` and
+/// to carry. That last one is why this cannot go through a float: `1.50` and
 /// `1.5` are the same number and different values, and the column stores which
 /// one it was.
 pub(crate) fn numeric_to_string(raw: &[u8]) -> Result<String> {
@@ -127,7 +127,7 @@ pub(crate) fn numeric_to_string(raw: &[u8]) -> Result<String> {
     if scale > 0 {
         rendered.push('.');
         // Four decimal places arrive per digit, so the last one is usually cut
-        // part way through — and a value can end before its declared scale
+        // part way through, and a value can end before its declared scale
         // does, which is what the zero padding is for.
         let mut fraction = String::new();
         let mut index = weight + 1;

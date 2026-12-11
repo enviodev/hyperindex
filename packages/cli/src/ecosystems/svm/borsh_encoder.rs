@@ -94,7 +94,7 @@ fn write_value(
         SvmFieldType::I32 => out.extend(signed_le(value, 4)?),
         SvmFieldType::I64 => out.extend(signed_le(value, 8)?),
         SvmFieldType::I128 => out.extend(signed_le(value, 16)?),
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             reason = "an f32 arg holds what the test wrote for it"
         )]

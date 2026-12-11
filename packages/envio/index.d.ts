@@ -10,7 +10,7 @@ export { BigDecimal } from "./src/bigdecimal/BigDecimal.js";
 declare const bigDecimalSchema: Sury.Schema<BigDecimalT>;
 declare const bigintSchema: Sury.Schema<bigint>;
 
-/** Ethereum address — a 20-byte hex string prefixed with `0x`. */
+/** Ethereum address: a 20-byte hex string prefixed with `0x`. */
 export type Address = `0x${string}`;
 
 /** A `0x`-prefixed hex string: a hash, a `bytes`/`bytesN` value, raw calldata. */
@@ -21,7 +21,7 @@ export type StrictHex = `0x${string}`;
  * {@link StrictHex} with `strict_hex_type: true` in config.yaml. */
 export type Hex = GlobalConfig extends { readonly strictHexType: true } ? StrictHex : string;
 
-/** A value a `Json` entity field can hold. A `bigint` isn't JSON — store its
+/** A value a `Json` entity field can hold. A `bigint` isn't JSON, so store its
  * decimal string with `.toString()`. Shadows the global `JSON` interface only
  * where imported; the `JSON` object itself is unaffected. */
 export type JSON =
@@ -421,14 +421,14 @@ export declare namespace S {
  */
 export interface Global {}
 
-/** Lookup table extracted from {@link Global} — empty when not yet augmented. */
+/** Lookup table extracted from {@link Global}. Empty when not yet augmented. */
 type GlobalConfig = Global extends { config: infer C extends IndexerConfigTypes }
   ? C
   : {};
 
 /** Error-message string returned by project-bound aliases when codegen has
  *  not run yet. Resolves to `string` so handler signatures stay assignable.
- *  Wording is package-manager-neutral — `envio init` lets users pick pnpm,
+ *  Wording is package-manager-neutral: `envio init` lets users pick pnpm,
  *  npm, yarn, or bun, so the hint refers to the codegen invocation rather
  *  than a specific PM. */
 type NotConfigured<TName extends string, THint extends string> =
@@ -654,7 +654,7 @@ type FuelContracts<Config extends IndexerConfigTypes = GlobalConfig> =
   Config["fuel"] extends { contracts: infer C extends Record<string, Record<string, any>> }
     ? C : {};
 
-// Extract eventFilters type from config — a sibling lookup table that maps
+// Extract eventFilters type from config: a sibling lookup table that maps
 // contract+event to the `where` filter shape `{ params: { ... } }`. Split
 // out from `EvmContracts` so per-event entries stay focused on the event
 // payload and keep the two lookup tables independently composable.
@@ -694,7 +694,7 @@ type EventIdentity<
 };
 
 /**
- * Shared shape for handler contexts across ecosystems — logger, effect
+ * Shared shape for handler contexts across ecosystems: logger, effect
  * caller, preload flag, chain state, and the entity operations map derived
  * from the project schema.
  */
@@ -808,7 +808,7 @@ export type EvmContractRegisterContext<Config extends IndexerConfigTypes = Globa
 }>;
 
 /** Context for contractRegister handlers in Fuel ecosystem. `isRealtime` is intentionally
- * absent — see EvmContractRegisterContext. */
+ * absent. See EvmContractRegisterContext. */
 export type FuelContractRegisterContext<Config extends IndexerConfigTypes = GlobalConfig> = Prettify<{
   readonly log: Logger;
   readonly chain: {
@@ -823,12 +823,12 @@ export type FuelContractRegisterContext<Config extends IndexerConfigTypes = Glob
 /** Constraint: any event must have literal contractName and eventName fields. */
 type EventLike = { readonly contractName: string; readonly eventName: string };
 
-/** Scalar value or array of values — used by event filter fields to accept either a
+/** Scalar value or array of values, used by event filter fields to accept either a
  * single topic or multiple alternatives (OR semantics). */
 export type SingleOrMultiple<T> = T | readonly T[];
 
 /** EVM event type resolved by contract and event name. Union of all events when no generics provided.
- * The mapped form distributes `K in C` so disjoint event sets across contracts survive — using
+ * The mapped form distributes `K in C` so disjoint event sets across contracts survive. Using
  * `EvmContracts<Config>[C][E]` directly would collapse to keys common to *all* contracts (often `never`). */
 export type EvmOnEvent<
   Config extends IndexerConfigTypes = GlobalConfig,
@@ -842,7 +842,7 @@ export type EvmOnEvent<
  * the chain `id` and the event's own contract under its capitalized name,
  * with `addresses` listing the indexed contract addresses on this chain.
  *
- * Only the event's own contract is exposed — multi-contract address
+ * Only the event's own contract is exposed. Multi-contract address
  * filtering is not supported in this iteration. */
 export type EvmOnEventWhereChain<ContractName extends string> = {
   readonly id: number;
@@ -860,7 +860,7 @@ export type EvmOnEventWhereArgs<ContractName extends string> = {
 /** A single EVM `where` filter condition. `params` accepts either a single
  * AND-conjunction of indexed-parameter narrowings, or an array of them (OR
  * semantics). `block.number._gte` promotes to the event's startBlock and
- * overrides the contract-level `start_block` — use it to restrict per-event
+ * overrides the contract-level `start_block`. Use it to restrict per-event
  * processing without touching `config.yaml`. Only `_gte` is supported on
  * event filters; use `indexer.onBlock` for `_lte` / `_every`. */
 export type EvmOnEventWhereFilter<Params> = {
@@ -883,8 +883,8 @@ export type EvmOnEventWhere<Params, ContractName extends string> =
   | ((args: EvmOnEventWhereArgs<ContractName>) => EvmOnEventWhereFilter<Params> | boolean);
 
 /** A single `where` filter condition of an anonymous EVM event. An anonymous
- * event's logs carry no signature topic — topic0 holds its first indexed
- * param — so every filter names values for that param (it's required in
+ * event's logs carry no signature topic: topic0 holds its first indexed
+ * param. So every filter names values for that param (it's required in
  * `Params`). An empty list is rejected when the handler registers. */
 export type EvmAnonymousOnEventWhereFilter<Params> = {
   readonly params: Params | readonly Params[];
@@ -1034,7 +1034,7 @@ export type EvmTransactionFieldName = keyof EvmAllTransactionFields & string;
 
 /** The `fields` option of `indexer.onEvent` / `indexer.contractRegister`.
  * Names the block and transaction fields this registration reads. Replaces
- * `field_selection` from `config.yaml` for this registration — fields selected
+ * `field_selection` from `config.yaml` for this registration. Fields selected
  * there but not listed here are not readable. */
 export type EvmFieldsSelection = {
   readonly block?: readonly EvmBlockFieldName[];
@@ -1056,7 +1056,7 @@ type SelectedFields<All, Selected extends string, Knob extends string> = {
  * type exists: an optional property doesn't satisfy a `Record<Knob, _>`
  * conditional, which would type every listed field as unselected for a
  * selection whose keys are optional. Element access rather than `infer`, which
- * falls back to its `string` constraint on an absent key — naming every field
+ * falls back to its `string` constraint on an absent key, naming every field
  * as selected. */
 type ListedFields<Fields, Knob extends string> = Extract<
   NonNullable<ListedArray<Fields, Knob>>,
@@ -1070,7 +1070,7 @@ type ListedFields<Fields, Knob extends string> = Extract<
 type ListedArray<Fields, Knob extends string> = Fields[Knob &
   keyof Fields];
 
-/** True for an unbounded `T[]` / `readonly T[]`, false for a literal tuple —
+/** True for an unbounded `T[]` / `readonly T[]`, false for a literal tuple,
  * and false for an absent key, so a selection that names only one knob passes. */
 type IsWidenedArray<T> = [NonNullable<T>] extends [never]
   ? false
@@ -1127,7 +1127,7 @@ export type EvmEventWithFields<Event extends EventLike, Fields> = [Fields] exten
 
 /** Options for registering an EVM onEvent handler. Contract and event literal names are derived from the Event type.
  * The conditional `Event extends EventLike` distributes over union members so that each member's
- * contractName/eventName pair is constrained together — preventing invalid cross-member pairings.
+ * contractName/eventName pair is constrained together, preventing invalid cross-member pairings.
  * The `Params` generic carries the indexed-parameter shape (looked up via `EvmEventFilters[C][E]["params"]`
  * by callers) so the `where` option enforces the same per-event narrowing as the inline handler signature. */
 export type EvmOnEventOptions<
@@ -1253,7 +1253,7 @@ export type EvmOnBlockFilter = {
 
 /**
  * Return type of an EVM `indexer.onBlock` `where` predicate. The predicate
- * must explicitly return — an implicit `undefined` is not accepted.
+ * must explicitly return: an implicit `undefined` is not accepted.
  * - `false` → skip this chain entirely.
  * - `true` → register on the chain with no extra filter.
  * - {@link EvmOnBlockFilter} → register with the given range/stride.
@@ -1427,7 +1427,7 @@ export type FuelOnBlockFilter = {
 
 /**
  * Return type of a Fuel `indexer.onBlock` `where` predicate. The predicate
- * must explicitly return — an implicit `undefined` is not accepted.
+ * must explicitly return: an implicit `undefined` is not accepted.
  * - `false` → skip this chain.
  * - `true` → register on the chain with no extra filter.
  * - {@link FuelOnBlockFilter} → register with the given range/stride.
@@ -1489,7 +1489,7 @@ export type SvmOnSlotFilter = {
 
 /**
  * Return type of an SVM `indexer.onSlot` `where` predicate. The predicate
- * must explicitly return — an implicit `undefined` is not accepted.
+ * must explicitly return: an implicit `undefined` is not accepted.
  * - `false` → skip this chain.
  * - `true` → register on the chain with no extra filter.
  * - {@link SvmOnSlotFilter} → register with the given range/stride.
@@ -1681,7 +1681,7 @@ export type SvmFieldsSelection = {
 
 /** A {@link SvmFieldsSelection} with every field selected.
  *
- * Type-level only — its knobs are field-name arrays rather than literals, so it
+ * Type-level only: its knobs are field-name arrays rather than literals, so it
  * describes a payload (`SvmInstruction<SvmAllFieldsSelection>`) but can't be
  * passed as a registration's `fields` value. */
 export type SvmAllFieldsSelection = {
@@ -1916,7 +1916,7 @@ export type SvmAccountsFilter<Accounts> = {
  *
  * `accounts` accepts either a single AND-group of account narrowings, or an
  * array of them (OR semantics). `block.slot._gte` promotes to the
- * registration's startBlock and overrides the chain-level `start_block` — use
+ * registration's startBlock and overrides the chain-level `start_block`. Use
  * it to restrict per-instruction processing without touching `config.yaml`.
  * Only `_gte` is supported here; use `indexer.onSlot` for `_lte` / `_every`. */
 export type SvmOnInstructionWhere<Accounts> = {
@@ -1965,13 +1965,13 @@ export type SvmOnInstructionHandler<
 
 // ============== Indexer Types ==============
 
-// Helper: Check if an ecosystem is configured. Single-ecosystem indexers only
-// — see `SingleEcosystemChains` for how the result is consumed.
+// Helper: Check if an ecosystem is configured. Single-ecosystem indexers only.
+// See `SingleEcosystemChains` for how the result is consumed.
 type HasEvm<Config> = "evm" extends keyof Config ? true : false;
 type HasFuel<Config> = "fuel" extends keyof Config ? true : false;
 type HasSvm<Config> = "svm" extends keyof Config ? true : false;
 
-// EVM ecosystem type — includes chains plus handler registration methods.
+// EVM ecosystem type: includes chains plus handler registration methods.
 // NOTE: options use inline { contract: C; event: E } shape for TypeScript inference.
 // Using EvmOnEventOptions<Contracts[C][E]> would break inference since C/E can't be
 // derived from indexed access types. The named EvmOnEventOptions type is for end-user
@@ -2003,7 +2003,7 @@ type EvmEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
              * chain at registration time; return `false` to skip a chain, `true`
              * to match every block, or an {@link EvmOnBlockFilter} describing a
              * block-number range and stride. Always available regardless of
-             * whether `contracts` are configured — block handlers don't need
+             * whether `contracts` are configured. Block handlers don't need
              * any contract context.
              */
             readonly onBlock: <const F extends EvmOnBlockFieldsSelection = {}>(
@@ -2066,7 +2066,7 @@ type EvmEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
       : never
     : never;
 
-// Fuel ecosystem type — chains plus handler registration methods.
+// Fuel ecosystem type: chains plus handler registration methods.
 type FuelEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
   "fuel" extends keyof Config
     ? Config["fuel"] extends {
@@ -2139,7 +2139,7 @@ type FuelEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
 type SvmNoProgramsHint =
   "Add at least one entry under `svm.programs` in config.yaml to register instruction handlers with onInstruction.";
 
-// SVM ecosystem type — chains plus instruction + slot handler methods.
+// SVM ecosystem type: chains plus instruction + slot handler methods.
 type SvmEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
   "svm" extends keyof Config
     ? Config["svm"] extends { chains: infer Chains }
@@ -2198,7 +2198,7 @@ type SvmEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
       : never
     : never;
 
-// Surfaced when the indexer has no configured ecosystem — typically because
+// Surfaced when the indexer has no configured ecosystem, typically because
 // `envio codegen` hasn't been run yet, so `Global` isn't augmented and
 // `GlobalConfig` resolves to `{}`. The handler methods are still present so
 // IDE autocomplete shows them; their rest parameter is typed as a
@@ -2580,7 +2580,7 @@ export type TestIndexerProcessConfig<Config extends IndexerConfigTypes = GlobalC
   >;
 };
 
-// Per-ecosystem test-indexer ecosystem types — structurally the `chainIds +
+// Per-ecosystem test-indexer ecosystem types: structurally the `chainIds +
 // chains` slice of the real ecosystem types, but without the handler
 // registration methods (the test indexer doesn't let you register new
 // handlers, only run the existing ones over simulated or persisted data).
@@ -2658,7 +2658,7 @@ type SvmTestEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
       : never
     : never;
 
-// Test-side single-ecosystem chain selector — parallel to SingleEcosystemChains.
+// Test-side single-ecosystem chain selector, parallel to SingleEcosystemChains.
 type SingleEcosystemTestChains<Config extends IndexerConfigTypes = GlobalConfig> =
   HasEvm<Config> extends true
     ? EvmTestEcosystem<Config>
@@ -2690,7 +2690,7 @@ export type TestIndexerFromConfig<Config extends IndexerConfigTypes = GlobalConf
 // ============== Project-bound aliases (augmented via Global) ==============
 
 // One place to read the augmented shape. `extends { … }` checks survive when
-// GlobalConfig is `{}` (un-augmented) — direct `GlobalConfig["evm"]` indexing
+// GlobalConfig is `{}` (un-augmented). Direct `GlobalConfig["evm"]` indexing
 // would be a type error in that fallback case.
 type EvmChainsT     = GlobalConfig extends { evm:  { chains:    infer X extends Record<string, { id: number }> } } ? X : {};
 type EvmContractsT  = GlobalConfig extends { evm:  { contracts: infer X extends Record<string, Record<string, any>> } } ? X : {};

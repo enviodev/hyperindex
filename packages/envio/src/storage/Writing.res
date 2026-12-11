@@ -32,7 +32,7 @@ let waitForCommit = (state: HostState.t): promise<unit> =>
     state->HostState.addCommitWaiter(resolve)
   })
 
-// Captures the cache:true outputs to persist. The dict is left intact — entries
+// Captures the cache:true outputs to persist. The dict is left intact: entries
 // stay warm and are reclaimed later by dropCommittedEffects once committed.
 let snapshotEffects = (state: HostState.t): array<Persistence.updatedEffectCache> => {
   let cache = state->HostState.storedEffectCaches

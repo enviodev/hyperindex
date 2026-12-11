@@ -11,7 +11,7 @@ let transactionFields =
 let eventTransactionFieldMask = FieldMask.makeMaskFn(transactionFields)
 
 // Ordered block field names. The index of each is the field code shared with the
-// Rust store (`SvmBlockField`) — keep this order in sync.
+// Rust store (`SvmBlockField`), so keep this order in sync.
 let blockFields = [
   "slot",
   "time",

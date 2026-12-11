@@ -15,7 +15,7 @@ external fromPayload: payload => Internal.eventPayload = "%identity"
 external toPayload: Internal.eventPayload => payload = "%identity"
 
 // Ordered block field names. The index of each is the field code shared with
-// the Rust store (`FuelBlockField`) — keep this order in sync.
+// the Rust store (`FuelBlockField`), so keep this order in sync.
 let blockFields = ["height", "id", "time"]
 
 // Fuel has no per-event block field selection: every event materialises the
@@ -50,7 +50,7 @@ let make = (): Ecosystem.t => {
   // Analogous to EVM, but keyed by `block.height` instead of
   // `block.number`. See `Evm.res` for the rationale on the two-stage
   // parse and the `_lte`/`_every` rejection.
-  // `S.strict` on the inner object rejects unknown `block` fields — including
+  // `S.strict` on the inner object rejects unknown `block` fields, including
   // `block.number`, which is EVM-only; Fuel filters by `block.height`.
   onEventBlockFilterSchema: S.object(s =>
     s.field("block", S.option(S.object(s2 => s2.field("height", S.unknown))->S.strict))

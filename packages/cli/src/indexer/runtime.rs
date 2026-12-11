@@ -233,7 +233,6 @@ impl Indexer {
     /// `hostSourceChainIds` naming each one's chain. Everything the loops ask
     /// goes to `dispatch`.
     #[napi]
-    #[allow(clippy::too_many_arguments)]
     pub fn start(
         &self,
         env: Env,
@@ -255,7 +254,7 @@ impl Indexer {
         } = &indexing.chains;
         let source_timing = timing(config.source_timing.take());
         let clock = clock.clock();
-        let js_thread = JsThread::of(&env)?;
+        let js_thread = JsThread::of(env)?;
         let host = Host::new(
             js_thread.clone(),
             clock.clone(),
@@ -324,7 +323,7 @@ impl Indexer {
             return Err(napi::Error::from_reason("The indexer has already started."));
         }
         running.start();
-        run_woken(&env)
+        run_woken(env)
     }
 
     /// The address store of a chain the indexer runs, shared with its fetch
@@ -346,7 +345,7 @@ impl Indexer {
     #[napi]
     pub fn answer(&self, request: u32, answer: HostAnswer, env: Env) -> napi::Result<()> {
         self.running()?.host.answer(request, answer);
-        run_woken(&env)
+        run_woken(env)
     }
 
     /// Stops every loop for good, dropping what waits for an answer. Does
@@ -362,7 +361,7 @@ impl Indexer {
     #[napi]
     pub fn release_realtime(&self, env: Env) -> napi::Result<()> {
         self.running()?.release_realtime();
-        run_woken(&env)
+        run_woken(env)
     }
 
     /// Before the start, whether every chain had reached its head or end

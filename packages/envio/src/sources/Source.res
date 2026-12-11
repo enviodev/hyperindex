@@ -110,7 +110,7 @@ let downReasonLabel = reason =>
 // Connection state of a height subscription, reported by every transport.
 // `Down` repeats on each failed retry while the stream stays broken, and `Live`
 // fires on every (re)connect, so consumers must treat both as idempotent.
-// `detail` is whatever the provider said for this one failure — an error
+// `detail` is whatever the provider said for this one failure: an error
 // message, or the frame nobody could read.
 type heightSubscriptionStatus = Live | Down({reason: heightSubscriptionDownReason, detail?: string})
 

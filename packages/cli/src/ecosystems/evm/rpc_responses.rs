@@ -4,7 +4,7 @@
 //! Only the selected fields are read, so an unselected `input` never reaches
 //! the store. A selected field the provider omits is an error naming the
 //! field, judged by the same nullability rules the HyperSync path validates
-//! against — one source of truth for which fields a chain may legitimately not
+//! against: one source of truth for which fields a chain may legitimately not
 //! have.
 
 use anyhow::{anyhow, Context};
@@ -18,7 +18,7 @@ use super::fields::{
 use super::rpc_fields::{set_block_field, set_tx_field, tx_carrier, tx_field_column, Carrier};
 
 /// Why a response could not be turned into a row. The two are handled very
-/// differently — one stops the source, the other only delays it — so they are
+/// differently (one stops the source, the other only delays it), so they are
 /// separated here rather than guessed at from a message.
 #[derive(Debug)]
 pub(crate) enum ResponseError {
@@ -58,13 +58,13 @@ fn unsupported(kind: &str, field: impl std::fmt::Debug) -> ResponseError {
 
 /// Build a block row from an `eth_getBlockByNumber` response. `number` is
 /// always read: it keys the row, whether or not the user selected it, and it
-/// must be the block that was asked for — a row keyed by some other number
+/// must be the block that was asked for: a row keyed by some other number
 /// would leave the requested block silently absent from the page, and with it
 /// a hole in the chain of reorg checkpoints.
 ///
 /// `selected` names the fields the user actually asked for; the rest of
 /// `selection` is read for the reorg check alone. Only a field the user asked
-/// for can be unservable — every EVM chain has a hash and a parent hash, so a
+/// for can be unservable: every EVM chain has a hash and a parent hash, so a
 /// response missing one is a bad answer, not a selection this chain cannot
 /// serve.
 pub(crate) fn build_block(
@@ -150,7 +150,7 @@ pub(crate) fn build_transaction(
     Ok(tx)
 }
 
-/// Pre-EIP-1559 receipts carry no `effectiveGasPrice` — every Optimism block
+/// Pre-EIP-1559 receipts carry no `effectiveGasPrice`: every Optimism block
 /// below the Bedrock migration at 105235063, for one. Those chains price every
 /// transaction the legacy way, so the transaction's `gasPrice` is the effective
 /// price, the same substitution HyperSync serves for those blocks. Only the
@@ -306,7 +306,7 @@ mod tests {
         // leaving the requested block absent from the page while the range
         // still advanced past it. It is the drifting-node symptom, not a
         // selection this provider cannot serve, so the next attempt is worth
-        // making — classifying it the other way would disable the source on one
+        // making; classifying it the other way would disable the source on one
         // bad answer.
         let response = json!({ "number": "0x11", "timestamp": "0x20" });
         let (kind, message) = classify(
@@ -332,7 +332,7 @@ mod tests {
     fn a_missing_field_the_user_did_not_select_is_rejected_as_retryable() {
         // `hash` is read for the reorg check whatever the selection is. Every
         // EVM chain has one, so a response without it is a bad answer rather
-        // than a selection this chain cannot serve — and only the latter is
+        // than a selection this chain cannot serve, and only the latter is
         // worth disabling the source over.
         let response = json!({ "number": "0x10", "gasUsed": "0x30" });
         let (kind, message) = classify(
@@ -427,7 +427,7 @@ mod tests {
     #[test]
     fn each_field_reads_from_the_response_that_carries_it() {
         // `gas` is only on the transaction, `gasUsed` only on the receipt, and
-        // `from` on both — so a wrong carrier would silently read a null.
+        // `from` on both, so a wrong carrier would silently read a null.
         let transaction = json!({ "gas": "0x1", "from": "0x".to_string() + &"22".repeat(20) });
         let receipt = json!({ "gasUsed": "0x2", "from": "0x".to_string() + &"33".repeat(20) });
         let tx = build_transaction(
@@ -531,7 +531,7 @@ mod tests {
     #[test]
     fn a_legacy_transaction_without_an_access_list_is_accepted() {
         // Only typed transactions carry one, so requiring it would fail on the
-        // first legacy transaction a page touches — and a field-selection
+        // first legacy transaction a page touches, and a field-selection
         // failure disables the source.
         let selection = [TransactionField::AccessList, TransactionField::Gas];
         let tx = build_transaction(

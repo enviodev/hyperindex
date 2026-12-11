@@ -198,7 +198,7 @@ type mockSourceRegistrations = {
 type mockSourceRegistrationRef = ref<option<mockSourceRegistrations>>
 // `isWildcard` decides whether the chain's mock registration depends on
 // addresses, and so whether its partition is an address partition or a wildcard
-// one — the two take different paths through a rollback.
+// one: the two take different paths through a rollback.
 type mockSourceState = {
   onEventRegistrationRef: mockSourceRegistrationRef,
   // The chain's own registrations, for items that name the event they are.
@@ -414,14 +414,14 @@ type t = {
   // Use array of bool instead of array of unit,
   // for better logging during debugging
   getHeightOrThrowCalls: array<bool>,
-  // Answers every height call in flight, or — with none in flight — the next one
+  // Answers every height call in flight, or, with none in flight, the next one
   // to arrive. A chain has one head, so unlike an item query there is nothing to
   // choose between here.
   resolveGetHeightOrThrow: int => unit,
   // Answers a single height request instead of every one at once, for tests
   // where which of two in-flight calls answers is the point. The index counts
-  // every call the source has taken, in the order it took them — including calls
-  // a standing height answered on the spot — and answering one that has already
+  // every call the source has taken, in the order it took them (including calls
+  // a standing height answered on the spot), and answering one that has already
   // settled does nothing. An index for a call the source never took throws.
   resolveGetHeightOrThrowAt: (~index: int, int) => unit,
   rejectGetHeightOrThrow: 'exn. 'exn => unit,
@@ -496,8 +496,8 @@ type t = {
   // What the source has been asked and not answered, for a failure report.
   describeState: unit => string,
   // Throws if a height answer given before its call arrived is still waiting
-  // for one, naming the call sites — or, on virtual time and in a test that
-  // accounts for height calls with `expectNewHeightCalls`, if the source
+  // for one, naming the call sites, or (on virtual time and in a test that
+  // accounts for height calls with `expectNewHeightCalls`) if the source
   // took one no expectation accounted for. Run at the end of a passing
   // scenario.
   validateAnswersClaimed: unit => unit,

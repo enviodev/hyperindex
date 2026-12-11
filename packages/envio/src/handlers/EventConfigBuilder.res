@@ -198,7 +198,7 @@ let resolveFieldSelection = (
 // `block.number` is the item's own key, so an inline selection, an event's or
 // a transaction handler's, carries it whether or not the handler listed it.
 // Nothing else is added: dropping `timestamp`/`hash` is the point of naming
-// fields inline, and the two things that read them off the payload cope — the progress-latency metric
+// fields inline, and the two things that read them off the payload cope: the progress-latency metric
 // (`Chain::apply_batch_progress` in `processing/chain.rs`) skips a batch whose last block has no
 // timestamp, and `raw_events` selects them back below.
 let internalBlockFields = ["number"]
@@ -214,7 +214,7 @@ let evmSelectionKinds = ["block", "transaction"]
 let svmSelectionKinds = ["instruction", "transaction", "accountActivity", "block", "log"]
 
 // A handler written in plain JS gets no type error for a `blocks`/`transactions`
-// typo, and an unrecognised key would read as an empty selection — silently
+// typo, and an unrecognised key would read as an empty selection, silently
 // dropping every field `config.yaml` selected. Rejected here so the option is
 // held to the same shape whether or not the project type-checks it.
 let validateFieldsShapeOrThrow = (

@@ -9,9 +9,9 @@ metadata:
 
 # Performance Tuning
 
-## HyperSync (Default — Fastest)
+## HyperSync (Default, Fastest)
 
-HyperSync is the default data source for supported chains. Up to 2000x faster than RPC. No configuration needed — automatic for supported networks.
+HyperSync is the default data source for supported chains. Up to 2000x faster than RPC. No configuration needed: automatic for supported networks.
 
 ## Batch Size
 
@@ -34,6 +34,6 @@ rpc:
 
 ## Database Indexes
 
-Add `@index` to schema fields for faster queries — see `indexer-schema` for full syntax (single-field, composite, DESC direction).
+Add `@index` to schema fields for faster queries. See `indexer-schema` for full syntax (single-field, composite, DESC direction).
 
 > If something is unclear, use the `envio-docs` skill to search and read the latest documentation.

@@ -75,7 +75,7 @@ pub(crate) fn decode_path(mut word: u64) -> Vec<i64> {
         if step == 0 {
             break;
         }
-        #[allow(
+        #[expect(
             clippy::cast_possible_wrap,
             reason = "a step holds PATH_STEP_BITS bits"
         )]

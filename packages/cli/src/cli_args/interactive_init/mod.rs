@@ -271,7 +271,7 @@ pub(crate) async fn prompt_missing_init_args(
             if directory == DEFAULT_PROJECT_ROOT_PATH {
                 "envio-indexer".to_string()
             } else {
-                directory.to_string()
+                directory.clone()
             }
         }
     };

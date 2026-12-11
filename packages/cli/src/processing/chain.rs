@@ -394,7 +394,7 @@ impl Chain {
             .last_item_block(self.id)
             .and_then(|block| self.fetch.chain_buffer.get_block_timestamp(block, false))
         {
-            #[allow(
+            #[expect(
                 clippy::disallowed_methods,
                 reason = "latency is against the block's own wall-clock timestamp, which no Clock keeps"
             )]
@@ -490,7 +490,7 @@ impl Chain {
             .into_iter()
             .map(|address| RolledBackAddress {
                 chain_id: self.id,
-                address: address.address.to_vec(),
+                address: address.address.clone(),
                 contract_id: address.contract_id,
             })
             .collect())

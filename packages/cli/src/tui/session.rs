@@ -614,8 +614,7 @@ mod tests {
             emulator.lines()
         };
         let status = |rows: usize| -> Vec<String> {
-            ["log"]
-                .into_iter()
+            std::iter::once("log")
                 .chain(TITLE.into_iter().chain(STATUS).take(rows))
                 .map(str::to_string)
                 .collect()

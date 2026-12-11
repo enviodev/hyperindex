@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 // Deterministic "the range returned too much data" errors that carry no
 // numeric block-range suggestion (HyperRPC's 50k-log cap, response-size and
 // result-count limits). They depend on log density, not on a fixed block
-// window, so waiting never helps — the same range always re-trips the same
+// window, so waiting never helps: the same range always re-trips the same
 // cap. The reaction is to shrink the range and retry immediately, ratcheting
 // the max range down.
 static TOO_LARGE_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
@@ -182,8 +182,8 @@ mod tests {
     /// Every provider message the classifier is meant to recognise, with the
     /// block interval it should read out of it and whether that is a structural
     /// cap on the whole source (`true`) or a one-off suggestion for this query.
-    /// Ordering matters in the classifier — a message can match both a
-    /// "maximum allowed" pattern and a bare "block range too large" — so the
+    /// Ordering matters in the classifier (a message can match both a
+    /// "maximum allowed" pattern and a bare "block range too large"), so the
     /// pairs that overlap are kept adjacent here.
     #[test]
     fn known_provider_messages_yield_their_block_interval() {

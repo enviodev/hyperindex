@@ -5,11 +5,6 @@
 //! Sources are referred to by their index in `sources`. Nothing here holds the state lock across an `await` or a
 //! call into a height feed, which may answer a waiter before it returns.
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a block range's elapsed time is wall-clock, as `Performance.now` measured it"
-)]
-
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -759,7 +754,7 @@ impl SourceManager {
     /// A held source stays held: failing a query it was only asked as the
     /// last resort says nothing new about where it is. The time still counts,
     /// so the last resort moves on to another source.
-    fn mark_failed(&self, inner: &mut Inner, index: usize, now: f64) {
+    fn mark_failed(inner: &mut Inner, index: usize, now: f64) {
         let state = &mut inner.states[index];
         match &mut state.health {
             Health::Held { failed_at, .. } => *failed_at = Some(now),
@@ -1056,7 +1051,6 @@ impl SourceManager {
     /// alternative the next attempt lands right back here, so
     /// `min_backoff_millis` is what keeps a retry loop that never changes
     /// source from spinning at full speed.
-    #[allow(clippy::too_many_arguments)]
     async fn backoff_before_retry(
         &self,
         index: usize,
@@ -1074,7 +1068,7 @@ impl SourceManager {
         {
             let now = self.clock.now_ms();
             let mut inner = self.inner();
-            self.mark_failed(&mut inner, index, now);
+            Self::mark_failed(&mut inner, index, now);
             match self.get_next_source(&inner, is_realtime, excluded) {
                 Some(next) => self.is_working(&inner.states[next], now),
                 None => false,
@@ -1211,7 +1205,6 @@ impl SourceManager {
     /// the query, so the only move left is to wait and let the schedule try
     /// another source. Escalates once the retries have outlasted every
     /// failover.
-    #[allow(clippy::too_many_arguments)]
     async fn retry_failed_page(
         &self,
         index: usize,
@@ -1443,7 +1436,6 @@ impl SourceManager {
     /// when the query went stale while it waited out a backoff. `items_query`
     /// builds the request for an end block, which a narrowed range changes.
     /// `known_height` is the chain's, for a response that reports none.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn execute_query(
         &self,
         from_block: u64,

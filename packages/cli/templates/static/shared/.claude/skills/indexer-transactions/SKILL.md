@@ -161,7 +161,7 @@ indexer.onEvent({ contract: "MyContract", event: "Transfer", fields: txFields },
 ## Selecting in config.yaml instead
 
 `field_selection` applies to every handler of an event, or of every event when
-placed at the root level. Prefer `fields` in the handler — the list sits next to
+placed at the root level. Prefer `fields` in the handler: the list sits next to
 the code that reads it. A handler's `fields` overrides `field_selection`.
 
 ```yaml

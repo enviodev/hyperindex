@@ -14,7 +14,7 @@ For contracts created at runtime by factory contracts (e.g., Uniswap Pair creati
 
 ## Config
 
-Dynamic contracts have no address — they're registered by `contractRegister`:
+Dynamic contracts have no address. They're registered by `contractRegister`:
 
 ```yaml
 contracts:
@@ -22,7 +22,7 @@ contracts:
     events:
       - event: PairCreated(address indexed token0, address indexed token1, address pair, uint256)
   - name: Pair
-    # No address — registered dynamically
+    # No address: registered dynamically
     events:
       - event: Swap(address indexed sender, uint256 amount0In, uint256 amount1In, uint256 amount0Out, uint256 amount1Out, address indexed to)
       - event: Sync(uint112 reserve0, uint112 reserve1)
@@ -35,13 +35,13 @@ chains:
         address:
           - 0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f
       - name: Pair
-        # No address here — will be registered by contractRegister
+        # No address here: will be registered by contractRegister
 ```
 
 ## contractRegister
 
 Register new contract addresses for indexing with `indexer.contractRegister`. The
-event handler is a separate `indexer.onEvent` registration — order and file
+event handler is a separate `indexer.onEvent` registration. Order and file
 placement between the two don't matter:
 
 ```ts
@@ -91,6 +91,6 @@ indexer.contractRegister(
 
 ## Same-Block Coverage
 
-When a dynamic contract is registered, the Envio Indexer indexes all events from that contract in the **same block** where it was created — even events from earlier transactions in that block.
+When a dynamic contract is registered, the Envio Indexer indexes all events from that contract in the **same block** where it was created, even events from earlier transactions in that block.
 
 > If something is unclear, use the `envio-docs` skill to search and read the latest documentation.

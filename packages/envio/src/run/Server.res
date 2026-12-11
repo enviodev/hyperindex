@@ -4,7 +4,7 @@
 // same way.
 
 // The public console/state chain shape. Kept to exactly this field set for
-// backward compatibility with consumers like RACE — new metric fields stay off
+// backward compatibility with consumers like RACE: new metric fields stay off
 // the HTTP response.
 type chainData = {
   chainId: ChainId.t,

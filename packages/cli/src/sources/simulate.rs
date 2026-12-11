@@ -24,7 +24,7 @@ use crate::chain_buffer::tables::evm::{push_log_row, LogRow, LogView};
 use crate::chain_buffer::tables::fuel::{push_receipt, ReceiptInput, ReceiptView};
 use crate::chain_buffer::tables::svm::SvmTransactionCounts;
 use crate::chain_buffer::tables::svm::{push_instruction, InstructionRow, InstructionView};
-use crate::chain_buffer::tables::table::{ChunkBuilder, Table, LAST_BLOCK};
+use crate::chain_buffer::tables::table::{make_key, ChunkBuilder, Table, LAST_BLOCK};
 use crate::chain_buffer::tables::{fuel, svm};
 use crate::chain_buffer::walk::ItemMeta;
 use crate::chain_buffer::{ChainBuffer, Ecosystem, RegistrationsInput, Shared};
@@ -36,6 +36,7 @@ use crate::ecosystems::simulated_value::{
 };
 
 /// A registration as `simulate` items name it.
+#[derive(Clone)]
 pub(crate) struct RegistrationName {
     index: u32,
     /// A contract, or an SVM program.
@@ -534,11 +535,12 @@ struct Reader<'a> {
     svm_paths: HashMap<(u64, u32), HashMap<Vec<u32>, usize>>,
 }
 
-impl<'a> Reader<'a> {
-    fn fail(&self, message: String) -> String {
-        format!("simulate: {message}")
-    }
+/// An error the test reads, marked as about its `simulate` items.
+fn simulate_error(message: String) -> String {
+    format!("simulate: {message}")
+}
 
+impl<'a> Reader<'a> {
     fn registrations_of(&self, contract: &str, event: &str) -> Vec<&'a RegistrationName> {
         self.chain
             .registrations
@@ -574,7 +576,7 @@ impl<'a> Reader<'a> {
                 self.read_instruction(index, item)
             }
             Ecosystem::Svm if has("block") => self.read_own_block(index, item),
-            Ecosystem::Svm => Err(self.fail(
+            Ecosystem::Svm => Err(simulate_error(
                 "Invalid item. Each item must have \"program\" and \"instruction\" fields, or be a \"block\" on its own.".to_string(),
             )),
             Ecosystem::Evm if !has("contract") && !has("event") && has("transaction") => {
@@ -651,7 +653,7 @@ impl<'a> Reader<'a> {
             .read_block(block, true)
             .map_err(|error| item_error(chain_id, index, error))?;
         if !self.own_blocks.insert(number) {
-            return Err(self.fail(format!(
+            return Err(simulate_error(format!(
                 "item at index {index} on chain {chain_id} is a second block {number}. Give each block's fields in one item."
             )));
         }
@@ -683,8 +685,7 @@ impl<'a> Reader<'a> {
         block: u64,
         transaction_index: u32,
     ) -> Result<(), String> {
-        let incoming =
-            rpc_object(fields, false).map_err(|error| error.describe("transaction").to_string())?;
+        let incoming = rpc_object(fields, false).map_err(|error| error.describe("transaction"))?;
         let held = self
             .evm_transactions
             .entry(block)
@@ -760,12 +761,12 @@ impl<'a> Reader<'a> {
             } else {
                 ""
             };
-            return Err(self.fail(format!(
+            return Err(simulate_error(format!(
                 "Invalid item. Each item must have \"contract\" and \"event\" fields{or_block}."
             )));
         };
         let Some((declared, _)) = self.declared(contract, event) else {
-            return Err(self.fail(format!(
+            return Err(simulate_error(format!(
                 "Event \"{event}\" not found on contract \"{contract}\". Check that the contract and event names match your config.yaml."
             )));
         };
@@ -776,7 +777,7 @@ impl<'a> Reader<'a> {
             } else {
                 String::new()
             };
-            return Err(self.fail(format!(
+            return Err(simulate_error(format!(
                 "no handler runs for event \"{event}\" on contract \"{contract}\"{on_chain}. Register a handler with indexer.onEvent (and check any `where` filter isn't excluding this chain) before simulating it."
             )));
         }
@@ -823,7 +824,7 @@ impl<'a> Reader<'a> {
         let block = self.read_block(block, false).map_err(in_item)?;
         if let Some(first) = self.coordinates.insert((block, log_index), index) {
             self.coordinates.insert((block, log_index), first);
-            return Err(self.fail(format!(
+            return Err(simulate_error(format!(
                 "items at index {first} and {index} on chain {chain_id} both resolve to block {block}, logIndex {log_index}. Give each item a distinct logIndex (or omit logIndex so they auto-increment)."
             )));
         }
@@ -976,13 +977,13 @@ impl<'a> Reader<'a> {
             .and_then(Value::as_str)
             .unwrap_or_default();
         let Some((_, declared)) = self.declared(program, instruction) else {
-            return Err(self.fail(format!(
+            return Err(simulate_error(format!(
                 "Instruction \"{instruction}\" not found on program \"{program}\". Check that the program and instruction names match your config.yaml."
             )));
         };
         let registrations = self.registrations_of(program, instruction);
         let Some(registration) = registrations.first() else {
-            return Err(self.fail(format!(
+            return Err(simulate_error(format!(
                 "no handler runs for instruction \"{instruction}\" on program \"{program}\". Register a handler with indexer.onInstruction before simulating it."
             )));
         };
@@ -1007,7 +1008,7 @@ impl<'a> Reader<'a> {
         };
         let slot = slot.or(block_slot).unwrap_or(self.current_block);
         if let Some(block_slot) = block_slot.filter(|block_slot| *block_slot != slot) {
-            return Err(self.fail(format!(
+            return Err(simulate_error(format!(
                 "item at index {index} on chain {chain_id} is at slot {slot} but its block is slot {block_slot}. Give the slot once."
             )));
         }
@@ -1585,8 +1586,7 @@ struct Inner {
     shared: Arc<Shared>,
     rows: Rows,
     height: u64,
-    /// By registration index: its contract, and whether it is a wildcard.
-    registrations: HashMap<u32, (String, bool)>,
+    registrations: HashMap<u32, RegistrationName>,
 }
 
 /// A chain's `simulate` items as its one source.
@@ -1614,12 +1614,7 @@ impl SimulateSource {
                 registrations: chain
                     .registrations
                     .iter()
-                    .map(|registration| {
-                        (
-                            registration.index,
-                            (registration.contract.clone(), registration.is_wildcard),
-                        )
-                    })
+                    .map(|registration| (registration.index, registration.clone()))
                     .collect(),
             }),
             delivery,
@@ -1648,7 +1643,7 @@ impl Inner {
     /// registration is a wildcard or its contract is fetched address-free.
     fn page(&self, query: &ItemsQuery, address_set: &AddressSet) -> anyhow::Result<PageData> {
         let from_block = u64::from(query.from_block);
-        let to_block = u64::from(query.to_block.unwrap_or(self.height_u32()));
+        let to_block = u64::from(query.to_block.unwrap_or_else(|| self.height_u32()));
         let ecosystem = self.shared.ecosystem;
         let mut page = PageData::new(ecosystem);
         let mut rows = page.events.builder();
@@ -1662,17 +1657,17 @@ impl Inner {
                 .into_iter()
                 .filter(|index| query.on_event_registration_indexes.contains(index))
                 .filter(|index| {
-                    let Some((contract, is_wildcard)) = self.registrations.get(index) else {
+                    let Some(registration) = self.registrations.get(index) else {
                         return false;
                     };
-                    *is_wildcard
+                    registration.is_wildcard
                         || query
                             .client_filtered_contracts
                             .as_ref()
-                            .is_some_and(|contracts| contracts.contains(contract))
+                            .is_some_and(|contracts| contracts.contains(&registration.contract))
                         || address_set.contains_at(
                             row.emitter(),
-                            contract.clone(),
+                            registration.contract.clone(),
                             i64::try_from(block).unwrap_or(i64::MAX),
                         )
                 })
@@ -1700,11 +1695,7 @@ impl Inner {
                 .schedule
                 .handlers_on(number)
                 .any(|handler| handler.block_field_mask.is_some());
-            if selects_fields
-                && blocks
-                    .find(crate::chain_buffer::tables::table::make_key(number, 0), 0)
-                    .is_none()
-            {
+            if selects_fields && blocks.find(make_key(number, 0), 0).is_none() {
                 default_block(ecosystem, number, &mut defaults)?;
             }
             block = self.shared.schedule.first_from(number + 1);
@@ -1713,9 +1704,7 @@ impl Inner {
         page.blocks = blocks;
         Ok(page)
     }
-}
 
-impl Inner {
     fn height_u32(&self) -> u32 {
         u32::try_from(self.height).unwrap_or(u32::MAX)
     }

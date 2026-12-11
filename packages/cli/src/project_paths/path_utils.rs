@@ -28,9 +28,9 @@ pub(crate) fn get_config_path_relative_to_root(
 }
 
 pub(crate) fn normalize_path(path: PathBuf) -> PathBuf {
-    let mut components = path.components().peekable();
+    let mut components = path.components();
 
-    let mut normalized_path_buf = match components.clone().peek() {
+    let mut normalized_path_buf = match components.clone().next() {
         Some(c @ Component::Prefix(_)) => {
             components.next();
             PathBuf::from(c.as_os_str())

@@ -1,6 +1,6 @@
 // A filter value whose runtime type doesn't match the column reached the
 // comparison and crashed there. Handlers are typed, but a JS handler carries no
-// types, so the value arrives unchecked — the cast below stands in for that.
+// types, so the value arrives unchecked; the cast below stands in for that.
 let _ = InternalTestIndexer.fromUserApi(
   ~configYaml=`
 name: get-where-value-type

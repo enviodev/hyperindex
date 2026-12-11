@@ -53,7 +53,7 @@ let parentFields = spelling =>
 let spellings = ["[Child!]!", "[Child!]", "[Child]!", "[Child]"]
 
 // Every list nullability The Graph accepts describes the same lookup, so each
-// one has to reach the runtime as the same derived field — and none of them may
+// one has to reach the runtime as the same derived field, and none of them may
 // take a column on the entity that declares it.
 let expectedParentFields = ["id", "children -> Child.parent"]
 
@@ -105,8 +105,8 @@ describe("@derivedFrom spellings", () => {
     ).toEqual(`schema.graphql:4:3: Failed parsing field children on entity Parent: Field marked with @derivedFrom directive does not meet the required structure. Field should be a list of entities, for example: [<ENTITY_NAME>!]! @derivedFrom(field: "parent")`)
   })
 
-  // A derived field surfaces as a list everywhere it is read — through the child
-  // entity in a handler, as an array relationship in the GraphQL API — so the
+  // A derived field surfaces as a list everywhere it is read (through the child
+  // entity in a handler, as an array relationship in the GraphQL API), so the
   // one-to-one spelling is refused rather than quietly answered with an array.
   it("rejects a one-to-one derived field", t => {
     t.expect(

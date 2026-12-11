@@ -16,12 +16,12 @@ type t = {
   /** `None` where block handlers get the block's key alone (Fuel). */
   onBlockFields: option<onBlockFields>,
   /** Method name that the block handler is exposed under on the public
-      `indexer` object — `"onBlock"` for chain-based ecosystems, `"onSlot"`
+      `indexer` object: `"onBlock"` for chain-based ecosystems, `"onSlot"`
       for SVM. Centralised here so adding a new ecosystem only requires a
       new ecosystem record, not another switch in `Main.res`. */
   onBlockMethodName: string,
   /** What the ecosystem calls a contract and one of its events, for
-      registration errors that are shared across ecosystems — "contract" /
+      registration errors that are shared across ecosystems: "contract" /
       "event" on EVM and Fuel, "program" / "instruction" on SVM. */
   contractNoun: string,
   eventNoun: string,
@@ -29,14 +29,14 @@ type t = {
       user's `where`-returned filter (`block.number` on EVM, `block.height`
       on Fuel, `slot` on SVM) and surfaces the raw inner `{_gte?, _lte?,
       _every?}` chunk as `option<unknown>`. The inner chunk is then parsed
-      a second time in `Main.res` by the shared `blockRangeSchema` — that
+      a second time in `Main.res` by the shared `blockRangeSchema`, which
       keeps range-field validation in one place for every ecosystem. */
   onBlockFilterSchema: S.t<option<unknown>>,
   /** Schema that unwraps the ecosystem-specific `block` wrapper from the
       user's `onEvent` `where` value (`block.number` on EVM, `block.height`
       on Fuel) and surfaces the raw inner `{_gte?}` chunk as
       `option<unknown>`. Separate from `onBlockFilterSchema` because event
-      block filters support only `_gte` (→ per-event `startBlock`) — `_lte`
+      block filters support only `_gte` (→ per-event `startBlock`). `_lte`
       and `_every` are rejected by the inner `eventBlockRangeSchema` in
       `LogSelection.res`. SVM parses its own `where` (including the
       `block.slot` chunk), so its schema always surfaces `None`. */

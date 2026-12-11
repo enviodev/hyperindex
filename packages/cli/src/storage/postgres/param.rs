@@ -4,8 +4,8 @@
 //! round-trip differently through it, and the statements here were written
 //! against text.
 //!
-//! The server tells the driver what type each parameter is — the statement's own
-//! casts decide it — so a parameter never has to name its type, only render
+//! The server tells the driver what type each parameter is (the statement's own
+//! casts decide it), so a parameter never has to name its type, only render
 //! itself.
 
 use bytes::BytesMut;

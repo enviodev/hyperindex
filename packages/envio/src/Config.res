@@ -79,7 +79,7 @@ type chain = {
 }
 
 // How a backend spells column names, mirroring `column_name_format` in
-// config.yaml. Only the internal columns the runtime appends need it — user
+// config.yaml. Only the internal columns the runtime appends need it: user
 // field names arrive pre-resolved from the CLI.
 type columnNameFormat = | @as("original") Original | @as("snake_case") SnakeCase
 
@@ -139,7 +139,7 @@ type t = {
   isDev: bool,
   // An `envio start --chain` process: drives a subset of the schema's chains
   // while sibling processes drive the rest, so it only touches what its own
-  // chains own — their partitions' indexes, their `ready_at`, their resume.
+  // chains own: their partitions' indexes, their `ready_at`, their resume.
   isolated: bool,
   userEntitiesByName: dict<Internal.entityConfig>,
   userEntities: array<Internal.entityConfig>,
@@ -557,7 +557,7 @@ let parseEntitiesFromJson = (
     // Resolve per-entity storage against the global config. The CLI
     // validates that an entity never opts into a backend the global
     // config didn't enable, and that at least one backend stays true
-    // for an annotated entity — so `getOr(false)` is safe here.
+    // for an annotated entity, so `getOr(false)` is safe here.
     let storage: Internal.entityStorage = switch entityJson["storage"] {
     | Some(s) =>
       switch s["clickhouse"] {
@@ -741,7 +741,7 @@ let fromPublic = (publicConfigJson: JSON.t, ~env=IndexerEnv.read()) => {
   }
 
   // Parse contract configs (ABIs, events, handlers).
-  // SVM stores them under `svm.programs` in the public JSON — the per-program
+  // SVM stores them under `svm.programs` in the public JSON: the per-program
   // events drive `indexer.onInstruction` registration the same way EVM/Fuel
   // contracts drive `onEvent`.
   let publicContractsConfig = switch (
@@ -804,7 +804,7 @@ let fromPublic = (publicConfigJson: JSON.t, ~env=IndexerEnv.read()) => {
   // Build event configs for a contract from JSON event items.
   //
   // `~addresses` is the chain-side address list. For SVM programs it's the
-  // single base58 program_id — wired onto each instruction's event config so
+  // single base58 program_id, wired onto each instruction's event config so
   // the source can build `(programId, discriminator)`-keyed InstructionSelections.
   // EVM and Fuel ignore it (the address lives in `ChainContract.addresses` and
   // is looked up at dispatch time, not stamped on the event).
@@ -961,7 +961,7 @@ let fromPublic = (publicConfigJson: JSON.t, ~env=IndexerEnv.read()) => {
 
     // One address listed twice for the same contract would violate the
     // (chainId, address, contract) primary key of envio_addresses with an
-    // opaque Postgres error — fail fast instead. Two contracts may share an
+    // opaque Postgres error, so fail fast instead. Two contracts may share an
     // address: each indexes it with its own events. parseAddress already
     // canonicalizes casing (checksum or lowercase), so an exact match
     // catches case variants too.

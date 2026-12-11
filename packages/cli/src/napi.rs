@@ -51,8 +51,8 @@ pub(crate) fn get_config_json(
 /// consulting the filesystem or process environment. Schema text, interpolation
 /// variables, and ABI/IDL file bodies are supplied explicitly so callers can use
 /// this from any working directory. With `with_indexer_types`, also returns the
-/// generated `.envio/types.d.ts` — the same TypeScript production codegen writes
-/// — from the single parse, so a caller can type-check handlers against the
+/// generated `.envio/types.d.ts` (the same TypeScript production codegen writes)
+/// from the single parse, so a caller can type-check handlers against the
 /// config's `indexer` surface without re-parsing.
 #[napi_derive::napi]
 pub(crate) fn from_user_api(
@@ -142,7 +142,7 @@ pub(crate) async fn run_cli(
     {
         Ok(m) => m,
         Err(e) if !e.use_stderr() => {
-            // Help / version — clap writes to stdout; nothing for JS to do.
+            // Help / version: clap writes to stdout; nothing for JS to do.
             print!("{e}");
             return Ok(None);
         }

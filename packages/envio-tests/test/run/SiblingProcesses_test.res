@@ -98,7 +98,7 @@ describe("Two processes indexing one schema", () => {
           ).toEqual([("Item$1", true), ("Item$137", true)]),
       )
       // A ClickHouse read stops at the progress its own run knew of, so the rows
-      // are read by a run resumed after both siblings — once nothing else is
+      // are read by a run resumed after both siblings, once nothing else is
       // left to read, since that run builds indexes of its own.
       let items: array<item> = await (await indexer.restart()).query("Item")
 

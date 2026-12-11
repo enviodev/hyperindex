@@ -90,7 +90,7 @@ pub(crate) fn integer(value: &Value) -> ValueResult<(bool, U256)> {
                 .filter(|float| float.fract() == 0.0 && float.abs() < 2f64.powi(64))
             {
                 // A JS number is a double, so an integer may arrive as `5.0`.
-                #[allow(
+                #[expect(
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss,
                     reason = "an integral double below 2^64"

@@ -1,10 +1,8 @@
-use anyhow::Result;
-
 use super::pg_type::{pg_field_type, ChainIdMode};
 use crate::storage::schema::FieldType;
 
 /// One column of a table, as the caller describes it. `name` is already the
-/// database name — a `column_name_format` rename is resolved before the spec is
+/// database name: a `column_name_format` rename is resolved before the spec is
 /// built, so nothing here has to know the schema field it came from.
 #[derive(Clone)]
 pub(crate) struct ColumnSpec {
@@ -35,7 +33,7 @@ pub(crate) fn create_table_query(
     pg_schema: &str,
     is_numeric_array_as_text: bool,
     chain_id_mode: ChainIdMode,
-) -> Result<String> {
+) -> String {
     let columns = spec
         .columns
         .iter()
@@ -80,10 +78,10 @@ pub(crate) fn create_table_query(
         None => String::new(),
     };
 
-    Ok(format!(
+    format!(
         "CREATE TABLE IF NOT EXISTS \"{pg_schema}\".\"{}\"({columns}{primary_key}){partition_by};",
         spec.table_name
-    ))
+    )
 }
 
 /// One chain's partition of a per-chain entity's table.
@@ -115,7 +113,7 @@ mod tests {
     }
 
     fn render(spec: &TableSpec) -> String {
-        create_table_query(spec, "test_schema", false, ChainIdMode::Int32).unwrap()
+        create_table_query(spec, "test_schema", false, ChainIdMode::Int32)
     }
 
     #[test]

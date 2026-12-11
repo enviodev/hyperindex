@@ -37,7 +37,7 @@ type Turn = ThreadsafeFunction<(), (), (), Status, false, true>;
 
 /// Something Rust hands to JavaScript, run on its thread. An error is the
 /// JavaScript it called throwing, thrown again by the call it runs in.
-pub(crate) type Delivery = Box<dyn FnOnce(&Env) -> napi::Result<()> + Send>;
+pub(crate) type Delivery = Box<dyn FnOnce(Env) -> napi::Result<()> + Send>;
 
 thread_local! {
     static THIS_THREAD: RefCell<Option<Arc<JsThread>>> = const { RefCell::new(None) };
@@ -45,7 +45,7 @@ thread_local! {
 
 /// Runs what a call from JavaScript woke. Called at the end of that call,
 /// holding no lock. An error is a delivery throwing, for that call to throw.
-pub(crate) fn run_woken(env: &Env) -> napi::Result<()> {
+pub(crate) fn run_woken(env: Env) -> napi::Result<()> {
     let this_thread = THIS_THREAD.with(|this_thread| this_thread.borrow().clone());
     match this_thread {
         Some(js_thread) => js_thread.run(env, false),
@@ -98,7 +98,7 @@ struct JsTask {
 
 impl JsThread {
     /// The JavaScript thread `env` belongs to. Called on it.
-    pub(crate) fn of(env: &Env) -> napi::Result<Arc<JsThread>> {
+    pub(crate) fn of(env: Env) -> napi::Result<Arc<JsThread>> {
         if let Some(js_thread) = THIS_THREAD.with(|this_thread| this_thread.borrow().clone()) {
             return Ok(js_thread);
         }
@@ -107,7 +107,7 @@ impl JsThread {
         let turn =
             env.create_function_from_closure::<(), (), _>("jsThreadTurn", move |context| {
                 match turn_me.get().and_then(Weak::upgrade) {
-                    Some(js_thread) => js_thread.run(context.env, true),
+                    Some(js_thread) => js_thread.run(*context.env, true),
                     None => Ok(()),
                 }
             })?
@@ -189,7 +189,7 @@ impl JsThread {
     /// ends the run with its error, for the caller to throw, and what is left
     /// waits for the next turn: napi took the exception off the call, and
     /// JavaScript refuses every call while it is thrown again.
-    fn run(&self, env: &Env, is_turn: bool) -> napi::Result<()> {
+    fn run(&self, env: Env, is_turn: bool) -> napi::Result<()> {
         if self.running.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
@@ -246,7 +246,7 @@ impl JsThread {
     }
 
     /// One `setImmediate` for every task parked since the last one.
-    fn ask_event_loop_turn(&self, env: &Env) -> napi::Result<()> {
+    fn ask_event_loop_turn(&self, env: Env) -> napi::Result<()> {
         {
             let mut after_turn = self.after_event_loop_turn.lock().unwrap();
             if after_turn.parked.is_empty() || after_turn.asked {
@@ -270,7 +270,7 @@ impl JsThread {
                     let _ = turned.send(());
                     drop(busy);
                 }
-                js_thread.run(context.env, false)
+                js_thread.run(*context.env, false)
             },
         );
         let asked = on_turn.and_then(|on_turn| {
@@ -306,9 +306,9 @@ impl<Args: JsValuesTupleIntoVec + Send + 'static> JsCallback<Args> {
     }
 
     /// An error is the function throwing.
-    pub(crate) fn call(&self, env: &Env, args: Args) -> napi::Result<()> {
+    pub(crate) fn call(&self, env: Env, args: Args) -> napi::Result<()> {
         match self.0.lock().unwrap().as_ref() {
-            Some(function) => function.borrow_back(env)?.call(args),
+            Some(function) => function.borrow_back(&env)?.call(args),
             None => Ok(()),
         }
     }
