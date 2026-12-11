@@ -16,31 +16,16 @@ permissions:
   contents: read
 
 jobs:
-  # Determine npm tag from release tag name:
-  #   v1.2.3, v1.2.3-alpha.1, v1.2.3-rc.1 → next
-  #   anything else → dev
   prepare:
     runs-on: ubuntu-latest
     outputs:
-      npm_tag: ${{ steps.tag.outputs.npm_tag }}
-      version: ${{ steps.tag.outputs.version }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Determine npm tag
-        id: tag
+      - name: Read version from release tag
+        id: version
         env:
           TAG: ${{ github.ref_name }}
-        run: |
-          VERSION="${TAG#v}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-          # Valid semver or semver with -alpha/-rc prerelease → next
-          if echo "$VERSION" | grep -qP '^\d+\.\d+\.\d+(-(?:alpha|rc)\.\d+)?$'; then
-            echo "npm_tag=next" >> "$GITHUB_OUTPUT"
-            echo "Tag: next"
-          else
-            echo "npm_tag=dev" >> "$GITHUB_OUTPUT"
-            echo "Tag: dev"
-          fi
+        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
       # Only a commit the tests passed on is released. Nothing is taken from
       # that run: every package is built below, in this run.
@@ -142,7 +127,7 @@ jobs:
             fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
           "
           echo "Publishing $(node -p "require('./package.json').name")@${VERSION}"
-          npm publish --access public --tag latest
+          npm publish --access public
 
   # Publish the base envio package to npm
   publish-envio-package:
@@ -169,7 +154,6 @@ jobs:
         working-directory: ./pkg
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-          NPM_TAG: ${{ needs.prepare.outputs.npm_tag }}
         run: |
           # Patch version and optionalDependencies versions
           node -e "
@@ -183,5 +167,5 @@ jobs:
             }
             fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
           "
-          echo "Publishing envio@${VERSION} with tag ${NPM_TAG}"
-          npm publish --access public --tag "$NPM_TAG"
+          echo "Publishing envio@${VERSION}"
+          npm publish --access public
