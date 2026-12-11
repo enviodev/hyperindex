@@ -119,7 +119,7 @@ pub(crate) struct SimulateChain {
 }
 
 /// Where an item lands, as the batch that runs it reports it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum DeliveryKey {
     Event {
         block: u64,
@@ -154,7 +154,7 @@ impl DeliveryKey {
 /// The items a chain was given that no batch has run yet.
 pub(crate) struct SimulateDelivery {
     /// By where each lands: its index in the chain's `simulate` array.
-    pending: Mutex<HashMap<DeliveryKey, usize>>,
+    pending: Mutex<BTreeMap<DeliveryKey, usize>>,
 }
 
 impl SimulateDelivery {
@@ -431,7 +431,7 @@ struct Rows {
     events: Vec<EventRow>,
     transactions: Table,
     blocks: Table,
-    delivery: HashMap<DeliveryKey, usize>,
+    delivery: BTreeMap<DeliveryKey, usize>,
 }
 
 /// An error in item `index`, as the test reads it.
@@ -521,7 +521,7 @@ struct Reader<'a> {
     /// `(block, position)` to the first item there.
     coordinates: HashMap<(u64, u64), usize>,
     events: Vec<EventRow>,
-    delivery: HashMap<DeliveryKey, usize>,
+    delivery: BTreeMap<DeliveryKey, usize>,
     /// EVM: per block, its transactions' fields by index, as RPC values.
     evm_transactions: BTreeMap<u64, BTreeMap<u32, Map<String, Value>>>,
     simulated_transactions: HashSet<(u64, u32)>,
@@ -533,7 +533,7 @@ struct Reader<'a> {
     svm_blocks: BTreeMap<u64, (simple::Block, Option<SvmTransactionCounts>)>,
     svm_transactions: BTreeMap<(u64, u32), (simple::Transaction, Vec<simple::AccountActivity>)>,
     /// SVM: per `(slot, transaction)`, its instructions' paths to the item.
-    svm_paths: HashMap<(u64, u32), HashMap<Vec<u32>, usize>>,
+    svm_paths: HashMap<(u64, u32), BTreeMap<Vec<u32>, usize>>,
 }
 
 /// An error the test reads, marked as about its `simulate` items.
@@ -1024,11 +1024,11 @@ impl<'a> Reader<'a> {
                     .collect::<ValueResult<Vec<u32>>>()
             })
             .map_err(in_item)?,
-            // The transaction's next top-level instruction.
+            // The transaction's next top-level instruction: paths sort by
+            // their first step, so the last one holds the highest.
             None => vec![paths
-                .keys()
-                .filter_map(|path| path.first())
-                .max()
+                .last_key_value()
+                .and_then(|(path, _)| path.first())
                 .map_or(0, |last| last + 1)],
         };
         if let Some(first) = paths.get(&path) {
@@ -1514,7 +1514,7 @@ fn read_rows(chain: &SimulateChain, shared: &Shared) -> Result<Rows, String> {
         next_log_index: 0,
         coordinates: HashMap::new(),
         events: Vec::new(),
-        delivery: HashMap::new(),
+        delivery: BTreeMap::new(),
         evm_transactions: BTreeMap::new(),
         simulated_transactions: HashSet::new(),
         evm_blocks: BTreeMap::new(),
