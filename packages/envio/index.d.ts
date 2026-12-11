@@ -2242,6 +2242,10 @@ export type IndexerFromConfig<Config extends IndexerConfigTypes = GlobalConfig> 
      * reorg with `rollback_on_reorg: true`. It runs at the start of the next batch, before that
      * batch's onEvent handlers, and reads entities as the rollback left them. It can't change
      * entities. A throw stops the indexer like an onEvent handler error.
+     *
+     * Like onEvent, it first runs with `context.isPreload` true: guard side effects with it.
+     * If the indexer stops before the rollback is saved, the rollback and this handler can run again
+     * after a restart.
      */
     readonly onRollback: (handler: (args: OnRollbackArgs<Config>) => Promise<void>) => void;
     /**
