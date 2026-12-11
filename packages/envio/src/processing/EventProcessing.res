@@ -1,4 +1,4 @@
-exception ProcessingError({message: string, exn: exn, item: Internal.item})
+exception ProcessingError({message: string, exn: exn, logger: Logger.t})
 
 // An event registered only for its contract register has no handler to run.
 let hasHandler = (item: Internal.item) =>
@@ -22,7 +22,7 @@ let invokeHandler = (runtime: HandlerRuntime.t, item: Internal.item) => {
 }
 
 let makeHandlerRun = (runtime: HandlerRuntime.t, ~item, ~mode): RunScope.handlerRun => {
-  item,
+  subject: Item(item),
   mode,
   isResolved: false,
   isAborted: false,
@@ -57,7 +57,13 @@ let runHandlerOrThrow = async (runtime: HandlerRuntime.t, item: Internal.item) =
   switch await RunScope.enter(scope, invokeHandler, runtime, item) {
   | exception exn =>
     scope->RunScope.resolve
-    throw(ProcessingError({message: item->handlerErrorMessage, item, exn}))
+    throw(
+      ProcessingError({
+        message: item->handlerErrorMessage,
+        exn,
+        logger: runtime.params.hostState->HostState.loggerForItem(item),
+      }),
+    )
   | () =>
     scope->RunScope.resolve
     switch runtime->eventStat(item) {
@@ -113,7 +119,7 @@ let firstRunBatch = async (batch: Batch.t, ~runtime) => {
 // Puts a kept run's writes in the store, and makes it final, so its context is
 // refused from here on like any resolved run's. It is its event's handler run,
 // so its time counts as one.
-let keep = (run: RunScope.handlerRun, ~speculation: Speculation.t, ~runtime) => {
+let keep = (run: RunScope.handlerRun, ~item, ~speculation: Speculation.t, ~runtime) => {
   let hostState = runtime.HandlerRuntime.params.hostState
   let writtenBlocks = hostState->HostState.writtenBlocks
   speculation.writes->Array.forEach(({table, change}) =>
@@ -121,13 +127,13 @@ let keep = (run: RunScope.handlerRun, ~speculation: Speculation.t, ~runtime) => 
   )
   switch (hostState->HostState.effectCallRecorder, speculation.effectCalls) {
   | (Some(record), Some(calls)) =>
-    let chainId = run.item->Internal.getItemChainId
-    let blockNumber = run.item->Internal.getItemBlockNumber
+    let chainId = item->Internal.getItemChainId
+    let blockNumber = item->Internal.getItemBlockNumber
     calls->Array.forEach(({effectName, call}) => record(~effectName, ~chainId, ~blockNumber, call))
   | _ => ()
   }
   run.mode = Final
-  switch runtime->eventStat(run.item) {
+  switch runtime->eventStat(item) {
   | Some(stat) => stat->HostState.recordHandlerDuration(~duration=speculation.seconds)
   | None => ()
   }
@@ -141,16 +147,111 @@ let runBatchHandlersOrThrow = async (
 ) =>
   for idx in 0 to firstRuns->Array.length - 1 {
     let run = firstRuns->Array.getUnsafe(idx)
-    switch run.mode {
-    | Speculative(speculation) =>
+    switch (run.subject, run.mode) {
+    | (Item(item), Speculative(speculation)) =>
       if speculation->Speculation.settle {
-        run->keep(~speculation, ~runtime)
+        run->keep(~item, ~speculation, ~runtime)
       } else {
-        await runtime->runHandlerOrThrow(run.item)
+        await runtime->runHandlerOrThrow(item)
       }
-    | Preload | Final => await runtime->runHandlerOrThrow(run.item)
+    | (Item(item), Preload | Final) => await runtime->runHandlerOrThrow(item)
+    // A batch's first runs are its items'; onRollback runs separately.
+    | (Rollback(_), _) => ()
     }
   }
+
+// One `indexer.onRollback` call: a handler and a chain the rollback moved.
+type rollbackRun = {
+  handler: Internal.onRollbackHandler,
+  chainId: ChainId.t,
+  rollback: Internal.rollback,
+}
+
+// A chain gets the ids of its own entities and of every cross-chain one: a
+// cross-chain row belongs to no single chain. By chain, chains without a
+// handler left out.
+let makeRollbackRuns = (
+  runtime: HandlerRuntime.t,
+  {chains, changedEntityIds: allChangedEntityIds}: HostState.rollbackForHandlers,
+) => {
+  let hostState = runtime.params.hostState
+  chains
+  ->Dict.valuesToArray
+  ->Array.filterMap(({chainId, progressBlockBefore, progressBlockAfter}) => {
+    let handlers = (hostState->HostState.getChain(~chainId)).onRollbackHandlers
+    if handlers->Utils.Array.isEmpty {
+      None
+    } else {
+      let changedEntityIds = Dict.make()
+      runtime.params.config.userEntities->Array.forEach(entityConfig =>
+        changedEntityIds->Dict.set(entityConfig.name, [])
+      )
+      allChangedEntityIds->Array.forEach(({entityName, entityId, scope}) =>
+        switch scope {
+        | Chain(rowChainId) if rowChainId !== chainId => ()
+        | Chain(_) | CrossChain =>
+          changedEntityIds->Dict.getUnsafe(entityName)->Array.push(entityId)->ignore
+        }
+      )
+      let rollback: Internal.rollback = {
+        progressBlockBefore: {number: progressBlockBefore},
+        progressBlockAfter: {number: progressBlockAfter},
+        changedEntityIds,
+      }
+      Some(handlers->Array.map(handler => {handler, chainId, rollback}))
+    }
+  })
+}
+
+// onRollback only reads, so its first run never needs keeping.
+let rollbackScope = (runtime: HandlerRuntime.t, run: rollbackRun, ~mode) => RunScope.Handler({
+  subject: Rollback({chainId: run.chainId}),
+  mode,
+  isResolved: false,
+  isAborted: false,
+  chainLogger: (runtime.params.hostState->HostState.getChain(~chainId=run.chainId)).logger,
+  ecosystem: runtime->HandlerRuntime.ecosystem,
+})
+
+let invokeRollbackHandler = (runtime: HandlerRuntime.t, run: rollbackRun) =>
+  run.handler({rollback: run.rollback, context: runtime.handlerContext})
+
+// Errors dropped, as for an item's preload.
+let preloadRollback = async (runtime, run) => {
+  let scope = runtime->rollbackScope(run, ~mode=Preload)
+  try await RunScope.enter(scope, invokeRollbackHandler, runtime, run) catch {
+  | _ => ()
+  }
+  scope->RunScope.resolve
+}
+
+let runRollbackHandlerOrThrow = async (runtime, run) => {
+  let scope = runtime->rollbackScope(run, ~mode=Final)
+  switch await RunScope.enter(scope, invokeRollbackHandler, runtime, run) {
+  | exception exn =>
+    scope->RunScope.resolve
+    throw(
+      ProcessingError({
+        message: `Unexpected error in the onRollback handler for chain ${run.chainId->ChainId.toString}. Please handle the error to keep the indexer running smoothly.`,
+        exn,
+        logger: (runtime.params.hostState->HostState.getChain(~chainId=run.chainId)).logger,
+      }),
+    )
+  | () => scope->RunScope.resolve
+  }
+}
+
+// Chains run concurrently; a chain's handlers run in the order they were
+// registered.
+let runRollbackHandlersOrThrow = async (runtime, runsByChain: array<array<rollbackRun>>) => {
+  let _ = await runsByChain
+  ->Array.map(async chainRuns => {
+    for idx in 0 to chainRuns->Array.length - 1 {
+      await runtime->runRollbackHandlerOrThrow(chainRuns->Array.getUnsafe(idx))
+    }
+  })
+  ->Promise.all
+}
 
 let registerProcessEventBatchMetrics = (
   ~logger,
@@ -193,9 +294,23 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
     let clock = hostState->HostState.clock
     let timeRef = clock->Clock.readTimeRef
 
-    let firstRuns = await batch->firstRunBatch(~runtime)
+    // The first batch after a rollback reports it before its own handlers run,
+    // and is the one whose write commits the rollback diff.
+    let rollbackRuns = switch hostState->HostState.takeRollbackForHandlers {
+    | Some(rollback) => runtime->makeRollbackRuns(rollback)
+    | None => []
+    }
+
+    let (_, firstRuns) = await Promise.all2((
+      rollbackRuns->Array.flat->Array.map(run => runtime->preloadRollback(run))->Promise.all,
+      batch->firstRunBatch(~runtime),
+    ))
 
     let elapsedTimeAfterLoaders = clock->Clock.secondsSince(timeRef)
+
+    if rollbackRuns->Utils.Array.notEmpty {
+      await runtime->runRollbackHandlersOrThrow(rollbackRuns)
+    }
 
     await firstRuns->runBatchHandlersOrThrow(~runtime)
 
@@ -228,10 +343,7 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
   } catch {
   | Persistence.StorageError({message, reason}) =>
     reason->ErrorHandling.make(~msg=message, ~logger)->Error
-  | ProcessingError({message, exn, item}) =>
-    exn
-    ->ErrorHandling.make(~msg=message, ~logger=hostState->HostState.loggerForItem(item))
-    ->Error
+  | ProcessingError({message, exn, logger}) => exn->ErrorHandling.make(~msg=message, ~logger)->Error
   | exn => exn->ErrorHandling.make(~msg="Failed processing batch", ~logger)->Error
   }
 }

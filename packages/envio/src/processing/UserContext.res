@@ -69,7 +69,7 @@ let rec callEffect = (
   effect: Internal.effect,
   input: Internal.effectInput,
 ) => {
-  let handlerChainId = run.item->Internal.getItemChainId
+  let handlerChainId = run->RunScope.handlerChainId
   let scope = params->isCrossChain(effect) ? Internal.CrossChain : Internal.Chain(handlerChainId)
 
   switch (caller, scope) {
@@ -107,7 +107,7 @@ let rec callEffect = (
       makeContext,
       cacheKey: input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow,
       chainId: handlerChainId,
-      blockNumber: run.item->Internal.getItemBlockNumber,
+      block: run->RunScope.handlerChangeBlock,
       isPreload: isFirstRun,
     },
     ~scope,
@@ -174,7 +174,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   // to the chain the handler runs on and a cross-chain one to the shared
   // partition.
   let scopeOf = (run: RunScope.handlerRun) =>
-    entityConfig->InMemoryStore.entityScope(~chainId=run.item->Internal.getItemChainId)
+    entityConfig->InMemoryStore.entityScope(~chainId=run->RunScope.handlerChainId)
 
   let tableFor = scope => params.hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
 
@@ -222,25 +222,37 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     }
   }
 
-  let set = (entity: Internal.entity) => {
+  // An onRollback run only reads, preload included.
+  let writingRunOrThrow = (~op) => {
     let run = RunScope.currentHandlerRunOrThrow(~prop)
+    switch run.subject {
+    | Rollback(_) =>
+      JsError.throwWithMessage(
+        `context.${prop}.${op}() is unavailable in indexer.onRollback: the rollback already restored the entities. Only read them there, with get, getOrThrow or getWhere.`,
+      )
+    | Item(item) => (run, item)
+    }
+  }
+
+  let set = (entity: Internal.entity) => {
+    let (run, item) = writingRunOrThrow(~op="set")
     run->write(
       Set({
         entityId: entity.id->EntityId.unsafeOfString,
         entity,
-        chainId: run.item->Internal.getItemChainId,
-        block: Block(run.item->Internal.getItemBlockNumber),
+        chainId: item->Internal.getItemChainId,
+        block: Block(item->Internal.getItemBlockNumber),
       }),
     )
   }
 
   let deleteUnsafe = entityId => {
-    let run = RunScope.currentHandlerRunOrThrow(~prop)
+    let (run, item) = writingRunOrThrow(~op="deleteUnsafe")
     run->write(
       Delete({
         entityId,
-        chainId: run.item->Internal.getItemChainId,
-        block: Block(run.item->Internal.getItemBlockNumber),
+        chainId: item->Internal.getItemChainId,
+        block: Block(item->Internal.getItemBlockNumber),
       }),
     )
   }
@@ -349,21 +361,26 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
   let effect = (effect: Internal.effect, input) => {
     let run = RunScope.currentHandlerRunOrThrow(~prop="effect")
     // Recorded before the call starts: building its cache key can throw.
-    let recorded = switch (params.hostState->HostState.effectCallRecorder, run->RunScope.modeOf) {
-    | (Some(_), Speculative(speculation)) =>
+    // createTestIndexer, the only recorder, never runs onRollback.
+    let recorded = switch (
+      params.hostState->HostState.effectCallRecorder,
+      run.subject,
+      run->RunScope.modeOf,
+    ) {
+    | (Some(_), Item(_), Speculative(speculation)) =>
       let call: HostState.effectCall = {input: input}
       speculation->Speculation.holdEffectCall({effectName: effect.name, call})
       Some(call)
-    | (Some(record), Final) =>
+    | (Some(record), Item(item), Final) =>
       let call: HostState.effectCall = {input: input}
       record(
         ~effectName=effect.name,
-        ~chainId=run.item->Internal.getItemChainId,
-        ~blockNumber=run.item->Internal.getItemBlockNumber,
+        ~chainId=item->Internal.getItemChainId,
+        ~blockNumber=item->Internal.getItemBlockNumber,
         call,
       )
       Some(call)
-    | (Some(_), Preload) | (None, _) => None
+    | (Some(_), Item(_), Preload) | (Some(_), Rollback(_), _) | (None, _, _) => None
     }
     let output = params->callEffect(~run, ~caller=None, effect, input)
     switch recorded {
@@ -401,7 +418,7 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
   )
   define("chain", run =>
     params.chains
-    ->ChainId.Dict.dangerouslyGetNonOption(run.item->Internal.getItemChainId)
+    ->ChainId.Dict.dangerouslyGetNonOption(run->RunScope.handlerChainId)
     ->(Utils.magic: option<Internal.chainInfo> => unknown)
   )
   params.config.userEntitiesByName->Utils.Dict.forEachWithKey((entityConfig, name) => {

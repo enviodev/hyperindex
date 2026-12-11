@@ -697,6 +697,7 @@ let cloneRegistrations = (
         HandlerRegister.onEventRegistrations: chainRegistrations.onEventRegistrations->Array.copy,
         onBlockRegistrations: chainRegistrations.onBlockRegistrations->Array.copy,
         onTransactionRegistrations: chainRegistrations.onTransactionRegistrations->Array.copy,
+        onRollbackHandlers: chainRegistrations.onRollbackHandlers->Array.copy,
       },
     )
   )

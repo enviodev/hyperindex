@@ -3,6 +3,12 @@
 // to, work a run starts without awaiting still finds its own run however late
 // it finishes, and `console` lines inside user code name what they're about.
 
+// What a handler run handles: an item of the batch, or the rollback of a chain
+// for `indexer.onRollback`.
+type handlerSubject =
+  | Item(Internal.item)
+  | Rollback({chainId: ChainId.t})
+
 // A first run is either kind of run with `context.isPreload` true. Its loads go
 // out grouped with the rest of its batch's.
 @unboxed
@@ -10,8 +16,9 @@ type mode =
   // A first run that may be kept: its reads are recorded and its writes held
   // until the batch reaches its event.
   | Speculative(Speculation.t)
-  // A first run that only warms the store for the event's final run: its
-  // writes are dropped. For a handler whose first runs are rarely kept.
+  // A first run that only warms the store for the final run: its writes are
+  // dropped. For a handler whose first runs are rarely kept, and for
+  // onRollback, which only reads.
   | Preload
   // Its writes go straight to the store: a run of an event whose first run
   // wasn't kept, or a first run the batch kept, so context use after that is
@@ -19,7 +26,7 @@ type mode =
   | Final
 
 type handlerRun = {
-  item: Internal.item,
+  subject: handlerSubject,
   mutable mode: mode,
   mutable isResolved: bool,
   // Set when a first run is ended early: an effect it called failed. Every
@@ -78,8 +85,25 @@ type storage
 // Before that, using it at all makes every `await` in the process slower.
 let storage = makeStorage()
 
+let handlerChainId = (run: handlerRun) =>
+  switch run.subject {
+  | Item(item) => item->Internal.getItemChainId
+  | Rollback({chainId}) => chainId
+  }
+
+// What the run changes belongs to: its item's block, or for onRollback the
+// rollback's diff, which the same write commits.
+let handlerChangeBlock = (run: handlerRun): ChangeBlock.t =>
+  switch run.subject {
+  | Item(item) => Block(item->Internal.getItemBlockNumber)
+  | Rollback(_) => RollbackDiff
+  }
+
 let handlerLogger = (run: handlerRun) =>
-  run.item->Ecosystem.loggerForItem(~ecosystem=run.ecosystem, ~logger=run.chainLogger)
+  switch run.subject {
+  | Item(item) => item->Ecosystem.loggerForItem(~ecosystem=run.ecosystem, ~logger=run.chainLogger)
+  | Rollback(_) => run.chainLogger->Logger.withFields({"handler": "onRollback"})
+  }
 
 let contractRegisterLogger = (run: contractRegisterRun) =>
   run.item->Ecosystem.loggerForItem(~ecosystem=run.ecosystem, ~logger=run.chainLogger)

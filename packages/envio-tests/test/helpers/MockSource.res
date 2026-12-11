@@ -201,6 +201,7 @@ let installMockSourceRegistrations = (
           onEventRegistrations: [],
           onBlockRegistrations: [],
           onTransactionRegistrations: [],
+          onRollbackHandlers: [],
         }
         registrationsByChainId->Dict.set(key, registrations)
         registrations
