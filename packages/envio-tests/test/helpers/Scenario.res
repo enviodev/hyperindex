@@ -150,15 +150,30 @@ let makeWithEnvironmentVariable = (name, value: option<string>, make) => {
   }
 }
 
+// Polls until `predicate` holds. Bounded so a condition that never arrives
+// fails with what it was waiting for, rather than as a suite-level timeout.
+let waitUntilAsync = async (predicate, ~message, ~timeoutMs=5000.) => {
+  let deadline = Date.now() +. timeoutMs
+  while !(await predicate()) {
+    if Date.now() > deadline {
+      JsError.throwWithMessage(`Timed out waiting for ${message}`)
+    }
+    await Utils.delay(1)
+  }
+}
+
+let waitUntil = (predicate, ~message, ~timeoutMs=?) =>
+  waitUntilAsync(async () => predicate(), ~message, ~timeoutMs?)
+
 // Every source's known height, as `envio_source_known_height` reports them
 // once the first is known, for a run whose sources answer over real I/O.
 let firstKnownHeights = async (indexer: IndexerRunner.t) => {
   let knownHeights = ref([])
-  while knownHeights.contents->Array.length === 0 {
-    // Real time: the height is read over real I/O.
-    await Utils.delay(5)
+  // The height is read over real I/O.
+  await waitUntilAsync(async () => {
     knownHeights := (await indexer.metric("envio_source_known_height"))
-  }
+    knownHeights.contents->Utils.Array.notEmpty
+  }, ~message="a source to report its known height")
   knownHeights.contents
 }
 
@@ -554,21 +569,6 @@ let enterReorgThreshold = async (
   ])
   await indexer.getBatchWritePromise()
 }
-
-// Polls until `predicate` holds. Bounded so a condition that never arrives
-// fails with what it was waiting for, rather than as a suite-level timeout.
-let waitUntilAsync = async (predicate, ~message, ~timeoutMs=5000.) => {
-  let deadline = Date.now() +. timeoutMs
-  while !(await predicate()) {
-    if Date.now() > deadline {
-      JsError.throwWithMessage(`Timed out waiting for ${message}`)
-    }
-    await Utils.delay(1)
-  }
-}
-
-let waitUntil = (predicate, ~message, ~timeoutMs=?) =>
-  waitUntilAsync(async () => predicate(), ~message, ~timeoutMs?)
 
 // A refused write reaches the indexer's error boundary rather than a promise the
 // test could await, so `onError` captures it there. `awaitStorageError` answers
