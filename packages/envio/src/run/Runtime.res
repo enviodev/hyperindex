@@ -217,10 +217,7 @@ let startChainOf = (
   onTransactionRegistrations: onTransactionRegistrations->Array.map((
     reg
   ): transactionRegistrationRecord => {index: reg.index}),
-  sources: ?switch simulate {
-  | Some(_) => None
-  | None => chainConfig->sourcesConfigOf(~maxAddressesPerRequest)
-  },
+  sources: ?(chainConfig->sourcesConfigOf(~maxAddressesPerRequest)),
   boundFieldsJson: logger.boundFieldsJson,
   ?simulate,
 }

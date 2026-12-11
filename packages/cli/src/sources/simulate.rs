@@ -153,8 +153,8 @@ impl DeliveryKey {
 
 /// The items a chain was given that no batch has run yet.
 pub(crate) struct SimulateDelivery {
-    /// By where each lands: the indexes in the chain's `simulate` array.
-    pending: Mutex<HashMap<DeliveryKey, Vec<usize>>>,
+    /// By where each lands: its index in the chain's `simulate` array.
+    pending: Mutex<HashMap<DeliveryKey, usize>>,
 }
 
 impl SimulateDelivery {
@@ -173,16 +173,8 @@ impl SimulateDelivery {
 
     /// Ascending.
     pub(crate) fn undelivered(&self) -> Vec<usize> {
-        let mut indexes: Vec<usize> = self
-            .pending
-            .lock()
-            .unwrap()
-            .values()
-            .flatten()
-            .copied()
-            .collect();
+        let mut indexes: Vec<usize> = self.pending.lock().unwrap().values().copied().collect();
         indexes.sort_unstable();
-        indexes.dedup();
         indexes
     }
 }
@@ -227,13 +219,7 @@ enum EventRow {
         receipt_type: u8,
         root_contract_id: Vec<u8>,
         tx_id: String,
-        rb: Option<u64>,
-        data: Option<Vec<u8>>,
-        val: Option<u64>,
-        sub_id: Option<String>,
-        amount: Option<u64>,
-        asset_id: Option<String>,
-        to: Option<String>,
+        payload: FuelPayload,
     },
     Svm {
         slot: u64,
@@ -245,6 +231,20 @@ enum EventRow {
         is_inner: bool,
         logs: Option<Vec<(String, String)>>,
     },
+}
+
+/// What a Fuel receipt carries beyond its place: a log its id and data, a
+/// mint or burn its sub id and value, a transfer or call its recipient, asset
+/// and amount.
+#[derive(Default)]
+struct FuelPayload {
+    rb: Option<u64>,
+    data: Option<Vec<u8>>,
+    val: Option<u64>,
+    sub_id: Option<String>,
+    amount: Option<u64>,
+    asset_id: Option<String>,
+    to: Option<String>,
 }
 
 impl EventRow {
@@ -295,13 +295,7 @@ impl EventRow {
                 receipt_type,
                 root_contract_id,
                 tx_id,
-                rb,
-                data,
-                val,
-                sub_id,
-                amount,
-                asset_id,
-                to,
+                payload,
             } => push_receipt(
                 rows,
                 &ReceiptInput {
@@ -310,13 +304,13 @@ impl EventRow {
                     receipt_type: *receipt_type,
                     root_contract_id,
                     tx_id,
-                    rb: *rb,
-                    data: data.as_deref(),
-                    val: *val,
-                    sub_id: sub_id.as_deref(),
-                    amount: *amount,
-                    asset_id: asset_id.as_deref(),
-                    to: to.as_deref(),
+                    rb: payload.rb,
+                    data: payload.data.as_deref(),
+                    val: payload.val,
+                    sub_id: payload.sub_id.as_deref(),
+                    amount: payload.amount,
+                    asset_id: payload.asset_id.as_deref(),
+                    to: payload.to.as_deref(),
                     to_address: None,
                 },
             ),
@@ -376,13 +370,7 @@ fn matched_registrations(shared: &Shared, row: &EventRow) -> anyhow::Result<Vec<
             receipt_type,
             root_contract_id,
             tx_id,
-            rb,
-            data,
-            val,
-            sub_id,
-            amount,
-            asset_id,
-            to,
+            payload,
         } => {
             let fuel = shared.fuel()?;
             let view = ReceiptView {
@@ -391,13 +379,13 @@ fn matched_registrations(shared: &Shared, row: &EventRow) -> anyhow::Result<Vec<
                 receipt_type: *receipt_type,
                 root_contract_id,
                 tx_id: tx_id.as_bytes(),
-                rb: *rb,
-                data: data.as_deref(),
-                val: *val,
-                sub_id: sub_id.as_deref().map(str::as_bytes),
-                amount: *amount,
-                asset_id: asset_id.as_deref().map(str::as_bytes),
-                to: to.as_deref().map(str::as_bytes),
+                rb: payload.rb,
+                data: payload.data.as_deref(),
+                val: payload.val,
+                sub_id: payload.sub_id.as_deref().map(str::as_bytes),
+                amount: payload.amount,
+                asset_id: payload.asset_id.as_deref().map(str::as_bytes),
+                to: payload.to.as_deref().map(str::as_bytes),
                 to_address: None,
             };
             let mut matched = Vec::new();
@@ -443,7 +431,7 @@ struct Rows {
     events: Vec<EventRow>,
     transactions: Table,
     blocks: Table,
-    delivery: HashMap<DeliveryKey, Vec<usize>>,
+    delivery: HashMap<DeliveryKey, usize>,
 }
 
 /// An error in item `index`, as the test reads it.
@@ -479,6 +467,19 @@ fn rpc_value(key: &str, value: &Value, is_block: bool) -> ValueResult<Option<Val
         }
         _ => Some(value.clone()),
     })
+}
+
+/// The fields an EVM block a test left out reads as, its hash made from its
+/// number.
+fn evm_block_defaults(number: u64) -> [(&'static str, Value); 6] {
+    [
+        ("timestamp", hex_quantity(0)),
+        ("miner", Value::String(format!("0x{}", "0".repeat(40)))),
+        ("size", hex_quantity(0)),
+        ("gasLimit", hex_quantity(0)),
+        ("gasUsed", hex_quantity(0)),
+        ("hash", Value::String(format!("0x{number:064x}"))),
+    ]
 }
 
 fn rpc_object(fields: &Map<String, Value>, is_block: bool) -> ValueResult<Map<String, Value>> {
@@ -520,7 +521,7 @@ struct Reader<'a> {
     /// `(block, position)` to the first item there.
     coordinates: HashMap<(u64, u64), usize>,
     events: Vec<EventRow>,
-    delivery: HashMap<DeliveryKey, Vec<usize>>,
+    delivery: HashMap<DeliveryKey, usize>,
     /// EVM: per block, its transactions' fields by index, as RPC values.
     evm_transactions: BTreeMap<u64, BTreeMap<u32, Map<String, Value>>>,
     simulated_transactions: HashSet<(u64, u32)>,
@@ -600,14 +601,7 @@ impl<'a> Reader<'a> {
                     None => Map::new(),
                 };
                 row.insert("number".to_string(), hex_quantity(number));
-                for (key, default) in [
-                    ("timestamp", hex_quantity(0)),
-                    ("miner", Value::String(format!("0x{}", "0".repeat(40)))),
-                    ("size", hex_quantity(0)),
-                    ("gasLimit", hex_quantity(0)),
-                    ("gasUsed", hex_quantity(0)),
-                    ("hash", Value::String(format!("0x{number:064x}"))),
-                ] {
+                for (key, default) in evm_block_defaults(number) {
                     row.entry(key).or_insert(default);
                 }
                 carry(&mut self.evm_blocks, number, row, own);
@@ -739,13 +733,13 @@ impl<'a> Reader<'a> {
         }
         self.add_transaction_fields(&fields, block, transaction_index)
             .map_err(fail)?;
-        self.delivery
-            .entry(DeliveryKey::Transaction {
+        self.delivery.insert(
+            DeliveryKey::Transaction {
                 block,
                 index: transaction_index,
-            })
-            .or_default()
-            .push(index);
+            },
+            index,
+        );
         Ok(())
     }
 
@@ -822,12 +816,12 @@ impl<'a> Reader<'a> {
         let block = optional_object(item, "block").map_err(in_item)?;
         let transaction = optional_object(item, "transaction").map_err(in_item)?;
         let block = self.read_block(block, false).map_err(in_item)?;
-        if let Some(first) = self.coordinates.insert((block, log_index), index) {
-            self.coordinates.insert((block, log_index), first);
+        if let Some(first) = self.coordinates.get(&(block, log_index)) {
             return Err(simulate_error(format!(
                 "items at index {first} and {index} on chain {chain_id} both resolve to block {block}, logIndex {log_index}. Give each item a distinct logIndex (or omit logIndex so they auto-increment)."
             )));
         }
+        self.coordinates.insert((block, log_index), index);
         let params = item.get("params").cloned().unwrap_or(Value::Null);
         let registration = registrations[0].index;
         let row = match ecosystem {
@@ -903,64 +897,46 @@ impl<'a> Reader<'a> {
                         })
                         .transpose()
                 };
-                let mut row = EventRow::Fuel {
+                let payload = match kind {
+                    RegistrationKind::LogData {
+                        rb: log_id,
+                        decoder,
+                    } => FuelPayload {
+                        rb: Some(*log_id),
+                        data: Some(at_key("params", || decoder.encode(&params)).map_err(in_item)?),
+                        ..FuelPayload::default()
+                    },
+                    RegistrationKind::Mint | RegistrationKind::Burn => FuelPayload {
+                        val: Some(amount("amount").map_err(in_item)?.unwrap_or(0)),
+                        sub_id: Some(text("subId").map_err(in_item)?.unwrap_or_default()),
+                        ..FuelPayload::default()
+                    },
+                    RegistrationKind::Transfer | RegistrationKind::Call => FuelPayload {
+                        amount: Some(amount("amount").map_err(in_item)?.unwrap_or(0)),
+                        asset_id: Some(text("assetId").map_err(in_item)?.unwrap_or_default()),
+                        to: Some(text("to").map_err(in_item)?.unwrap_or_default()),
+                        ..FuelPayload::default()
+                    },
+                };
+                EventRow::Fuel {
                     block_height: block,
                     receipt_index: log_index,
                     receipt_type: kind.receipt_type(),
                     root_contract_id: src_address,
                     tx_id,
-                    rb: None,
-                    data: None,
-                    val: None,
-                    sub_id: None,
-                    amount: None,
-                    asset_id: None,
-                    to: None,
-                };
-                if let EventRow::Fuel {
-                    rb,
-                    data,
-                    val,
-                    sub_id,
-                    amount: row_amount,
-                    asset_id,
-                    to,
-                    ..
-                } = &mut row
-                {
-                    match kind {
-                        RegistrationKind::LogData {
-                            rb: log_id,
-                            decoder,
-                        } => {
-                            *rb = Some(*log_id);
-                            *data = Some(
-                                at_key("params", || decoder.encode(&params)).map_err(in_item)?,
-                            );
-                        }
-                        RegistrationKind::Mint | RegistrationKind::Burn => {
-                            *sub_id = Some(text("subId").map_err(in_item)?.unwrap_or_default());
-                            *val = Some(amount("amount").map_err(in_item)?.unwrap_or(0));
-                        }
-                        RegistrationKind::Transfer | RegistrationKind::Call => {
-                            *to = Some(text("to").map_err(in_item)?.unwrap_or_default());
-                            *asset_id = Some(text("assetId").map_err(in_item)?.unwrap_or_default());
-                            *row_amount = Some(amount("amount").map_err(in_item)?.unwrap_or(0));
-                        }
-                    }
+                    payload,
                 }
-                row
             }
             Ecosystem::Svm => unreachable!("an SVM item is an instruction"),
         };
-        self.delivery
-            .entry(DeliveryKey::Event {
+        self.delivery.insert(
+            DeliveryKey::Event {
                 block,
                 position: log_index,
                 path: Vec::new(),
-            })
-            .or_default()
-            .push(index);
+            },
+            index,
+        );
         self.events.push(row);
         Ok(())
     }
@@ -1162,14 +1138,14 @@ impl<'a> Reader<'a> {
                 held_activities.extend(activities);
             }
         }
-        self.delivery
-            .entry(DeliveryKey::Event {
+        self.delivery.insert(
+            DeliveryKey::Event {
                 block: slot,
                 position: u64::from(transaction_index),
                 path: path.iter().map(|step| i64::from(*step)).collect(),
-            })
-            .or_default()
-            .push(index);
+            },
+            index,
+        );
         self.events.push(EventRow::Svm {
             slot,
             transaction_index,
@@ -1560,18 +1536,11 @@ fn read_rows(chain: &SimulateChain, shared: &Shared) -> Result<Rows, String> {
 fn default_block(ecosystem: Ecosystem, number: u64, rows: &mut ChunkBuilder) -> anyhow::Result<()> {
     match ecosystem {
         Ecosystem::Evm => {
-            let mut block = Map::new();
+            let mut block: Map<String, Value> = evm_block_defaults(number)
+                .into_iter()
+                .map(|(key, default)| (key.to_string(), default))
+                .collect();
             block.insert("number".to_string(), hex_quantity(number));
-            for (key, default) in [
-                ("timestamp", hex_quantity(0)),
-                ("miner", Value::String(format!("0x{}", "0".repeat(40)))),
-                ("size", hex_quantity(0)),
-                ("gasLimit", hex_quantity(0)),
-                ("gasUsed", hex_quantity(0)),
-                ("hash", Value::String(format!("0x{number:064x}"))),
-            ] {
-                block.insert(key.to_string(), default);
-            }
             push_simulated_block(rows, &block)
         }
         Ecosystem::Fuel => {
