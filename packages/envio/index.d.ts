@@ -1,6 +1,7 @@
+/// <reference path="./src/bigdecimal/BigNumberModule.d.ts" />
 import * as Sury from "rescript-schema";
-import type { default as BigDecimalT } from "bignumber.js";
-export { default as BigDecimal } from "bignumber.js";
+import type { BigDecimal as BigDecimalT } from "./src/bigdecimal/BigDecimal.js";
+export { BigDecimal } from "./src/bigdecimal/BigDecimal.js";
 
 // Runtime value stubs used by the `S.*` namespace declarations further down
 // so the exported `S.bigDecimal` / `S.bigint` consts pick up typed schemas.

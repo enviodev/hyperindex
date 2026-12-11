@@ -51,9 +51,6 @@ importers:
       '@rescript/runtime':
         specifier: 12.3.1
         version: 12.3.1
-      bignumber.js:
-        specifier: 9.3.1
-        version: 9.3.1
       dotenv:
         specifier: 16.4.5
         version: 16.4.5
@@ -73,9 +70,6 @@ importers:
 
   packages/envio-tests:
     dependencies:
-      bignumber.js:
-        specifier: 9.3.1
-        version: 9.3.1
       envio:
         specifier: file:../envio
         version: link:../envio
@@ -89,6 +83,9 @@ importers:
       '@types/ws':
         specifier: 8.18.2
         version: 8.18.2
+      bignumber.js:
+        specifier: 9.3.1
+        version: 9.3.1
       rescript:
         specifier: 12.3.1
         version: 12.3.1
@@ -209,9 +206,6 @@ importers:
 
   scenarios/test_codegen:
     dependencies:
-      bignumber.js:
-        specifier: ^9.1.2
-        version: 9.3.1
       envio:
         specifier: file:../../packages/envio
         version: link:../../packages/envio

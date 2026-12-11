@@ -64,7 +64,7 @@ pub(super) fn decimal_at_scale(text: &str, scale: u32, rounding: Rounding) -> Re
     if text.is_empty() {
         bail!("a Decimal column cannot hold an empty value");
     }
-    // bignumber.js renders large or tiny magnitudes in exponential form.
+    // BigDecimal's toString renders large or tiny magnitudes in exponential form.
     let (mantissa, exponent) = match text.find(['e', 'E']) {
         Some(i) => (&text[..i], text[i + 1..].parse::<i32>()?),
         None => (text, 0),

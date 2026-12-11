@@ -45,7 +45,6 @@
     "licenses"
   ],
   "dependencies": {
-    "bignumber.js": "9.3.1",
     "express": "4.22.3",
     "@rescript/runtime": "12.3.1",
     "rescript-schema": "9.5.1",
