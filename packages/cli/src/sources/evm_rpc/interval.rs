@@ -88,7 +88,7 @@ impl IntervalState {
 
 /// Multiplicative decrease: shrink the executed interval, floored at 1 so a
 /// failing single-block query can't wedge into a zero-width range.
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "floored at 1 and saturating at u64::MAX, which is what an interval wants"

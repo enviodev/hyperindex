@@ -1,7 +1,10 @@
 //! The one module that reads the process environment. The indexer reads it
 //! where it starts and hands values on as config; the layer test keeps the
 //! runtime's logic (sources, chain buffer, address store) from importing this.
-#![allow(clippy::disallowed_methods)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the one module the environment is read in"
+)]
 
 use std::ffi::OsString;
 

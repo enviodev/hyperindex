@@ -50,7 +50,7 @@ pub(crate) struct Topology {
 }
 
 impl Topology {
-    fn engine(&self) -> &'static str {
+    fn engine(self) -> &'static str {
         if self.replicated {
             "ReplicatedMergeTree"
         } else {
@@ -58,7 +58,7 @@ impl Topology {
         }
     }
 
-    fn replacing_engine(&self, version: &str) -> String {
+    fn replacing_engine(self, version: &str) -> String {
         let version = quoted(version);
         if self.replicated {
             format!("ReplicatedReplacingMergeTree({version})")
@@ -67,7 +67,7 @@ impl Topology {
         }
     }
 
-    pub(crate) fn on_cluster(&self) -> &'static str {
+    pub(crate) fn on_cluster(self) -> &'static str {
         on_cluster_clause(self.ddl_on_cluster)
     }
 
@@ -81,7 +81,7 @@ impl Topology {
     /// checkpoint. Plain MergeTree goes by
     /// `non_replicated_deduplication_window` (0 by default), so it needs no
     /// clause.
-    fn settings(&self) -> &'static str {
+    fn settings(self) -> &'static str {
         if self.replicated {
             "\nSETTINGS replicated_deduplication_window = 0"
         } else {

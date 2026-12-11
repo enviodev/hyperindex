@@ -27,7 +27,7 @@ pub(crate) fn block_of_key(key: u64) -> u64 {
 // while the position is exactly that wide.
 const _: () = assert!(POSITION_BITS == u32::BITS);
 
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "a key's position is its low POSITION_BITS bits"
 )]
@@ -104,7 +104,7 @@ enum Values {
 }
 
 /// Where the cell just written to a var column's `bytes` ends.
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "one column of a chunk holds one page's or one merge's cells, far below 4 GiB"
 )]

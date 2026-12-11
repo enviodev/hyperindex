@@ -461,7 +461,6 @@ fn sorted_set<T: Ord>(mut keys: Vec<T>) -> Vec<T> {
 /// other keeps its number, hash and time for reorg detection and progress.
 /// Returns `ClientError::MissingFields` when the source omitted a requested
 /// non-nullable field or a joined row.
-#[allow(clippy::too_many_arguments)]
 fn process_response(
     blocks: &[RecordBatch],
     transactions: &[RecordBatch],
@@ -671,7 +670,7 @@ fn process_response(
                 number,
                 hash,
                 timestamp
-                    .and_then(|time| map_i64(&Some(time)).ok().flatten())
+                    .and_then(|time| map_i64(Some(&time)).ok().flatten())
                     .and_then(|time| u64::try_from(time).ok()),
             ),
             ReturnedBlock::Observed(ObservedBlock { number: None, .. }) => {}
@@ -1000,7 +999,6 @@ mod tests {
 
     /// `process_response` over rows written as the client's row types, laid
     /// out as the Arrow tables the server would send.
-    #[allow(clippy::too_many_arguments)]
     fn process_rows(
         blocks: Vec<Vec<simple_types::Block>>,
         transactions: Vec<Vec<simple_types::Transaction>>,

@@ -7,7 +7,7 @@
 //! free, which keeps a page's concurrent reads stable. `verify` names every
 //! request nothing expected and every expected call that never came.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "real time outside the source layer: a test server answering in real time"
 )]

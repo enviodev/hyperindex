@@ -339,7 +339,7 @@ mod tests {
         let rest = &src[start + marker.len()..];
         let end = rest.find("export type").unwrap_or(rest.len());
         let mut names = Vec::new();
-        let mut chars = rest[..end].chars().peekable();
+        let mut chars = rest[..end].chars();
         while let Some(c) = chars.next() {
             if c == '"' {
                 let mut name = String::new();
@@ -438,7 +438,7 @@ mod tests {
             .find(end_marker)
             .unwrap_or_else(|| panic!("{end_marker}"));
         let mut names = Vec::new();
-        let mut chars = rest[..end].chars().peekable();
+        let mut chars = rest[..end].chars();
         while let Some(c) = chars.next() {
             if c == '"' {
                 let mut name = String::new();

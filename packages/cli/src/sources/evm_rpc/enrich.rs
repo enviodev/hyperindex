@@ -783,6 +783,11 @@ fn plan_transactions(refs: &PageRefs, known: &dyn Known, chain_mask: u64) -> Vec
     }
 
     let mut by_reads: HashMap<ResponsesToRead, Group> = HashMap::new();
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "the groups are fetched concurrently and their rows keyed by block and index, \
+                  so this order reaches no output"
+    )]
     for (&key, tx_ref) in &refs.transactions {
         let wanted = tx_ref.mask & !tx_mask_of(Carrier::Log);
         if known.has_transaction_fields(key, wanted) {

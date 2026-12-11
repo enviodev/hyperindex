@@ -245,7 +245,7 @@ impl ArenaWriter {
         self.num(column, (tapes.len() - 1) as f64);
     }
 
-    fn optional_tape(&mut self, column: usize, tapes: &mut Vec<JsTape>, tape: &Option<JsTape>) {
+    fn optional_tape(&mut self, column: usize, tapes: &mut Vec<JsTape>, tape: Option<&JsTape>) {
         match tape {
             Some(tape) => self.tape(column, tapes, tape),
             None => self.null(column),
@@ -426,8 +426,8 @@ pub(crate) fn lay_out(built: Built) -> Result<BuiltItems> {
                 svm.text_list(4, accounts);
                 svm.bytes(5, data);
                 svm.bool(6, *is_inner);
-                svm.optional_tape(7, &mut tapes, args);
-                svm.optional_tape(8, &mut tapes, logs);
+                svm.optional_tape(7, &mut tapes, args.as_ref());
+                svm.optional_tape(8, &mut tapes, logs.as_ref());
                 writer.num(item_column::BLOCK_NUMBER, *slot as f64);
                 writer.num(item_column::LOG_INDEX, *transaction_index as f64);
                 writer.num(item_column::TRANSACTION_INDEX, *transaction_index as f64);

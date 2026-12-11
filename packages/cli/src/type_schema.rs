@@ -171,7 +171,10 @@ impl TypeIdent {
         TypeExpr::Identifier(self)
     }
 
-    //Simply an ergonomic shorthand
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "a shorthand for the arms of a match whose other arms fail"
+    )]
     pub(crate) fn get_ok_expr(self) -> anyhow::Result<TypeExpr> {
         Ok(self.get_expr())
     }

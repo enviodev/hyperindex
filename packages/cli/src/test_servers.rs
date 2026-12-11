@@ -5,6 +5,7 @@
 //! install them. ClickHouse comes from `PATH`, or is downloaded once on Linux.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -164,13 +165,14 @@ fn start_clickhouse_cluster(
     .unwrap();
     let shard = replicas
         .iter()
-        .map(|(_, _, tcp, _)| {
-            format!(
+        .fold(String::new(), |mut out, (_, _, tcp, _)| {
+            let _ = write!(
+                out,
                 "<replica><host>127.0.0.1</host><port>{tcp}</port>\
                  <user>default</user><password>{PASSWORD}</password></replica>"
-            )
-        })
-        .collect::<String>();
+            );
+            out
+        });
 
     let mut servers = Vec::new();
     for (index, (name, http, tcp, interserver)) in replicas.iter().enumerate() {
@@ -380,9 +382,11 @@ fn start_with_retries<T>(server: &str, mut start: impl FnMut(usize) -> Result<T,
 }
 
 /// The servers outlive any test, so a watcher outside this process stops them
-/// once it is gone, however it ends. It is never waited on: it has to outlive
-/// this process.
-#[allow(clippy::zombie_processes)]
+/// once it is gone, however it ends.
+#[expect(
+    clippy::zombie_processes,
+    reason = "the watcher is never waited on: it has to outlive this process"
+)]
 fn stop_with_this_process(stop: &str, root: &Path) {
     Command::new("sh")
         .arg("-c")
