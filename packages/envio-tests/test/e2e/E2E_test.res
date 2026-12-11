@@ -279,7 +279,7 @@ describe("E2E tests", () => {
                 },
                 handler: async args => {
                   let context = args.context->asContext
-                  let _ = setTimeout(
+                  let _ = indexer.delay(1)->Promise.thenResolve(
                     () => {
                       try {
                         context.simpleEntity.set({
@@ -290,7 +290,6 @@ describe("E2E tests", () => {
                       | exn => contextAfterResolveErrors->Array.push(exn->Utils.prettifyExn)
                       }
                     },
-                    1,
                   )
                 },
               },
@@ -303,15 +302,16 @@ describe("E2E tests", () => {
                     id: "1",
                     value: "value-2",
                   })
-                  // Real time: a handler still running when its batch would time out.
-                  // Wait to see what will happen when timeout finishes during the batch
-                  await Utils.delay(1)
+                  // Still running when block 10's write fires, so the batch
+                  // that block 10 belongs to hasn't finished yet.
+                  await indexer.delay(2)
                 },
               },
             ],
           }),
         },
       ])
+      await indexer.advanceTime(2)
       await indexer.waitUntilIdle()
 
       t.expect(await (indexer.query("SimpleEntity"): promise<array<simpleEntity>>)).toEqual([

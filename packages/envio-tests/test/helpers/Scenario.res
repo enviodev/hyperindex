@@ -557,15 +557,18 @@ let enterReorgThreshold = async (
 
 // Polls until `predicate` holds. Bounded so a condition that never arrives
 // fails with what it was waiting for, rather than as a suite-level timeout.
-let waitUntil = async (predicate, ~message, ~timeoutMs=5000.) => {
+let waitUntilAsync = async (predicate, ~message, ~timeoutMs=5000.) => {
   let deadline = Date.now() +. timeoutMs
-  while !predicate() {
+  while !(await predicate()) {
     if Date.now() > deadline {
       JsError.throwWithMessage(`Timed out waiting for ${message}`)
     }
     await Utils.delay(1)
   }
 }
+
+let waitUntil = (predicate, ~message, ~timeoutMs=?) =>
+  waitUntilAsync(async () => predicate(), ~message, ~timeoutMs?)
 
 // A refused write reaches the indexer's error boundary rather than a promise the
 // test could await, so `onError` captures it there. `awaitStorageError` answers

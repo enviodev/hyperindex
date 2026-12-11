@@ -150,7 +150,10 @@ export const isInPoll = (code: string[], index: number) =>
       (/\bwhile\b/.test(header) && !/\bwhile\s*\(?\s*Date\.now\(\)\s*-/.test(header)),
   );
 
-export const handlerStart = /\b(?:preloadHandler|handler|contractRegister)\s*:\s*async\b/;
+// A real wait: a zero delay is a turn of the event loop, not time.
+export const realDelay = /\bUtils\.delay\((?!0\))([^)]*)\)/;
+
+const handlerStart = /\b(?:preloadHandler|handler|contractRegister)\s*:\s*async\b/;
 
 export const isInHandler = (code: string[], index: number) =>
   [code[index], ...enclosingHeaders(code, index)].some((header) => handlerStart.test(header));

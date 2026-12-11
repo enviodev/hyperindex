@@ -1,21 +1,30 @@
 import type { file, violation } from "./shared.ts";
-import { blankComments, handlerStart, isRealTimeAt, isTestHelper, testRescriptFiles } from "./shared.ts";
-
-const handlerDelay = new RegExp(`${handlerStart.source}.*\\bUtils\\.delay\\((?!0\\))([^)]*)\\)`);
+import {
+  blankComments,
+  isInHandler,
+  isInPoll,
+  isRealTimeAt,
+  isTestHelper,
+  realDelay,
+  testRescriptFiles,
+} from "./shared.ts";
 
 export const findUnsetDurations = (files: file[]): violation[] =>
   testRescriptFiles(files)
     .filter(({ path }) => !isTestHelper(path))
     .flatMap(({ path, text }) => {
       const lines = text.split("\n");
+      // Without strings, so a test named "waits for ..." opens no loop.
+      const bareCode = blankComments(text, { andStrings: true }).split("\n");
       return blankComments(text).split("\n").flatMap((code, index) => {
         const found: violation[] = [];
-        // A real wait as a handler's whole body is there to take time, and the time
-        // a handler takes is measured on the run's clock: on virtual time it adds
-        // nothing, on real time it adds whatever the scheduler gives, which can
-        // round to zero. A `// Real time:` comment doesn't change that.
-        const delay = code.match(handlerDelay);
-        if (delay) {
+        // A real wait in a handler, outside a loop waiting on something, is there
+        // to take time, and the time a handler takes is measured on the run's
+        // clock: on virtual time it adds nothing, on real time it adds whatever
+        // the scheduler gives, which can round to zero. A `// Real time:` comment
+        // doesn't change that.
+        const delay = code.match(realDelay);
+        if (delay && isInHandler(bareCode, index) && !isInPoll(bareCode, index)) {
           found.push({
             file: path,
             line: index + 1,

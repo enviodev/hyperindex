@@ -197,13 +197,14 @@ let count = async (indexer: IndexerRunner.t, name, ~method=?) =>
 // that landed after the server's height moved would leave the push ignored,
 // which the `heightPush` count catches.
 let waitForStream = async (indexer: IndexerRunner.t) => {
-  let deadline = Date.now() +. 10_000.
-  while (await indexer->count("envio_source_height_stream_connects_total")) != ["1"] {
-    if Date.now() > deadline {
-      JsError.throwWithMessage("Timed out waiting for the height stream to connect")
-    }
-    await Utils.delay(10)
-  }
+  await Scenario.waitUntilAsync(
+    async () =>
+      (await indexer->count("envio_source_height_stream_connects_total"))->Array.some(connects =>
+        connects !== "0"
+      ),
+    ~message="the height stream to connect",
+    ~timeoutMs=10_000.,
+  )
   await indexer.advanceTime(0)
 }
 

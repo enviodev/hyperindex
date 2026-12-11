@@ -1,7 +1,6 @@
 // A scenario on virtual time only moves when it advances its clock, so real
 // time spent between steps changes nothing it can observe, and a count taken
 // before a step stands in for what `expectNewHeightCalls` checks exactly.
-// A zero delay is a turn of the event loop, not time.
 //
 // A fixed real wait in a scenario test, on either clock, is a guess that what
 // it waits for is done by then. When the test then asserts that something did
@@ -16,10 +15,10 @@ import {
   isInPoll,
   isRealTimeAt,
   isTestHelper,
+  realDelay,
   testRescriptFiles,
 } from "./shared.ts";
 
-const realDelay = /\bUtils\.delay\((?!0\))([^)]*)\)/;
 const realClock = /\bDate\.now\(/;
 // `length - 1` indexes the latest call, which is how a test answers one poll.
 const pollSnapshot = /\bgetHeightOrThrowCalls->Array\.length\b(?!\s*-\s*1)/;
