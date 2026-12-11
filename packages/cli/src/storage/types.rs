@@ -73,13 +73,26 @@ pub struct ChainMeta {
     pub is_hyper_sync: bool,
 }
 
+/// The highest block number storage keeps: its block columns are 32-bit.
+pub(crate) const MAX_STORED_BLOCK: i64 = i32::MAX as i64;
+
 /// Address rows, column by column. A key leaves the registration blocks out.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Addresses {
     pub chain_ids: Vec<i64>,
     pub addresses: Vec<Vec<u8>>,
-    pub contract_ids: Vec<i32>,
+    pub contract_ids: Vec<u32>,
     pub registration_blocks: Vec<i32>,
+}
+
+impl Addresses {
+    pub(crate) fn extend_from(&mut self, other: &Addresses) {
+        self.chain_ids.extend_from_slice(&other.chain_ids);
+        self.addresses.extend_from_slice(&other.addresses);
+        self.contract_ids.extend_from_slice(&other.contract_ids);
+        self.registration_blocks
+            .extend_from_slice(&other.registration_blocks);
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

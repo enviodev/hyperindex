@@ -21,14 +21,8 @@ let invokeHandler = (runtime: HandlerRuntime.t, item: Internal.item) => {
   }
 }
 
-let makeHandlerRun = (
-  runtime: HandlerRuntime.t,
-  ~item,
-  ~checkpointId,
-  ~mode,
-): RunScope.handlerRun => {
+let makeHandlerRun = (runtime: HandlerRuntime.t, ~item, ~mode): RunScope.handlerRun => {
   item,
-  checkpointId,
   mode,
   isResolved: false,
   isAborted: false,
@@ -55,12 +49,11 @@ let handlerErrorMessage = (item: Internal.item) =>
     }} handler. Please handle the error to keep the indexer running smoothly.`
 
 // The event's final run, for an event whose first run wasn't kept.
-let runHandlerOrThrow = async (runtime: HandlerRuntime.t, firstRun: RunScope.handlerRun) => {
-  let {item, checkpointId} = firstRun
+let runHandlerOrThrow = async (runtime: HandlerRuntime.t, item: Internal.item) => {
   //Include the load in time before handler
   let clock = runtime.params.hostState->HostState.clock
   let timeBeforeHandler = clock->Clock.readTimeRef
-  let scope = RunScope.Handler(runtime->makeHandlerRun(~item, ~checkpointId, ~mode=Final))
+  let scope = RunScope.Handler(runtime->makeHandlerRun(~item, ~mode=Final))
   switch await RunScope.enter(scope, invokeHandler, runtime, item) {
   | exception exn =>
     scope->RunScope.resolve
@@ -77,11 +70,11 @@ let runHandlerOrThrow = async (runtime: HandlerRuntime.t, firstRun: RunScope.han
 
 // A first run's error isn't reported: the event runs again, and its final run
 // reports it if it still throws.
-let runFirst = async (runtime: HandlerRuntime.t, ~item, ~checkpointId) => {
+let runFirst = async (runtime: HandlerRuntime.t, item) => {
   let policy = runtime->HandlerRuntime.speculationPolicyFor(item)
   let mode: RunScope.mode =
     policy->Speculation.Policy.shouldSpeculate ? Speculative(Speculation.make(~policy)) : Preload
-  let run = runtime->makeHandlerRun(~item, ~checkpointId, ~mode)
+  let run = runtime->makeHandlerRun(~item, ~mode)
   let scope = RunScope.Handler(run)
   let stat = runtime->eventStat(item)
   let timerRef = stat->Option.map(HostState.startPreloadHandler)
@@ -109,22 +102,11 @@ let runFirst = async (runtime: HandlerRuntime.t, ~item, ~checkpointId) => {
 // One run per item with a handler, in batch order.
 let firstRunBatch = async (batch: Batch.t, ~runtime) => {
   let runs = []
-  let itemIdx = ref(0)
-
-  for checkpointIdx in 0 to batch.checkpointIds->Array.length - 1 {
-    let checkpointId = batch.checkpointIds->Array.getUnsafe(checkpointIdx)
-    let checkpointItemsCount = batch.checkpointItemsCount->Array.getUnsafe(checkpointIdx)
-
-    for idx in 0 to checkpointItemsCount - 1 {
-      let item = batch.items->Array.getUnsafe(itemIdx.contents + idx)
-      if item->hasHandler {
-        runs->Array.push(runtime->runFirst(~item, ~checkpointId))
-      }
+  batch.items->Array.forEach(item =>
+    if item->hasHandler {
+      runs->Array.push(runtime->runFirst(item))
     }
-
-    itemIdx := itemIdx.contents + checkpointItemsCount
-  }
-
+  )
   await Promise.all(runs)
 }
 
@@ -132,12 +114,9 @@ let firstRunBatch = async (batch: Batch.t, ~runtime) => {
 // refused from here on like any resolved run's. It is its event's handler run,
 // so its time counts as one.
 let keep = (run: RunScope.handlerRun, ~speculation: Speculation.t, ~runtime) => {
-  let hostState = runtime.HandlerRuntime.params.hostState
-  speculation.writes->Array.forEach(({table, scope, change}) =>
-    table->InMemoryTable.Entity.setFromHandler(
-      ~committedCheckpointId=hostState->HostState.committedCheckpointIdFor(~scope),
-      change,
-    )
+  let writtenBlocks = runtime.HandlerRuntime.params.hostState->HostState.writtenBlocks
+  speculation.writes->Array.forEach(({table, change}) =>
+    table->InMemoryTable.Entity.setFromHandler(~writtenBlocks, change)
   )
   run.mode = Final
   switch runtime->eventStat(run.item) {
@@ -159,9 +138,9 @@ let runBatchHandlersOrThrow = async (
       if speculation->Speculation.settle {
         run->keep(~speculation, ~runtime)
       } else {
-        await runtime->runHandlerOrThrow(run)
+        await runtime->runHandlerOrThrow(run.item)
       }
-    | Preload | Final => await runtime->runHandlerOrThrow(run)
+    | Preload | Final => await runtime->runHandlerOrThrow(run.item)
     }
   }
 

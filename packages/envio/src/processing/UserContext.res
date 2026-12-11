@@ -1,5 +1,5 @@
-// What every handler run of an indexer shares. The run itself — its item,
-// checkpoint and whether it's a preload — is read from the RunScope it was
+// What every handler run of an indexer shares. The run itself — its item and
+// whether it's a preload — is read from the RunScope it was
 // entered with, so one context object serves every run, concurrent ones and
 // both passes included.
 type params = {
@@ -107,7 +107,7 @@ let rec callEffect = (
       makeContext,
       cacheKey: input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow,
       chainId: handlerChainId,
-      checkpointId: run.checkpointId,
+      blockNumber: run.item->Internal.getItemBlockNumber,
       isPreload: isFirstRun,
     },
     ~scope,
@@ -210,16 +210,13 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
 
   // A preload run's writes are dropped: the event's final run makes them.
   let write = (run: RunScope.handlerRun, change: Change.t<Internal.entity>) => {
-    let scope = run->scopeOf
+    let table = run->scopeOf->tableFor
     switch run->RunScope.modeOf {
-    | Speculative(speculation) =>
-      speculation.writes->Array.push({table: scope->tableFor, scope, change})
+    | Speculative(speculation) => speculation.writes->Array.push({table, change})
     | Preload => ()
     | Final =>
-      scope
-      ->tableFor
-      ->InMemoryTable.Entity.setFromHandler(
-        ~committedCheckpointId=params.hostState->HostState.committedCheckpointIdFor(~scope),
+      table->InMemoryTable.Entity.setFromHandler(
+        ~writtenBlocks=params.hostState->HostState.writtenBlocks,
         change,
       )
     }
@@ -230,15 +227,22 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     run->write(
       Set({
         entityId: entity.id->EntityId.unsafeOfString,
-        checkpointId: run.checkpointId,
         entity,
+        chainId: run.item->Internal.getItemChainId,
+        block: Block(run.item->Internal.getItemBlockNumber),
       }),
     )
   }
 
   let deleteUnsafe = entityId => {
     let run = RunScope.currentHandlerRunOrThrow(~prop)
-    run->write(Delete({entityId, checkpointId: run.checkpointId}))
+    run->write(
+      Delete({
+        entityId,
+        chainId: run.item->Internal.getItemChainId,
+        block: Block(run.item->Internal.getItemBlockNumber),
+      }),
+    )
   }
 
   let entityContext: entityContext = if entityConfig->expiresUnread {

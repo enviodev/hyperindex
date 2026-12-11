@@ -82,40 +82,39 @@ module Entity = {
     hasIndexes: false,
   }
 
-  // Changes to persist for checkpoints in (committedCheckpointId, upToCheckpointId].
-  // Those above upToCheckpointId stay in the table for a later write, while
+  // Changes to persist: written by now once `upToBlocks` is, and not yet
+  // before. Those above `upToBlocks` stay in the table for a later write, while
   // concurrent processing keeps accumulating.
-  let snapshotChanges = (self: t, ~committedCheckpointId, ~upToCheckpointId): array<
-    Change.t<Internal.entity>,
-  > => {
+  let snapshotChanges = (
+    self: t,
+    ~writtenBlocks: WrittenBlocks.t,
+    ~upToBlocks: WrittenBlocks.t,
+  ): array<Change.t<Internal.entity>> => {
     let changes = []
     let keptPrev = []
     self.prevEntityChanges->Array.forEach(change => {
-      let checkpointId = change->Change.getCheckpointId
-      if checkpointId > upToCheckpointId {
+      if !(change->Change.isWritten(~writtenBlocks=upToBlocks)) {
         keptPrev->Array.push(change)
-      } else if checkpointId > committedCheckpointId {
+      } else if !(change->Change.isWritten(~writtenBlocks)) {
         changes->Array.push(change)
       }
-      // Drop changes at or below committedCheckpointId: they were already
-      // snapshotted by the write that committed them. They land here when an
-      // entity is overwritten while that write is still in flight — set's
-      // guard compares against the not-yet-advanced committed checkpoint —
-      // and re-emitting them would write duplicate history rows.
+      // Drop changes already written: the write that committed them snapshotted
+      // them. They land here when an entity is overwritten while that write is
+      // still in flight (set's guard reads the not-yet-advanced written
+      // blocks), and re-emitting them would write duplicate history rows.
     })
     let removedCount = self.prevEntityChanges->Array.length - keptPrev->Array.length
     self.prevEntityChanges = keptPrev
     self.changesCount = self.changesCount -. removedCount->Int.toFloat
-    // An id whose latest change is above upToCheckpointId stays dirty for a
-    // later write; the rest leave the set whether or not they're emitted.
+    // An id whose latest change is above `upToBlocks` stays dirty for a later
+    // write; the rest leave the set whether or not they're emitted.
     let keptDirty = Utils.Set.make()
     self.dirtyIds->Utils.Set.forEach(id =>
       switch self.latestEntityChangeById->Utils.Map.get(id) {
       | Some(change) =>
-        let checkpointId = change->Change.getCheckpointId
-        if checkpointId > upToCheckpointId {
+        if !(change->Change.isWritten(~writtenBlocks=upToBlocks)) {
           keptDirty->Utils.Set.add(id)->ignore
-        } else if checkpointId > committedCheckpointId {
+        } else if !(change->Change.isWritten(~writtenBlocks)) {
           changes->Array.push(change)
         }
       | None => ()
@@ -125,17 +124,16 @@ module Entity = {
     changes
   }
 
-  // Frees committed changes: drops latest entries at or below committedCheckpointId
-  // (re-readable from the db) and clears the per-batch indexes (rebuilt on the next
-  // getWhere). Uncommitted changes are kept. With keepLoadedFromDb, entries seeded
+  // Frees written changes: drops latest entries already in storage (re-readable
+  // from the db) and clears the per-batch indexes (rebuilt on the next
+  // getWhere). Unwritten changes are kept. With keepLoadedFromDb, entries seeded
   // from a db read are spared so the cheaper-to-re-derive writes are dropped first.
-  let dropCommittedChanges = (self: t, ~committedCheckpointId, ~keepLoadedFromDb) => {
+  let dropCommittedChanges = (self: t, ~writtenBlocks, ~keepLoadedFromDb) => {
     let keysToDelete = []
     self.latestEntityChangeById->Utils.Map.forEach((change, key) => {
-      let checkpointId = change->Change.getCheckpointId
       if (
-        !(checkpointId > committedCheckpointId) &&
-        !(keepLoadedFromDb && checkpointId == Internal.loadedFromDbCheckpointId)
+        change->Change.isWritten(~writtenBlocks) &&
+          !(keepLoadedFromDb && change->Change.isLoadedFromDb)
       ) {
         keysToDelete->Array.push(key)
       }
@@ -190,51 +188,54 @@ module Entity = {
       self.indexesByEntityId->Utils.Dict.deleteInPlace(entityId)
     }
 
-  let set = (inMemTable: t, ~committedCheckpointId, change: Change.t<Internal.entity>) => {
-    let entityKey = inMemTable.entityIdToKey(change->Change.getEntityId)
-    switch inMemTable.latestEntityChangeById->Utils.Map.get(entityKey) {
-    | Some(prev) =>
-      let prevCheckpointId = prev->Change.getCheckpointId
-      if (
-        prevCheckpointId > committedCheckpointId &&
-          prevCheckpointId < change->Change.getCheckpointId
-      ) {
-        inMemTable.prevEntityChanges->Array.push(prev)
-        inMemTable.changesCount = inMemTable.changesCount +. 1.
-      }
-    | None => inMemTable.changesCount = inMemTable.changesCount +. 1.
-    }
-
+  let storeLatest = (inMemTable: t, ~entityKey, change: Change.t<Internal.entity>) => {
     switch change {
     | Set({entity}) => inMemTable->updateIndexes(~entityId=entityKey, ~entity)
     | Delete(_) => inMemTable->deleteEntityFromIndexes(~entityId=entityKey)
     }
     inMemTable.latestEntityChangeById->Utils.Map.set(entityKey, change)->ignore
-    if change->Change.getCheckpointId > committedCheckpointId {
+  }
+
+  let set = (inMemTable: t, ~writtenBlocks, change: Change.t<Internal.entity>) => {
+    let entityKey = inMemTable.entityIdToKey(change->Change.getEntityId)
+    switch inMemTable.latestEntityChangeById->Utils.Map.get(entityKey) {
+    | Some(prev) =>
+      // The table keeps one latest change per entity, the entity's current
+      // state because a chain's blocks reach it in order: the processing loop
+      // runs them in order, and a rollback resets the table. A block's
+      // handlers run together, so a change of another block is an earlier
+      // one, kept for the history its block writes.
+      if !(prev->Change.isWritten(~writtenBlocks)) && !(prev->Change.isSameBlock(change)) {
+        inMemTable.prevEntityChanges->Array.push(prev)
+        inMemTable.changesCount = inMemTable.changesCount +. 1.
+      }
+    | None => inMemTable.changesCount = inMemTable.changesCount +. 1.
+    }
+    inMemTable->storeLatest(~entityKey, change)
+    if !(change->Change.isWritten(~writtenBlocks)) {
       inMemTable.dirtyIds->Utils.Set.add(entityKey)->ignore
     }
   }
 
-  let setFromHandler = (inMemTable: t, ~committedCheckpointId, change) => {
-    inMemTable->set(~committedCheckpointId, change)
+  let setFromHandler = (inMemTable: t, ~writtenBlocks, change) => {
+    inMemTable->set(~writtenBlocks, change)
     inMemTable.handlerWrites = inMemTable.handlerWrites + 1
   }
 
-  // Only writes when the id isn't already present, so set always takes its
-  // None branch here (committedCheckpointId is never read).
-  let initValue = (
-    inMemTable: t,
-    ~committedCheckpointId,
-    ~entityId: EntityId.t,
-    ~entity: option<Internal.entity>,
-  ) =>
-    if !(inMemTable.latestEntityChangeById->Utils.Map.has(inMemTable.entityIdToKey(entityId))) {
+  // Seeds an entity read from the db, unless the table already has it. A row
+  // from the db is written, so it is neither history nor dirty.
+  let initValue = (inMemTable: t, ~entityId: EntityId.t, ~entity: option<Internal.entity>) => {
+    let entityKey = inMemTable.entityIdToKey(entityId)
+    if !(inMemTable.latestEntityChangeById->Utils.Map.has(entityKey)) {
+      let chainId = Change.noChainId
       let change: Change.t<Internal.entity> = switch entity {
-      | Some(entity) => Set({entityId, entity, checkpointId: Internal.loadedFromDbCheckpointId})
-      | None => Delete({entityId, checkpointId: Internal.loadedFromDbCheckpointId})
+      | Some(entity) => Set({entityId, entity, chainId, block: LoadedFromDb})
+      | None => Delete({entityId, chainId, block: LoadedFromDb})
       }
-      inMemTable->set(~committedCheckpointId, change)
+      inMemTable.changesCount = inMemTable.changesCount +. 1.
+      inMemTable->storeLatest(~entityKey, change)
     }
+  }
 
   let mapChangeToEntity = (change: Change.t<Internal.entity>) =>
     switch change {

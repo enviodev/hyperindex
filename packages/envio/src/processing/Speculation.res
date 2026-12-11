@@ -14,7 +14,6 @@ type read =
 // Held until the batch reaches the run's event and keeps it.
 type heldWrite = {
   table: InMemoryTable.Entity.t,
-  scope: Internal.chainScope,
   change: Change.t<Internal.entity>,
 }
 

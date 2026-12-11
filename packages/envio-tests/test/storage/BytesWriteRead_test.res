@@ -128,7 +128,7 @@ describe("Bytes as Uint8Array", () => {
       }
 
       let blobs: array<blob> = await indexer.query("Blob")
-      let history: array<Change.t<blob>> = await indexer.queryHistory("Blob")
+      let history: array<HistoryRow.t<blob>> = await indexer.queryHistory("Blob")
       t.expect((
         blobs->Array.toSorted((a, b) => String.compare(a.id, b.id)),
         queried,

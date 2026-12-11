@@ -20,7 +20,6 @@ type mode =
 
 type handlerRun = {
   item: Internal.item,
-  checkpointId: Internal.checkpointId,
   mutable mode: mode,
   mutable isResolved: bool,
   // Set when a first run is ended early: an effect it called failed. Every
@@ -44,8 +43,8 @@ let modeOf = (run: handlerRun) => {
 
 let isFirstRun = (mode: mode) => mode !== Final
 
-// Runs at fetch time, before its item has a checkpoint. The addresses it adds
-// go into the fetch response's registrations.
+// Runs at fetch time, before its item's handlers. The addresses it adds go
+// into the fetch response's registrations.
 type contractRegisterRun = {
   item: Internal.item,
   mutable isResolved: bool,

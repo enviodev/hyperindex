@@ -14,10 +14,9 @@ use serde_json::json;
 
 use super::batch::{self, Batch, Prebuilt};
 use super::chain::{log_notice, Chain, Finished, RolledBackTo, REORG_THRESHOLD_ENTRY_MESSAGE};
-use super::checkpoints::{CheckpointCursor, CheckpointSequence, Frontier};
 use super::host::{
-    frontier_from_js, BatchToRun, ChainBlock, ChainHistory, ChainItems, ChainMeta, Host,
-    HostAnswer, HostRequest, ProgressedChain, RolledBackAddressKey, StagedAddress, Stopped,
+    BatchToRun, ChainBlock, ChainHistory, ChainItems, ChainMeta, Host, HostAnswer, HostRequest,
+    ProgressedChain, RolledBackAddressKey, Stopped,
 };
 use super::runtime::RuntimeActivity;
 use crate::address_store::AddressRegistration;
@@ -26,8 +25,9 @@ use crate::fetching::fetcher::{FetchEvent, Fetcher};
 use crate::js_number::{chain_id_from_js, u64_to_js};
 use crate::js_thread::JsThread;
 use crate::logger::{BoundLogger, Level};
+use crate::storage::types::Addresses;
+use crate::storage::RegisteredAddresses;
 use futures_util::FutureExt;
-use napi::bindgen_prelude::BigInt;
 use std::panic::AssertUnwindSafe;
 
 /// Items one contractRegister run builds at most; a run ends at the first
@@ -68,7 +68,6 @@ fn failing_on_panic(me: Weak<Indexer>, step: Task) -> Task {
 
 pub(crate) struct RunConfig {
     pub(crate) batch_size: u32,
-    pub(crate) sequence: CheckpointSequence,
     pub(crate) should_rollback_on_reorg: bool,
     /// Development mode and the TUI keep the process up once caught up.
     pub(crate) keep_process_alive: bool,
@@ -145,8 +144,6 @@ struct Run {
     /// older one drops its result: the rollback changed what it read.
     epoch: u64,
     rollback: RollbackState,
-    /// Runs ahead of the committed frontier while writes lag.
-    processed_frontier: Frontier,
     processed_batches_count: u64,
     reported_arrival_at_head: bool,
     stalled_on_fetch: FetchStall,
@@ -192,7 +189,6 @@ pub(crate) struct IndexerParts {
     pub(crate) config: RunConfig,
     pub(crate) is_realtime: bool,
     pub(crate) hold_realtime: bool,
-    pub(crate) committed_frontier: Frontier,
     pub(crate) target_buffer_size: f64,
     pub(crate) logger: BoundLogger,
     pub(crate) clock: Arc<dyn Clock>,
@@ -207,7 +203,6 @@ impl Indexer {
             config,
             is_realtime,
             hold_realtime,
-            committed_frontier,
             target_buffer_size,
             logger,
             clock,
@@ -254,7 +249,6 @@ impl Indexer {
                     is_processing_requested: false,
                     epoch: 0,
                     rollback: RollbackState::None,
-                    processed_frontier: committed_frontier,
                     processed_batches_count: 0,
                     reported_arrival_at_head: false,
                     stalled_on_fetch: FetchStall::default(),
@@ -525,13 +519,9 @@ impl Indexer {
         // this batch is made and processed against them as they are now.
         let is_in_reorg_threshold_before = self.is_in_reorg_threshold();
         let is_realtime_before = self.fetcher.is_realtime();
-        let (epoch, frontier) = {
-            let run = self.run();
-            (run.epoch, run.processed_frontier.clone())
-        };
+        let epoch = self.run().epoch;
         let batch = batch::make(
             self.chains.iter().map(Chain::before_batch).collect(),
-            CheckpointCursor::new(self.config.sequence, frontier),
             self.config.batch_size,
             is_realtime_before,
         )
@@ -593,12 +583,7 @@ impl Indexer {
         self.fetcher.schedule_fetch();
 
         let batch = self.ask_to_run(batch).await?;
-        {
-            let mut run = self.run();
-            run.processed_batches_count += 1;
-            run.processed_frontier
-                .merge_max(&Frontier::from_entries(batch.checkpoints.frontier()));
-        }
+        self.run().processed_batches_count += 1;
 
         if self.fetcher.is_resolving_reorg() {
             // Progress applied so the rollback diff is computed against it;
@@ -674,7 +659,6 @@ impl Indexer {
             total_batch_size,
             chains: Vec::new(),
             progressed_chains: progressed_chains.iter().map(progressed_to_js).collect(),
-            checkpoint_ids: checkpoints.ids.iter().copied().map(BigInt::from).collect(),
             checkpoint_chain_ids: checkpoints
                 .chain_ids
                 .iter()
@@ -684,7 +668,6 @@ impl Indexer {
             checkpoint_block_numbers: checkpoints.block_numbers.clone(),
             // Only storage reads the hashes and event counts.
             checkpoint_block_hashes: std::mem::take(&mut checkpoints.block_hashes),
-            checkpoint_items_count: checkpoints.items_count.clone(),
             checkpoint_events_processed: std::mem::take(&mut checkpoints.events_processed),
             registered_addresses,
             history: history
@@ -729,11 +712,9 @@ impl Indexer {
         })
     }
 
-    /// The registrations each progressed chain's batch commits, each with the
-    /// checkpoint of its block. Fails with nothing drained when one's block
-    /// has no checkpoint in the batch.
-    fn drain_registered_addresses(&self, batch: &Batch) -> Result<Vec<StagedAddress>> {
-        let mut staged = Vec::new();
+    /// The registrations each progressed chain's batch commits.
+    fn drain_registered_addresses(&self, batch: &Batch) -> Result<Option<RegisteredAddresses>> {
+        let mut columns = Addresses::default();
         for after in &batch.progressed_chains {
             let Some(chain) = self.chain(after.chain_id) else {
                 continue;
@@ -743,23 +724,19 @@ impl Indexer {
             if address_store.pending_count() == 0 {
                 continue;
             }
-            let checkpoints = &batch.checkpoints;
-            let (ids, blocks): (Vec<i64>, Vec<i64>) = (0..checkpoints.ids.len())
-                .filter(|&index| checkpoints.chain_ids[index] == after.chain_id)
-                .map(|index| (checkpoints.ids[index], checkpoints.block_numbers[index]))
-                .unzip();
-            let drained = address_store
-                .drain_for_write(after.progress_block_number, blocks)
-                .map_err(|error| anyhow::anyhow!("{}", error.reason))?;
-            staged.extend(drained.into_iter().map(|address| StagedAddress {
-                chain_id: u64_to_js(after.chain_id),
-                address: address.address,
-                contract_id: address.contract_id,
-                registration_block: address.registration_block,
-                checkpoint_id: BigInt::from(ids[address.checkpoint_idx as usize]),
-            }));
+            for address in address_store.drain_for_write(after.progress_block_number) {
+                columns.chain_ids.push(u64_to_js(after.chain_id));
+                columns.addresses.push(address.address);
+                columns.contract_ids.push(address.contract_id);
+                // Fetching refuses a height past what storage keeps, and an
+                // address registers at a fetched block.
+                columns.registration_blocks.push(
+                    i32::try_from(address.registration_block)
+                        .context("Internal error: a registration block passed the known height")?,
+                );
+            }
         }
-        Ok(staged)
+        Ok((!columns.chain_ids.is_empty()).then(|| RegisteredAddresses::new(columns)))
     }
 
     /// Builds ahead the items of the chain the next batch starts with.
@@ -1202,7 +1179,7 @@ impl Indexer {
                 block_number: chain.state().committed_progress_block_number,
             })
             .collect();
-        let HostAnswer::RollbackCommitted { diff_frontier } = self
+        let HostAnswer::RollbackCommitted = self
             .host
             .ask(|request| HostRequest::RollbackCommit {
                 request,
@@ -1212,11 +1189,9 @@ impl Indexer {
             })
             .await?
         else {
-            return Err(anyhow::anyhow!("Expected the rollback's diff frontier").into());
+            return Err(anyhow::anyhow!("Expected the rollback to be committed").into());
         };
 
-        let diff_frontier = frontier_from_js(&diff_frontier)
-            .map_err(|error| anyhow::anyhow!("{}", error.reason))?;
         let events_processed_diff = progress_diffs
             .iter()
             .map(|diff| Ok((chain_id_from_js(diff.chain_id)?, diff.events_processed)))
@@ -1224,7 +1199,6 @@ impl Indexer {
             .map_err(|error| anyhow::anyhow!("{}", error.reason))?;
         {
             let mut run = self.run();
-            run.processed_frontier.merge_max(&diff_frontier);
             run.rollback_seconds += started.elapsed().as_secs_f64();
             run.rollback_count += 1;
             run.rollback_events_count += rollbacked_events;

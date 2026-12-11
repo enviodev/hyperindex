@@ -44,6 +44,7 @@ describe("envio_processing_stalled_on_storage_write_seconds", () => {
       writeBatch: async (
         ~batch,
         ~rollback,
+        ~checkpoints,
         ~config,
         ~updatedEffectsCache,
         ~updatedEntities,
@@ -60,6 +61,7 @@ describe("envio_processing_stalled_on_storage_write_seconds", () => {
         await storage.writeBatch(
           ~batch,
           ~rollback,
+          ~checkpoints,
           ~config,
           ~updatedEffectsCache,
           ~updatedEntities,

@@ -3,7 +3,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use napi::bindgen_prelude::{ArrayBuffer, BigInt, Buffer, Object, PromiseRaw};
+use napi::bindgen_prelude::{
+    ArrayBuffer, BigInt, Buffer, FromNapiRef, FromNapiValue, Object, PromiseRaw,
+};
+use napi::sys;
 use napi::Env;
 use napi_derive::napi;
 use serde_json::json;
@@ -143,9 +146,62 @@ pub struct FrontierInput {
 pub struct AddressesInput {
     pub chain_ids: Vec<i64>,
     pub addresses: Vec<Buffer>,
-    pub contract_ids: Vec<i32>,
+    pub contract_ids: Vec<u32>,
     /// Left out for a key.
     pub registration_blocks: Option<Vec<i32>>,
+}
+
+/// The addresses a batch registered, as columns Rust keeps. JavaScript only
+/// carries it from the batch to `writeBatch`, which writes it with the batch.
+#[napi]
+pub struct RegisteredAddresses {
+    columns: Arc<Addresses>,
+}
+
+/// One address of a `RegisteredAddresses`, for the test indexer's in-memory
+/// storage.
+#[napi(object, object_from_js = false)]
+pub struct RegisteredAddressRow {
+    pub chain_id: i64,
+    pub address: Buffer,
+    pub contract_id: u32,
+    pub registration_block: i32,
+}
+
+impl RegisteredAddresses {
+    pub(crate) fn new(columns: Addresses) -> Self {
+        Self {
+            columns: Arc::new(columns),
+        }
+    }
+}
+
+#[napi]
+impl RegisteredAddresses {
+    #[napi]
+    pub fn rows(&self) -> Vec<RegisteredAddressRow> {
+        let columns = &self.columns;
+        (0..columns.chain_ids.len())
+            .map(|index| RegisteredAddressRow {
+                chain_id: columns.chain_ids[index],
+                address: columns.addresses[index].clone().into(),
+                contract_id: columns.contract_ids[index],
+                registration_block: columns.registration_blocks[index],
+            })
+            .collect()
+    }
+}
+
+/// The columns of a `RegisteredAddresses` a write takes. Shared, not moved: a
+/// write that fails is made again with the same one.
+pub struct RegisteredAddressesInput(Arc<Addresses>);
+
+impl FromNapiValue for RegisteredAddressesInput {
+    unsafe fn from_napi_value(env: sys::napi_env, value: sys::napi_value) -> napi::Result<Self> {
+        // SAFETY: `env` and `value` are the ones this call was given.
+        let held = unsafe { RegisteredAddresses::from_napi_ref(env, value)? };
+        Ok(Self(held.columns.clone()))
+    }
 }
 
 #[napi(object)]
@@ -294,14 +350,15 @@ pub struct EffectCacheWriteInput {
     pub rows: u32,
 }
 
-#[napi(object)]
+#[napi(object, object_to_js = false)]
 pub struct BatchInput {
     pub rollback: Option<RollbackWriteInput>,
     pub progress: Vec<Progress>,
     pub raw_events: Option<u32>,
     pub changes: Vec<ChangesInput>,
     pub chain_meta: Vec<ChainMeta>,
-    pub addresses: AddressesInput,
+    /// One per batch the write takes in that registered an address.
+    pub registered_addresses: Vec<RegisteredAddressesInput>,
     pub frontier: FrontierInput,
     pub checkpoints: CheckpointsInput,
     pub effect_caches: Vec<EffectCacheWriteInput>,
@@ -1061,7 +1118,7 @@ impl JsStorage {
             raw_events,
             changes,
             chain_meta: batch.chain_meta,
-            addresses: addresses(batch.addresses)?,
+            addresses: registered_addresses(&batch.registered_addresses),
             frontier: frontier("frontier", batch.frontier)?,
             checkpoints: Checkpoints {
                 ids: checkpoint_ids(batch.checkpoints.ids)?,
@@ -1138,6 +1195,14 @@ fn addresses(addresses: AddressesInput) -> napi::Result<Addresses> {
         contract_ids: addresses.contract_ids,
         registration_blocks: addresses.registration_blocks.unwrap_or_default(),
     })
+}
+
+fn registered_addresses(registered: &[RegisteredAddressesInput]) -> Addresses {
+    let mut addresses = Addresses::default();
+    for RegisteredAddressesInput(columns) in registered {
+        addresses.extend_from(columns);
+    }
+    addresses
 }
 
 /// After a failed lend. A result already lent out still has JavaScript views

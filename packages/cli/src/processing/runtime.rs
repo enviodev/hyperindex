@@ -9,8 +9,8 @@ use napi::Env;
 use napi_derive::napi;
 
 use super::chain::{log_notice, Chain, ChainStart};
-use super::checkpoints::{CheckpointSequence, SafeCheckpointTracking};
-use super::host::{frontier_from_js, ChainCheckpoint, ChainHistory, Host, HostAnswer, HostRequest};
+use super::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
+use super::host::{ChainHistory, Host, HostAnswer, HostRequest};
 use super::indexer::{Indexer, IndexerParts, RunConfig};
 use crate::address_store::AddressStore;
 use crate::chain_buffer::ChainBuffer;
@@ -18,7 +18,7 @@ use crate::clock::ClockHandle;
 use crate::fetching::chain::ChainFetch;
 use crate::fetching::fetch_state_js::{make_chain_parts, ChainFetchParams};
 use crate::fetching::source_manager_js::SourceManagerHandle;
-use crate::js_number::{checkpoint_id_from_js, u64_to_js};
+use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{run_woken, JsCallback, JsThread};
 use crate::logger::Logger;
 
@@ -49,11 +49,15 @@ pub struct RuntimeConfig {
     /// Set on a process driving part of a split run.
     pub hold_realtime: bool,
     pub keep_process_alive: bool,
-    /// One checkpoint counter for every chain, else one per chain.
-    pub shares_checkpoints_across_chains: bool,
     pub should_rollback_on_reorg: bool,
-    /// Where each chain's committed checkpoints stand.
-    pub committed_frontier: Vec<ChainCheckpoint>,
+}
+
+/// The checkpoints a write committed, as columns.
+#[napi(object, object_to_js = false)]
+pub struct WrittenCheckpoints {
+    pub ids: Vec<BigInt>,
+    pub chain_ids: Vec<i64>,
+    pub block_numbers: Vec<i64>,
 }
 
 #[napi(object, object_from_js = false)]
@@ -257,18 +261,12 @@ impl Runtime {
                 chains: built,
                 config: RunConfig {
                     batch_size: config.batch_size,
-                    sequence: if config.shares_checkpoints_across_chains {
-                        CheckpointSequence::SharedAcrossChains
-                    } else {
-                        CheckpointSequence::PerChain
-                    },
                     should_rollback_on_reorg: config.should_rollback_on_reorg,
                     keep_process_alive: config.keep_process_alive,
                     exit_after_first_event_block: config.exit_after_first_event_block,
                 },
                 is_realtime: config.is_realtime,
                 hold_realtime: config.hold_realtime,
-                committed_frontier: frontier_from_js(&config.committed_frontier)?,
                 target_buffer_size: config.target_buffer_size,
                 logger: logger.bind(Vec::new()),
                 clock,
@@ -354,6 +352,35 @@ impl Runtime {
                 }
             })
             .collect()
+    }
+
+    /// Tracks the checkpoints a write committed, each on its own chain, so a
+    /// later prune knows how far back it may go.
+    #[napi]
+    pub fn record_written_checkpoints(&self, written: WrittenCheckpoints) -> napi::Result<()> {
+        // Chains are sorted by id, so a checkpoint finds its chain by search.
+        let chains = &self.indexer.chains;
+        let mut written_by_chain = vec![WrittenOnChain::default(); chains.len()];
+        for ((id, &chain_id), &block_number) in written
+            .ids
+            .iter()
+            .zip(&written.chain_ids)
+            .zip(&written.block_numbers)
+        {
+            let chain_id = chain_id_from_js(chain_id)?;
+            let chain_index = chains
+                .binary_search_by_key(&chain_id, |chain| chain.id)
+                .map_err(|_| {
+                    napi::Error::from_reason(format!(
+                        "A written checkpoint names chain {chain_id}, which is not indexed"
+                    ))
+                })?;
+            written_by_chain[chain_index].push(checkpoint_id_from_js(id)?, block_number);
+        }
+        for (chain, written) in chains.iter().zip(&written_by_chain) {
+            chain.record_written_checkpoints(written);
+        }
+        Ok(())
     }
 
     #[napi]

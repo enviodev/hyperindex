@@ -723,6 +723,11 @@ let getItemChainId = item =>
   | Transaction({onTransactionRegistration: {chainId}}) => chainId
   }
 
+let getItemBlockNumber = item =>
+  switch item {
+  | Event({blockNumber}) | Block({blockNumber}) | Transaction({blockNumber}) => blockNumber
+  }
+
 // EVM `fields` bag. Parsed from the JS object as `unknown` at registration;
 // this record exists so ReScript tests can construct a typed EVM selection.
 type evmFieldsSelection = {
@@ -812,11 +817,10 @@ type effectArgs = {
   // running can't change the context of the attempt after it.
   makeContext: unit => effectContext,
   cacheKey: string,
-  // The processing checkpoint that referenced this effect, on the chain whose
-  // handler ran it; stamped on the in-memory cache entry so it's evicted once
-  // that chain commits the checkpoint.
+  // The block whose handler called this effect; stamped on the in-memory cache
+  // entry so it's evicted once that chain writes the block.
   chainId: ChainId.t,
-  checkpointId: bigint,
+  blockNumber: int,
   // Whether a handler's preload run asked for this call. A call is shared by
   // the runs that ask for the same input, and the first decides: a preload
   // call makes one attempt, a handler run's call retries.
@@ -911,9 +915,6 @@ let makeCacheTable = (~effectName, ~scope) => {
 }
 
 type checkpointId = bigint
-
-// Assigned to changes loaded from the db, which never become history.
-let loadedFromDbCheckpointId: checkpointId = 0n
 
 // Committed checkpoint before any batch is written.
 let initialCheckpointId: checkpointId = 0n
