@@ -329,7 +329,7 @@ let makeFromDbState = (
   let hostSources = []
   indexer
   ->Indexer.chains
-  ->Array.forEach(({id: chainId, startBlock}) => {
+  ->Array.forEach(({id: chainId}) => {
     let chainConfig = config.chainMap->ChainMap.get(Config.getChain(config, ~chainId))
     let logger = logger->Logger.withChainId(chainId)
     let {
