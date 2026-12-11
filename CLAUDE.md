@@ -12,11 +12,9 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 
 - Starts with a test that fails on `main`, driven from outside: real `config.yaml`, `schema.graphql` and handler source. Write it, run it and watch it fail before the first source edit. If it can't be reached from outside, say so before fixing. Link the issue above the case: `// https://github.com/enviodev/hyperindex/issues/N`.
 - Does one thing, cleanly. Take the smallest fix that fits the architecture, never a workaround around an internal API. When the clean fix is a bigger rewrite, say what it would take and let the maintainer pick.
-- Finishes in one pull request what it makes stale: docs, call sites, this file. A bug of the same class found in the same file is fixed with it and named in the description. Any other finding is listed for a later pull request, not built.
+- Finishes in one pull request what it makes stale: docs, call sites, this file. A bug of the same class found in the same file is fixed with it and named in the description. Any other finding: ask once, with the list, whether to fix it here or later.
 - Fixes the class, not the instance: a bug fix brings the lint or the type that stops the next one. A flaky check is fixed, never re-run.
-- Adds nothing it can avoid. No code for a case something else already rules out: a version mismatch, for one, already forces a resync. Before a new check, config key, cache, log or metric, look for the one to reuse or the code to delete.
-- Leaves nothing behind. Delete the dead code, types and externals it orphans.
-- Names say what the thing does, spelled out: `entityIdToKey`, not `idKey`. Types do the same: a domain type over a bare primitive, invalid states unrepresentable. A new handler API mirrors `onEvent` in names and shape.
+- Names say what the thing does, spelled out: `entityIdToKey`, not `idKey`. Types do the same: a domain type over a bare primitive, invalid states unrepresentable.
 - Text a user reads (an error, CLI help, a log line) uses the user's words, names the next action, and has no em dashes. An AI agent should be able to act on it.
 - A user-visible change updates `packages/envio/index.d.ts` and the user skills under `packages/cli/templates/static/shared/.claude/skills` in the same pull request.
 - A test checks the whole value with one assert. A comment is for what the code cannot show: a constraint, an invariant, a quirk of something we don't own.
@@ -33,14 +31,6 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 
 - Rust CLI: `packages/cli`. Runtime: `packages/envio`, with its tests in `packages/envio-tests`. `ARCHITECTURE.md` maps the fetching layers. Setup every contributor needs lives in the repo, not in one person's environment.
 - Edit `packages/cli/templates/` or `packages/envio/`, never the output under `<project>/.envio/`. Read `.res` modules; ignore compiled `.js`.
-- Change `.res` and Rust with the Edit tool, never `sed` or a script: a scripted replace changes lines you never read.
 - Credentials come from the environment: `ENVIO_API_TOKEN` is the HyperSync and HyperRPC token that `test/live/` and open-indexer-benchmark read. Run `env` before saying one is missing.
 - `pnpm`, not `npm` or `npx`. A fresh checkout needs `pnpm install` once. A Rust change needs no manual build: the tests and the `envio` bin run `cargo build --lib` themselves, unless a prebuilt `envio-<platform>` package is installed, as it is in CI.
 - One test: `cd packages/envio-tests && pnpm rescript && pnpm vitest run test/<area>/<Name>_test.res.mjs -t "name"`. Name the file: `-t` alone imports every test file, minutes against seconds. CI runs the full suite; locally run only what the change touches, and format only the files you changed.
-
-## Skills
-
-- `prod-ready`: the final pass on a change. Review, verify from outside, update the pull request, build the overview page.
-- `testing`: the three test rungs, the commands, virtual time, captured logs.
-- `config-option`: adding or changing a `config.yaml` option end to end.
-- `handover`: a plan a fresh session can implement.
