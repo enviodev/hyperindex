@@ -100,11 +100,10 @@ pub(crate) fn encode_strings<S: AsRef<str>>(values: &[S]) -> Result<Vec<u8>> {
 
 pub(crate) fn decode_strings(mut bytes: &[u8]) -> Vec<String> {
     let mut values = Vec::new();
-    while bytes.len() >= 4 {
-        let len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
-        let end = (4 + len).min(bytes.len());
-        values.push(utf8(&bytes[4..end]));
-        bytes = &bytes[end..];
+    while let Some((len, rest)) = bytes.split_first_chunk::<4>() {
+        let end = (u32::from_le_bytes(*len) as usize).min(rest.len());
+        values.push(utf8(&rest[..end]));
+        bytes = &rest[end..];
     }
     values
 }

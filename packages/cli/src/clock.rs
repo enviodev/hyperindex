@@ -20,13 +20,14 @@ use std::{
     pin::Pin,
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+        Arc, OnceLock,
     },
     task::{Context, Poll, Wake, Waker},
     time::{Duration, Instant},
 };
 
 use napi_derive::napi;
+use parking_lot::{Mutex, MutexGuard};
 
 pub(crate) type Sleep = Pin<Box<dyn Future<Output = ()> + Send>>;
 pub(crate) type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -118,10 +119,7 @@ impl Clock for SystemClock {
     }
 
     fn random(&self) -> f64 {
-        let mut state = self
-            .random_state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self.random_state.lock();
         mulberry32(&mut state)
     }
 
@@ -282,11 +280,7 @@ impl VirtualClock {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        // A panic while holding the lock can only come from a bug in this
-        // module, and the state it left is still the best account of the run.
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.state.lock()
     }
 
     pub(crate) fn arm_js(&self, label: &str, millis: f64) -> u32 {
@@ -463,7 +457,7 @@ struct TrackedRun {
 
 impl TrackedState {
     fn run(&self) -> MutexGuard<'_, TrackedRun> {
-        self.run.lock().unwrap_or_else(PoisonError::into_inner)
+        self.run.lock()
     }
 
     fn release(&self) {
@@ -682,13 +676,13 @@ mod tests {
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            if let Some(sleep) = self.sleep.lock().unwrap().as_mut() {
+            if let Some(sleep) = self.sleep.lock().as_mut() {
                 let waker = futures_util::task::noop_waker();
                 let ready = sleep
                     .as_mut()
                     .poll(&mut Context::from_waker(&waker))
                     .is_ready();
-                *self.seen.lock().unwrap() = Some((ready, self.clock.busy_count()));
+                *self.seen.lock() = Some((ready, self.clock.busy_count()));
             }
         }
     }
@@ -708,9 +702,9 @@ mod tests {
             .as_mut()
             .poll(&mut Context::from_waker(&waker))
             .is_pending());
-        *observer.sleep.lock().unwrap() = Some(sleep);
+        *observer.sleep.lock() = Some(sleep);
         fire_all(&clock, 100.);
-        assert_eq!(*observer.seen.lock().unwrap(), Some((true, 1)));
+        assert_eq!(*observer.seen.lock(), Some((true, 1)));
     }
 
     #[test]
@@ -755,17 +749,17 @@ mod tests {
             let woke = woke.clone();
             async move {
                 clock.sleep("rust retry", 200).await;
-                woke.lock().unwrap().push(clock.now_ms());
+                woke.lock().push(clock.now_ms());
             }
         });
         tokio::task::yield_now().await;
         let fired_early = fire_all(&clock, 199.);
         tokio::task::yield_now().await;
-        let early = woke.lock().unwrap().clone();
+        let early = woke.lock().clone();
         let fired = fire_all(&clock, 1.);
         task.await.unwrap();
         assert_eq!(
-            (fired_early, early, fired, woke.lock().unwrap().clone()),
+            (fired_early, early, fired, woke.lock().clone()),
             (
                 Vec::<String>::new(),
                 Vec::<f64>::new(),

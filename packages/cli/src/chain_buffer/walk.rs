@@ -564,7 +564,9 @@ fn join(shared: &Shared, snapshots: &Snapshots, items: &[Item]) -> Result<Joined
         let (transaction, block) = shared.reads(item);
         if let Some((key, mask)) = transaction {
             if transaction_keys.last() == Some(&key) {
-                *transaction_masks.last_mut().unwrap() |= mask;
+                *transaction_masks
+                    .last_mut()
+                    .expect("a mask is pushed with each transaction key") |= mask;
             } else {
                 transaction_keys.push(key);
                 transaction_masks.push(mask);
@@ -573,7 +575,9 @@ fn join(shared: &Shared, snapshots: &Snapshots, items: &[Item]) -> Result<Joined
         }
         if let Some((number, mask)) = block {
             if block_numbers.last() == Some(&number) {
-                *block_masks.last_mut().unwrap() |= mask;
+                *block_masks
+                    .last_mut()
+                    .expect("a mask is pushed with each block number") |= mask;
             } else {
                 block_numbers.push(number);
                 block_masks.push(mask);

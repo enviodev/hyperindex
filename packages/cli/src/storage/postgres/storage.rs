@@ -1,10 +1,11 @@
 //! The indexer's Postgres storage: every statement it runs, and the
 //! transactions they run in.
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
 use futures_util::future::join_all;
@@ -403,7 +404,6 @@ impl Storage {
     pub(crate) fn effect_cache_table(&self, name: &str) -> Arc<Table> {
         self.caches
             .lock()
-            .unwrap()
             .entry(name.to_string())
             .or_insert_with(|| Arc::new(Table::effect_cache(name)))
             .clone()

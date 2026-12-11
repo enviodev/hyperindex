@@ -16,9 +16,10 @@
 //! State changes under one lock. The waiters a change answers are called once
 //! the lock is released, so a callback is free to call back in.
 
+use parking_lot::{Mutex, MutexGuard};
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, MutexGuard, Weak},
+    sync::{Arc, Weak},
 };
 
 use serde_json::json;
@@ -183,11 +184,7 @@ struct Timer {
 
 impl Drop for Timer {
     fn drop(&mut self) {
-        let sleep = self
-            .sleep
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
+        let sleep = self.sleep.lock().take();
         drop(sleep);
     }
 }
@@ -398,9 +395,7 @@ impl Feed {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.state.lock()
     }
 
     /// Runs `change` under the lock, then does what it asked of the source and
@@ -442,9 +437,7 @@ impl Feed {
         self.clock.spawn(Box::pin(async move {
             // Ready with whether it ran out, or with false once cancelled.
             let ran_out = std::future::poll_fn(|cx| {
-                let mut slot = slept
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut slot = slept.lock();
                 match slot.as_mut() {
                     Some(sleep) => sleep.as_mut().poll(cx).map(|()| true),
                     None => std::task::Poll::Ready(false),
@@ -1140,14 +1133,14 @@ mod tests {
         let answered = Arc::new(Mutex::new(Vec::new()));
         let _first = feed.on_height_above(0, 1_000, false, {
             let answered = answered.clone();
-            Box::new(move |height, _| answered.lock().unwrap().push(height))
+            Box::new(move |height, _| answered.lock().push(height))
         });
         // Asked again from inside the first wait's answer would be the same
         // lock taken twice, were the source still called under it.
         let _second = feed.on_height_above(7, 1_000, false, Box::new(|_, _| {}));
         assert_eq!(
             (
-                answered.lock().unwrap().clone(),
+                answered.lock().clone(),
                 feed.known_height(),
                 feed.take_request_totals().remove("getHeight"),
                 feed.take_request_totals().is_empty(),

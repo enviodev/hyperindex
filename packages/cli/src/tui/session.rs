@@ -572,7 +572,6 @@ mod tests {
         let rows: Vec<String> = emulator
             .parser
             .lock()
-            .unwrap()
             .screen()
             .rows(0, SIZE.width)
             .flat_map(|row| {
@@ -681,7 +680,7 @@ mod tests {
             .render(Some("\x1b[31mERROR\x1b[39m: boom"), &state(), 0., 0, SIZE)
             .unwrap();
         let row = SIZE.height - 1 - u16::try_from(frame().len()).unwrap() - 1;
-        let parser = emulator.parser.lock().unwrap();
+        let parser = emulator.parser.lock();
         let cell = |col| parser.screen().cell(row, col).unwrap().fgcolor();
         assert_eq!(
             (cell(0), cell(5)),
@@ -745,7 +744,7 @@ mod tests {
         session.hide_cursor().unwrap();
         session.render(None, &state(), 0., 0, SIZE).unwrap();
         session.finish(None, &state(), 0., 0, SIZE).unwrap();
-        let hidden = emulator.parser.lock().unwrap().screen().hide_cursor();
+        let hidden = emulator.parser.lock().screen().hide_cursor();
         assert_eq!(
             (emulator.lines(), emulator.cursor(), hidden),
             (

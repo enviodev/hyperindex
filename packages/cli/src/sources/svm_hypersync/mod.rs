@@ -828,8 +828,7 @@ mod tests {
         response: &mut simple::SolanaResponse,
     ) -> PageData {
         let builder =
-            selection::SelectionBuilder::from_programs(programs, &store.handle().read().unwrap())
-                .unwrap();
+            selection::SelectionBuilder::from_programs(programs, &store.handle().read()).unwrap();
         let built = builder.build(&builder.registration_indexes()).unwrap();
         let matcher = SvmMatcher::new(&builder, ContractRegisters::default(), store).unwrap();
         build_page(response, &built, &matcher, &[], None).unwrap()

@@ -1,4 +1,5 @@
-use std::sync::{Arc, Mutex};
+use parking_lot::Mutex;
+use std::sync::Arc;
 
 use tokio::net::{TcpListener, TcpStream};
 
@@ -130,32 +131,32 @@ impl MockClickHouse {
     }
 
     pub(super) fn accepted(&self) -> Vec<Vec<u8>> {
-        self.state.lock().unwrap().accepted.clone()
+        self.state.lock().accepted.clone()
     }
 
     pub(super) fn inserts_seen(&self) -> usize {
-        self.state.lock().unwrap().seen
+        self.state.lock().seen
     }
 
     pub(super) fn queries_seen(&self) -> usize {
-        self.state.lock().unwrap().queries
+        self.state.lock().queries
     }
 
     pub(super) fn statements_seen(&self) -> Vec<String> {
-        self.state.lock().unwrap().statements_seen.clone()
+        self.state.lock().statements_seen.clone()
     }
 
     /// Answers with a `Keep-Alive` header, as a ClickHouse server does.
     pub(super) fn keep_alive(&self, value: &str) {
-        self.state.lock().unwrap().keep_alive = Some(value.to_string());
+        self.state.lock().keep_alive = Some(value.to_string());
     }
 
     pub(super) fn serve_as(&self, display_name: &str) {
-        self.state.lock().unwrap().display_name = Some(display_name.to_string());
+        self.state.lock().display_name = Some(display_name.to_string());
     }
 
     pub(super) fn heads(&self) -> Vec<String> {
-        self.state.lock().unwrap().heads.clone()
+        self.state.lock().heads.clone()
     }
 
     pub(super) fn accepted_batches(&self) -> Vec<Vec<String>> {
@@ -195,10 +196,10 @@ async fn listening(mut handle: impl FnMut(TcpStream) + Send + 'static) -> String
 async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) -> std::io::Result<()> {
     let mut buffered: Vec<u8> = Vec::new();
     while let Some(request) = mock_http::read_request(&mut stream, &mut buffered).await? {
-        state.lock().unwrap().heads.push(request.head);
+        state.lock().heads.push(request.head);
 
         let (status, body) = if request.path.contains("INSERT") {
-            let mut state = state.lock().unwrap();
+            let mut state = state.lock();
             state.seen += 1;
             if state.reject_next > 0 {
                 state.reject_next -= 1;
@@ -215,7 +216,7 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) -> std::io::Resu
         } else {
             let statement = String::from_utf8_lossy(&request.body).to_string();
             let (rejection, answer) = {
-                let mut state = state.lock().unwrap();
+                let mut state = state.lock();
                 if state.drop_next_reads > 0 {
                     state.drop_next_reads -= 1;
                     return Ok(());
@@ -238,7 +239,7 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<State>>) -> std::io::Resu
             }
         };
         let (display_name, keep_alive) = {
-            let state = state.lock().unwrap();
+            let state = state.lock();
             (state.display_name.clone(), state.keep_alive.clone())
         };
         let mut headers = vec![("Connection", "keep-alive")];

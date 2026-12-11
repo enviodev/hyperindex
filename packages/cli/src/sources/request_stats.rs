@@ -26,18 +26,15 @@ impl RequestStat {
 
 /// Collects request timings until a source operation reports them.
 #[derive(Default)]
-pub(crate) struct Stats(std::sync::Mutex<Vec<RequestStat>>);
+pub(crate) struct Stats(parking_lot::Mutex<Vec<RequestStat>>);
 
 impl Stats {
     pub(crate) fn record(&self, method: &str, seconds: f64) {
-        self.0
-            .lock()
-            .unwrap()
-            .push(RequestStat::new(method, seconds));
+        self.0.lock().push(RequestStat::new(method, seconds));
     }
 
     pub(crate) fn take(&self) -> Vec<RequestStat> {
-        std::mem::take(&mut *self.0.lock().unwrap())
+        std::mem::take(&mut *self.0.lock())
     }
 }
 

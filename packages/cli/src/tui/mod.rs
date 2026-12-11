@@ -10,6 +10,7 @@ mod testing;
 use crate::logger::Logger;
 use messages::{Asker, Question};
 use napi_derive::napi;
+use parking_lot::Mutex;
 use render::{ColorLevel, Palette, SPINNER_INTERVAL_MS};
 use session::{Session, Size};
 use state::{Messages, State};
@@ -18,7 +19,7 @@ use std::{
     fs::File,
     io::{self, IsTerminal, Read, Write},
     os::fd::{AsRawFd, FromRawFd},
-    sync::{mpsc, Arc, Mutex, OnceLock},
+    sync::{mpsc, Arc, OnceLock},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -229,10 +230,7 @@ fn print_above(output: &[u8], display: Option<&mpsc::Sender<Command>>, is_termin
 }
 
 fn running_display() -> Option<mpsc::Sender<Command>> {
-    DISPLAY
-        .lock()
-        .map(|display| display.clone())
-        .unwrap_or(None)
+    DISPLAY.lock().clone()
 }
 
 // Whether a standard stream is a terminal is asked once: it is the same
@@ -330,9 +328,7 @@ impl Tui {
                 run(session, tty, State::new(info), receiver)
             })
             .map_err(to_napi)?;
-        if let Ok(mut display) = DISPLAY.lock() {
-            *display = Some(commands.clone());
-        }
+        *DISPLAY.lock() = Some(commands.clone());
         messages.ask(commands.clone());
         Ok(Tui {
             commands,
@@ -352,9 +348,7 @@ impl Tui {
         if !std::mem::replace(&mut self.running, false) {
             return;
         }
-        if let Ok(mut display) = DISPLAY.lock() {
-            *display = None;
-        }
+        *DISPLAY.lock() = None;
         let (ack, done) = mpsc::channel();
         if self.commands.send(Command::Stop(ack)).is_ok() {
             let _ = done.recv_timeout(Duration::from_secs(2));

@@ -3,8 +3,9 @@
 //! JavaScript runs handlers, writes and reads storage, and keeps the
 //! in-memory store; Rust decides when.
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
@@ -220,7 +221,7 @@ impl Host {
     ) -> Result<HostAnswer, Stopped> {
         let (sender, receiver) = oneshot::channel();
         let request = {
-            let mut pending = self.pending.lock().unwrap();
+            let mut pending = self.pending.lock();
             if pending.stopped {
                 return Err(Stopped);
             }
@@ -235,7 +236,7 @@ impl Host {
 
     /// An answer to a request nothing waits for any more is dropped.
     pub(crate) fn answer(&self, request: u32, answer: HostAnswer) {
-        let sender = self.pending.lock().unwrap().waiting.remove(&request);
+        let sender = self.pending.lock().waiting.remove(&request);
         if let Some(sender) = sender {
             let _ = sender.send(answer);
         }
@@ -245,7 +246,7 @@ impl Host {
     /// already told, a failure included, has been delivered.
     pub(crate) fn stop(&self) {
         let waiting = {
-            let mut pending = self.pending.lock().unwrap();
+            let mut pending = self.pending.lock();
             pending.stopped = true;
             std::mem::take(&mut pending.waiting)
         };

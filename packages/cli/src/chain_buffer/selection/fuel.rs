@@ -413,7 +413,7 @@ mod tests {
 
     /// Every registration, as the matcher reads them.
     fn parsed(regs: &[FuelOnEventRegistrationInput], store: &AddressStore) -> Vec<Registration> {
-        parse_registrations(regs, &store.handle().read().unwrap()).unwrap()
+        parse_registrations(regs, &store.handle().read()).unwrap()
     }
 
     /// The indexes of the registrations a receipt matches.
@@ -426,7 +426,7 @@ mod tests {
         block: i64,
     ) -> Vec<u32> {
         let guard = store.handle();
-        let guard = guard.read().unwrap();
+        let guard = guard.read();
         regs.iter()
             .filter(|reg| reg.matches(receipt_type, rb, emitter, block, &guard))
             .map(|reg| reg.index)
@@ -455,8 +455,7 @@ mod tests {
             reg(5, "C2", FuelEventKind::Burn, false, None),
         ];
         let (store, set) = addresses(&[("C1", &[ADDR_1, ADDR_2]), ("C2", &[ADDR_3])]);
-        let builder =
-            SelectionBuilder::from_registrations(&regs, &store.handle().read().unwrap()).unwrap();
+        let builder = SelectionBuilder::from_registrations(&regs, &store.handle().read()).unwrap();
         let built = builder
             .build(&[0, 1, 2, 3, 4, 5], &set, &Default::default())
             .unwrap();
@@ -509,7 +508,7 @@ mod tests {
                 reg(1, "C1", FuelEventKind::LogData, true, Some("2")),
                 reg(2, "C2", FuelEventKind::LogData, true, Some("3")),
             ],
-            &store.handle().read().unwrap(),
+            &store.handle().read(),
         )
         .unwrap();
         let built = builder
@@ -538,7 +537,7 @@ mod tests {
         let (store, set) = addresses(&[("C1", &[])]);
         let builder = SelectionBuilder::from_registrations(
             &[reg(0, "C1", FuelEventKind::Mint, false, None)],
-            &store.handle().read().unwrap(),
+            &store.handle().read(),
         )
         .unwrap();
         let built = builder.build(&[0], &set, &Default::default()).unwrap();
@@ -561,7 +560,7 @@ mod tests {
                 reg(1, "C1", FuelEventKind::LogData, false, Some("1")),
                 reg(2, "C2", FuelEventKind::Mint, false, None),
             ],
-            &store.handle().read().unwrap(),
+            &store.handle().read(),
         )
         .unwrap();
         let client_filtered =
@@ -617,7 +616,7 @@ mod tests {
                 reg(0, "C1", FuelEventKind::Mint, false, None),
                 reg(1, "C1", FuelEventKind::Burn, false, None),
             ],
-            &store.handle().read().unwrap(),
+            &store.handle().read(),
         )
         .unwrap();
         let built = builder.build(&[1], &set, &Default::default()).unwrap();
@@ -641,7 +640,7 @@ mod tests {
         let (store, _set) = addresses(&[("C1", &[])]);
         let err = SelectionBuilder::from_registrations(
             &[reg(0, "C1", FuelEventKind::Call, false, None)],
-            &store.handle().read().unwrap(),
+            &store.handle().read(),
         )
         .err()
         .unwrap();
@@ -654,7 +653,7 @@ mod tests {
         let (store, _set) = addresses(&[("C1", &[])]);
         let err = SelectionBuilder::from_registrations(
             &[reg(0, "C1", FuelEventKind::LogData, false, None)],
-            &store.handle().read().unwrap(),
+            &store.handle().read(),
         )
         .err()
         .unwrap();
@@ -775,7 +774,7 @@ mod tests {
                 reg(2, "W", FuelEventKind::Call, true, None),
                 reg(3, "W", FuelEventKind::LogData, true, Some("2")),
             ],
-            &store.handle().read().unwrap(),
+            &store.handle().read(),
         )
         .unwrap();
         let built = builder
