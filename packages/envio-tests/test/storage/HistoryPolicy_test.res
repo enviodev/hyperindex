@@ -104,7 +104,7 @@ describe("HistoryPolicy", () => {
   })
 
   // The policy is decided for every chain the run indexes, so a chain it
-  // doesn't name is a bug — not a chain that quietly keeps nothing.
+  // doesn't name is a bug, not a chain that quietly keeps nothing.
   it("Refuses a chain it was never decided for", t => {
     let policy = config(~schema)->HistoryPolicy.decide(~shouldSaveHistory=onlyChain1)
     t->toThrowErrorEqual(

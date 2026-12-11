@@ -1,8 +1,3 @@
-#![allow(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: the terminal UI redraw"
-)]
-
 mod format;
 mod logo;
 mod messages;
@@ -58,6 +53,10 @@ impl Tty {
 }
 
 impl Write for Tty {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "waits out a busy terminal in real time, outside any indexer clock"
+    )]
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         loop {
             match (&*self.0).write(buf) {
@@ -154,6 +153,10 @@ impl Drop for ShowCursorOnPanic {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the terminal UI redraws on wall-clock time, outside any indexer clock"
+)]
 fn now_ms() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

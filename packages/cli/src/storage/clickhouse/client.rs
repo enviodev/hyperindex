@@ -1,8 +1,3 @@
-#![allow(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: request timeouts against the ClickHouse server"
-)]
-
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -14,14 +9,14 @@ use super::select::{External, Read, EXTERNAL_STRUCTURE};
 
 const MAX_RETRIES: u32 = 8;
 
-/// Without it a peer that accepts a connection and then goes silent — a
-/// black-holed socket through a load balancer sends neither RST nor FIN —
+/// Without it a peer that accepts a connection and then goes silent (a
+/// black-holed socket through a load balancer sends neither RST nor FIN)
 /// leaves the request hanging forever, and with it the whole write batch.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// What a schema, maintenance statement or read gets instead. `DROP DATABASE
 /// ... SYNC` and the resume trim's `ALTER ... DELETE ... mutations_sync` both
 /// run for as long as the data takes, so holding them to the insert deadline
-/// would fail a restart on a large history table — the one case the trim
+/// would fail a restart on a large history table, the one case the trim
 /// exists for.
 const STATEMENT_TIMEOUT: Duration = Duration::from_secs(600);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -38,7 +33,7 @@ const POOL_IDLE_TIMEOUT: Duration = Duration::from_millis(2_500);
 const MAX_RETRY_DELAY: Duration = Duration::from_millis(1_000);
 /// How long one batch may spend on the whole retry ladder. Halving turns a
 /// failure into two more attempts, so a range that keeps failing costs
-/// exponentially many requests — cheap when each is refused in milliseconds,
+/// exponentially many requests: cheap when each is refused in milliseconds,
 /// hours when each one first has to reach [`REQUEST_TIMEOUT`] against a peer
 /// that accepts the connection and then goes silent. `retries` bounds how deep
 /// a single range may go; this bounds what the batch as a whole may cost.
@@ -243,6 +238,10 @@ impl Client {
     /// insert would be halved for: a statement can't be, and the same one runs
     /// out of the same memory or deadline again. One that timed out after
     /// reaching the server already spent the whole statement timeout.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "retries against the ClickHouse server wait in real time, outside any indexer clock"
+    )]
     async fn post(&self, read: Read) -> Result<reqwest::Response> {
         // External data goes as a form, and the statement with it: a body has
         // to be one or the other.
@@ -318,7 +317,7 @@ impl Client {
         }
     }
 
-    /// Sends rows with `query`, retrying what a resend can fix — whole, or
+    /// Sends rows with `query`, retrying what a resend can fix: whole, or
     /// halved where the batch's size is what failed.
     pub(crate) async fn insert(
         &self,
@@ -340,6 +339,10 @@ impl Client {
         self.insert_retrying(table, query, encoded, false).await
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "retries against the ClickHouse server wait in real time, outside any indexer clock"
+    )]
     async fn insert_retrying(
         &self,
         table: &str,
@@ -495,7 +498,7 @@ fn said_once(error: &(dyn std::error::Error + 'static)) -> String {
 /// What sending a failed insert again can change. Whether the server already
 /// took the rows doesn't come into it: every insert carries a token of its own
 /// (see `post_rows`), so a resend can land them twice, and that costs storage
-/// rather than correctness — every read keeps one row per key and checkpoint
+/// rather than correctness: every read keeps one row per key and checkpoint
 /// (`argMax` in handler loads, `LIMIT 1 BY` in the views and rollbacks), a
 /// resent row repeats the values of the one it duplicates, and the chains' rows
 /// replace each other by version. Only a direct query of a history table sees
@@ -517,7 +520,7 @@ const HALVED_ERROR_CODES: &[u32] = &[
     209, // SOCKET_TIMEOUT
 ];
 
-/// Codes that say the deployment or the rows are what failed — a table that is
+/// Codes that say the deployment or the rows are what failed: a table that is
 /// not there, credentials the server does not accept, a value it cannot read.
 /// No retry of any size talks it out of one.
 const NEVER_ERROR_CODES: &[u32] = &[
@@ -592,6 +595,10 @@ fn multipart(sql: &str, external: &[External]) -> (String, Vec<u8>) {
 }
 
 /// Unique to this insert among every process writing to the database.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the wall clock only makes the token unique across processes"
+)]
 fn insert_token() -> String {
     static STARTED: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
     static SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -617,7 +624,7 @@ fn retry_for(status: reqwest::StatusCode, body: &str) -> Retry {
         Some(code) if NEVER_ERROR_CODES.contains(&code) => Retry::Never,
         Some(_) => Retry::SameRows,
         // Nothing in the body is ClickHouse's, so something in front of it
-        // answered — a proxy or load balancer — and only its status says what.
+        // answered (a proxy or load balancer), and only its status says what.
         None => match status {
             // A body-size limit is the one proxy verdict a smaller batch meets
             // differently. Left unretried, a batch that outgrows the limit fails
@@ -625,11 +632,11 @@ fn retry_for(status: reqwest::StatusCode, body: &str) -> Retry {
             reqwest::StatusCode::PAYLOAD_TOO_LARGE => Retry::Halved,
             // Rate limiting counts requests, so halving spends the budget
             // faster, and a 5xx from in front of ClickHouse is the same shape of
-            // answer — an overloaded proxy, a refused upstream.
+            // answer: an overloaded proxy, a refused upstream.
             reqwest::StatusCode::TOO_MANY_REQUESTS => Retry::SameRows,
             status if status.is_server_error() => Retry::SameRows,
-            // Any other 4xx is the deployment's own configuration —
-            // credentials, a route — which no smaller batch talks it out of.
+            // Any other 4xx is the deployment's own configuration
+            // (credentials, a route), which no smaller batch talks it out of.
             _ => Retry::Never,
         },
     }
@@ -1289,7 +1296,7 @@ mod tests {
         );
     }
 
-    /// The row counts each warning reports, in order — the shape of the retry
+    /// The row counts each warning reports, in order: the shape of the retry
     /// ladder a batch walked before giving up.
     fn retried_row_counts(client: &TestClient) -> Vec<String> {
         client

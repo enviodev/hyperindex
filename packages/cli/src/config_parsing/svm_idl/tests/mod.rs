@@ -78,8 +78,8 @@ fn read_fixture(path: &str) -> String {
 
 /// The published SPL Token and SPL Memo IDLs, unmodified. Both declare
 /// instructions Borsh cannot express, and the point of the pair is that such an
-/// instruction costs only itself: SPL Token keeps the other 26, while Memo —
-/// whose whole payload is a remainder-encoded string — has only the one and is
+/// instruction costs only itself: SPL Token keeps the other 26, while Memo
+/// (whose whole payload is a remainder-encoded string) has only the one and is
 /// left with an empty catalog.
 #[test]
 fn parses_the_published_spl_idls() {
@@ -308,7 +308,7 @@ fn derives_discriminators_for_legacy_anchor_idl() {
 
 /// Anchor derives the pre-0.30 discriminator from snake_case that splits an
 /// acronym run. A converter that only breaks on lower→upper collapses `CLMM`
-/// into one word and derives the wrong bytes for every such instruction —
+/// into one word and derives the wrong bytes for every such instruction,
 /// silently, since the IDL still parses.
 #[test]
 fn splits_acronym_runs_like_anchor_does() {
@@ -561,7 +561,7 @@ fn parses_codama_spl_token_idl() {
 }
 
 /// Codama encodes an instruction's data from its arguments alone and matches a
-/// discriminator against those same bytes at an offset — a literal constant no
+/// discriminator against those same bytes at an offset, a literal constant no
 /// differently from a named field. Dispatch here reads a prefix and decodes the
 /// body after it, so an argument the prefix covers is already spent: decoding it
 /// again reads every later field one argument too early.
@@ -661,7 +661,7 @@ fn names_the_size_dispatch_it_cannot_honour() {
 
 /// A `program` on a type link names another program's type. Resolution here is
 /// against this program's own registry, so a local type of the same name would
-/// decode in its place — and with no local name at all the honest report is the
+/// decode in its place, and with no local name at all the honest report is the
 /// link, not "undefined type".
 #[test]
 fn rejects_a_type_link_into_another_program() {

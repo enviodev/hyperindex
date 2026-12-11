@@ -1,8 +1,8 @@
 // Time for a scenario that only moves when the test moves it. The clock itself
 // is the Rust one (`clock.rs`): the queue, the time, the seeded generator and
 // the timeline live there, shared with any Rust code under test. What stays
-// here is what only JS can hold — the callbacks of the timers ReScript arms,
-// keyed by the id the clock hands back — and the advance loop, which has to
+// here is what only JS can hold (the callbacks of the timers ReScript arms,
+// keyed by the id the clock hands back) and the advance loop, which has to
 // let the indexer settle between timers.
 module Native = {
   type t

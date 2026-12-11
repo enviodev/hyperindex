@@ -1,6 +1,6 @@
 // A real local HyperSync server (Rust, from the native addon). The query is
 // built, sent, and decoded inside the addon's HTTP stack, so this is the only
-// place a test can see what the source asks HyperSync for — and the only way to
+// place a test can see what the source asks HyperSync for, and the only way to
 // answer it with a page the real decoder accepts.
 //
 // Rows are JSON objects keyed by HyperSync field names (snake_case, as in the
@@ -56,7 +56,7 @@ type chain = {
 let serveChain = (server, chain: chain) =>
   server->serveChainJson(chain->JSON.stringifyAny->Option.getOrThrow)
 
-// A reply given at the HTTP level instead of as a page — the statuses the
+// A reply given at the HTTP level instead of as a page: the statuses the
 // client acts on itself (429 rate limited, 413 payload too large).
 type rawReply = {status: int, headers?: dict<string>, body?: string}
 

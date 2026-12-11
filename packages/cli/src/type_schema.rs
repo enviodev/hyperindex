@@ -171,7 +171,10 @@ impl TypeIdent {
         TypeExpr::Identifier(self)
     }
 
-    //Simply an ergonomic shorthand
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "a shorthand for the arms of a match whose other arms fail"
+    )]
     pub(crate) fn get_ok_expr(self) -> anyhow::Result<TypeExpr> {
         Ok(self.get_expr())
     }
@@ -326,7 +329,7 @@ impl TypeIdent {
                 format!("[{}]", inner_types_str)
             }
             Self::Record(fields) => {
-                // Match the other TypeIdent::Record arms — Solidity forbids
+                // Match the other TypeIdent::Record arms: Solidity forbids
                 // zero-component structs, so an empty Record here would be a
                 // codegen bug. Fail fast instead of silently emitting `{}`.
                 if fields.is_empty() {

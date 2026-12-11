@@ -219,7 +219,7 @@ describe("HandlerRegister multiple registrations", () => {
 
   it("narrows one registration to each requested chain", t => {
     // Register once against the full set (chains 1 + 137), then finish for each
-    // chain separately without re-registering — both must materialize the
+    // chain separately without re-registering: both must materialize the
     // handler (the register-once, narrow-per-run case).
     let h1 = makeHandler()
     HandlerRegister.resetOnEventRegistrations()

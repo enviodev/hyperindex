@@ -1,6 +1,6 @@
 // Live test against solana.hypersync.xyz over a pinned slot window holding a
 // single Kamino Lend call. The transaction is a v0 (versioned) one, so most of
-// its accounts — including the Kamino program itself, at resolved index 28 —
+// its accounts (including the Kamino program itself, at resolved index 28)
 // arrive through Address Lookup Tables rather than the static key list. An
 // account index addresses the resolved list, so the static list alone makes
 // index-based access point at the wrong account, silently.

@@ -130,7 +130,7 @@ mod tests {
 
     /// The docs are published from another repo and get edited without warning,
     /// so this asserts the shape of a search result and the one rewrite this
-    /// command makes to it — not the prose, which is the server's to change.
+    /// command makes to it, not the prose, which is the server's to change.
     #[tokio::test]
     async fn search_docs_clickhouse_support() {
         let subcommand = ToolsSubcommand::SearchDocs(SearchDocsArgs {

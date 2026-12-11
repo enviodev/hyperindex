@@ -26,8 +26,8 @@ use clap::{CommandFactory, FromArgMatches};
 use schemars::schema_for;
 
 /// A deferred work item the executor asks its host to run after Rust returns.
-/// Anything that must run in the JS event loop — migrations, indexer start,
-/// anything that loads `envio/src/*.res.mjs` — is encoded as a `Command`.
+/// Anything that must run in the JS event loop (migrations, indexer start,
+/// anything that loads `envio/src/*.res.mjs`) is encoded as a `Command`.
 ///
 /// Wire format: serde-tagged JSON on the `kind` field.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -94,7 +94,7 @@ impl ConfigSource {
 
 /// `envio_package_dir` is only consumed by `get_envio_version` on dev builds
 /// (to stamp the `envio` `file:{dir}` dep into generated / init
-/// `package.json`s). Commands that don't call it — `script` subcommands —
+/// `package.json`s). Commands that don't call it (`script` subcommands)
 /// may pass `None`; init/codegen/dev/start on a dev build without it will
 /// error out of `get_envio_version`.
 ///
@@ -171,7 +171,7 @@ async fn execute_command(
         }
 
         CommandType::Codegen => {
-            codegen::run_codegen(&parsed_project_paths).await?;
+            codegen::run_codegen(&parsed_project_paths)?;
             Ok(None)
         }
 
@@ -217,11 +217,9 @@ async fn execute_command(
             // codegen output (e.g. after an `envio` package upgrade).
             // Mirrors `envio dev`; the JS side handles DB compat via
             // `envio_info`.
-            commands::codegen::run_codegen(&config)
-                .await
-                .context("Failed running codegen")?;
+            commands::codegen::run_codegen(&config).context("Failed running codegen")?;
 
-            // `envio start` doesn't manage Docker — users are expected to
+            // `envio start` doesn't manage Docker; users are expected to
             // have their own services and env vars set up (e.g. via .env).
             Ok(Some(build_start_command(
                 &config,
@@ -229,7 +227,7 @@ async fn execute_command(
                 false,
                 &[],
                 &start_args.chains,
-            )?))
+            )))
         }
 
         CommandType::Local(local_commands) => {
@@ -293,7 +291,7 @@ pub(crate) fn build_start_command(
     // `isDev`. Empty means every chain, which is what a run without the flag
     // does.
     chains: &[u64],
-) -> Result<Command> {
+) -> Command {
     let config_path = config
         .parsed_project_paths
         .config_relative_to_root()
@@ -311,7 +309,7 @@ pub(crate) fn build_start_command(
         source.command.isolated_chains = Some(chains.to_vec());
     }
 
-    Ok(Command::Start {
+    Command::Start {
         reset,
         cwd: config
             .parsed_project_paths
@@ -320,7 +318,7 @@ pub(crate) fn build_start_command(
             .into_owned(),
         env,
         config: source,
-    })
+    }
 }
 
 /// `--chain` splits one schema's chains across processes. Two things have to

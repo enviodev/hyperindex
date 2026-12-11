@@ -17,8 +17,8 @@ use super::{Arena, ColumnKind, RowWidths};
 /// and frees them when it is dropped, so a collected `ArrayBuffer` must not.
 fn lend<'env>(env: &'env Env, data: *mut u8, len: usize) -> napi::Result<ArrayBuffer<'env>> {
     let buffer = unsafe { ArrayBuffer::from_external(env, data, len, (), |_, _| ())? };
-    // A runtime that refuses external backing stores — Electron, or Node run
-    // with `--no-external-buffers` — hands back a copy instead, and napi says so
+    // A runtime that refuses external backing stores (Electron, or Node run
+    // with `--no-external-buffers`) hands back a copy instead, and napi says so
     // only by pointing the `ArrayBuffer` somewhere else. JavaScript would then
     // fill bytes Rust never reads, which no test downstream could tell from an
     // empty batch, so refuse the stage while it is still an error.
@@ -49,11 +49,11 @@ pub(crate) fn expose<'env>(
 
 /// Replaces one variable-width column's payload with a larger one holding the
 /// same bytes. `stale` has to be the buffer that describes the allocation about
-/// to move, which the arena checks — detaching some other buffer would leave a
+/// to move, which the arena checks: detaching some other buffer would leave a
 /// live view over memory this is about to free.
 ///
 /// The growth runs before the detach, so a column too wide to grow leaves
-/// `stale` attached and still the column's payload — an abort can then detach
+/// `stale` attached and still the column's payload: an abort can then detach
 /// it, and the error the caller sees is the one that says why. Nothing runs
 /// between the two: JavaScript is blocked in this call, so the moment where the
 /// old buffer describes a freed allocation is not one it can write in.
@@ -74,7 +74,7 @@ pub(crate) fn grow<'env>(
 /// Ends the lending phase, in whichever direction it ran: detaches every buffer
 /// JavaScript hands back, then checks that this covered all of the arena's. A
 /// buffer the caller forgot would be a live view over memory Rust is about to
-/// read and then free, so it fails instead — and the caller has to keep the
+/// read and then free, so it fails instead, and the caller has to keep the
 /// arena rather than free it.
 ///
 /// Does nothing for an arena that is already detached, which is the abort after
@@ -261,7 +261,7 @@ fn unknown(handle: u32) -> napi::Error {
 
 /// Detaches a staged batch's buffers. A batch that cannot hand them all back
 /// still has a JavaScript view into its arena, and that allocation has to
-/// outlive the view — so it leaves the registry without being freed. The handle
+/// outlive the view, so it leaves the registry without being freed. The handle
 /// stops working, which is what makes the leak one batch rather than a write
 /// into memory that has been handed to something else.
 fn detach_or_abandon(

@@ -1,8 +1,3 @@
-#![allow(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: the `envio init` contract import"
-)]
-
 pub(crate) mod converters;
 
 use crate::{
@@ -53,13 +48,18 @@ pub(crate) async fn contract_import(
 }
 
 #[async_recursion]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "`envio init` waits on a block explorer in real time, outside any indexer clock"
+)]
 async fn contract_import_with_timeout(
     network: &NetworkWithExplorer,
     address: &Address,
     retry: u64,
     timeout: Duration,
 ) -> anyhow::Result<ContractImportResult> {
-    let api_url = crate::env::var("ENVIO_API_URL").unwrap_or("https://envio.dev/api".to_string());
+    let api_url =
+        crate::env::var("ENVIO_API_URL").unwrap_or_else(|| "https://envio.dev/api".to_string());
     // Without a timeout an API that holds the socket open never returns, and the
     // retry below never sees the error that would let it try again. The timeout
     // spans the body read too, not just the connect and send.

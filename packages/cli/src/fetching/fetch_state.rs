@@ -16,7 +16,7 @@ use crate::chain_buffer::ChainBuffer;
 
 /// The JS `x | 0` a ReScript `Float.toInt` compiles to: truncation, wrapped
 /// into the int32 range, with NaN and the infinities reading 0.
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "wrapped into the int32 range first"
 )]
@@ -34,7 +34,7 @@ pub(crate) fn float_to_int(value: f64) -> i64 {
 }
 
 /// ReScript's `Js.Math.ceil_int`: `Math.ceil`, clamped to the int32 range.
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "clamped to the int32 range first"
 )]

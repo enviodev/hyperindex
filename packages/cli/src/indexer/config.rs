@@ -766,11 +766,14 @@ impl IndexerConfig {
             })
             .collect();
 
-        let format = |format: &Option<String>| format.clone().unwrap_or("original".to_string());
+        let format =
+            |format: &Option<String>| format.clone().unwrap_or_else(|| "original".to_string());
         let host = HostConfig {
             name: config.name,
             description: config.description,
-            handlers: config.handlers.unwrap_or("src/handlers".to_string()),
+            handlers: config
+                .handlers
+                .unwrap_or_else(|| "src/handlers".to_string()),
             ecosystem: ecosystem_name(ecosystem),
             is_dev: command.is_dev.unwrap_or(false),
             isolated,

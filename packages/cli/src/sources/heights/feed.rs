@@ -115,7 +115,7 @@ impl Drop for Answered {
             return;
         }
         if let Some(feed) = self.feed.upgrade() {
-            feed.change(|state, _| feed.wake_cadence(state));
+            feed.change(|state, _| Feed::wake_cadence(state));
         }
     }
 }
@@ -528,11 +528,11 @@ impl Feed {
     }
 
     /// The only thing that acts on `should_poll`.
-    fn sync_polling(&self, state: &mut State) {
+    fn sync_polling(state: &mut State) {
         if state.should_poll() && matches!(state.poll, Poll::Idle) {
-            self.start_poll(state);
+            Self::start_poll(state);
         } else {
-            self.wake_cadence(state);
+            Self::wake_cadence(state);
         }
     }
 
@@ -543,7 +543,7 @@ impl Feed {
     /// while they are all there is, a wake that leaves polling something to do
     /// would only send a request early: a held source whose stream pushes each
     /// height it reaches would be asked for its height on every push.
-    fn wake_cadence(&self, state: &mut State) {
+    fn wake_cadence(state: &mut State) {
         if !matches!(
             state.poll,
             Poll::Sleeping {
@@ -560,13 +560,13 @@ impl Feed {
             .iter()
             .all(|waiter| waiter.polls_behind_stream)
         {
-            self.start_poll(state);
+            Self::start_poll(state);
         }
     }
 
     /// The request goes out, and its timeout is armed, once the lock is
     /// released.
-    fn start_poll(&self, state: &mut State) {
+    fn start_poll(state: &mut State) {
         state.next_request += 1;
         let request = state.next_request;
         state.outbound.push(Outbound::Poll { request });
@@ -605,7 +605,7 @@ impl Feed {
                 return;
             }
             if state.should_poll() {
-                self.start_poll(state);
+                Self::start_poll(state);
             } else {
                 state.poll = Poll::Idle;
             }
@@ -645,7 +645,7 @@ impl Feed {
                     if let Ok(late) = outcome {
                         state.count_requests(late.request_stats);
                         if let Ok(height) = late.result {
-                            self.record_height(state, height, fired);
+                            Self::record_height(state, height, fired);
                         }
                     }
                     return;
@@ -656,7 +656,7 @@ impl Feed {
                     result: Ok(height),
                     request_stats,
                 }) => {
-                    self.record_answer(state, generation, height, request_stats, fired);
+                    Self::record_answer(state, generation, height, request_stats, fired);
                     let interval =
                         state.current_interval(u64::from(self.source.polling_interval_millis()));
                     self.after_poll(state, interval, SleepKind::Cadence, !fired.is_empty());
@@ -687,7 +687,7 @@ impl Feed {
         });
     }
 
-    fn fire_waiters(&self, state: &mut State, height: u64, fired: &mut Fired) {
+    fn fire_waiters(state: &mut State, height: u64, fired: &mut Fired) {
         let (satisfied, waiting) = std::mem::take(&mut state.waiters)
             .into_iter()
             .partition::<Vec<_>, _>(|waiter| height > waiter.known_height);
@@ -702,10 +702,10 @@ impl Feed {
         }));
     }
 
-    fn record_height(&self, state: &mut State, height: u64, fired: &mut Fired) {
+    fn record_height(state: &mut State, height: u64, fired: &mut Fired) {
         if height > state.known_height {
             state.known_height = height;
-            self.fire_waiters(state, height, fired);
+            Self::fire_waiters(state, height, fired);
         }
     }
 
@@ -713,7 +713,6 @@ impl Feed {
     /// with the head. It retires polling only for the connection it was asked
     /// after; a request older than the connection saw a head from before it.
     fn record_answer(
-        &self,
         state: &mut State,
         generation: u64,
         height: u64,
@@ -725,24 +724,24 @@ impl Feed {
         if matches!(state.stream, Stream::Connected { .. }) && generation == state.generation {
             state.stream = Stream::Connected { proven: true };
         }
-        self.record_height(state, height, fired);
+        Self::record_height(state, height, fired);
         // Answering may have been the last of polling's reasons to run. When it
         // answered waiters, their owners' answers decide that.
         if fired.is_empty() {
-            self.wake_cadence(state);
+            Self::wake_cadence(state);
         }
     }
 
     /// Everything a connection going away means. Only a connection that
     /// existed can be lost: a stream that stays down reports Down on every
     /// retry, and counting those would measure how long an outage lasted.
-    fn mark_stream_down(&self, state: &mut State, reason: DownReason) {
+    fn mark_stream_down(state: &mut State, reason: DownReason) {
         let had_connection = matches!(state.stream, Stream::Connected { .. });
         state.stream = Stream::Disconnected;
         if had_connection {
             *state.disconnects.entry(reason).or_default() += 1;
             state.trust_stream_again();
-            self.sync_polling(state);
+            Self::sync_polling(state);
         }
     }
 
@@ -772,7 +771,7 @@ impl Feed {
 
     /// A height another part of the indexer observed for this source.
     pub(crate) fn record_height_observed(&self, height: u64) {
-        self.change(|state, fired| self.record_height(state, height, fired));
+        self.change(|state, fired| Self::record_height(state, height, fired));
     }
 
     /// Fires `on_height` once, at the first height above `known_height`, from a
@@ -812,7 +811,7 @@ impl Feed {
                 distrusts_stream: false,
                 polls_behind_stream,
             });
-            self.sync_polling(state);
+            Self::sync_polling(state);
             WaiterHandle {
                 feed: self.me.clone(),
                 id,
@@ -858,14 +857,14 @@ impl Feed {
     pub(crate) fn stop(&self) {
         let handle = self.change(|state, _| {
             state.benched = true;
-            self.close_stream(state)
+            Self::close_stream(state)
         });
         drop(handle);
     }
 
-    fn close_stream(&self, state: &mut State) -> Option<StreamHandle> {
+    fn close_stream(state: &mut State) -> Option<StreamHandle> {
         if std::mem::take(&mut state.stream_open) {
-            self.mark_stream_down(state, DownReason::Unsubscribed);
+            Self::mark_stream_down(state, DownReason::Unsubscribed);
         }
         state.stream_handle.take()
     }
@@ -881,7 +880,7 @@ impl Feed {
             state.shut_down = true;
             // Before the stream closes, so its close has no one to poll for.
             state.waiters.clear();
-            let handle = self.close_stream(state);
+            let handle = Self::close_stream(state);
             // Drops the poll's timeout or sleep. A poll already sent lands as
             // a late answer.
             state.poll = Poll::Idle;
@@ -918,12 +917,12 @@ impl Feed {
                 state.stream = Stream::Connected { proven: true };
             }
             state.trust_stream_again();
-            self.record_height(state, height, fired);
+            Self::record_height(state, height, fired);
             // Never more to do than before: a delivering stream only takes
             // work away. When it answered waiters, their owners' answers decide
             // what is left.
             if fired.is_empty() {
-                self.wake_cadence(state);
+                Self::wake_cadence(state);
             }
         });
     }
@@ -948,13 +947,13 @@ impl Feed {
                     // a backoff being slept stays asleep, since the endpoint
                     // that just accepted a socket is the one whose height
                     // calls are failing.
-                    self.sync_polling(state);
+                    Self::sync_polling(state);
                     if matches!(state.poll, Poll::Idle) {
-                        self.catch_up_while_idle(state);
+                        Self::catch_up_while_idle(state);
                     }
                 }
                 StreamStatus::Down { reason, detail } => {
-                    self.mark_stream_down(state, reason);
+                    Self::mark_stream_down(state, reason);
                     // An outage is the indexer's to absorb, so these go out at
                     // trace, except the two that never heal on their own, once
                     // each: silently polling forever against a stream that
@@ -993,7 +992,7 @@ impl Feed {
     /// heights emitted before a connection existed: a chain that reconnects
     /// while idle would otherwise sit on a stale head until the next block.
     /// Nothing is owed, so nothing is retried.
-    fn catch_up_while_idle(&self, state: &mut State) {
+    fn catch_up_while_idle(state: &mut State) {
         state.outbound.push(Outbound::CatchUp {
             generation: state.generation,
         });
@@ -1003,7 +1002,7 @@ impl Feed {
         if let Ok(outcome) = outcome {
             self.change(|state, fired| match outcome.result {
                 Ok(height) => {
-                    self.record_answer(state, generation, height, outcome.request_stats, fired)
+                    Self::record_answer(state, generation, height, outcome.request_stats, fired)
                 }
                 Err(_) => state.count_requests(outcome.request_stats),
             });
@@ -1014,7 +1013,7 @@ impl Feed {
         self.change(|state, _| {
             state.waiters.retain(|waiter| waiter.id != id);
             // Polling's reason to run may have just left with it.
-            self.wake_cadence(state);
+            Self::wake_cadence(state);
         });
     }
 
@@ -1029,7 +1028,7 @@ impl Feed {
             };
             if !waiter.distrusts_stream {
                 waiter.distrusts_stream = true;
-                self.sync_polling(state);
+                Self::sync_polling(state);
             }
         });
     }

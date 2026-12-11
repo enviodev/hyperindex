@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -276,7 +276,7 @@ fn parse_accounts(values: Option<Vec<String>>, position: usize) -> Result<Vec<Ad
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct BuiltInstructionSelection {
     program_id: String,
-    /// 0, 1, 2, 4 or 8 bytes — see `Instruction::wire_prefix`.
+    /// 0, 1, 2, 4 or 8 bytes; see `Instruction::wire_prefix`.
     prefix: Vec<u8>,
     accounts: [Option<Vec<String>>; 10],
     is_inner: Option<bool>,
@@ -354,13 +354,13 @@ pub(crate) struct BuiltSelection {
 pub(crate) struct SelectionBuilder {
     instructions: Vec<Arc<Instruction>>,
     /// Registration index → (position in `instructions`, registration).
-    registrations: HashMap<i64, (usize, Arc<Registration>)>,
+    registrations: BTreeMap<i64, (usize, Arc<Registration>)>,
 }
 
 impl SelectionBuilder {
     pub(crate) fn from_programs(programs: &[SvmProgramInput], store: &StoreInner) -> Result<Self> {
         let mut instructions = Vec::new();
-        let mut registrations = HashMap::new();
+        let mut registrations = BTreeMap::new();
         for program in programs {
             let contract_idx = store.contract_idx(&program.name).with_context(|| {
                 format!(
@@ -429,9 +429,7 @@ impl SelectionBuilder {
 
     /// Every registration's index, ascending.
     pub(crate) fn registration_indexes(&self) -> Vec<i64> {
-        let mut indexes: Vec<i64> = self.registrations.keys().copied().collect();
-        indexes.sort_unstable();
-        indexes
+        self.registrations.keys().copied().collect()
     }
 
     pub(crate) fn build(&self, registration_indexes: &[i64]) -> Result<BuiltSelection> {
@@ -477,7 +475,7 @@ impl SelectionBuilder {
                 fields::push_unique(&mut instruction_columns, column);
             }
 
-            // Placeholder configs carry no real program — skip rather than
+            // Placeholder configs carry no real program: skip rather than
             // ship a degenerate match-all selection.
             if instruction.program_id.is_empty() {
                 continue;
@@ -1000,7 +998,7 @@ mod tests {
         // PROG_A registered for "Owned": its registration plus the wildcard.
         let (store, set, built) = build(&programs, &[0, 1, 2], &[("Owned", PROG_A)]);
         let with_owner = route_indexes(&store, &set, &built, &instr);
-        // Nothing registered: the wildcard only — no fallback into
+        // Nothing registered: the wildcard only, no fallback into
         // program-bound registrations.
         let (store, set, built) = build(&programs, &[0, 1, 2], &[]);
         let without_owner = route_indexes(&store, &set, &built, &instr);

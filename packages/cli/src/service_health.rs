@@ -1,8 +1,3 @@
-#![allow(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: health checks against local services"
-)]
-
 use tokio::time::{timeout, Duration};
 
 // NOTE: This assumes the hasura graphql availability means the postgres database is also available
@@ -30,6 +25,10 @@ pub(crate) enum EndpointHealth {
     Unhealthy(String),
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "health checks wait on local services in real time, outside any indexer clock"
+)]
 pub(crate) async fn fetch_hasura_healthz_with_retry() -> EndpointHealth {
     let mut refetch_delay = BACKOFF_INCREMENT;
 

@@ -143,9 +143,11 @@ impl ItemsQuery {
     }
 }
 
-// An answer lives for one call and is handed straight to the fetch loop, so the
-// page is kept by value rather than boxed.
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "an answer lives for one call and is handed straight to the fetch loop, so the \
+              page is kept by value rather than boxed"
+)]
 pub(crate) enum ItemsAnswer {
     Fetched {
         page: Page,
@@ -159,7 +161,10 @@ pub(crate) enum ItemsAnswer {
     },
 }
 
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "as `ItemsAnswer`: handed straight to the fetch loop, so the page is kept by value"
+)]
 pub(crate) enum BlockHashesAnswer {
     Hashes {
         page: Page,

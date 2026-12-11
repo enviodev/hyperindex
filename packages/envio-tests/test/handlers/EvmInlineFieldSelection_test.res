@@ -67,7 +67,7 @@ indexer.contractRegister(
 import { describe, it } from "vitest";
 import { indexer } from "envio";
 
-// Registration is still open here — the suite never builds a test indexer — so
+// Registration is still open here (the suite never builds a test indexer), so
 // a rejected selection throws out of \`onEvent\` where it can be asserted.
 describe("a rejected inline selection", () => {
   it("names the field, the option and the registration", (t) => {
@@ -104,7 +104,7 @@ describe("a rejected inline selection", () => {
   });
 
   // A plain-JS handler gets no type error for the typo, and an unrecognised key
-  // would otherwise read as an empty selection — silently dropping every field
+  // would otherwise read as an empty selection, silently dropping every field
   // config.yaml selected.
   it("rejects a misspelled selection key", (t) => {
     t.expect(() =>
@@ -278,7 +278,7 @@ describe("EVM inline field selection", () => {
   })
 
   // A registration resolves for every chain that configures the event, so one
-  // chain's set of registrations is rarely the next one's — a `where` can opt a
+  // chain's set of registrations is rarely the next one's: a `where` can opt a
   // registration out of a chain the others still cover.
   it("gives every chain the selections of the registrations that chain kept", t => {
     let registrations = register(

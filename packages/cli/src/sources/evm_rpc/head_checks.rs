@@ -121,6 +121,10 @@ impl ChainBlooms {
         headers: &HashMap<u64, CheckedHeader>,
         blocks_with_logs: &HashSet<u64>,
     ) -> bool {
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "only sets flags, which any order sets alike"
+        )]
         for (block, header) in headers {
             match header.bloom {
                 Some(bloom) if bloom != Bloom::ZERO => {

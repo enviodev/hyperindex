@@ -1,5 +1,5 @@
-// A registration's own start block — its contract's configured `start_block`,
-// overridden by `where.block.number._gte` — is enforced per registration, while
+// A registration's own start block (its contract's configured `start_block`,
+// overridden by `where.block.number._gte`) is enforced per registration, while
 // the chain's address gate is only contract-wide. So an unrestricted sibling
 // keeps that gate open from the chain start, and each scenario here turns on the
 // two disagreeing.
@@ -85,7 +85,7 @@ indexer.onEvent(
   },
 );
 
-// Non-wildcard, so it only ever sees a registered address — which is what makes
+// Non-wildcard, so it only ever sees a registered address, which is what makes
 // it evidence of what the contractRegister below did.
 indexer.onEvent({ contract: "SimpleNft", event: "Transfer" }, async ({ event, context }) => {
   context.Token.set({ id: event.srcAddress });
@@ -164,7 +164,7 @@ describe("a registration's own start block", () => {
   });
 
   // Both factory events reach the unrestricted handler, but only the one at or
-  // after block 100 registers its address — so only that contract's transfer
+  // after block 100 registers its address, so only that contract's transfer
   // reaches the non-wildcard handler.
   it("registers a dynamic contract only from the register's own start block", async (t) => {
     const indexer = createTestIndexer();

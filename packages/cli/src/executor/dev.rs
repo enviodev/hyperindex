@@ -12,12 +12,10 @@ pub(super) async fn run_dev(project_paths: ParsedProjectPaths, restart: bool) ->
     let config =
         SystemConfig::parse_from_project_files(&project_paths).context("Failed parsing config")?;
 
-    // Always regenerate before launching — the JS runtime does the
+    // Always regenerate before launching: the JS runtime does the
     // config-vs-DB compatibility check, so there's no separate file-based
     // codegen-staleness gate to maintain.
-    commands::codegen::run_codegen(&config)
-        .await
-        .context("Failed running codegen")?;
+    commands::codegen::run_codegen(&config).context("Failed running codegen")?;
 
     let up_result = docker_env::up(docker_env::UpOptions {
         project_root: &config.parsed_project_paths.project_root,
@@ -41,6 +39,11 @@ pub(super) async fn run_dev(project_paths: ParsedProjectPaths, restart: bool) ->
     // reads `envio_info`, compares against the current config, and either
     // reuses the existing schema, initializes a fresh one, or errors out on
     // incompatible changes. `restart` only forces a reset.
-    build_start_command(&config, restart, true, &up_result.indexer_env, &[])
-        .context("Failed building start command")
+    Ok(build_start_command(
+        &config,
+        restart,
+        true,
+        &up_result.indexer_env,
+        &[],
+    ))
 }

@@ -2,8 +2,8 @@
 //!
 //! The query path never touches JS: the Rust `hypersync_client` builds the
 //! query, POSTs it, and decodes the response, so nothing on the JS side can
-//! observe or fake it. This server sits at the far end of that stack — real
-//! HTTP, real wire format — so a test can assert on the query the client
+//! observe or fake it. This server sits at the far end of that stack (real
+//! HTTP, real wire format), so a test can assert on the query the client
 //! actually sent and hand back a page the client actually decodes.
 //!
 //! Requests are captured as JSON text: a `Json` query verbatim, a Cap'n Proto
@@ -12,11 +12,6 @@
 //! format: a packed Cap'n Proto message carrying one Arrow IPC file per table.
 //!
 //! EVM only.
-
-#![allow(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: a test server answering in real time"
-)]
 
 use std::collections::{HashMap, VecDeque};
 use std::net::TcpListener as StdTcpListener;
@@ -75,8 +70,8 @@ struct State {
 }
 
 struct FixedPage {
-    plain: Arc<Vec<u8>>,
-    cached: Arc<Vec<u8>>,
+    plain: Arc<[u8]>,
+    cached: Arc<[u8]>,
 }
 
 /// A HyperSync server bound to a localhost port, ephemeral unless one is given.
@@ -215,7 +210,7 @@ impl MockHyperSyncServer {
     /// size of the encoded page.
     #[cfg(test)]
     pub(crate) fn serve_fixed_page(&self, spec: &Value) -> Result<usize> {
-        let encode = |wrap| build_page(Some(spec), &Value::Null, 0, wrap).map(Arc::new);
+        let encode = |wrap| build_page(Some(spec), &Value::Null, 0, wrap).map(Arc::from);
         let page = FixedPage {
             plain: encode(Wrap::Plain)?,
             cached: encode(Wrap::Cached)?,
@@ -229,7 +224,7 @@ impl MockHyperSyncServer {
     /// chain's server encodes, on its own query path.
     #[cfg(test)]
     pub(crate) fn serve_fixed_body(&self, body: Vec<u8>) {
-        let body = Arc::new(body);
+        let body: Arc<[u8]> = Arc::from(body);
         self.state.lock().unwrap().fixed_page = Some(FixedPage {
             plain: body.clone(),
             cached: body,
@@ -670,6 +665,10 @@ async fn write_response(
 /// The height stream the source subscribes to at the head. Emits the current
 /// height on connect and on every change, with the keep-alive pings the client
 /// uses to tell a live connection from a stale one.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test server answering in real time, as a real endpoint would"
+)]
 async fn stream_heights(
     stream: &mut TcpStream,
     state: Arc<Mutex<State>>,
@@ -742,7 +741,7 @@ fn build_page(spec: Option<&Value>, query: &Value, height: u64, wrap: Wrap) -> R
     let archive_height = spec
         .get("archiveHeight")
         .and_then(Value::as_i64)
-        .unwrap_or(u64_to_js(height));
+        .unwrap_or_else(|| u64_to_js(height));
 
     let blocks = encode_table(spec.get("blocks"), block_kind).context("encode blocks")?;
     let transactions =
@@ -777,8 +776,8 @@ fn build_page(spec: Option<&Value>, query: &Value, height: u64, wrap: Wrap) -> R
         }
 
         // `traces` is left unset on purpose: the client only reads it when the
-        // field is present, and an unset Data field would decode as zero bytes
-        // — not a valid Arrow IPC file.
+        // field is present, and an unset Data field would decode as zero bytes,
+        // not a valid Arrow IPC file.
         let mut data = response.init_data();
         data.set_blocks(&blocks);
         data.set_transactions(&transactions);
@@ -828,7 +827,7 @@ enum Kind {
     Bool,
     /// Fixed-width binary (hashes, addresses) and opaque data, verbatim.
     Bytes,
-    /// Big-endian integer with no leading zero bytes — the encoding the client
+    /// Big-endian integer with no leading zero bytes: the encoding the client
     /// requires of every numeric binary column.
     Quantity,
 }

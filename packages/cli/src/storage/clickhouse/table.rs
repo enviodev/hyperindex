@@ -98,7 +98,7 @@ impl Table {
             .collect()
     }
 
-    /// What a value of the column reads back as — a list's elements, for a
+    /// What a value of the column reads back as: a list's elements, for a
     /// list.
     pub(crate) fn read_kind(&self, column: &Column) -> ReadKind {
         column.field.read_kind(self.chain_id_mode)

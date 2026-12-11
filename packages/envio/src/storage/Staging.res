@@ -1,5 +1,5 @@
 // Filling a batch into a Rust-owned arena. The buffers below are lent by the
-// addon and must be written only between `begin` and `commit`/`abort` — the
+// addon and must be written only between `begin` and `commit`/`abort`: the
 // rules, and why breaking them corrupts memory rather than failing a test, are
 // written down at the top of `packages/cli/src/columnar/mod.rs`.
 
@@ -34,7 +34,7 @@ type textEncoder
 @send external setFrom: (Uint8Array.t, Uint8Array.t, int) => unit = "set"
 
 // A variable-width column's payload and the offsets that cut it into rows.
-// `cursor` is where the next value starts — a row's bytes run from the previous
+// `cursor` is where the next value starts: a row's bytes run from the previous
 // row's end to its own, so every row sets `ends`, the null ones included.
 // `slot` is which of the lent buffers carries `data`, since `grow` replaces it
 // and the commit has to detach what is live rather than what was handed out.
@@ -145,7 +145,7 @@ let toText = (value: unknown, ~replacer=?) =>
 
 // Copies `text` in as one byte per character, or returns -1 at the first
 // character that needs more than one. Spares a short value the `subarray` that
-// `encodeInto` needs to be given an offset — one short-lived object per cell is
+// `encodeInto` needs to be given an offset: one short-lived object per cell is
 // what the batch pays otherwise.
 %%private(
   let writeAscii: (Uint8Array.t, string, int) => int = %raw(`(data, text, offset) => {
@@ -164,8 +164,8 @@ let toText = (value: unknown, ~replacer=?) =>
 // Where `encodeInto` overtakes the loop above. The loop costs a few nanoseconds
 // a character while `encodeInto` copies in bulk, so the `subarray` it saves is
 // a fixed price a long value earns back several times over. Where the two meet
-// depends on how V8 holds the string — around 38 characters for a flat one, low
-// thirties for one built by concatenation — and this sits under both, so no
+// depends on how V8 holds the string (around 38 characters for a flat one, low
+// thirties for one built by concatenation), and this sits under both, so no
 // length is made slower. An enum variant stays on the loop; a hex address, a
 // transaction hash and most ids take the bulk copy.
 %%private(let asciiCopyLimit = 32)
@@ -229,7 +229,7 @@ let toText = (value: unknown, ~replacer=?) =>
 )
 
 // RowBinary carries the raw integer, so a value the column cannot hold is not
-// rejected anywhere downstream — and a typed array reduces it modulo 2^64 on
+// rejected anywhere downstream, and a typed array reduces it modulo 2^64 on
 // the way in rather than refusing it, which would leave no trace at all.
 %%private(
   let checkedBigInt = (value: unknown, ~builder, ~min, ~max) => {
@@ -268,7 +268,7 @@ let toText = (value: unknown, ~replacer=?) =>
 let isAbsent = (value: unknown) => value === %raw(`undefined`) || value === %raw(`null`)
 
 // Writes one value of a row the handler set. `undefined`/`null` marks the row's
-// null bit, which a column that accepts NULL stores as such — and which one that
+// null bit, which a column that accepts NULL stores as such, and which one that
 // does not has no way to store: RowBinary carries no "absent", so the row would
 // land holding the type's zero, a value the handler never chose and that nothing
 // downstream could tell from one it did.

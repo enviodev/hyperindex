@@ -185,7 +185,6 @@ impl Schedule {
     /// `SPARSE_GAP` blocks further, leaving the gap unread. A range reaching
     /// `reorgable_from` is read whole instead: each page there must link to
     /// the one before it for reorg detection, which an unread gap breaks.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn plan(
         &self,
         indexes: &[i64],
@@ -378,7 +377,7 @@ impl BlockSelection {
             .iter()
             .map(|r| 1.0 / r.interval as f64)
             .sum();
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "a positive page length, saturating at u64::MAX like the add below"

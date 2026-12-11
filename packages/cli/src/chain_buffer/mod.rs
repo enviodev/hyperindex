@@ -899,7 +899,13 @@ impl ChainBuffer {
     }
 }
 
-#[cfg_attr(test, allow(dead_code))]
+#[cfg_attr(
+    test,
+    expect(
+        dead_code,
+        reason = "called only by the exports below, which a test never calls"
+    )
+)]
 fn field_names<F: Copy>(variants: &[F], name: impl Fn(F) -> &'static str) -> Vec<String> {
     variants
         .iter()

@@ -1,4 +1,4 @@
-// Top-of-graph module — putting these in Main or TestIndexer would cycle
+// Top-of-graph module: putting these in Main or TestIndexer would cycle
 // back through Envio.
 
 let indexer: unknown = Main.getGlobalIndexer()

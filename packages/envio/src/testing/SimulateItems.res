@@ -1,4 +1,4 @@
-// EVM simulate block schema — all fields present with defaults for non-nullable ones.
+// EVM simulate block schema: all fields present with defaults for non-nullable ones.
 // Fields a block may lack use S.null → option<T>.
 let evmSimulateBlockSchema = S.schema(s =>
   {
@@ -62,7 +62,7 @@ let parseEvmSimulateBlock = (
   block
 }
 
-// Fuel simulate block schema — fields: id, height, time
+// Fuel simulate block schema, fields: id, height, time
 let fuelSimulateBlockSchema = S.schema(s =>
   {
     "id": s.matches(S.null(S.string)->S.Option.getOr("")),
@@ -95,7 +95,7 @@ let parseFuelSimulateBlock = (
   block
 }
 
-// Fuel simulate transaction schema — fields: id
+// Fuel simulate transaction schema, fields: id
 let fuelSimulateTransactionSchema = S.schema(s =>
   {
     "id": s.matches(S.null(S.string)->S.Option.getOr("")),
@@ -208,7 +208,7 @@ let findEventConfig = (~config: Config.t, ~contractName: string, ~eventName: str
 let dummySrcAddress = Address.unsafeFromString("0x0000000000000000000000000000000000000000")
 
 // First address configured for `contractName` on the simulated chain. Only the
-// simulated chain is consulted — a contract's address on another chain has no
+// simulated chain is consulted: a contract's address on another chain has no
 // meaning here.
 let firstContractAddress = (~chainConfig: Config.chain, ~contractName: string): option<
   Address.t,
@@ -532,7 +532,7 @@ let parse = (
       // written: a short one leaves the later slots absent, the way a
       // truncated instruction reads from chain. Named accounts speak about
       // some slots instead, so they go back onto their declared positions and
-      // a slot the item leaves out carries the program id — chain's own
+      // a slot the item leaves out carries the program id, the chain's own
       // stand-in for an absent account, which reads back as absent for an
       // optional slot and as the program for a required one.
       let accountArguments = switch item.accountArguments {
@@ -704,7 +704,7 @@ let parse = (
       // Parse event item fields
       let item = rawJson->(Utils.magic: JSON.t => Envio.evmSimulateItem)
 
-      // Parse params using the simulate schema — fills missing fields with defaults
+      // Parse params using the simulate schema: fills missing fields with defaults
       let paramsJson: JSON.t = switch item.params {
       | Some(json) => json
       | None => Dict.make()->(Utils.magic: dict<unit> => JSON.t)

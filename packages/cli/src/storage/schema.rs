@@ -41,7 +41,7 @@ pub enum FieldType {
 
 /// How a value has to arrive in a staged batch: what JavaScript turns it into,
 /// and so the slot it travels in. One encoding per value whatever store keeps
-/// it — each store converts from it on its own side.
+/// it: each store converts from it on its own side.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[napi_derive::napi(string_enum)]
 pub enum Encoding {

@@ -121,7 +121,7 @@ impl InitTemplates {
     }
 
     pub(crate) fn render_env(&self) -> String {
-        env_template::render(&self.envio_api_token)
+        env_template::render(self.envio_api_token.as_deref())
     }
 
     pub(crate) fn render_package_json(&self) -> String {

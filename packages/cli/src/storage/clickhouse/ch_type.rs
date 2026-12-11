@@ -99,7 +99,7 @@ fn decimal_or_string(precision: Option<u32>, scale: u32) -> ChType {
 }
 
 /// Whether a bounded numeric field lands in a `String` column rather than a
-/// `Decimal` — the case that sorts lexicographically instead of numerically, so
+/// `Decimal`: the case that sorts lexicographically instead of numerically, so
 /// sorting-key validation has to refuse it. Shares [`decimal_or_string`] with
 /// the type derivation, which is what keeps the two from disagreeing about a
 /// precision neither bound mentions.
@@ -150,7 +150,7 @@ impl Field {
         if self.is_array {
             // ClickHouse refuses `Nullable(Array(T))` outright, so a nullable
             // list has nowhere to go: the alternatives both lose the
-            // distinction the schema drew — an absent list would come back as
+            // distinction the schema drew: an absent list would come back as
             // an empty one, or every element would become nullable.
             if self.is_nullable {
                 bail!(
@@ -162,7 +162,7 @@ impl Field {
             return Ok(ChType::Array(Box::new(base)));
         }
         // A Json column holds the document's text, and JSON carries a `null` of
-        // its own — so a nullable one would give the field two ways to say
+        // its own, so a nullable one would give the field two ways to say
         // nothing, only one of which reads back as a document.
         Ok(if self.is_nullable && self.field_type != FieldType::Json {
             ChType::Nullable(Box::new(base))
@@ -451,7 +451,7 @@ mod tests {
     }
 
     /// The sorting-key validator refuses what stores as a String, so the two
-    /// have to agree on every precision — including the ones outside
+    /// have to agree on every precision, including the ones outside
     /// `decimal_bytes`, which a plain `precision <= 76` bound reads as numeric.
     #[test]
     fn the_sorting_key_predicate_agrees_with_the_column_it_renders() {

@@ -228,7 +228,7 @@ let toMetrics = (self: t): array<Metrics.effectMetrics> => {
 // creation the rate-limit window is built from the effect config and any
 // matching unregistered cache count is consumed. A table recreated after a
 // rollback keeps its surviving stats and rate-limit window because the table
-// object itself survives — only its cache is cleared.
+// object itself survives: only its cache is cleared.
 let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) => {
   let tableName = Internal.EffectCache.toTableName(~effectName=effect.name, ~scope)
   switch self.tables->Utils.Dict.dangerouslyGetNonOption(tableName) {
@@ -294,7 +294,7 @@ let forEach = (self: t, fn) => self.tables->Utils.Dict.forEach(fn)
 
 // Clear the cache-derived fields on every table in place. The cache is
 // re-derivable from the db, but stats and the rate-limit window must survive a
-// reorg — so the table object (their owner) is kept and only its cache reset.
+// reorg, so the table object (their owner) is kept and only its cache reset.
 let resetForRollback = (self: t) =>
   self.tables->Utils.Dict.forEach(t => {
     t.dict = Dict.make()

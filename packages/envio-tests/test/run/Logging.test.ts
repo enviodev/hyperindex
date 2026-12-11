@@ -5,7 +5,7 @@ import path from "path";
 import { describe, it, vi } from "vitest";
 
 // Every case here boots a fresh node process, and the suite now runs a worker
-// per core — so these wait on process startup against a fully loaded machine,
+// per core, so these wait on process startup against a fully loaded machine,
 // not on anything they measure. The default 30s is sized for in-process tests.
 vi.setConfig({ testTimeout: 120_000 });
 

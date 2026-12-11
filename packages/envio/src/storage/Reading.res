@@ -57,7 +57,7 @@ external bufferOver: (ArrayBuffer.t, int, int) => nodeBuffer = "from"
 )
 
 // Takes the buffers a column's kind lays out, in the order Rust lends them:
-// the values, then a variable column's offsets, then the null flags — and for a
+// the values, then a variable column's offsets, then the null flags, and for a
 // list, its elements' own buffers first of all.
 %%private(
   let rec takeReader = (buffers, cursor, ~kind, ~elementKind) => {
@@ -173,7 +173,7 @@ external bufferOver: (ArrayBuffer.t, int, int) => nodeBuffer = "from"
       }
     | Blobs(variable) =>
       // The arena's memory is detached once the result is handed back, so the
-      // bytes have to be copied out — but once for the column rather than once
+      // bytes have to be copied out, but once for the column rather than once
       // per row, leaving each row a view over what the column already owns.
       let owned =
         variable.data->TypedArray.slice(

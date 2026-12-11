@@ -12,7 +12,7 @@ type GlobalCounter @crossChain {
 }
 
 # Ids are chain-qualified by the effect that builds them, so the same id never
-# appears on two chains — which lets the ambiguity-free `get` path be asserted.
+# appears on two chains, which lets the ambiguity-free `get` path be asserted.
 type Label {
   id: ID!
   value: String!

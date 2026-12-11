@@ -259,13 +259,13 @@ type genericEvent<'params, 'block, 'transaction> = {
   block: 'block,
 }
 
-// Opaque internally — the block number needed by the runtime lives on the
+// Opaque internally: the block number needed by the runtime lives on the
 // item instead.
 type event
 
 // Opaque payload an item carries. A source builds an ecosystem-specific
 // concrete payload (see `Evm.payload` / `Fuel.payload`) and erases it to this
-// type; consumers never read it directly — the ecosystem converts it back to
+// type; consumers never read it directly: the ecosystem converts it back to
 // its own payload to produce the user-facing `event`, a logger, or a raw
 // event. The concrete payload types deliberately live in the ecosystem
 // modules, not here, and are distinct per ecosystem.
@@ -327,9 +327,9 @@ type handlerArgs = {
 type handler = genericHandler<handlerArgs>
 
 // Recursive tuple/struct component metadata emitted by the CLI when an event
-// param (or any nested field) is a Solidity struct. `name` is always non-empty —
-// the CLI fills in `"0"`, `"1"`, ... for anonymous components in mixed-name
-// tuples — so the runtime can always rebuild a keyed object.
+// param (or any nested field) is a Solidity struct. `name` is always non-empty
+// (the CLI fills in `"0"`, `"1"`, ... for anonymous components in mixed-name
+// tuples), so the runtime can always rebuild a keyed object.
 type rec paramMeta = {
   name: string,
   abiType: string,
@@ -338,10 +338,10 @@ type rec paramMeta = {
 }
 
 // What a single registration fetches and materialises. Field names are strings
-// so every ecosystem shares one type — the typed field variants are strings at
+// so every ecosystem shares one type: the typed field variants are strings at
 // runtime. Always built through `makeFieldSelection`/`unionFieldSelection`
 // below, so a set and its mask are never derived from different inputs. Unlike
-// `eventConfig`, not `private` — that would block those two constructors too,
+// `eventConfig`, not `private`: that would block those two constructors too,
 // since a private record can only be coerced from a distinct record type.
 type fieldSelection = {
   blockFields: Utils.Set.t<string>,
@@ -381,7 +381,7 @@ let makeFieldSelection = (
 // its own selection, so the extra fields are unread rather than unsound.
 //
 // The overwhelmingly common case is two registrations that never named fields
-// inline and so share their event config's sets by reference — returning those
+// inline and so share their event config's sets by reference. Returning those
 // unchanged keeps the merge allocation-free.
 let unionFields = (a, b) => a === b ? a : a->Utils.Set.union(b)
 
@@ -407,7 +407,7 @@ type eventConfig = private {
   simulateParamsSchema: S.schema<eventParams>,
   // The `config.yaml` selection, which every registration of this event
   // inherits unless it names its own fields inline. Held by reference, so two
-  // un-customized registrations share one set — which is what keeps a merge
+  // un-customized registrations share one set, which is what keeps a merge
   // allocation-free and the per-source parser caches (keyed on set identity)
   // effective.
   fieldSelection: fieldSelection,
@@ -459,7 +459,7 @@ type resolvedWhere = {
 
 // Per-event, per-invocation arguments passed to a `where` callback. The
 // concrete `chain` shape (which contract key it exposes) is generated per
-// event in user-project codegen — here it's an open record so codegen'd
+// event in user-project codegen. Here it's an open record so codegen'd
 // types subtype-coerce into it cleanly.
 type onEventWhereArgs<'chain> = {chain: 'chain}
 
@@ -500,7 +500,7 @@ type svmInstructionEventConfig = {
    whose data the layout rejects is skipped. */
   args: JSON.t,
   /** Program-level nominal-type registry (`BTreeMap<String, ArgType>` JSON).
-   Duplicated on every event of the same program — the runtime dedups by
+   Duplicated on every event of the same program: the runtime dedups by
    `programId` when registering. `JSON.Null` when empty. */
   definedTypes: JSON.t,
 }
@@ -561,7 +561,7 @@ type eventItem = private {
   blockNumber: int,
   logIndex: int,
   orderPath?: array<int>,
-  // Within-block transaction index — the key into the per-chain transaction
+  // Within-block transaction index: the key into the per-chain transaction
   // store. Unused (0) for ecosystems that carry the transaction inline (Fuel).
   transactionIndex: int,
   payload: eventPayload,

@@ -115,7 +115,7 @@ let rec abiTypeToDefaultValue = (abiType: string): unknown => {
 // named fields rather than a positional tuple. Walks through array wrappers so
 // `struct[]` still produces `array<{...}>`. `~leafSchema` picks the per-ABI
 // schema for non-tuple leaves (raw-event vs simulate variants differ in how
-// they accept primitives — string-encoded numbers vs native bigints).
+// they accept primitives: string-encoded numbers vs native bigints).
 let rec componentsToObjectSchema = (
   ~leafSchema: string => S.t<unknown>,
   abiType: string,
@@ -140,7 +140,7 @@ let rec componentsToObjectSchema = (
   }
 }
 
-// Default simulate value for a component tree — mirrors `abiTypeToDefaultValue`
+// Default simulate value for a component tree: mirrors `abiTypeToDefaultValue`
 // but emits objects with named fields for tuples.
 let rec componentsToDefaultValue = (abiType: string, components: array<paramMeta>): unknown => {
   if abiType->String.endsWith("]") {

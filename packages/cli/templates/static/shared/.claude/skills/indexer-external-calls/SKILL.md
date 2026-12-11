@@ -11,7 +11,7 @@ metadata:
 
 # External Calls (Effect API)
 
-Handlers run twice: parallel **preload pass** (warms caches), then **sequential pass** (state changes). All external I/O (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()` — otherwise it double-executes and blocks parallelization.
+Handlers run twice: parallel **preload pass** (warms caches), then **sequential pass** (state changes). All external I/O (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`. Otherwise it double-executes and blocks parallelization.
 
 ## Define and call
 
@@ -99,8 +99,8 @@ Never `try/catch` around `context.effect(...)` in a handler: branch on the retur
 `input` carries only what varies per call. Bake static config (URLs, tokens, channel IDs, env vars) into the effect body. Build payloads/strings inside the effect.
 
 ```ts
-// ❌ input: { url, chatId, text }   — config and pre-built strings leak into the call site
-// ✅ input: { usd, blockNumber }    — only the values that vary per call
+// ❌ input: { url, chatId, text }: config and pre-built strings leak into the call site
+// ✅ input: { usd, blockNumber }: only the values that vary per call
 ```
 
 Dedup is keyed by hash of `input`; leaner inputs dedupe better, validate faster, and let one effect serve many call sites.

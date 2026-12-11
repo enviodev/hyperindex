@@ -938,7 +938,7 @@ let beginRollbackDiff = (
   // Same for the chains: this rollback recomputes progress from the checkpoints,
   // so a chain the pending diff already moved can land on exactly the block it
   // is now at and go unreported here. Its stored progress still needs
-  // correcting, so the pending rows carry over — this rollback's row for a
+  // correcting, so the pending rows carry over: this rollback's row for a
   // chain wins, being the later reading of the same chain state.
   let progressedChains = switch state.rollback {
   | Some({progressedChains: pending}) =>

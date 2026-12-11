@@ -22,7 +22,7 @@ enum TopicConstraint {
     /// The topic must be the padded form of an address this partition holds
     /// for the registration's own contract, at or before the log's block. A
     /// query expands it to those addresses' topics. In matching, ownership is
-    /// the partition set's answer — the query materialised this position from
+    /// the partition set's answer: the query materialised this position from
     /// that same set, so a sibling selection's log carrying another
     /// partition's address must not fan out here. The store answers only the
     /// temporal half, dropping a value registered after the log's block that a
@@ -90,8 +90,8 @@ impl TopicFilters {
             .collect::<Result<Vec<_>>>()
             .context("parse topic filters")?;
         // Without a signature (an anonymous event) an unconstrained topic0
-        // would fetch every log of the address — or of the chain, for a
-        // wildcard.
+        // would fetch every log of the address (or of the chain, for a
+        // wildcard).
         anyhow::ensure!(
             registration.sighash.is_some()
                 || alternatives

@@ -17,7 +17,7 @@ let prefix = "envio_test_"
 
 let counter = ref(0)
 
-// `<prefix><createdAtMs>_<pid>_<counter>` — well under Postgres' 63-byte
+// `<prefix><createdAtMs>_<pid>_<counter>`, well under Postgres' 63-byte
 // identifier limit. The pid keeps names unique across the parallel workers,
 // the counter across indexers within one worker.
 let make = () => {
