@@ -6,19 +6,38 @@ open Vitest
 
 describe("HyperSync source contract", () => {
   Async.it("reads the height off the server", async t => {
-    let height = await MockHyperSyncServer.withServer(
+    let knownHeights = await MockHyperSyncServer.withServer(
       ~height=42,
       async server => {
-        let source = TestSources.hyperSync(
-          ~url=server->MockHyperSyncServer.url,
-          ~chainBuffer=TestChainBuffer.forChain(
-            ~onEventRegistrations=[],
-            ~addressStore=TestAddresses.storeOf(~contracts=[]),
-          ),
+        let scenario = Scenario.make(
+          ~configYaml=`
+name: hypersync-height
+rollback_on_reorg: false
+chains:
+  - id: 1337
+    start_block: 1
+    hypersync_config:
+      url: ${server->MockHyperSyncServer.url}
+    contracts:
+      - name: Token
+        address: "${RpcE2eChain.contractAddress}"
+        events:
+          - event: Transfer(address indexed from, address indexed to, uint256 value)
+`,
+          ~schema=RpcE2eChain.schema,
+          ~handlers=RpcE2eChain.handlers,
         )
-        (await source.getHeight()).result
+        let knownHeights = ref([])
+        await scenario->Scenario.run(
+          ~yamlSources=true,
+          async (~indexer, ~source as _) =>
+            knownHeights := (await Scenario.firstKnownHeights(indexer)),
+        )
+        knownHeights.contents
       },
     )
-    t.expect(height).toEqual(Ok(42))
+    t.expect(knownHeights).toEqual([
+      {value: "42", labels: dict{"chainId": "1337", "source": "HyperSync"}},
+    ])
   })
 })

@@ -128,6 +128,40 @@ let make = (
   }
 }
 
+// Makes a scenario the way a user's shell or `.env` file would with the
+// environment variable `name` set to `value`, or unset for None: a config
+// reads the environment when it is made, and the variable is restored after.
+let makeWithEnvironmentVariable = (name, value: option<string>, make) => {
+  let env = NodeJs.Process.process.env
+  let previous = env->Dict.get(name)
+  let setTo = value =>
+    switch value {
+    | Some(value) => env->Dict.set(name, value)
+    | None => env->Dict.delete(name)
+    }
+  setTo(value)
+  switch make() {
+  | scenario =>
+    setTo(previous)
+    scenario
+  | exception exn =>
+    setTo(previous)
+    throw(exn)
+  }
+}
+
+// Every source's known height, as `envio_source_known_height` reports them
+// once the first is known, for a run whose sources answer over real I/O.
+let firstKnownHeights = async (indexer: IndexerRunner.t) => {
+  let knownHeights = ref([])
+  while knownHeights.contents->Array.length === 0 {
+    // Real time: the height is read over real I/O.
+    await Utils.delay(5)
+    knownHeights := (await indexer.metric("envio_source_known_height"))
+  }
+  knownHeights.contents
+}
+
 // Swap every mocked chain's source for the test double. The rest of the config
 // — chains, contracts, block ranges, reorg settings — is whatever the YAML said.
 //
@@ -454,6 +488,14 @@ let it = (
     }
   }
 }
+
+// The message a run that cannot start stops with, from the sources its
+// config.yaml names. None for a run that started.
+let startError = async (scenario: t) =>
+  switch await scenario->run(~yamlSources=true, async (~indexer as _, ~source as _) => ()) {
+  | () => None
+  | exception exn => exn->Utils.exnMessage->Option.map(IndexerRunner.stripLogsLink)
+  }
 
 // Answers a query's attempts one after another with `reply`, advancing the
 // clock by each wait the retry schedule promises before the next. An attempt

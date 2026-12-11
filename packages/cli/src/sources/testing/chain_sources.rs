@@ -12,8 +12,8 @@ use crate::sources::evm_hypersync::config::SerializationFormat;
 use crate::sources::failure::SourceFailure;
 use crate::sources::request_stats::RequestStat;
 use crate::sources::source::{
-    BlockHashesAnswer, ChainSourcesConfig, HyperSyncOptions, ItemsAnswer, ItemsQuery, RpcOptions,
-    RpcSyncOptions, Source, SourceFor,
+    make_chain_sources, BlockHashesAnswer, ChainSourcesConfig, HyperSyncOptions, ItemsAnswer,
+    ItemsQuery, RpcOptions, RpcSyncOptions, Source, SourceFor,
 };
 
 /// The token the mock HyperSync server's clients send: the client rejects one
@@ -125,7 +125,7 @@ pub(crate) fn evm_block_handler_buffer(block_handlers: Vec<BlockHandlerInput>) -
 
 fn only_source(config: ChainSourcesConfig, buffer: &ChainBuffer) -> Source {
     let mut sources =
-        Source::make_chain_sources(config, buffer, &Logger::make_in_memory(), Vec::new()).unwrap();
+        make_chain_sources(config, buffer, &Logger::make_in_memory().bind(Vec::new())).unwrap();
     assert_eq!(sources.len(), 1, "the config names one source");
     sources.remove(0)
 }

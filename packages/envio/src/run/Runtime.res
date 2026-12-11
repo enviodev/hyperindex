@@ -47,9 +47,8 @@ type chainProgress = {
 
 // --- A chain's sources. ---
 
-// Every production source is one Rust `Source` from the addon: HyperSync for
-// EVM, Fuel and SVM, and RPC for EVM. Its answers cross napi as tagged objects
-// whose shape is the ReScript type, so nothing here decodes them.
+// Rust builds a chain's production sources from this config at the start:
+// HyperSync for EVM, Fuel and SVM, and RPC for EVM.
 
 type rpcSourceConfig = {
   url: string,
@@ -71,50 +70,6 @@ type sourcesConfig = {
 }
 
 let userAgent = `hyperindex/${Utils.EnvioPackage.value.version}`
-
-@tag("kind")
-type heightAnswer =
-  | Height({height: int, requestStats: array<Source.requestStat>})
-  | Failed({failure: Source.failure, requestStats: array<Source.requestStat>})
-
-type addonSource = {
-  name: string,
-  sourceFor: Source.sourceFor,
-  pollingInterval: int,
-  poweredByHyperSync: bool,
-  getHeight: unit => promise<heightAnswer>,
-}
-
-@send
-external makeAddonSources: (
-  Core.sourceCtor,
-  sourcesConfig,
-  BufferPage.buffer,
-  Logger.native,
-  array<string>,
-) => array<addonSource> = "makeChainSources"
-
-let fromAddonSource = (addonSource: addonSource): Source.t => {
-  name: addonSource.name,
-  sourceFor: addonSource.sourceFor,
-  poweredByHyperSync: addonSource.poweredByHyperSync,
-  pollingInterval: addonSource.pollingInterval,
-  getHeight: async () =>
-    switch await addonSource.getHeight() {
-    | Height({height, requestStats}) => {result: Ok(height), requestStats}
-    | Failed({failure, requestStats}) => {result: Error(failure), requestStats}
-    },
-  implementation: Native(addonSource->(Utils.magic: addonSource => Source.native)),
-}
-
-let sourcesOfConfig = (
-  config: sourcesConfig,
-  ~chainBuffer: BufferPage.buffer,
-  ~logger: Logger.t,
-): array<Source.t> =>
-  Core.getAddon().source
-  ->makeAddonSources(config, chainBuffer, logger.output.native, logger.boundFieldsJson)
-  ->Array.map(fromAddonSource)
 
 // The addon sources config.yaml names for a chain, which Rust builds. None for
 // a chain whose sources JavaScript makes (`hostSourcesOf`).
@@ -214,7 +169,6 @@ type nativeTiming = {
 
 type chainSource
 
-@send external chainSourceOfAddon: (Core.chainSourceCtor, Source.native) => chainSource = "ofAddon"
 @send external chainSourceOfJs: (Core.chainSourceCtor, JsSource.native) => chainSource = "ofJs"
 
 let chainSourcesOf = (
@@ -224,13 +178,7 @@ let chainSourcesOf = (
   ~resolveSelection=JsSource.unresolvable,
 ) =>
   sources->Array.map(source =>
-    switch source.implementation {
-    | Native(native) => Core.getAddon().chainSource->chainSourceOfAddon(native)
-    | Js(js) =>
-      Core.getAddon().chainSource->chainSourceOfJs(
-        source->JsSource.make(~js, ~clock, ~resolveSelection),
-      )
-    }
+    Core.getAddon().chainSource->chainSourceOfJs(source->JsSource.make(~clock, ~resolveSelection))
   )
 
 let nativeTimingOf = (timing: timing): nativeTiming => {

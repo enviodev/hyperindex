@@ -83,9 +83,9 @@ before it returns.
 ## The source contract
 
 Every production source is one Rust `Source`, built for a chain by
-`indexer.start` from the chain's source config. Tests and the simulate source
-implement the calls in JS, as a `Source.t` with a `Js` implementation, which
-JavaScript makes and hands to `indexer.start`.
+`indexer.start` from the chain's source config, and never reaches JavaScript.
+Tests and the simulate source implement the calls in JS, as a `Source.t`,
+which JavaScript makes and hands to `indexer.start`.
 
 A call answers with a `Source.outcome`: a `result` and the `requestStats` the
 call made, which count towards the source's metrics either way. An expected

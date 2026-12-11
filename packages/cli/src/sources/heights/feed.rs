@@ -32,7 +32,7 @@ use crate::sources::request_stats::{RequestStat, RequestTotal};
 
 /// A height request's answer with the requests it made, which count towards
 /// the source's metrics either way.
-pub struct HeightOutcome {
+pub(crate) struct HeightOutcome {
     pub result: Result<u64, SourceFailure>,
     pub request_stats: Vec<RequestStat>,
 }

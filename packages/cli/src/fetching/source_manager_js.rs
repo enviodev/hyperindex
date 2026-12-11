@@ -9,9 +9,8 @@ use super::source_manager::Timing;
 use crate::sources::data_source::DataSource;
 use crate::sources::heights::feed::RetrySchedule;
 use crate::sources::js_source::JsSource;
-use crate::sources::source::Source;
 
-/// One of a chain's sources, whichever side implements it.
+/// One of a chain's sources that JavaScript implements.
 #[napi]
 pub struct ChainSource {
     pub(crate) source: Arc<dyn DataSource>,
@@ -35,13 +34,6 @@ pub(crate) fn sources_by_chain(
 
 #[napi]
 impl ChainSource {
-    #[napi(factory)]
-    pub fn of_addon(source: &Source) -> ChainSource {
-        ChainSource {
-            source: Arc::new(source.clone()),
-        }
-    }
-
     #[napi(factory)]
     pub fn of_js(source: &JsSource) -> ChainSource {
         ChainSource {

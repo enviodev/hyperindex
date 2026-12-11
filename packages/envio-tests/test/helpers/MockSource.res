@@ -1344,7 +1344,7 @@ let make = (
             )
           }
         }),
-        implementation: Js({
+        implementation: {
           getBlockHashes,
           getItems: implement(#getItemsOrThrow, (
             ~fromBlock,
@@ -1468,7 +1468,7 @@ let make = (
             )
           | false => None
           },
-        }),
+        },
       }
       setMockSourceState(source, state)
       source
