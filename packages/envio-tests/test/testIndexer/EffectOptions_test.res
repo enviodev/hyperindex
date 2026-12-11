@@ -144,6 +144,7 @@ describe("createEffect", () => {
       retryWithoutMode: message(() => createEffect({ name: "legacy", input: S.string, output: S.string, rateLimit: false, retry: read.retry }, fn)),
       // @ts-expect-error Deliveries are not supported yet.
       delivery: message(() => createEffect({ ...read, mode: "durableDeliveryAfterCommit" }, fn)),
+      protoName: message(() => createEffect({ ...read, name: "__proto__" }, fn)),
     }).toEqual({
       readGivesUp:
         'Effect "getSymbol": "retry.giveUpAfter" must be "neverSoUnhandledErrorsBlockIndexing" with mode "readWithSpeculativeInput". A read is retried until its function returns, and indexing waits for it. To give up on an input, catch the error in the effect\\'s function and return it through "output": null with S.nullable(...), or a tagged union such as { status: "failed", reason }. Set context.cache = false first, unless the failure should be stored.',
@@ -184,6 +185,8 @@ describe("createEffect", () => {
       retryWithoutMode:
         'Effect "legacy": the option "retry" needs a mode. Add mode: "readWithSpeculativeInput" and state "crossChain", "timeout" and "retry". A throw is then retried without end, so return a failure that will not pass through "output".',
       delivery: 'Effect "getSymbol": unknown mode "durableDeliveryAfterCommit". Use mode: "readWithSpeculativeInput".',
+      protoName:
+        'Invalid effect name "__proto__". It is a reserved JavaScript property name, so the effect\\'s calls could not be listed under it. Choose another name.',
     });
   });
 });
