@@ -23,21 +23,21 @@ const hasUserStrings = ({ path }: file) =>
   (path.startsWith("packages/cli/src/") && path.endsWith(".rs")) ||
   (path.startsWith(runtimeRoot) && path.endsWith(".res"));
 
-// A dash the comment-blanked line holds and the string-blanked one doesn't
-// sits in a string.
-const linesWithDashInStrings = (text: string) => {
-  const strings = blankComments(text, { andStrings: true }).split("\n");
-  return blankComments(text)
+// Code can't hold a dash outside a string, so one left once comments are
+// blanked sits in a string.
+const linesWithDashInStrings = (text: string) =>
+  blankComments(text)
     .split("\n")
-    .map((code, index) => code.includes(emDash) && !strings[index].includes(emDash));
-};
+    .map((code) => code.includes(emDash));
 
 export const findEmDashesInUserText = (files: file[]): violation[] =>
   files.flatMap((file) => {
     const read = isReadWhole(file);
     if (!read && !hasUserStrings(file)) return [];
     if (!file.text.includes(emDash)) return [];
-    const isUserText = read ? file.text.split("\n").map((line) => line.includes(emDash)) : linesWithDashInStrings(file.text);
+    const isUserText = read
+      ? file.text.split("\n").map((line) => line.includes(emDash))
+      : linesWithDashInStrings(file.text);
     return isUserText.flatMap((hit, index) =>
       hit
         ? [
