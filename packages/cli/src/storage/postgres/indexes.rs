@@ -419,12 +419,11 @@ pub(crate) struct Prepared {
 
 #[derive(Default)]
 pub(crate) struct Catalog {
-    /// By name, so the index named as covering a filter is the same every run.
     by_name: BTreeMap<String, Entry>,
     /// Coverage is asked per filtered column on every batched getWhere load,
     /// and scanning the whole schema there would make the hot path grow with
     /// it. Answers are memoized and thrown away whenever the catalog moves.
-    covering: HashMap<(Coverage, String), Option<String>>,
+    covered: HashMap<(Coverage, String), bool>,
 }
 
 impl Catalog {
@@ -434,13 +433,13 @@ impl Catalog {
                 .into_iter()
                 .map(|entry| (entry.name.clone(), entry))
                 .collect(),
-            covering: HashMap::new(),
+            covered: HashMap::new(),
         }
     }
 
     fn set(&mut self, entry: Entry) {
         self.by_name.insert(entry.name.clone(), entry);
-        self.covering.clear();
+        self.covered.clear();
     }
 
     /// Puts one index back in step with the database.
@@ -449,23 +448,21 @@ impl Catalog {
             Some(entry) => self.set(entry),
             None => {
                 self.by_name.remove(name);
-                self.covering.clear();
+                self.covered.clear();
             }
         }
     }
 
     pub(crate) fn covers(&mut self, definition: &IndexDefinition, coverage: Coverage) -> bool {
         let key = (coverage, definition.key());
-        if let Some(found) = self.covering.get(&key) {
-            return found.is_some();
+        if let Some(&covered) = self.covered.get(&key) {
+            return covered;
         }
-        let found = self
+        let covered = self
             .by_name
             .values()
-            .find(|entry| entry.reject_reason(definition, coverage).is_none())
-            .map(|entry| entry.name.clone());
-        let covered = found.is_some();
-        self.covering.insert(key, found);
+            .any(|entry| entry.reject_reason(definition, coverage).is_none());
+        self.covered.insert(key, covered);
         covered
     }
 
