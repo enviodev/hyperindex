@@ -96,25 +96,17 @@ struct Server {
 }
 
 impl Server {
-    /// Binds the port the environment names, or `serve.port`, and serves
-    /// from the napi runtime until dropped. Also answers the environment it
-    /// read the port from.
+    /// Binds the port `indexer_env` names, or `serve.port`, and serves from
+    /// the napi runtime until dropped.
     fn start(
         env: Env,
         serve: ServeOptions,
+        indexer_env: &IndexerEnv,
         is_development_mode: bool,
         readings: Arc<Readings>,
         dump_effect_cache: http::DumpEffectCache,
         logger: BoundLogger,
-    ) -> napi::Result<(Server, IndexerEnv)> {
-        use std::io::IsTerminal;
-        let indexer_env = IndexerEnv::read(
-            &crate::env::var,
-            Terminal {
-                stdout_is_tty: std::io::stdout().is_terminal(),
-            },
-        )
-        .map_err(napi::Error::from_reason)?;
+    ) -> napi::Result<Server> {
         let port = match serve.port {
             Some(port) => u16::try_from(port).map_err(|_| {
                 napi::Error::from_reason(format!(
@@ -161,14 +153,11 @@ impl Server {
         } else {
             None
         };
-        Ok((
-            Server {
-                port,
-                _stop: stop,
-                _keep_process_alive: keep_process_alive,
-            },
-            indexer_env,
-        ))
+        Ok(Server {
+            port,
+            _stop: stop,
+            _keep_process_alive: keep_process_alive,
+        })
     }
 }
 
@@ -368,6 +357,14 @@ impl Indexer {
         let storage = StorageHandle::connect(storage, Some(&config_json), logger.clone())?;
         let (server, target_buffer_size) = match options.serve {
             Some(serve) => {
+                use std::io::IsTerminal;
+                let indexer_env = IndexerEnv::read(
+                    &crate::env::var,
+                    Terminal {
+                        stdout_is_tty: std::io::stdout().is_terminal(),
+                    },
+                )
+                .map_err(napi::Error::from_reason)?;
                 let dump_effect_cache = match dump_storage {
                     Some(dump_storage) => dump_on_own_connection(
                         dump_storage,
@@ -381,9 +378,10 @@ impl Indexer {
                         PathBuf::from(&options.cache_dir),
                     ),
                 };
-                let (server, indexer_env) = Server::start(
+                let server = Server::start(
                     *env,
                     serve,
+                    &indexer_env,
                     options.is_development_mode,
                     readings.clone(),
                     dump_effect_cache,

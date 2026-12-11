@@ -327,12 +327,12 @@ pub(crate) struct RunReading {
 
 /// Folds items that share a key into one, keeping first-seen order so a
 /// rendered series doesn't reshuffle between scrapes.
-fn sum_by_key<T>(
+fn sum_by_key<T, K: std::hash::Hash + Eq>(
     items: impl IntoIterator<Item = T>,
-    key: impl Fn(&T) -> String,
+    key: impl Fn(&T) -> K,
     add: impl Fn(&mut T, T),
 ) -> Vec<T> {
-    let mut by_key: IndexMap<String, T> = IndexMap::new();
+    let mut by_key: IndexMap<K, T> = IndexMap::new();
     for item in items {
         match by_key.entry(key(&item)) {
             indexmap::map::Entry::Occupied(mut existing) => add(existing.get_mut(), item),
@@ -397,7 +397,7 @@ pub(crate) fn merge(snapshots: &[Snapshot], run: &RunReading) -> Snapshot {
                 .sum(),
             handlers: sum_by_key(
                 concat_host(&hosts, |h| &h.handlers),
-                |h| format!("{}.{}", h.contract, h.event),
+                |h| (h.contract.clone(), h.event.clone()),
                 |a, b| {
                     a.processing_seconds += b.processing_seconds;
                     a.processing_count += b.processing_count;
@@ -408,7 +408,7 @@ pub(crate) fn merge(snapshots: &[Snapshot], run: &RunReading) -> Snapshot {
             ),
             effects: sum_by_key(
                 concat_host(&hosts, |h| &h.effects),
-                |e| format!("{}.{}", e.effect, e.scope),
+                |e| (e.effect.clone(), e.scope.clone()),
                 |a, b| {
                     // Every worker of a cross-chain cache starts from the rows
                     // it already held: those count once, and each worker's own
@@ -437,7 +437,7 @@ pub(crate) fn merge(snapshots: &[Snapshot], run: &RunReading) -> Snapshot {
             ),
             storage_loads: sum_by_key(
                 concat_host(&hosts, |h| &h.storage_loads),
-                |l| format!("{}.{}", l.storage, l.operation),
+                |l| (l.storage.clone(), l.operation.clone()),
                 |a, b| {
                     a.seconds += b.seconds;
                     a.seconds_total += b.seconds_total;
@@ -1322,11 +1322,20 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
 /// A runtime family: its name, its help and how a sample reads it.
 type Reading<T> = (&'static str, &'static str, fn(&T) -> f64);
 
-/// The `/metrics/runtime` body: every sample under its scope, the labels that
-/// tell one process's readings from another's (`worker="1;137"`), or "" for a
-/// run that is one process. The names are the ones prom-client's default
-/// collectors exposed, so existing dashboards keep working.
-pub(crate) fn render_runtime(samples: &[(String, &RuntimeSample)]) -> String {
+/// The `/metrics/runtime` body: every sample under the worker it came from
+/// (`worker="1;137"`), or None for a run that is one process. The names are
+/// the ones prom-client's default collectors exposed, so existing dashboards
+/// keep working.
+pub(crate) fn render_runtime(samples: &[(Option<&str>, &RuntimeSample)]) -> String {
+    let samples: Vec<(String, &RuntimeSample)> = samples
+        .iter()
+        .map(|(worker, sample)| {
+            let scope = worker.map_or(String::new(), |worker| {
+                format!("worker=\"{}\"", escape_label_value(worker))
+            });
+            (scope, *sample)
+        })
+        .collect();
     let mut b = Builder::default();
     let labels = |scope: &str, own: &str| match (scope, own) {
         ("", "") => String::new(),

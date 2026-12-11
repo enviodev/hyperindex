@@ -198,13 +198,13 @@ impl Readings {
             Phase::Starting => metrics::render_runtime(&[]),
             Phase::Indexing(indexing) => {
                 let report = indexing.ask_host(true).await;
-                metrics::render_runtime(&[(String::new(), &report.runtime)])
+                metrics::render_runtime(&[(None, &report.runtime)])
             }
             Phase::Supervising(supervising) => {
                 let reports = supervising.reports();
-                let samples: Vec<(String, &RuntimeSample)> = reports
+                let samples: Vec<(Option<&str>, &RuntimeSample)> = reports
                     .iter()
-                    .map(|(worker, report)| (format!("worker=\"{worker}\""), &report.runtime))
+                    .map(|(worker, report)| (Some(worker.as_str()), &report.runtime))
                     .collect();
                 metrics::render_runtime(&samples)
             }

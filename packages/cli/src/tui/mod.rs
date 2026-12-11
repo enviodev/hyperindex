@@ -19,8 +19,8 @@ use messages::{Asker, Question};
 use napi_derive::napi;
 use render::{ColorLevel, Palette, SPINNER_INTERVAL_MS};
 use session::{Session, Size};
+use state::TuiInfo;
 use state::{Messages, State};
-use state::{TuiChain, TuiInfo};
 use std::{
     fs::File,
     io::{self, IsTerminal, Read, Write},
@@ -206,12 +206,7 @@ fn run(
         // The frame it stops on stays on screen, so it can't be a poll behind.
         if stop.is_some() || polled_at.is_none_or(|at| at.elapsed() >= POLL_INTERVAL) {
             polled_at = Some(Instant::now());
-            let chains: Vec<TuiChain> = readings
-                .displayed_chains()
-                .iter()
-                .map(TuiChain::from)
-                .collect();
-            state.update(&chains, now_ms());
+            state.update(&readings.displayed_chains(), now_ms());
         }
         let tick = (started.elapsed().as_millis() / SPINNER_INTERVAL_MS as u128) as usize;
         let printed = (!printed.is_empty()).then(|| printed.join("\n"));

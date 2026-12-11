@@ -607,10 +607,10 @@ fn renders_one_process_without_labels_and_a_runs_processes_under_a_worker_label(
     );
     assert_eq!(
         (
-            runtime_samples(&render_runtime(&[(String::new(), &one)])),
+            runtime_samples(&render_runtime(&[(None, &one)])),
             runtime_samples(&render_runtime(&[
-                ("worker=\"1\"".to_string(), &worker_1),
-                ("worker=\"137\"".to_string(), &worker_137),
+                (Some("1"), &worker_1),
+                (Some("137"), &worker_137),
             ])),
         ),
         (
@@ -698,5 +698,5 @@ fn renders_one_process_without_labels_and_a_runs_processes_under_a_worker_label(
 /// consumer, which drops the whole body rather than its last sample.
 #[test]
 fn ends_the_runtime_body_with_a_line_feed() {
-    assert!(render_runtime(&[(String::new(), &runtime_sample(150., vec![]))]).ends_with('\n'));
+    assert!(render_runtime(&[(None, &runtime_sample(150., vec![]))]).ends_with('\n'));
 }

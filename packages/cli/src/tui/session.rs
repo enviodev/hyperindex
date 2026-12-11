@@ -371,8 +371,9 @@ fn encode(buf: &mut Vec<u8>, line: &Line) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::indexer::metrics::ChainMetrics;
     use crate::tui::render::ColorLevel;
-    use crate::tui::state::{Messages, TuiChain, TuiInfo};
+    use crate::tui::state::{Messages, TuiInfo};
     use crate::tui::testing::Emulator;
 
     const SIZE: Size = Size {
@@ -389,20 +390,18 @@ mod tests {
             0.,
         );
         state.update(
-            &[TuiChain {
-                chain_id: "1".to_string(),
+            &[ChainMetrics {
+                chain_id: 1,
                 powered_by_hyper_sync: true,
                 start_block: 0,
                 end_block: Some(100),
                 first_event_block_number: Some(0),
                 progress_block_number: 100,
-                processed_to_endblock: true,
-                latest_fetched_block_number: 100,
-                known_height: 100,
+                buffer_block_number: 100,
                 source_block_number: 100,
-                timestamp_caught_up_to_head_or_endblock: Some(3_000.),
+                ready_at: Some(3_000.),
                 num_events_processed: 42.,
-                ..TuiChain::default()
+                ..ChainMetrics::default()
             }],
             0.,
         );
@@ -656,9 +655,9 @@ mod tests {
             0.,
         );
         calculating.update(
-            &[TuiChain {
-                chain_id: "1".to_string(),
-                ..TuiChain::default()
+            &[ChainMetrics {
+                chain_id: 1,
+                ..ChainMetrics::default()
             }],
             0.,
         );

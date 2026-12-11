@@ -21,8 +21,8 @@ let gcKindName = kind =>
   | _ => "unknown"
   }
 
-// Started on the first scrape rather than at module load, so importing envio
-// (e.g. from the CLI) never spins up samplers.
+// Started with the run, or by the first sample, rather than at module load,
+// so importing envio (e.g. from the CLI) never spins up samplers.
 let runtimeCollectors = ref(None)
 
 let getRuntimeCollectors = () =>
