@@ -303,7 +303,8 @@ type request =
       progressBeforeRollback: array<chainBlock>,
     })
   | FinalizeBackfill({request: int, chainIds: array<ChainId.t>})
-  | Exit({request: int})
+  | Flush({request: int})
+  | Exit({})
   | StageChainMeta({chains: array<chainMeta>})
   | ArrivedAtHead({})
   | Failed({message: string, cause?: string})

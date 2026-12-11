@@ -1,8 +1,6 @@
-// Flush, then exit unless a reorg landed during the flush (which parks a
-// rollback to recover instead).
-let run = async (state: HostState.t) => {
-  await state->Writing.flush
-  if !(state->HostState.isStopped) && !(state->HostState.runtime->Runtime.isResolvingReorg) {
+// Exits once the runtime decided to: everything is processed and written.
+let run = (state: HostState.t) => {
+  if !(state->HostState.isStopped) {
     // A simulate run fails here when a provided item never reached a handler:
     // dead test code. The tracker is None (a no-op) off the simulate path.
     switch state

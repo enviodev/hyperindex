@@ -1,5 +1,6 @@
 //! The JavaScript thread, as Rust code that works with JavaScript reaches it:
-//! the fetch loop's tasks run here, and everything Rust hands to JavaScript
+//! the fetch loop's tasks run here, so do the tasks a test's virtual clock
+//! spawns (`clock::VirtualClock`), and everything Rust hands to JavaScript
 //! (a call to a JavaScript source, a fetch event) is delivered here, all in
 //! one order.
 //!

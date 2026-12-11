@@ -5,6 +5,10 @@ use std::path::Path;
 /// Spawns `cmd` with piped stdio forwarded to the host `print!`/`eprint!`.
 /// The pipe hides the TTY from the child, so we forward the host's TTY state
 /// via `FORCE_COLOR`/`CLICOLOR_FORCE` so package managers still render colors.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a CLI command forwarding a child's output, outside any indexer run"
+)]
 async fn execute_command(
     cmd: &str,
     args: Vec<&str>,
