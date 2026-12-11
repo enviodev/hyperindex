@@ -1,5 +1,5 @@
-// What every handler run of an indexer shares. The run itself — its item,
-// checkpoint and whether it's a preload — is read from the RunScope it was
+// What every handler run of an indexer shares. The run itself — its item and
+// whether it's a preload — is read from the RunScope it was
 // entered with, so one context object serves every run, concurrent ones and
 // both passes included.
 type params = {
@@ -105,7 +105,7 @@ let rec callEffect = (
       makeContext,
       cacheKey: input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow,
       chainId: handlerChainId,
-      checkpointId: run.checkpointId,
+      block: run->RunScope.handlerChangeBlock,
       isPreload: run.isPreload,
     },
     ~scope,
@@ -185,10 +185,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     let scope = run->scopeOf
     params.hostState
     ->InMemoryStore.getInMemTable(~entityConfig, ~scope)
-    ->InMemoryTable.Entity.set(
-      ~committedCheckpointId=params.hostState->HostState.committedCheckpointIdFor(~scope),
-      change,
-    )
+    ->InMemoryTable.Entity.set(~writtenBlocks=params.hostState->HostState.writtenBlocks, change)
   }
 
   // An onRollback run only reads, preload included.
@@ -199,28 +196,35 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
       JsError.throwWithMessage(
         `context.${prop}.${op}() is unavailable in indexer.onRollback: the rollback already restored the entities. Only read them there, with get, getOrThrow or getWhere.`,
       )
-    | Item(_) => run
+    | Item(item) => (run, item)
     }
   }
 
   // A preload run's writes are no-ops: its run proper makes them.
   let set = (entity: Internal.entity) => {
-    let run = writingRunOrThrow(~op="set")
+    let (run, item) = writingRunOrThrow(~op="set")
     if !run.isPreload {
       run->write(
         Set({
           entityId: entity.id->EntityId.unsafeOfString,
-          checkpointId: run.checkpointId,
           entity,
+          chainId: item->Internal.getItemChainId,
+          block: Block(item->Internal.getItemBlockNumber),
         }),
       )
     }
   }
 
   let deleteUnsafe = entityId => {
-    let run = writingRunOrThrow(~op="deleteUnsafe")
+    let (run, item) = writingRunOrThrow(~op="deleteUnsafe")
     if !run.isPreload {
-      run->write(Delete({entityId, checkpointId: run.checkpointId}))
+      run->write(
+        Delete({
+          entityId,
+          chainId: item->Internal.getItemChainId,
+          block: Block(item->Internal.getItemBlockNumber),
+        }),
+      )
     }
   }
 

@@ -68,7 +68,7 @@ let getEffectOutputUnsafe = (
 let setEffectOutput = (
   inMemTable: EffectState.effectCacheInMemTable,
   ~chainId,
-  ~checkpointId,
+  ~block: ChangeBlock.t,
   ~cacheKey,
   ~output,
   ~shouldCache,
@@ -77,14 +77,14 @@ let setEffectOutput = (
   | Some(_) => ()
   | None => inMemTable.changesCount = inMemTable.changesCount +. 1.
   }
-  inMemTable.dict->Dict.set(cacheKey, {output, chainId, checkpointId})
+  inMemTable.dict->Dict.set(cacheKey, {output, chainId, block})
   if shouldCache {
     inMemTable.idsToStore->Array.push(cacheKey)->ignore
   }
 }
 
-// Seeds an entry from a db read. Stamped with loadedFromDbCheckpointId so it's
-// always droppable (re-readable from the db) and never re-persisted.
+// Seeds an entry from a db read. Stamped as loaded from the db so it's always
+// droppable (re-readable from the db) and never re-persisted.
 let initEffectOutputFromDb = (
   inMemTable: EffectState.effectCacheInMemTable,
   ~chainId,
@@ -93,10 +93,7 @@ let initEffectOutputFromDb = (
 ) =>
   if inMemTable.dict->Utils.Dict.dangerouslyGetNonOption(cacheKey)->Option.isNone {
     inMemTable.changesCount = inMemTable.changesCount +. 1.
-    inMemTable.dict->Dict.set(
-      cacheKey,
-      {output, chainId, checkpointId: Internal.loadedFromDbCheckpointId},
-    )
+    inMemTable.dict->Dict.set(cacheKey, {output, chainId, block: LoadedFromDb})
   }
 
 // Frees committed entries (re-readable from the db, or re-runnable for
@@ -104,14 +101,14 @@ let initEffectOutputFromDb = (
 // seeded from a db read are spared. Mirrors entity dropCommittedChanges.
 let dropCommittedEffects = (
   inMemTable: EffectState.effectCacheInMemTable,
-  ~committedFrontier: Frontier.t,
+  ~writtenBlocks: WrittenBlocks.t,
   ~keepLoadedFromDb,
 ) => {
   let keysToDelete = []
-  inMemTable.dict->Utils.Dict.forEachWithKey(({chainId, checkpointId}, key) => {
+  inMemTable.dict->Utils.Dict.forEachWithKey(({chainId, block}, key) => {
     if (
-      !(checkpointId > committedFrontier->Frontier.get(chainId)) &&
-      !(keepLoadedFromDb && checkpointId == Internal.loadedFromDbCheckpointId)
+      writtenBlocks->WrittenBlocks.includes(~chainId, ~block) &&
+        !(keepLoadedFromDb && block === LoadedFromDb)
     ) {
       keysToDelete->Array.push(key)
     }
@@ -127,23 +124,13 @@ let prepareRollbackDiff = async (
   ~rolledBackAddresses,
   ~committedProgress,
 ) => {
-  let diffFrontier =
-    state->HostState.beginRollbackDiff(
-      ~floors,
-      ~progressedChains,
-      ~rolledBackAddresses,
-      ~committedProgress,
-    )
+  state->HostState.beginRollbackDiff(
+    ~floors,
+    ~progressedChains,
+    ~rolledBackAddresses,
+    ~committedProgress,
+  )
   let storage = state->HostState.storage
-  let sequence = (state->HostState.config).checkpointSequence
-  let diffCheckpointId = scope =>
-    switch sequence->CheckpointSequence.findForScope(diffFrontier, ~scope) {
-    | Some(checkpointId) => checkpointId
-    | None =>
-      JsError.throwWithMessage(
-        "Internal error: the rollback returned rows for a chain its diff never moved.",
-      )
-    }
 
   let deletedEntities = Dict.make()
   let setEntities = Dict.make()
@@ -161,11 +148,8 @@ let prepareRollbackDiff = async (
       state
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
-        ~committedCheckpointId=state->HostState.committedCheckpointIdFor(~scope),
-        Delete({
-          entityId,
-          checkpointId: diffCheckpointId(scope),
-        }),
+        ~writtenBlocks=state->HostState.writtenBlocks,
+        Delete({entityId, chainId: Change.noChainId, block: RollbackDiff}),
       )
     })
 
@@ -182,11 +166,12 @@ let prepareRollbackDiff = async (
       state
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
-        ~committedCheckpointId=state->HostState.committedCheckpointIdFor(~scope),
+        ~writtenBlocks=state->HostState.writtenBlocks,
         Set({
           entityId: entity.id->EntityId.unsafeOfString,
-          checkpointId: diffCheckpointId(scope),
           entity,
+          chainId: Change.noChainId,
+          block: RollbackDiff,
         }),
       )
     })
@@ -194,7 +179,6 @@ let prepareRollbackDiff = async (
   ->Promise.all
 
   {
-    "diffFrontier": diffFrontier,
     "deletedEntities": deletedEntities,
     "setEntities": setEntities,
     "changedEntityIds": changedEntityIds,

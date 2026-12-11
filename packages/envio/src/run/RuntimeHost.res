@@ -24,11 +24,9 @@ let toBatch = (state: HostState.t, batch: Runtime.batch): Batch.t => {
     items,
     progressedChainsById,
     history: state->HostState.config->HistoryPolicy.decide(~shouldSaveHistory),
-    checkpointIds: batch.checkpointIds,
     checkpointChainIds: batch.checkpointChainIds,
     checkpointBlockNumbers: batch.checkpointBlockNumbers,
     checkpointBlockHashes: batch.checkpointBlockHashes,
-    checkpointItemsCount: batch.checkpointItemsCount,
     checkpointEventsProcessed: batch.checkpointEventsProcessed,
     registeredAddresses: batch.registeredAddresses->Option.mapOr([], registered => [registered]),
   }
@@ -158,13 +156,8 @@ let commitRollback = async (
     ~progressBeforeRollback,
     ~progressedChains,
     ~changedEntityIds=diff["changedEntityIds"],
-    ~diffFrontier=diff["diffFrontier"],
   )
-  Runtime.RollbackCommitted({
-    diffFrontier: diff["diffFrontier"]
-    ->Frontier.entries
-    ->Array.map(((chainId, checkpointId)): Runtime.chainCheckpoint => {chainId, checkpointId}),
-  })
+  Runtime.RollbackCommitted()
 }
 
 let stageChainMeta = (state: HostState.t, chains: array<Runtime.chainMeta>) => {

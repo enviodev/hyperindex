@@ -21,14 +21,8 @@ let invokeHandler = (runtime: HandlerRuntime.t, item: Internal.item) => {
   }
 }
 
-let handlerScope = (
-  runtime: HandlerRuntime.t,
-  ~item,
-  ~checkpointId,
-  ~isPreload,
-) => RunScope.Handler({
+let handlerScope = (runtime: HandlerRuntime.t, ~item, ~isPreload) => RunScope.Handler({
   subject: Item(item),
-  checkpointId,
   isPreload,
   isResolved: false,
   isAborted: false,
@@ -54,12 +48,12 @@ let handlerErrorMessage = (item: Internal.item) =>
     | Transaction({onTransactionRegistration: {name}}) => `"${name}" transaction`
     }} handler. Please handle the error to keep the indexer running smoothly.`
 
-let runHandlerOrThrow = async (item: Internal.item, ~checkpointId, ~runtime: HandlerRuntime.t) =>
+let runHandlerOrThrow = async (item: Internal.item, ~runtime: HandlerRuntime.t) =>
   if item->hasHandler {
     //Include the load in time before handler
     let clock = runtime.params.hostState->HostState.clock
     let timeBeforeHandler = clock->Clock.readTimeRef
-    let scope = runtime->handlerScope(~item, ~checkpointId, ~isPreload=false)
+    let scope = runtime->handlerScope(~item, ~isPreload=false)
     switch await RunScope.enter(scope, invokeHandler, runtime, item) {
     | exception exn =>
       scope->RunScope.resolve
@@ -84,8 +78,8 @@ let runHandlerOrThrow = async (item: Internal.item, ~checkpointId, ~runtime: Han
 
 // A preload run's errors are dropped: the run proper reports them. It is still
 // timed either way, so one that throws doesn't leave its handler's timing open.
-let preload = async (runtime, ~item, ~checkpointId) => {
-  let scope = runtime->handlerScope(~item, ~checkpointId, ~isPreload=true)
+let preload = async (runtime, ~item) => {
+  let scope = runtime->handlerScope(~item, ~isPreload=true)
   switch runtime->eventStat(item) {
   | Some(stat) =>
     let timerRef = stat->HostState.startPreloadHandler
@@ -109,45 +103,23 @@ let preloadBatchOrThrow = async (batch: Batch.t, ~runtime) => {
   // to avoid having a stale data returned from the loader.
 
   let promises = []
-  let itemIdx = ref(0)
-
-  for checkpointIdx in 0 to batch.checkpointIds->Array.length - 1 {
-    let checkpointId = batch.checkpointIds->Array.getUnsafe(checkpointIdx)
-    let checkpointItemsCount = batch.checkpointItemsCount->Array.getUnsafe(checkpointIdx)
-
-    for idx in 0 to checkpointItemsCount - 1 {
-      let item = batch.items->Array.getUnsafe(itemIdx.contents + idx)
-      if item->hasHandler {
-        promises->Array.push(runtime->preload(~item, ~checkpointId))
-      }
+  batch.items->Array.forEach(item =>
+    if item->hasHandler {
+      promises->Array.push(runtime->preload(~item))
     }
-
-    itemIdx := itemIdx.contents + checkpointItemsCount
-  }
-
+  )
   let _ = await Promise.all(promises)
 }
 
-let runBatchHandlersOrThrow = async (batch: Batch.t, ~runtime) => {
-  let itemIdx = ref(0)
-
-  for checkpointIdx in 0 to batch.checkpointIds->Array.length - 1 {
-    let checkpointId = batch.checkpointIds->Array.getUnsafe(checkpointIdx)
-    let checkpointItemsCount = batch.checkpointItemsCount->Array.getUnsafe(checkpointIdx)
-
-    for idx in 0 to checkpointItemsCount - 1 {
-      let item = batch.items->Array.getUnsafe(itemIdx.contents + idx)
-      await runHandlerOrThrow(item, ~checkpointId, ~runtime)
-    }
-    itemIdx := itemIdx.contents + checkpointItemsCount
+let runBatchHandlersOrThrow = async (batch: Batch.t, ~runtime) =>
+  for idx in 0 to batch.items->Array.length - 1 {
+    await runHandlerOrThrow(batch.items->Array.getUnsafe(idx), ~runtime)
   }
-}
 
 // One `indexer.onRollback` call: a handler and a chain the rollback moved.
 type rollbackRun = {
   handler: Internal.onRollbackHandler,
   chainId: ChainId.t,
-  checkpointId: Internal.checkpointId,
   rollback: Internal.rollback,
 }
 
@@ -156,7 +128,7 @@ type rollbackRun = {
 // handler left out.
 let makeRollbackRuns = (
   runtime: HandlerRuntime.t,
-  {chains, changedEntityIds: allChangedEntityIds, diffFrontier}: HostState.rollbackForHandlers,
+  {chains, changedEntityIds: allChangedEntityIds}: HostState.rollbackForHandlers,
 ) => {
   let hostState = runtime.params.hostState
   chains
@@ -182,17 +154,13 @@ let makeRollbackRuns = (
         progressBlockAfter: {number: progressBlockAfter},
         changedEntityIds,
       }
-      // A chain only moves when the rollback floors name it, which gives it a
-      // diff checkpoint.
-      let checkpointId = diffFrontier->Frontier.find(chainId)->Option.getOrThrow
-      Some(handlers->Array.map(handler => {handler, chainId, checkpointId, rollback}))
+      Some(handlers->Array.map(handler => {handler, chainId, rollback}))
     }
   })
 }
 
 let rollbackScope = (runtime: HandlerRuntime.t, run: rollbackRun, ~isPreload) => RunScope.Handler({
   subject: Rollback({chainId: run.chainId}),
-  checkpointId: run.checkpointId,
   isPreload,
   isResolved: false,
   isAborted: false,
