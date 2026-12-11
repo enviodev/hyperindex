@@ -4,12 +4,9 @@ import type { file, violation } from "./shared.ts";
 
 const emDash = "\u2014";
 
-// clap-markdown writes `flag`, an em dash, then the help itself.
-export const writtenByTools = ["packages/cli/CommandLineHelp.md"];
-
 export const findEmDashes = (files: file[]): violation[] =>
   files
-    .filter((file) => !writtenByTools.includes(file.path) && file.text.includes(emDash))
+    .filter((file) => file.text.includes(emDash))
     .flatMap(({ path, text }) =>
       text.split("\n").flatMap((line, index) =>
         line.includes(emDash)

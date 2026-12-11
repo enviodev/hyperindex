@@ -682,10 +682,7 @@ test("an em dash anywhere in the repo", () => {
     fileOf(testFile, `let input = "a ${dash} b"`),
     fileOf(readme, `A readme ${dash} for everyone.`),
   ];
-  const good = [
-    fileOf(comment, "// A range: 1\u20132, an en dash."),
-    fileOf("packages/cli/CommandLineHelp.md", `* \`stop\` ${dash} Stop the local environment`),
-  ];
+  const good = [fileOf(comment, "// A range: 1\u20132, an en dash.")];
   deepEqual(
     { bad: findEmDashes(bad), good: findEmDashes(good) },
     {

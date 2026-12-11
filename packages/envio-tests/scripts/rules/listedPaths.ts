@@ -1,7 +1,6 @@
 // A rule that covers or spares a file by its path stops doing so the day the
 // file is renamed, and nothing says so: the list still reads as if it worked.
 
-import { writtenByTools } from "./emDashes.ts";
 import { environmentAllowed } from "./environmentReads.ts";
 import { performanceAllowed } from "./performanceReads.ts";
 import type { file, violation } from "./shared.ts";
@@ -19,9 +18,7 @@ export const listedPaths = [
     path: `${runtimeRoot}${module}`,
     listedIn: "environmentReads.ts",
   })),
-  ...Object.keys(loggingAllowed).map((path) => ({ path, listedIn: "testLogging.ts" })),
-  ...writtenByTools.map((path) => ({ path, listedIn: "emDashes.ts" })),
-];
+  ...Object.keys(loggingAllowed).map((path) => ({ path, listedIn: "testLogging.ts" })),];
 
 export const findListedPathsThatMoved = (files: file[]): violation[] => {
   const paths = new Set(files.map(({ path }) => path));
