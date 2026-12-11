@@ -86,9 +86,9 @@ let eventsProcessedByChain = async (indexer: IndexerRunner.t) =>
     metric.value,
   ))
 
-describe("A reorg detected while the batch carrying a rollback runs", () => {
+describe("A reorg detected while the batch after a rollback runs", () => {
   scenario->Scenario.it(
-    "doesn't give back the events that batch writes",
+    "counts each chain's events once, live and after a restart",
     ~sources=[{chain: 1, methods}, {chain: 137, methods}],
     ~reorgThresholdReadyTolerance=0,
     async (~t, ~indexer, ~source) => {
