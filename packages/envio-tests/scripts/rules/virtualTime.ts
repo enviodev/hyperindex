@@ -161,3 +161,32 @@ export const findRealTimeOnVirtualTime = (files: file[]): violation[] =>
     });
     return found;
   });
+
+// A deadline and a delay next to each other is a poll written by hand. Each
+// one words its timeout differently, and some return quietly when it passes,
+// leaving the assertion after it to fail on a state nobody waited for.
+// `Scenario.waitUntil` is the one bounded poll; helpers implement it.
+const handWrittenDeadline = /\bDate\.now\(\)\s*\+\./;
+const pollReach = 10;
+
+export const findHandWrittenPolls = (files: file[]): violation[] =>
+  testRescriptFiles(files)
+    .filter(({ path }) => !isTestHelper(path))
+    .flatMap(({ path, text }) => {
+      const codeLines = blankComments(text).split("\n");
+      return codeLines.flatMap((code, index) => {
+        const nearby = codeLines.slice(Math.max(0, index - pollReach), index + pollReach + 1);
+        return handWrittenDeadline.test(code) && nearby.some((line) => /\bUtils\.delay\(/.test(line))
+          ? [
+              {
+                file: path,
+                line: index + 1,
+                title: "A deadline poll written by hand",
+                fix:
+                  "Poll with `Scenario.waitUntil(predicate, ~message)`, or `Scenario.waitUntilAsync` for a " +
+                  "condition that awaits: it is bounded, and when it times out it names what it waited for.",
+              },
+            ]
+          : [];
+      });
+    });

@@ -170,19 +170,10 @@ let rpcPollingScenario = () =>
 
 type seen = {id: string}
 
-let waitForSeen = async (indexer: IndexerRunner.t, id) => {
-  let deadline = Date.now() +. 10_000.
-  let seen = async () => {
+let waitForSeen = (indexer: IndexerRunner.t, id) => Scenario.waitUntilAsync(async () => {
     let rows: array<seen> = await indexer.query("Seen")
     rows->Array.some(row => row.id === id)
-  }
-  while !(await seen()) {
-    if Date.now() > deadline {
-      JsError.throwWithMessage(`Timed out waiting for block ${id} to be indexed`)
-    }
-    await Utils.delay(10)
-  }
-}
+  }, ~message=`block ${id} to be indexed`, ~timeoutMs=10_000.)
 
 let count = async (indexer: IndexerRunner.t, name, ~method=?) =>
   (await indexer.metric(name))

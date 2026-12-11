@@ -74,19 +74,15 @@ chains:
   ~schema,
 )
 
-let waitKnownHeight = async (indexer: IndexerRunner.t, ~chainId, ~height) => {
-  let deadline = Date.now() +. 2000.
-  let isKnown = async () =>
-    (await indexer.metric("envio_indexing_known_height"))->Array.some(sample =>
-      sample.labels->Dict.get("chainId") === Some(chainId) && sample.value === height
-    )
-  while !(await isKnown()) {
-    if Date.now() > deadline {
-      JsError.throwWithMessage(`Timed out waiting for chain ${chainId} to know height ${height}`)
-    }
-    await Utils.delay(1)
-  }
-}
+let waitKnownHeight = (indexer: IndexerRunner.t, ~chainId, ~height) =>
+  Scenario.waitUntilAsync(
+    async () =>
+      (await indexer.metric("envio_indexing_known_height"))->Array.some(sample =>
+        sample.labels->Dict.get("chainId") === Some(chainId) && sample.value === height
+      ),
+    ~message=`chain ${chainId} to know height ${height}`,
+    ~timeoutMs=2000.,
+  )
 
 describe("PIN: multichain indexer enters the reorg threshold", () => {
   multichain->Scenario.it(

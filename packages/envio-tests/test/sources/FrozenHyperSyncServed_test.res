@@ -99,18 +99,14 @@ describe("A HyperSync instance that stopped following its chain", () => {
           // real local I/O with no timer in between. Moving the clock before
           // they land could fire the first-height stall and recruit the RPC
           // before HyperSync has said where it is.
-          let deadline = Date.now() +. 10_000.
-          let backfilled = ref(false)
-          while !backfilled.contents {
-            let rows: array<seen> = await indexer.query("Seen")
-            backfilled := rows->Array.length >= frozenAt
-            if !backfilled.contents {
-              if Date.now() > deadline {
-                JsError.throwWithMessage("Timed out waiting for the backfill to the frozen height")
-              }
-              await Utils.delay(10)
-            }
-          }
+          await Scenario.waitUntilAsync(
+            async () => {
+              let rows: array<seen> = await indexer.query("Seen")
+              rows->Array.length >= frozenAt
+            },
+            ~message="the backfill to the frozen height",
+            ~timeoutMs=10_000.,
+          )
           let steps = ref(0)
           while !exited.contents && steps.contents < 200 {
             // The chain moves on by a block a second.

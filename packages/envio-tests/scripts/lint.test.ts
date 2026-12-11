@@ -19,7 +19,7 @@ import type { file, violation } from "./rules/shared.ts";
 import { blankComments } from "./rules/shared.ts";
 import { findRealClockInSources } from "./rules/sourceClock.ts";
 import { findLoggingInTests } from "./rules/testLogging.ts";
-import { findRealTimeOnVirtualTime } from "./rules/virtualTime.ts";
+import { findHandWrittenPolls, findRealTimeOnVirtualTime } from "./rules/virtualTime.ts";
 
 // A fixture holds one line for every pattern a rule matches and one for every
 // case it spares, so a rule that loses either fails here.
@@ -334,6 +334,66 @@ test("a fixed real delay in a scenario test", () => {
         [8, "A fixed Utils.delay(1_000) in a scenario test", fix],
         [10, "A fixed Utils.delay(10) in a scenario test", fix],
       ),
+      good: [],
+    },
+  );
+});
+
+test("a deadline poll written by hand", () => {
+  const path = "packages/envio-tests/test/Served_test.res";
+  const fix =
+    "Poll with `Scenario.waitUntil(predicate, ~message)`, or `Scenario.waitUntilAsync` for a condition that " +
+    "awaits: it is bounded, and when it times out it names what it waited for.";
+  const bad = [
+    fileOf(
+      path,
+      "let waitForSeen = async (indexer, id) => {",
+      "  let deadline = Date.now() +. 10_000.",
+      "  while !(await seen(indexer, id)) {",
+      "    if Date.now() > deadline {",
+      '      JsError.throwWithMessage("Timed out")',
+      "    }",
+      "    await Utils.delay(10)",
+      "  }",
+      "}",
+      "let untilGone = async child => {",
+      "  let rec until = async deadline =>",
+      "    if child.connected && Date.now() < deadline {",
+      "      await Utils.delay(10)",
+      "      await until(deadline)",
+      "    }",
+      "  await until(Date.now() +. 3000.)",
+      "}",
+    ),
+  ];
+  const good = [
+    fileOf(
+      path,
+      "let waitForSeen = (indexer, id) =>",
+      "  Scenario.waitUntilAsync(async () => await seen(indexer, id), ~message=`${id} to be indexed`)",
+      "let serialize = value => {",
+      "  // Real time: serialization that burns CPU for a while.",
+      "  let until = Date.now() +. serializeMillis",
+      "  while Date.now() < until {",
+      "    ()",
+      "  }",
+      "  value",
+      "}",
+    ),
+    fileOf(
+      "packages/envio-tests/test/helpers/Scenario.res",
+      "let waitUntilAsync = async (predicate, ~message, ~timeoutMs=5000.) => {",
+      "  let deadline = Date.now() +. timeoutMs",
+      "  while !(await predicate()) {",
+      "    await Utils.delay(1)",
+      "  }",
+      "}",
+    ),
+  ];
+  deepEqual(
+    { bad: findHandWrittenPolls(bad), good: findHandWrittenPolls(good) },
+    {
+      bad: violationsIn(path)([2, "A deadline poll written by hand", fix], [16, "A deadline poll written by hand", fix]),
       good: [],
     },
   );

@@ -234,23 +234,19 @@ describe("Supervisor.fork output", () => {
 })
 
 describe("Supervisor.isRunAtHead", () => {
-  let untilReported = async (running: array<Supervisor.running>) => {
-    let rec until = async deadline =>
-      if !(running->Array.every(r => r.snapshot->Option.isSome)) && Date.now() < deadline {
-        await Utils.delay(10)
-        await until(deadline)
-      }
-    await until(Date.now() +. 3000.)
-  }
+  let untilReported = (running: array<Supervisor.running>) =>
+    Scenario.waitUntil(
+      () => running->Array.every(r => r.snapshot->Option.isSome),
+      ~message="every worker to report a snapshot",
+      ~timeoutMs=3000.,
+    )
 
-  let untilGone = async (r: Supervisor.running) => {
-    let rec until = async deadline =>
-      if r.child->NodeJs.ChildProcess.Child.connected && Date.now() < deadline {
-        await Utils.delay(10)
-        await until(deadline)
-      }
-    await until(Date.now() +. 3000.)
-  }
+  let untilGone = (r: Supervisor.running) =>
+    Scenario.waitUntil(
+      () => !(r.child->NodeJs.ChildProcess.Child.connected),
+      ~message="the worker to disconnect",
+      ~timeoutMs=3000.,
+    )
 
   let arrivingFixture = (~chainIds, ~mode) => {
     NodeJs.Process.process.env->Dict.set("FAKE_WORKER", mode)
