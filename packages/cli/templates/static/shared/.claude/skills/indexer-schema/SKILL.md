@@ -28,7 +28,7 @@ metadata:
 | `Float!` | `number` | |
 | `Boolean!` | `boolean` | |
 | `BigInt!` | `bigint` | Use `@config(precision: N)` for custom precision |
-| `BigDecimal!` | `BigDecimal` | Use `@config(precision: N, scale: M)`. Import it from `envio`; a handler's `bignumber.js` import is the same class, but a test file's is the npm package |
+| `BigDecimal!` | `BigDecimal` | Use `@config(precision: N, scale: M)`. Import it from `envio` |
 | `Bytes!` | `Hex` or `Uint8Array` | Depends on `bytes_type` in config.yaml: `hex` (the EVM/Fuel default) gives a hex-encoded `Hex` (a `string`, or `` `0x${string}` `` with `strict_hex_type: true`), `uint8array` gives a `Uint8Array` stored as raw bytes. SVM is always `Uint8Array` |
 | `Timestamp!` | `Date` | |
 | `Json!` | `JSON` | JSON values only — store a `bigint` as its `.toString()` |
