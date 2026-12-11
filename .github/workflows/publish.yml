@@ -126,8 +126,8 @@ jobs:
             pkg.version = process.env.VERSION;
             fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
           "
-          echo "Publishing $(node -p "require('./package.json').name")@${VERSION} with tag dev"
-          npm publish --access public --tag dev
+          echo "Publishing $(node -p "require('./package.json').name")@${VERSION}"
+          npm publish --access public --tag latest
 
   # Publish the base envio package to npm
   publish-envio-package:
