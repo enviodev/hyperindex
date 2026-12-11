@@ -3,7 +3,8 @@
 //! queries and new-block waits run against its sources (`fetch_chain`).
 //!
 //! What a response sets off outside fetching (processing, a contractRegister
-//! run, a rollback) is told to JavaScript as a [`FetchEvent`].
+//! run, a rollback) is told to processing as a [`FetchEvent`], handled once
+//! the step that raised it is done.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -482,7 +483,7 @@ impl Fetcher {
                 }),
             );
             if rollback {
-                // Paused and invalidated before ReScript hears of it: nothing
+                // Paused and invalidated before processing hears of it: nothing
                 // fetched for the chain state about to be rolled back may land
                 // in between.
                 self.run().resolving_reorg = true;

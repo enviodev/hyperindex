@@ -218,7 +218,7 @@ impl Indexer {
         }
         let indexer = Arc::new_cyclic(|me: &Weak<Indexer>| {
             let (spawning, spawn_clock, spawner) = (js_thread.clone(), clock.clone(), me.clone());
-            let (delivering, busy_clock, notified) = (js_thread.clone(), clock.clone(), me.clone());
+            let (following, busy_clock, notified) = (js_thread.clone(), clock.clone(), me.clone());
             let fetcher = Fetcher::new(
                 chains.iter().map(|chain| chain.fetch.clone()).collect(),
                 target_buffer_size,
@@ -227,18 +227,17 @@ impl Indexer {
                 Box::new(move |task| {
                     spawning.spawn(spawn_clock.clone(), failing_on_panic(spawner.clone(), task));
                 }),
-                // Handled as a delivery, after what is already queued for
-                // JavaScript and before the next task runs, as when
-                // JavaScript handled it.
+                // Handled once the step that raised it is done, never inside
+                // it: the fetcher may still hold its state. No JavaScript
+                // turn comes between.
                 Box::new(move |event| {
                     let indexer = notified.clone();
-                    delivering.deliver(
+                    following.after_poll(
                         busy_clock.busy(),
-                        Box::new(move |_| {
+                        Box::new(move || {
                             if let Some(indexer) = indexer.upgrade() {
                                 indexer.on_fetch_event(event);
                             }
-                            Ok(())
                         }),
                     );
                 }),
