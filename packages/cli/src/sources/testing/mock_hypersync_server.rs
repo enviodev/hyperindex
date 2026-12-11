@@ -113,16 +113,7 @@ impl MockHyperSyncServer {
         }));
         let (shutdown, shutdown_rx) = watch::channel(false);
 
-        let thread = std::thread::spawn({
-            let state = state.clone();
-            move || {
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("build mock hypersync runtime");
-                rt.block_on(serve(listener, state, shutdown_rx));
-            }
-        });
+        let thread = serve_on_own_thread(listener, state.clone(), shutdown_rx);
 
         Ok(Self {
             url: format!("http://127.0.0.1:{port}"),
@@ -238,6 +229,28 @@ impl Drop for MockHyperSyncServer {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test's stand-in server, on a thread and runtime of its own like a real one across the network"
+)]
+fn serve_on_own_thread(
+    listener: StdTcpListener,
+    state: Arc<Mutex<State>>,
+    shutdown: watch::Receiver<bool>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("build mock hypersync runtime");
+        rt.block_on(serve(listener, state, shutdown));
+    })
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test's stand-in server, on a thread and runtime of its own like a real one across the network"
+)]
 async fn serve(
     listener: StdTcpListener,
     state: Arc<Mutex<State>>,
