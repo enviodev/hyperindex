@@ -297,7 +297,7 @@ impl Indexer {
     }
 
     fn phase(&self) -> Phase {
-        self.fetcher.run().phase
+        self.fetcher.run().phase()
     }
 
     /// Chains enter the threshold together: the run-wide reading.
@@ -551,13 +551,12 @@ impl Indexer {
         let batch = self.ask_to_run(batch).await?;
         self.run().processed_batches_count += 1;
 
+        // Applied even when a reorg came meanwhile: the rollback diff is
+        // computed against it, and the loop exit hands off to the rollback.
+        self.apply_batch_progress(&batch);
         if self.fetcher.is_resolving_reorg() {
-            // Progress applied so the rollback diff is computed against it;
-            // the loop exit hands off to the rollback.
-            self.apply_batch_progress(&batch);
             return Ok(());
         }
-        self.apply_batch_progress(&batch);
         drop(batch);
         self.report_finished();
         // Holds the loop for the whole finalize, which is what pauses
@@ -824,7 +823,7 @@ impl Indexer {
                     .log(Level::INFO, "Ready. Fully indexed for queries.", &json!({}));
             }
         }
-        self.fetcher.run().phase = Phase::Realtime;
+        self.fetcher.run().enter_realtime();
     }
 
     /// What a caught-up chain waits on before its process can finalize.

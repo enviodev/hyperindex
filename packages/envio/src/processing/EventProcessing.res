@@ -229,6 +229,14 @@ let registerProcessEventBatchMetrics = (
   hostState->HostState.recordBatchDurations(~loadDuration, ~handlerDuration)
 }
 
+// What a handler run threw, as the error to stop the indexer with.
+let toErrorHandler = (exn, ~logger, ~msg) =>
+  switch exn {
+  | Persistence.StorageError({message, reason}) => reason->ErrorHandling.make(~msg=message, ~logger)
+  | ProcessingError({message, exn, logger}) => exn->ErrorHandling.make(~msg=message, ~logger)
+  | exn => exn->ErrorHandling.make(~msg, ~logger)
+  }
+
 let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
   let hostState = runtime.params.hostState
 
@@ -286,16 +294,13 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
     )
     Ok()
   } catch {
-  | Persistence.StorageError({message, reason}) =>
-    reason->ErrorHandling.make(~msg=message, ~logger)->Error
-  | ProcessingError({message, exn, logger}) => exn->ErrorHandling.make(~msg=message, ~logger)->Error
-  | exn => exn->ErrorHandling.make(~msg="Failed processing batch", ~logger)->Error
+  | exn => exn->toErrorHandler(~logger, ~msg="Failed processing batch")->Error
   }
 }
 
 // Runs `indexer.onRollback` for a rollback whose diff the in-memory store
-// holds, before the rollback is written: a stop in between redoes both after
-// a restart.
+// holds, before the rollback is written: a stop in between leaves both to run
+// again after a restart.
 let processRollback = async (
   rollback: HostState.rollbackForHandlers,
   ~runtime: HandlerRuntime.t,
@@ -312,11 +317,7 @@ let processRollback = async (
       await runtime->runRollbackHandlersOrThrow(rollbackRuns)
       Ok()
     } catch {
-    | Persistence.StorageError({message, reason}) =>
-      reason->ErrorHandling.make(~msg=message, ~logger)->Error
-    | ProcessingError({message, exn, logger}) =>
-      exn->ErrorHandling.make(~msg=message, ~logger)->Error
-    | exn => exn->ErrorHandling.make(~msg="Failed processing rollback", ~logger)->Error
+    | exn => exn->toErrorHandler(~logger, ~msg="Failed processing rollback")->Error
     }
   }
 }

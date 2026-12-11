@@ -214,3 +214,139 @@ describe("Finalizing the backfill", () => {
     )
   })
 })
+
+let chainYaml = (~id) =>
+  `
+  - id: ${id->Int.toString}
+    rpc:
+      url: https://rpc${id->Int.toString}.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 199
+    contracts:
+      - name: Token
+        address: "0x0000000000000000000000000000000000000001"`
+
+// Two chains finalize together, and a supervised split run reaches the phase
+// only once its supervisor releases it: `Scenario.it` runs this case both ways.
+let twoChainScenario = Scenario.make(
+  ~configYaml=`
+name: finalize-during-reorg-two-chains
+rollback_on_reorg: true
+contracts:
+  - name: Token
+    events:
+      - event: Transfer(address indexed from, address indexed to, uint256 value)
+chains:${chainYaml(~id=1)}${chainYaml(~id=137)}
+`,
+  ~schema=`
+type Counter {
+  id: ID!
+  count: BigInt!
+}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
+  context.Counter.set({ id: "total", count: event.params.value });
+});
+`,
+)
+
+let isBuildGateArmed = ref(false)
+let heldBuilds = ref(0)
+let releaseBuild = ref(() => ())
+
+describe("Finalizing the backfill of two chains", () => {
+  twoChainScenario->Scenario.it(
+    "ends ready on the new chain when one chain reorgs during the index build",
+    ~sources=[
+      {chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]},
+      {chain: 137, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]},
+    ],
+    ~reorgThresholdReadyTolerance=0,
+    ~mapStorage=storage => {
+      ...storage,
+      buildSchemaIndexes: async (~chainIds) => {
+        if isBuildGateArmed.contents {
+          heldBuilds := heldBuilds.contents + 1
+          await Promise.make((resolve, _) => releaseBuild := resolve)
+        }
+        await storage.buildSchemaIndexes(~chainIds)
+      },
+    },
+    async (~t, ~indexer, ~source) => {
+      // Each run of the case starts from a fresh gate.
+      isBuildGateArmed := true
+      heldBuilds := 0
+      let reorged = source(1)
+      let sibling = source(137)
+      let _ = await Promise.all2((
+        Scenario.enterReorgThreshold(~indexer, ~source=reorged),
+        Scenario.enterReorgThreshold(~indexer, ~source=sibling),
+      ))
+      await reorged.expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: [setCounter(~block=200, ~count=1n), setCounter(~block=280, ~count=2n)],
+            latestFetchedBlockNumber: 300,
+          }),
+        },
+      ])
+      await sibling.expectItemsQueries([
+        {fromBlock: 101, reply: Respond({items: [], latestFetchedBlockNumber: 300})},
+      ])
+      await Scenario.waitUntil(() => heldBuilds.contents > 0, ~message="the index build")
+
+      reorged.resolveGetHeightOrThrow(301)
+      await reorged.expectItemsQueries([
+        {
+          fromBlock: 301,
+          reply: Respond({
+            items: [],
+            latestFetchedBlockNumber: 301,
+            prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
+          }),
+        },
+      ])
+      await Scenario.waitUntil(
+        () => reorged.getBlockHashesCalls->Utils.Array.notEmpty,
+        ~message="the reorg depth lookup",
+      )
+      isBuildGateArmed := false
+      releaseBuild.contents()
+      let _ = reorged->Scenario.answerBlockHashLookups(~validUpTo=250)
+      await indexer.getRollbackReadyPromise()
+
+      // The new chain holds a block-290 write instead.
+      await reorged.expectItemsQueries([
+        {
+          fromBlock: 201,
+          reply: Respond({
+            items: [setCounter(~block=290, ~count=3n)],
+            latestFetchedBlockNumber: 301,
+          }),
+        },
+      ])
+      await indexer.waitUntilIdle()
+
+      let counters: array<counter> = await indexer.query("Counter")
+      t.expect({
+        "logs": indexer.allLogsAsJson()->Array.filterMap(line =>
+          switch line->Dict.get("msg") {
+          | Some(String(msg)) if msg == rollbackLog || msg == readyLog => Some(msg)
+          | _ => None
+          }
+        ),
+        "isReady": (await indexer.queryChains())->Array.map(chain => chain.readyAt->Option.isSome),
+        "counters": counters,
+      }).toEqual({
+        "logs": [rollbackLog, readyLog, readyLog],
+        "isReady": [true, true],
+        "counters": [{id: "total", count: 3n}],
+      })
+    },
+  )
+})

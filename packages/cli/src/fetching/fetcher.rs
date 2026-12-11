@@ -99,7 +99,7 @@ impl Fetcher {
     }
 
     pub(crate) fn is_realtime(&self) -> bool {
-        self.run().phase == Phase::Realtime
+        self.run().phase() == Phase::Realtime
     }
 
     pub(crate) fn is_stopped(&self) -> bool {

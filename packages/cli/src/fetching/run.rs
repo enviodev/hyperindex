@@ -1,5 +1,5 @@
 //! The run's state, kept once for the whole indexer: where it is between
-//! backfill and realtime, and where a reorg is in being resolved. Fetching
+//! backfill and realtime, and how far a reorg is resolved. Fetching
 //! decides on it and records a reorg the moment it detects one; processing
 //! moves both forward.
 
@@ -44,7 +44,8 @@ pub(crate) struct RunState {
     reorg_epoch: u64,
     /// Set once on a fatal error or a stop: every loop stops at it.
     pub(super) stopped: bool,
-    pub(crate) phase: Phase,
+    /// Moved only by the transitions below.
+    phase: Phase,
     /// Fetching plans nothing and processing runs no batch while it is not
     /// `None`.
     pub(crate) reorg: Reorg,
@@ -86,10 +87,19 @@ impl RunState {
         self.stopped || self.reorg_epoch != reorg_epoch
     }
 
+    pub(crate) fn phase(&self) -> Phase {
+        self.phase
+    }
+
     pub(crate) fn catch_up(&mut self) {
         if self.phase == Phase::Backfill {
             self.phase = Phase::CaughtUp;
         }
+    }
+
+    /// The deferred indexes and `ready_at` are committed.
+    pub(crate) fn enter_realtime(&mut self) {
+        self.phase = Phase::Realtime;
     }
 
     /// The rollback is written: what a backfill caught up to was rewound, so
