@@ -254,10 +254,12 @@ describe("Effect calls in result.changes", () => {
     ]);
   });
 
-  // toStrictEqual: tells a missing output from one set to undefined. The
-  // output schema only parses cached rows, so the function's own return
-  // reaches the handler unchecked, and the entry shows what the handler got.
-  it("lists the output the handler got, even one its schema does not allow", async (t) => {
+  // Not the desired behaviour, only today's: the output schema parses cached
+  // rows alone, so the function's own return reaches the handler unchecked.
+  // Reconsider in a follow-up that checks the return against the schema; the
+  // call would then fail and its entry have no output. Update this case then.
+  // toStrictEqual: tells a missing output from one set to undefined.
+  it("lists the output the handler got, even one its schema does not allow (current behaviour, to reconsider)", async (t) => {
     const indexer = createTestIndexer();
 
     const result = await indexer.process({
