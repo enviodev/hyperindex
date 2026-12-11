@@ -45,7 +45,7 @@ import { describe, it } from "vitest";
 import { createTestIndexer } from "envio";
 
 describe("SVM simulate applies an account where", () => {
-  it("reports an instruction the where filters out as never reaching a handler", async (t) => {
+  it("runs the handler on the matching instruction and reports the one the where filters out", async (t) => {
     const indexer = createTestIndexer();
     const outcome = await indexer
       .process({
@@ -56,6 +56,12 @@ describe("SVM simulate applies an account where", () => {
                 program: "Swapper",
                 instruction: "swap",
                 slot: 1,
+                accounts: { payer: { address: "${watchedPk}" } },
+              },
+              {
+                program: "Swapper",
+                instruction: "swap",
+                slot: 2,
                 accounts: { payer: { address: "${otherPk}" } },
               },
             ],
@@ -66,9 +72,14 @@ describe("SVM simulate applies an account where", () => {
         () => "succeeded",
         (error: Error) => error.message,
       );
-    t.expect(outcome).toBe(
-      "simulate: 1 item you passed to simulate never reached a handler, so nothing ran for them. Each was filtered out before the handler, usually by a non-wildcard srcAddress that isn't indexed for the contract, a where/block filter that excluded the event, or, for a transaction, no onTransaction filter matching the fields it gives. Unrouted items, by index in each chain's simulate array:\\n  - chain 7565164: 0",
-    );
+    t.expect({
+      outcome,
+      swaps: (await indexer.Swap.getAll()).map(({ id }) => id),
+    }).toEqual({
+      outcome:
+        "simulate: 1 item you passed to simulate never reached a handler, so nothing ran for them. Each was filtered out before the handler, usually by a non-wildcard srcAddress that isn't indexed for the contract, a where/block filter that excluded the event, or, for a transaction, no onTransaction filter matching the fields it gives. Unrouted items, by index in each chain's simulate array:\\n  - chain 7565164: 1",
+      swaps: ["1"],
+    });
   });
 });
 `,
