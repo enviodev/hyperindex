@@ -812,6 +812,80 @@ mod tests {
         );
     }
 
+    /// The error a chain with no API token for its HyperSync source fails with.
+    fn missing_token_error(rpcs: Vec<RpcOptions>) -> String {
+        let buffer = ChainBuffer::make(
+            ChainBufferConfig {
+                registrations: RegistrationsInput::Evm {
+                    registrations: vec![],
+                },
+                should_checksum: false,
+                contract_register_indexes: vec![],
+                block_handlers: vec![],
+                chain_start_block: 0,
+                transaction_masks: vec![],
+                event_block_masks: vec![],
+                transaction_registrations: vec![],
+            },
+            &crate::address_store::test_support::evm_store(&[]),
+        )
+        .unwrap();
+        let config = ChainSourcesConfig {
+            chain_id: 1,
+            ecosystem: "evm".to_string(),
+            hyper_sync: Some(HyperSyncOptions {
+                url: "https://hypersync.example.test".to_string(),
+                api_token: None,
+                http_req_timeout_millis: 10_000,
+                serialization_format: SerializationFormat::CapnProto,
+                enable_query_caching: true,
+                log_filter: "error".to_string(),
+            }),
+            rpcs,
+            max_addresses_per_request: 1_000,
+            user_agent: "test".to_string(),
+        };
+        make_chain_sources(config, &buffer, &Logger::make_in_memory().bind(Vec::new()))
+            .err()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn a_missing_token_explains_why_a_chain_with_rpcs_uses_hypersync() {
+        let fallback = RpcOptions {
+            url: "https://rpc.example.test".to_string(),
+            source_for: SourceFor::Fallback,
+            ws: None,
+            headers: None,
+            sync_config: RpcSyncOptions {
+                initial_block_interval: None,
+                backoff_multiplicative: None,
+                acceleration_additive: None,
+                interval_ceiling: None,
+                backoff_millis: None,
+                query_timeout_millis: None,
+                polling_interval: None,
+            },
+        };
+        assert_eq!(
+            [
+                missing_token_error(vec![fallback]),
+                missing_token_error(vec![])
+            ],
+            [
+                format!(
+                    "{MISSING_API_TOKEN}\n\nChain 1 uses HyperSync for historical sync because \
+                     none of its RPCs is set to `for: sync` (an RPC without `for` is a fallback \
+                     on this chain). To use RPC only, set `for: sync` on an RPC for every chain \
+                     that would otherwise use HyperSync, and remove `hypersync_config` from those \
+                     chains."
+                ),
+                MISSING_API_TOKEN.to_string(),
+            ]
+        );
+    }
+
     #[test]
     fn an_rpc_source_is_named_by_its_host_alone() {
         assert_eq!(
