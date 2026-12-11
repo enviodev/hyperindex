@@ -386,6 +386,7 @@ test("a real sleep in a test", () => {
       path,
       "await indexer.process({ chains: {} });",
       "await new Promise((resolve) => setTimeout(resolve, 10));",
+      'new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3000)),',
     ),
   ];
   const good = [
@@ -399,7 +400,10 @@ test("a real sleep in a test", () => {
   ];
   deepEqual(
     { bad: findHandWrittenPolls(bad), good: findHandWrittenPolls(good) },
-    { bad: violationsIn(path)([2, "A real sleep in a test", fix]), good: [] },
+    {
+      bad: violationsIn(path)([2, "A real sleep in a test", fix], [3, "A real sleep in a test", fix]),
+      good: [],
+    },
   );
 });
 

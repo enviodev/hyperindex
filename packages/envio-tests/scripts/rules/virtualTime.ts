@@ -186,9 +186,9 @@ export const findRealTimeOnVirtualTime = (files: file[]): violation[] =>
 // leaving the assertion after it to fail on a state nobody waited for.
 // `Scenario.waitUntil` is the one bounded poll; helpers implement it.
 const handWrittenDeadline = /\bDate\.now\(\)\s*\+\./;
-// A promise that resolves after real milliseconds: a sleep, as user-API tests
-// write it in TypeScript.
-const realSleep = /\bsetTimeout\(\s*(?:resolve|\(\)\s*=>\s*resolve\(\))\s*,\s*[1-9]/;
+// A promise that settles after real milliseconds: a sleep, or a timeout raced
+// against the run, as user-API tests write them in TypeScript.
+const realSleep = /\bsetTimeout\(\s*(?:resolve|\(\)\s*=>\s*(?:resolve|reject)\(.*?\))\s*,\s*[1-9]/;
 const pollReach = 10;
 
 export const findHandWrittenPolls = (files: file[]): violation[] =>
