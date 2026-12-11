@@ -1,6 +1,6 @@
 // One EVM chain's logs, served by a real local HyperSync server and a real
 // local JSON-RPC server at once, so a config.yaml can point a chain at either
-// and the whole indexer loop — query building, the request, decoding, routing —
+// and the whole indexer loop (query building, the request, decoding, routing)
 // runs as it would against a provider. Both servers answer a query with the
 // logs its filter matches, the way a provider does, so a filter the source
 // failed to send shows up as rows the indexer should never have written.

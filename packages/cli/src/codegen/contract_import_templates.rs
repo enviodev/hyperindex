@@ -1,6 +1,6 @@
 ///Helpers for enumerating event params with their original positional index.
 ///Tuple params (including `tuple[]` / `tuple[N]`) are kept intact as single
-///entity fields typed as JSON — the handler converts the whole value (see
+///entity fields typed as JSON: the handler converts the whole value (see
 ///`json_value`) and the entity column stores the nested object as JSON. This
 ///keeps the contract-import path uniform for every ABI type
 ///without having to invent column names for nested struct fields.
@@ -321,7 +321,7 @@ impl Contract {
             }
         }
 
-        // Mock event test — skip for Fuel because Fuel event params can't be
+        // Mock event test: skip for Fuel because Fuel event params can't be
         // extracted from the ABI yet, so the generated mock may be incomplete.
         if !is_fuel {
             content.push_str(&format!(
@@ -472,7 +472,7 @@ impl Event {
             EventKind::Params(params) => params,
             EventKind::Fuel(_) => &empty_params,
             // `contract_import` only drives the EVM/Fuel ABI-driven import flow.
-            // Solana programs declare instructions explicitly in the YAML — no
+            // Solana programs declare instructions explicitly in the YAML; no
             // params shape exists here.
             EventKind::Svm(_) => &empty_params,
         };

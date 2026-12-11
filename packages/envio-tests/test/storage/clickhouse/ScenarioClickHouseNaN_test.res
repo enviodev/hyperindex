@@ -3,7 +3,7 @@ open Vitest
 // NaN and Infinity are refused whichever column shape carries them, and the
 // refusal reads the same either way. A float list would otherwise be refused
 // for the `null` `JSON.stringify` renders it as, and a scalar Float64 column
-// would take the raw bytes and store a value no reader can render — so what an
+// would take the raw bytes and store a value no reader can render, so what an
 // operator is shown has to name the value the handler actually wrote.
 
 let scenario = (~readings) =>

@@ -36,7 +36,7 @@ enum Coder {
     Tuple(Vec<Coder>),
     Struct(Vec<(String, Coder)>),
     /// Decoded to `{case, payload}`, with an `undefined` payload for unit
-    /// variants — the shape the generated ReScript variants are tagged on.
+    /// variants: the shape the generated ReScript variants are tagged on.
     Enum(Vec<(String, Coder)>),
 }
 

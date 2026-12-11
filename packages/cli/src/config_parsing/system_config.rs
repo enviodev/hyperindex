@@ -274,7 +274,7 @@ pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// - Dev builds → `file:{envio_package_dir}`, where the caller (NAPI host
 ///   or a test) supplies the absolute path to `packages/envio`.
 ///
-/// A dev build without an `envio_package_dir` is a configuration error —
+/// A dev build without an `envio_package_dir` is a configuration error:
 /// there's no reliable way to locate the JS package from inside Rust alone.
 pub(crate) fn get_envio_version(envio_package_dir: Option<&str>) -> Result<String> {
     if is_valid_release_version_number(VERSION) {
@@ -321,8 +321,8 @@ pub(crate) const MAX_SAFE_CHAIN_ID: u64 = 9_007_199_254_740_991;
 impl ChainIdMode {
     /// Skipped chains count: codegen emits a `chainId` case for every chain in
     /// config.yaml regardless of `skip`, so a skipped wide id still has to be
-    /// representable. Including them also keeps the mode — and therefore the
-    /// physical column types — stable when a chain is skipped and unskipped.
+    /// representable. Including them also keeps the mode (and therefore the
+    /// physical column types) stable when a chain is skipped and unskipped.
     fn resolve(chains: &ChainMap) -> Result<Self> {
         let max_id = chains.values().map(|chain| chain.id).max().unwrap_or(0);
         if max_id > MAX_SAFE_CHAIN_ID {
@@ -356,7 +356,7 @@ pub(crate) struct SystemConfig {
     pub contracts: ContractMap,
     pub rollback_on_reorg: bool,
     pub save_full_history: bool,
-    // `PerChain` when `disable_default_cross_chain: true` — entities and
+    // `PerChain` when `disable_default_cross_chain: true`: entities and
     // effect caches are then per-chain unless they opt back in.
     pub default_chain_scope: DefaultChainScope,
     pub schema: Schema,
@@ -664,7 +664,7 @@ const CLICKHOUSE_DECIMAL_MAX_PRECISION: u32 =
     crate::storage::clickhouse::ch_type::MAX_DECIMAL_PRECISION;
 
 /// What to add to a field so ClickHouse stores it as a numeric Decimal. A
-/// BigDecimal needs both parameters — `@config(precision:)` alone is rejected
+/// BigDecimal needs both parameters: `@config(precision:)` alone is rejected
 /// by the field parser, so naming only it would send the user in a circle.
 fn precision_fix(stored: &GqlScalar) -> String {
     match stored {
@@ -678,7 +678,7 @@ fn precision_fix(stored: &GqlScalar) -> String {
 
 /// ClickHouse stores a BigInt or BigDecimal whose precision is unset (or
 /// outside what its `Decimal` can express) as a String, which sorts
-/// lexicographically — wrong for anything in the sorting key.
+/// lexicographically, wrong for anything in the sorting key.
 ///
 /// Which column that applies to depends on `@storage(clickhouse: {orderBy})`:
 /// without it the sorting key is `id`, with it the listed columns replace `id`.
@@ -718,7 +718,7 @@ pub(crate) fn validate_clickhouse_sorting_key_scalars(
                     let EntityColumn::Declared(field_name) = column else {
                         continue;
                     };
-                    // A resolved entity cannot name a column its table lacks —
+                    // A resolved entity cannot name a column its table lacks:
                     // the parser rejects that with the schema position in hand.
                     let Some(field) = entity.get_field(field_name) else {
                         continue;
@@ -831,7 +831,7 @@ pub(crate) fn validate_cross_chain_relationships(
 /// exposed entity to it cannot be served: an object reference would break
 /// Hasura relationship creation against the untracked table, and a
 /// @derivedFrom field would silently vanish from the API. Reject both at
-/// codegen. References from @internal entities are fine — nothing is exposed
+/// codegen. References from @internal entities are fine: nothing is exposed
 /// on their side.
 pub(crate) fn validate_internal_relationships(schema: &Schema) -> anyhow::Result<()> {
     let mut invalid: Vec<String> = vec![];
@@ -1734,7 +1734,7 @@ impl EvmAbi {
 }
 
 /// Places every program on the chains it is deployed to, in `chains` order.
-/// A program's `program_id` must name every chain the config declares — the
+/// A program's `program_id` must name every chain the config declares: the
 /// mapping is the single place that says where a program lives, so a chain it
 /// forgets is a config the user cannot read off the page.
 fn resolve_svm_program_addresses(
@@ -2056,7 +2056,7 @@ impl Contract {
 
         // Codegen keys the generated event modules by name and routing looks
         // events up by name, so two events on one contract can't share a name.
-        // Overloads (same name, different signature) are the usual cause — point
+        // Overloads (same name, different signature) are the usual cause; point
         // at the `name` alias as the fix; a byte-identical copy just needs
         // removing.
         let mut seen_by_name: HashMap<&str, &Event> = HashMap::new();
@@ -2122,7 +2122,7 @@ impl Contract {
         }
 
         // Two events on one contract that share a dispatch key are
-        // indistinguishable at routing time — one log would decode to both —
+        // indistinguishable at routing time (one log would decode to both),
         // so reject them here. Routing keys on the sighash plus indexed-topic
         // count for EVM, and on the sighash for Fuel (a `LogData`
         // logId or a fixed `mint`/`burn`/…). SVM instructions are exempt: a
@@ -3856,7 +3856,7 @@ type Foo {
         }
 
         /// Name, discriminator, account slots as YAML tokens, and the arg
-        /// names of the attached layout — `None` where none is attached.
+        /// names of the attached layout, `None` where none is attached.
         type SvmEvent = (String, Option<String>, Vec<String>, Option<Vec<String>>);
 
         fn svm_events(config: &SystemConfig) -> Vec<SvmEvent> {
@@ -4017,7 +4017,7 @@ type Foo {
 
         /// `?name` marks a slot optional and `_` holds a position without a
         /// name. YAML reads a leading `?` as a plain scalar in a block
-        /// sequence, but as its explicit-key indicator in a flow one — where
+        /// sequence, but as its explicit-key indicator in a flow one, where
         /// the slot arrives as a one-entry mapping with no value instead.
         #[test]
         fn reads_optional_and_unnamed_slots_in_either_yaml_style() {
@@ -4381,8 +4381,8 @@ type Foo {
             );
         }
 
-        /// Codama is what describes the non-Anchor programs — SPL Token among
-        /// them — and reaching it through `idl:` is the whole point of a second
+        /// Codama is what describes the non-Anchor programs (SPL Token among
+        /// them), and reaching it through `idl:` is the whole point of a second
         /// dialect. The upstream Anchor-only parser rejected such a file.
         #[test]
         fn reads_a_codama_idl_through_the_config() {

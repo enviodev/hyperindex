@@ -30,7 +30,7 @@ indexer.onEvent(
 );
 ```
 
-## Array Form — Static Filters (OR)
+## Array Form: Static Filters (OR)
 
 ```ts
 indexer.onEvent(
@@ -50,7 +50,7 @@ indexer.onEvent(
 
 Each entry in the `params` array is **OR'd** together. Within a single entry, fields are **AND'd**. Arrays in a field position match **any** value in the array.
 
-## Function Form — Dynamic Per-Chain
+## Function Form: Dynamic Per-Chain
 
 Return a filter based on the current `chain`. The callback receives `{ chain }` where `chain.id` is the chain ID and `chain.<ContractName>.addresses` exposes the indexed addresses of the event's own contract on that chain. Return `false` to skip the chain entirely (no events processed), or `true` to allow all events. To filter, return a `{params: ...}` object where `params` is a single record or an array of records:
 
@@ -82,7 +82,7 @@ indexer.onEvent(
 );
 ```
 
-## Function with `chain.<Contract>.addresses` — Filter by Registered Contracts
+## Function with `chain.<Contract>.addresses`: Filter by Registered Contracts
 
 For dynamically registered contracts, use `chain.<ContractName>.addresses` to filter by their addresses. Only the event's own contract is exposed:
 
@@ -110,7 +110,7 @@ indexer.onEvent(
 
 ## Per-Event `startBlock` via `block.number._gte`
 
-Use `where.block` as a sibling of `params` to restrict an event to blocks at or after a given number. Overrides the contract's `start_block` from `config.yaml` — useful for narrowing a single event without touching the whole contract.
+Use `where.block` as a sibling of `params` to restrict an event to blocks at or after a given number. Overrides the contract's `start_block` from `config.yaml`, useful for narrowing a single event without touching the whole contract.
 
 Use a `switch` on `chain.id` to pick the `startBlock` only, so the shared `params` filter isn't duplicated per chain. The `default: never` branch makes TypeScript flag any chain added to `config.yaml` but not handled here:
 
@@ -148,7 +148,7 @@ indexer.onEvent(
 );
 ```
 
-On Fuel, key the block range on `block.height` instead of `block.number`. Fuel events have no indexed params, so a Fuel `where` takes only `block` — `params` is rejected. SVM has no event handlers. Only `_gte` is accepted on event filters. The `block` filter is only valid at the top level of `where`, not nested inside `params` array entries.
+On Fuel, key the block range on `block.height` instead of `block.number`. Fuel events have no indexed params, so a Fuel `where` takes only `block`: `params` is rejected. SVM has no event handlers. Only `_gte` is accepted on event filters. The `block` filter is only valid at the top level of `where`, not nested inside `params` array entries.
 
 ## Anonymous Events
 
@@ -161,7 +161,7 @@ contracts:
       - event: LogNote(bytes4 indexed sig, address indexed usr, bytes32 indexed arg1, bytes32 indexed arg2, bytes data) anonymous
 ```
 
-Every registration of an anonymous event **must** have a `where` whose every `params` entry names values for the first indexed parameter — that's how the indexer selects its logs. A missing `where`, `true`, `{}`, a block-only filter, an empty `params` list, an entry without the first parameter or with an empty list for it, or `chain.<Contract>.addresses` on it fails at registration. A callback may return `false` to skip a chain.
+Every registration of an anonymous event **must** have a `where` whose every `params` entry names values for the first indexed parameter. That's how the indexer selects its logs. A missing `where`, `true`, `{}`, a block-only filter, an empty `params` list, an entry without the first parameter or with an empty list for it, or `chain.<Contract>.addresses` on it fails at registration. A callback may return `false` to skip a chain.
 
 ```ts
 indexer.onEvent(

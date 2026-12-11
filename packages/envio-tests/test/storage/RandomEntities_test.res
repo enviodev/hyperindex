@@ -298,7 +298,7 @@ chains:
       : ""}
 `
 
-// What a row holds, as text that keeps the type apart from the value — so a
+// What a row holds, as text that keeps the type apart from the value, so a
 // `1.5` that came back as a string rather than a number is a difference.
 let shown = (case, rows: array<dict<unknown>>) =>
   rows

@@ -15,7 +15,7 @@ The contributor guide, for people and agents. A rule that a tool checks is not w
 - Finishes in one pull request what it makes stale: docs, call sites, this file. A bug of the same class found in the same file is fixed with it and named in the description. Any other finding: ask once, with the list, whether to fix it here or later.
 - Fixes the class, not the instance: a bug fix brings the lint or the type that stops the next one. A flaky check is fixed, never re-run.
 - Names say what the thing does, spelled out: `entityIdToKey`, not `idKey`. Types do the same: a domain type over a bare primitive, invalid states unrepresentable.
-- Text a user reads (an error, CLI help, a log line) uses the user's words, names the next action, and has no em dashes. An AI agent should be able to act on it.
+- Text a user reads (an error, CLI help, a log line) uses the user's words and names the next action. An AI agent should be able to act on it.
 - A user-visible change updates `packages/envio/index.d.ts` and the user skills under `packages/cli/templates/static/shared/.claude/skills` in the same pull request.
 - A test checks the whole value with one assert. A comment is for what the code cannot show: a constraint, an invariant, a quirk of something we don't own.
 

@@ -1,8 +1,8 @@
 // The contract name <-> id mapping every stored address row references: a
 // name's position in `names` is the id `envio_contracts` holds and
 // `envio_addresses.contract_id` points at. Ids must mean the same thing on
-// every chain and across restarts, so a mapping is built once — from the whole
-// config, never from a filtered subset — and read everywhere else.
+// every chain and across restarts, so a mapping is built once (from the whole
+// config, never from a filtered subset) and read everywhere else.
 type t = {
   // Id order. Index i is the name of contract id i.
   names: array<string>,

@@ -5,7 +5,7 @@ open Vitest
 //      (`block.number` / `block.height` / `slot`) and surfaces the inner
 //      range chunk as `option<unknown>`.
 //   2. The shared `blockRangeSchema` on `Main` validates the inner
-//      `{_gte?, _lte?, _every?}` — strict (typos throw), `_every` defaults
+//      `{_gte?, _lte?, _every?}`: strict (typos throw), `_every` defaults
 //      to 1, optional bounds stay `None`.
 //
 // These tests drive the schemas directly so we don't have to bring up a

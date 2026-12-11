@@ -7,7 +7,7 @@
 /// The server's own message, where the failure came from the server, laid out
 /// the way psql prints it.
 ///
-/// Anything else — a connection that would not open, a pool that timed out —
+/// Anything else (a connection that would not open, a pool that timed out)
 /// has no server message and is reported with the context it was given.
 pub(crate) fn message_of(error: &anyhow::Error) -> String {
     match database_error(error) {
@@ -32,8 +32,8 @@ pub(crate) fn message_of(error: &anyhow::Error) -> String {
 /// Every cause, in order, with the ones that only repeat what is already there
 /// left out.
 ///
-/// A connection failure arrives as several layers saying the same thing — the
-/// pool, the driver and OpenSSL each restate the handshake — and printing the
+/// A connection failure arrives as several layers saying the same thing (the
+/// pool, the driver and OpenSSL each restate the handshake), and printing the
 /// chain as it comes gives the same sentence three times over the one detail
 /// that says what to fix.
 fn chain_of(error: &anyhow::Error) -> String {

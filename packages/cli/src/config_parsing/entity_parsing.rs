@@ -383,7 +383,7 @@ impl Schema {
     }
 }
 
-/// `schema.graphql:12:3` — where in the schema an error was raised, so an
+/// `schema.graphql:12:3`: where in the schema an error was raised, so an
 /// editor or terminal can jump straight to it. `Pos` is 1-based and renders as
 /// `line:column`. Used as anyhow context, which supplies the `: ` that follows.
 fn at(source: &str, position: Pos) -> String {
@@ -535,7 +535,7 @@ impl<'a> ColumnResolver<'a> {
 
         // Derived fields are left out: they have no column, so pointing at one
         // would only trade this error for another. `id` is listed, since every
-        // directive here takes it alongside another column — but not when it is
+        // directive here takes it alongside another column, but not when it is
         // all the entity has, where naming it is the next error instead.
         let stored = || {
             self.fields
@@ -561,7 +561,7 @@ fn resolve_order_by(
     let resolved = resolver.resolve_distinct(ORDER_BY_DIRECTIVE, "sorting key", columns)?;
 
     // `id` narrows a sorting key that leads with something coarser, so it is
-    // only redundant on its own — that is the key ClickHouse already gets.
+    // only redundant on its own: that is the key ClickHouse already gets.
     if let [only] = resolved.as_slice() {
         if only.column.field_name() == ID_FIELD_NAME {
             return Err(directive_error(
@@ -613,7 +613,7 @@ fn check_clickhouse_sortable(entity: &str, resolved: &ResolvedColumn) -> anyhow:
 
 /// An `@index` over one column is a plain single index, and the entity may
 /// already have that one covered. With included columns it is an index nothing
-/// else builds — the primary key carries none — so only the `@index` on the
+/// else builds (the primary key carries none), so only the `@index` on the
 /// field, which the covering one makes redundant, still stands in the way.
 ///
 /// A partial index is never redundant with any of those: nothing else is
@@ -681,7 +681,7 @@ fn check_worth_indexing(
 }
 
 /// The columns an index carries without keying on them. Any stored column
-/// qualifies — nothing sorts or compares an included value — but one the key
+/// qualifies (nothing sorts or compares an included value), but one the key
 /// already holds is in every index entry as it is.
 fn resolve_include(
     resolver: &ColumnResolver,
@@ -1142,8 +1142,8 @@ pub(crate) struct ClickHouseSkippingIndex {
     pub name: String,
     /// Raw ClickHouse expression the index is built over.
     pub expr: String,
-    /// Raw ClickHouse index type passed through verbatim — e.g.
-    /// `bloom_filter(0.01)`, `set(100)`, `minmax` — so no type is ruled out.
+    /// Raw ClickHouse index type passed through verbatim (e.g.
+    /// `bloom_filter(0.01)`, `set(100)`, `minmax`), so no type is ruled out.
     pub index_type: String,
     /// `GRANULARITY` clause; omitted leaves ClickHouse's default of 1.
     pub granularity: Option<u32>,
@@ -1224,7 +1224,7 @@ const ORDER_BY_DIRECTIVE: &str = "clickhouse.orderBy";
 
 /// Every spelling the appended column can take. Kept in step with
 /// `chainIdColumnName` in `Config.res`, which is what names the column in
-/// storage — a `column_name_format` added there needs its spelling here, or the
+/// storage: a `column_name_format` added there needs its spelling here, or the
 /// name it produces is neither reserved nor recognized in a directive.
 pub(crate) const RESERVED_CHAIN_ID_FIELD_NAMES: [&str; 2] = [CHAIN_ID_FIELD_NAME, "chain_id"];
 
@@ -1455,7 +1455,7 @@ fn parse_index_directive_where(
 }
 
 /// The column names an `@index(fields: [...])` directive lists, each with the
-/// direction it asked for. Names are still as written — resolving them needs
+/// direction it asked for. Names are still as written; resolving them needs
 /// the entity's fields.
 fn parse_index_directive_columns(
     directive: &Directive<'_, String>,
@@ -1524,7 +1524,7 @@ impl Entity {
     /// Whether this entity's rows are written to ClickHouse. A storage
     /// directive's omitted backend resolves to false at runtime (Config.res
     /// `Option.getOr(false)`), so a directive routes to ClickHouse only when it
-    /// enables the backend — a boolean `true` or the table options object.
+    /// enables the backend: a boolean `true` or the table options object.
     /// Without a directive the entity follows the backend's `default`.
     pub(crate) fn uses_clickhouse(&self, clickhouse_default: bool) -> bool {
         if self.has_storage_directive() {
@@ -1809,7 +1809,7 @@ const STORAGE_DIRECTIVE_HINT: &str =
 
 /// Parse an optional argument-free entity directive (`@crossChain`,
 /// `@internal`): present at most once, with no arguments. Their semantics are
-/// checked elsewhere — `@crossChain` legality depends on the config's
+/// checked elsewhere: `@crossChain` legality depends on the config's
 /// `disable_default_cross_chain`, and `@internal` relationship rules live in
 /// `system_config.rs`.
 fn parse_flag_directive(
@@ -2727,7 +2727,7 @@ impl UserDefinedFieldType {
     /// is computed from the other side of the relation, so `[Child!]!`,
     /// `[Child!]`, `[Child]!` and `[Child]` all name the same one-to-many
     /// relation and are all generated as `[Child!]!`. The list itself does carry
-    /// meaning — a derived field is exposed as a list everywhere it surfaces, so
+    /// meaning: a derived field is exposed as a list everywhere it surfaces, so
     /// the one-to-one `Child @derivedFrom(...)` is refused rather than quietly
     /// answered with an array.
     fn get_name_of_derived_from_entity(&self) -> Option<String> {
@@ -2757,7 +2757,7 @@ impl UserDefinedFieldType {
             DynSolType::Function => Err(anyhow!("Unsupported contract import type 'function'")),
             // Tuples (structs), `tuple[]`, and `tuple[N]` all flow through as
             // JSON entity columns so the contract-import path handles every
-            // ABI shape uniformly — the handler assigns the structured event
+            // ABI shape uniformly: the handler assigns the structured event
             // value directly, and the entity row stores the nested object as
             // JSON without needing invented column names for nested fields.
             DynSolType::Tuple(_) => Ok(Self::NonNullType(Box::new(Self::Single(GqlScalar::Json)))),
@@ -3523,7 +3523,7 @@ type NumericEntity {
         let entity = schema.entities.get("TestEntity").unwrap();
 
         // A foreign key adopts the referenced entity's id type. A String-id
-        // relation stays String, while an Int-id relation becomes Int32 — both
+        // relation stays String, while an Int-id relation becomes Int32; both
         // still carry `linked_entity` for the `_id` naming and Hasura relation.
         let field = entity.get_field("relatedEntity").unwrap();
         let pg_field = field
@@ -3679,7 +3679,7 @@ type Child {
     #[test]
     fn allows_derived_from_scalars_matching_the_deriving_entity_id() {
         // Int id derived from an Int column, BigInt id from a BigInt column
-        // (precision only sets the width), and a String id from an `ID` column —
+        // (precision only sets the width), and a String id from an `ID` column:
         // `ID` and `String` share a text column, so they stay interchangeable.
         let schema_str = r#"
 type NumericParent {

@@ -2,7 +2,7 @@ open Vitest
 
 // Two scenarios in one file, each with its own config, schema and handlers.
 // The registration cycle is process-global, so the second scenario's handlers
-// used to register into the first scenario's registration — which knows
+// used to register into the first scenario's registration, which knows
 // nothing about the second one's chains or contracts.
 
 let tokenScenario = Scenario.make(

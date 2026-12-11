@@ -2,8 +2,8 @@
 //!
 //! The query path never touches JS: the Rust `hypersync_client` builds the
 //! query, POSTs it, and decodes the response, so nothing on the JS side can
-//! observe or fake it. This server sits at the far end of that stack — real
-//! HTTP, real wire format — so a test can assert on the query the client
+//! observe or fake it. This server sits at the far end of that stack (real
+//! HTTP, real wire format), so a test can assert on the query the client
 //! actually sent and hand back a page the client actually decodes.
 //!
 //! Requests are captured as JSON text: a `Json` query verbatim, a Cap'n Proto
@@ -776,8 +776,8 @@ fn build_page(spec: Option<&Value>, query: &Value, height: u64, wrap: Wrap) -> R
         }
 
         // `traces` is left unset on purpose: the client only reads it when the
-        // field is present, and an unset Data field would decode as zero bytes
-        // — not a valid Arrow IPC file.
+        // field is present, and an unset Data field would decode as zero bytes,
+        // not a valid Arrow IPC file.
         let mut data = response.init_data();
         data.set_blocks(&blocks);
         data.set_transactions(&transactions);
@@ -827,7 +827,7 @@ enum Kind {
     Bool,
     /// Fixed-width binary (hashes, addresses) and opaque data, verbatim.
     Bytes,
-    /// Big-endian integer with no leading zero bytes — the encoding the client
+    /// Big-endian integer with no leading zero bytes: the encoding the client
     /// requires of every numeric binary column.
     Quantity,
 }

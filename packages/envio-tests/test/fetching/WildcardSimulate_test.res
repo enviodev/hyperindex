@@ -62,7 +62,7 @@ describe("wildcard simulate", () => {
     });
   });
 
-  // simulate only requires srcAddress to start with "0x" — a placeholder like
+  // simulate only requires srcAddress to start with "0x": a placeholder like
   // "0xfoo" is accepted, unlike a real address which must be valid 20-byte hex.
   it("accepts a non-address placeholder srcAddress starting with 0x", async (t) => {
     const indexer = createTestIndexer();

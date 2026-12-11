@@ -1,7 +1,7 @@
 // A slot handler names the block fields it reads with the same `fields`
 // option. Selecting fields doesn't change which slots it runs on: a slot the
-// chain skipped produced no block, so there the handler gets none — in a
-// simulation, every slot not given a block.
+// chain skipped produced no block, so there the handler gets none (in a
+// simulation, every slot not given a block).
 let _ = InternalTestIndexer.fromUserApi(
   ~configYaml=`
 name: svm-onslot-fields

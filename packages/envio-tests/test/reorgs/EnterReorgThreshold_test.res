@@ -121,7 +121,7 @@ describe("PIN: multichain indexer enters the reorg threshold", () => {
       ])
       await indexer.getBatchWritePromise()
 
-      // Chain A is now at its lagged head with an empty buffer — momentarily
+      // Chain A is now at its lagged head with an empty buffer, momentarily
       // ready. Chain B has not responded, so the entry check fails here.
       t.expect(
         await indexer.metric("envio_reorg_threshold"),
@@ -131,7 +131,7 @@ describe("PIN: multichain indexer enters the reorg threshold", () => {
       // Chain A's head advances while it idles at its lagged head, so its frontier
       // (800) now trails the lagged head (801). Without a tolerance this would
       // un-ready chain A and defer entry; the 100-block tolerance keeps it ready.
-      // (Chain A cannot re-query 801 yet — chain B holds the shared fetch budget.)
+      // (Chain A cannot re-query 801 yet: chain B holds the shared fetch budget.)
       await chainA.expectNewHeightCalls(1)
       chainA.resolveGetHeightOrThrow(1001)
       await waitKnownHeight(indexer, ~chainId="100", ~height="1001")
@@ -153,7 +153,7 @@ describe("PIN: multichain indexer enters the reorg threshold", () => {
       await indexer.getBatchWritePromise()
 
       // Both chains are within the tolerance of their lagged heads, so the indexer
-      // enters — even though chain A's head advanced past its frontier before
+      // enters, even though chain A's head advanced past its frontier before
       // chain B caught up.
       t.expect(
         await indexer.metric("envio_reorg_threshold"),
@@ -174,7 +174,7 @@ describe("PIN: multichain indexer enters the reorg threshold", () => {
       source.resolveGetHeightOrThrow(1000)
       // max_reorg_depth holds the chain 200 blocks below head before the
       // threshold, so it queries up to block 800. Respond 50 blocks short of the
-      // lagged head (750 < 800) — within the 100-block tolerance, so the chain
+      // lagged head (750 < 800), within the 100-block tolerance, so the chain
       // enters despite not reaching 800 exactly.
       await source.expectItemsQueries([
         {

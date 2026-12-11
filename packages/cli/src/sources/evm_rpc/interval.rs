@@ -17,7 +17,7 @@ pub(super) struct SyncConfig {
 /// Per-partition adaptive block interval (AIMD), keyed by partition id. The
 /// `source_max` ceiling only ever tightens, set by structural provider limits
 /// ("limited to N blocks"). A partition's own entry can go stale when
-/// partitions merge/split — acceptable, it re-adapts.
+/// partitions merge/split: acceptable, it re-adapts.
 /// See: <https://en.wikipedia.org/wiki/Additive_increase/multiplicative_decrease>
 pub(super) struct IntervalState {
     partitions: Mutex<HashMap<String, u64>>,
@@ -72,7 +72,7 @@ impl IntervalState {
             .insert(partition_id.to_string(), interval);
     }
 
-    /// A provider reported a structural, source-wide cap — tighten (never
+    /// A provider reported a structural, source-wide cap: tighten (never
     /// loosen) the ceiling and return the resulting value. The current ceiling
     /// is read under the same lock that writes it: partitions fail
     /// concurrently, and one holding a copy read before another's write would
@@ -145,7 +145,7 @@ mod tests {
     fn tighten_source_max_never_loosens_under_a_stale_read() {
         // Partitions of one chain fail concurrently, so both read the ceiling
         // before either wrote. The later write must not raise a cap the earlier
-        // one already lowered — the caller's copy is stale by then.
+        // one already lowered: the caller's copy is stale by then.
         let state = IntervalState::new();
         let cfg = test_config();
         let (_, first_read) = state.suggested_interval("a", &cfg);

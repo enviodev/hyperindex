@@ -1,5 +1,5 @@
 // The worker side of a supervised run: a process the supervisor forked to drive
-// a subset of the chains. It has no server and no TUI of its own — it reports
+// a subset of the chains. It has no server and no TUI of its own: it reports
 // through the IPC channel, and the supervisor is the one operational surface.
 
 // Set by a supervisor in the environment of the workers it forks. Internal:
@@ -18,7 +18,7 @@ type config = {
   // not at all. Cleared by the supervisor's `ReleaseRealtime`.
   holdRealtime: bool,
   // Which command the run was started by. A worker re-parses the project's
-  // files, which say nothing about that, so it can only be told — and a worker
+  // files, which say nothing about that, so it can only be told, and a worker
   // that took a dev run for a plain one would exit at its end block and leave
   // the console it was still serving with a chain missing.
   isDev: bool,

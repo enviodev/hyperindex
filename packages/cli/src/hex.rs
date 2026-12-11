@@ -24,7 +24,7 @@ pub(crate) fn decode_prefixed(s: &str, name: &str) -> Result<Vec<u8>> {
     decode_digits(digits, s, name)
 }
 
-/// Decode hex that may or may not carry the `0x` prefix — SVM discriminators
+/// Decode hex that may or may not carry the `0x` prefix: SVM discriminators
 /// are written both ways in user config.
 pub(crate) fn decode_optionally_prefixed(s: &str, name: &str) -> Result<Vec<u8>> {
     decode_digits(strip_prefix(s).unwrap_or(s), s, name)

@@ -143,7 +143,7 @@ describe("Dynamic contract persistence", () => {
     await withIndexer(
       async (sourceMock, indexer) => {
         // Both registrations happen at fetch time, but registering the block 10
-        // address spawns a partition that hasn't fetched yet — so the first batch
+        // address spawns a partition that hasn't fetched yet, so the first batch
         // can't progress past block 10, and the block 150 registration has to stay
         // pending until a later batch covers it.
         await sourceMock.expectItemsQueries([

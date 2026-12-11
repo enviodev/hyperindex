@@ -3,7 +3,7 @@ open Vitest
 // ClickHouse can be ahead of Postgres: a batch lands there and the process dies
 // before Postgres commits the checkpoint covering it. The next start resumes
 // from the Postgres checkpoint and has to drop everything ClickHouse holds past
-// it — otherwise the orphaned rows stay, and the current-state view serves them
+// it; otherwise the orphaned rows stay, and the current-state view serves them
 // as soon as a later checkpoint catches up to their id.
 //
 // Nothing surfaces a trim that quietly does nothing: the write path keeps

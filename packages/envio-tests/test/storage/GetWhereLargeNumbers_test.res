@@ -1,7 +1,7 @@
 open Vitest
 
-// A BigInt filter compares the integers it names whatever their size — uint256's
-// upper half included, where keccak-derived ids and unlimited approvals live —
+// A BigInt filter compares the integers it names whatever their size (uint256's
+// upper half included, where keccak-derived ids and unlimited approvals live),
 // and a scaled BigDecimal filter compares the value it names, not that value cut
 // to the column's scale. A restart before the filters leaves nothing in memory to
 // answer them from, so storage does.
