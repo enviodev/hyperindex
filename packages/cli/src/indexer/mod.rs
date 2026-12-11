@@ -63,18 +63,34 @@ pub struct MakeOptions {
 pub struct Indexer {
     /// None when JavaScript keeps the entities in memory: the test indexer.
     storage: Option<StorageHandle>,
-    /// None for an indexer made only for its storage, or after a migration.
-    chains: Option<ConfigChains>,
-    effect_caches: Vec<StoredEffectCache>,
-    /// The rows the chains start from, until `start` takes them.
-    starting_rows: Mutex<StartingRows>,
-    running: OnceLock<Arc<Running>>,
+    chains: IndexerChains,
+}
+
+/// What the indexer does with the config's chains.
+enum IndexerChains {
+    /// Nothing: it was made only for its storage, or for a migration.
+    None,
+    /// A split run's supervisor knows where each chain stood. Its workers run
+    /// them.
+    Supervising(ConfigChains),
+    Indexing(Box<IndexingChains>),
 }
 
 /// The config's chains, from where each starts.
 struct ConfigChains {
     config: config::StartupConfig,
     progress: Vec<ChainProgress>,
+}
+
+/// Chains the indexer runs: from their starting rows until `start`, then in
+/// the loops. The loops sit in a `OnceLock` rather than one stage behind a
+/// lock, because every runtime call reads them.
+struct IndexingChains {
+    chains: ConfigChains,
+    effect_caches: Vec<StoredEffectCache>,
+    /// Emptied by the start once every chain is built.
+    starting_rows: Mutex<StartingRows>,
+    running: OnceLock<Arc<Running>>,
 }
 
 /// Each chain's stored rows, by chain id. Empty for a supervisor, which runs
@@ -248,7 +264,10 @@ impl Indexer {
             config_json.as_deref(),
             logger.bind(bound_fields_json),
         )?;
-        Ok(Indexer::new(Some(storage), None))
+        Ok(Indexer {
+            storage: Some(storage),
+            chains: IndexerChains::None,
+        })
     }
 
     /// The test indexer's: its entities stay in JavaScript's memory, and its
@@ -261,23 +280,23 @@ impl Indexer {
     ) -> napi::Result<Indexer> {
         let config = config::StartupConfig::from_public_json(&config_json)
             .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?;
-        let mut indexer = Indexer::new(
-            None,
-            Some(ConfigChains {
-                config,
-                progress: chains,
-            }),
-        );
-        indexer.starting_rows =
-            Mutex::new(StartingRows::new(storage::addresses(addresses)?, vec![])?);
-        Ok(indexer)
+        Ok(Indexer {
+            storage: None,
+            chains: IndexerChains::indexing(
+                ConfigChains {
+                    config,
+                    progress: chains,
+                },
+                vec![],
+                StartingRows::new(storage::addresses(addresses)?, vec![])?,
+            ),
+        })
     }
 
     /// Where each chain starts, or where it stood for a supervisor.
     #[napi]
     pub fn chains(&self) -> Vec<ChainProgress> {
-        self.chains
-            .as_ref()
+        self.config_chains()
             .map(|chains| chains.progress.clone())
             .unwrap_or_default()
     }
@@ -285,7 +304,10 @@ impl Indexer {
     /// The effect caches storage holds, as the indexer resumed them.
     #[napi]
     pub fn stored_effect_caches(&self) -> Vec<StoredEffectCache> {
-        self.effect_caches.clone()
+        match &self.chains {
+            IndexerChains::Indexing(indexing) => indexing.effect_caches.clone(),
+            IndexerChains::None | IndexerChains::Supervising(_) => vec![],
+        }
     }
 
     /// Every address of `contractName` on the chain, spelled the way the chain
@@ -297,9 +319,10 @@ impl Indexer {
         chain_id: i64,
         contract_name: String,
     ) -> napi::Result<Vec<String>> {
-        let config = &self.config_chains()?.config;
+        let indexing = self.indexing()?;
+        let config = &indexing.chains.config;
         let should_checksum = !config.lowercase_addresses;
-        if self.running.get().is_some() {
+        if indexing.running.get().is_some() {
             return Ok(self
                 .address_store(chain_id)?
                 .contract_addresses(contract_name, should_checksum));
@@ -311,7 +334,7 @@ impl Indexer {
         else {
             return Ok(vec![]);
         };
-        let rows = self.starting_rows();
+        let rows = indexing.starting_rows();
         let Some(chain_rows) = rows.by_chain.get(&chain_id) else {
             return Ok(vec![]);
         };
@@ -323,60 +346,83 @@ impl Indexer {
     }
 }
 
-impl Indexer {
-    fn new(storage: Option<StorageHandle>, chains: Option<ConfigChains>) -> Indexer {
-        Indexer {
-            storage,
+impl IndexerChains {
+    /// Chains the indexer runs, not started yet.
+    fn indexing(
+        chains: ConfigChains,
+        effect_caches: Vec<StoredEffectCache>,
+        starting_rows: StartingRows,
+    ) -> IndexerChains {
+        IndexerChains::Indexing(Box::new(IndexingChains {
             chains,
-            effect_caches: vec![],
-            starting_rows: Mutex::default(),
+            effect_caches,
+            starting_rows: Mutex::new(starting_rows),
             running: OnceLock::new(),
-        }
+        }))
     }
+}
 
+impl IndexingChains {
+    fn starting_rows(&self) -> std::sync::MutexGuard<'_, StartingRows> {
+        self.starting_rows
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Indexer {
     /// The indexer a start leaves: what it resumed stays here for `start`.
     fn started(
         config: config::StartupConfig,
         storage: StorageHandle,
         started: Started,
     ) -> napi::Result<Indexer> {
-        let config_chains = |chains: Vec<ResumedChain>| {
-            Some(ConfigChains {
-                config,
-                progress: chains.into_iter().map(ChainProgress::from).collect(),
-            })
+        let config_chains = |chains: Vec<ResumedChain>| ConfigChains {
+            config,
+            progress: chains.into_iter().map(ChainProgress::from).collect(),
         };
-        let mut indexer = Indexer::new(Some(storage), None);
-        match started {
-            Started::Migrated => {}
-            Started::Supervising(chains) => {
-                indexer.chains = config_chains(chains);
-            }
+        let chains = match started {
+            Started::Migrated => IndexerChains::None,
+            Started::Supervising(chains) => IndexerChains::Supervising(config_chains(chains)),
             Started::Indexing(Resumed {
                 chains,
                 addresses,
                 reorg_checkpoints,
                 caches,
-            }) => {
-                indexer.chains = config_chains(chains);
-                indexer.effect_caches = caches.into_iter().map(stored_effect_cache).collect();
-                indexer.starting_rows =
-                    Mutex::new(StartingRows::new(addresses, reorg_checkpoints)?);
-            }
-        }
-        Ok(indexer)
-    }
-
-    fn starting_rows(&self) -> std::sync::MutexGuard<'_, StartingRows> {
-        self.starting_rows
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn config_chains(&self) -> napi::Result<&ConfigChains> {
-        self.chains.as_ref().ok_or_else(|| {
-            napi::Error::from_reason("The indexer was made only for its storage: it runs no chain.")
+            }) => IndexerChains::indexing(
+                config_chains(chains),
+                caches.into_iter().map(stored_effect_cache).collect(),
+                StartingRows::new(addresses, reorg_checkpoints)?,
+            ),
+        };
+        Ok(Indexer {
+            storage: Some(storage),
+            chains,
         })
+    }
+
+    /// The config's chains, whether the indexer runs them or supervises them.
+    fn config_chains(&self) -> napi::Result<&ConfigChains> {
+        match &self.chains {
+            IndexerChains::Supervising(chains) => Ok(chains),
+            IndexerChains::Indexing(indexing) => Ok(&indexing.chains),
+            IndexerChains::None => Err(Self::runs_no_chain()),
+        }
+    }
+
+    /// The chains the indexer runs.
+    fn indexing(&self) -> napi::Result<&IndexingChains> {
+        match &self.chains {
+            IndexerChains::Indexing(indexing) => Ok(indexing),
+            IndexerChains::Supervising(_) => Err(napi::Error::from_reason(
+                "A split run's supervisor runs no chain: each worker runs its own.",
+            )),
+            IndexerChains::None => Err(Self::runs_no_chain()),
+        }
+    }
+
+    fn runs_no_chain() -> napi::Error {
+        napi::Error::from_reason("The indexer was made only for its storage: it runs no chain.")
     }
 
     fn storage(&self) -> napi::Result<&StorageHandle> {
@@ -474,24 +520,27 @@ mod tests {
         )
         .unwrap();
         let key = |byte: u8| vec![byte; 20];
-        let indexer = Indexer::new(
-            None,
-            Some(ConfigChains {
-                config,
-                progress: vec![],
-            }),
-        );
         // Pool is contract 0 and Token contract 1: ids follow the names' order.
-        *indexer.starting_rows() = StartingRows::new(
-            Addresses {
-                chain_ids: vec![1, 1, 10, 1],
-                addresses: vec![key(1), key(2), key(3), key(4)],
-                contract_ids: vec![1, 0, 1, 1],
-                registration_blocks: vec![-1, 5, 6, 7],
-            },
-            vec![],
-        )
-        .unwrap();
+        let indexer = Indexer {
+            storage: None,
+            chains: IndexerChains::indexing(
+                ConfigChains {
+                    config,
+                    progress: vec![],
+                },
+                vec![],
+                StartingRows::new(
+                    Addresses {
+                        chain_ids: vec![1, 1, 10, 1],
+                        addresses: vec![key(1), key(2), key(3), key(4)],
+                        contract_ids: vec![1, 0, 1, 1],
+                        registration_blocks: vec![-1, 5, 6, 7],
+                    },
+                    vec![],
+                )
+                .unwrap(),
+            ),
+        };
         assert_eq!(
             indexer.contract_addresses(1, "Token".to_string()).unwrap(),
             vec![

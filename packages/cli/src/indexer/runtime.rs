@@ -9,7 +9,7 @@ use napi::Env;
 use napi_derive::napi;
 
 use super::config::{Chain as ConfigChain, StartupConfig};
-use super::{ChainStartingRows, ConfigChains, Indexer, StartingRows};
+use super::{ChainStartingRows, ConfigChains, Indexer, IndexerChains, StartingRows};
 use crate::address_store::{AddressStore, AddressStoreContract};
 use crate::chain_buffer::page::ObservedBlock;
 use crate::chain_buffer::{ChainBuffer, ChainHandlers};
@@ -238,13 +238,14 @@ impl Indexer {
         clock: &ClockHandle,
         dispatch: Function<HostRequest, ()>,
     ) -> napi::Result<()> {
-        if self.running.get().is_some() {
+        let indexing = self.indexing()?;
+        if indexing.running.get().is_some() {
             return Err(napi::Error::from_reason("The indexer has already started."));
         }
         let ConfigChains {
             config: startup,
             progress,
-        } = self.config_chains()?;
+        } = &indexing.chains;
         let source_timing = timing(config.source_timing.take());
         let clock = clock.clock();
         let js_thread = JsThread::of(&env)?;
@@ -263,7 +264,7 @@ impl Indexer {
             )
         });
         let mut host_sources_by_chain = sources_by_chain(&host_sources, host_source_chain_ids);
-        let mut rows = self.starting_rows();
+        let mut rows = indexing.starting_rows();
         let mut built = Vec::with_capacity(chains.len());
         for chain in chains {
             let chain_progress = progress
@@ -312,7 +313,7 @@ impl Indexer {
             js_thread,
             host,
         });
-        if self.running.set(running.clone()).is_err() {
+        if indexing.running.set(running.clone()).is_err() {
             return Err(napi::Error::from_reason("The indexer has already started."));
         }
         running.start();
@@ -345,7 +346,7 @@ impl Indexer {
     /// nothing before the start.
     #[napi]
     pub fn stop(&self) {
-        if let Some(running) = self.running.get() {
+        if let Some(running) = self.running_if_started() {
             running.stop();
         }
     }
@@ -361,9 +362,9 @@ impl Indexer {
     /// block when it was stored.
     #[napi]
     pub fn is_realtime(&self) -> bool {
-        match self.running.get() {
+        match self.running_if_started() {
             Some(running) => running.fetcher.is_realtime(),
-            None => self.chains.as_ref().is_some_and(|chains| {
+            None => self.config_chains().is_ok_and(|chains| {
                 !chains.progress.is_empty()
                     && chains.progress.iter().all(|chain| chain.ready_at.is_some())
             }),
@@ -593,15 +594,23 @@ impl Indexer {
 
 impl Indexer {
     fn running(&self) -> napi::Result<&Arc<Running>> {
-        self.running
+        self.indexing()?
+            .running
             .get()
             .ok_or_else(|| napi::Error::from_reason("The indexer has not started yet."))
     }
 
+    /// None before the indexer starts, and for one that runs no chain.
+    fn running_if_started(&self) -> Option<&Arc<Running>> {
+        match &self.chains {
+            IndexerChains::Indexing(indexing) => indexing.running.get(),
+            IndexerChains::None | IndexerChains::Supervising(_) => None,
+        }
+    }
+
     /// None before the indexer starts.
     fn running_chains(&self) -> &[Chain] {
-        self.running
-            .get()
+        self.running_if_started()
             .map_or(&[], |running| running.chains.as_slice())
     }
 }
