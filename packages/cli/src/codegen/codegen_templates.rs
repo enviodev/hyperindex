@@ -29,7 +29,7 @@ impl GraphQlEnumTypeTemplate {
         let params: Vec<CapitalizedOptions> = gql_enum
             .values
             .iter()
-            .map(|value| Ok(value.to_capitalized_options().clone()))
+            .map(|value| Ok(value.to_capitalized_options()))
             .collect::<Result<_>>()
             .context(format!(
                 "Failed templating gql enum fields of enum: {}",
@@ -507,9 +507,10 @@ readonly srcAddress: Address;
             };
 
             let evm_contracts_entries: Vec<String> = if cfg.get_ecosystem() == Ecosystem::Evm {
-                cfg.contracts
-                    .iter()
-                    .map(|(name, contract)| {
+                cfg.get_contracts()
+                    .into_iter()
+                    .map(|contract| {
+                        let name = &contract.name;
                         let event_entries: Vec<String> = contract
                             .events
                             .iter()
@@ -542,9 +543,10 @@ readonly srcAddress: Address;
 
             // EVM event filters table (inlined).
             let evm_event_filters_entries: Vec<String> = if cfg.get_ecosystem() == Ecosystem::Evm {
-                cfg.contracts
-                    .iter()
-                    .map(|(name, contract)| {
+                cfg.get_contracts()
+                    .into_iter()
+                    .map(|contract| {
+                        let name = &contract.name;
                         let event_entries: Vec<String> = contract
                             .events
                             .iter()
@@ -599,9 +601,10 @@ readonly srcAddress: Address;
 
             // Fuel contracts table (inlined).
             let fuel_contracts_entries: Vec<String> = if cfg.get_ecosystem() == Ecosystem::Fuel {
-                cfg.contracts
-                    .iter()
-                    .map(|(name, contract)| {
+                cfg.get_contracts()
+                    .into_iter()
+                    .map(|contract| {
+                        let name = &contract.name;
                         let event_entries: Vec<String> = contract
                             .events
                             .iter()
@@ -630,14 +633,14 @@ readonly srcAddress: Address;
             // FuelTypes namespace at file scope (referenced by Fuel event
             // payloads). No prefix — doesn't collide with envio.
             let fuel_types_entries: Vec<String> = if cfg.get_ecosystem() == Ecosystem::Fuel {
-                cfg.contracts
-                    .iter()
-                    .filter_map(|(name, contract)| {
+                cfg.get_contracts()
+                    .into_iter()
+                    .filter_map(|contract| {
+                        let name = &contract.name;
                         if let system_config::Abi::Fuel(fuel_abi) = &contract.abi {
                             let ns = format!("FuelTypes.{}", name);
                             let type_entries: Vec<String> = fuel_abi
                                 .to_type_decl_multi()
-                                .ok()?
                                 .type_declarations()
                                 .iter()
                                 .map(|decl| decl.to_ts_type_decl(&ns))
@@ -695,7 +698,7 @@ readonly srcAddress: Address;
             // overload in index.d.ts.
             svm_programs_body = if cfg.get_ecosystem() == Ecosystem::Svm {
                 let mut program_entries: Vec<String> = Vec::new();
-                for contract in cfg.contracts.values() {
+                for contract in cfg.get_contracts() {
                     use crate::config_parsing::system_config::{Abi, EventKind};
                     let svm_abi = match &contract.abi {
                         Abi::Svm(abi) => abi,
@@ -1428,6 +1431,15 @@ mod test {
     fn envio_types_dts_generated_for_fuel() {
         let project_template = get_project_template_helper("fuel-config.yaml");
         insta::assert_snapshot!(project_template.envio_types_dts);
+    }
+
+    #[test]
+    fn envio_types_dts_lists_contracts_in_the_same_order_every_run() {
+        // Contracts are kept in a HashMap, and every parse seeds it anew.
+        let runs: Vec<String> = (0..20)
+            .map(|_| get_project_template_helper("config2.yaml").envio_types_dts)
+            .collect();
+        assert_eq!(runs, vec![runs[0].clone(); 20]);
     }
 
     #[test]

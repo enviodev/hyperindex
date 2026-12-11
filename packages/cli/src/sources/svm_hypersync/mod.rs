@@ -63,6 +63,10 @@ impl SvmHyperSyncClient {
         for batch in response.table("transactions") {
             let batch_counts =
                 transaction_counts::count_by_slot(batch).context("count transactions")?;
+            #[expect(
+                clippy::iter_over_hash_type,
+                reason = "sums counts, which any order sums alike"
+            )]
             for (slot, batch_count) in batch_counts {
                 let count = counts.entry(slot).or_default();
                 count.total += batch_count.total;
@@ -492,6 +496,10 @@ fn build_page(
     }
     // Account activity of a transaction the query read no other field of
     // still needs a row to ride on.
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "the builder sorts its rows by key when it finishes"
+    )]
     for ((slot, index), touched) in activities {
         if kept.contains(&(slot, index)) {
             continue;

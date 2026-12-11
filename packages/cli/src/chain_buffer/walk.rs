@@ -620,7 +620,10 @@ fn join(shared: &Shared, snapshots: &Snapshots, items: &[Item]) -> Result<Joined
 impl Shared {
     /// The transaction key and block number an item reads, each with the
     /// fields it selects.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "two keyed reads, each named in the doc above; a type alias would hide which"
+    )]
     fn reads(&self, item: &Item) -> (Option<((u64, u32), u64)>, Option<(u64, u64)>) {
         match item {
             Item::EvmLog {

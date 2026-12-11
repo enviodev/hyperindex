@@ -106,11 +106,11 @@ pub(crate) mod evm {
 
                     let chain = chains_map
                         .entry(selected_chain.network.get_network_id())
-                        .or_insert({
+                        .or_insert_with(|| {
                             let rpc = match &selected_chain.network {
                                 NetworkKind::Supported(_) => None,
                                 NetworkKind::Unsupported { rpc_url, .. } => {
-                                    Some(RpcSelection::Url(rpc_url.to_string()))
+                                    Some(RpcSelection::Url(rpc_url.clone()))
                                 }
                             };
 
@@ -405,7 +405,7 @@ pub(crate) enum PackageManager {
 
 impl PackageManager {
     /// Shell command used for `install` and `run <script>` invocations.
-    pub(crate) fn cmd(&self) -> &'static str {
+    pub(crate) fn cmd(self) -> &'static str {
         match self {
             PackageManager::Pnpm => "pnpm",
             PackageManager::Npm => "npm",
@@ -416,19 +416,19 @@ impl PackageManager {
 
     /// What a user types to run a package.json script. npm and bun only run
     /// custom scripts through `run`.
-    pub(crate) fn run_script_command(&self, script: &str) -> String {
+    pub(crate) fn run_script_command(self, script: &str) -> String {
         match self {
             PackageManager::Pnpm | PackageManager::Yarn => format!("{} {script}", self.cmd()),
             PackageManager::Npm | PackageManager::Bun => format!("{} run {script}", self.cmd()),
         }
     }
 
-    pub(crate) fn install_command(&self) -> String {
+    pub(crate) fn install_command(self) -> String {
         format!("{} install", self.cmd())
     }
 
     /// Runs a binary installed in the project's node_modules.
-    pub(crate) fn exec_command(&self, binary: &str) -> String {
+    pub(crate) fn exec_command(self, binary: &str) -> String {
         match self {
             PackageManager::Pnpm | PackageManager::Yarn => format!("{} {binary}", self.cmd()),
             PackageManager::Npm => format!("npx {binary}"),
@@ -453,7 +453,7 @@ impl PackageManager {
     /// The templates' docs spell commands with pnpm. This rewrites the ones
     /// they use, scripts, `install` and `tsc`, and leaves any other `pnpm`
     /// command as written.
-    pub(crate) fn rewrite_commands(&self, text: &str) -> String {
+    pub(crate) fn rewrite_commands(self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
         while let Some(at) = rest.find("pnpm ") {

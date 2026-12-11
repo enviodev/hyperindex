@@ -122,6 +122,10 @@ impl JsonRpcClient {
             http_client_builder().timeout(std::time::Duration::from_millis(request_timeout_millis));
         if let Some(headers) = headers {
             let mut header_map = HeaderMap::with_capacity(headers.len());
+            #[expect(
+                clippy::iter_over_hash_type,
+                reason = "into a HeaderMap, which keeps no order of its own"
+            )]
             for (name, value) in headers {
                 let header_name = HeaderName::try_from(name.as_str())
                     .with_context(|| format!("invalid RPC header name {name:?}"))?;

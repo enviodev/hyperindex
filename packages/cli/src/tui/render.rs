@@ -81,7 +81,11 @@ impl Palette {
             _ => color,
         }
     }
-    // The terminal's own foreground, so the text follows its theme.
+    #[expect(
+        clippy::unused_self,
+        reason = "the terminal's own foreground, so the text follows its theme; called like the \
+                  palette's other styles"
+    )]
     fn text(self) -> Style {
         Style::new()
     }
@@ -117,7 +121,7 @@ impl Palette {
 }
 
 /// The xterm 256-colour cube.
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "a grey step rounds into 0..=24 and a cube level into 0..=5"
@@ -135,7 +139,7 @@ fn ansi256(r: u8, g: u8, b: u8) -> u8 {
 }
 
 /// The closest of the 16 standard colours to a 256-colour code.
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "each channel lies in [0, 1], so it rounds to 0 or 1"
@@ -341,7 +345,7 @@ fn events(chain: &Chain, palette: Palette) -> Spans {
 }
 
 fn bar(chain: &Chain, width: usize, palette: Palette) -> Spans {
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "`fraction` lies in [0, 1], so the cells lie in 0..=width"

@@ -1,4 +1,4 @@
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "real time outside the source layer: wall-clock log timestamps"
 )]
@@ -91,6 +91,10 @@ impl<'a> Cursor<'a> {
     }
 
     /// A text that may be `ABSENT`.
+    #[expect(
+        clippy::option_option,
+        reason = "the outer None is a truncated batch, the inner one an absent text"
+    )]
     fn optional_text(&mut self) -> Option<Option<std::borrow::Cow<'a, str>>> {
         let len = u32::from_le_bytes(self.0.get(..4)?.try_into().ok()?);
         if len == ABSENT {
@@ -111,7 +115,7 @@ impl Batch {
             // the batch rather than being reported.
             let Some((level, millis, msg)) = (|| {
                 let level = Level::from_value(u32::from(*cursor.take(1)?.first()?))?;
-                #[allow(
+                #[expect(
                     clippy::cast_possible_truncation,
                     reason = "`Date.now()` and `push` write whole milliseconds since 1970"
                 )]
@@ -785,13 +789,10 @@ mod tests {
         };
         thread::sleep(Duration::from_millis(200));
         let (flushed, gave_up) = mpsc::channel();
-        let flushing = {
-            let logger = logger.clone();
-            thread::spawn(move || {
-                logger.flush_within(Duration::from_millis(100));
-                let _ = flushed.send(());
-            })
-        };
+        let flushing = thread::spawn(move || {
+            logger.flush_within(Duration::from_millis(100));
+            let _ = flushed.send(());
+        });
         let returned = gave_up.recv_timeout(Duration::from_secs(3)).is_ok();
         drop(reader);
         filling.join().unwrap();

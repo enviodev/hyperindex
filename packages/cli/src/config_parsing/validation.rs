@@ -124,7 +124,7 @@ pub(crate) fn validate_names_are_identifiers(
     let mut invalid_names = Vec::new();
     for name in names_from_config {
         if !is_valid_identifier(name) {
-            invalid_names.push(name.to_string());
+            invalid_names.push(name.clone());
         }
     }
     if !invalid_names.is_empty() {
@@ -219,10 +219,6 @@ pub(crate) fn validate_deserialized_fuel_config_yaml(
 }
 
 impl human_config::evm::Chain {
-    pub(crate) fn validate_finite_endblock_networks(&self) -> anyhow::Result<()> {
-        Ok(())
-    }
-
     pub(crate) fn validate_endblock_lte_startblock(&self) -> anyhow::Result<()> {
         // A `latest` start block isn't known until runtime, so it can't be
         // checked here - the indexer re-validates once it resolves "latest"
@@ -262,7 +258,6 @@ pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> any
         // validate endblock is a greater than the startblock
         chain.validate_endblock_lte_startblock()?;
         chain.validate_no_contract_start_block_with_latest()?;
-        chain.validate_finite_endblock_networks()?;
 
         // Addresses are compared case-insensitively: checksum and lowercase
         // spellings of the same address are one address at runtime. The same

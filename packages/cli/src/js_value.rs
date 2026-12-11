@@ -71,7 +71,7 @@ impl JsTape {
     pub fn bigint(&mut self, negative: bool, words: &[u64]) {
         let len = words.iter().rposition(|w| *w != 0).map_or(0, |i| i + 1);
         assert!(len <= MAX_BIGINT_WORDS, "bigint wider than 256 bits");
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             reason = "asserted at most MAX_BIGINT_WORDS above"
         )]
