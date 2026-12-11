@@ -9,13 +9,6 @@ type registration = {
   registrationBlock: int,
 }
 
-type rejectedRow = {
-  address: Address.t,
-  contractName: string,
-  effectiveStartBlock: int,
-  existingEffectiveStartBlock: int,
-}
-
 type makeSetOptions = {
   minId?: int,
   fromStartBlock?: int,
@@ -35,20 +28,6 @@ let make = (~ecosystem: Ecosystem.name, ~contracts: array<contract>): t => {
   | Svm => ctor->newSvm(contracts)
   | Fuel => ctor->newFuel(contracts)
   }
-}
-
-@send
-external seedRowsRaw: (
-  t,
-  NodeJs.Buffer.t,
-  array<int>,
-  array<int>,
-  array<int>,
-) => array<rejectedRow> = "seedRows"
-
-let seedRows = (store: t, rows: AddressRows.seedRows) => {
-  let (bytes, lengths) = AddressRows.packBuffers(rows.addresses)
-  store->seedRowsRaw(bytes, lengths, rows.contractIds, rows.registrationBlocks)
 }
 
 @send external makeSetRaw: (t, string, makeSetOptions) => AddressSet.t = "makeSet"

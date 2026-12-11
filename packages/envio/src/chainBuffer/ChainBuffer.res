@@ -60,13 +60,6 @@ type handlers = {
   transactionRegistrations: array<onTransactionRegistrationInput>,
 }
 
-type config = {
-  ...handlers,
-  shouldChecksum: bool,
-  // Where a block handler without its own start counts its interval from.
-  chainStartBlock: int,
-}
-
 let handlersOf = (
   ~ecosystem: Ecosystem.name,
   ~onEventRegistrations: array<Internal.onEventRegistration>,
@@ -101,8 +94,6 @@ let handlersOf = (
   ),
   transactionRegistrations: onTransactionRegistrations->toTransactionRegistrationInputs,
 }
-
-@send external make: (Core.chainBufferCtor, config, AddressStore.t) => t = "make"
 
 // The columns of one arena, as `Reading` builds its views from them.
 type arenaShape = {
@@ -156,36 +147,4 @@ let readHandle = (handle, f: array<ArrayBuffer.t> => 'a): 'a => {
   }
   ctor->releaseRowsRaw(handle, buffers)
   result
-}
-
-// A chain's buffer, from the registrations it matches and decodes against
-// and the address store it reads.
-let makeForChain = (
-  ~ecosystem: Ecosystem.name,
-  ~onEventRegistrations: array<Internal.onEventRegistration>,
-  ~onBlockRegistrations: array<Internal.onBlockRegistration>,
-  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>=[],
-  ~chainStartBlock,
-  ~shouldChecksum,
-  ~addressStore,
-) => {
-  let handlers = handlersOf(
-    ~ecosystem,
-    ~onEventRegistrations,
-    ~onBlockRegistrations,
-    ~onTransactionRegistrations,
-  )
-  Core.getAddon().chainBuffer->make(
-    {
-      registrations: handlers.registrations,
-      contractRegisterIndexes: handlers.contractRegisterIndexes,
-      blockHandlers: handlers.blockHandlers,
-      transactionMasks: handlers.transactionMasks,
-      eventBlockMasks: handlers.eventBlockMasks,
-      transactionRegistrations: handlers.transactionRegistrations,
-      shouldChecksum,
-      chainStartBlock,
-    },
-    addressStore,
-  )
 }

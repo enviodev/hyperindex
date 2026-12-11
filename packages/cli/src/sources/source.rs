@@ -1,4 +1,4 @@
-//! The one napi class every production source is. It owns a client, times
+//! The one type every production source is. It owns a client, times
 //! its requests, and says what each client error means for the caller as a
 //! `SourceFailure`; nothing a caller is expected to handle crosses as an
 //! exception.
@@ -27,7 +27,7 @@ use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
 use crate::chain_buffer::{ChainBuffer, Ecosystem};
 use crate::clock::Clock;
-use crate::logger::{BoundLogger, Level, Logger};
+use crate::logger::{BoundLogger, Level};
 
 /// How often a HyperSync source is asked for the height while nothing is
 /// pushing one: short enough that a chain at the head isn't held up behind
@@ -147,18 +147,6 @@ impl ItemsQuery {
     }
 }
 
-#[napi(discriminant = "kind")]
-pub enum HeightAnswer {
-    Height {
-        height: u32,
-        request_stats: Vec<RequestStat>,
-    },
-    Failed {
-        failure: SourceFailure,
-        request_stats: Vec<RequestStat>,
-    },
-}
-
 // An answer lives for one call and is handed straight to the fetch loop, so the
 // page is kept by value rather than boxed.
 #[allow(clippy::large_enum_variant)]
@@ -194,9 +182,8 @@ enum SourceClient {
     SvmHyperSync(SvmHyperSyncClient),
 }
 
-#[napi]
 #[derive(Clone)]
-pub struct Source {
+pub(crate) struct Source {
     /// Shared with the source's height feed, which asks it for the height
     /// from tasks of its own.
     client: Arc<SourceClient>,
@@ -229,46 +216,6 @@ fn url_host(url: &str) -> Option<&str> {
 
 fn timed(method: &str, started: Instant) -> RequestStat {
     RequestStat::new(method, started.elapsed().as_secs_f64())
-}
-
-#[napi]
-impl Source {
-    /// Every source a chain's config names, HyperSync first.
-    #[napi]
-    pub fn make_chain_sources(
-        config: ChainSourcesConfig,
-        buffer: &ChainBuffer,
-        logger: &Logger,
-        bound_fields_json: Vec<String>,
-    ) -> napi::Result<Vec<Source>> {
-        make_chain_sources(config, buffer, &logger.bind(bound_fields_json))
-            .map_err(|error| napi::Error::from_reason(format!("{error:#}")))
-    }
-
-    #[napi(getter)]
-    pub fn name(&self) -> String {
-        self.name.clone()
-    }
-
-    #[napi(getter)]
-    pub fn source_for(&self) -> SourceFor {
-        self.source_for
-    }
-
-    #[napi(getter)]
-    pub fn polling_interval(&self) -> u32 {
-        self.polling_interval
-    }
-
-    #[napi(getter)]
-    pub fn powered_by_hyper_sync(&self) -> bool {
-        !matches!(*self.client, SourceClient::EvmRpc(_))
-    }
-
-    #[napi]
-    pub async fn get_height(&self) -> HeightAnswer {
-        self.read_height().await.into()
-    }
 }
 
 /// A page of items for `query`. An error is one no caller can handle: a bug,
@@ -476,7 +423,7 @@ impl DataSource for Source {
     }
 
     fn powered_by_hyper_sync(&self) -> bool {
-        Source::powered_by_hyper_sync(self)
+        !matches!(*self.client, SourceClient::EvmRpc(_))
     }
 
     /// HyperFuel can't read block hashes, and Fuel never rolls back.
@@ -527,21 +474,6 @@ fn on_runtime<T: Send + 'static>(
             .await
             .unwrap_or_else(|error| Err(format!("The source request panicked: {error}")))
     })
-}
-
-impl From<HeightOutcome> for HeightAnswer {
-    fn from(outcome: HeightOutcome) -> Self {
-        match outcome.result {
-            Ok(height) => HeightAnswer::Height {
-                height: block_u32(height),
-                request_stats: outcome.request_stats,
-            },
-            Err(failure) => HeightAnswer::Failed {
-                failure,
-                request_stats: outcome.request_stats,
-            },
-        }
-    }
 }
 
 impl Source {
@@ -777,6 +709,7 @@ pub(crate) fn make_chain_sources(
 mod tests {
     use super::*;
     use crate::chain_buffer::{ChainBufferConfig, RegistrationsInput};
+    use crate::logger::Logger;
 
     /// Each source a chain's config makes, by name, and whether it has a
     /// height stream to open.

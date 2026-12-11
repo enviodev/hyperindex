@@ -18,12 +18,6 @@ type registered
 // For the test indexer's in-memory storage, which keeps rows in JavaScript.
 @send external registeredRows: registered => array<row> = "rows"
 
-type seedRows = {
-  addresses: array<NodeJs.Buffer.t>,
-  contractIds: array<int>,
-  registrationBlocks: array<int>,
-}
-
 // Config addresses are registered by no event. Rollback never reaches them.
 let configRegistrationBlock = -1
 
@@ -33,23 +27,9 @@ let keyOf = (row: row): key => {
   contractId: row.contractId,
 }
 
-let packBuffers = (addresses: array<NodeJs.Buffer.t>) => (
-  NodeJs.Buffer.concat(addresses),
-  addresses->Array.map(address => address->NodeJs.Buffer.length),
-)
-
-let packKeys = (rows: array<row>) => packBuffers(rows->Array.map(row => row.address))
-
-let seedRowsOf = (rows: array<row>): seedRows => {
-  let addresses = []
-  let contractIds = []
-  let registrationBlocks = []
-  rows->Array.forEach(row => {
-    addresses->Array.push(row.address)->ignore
-    contractIds->Array.push(row.contractId)->ignore
-    registrationBlocks->Array.push(row.registrationBlock)->ignore
-  })
-  {addresses, contractIds, registrationBlocks}
+let packKeys = (rows: array<row>) => {
+  let addresses = rows->Array.map(row => row.address)
+  (NodeJs.Buffer.concat(addresses), addresses->Array.map(address => address->NodeJs.Buffer.length))
 }
 
 module Table = {

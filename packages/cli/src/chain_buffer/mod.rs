@@ -334,7 +334,6 @@ pub enum RegistrationsInput {
     },
 }
 
-#[napi(object)]
 pub struct ChainBufferConfig {
     pub registrations: RegistrationsInput,
     pub should_checksum: bool,
@@ -650,7 +649,6 @@ impl ChainBuffer {
 
 #[napi]
 impl ChainBuffer {
-    #[napi(factory)]
     pub fn make(config: ChainBufferConfig, address_store: &AddressStore) -> napi::Result<Self> {
         let contract_registers =
             matching::ContractRegisters::from_indexes(&config.contract_register_indexes)

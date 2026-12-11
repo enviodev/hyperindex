@@ -442,8 +442,7 @@ pub(crate) struct DrainedAddress {
     pub registration_block: i64,
 }
 
-#[napi(object)]
-pub struct RejectedRow {
+pub(crate) struct RejectedRow {
     pub address: String,
     pub contract_name: String,
     pub effective_start_block: i64,
@@ -507,23 +506,6 @@ impl AddressStore {
         registrations: Vec<AddressRegistration>,
     ) -> napi::Result<Vec<RegistrationVerdict>> {
         self.register_all(registrations, true)
-    }
-
-    /// Registers rows the database already holds, columnar: one packed buffer of
-    /// address keys with their `lengths`, plus the parallel contract ids and
-    /// registration blocks. The only way in for a stored address — config ones
-    /// and the dynamic ones a resume restores — and nothing it adds is marked
-    /// pending, so nothing is ever written back. Only the (defensive)
-    /// rejections come back rendered.
-    #[napi]
-    pub fn seed_rows(
-        &self,
-        addresses: Buffer,
-        lengths: Vec<u32>,
-        contract_ids: Vec<u32>,
-        registration_blocks: Vec<i64>,
-    ) -> napi::Result<Vec<RejectedRow>> {
-        self.seed_columns(&addresses, &lengths, &contract_ids, &registration_blocks)
     }
 
     /// Drains the registrations awaiting persistence whose registration block is
@@ -762,7 +744,12 @@ impl AddressStore {
         self.inner.read().unwrap()
     }
 
-    /// `seed_rows` over borrowed columns, for a caller already in Rust.
+    /// Registers rows the database already holds, columnar: one packed buffer of
+    /// address keys with their `lengths`, plus the parallel contract ids and
+    /// registration blocks. The only way in for a stored address — config ones
+    /// and the dynamic ones a resume restores — and nothing it adds is marked
+    /// pending, so nothing is ever written back. Only the (defensive)
+    /// rejections come back rendered.
     pub(crate) fn seed_columns(
         &self,
         addresses: &[u8],

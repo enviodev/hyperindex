@@ -4,7 +4,6 @@
 
 // NAPI encodes Rust `Option<T>` as `null | T` (never `undefined`), so the
 // tighter `Null.t` captures the exact boundary shape.
-type sourceCtor
 type jsSourceCtor
 type chainSourceCtor
 type indexerCtor
@@ -47,8 +46,6 @@ type addon = {
   tsCheckHandlerFormat: string => unit,
   tsResolveCandidates: (string, Null.t<string>) => array<string>,
   tsNotFoundCandidates: (string, Null.t<string>, string) => array<string>,
-  @as("Source")
-  source: sourceCtor,
   @as("JsSource")
   jsSource: jsSourceCtor,
   @as("ChainSource")
