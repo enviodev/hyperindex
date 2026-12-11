@@ -489,7 +489,6 @@ let isPerChain = (config: t) =>
 let buildContractEvents = (
   contract: hostContract,
   ~ecosystemName: Ecosystem.name,
-  ~chainId: ChainId.t,
   ~addresses: array<string>,
 ) =>
   contract.events->Array.map((event): Internal.eventConfig => {
@@ -549,11 +548,7 @@ let fromNative = (native: Core.projectConfig, ~env=IndexerEnv.read()) => {
         name: contract.name,
         abi: contract.abi,
         addresses: chainContract.addresses->Array.map(Address.unsafeFromString),
-        events: contract->buildContractEvents(
-          ~ecosystemName,
-          ~chainId,
-          ~addresses=chainContract.addresses,
-        ),
+        events: contract->buildContractEvents(~ecosystemName, ~addresses=chainContract.addresses),
         startBlock: chainContract.startBlock,
       }
     })

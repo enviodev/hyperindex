@@ -642,35 +642,11 @@ let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
   close: async () => (),
 }
 
-// Copy the per-chain registration arrays so a process() run's simulate-source
-// additions (SimulateItems.patchConfig pushes onEventRegistrations) never
-// mutate the shared base registration — lets independent createTestIndexer runs
-// proceed in parallel without clobbering each other's registrations.
-let cloneRegistrations = (
-  base: HandlerRegister.registrationsByChainId,
-): HandlerRegister.registrationsByChainId => {
-  let clone = Dict.make()
-  base
-  ->Dict.toArray
-  ->Array.forEach(((chainIdStr, chainRegistrations: HandlerRegister.chainRegistrations)) =>
-    clone->Dict.set(
-      chainIdStr,
-      {
-        HandlerRegister.onEventRegistrations: chainRegistrations.onEventRegistrations->Array.copy,
-        onBlockRegistrations: chainRegistrations.onBlockRegistrations->Array.copy,
-        onTransactionRegistrations: chainRegistrations.onTransactionRegistrations->Array.copy,
-        onRollbackHandlers: chainRegistrations.onRollbackHandlers->Array.copy,
-      },
-    )
-  )
-  clone
-}
-
 // User handlers register into the process-global HandlerRegister as an import
 // side effect. Capture the resolved registrations once per process (imports are
 // module-cached anyway) and reuse them across every createTestIndexer run, so
 // the global registration cycle runs a single time and never races.
-let registrationsRef: ref<option<promise<HandlerRegister.registrationsByChainId>>> = ref(None)
+let registrationsRef: ref<option<promise<HandlerRegister.registrations>>> = ref(None)
 let getRegistrations = (~config, ~logger) =>
   switch registrationsRef.contents {
   | Some(promise) => promise
@@ -913,12 +889,13 @@ let createTestIndexer = (): t<'processConfig> => {
             {"chains": resolvedChainsDict}->(Utils.magic: {"chains": dict<unknown>} => JSON.t)
 
           // Each run gets its own copy of the shared base registration so the
-          // simulate-source registration it appends stays isolated.
-          let registrationsByChainId = cloneRegistrations(await getRegistrations(~config, ~logger))
+          // simulate-source registrations it adds stay isolated, and runs can
+          // proceed in parallel.
+          let registrations = (await getRegistrations(~config, ~logger))->HandlerRegister.copy
           let patchedConfig: Config.t = SimulateItems.patchConfig(
             ~config,
             ~processConfig=processConfigJson,
-            ~registrationsByChainId,
+            ~registrations,
           )
           let runConfig = {...patchedConfig, shouldRollbackOnReorg: false}
           let runConfig = exitAfterFirstEventBlock ? {...runConfig, batchSize: 1} : runConfig
@@ -958,7 +935,7 @@ let createTestIndexer = (): t<'processConfig> => {
                   ~processChainConfig,
                   ~addresses=state.addresses->AddressRows.Table.rows,
                 ),
-                ~registrationsByChainId,
+                ~registrations,
                 ~exitAfterFirstEventBlock,
                 ~effectRetries=false,
                 ~effectCallRecorder=state->recordEffectCall,

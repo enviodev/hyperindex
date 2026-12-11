@@ -4,7 +4,10 @@ type chainRegistrations = {
   onTransactionRegistrations: array<Internal.onTransactionRegistration>,
   onRollbackHandlers: array<Internal.onRollbackHandler>,
 }
-type registrationsByChainId = dict<chainRegistrations>
+type registrations = {
+  compiled: Core.compiledRegistrations,
+  byChainId: dict<chainRegistrations>,
+}
 
 let startRegistration: (~config: Config.t, ~logger: Logger.t) => unit
 
@@ -12,7 +15,9 @@ type registration
 let makeRegistration: (~config: Config.t, ~logger: Logger.t) => registration
 let useRegistration: (registration, unit => promise<'a>) => promise<'a>
 let resetOnEventRegistrations: unit => unit
-let finishRegistration: (~config: Config.t) => registrationsByChainId
+let finishRegistration: (~config: Config.t) => registrations
+let copy: registrations => registrations
+let chainOf: (registrations, ~chainId: ChainId.t) => chainRegistrations
 let throwIfFinishedRegistration: (~methodName: string) => unit
 
 let setHandler: (
@@ -27,13 +32,6 @@ let setContractRegister: (
   Internal.genericContractRegister<Internal.genericContractRegisterArgs<'event, 'context>>,
   ~eventOptions: option<Internal.eventOptions<'where>>,
 ) => unit
-let isWildcard: (~contractName: string, ~eventName: string) => bool
-let isDroppedByWhere: (~config: Config.t, Internal.onEventRegistration) => bool
-let getSimulateOnEventRegistrations: (
-  ~config: Config.t,
-  ~chainId: ChainId.t,
-  ~eventConfig: Internal.eventConfig,
-) => array<Internal.onEventRegistration>
 
 type blockRange = {
   _gte: option<int>,

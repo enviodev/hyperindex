@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use anyhow::{anyhow, Context, Result};
 use hyperfuel_format::{Hash, Hex};
 use hyperfuel_net_types as net_types;
-use napi_derive::napi;
 
 use crate::address_store::{AddressSet, StoreInner};
 use crate::ecosystems::fuel::log_decoder::{parse_abi, LogDecoder};
@@ -24,7 +23,6 @@ const TX_STATUS_SUCCESS: u8 = 1;
 /// Receipt kind of a registration, mirroring `Internal.fuelEventKind`.
 /// `Transfer` covers both `Transfer` (to a contract) and `TransferOut`
 /// (to a wallet address) receipts.
-#[napi(string_enum)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FuelEventKind {
     LogData,
@@ -62,7 +60,6 @@ impl RegistrationKind {
 /// The full per-(event, chain) registration crossing the boundary once at
 /// client construction: matching identity plus the receipt-selection state
 /// queries are built from.
-#[napi(object)]
 pub struct FuelOnEventRegistrationInput {
     /// Chain-scoped sequential registration index; returned on every matched
     /// item so JS resolves the registration by array index.

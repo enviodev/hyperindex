@@ -7,6 +7,7 @@
 pub(crate) mod config;
 mod config_diff;
 mod latest_start_block;
+pub(crate) mod registration;
 mod resume_plan;
 // The addon registers these; a test build has no registration and would see
 // every export as dead.

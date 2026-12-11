@@ -57,7 +57,7 @@ indexer.onEvent(
 
 let getEvmRegistration = (~contractName, ~eventName) => {
   let {HandlerRegister.onEventRegistrations: onEventRegistrations} =
-    parsed.registrations()->Dict.getUnsafe("1")
+    parsed.registrations().byChainId->Dict.getUnsafe("1")
   onEventRegistrations
   ->Array.find(registration =>
     registration.eventConfig.contractName === contractName &&

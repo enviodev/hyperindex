@@ -60,7 +60,7 @@ indexer.onInstruction(
 
 let chainId = "7565164"
 let registrations = () => {
-  let byChain = parsed.registrations()
+  let byChain = parsed.registrations().byChainId
   byChain
   ->Utils.Dict.dangerouslyGetNonOption(chainId)
   ->Option.getOrThrow

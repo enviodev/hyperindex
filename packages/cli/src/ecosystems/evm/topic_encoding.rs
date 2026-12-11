@@ -10,11 +10,11 @@ use serde_json::Value;
 #[cfg_attr(test, allow(dead_code))]
 #[napi]
 pub(crate) fn encode_indexed_topic(abi_type: String, value: Value) -> napi::Result<String> {
-    encode_indexed_topic_inner(&abi_type, value)
+    encode_indexed_topic_value(&abi_type, value)
         .map_err(|error| napi::Error::from_reason(format!("{error:#}")))
 }
 
-fn encode_indexed_topic_inner(abi_type: &str, value: Value) -> Result<String> {
+pub(crate) fn encode_indexed_topic_value(abi_type: &str, value: Value) -> Result<String> {
     let ty = DynSolType::parse(abi_type)
         .with_context(|| format!("Failed to parse indexed event ABI type `{abi_type}`"))?;
     let value = coerce_json_value(&ty, value)
@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn encodes_dynamic_array_like_solidity() {
         assert_eq!(
-            encode_indexed_topic_inner("uint256[]", json!([50, 51])).unwrap(),
+            encode_indexed_topic_value("uint256[]", json!([50, 51])).unwrap(),
             "0xde4717968916aced526cf22f9a203477a82ac23edb99e677f506e50d182b3c4d"
         );
     }
@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn encodes_tuple_like_solidity() {
         assert_eq!(
-            encode_indexed_topic_inner("(uint256,string)", json!(["50", "test"])).unwrap(),
+            encode_indexed_topic_value("(uint256,string)", json!(["50", "test"])).unwrap(),
             "0xd0b8769ea9cd15d60ef1800406aa875a74f05fc702bedb0572ea99e06d18257d"
         );
     }
@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn encodes_nested_containers_like_solidity() {
         assert_eq!(
-            encode_indexed_topic_inner(
+            encode_indexed_topic_value(
                 "(uint256[],string[2])",
                 json!([["50", "51"], ["test", "test"]]),
             )
@@ -217,15 +217,15 @@ mod tests {
         let expected_hash = keccak256([]);
         let expected = format!("0x{}", faster_hex::hex_string(expected_hash.as_slice()));
         assert_eq!(
-            encode_indexed_topic_inner("(string)", json!([""])).unwrap(),
+            encode_indexed_topic_value("(string)", json!([""])).unwrap(),
             expected
         );
         assert_eq!(
-            encode_indexed_topic_inner("(bytes)", json!(["0x"])).unwrap(),
+            encode_indexed_topic_value("(bytes)", json!(["0x"])).unwrap(),
             expected
         );
         assert_eq!(
-            encode_indexed_topic_inner("bytes", json!("0x")).unwrap(),
+            encode_indexed_topic_value("bytes", json!("0x")).unwrap(),
             "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
         );
     }
@@ -233,22 +233,22 @@ mod tests {
     #[test]
     fn keeps_scalar_topic_encoding_unhashed() {
         assert_eq!(
-            encode_indexed_topic_inner("int8", json!(-1)).unwrap(),
+            encode_indexed_topic_value("int8", json!(-1)).unwrap(),
             "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
         );
         assert_eq!(
-            encode_indexed_topic_inner("bytes4", json!("0x01020304")).unwrap(),
+            encode_indexed_topic_value("bytes4", json!("0x01020304")).unwrap(),
             "0x0102030400000000000000000000000000000000000000000000000000000000"
         );
         assert_eq!(
-            encode_indexed_topic_inner("address", json!("0x000")).unwrap(),
+            encode_indexed_topic_value("address", json!("0x000")).unwrap(),
             "0x0000000000000000000000000000000000000000000000000000000000000000"
         );
     }
 
     #[test]
     fn rejects_invalid_fixed_array_length() {
-        let error = encode_indexed_topic_inner("uint256[2]", json!([50])).unwrap_err();
+        let error = encode_indexed_topic_value("uint256[2]", json!([50])).unwrap_err();
         assert!(format!("{error:#}").contains("Expected fixed array of length 2"));
     }
 }

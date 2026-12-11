@@ -25,7 +25,7 @@ type parsed = {
   // The per-chain registrations the `handlers` module produced, with
   // `~registerHandlers`. Readable from a test body: the module is imported while
   // vitest collects the suite, so nothing at module scope can see them yet.
-  registrations: unit => HandlerRegister.registrationsByChainId,
+  registrations: unit => HandlerRegister.registrations,
 }
 
 @module("node:fs") external mkdirSync: (string, {..}) => unit = "mkdirSync"

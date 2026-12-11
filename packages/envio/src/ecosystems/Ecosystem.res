@@ -29,8 +29,8 @@ type t = {
       user's `where`-returned filter (`block.number` on EVM, `block.height`
       on Fuel, `slot` on SVM) and surfaces the raw inner `{_gte?, _lte?,
       _every?}` chunk as `option<unknown>`. The inner chunk is then parsed
-      a second time in `Main.res` by the shared `blockRangeSchema` — that
-      keeps range-field validation in one place for every ecosystem. */
+      a second time in `HandlerRegister.res` by the shared `blockRangeSchema`,
+      which keeps range-field validation in one place for every ecosystem. */
   onBlockFilterSchema: S.t<option<unknown>>,
   /** Schema that unwraps the ecosystem-specific `block` wrapper from the
       user's `onEvent` `where` value (`block.number` on EVM, `block.height`
@@ -38,8 +38,8 @@ type t = {
       `option<unknown>`. Separate from `onBlockFilterSchema` because event
       block filters support only `_gte` (→ per-event `startBlock`) — `_lte`
       and `_every` are rejected by the inner `eventBlockRangeSchema` in
-      `LogSelection.res`. SVM parses its own `where` (including the
-      `block.slot` chunk), so its schema always surfaces `None`. */
+      `HandlerRegister.res`. SVM reads its own `block.slot` chunk, so its
+      schema always surfaces `None`. */
   onEventBlockFilterSchema: S.t<option<unknown>>,
   /** Materialise the user-facing event handed to handlers and contract
       registration from an item's opaque payload. `event.transaction` is written

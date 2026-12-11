@@ -156,9 +156,13 @@ let setMockSourceState = (source: Source.t, state: mockSourceState) => {
   ->ignore
 }
 
+@send
+external addMockEvent: (Core.compiledRegistrations, ChainId.t, string, bool, bool) => int =
+  "addMockEvent"
+
 let installMockSourceRegistrations = (
   ~config: Config.t,
-  ~registrationsByChainId: HandlerRegister.registrationsByChainId,
+  ~registrations: HandlerRegister.registrations,
 ) =>
   config.chainMap
   ->ChainMap.values
@@ -168,7 +172,6 @@ let installMockSourceRegistrations = (
       sources->Array.filterMap(source => source->getMockSourceState)
     | _ => []
     }
-    let key = chainConfig.id->ChainId.toString
     // Mock items without an event of their own reach their callbacks through
     // the synthetic registration, so its contract's addresses are fetched like
     // any other's. It joins the contract a source names, or else the config's
@@ -189,34 +192,26 @@ let installMockSourceRegistrations = (
     }
     switch contractName {
     | Some(contractName) if !(sourceStates->Utils.Array.isEmpty) =>
-      let registrations = switch registrationsByChainId->Utils.Dict.dangerouslyGetNonOption(key) {
-      | Some(registrations) => registrations
-      | None =>
-        let registrations: HandlerRegister.chainRegistrations = {
-          onEventRegistrations: [],
-          onBlockRegistrations: [],
-          onTransactionRegistrations: [],
-          onRollbackHandlers: [],
-        }
-        registrationsByChainId->Dict.set(key, registrations)
-        registrations
-      }
+      let chain = registrations->HandlerRegister.chainOf(~chainId=chainConfig.id)
       let isWildcard = sourceStates->Array.some(state => state.isWildcard)
-      let plain = makeMockSourceRegistration(
-        ~isWildcard,
-        ~index=registrations.onEventRegistrations->Array.length,
-        ~contractName,
-        ~registers=false,
-      )
-      let registering = makeMockSourceRegistration(
-        ~isWildcard,
-        ~index=registrations.onEventRegistrations->Array.length + 1,
-        ~contractName,
-        ~registers=true,
-      )
-      let chainRegistrations = registrations.onEventRegistrations->Array.copy
-      registrations.onEventRegistrations->Array.push(plain)->ignore
-      registrations.onEventRegistrations->Array.push(registering)->ignore
+      // Added in Rust too, at the same index.
+      let add = (~registers) =>
+        makeMockSourceRegistration(
+          ~isWildcard,
+          ~index=registrations.compiled->addMockEvent(
+            chainConfig.id,
+            contractName,
+            isWildcard,
+            registers,
+          ),
+          ~contractName,
+          ~registers,
+        )
+      let chainRegistrations = chain.onEventRegistrations->Array.copy
+      let plain = add(~registers=false)
+      chain.onEventRegistrations->Array.push(plain)->ignore
+      let registering = add(~registers=true)
+      chain.onEventRegistrations->Array.push(registering)->ignore
       sourceStates->Array.forEach(state => {
         state.onEventRegistrationRef := Some({plain, registering})
         state.chainRegistrationsRef := chainRegistrations

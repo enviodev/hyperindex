@@ -414,13 +414,13 @@ struct EventJson {
 /// An EVM event param, `indexed` and `components` spelled out.
 #[derive(Deserialize, Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
-struct ParamJson {
-    name: String,
-    abi_type: String,
+pub(crate) struct ParamJson {
+    pub(crate) name: String,
+    pub(crate) abi_type: String,
     #[serde(default)]
-    indexed: bool,
+    pub(crate) indexed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    components: Option<Vec<ParamJson>>,
+    pub(crate) components: Option<Vec<ParamJson>>,
 }
 
 // --- What JavaScript reads. ---
@@ -429,34 +429,34 @@ struct ParamJson {
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HostConfig {
-    name: String,
+    pub(crate) name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<String>,
+    pub(crate) description: Option<String>,
     /// Where handler files are auto-loaded from.
-    handlers: String,
-    ecosystem: &'static str,
-    is_dev: bool,
+    pub(crate) handlers: String,
+    pub(crate) ecosystem: &'static str,
+    pub(crate) is_dev: bool,
     /// An `envio start --chain` process.
-    isolated: bool,
-    should_rollback_on_reorg: bool,
-    should_save_full_history: bool,
-    enable_raw_events: bool,
+    pub(crate) isolated: bool,
+    pub(crate) should_rollback_on_reorg: bool,
+    pub(crate) should_save_full_history: bool,
+    pub(crate) enable_raw_events: bool,
     /// False when `disable_default_cross_chain: true`: the default for
     /// effects that don't state their own.
-    default_cross_chain: bool,
-    batch_size: u32,
-    chain_id_mode: Value,
-    lowercase_addresses: bool,
+    pub(crate) default_cross_chain: bool,
+    pub(crate) batch_size: u32,
+    pub(crate) chain_id_mode: Value,
+    pub(crate) lowercase_addresses: bool,
     storage: HostStorage,
     /// Every contract the project declares, by its capitalized name.
-    contracts: Vec<HostContract>,
+    pub(crate) contracts: Vec<HostContract>,
     /// In id order, from every configured chain, isolated or not: the ids
     /// address rows are stored by.
-    contract_names: Vec<String>,
+    pub(crate) contract_names: Vec<String>,
     /// The chains this process drives, in config order.
-    chains: Vec<HostChain>,
-    enums: BTreeMap<String, Vec<String>>,
-    entities: Vec<Value>,
+    pub(crate) chains: Vec<HostChain>,
+    pub(crate) enums: BTreeMap<String, Vec<String>>,
+    pub(crate) entities: Vec<Value>,
 }
 
 #[derive(Serialize, Debug)]
@@ -470,57 +470,57 @@ struct HostStorage {
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct HostContract {
-    name: String,
+pub(crate) struct HostContract {
+    pub(crate) name: String,
     /// EVM and Fuel: the contract's ABI. Null for an SVM program.
-    abi: Value,
+    pub(crate) abi: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
-    handler: Option<String>,
-    events: Vec<HostEvent>,
+    pub(crate) handler: Option<String>,
+    pub(crate) events: Vec<HostEvent>,
     /// SVM: the program's defined-types registry.
     #[serde(skip_serializing_if = "Option::is_none")]
-    svm_defined_types: Option<Value>,
+    pub(crate) svm_defined_types: Option<Value>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct HostEvent {
-    name: String,
+pub(crate) struct HostEvent {
+    pub(crate) name: String,
     /// Absent for an anonymous EVM event.
     #[serde(skip_serializing_if = "Option::is_none")]
-    sighash: Option<String>,
-    params: Vec<ParamJson>,
+    pub(crate) sighash: Option<String>,
+    pub(crate) params: Vec<ParamJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    kind: Option<String>,
+    pub(crate) kind: Option<String>,
     /// EVM: the block fields the event selects, the always-selected number,
     /// timestamp and hash first.
-    block_fields: Vec<String>,
+    pub(crate) block_fields: Vec<String>,
     /// EVM: the transaction fields the event selects.
-    transaction_fields: Vec<String>,
+    pub(crate) transaction_fields: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    svm: Option<Value>,
+    pub(crate) svm: Option<Value>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct HostChain {
-    id: i64,
-    name: String,
+pub(crate) struct HostChain {
+    pub(crate) id: i64,
+    pub(crate) name: String,
     /// What config.yaml says, never rewritten.
-    start_block: StartBlock,
+    pub(crate) start_block: StartBlock,
     #[serde(skip_serializing_if = "Option::is_none")]
-    end_block: Option<i64>,
-    contracts: Vec<HostChainContract>,
+    pub(crate) end_block: Option<i64>,
+    pub(crate) contracts: Vec<HostChainContract>,
     sources: HostSources,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct HostChainContract {
-    name: String,
-    addresses: Vec<String>,
+pub(crate) struct HostChainContract {
+    pub(crate) name: String,
+    pub(crate) addresses: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    start_block: Option<i64>,
+    pub(crate) start_block: Option<i64>,
 }
 
 /// The sources config.yaml names for a chain, as Rust makes them.

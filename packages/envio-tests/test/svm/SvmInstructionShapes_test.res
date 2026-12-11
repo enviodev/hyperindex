@@ -92,7 +92,7 @@ indexer.onInstruction({ program: "Swapper", instruction: "anyAgain" }, async () 
 describe("SVM instruction shapes", () => {
   it("registers every instruction, whatever its prefix", t => {
     let {HandlerRegister.onEventRegistrations: onEventRegistrations} =
-      parsed.registrations()->Dict.valuesToArray->Array.getUnsafe(0)
+      parsed.registrations().byChainId->Dict.valuesToArray->Array.getUnsafe(0)
     let shapes = onEventRegistrations->Array.map(
       reg => {
         let eventConfig =
