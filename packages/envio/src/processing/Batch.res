@@ -19,7 +19,8 @@ type t = {
   // Logs the checkpoint carries: one log matched to several registrations is one
   // event, however many items it made.
   checkpointEventsProcessed: array<int>,
-  registeredAddresses: array<AddressRows.staged>,
+  // One per batch drained into this one that registered an address.
+  registeredAddresses: array<AddressRows.registered>,
 }
 
 // Where the batch leaves each chain it handed ids to. Ids ascend within a

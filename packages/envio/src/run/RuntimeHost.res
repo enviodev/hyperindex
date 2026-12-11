@@ -30,15 +30,7 @@ let toBatch = (state: HostState.t, batch: Runtime.batch): Batch.t => {
     checkpointBlockHashes: batch.checkpointBlockHashes,
     checkpointItemsCount: batch.checkpointItemsCount,
     checkpointEventsProcessed: batch.checkpointEventsProcessed,
-    registeredAddresses: batch.registeredAddresses->Array.map((address): AddressRows.staged => {
-      row: {
-        chainId: address.chainId,
-        address: address.address,
-        contractId: address.contractId,
-        registrationBlock: address.registrationBlock,
-      },
-      checkpointId: address.checkpointId,
-    }),
+    registeredAddresses: batch.registeredAddresses->Option.mapOr([], registered => [registered]),
   }
 }
 
