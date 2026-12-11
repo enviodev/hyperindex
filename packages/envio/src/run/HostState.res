@@ -976,7 +976,7 @@ let recordRollbackForHandlers = (
   ~diffFrontier,
 ) => {
   let chains = switch state.rollbackForHandlers {
-  | Some({chains}) => chains->Dict.copy
+  | Some({chains}) => chains
   | None => Dict.make()
   }
   progressBeforeRollback->Array.forEach(({chainId, blockNumber}) => {

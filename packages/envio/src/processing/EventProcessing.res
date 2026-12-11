@@ -182,6 +182,8 @@ let makeRollbackRuns = (
         progressBlockAfter: {number: progressBlockAfter},
         changedEntityIds,
       }
+      // A chain only moves when the rollback floors name it, which gives it a
+      // diff checkpoint.
       let checkpointId = diffFrontier->Frontier.find(chainId)->Option.getOrThrow
       Some(handlers->Array.map(handler => {handler, chainId, checkpointId, rollback}))
     }

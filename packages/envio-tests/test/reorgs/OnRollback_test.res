@@ -168,41 +168,59 @@ let remove = (~block, ~id): MockSource.itemMock => {
 
 let methods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]
 
+// Indexes up to block 300 of a 300 block chain: `a` and `d` below the reorg
+// threshold, then inside it an update of `a`, a create of `b` and a delete of
+// `d`, which a rollback to block 101 takes back.
+let indexToHead = async (~indexer: IndexerRunner.t, ~source: MockSource.t) => {
+  source.resolveGetHeightOrThrow(300)
+  await source.expectItemsQueries([
+    {
+      fromBlock: 1,
+      toBlock: Bounded(100),
+      reply: Respond({
+        items: [set(~block=50, ~id="a", ~value=1n), set(~block=60, ~id="d", ~value=1n)],
+      }),
+    },
+  ])
+  await indexer.getBatchWritePromise()
+  await source.expectItemsQueries([
+    {
+      fromBlock: 101,
+      reply: Respond({
+        items: [
+          set(~block=200, ~id="a", ~value=2n),
+          set(~block=210, ~id="b", ~value=1n),
+          remove(~block=220, ~id="d"),
+        ],
+        latestFetchedBlockNumber: 300,
+      }),
+    },
+  ])
+  await indexer.getBatchWritePromise()
+}
+
+// The preload and the run of the handler for the rollback from block 300 to
+// block 101, then the onEvent of the batch it ran in.
+let rolledBackTo101AndRefetched = {
+  let rolledBack = (~isPreload) =>
+    {
+      "chainId": 1,
+      "isPreload": isPreload,
+      "progressBlockBefore": {"number": 300},
+      "progressBlockAfter": {"number": 101},
+      "pools": [("a", Nullable.make("1")), ("b", Nullable.null), ("d", Nullable.make("1"))],
+      "poolsWithValueOne": ["a", "d"],
+    }->toUnknown
+  [rolledBack(~isPreload=true), rolledBack(~isPreload=false), "onEvent a=3 at block 150"->toUnknown]
+}
+
 describe("indexer.onRollback", () => {
   singleChainScenario->Scenario.it(
     "runs per moved chain before the batch's onEvent, reading the rolled-back state",
     ~sources=[{chain: 1, methods}],
     async (~t, ~indexer, ~source) => {
       let source = source(1)
-      source.resolveGetHeightOrThrow(300)
-
-      // Below the reorg threshold: kept by the rollback.
-      await source.expectItemsQueries([
-        {
-          fromBlock: 1,
-          toBlock: Bounded(100),
-          reply: Respond({
-            items: [set(~block=50, ~id="a", ~value=1n), set(~block=60, ~id="d", ~value=1n)],
-          }),
-        },
-      ])
-      await indexer.getBatchWritePromise()
-
-      // Inside the threshold: an update, a create and a delete, all rolled back.
-      await source.expectItemsQueries([
-        {
-          fromBlock: 101,
-          reply: Respond({
-            items: [
-              set(~block=200, ~id="a", ~value=2n),
-              set(~block=210, ~id="b", ~value=1n),
-              remove(~block=220, ~id="d"),
-            ],
-            latestFetchedBlockNumber: 300,
-          }),
-        },
-      ])
-      await indexer.getBatchWritePromise()
+      await indexToHead(~indexer, ~source)
       resetLog()
 
       // Block 101, the first of the threshold, is the last the rollback keeps.
@@ -214,20 +232,57 @@ describe("indexer.onRollback", () => {
         ~refetched=[set(~block=150, ~id="a", ~value=3n)],
       )
 
-      let rolledBack = (~isPreload) =>
+      t.expect(readLog()->(Utils.magic: array<JSON.t> => array<unknown>)).toEqual(
+        rolledBackTo101AndRefetched,
+      )
+    },
+  )
+
+  singleChainScenario->Scenario.it(
+    "reports two rollbacks before a batch as one, from where the first found the chain",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      resetLog()
+
+      // The first rollback keeps block 220. Its refetch stays unanswered, so no
+      // batch runs before the second.
+      source.resolveGetHeightOrThrow(301)
+      await source.expectItemsQueries([
         {
-          "chainId": 1,
-          "isPreload": isPreload,
-          "progressBlockBefore": {"number": 300},
-          "progressBlockAfter": {"number": 101},
-          "pools": [("a", Nullable.make("1")), ("b", Nullable.null), ("d", Nullable.make("1"))],
-          "poolsWithValueOne": ["a", "d"],
-        }->toUnknown
-      t.expect(readLog()->(Utils.magic: array<JSON.t> => array<unknown>)).toEqual([
-        rolledBack(~isPreload=true),
-        rolledBack(~isPreload=false),
-        "onEvent a=3 at block 150"->toUnknown,
+          reply: Respond({
+            items: [],
+            latestFetchedBlockNumber: 301,
+            prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
+          }),
+        },
       ])
+      await Scenario.driveRollback(~indexer, ~source, ~validUpTo=220, ~head=220)
+
+      // The refetch finds block 220 reorged too.
+      await source.expectItemsQueries([
+        {
+          fromBlock: 221,
+          reply: Respond({
+            items: [],
+            latestFetchedBlockNumber: 301,
+            prevRangeLastBlock: {blockNumber: 220, blockHash: "0x220a"},
+          }),
+        },
+      ])
+      await Scenario.driveRollback(
+        ~indexer,
+        ~source,
+        ~validUpTo=101,
+        ~refetched=[set(~block=150, ~id="a", ~value=3n)],
+      )
+      await indexer.waitUntilIdle()
+
+      t.expect((
+        indexer.snapshot().rollbackCount,
+        readLog()->(Utils.magic: array<JSON.t> => array<unknown>),
+      )).toEqual((2, rolledBackTo101AndRefetched))
     },
   )
 
