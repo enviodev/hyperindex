@@ -11,7 +11,7 @@ type payload = {
   logIndex: int,
   transaction?: Internal.eventTransaction,
   // HyperSync omits `block` (it lives raw in the per-chain store and is written
-  // onto the payload at batch prep); RPC/simulate build it inline.
+  // onto the payload at batch prep); RPC builds it inline.
   block?: Internal.eventBlock,
 }
 external fromPayload: payload => Internal.eventPayload = "%identity"
@@ -98,7 +98,7 @@ let make = (): Ecosystem.t => {
     s.field("block", S.option(S.object(s2 => s2.field("number", S.unknown))->S.strict))
   ),
   // The payload carries `transaction` by batch prep (HyperSync) or inline
-  // (RPC/simulate), so the event is the payload as-is.
+  // (RPC), so the event is the payload as-is.
   toEvent: eventItem => eventItem.payload->(Utils.magic: Internal.eventPayload => Internal.event),
   withEventFields: (eventItem, ~logger) =>
     logger->Logger.withFieldsJson(

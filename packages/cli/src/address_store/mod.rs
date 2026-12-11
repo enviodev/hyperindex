@@ -611,21 +611,6 @@ impl AddressStore {
             .sum()
     }
 
-    /// Whether an address is registered for a contract and already started at
-    /// `block_number` — the chain-wide gate, exposed for the simulate source,
-    /// which has no real query boundary to gate at.
-    #[napi]
-    pub fn is_indexed_at(&self, address: String, contract_name: String, block_number: i64) -> bool {
-        let store = self.read();
-        let (Some(key), Some(contract_idx)) = (
-            address_key(store.ecosystem, &address),
-            store.contract_idx(&contract_name),
-        ) else {
-            return false;
-        };
-        store.is_indexed_at(&key, contract_idx, block_number)
-    }
-
     /// Drops every address registered after `target_block`, returning the
     /// registrations the database has to delete with it. Ids are tombstoned
     /// rather than reused, so a set built before the rollback keeps pointing at
@@ -911,8 +896,8 @@ impl AddressSet {
     }
 
     /// Whether this set holds the address under `contract_name` and it has
-    /// already started at `block_number`, the gate the mock and simulate
-    /// sources apply to a partition's query: ownership answered by the set, the
+    /// already started at `block_number`, the gate the mock source applies
+    /// to a partition's query: ownership answered by the set, the
     /// temporal half by the store (a merged partition's addresses don't all
     /// start at the same block).
     #[napi]
@@ -1266,8 +1251,16 @@ mod tests {
 
     fn describe(store: &AddressStore, id_cursor: i64) -> Described {
         (
-            store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 9),
-            store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 10),
+            store.make_set("Child".to_string(), None).contains_at(
+                CHILD.to_string(),
+                "Child".to_string(),
+                9,
+            ),
+            store.make_set("Child".to_string(), None).contains_at(
+                CHILD.to_string(),
+                "Child".to_string(),
+                10,
+            ),
             store.contract_count("Child".to_string()),
             groups(&child_set(store, id_cursor)),
             drained_blocks(store),
@@ -1358,8 +1351,16 @@ mod tests {
         assert_eq!(
             (
                 verdicts,
-                store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 199),
-                store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 200),
+                store.make_set("Child".to_string(), None).contains_at(
+                    CHILD.to_string(),
+                    "Child".to_string(),
+                    199
+                ),
+                store.make_set("Child".to_string(), None).contains_at(
+                    CHILD.to_string(),
+                    "Child".to_string(),
+                    200
+                ),
                 drained_blocks(&store),
             ),
             (vec![ADDED, ADDED], false, true, vec![110],),

@@ -1,4 +1,4 @@
-// A source implemented in JavaScript (a test's, or `simulate`'s), as the fetch
+// A source implemented in JavaScript (a test's), as the fetch
 // loop in Rust reaches it: each call arrives through `dispatch`, and its answer
 // goes back with the call's id. Production sources are Rust's own and never come
 // through here.

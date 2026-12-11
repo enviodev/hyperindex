@@ -432,6 +432,13 @@ impl SelectionBuilder {
         })
     }
 
+    /// The config instruction a registration hangs off.
+    pub(crate) fn instruction_of(&self, registration: i64) -> Option<&Arc<Instruction>> {
+        self.registrations
+            .get(&registration)
+            .map(|(position, _)| &self.instructions[*position])
+    }
+
     /// Every registration's index, ascending.
     pub(crate) fn registration_indexes(&self) -> Vec<i64> {
         let mut indexes: Vec<i64> = self.registrations.keys().copied().collect();

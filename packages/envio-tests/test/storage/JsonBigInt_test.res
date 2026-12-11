@@ -13,7 +13,7 @@ chains:
       - name: WXTZ
         address: "0x1111111111111111111111111111111111111111"
         events:
-          - event: EnforcedOptionSet((uint32,uint16,bytes)[] _enforcedOptions)
+          - event: EnforcedOptionSet((uint32,uint256,bytes)[] _enforcedOptions)
           - event: PeerSet((address peer, string label) info)
           - event: BatchSent((uint256 amount, (uint64 at, bool done)[] steps)[] items, uint256 total)
 `,

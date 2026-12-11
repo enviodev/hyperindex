@@ -2274,7 +2274,9 @@ type EvmSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
             contract: C;
             /** The event name as defined in the contract ABI. */
             event: E;
-            /** Override the source address. Defaults to the first contract address. */
+            /** Override the source address. Defaults to the first contract address.
+             * Handlers run only if the address is indexed for the contract at the
+             * item's block, or the handler is a wildcard. */
             srcAddress?: Address;
             /** Override the log index. Auto-increments by default. */
             logIndex?: number;
@@ -2285,7 +2287,8 @@ type EvmSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
              * selected), sharing its fields with a simulated transaction and
              * other events there; a field given twice must agree. */
             transaction?: Partial<Omit<Contracts[C][E]["transaction"], "block">>;
-            /** Event parameters. Keys match the event's parameter names. */
+            /** Event parameters. Keys match the event's parameter names. A param
+             * left out takes its type's zero value. */
             params?: Partial<Contracts[C][E]["params"]>;
           };
         }[keyof Contracts[C]];
@@ -2314,7 +2317,9 @@ type FuelSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
             contract: C;
             /** The event name as defined in the contract ABI. */
             event: E;
-            /** Override the source address. Defaults to the first contract address. */
+            /** Override the source address. Defaults to the first contract address.
+             * Handlers run only if the address is indexed for the contract at the
+             * item's block, or the handler is a wildcard. */
             srcAddress?: Address;
             /** Override the log index. Auto-increments by default. */
             logIndex?: number;
@@ -2322,7 +2327,8 @@ type FuelSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
             block?: Partial<Contracts[C][E]["block"]>;
             /** Override transaction fields. */
             transaction?: Partial<Contracts[C][E]["transaction"]>;
-            /** Event parameters. Keys match the event's parameter names. */
+            /** Event parameters. Keys match the event's parameter names. A param
+             * left out takes its type's zero value. */
             params: Contracts[C][E]["params"];
           };
         }[keyof Contracts[C]];
@@ -2367,17 +2373,17 @@ type SvmSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
             program: P;
             /** Instruction name as declared under the program. */
             instruction: I;
-            /** Override the slot. Auto-increments by default. */
+            /** Override the slot. Defaults to the previous item's slot, or the start block. */
             slot?: number;
-            /** Instruction path in the CPI tree. Defaults to `[0]`. */
+            /** Instruction path in the CPI tree. Defaults to the transaction's next top-level path: `[0]`, then `[1]`, and so on. */
             path?: readonly number[];
             /** Override the program id. Defaults to the configured `program_id`. */
             programId?: string;
-            /** Raw instruction data. Defaults to the configured discriminator bytes. */
+            /** Raw instruction data. Defaults to the discriminator followed by the Borsh-encoded `args`. */
             data?: Uint8Array;
             /** Whether this is a CPI-invoked inner instruction. */
             isInner?: boolean;
-            /** Decoded args. Keys match the instruction's arg names. */
+            /** Decoded args. Keys match the instruction's arg names. An arg left out takes its type's zero value. */
             args?: Programs[P][I] extends { args: infer A } ? A : unknown;
             /** Named accounts. Keys match the instruction's account names. */
             accounts?: Programs[P][I] extends { accounts: infer Acc extends Record<string, unknown> }

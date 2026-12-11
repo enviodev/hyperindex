@@ -48,6 +48,11 @@ pub(crate) enum RegistrationKind {
 }
 
 impl RegistrationKind {
+    /// The type of the receipt a simulated event of this kind is.
+    pub(crate) fn receipt_type(&self) -> u8 {
+        self.receipt_types()[0]
+    }
+
     fn receipt_types(&self) -> &'static [u8] {
         match self {
             RegistrationKind::LogData { .. } => &[RECEIPT_LOG_DATA],

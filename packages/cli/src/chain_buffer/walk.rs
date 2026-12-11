@@ -83,6 +83,8 @@ pub(crate) struct ItemMeta {
     /// A transaction item's block counts as the block of the latest item a
     /// handler ran on; a block item's doesn't.
     pub(crate) is_block: bool,
+    /// A transaction item's index in its block.
+    pub(crate) transaction_index: Option<u32>,
 }
 
 /// Everything an item is ordered by but its registration: two neighbouring
@@ -120,6 +122,7 @@ impl Item {
                 block_number: *block_number,
                 log: log(*log_index, Vec::new()),
                 is_block: false,
+                transaction_index: None,
             },
             Item::Fuel {
                 block_number,
@@ -129,6 +132,7 @@ impl Item {
                 block_number: *block_number,
                 log: log(*receipt_index, Vec::new()),
                 is_block: false,
+                transaction_index: None,
             },
             Item::Svm {
                 slot,
@@ -139,16 +143,23 @@ impl Item {
                 block_number: *slot,
                 log: log(u64::from(*transaction_index), path.clone()),
                 is_block: false,
+                transaction_index: None,
             },
             Item::Block { block_number, .. } => ItemMeta {
                 block_number: *block_number,
                 log: None,
                 is_block: true,
+                transaction_index: None,
             },
-            Item::Transaction { block_number, .. } => ItemMeta {
+            Item::Transaction {
+                block_number,
+                transaction_index,
+                ..
+            } => ItemMeta {
                 block_number: *block_number,
                 log: None,
                 is_block: false,
+                transaction_index: Some(*transaction_index),
             },
             Item::Decoded {
                 block_number,
@@ -163,6 +174,7 @@ impl Item {
                     order_path: order_path.clone(),
                 }),
                 is_block: *is_block,
+                transaction_index: None,
             },
         }
     }
@@ -395,8 +407,8 @@ impl Walker<'_> {
                 .is_some()
         };
         for handler in self.shared.schedule.handlers_on(block_number) {
-            // A simulated block item stands in for the scheduled one, carrying
-            // the block the test gave it.
+            // A mock source's block item stands in for the scheduled one,
+            // carrying the block the test gave it.
             if block_decoded
                 .iter()
                 .any(|event| event.is_block && event.registration == handler.index)

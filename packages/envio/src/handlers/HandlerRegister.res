@@ -243,8 +243,7 @@ let mergeInto = (
 // registration order; the merged registration takes the handler's slot so
 // dispatch order follows handler registration order). Two handlers (or two
 // contractRegisters) for one event never merge. Operates on the raw per-chain
-// registrations stored at `onEvent` time; shared by `finishRegistration` and
-// simulate so both see the same registrations.
+// registrations stored at `onEvent` time.
 let mergeRegistrations = (resolved: array<Internal.onEventRegistration>, ~config: Config.t): array<
   Internal.onEventRegistration,
 > => {
@@ -473,40 +472,6 @@ let storedOnEventRegistrations = (r: activeRegistration, ~chainId: ChainId.t): a
   | None => []
   }
 
-// True when any registration for the event is a wildcard. Used by simulate to
-// decide whether a src address needs deriving.
-let isWildcard = (~contractName, ~eventName) =>
-  switch getActiveRegistration() {
-  | Some(r) =>
-    r.registrationsByChainId
-    ->Dict.valuesToArray
-    ->Array.some(chainRegs =>
-      chainRegs.onEventRegistrations->Array.some(reg =>
-        reg.eventConfig.contractName === contractName &&
-        reg.eventConfig.name === eventName &&
-        reg.isWildcard
-      )
-    )
-  | None => false
-  }
-
-// Every registration for one event on a chain, so simulate fans a simulated
-// event out to each the way real matching does.
-let getSimulateOnEventRegistrations = (
-  ~config: Config.t,
-  ~chainId: ChainId.t,
-  ~eventConfig: Internal.eventConfig,
-): array<Internal.onEventRegistration> => {
-  let stored = switch getActiveRegistration() {
-  | Some(r) => r->storedOnEventRegistrations(~chainId)
-  | None => []
-  }
-  mergeRegistrations(stored, ~config)->Array.filter(reg =>
-    reg.eventConfig.contractName === eventConfig.contractName &&
-      reg.eventConfig.name === eventConfig.name
-  )
-}
-
 // Without a `where` naming its topic0 values, an anonymous event has no logs
 // to select, so it can't get a bare raw-events registration.
 let isAnonymousEvent = (~config: Config.t, eventConfig: Internal.eventConfig) =>
@@ -601,8 +566,8 @@ let finishRegistration = (~config: Config.t): registrationsByChainId => {
           }
         })
 
-        // Copies, so a consumer appending to the output (e.g. simulate source
-        // registration) never mutates the persistent store.
+        // Copies, so a consumer appending to the output never mutates the
+        // persistent store.
         let stored = r.registrationsByChainId->Utils.Dict.dangerouslyGetNonOption(key)
         registrationsByChainId->Dict.set(
           key,

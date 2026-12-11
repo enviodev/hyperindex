@@ -99,34 +99,13 @@ let sourcesConfigOf = (chainConfig: Config.chain, ~maxAddressesPerRequest: int):
   | Config.FuelSourceConfig({hypersync})
   | Config.SvmSourceConfig({hypersync}) =>
     fromChainConfig(~hyperSync=hypersync)
-  | Config.SimulateSourceConfig(_)
-  | Config.CustomSources(_) =>
-    None
+  | Config.CustomSources(_) => None
   }
 }
 
-// The sources JavaScript makes for a chain: the test indexer's simulated one,
-// and the ready-made ones tests hand over.
-let hostSourcesOf = (
-  chainConfig: Config.chain,
-  // As storage resolved it, which config.yaml's may not say.
-  ~chainStartBlock: int,
-  // The chain's store, which Rust builds at the start, before a source is
-  // asked for anything.
-  ~addressStore: unit => AddressStore.t,
-): array<Source.t> =>
+// The ready-made sources tests hand over for a chain.
+let hostSourcesOf = (chainConfig: Config.chain): array<Source.t> =>
   switch chainConfig.sourceConfig {
-  | Config.SimulateSourceConfig({items, getBlock, endBlock, ?page}) => [
-      SimulateSource.make(
-        ~items,
-        ~getBlock,
-        ~endBlock,
-        ~chainStartBlock,
-        ~addressStore,
-        ~ecosystem=chainConfig.ecosystem,
-        ~page,
-      ),
-    ]
   | Config.CustomSources(sources) => sources
   | Config.EvmSourceConfig(_)
   | Config.FuelSourceConfig(_)
@@ -204,6 +183,8 @@ type startChain = {
   onTransactionRegistrations: array<transactionRegistrationRecord>,
   sources?: sourcesConfig,
   boundFieldsJson: array<string>,
+  // The test indexer's `simulate` items as JSON: the chain's one source then.
+  simulate?: string,
 }
 
 let startChainOf = (
@@ -213,6 +194,7 @@ let startChainOf = (
   ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
   ~maxAddressesPerRequest,
   ~logger: Logger.t,
+  ~simulate=?,
 ): startChain => {
   chainId: chainConfig.id,
   handlers: ChainBuffer.handlersOf(
@@ -235,8 +217,12 @@ let startChainOf = (
   onTransactionRegistrations: onTransactionRegistrations->Array.map((
     reg
   ): transactionRegistrationRecord => {index: reg.index}),
-  sources: ?(chainConfig->sourcesConfigOf(~maxAddressesPerRequest)),
+  sources: ?switch simulate {
+  | Some(_) => None
+  | None => chainConfig->sourcesConfigOf(~maxAddressesPerRequest)
+  },
   boundFieldsJson: logger.boundFieldsJson,
+  ?simulate,
 }
 
 // --- What the runtime asks. ---

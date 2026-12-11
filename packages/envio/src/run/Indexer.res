@@ -82,10 +82,8 @@ let latestStartBlockSources = (config: Config.t, ~clock) => {
       chainConfig
       ->Runtime.sourcesConfigOf(~maxAddressesPerRequest=1)
       ->Option.forEach(sourcesConfig => sourcesConfigs->Array.push(sourcesConfig)->ignore)
-      let addressStore = AddressStore.make(~ecosystem=chainConfig.ecosystem, ~contracts=[])
       chainConfig
-      // With no block handler, nothing counts from the chain's start block.
-      ->Runtime.hostSourcesOf(~chainStartBlock=0, ~addressStore=() => addressStore)
+      ->Runtime.hostSourcesOf
       ->Runtime.chainSourcesOf(~clock)
       ->Array.forEach(source => {
         hostSources->Array.push(source)->ignore

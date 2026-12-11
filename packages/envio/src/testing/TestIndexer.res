@@ -642,29 +642,16 @@ let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
   close: async () => (),
 }
 
-// Copy the per-chain registration arrays so a process() run's simulate-source
-// additions (SimulateItems.patchConfig pushes onEventRegistrations) never
-// mutate the shared base registration — lets independent createTestIndexer runs
-// proceed in parallel without clobbering each other's registrations.
-let cloneRegistrations = (
-  base: HandlerRegister.registrationsByChainId,
-): HandlerRegister.registrationsByChainId => {
-  let clone = Dict.make()
-  base
-  ->Dict.toArray
-  ->Array.forEach(((chainIdStr, chainRegistrations: HandlerRegister.chainRegistrations)) =>
-    clone->Dict.set(
-      chainIdStr,
-      {
-        HandlerRegister.onEventRegistrations: chainRegistrations.onEventRegistrations->Array.copy,
-        onBlockRegistrations: chainRegistrations.onBlockRegistrations->Array.copy,
-        onTransactionRegistrations: chainRegistrations.onTransactionRegistrations->Array.copy,
-        onRollbackHandlers: chainRegistrations.onRollbackHandlers->Array.copy,
-      },
-    )
-  )
-  clone
-}
+// The `simulate` items as the JSON the Rust source reads: a bigint as its
+// decimal string, bytes as 0x hex.
+let simulateJsonOf: array<
+  JSON.t,
+> => string = %raw(`items => JSON.stringify(items, function (key, value) {
+  const raw = this[key];
+  if (typeof raw === "bigint") return raw.toString();
+  if (raw instanceof Uint8Array) return "0x" + Buffer.from(raw).toString("hex");
+  return value;
+})`)
 
 // User handlers register into the process-global HandlerRegister as an import
 // side effect. Capture the resolved registrations once per process (imports are
@@ -888,39 +875,13 @@ let createTestIndexer = (): t<'processConfig> => {
           // time and stop after the first block with events.
           let exitAfterFirstEventBlock = processChainConfig.endBlock->Option.isNone
 
-          // Rebuild the processConfig JSON that SimulateItems.patchConfig reads
-          // to turn `simulate` items into a SimulateSource for the chain.
-          let resolvedChainDict: dict<unknown> = Dict.make()
-          resolvedChainDict->Dict.set(
-            "startBlock",
-            processChainConfig.startBlock->(Utils.magic: int => unknown),
-          )
-          switch processChainConfig.endBlock {
-          | Some(eb) => resolvedChainDict->Dict.set("endBlock", eb->(Utils.magic: int => unknown))
-          | None => ()
-          }
+          let registrationsByChainId = await getRegistrations(~config, ~logger)
+          let simulateByChainId = Dict.make()
           switch rawChainConfig.simulate {
-          | Some(s) =>
-            resolvedChainDict->Dict.set("simulate", s->(Utils.magic: array<JSON.t> => unknown))
+          | Some(items) => simulateByChainId->Dict.set(chainIdStr, items->simulateJsonOf)
           | None => ()
           }
-          let resolvedChainsDict: dict<unknown> = Dict.make()
-          resolvedChainsDict->Dict.set(
-            chainIdStr,
-            resolvedChainDict->(Utils.magic: dict<unknown> => unknown),
-          )
-          let processConfigJson =
-            {"chains": resolvedChainsDict}->(Utils.magic: {"chains": dict<unknown>} => JSON.t)
-
-          // Each run gets its own copy of the shared base registration so the
-          // simulate-source registration it appends stays isolated.
-          let registrationsByChainId = cloneRegistrations(await getRegistrations(~config, ~logger))
-          let patchedConfig: Config.t = SimulateItems.patchConfig(
-            ~config,
-            ~processConfig=processConfigJson,
-            ~registrationsByChainId,
-          )
-          let runConfig = {...patchedConfig, shouldRollbackOnReorg: false}
+          let runConfig = {...config, shouldRollbackOnReorg: false}
           let runConfig = exitAfterFirstEventBlock ? {...runConfig, batchSize: 1} : runConfig
 
           let hostStateRef = ref(None)
@@ -959,6 +920,7 @@ let createTestIndexer = (): t<'processConfig> => {
                   ~addresses=state.addresses->AddressRows.Table.rows,
                 ),
                 ~registrationsByChainId,
+                ~simulateByChainId,
                 ~exitAfterFirstEventBlock,
                 ~effectRetries=false,
                 ~effectCallRecorder=state->recordEffectCall,

@@ -60,7 +60,7 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 import { describe, it } from "vitest";
 import { createTestIndexer, indexer } from "envio";
 
-const miner = "0x000000000000000000000000000000000000beef";
+const miner = "0x000000000000000000000000000000000000bEEF";
 
 describe("onBlock field selection", () => {
   it("rejects a field the ecosystem's blocks don't have", (t) => {

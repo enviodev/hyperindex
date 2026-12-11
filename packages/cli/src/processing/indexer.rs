@@ -25,6 +25,7 @@ use crate::indexer::storage::RegisteredAddresses;
 use crate::js_number::{chain_id_from_js, u64_to_js};
 use crate::js_thread::JsThread;
 use crate::logger::{BoundLogger, Level};
+use crate::sources::simulate::undelivered_message;
 use crate::storage::types::Addresses;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
@@ -658,6 +659,14 @@ impl Indexer {
         let mut held = Vec::with_capacity(chains.len());
         for mut chain_items in chains {
             let meta = std::mem::take(&mut chain_items.items.meta);
+            if let Some(delivery) = self
+                .chains
+                .iter()
+                .find(|chain| chain.id == chain_items.chain_id)
+                .and_then(|chain| chain.simulate_delivery.as_ref())
+            {
+                delivery.mark_delivered(&meta);
+            }
             held.push((u64_to_js(chain_items.chain_id), chain_items.items));
             kept.push((chain_items.chain_id, meta));
         }
@@ -980,6 +989,20 @@ impl Indexer {
     }
 
     async fn exit(&self) -> Step {
+        // A test indexer run fails rather than succeed when an item it
+        // simulated never reached a handler: dead test input.
+        let undelivered: Vec<(u64, Vec<usize>)> = self
+            .chains
+            .iter()
+            .filter_map(|chain| {
+                let delivery = chain.simulate_delivery.as_ref()?;
+                Some((chain.id, delivery.undelivered()))
+            })
+            .collect();
+        if let Some(message) = undelivered_message(&undelivered) {
+            self.fail(&message, None);
+            return Ok(());
+        }
         self.stage_chain_meta();
         self.host
             .ask(|request| HostRequest::Exit { request })
