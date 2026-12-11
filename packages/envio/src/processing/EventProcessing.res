@@ -114,10 +114,18 @@ let firstRunBatch = async (batch: Batch.t, ~runtime) => {
 // refused from here on like any resolved run's. It is its event's handler run,
 // so its time counts as one.
 let keep = (run: RunScope.handlerRun, ~speculation: Speculation.t, ~runtime) => {
-  let writtenBlocks = runtime.HandlerRuntime.params.hostState->HostState.writtenBlocks
+  let hostState = runtime.HandlerRuntime.params.hostState
+  let writtenBlocks = hostState->HostState.writtenBlocks
   speculation.writes->Array.forEach(({table, change}) =>
     table->InMemoryTable.Entity.setFromHandler(~writtenBlocks, change)
   )
+  switch (hostState->HostState.effectCallRecorder, speculation.effectCalls) {
+  | (Some(record), Some(calls)) =>
+    let chainId = run.item->Internal.getItemChainId
+    let blockNumber = run.item->Internal.getItemBlockNumber
+    calls->Array.forEach(({effectName, call}) => record(~effectName, ~chainId, ~blockNumber, call))
+  | _ => ()
+  }
   run.mode = Final
   switch runtime->eventStat(run.item) {
   | Some(stat) => stat->HostState.recordHandlerDuration(~duration=speculation.seconds)

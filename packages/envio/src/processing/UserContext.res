@@ -344,12 +344,17 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
   )
   // Reads the run when called, so a kept `context.effect` is refused once its
   // handler resolved, like a kept entity accessor. Recorded here rather than in
-  // `callEffect`, which calls itself again after a preload abort.
+  // `callEffect`, which calls itself again after a preload abort. A speculative
+  // run's calls are held, like its writes, and recorded if the batch keeps it.
   let effect = (effect: Internal.effect, input) => {
     let run = RunScope.currentHandlerRunOrThrow(~prop="effect")
     // Recorded before the call starts: building its cache key can throw.
-    switch params.hostState->HostState.effectCallRecorder {
-    | Some(record) if !run.isPreload =>
+    let recorded = switch (params.hostState->HostState.effectCallRecorder, run->RunScope.modeOf) {
+    | (Some(_), Speculative(speculation)) =>
+      let call: HostState.effectCall = {input: input}
+      speculation->Speculation.holdEffectCall({effectName: effect.name, call})
+      Some(call)
+    | (Some(record), Final) =>
       let call: HostState.effectCall = {input: input}
       record(
         ~effectName=effect.name,
@@ -357,13 +362,17 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
         ~blockNumber=run.item->Internal.getItemBlockNumber,
         call,
       )
-      params
-      ->callEffect(~run, ~caller=None, effect, input)
-      ->Promise.thenResolve(output => {
+      Some(call)
+    | (Some(_), Preload) | (None, _) => None
+    }
+    let output = params->callEffect(~run, ~caller=None, effect, input)
+    switch recorded {
+    | Some(call) =>
+      output->Promise.thenResolve(output => {
         call->HostState.setEffectCallOutput(output)
         output
       })
-    | _ => params->callEffect(~run, ~caller=None, effect, input)
+    | None => output
     }
   }
   context

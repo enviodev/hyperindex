@@ -17,6 +17,8 @@ type heldWrite = {
   change: Change.t<Internal.entity>,
 }
 
+type heldEffectCall = {effectName: string, call: HostState.effectCall}
+
 // Per handler: whether its first runs are worth speculating on. A speculative
 // run that isn't kept costs more than a preload run, which drops its writes
 // and records nothing, so a handler whose speculative runs are mostly not kept
@@ -68,10 +70,26 @@ type t = {
   mutable mustRunAgain: bool,
   // How long the run took, recorded as its event's handler time if it's kept.
   mutable seconds: float,
+  // The `context.effect` calls the run made, recorded if it's kept. Only a
+  // test indexer records calls, so the array is made on the first one.
+  mutable effectCalls: option<array<heldEffectCall>>,
   policy: Policy.t,
 }
 
-let make = (~policy) => {reads: [], writes: [], mustRunAgain: false, seconds: 0., policy}
+let make = (~policy) => {
+  reads: [],
+  writes: [],
+  mustRunAgain: false,
+  seconds: 0.,
+  effectCalls: None,
+  policy,
+}
+
+let holdEffectCall = (speculation: t, call: heldEffectCall) =>
+  switch speculation.effectCalls {
+  | Some(calls) => calls->Array.push(call)
+  | None => speculation.effectCalls = Some([call])
+  }
 
 // Whether the run holds a write to `key`. A first run doesn't read its own
 // writes back, so one that reads an entity it wrote can't be kept. The key is
