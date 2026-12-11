@@ -2245,7 +2245,7 @@ export type IndexerFromConfig<Config extends IndexerConfigTypes = GlobalConfig> 
      *
      * Like onEvent, it first runs with `context.isPreload` true: guard side effects with it.
      * If the indexer stops before the rollback is saved, the rollback and this handler can run again
-     * after a restart.
+     * after a restart. `createTestIndexer` never rolls back, so it never runs this handler.
      */
     readonly onRollback: (handler: (args: OnRollbackArgs<Config>) => Promise<void>) => void;
     /**
