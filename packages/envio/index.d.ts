@@ -2391,6 +2391,14 @@ type AddressRegistration = {
   readonly contract: string;
 };
 
+/** One `context.effect(...)` call of a handler. */
+type EffectCall = {
+  /** The value the handler passed. */
+  readonly input: unknown;
+  /** The value the handler received. Absent when the call failed or had not resolved. */
+  readonly output?: unknown;
+};
+
 /** Extract entities from config. */
 type ConfigEntities<Config extends IndexerConfigTypes = GlobalConfig> =
   Config["entities"] extends Record<string, object> ? Config["entities"] : {};
@@ -2439,6 +2447,21 @@ type EntityChange<Config extends IndexerConfigTypes = GlobalConfig> = {
   /** Dynamic contract address registrations for this block. */
   readonly addresses?: {
     readonly sets?: readonly AddressRegistration[];
+  };
+  /**
+   * The `context.effect(...)` calls handlers made in this block, by effect
+   * name, in call order. Absent when the block made no call.
+   *
+   * - Calls made from inside another effect's function and the preload pass
+   *   are not listed.
+   * - The same input called twice is two entries, though the function ran once.
+   * - `input` is the value the handler passed, `output` the value it received,
+   *   the same objects: a handler that mutates one changes the entry.
+   *   No `output` on a call that failed, or that the handler did not await and
+   *   that had not resolved.
+   */
+  readonly effectCalls?: {
+    readonly [effectName: string]: readonly EffectCall[];
   };
 } & {
   readonly [K in keyof ConfigEntities<Config>]?: EntityChangeValue<
