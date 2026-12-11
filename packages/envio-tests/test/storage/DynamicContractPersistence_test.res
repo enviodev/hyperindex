@@ -74,9 +74,10 @@ let firstQuery = (items): MockSource.expectedItemsQuery => {
   reply: Respond({items, latestFetchedBlockNumber: 200}),
 }
 
-let withIndexer = body =>
+let withIndexer = (~mapStorage=?, body) =>
   scenario->Scenario.run(
     ~sources=[{chain: 1337, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
+    ~mapStorage?,
     async (~indexer, ~source) => {
       let sourceMock = source(1337)
 
@@ -142,7 +143,7 @@ describe("Dynamic contract persistence", () => {
     await withIndexer(
       async (sourceMock, indexer) => {
         // Both registrations happen at fetch time, but registering the block 10
-        // address spawns a partition that hasn't fetched yet — so the first batch
+        // address spawns a partition that hasn't fetched yet, so the first batch
         // can't progress past block 10, and the block 150 registration has to stay
         // pending until a later batch covers it.
         await sourceMock.expectItemsQueries([
@@ -173,6 +174,98 @@ describe("Dynamic contract persistence", () => {
           [],
           [row(dcAddress, "Gravatar", 10)],
           [row(dcAddress, "Gravatar", 10), row(lateDcAddress, "Gravatar", 150)],
+        ))
+      },
+    )
+  })
+
+  Async.it("writes the registrations of every batch one write takes in", async t => {
+    // Batches processed while a write is in flight are written together by the
+    // next one, each with the addresses it registered.
+    let stall = ref(None)
+    let registeredAddressesPerWrite = []
+    let mapStorage = (storage: Persistence.storage) => {
+      ...storage,
+      writeBatch: async (
+        ~batch,
+        ~rollback,
+        ~checkpoints,
+        ~config,
+        ~updatedEffectsCache,
+        ~updatedEntities,
+        ~registeredAddresses,
+        ~chainMetaData,
+        ~onWrite,
+      ) => {
+        registeredAddressesPerWrite->Array.push(registeredAddresses->Array.length)
+        switch stall.contents {
+        | Some(gate) => await gate
+        | None => ()
+        }
+        await storage.writeBatch(
+          ~batch,
+          ~rollback,
+          ~checkpoints,
+          ~config,
+          ~updatedEffectsCache,
+          ~updatedEntities,
+          ~registeredAddresses,
+          ~chainMetaData,
+          ~onWrite,
+        )
+      },
+    }
+    let handled = ref(0)
+    let handledAt = (blockNumber): MockSource.itemMock => {
+      blockNumber,
+      logIndex: 1,
+      handler: async _ => handled := handled.contents + 1,
+    }
+    let thirdDcAddress = "0x3333333333333333333333333333333333333333"->Address.unsafeFromString
+    await withIndexer(
+      ~mapStorage,
+      async (sourceMock, indexer) => {
+        await sourceMock.expectItemsQueries([
+          firstQuery([
+            registeringItem(~blockNumber=10, ~event="Gravatar.TestEvent", dcAddress),
+            registeringItem(~blockNumber=150, ~event="Gravatar.TestEvent", lateDcAddress),
+            handledAt(150),
+            registeringItem(~blockNumber=170, ~event="Gravatar.TestEvent", thirdDcAddress),
+            handledAt(170),
+          ]),
+        ])
+        await indexer.getBatchWritePromise()
+
+        let releaseStall = ref(() => ())
+        stall := Some(Promise.make((resolve, _reject) => releaseStall := (() => resolve())))
+        let writesBeforeStall = registeredAddressesPerWrite->Array.length
+        // The new partitions fetch in steps, so each step is a batch registering
+        // one address. The first one's write stalls, and the next two queue.
+        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=50)
+        await Scenario.waitUntil(
+          () => registeredAddressesPerWrite->Array.length > writesBeforeStall,
+          ~message="the first registering batch's write to start",
+        )
+        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=160)
+        await Scenario.waitUntil(() => handled.contents === 1, ~message="the block 150 batch")
+        sourceMock.drainPendingItemsQueries(~latestFetchedBlockNumber=200)
+        await Scenario.waitUntil(() => handled.contents === 2, ~message="the block 170 batch")
+        releaseStall.contents()
+        await indexer.getBatchWritePromise()
+
+        t.expect(
+          (
+            registeredAddressesPerWrite->Array.slice(~start=writesBeforeStall),
+            await queryAddresses(indexer),
+          ),
+          ~message="the queued batches are written together, each with its registration",
+        ).toEqual((
+          [1, 2],
+          [
+            row(dcAddress, "Gravatar", 10),
+            row(lateDcAddress, "Gravatar", 150),
+            row(thirdDcAddress, "Gravatar", 170),
+          ],
         ))
       },
     )

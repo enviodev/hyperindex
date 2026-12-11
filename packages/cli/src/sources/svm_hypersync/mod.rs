@@ -63,6 +63,10 @@ impl SvmHyperSyncClient {
         for batch in response.table("transactions") {
             let batch_counts =
                 transaction_counts::count_by_slot(batch).context("count transactions")?;
+            #[expect(
+                clippy::iter_over_hash_type,
+                reason = "sums counts, which any order sums alike"
+            )]
             for (slot, batch_count) in batch_counts {
                 let count = counts.entry(slot).or_default();
                 count.total += batch_count.total;
@@ -159,7 +163,7 @@ impl SvmHyperSyncClient {
                     let (next, last_returned, mut page) = block_hash_page(response)?;
                     // Each advancing cursor proves its half-open range was
                     // processed; block rows missing inside it are skipped slots.
-                    // A cursor that didn't advance proves nothing — leave it to
+                    // A cursor that didn't advance proves nothing: leave it to
                     // the paginator, which reports it as a source behind the
                     // head rather than a malformed coverage range.
                     if next > request_from {
@@ -198,7 +202,7 @@ impl SvmHyperSyncClient {
         if let Some(next_slot) = block_query.unread_until() {
             return Ok((
                 ItemsResponse {
-                    next_slot: next_slot as i64,
+                    next_slot: i64::try_from(next_slot).context("next_slot overflow")?,
                 },
                 Page::from_data(PageData::new(Ecosystem::Svm)),
             ));
@@ -217,7 +221,7 @@ impl SvmHyperSyncClient {
             ..Default::default()
         };
         // Under the server's default merge mode, requesting a table's columns
-        // is what opts the matched result set into that join — a table with an
+        // is what opts the matched result set into that join: a table with an
         // empty field list returns no rows (instructions and blocks are
         // exempt), so each opted-into table needs its columns spelled out.
         if !built.transaction_columns.is_empty() {
@@ -337,7 +341,7 @@ fn block_hash_page(response: simple::SolanaResponse) -> Result<(u64, Option<u64>
     let mut page = PageData::new(Ecosystem::Svm);
     let mut rows = page.blocks.builder();
     for block in &response.blocks {
-        push_block(&mut rows, block, None);
+        push_block(&mut rows, block, None)?;
     }
     page.add_blocks(rows.finish());
     Ok((next_slot, last_slot, page))
@@ -372,7 +376,7 @@ type CallKey = (u64, u32, Vec<u32>);
 /// Builds the page: the instructions some registration matches now, the
 /// transactions they belong to with the accounts those touched, and the
 /// blocks of the range. A slot a kept instruction or a block handler reads
-/// keeps every field fetched; any other keeps slot, hash and time — the hash
+/// keeps every field fetched; any other keeps slot, hash and time: the hash
 /// backs reorg detection, and the time tells a slot that produced a block
 /// from one the chain skipped. The program logs of a kept instruction ride
 /// on its row.
@@ -492,6 +496,10 @@ fn build_page(
     }
     // Account activity of a transaction the query read no other field of
     // still needs a row to ride on.
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "the builder sorts its rows by key when it finishes"
+    )]
     for ((slot, index), touched) in activities {
         if kept.contains(&(slot, index)) {
             continue;
@@ -505,6 +513,10 @@ fn build_page(
     }
     page.add_transactions(rows.finish());
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "collected into a set, the same in any order"
+    )]
     let mut referenced_slots: HashSet<u64> = referenced_transactions
         .iter()
         .map(|(slot, _)| *slot)
@@ -520,7 +532,7 @@ fn build_page(
             let counts = transaction_counts
                 .filter(|_| handler_slots.binary_search(&slot).is_ok())
                 .map(|counts| counts.get(&slot).copied().unwrap_or_default());
-            push_block(&mut rows, block, counts);
+            push_block(&mut rows, block, counts)?;
         } else {
             let observed = simple::Block {
                 slot: block.slot,
@@ -528,7 +540,7 @@ fn build_page(
                 block_time: block.block_time,
                 ..Default::default()
             };
-            push_block(&mut rows, &observed, None);
+            push_block(&mut rows, &observed, None)?;
         }
     }
     page.add_blocks(rows.finish());
@@ -580,6 +592,7 @@ mod tests {
                     should_checksum: false,
                     contract_register_indexes: vec![],
                     block_handlers: vec![],
+                    chain_start_block: 0,
                     transaction_masks: vec![],
                     event_block_masks: vec![],
                     transaction_registrations: vec![],
@@ -618,13 +631,13 @@ mod tests {
     async fn live_query_token_metadata() {
         let client = client_at("https://solana.hypersync.xyz".to_string());
 
-        let height = client.get_height().await.expect("get_height") as i64;
+        let height = client.get_height().await.expect("get_height");
         eprintln!("current slot: {}", height);
-        let from = height.saturating_sub(10_000).max(0);
+        let from = height.saturating_sub(10_000);
 
         let q = SolanaQuery {
-            from_slot: from as u64,
-            to_slot: Some(height as u64),
+            from_slot: from,
+            to_slot: Some(height),
             instruction_calls: vec![InstructionSelection {
                 executing_account: vec![TOKEN_METADATA_PROGRAM.parse().unwrap()],
                 ..Default::default()
@@ -843,6 +856,7 @@ mod tests {
                 should_checksum: false,
                 contract_register_indexes: vec![],
                 block_handlers: vec![],
+                chain_start_block: 0,
                 transaction_masks: vec![],
                 event_block_masks: vec![],
                 transaction_registrations: vec![],
@@ -1182,7 +1196,7 @@ mod tests {
     /// roles apart and the low byte carries the slot.
     fn key(tag: u8, slot: u64) -> [u8; 32] {
         let mut bytes = [tag; 32];
-        bytes[31] = slot as u8;
+        bytes[31] = slot.to_le_bytes()[0];
         bytes
     }
 
@@ -1364,11 +1378,12 @@ mod tests {
                 contract_register_indexes: vec![],
                 block_handlers: vec![crate::chain_buffer::schedule::BlockHandlerInput {
                     index: 0,
-                    start_block: 10,
+                    start_block: Some(10),
                     end_block: None,
                     interval: 1,
                     block_field_mask: Some((1u64 << SvmBlockField::Hash as u32) as f64),
                 }],
+                chain_start_block: 0,
                 transaction_masks: vec![],
                 event_block_masks: vec![],
                 transaction_registrations: vec![],
@@ -1396,5 +1411,160 @@ mod tests {
             })
             .collect();
         assert_eq!(skipped, vec![(10, false), (11, true), (12, false)]);
+    }
+
+    /// A slot on mainnet holding one CreateMetadataAccountV3 call.
+    const METADATA_SLOT: u32 = 417_950_033;
+
+    /// The SVM HyperSync source over Token Metadata's CreateMetadataAccountV3
+    /// calls, the chain's buffer it reads, and the set of the program's
+    /// address.
+    fn live_metadata_source() -> (
+        crate::sources::source::Source,
+        ChainBuffer,
+        crate::address_store::AddressSet,
+    ) {
+        let programs = vec![program(
+            "TokenMetadata",
+            vec![instruction(
+                "CreateMetadataAccountV3",
+                Some("0x21"),
+                None,
+                vec![selection::SvmOnEventRegistrationInput {
+                    is_wildcard: false,
+                    ..registration(0, false)
+                }],
+            )],
+        )];
+        let store = store_of(&programs);
+        let buffer = ChainBuffer::make(
+            ChainBufferConfig {
+                registrations: crate::chain_buffer::RegistrationsInput::Svm { programs },
+                should_checksum: false,
+                contract_register_indexes: vec![],
+                block_handlers: vec![],
+                chain_start_block: 0,
+                transaction_masks: vec![],
+                event_block_masks: vec![],
+                transaction_registrations: vec![],
+            },
+            &store,
+        )
+        .unwrap();
+        let source = crate::sources::testing::chain_sources::hyper_sync_source_with_token(
+            "svm",
+            "https://solana.hypersync.xyz".to_string(),
+            &std::env::var("ENVIO_API_TOKEN").unwrap(),
+            &buffer,
+        );
+        let set = crate::address_store::test_support::set_of(&store, &["TokenMetadata"]);
+        (source, buffer, set)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "live: needs ENVIO_API_TOKEN and network access to solana.hypersync.xyz"]
+    async fn live_a_page_asks_for_its_inclusive_slot_range_and_builds_items_by_registration() {
+        let (source, buffer, address_set) = live_metadata_source();
+        let fetched = crate::sources::testing::chain_sources::fetch(
+            &source,
+            crate::sources::source::ItemsQuery {
+                known_height: METADATA_SLOT + 1_010,
+                ..crate::sources::testing::chain_sources::events_query(
+                    METADATA_SLOT - 10,
+                    Some(METADATA_SLOT + 10),
+                    vec![0],
+                )
+            },
+            &address_set,
+        )
+        .await
+        .page();
+        buffer.merge_page(&fetched.page, 0, true);
+        let items: Vec<(u64, u32, Vec<i64>, u32)> = buffer
+            .build_items_for_test(0, u64::MAX)
+            .into_iter()
+            .map(|item| match item {
+                Item::Svm {
+                    slot,
+                    transaction_index,
+                    path,
+                    registration,
+                    ..
+                } => (slot, transaction_index, path, registration),
+                _ => panic!("expected an instruction item"),
+            })
+            .collect();
+        // An SVM page reports no height of its own.
+        assert_eq!(
+            (
+                fetched.latest_fetched_block_number,
+                fetched.known_height,
+                items
+            ),
+            (
+                METADATA_SLOT + 10,
+                None,
+                vec![(u64::from(METADATA_SLOT), 228, vec![4], 0)]
+            )
+        );
+    }
+
+    // Where slots can still be reorged the source reads every slot of the
+    // range, which is also what lets a skipped slot fall back to the last real
+    // one's time. Past the instruction, the range holds none of its own.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "live: needs ENVIO_API_TOKEN and network access to solana.hypersync.xyz"]
+    async fn live_a_range_reaching_reorgable_slots_reads_every_slot() {
+        let (source, _buffer, address_set) = live_metadata_source();
+        let hashed_slots = |reorgable_from: Option<u32>| {
+            let (source, address_set) = (&source, &address_set);
+            async move {
+                let fetched = crate::sources::testing::chain_sources::fetch(
+                    source,
+                    crate::sources::source::ItemsQuery {
+                        reorgable_from,
+                        known_height: METADATA_SLOT + 1_003,
+                        ..crate::sources::testing::chain_sources::events_query(
+                            METADATA_SLOT + 1,
+                            Some(METADATA_SLOT + 3),
+                            vec![0],
+                        )
+                    },
+                    address_set,
+                )
+                .await
+                .page();
+                let buffer = ChainBuffer::make(
+                    ChainBufferConfig {
+                        registrations: crate::chain_buffer::RegistrationsInput::Svm {
+                            programs: vec![],
+                        },
+                        should_checksum: false,
+                        contract_register_indexes: vec![],
+                        block_handlers: vec![],
+                        chain_start_block: 0,
+                        transaction_masks: vec![],
+                        event_block_masks: vec![],
+                        transaction_registrations: vec![],
+                    },
+                    &svm_store(&[]),
+                )
+                .unwrap();
+                buffer.merge_page(&fetched.page, 0, true);
+                buffer
+                    .get_block_hashes(i64::from(METADATA_SLOT) + 1, i64::from(METADATA_SLOT) + 4)
+                    .block_numbers
+            }
+        };
+        let slots: Vec<i64> = (1..=3)
+            .map(|offset| i64::from(METADATA_SLOT) + offset)
+            .collect();
+        assert_eq!(
+            (
+                hashed_slots(None).await,
+                hashed_slots(Some(METADATA_SLOT + 1)).await
+            ),
+            (vec![], slots)
+        );
     }
 }

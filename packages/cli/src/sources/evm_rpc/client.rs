@@ -17,7 +17,7 @@ use crate::sources::request_stats::{RequestStat, Stats};
 /// failures that say the provider could not deliver the answer it was asked
 /// for, rather than that it is unreachable, have their own variants.
 #[derive(Debug)]
-pub enum RpcError {
+pub(crate) enum RpcError {
     JsonRpc {
         code: i64,
         message: String,
@@ -79,7 +79,7 @@ struct JsonRpcResponse {
     error: Option<JsonRpcErrorObject>,
 }
 
-pub struct JsonRpcClient {
+pub(crate) struct JsonRpcClient {
     http: reqwest::Client,
     url: String,
     /// Reported back on a timeout, where naming the limit that was hit is the
@@ -92,7 +92,7 @@ pub struct JsonRpcClient {
     permits: Semaphore,
     /// The timing of every request that finished and has not been reported
     /// yet. Requests are billed per source rather than per call, so whichever
-    /// call reports next carries what finished since the last one did — a
+    /// call reports next carries what finished since the last one did: a
     /// read that several partitions shared counts once, whoever issued it.
     stats: Stats,
 }
@@ -100,7 +100,7 @@ pub struct JsonRpcClient {
 impl JsonRpcClient {
     /// High enough to keep a healthy provider's pipe full, low enough that the
     /// burst above stays a queue rather than a stampede.
-    pub const fn default_max_concurrent_requests() -> usize {
+    pub(crate) const fn default_max_concurrent_requests() -> usize {
         100
     }
 
@@ -112,16 +112,20 @@ impl JsonRpcClient {
             .expect("the request semaphore is never closed")
     }
 
-    pub fn new(
+    pub(crate) fn new(
         url: String,
         request_timeout_millis: u64,
         max_concurrent_requests: usize,
         headers: Option<HashMap<String, String>>,
     ) -> Result<Self> {
-        let mut builder = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_millis(request_timeout_millis));
+        let mut builder =
+            http_client_builder().timeout(std::time::Duration::from_millis(request_timeout_millis));
         if let Some(headers) = headers {
             let mut header_map = HeaderMap::with_capacity(headers.len());
+            #[expect(
+                clippy::iter_over_hash_type,
+                reason = "into a HeaderMap, which keeps no order of its own"
+            )]
             for (name, value) in headers {
                 let header_name = HeaderName::try_from(name.as_str())
                     .with_context(|| format!("invalid RPC header name {name:?}"))?;
@@ -143,13 +147,13 @@ impl JsonRpcClient {
 
     /// The requests that finished since the last call, for the caller to
     /// report.
-    pub fn take_stats(&self) -> Vec<RequestStat> {
+    pub(crate) fn take_stats(&self) -> Vec<RequestStat> {
         self.stats.take()
     }
 
     /// Every request is timed here, whether or not it answered: it was made,
     /// and is billed.
-    pub async fn request<T: DeserializeOwned>(
+    pub(crate) async fn request<T: DeserializeOwned>(
         &self,
         method: &str,
         params: serde_json::Value,
@@ -160,7 +164,7 @@ impl JsonRpcClient {
     /// A request whose timing is reported under `stat_method` rather than the
     /// JSON-RPC method, so a request made for a reason of its own is counted
     /// apart from the ones it shares a method with.
-    pub async fn request_recorded_as<T: DeserializeOwned>(
+    pub(crate) async fn request_recorded_as<T: DeserializeOwned>(
         &self,
         stat_method: &str,
         method: &str,
@@ -294,8 +298,27 @@ impl JsonRpcClient {
         }
     }
 
-    pub async fn get_height(&self) -> Result<u64, RpcError> {
+    pub(crate) async fn get_height(&self) -> Result<u64, RpcError> {
         let result: String = self.request("eth_blockNumber", json!([])).await?;
         parse_hex_u64(&result).map_err(RpcError::Other)
+    }
+}
+
+/// HTTP/1.1 only: HyperRPC serves each HTTP/2 connection with limited
+/// parallelism, so one connection read blocks about three times slower.
+fn http_client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().http1_only()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_rpc_source_speaks_http1_to_a_server_offering_http2() {
+        assert_eq!(
+            crate::test_tls::protocol_negotiated_by(http_client_builder()).await,
+            Some(b"http/1.1".to_vec())
+        );
     }
 }

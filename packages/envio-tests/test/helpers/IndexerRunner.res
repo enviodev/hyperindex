@@ -94,7 +94,7 @@ type rec t = {
   delay: int => promise<unit>,
   waitUntilReady: unit => promise<unit>,
   query: 'entity. string => promise<array<'entity>>,
-  queryHistory: 'entity. string => promise<array<Change.t<'entity>>>,
+  queryHistory: 'entity. string => promise<array<HistoryRow.t<'entity>>>,
   // `envio_addresses` isn't an entity, so it has a read path of its own. The
   // stored key is rendered back here, the only place a test needs a string.
   queryAddresses: unit => promise<array<addressRow>>,
@@ -130,7 +130,7 @@ type rec t = {
   // next initialize uploads it from.
   dumpEffectCache: unit => promise<unit>,
   // What an operator sees by default: every line at info and above this run has
-  // logged so far, in order — the run's own and its chains'.
+  // logged so far, in order: the run's own and its chains'.
   infoAndAboveLogs: unit => array<logEntry>,
   // Every line this run has logged so far, trace included, as the JSON objects
   // the logger wrote: `level` and `msg`, then the fields.
@@ -139,6 +139,10 @@ type rec t = {
   // `~holdRealtime`.
   releaseRealtime: unit => unit,
 }
+
+// How long `advanceTime` waits on a database call before counting it as held
+// by the test, as a row lock a test keeps open holds it.
+let databaseCallLimitMillis = 2_000.
 
 // Storage the indexer awaits outside a processing pass or a write, as
 // catching up does on its way to realtime, is still the indexer at work. A
@@ -228,7 +232,7 @@ let writeLogsForFailure = (logger, ~pgSchema) => {
 }
 
 // Runs `body` against a fresh indexer in a Postgres schema of its own, then
-// tears both down — so tests never stop an indexer by hand, and files can run
+// tears both down, so tests never stop an indexer by hand, and files can run
 // in parallel against one database. Cleanup runs even when the body throws,
 // otherwise a failing test would leave its schema and connections behind.
 //
@@ -240,7 +244,7 @@ let run = async (
   // One capture for the whole run, `restart` and siblings included, so a test
   // reads the resumed indexer's lines after the ones that led to them.
   ~logger=Logger.makeInMemory(),
-  ~sourceTiming: option<SourceManager.timing>=?,
+  ~sourceTiming: option<Runtime.timing>=?,
   // Runs the source layer's timers on this clock instead of real time.
   ~clock: option<VirtualClock.t>=?,
   ~startBlockRetry=?,
@@ -253,9 +257,9 @@ let run = async (
   ~holdRealtime=false,
   // Runs it behind the same barrier with a stand-in supervisor releasing it on
   // the real predicate, so a scenario exercises the held path without a test
-  // having to drive it. A split run can't be simulated here — the sources a
+  // having to drive it. A split run can't be simulated here (the sources a
   // test drives are objects in this process, which a forked worker wouldn't
-  // have — but the hold, the predicate and the release are the production ones.
+  // have), but the hold, the predicate and the release are the production ones.
   ~superviseRun=false,
   ~onError=?,
   ~onExit=?,
@@ -320,7 +324,7 @@ let run = async (
     }
 
   // ClickHouse writes into a database of this run's own, whenever the config it
-  // runs under enables it — a restart's included. Only a run that pointed an
+  // runs under enables it, a restart's included. Only a run that pointed an
   // indexer at it drops it, so a run that never does needs no server.
   let clickHouseDatabase = provideClickHouse ? Some(TestClickHouse.make()) : None
   let usedClickHouse = ref(false)
@@ -332,6 +336,8 @@ let run = async (
     // Startup runs on the real clock, a restart's included.
     Clock.refuseReal := false
     let storageCallsInFlight = ref(0)
+    // The calls that reached the database, past whatever `mapStorage` holds.
+    let databaseCallsInFlight = ref(0)
     let config = switch chains {
     | Some(chainIds) => baseConfig->Config.isolate(~chainIds)
     | None => baseConfig
@@ -350,38 +356,34 @@ let run = async (
     }
     let sql = TestPgSchema.client(~logger)
     clients->Array.push(sql)->ignore
-    // Tracking tables in Hasura costs ~1.9 seconds per indexer.
-    let client = Storage.clientFromEnv(
-      ~config,
-      ~logger,
-      ~pgSchema,
-      ~isHasuraEnabled=false,
-      ~port=?postgresPort,
-    )
-    let storage =
-      mapStorage(
-        Storage.make(~client, ~cacheDir, ~ecosystem=config.ecosystem.name),
-      )->countStorageCalls(~inFlight=storageCallsInFlight)
-    storages->Array.push(storage)
-    Main.setGlobalInitialState(None)
+    Main.setGlobalIndexer(None)
 
     let onError = switch onError {
     | Some(onError) => onError
     | None => failWith
     }
 
-    let initialState = await storage->Persistence.initForRun(
-      ~logger,
+    let client = await Indexer.make(
+      ~storage=Storage.optionsFromEnv(~config, ~pgSchema, ~port=?postgresPort),
       ~config,
+      ~purpose=Index,
       ~reset,
       ~isDevelopmentMode=true,
-      ~startBlockRetry?,
+      ~logger,
+      ~cacheDir,
+      ~headRetry=?startBlockRetry,
       ~sourceTiming=?startupTiming,
     )
+    let storage =
+      Storage.make(~client, ~cacheDir)
+      ->countStorageCalls(~inFlight=databaseCallsInFlight)
+      ->mapStorage
+      ->countStorageCalls(~inFlight=storageCallsInFlight)
+    storages->Array.push(storage)
     // `Main.start` does this before handler modules load, so the exported
     // indexer can expose persisted state. Without it every `indexer.chains[N]`
     // getter silently falls back to static config.
-    Main.setGlobalInitialState(Some(initialState))
+    Main.setGlobalIndexer(Some(client))
 
     // Same order as `Main.start`: storage is initialized - which is where a
     // `start_block: latest` chain reads its head - before handler modules load,
@@ -404,18 +406,20 @@ let run = async (
         () =>
           Promise.resolve()
           ->Promise.thenResolve(() =>
-            stateRef.contents->Option.forEach(IndexerState.releaseRealtime)
+            stateRef.contents->Option.forEach(state =>
+              state->HostState.runtime->Runtime.releaseRealtime
+            )
           )
           ->ignore,
       )
     } else {
       None
     }
-    let state = IndexerState.makeFromDbState(
-      ~initialState,
+    let state = HostState.makeFromDbState(
       ~config,
       ~logger,
       ~storage,
+      ~indexer=client,
       ~registrationsByChainId,
       ~sourceTiming?,
       ~targetBufferSize?,
@@ -429,7 +433,7 @@ let run = async (
     )
     stateRef := Some(state)
     Clock.refuseReal := clock->Option.isSome
-    state->IndexerLoop.start
+    state->RuntimeHost.start
 
     // Persist before stopping, else a resumed indexer loses uncommitted state,
     // then let any in-flight batch or write settle so nothing from this run
@@ -444,12 +448,12 @@ let run = async (
         let promise = (
           async () => {
             await state->Writing.flush
-            state->IndexerState.stop
+            state->HostState.stop
             // Tests deliberately leave handlers that never resolve, which pins
-            // `isProcessing` for good — so that wait is short and giving up on
-            // it is expected.
+            // `isRunningHandlers` for good, so that wait is short and giving up
+            // on it is expected.
             let processingDeadline = Date.now() +. 2000.
-            while state->IndexerState.isProcessing && Date.now() < processingDeadline {
+            while state->HostState.isRunningHandlers && Date.now() < processingDeadline {
               await Utils.delay(1)
             }
             // A write is different: `run` drops the schema straight after, and
@@ -457,7 +461,7 @@ let run = async (
             // test blocks one indefinitely, so this bound is a backstop rather
             // than something any run is expected to hit.
             let writeDeadline = Date.now() +. 30_000.
-            while state->IndexerState.writeFiber->Option.isSome && Date.now() < writeDeadline {
+            while state->HostState.writeFiber->Option.isSome && Date.now() < writeDeadline {
               await Utils.delay(1)
             }
           }
@@ -581,9 +585,9 @@ let run = async (
         let changes = items->S.parseOrThrow(
           S.array(
             S.union([
-              S.object((s): Change.t<Internal.entity> => {
+              S.object((s): HistoryRow.t<Internal.entity> => {
                 s.tag(EntityHistory.changeFieldName, EntityHistory.RowAction.SET)
-                Change.Set({
+                Set({
                   checkpointId: s.field(
                     EntityHistory.checkpointIdFieldName,
                     EntityHistory.unsafeCheckpointIdSchema,
@@ -592,7 +596,7 @@ let run = async (
                   entity: s.flatten(entityConfig->storedRowSchema),
                 })
               }),
-              S.object((s): Change.t<Internal.entity> => {
+              S.object((s): HistoryRow.t<Internal.entity> => {
                 s.tag(EntityHistory.changeFieldName, EntityHistory.RowAction.DELETE)
                 Delete({
                   entityId: s.field("id", entityConfig.table->Table.getIdSchema),
@@ -612,13 +616,16 @@ let run = async (
         ))
         ->Array.toSorted(((a, aChain), (b, bChain)) => {
           switch String.compare(
-            entityIdToKey(a->Change.getEntityId),
-            entityIdToKey(b->Change.getEntityId),
+            entityIdToKey(a->HistoryRow.getEntityId),
+            entityIdToKey(b->HistoryRow.getEntityId),
           ) {
           | 0. =>
             // Compared as bigints: checkpoint ids are unbounded, and past 2^53
             // a float comparison would call distinct ids equal.
-            let (aCheckpoint, bCheckpoint) = (a->Change.getCheckpointId, b->Change.getCheckpointId)
+            let (aCheckpoint, bCheckpoint) = (
+              a->HistoryRow.getCheckpointId,
+              b->HistoryRow.getCheckpointId,
+            )
             if aCheckpoint < bCheckpoint {
               -1.
             } else if aCheckpoint > bCheckpoint {
@@ -639,20 +646,21 @@ let run = async (
 
     // Nothing in the indexer's hands: no pass, no write, no storage call. Each
     // wait below adds what else it needs settled.
+    let activity = () => state->HostState.runtime->Runtime.activity
+    let isProcessing = () => activity().isProcessing || state->HostState.isRunningHandlers
     let isQuiet = () =>
-      !(state->IndexerState.isProcessing) &&
-      !(state->IndexerState.isRegisteringContracts) &&
-      state->IndexerState.writeFiber->Option.isNone &&
+      !isProcessing() &&
+      !activity().isRegisteringContracts &&
+      state->HostState.writeFiber->Option.isNone &&
       storageCallsInFlight.contents === 0
 
-    // Not the committed frontier catching up with the processed one: a
-    // rollback moves the processed frontier with a diff that is written only
-    // beside the next batch, so after a rollback the two stay apart until the
-    // source answers, and an indexer waiting on the source is idle.
-    let hasUnwrittenBatches = () => state->IndexerState.processedBatches->Utils.Array.notEmpty
+    // Not whether storage holds everything processed: a rollback's diff is
+    // written only beside the next batch, so after a rollback it waits until
+    // the source answers, and an indexer waiting on the source is idle.
+    let hasUnwrittenBatches = () => state->HostState.processedBatches->Utils.Array.notEmpty
 
     let isWaitingOnStorage = () =>
-      state->IndexerState.writeFiber->Option.isSome || storageCallsInFlight.contents > 0
+      state->HostState.writeFiber->Option.isSome || storageCallsInFlight.contents > 0
 
     let waitUntilIdle = async () => {
       await state->Writing.flush
@@ -665,9 +673,7 @@ let run = async (
         if !isWaitingOnStorage() {
           attempts := attempts.contents + 1
         }
-        settled := if (
-            isQuiet() && !(state->IndexerState.shouldFinalizeIndexes) && !hasUnwrittenBatches()
-          ) {
+        settled := if isQuiet() && !activity().shouldFinalizeIndexes && !hasUnwrittenBatches() {
             settled.contents + 1
           } else {
             0
@@ -677,11 +683,11 @@ let run = async (
       if settled.contents < 5 {
         let busy =
           [
-            (state->IndexerState.isProcessing, "processing a batch"),
-            (state->IndexerState.isRegisteringContracts, "registering contracts"),
-            (state->IndexerState.writeFiber->Option.isSome, "writing"),
+            (isProcessing(), "processing a batch"),
+            (activity().isRegisteringContracts, "registering contracts"),
+            (state->HostState.writeFiber->Option.isSome, "writing"),
             (storageCallsInFlight.contents > 0, "waiting on a storage call"),
-            (state->IndexerState.shouldFinalizeIndexes, "due to finalize indexes"),
+            (activity().shouldFinalizeIndexes, "due to finalize indexes"),
             (hasUnwrittenBatches(), "holding processed batches not yet written"),
           ]
           ->Array.filter(((isBusy, _)) => isBusy)
@@ -695,7 +701,7 @@ let run = async (
     {
       getBatchWritePromise: () => {
         Utils.Promise.makeAsync(async (resolve, _reject) => {
-          let before = state->IndexerState.processedBatchesCount
+          let before = activity().processedBatchesCount
           // Wait until a new batch is processed and written. A reorg batch can
           // land before this call (e.g. while the test awaits the rollback), so
           // also stop once the indexer has fully settled.
@@ -705,11 +711,15 @@ let run = async (
             let isIdle = isQuiet() && !hasUnwrittenBatches()
 
             // Catching up hands off to the FinalizingIndexes phase, which is
-            // where readiness is decided — so a batch isn't settled until that
+            // where readiness is decided, so a batch isn't settled until that
             // phase is over. The idle fallback below still bounds the wait.
+            // A batch processed after the flush above is still unwritten: the
+            // next round flushes it.
             if (
-              before < state->IndexerState.processedBatchesCount &&
-                !(state->IndexerState.shouldFinalizeIndexes)
+              before < activity().processedBatchesCount &&
+              !activity().shouldFinalizeIndexes &&
+              !hasUnwrittenBatches() &&
+              state->HostState.writeFiber->Option.isNone
             ) {
               ()
             } else if isIdle && idleChecks.contents >= 5 {
@@ -729,13 +739,13 @@ let run = async (
         })
       },
       waitUntilIdle,
-      isRegisteringContracts: () => state->IndexerState.isRegisteringContracts,
+      isRegisteringContracts: () => activity().isRegisteringContracts,
       isIndexedAt: (~chainId, address, ~contractName, ~blockNumber) =>
         state
-        ->IndexerState.getChainState(~chainId=chainId->ChainId.fromInt)
-        ->ChainState.addressStore
+        ->HostState.runtime
+        ->Runtime.addressStore(chainId->ChainId.fromInt)
         ->AddressStore.isIndexedAt(address, contractName, blockNumber),
-      isResolvingReorg: () => state->IndexerState.isResolvingReorg,
+      isResolvingReorg: () => state->HostState.runtime->Runtime.isResolvingReorg,
       isWaitingOnStorage,
       advanceTime: millis =>
         switch clock {
@@ -744,33 +754,75 @@ let run = async (
           // on another timer. Weaker than `waitUntilIdle`: a chain mid-rollback,
           // or left waiting on a query, is settled without being idle. So is a
           // batch or write a test keeps from finishing, once nothing has touched
-          // the clock or the sources for a while — which is why pending writes
+          // the clock or the sources for a while, which is why pending writes
           // are only started here, not awaited.
           let settle = async () => {
             state->Writing.schedule
             let idle = ref(0)
             let still = ref(0)
-            let events = ref(clock.events)
-            // A write or storage call in flight gets a far longer quiet spell
-            // before it counts as held: a real one on a loaded runner can
+            let events = ref(clock->VirtualClock.activity)
+            // A batch, write or storage call in flight gets a far longer quiet
+            // spell before it counts as held: a real one on a loaded runner can
             // outlast the short one, and returning mid-flight would let the next
             // step read stale rows.
             // A write parked on its retry timer is waiting on this clock, not
             // on the database, so it gets the short spell.
             let quietLimit = () =>
-              (state->IndexerState.writeFiber->Option.isSome &&
-                state->IndexerState.waitingOnDatabase === 0) || storageCallsInFlight.contents > 0
+              isProcessing() ||
+              state->HostState.writeFiber->Option.isSome &&
+                state->HostState.waitingOnDatabase === 0 ||
+              storageCallsInFlight.contents > 0
                 ? 500
                 : 50
-            while idle.contents < 5 && still.contents < quietLimit() {
-              idle := if isQuiet() {
+            // A database call is waited out on the real clock, however few
+            // turns its round trips take: a slow server answers in its own
+            // time. One a test keeps blocked on a lock counts as held after
+            // `databaseCallLimitMillis`.
+            let databaseIdleAt = ref(Date.now())
+            let isWaitingOnDatabaseCall = () =>
+              if databaseCallsInFlight.contents > 0 {
+                Date.now() -. databaseIdleAt.contents < databaseCallLimitMillis
+              } else {
+                databaseIdleAt := Date.now()
+                false
+              }
+            // Each observation follows a yield, so the one that ends the wait
+            // is read after the last yield: a batch started or Rust work woken
+            // during it keeps the wait going, and the next timer never fires
+            // under it.
+            let busyTurns = ref(0)
+            let settling = ref(true)
+            while settling.contents {
+              await Utils.delay(0)
+              // Rust work on the clock is the indexer still moving, the same as
+              // JavaScript work is.
+              let busy = clock->VirtualClock.isBusy
+              busyTurns := if busy {
+                  busyTurns.contents + 1
+                } else {
+                  0
+                }
+              if busyTurns.contents > 5000 {
+                JsError.throwWithMessage(
+                  `advanceTime: Rust work on the virtual clock never settled. It may wake itself on every poll or hold a busy count it never releases. Busy: ${clock
+                    ->VirtualClock.busyCount
+                    ->Int.toString}.\n${clock->VirtualClock.describe}`,
+                )
+              }
+              idle := if isQuiet() && !busy {
                   idle.contents + 1
                 } else {
                   0
                 }
-              still := (clock.events === events.contents ? still.contents + 1 : 0)
-              events := clock.events
-              await Utils.delay(0)
+              let activity = clock->VirtualClock.activity
+              still := (activity === events.contents && !busy ? still.contents + 1 : 0)
+              events := activity
+              // Read on busy turns too, so a call's wait starts when it does.
+              let waitingOnDatabaseCall = isWaitingOnDatabaseCall()
+              settling :=
+                busy ||
+                waitingOnDatabaseCall ||
+                (idle.contents < 5 && still.contents < quietLimit())
             }
           }
           clock->VirtualClock.advance(millis, ~settle)
@@ -787,13 +839,9 @@ let run = async (
             "indexer.delay waits on virtual time, and this run opted out of it.",
           )
         },
-      releaseRealtime: () => state->IndexerState.releaseRealtime,
+      releaseRealtime: () => state->HostState.runtime->Runtime.releaseRealtime,
       waitUntilReady: async () => {
-        let isReady = () =>
-          state
-          ->IndexerState.chainStates
-          ->Dict.valuesToArray
-          ->Array.every(chainState => chainState->ChainState.isReady)
+        let isReady = () => state->HostState.runtime->Runtime.isRealtime
         let attempts = ref(0)
         while !isReady() && attempts.contents < 5000 {
           attempts := attempts.contents + 1
@@ -808,7 +856,7 @@ let run = async (
           // Wait for the in-progress rollback to be fully applied. RollbackReady
           // itself is transient (the reprocessing batch consumes it), so observe
           // the rollback flag clearing instead.
-          while state->IndexerState.isResolvingReorg {
+          while state->HostState.runtime->Runtime.isResolvingReorg {
             await Utils.delay(1)
           }
           // Skip an extra microtask for indexer to fire actions
@@ -841,7 +889,9 @@ let run = async (
       },
       queryHistory: (type entity, name) =>
         queryEntityHistory(config->entityConfigByName(name))->(
-          Utils.magic: promise<array<Change.t<Internal.entity>>> => promise<array<Change.t<entity>>>
+          Utils.magic: promise<array<HistoryRow.t<Internal.entity>>> => promise<
+            array<HistoryRow.t<entity>>,
+          >
         ),
       queryCheckpoints: () =>
         sql
@@ -876,10 +926,10 @@ let run = async (
         ->Sql.queryForTests(loadAllQuery(~pgSchema, ~tableName))
         ->(Utils.magic: promise<array<unknown>> => promise<array<{"id": string, "output": JSON.t}>>)
       },
-      snapshot: () => state->IndexerState.toMetrics,
+      snapshot: () => state->HostState.toMetrics,
       metric: async name => {
         // Parse the metric's samples back out of the rendered /metrics text.
-        Metrics.collect(~metrics=Some(state->IndexerState.toMetrics))
+        Metrics.collect(~metrics=Some(state->HostState.toMetrics))
         ->String.split("\n")
         ->Array.filterMap(line =>
           if line->String.startsWith(name ++ "{") || line->String.startsWith(name ++ " ") {
@@ -965,7 +1015,7 @@ let run = async (
   Clock.refuseReal := false
 
   // Every step runs even if an earlier one throws, and a teardown failure
-  // never replaces the body's — losing the real failure behind a cleanup
+  // never replaces the body's: losing the real failure behind a cleanup
   // error is how a broken test becomes unreadable.
   let teardownFailure = ref(None)
   let attempt = async step =>
@@ -999,7 +1049,7 @@ let run = async (
     | None => ()
     }
   }
-  // Dropped whether the body passed or threw — a leaked schema outlives the
+  // Dropped whether the body passed or threw: a leaked schema outlives the
   // information it could have carried, and the sweeper only covers workers
   // that died before getting here.
   switch clients->Array.get(0) {

@@ -205,8 +205,8 @@ pub(crate) fn history(entity: &Arc<Entity>, changes: &[Change<'_>]) -> ChangeSet
         .iter()
         .zip(&values)
         .map(|((id, _, checkpoint), value)| match value {
-            Some(value) => Staged::Set(value, *checkpoint as i64),
-            None => Staged::Delete(id, *checkpoint as i64),
+            Some(value) => Staged::Set(value, i64::try_from(*checkpoint).unwrap()),
+            None => Staged::Delete(id, i64::try_from(*checkpoint).unwrap()),
         })
         .collect::<Vec<_>>();
     change_set(entity.clone(), None, true, &staged)
@@ -550,7 +550,7 @@ async fn a_ttl_never_expires_a_delete_before_the_set_it_cancels() {
 
 /// A query that fails once its first rows are on the wire has already answered
 /// with a success status. Taking what arrived would hand a reader a partial
-/// result — or none — as if it were the whole of it.
+/// result (or none) as if it were the whole of it.
 /// The server keys a decimal kept as text as the store keys the value a filter
 /// names, however many zeros either carries.
 #[tokio::test]
@@ -784,7 +784,7 @@ async fn a_load_spelling_a_long_list_of_numbers_reads_what_it_names() {
     );
 }
 
-/// A value the statement spells as a call — a timestamp, bytes, a decimal —
+/// A value the statement spells as a call (a timestamp, bytes, a decimal)
 /// counts as several of the elements the server caps a statement at, which a
 /// long list of them outgrows long before the statement's own length does.
 #[tokio::test]
@@ -1157,8 +1157,8 @@ async fn a_resume_publishes_a_batch_postgres_committed_and_clickhouse_never_reco
 
 /// Every batch Postgres committed landed in ClickHouse first, as the
 /// checkpoint its frontier names. A database without that checkpoint lost the
-/// batch after taking it — a server that dropped an acknowledged insert, a
-/// restore from an older backup — and a resume over it would serve the
+/// batch after taking it (a server that dropped an acknowledged insert, a
+/// restore from an older backup), and a resume over it would serve the
 /// entities as they were before it, for good.
 #[tokio::test]
 #[ignore = "needs a ClickHouse server"]

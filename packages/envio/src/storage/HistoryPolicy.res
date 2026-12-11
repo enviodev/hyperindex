@@ -21,7 +21,7 @@ let decide = (config: Config.t, ~shouldSaveHistory: dict<bool>): t =>
     }
   }
 
-// Every chain the run indexes was decided for, so an absent one is a bug —
+// Every chain the run indexes was decided for, so an absent one is a bug:
 // answering `false` for it would silently leave the chain with nothing to roll
 // back to.
 let forChain = (t: t, chainId: ChainId.t): bool =>
@@ -42,5 +42,5 @@ let forScope = (t: t, ~scope: Internal.chainScope): bool =>
 
 // Whether a run has stale history to prune at all: history it keeps but doesn't
 // keep forever.
-let mayPrune = (config: Config.t, ~shouldSaveHistory: dict<bool>) =>
-  !config.shouldSaveFullHistory && shouldSaveHistory->anyChainSaves
+let mayPrune = (config: Config.t, ~anyChainSavesHistory) =>
+  !config.shouldSaveFullHistory && anyChainSavesHistory

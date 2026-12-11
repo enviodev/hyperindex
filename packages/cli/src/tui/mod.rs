@@ -1,21 +1,19 @@
-#![allow(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: the terminal UI redraw"
-)]
-
 mod format;
 mod logo;
+mod messages;
 mod render;
 mod session;
 mod state;
 #[cfg(test)]
 mod testing;
 
+use crate::logger::Logger;
+use messages::{Asker, Question};
 use napi_derive::napi;
 use render::{ColorLevel, Palette, SPINNER_INTERVAL_MS};
 use session::{Session, Size};
 use state::{Messages, State};
-use state::{TuiChain, TuiInfo, TuiMessage};
+use state::{TuiChain, TuiInfo};
 use std::{
     fs::File,
     io::{self, IsTerminal, Read, Write},
@@ -55,6 +53,10 @@ impl Tty {
 }
 
 impl Write for Tty {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "waits out a busy terminal in real time, outside any indexer clock"
+    )]
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         loop {
             match (&*self.0).write(buf) {
@@ -151,6 +153,10 @@ impl Drop for ShowCursorOnPanic {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the terminal UI redraws on wall-clock time, outside any indexer clock"
+)]
 fn now_ms() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -235,7 +241,7 @@ fn running_display() -> Option<mpsc::Sender<Command>> {
 
 /// Sends output meant for stdout above the display when there is one and
 /// stdout is the terminal it draws on. Returns whether it did.
-pub fn print_above_stdout(output: &[u8]) -> bool {
+pub(crate) fn print_above_stdout(output: &[u8]) -> bool {
     static IS_TERMINAL: OnceLock<bool> = OnceLock::new();
     print_above(
         output,
@@ -244,7 +250,7 @@ pub fn print_above_stdout(output: &[u8]) -> bool {
     )
 }
 
-pub fn print_above_stderr(output: &[u8]) -> bool {
+pub(crate) fn print_above_stderr(output: &[u8]) -> bool {
     static IS_TERMINAL: OnceLock<bool> = OnceLock::new();
     print_above(
         output,
@@ -256,7 +262,7 @@ pub fn print_above_stderr(output: &[u8]) -> bool {
 /// Where Rust loggers write: above the display while one is running, since a
 /// direct write to the terminal would land in the middle of its frame, and to
 /// stderr otherwise.
-pub struct LogWriter;
+pub(crate) struct LogWriter;
 
 impl Write for LogWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -280,8 +286,25 @@ pub struct Tui {
 
 #[napi]
 impl Tui {
+    /// Logs what it can't load through `logger`, with `boundFieldsJson` as
+    /// the JavaScript logger binds them.
     #[napi(factory)]
-    pub fn start(mut info: TuiInfo) -> napi::Result<Self> {
+    pub fn start(
+        mut info: TuiInfo,
+        logger: &Logger,
+        bound_fields_json: Vec<String>,
+    ) -> napi::Result<Self> {
+        let messages = Asker {
+            url: format!("{}/api/hyperindex/init", info.envio_app_url),
+            question: Question {
+                envio_version: info.version.clone(),
+                envio_api_token: info.envio_api_token.clone(),
+                ecosystem: info.ecosystem.clone(),
+                hyper_sync_networks: std::mem::take(&mut info.hyper_sync_networks),
+                rpc_networks: std::mem::take(&mut info.rpc_networks),
+            },
+            logger: logger.bind(bound_fields_json),
+        };
         if let Some(home) = crate::env::var("HOME") {
             info.project_dir = format::home_relative(&info.project_dir, &home);
         }
@@ -310,6 +333,7 @@ impl Tui {
         if let Ok(mut display) = DISPLAY.lock() {
             *display = Some(commands.clone());
         }
+        messages.ask(commands.clone());
         Ok(Tui {
             commands,
             running: true,
@@ -319,14 +343,6 @@ impl Tui {
     #[napi]
     pub fn update(&self, chains: Vec<TuiChain>) {
         let _ = self.commands.send(Command::Update(chains));
-    }
-
-    /// `null` when the messages failed to load.
-    #[napi]
-    pub fn set_messages(&self, messages: Option<Vec<TuiMessage>>) {
-        let _ = self.commands.send(Command::Messages(
-            messages.map_or(Messages::Failed, Messages::Loaded),
-        ));
     }
 
     /// Draws the final frame and returns once it is on screen, so it can run

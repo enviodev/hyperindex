@@ -16,6 +16,8 @@ describe("EffectState rollback", () => {
 
     // Survivors: monotonic metric counters and the consumed rate-limit budget.
     table.stats->EffectState.queueEnqueued(~count=4)
+    table.stats->EffectState.recordRetriedFailure->ignore
+    table.stats->EffectState.recordTimeout
     table->EffectState.recordInvalidation
     table->EffectState.commitCacheCount(~count=3)
     (table.rateLimitState->Option.getOrThrow).availableCalls = 2
@@ -28,7 +30,7 @@ describe("EffectState rollback", () => {
       {
         output: "out"->(Utils.magic: string => Internal.effectOutput),
         chainId: 1->ChainId.fromInt,
-        checkpointId: 0n,
+        block: Block(0),
       },
     )
 
@@ -63,6 +65,8 @@ describe("EffectState rollback", () => {
           invalidationsCount: 1.,
           cacheCount: Some(3),
           cacheCountAtStart: 0,
+          retryCount: 1.,
+          timeoutCount: 1.,
         },
       ],
     ))
@@ -82,6 +86,8 @@ describe("EffectState unregistered cache count", () => {
     invalidationsCount: 0.,
     cacheCount: Some(count),
     cacheCountAtStart: atStart,
+    retryCount: 0.,
+    timeoutCount: 0.,
   }
 
   it("renders a cache-only metric until the effect's table takes over", t => {
@@ -119,7 +125,7 @@ describe("EffectState unregistered cache count", () => {
       self
       ->EffectState.toMetrics
       ->Array.toSorted((a, b) => String.compare(a.effect, b.effect)),
-      ~message="one series per effect — the registered effect's table replaces its seed",
+      ~message="one series per effect: the registered effect's table replaces its seed",
     ).toEqual([
       cacheOnlyMetric(~effect="pending", ~count=2),
       cacheOnlyMetric(~effect="registered", ~count=1),

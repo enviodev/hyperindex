@@ -1,8 +1,8 @@
 // The contract name <-> id mapping every stored address row references: a
 // name's position in `names` is the id `envio_contracts` holds and
 // `envio_addresses.contract_id` points at. Ids must mean the same thing on
-// every chain and across restarts, so a mapping is built once — from the whole
-// config, never from a filtered subset — and read everywhere else.
+// every chain and across restarts, so a mapping is built once (from the whole
+// config, never from a filtered subset) and read everywhere else.
 type t = {
   // Id order. Index i is the name of contract id i.
   names: array<string>,
@@ -32,24 +32,13 @@ let make = (~names: array<string>): t => {
   indexNames(canonical)
 }
 
-// What a storage holds before it has been initialized: no contract has an id
-// yet, so every lookup fails rather than resolving against a stale mapping.
-let empty = indexNames([])
-
-// A mapping read back from storage. Taken verbatim: the stored order *is* the
-// id order the stored rows were written against, so re-canonicalizing it would
-// paper over a mapping that no longer matches those rows.
-let fromStoredNames = indexNames
-
 let names = (mapping: t) => mapping.names
 
-let idOfOrThrow = (mapping: t, name, ~context="") =>
+let idOfOrThrow = (mapping: t, name) =>
   switch mapping.idByName->Utils.Dict.dangerouslyGetNonOption(name) {
   | Some(id) => id
   | None =>
-    JsError.throwWithMessage(
-      `Contract "${name}"${context} is missing from the indexer's contract list.`,
-    )
+    JsError.throwWithMessage(`Contract "${name}" is missing from the indexer's contract list.`)
   }
 
 let nameOfOrThrow = (mapping: t, id) =>
@@ -60,7 +49,3 @@ let nameOfOrThrow = (mapping: t, id) =>
       `Contract id ${id->Int.toString} is outside the indexer's contract list.`,
     )
   }
-
-let isEqual = (a: t, b: t) =>
-  a.names->Array.length === b.names->Array.length &&
-    a.names->Array.everyWithIndex((name, idx) => b.names->Array.getUnsafe(idx) === name)

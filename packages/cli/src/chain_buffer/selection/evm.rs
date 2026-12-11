@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
 
@@ -9,24 +9,31 @@ use crate::ecosystems::evm::topic_filter::{TopicFilter, TopicFilters};
 /// One log selection of a built query: the emitters it reaches, and the
 /// 4-position topic filter (empty position = match any).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BuiltLogSelection {
+pub(crate) struct BuiltLogSelection {
     pub emitters: Emitters,
     pub topics: Vec<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Emitters {
+pub(crate) enum Emitters {
     /// Only these addresses.
     Listed(Vec<String>),
     /// Any address, with the registrations the selection was built from, so
     /// the same logs can be asked for another way.
     Any(AddressFreeOrigin),
+    /// The addresses of several listed selections at once, asked with their
+    /// topic0s at once. `parts` are those selections, which ask for the same
+    /// logs separately when one answer is too large.
+    Folded {
+        addresses: Vec<String>,
+        parts: Vec<BuiltLogSelection>,
+    },
 }
 
 /// The registrations an address-free selection was built from, by whether a
 /// registered address can stand in for them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AddressFreeOrigin {
+pub(crate) struct AddressFreeOrigin {
     /// Selected by their topics alone, so only ever asked for address-free.
     pub topic_only_registrations: Vec<i64>,
     /// Address-dependent registrations of client-filtered contracts, whose
@@ -36,12 +43,77 @@ pub struct AddressFreeOrigin {
 
 impl BuiltLogSelection {
     /// The emitter filter as a query sends it: empty for any address.
-    pub fn addresses(&self) -> &[String] {
+    pub(crate) fn addresses(&self) -> &[String] {
         match &self.emitters {
-            Emitters::Listed(addresses) => addresses,
+            Emitters::Listed(addresses) | Emitters::Folded { addresses, .. } => addresses,
             Emitters::Any(_) => &[],
         }
     }
+}
+
+/// Folds the listed selections that constrain topic0 alone into one asking for
+/// all their addresses and topic0s, for a source that pays per request. The
+/// answer can hold a log of one selection's event from another selection's
+/// address; matching drops it, since a registration only matches its own
+/// contract's addresses. A selection filtering topic1..3 stays apart: folding
+/// it would cross-multiply its filter with the others'. Each fold carries at
+/// most `max_addresses` addresses. Address-free selections are left as they
+/// are: folding a listed one in would ask for its events from every address.
+pub(crate) fn fold_listed_selections(
+    selections: Vec<BuiltLogSelection>,
+    max_addresses: usize,
+) -> Vec<BuiltLogSelection> {
+    let (foldable, mut result): (Vec<_>, Vec<_>) = selections.into_iter().partition(|selection| {
+        matches!(selection.emitters, Emitters::Listed(_))
+            && selection
+                .topics
+                .first()
+                .is_some_and(|topic0| !topic0.is_empty())
+            && selection.topics.iter().skip(1).all(Vec::is_empty)
+    });
+    let mut group: Vec<BuiltLogSelection> = Vec::new();
+    let mut group_addresses = 0;
+    for selection in foldable {
+        let addresses = selection.addresses().len();
+        if !group.is_empty() && group_addresses + addresses > max_addresses {
+            result.extend(fold_group(std::mem::take(&mut group)));
+            group_addresses = 0;
+        }
+        group_addresses += addresses;
+        group.push(selection);
+    }
+    result.extend(fold_group(group));
+    result
+}
+
+/// One selection for `group`, or the selection itself when it is alone.
+fn fold_group(mut group: Vec<BuiltLogSelection>) -> Option<BuiltLogSelection> {
+    if group.len() < 2 {
+        return group.pop();
+    }
+    // One address can be registered for two contracts.
+    let mut seen_addresses: HashSet<&str> = HashSet::new();
+    let mut addresses: Vec<String> = Vec::new();
+    let mut topic0s: Vec<String> = Vec::new();
+    for part in &group {
+        for address in part.addresses() {
+            if seen_addresses.insert(address) {
+                addresses.push(address.clone());
+            }
+        }
+        for topic0 in &part.topics[0] {
+            if !topic0s.contains(topic0) {
+                topic0s.push(topic0.clone());
+            }
+        }
+    }
+    Some(BuiltLogSelection {
+        emitters: Emitters::Folded {
+            addresses,
+            parts: group,
+        },
+        topics: vec![topic0s, Vec::new(), Vec::new(), Vec::new()],
+    })
 }
 
 /// The same logs as an address-free selection, asked for by the registered
@@ -102,7 +174,7 @@ struct RegistrationSelection {
 /// their topic0s, keeping the common case at a single log selection/request.
 /// Any other selection stays on its own: folding one that leaves topic0
 /// unconstrained would widen the fold to every log. Repeated topic0s and
-/// identical selections are deduplicated — several registrations may select
+/// identical selections are deduplicated: several registrations may select
 /// the same signature now that matching fans one log out to all of them. Each
 /// selection keeps the tags of everything folded into it.
 fn compress<Tag>(
@@ -144,7 +216,7 @@ pub(crate) struct BuiltSelection {
     pub log_selections: Vec<BuiltLogSelection>,
     /// Union over the selection's registrations; unsorted, deduplicated.
     pub block_fields: Vec<BlockField>,
-    /// Union over the selection's registrations; `TransactionIndex` excluded —
+    /// Union over the selection's registrations; `TransactionIndex` excluded:
     /// it's read off the log (the store key), and requesting it alone would
     /// pull the whole transaction table for nothing.
     pub transaction_fields: Vec<TransactionField>,
@@ -380,7 +452,7 @@ mod tests {
         }
     }
 
-    /// A store over `entries` plus a set spanning all of them — the pair a
+    /// A store over `entries` plus a set spanning all of them: the pair a
     /// query is built from.
     fn addresses(entries: &[(&str, &[&str])]) -> (crate::address_store::AddressStore, AddressSet) {
         let store = evm_store(entries);
@@ -414,6 +486,74 @@ mod tests {
         ClientFilteredContracts::from_vec(
             contract_names.iter().map(|name| name.to_string()).collect(),
         )
+    }
+
+    #[test]
+    fn listed_selections_filtering_topic0_alone_fold_up_to_the_address_cap() {
+        const ADDR_2: &str = "0x2222222222222222222222222222222222222222";
+        const ADDR_3: &str = "0x3333333333333333333333333333333333333333";
+        let only_topic0 = |sighash: &str, emitters: Emitters| BuiltLogSelection {
+            emitters,
+            topics: vec![vec![sighash.to_string()], vec![], vec![], vec![]],
+        };
+        let pool = only_topic0(SIGHASH_A, listed(&[ADDR]));
+        let minter = only_topic0(SIGHASH_B, listed(&[ADDR_2]));
+        let burner = only_topic0(SIGHASH_A, listed(&[ADDR_3]));
+        let address_free = only_topic0(SIGHASH_B, any(&[0], &[]));
+        let filtering_topic1 = BuiltLogSelection {
+            emitters: listed(&[ADDR_2]),
+            topics: vec![
+                vec![SIGHASH_A.to_string()],
+                vec![ADDR_TOPIC.to_string()],
+                vec![],
+                vec![],
+            ],
+        };
+        let folded = |parts: Vec<BuiltLogSelection>, addresses: &[&str]| BuiltLogSelection {
+            emitters: Emitters::Folded {
+                addresses: addresses
+                    .iter()
+                    .map(|address| address.to_string())
+                    .collect(),
+                parts,
+            },
+            topics: vec![
+                vec![SIGHASH_A.to_string(), SIGHASH_B.to_string()],
+                vec![],
+                vec![],
+                vec![],
+            ],
+        };
+        let selections = vec![
+            address_free.clone(),
+            pool.clone(),
+            filtering_topic1.clone(),
+            minter.clone(),
+            burner.clone(),
+        ];
+        assert_eq!(
+            (
+                fold_listed_selections(selections.clone(), 3),
+                fold_listed_selections(selections, 2),
+            ),
+            (
+                vec![
+                    address_free.clone(),
+                    filtering_topic1.clone(),
+                    folded(
+                        vec![pool.clone(), minter.clone(), burner.clone()],
+                        &[ADDR, ADDR_2, ADDR_3]
+                    ),
+                ],
+                // A third address is over the cap: the burner goes alone.
+                vec![
+                    address_free,
+                    filtering_topic1,
+                    folded(vec![pool, minter], &[ADDR, ADDR_2]),
+                    burner,
+                ],
+            )
+        );
     }
 
     #[test]

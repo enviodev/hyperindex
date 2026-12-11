@@ -2,7 +2,7 @@
 name: indexer-traces
 description: >-
   Use when needing call trace data from transactions. HyperSync supports trace
-  queries at the data layer. No handler-level trace API currently — access
+  queries at the data layer. No handler-level trace API currently. Access
   traces via HyperSync client directly.
 metadata:
   managed-by: envio
@@ -17,11 +17,11 @@ HyperSync supports full trace queries at the data layer, but the Envio Indexer d
 ## HyperSync Trace Support
 
 HyperSync can query traces with filtering by:
-- `from` / `to` — sender/recipient addresses
-- `address` — contract address
-- `callType` — call, delegatecall, staticcall
-- `type` — call, create, suicide, reward
-- `sighash` — function signatures
+- `from` / `to`: sender/recipient addresses
+- `address`: contract address
+- `callType`: call, delegatecall, staticcall
+- `type`: call, create, suicide, reward
+- `sighash`: function signatures
 
 Available trace fields: `From`, `To`, `CallType`, `Gas`, `Input`, `Value`, `GasUsed`, `Output`, `Subtraces`, `TraceAddress`, `TransactionHash`, `BlockNumber`, `Error`, and more.
 
@@ -35,9 +35,17 @@ import { createEffect, S } from "envio";
 const getTraces = createEffect(
   {
     name: "getTraces",
+    mode: "readWithSpeculativeInput",
+    crossChain: false,
     input: S.schema({ blockNumber: S.number }),
     output: S.unknown,
     cache: true,
+    rateLimit: false,
+    timeout: { seconds: 10 },
+    retry: {
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
   },
   async ({ input }) => {
     const res = await fetch(RPC_URL, {

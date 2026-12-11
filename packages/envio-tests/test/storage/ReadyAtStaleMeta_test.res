@@ -55,6 +55,34 @@ describe("A chain metadata snapshot from before the indexer was ready", () => {
             state.beforeReady = Some(meta)
             storage.setChainMeta(meta)
           },
+        // A batch queued before the write carries the snapshot instead.
+        writeBatch: (
+          ~batch,
+          ~rollback,
+          ~checkpoints,
+          ~config,
+          ~updatedEffectsCache,
+          ~updatedEntities,
+          ~registeredAddresses,
+          ~chainMetaData,
+          ~onWrite,
+        ) => {
+          switch chainMetaData {
+          | Some(meta) => state.beforeReady = Some(meta)
+          | None => ()
+          }
+          storage.writeBatch(
+            ~batch,
+            ~rollback,
+            ~checkpoints,
+            ~config,
+            ~updatedEffectsCache,
+            ~updatedEntities,
+            ~registeredAddresses,
+            ~chainMetaData,
+            ~onWrite,
+          )
+        },
         finalizeBackfill: async (~chainIds, ~readyAt) => {
           await storage.finalizeBackfill(~chainIds, ~readyAt)
           switch state.beforeReady {

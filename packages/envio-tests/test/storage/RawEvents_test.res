@@ -193,7 +193,7 @@ describe("Raw events", () => {
   )
 
   // A row carries what identifies the event and the block it came from, and
-  // every other block and transaction field as JSON — a bigint as its digits.
+  // every other block and transaction field as JSON, a bigint as its digits.
   scenario->Scenario.it(
     "keep the event's identity and its block's fields",
     ~sources=[{chain: 1}],

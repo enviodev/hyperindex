@@ -64,14 +64,15 @@ describe("A migration beside a run that is indexing", () => {
 
     let config = indexer.config
     let logger = Logger.makeInMemory()
-    let storage = Storage.makeStorageFromEnv(
+    let migrated = await Indexer.make(
+      ~storage=Storage.optionsFromEnv(~config, ~pgSchema=indexer.pgSchema),
       ~config,
+      ~purpose=Migrate,
+      ~reset=false,
+      ~isDevelopmentMode=false,
       ~logger,
-      ~pgSchema=indexer.pgSchema,
-      ~isHasuraEnabled=false,
     )
-    await storage->Main.migrateStorage(~config, ~logger, ~reset=false)
-    await storage.close()
+    await migrated->StorageClient.close
 
     await source.expectItemsQueries([
       {

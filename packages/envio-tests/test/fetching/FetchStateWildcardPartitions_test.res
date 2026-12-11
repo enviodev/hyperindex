@@ -15,7 +15,6 @@ let contractB = "0xb000000000000000000000000000000000000001"
 
 type selectionSummary = {
   partitionId: string,
-  dependsOnAddresses: bool,
   events: array<string>,
 }
 
@@ -25,7 +24,6 @@ let summarizeSelections = (queries: array<MockSource.pendingItemsQuery>) =>
     let selection = query->MockSource.selection
     {
       partitionId: query.partitionId,
-      dependsOnAddresses: selection.dependsOnAddresses,
       events: selection.onEventRegistrations->Array.map(registration =>
         `${registration.eventConfig.contractName}.${registration.eventConfig.name}`
       ),
@@ -130,13 +128,11 @@ describe("Wildcard and address-filtered partitions", () => {
         [
           {
             partitionId: "0",
-            dependsOnAddresses: false,
             events: ["Gravatar.TestEvent", "Gravatar.TestEvent"],
           },
           // A wildcard event filtered by addresses goes with the address queries.
           {
             partitionId: "1",
-            dependsOnAddresses: true,
             events: [
               "Factory.Register",
               "Factory.Transfer",
@@ -262,7 +258,6 @@ indexer.onEvent(
         [
           {
             partitionId: "0",
-            dependsOnAddresses: true,
             events: [
               "ContractA.Transfer",
               "ContractB.Transfer",

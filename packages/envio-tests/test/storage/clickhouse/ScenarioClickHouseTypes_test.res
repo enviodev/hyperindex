@@ -155,7 +155,7 @@ describe("ClickHouse stores every schema type", () => {
           bigDecimal: "1.25",
           optBigDecimal: null,
           // A bounded BigDecimal is a real Decimal(10, 8) column, which JSON
-          // renders as a number — the unbounded ones above fall back to String.
+          // renders as a number; the unbounded ones above fall back to String.
           bigDecimalWithConfig: 12.00000001,
           arrayOfBigDecimals: ["3.5"],
           timestamp: "2009-02-13 23:31:30.123",

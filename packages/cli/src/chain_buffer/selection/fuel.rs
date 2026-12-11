@@ -37,7 +37,7 @@ pub enum FuelEventKind {
 /// Internal per-registration kind. Unlike the `FuelEventKind` boundary enum,
 /// the `LogData` variant carries its parsed `rb` and decoder, so a LogData
 /// registration can't exist without them and no other kind can carry a stray
-/// one — the invalid states the napi input's `kind`+`log_id`+`abi` fields
+/// one. The invalid states the napi input's `kind`+`log_id`+`abi` fields
 /// could express are resolved once, at construction.
 pub(crate) enum RegistrationKind {
     LogData { rb: u64, decoder: LogDecoder },
@@ -83,7 +83,7 @@ pub struct FuelOnEventRegistrationInput {
 }
 
 pub(crate) struct Registration {
-    pub index: i64,
+    pub index: u32,
     pub contract_name: String,
     /// This registration's contract in the chain's address store, resolved once
     /// at construction so the per-receipt gate is an index compare.
@@ -174,14 +174,22 @@ pub(crate) fn parse_registrations(
                 reg.contract_name
             )
         })?;
+        let index = u32::try_from(reg.index).with_context(|| {
+            format!(
+                "Registration index {} for event {} is outside 0 to {}",
+                reg.index,
+                reg.event_name,
+                u32::MAX
+            )
+        })?;
         anyhow::ensure!(
-            parsed.iter().all(|seen| seen.index != reg.index),
+            parsed.iter().all(|seen| seen.index != index),
             "Duplicate registration index {} for event {}",
             reg.index,
             reg.event_name,
         );
         parsed.push(Registration {
-            index: reg.index,
+            index,
             contract_name: reg.contract_name.clone(),
             contract_idx,
             is_wildcard: reg.is_wildcard,
@@ -233,7 +241,7 @@ impl SelectionBuilder {
         Ok(Self {
             registrations: parse_registrations(registrations, store)?
                 .into_iter()
-                .map(|reg| (reg.index, std::sync::Arc::new(reg)))
+                .map(|reg| (i64::from(reg.index), std::sync::Arc::new(reg)))
                 .collect(),
         })
     }
@@ -271,8 +279,8 @@ impl SelectionBuilder {
                 RegistrationKind::Transfer => needs_transfer = true,
                 RegistrationKind::Call => needs_call = true,
             }
-            // A client-filtered contract is fetched address-free — the query
-            // carries none of its addresses — so its receipt types pool with the
+            // A client-filtered contract is fetched address-free (the query
+            // carries none of its addresses), so its receipt types pool with the
             // wildcards. Matching gates the over-fetched receipts on the store
             // alone (`force_wildcard`); dropping them from the query instead
             // would mean never fetching the contract at all.
@@ -386,7 +394,7 @@ mod tests {
         }
     }
 
-    /// A store over `entries` plus a set spanning all of them — the pair a
+    /// A store over `entries` plus a set spanning all of them: the pair a
     /// query is built and matched from. Keep the store alive: the set borrows it.
     fn addresses(entries: &[(&str, &[&str])]) -> (AddressStore, AddressSet) {
         let store = fuel_store(entries);
@@ -395,7 +403,7 @@ mod tests {
         (store, set)
     }
 
-    /// Contract ids as 32 raw bytes — the store's key.
+    /// Contract ids as 32 raw bytes: the store's key.
     fn key_of(address: &str) -> Hash {
         Hash::decode_hex(address).unwrap()
     }
@@ -416,7 +424,7 @@ mod tests {
         rb: Option<u64>,
         emitter: &[u8],
         block: i64,
-    ) -> Vec<i64> {
+    ) -> Vec<u32> {
         let guard = store.handle();
         let guard = guard.read().unwrap();
         regs.iter()
@@ -542,8 +550,8 @@ mod tests {
         // A contract switched to client-side filtering carries none of its
         // addresses in the query, so its receipt types have to pool with the
         // wildcards. Leaving them out of the selection would mean never
-        // fetching the contract at all, while matching — which accepts its
-        // receipts under `force_wildcard` — waited for receipts that were
+        // fetching the contract at all, while matching (which accepts its
+        // receipts under `force_wildcard`) waited for receipts that were
         // never requested.
         let store = fuel_store(&[("C1", &[ADDR_1]), ("C2", &[ADDR_2])]);
         let set = set_of(&store, &["C2"]);
@@ -576,7 +584,7 @@ mod tests {
                     .map(selection_view)
                     .collect::<Vec<_>>(),
                 route_forced(&addr_1),
-                // Registered, but for C2 — still not C1's receipt.
+                // Registered, but for C2: still not C1's receipt.
                 route_forced(&addr_2),
             ),
             (
@@ -757,8 +765,8 @@ mod tests {
     #[test]
     fn every_selection_filters_to_successful_tx_status() {
         // Only receipts from successful transactions are indexed, so every
-        // built selection — wildcard, contract-bound receipt types, and
-        // contract-bound rb — must carry `tx_status = [1]`.
+        // built selection (wildcard, contract-bound receipt types, and
+        // contract-bound rb) must carry `tx_status = [1]`.
         let (store, set) = addresses(&[("C1", &[ADDR_1]), ("W", &[])]);
         let builder = SelectionBuilder::from_registrations(
             &[

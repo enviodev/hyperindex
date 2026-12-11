@@ -11,7 +11,7 @@ type mode = | @as("int32") Int32 | @as("int64") Int64
 
 let modeSchema = S.enum([Int32, Int64])
 
-// Number.MAX_SAFE_INTEGER — above this a chain id can't round-trip through
+// Number.MAX_SAFE_INTEGER: above this a chain id can't round-trip through
 // JSON or a JS number at all.
 let maxSafe = 9007199254740991.
 
@@ -19,7 +19,7 @@ let maxSafe = 9007199254740991.
 
 // Escapes for the boundaries that stay `int`: the handler-facing
 // `context.chain.id` / `Envio.effectChain.id`, and int literals in configs and
-// tests. Both are the identity at runtime — an `int` is already a JS number.
+// tests. Both are the identity at runtime: an `int` is already a JS number.
 external fromInt: int => t = "%identity"
 external toInt: t => int = "%identity"
 

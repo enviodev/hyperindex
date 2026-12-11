@@ -1,6 +1,7 @@
+/// <reference path="./src/bigdecimal/BigNumberModule.d.ts" />
 import * as Sury from "rescript-schema";
-import type { default as BigDecimalT } from "bignumber.js";
-export { default as BigDecimal } from "bignumber.js";
+import type { BigDecimal as BigDecimalT } from "./src/bigdecimal/BigDecimal.js";
+export { BigDecimal } from "./src/bigdecimal/BigDecimal.js";
 
 // Runtime value stubs used by the `S.*` namespace declarations further down
 // so the exported `S.bigDecimal` / `S.bigint` consts pick up typed schemas.
@@ -9,7 +10,7 @@ export { default as BigDecimal } from "bignumber.js";
 declare const bigDecimalSchema: Sury.Schema<BigDecimalT>;
 declare const bigintSchema: Sury.Schema<bigint>;
 
-/** Ethereum address — a 20-byte hex string prefixed with `0x`. */
+/** Ethereum address: a 20-byte hex string prefixed with `0x`. */
 export type Address = `0x${string}`;
 
 /** A `0x`-prefixed hex string: a hash, a `bytes`/`bytesN` value, raw calldata. */
@@ -20,7 +21,7 @@ export type StrictHex = `0x${string}`;
  * {@link StrictHex} with `strict_hex_type: true` in config.yaml. */
 export type Hex = GlobalConfig extends { readonly strictHexType: true } ? StrictHex : string;
 
-/** A value a `Json` entity field can hold. A `bigint` isn't JSON — store its
+/** A value a `Json` entity field can hold. A `bigint` isn't JSON, so store its
  * decimal string with `.toString()`. Shadows the global `JSON` interface only
  * where imported; the `JSON` object itself is unaffected. */
 export type JSON =
@@ -97,7 +98,8 @@ export type RateLimit =
   | false
   | { readonly calls: number; readonly per: RateLimitDuration };
 
-/** Options accepted by {@link createEffect}. */
+/** @deprecated The options of an effect without `mode`. Use
+ * {@link ReadWithSpeculativeInputOptions}. */
 export type EffectOptions<Input, Output> = {
   /** The name of the effect. Used for logging and debugging. */
   readonly name: string;
@@ -200,6 +202,109 @@ type Flatten<T> = T extends object
   ? { [K in keyof T as T[K] extends never ? never : K]: T[K] }
   : T;
 
+type DurationUnits = {
+  milliseconds: number;
+  seconds: number;
+  minutes: number;
+  hours: number;
+  days: number;
+};
+/** A length of time, at most 1 day, with Temporal's unit names. State at least
+ * one unit, each a whole number; several units add up: `{ minutes: 1,
+ * seconds: 30 }` is 90 seconds. A `Temporal.Duration` works too. */
+export type Duration = {
+  [Unit in keyof DurationUnits]: { readonly [K in Unit]: number } & {
+    readonly [K in Exclude<keyof DurationUnits, Unit>]?: number;
+  };
+}[keyof DurationUnits];
+
+/** How long to wait between attempts. After the n-th failed attempt the wait
+ * is `min(initial × factor^(n−1), max)`. */
+export type RetryBackoff = {
+  /** The wait after the first failed attempt. */
+  readonly initial: Duration;
+  /** What each wait is multiplied by. At least 1: use 1 for a fixed wait, 2 to
+   * double it after every failure. */
+  readonly factor: number;
+  /** The longest wait. */
+  readonly max: Duration;
+};
+
+type EffectOptionsBase<Input> = {
+  /** The name of the effect. Used for logging and debugging. */
+  readonly name: string;
+  /** The input schema of the effect. */
+  readonly input: Input;
+  /** Rate limit for the effect. Set to `false` to disable or provide
+   * `{calls, per: "second" | "minute"}` to enable. Every attempt, a retry
+   * included, counts against the limit. */
+  readonly rateLimit: RateLimit;
+  /** Whether the effect's cache and rate limit are shared across all chains.
+   * `false` gives each chain its own cache and rate limit and makes
+   * `context.chain.id` available: use it unless the result cannot depend on
+   * the chain. Changing this changes the effect's cache identity. */
+  readonly crossChain: boolean;
+  /** Limits one attempt of the effect's function, from the moment it starts.
+   * An attempt that takes longer fails, and its later result is ignored. The
+   * function itself is not stopped. */
+  readonly timeout: Duration;
+};
+
+/** Options of an effect that reads data for the handler that calls it:
+ * `mode: "readWithSpeculativeInput"`. To load a whole batch at once, Envio
+ * first runs the handlers ahead of time and calls the effect with the input
+ * they ask for, which may differ from the final one. The handler then gets the
+ * returned value, or calls the effect again if that early call failed. */
+export type ReadWithSpeculativeInputOptions<Input, Output> = EffectOptionsBase<Input> & {
+  readonly mode: "readWithSpeculativeInput";
+  /** The output schema of the effect. */
+  readonly output: Output;
+  /** Whether a returned value is stored and reused for the same input. Off
+   * when omitted. */
+  readonly cache?: boolean;
+  /** How a failed attempt is retried while the handler waits for it. */
+  readonly retry: {
+    readonly backoff: RetryBackoff;
+    /**
+     * A read is never given up: it is retried until its function returns, and
+     * indexing waits for it. An error the function keeps throwing therefore blocks
+     * indexing.
+     *
+     * Throw for a failure that may pass (network error, rate limit). For one that
+     * will not pass for this input, catch it and return it through `output`:
+     * `null` with `S.nullable(...)`, or a tagged union such as
+     * `{ status: "ok", ... } | { status: "failed", reason }`. Set
+     * `context.cache = false` first, unless the failure should be stored.
+     */
+    readonly giveUpAfter: "neverSoUnhandledErrorsBlockIndexing";
+  };
+};
+
+/** Options of an effect defined without `mode`. */
+export type DeprecatedReadWithSpeculativeInputOptions<Input, Output> = {
+  /** The name of the effect. Used for logging and debugging. */
+  readonly name: string;
+  /** The input schema of the effect. */
+  readonly input: Input;
+  /** The output schema of the effect. */
+  readonly output: Output;
+  /** Rate limit for the effect. Set to false to disable or provide {calls: number, per: "second" | "minute"} to enable. */
+  readonly rateLimit: RateLimit;
+  /** Whether the effect should be cached. */
+  readonly cache?: boolean;
+  /** Whether the effect's cache is shared across all chains. Defaults to
+   * `true`, or to `false` when config.yaml sets
+   * `disable_default_cross_chain: true`. Set to `false` to isolate the cache
+   * and rate limiting per chain and enable `context.chain.id` inside the
+   * handler. */
+  readonly crossChain?: boolean;
+  // Refused here so an options object that isn't a literal, and so escapes
+  // the excess-property check, can't fall through to this deprecated form.
+  readonly mode?: undefined;
+  readonly timeout?: undefined;
+  readonly retry?: undefined;
+};
+
 // All the type gymnastics with generics to be able to
 // define schema without an additional `S.schema` call in TS:
 // createEffect({
@@ -208,18 +313,6 @@ type Flatten<T> = T extends object
 // Instead of:
 // createEffect({
 //   input: S.schema(undefined),
-// })
-// Or for objects:
-// createEffect({
-//   input: {
-//     foo: S.string,
-//   },
-// })
-// Instead of:
-// createEffect({
-//   input: S.schema({
-//     foo: S.string,
-//   }),
 // })
 // The behaviour is inspired by Sury code:
 // https://github.com/DZakh/sury/blob/551f8ee32c1af95320936d00c086e5fb337f59fa/packages/sury/src/S.d.ts#L344C1-L355C50
@@ -232,24 +325,42 @@ export function createEffect<
   // matches the output schema type
   R extends O = O
 >(
-  options: {
-    /** The name of the effect. Used for logging and debugging. */
-    readonly name: string;
-    /** The input schema of the effect. */
-    readonly input: IS;
-    /** The output schema of the effect. */
-    readonly output: OS;
-    /** Rate limit for the effect. Set to false to disable or provide {calls: number, per: "second" | "minute"} to enable. */
-    readonly rateLimit: RateLimit;
-    /** Whether the effect should be cached. */
-    readonly cache?: boolean;
-    /** Whether the effect's cache is shared across all chains. Defaults to
-     * `true`, or to `false` when config.yaml sets
-     * `disable_default_cross_chain: true`. Set to `false` to isolate the cache
-     * and rate limiting per chain and enable `context.chain.id` inside the
-     * handler. */
-    readonly crossChain?: boolean;
-  },
+  options: ReadWithSpeculativeInputOptions<IS, OS>,
+  handler: (args: EffectArgs<I>) => Promise<R>
+): Effect<I, O>;
+/**
+ * @deprecated Use `mode: "readWithSpeculativeInput"`. To migrate an effect:
+ *
+ * 1. Add `mode`, `crossChain`, `timeout` and `retry`:
+ *
+ *      mode: "readWithSpeculativeInput",
+ *      crossChain: false,
+ *      timeout: { seconds: 10 },
+ *      retry: {
+ *        backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
+ *        giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+ *      },
+ *
+ * 2. A throw is now retried without end, and indexing waits for it. Keep
+ *    throwing for a failure that may pass (network error, rate limit). For one
+ *    that will not pass for this input, catch it in the effect's function and
+ *    return it through `output`: `null` with `S.nullable(...)`, or a tagged
+ *    union such as `{ status: "ok", ... } | { status: "failed", reason }`. Set
+ *    `context.cache = false` first, unless the failure should be stored.
+ *
+ * 3. Remove `try/catch` around `context.effect(...)` in handlers and branch on
+ *    the returned value. The call no longer throws there.
+ */
+export function createEffect<
+  IS,
+  OS,
+  I = UnknownToOutput<IS>,
+  O = UnknownToOutput<OS>,
+  // A hack to enforce that the inferred return type
+  // matches the output schema type
+  R extends O = O
+>(
+  options: DeprecatedReadWithSpeculativeInputOptions<IS, OS>,
   handler: (args: EffectArgs<I>) => Promise<R>
 ): Effect<I, O>;
 
@@ -310,14 +421,14 @@ export declare namespace S {
  */
 export interface Global {}
 
-/** Lookup table extracted from {@link Global} — empty when not yet augmented. */
+/** Lookup table extracted from {@link Global}. Empty when not yet augmented. */
 type GlobalConfig = Global extends { config: infer C extends IndexerConfigTypes }
   ? C
   : {};
 
 /** Error-message string returned by project-bound aliases when codegen has
  *  not run yet. Resolves to `string` so handler signatures stay assignable.
- *  Wording is package-manager-neutral — `envio init` lets users pick pnpm,
+ *  Wording is package-manager-neutral: `envio init` lets users pick pnpm,
  *  npm, yarn, or bun, so the hint refers to the codegen invocation rather
  *  than a specific PM. */
 type NotConfigured<TName extends string, THint extends string> =
@@ -452,8 +563,6 @@ type FuelChainConfig<Id extends number = number> = {
   readonly startBlock: number;
   /** The block number indexing stops at (if configured). */
   readonly endBlock?: number;
-  /** Number of blocks to keep for reorg handling (default: 200). */
-  readonly maxReorgDepth?: number;
   /** Number of blocks behind the chain head to lag (default: 0). */
   readonly blockLag?: number;
   /** Once caught up, wait for this many new blocks before fetching them. Delays new events (default: 0). */
@@ -545,7 +654,7 @@ type FuelContracts<Config extends IndexerConfigTypes = GlobalConfig> =
   Config["fuel"] extends { contracts: infer C extends Record<string, Record<string, any>> }
     ? C : {};
 
-// Extract eventFilters type from config — a sibling lookup table that maps
+// Extract eventFilters type from config: a sibling lookup table that maps
 // contract+event to the `where` filter shape `{ params: { ... } }`. Split
 // out from `EvmContracts` so per-event entries stay focused on the event
 // payload and keep the two lookup tables independently composable.
@@ -585,7 +694,7 @@ type EventIdentity<
 };
 
 /**
- * Shared shape for handler contexts across ecosystems — logger, effect
+ * Shared shape for handler contexts across ecosystems: logger, effect
  * caller, preload flag, chain state, and the entity operations map derived
  * from the project schema.
  */
@@ -634,6 +743,52 @@ type EntityOperations<Entity> = {
   readonly deleteUnsafe: (id: EntityId<Entity>) => void;
 };
 
+/** Where a chain had indexed to before the rollback. */
+export type RollbackProgressBlockBefore = {
+  readonly number: number;
+};
+
+/** Where the rollback left the chain: the last block it kept. Indexing goes on from the block after it. */
+export type RollbackProgressBlockAfter = {
+  readonly number: number;
+};
+
+/** Context for `indexer.onRollback` handlers. Entities are read-only and already rolled back. */
+export type OnRollbackContext<Config extends IndexerConfigTypes = GlobalConfig> = Prettify<
+  {
+    /** Access the logger instance. */
+    readonly log: Logger;
+    /** Call an Effect with the given input. */
+    readonly effect: EffectCaller;
+    /** True when running in preload mode (parallel pre-run for cache population). */
+    readonly isPreload: boolean;
+    /** The chain the rollback moved. */
+    readonly chain: {
+      readonly id: EvmChainIds<Config> | FuelChainIds<Config> | SvmChainIds<Config>;
+    };
+  } & {
+    readonly [K in keyof ConfigEntities<Config>]: Pick<
+      EntityOperations<ConfigEntities<Config>[K]>,
+      "get" | "getOrThrow" | "getWhere"
+    >;
+  }
+>;
+
+/** What `indexer.onRollback` receives for one chain the rollback moved. */
+export type OnRollbackArgs<Config extends IndexerConfigTypes = GlobalConfig> = {
+  readonly rollback: {
+    readonly progressBlockBefore: RollbackProgressBlockBefore;
+    readonly progressBlockAfter: RollbackProgressBlockAfter;
+    /** The ids of the entities the rollback changed: restored to an earlier version, or removed.
+     * Every entity is present, with an empty list when the rollback left it alone. Cross-chain
+     * entities are included for every chain the rollback moved. */
+    readonly changedEntityIds: {
+      readonly [K in keyof ConfigEntities<Config>]: readonly EntityId<ConfigEntities<Config>[K]>[];
+    };
+  };
+  readonly context: OnRollbackContext<Config>;
+};
+
 /** Contract registration handle. */
 type ContractRegistration = {
   /** Register a new contract address for dynamic indexing. */
@@ -653,7 +808,7 @@ export type EvmContractRegisterContext<Config extends IndexerConfigTypes = Globa
 }>;
 
 /** Context for contractRegister handlers in Fuel ecosystem. `isRealtime` is intentionally
- * absent — see EvmContractRegisterContext. */
+ * absent. See EvmContractRegisterContext. */
 export type FuelContractRegisterContext<Config extends IndexerConfigTypes = GlobalConfig> = Prettify<{
   readonly log: Logger;
   readonly chain: {
@@ -668,12 +823,12 @@ export type FuelContractRegisterContext<Config extends IndexerConfigTypes = Glob
 /** Constraint: any event must have literal contractName and eventName fields. */
 type EventLike = { readonly contractName: string; readonly eventName: string };
 
-/** Scalar value or array of values — used by event filter fields to accept either a
+/** Scalar value or array of values, used by event filter fields to accept either a
  * single topic or multiple alternatives (OR semantics). */
 export type SingleOrMultiple<T> = T | readonly T[];
 
 /** EVM event type resolved by contract and event name. Union of all events when no generics provided.
- * The mapped form distributes `K in C` so disjoint event sets across contracts survive — using
+ * The mapped form distributes `K in C` so disjoint event sets across contracts survive. Using
  * `EvmContracts<Config>[C][E]` directly would collapse to keys common to *all* contracts (often `never`). */
 export type EvmOnEvent<
   Config extends IndexerConfigTypes = GlobalConfig,
@@ -687,7 +842,7 @@ export type EvmOnEvent<
  * the chain `id` and the event's own contract under its capitalized name,
  * with `addresses` listing the indexed contract addresses on this chain.
  *
- * Only the event's own contract is exposed — multi-contract address
+ * Only the event's own contract is exposed. Multi-contract address
  * filtering is not supported in this iteration. */
 export type EvmOnEventWhereChain<ContractName extends string> = {
   readonly id: number;
@@ -705,7 +860,7 @@ export type EvmOnEventWhereArgs<ContractName extends string> = {
 /** A single EVM `where` filter condition. `params` accepts either a single
  * AND-conjunction of indexed-parameter narrowings, or an array of them (OR
  * semantics). `block.number._gte` promotes to the event's startBlock and
- * overrides the contract-level `start_block` — use it to restrict per-event
+ * overrides the contract-level `start_block`. Use it to restrict per-event
  * processing without touching `config.yaml`. Only `_gte` is supported on
  * event filters; use `indexer.onBlock` for `_lte` / `_every`. */
 export type EvmOnEventWhereFilter<Params> = {
@@ -722,18 +877,14 @@ export type EvmOnEventWhereFilter<Params> = {
  *
  * TypeScript accepts either a static filter object or a dynamic callback.
  * The dynamic callback may return a boolean to keep (`true`) or skip (`false`)
- * all events on that invocation, or an `EvmOnEventWhereFilter` for narrowing.
- *
- * The ReScript surface only exposes the callback form — multi-condition OR
- * semantics are always expressed via an array on `params`, not at the top
- * level of `where`. */
+ * all events on that invocation, or an `EvmOnEventWhereFilter` for narrowing. */
 export type EvmOnEventWhere<Params, ContractName extends string> =
   | EvmOnEventWhereFilter<Params>
   | ((args: EvmOnEventWhereArgs<ContractName>) => EvmOnEventWhereFilter<Params> | boolean);
 
 /** A single `where` filter condition of an anonymous EVM event. An anonymous
- * event's logs carry no signature topic — topic0 holds its first indexed
- * param — so every filter names values for that param (it's required in
+ * event's logs carry no signature topic: topic0 holds its first indexed
+ * param. So every filter names values for that param (it's required in
  * `Params`). An empty list is rejected when the handler registers. */
 export type EvmAnonymousOnEventWhereFilter<Params> = {
   readonly params: Params | readonly Params[];
@@ -883,7 +1034,7 @@ export type EvmTransactionFieldName = keyof EvmAllTransactionFields & string;
 
 /** The `fields` option of `indexer.onEvent` / `indexer.contractRegister`.
  * Names the block and transaction fields this registration reads. Replaces
- * `field_selection` from `config.yaml` for this registration — fields selected
+ * `field_selection` from `config.yaml` for this registration. Fields selected
  * there but not listed here are not readable. */
 export type EvmFieldsSelection = {
   readonly block?: readonly EvmBlockFieldName[];
@@ -905,7 +1056,7 @@ type SelectedFields<All, Selected extends string, Knob extends string> = {
  * type exists: an optional property doesn't satisfy a `Record<Knob, _>`
  * conditional, which would type every listed field as unselected for a
  * selection whose keys are optional. Element access rather than `infer`, which
- * falls back to its `string` constraint on an absent key — naming every field
+ * falls back to its `string` constraint on an absent key, naming every field
  * as selected. */
 type ListedFields<Fields, Knob extends string> = Extract<
   NonNullable<ListedArray<Fields, Knob>>,
@@ -919,7 +1070,7 @@ type ListedFields<Fields, Knob extends string> = Extract<
 type ListedArray<Fields, Knob extends string> = Fields[Knob &
   keyof Fields];
 
-/** True for an unbounded `T[]` / `readonly T[]`, false for a literal tuple —
+/** True for an unbounded `T[]` / `readonly T[]`, false for a literal tuple,
  * and false for an absent key, so a selection that names only one knob passes. */
 type IsWidenedArray<T> = [NonNullable<T>] extends [never]
   ? false
@@ -976,7 +1127,7 @@ export type EvmEventWithFields<Event extends EventLike, Fields> = [Fields] exten
 
 /** Options for registering an EVM onEvent handler. Contract and event literal names are derived from the Event type.
  * The conditional `Event extends EventLike` distributes over union members so that each member's
- * contractName/eventName pair is constrained together — preventing invalid cross-member pairings.
+ * contractName/eventName pair is constrained together, preventing invalid cross-member pairings.
  * The `Params` generic carries the indexed-parameter shape (looked up via `EvmEventFilters[C][E]["params"]`
  * by callers) so the `where` option enforces the same per-event narrowing as the inline handler signature. */
 export type EvmOnEventOptions<
@@ -1102,7 +1253,7 @@ export type EvmOnBlockFilter = {
 
 /**
  * Return type of an EVM `indexer.onBlock` `where` predicate. The predicate
- * must explicitly return — an implicit `undefined` is not accepted.
+ * must explicitly return: an implicit `undefined` is not accepted.
  * - `false` → skip this chain entirely.
  * - `true` → register on the chain with no extra filter.
  * - {@link EvmOnBlockFilter} → register with the given range/stride.
@@ -1276,7 +1427,7 @@ export type FuelOnBlockFilter = {
 
 /**
  * Return type of a Fuel `indexer.onBlock` `where` predicate. The predicate
- * must explicitly return — an implicit `undefined` is not accepted.
+ * must explicitly return: an implicit `undefined` is not accepted.
  * - `false` → skip this chain.
  * - `true` → register on the chain with no extra filter.
  * - {@link FuelOnBlockFilter} → register with the given range/stride.
@@ -1338,7 +1489,7 @@ export type SvmOnSlotFilter = {
 
 /**
  * Return type of an SVM `indexer.onSlot` `where` predicate. The predicate
- * must explicitly return — an implicit `undefined` is not accepted.
+ * must explicitly return: an implicit `undefined` is not accepted.
  * - `false` → skip this chain.
  * - `true` → register on the chain with no extra filter.
  * - {@link SvmOnSlotFilter} → register with the given range/stride.
@@ -1530,7 +1681,7 @@ export type SvmFieldsSelection = {
 
 /** A {@link SvmFieldsSelection} with every field selected.
  *
- * Type-level only — its knobs are field-name arrays rather than literals, so it
+ * Type-level only: its knobs are field-name arrays rather than literals, so it
  * describes a payload (`SvmInstruction<SvmAllFieldsSelection>`) but can't be
  * passed as a registration's `fields` value. */
 export type SvmAllFieldsSelection = {
@@ -1765,7 +1916,7 @@ export type SvmAccountsFilter<Accounts> = {
  *
  * `accounts` accepts either a single AND-group of account narrowings, or an
  * array of them (OR semantics). `block.slot._gte` promotes to the
- * registration's startBlock and overrides the chain-level `start_block` — use
+ * registration's startBlock and overrides the chain-level `start_block`. Use
  * it to restrict per-instruction processing without touching `config.yaml`.
  * Only `_gte` is supported here; use `indexer.onSlot` for `_lte` / `_every`. */
 export type SvmOnInstructionWhere<Accounts> = {
@@ -1814,13 +1965,13 @@ export type SvmOnInstructionHandler<
 
 // ============== Indexer Types ==============
 
-// Helper: Check if an ecosystem is configured. Single-ecosystem indexers only
-// — see `SingleEcosystemChains` for how the result is consumed.
+// Helper: Check if an ecosystem is configured. Single-ecosystem indexers only.
+// See `SingleEcosystemChains` for how the result is consumed.
 type HasEvm<Config> = "evm" extends keyof Config ? true : false;
 type HasFuel<Config> = "fuel" extends keyof Config ? true : false;
 type HasSvm<Config> = "svm" extends keyof Config ? true : false;
 
-// EVM ecosystem type — includes chains plus handler registration methods.
+// EVM ecosystem type: includes chains plus handler registration methods.
 // NOTE: options use inline { contract: C; event: E } shape for TypeScript inference.
 // Using EvmOnEventOptions<Contracts[C][E]> would break inference since C/E can't be
 // derived from indexed access types. The named EvmOnEventOptions type is for end-user
@@ -1852,7 +2003,7 @@ type EvmEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
              * chain at registration time; return `false` to skip a chain, `true`
              * to match every block, or an {@link EvmOnBlockFilter} describing a
              * block-number range and stride. Always available regardless of
-             * whether `contracts` are configured — block handlers don't need
+             * whether `contracts` are configured. Block handlers don't need
              * any contract context.
              */
             readonly onBlock: <const F extends EvmOnBlockFieldsSelection = {}>(
@@ -1915,7 +2066,7 @@ type EvmEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
       : never
     : never;
 
-// Fuel ecosystem type — chains plus handler registration methods.
+// Fuel ecosystem type: chains plus handler registration methods.
 type FuelEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
   "fuel" extends keyof Config
     ? Config["fuel"] extends {
@@ -1988,7 +2139,7 @@ type FuelEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
 type SvmNoProgramsHint =
   "Add at least one entry under `svm.programs` in config.yaml to register instruction handlers with onInstruction.";
 
-// SVM ecosystem type — chains plus instruction + slot handler methods.
+// SVM ecosystem type: chains plus instruction + slot handler methods.
 type SvmEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
   "svm" extends keyof Config
     ? Config["svm"] extends { chains: infer Chains }
@@ -2047,7 +2198,7 @@ type SvmEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
       : never
     : never;
 
-// Surfaced when the indexer has no configured ecosystem — typically because
+// Surfaced when the indexer has no configured ecosystem, typically because
 // `envio codegen` hasn't been run yet, so `Global` isn't augmented and
 // `GlobalConfig` resolves to `{}`. The handler methods are still present so
 // IDE autocomplete shows them; their rest parameter is typed as a
@@ -2085,6 +2236,17 @@ export type IndexerFromConfig<Config extends IndexerConfigTypes = GlobalConfig> 
     readonly name: string;
     /** The indexer description from config.yaml. */
     readonly description: string | undefined;
+    /**
+     * Register a handler that runs once for every chain a rollback moves back, for example on a
+     * reorg with `rollback_on_reorg: true`. It runs at the start of the next batch, before that
+     * batch's onEvent handlers, and reads entities as the rollback left them. It can't change
+     * entities. A throw stops the indexer like an onEvent handler error.
+     *
+     * Like onEvent, it first runs with `context.isPreload` true: guard side effects with it.
+     * If the indexer stops before the rollback is saved, the rollback and this handler can run again
+     * after a restart. `createTestIndexer` never rolls back, so it never runs this handler.
+     */
+    readonly onRollback: (handler: (args: OnRollbackArgs<Config>) => Promise<void>) => void;
     /**
      * Internal, unstable API that will be removed without notice. Registers a
      * callback fired once per chain affected by a reorg rollback, after the
@@ -2285,6 +2447,14 @@ type AddressRegistration = {
   readonly contract: string;
 };
 
+/** One `context.effect(...)` call of a handler. */
+type EffectCall = {
+  /** The value the handler passed. */
+  readonly input: unknown;
+  /** The value the handler received. Absent when the call failed or had not resolved. */
+  readonly output?: unknown;
+};
+
 /** Extract entities from config. */
 type ConfigEntities<Config extends IndexerConfigTypes = GlobalConfig> =
   Config["entities"] extends Record<string, object> ? Config["entities"] : {};
@@ -2333,6 +2503,21 @@ type EntityChange<Config extends IndexerConfigTypes = GlobalConfig> = {
   /** Dynamic contract address registrations for this block. */
   readonly addresses?: {
     readonly sets?: readonly AddressRegistration[];
+  };
+  /**
+   * The `context.effect(...)` calls handlers made in this block, by effect
+   * name, in call order. Absent when the block made no call.
+   *
+   * - Calls made from inside another effect's function and the preload pass
+   *   are not listed.
+   * - The same input called twice is two entries, though the function ran once.
+   * - `input` is the value the handler passed, `output` the value it received,
+   *   the same objects: a handler that mutates one changes the entry.
+   *   No `output` on a call that failed, or that the handler did not await and
+   *   that had not resolved.
+   */
+  readonly effectCalls?: {
+    readonly [effectName: string]: readonly EffectCall[];
   };
 } & {
   readonly [K in keyof ConfigEntities<Config>]?: EntityChangeValue<
@@ -2389,7 +2574,7 @@ export type TestIndexerProcessConfig<Config extends IndexerConfigTypes = GlobalC
   >;
 };
 
-// Per-ecosystem test-indexer ecosystem types — structurally the `chainIds +
+// Per-ecosystem test-indexer ecosystem types: structurally the `chainIds +
 // chains` slice of the real ecosystem types, but without the handler
 // registration methods (the test indexer doesn't let you register new
 // handlers, only run the existing ones over simulated or persisted data).
@@ -2467,7 +2652,7 @@ type SvmTestEcosystem<Config extends IndexerConfigTypes = GlobalConfig> =
       : never
     : never;
 
-// Test-side single-ecosystem chain selector — parallel to SingleEcosystemChains.
+// Test-side single-ecosystem chain selector, parallel to SingleEcosystemChains.
 type SingleEcosystemTestChains<Config extends IndexerConfigTypes = GlobalConfig> =
   HasEvm<Config> extends true
     ? EvmTestEcosystem<Config>
@@ -2499,7 +2684,7 @@ export type TestIndexerFromConfig<Config extends IndexerConfigTypes = GlobalConf
 // ============== Project-bound aliases (augmented via Global) ==============
 
 // One place to read the augmented shape. `extends { … }` checks survive when
-// GlobalConfig is `{}` (un-augmented) — direct `GlobalConfig["evm"]` indexing
+// GlobalConfig is `{}` (un-augmented). Direct `GlobalConfig["evm"]` indexing
 // would be a type error in that fallback case.
 type EvmChainsT     = GlobalConfig extends { evm:  { chains:    infer X extends Record<string, { id: number }> } } ? X : {};
 type EvmContractsT  = GlobalConfig extends { evm:  { contracts: infer X extends Record<string, Record<string, any>> } } ? X : {};

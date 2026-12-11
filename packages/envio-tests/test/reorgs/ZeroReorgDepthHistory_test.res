@@ -1,7 +1,7 @@
 open Vitest
 
 // A chain with no reorg depth can never be rolled back, so nothing it writes
-// needs history — and with no history to anchor, no checkpoints either. The
+// needs history, and with no history to anchor, no checkpoints either. The
 // reorg threshold it enters immediately (its pre-threshold lag is zero) says
 // nothing about that.
 
@@ -133,7 +133,7 @@ describe("A chain with no reorg depth keeps no history", () => {
       ).toEqual(([{IndexerRunner.value: "1", labels: Dict.make()}], 0))
       await indexer.usePostgresSql(
         async _ => {
-          let history: array<Change.t<counter>> = await indexer.queryHistory("Counter")
+          let history: array<HistoryRow.t<counter>> = await indexer.queryHistory("Counter")
           t.expect(
             history->Array.length,
             ~message="A chain no rollback can reach writes no history",
@@ -177,7 +177,7 @@ describe("A chain with no reorg depth keeps no history", () => {
 
       await restarted.usePostgresSql(
         async _ => {
-          let history: array<Change.t<counter>> = await restarted.queryHistory("Counter")
+          let history: array<HistoryRow.t<counter>> = await restarted.queryHistory("Counter")
           t.expect(history).toEqual([])
         },
       )

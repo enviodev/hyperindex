@@ -265,7 +265,7 @@ chains:
       - name: __proto__
         address: "0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9"
 `,
-      "The config contains reserved words for contract names: \"__proto__\". They are used for the generated code and must be valid identifiers, containing only alphanumeric characters and underscores.",
+      "The config uses reserved contract names: \"__proto__\". The generated code would read a built-in JavaScript property in place of each one. Rename them in config.yaml.",
     )
   })
 
@@ -338,48 +338,6 @@ chains:
 `,
     )
     t.expect(config.chainMap->ChainMap.values->Array.length).toBe(2)
-  })
-
-  it("parses entity and field descriptions from schema text", t => {
-    let {config} = InternalTestIndexer.fromUserApi(
-      ~schema=`
-"""A user of the protocol"""
-type User {
-  """The user's address"""
-  id: ID!
-  balance: BigInt!
-  """Tokens owned by this user"""
-  tokens: [Token!]! @derivedFrom(field: "owner")
-}
-
-type Token {
-  id: ID!
-  owner: User!
-}
-`,
-      ~configYaml=`
-name: descriptions
-chains:
-  - id: 1
-    start_block: 0
-`,
-    )
-    let user = config.userEntitiesByName->Dict.getUnsafe("User")
-    t.expect({
-      "entity": user.table.description,
-      "id": switch user.table.fields->Array.getUnsafe(0) {
-      | Table.Field(field) => field.description
-      | _ => None
-      },
-      "derived": switch user.table.fields->Array.getUnsafe(2) {
-      | Table.DerivedFrom(field) => field.description
-      | _ => None
-      },
-    }).toEqual({
-      "entity": Some("A user of the protocol"),
-      "id": Some("The user's address"),
-      "derived": Some("Tokens owned by this user"),
-    })
   })
 
   it("resolves entity storage directives and config defaults together", t => {
@@ -494,6 +452,56 @@ chains:
         skippingIndexes: [{name: "idx_amount", expr: "amount", type_: "minmax", granularity: 4}],
       },
     })
+  })
+
+  it("rejects a precision outside 1 to 1000 on an entity stored only in clickhouse", t => {
+    expectParseError(
+      t,
+      ~schema=`
+type Transfer @storage(clickhouse: true) {
+  id: ID!
+  amount: BigInt! @config(precision: 2000)
+}
+`,
+      `
+name: clickhouse-only-precision
+storage:
+  postgres:
+    default: true
+  clickhouse:
+    default: true
+chains:
+  - id: 1
+    start_block: 0
+`,
+      "schema.graphql:4:3: Failed parsing field amount on entity Transfer: `@config` precision must be an integer from 1 to 1000, got 2000. For an unbounded value, leave out `@config`.",
+    )
+  })
+
+  it("rejects a skipping index granularity past what a JavaScript int32 holds", t => {
+    expectParseError(
+      t,
+      ~schema=`
+type Transfer @storage(clickhouse: {
+  skippingIndexes: [{ name: "idx_amount", expr: "amount", type: "minmax", granularity: 2147483648 }]
+}) {
+  id: ID!
+  amount: BigInt!
+}
+`,
+      `
+name: clickhouse-granularity
+storage:
+  postgres:
+    default: true
+  clickhouse:
+    default: true
+chains:
+  - id: 1
+    start_block: 0
+`,
+      "schema.graphql:2:15: Invalid @storage directive on \`Transfer\`. \`clickhouse.skippingIndexes\` entry field \`granularity\` must be an integer from 1 to 2147483647, e.g. clickhouse: {skippingIndexes: [{name: \"idx_from\", expr: \"fromAddress\", type: \"bloom_filter(0.01)\", granularity: 4}]}.",
+    )
   })
 })
 
@@ -673,6 +681,65 @@ programs:
 })
 
 describe("system config validation errors", () => {
+  let duplicateContractNamesMessage = "Duplicate contract names detected. All contract names must be unique across all networks, and are case-insensitive. For multichain indexing, consider using a global contract definition. More information is available at: https://docs.envio.dev/docs/HyperIndex/multichain-indexing"
+  let fuelFiles = dict{"abis/greeter-abi.json": FuelAbiFixtures.greeter}
+
+  // https://github.com/enviodev/hyperindex/issues/1894
+  it("rejects Fuel chain contracts whose names differ only in case", t => {
+    expectParseError(
+      t,
+      ~files=fuelFiles,
+      `
+name: fuel-case
+ecosystem: fuel
+chains:
+  - id: 0
+    start_block: 0
+    contracts:
+      - name: Greeter
+        address: 0xb9bc445e5696c966dcf7e5d1237bd03c04e3ba6929bdaedfeebc7aae784c3a0b
+        abi_file_path: abis/greeter-abi.json
+        events:
+          - name: NewGreeting
+      - name: greeter
+        address: 0xa9bc445e5696c966dcf7e5d1237bd03c04e3ba6929bdaedfeebc7aae784c3a0b
+        abi_file_path: abis/greeter-abi.json
+        events:
+          - name: ClearGreeting
+`,
+      duplicateContractNamesMessage,
+    )
+  })
+
+  // https://github.com/enviodev/hyperindex/issues/1894
+  it("rejects a Fuel global contract and a chain contract whose names differ only in case", t => {
+    expectParseError(
+      t,
+      ~files=fuelFiles,
+      `
+name: fuel-case
+ecosystem: fuel
+contracts:
+  - name: Greeter
+    abi_file_path: abis/greeter-abi.json
+    events:
+      - name: NewGreeting
+chains:
+  - id: 0
+    start_block: 0
+    contracts:
+      - name: Greeter
+        address: 0xb9bc445e5696c966dcf7e5d1237bd03c04e3ba6929bdaedfeebc7aae784c3a0b
+      - name: greeter
+        address: 0xa9bc445e5696c966dcf7e5d1237bd03c04e3ba6929bdaedfeebc7aae784c3a0b
+        abi_file_path: abis/greeter-abi.json
+        events:
+          - name: ClearGreeting
+`,
+      duplicateContractNamesMessage,
+    )
+  })
+
   it("rejects two differently-named events that share a dispatch signature", t => {
     expectParseError(
       t,
@@ -1054,7 +1121,7 @@ chains:
   - id: 1
     start_block: 0
 `,
-      "The config contains reserved words for contract names: \"constructor\". They are used for the generated code and must be valid identifiers, containing only alphanumeric characters and underscores.",
+      "The config uses reserved contract names: \"constructor\". The generated code would read a built-in JavaScript property in place of each one. Rename them in config.yaml.",
     ),
     (
       "rejects configs where every chain is skipped",
@@ -1078,7 +1145,7 @@ chains:
 describe("config YAML success cases", () => {
   it("allows distinct events on one contract and the same event across contracts", t => {
     // Distinct signatures on one contract are fine, and the same event on two
-    // different contracts is allowed — routing scopes matches by contract.
+    // different contracts is allowed: routing scopes matches by contract.
     let {config} = InternalTestIndexer.fromUserApi(
       ~configYaml=`
 name: distinct-and-cross-contract-events
@@ -1463,6 +1530,25 @@ programs:
             - {name: "transfer!", discriminator: "0x0f"}
 `,
       "Program 'Program': an instruction name must be an identifier: letters, digits and underscores only, not starting with a digit, got 'transfer!'",
+    ),
+    (
+      "rejects a program name that is a reserved word",
+      prefix ++ `
+        - name: constructor
+          program_id: metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s
+          instructions: []
+`,
+      "The config uses reserved program names: \"constructor\". The generated code would read a built-in JavaScript property in place of each one. Rename them in config.yaml.",
+    ),
+    (
+      "rejects an instruction name that is a reserved word",
+      prefix ++ `
+        - name: Program
+          program_id: metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s
+          instructions:
+            - {name: toString, discriminator: "0x0f"}
+`,
+      "Program 'Program': The config uses reserved instruction names: \"toString\". The generated code would read a built-in JavaScript property in place of each one. Rename them in config.yaml.",
     ),
     (
       "rejects `defined`, which has no registry to resolve against",
@@ -1896,6 +1982,16 @@ type Token {
       "schema.graphql:4:3: Failed parsing field value on entity Token: The config directive on a BigDecimal should only have 'precision' and 'scale' parameters. Unknown parameter(s) 'rounding'. Field 'value'",
     ),
     (
+      "rejects a precision that is not an integer",
+      `
+type Token {
+  id: ID!
+  value: BigInt @config(precision: "20")
+}
+`,
+      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer, got \"20\". Write it as a whole number without quotes.",
+    ),
+    (
       "requires both BigDecimal config arguments",
       `
 type Token {
@@ -1904,6 +2000,16 @@ type Token {
 }
 `,
       "schema.graphql:4:3: Failed parsing field value on entity Token: The config directive on a BigDecimal must have both 'precision' and 'scale' parameters. Field 'value'",
+    ),
+    (
+      "rejects a BigInt precision past 32 bits",
+      `
+type Token {
+  id: ID!
+  value: BigInt @config(precision: 4294967306)
+}
+`,
+      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer from 1 to 1000, got 4294967306. For an unbounded value, leave out `@config`.",
     ),
     (
       "rejects non-boolean storage arguments",
@@ -1971,7 +2077,7 @@ type User { id: ID! }
     ),
     (
       // The test indexer buckets a batch's changes in a dict keyed by entity
-      // name, and a plain object answers `constructor` from its prototype — so
+      // name, and a plain object answers `constructor` from its prototype, so
       // the bucket comes back as `Object` and the write throws on a missing
       // `sets` array.
       "rejects an entity named like an Object prototype key",
@@ -2202,6 +2308,54 @@ chains:
     start_block: 0
 `,
       "Schema validation failed:\n\n@derivedFrom relationships between entities that don't share the postgres storage:\n  - \`Trader\`.\`orders\` derives from \`Order\`, which is not stored in postgres.\n\nFixes:\n  - Add postgres to the @storage directive of the referenced entities, or\n  - Remove the @derivedFrom fields listed above.",
+    ),
+    (
+      "rejects a BigInt precision past 1000",
+      `
+type Token {
+  id: ID!
+  value: BigInt! @config(precision: 1001)
+}
+`,
+      `
+name: postgres-precision
+chains:
+  - id: 1
+    start_block: 0
+`,
+      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer from 1 to 1000, got 1001. For an unbounded value, leave out `@config`.",
+    ),
+    (
+      "rejects a BigDecimal precision of 0",
+      `
+type Token {
+  id: ID!
+  value: BigDecimal! @config(precision: 0, scale: 0)
+}
+`,
+      `
+name: postgres-precision
+chains:
+  - id: 1
+    start_block: 0
+`,
+      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` precision must be an integer from 1 to 1000, got 0. For an unbounded value, leave out `@config`.",
+    ),
+    (
+      "rejects a BigDecimal scale past 1000",
+      `
+type Token {
+  id: ID!
+  value: BigDecimal! @config(precision: 10, scale: 1001)
+}
+`,
+      `
+name: postgres-precision
+chains:
+  - id: 1
+    start_block: 0
+`,
+      "schema.graphql:4:3: Failed parsing field value on entity Token: `@config` scale must be an integer from 0 to 1000, got 1001. For an unbounded value, leave out `@config`.",
     ),
   ]->Array.forEach(((name, schema, yaml, message)) => {
     it(name, t => expectParseError(t, ~schema, yaml, message))

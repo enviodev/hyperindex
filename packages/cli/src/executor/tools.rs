@@ -6,7 +6,7 @@ use std::time::Duration;
 const MCP_ENDPOINT: &str = "https://docs.envio.dev/mcp";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub async fn run(subcommand: ToolsSubcommand) -> Result<()> {
+pub(super) async fn run(subcommand: ToolsSubcommand) -> Result<()> {
     match run_to_string(subcommand).await {
         Ok(text) => {
             println!("{text}");
@@ -130,7 +130,7 @@ mod tests {
 
     /// The docs are published from another repo and get edited without warning,
     /// so this asserts the shape of a search result and the one rewrite this
-    /// command makes to it — not the prose, which is the server's to change.
+    /// command makes to it, not the prose, which is the server's to change.
     #[tokio::test]
     async fn search_docs_clickhouse_support() {
         let subcommand = ToolsSubcommand::SearchDocs(SearchDocsArgs {

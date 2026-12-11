@@ -2,7 +2,8 @@ open Vitest
 
 // What a write keeps follows the schema's checkpoint sequence and, chain by
 // chain, whether a rollback can still reach what that chain writes.
-// `ChainState.shouldSaveHistory` is what answers the latter — see ChainState_test.
+// `Chain::should_save_history` in `processing/chain.rs` answers the latter, see
+// ThresholdBatchHistory_test.
 
 let schema = `
 type Counter {
@@ -103,7 +104,7 @@ describe("HistoryPolicy", () => {
   })
 
   // The policy is decided for every chain the run indexes, so a chain it
-  // doesn't name is a bug — not a chain that quietly keeps nothing.
+  // doesn't name is a bug, not a chain that quietly keeps nothing.
   it("Refuses a chain it was never decided for", t => {
     let policy = config(~schema)->HistoryPolicy.decide(~shouldSaveHistory=onlyChain1)
     t->toThrowErrorEqual(

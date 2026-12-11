@@ -39,7 +39,7 @@ loadEnvFile(path.join(rootDir, ".env"));
  *
  * We resolve the *installed* envio's bin.mjs (via createRequire) rather
  * than the source checkout's, because in CI the source checkout has
- * uncompiled .res files — only the artifact installed into node_modules
+ * uncompiled .res files: only the artifact installed into node_modules
  * has the compiled .res.mjs output that Core.res.mjs imports.
  *
  * We use `node <absolute-path>` instead of `pnpm exec envio` because

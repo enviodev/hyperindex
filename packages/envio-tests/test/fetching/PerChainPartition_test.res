@@ -1,7 +1,7 @@
 open Vitest
 
 // A 60-character entity name: `$1` still fits Postgres' 63-byte identifier
-// limit, `$137` doesn't — so one entity exercises both naming branches.
+// limit, `$137` doesn't, so one entity exercises both naming branches.
 let longName = "CounterWith60CharacterName__________________________________"
 
 // `owner` is indexed so the schema's own index lands on a partitioned table:
@@ -131,7 +131,7 @@ describe("Per-chain entity partitions against Postgres", () => {
       await indexer.usePostgresSql(
         async sql => {
           // Every relation the Counter entity owns: the parent, its partitions, and
-          // its history table — with what each one is attached to.
+          // its history table, with what each one is attached to.
           let relations: array<relation> = await sql->Sql.queryForTests(
             `SELECT c.relname AS "name", c.relkind::text AS "kind", COALESCE(p.relname, '') AS "parent"
            FROM pg_class c
@@ -146,7 +146,7 @@ describe("Per-chain entity partitions against Postgres", () => {
 
           // Postgres cascades a partitioned index down to every partition. The
           // indexer declared its index on the parent, so that is what has to
-          // satisfy the declaration — a child's copy must never stand in for it.
+          // satisfy the declaration: a child's copy must never stand in for it.
           let catalog = await sql->PgCatalog.indexes(~pgSchema=indexer.pgSchema)
           let ownerIndex =
             catalog
@@ -162,7 +162,7 @@ describe("Per-chain entity partitions against Postgres", () => {
           t.expect((
             relations,
             ownerIndex,
-            // Nothing anywhere in the schema — partitions included — is unusable.
+            // Nothing anywhere in the schema, partitions included, is unusable.
             catalog->Array.filterMap(index => index.isValid ? None : Some(index.name)),
             // Only chain 137's partition survives planning; the other is pruned.
             plan
@@ -209,7 +209,8 @@ describe("A chain-scoped load", () => {
     async (~t, ~indexer, ~source) => {
       source(1).resolveGetHeightOrThrow(300)
       source(137).resolveGetHeightOrThrow(300)
-      await Utils.delay(0)
+      await source(1).expectNewHeightCalls(1)
+      await source(137).expectNewHeightCalls(1)
       await indexer.stop()
 
       let pgSchema = indexer.pgSchema
@@ -218,7 +219,7 @@ describe("A chain-scoped load", () => {
         ->EntityFilter.parseOrThrow(~entityName=counter.name, ~table=counter.table)
         ->EntityFilter.scoped(~table=counter.table, ~scope=Chain(137->ChainId.fromInt))
       let client = TestPgSchema.client(~pgSchema, ~maxConnections=1, ~config)
-      let storage = Storage.make(~client, ~ecosystem=Evm)
+      let storage = Storage.make(~client)
       let _ = await storage.loadOrThrow(~filter, ~table=counter.table)
       let prepared: array<{
         "statement": string,

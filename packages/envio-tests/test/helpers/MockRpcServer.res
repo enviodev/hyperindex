@@ -1,5 +1,5 @@
 // A real local JSON-RPC server. eth_getLogs runs through the Rust client's own
-// HTTP stack, which a globalThis.fetch stub can't intercept — tests point the
+// HTTP stack, which a globalThis.fetch stub can't intercept, so tests point the
 // source/client at one of these instead.
 //
 // Prefer `withScenario` for behavior/contract tests. It accepts the expected
@@ -34,11 +34,6 @@ type address = {port: int}
 @send external writeHead: (res, int, dict<string>) => unit = "writeHead"
 @send external end_: (res, string) => unit = "end"
 @send external destroy: res => unit = "destroy"
-// For a streamed body: an SSE feed arrives in chunks and ends without a final
-// payload, so it needs a second binding to the same `end` method that takes no
-// body.
-@send external write: (res, string) => unit = "write"
-@send external endStream: (res, unit) => unit = "end"
 
 @module("node:util")
 external isDeepStrictEqual: (JSON.t, JSON.t) => bool = "isDeepStrictEqual"
@@ -257,7 +252,7 @@ let verificationMessage = (~name, {failures, pending}: verification) => {
 
 // `port` defaults to 0, so the OS picks a free one and the caller reads it back
 // off `url`. Pass a fixed port only when the url has to be known before the
-// server can start — a config fixture parsed while vitest collects, say.
+// server can start: a config fixture parsed while vitest collects, say.
 let startInternal = (~name, ~calls: array<expectedCall>, ~dynamicHandler=?, ~port=0) =>
   Promise.make((resolve, reject) => {
     let requests = []

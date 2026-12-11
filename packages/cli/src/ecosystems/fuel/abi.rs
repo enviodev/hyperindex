@@ -1,20 +1,24 @@
 use anyhow::{anyhow, Context, Result};
 use fuel_abi_types::abi::unified_program::{UnifiedProgramABI, UnifiedTypeApplication};
-use itertools::Itertools;
-use std::{collections::HashMap, fs, path::PathBuf};
+use indexmap::IndexMap;
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    path::PathBuf,
+};
 
 use crate::{
     type_schema::{RecordField, TypeDecl, TypeDeclMulti, TypeExpr, TypeIdent, VariantConstr},
     utils::text::Capitalize,
 };
 
-pub const TRANSFER_EVENT_NAME: &str = "Transfer";
-pub const MINT_EVENT_NAME: &str = "Mint";
-pub const BURN_EVENT_NAME: &str = "Burn";
-pub const CALL_EVENT_NAME: &str = "Call";
+pub(crate) const TRANSFER_EVENT_NAME: &str = "Transfer";
+pub(crate) const MINT_EVENT_NAME: &str = "Mint";
+pub(crate) const BURN_EVENT_NAME: &str = "Burn";
+pub(crate) const CALL_EVENT_NAME: &str = "Call";
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct FuelType {
+pub(crate) struct FuelType {
     pub id: usize,
     pub type_decl: TypeDecl,
     pub abi_type_field: String,
@@ -51,7 +55,7 @@ impl FuelType {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct FuelLog {
+pub(crate) struct FuelLog {
     pub id: String,
     pub logged_type: FuelType,
     pub event_name: String,
@@ -59,13 +63,12 @@ pub struct FuelLog {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct FuelAbi {
-    pub path_buf: PathBuf,
-    pub path: String,
+pub(crate) struct FuelAbi {
     pub raw: String,
     program: UnifiedProgramABI,
-    logs: HashMap<String, FuelLog>,
-    types: HashMap<usize, FuelType>,
+    /// In the order the ABI declares them, which `envio init` lists them in.
+    logs: IndexMap<String, FuelLog>,
+    types: BTreeMap<usize, FuelType>,
 }
 
 impl FuelAbi {
@@ -73,8 +76,8 @@ impl FuelAbi {
         Ok(UnifiedProgramABI::from_json_abi(raw)?)
     }
 
-    fn decode_types(program: &UnifiedProgramABI) -> Result<HashMap<usize, FuelType>> {
-        let mut types_map: HashMap<usize, FuelType> = HashMap::new();
+    fn decode_types(program: &UnifiedProgramABI) -> Result<BTreeMap<usize, FuelType>> {
+        let mut types_map: BTreeMap<usize, FuelType> = BTreeMap::new();
 
         //eg "generic T" returns "T" for keyword "generic"
         fn extract_value_after_keyword(keyword: &str, input: &str) -> Option<String> {
@@ -90,7 +93,7 @@ impl FuelAbi {
             None
         }
 
-        fn mk_type_id_name(type_id: &usize) -> String {
+        fn mk_type_id_name(type_id: usize) -> String {
             format!("type{}", type_id)
         }
 
@@ -121,7 +124,7 @@ impl FuelAbi {
                     //like "T", they should not be declared as types in resript
                     return Ok(None);
                 }
-                let name = mk_type_id_name(&abi_type_decl.type_id);
+                let name = mk_type_id_name(abi_type_decl.type_id);
 
                 let get_first_type_param = || match abi_type_decl
                     .type_parameters
@@ -129,9 +132,9 @@ impl FuelAbi {
                     .unwrap_or_default()
                     .as_slice()
                 {
-                    [type_id] => generic_param_name_map.get(type_id).cloned().ok_or(anyhow!(
-                        "type_id '{type_id}' should exist in generic_param_name_map"
-                    )),
+                    [type_id] => generic_param_name_map.get(type_id).cloned().ok_or_else(|| {
+                        anyhow!("type_id '{type_id}' should exist in generic_param_name_map")
+                    }),
                     params => Err(anyhow!(
                         "Expected single type param but got {}",
                         params.len()
@@ -142,7 +145,7 @@ impl FuelAbi {
                     unified_type_application: &UnifiedTypeApplication,
                     generic_param_name_map: &HashMap<usize, String>,
                 ) -> TypeIdent {
-                    let type_ident_name = mk_type_id_name(&unified_type_application.type_id);
+                    let type_ident_name = mk_type_id_name(unified_type_application.type_id);
 
                     match &unified_type_application.type_arguments {
                         //When there are no type arguments it is a named type or a generic param
@@ -165,17 +168,22 @@ impl FuelAbi {
                             let type_params = typ_args
                                 .iter()
                                 .map(|ta| {
-                                    generic_param_name_map.get(&ta.type_id).cloned().map_or(
-                                        //If the type_id is not a defined generic type it is
-                                        //a named type
-                                        unified_type_application_to_type_ident(
-                                            ta,
-                                            generic_param_name_map,
-                                        ),
-                                        //if the type_id is in the generic_param_name_map
-                                        //it is a generic param
-                                        TypeIdent::GenericParam,
-                                    )
+                                    generic_param_name_map
+                                        .get(&ta.type_id)
+                                        .cloned()
+                                        .map_or_else(
+                                            //If the type_id is not a defined generic type it is
+                                            //a named type
+                                            || {
+                                                unified_type_application_to_type_ident(
+                                                    ta,
+                                                    generic_param_name_map,
+                                                )
+                                            },
+                                            //if the type_id is in the generic_param_name_map
+                                            //it is a generic param
+                                            TypeIdent::GenericParam,
+                                        )
                                 })
                                 .collect();
                             TypeIdent::TypeApplication {
@@ -190,10 +198,12 @@ impl FuelAbi {
                     abi_type_decl
                         .components
                         .clone()
-                        .ok_or(anyhow!(
-                            "Expected type_id '{}' components to be 'Some'",
-                            abi_type_decl.type_id
-                        ))?
+                        .ok_or_else(|| {
+                            anyhow!(
+                                "Expected type_id '{}' components to be 'Some'",
+                                abi_type_decl.type_id
+                            )
+                        })?
                         .iter()
                         .map(|comp: &UnifiedTypeApplication| {
                             let name = comp.name.clone();
@@ -270,7 +280,7 @@ impl FuelAbi {
                                 ))?;
                             let element_name_and_type_ident = components
                                 .first()
-                                .ok_or(anyhow!("Missing array element type component"))?;
+                                .ok_or_else(|| anyhow!("Missing array element type component"))?;
                             Array(Box::new(element_name_and_type_ident.1.clone())).get_ok_expr()
                         }
                         type_field => {
@@ -288,10 +298,12 @@ impl FuelAbi {
                             .map(|tp| {
                                 generic_param_name_map
                                     .get(tp)
-                                    .ok_or(anyhow!(
-                                        "param name for type_id {tp} should exist in \
+                                    .ok_or_else(|| {
+                                        anyhow!(
+                                            "param name for type_id {tp} should exist in \
                                          generic_param_name_map"
-                                    ))
+                                        )
+                                    })
                                     .cloned()
                             })
                             .collect::<Result<Vec<_>>>()
@@ -321,7 +333,7 @@ impl FuelAbi {
 
     fn get_type_application(
         abi_application: &UnifiedTypeApplication,
-        types: &HashMap<usize, FuelType>,
+        types: &BTreeMap<usize, FuelType>,
     ) -> Result<TypeIdent> {
         let fuel_type = types
             .get(&abi_application.type_id)
@@ -340,9 +352,9 @@ impl FuelAbi {
 
     fn decode_logs(
         program: &UnifiedProgramABI,
-        types: &HashMap<usize, FuelType>,
-    ) -> Result<HashMap<String, FuelLog>> {
-        let mut logs_map: HashMap<String, FuelLog> = HashMap::new();
+        types: &BTreeMap<usize, FuelType>,
+    ) -> Result<IndexMap<String, FuelLog>> {
+        let mut logs_map: IndexMap<String, FuelLog> = IndexMap::new();
         let mut names_count: HashMap<String, u8> = HashMap::new();
 
         if let Some(logged_types) = &program.logged_types {
@@ -381,7 +393,7 @@ impl FuelAbi {
         Ok(logs_map)
     }
 
-    pub fn parse(path_buf: PathBuf) -> Result<Self> {
+    pub(crate) fn parse(path_buf: PathBuf) -> Result<Self> {
         let path = path_buf
             .to_str()
             .context("The ABI file path is invalid Unicode")?
@@ -391,7 +403,7 @@ impl FuelAbi {
         Self::parse_raw(path_buf, raw)
     }
 
-    pub fn parse_raw(path_buf: PathBuf, raw: String) -> Result<Self> {
+    pub(crate) fn parse_raw(path_buf: PathBuf, raw: String) -> Result<Self> {
         let path = path_buf
             .to_str()
             .context("The ABI file path is invalid Unicode")?
@@ -410,8 +422,6 @@ impl FuelAbi {
             path
         ))?;
         Ok(Self {
-            path,
-            path_buf,
             raw,
             program,
             logs,
@@ -419,14 +429,14 @@ impl FuelAbi {
         })
     }
 
-    pub fn get_log(&self, log_id: &String) -> Result<FuelLog> {
+    pub(crate) fn get_log(&self, log_id: &String) -> Result<FuelLog> {
         match self.logs.get(log_id) {
             Some(log) => Ok(log.clone()),
             None => Err(anyhow!("ABI doesn't contain logged type with id {log_id}")),
         }
     }
 
-    pub fn get_type_by_struct_name(&self, struct_name: String) -> Result<FuelType> {
+    pub(crate) fn get_type_by_struct_name(&self, struct_name: String) -> Result<FuelType> {
         match self
             .program
             .types
@@ -449,26 +459,48 @@ impl FuelAbi {
         }
     }
 
-    pub fn get_log_by_type(&self, type_id: usize) -> Result<FuelLog> {
+    pub(crate) fn get_log_by_type(&self, type_id: usize) -> Result<FuelLog> {
         self.logs
             .values()
             .find(|&log| log.logged_type.id == type_id)
             .cloned()
-            .ok_or(anyhow!("Failed to find log by type id {type_id}"))
+            .ok_or_else(|| anyhow!("Failed to find log by type id {type_id}"))
     }
 
-    pub fn get_logs(&self) -> Vec<FuelLog> {
+    pub(crate) fn get_logs(&self) -> Vec<FuelLog> {
         self.logs.values().cloned().collect()
     }
 
-    pub fn to_type_decl_multi(&self) -> Result<TypeDeclMulti> {
-        let type_declerations = self
-            .types
-            .values()
-            .sorted_by_key(|t| t.id)
-            .map(|t| t.type_decl.clone())
-            .collect();
+    pub(crate) fn to_type_decl_multi(&self) -> TypeDeclMulti {
+        let type_declerations = self.types.values().map(|t| t.type_decl.clone()).collect();
 
-        Ok(TypeDeclMulti::new(type_declerations))
+        TypeDeclMulti::new(type_declerations)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FuelAbi;
+    use std::path::PathBuf;
+
+    #[test]
+    fn logs_keep_the_order_the_abi_declares_them_in() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test/abis/greeter-abi.json");
+        let log_ids_per_parse: Vec<Vec<String>> = (0..20)
+            .map(|_| {
+                FuelAbi::parse(path.clone())
+                    .expect("the greeter ABI parses")
+                    .get_logs()
+                    .into_iter()
+                    .map(|log| log.id)
+                    .collect()
+            })
+            .collect();
+        let abi_order = vec![
+            "4485582493926303652".to_string(),
+            "5679770223941778533".to_string(),
+            "5586735131546214350".to_string(),
+        ];
+        assert_eq!(log_ids_per_parse, vec![abi_order; 20]);
     }
 }

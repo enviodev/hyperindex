@@ -1,18 +1,18 @@
-// Entity and effect table primitives over IndexerState's in-memory store. State
-// mutations route through IndexerState's domain operations; the write loop and
+// Entity and effect table primitives over HostState's in-memory store. State
+// mutations route through HostState's domain operations; the write loop and
 // capacity/flush coordination live in Writing.
 
 // The scope must match the entity's own: a cross-chain entity has one table on
-// the indexer, a per-chain entity one table per ChainState. Taking the scope
+// the indexer, a per-chain entity one table per chain. Taking the scope
 // rather than an optional chain id keeps a dummy chain id unrepresentable.
 let getInMemTable = (
-  state: IndexerState.t,
+  state: HostState.t,
   ~entityConfig: Internal.entityConfig,
   ~scope: Internal.chainScope,
 ): InMemoryTable.Entity.t =>
   switch scope {
-  | CrossChain => state->IndexerState.entities
-  | Chain(chainId) => state->IndexerState.getChainState(~chainId)->ChainState.entities
+  | CrossChain => state->HostState.entities
+  | Chain(chainId) => (state->HostState.getChain(~chainId)).entities
   }->EntityTables.get(~entityName=entityConfig.name)
 
 // The scope a given entity's rows live in when reached from a handler running
@@ -43,10 +43,10 @@ let takeRowScope = (
   }
 
 let getEffectInMemTable = (
-  state: IndexerState.t,
+  state: HostState.t,
   ~effect: Internal.effect,
   ~scope: Internal.chainScope,
-) => state->IndexerState.effectState->EffectState.getTable(~effect, ~scope)
+) => state->HostState.effectState->EffectState.getTable(~effect, ~scope)
 
 let hasEffectOutput = (inMemTable: EffectState.effectCacheInMemTable, key) =>
   inMemTable.dict->Utils.Dict.dangerouslyGetNonOption(key)->Option.isSome
@@ -68,7 +68,7 @@ let getEffectOutputUnsafe = (
 let setEffectOutput = (
   inMemTable: EffectState.effectCacheInMemTable,
   ~chainId,
-  ~checkpointId,
+  ~block: ChangeBlock.t,
   ~cacheKey,
   ~output,
   ~shouldCache,
@@ -77,14 +77,14 @@ let setEffectOutput = (
   | Some(_) => ()
   | None => inMemTable.changesCount = inMemTable.changesCount +. 1.
   }
-  inMemTable.dict->Dict.set(cacheKey, {output, chainId, checkpointId})
+  inMemTable.dict->Dict.set(cacheKey, {output, chainId, block})
   if shouldCache {
     inMemTable.idsToStore->Array.push(cacheKey)->ignore
   }
 }
 
-// Seeds an entry from a db read. Stamped with loadedFromDbCheckpointId so it's
-// always droppable (re-readable from the db) and never re-persisted.
+// Seeds an entry from a db read. Stamped as loaded from the db so it's always
+// droppable (re-readable from the db) and never re-persisted.
 let initEffectOutputFromDb = (
   inMemTable: EffectState.effectCacheInMemTable,
   ~chainId,
@@ -93,10 +93,7 @@ let initEffectOutputFromDb = (
 ) =>
   if inMemTable.dict->Utils.Dict.dangerouslyGetNonOption(cacheKey)->Option.isNone {
     inMemTable.changesCount = inMemTable.changesCount +. 1.
-    inMemTable.dict->Dict.set(
-      cacheKey,
-      {output, chainId, checkpointId: Internal.loadedFromDbCheckpointId},
-    )
+    inMemTable.dict->Dict.set(cacheKey, {output, chainId, block: LoadedFromDb})
   }
 
 // Frees committed entries (re-readable from the db, or re-runnable for
@@ -104,14 +101,14 @@ let initEffectOutputFromDb = (
 // seeded from a db read are spared. Mirrors entity dropCommittedChanges.
 let dropCommittedEffects = (
   inMemTable: EffectState.effectCacheInMemTable,
-  ~committedFrontier: Frontier.t,
+  ~writtenBlocks: WrittenBlocks.t,
   ~keepLoadedFromDb,
 ) => {
   let keysToDelete = []
-  inMemTable.dict->Utils.Dict.forEachWithKey(({chainId, checkpointId}, key) => {
+  inMemTable.dict->Utils.Dict.forEachWithKey(({chainId, block}, key) => {
     if (
-      !(checkpointId > committedFrontier->Frontier.get(chainId)) &&
-      !(keepLoadedFromDb && checkpointId == Internal.loadedFromDbCheckpointId)
+      writtenBlocks->WrittenBlocks.includes(~chainId, ~block) &&
+        !(keepLoadedFromDb && block === LoadedFromDb)
     ) {
       keysToDelete->Array.push(key)
     }
@@ -121,55 +118,60 @@ let dropCommittedEffects = (
 }
 
 let prepareRollbackDiff = async (
-  state: IndexerState.t,
+  state: HostState.t,
   ~floors: RollbackFloors.t,
   ~progressedChains,
   ~rolledBackAddresses,
+  ~committedProgress,
 ) => {
-  let diffFrontier =
-    state->IndexerState.beginRollbackDiff(~floors, ~progressedChains, ~rolledBackAddresses)
-  let storage = state->IndexerState.storage
-  let sequence = (state->IndexerState.config).checkpointSequence
-  let diffCheckpointId = scope =>
-    switch sequence->CheckpointSequence.findForScope(diffFrontier, ~scope) {
-    | Some(checkpointId) => checkpointId
-    | None =>
-      JsError.throwWithMessage(
-        "Internal error: the rollback returned rows for a chain its diff never moved.",
-      )
-    }
+  state->HostState.beginRollbackDiff(
+    ~floors,
+    ~progressedChains,
+    ~rolledBackAddresses,
+    ~committedProgress,
+  )
+  let storage = state->HostState.storage
 
   let deletedEntities = Dict.make()
   let setEntities = Dict.make()
+  let changedEntityIds: array<HostState.changedEntityId> = []
 
-  let _ = await (state->IndexerState.config).userEntities
+  let _ = await (state->HostState.config).userEntities
   ->Array.map(async entityConfig => {
     let (removals, restoredEntities) = await storage.getRollbackData(~entityConfig, ~floors)
 
     removals->Array.forEach(({entityId, scope}: Persistence.rollbackRemoval) => {
       deletedEntities->Utils.Dict.push(entityConfig.name, entityId)
+      changedEntityIds
+      ->Array.push({entityName: entityConfig.name, entityId, scope})
+      ->ignore
       state
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
-        ~committedCheckpointId=state->IndexerState.committedCheckpointIdFor(~scope),
-        Delete({
-          entityId,
-          checkpointId: diffCheckpointId(scope),
-        }),
+        ~writtenBlocks=state->HostState.writtenBlocks,
+        Delete({entityId, chainId: Change.noChainId, block: RollbackDiff}),
       )
     })
 
     restoredEntities->Array.forEach((entity: Internal.entity) => {
       let scope = entity->takeRowScope(~entityConfig)
       setEntities->Utils.Dict.push(entityConfig.name, entity.id)
+      changedEntityIds
+      ->Array.push({
+        entityName: entityConfig.name,
+        entityId: entity.id->EntityId.unsafeOfString,
+        scope,
+      })
+      ->ignore
       state
       ->getInMemTable(~entityConfig, ~scope)
       ->InMemoryTable.Entity.set(
-        ~committedCheckpointId=state->IndexerState.committedCheckpointIdFor(~scope),
+        ~writtenBlocks=state->HostState.writtenBlocks,
         Set({
           entityId: entity.id->EntityId.unsafeOfString,
-          checkpointId: diffCheckpointId(scope),
           entity,
+          chainId: Change.noChainId,
+          block: RollbackDiff,
         }),
       )
     })
@@ -179,51 +181,6 @@ let prepareRollbackDiff = async (
   {
     "deletedEntities": deletedEntities,
     "setEntities": setEntities,
+    "changedEntityIds": changedEntityIds,
   }
-}
-
-// Stages the addresses registered by this batch's events for the write. They're
-// drained from each chain's address store rather than carried on the items that
-// registered them: the store is where they already live, and it knows which
-// ones the database hasn't seen yet.
-let setBatchDcs = (state: IndexerState.t, ~batch: Batch.t) => {
-  batch.progressedChainsById->Utils.Dict.forEach(progressedChain => {
-    let chainId = progressedChain.chainId
-    let chainState = state->IndexerState.getChainState(~chainId)
-
-    // Most batches register nothing, so the checkpoints are only collected for a
-    // chain that has something waiting.
-    if chainState->ChainState.hasAddressesToWrite {
-      // The store pairs each drained registration with a checkpoint of its own
-      // chain, so only this chain's checkpoints go in — and the index it returns
-      // points back into these two parallel arrays.
-      let checkpointIds = []
-      let checkpointBlockNumbers = []
-      for idx in 0 to batch.checkpointIds->Array.length - 1 {
-        if batch.checkpointChainIds->Array.getUnsafe(idx) === chainId {
-          checkpointIds->Array.push(batch.checkpointIds->Array.getUnsafe(idx))
-          checkpointBlockNumbers->Array.push(batch.checkpointBlockNumbers->Array.getUnsafe(idx))
-        }
-      }
-
-      batch.registeredAddresses
-      ->Array.pushMany(
-        chainState
-        ->ChainState.drainAddressesForWrite(
-          ~toBlockInclusive=progressedChain.progressBlockNumber,
-          ~checkpointBlockNumbers,
-        )
-        ->Array.map((dc): AddressRows.staged => {
-          row: {
-            chainId,
-            address: dc.address,
-            contractId: dc.contractId,
-            registrationBlock: dc.registrationBlock,
-          },
-          checkpointId: checkpointIds->Array.getUnsafe(dc.checkpointIdx),
-        }),
-      )
-      ->ignore
-    }
-  })
 }

@@ -3,13 +3,14 @@
 //! its own protocol, and every copy of a row matches the same registrations
 //! whichever source fetched it.
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use napi_derive::napi;
 
 use hypersync_client::simple_types::Transaction;
 
 use crate::chain_buffer::tables::table::RowRef;
 use crate::ecosystems::evm::fields::EvmTxField;
+use crate::js_number::field_mask_from_js;
 
 /// One `indexer.onTransaction` registration, as JS resolved it for a chain.
 #[napi(object)]
@@ -122,7 +123,7 @@ impl TransactionFilter {
     }
 }
 
-fn parse_addresses(values: &Option<Vec<String>>, name: &str) -> Result<Vec<[u8; 20]>> {
+fn parse_addresses(values: Option<&[String]>, name: &str) -> Result<Vec<[u8; 20]>> {
     let Some(values) = values else {
         return Ok(Vec::new());
     };
@@ -155,23 +156,21 @@ impl OnTransactionRegistration {
     fn compile(input: &OnTransactionRegistrationInput) -> Result<Self> {
         let status = input
             .status
-            .map(|status| {
-                ensure!(
-                    status == 0 || status == 1,
-                    "`status` must be 0 or 1, got {status}"
-                );
-                Ok(status as u8)
+            .map(|status| match status {
+                0 => Ok(0),
+                1 => Ok(1),
+                _ => bail!("`status` must be 0 or 1, got {status}"),
             })
             .transpose()?;
         Ok(OnTransactionRegistration {
             index: u32::try_from(input.index).context("a negative registration index")?,
             filter: TransactionFilter {
-                from: parse_addresses(&input.from, "from")?,
-                to: parse_addresses(&input.to, "to")?,
+                from: parse_addresses(input.from.as_deref(), "from")?,
+                to: parse_addresses(input.to.as_deref(), "to")?,
                 status,
             },
-            transaction_mask: input.transaction_field_mask as u64,
-            block_mask: input.block_field_mask as u64,
+            transaction_mask: field_mask_from_js(input.transaction_field_mask)?,
+            block_mask: field_mask_from_js(input.block_field_mask)?,
         })
     }
 }

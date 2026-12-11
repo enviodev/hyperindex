@@ -2,18 +2,19 @@
 use super::human_config::svm::{ArgDef, ArgType};
 use super::human_config::{self, evm::HumanConfig, StartBlock};
 use crate::constants::reserved_keywords::RESERVED_NAMES;
+use crate::storage::types::MAX_STORED_BLOCK;
 use anyhow::{anyhow, Context};
 use regex::Regex;
 
 // It must start with a letter or underscore.
 // It can contain letters, numbers, and underscores.
 // It must have a maximum length of 63 characters (the first character + 62 subsequent characters)
-pub fn is_valid_postgres_db_name(name: &str) -> bool {
+pub(crate) fn is_valid_postgres_db_name(name: &str) -> bool {
     let re = Regex::new(r"^[a-zA-Z_][a-zA-Z0-9_]{0,62}$").unwrap();
     re.is_match(name)
 }
 
-pub fn is_valid_ethereum_address(address: &str) -> bool {
+pub(crate) fn is_valid_ethereum_address(address: &str) -> bool {
     crate::address_store::parse_evm_address(address).is_some()
 }
 
@@ -30,6 +31,34 @@ fn are_contract_names_unique(contract_names: &[String]) -> bool {
         }
     }
     true
+}
+
+// A chain contract without its own config only references a global contract by
+// name, so it defines no name of its own.
+fn defined_contract_names<'a, T: 'a>(
+    global_contracts: Option<&'a Vec<human_config::GlobalContract<T>>>,
+    chain_contracts: impl Iterator<Item = Option<&'a Vec<human_config::ChainContract<T>>>>,
+) -> Vec<String> {
+    let global_names = global_contracts
+        .into_iter()
+        .flatten()
+        .map(|contract| contract.name.clone());
+    let chain_names = chain_contracts
+        .flatten()
+        .flatten()
+        .filter(|contract| contract.config.is_some())
+        .map(|contract| contract.name.clone());
+    global_names.chain(chain_names).collect()
+}
+
+fn validate_contract_names_unique(contract_names: &[String]) -> anyhow::Result<()> {
+    if !are_contract_names_unique(contract_names) {
+        return Err(anyhow!(
+            "Duplicate contract names detected. All contract names must be unique across all networks, and are case-insensitive. \
+     For multichain indexing, consider using a global contract definition. More information is available at: https://docs.envio.dev/docs/HyperIndex/multichain-indexing",
+        ));
+    }
+    Ok(())
 }
 
 // Names from the config and the schema both become generated identifiers, so
@@ -65,17 +94,15 @@ fn is_valid_identifier(s: &str) -> bool {
     true
 }
 
-// Check if all names in the config file are valid.
-pub fn validate_names_valid_rescript(
+fn validate_names_are_not_reserved(
     names_from_config: &[String],
-    part_of_config: String,
+    part_of_config: &str,
 ) -> anyhow::Result<()> {
     let detected_reserved_words = check_reserved_words(names_from_config);
     if !detected_reserved_words.is_empty() {
         return Err(anyhow!(
-            "The config contains reserved words for {} names: {}. They are used for the generated \
-             code and must be valid identifiers, containing only alphanumeric characters and \
-             underscores.",
+            "The config uses reserved {} names: {}. The generated code would read a built-in \
+             JavaScript property in place of each one. Rename them in config.yaml.",
             part_of_config,
             detected_reserved_words
                 .iter()
@@ -84,11 +111,20 @@ pub fn validate_names_valid_rescript(
                 .join(", "),
         ));
     }
+    Ok(())
+}
+
+// Check if all names in the config file are valid.
+pub(crate) fn validate_names_are_identifiers(
+    names_from_config: &[String],
+    part_of_config: String,
+) -> anyhow::Result<()> {
+    validate_names_are_not_reserved(names_from_config, &part_of_config)?;
 
     let mut invalid_names = Vec::new();
     for name in names_from_config {
         if !is_valid_identifier(name) {
-            invalid_names.push(name.to_string());
+            invalid_names.push(name.clone());
         }
     }
     if !invalid_names.is_empty() {
@@ -112,7 +148,7 @@ pub fn validate_names_valid_rescript(
 // only known once the indexer first runs - so any contract-level start_block is
 // guaranteed to be in the past relative to it. Shared by the ecosystems whose
 // chains carry contracts; svm programs have no start_block of their own.
-pub fn validate_no_contract_start_block_with_latest<T>(
+pub(crate) fn validate_no_contract_start_block_with_latest<T>(
     chain_id: u64,
     start_block: StartBlock,
     contracts: Option<&Vec<human_config::ChainContract<T>>>,
@@ -136,28 +172,57 @@ pub fn validate_no_contract_start_block_with_latest<T>(
     Ok(())
 }
 
-pub fn validate_deserialized_fuel_config_yaml(
+/// Refuses a configured block that storage's 32-bit block columns can't hold.
+/// Heights a source reports are checked at runtime, in `ChainFetch`.
+fn validate_blocks_fit_storage(
+    chain: &str,
+    blocks: [(&str, Option<u64>); 2],
+) -> anyhow::Result<()> {
+    for (field, block) in blocks {
+        let Some(block) = block else { continue };
+        if !i64::try_from(block).is_ok_and(|block| block <= MAX_STORED_BLOCK) {
+            return Err(anyhow!(
+                "Chain {chain} has {field} {block}, past {MAX_STORED_BLOCK}, the highest block \
+                 number envio's storage keeps. Set {field} to {MAX_STORED_BLOCK} or lower in \
+                 config.yaml."
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_deserialized_fuel_config_yaml(
     fuel_config: &human_config::fuel::HumanConfig,
 ) -> anyhow::Result<()> {
     for chain in &fuel_config.chains {
+        validate_blocks_fit_storage(
+            &chain.id.to_string(),
+            [
+                ("start_block", chain.start_block.number()),
+                ("end_block", chain.end_block),
+            ],
+        )?;
         validate_no_contract_start_block_with_latest(
             chain.id,
             chain.start_block,
             chain.contracts.as_ref(),
         )?;
     }
+    validate_contract_names_unique(&defined_contract_names(
+        fuel_config.contracts.as_ref(),
+        fuel_config
+            .chains
+            .iter()
+            .map(|chain| chain.contracts.as_ref()),
+    ))?;
     Ok(())
 }
 
 impl human_config::evm::Chain {
-    pub fn validate_finite_endblock_networks(&self) -> anyhow::Result<()> {
-        Ok(())
-    }
-
-    pub fn validate_endblock_lte_startblock(&self) -> anyhow::Result<()> {
+    pub(crate) fn validate_endblock_lte_startblock(&self) -> anyhow::Result<()> {
         // A `latest` start block isn't known until runtime, so it can't be
         // checked here - the indexer re-validates once it resolves "latest"
-        // to a concrete block (see StartBlockResolver.res).
+        // to a concrete block (see `indexer::latest_start_block`).
         if let (Some(network_endblock), StartBlock::Number(start_block)) =
             (self.end_block, self.start_block)
         {
@@ -172,7 +237,7 @@ impl human_config::evm::Chain {
         Ok(())
     }
 
-    pub fn validate_no_contract_start_block_with_latest(&self) -> anyhow::Result<()> {
+    pub(crate) fn validate_no_contract_start_block_with_latest(&self) -> anyhow::Result<()> {
         validate_no_contract_start_block_with_latest(
             self.id,
             self.start_block,
@@ -181,33 +246,27 @@ impl human_config::evm::Chain {
     }
 }
 
-pub fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> anyhow::Result<()> {
-    let mut contract_names = Vec::new();
-
-    if let Some(global_contracts) = &evm_config.contracts {
-        for global_contract in global_contracts {
-            contract_names.push(global_contract.name.clone());
-        }
-    }
-
+pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> anyhow::Result<()> {
     for chain in &evm_config.chains {
+        validate_blocks_fit_storage(
+            &chain.id.to_string(),
+            [
+                ("start_block", chain.start_block.number()),
+                ("end_block", chain.end_block),
+            ],
+        )?;
         // validate endblock is a greater than the startblock
         chain.validate_endblock_lte_startblock()?;
         chain.validate_no_contract_start_block_with_latest()?;
-        chain.validate_finite_endblock_networks()?;
 
         // Addresses are compared case-insensitively: checksum and lowercase
         // spellings of the same address are one address at runtime. The same
-        // address under two different contracts is allowed — each contract
+        // address under two different contracts is allowed: each contract
         // indexes it with its own events.
         let mut addresses_by_contract: std::collections::HashSet<(String, String)> =
             std::collections::HashSet::new();
 
         for contract in chain.contracts.as_ref().unwrap_or(&vec![]) {
-            if contract.config.as_ref().is_some() {
-                contract_names.push(contract.name.clone());
-            }
-
             // Checking if contract addresses are valid addresses
             for contract_address in contract.address.clone().into_iter() {
                 if !is_valid_ethereum_address(&contract_address) {
@@ -234,27 +293,27 @@ pub fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> anyhow::Re
             }
         }
     }
-    // Checking that contract names are non-unique
-    if !are_contract_names_unique(&contract_names) {
-        return Err(anyhow!(
-            "Duplicate contract names detected. All contract names must be unique across all networks, and are case-insensitive. \
-     For multichain indexing, consider using a global contract definition. More information is available at: https://docs.envio.dev/docs/HyperIndex/multichain-indexing",
-        ));
-    }
-
-    validate_names_valid_rescript(&contract_names, "contract".to_string())?;
+    let contract_names = defined_contract_names(
+        evm_config.contracts.as_ref(),
+        evm_config
+            .chains
+            .iter()
+            .map(|chain| chain.contracts.as_ref()),
+    );
+    validate_contract_names_unique(&contract_names)?;
+    validate_names_are_identifiers(&contract_names, "contract".to_string())?;
 
     Ok(())
 }
 
-pub fn is_valid_solana_pubkey(s: &str) -> bool {
+pub(crate) fn is_valid_solana_pubkey(s: &str) -> bool {
     let mut decoded = [0_u8; 32];
     bs58::decode(s)
         .onto(&mut decoded)
         .is_ok_and(|decoded_len| decoded_len == decoded.len())
 }
 
-pub fn validate_svm_discriminator(s: &str) -> anyhow::Result<()> {
+pub(crate) fn validate_svm_discriminator(s: &str) -> anyhow::Result<()> {
     // The prefix is what a handler reads back, so a config that carries it too
     // compares equal to `instruction.discriminator` rather than off by "0x".
     let Some(hex) = crate::hex::strip_prefix(s) else {
@@ -281,8 +340,6 @@ pub fn validate_svm_discriminator(s: &str) -> anyhow::Result<()> {
 /// Every name a config.yaml gives an Svm program, instruction or arg becomes a
 /// property of the generated types, so they are held to one rule. Account
 /// slots carry their own grammar, read where the config is deserialized.
-/// Unlike EVM and Fuel, none of them reaches generated ReScript, so the
-/// reserved-word list does not apply.
 fn validate_svm_name(name: &str, what: &str) -> anyhow::Result<()> {
     if is_valid_identifier(name) {
         return Ok(());
@@ -295,10 +352,10 @@ fn validate_svm_name(name: &str, what: &str) -> anyhow::Result<()> {
 
 /// One instruction's Borsh args, as a config.yaml row wrote them. Every defect
 /// here would otherwise reach the decoder, which answers a layout it cannot
-/// walk by dropping the instruction — so a config that can never decode must
+/// walk by dropping the instruction, so a config that can never decode must
 /// not get past parsing. IDL-declared args come with their own checks in
 /// `svm_idl`, which set the instruction aside with a reason instead.
-pub fn validate_svm_args(args: &[ArgDef]) -> anyhow::Result<()> {
+pub(crate) fn validate_svm_args(args: &[ArgDef]) -> anyhow::Result<()> {
     validate_svm_named_fields(args, "an arg name", "args")
 }
 
@@ -388,14 +445,28 @@ fn validate_svm_arg_type(ty: &ArgType, path: &str) -> anyhow::Result<()> {
     }
 }
 
-pub fn validate_deserialized_svm_config_yaml(
+pub(crate) fn validate_deserialized_svm_config_yaml(
     svm_config: &super::human_config::svm::HumanConfig,
 ) -> anyhow::Result<()> {
     use super::human_config::svm::{ChainProgramId, ProgramId};
 
+    for chain in &svm_config.chains {
+        validate_blocks_fit_storage(
+            &chain.id.token(),
+            [
+                ("start_slot", chain.start_slot.number()),
+                ("end_slot", chain.end_slot),
+            ],
+        )?;
+    }
+
     let mut all_program_names: Vec<String> = Vec::new();
 
     for program in &svm_config.programs {
+        // Program and instruction names key generated objects, so a prototype
+        // property would be looked up instead of what was stored. Arg, field
+        // and variant names are not keys.
+        validate_names_are_not_reserved(std::slice::from_ref(&program.name), "program")?;
         validate_svm_name(&program.name, "a program name")?;
         // A per-chain mapping has one address per chain, so the chain key is
         // what tells the user which entry to go fix.
@@ -432,7 +503,8 @@ pub fn validate_deserialized_svm_config_yaml(
 
         let mut instruction_names = std::collections::HashSet::new();
         for instr in &program.instructions {
-            validate_svm_name(&instr.name, "an instruction name")
+            validate_names_are_not_reserved(std::slice::from_ref(&instr.name), "instruction")
+                .and_then(|()| validate_svm_name(&instr.name, "an instruction name"))
                 .with_context(|| format!("Program '{}'", program.name))?;
             if !instruction_names.insert(instr.name.clone()) {
                 return Err(anyhow!(
@@ -457,18 +529,8 @@ pub fn validate_deserialized_svm_config_yaml(
     Ok(())
 }
 
-pub fn check_names_from_schema_for_reserved_words(schema_words: Vec<String>) -> Vec<String> {
+pub(crate) fn check_names_from_schema_for_reserved_words(schema_words: Vec<String>) -> Vec<String> {
     check_reserved_words(&schema_words)
-}
-
-pub fn check_schema_enums_are_valid_postgres(enum_names: &Vec<String>) -> Vec<String> {
-    let mut detected_enum_not_valid = Vec::new();
-    for name in enum_names {
-        if !is_valid_postgres_db_name(name.as_str()) {
-            detected_enum_not_valid.push(name.clone());
-        }
-    }
-    detected_enum_not_valid
 }
 
 #[cfg(test)]
@@ -508,7 +570,7 @@ mod tests {
     #[test]
     fn endblock_lte_startblock_cannot_check_latest_statically_so_it_always_passes() {
         // "latest" isn't known until runtime - the indexer re-validates once
-        // it resolves to a concrete block (see StartBlockResolver.res).
+        // it resolves to a concrete block (see `indexer::latest_start_block`).
         let chain = make_chain(
             super::StartBlock::Tag(super::human_config::StartBlockTag::Latest),
             Some(1),
@@ -721,21 +783,20 @@ mod tests {
 
     #[test]
     fn contract_named_like_a_prototype_key_is_rejected() {
-        let result = super::validate_names_valid_rescript(
+        let result = super::validate_names_are_identifiers(
             &["MyContract".to_string(), "__proto__".to_string()],
             "contract".to_string(),
         );
         assert_eq!(
             result.unwrap_err().to_string(),
-            "The config contains reserved words for contract names: \"__proto__\". They are used \
-             for the generated code and must be valid identifiers, containing only alphanumeric \
-             characters and underscores."
+            "The config uses reserved contract names: \"__proto__\". The generated code would \
+             read a built-in JavaScript property in place of each one. Rename them in config.yaml."
         );
     }
 
     #[test]
     fn test_contract_names_validation() {
-        let valid_result = super::validate_names_valid_rescript(
+        let valid_result = super::validate_names_are_identifiers(
             &[
                 "foo".to_string(),
                 "MyContract".to_string(),
@@ -745,7 +806,7 @@ mod tests {
         );
         assert!(valid_result.is_ok());
 
-        let reserved_names = super::validate_names_valid_rescript(
+        let reserved_names = super::validate_names_are_identifiers(
             &[
                 "foo".to_string(),
                 "MyContract".to_string(),
@@ -759,12 +820,11 @@ mod tests {
         );
         assert_eq!(
             reserved_names.unwrap_err().to_string(),
-            "The config contains reserved words for contract names: \"constructor\". They are \
-             used for the generated code and must be valid identifiers, containing only \
-             alphanumeric characters and underscores."
+            "The config uses reserved contract names: \"constructor\". The generated code would \
+             read a built-in JavaScript property in place of each one. Rename them in config.yaml."
         );
 
-        let invalid_names = super::validate_names_valid_rescript(
+        let invalid_names = super::validate_names_are_identifiers(
             &[
                 "foo".to_string(),
                 "MyContract".to_string(),

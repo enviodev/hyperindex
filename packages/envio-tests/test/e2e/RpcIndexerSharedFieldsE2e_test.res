@@ -4,8 +4,8 @@
 // another selects none, and the page carrying both must still pay for a receipt
 // only where an event asked for one.
 //
-// A regression here is invisible in the entities — every value still comes out
-// right — and shows up only as requests, so the wire traffic is the assertion.
+// A regression here is invisible in the entities (every value still comes out
+// right) and shows up only as requests, so the wire traffic is the assertion.
 let port = 18548
 let url = `http://127.0.0.1:${port->Int.toString}`
 

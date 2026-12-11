@@ -1,21 +1,21 @@
 // The write loop: drains the processed-batch queue and staged chain metadata to
-// storage off the processing path. A peer to ChainFetching/BatchProcessing/
-// Rollback, but data-driven — `schedule` kicks a single write fiber whenever
+// storage off the processing path. A peer to the runtime's loops, but
+// data-driven: `schedule` kicks a single write fiber whenever
 // there's pending work, and processing waits on it through awaitCapacity/flush.
-// State mutations go through IndexerState's domain operations.
+// State mutations go through HostState's domain operations.
 
-let getChangesCount = (state: IndexerState.t) => {
+let getChangesCount = (state: HostState.t) => {
   let total = ref(0.)
-  state->IndexerState.eachEntityTable((~entityConfig as _, ~scope as _, ~table) => {
+  state->HostState.eachEntityTable((~entityConfig as _, ~scope as _, ~table) => {
     total := total.contents +. table.changesCount
   })
   state
-  ->IndexerState.effectState
+  ->HostState.effectState
   ->EffectState.forEach(inMemTable => {
     total := total.contents +. inMemTable.changesCount
   })
   state
-  ->IndexerState.processedBatches
+  ->HostState.processedBatches
   ->Array.forEach(batch => {
     total := total.contents +. batch.totalBatchSize->Int.toFloat
   })
@@ -24,21 +24,21 @@ let getChangesCount = (state: IndexerState.t) => {
 
 // Uncommitted entity/effect changes plus unwritten batch items at which
 // processing must wait for the cycle to free capacity.
-let isAtChangesLimit = (state: IndexerState.t) =>
-  state->getChangesCount >= state->IndexerState.inMemoryObjectsTarget
+let isAtChangesLimit = (state: HostState.t) =>
+  state->getChangesCount >= state->HostState.inMemoryObjectsTarget
 
-let waitForCommit = (state: IndexerState.t): promise<unit> =>
+let waitForCommit = (state: HostState.t): promise<unit> =>
   Promise.make((resolve, _) => {
-    state->IndexerState.addCommitWaiter(resolve)
+    state->HostState.addCommitWaiter(resolve)
   })
 
-// Captures the cache:true outputs to persist. The dict is left intact — entries
+// Captures the cache:true outputs to persist. The dict is left intact: entries
 // stay warm and are reclaimed later by dropCommittedEffects once committed.
-let snapshotEffects = (state: IndexerState.t): array<Persistence.updatedEffectCache> => {
-  let cache = state->IndexerState.storedEffectCaches
+let snapshotEffects = (state: HostState.t): array<Persistence.updatedEffectCache> => {
+  let cache = state->HostState.storedEffectCaches
   let acc = []
   state
-  ->IndexerState.effectState
+  ->HostState.effectState
   ->EffectState.forEach(inMemTable => {
     let {idsToStore, dict, effect, invalidationsCount, scope, table} = inMemTable
     switch idsToStore {
@@ -82,17 +82,17 @@ let snapshotEffects = (state: IndexerState.t): array<Persistence.updatedEffectCa
 // False when the indexer stopped while the database was away. The write is then
 // left unwritten and the loop ends as on a failed one, so nothing queued behind
 // it lands and nothing claims progress past it.
-let writeUntilCommitted = async (state: IndexerState.t, ~operation, write) =>
+let writeUntilCommitted = async (state: HostState.t, ~operation, write) =>
   switch await state->ConnectionRetry.retryUntilReachable(~operation, write) {
   | Some() => true
   | None =>
-    state->IndexerState.abandonWrites
+    state->HostState.abandonWrites
     false
   }
 
 // The chains whose frontier the batch moves, with where it moves them.
-let movedFrontier = (state: IndexerState.t, ~writtenFrontier) => {
-  let committed = state->IndexerState.committedFrontier
+let movedFrontier = (state: HostState.t, ~writtenFrontier: Frontier.t) => {
+  let committed = state->HostState.committedFrontier
   writtenFrontier
   ->Frontier.entries
   ->Array.filter(((chainId, checkpointId)) =>
@@ -107,8 +107,8 @@ let landingUnknownMsg = "The connection to the database was lost while a batch w
 // A batch commits in one transaction, so the chains it moves either all hold
 // its checkpoint or none does. Anything else means another writer, and the
 // batch is neither written again nor taken as saved.
-let hasBatchLanded = async (state: IndexerState.t, ~moved) => {
-  let stored = await (state->IndexerState.storage).readFrontier()
+let hasBatchLanded = async (state: HostState.t, ~moved) => {
+  let stored = await (state->HostState.storage).readFrontier()
   let landed =
     moved->Array.filter(((chainId, checkpointId)) =>
       stored->Frontier.find(chainId)->Option.mapOr(false, storedId => storedId == checkpointId)
@@ -120,14 +120,14 @@ let hasBatchLanded = async (state: IndexerState.t, ~moved) => {
   }
 }
 
-let runOneWrite = async (state: IndexerState.t) => {
-  let storage = state->IndexerState.storage
-  let config = state->IndexerState.config
+let runOneWrite = async (state: HostState.t) => {
+  let storage = state->HostState.storage
+  let config = state->HostState.config
 
   // Snapshot before the await: the batch write reads this later, in-transaction.
-  let chainMetaData = state->IndexerState.takeChainMetaSnapshot
+  let chainMetaData = state->HostState.takeChainMetaSnapshot
 
-  switch state->IndexerState.processedBatches {
+  switch state->HostState.processedBatches {
   | [] =>
     // Metadata only: a cheap upsert, still serialized by the single write loop.
     switch chainMetaData {
@@ -138,22 +138,29 @@ let runOneWrite = async (state: IndexerState.t) => {
     | None => ()
     }
   | _ =>
-    let batch = state->IndexerState.drainBatchRun
+    let batch = state->HostState.drainBatchRun
 
-    let rollback = state->IndexerState.takeRollback
+    let rollback = state->HostState.takeRollback
 
-    // Entity changes above it stay queued for the next write.
-    let writtenFrontier = Persistence.writtenFrontier(~batch, ~rollback)
+    // Numbered once, so a retried write carries the same ids.
+    let checkpoints = WriteCheckpoints.make(
+      ~sequence=config.checkpointSequence,
+      ~committedFrontier=state->HostState.committedFrontier,
+      ~diffBlocks=rollback->Option.mapOr([], rollback => rollback.diffBlocks),
+      ~batch,
+    )
 
+    // Entity changes of later blocks stay queued for the next write.
+    let upToBlocks = WrittenBlocks.mergeMax(
+      state->HostState.writtenBlocks,
+      checkpoints->WriteCheckpoints.writtenBlocks,
+    )
     let updatedEntities = []
-    state->IndexerState.eachEntityTable((~entityConfig, ~scope, ~table) => {
+    state->HostState.eachEntityTable((~entityConfig, ~scope, ~table) => {
       let changes =
         table->InMemoryTable.Entity.snapshotChanges(
-          ~committedCheckpointId=state->IndexerState.committedCheckpointIdFor(~scope),
-          ~upToCheckpointId=config.checkpointSequence->CheckpointSequence.forScope(
-            writtenFrontier,
-            ~scope,
-          ),
+          ~writtenBlocks=state->HostState.writtenBlocks,
+          ~upToBlocks,
         )
       if changes->Utils.Array.notEmpty {
         updatedEntities->Array.push(
@@ -190,7 +197,7 @@ let runOneWrite = async (state: IndexerState.t) => {
     // A COMMIT cut off on its way may have landed. The next attempt looks for
     // the batch first and writes it only if it is not there: written twice, it
     // would store its history and checkpoints twice.
-    let moved = state->movedFrontier(~writtenFrontier)
+    let moved = state->movedFrontier(~writtenFrontier=checkpoints->WriteCheckpoints.frontier)
     let mayHaveLanded = ref(false)
     let (isCommitted, ()) = await Promise.all2((
       state->writeUntilCommitted(~operation="batch write", async () =>
@@ -200,13 +207,14 @@ let runOneWrite = async (state: IndexerState.t) => {
           switch await storage.writeBatch(
             ~batch,
             ~rollback,
+            ~checkpoints,
             ~config,
             ~updatedEntities,
             ~registeredAddresses,
             ~updatedEffectsCache,
             ~chainMetaData,
             ~onWrite=(~storage, ~timeSeconds) =>
-              state->IndexerState.recordStorageWrite(~storage, ~timeSeconds),
+              state->HostState.recordStorageWrite(~storage, ~timeSeconds),
           ) {
           | () => ()
           | exception Persistence.CommitUncertain(_) if moved->Utils.Array.isEmpty =>
@@ -233,7 +241,9 @@ let runOneWrite = async (state: IndexerState.t) => {
     ))
 
     if isCommitted {
-      state->IndexerState.markCommitted(~writtenFrontier)
+      state->HostState.markCommitted(~checkpoints)
+      let {ids, chainIds, blockNumbers} = checkpoints->WriteCheckpoints.batch
+      state->HostState.runtime->Runtime.recordWrittenCheckpoints({ids, chainIds, blockNumbers})
 
       switch rollback {
       | Some({progressedChains}) if RollbackCommit.callbacks->Utils.Array.notEmpty =>
@@ -248,41 +258,41 @@ let runOneWrite = async (state: IndexerState.t) => {
   }
 }
 
-let hasPendingWrite = (state: IndexerState.t) =>
-  state->IndexerState.processedBatches->Utils.Array.notEmpty || state->IndexerState.chainMetaDirty
+let hasPendingWrite = (state: HostState.t) =>
+  state->HostState.processedBatches->Utils.Array.notEmpty || state->HostState.chainMetaDirty
 
-let runWriteLoop = async (state: IndexerState.t) => {
-  while state->hasPendingWrite && !(state->IndexerState.hasFailedWrite) {
+let runWriteLoop = async (state: HostState.t) => {
+  while state->hasPendingWrite && !(state->HostState.hasFailedWrite) {
     try {
       await runOneWrite(state)
-      state->IndexerState.wakeCommitWaiters
+      state->HostState.wakeCommitWaiters
     } catch {
-    | exn => state->IndexerState.recordWriteFailure(exn)
+    | exn => state->HostState.recordWriteFailure(exn)
     }
   }
-  state->IndexerState.endWriteFiber
-  state->IndexerState.wakeCommitWaiters
+  state->HostState.endWriteFiber
+  state->HostState.wakeCommitWaiters
 }
 
 // Kicks the single write fiber if there's pending work and one isn't running.
 // A stopped indexer hands its storage over (a resumed indexer, or a dropped test
 // schema), so a throttled metadata write firing after the stop must not start.
-let schedule = (state: IndexerState.t) =>
+let schedule = (state: HostState.t) =>
   if (
-    !(state->IndexerState.isStopped) &&
-    state->IndexerState.writeFiber->Option.isNone &&
-    !(state->IndexerState.hasFailedWrite) &&
+    !(state->HostState.isStopped) &&
+    state->HostState.writeFiber->Option.isNone &&
+    !(state->HostState.hasFailedWrite) &&
     state->hasPendingWrite
   ) {
-    state->IndexerState.beginWriteFiber(runWriteLoop(state))
+    state->HostState.beginWriteFiber(runWriteLoop(state))
   }
 
 // Stages chain metadata and throttles a metadata-only write when no batches flow.
-let setChainMeta = (state: IndexerState.t, chainsData: dict<InternalTable.Chains.metaFields>) => {
-  state->IndexerState.stageChainMeta(chainsData)
-  if state->IndexerState.chainMetaDirty {
+let setChainMeta = (state: HostState.t, chainsData: dict<InternalTable.Chains.metaFields>) => {
+  state->HostState.stageChainMeta(chainsData)
+  if state->HostState.chainMetaDirty {
     state
-    ->IndexerState.chainMetaThrottler
+    ->HostState.chainMetaThrottler
     ->Throttler.schedule(() => {
       state->schedule
       Promise.resolve()
@@ -292,36 +302,31 @@ let setChainMeta = (state: IndexerState.t, chainsData: dict<InternalTable.Chains
 
 // Queues a processed batch and kicks the cycle. Returns immediately; the write
 // happens off the processing path.
-let commitBatch = (state: IndexerState.t, ~batch: Batch.t) => {
-  state->IndexerState.queueProcessedBatch(~batch)
+let commitBatch = (state: HostState.t, ~batch: Batch.t) => {
+  state->HostState.queueProcessedBatch(~batch)
   state->schedule
 }
 
 // Drops committed entity and effect entries across all tables. With
 // keepLoadedFromDb, entries seeded from a db read are spared.
-let dropCommitted = (state: IndexerState.t, ~keepLoadedFromDb) => {
-  state->IndexerState.eachEntityTable((~entityConfig as _, ~scope, ~table) =>
-    table->InMemoryTable.Entity.dropCommittedChanges(
-      ~committedCheckpointId=state->IndexerState.committedCheckpointIdFor(~scope),
-      ~keepLoadedFromDb,
-    )
+let dropCommitted = (state: HostState.t, ~keepLoadedFromDb) => {
+  let writtenBlocks = state->HostState.writtenBlocks
+  state->HostState.eachEntityTable((~entityConfig as _, ~scope as _, ~table) =>
+    table->InMemoryTable.Entity.dropCommittedChanges(~writtenBlocks, ~keepLoadedFromDb)
   )
   state
-  ->IndexerState.effectState
+  ->HostState.effectState
   ->EffectState.forEach(inMemTable =>
-    inMemTable->InMemoryStore.dropCommittedEffects(
-      ~committedFrontier=state->IndexerState.committedFrontier,
-      ~keepLoadedFromDb,
-    )
+    inMemTable->InMemoryStore.dropCommittedEffects(~writtenBlocks, ~keepLoadedFromDb)
   )
 }
 
 // Blocks until the store holds fewer changes than the in-memory objects target,
 // freeing committed changes first and awaiting commits as a last resort.
-let rec awaitCapacityLoop = async (state: IndexerState.t) => {
+let rec awaitCapacityLoop = async (state: HostState.t) => {
   // After a failed write nothing will free capacity, so bail instead of waiting
   // on a commit that won't come (the error already went to onError).
-  if !(state->IndexerState.hasFailedWrite) && state->isAtChangesLimit {
+  if !(state->HostState.hasFailedWrite) && state->isAtChangesLimit {
     // Drop committed writes first, sparing db-loaded entries (explicitly
     // requested, so likelier to be read again).
     state->dropCommitted(~keepLoadedFromDb=true)
@@ -334,7 +339,7 @@ let rec awaitCapacityLoop = async (state: IndexerState.t) => {
     // Still over: what's left is uncommitted. Only wait if a queued batch can
     // free it; otherwise (e.g. a large rollback diff with no batch) waiting
     // would deadlock, so let processing proceed.
-    if state->isAtChangesLimit && state->IndexerState.processedBatches->Utils.Array.notEmpty {
+    if state->isAtChangesLimit && state->HostState.processedBatches->Utils.Array.notEmpty {
       state->schedule
       await state->waitForCommit
       await state->awaitCapacityLoop
@@ -345,20 +350,20 @@ let rec awaitCapacityLoop = async (state: IndexerState.t) => {
 // Only the over-limit path is a real stall. Timing every call would charge each
 // batch the microtask hop of awaiting an already-resolved promise, which reads
 // as storage backpressure that isn't there.
-let awaitCapacity = async (state: IndexerState.t) =>
+let awaitCapacity = async (state: HostState.t) =>
   if state->isAtChangesLimit {
-    let clock = state->IndexerState.clock
+    let clock = state->HostState.clock
     let timeRef = clock->Clock.readTimeRef
     await state->awaitCapacityLoop
-    state->IndexerState.recordStalledOnStorageWrite(~seconds=clock->Clock.secondsSince(timeRef))
+    state->HostState.recordStalledOnStorageWrite(~seconds=clock->Clock.secondsSince(timeRef))
   }
 
 // Awaits until everything processed is persisted. On a failed write we stop
 // draining (onError already surfaced it) rather than throw.
-let rec flush = async (state: IndexerState.t) => {
-  if !(state->IndexerState.hasFailedWrite) {
+let rec flush = async (state: HostState.t) => {
+  if !(state->HostState.hasFailedWrite) {
     state->schedule
-    switch state->IndexerState.writeFiber {
+    switch state->HostState.writeFiber {
     | Some(fiber) =>
       await fiber
       await state->flush

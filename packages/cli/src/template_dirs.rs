@@ -1,4 +1,4 @@
-use crate::cli_args::init_config::{evm, fuel, svm, Language};
+use crate::cli_args::init_config::{evm, fuel, svm};
 use anyhow::{anyhow, Context, Result};
 use include_dir::{include_dir, Dir, DirEntry};
 use pathdiff::diff_paths;
@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub trait Template: Display {
+pub(crate) trait Template: Display {
     fn to_dir_name(&self) -> String;
 }
 
@@ -49,7 +49,7 @@ type TemplateDir<'a> = &'a Dir<'a>;
 ///Used to attach a reference to a parent path for "Dir" type from include_dir module
 ///The dir.extract() method only works from the top level extracted dir as it always references
 ///the full path from the top. Relative allows you to extract nested dir somewhere
-pub struct RelativeDir<'a> {
+pub(crate) struct RelativeDir<'a> {
     //Any "Dir" entry from TEMPLATES_DIR, for eg TEMPLATES_DIR.get_dir("static/codegen"), the
     //.path() method on this obect would yield "static/codegen"
     dir: TemplateDir<'a>,
@@ -77,7 +77,7 @@ impl<'a> RelativeDir<'a> {
 
     ///Creates a child of current relative dir where parent_path is preserved
     ///in the child
-    pub fn new_child(&self, dir: TemplateDir<'a>) -> Self {
+    pub(crate) fn new_child(&self, dir: TemplateDir<'a>) -> Self {
         Self {
             dir,
             parent_path: self.parent_path,
@@ -87,7 +87,7 @@ impl<'a> RelativeDir<'a> {
     ///Returns the diff between the given path and the current RelativeDir's
     ///parent path. Ie RelativeDir with parent_path static/codegen diffed with
     ///static/codegen/src/bindings yields src/bindings
-    pub fn diff_path_from_parent(&self, path: &Path) -> Result<PathBuf> {
+    pub(crate) fn diff_path_from_parent(&self, path: &Path) -> Result<PathBuf> {
         diff_paths(path, self.parent_path).ok_or_else(|| {
             anyhow!(
                 "Expeted a valid path diff between parent {:?} and child {:?}",
@@ -111,7 +111,7 @@ impl<'a> RelativeDir<'a> {
     ///Iterate over the dir entries. DirEntry does not
     ///have a RelativeDir equivalent yet so the entries don't have
     ///special relative functions
-    pub fn entries(&self) -> &'a [DirEntry<'a>] {
+    pub(crate) fn entries(&self) -> &'a [DirEntry<'a>] {
         self.dir.entries()
     }
 
@@ -122,7 +122,7 @@ impl<'a> RelativeDir<'a> {
     /// If RelativedDir is at path static/codegen/src with parsent static/codegen it will
     /// extract to {base_path}/src not {base_path}/static/codegen/src like the regular
     /// Dir.extract() method
-    pub fn extract<S: AsRef<Path>>(&self, base_path: S) -> Result<()> {
+    pub(crate) fn extract<S: AsRef<Path>>(&self, base_path: S) -> Result<()> {
         let base_path = base_path.as_ref();
 
         for entry in self.dir.entries() {
@@ -149,7 +149,7 @@ impl<'a> RelativeDir<'a> {
 }
 
 ///A Client object for interfacing with the templates directory
-pub struct TemplateDirs<'a> {
+pub(crate) struct TemplateDirs<'a> {
     dir: TemplateDir<'a>,
 }
 
@@ -162,7 +162,7 @@ enum TemplateType {
 
 impl<'a> TemplateDirs<'a> {
     ///Instantiates the client that interacts with the templates dir
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             dir: &TEMPLATES_DIR,
         }
@@ -177,7 +177,7 @@ impl<'a> TemplateDirs<'a> {
     }
 
     ///Gets the templates/static/shared directory
-    pub fn get_shared_static_dir(&self) -> Result<RelativeDir<'a>> {
+    pub(crate) fn get_shared_static_dir(&self) -> Result<RelativeDir<'a>> {
         let template_dir = self
             .get_template_dir(TemplateType::Static)
             .context("Failed getting template dir")?;
@@ -188,10 +188,10 @@ impl<'a> TemplateDirs<'a> {
             .ok_or_else(|| anyhow!("Unexpected, shared dir does not exist"))
     }
 
-    ///Gets templates/static/shared/.claude/skills — the canonical set of
+    ///Gets templates/static/shared/.claude/skills: the canonical set of
     ///skills shipped by this CLI version. Reused by `envio init` (extracted
     ///as part of the shared dir) and `envio skills update`.
-    pub fn get_shared_skills_dir(&self) -> Result<RelativeDir<'a>> {
+    pub(crate) fn get_shared_skills_dir(&self) -> Result<RelativeDir<'a>> {
         self.get_shared_static_dir()?
             .get_dir(".claude/skills")
             .ok_or_else(|| anyhow!("Unexpected, shared .claude/skills dir does not exist"))
@@ -232,13 +232,9 @@ impl<'a> TemplateDirs<'a> {
         })
     }
 
-    ///Gets template from templates/static/{init_template}_template/{language}
-    fn get_template_lang_dir<T: Template>(
-        &self,
-        template: &T,
-        lang: &Language,
-    ) -> Result<RelativeDir<'a>> {
-        self.get_template_static_dir(template.to_dir_name(), lang.to_string().to_lowercase())
+    ///Gets template from templates/static/{init_template}_template/typescript
+    fn get_template_typescript_dir<T: Template>(&self, template: &T) -> Result<RelativeDir<'a>> {
+        self.get_template_static_dir(template.to_dir_name(), "typescript".to_string())
     }
 
     ///Gets template from templates/static/{init_template}_template/shared
@@ -246,9 +242,9 @@ impl<'a> TemplateDirs<'a> {
         self.get_template_static_dir(template.to_dir_name(), "shared".to_string())
     }
 
-    ///Gets template from templates/static/blank_template/{language}
-    fn get_blank_lang_dir(&self, lang: &Language) -> Result<RelativeDir<'a>> {
-        self.get_template_static_dir("blank".to_string(), lang.to_string().to_lowercase())
+    ///Gets template from templates/static/blank_template/typescript
+    fn get_blank_typescript_dir(&self) -> Result<RelativeDir<'a>> {
+        self.get_template_static_dir("blank".to_string(), "typescript".to_string())
     }
 
     ///Gets template from templates/static/blank_template/shared
@@ -256,17 +252,16 @@ impl<'a> TemplateDirs<'a> {
         self.get_template_static_dir("blank".to_string(), "shared".to_string())
     }
 
-    ///Extracts static template for language and shared folder for a given template and language
+    ///Extracts the typescript and shared folders of a given template
     ///Extracts to the given project_root
-    pub fn get_and_extract_template<T: Template>(
+    pub(crate) fn get_and_extract_template<T: Template>(
         &self,
         template: &T,
-        lang: &Language,
         project_root: &PathBuf,
     ) -> Result<()> {
-        let lang_files = self.get_template_lang_dir(template, lang).context(format!(
-            "Failed getting static files for template {} with language {}",
-            template, lang
+        let typescript_files = self.get_template_typescript_dir(template).context(format!(
+            "Failed getting static files for template {}",
+            template
         ))?;
 
         // Copy shared static content into the project root (not the generated folder)
@@ -274,9 +269,9 @@ impl<'a> TemplateDirs<'a> {
             .extract(project_root)
             .context("Failed extracting shared static files")?;
 
-        lang_files.extract(project_root).context(format!(
-            "Failed extracting static files for template {} with language {}",
-            template, lang
+        typescript_files.extract(project_root).context(format!(
+            "Failed extracting static files for template {}",
+            template
         ))?;
 
         // Extract template-specific shared files if they exist
@@ -290,25 +285,19 @@ impl<'a> TemplateDirs<'a> {
         Ok(())
     }
 
-    ///Extracts static blank_template for a language to the given project_root
-    pub fn get_and_extract_blank_template(
-        &self,
-        lang: &Language,
-        project_root: &PathBuf,
-    ) -> Result<()> {
-        let lang_files = self.get_blank_lang_dir(lang).context(format!(
-            "Failed getting static files for blank template with language {}",
-            lang
-        ))?;
+    ///Extracts static blank_template to the given project_root
+    pub(crate) fn get_and_extract_blank_template(&self, project_root: &PathBuf) -> Result<()> {
+        let typescript_files = self
+            .get_blank_typescript_dir()
+            .context("Failed getting static files for blank template")?;
 
         let shared_files = self
             .get_blank_shared_dir()
             .context("Failed getting shared static files for blank template")?;
 
-        lang_files.extract(project_root).context(format!(
-            "Failed extracting static files for blank template with language {}",
-            lang
-        ))?;
+        typescript_files
+            .extract(project_root)
+            .context("Failed extracting static files for blank template")?;
 
         shared_files
             .extract(project_root)
@@ -423,34 +412,31 @@ mod test {
     #[test]
     fn all_init_templates_exist() {
         let template_dirs = TemplateDirs::new();
-        let template_langs = [Language::TypeScript];
 
-        for lang in template_langs.iter() {
-            for template in evm::Template::iter() {
-                template_dirs
-                    .get_template_lang_dir(&template, lang)
-                    .expect("static lang");
+        for template in evm::Template::iter() {
+            template_dirs
+                .get_template_typescript_dir(&template)
+                .expect("static typescript");
 
-                template_dirs
-                    .get_template_shared_dir(&template)
-                    .expect("static templte shared");
-            }
-            for template in fuel::Template::iter() {
-                template_dirs
-                    .get_template_lang_dir(&template, lang)
-                    .expect("static lang");
+            template_dirs
+                .get_template_shared_dir(&template)
+                .expect("static templte shared");
+        }
+        for template in fuel::Template::iter() {
+            template_dirs
+                .get_template_typescript_dir(&template)
+                .expect("static typescript");
 
-                template_dirs
-                    .get_template_shared_dir(&template)
-                    .expect("static templte shared");
-            }
-            for template in svm::Template::iter() {
-                template_dirs
-                    .get_template_lang_dir(&template, lang)
-                    .expect("static lang");
+            template_dirs
+                .get_template_shared_dir(&template)
+                .expect("static templte shared");
+        }
+        for template in svm::Template::iter() {
+            template_dirs
+                .get_template_typescript_dir(&template)
+                .expect("static typescript");
 
-                // Svm templates don't require a shared folder
-            }
+            // Svm templates don't require a shared folder
         }
     }
 
@@ -460,38 +446,32 @@ mod test {
         let temp_dir =
             TempDir::new("init_extract_lang_test").expect("Failed creating tempdir init template");
 
-        let template_langs = [Language::TypeScript];
-
-        for lang in template_langs.iter() {
-            for template in evm::Template::iter() {
-                template_dirs
-                    .get_and_extract_template(&template, lang, &(PathBuf::from(temp_dir.path())))
-                    .expect("static lang");
-            }
-            for template in fuel::Template::iter() {
-                template_dirs
-                    .get_and_extract_template(&template, lang, &(PathBuf::from(temp_dir.path())))
-                    .expect("static lang");
-            }
-            for template in svm::Template::iter() {
-                template_dirs
-                    .get_and_extract_template(&template, lang, &(PathBuf::from(temp_dir.path())))
-                    .expect("static lang");
-            }
+        for template in evm::Template::iter() {
+            template_dirs
+                .get_and_extract_template(&template, &(PathBuf::from(temp_dir.path())))
+                .expect("static template");
+        }
+        for template in fuel::Template::iter() {
+            template_dirs
+                .get_and_extract_template(&template, &(PathBuf::from(temp_dir.path())))
+                .expect("static template");
+        }
+        for template in svm::Template::iter() {
+            template_dirs
+                .get_and_extract_template(&template, &(PathBuf::from(temp_dir.path())))
+                .expect("static template");
         }
 
         let temp_dir =
             TempDir::new("init_extract_blank_lang_test").expect("Failed creating tempdir blank");
-        for lang in template_langs.iter() {
-            template_dirs
-                .get_and_extract_blank_template(lang, &temp_dir.path().into())
-                .expect("static blank");
-        }
+        template_dirs
+            .get_and_extract_blank_template(&temp_dir.path().into())
+            .expect("static blank");
     }
 
     /// Every Svm template is a config a user runs on day one, so each one has
     /// to parse and resolve to a HyperSync source: it is the only Svm source.
-    /// A template may not carry `rpc` either — the field is accepted and
+    /// A template may not carry `rpc` either: the field is accepted and
     /// ignored, so shipping one tells the reader it picks the data source.
     #[test]
     fn svm_template_configs_sync_over_hypersync() {
@@ -521,14 +501,9 @@ mod test {
             let schema = std::fs::read_to_string(template.join("typescript/schema.graphql"))
                 .expect("read schema.graphql");
 
-            let config = SystemConfig::parse_yaml(
-                &yaml,
-                Some(&schema),
-                &HashMap::new(),
-                &HashMap::new(),
-                false,
-            )
-            .unwrap_or_else(|e| panic!("template '{name}' config.yaml must parse: {e:?}"));
+            let config =
+                SystemConfig::parse_yaml(&yaml, Some(&schema), &HashMap::new(), &HashMap::new())
+                    .unwrap_or_else(|e| panic!("template '{name}' config.yaml must parse: {e:?}"));
 
             let human: crate::config_parsing::human_config::svm::HumanConfig =
                 serde_yaml::from_str(&yaml).expect("svm human config");
@@ -568,12 +543,8 @@ mod test {
             .get_blank_shared_dir()
             .expect("static blank shared dir");
 
-        let template_langs = [Language::TypeScript];
-
-        for lang in template_langs.iter() {
-            template_dirs
-                .get_blank_lang_dir(lang)
-                .expect("static blank lang");
-        }
+        template_dirs
+            .get_blank_typescript_dir()
+            .expect("static blank typescript");
     }
 }

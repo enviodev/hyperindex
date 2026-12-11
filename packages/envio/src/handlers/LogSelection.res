@@ -4,7 +4,7 @@ type parsedWhere = {
 }
 
 // Inner schema for the event `block` filter chunk: `{_gte?}`.
-// `S.strict` rejects `_lte` / `_every` — those are stride/range concepts
+// `S.strict` rejects `_lte` / `_every`: those are stride/range concepts
 // that only make sense for `onBlock` handlers, not event filters. Typos
 // like `_gt` surface through the same strict-schema error path.
 type eventBlockRange = {_gte: option<int>}
@@ -15,7 +15,7 @@ let eventBlockRangeSchema: S.t<eventBlockRange> = S.object(s => {
 // Extract the per-event `startBlock` from a `where` result (or static
 // value). Two-stage parse mirroring `onBlock`: the ecosystem schema
 // strips the outer `block.number` / `block.height` wrapper, then
-// `eventBlockRangeSchema` validates `{_gte?}` strictly — `_lte` and
+// `eventBlockRangeSchema` validates `{_gte?}` strictly: `_lte` and
 // `_every` are rejected with a user-friendly message pointing users
 // at `onBlock` for stride/endBlock semantics.
 //
@@ -28,7 +28,7 @@ let extractStartBlock = (
   ~contractName: string,
 ): option<int> => {
   // `where` may be a bool at runtime even though the static type is
-  // `JSON.t` — the user callbacks can return `true`/`false` to keep/skip
+  // `JSON.t`: the user callbacks can return `true`/`false` to keep/skip
   // a chain, and the value reaches here unwrapped. Detect with
   // `typeof` instead of an identity-equal check so ReScript doesn't
   // constant-fold the comparison away for the `JSON.t` nominal type.
@@ -57,7 +57,7 @@ let extractStartBlock = (
 // `chain.<ContractName>.addresses` is a getter so the runtime can tell
 // whether the callback actually reads it; the contract sub-object itself is
 // built via `defineProperty` only because its `addresses` field needs the
-// getter — the enclosing chainObj is a plain JS object.
+// getter: the enclosing chainObj is a plain JS object.
 let makeChainArg = (
   ~contractName: string,
   ~chainId: ChainId.t,
@@ -75,7 +75,7 @@ let makeChainArg = (
 
 // Sentinel returned by `chain.<Contract>.addresses`. A Proxy
 // whose traps throw on any access, so the only non-throwing use is passing it
-// straight through as a param filter value — which `parseWhereOrThrow` then
+// straight through as a param filter value, which `parseWhereOrThrow` then
 // finds by identity. Misuse (spread/map/index/...) fails loud at the site.
 let makeAddressesProbe: (
   ~contractName: string,
@@ -159,7 +159,7 @@ let parseWhereOrThrow = (
 
   // Build a single topic filter from one indexed-param record (the inside of
   // `params`). Validates that the keys are actual indexed parameters of the
-  // event — TS type checking doesn't catch this when `where` is a callback.
+  // event: TS type checking doesn't catch this when `where` is a callback.
   let paramsRecordToTopicFilter = (paramsFilter: dict<JSON.t>) => {
     paramsFilter->Utils.Dict.forEachWithKey((_, key) => {
       if indexedParams->Array.some(param => param.name === key)->not {
@@ -171,7 +171,7 @@ let parseWhereOrThrow = (
     filterOf(paramsFilter)
   }
 
-  // Known top-level `where` keys. `block` is a sibling of `params` — its
+  // Known top-level `where` keys. `block` is a sibling of `params`: its
   // `_gte` promotes to the event's `startBlock` (extracted separately
   // by `extractStartBlock`). Unknown keys are rejected to catch typos
   // like `parmas` or `blocks` at registration time.
@@ -189,8 +189,8 @@ let parseWhereOrThrow = (
   // - `{block: {number: {_gte: N}}}` → no topic narrowing; startBlock only
   // - `{params: ..., block: ...}` → combined
   //
-  // The runtime accepts both the function form (the only form ReScript
-  // exposes) and a top-level static object form (TypeScript convenience).
+  // The runtime accepts both the function form and a top-level static
+  // object form.
   let parse = (where: JSON.t): array<Internal.topicFilter> => {
     if where === Obj.magic(true) {
       [default]
@@ -242,7 +242,7 @@ let parseWhereOrThrow = (
   // the throwing-Proxy sentinel, which the param parser turns into a
   // `ContractAddresses` marker; addresses are expanded from the marker only
   // when a source query is built.
-  // A misused Proxy (or any throw from the callback) propagates as-is —
+  // A misused Proxy (or any throw from the callback) propagates as-is:
   // the Proxy's guidance message surfaces without wrapping.
   let (topicFilters, startBlock) = switch where {
   | None => ([default], None)

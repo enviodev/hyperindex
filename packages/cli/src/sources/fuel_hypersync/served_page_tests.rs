@@ -12,6 +12,8 @@ use crate::address_store::test_support::{fuel_store, set_of};
 use crate::allocation_counter;
 use crate::chain_buffer::selection::fuel::{FuelEventKind, FuelOnEventRegistrationInput};
 use crate::chain_buffer::{ChainBuffer, ChainBufferConfig, RegistrationsInput};
+use crate::sources::failure::SourceFailure;
+use crate::sources::testing::chain_sources::{events_query, fetch, hyper_sync_source};
 use crate::sources::testing::mock_hypersync_server::MockHyperSyncServer;
 
 const CONTRACT: [u8; 32] = [0x12; 32];
@@ -42,7 +44,9 @@ fn table(columns: Vec<(&str, ArrayRef)>) -> Vec<u8> {
 /// One byte pattern per seed, so ids differ the way real ones do.
 fn bytes_of(seed: u64, length: usize) -> Vec<u8> {
     (0..length as u64)
-        .map(|position| (seed.wrapping_mul(2654435761).wrapping_add(position * 97) >> 3) as u8)
+        .map(|position| {
+            (seed.wrapping_mul(2654435761).wrapping_add(position * 97) >> 3).to_le_bytes()[0]
+        })
         .collect()
 }
 
@@ -63,7 +67,7 @@ fn fuel_page(receipts: u64, kept_one_in: u64) -> Vec<u8> {
         (
             "time",
             Arc::new(Int64Array::from_iter_values(
-                (1..=BLOCKS as i64).map(|height| 1_700_000_000 + height),
+                (1..=i64::try_from(BLOCKS).unwrap()).map(|height| 1_700_000_000 + height),
             )) as ArrayRef,
         ),
     ]);
@@ -117,7 +121,7 @@ fn fuel_page(receipts: u64, kept_one_in: u64) -> Vec<u8> {
         let mut response = message
             .init_root::<hyperfuel_net_types::hyperfuel_net_types_capnp::query_response::Builder>(
         );
-        response.set_archive_height(BLOCKS as i64);
+        response.set_archive_height(i64::try_from(BLOCKS).unwrap());
         response.set_next_block(BLOCKS + 1);
         let mut data = response.init_data();
         data.set_blocks(&blocks);
@@ -138,7 +142,7 @@ struct Fuel {
 }
 
 fn serve(receipts: u64, kept_one_in: u64) -> Arc<Fuel> {
-    let server = MockHyperSyncServer::new(Some(BLOCKS as i64), None).unwrap();
+    let server = MockHyperSyncServer::new(Some(i64::try_from(BLOCKS).unwrap()), None).unwrap();
     server.serve_fixed_body(fuel_page(receipts, kept_one_in));
     let contract = crate::hex::to_hex(&CONTRACT);
     let store = fuel_store(&[("C", &[contract.as_str()])]);
@@ -163,6 +167,7 @@ fn serve(receipts: u64, kept_one_in: u64) -> Arc<Fuel> {
             should_checksum: false,
             contract_register_indexes: vec![],
             block_handlers: vec![],
+            chain_start_block: 0,
             transaction_masks: vec![],
             event_block_masks: vec![],
             transaction_registrations: vec![],
@@ -193,7 +198,7 @@ async fn kept_receipts(fuel: Arc<Fuel>) -> usize {
         .get_event_items(
             EventItemsQuery {
                 from_block: 1,
-                to_block: Some(BLOCKS as i64),
+                to_block: Some(i64::try_from(BLOCKS).unwrap()),
                 registration_indexes: vec![0],
                 client_filtered_contracts: Some(vec!["C".to_string()]),
             },
@@ -243,6 +248,7 @@ async fn live_page_reads_receipts_and_blocks() {
             should_checksum: false,
             contract_register_indexes: vec![],
             block_handlers: vec![],
+            chain_start_block: 0,
             transaction_masks: vec![],
             event_block_masks: vec![],
             transaction_registrations: vec![],
@@ -282,5 +288,50 @@ async fn live_page_reads_receipts_and_blocks() {
     assert!(
         blocks > 0 && receipts > 0 && first_receipt == (6, 32),
         "{blocks} blocks, {receipts} receipts, first receipt {first_receipt:?}"
+    );
+}
+
+/// What the source manager gets for a rate-limited page: the wait it retries
+/// on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rate_limited_page_is_the_wait_the_manager_retries_on() {
+    let server = MockHyperSyncServer::new(Some(100), None).unwrap();
+    server
+        .push_response(
+            serde_json::json!({
+                "status": 429,
+                "headers": {"x-ratelimit-reset": "3", "x-ratelimit-remaining": "0"},
+                "body": "slow down",
+            })
+            .to_string(),
+        )
+        .unwrap();
+    let store = fuel_store(&[]);
+    let buffer = ChainBuffer::make(
+        ChainBufferConfig {
+            registrations: RegistrationsInput::Fuel {
+                registrations: vec![],
+            },
+            should_checksum: false,
+            contract_register_indexes: vec![],
+            block_handlers: vec![],
+            chain_start_block: 0,
+            transaction_masks: vec![],
+            event_block_masks: vec![],
+            transaction_registrations: vec![],
+        },
+        &store,
+    )
+    .unwrap();
+    let source = hyper_sync_source("fuel", server.url(), &buffer);
+    let fetched = fetch(
+        &source,
+        events_query(10, Some(11), vec![]),
+        &set_of(&store, &[]),
+    )
+    .await;
+    assert_eq!(
+        fetched.latest_fetched_block(),
+        Err(SourceFailure::RateLimited { reset_ms: 3_000 })
     );
 }

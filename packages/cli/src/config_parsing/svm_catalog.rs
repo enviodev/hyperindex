@@ -9,13 +9,13 @@ use super::system_config::yaml_arg_to_named_field;
 use super::validation::validate_svm_args;
 
 /// What one configured instruction dispatches on and decodes into.
-pub struct ResolvedInstruction {
+pub(crate) struct ResolvedInstruction {
     /// `None` matches every instruction of the program.
     pub discriminator: Option<Vec<u8>>,
     pub accounts: Vec<AccountSlot>,
     /// `None` attaches no decoder, so every matched call is delivered with its
     /// payload raw. `Some` attaches one, and a call whose data the layout
-    /// rejects is skipped — an empty layout therefore takes only the calls
+    /// rejects is skipped: an empty layout therefore takes only the calls
     /// that carry nothing past the discriminator.
     pub args: Option<Vec<SvmNamedField>>,
 }
@@ -61,7 +61,7 @@ fn validate_account_slots(slots: &[AccountSlot]) -> Result<()> {
 
 fn resolve_yaml_instruction(instr: &human_config::svm::Instruction) -> Result<ResolvedInstruction> {
     // The empty prefix is carried by every call, which is how a row asks for
-    // every instruction of the program — the same reading `from_idl` gives an
+    // every instruction of the program, the same reading `from_idl` gives an
     // IDL that declares no discriminator.
     let discriminator = crate::hex::decode_prefixed(&instr.discriminator, "discriminator")?;
     let discriminator = (!discriminator.is_empty()).then_some(discriminator);
@@ -114,7 +114,7 @@ fn overwrite_missing_fields(
     ))
 }
 
-pub fn instruction_catalog(
+pub(crate) fn instruction_catalog(
     program: &human_config::svm::Program,
     idl: &ProgramIdl,
 ) -> Result<Vec<(String, ResolvedInstruction)>> {
@@ -148,7 +148,7 @@ pub fn instruction_catalog(
     Ok(catalog)
 }
 
-pub fn warn_about_unindexable(program: &human_config::svm::Program, unusable: &Unusable) {
+pub(crate) fn warn_about_unindexable(program: &human_config::svm::Program, unusable: &Unusable) {
     let yaml_names: HashSet<&str> = program
         .instructions
         .iter()

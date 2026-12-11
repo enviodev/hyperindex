@@ -42,18 +42,15 @@ describe("Announcing a resume", () => {
       let beforeResuming = indexer->resumeLines
       let resumed = await indexer.restart()
       let supervisorLogger = Logger.makeInMemory()
-      let storage = Storage.makeStorageFromEnv(
+      let supervisor = await Indexer.make(
+        ~storage=Storage.optionsFromEnv(~config=resumed.config, ~pgSchema=resumed.pgSchema),
         ~config=resumed.config,
-        ~logger=supervisorLogger,
-        ~pgSchema=resumed.pgSchema,
-        ~isHasuraEnabled=false,
-      )
-      let _ = await storage->Persistence.initForSupervisor(
-        ~logger=supervisorLogger,
-        ~config=resumed.config,
+        ~purpose=Supervise,
         ~reset=false,
+        ~isDevelopmentMode=false,
+        ~logger=supervisorLogger,
       )
-      await storage.close()
+      await supervisor->StorageClient.close
 
       t.expect((
         resumed->resumeLines->Array.slice(~start=beforeResuming->Array.length),

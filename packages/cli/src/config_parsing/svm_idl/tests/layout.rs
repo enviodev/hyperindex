@@ -6,7 +6,7 @@ use super::*;
 /// A Codama IDL with one instruction whose body is a single argument of the
 /// given type: the smallest shape that puts a type node in front of the parser
 /// on the path a config actually takes. The leading `tag` argument carrying the
-/// dispatch byte is how a real Codama IDL spells a discriminator — the bytes
+/// dispatch byte is how a real Codama IDL spells a discriminator: the bytes
 /// are part of the encoded arguments, not a prefix in front of them.
 fn codama_type(type_node: &str) -> String {
     format!(
@@ -197,7 +197,7 @@ fn refuses_layouts_the_runtime_would_misdecode() {
 
 /// The other half of deny-by-default: a node that carries something the
 /// parser doesn't read, but which cannot move a byte, has to keep parsing.
-/// Rejecting these would fail real IDLs for decoration — `display` annotates
+/// Rejecting these would fail real IDLs for decoration: `display` annotates
 /// a `u64` as a token amount, and Codama drops `fields`/`items`/`variants`
 /// entirely rather than writing an empty array.
 #[test]

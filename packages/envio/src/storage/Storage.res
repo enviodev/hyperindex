@@ -9,7 +9,7 @@ let postgresName = Postgres->storeName
 let postgresOptions = (
   ~db: IndexerEnv.db,
   ~pgSchema=db.schema,
-  ~isHasuraEnabled=false,
+  ~hasura=?,
   ~maxConnections=db.maxConnections,
   ~isolated=false,
   ~port=db.port,
@@ -26,9 +26,7 @@ let postgresOptions = (
     // connected, shows the indexer's connections as.
     applicationName: `hyperindex/${Utils.EnvioPackage.value.version}`,
     pgSchema,
-    // Hasura cannot read a `numeric[]`, so a schema it tracks stores those as
-    // `text[]` (issue #788).
-    isHasuraEnabled,
+    ?hasura,
     isolated,
   }
 }
@@ -43,7 +41,7 @@ let makeClient = (
 ): StorageClient.t =>
   StorageClient.make(
     {postgres, ?clickhouse},
-    ~configJson=?config->Option.map(config => config.envioInfo->JSON.stringify),
+    ~configJson=?config->Option.map(config => config.publicJson->JSON.stringify),
     ~logger,
   )
 
@@ -62,33 +60,29 @@ let progress = (chain: InternalTable.Chains.progressedChain): StorageClient.prog
   sourceBlock: chain.sourceBlockNumber,
 }
 
-let addressColumns = (rows: array<AddressRows.row>): StorageClient.addresses => {
-  chainIds: rows->Array.map(row => row.chainId),
-  addresses: rows->Array.map(row => row.address),
-  contractIds: rows->Array.map(row => row.contractId),
-  registrationBlocks: rows->Array.map(row => row.registrationBlock),
+let effectCacheRecordsOf = (stored: array<StorageClient.storedEffectCache>) => {
+  let cache = Dict.make()
+  stored->Array.forEach(({effectName, ?chainId, tableName, rows}) =>
+    cache->Dict.set(
+      tableName,
+      (
+        {
+          effectName,
+          scope: switch chainId {
+          | Some(chainId) => Chain(chainId)
+          | None => CrossChain
+          },
+          tableName,
+          count: rows,
+        }: Persistence.effectCacheRecord
+      ),
+    )
+  )
+  cache
 }
 
-let chainProgressOf = (chain: StorageClient.resumedChain): Persistence.chainProgress => {
-  id: chain.id->ChainId.normalizeOrThrow,
-  startBlock: chain.startBlock,
-  endBlock: chain.endBlock,
-  maxReorgDepth: chain.maxReorgDepth,
-  firstEventBlockNumber: chain.firstEventBlock,
-  timestampCaughtUpToHeadOrEndblock: chain.readyAt->Option.map(Date.fromTime),
-  numEventsProcessed: chain.eventsProcessed,
-  progressBlockNumber: chain.progressBlock,
-  progressBlockTime: chain.progressBlockTime->Option.map(Float.toInt),
-  sourceBlockNumber: chain.sourceBlock,
-}
-
-let toChainConfig = (chainConfig: Config.chain): StorageClient.chainConfig => {
-  id: chainConfig.id,
-  ecosystem: (chainConfig.ecosystem: Ecosystem.name :> string),
-  startBlock: chainConfig->Config.startBlockOrThrow,
-  endBlock: ?chainConfig.endBlock,
-  maxReorgDepth: chainConfig.maxReorgDepth,
-}
+// Right at the project root.
+let defaultCacheDir = () => NodeJs.Path.resolve([".envio", "cache"])
 
 // A failed operation crosses as what it was doing, with the store's error as
 // its `cause`; a failure the server raised, or one standing in for it, carries
@@ -173,7 +167,13 @@ let stageRowsOrThrow = (arena, ~writers, items: array<dict<unknown>>) =>
 
 // Every change a group made, in order: what a set wrote, or the id a delete
 // removed. Each store reads what it keeps off the same rows.
-let stageChangesOrThrow = (arena, ~writers, ~changes: array<Change.t<Internal.entity>>) => {
+let stageChangesOrThrow = (
+  arena,
+  ~writers,
+  ~scope,
+  ~changes: array<Change.t<Internal.entity>>,
+  ~checkpoints: WriteCheckpoints.t,
+) => {
   let fields = writers->Array.length
   arena->stageOrThrow(
     ~columns=writers->StagedRows.columnsOf->Array.concat(changeColumns),
@@ -206,7 +206,13 @@ let stageChangesOrThrow = (arena, ~writers, ~changes: array<Change.t<Internal.en
         stage->Staging.writeValue(
           ~column=fields,
           ~row,
-          change->Change.getCheckpointId->(Utils.magic: bigint => unknown),
+          checkpoints
+          ->WriteCheckpoints.idOf(
+            ~scope,
+            ~chainId=change->Change.getChainId,
+            ~block=change->Change.getBlock,
+          )
+          ->(Utils.magic: bigint => unknown),
         )
         stage->Staging.writeValue(
           ~column=fields + 1,
@@ -224,20 +230,8 @@ let make = (
   ~client: StorageClient.t,
   // Where the effect cache is dumped to and uploaded from.
   ~cacheDir: option<NodeJs.Path.t>=?,
-  // Decides how wide an address key is, both when the config's addresses are
-  // encoded at initialize and when stored rows are grouped on resume.
-  ~ecosystem: Ecosystem.name,
-  ~onInitialize=?,
 ): Persistence.storage => {
-  let cacheDirPath = switch cacheDir {
-  | Some(cacheDir) => cacheDir
-  | None =>
-    NodeJs.Path.resolve([
-      // Right at the project root
-      ".envio",
-      "cache",
-    ])
-  }
+  let cacheDirPath = cacheDir->Option.getOr(defaultCacheDir())
 
   let layouts = client->StorageClient.layouts
   let entityIndexByName = Dict.make()
@@ -247,85 +241,6 @@ let make = (
   let entityWriters = layouts.entities->Array.map(layout => layout.fields->StagedRows.writersOf)
   let rawEventWriters = layouts.rawEvents->StagedRows.writersOf
   let effectCacheWriters = layouts.effectCache->StagedRows.writersOf
-
-  let holding = () => client->StorageClient.holding
-
-  let effectCacheRecordsByTableOfStored = (stored: array<StorageClient.storedEffectCache>) => {
-    let cache = Dict.make()
-    stored->Array.forEach(({effectName, ?chainId, tableName, rows}) =>
-      cache->Dict.set(
-        tableName,
-        (
-          {
-            effectName,
-            scope: switch chainId {
-            | Some(chainId) => Chain(chainId)
-            | None => CrossChain
-            },
-            tableName,
-            count: rows,
-          }: Persistence.effectCacheRecord
-        ),
-      )
-    )
-    cache
-  }
-
-  let initialize = async (
-    ~chainConfigs=[],
-    ~contractMapping,
-    ~envioInfo,
-  ): Persistence.initialState => {
-    let rowsByChain =
-      chainConfigs->Array.map(chainConfig =>
-        chainConfig->ChainState.configStorageRows(~ecosystem, ~contractMapping)
-      )
-
-    await client->StorageClient.initialize({
-      chains: chainConfigs->Array.map(toChainConfig),
-      envioInfo: envioInfo->JSON.stringify,
-      contractNames: contractMapping->ContractMapping.names,
-      addresses: rowsByChain->Array.flat->addressColumns,
-    })
-
-    let cache =
-      (
-        await client->StorageClient.uploadEffectCache(
-          cacheDirPath->NodeJs.Path.toString,
-          chainConfigs->Array.map(chain => chain.id),
-        )
-      )->effectCacheRecordsByTableOfStored
-
-    // Integration with other tools like Hasura
-    switch onInitialize {
-    | Some(onInitialize) => await onInitialize()
-    | None => ()
-    }
-
-    {
-      cleanRun: true,
-      cache,
-      reorgCheckpoints: [],
-      contractMapping,
-      chains: chainConfigs->Array.mapWithIndex((
-        chainConfig,
-        idx,
-      ): Persistence.initialChainState => {
-        id: chainConfig.id,
-        startBlock: chainConfig->Config.startBlockOrThrow,
-        endBlock: chainConfig.endBlock,
-        maxReorgDepth: chainConfig.maxReorgDepth,
-        progressBlockNumber: -1,
-        numEventsProcessed: 0.,
-        firstEventBlockNumber: None,
-        timestampCaughtUpToHeadOrEndblock: None,
-        addressRows: rowsByChain->Array.getUnsafe(idx)->AddressRows.seedRowsOf,
-        progressBlockTime: None,
-        sourceBlockNumber: 0,
-      }),
-      checkpointFrontier: Frontier.empty(),
-    }
-  }
 
   let loadOrThrow = async (~filter: EntityFilter.t, ~table: Table.table) => {
     let conditions = LoadFilter.make(~filter, ~table, ~column=field => field.pgDbFieldName)
@@ -394,7 +309,7 @@ let make = (
     }
 
   // Runs on a resumed indexer that is already ready, so handlers may be issuing
-  // getWhere queries alongside it. Nothing here writes `ready_at` — the chains
+  // getWhere queries alongside it. Nothing here writes `ready_at`: the chains
   // already carry theirs.
   let ensureSchemaIndexes = (~chainIds) => client->StorageClient.ensureSchemaIndexes(chainIds)
 
@@ -403,78 +318,6 @@ let make = (
 
   let dumpEffectCache = () =>
     client->StorageClient.dumpEffectCache(cacheDirPath->NodeJs.Path.toString)
-
-  let readAddressRows = (result): array<AddressRows.row> =>
-    client
-    ->StorageClient.read(result)
-    ->(Utils.magic: array<dict<unknown>> => array<AddressRows.row>)
-
-  let readStoredConfig = async (): ResumePlan.stored => {
-    let stored = await client->StorageClient.readStoredConfig
-    // Both are written in one transaction. A missing mapping means an older
-    // envio wrote this schema, so the record is unreadable rather than decoded
-    // against ids nothing assigned.
-    switch (stored.envioInfo, stored.contractNames) {
-    | (Some(envioInfo), Some(contractNames)) => {
-        envioInfo: Some(envioInfo->JSON.parseOrThrow),
-        chains: stored.chains->Array.map((chain): ResumePlan.storedChain => {
-          id: chain.id->ChainId.normalizeOrThrow,
-          startBlock: chain.startBlock,
-          endBlock: chain.endBlock,
-          maxReorgDepth: chain.maxReorgDepth,
-        }),
-        contractMapping: ContractMapping.fromStoredNames(contractNames),
-      }
-    | _ => {envioInfo: None, chains: [], contractMapping: ContractMapping.empty}
-    }
-  }
-
-  let addChain = (~chainConfig: Config.chain, ~contractMapping) =>
-    client->StorageClient.addChain({
-      chain: chainConfig->toChainConfig,
-      addresses: chainConfig
-      ->ChainState.configStorageRows(~ecosystem, ~contractMapping)
-      ->addressColumns,
-    })
-
-  let takeOver = (~committed) =>
-    client->StorageClient.takeOverClickhouse(committed->boundsOfFrontier)
-
-  let readChainProgress = async (~chainIds) =>
-    (await client->StorageClient.readChainProgress(chainIds))->Array.map(chainProgressOf)
-
-  let resumeInitialState = async (~chainIds, ~contractMapping): Persistence.initialState => {
-    let resumed = await client->StorageClient.resume(chainIds)
-    let addressRowsByChainId = resumed.addresses->readAddressRows->AddressRows.group
-    let chains = resumed.chains->Array.map(chain => {
-      let progress = chain->chainProgressOf
-      progress->Persistence.withAddressRows(
-        addressRowsByChainId
-        ->Utils.Dict.dangerouslyGetNonOption(progress.id->ChainId.toString)
-        ->Option.getOr(AddressRows.emptySeedRows()),
-      )
-    })
-    let checkpointFrontier = Frontier.fromEntries(
-      resumed.chains->Array.map(chain => (chain.id->ChainId.normalizeOrThrow, chain.checkpointId)),
-    )
-    let reorgCheckpoints = resumed.reorgCheckpoints->Array.map((
-      checkpoint
-    ): Internal.reorgCheckpoint => {
-      checkpointId: checkpoint.id,
-      chainId: checkpoint.chainId->ChainId.normalizeOrThrow,
-      blockNumber: checkpoint.blockNumber,
-      blockHash: checkpoint.blockHash,
-    })
-
-    {
-      cleanRun: false,
-      reorgCheckpoints,
-      cache: resumed.caches->effectCacheRecordsByTableOfStored,
-      chains,
-      checkpointFrontier,
-      contractMapping,
-    }
-  }
 
   let reset = () => client->StorageClient.reset
 
@@ -561,12 +404,17 @@ let make = (
     ->StorageClient.arena((~rows) => client->StorageClient.beginRows(~table, ~rows))
     ->stageRowsOrThrow(~writers, items)
 
-  let stageChanges = ({entityConfig, changes}: Persistence.updatedEntity) =>
+  let stageChanges = ({entityConfig, scope, changes}: Persistence.updatedEntity, ~checkpoints) =>
     client
     ->StorageClient.arena((~rows) =>
       client->StorageClient.beginChanges(~entity=entityConfig.index, ~rows)
     )
-    ->stageChangesOrThrow(~writers=entityWriters->Array.getUnsafe(entityConfig.index), ~changes)
+    ->stageChangesOrThrow(
+      ~writers=entityWriters->Array.getUnsafe(entityConfig.index),
+      ~scope,
+      ~changes,
+      ~checkpoints,
+    )
 
   // A value a store can't take is reported as the store's own refusal: the
   // store of record's, for an entity it keeps.
@@ -583,15 +431,16 @@ let make = (
   let writeBatch = async (
     ~batch: Batch.t,
     ~rollback: option<Persistence.rollback>,
+    ~checkpoints: WriteCheckpoints.t,
     ~config: Config.t,
     ~updatedEffectsCache: array<Persistence.updatedEffectCache>,
     ~updatedEntities: array<Persistence.updatedEntity>,
-    ~registeredAddresses: array<AddressRows.staged>,
+    ~registeredAddresses: array<AddressRows.registered>,
     ~chainMetaData,
     ~onWrite,
   ) => {
     let (frontierChainIds, frontierCheckpointIds) = {
-      let frontier = Persistence.writtenFrontier(~batch, ~rollback)
+      let frontier = checkpoints->WriteCheckpoints.frontier
       let chainIds = frontier->Frontier.chainIds
       (chainIds, chainIds->Array.map(chainId => frontier->Frontier.get(chainId)))
     }
@@ -619,7 +468,6 @@ let make = (
           floors,
           rolledBackAddresses,
           progressedChains,
-          diffCheckpoints,
         }): StorageClient.rollbackWrite => {
           bounds: floors.checkpointBounds->bounds,
           progress: progressedChains->Array.map(progress),
@@ -628,11 +476,7 @@ let make = (
             addresses: rolledBackAddresses->Array.map(key => key.address),
             contractIds: rolledBackAddresses->Array.map(key => key.contractId),
           },
-          diffCheckpoints: diffCheckpoints->Array.map((diff): StorageClient.diffCheckpoint => {
-            chainId: diff.chainId,
-            checkpointId: diff.checkpointId,
-            blockNumber: diff.blockNumber,
-          }),
+          diffCheckpoints: checkpoints->WriteCheckpoints.diff,
         })
       ),
       progress: batch.progressedChainsById->Utils.Dict.mapValuesToArray(chainAfterBatch =>
@@ -668,7 +512,7 @@ let make = (
         | [] => None
         | _ =>
           let started = Performance.now()
-          let handle = try update->stageChanges->staged catch {
+          let handle = try update->stageChanges(~checkpoints)->staged catch {
           | exn => throw(changesErrorOf(update.entityConfig, exn))
           }
           let seconds = started->Performance.secondsSince
@@ -691,19 +535,24 @@ let make = (
         }
       ),
       chainMeta: chainMetaData->Option.mapOr([], chainMeta),
-      addresses: registeredAddresses->Array.map(staged => staged.row)->addressColumns,
+      registeredAddresses,
       frontier: {chainIds: frontierChainIds, checkpointIds: frontierCheckpointIds},
       // A checkpoint anchors the history its chain keeps, which the batch
-      // decides chain by chain.
+      // decides chain by chain. The rollback diff's checkpoints go with the
+      // rollback.
       checkpoints: {
-        ids: batch.checkpointIds,
-        chainIds: batch.checkpointChainIds,
-        blockNumbers: batch.checkpointBlockNumbers,
-        blockHashes: batch.checkpointBlockHashes,
-        eventsProcessed: batch.checkpointEventsProcessed,
-        keepsHistory: batch.checkpointChainIds->Array.map(chainId =>
-          batch.history->HistoryPolicy.forChain(chainId)
-        ),
+        let {ids, chainIds, blockNumbers, blockHashes, eventsProcessed} =
+          checkpoints->WriteCheckpoints.batch
+        {
+          ids,
+          chainIds,
+          blockNumbers,
+          blockHashes,
+          eventsProcessed,
+          keepsHistory: chainIds->Array.map(chainId =>
+            batch.history->HistoryPolicy.forChain(chainId)
+          ),
+        }
       },
       // Never rolled back, so written outside the batch's commit.
       effectCaches: updatedEffectsCache->Array.map(({
@@ -781,13 +630,6 @@ let make = (
         postgresName,
         storeName,
       ),
-    holding,
-    initialize,
-    readStoredConfig,
-    addChain,
-    resumeInitialState,
-    takeOver,
-    readChainProgress,
     loadOrThrow,
     ensureQueryIndexes,
     ensureSchemaIndexes,
@@ -806,58 +648,43 @@ let make = (
   }
 }
 
+// The stores the environment names for the config's entities.
+let optionsFromEnv = (
+  ~config: Config.t,
+  ~pgSchema=config.env.db.schema,
+  ~maxConnections=?,
+  ~port=?,
+): StorageClient.options => {
+  postgres: postgresOptions(
+    ~db=config.env.db,
+    ~pgSchema,
+    ~hasura=config.env.hasura,
+    ~maxConnections?,
+    ~isolated=config.isolated,
+    ~port?,
+  ),
+  clickhouse: ?(
+    config.storage.clickhouse ? Some(ClickHouse.optionsOrThrow(config.env.clickHouse)) : None
+  ),
+}
+
 let clientFromEnv = (
   ~config: Config.t,
-  ~logger,
-  ~pgSchema=config.env.db.schema,
-  ~isHasuraEnabled,
+  ~logger: Logger.t,
+  ~pgSchema=?,
   ~maxConnections=?,
   ~port=?,
 ) =>
-  makeClient(
+  StorageClient.make(
+    optionsFromEnv(~config, ~pgSchema?, ~maxConnections?, ~port?),
+    ~configJson=config.publicJson->JSON.stringify,
     ~logger,
-    ~config,
-    ~postgres=postgresOptions(
-      ~db=config.env.db,
-      ~pgSchema,
-      ~isHasuraEnabled,
-      ~maxConnections?,
-      ~isolated=config.isolated,
-      ~port?,
-    ),
-    ~clickhouse=?config.storage.clickhouse
-      ? Some(ClickHouse.optionsOrThrow(config.env.clickHouse))
-      : None,
   )
 
 let makeStorageFromEnv = (
   ~config: Config.t,
   ~logger,
   ~pgSchema=config.env.db.schema,
-  ~isHasuraEnabled=config.env.hasura.enabled,
   ~maxConnections=?,
   ~cacheDir=?,
-) => {
-  make(
-    ~client=clientFromEnv(~config, ~logger, ~pgSchema, ~isHasuraEnabled, ~maxConnections?),
-    ~cacheDir?,
-    ~ecosystem=config.ecosystem.name,
-    ~onInitialize=?isHasuraEnabled
-      ? Some(
-          () =>
-            Hasura.trackDatabase(
-              ~logger,
-              ~endpoint=config.env.hasura.graphqlEndpoint,
-              ~auth={role: config.env.hasura.role, secret: config.env.hasura.secret},
-              ~pgSchema,
-              ~userEntities=config->Config.getPgUserEntities,
-              ~responseLimit=config.env.hasura.responseLimit,
-              ~schema=Schema.make(config.userEntities->Array.map(e => e.table)),
-              ~aggregateEntities=config.env.hasura.aggregateEntities,
-            )->Promise.catch(err => {
-              logger->Logger.errorWithExn(`Error tracking tables`, err)->Promise.resolve
-            }),
-        )
-      : None,
-  )
-}
+) => make(~client=clientFromEnv(~config, ~logger, ~pgSchema, ~maxConnections?), ~cacheDir?)

@@ -184,4 +184,25 @@ describe("Block-hash lookups", () => {
       ),
     ).toEqual(["1"])
   })
+
+  // https://github.com/enviodev/hyperindex/pull/1904#discussion_r4797615730
+  let stopErrors = []
+  scenario->Scenario.it(
+    "Stops with the error a lookup threw",
+    ~sources,
+    ~onError=errHandler =>
+      stopErrors
+      ->Array.push(
+        (errHandler.exn->Utils.prettifyExn->(Utils.magic: exn => {"message": string}))["message"],
+      )
+      ->ignore,
+    async (~t, ~indexer, ~source) => {
+      let mock = source(1)
+      await reorgAtHead(~indexer, ~mock)
+      await mock->awaitLookup(~count=1)
+      mock.throwGetBlockHashes("fixture hash lookup failed")
+      await Scenario.waitUntil(() => stopErrors->Array.length > 0, ~message="the indexer to stop")
+      t.expect(stopErrors).toEqual(["fixture hash lookup failed"])
+    },
+  )
 })

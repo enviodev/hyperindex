@@ -146,7 +146,7 @@ pub(super) mod test_support {
     pub(crate) fn frame(next_slot: u64, tables: &[(&str, &RecordBatch)]) -> Vec<u8> {
         let mut out = next_slot.to_le_bytes().to_vec();
         out.extend(0u32.to_le_bytes());
-        out.extend((tables.len() as u32).to_le_bytes());
+        out.extend(u32::try_from(tables.len()).unwrap().to_le_bytes());
         for (name, batch) in tables {
             let options = arrow::ipc::writer::IpcWriteOptions::default()
                 .try_with_compression(Some(arrow::ipc::CompressionType::ZSTD))
@@ -161,7 +161,7 @@ pub(super) mod test_support {
             writer.write(batch).unwrap();
             writer.finish().unwrap();
             drop(writer);
-            out.extend((name.len() as u32).to_le_bytes());
+            out.extend(u32::try_from(name.len()).unwrap().to_le_bytes());
             out.extend(name.as_bytes());
             out.extend((file.len() as u64).to_le_bytes());
             out.extend(file);

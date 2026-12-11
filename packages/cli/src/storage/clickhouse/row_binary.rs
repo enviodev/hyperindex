@@ -64,7 +64,7 @@ pub(super) fn decimal_at_scale(text: &str, scale: u32, rounding: Rounding) -> Re
     if text.is_empty() {
         bail!("a Decimal column cannot hold an empty value");
     }
-    // bignumber.js renders large or tiny magnitudes in exponential form.
+    // BigDecimal's toString renders large or tiny magnitudes in exponential form.
     let (mantissa, exponent) = match text.find(['e', 'E']) {
         Some(i) => (&text[..i], text[i + 1..].parse::<i32>()?),
         None => (text, 0),
@@ -77,8 +77,8 @@ pub(super) fn decimal_at_scale(text: &str, scale: u32, rounding: Rounding) -> Re
         Some((i, f)) => (i, f),
         None => (mantissa, ""),
     };
-    let kept_frac =
-        (i64::from(scale) + i64::from(exponent)).clamp(0, frac_part.len() as i64) as usize;
+    let wanted_frac = i64::from(scale) + i64::from(exponent);
+    let kept_frac = usize::try_from(wanted_frac).map_or(0, |wanted| wanted.min(frac_part.len()));
     let overflow = || anyhow!("decimal `{text}` overflows Int256");
     // Digits are gathered in a u64 and folded into the 256-bit magnitude 19 at
     // a time: a 256-bit multiply per digit costs several times the whole parse
@@ -112,7 +112,7 @@ pub(super) fn decimal_at_scale(text: &str, scale: u32, rounding: Rounding) -> Re
     if digits == 0 {
         bail!("`{text}` is not a decimal");
     }
-    let shift = i64::from(scale) + i64::from(exponent) - kept_frac as i64;
+    let shift = wanted_frac - i64::try_from(kept_frac).map_err(|_| overflow())?;
     // Half away from zero looks at the first dropped digit alone; a floor or a
     // ceiling at whether any dropped digit is other than zero.
     let mut half_or_more = frac_part
@@ -196,7 +196,7 @@ fn put_decimal(out: &mut Vec<u8>, value: I256, precision: u32, scale: u32) -> Re
 
 /// What the column accepts. RowBinary is just the raw integer, so nothing on the
 /// server side rejects an out-of-range value: it wraps into whatever the bytes
-/// happen to mean. Checking here is the only check there is — without it an
+/// happen to mean. Checking here is the only check there is: without it an
 /// `Int!` set to 3e9 lands as a negative number.
 fn int_bounds(ch_type: &ChType) -> Result<(i128, i128)> {
     Ok(match ch_type {
@@ -272,10 +272,20 @@ fn json_integer(number: &serde_json::Number, ch_type: &ChType) -> Result<i128> {
     let float = number
         .as_f64()
         .with_context(|| format!("`{number}` is not a number a {ch_type:?} column can hold"))?;
-    if !float.is_finite() || float.fract() != 0.0 {
-        bail!("{float} is not an integer, which a {ch_type:?} column requires");
+    float_integer(float, ch_type)
+}
+
+/// A whole float as the integer an integer column takes.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "one past i128 saturates, and `put_int` refuses it with every other value past \
+              the column's bounds"
+)]
+fn float_integer(value: f64, ch_type: &ChType) -> Result<i128> {
+    if !value.is_finite() || value.fract() != 0.0 {
+        bail!("{value} is not an integer, which a {ch_type:?} column requires");
     }
-    Ok(float as i128)
+    Ok(value as i128)
 }
 
 fn encode_json_value(out: &mut Vec<u8>, ch_type: &ChType, value: &serde_json::Value) -> Result<()> {
@@ -402,13 +412,7 @@ fn encode_cell(
             }
             out.extend_from_slice(&value.to_le_bytes())
         }
-        (ColumnKind::F64, other) => {
-            let value = values.f64_at(row);
-            if value.fract() != 0.0 || !value.is_finite() {
-                bail!("{value} is not an integer, which a {other:?} column requires");
-            }
-            put_int(out, value as i128, other)?
-        }
+        (ColumnKind::F64, other) => put_int(out, float_integer(values.f64_at(row), other)?, other)?,
         (ColumnKind::U64, ChType::Float64) => {
             out.extend_from_slice(&(values.u64_at(row) as f64).to_le_bytes())
         }
@@ -435,17 +439,17 @@ fn encode_cell(
 }
 
 #[derive(Debug)]
-pub struct EncodedRows {
+pub(crate) struct EncodedRows {
     pub body: Bytes,
     pub row_offsets: Vec<usize>,
 }
 
 impl EncodedRows {
-    pub fn rows(&self) -> usize {
+    pub(crate) fn rows(&self) -> usize {
         self.row_offsets.len()
     }
 
-    pub fn slice(&self, start: usize, end: usize) -> Bytes {
+    pub(crate) fn slice(&self, start: usize, end: usize) -> Bytes {
         let from = self.row_offsets[start];
         let to = match self.row_offsets.get(end) {
             Some(offset) => *offset,
@@ -458,7 +462,7 @@ impl EncodedRows {
 /// A value of one of the indexer's own tables, which Rust writes itself rather
 /// than having JavaScript stage it.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Value {
+pub(crate) enum Value {
     Null,
     Int(i128),
     Text(String),
@@ -503,7 +507,7 @@ fn encode_value(out: &mut Vec<u8>, ch_type: &ChType, value: &Value) -> Result<()
     Ok(())
 }
 
-pub fn encode_values(types: &[ChType], rows: &[Vec<Value>]) -> Result<EncodedRows> {
+pub(crate) fn encode_values(types: &[ChType], rows: &[Vec<Value>]) -> Result<EncodedRows> {
     let mut body = Vec::with_capacity(rows.len() * types.len() * 8);
     let mut row_offsets = Vec::with_capacity(rows.len());
     for (index, row) in rows.iter().enumerate() {
@@ -642,7 +646,8 @@ fn decode_value<'a>(reader: &mut Reader<'a>, ch_type: &ChType, kind: ReadKind) -
             }
         }
         ChType::Array(inner) => {
-            let length = reader.varint()? as usize;
+            let length =
+                usize::try_from(reader.varint()?).context("an array longer than memory")?;
             let mut items = Vec::with_capacity(length.min(4096));
             for _ in 0..length {
                 items.push(decode_value(reader, inner, kind)?);
@@ -652,8 +657,8 @@ fn decode_value<'a>(reader: &mut Reader<'a>, ch_type: &ChType, kind: ReadKind) -
         ChType::Bool => Cell::Bool(reader.byte()? != 0),
         ChType::Int32 => integer_cell(reader.signed(4)?, kind),
         ChType::Int64 => integer_cell(reader.signed(8)?, kind),
-        ChType::UInt32 => integer_cell(reader.unsigned(4)? as i128, kind),
-        ChType::UInt64 => integer_cell(reader.unsigned(8)? as i128, kind),
+        ChType::UInt32 => integer_cell(i128::try_from(reader.unsigned(4)?)?, kind),
+        ChType::UInt64 => integer_cell(i128::try_from(reader.unsigned(8)?)?, kind),
         ChType::Float64 => Cell::Num(f64::from_le_bytes(
             reader.take(8)?.try_into().expect("took eight bytes"),
         )),
@@ -671,7 +676,8 @@ fn decode_value<'a>(reader: &mut Reader<'a>, ch_type: &ChType, kind: ReadKind) -
             Cell::Str(Cow::Owned(variant.clone()))
         }
         ChType::String | ChType::Bytes => {
-            let length = reader.varint()? as usize;
+            let length =
+                usize::try_from(reader.varint()?).context("a string longer than memory")?;
             let bytes = reader.take(length)?;
             match kind {
                 ReadKind::Bytes => Cell::Bytes(Cow::Borrowed(bytes)),
@@ -685,9 +691,9 @@ fn decode_value<'a>(reader: &mut Reader<'a>, ch_type: &ChType, kind: ReadKind) -
 }
 
 /// Reads a RowBinary answer whose columns are `columns`: each a type and what
-/// its values read as — a list's elements, for an `Array`. Returns every row's
+/// its values read as (a list's elements, for an `Array`). Returns every row's
 /// cells in turn.
-pub fn decode<'a>(body: &'a [u8], columns: &[(ChType, ReadKind)]) -> Result<Vec<Cell<'a>>> {
+pub(crate) fn decode<'a>(body: &'a [u8], columns: &[(ChType, ReadKind)]) -> Result<Vec<Cell<'a>>> {
     let mut reader = Reader { bytes: body, at: 0 };
     let mut cells = Vec::new();
     let mut row = 0usize;
@@ -723,7 +729,7 @@ fn documents(list: &[u8]) -> Result<serde_json::Value> {
 /// A delete names the entity it removed and nothing else: every other field
 /// is stored as its column's null or default. A document field a set left
 /// empty is the document `null`, which is how the column says nothing.
-pub fn encode_changes(
+pub(crate) fn encode_changes(
     body: &mut Vec<u8>,
     row_offsets: &mut Vec<usize>,
     table: &Table,
@@ -1018,8 +1024,8 @@ mod tests {
                 [[0xFEu8].as_slice(), &[0xFF; 31]].concat().as_slice(),
                 vec![
                     Cell::Str(Cow::Borrowed("-2")),
-                    Cell::Str(Cow::Owned(widest.clone())),
-                    Cell::Str(Cow::Owned(lowest.clone())),
+                    Cell::Str(Cow::Owned(widest)),
+                    Cell::Str(Cow::Owned(lowest)),
                 ]
             )
         );
@@ -1275,7 +1281,7 @@ mod tests {
         .unwrap();
         let mut expected = vec![4];
         for value in [r#"{"a":1}"#, "2", "true", "s"] {
-            expected.push(value.len() as u8);
+            expected.push(u8::try_from(value.len()).unwrap());
             expected.extend_from_slice(value.as_bytes());
         }
         assert_eq!(encoded.body, expected);

@@ -36,20 +36,20 @@ enum Coder {
     Tuple(Vec<Coder>),
     Struct(Vec<(String, Coder)>),
     /// Decoded to `{case, payload}`, with an `undefined` payload for unit
-    /// variants — the shape the generated ReScript variants are tagged on.
+    /// variants: the shape the generated ReScript variants are tagged on.
     Enum(Vec<(String, Coder)>),
 }
 
-pub fn parse_abi(abi: &serde_json::Value) -> Result<UnifiedProgramABI> {
+pub(crate) fn parse_abi(abi: &serde_json::Value) -> Result<UnifiedProgramABI> {
     let program = ProgramABI::deserialize(abi).context("parse Fuel ABI")?;
     Ok(UnifiedProgramABI::from_counterpart(&program)?)
 }
 
 #[derive(Clone)]
-pub struct LogDecoder(Arc<Coder>);
+pub(crate) struct LogDecoder(Arc<Coder>);
 
 impl LogDecoder {
-    pub fn new(program: &UnifiedProgramABI, log_id: &str) -> Result<Self> {
+    pub(crate) fn new(program: &UnifiedProgramABI, log_id: &str) -> Result<Self> {
         let logged = program
             .logged_types
             .iter()
@@ -69,7 +69,7 @@ impl LogDecoder {
     /// the ABI's contract routinely lands here; the caller drops the receipt
     /// for this registration only, rather than failing the indexer on data
     /// it doesn't control.
-    pub fn decode(&self, data: &[u8]) -> Option<JsTape> {
+    pub(crate) fn decode(&self, data: &[u8]) -> Option<JsTape> {
         let mut input = Input {
             buf: data,
             zero_sized_budget: data.len() + ZERO_SIZED_BUDGET_SLACK,
@@ -359,7 +359,7 @@ mod tests {
                 boxed.clone().prop_map(Shape::Option),
                 prop::collection::vec(inner.clone(), 2..4).prop_map(Shape::Tuple),
                 prop::collection::vec(inner.clone(), 0..4).prop_map(Shape::Struct),
-                prop::collection::vec(inner.clone(), 1..4).prop_map(Shape::Enum),
+                prop::collection::vec(inner, 1..4).prop_map(Shape::Enum),
                 boxed.clone().prop_map(Shape::Wrapper),
                 (boxed.clone(), boxed).prop_map(|(t, e)| Shape::Result(t, e)),
             ]
@@ -653,7 +653,7 @@ mod tests {
     }
 
     fn hex(bytes: Vec<u8>) -> Sample {
-        let expected = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let expected = crate::hex::encode(&bytes);
         (bytes, JsValue::Str(format!("0x{expected}")))
     }
 
@@ -737,8 +737,8 @@ mod tests {
                 .boxed(),
             Shape::Struct(shapes) => fields(&shapes, |i| format!("f{i}"))
                 .prop_map(|samples| {
-                    let names: Vec<_> = samples.iter().map(|(n, _)| n.clone()).collect();
-                    let (bytes, values) = concat(samples.into_iter().map(|(_, s)| s).collect());
+                    let (names, samples): (Vec<_>, Vec<_>) = samples.into_iter().unzip();
+                    let (bytes, values) = concat(samples);
                     (bytes, obj(names.into_iter().zip(values).collect()))
                 })
                 .boxed(),

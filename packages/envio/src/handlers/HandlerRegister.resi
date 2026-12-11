@@ -2,6 +2,7 @@ type chainRegistrations = {
   onEventRegistrations: array<Internal.onEventRegistration>,
   onBlockRegistrations: array<Internal.onBlockRegistration>,
   onTransactionRegistrations: array<Internal.onTransactionRegistration>,
+  onRollbackHandlers: array<Internal.onRollbackHandler>,
 }
 type registrationsByChainId = dict<chainRegistrations>
 
@@ -57,3 +58,5 @@ let registerOnTransaction: (
   ~handler: Internal.onTransactionArgs => promise<unit>,
   ~getChainsObject: Config.t => dict<unknown>,
 ) => unit
+
+let registerOnRollback: Internal.onRollbackHandler => unit

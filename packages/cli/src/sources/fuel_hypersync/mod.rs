@@ -475,9 +475,8 @@ mod tests {
         }
     }
 
-    fn hex_bytes(text: &Option<String>) -> Option<Vec<u8>> {
-        text.as_deref()
-            .map(|text| crate::hex::decode_prefixed(text, "fixture").unwrap())
+    fn hex_bytes(text: Option<&str>) -> Option<Vec<u8>> {
+        text.map(|text| crate::hex::decode_prefixed(text, "fixture").unwrap())
     }
 
     /// The tables the server would send for `receipts` and `blocks`.
@@ -499,18 +498,13 @@ mod tests {
                 binary(
                     receipts
                         .iter()
-                        .map(|r| hex_bytes(&r.root_contract_id))
+                        .map(|r| hex_bytes(r.root_contract_id.as_deref()))
                         .collect(),
                 ),
             ),
             (
                 "tx_id",
-                binary(
-                    receipts
-                        .iter()
-                        .map(|r| hex_bytes(&Some(r.tx_id.clone())))
-                        .collect(),
-                ),
+                binary(receipts.iter().map(|r| hex_bytes(Some(&r.tx_id))).collect()),
             ),
             (
                 "block_height",
@@ -530,32 +524,47 @@ mod tests {
             ("val", u64s(receipts.iter().map(|r| r.val).collect())),
             (
                 "sub_id",
-                binary(receipts.iter().map(|r| hex_bytes(&r.sub_id)).collect()),
+                binary(
+                    receipts
+                        .iter()
+                        .map(|r| hex_bytes(r.sub_id.as_deref()))
+                        .collect(),
+                ),
             ),
             ("amount", u64s(receipts.iter().map(|r| r.amount).collect())),
             (
                 "asset_id",
-                binary(receipts.iter().map(|r| hex_bytes(&r.asset_id)).collect()),
+                binary(
+                    receipts
+                        .iter()
+                        .map(|r| hex_bytes(r.asset_id.as_deref()))
+                        .collect(),
+                ),
             ),
             (
                 "to",
-                binary(receipts.iter().map(|r| hex_bytes(&r.to)).collect()),
+                binary(
+                    receipts
+                        .iter()
+                        .map(|r| hex_bytes(r.to.as_deref()))
+                        .collect(),
+                ),
             ),
             (
                 "to_address",
-                binary(receipts.iter().map(|r| hex_bytes(&r.to_address)).collect()),
+                binary(
+                    receipts
+                        .iter()
+                        .map(|r| hex_bytes(r.to_address.as_deref()))
+                        .collect(),
+                ),
             ),
         ])
         .unwrap();
         let blocks = RecordBatch::try_from_iter([
             (
                 "id",
-                binary(
-                    blocks
-                        .iter()
-                        .map(|b| hex_bytes(&Some(b.id.clone())))
-                        .collect(),
-                ),
+                binary(blocks.iter().map(|b| hex_bytes(Some(&b.id))).collect()),
             ),
             (
                 "height",
@@ -599,7 +608,7 @@ mod tests {
     }
 
     struct Matched {
-        on_event_registration_index: i64,
+        on_event_registration_index: u32,
         params: crate::js_value::JsTape,
     }
 
@@ -740,10 +749,7 @@ mod tests {
             &store,
         )
         .unwrap();
-        assert_eq!(
-            (page.events.len(), page.registering_blocks.clone()),
-            (2, vec![42])
-        );
+        assert_eq!((page.events.len(), page.registering_blocks), (2, vec![42]));
     }
 
     #[test]

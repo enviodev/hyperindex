@@ -1,6 +1,7 @@
 use super::{
     entity_parsing, field_types,
     human_config::{self, evm::For, svm::AccountSlot, ColumnNameFormat},
+    numeric::Precision,
     system_config::{
         self, field_type_to_arg_type, named_field_to_arg_def, Abi, ChainIdMode, Ecosystem,
         EventKind, FuelEventKind, SvmAbi, SvmSchemaSource, SystemConfig,
@@ -11,17 +12,29 @@ use anyhow::{anyhow, Result};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's `skip_serializing_if` passes a reference"
+)]
 fn is_true(v: &bool) -> bool {
     *v
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's `skip_serializing_if` passes a reference"
+)]
 fn is_false(v: &bool) -> bool {
     !v
 }
 
 // Int32 is what every config predating the field implies, so omitting it keeps
-// the JSON — and therefore the persisted envio_info fingerprint — byte-identical
+// the JSON (and therefore the persisted envio_info fingerprint) byte-identical
 // for small-id projects.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's `skip_serializing_if` passes a reference"
+)]
 fn is_default_chain_id_mode(v: &ChainIdMode) -> bool {
     matches!(v, ChainIdMode::Int32)
 }
@@ -81,7 +94,7 @@ struct StorageConfig {
 fn non_default_format(backend: system_config::StorageBackend) -> Option<ColumnNameFormat> {
     match backend.column_name_format {
         ColumnNameFormat::Original => None,
-        format => Some(format),
+        format @ ColumnNameFormat::SnakeCase => Some(format),
     }
 }
 
@@ -107,7 +120,7 @@ struct EntityJson {
     cross_chain: Option<bool>,
     // Mirrors the user's `@storage(...)` directive verbatim: only the args
     // they wrote are emitted. Without a directive the entity gets the
-    // backends marked `default` in config.yaml — stamped here, except when
+    // backends marked `default` in config.yaml, stamped here, except when
     // they coincide with the enabled backends: then the field is omitted
     // and the ReScript side falls back to the global storage, keeping the
     // JSON byte-identical for projects predating per-backend `default`.
@@ -129,6 +142,10 @@ struct EntityJson {
     // project with no `include` keeps producing the JSON it always has.
     #[serde(rename = "coveringIndices", skip_serializing_if = "Vec::is_empty")]
     covering_indexes: Vec<CoveringIndexJson>,
+    // A key of its own for the same reason: a project with no `where` keeps
+    // the JSON it has, covering indexes included.
+    #[serde(rename = "partialIndices", skip_serializing_if = "Vec::is_empty")]
+    partial_indexes: Vec<PartialIndexJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
 }
@@ -137,6 +154,22 @@ struct EntityJson {
 struct CoveringIndexJson {
     fields: Vec<CompositeIndexJson>,
     include: Vec<String>,
+}
+
+#[derive(Serialize, Debug)]
+struct PartialIndexJson {
+    fields: Vec<CompositeIndexJson>,
+    include: Vec<String>,
+    #[serde(rename = "where")]
+    conditions: Vec<IndexConditionJson>,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct IndexConditionJson {
+    field_name: String,
+    operator: entity_parsing::IndexOperator,
+    values: Vec<entity_parsing::IndexLiteral>,
 }
 
 #[derive(Serialize, Debug)]
@@ -379,7 +412,7 @@ struct EventParamComponent {
 /// Walk an `AbiType` to produce the `components` tree that the runtime needs to
 /// rebuild named records. Every tuple (Solidity struct, mixed-name, or fully
 /// anonymous) emits components so the runtime can remap positional decoder
-/// output into a keyed object — unnamed components use their positional index
+/// output into a keyed object: unnamed components use their positional index
 /// as the key (`"0"`, `"1"`, …).
 fn abi_type_to_components(
     ty: &crate::config_parsing::abi_compat::AbiType,
@@ -444,7 +477,7 @@ struct SvmEventItem {
 }
 
 /// One account slot. An unnamed slot carries neither key, so it reaches the
-/// runtime as `{}` — a position to skip over.
+/// runtime as `{}`: a position to skip over.
 #[derive(Serialize, Debug)]
 struct SvmAccountSlotItem {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -499,7 +532,7 @@ fn chain_id_to_name(chain_id: u64, ecosystem: &Ecosystem) -> String {
 }
 
 impl SystemConfig {
-    pub fn to_public_config_json(&self, is_dev: bool) -> Result<String> {
+    pub(crate) fn to_public_config_json(&self, is_dev: bool) -> Result<String> {
         let cfg = self;
 
         // An array rather than a map keyed by name: JS iterates numeric keys
@@ -771,18 +804,21 @@ impl SystemConfig {
                                 Primitive::String => ("string".into(), None, None, None, None),
                                 Primitive::Bytes => ("bytes".into(), None, None, None, None),
                                 Primitive::Int32 => ("int".into(), None, None, None, None),
-                                Primitive::BigInt { precision } => {
-                                    ("bigint".into(), None, None, *precision, None)
-                                }
+                                Primitive::BigInt { precision } => (
+                                    "bigint".into(),
+                                    None,
+                                    None,
+                                    precision.map(Precision::get),
+                                    None,
+                                ),
                                 Primitive::BigDecimal(config) => {
                                     let (p, s) = match config {
-                                        Some((p, s)) => (Some(*p), Some(*s)),
+                                        Some((p, s)) => (Some(p.get()), Some(s.get())),
                                         None => (None, None),
                                     };
                                     ("bigdecimal".into(), None, None, p, s)
                                 }
                                 Primitive::Number => ("float".into(), None, None, None, None),
-                                Primitive::Serial => ("serial".into(), None, None, None, None),
                                 Primitive::Json => ("json".into(), None, None, None, None),
                                 Primitive::Date => ("date".into(), None, None, None, None),
                                 Primitive::Enum(name) => {
@@ -849,15 +885,35 @@ impl SystemConfig {
                     .iter()
                     .map(|fields| index_fields(fields))
                     .collect();
+                let included = |index: &entity_parsing::MultiFieldIndex| {
+                    index
+                        .get_included_columns()
+                        .iter()
+                        .map(|column| column.field_name().to_string())
+                        .collect::<Vec<_>>()
+                };
                 let covering_indexes = entity
                     .get_covering_indexes()
                     .into_iter()
                     .map(|index| CoveringIndexJson {
                         fields: index_fields(index.get_index_fields()),
-                        include: index
-                            .get_included_columns()
+                        include: included(index),
+                    })
+                    .collect();
+                let partial_indexes = entity
+                    .get_partial_indexes()
+                    .into_iter()
+                    .map(|index| PartialIndexJson {
+                        fields: index_fields(index.get_index_fields()),
+                        include: included(index),
+                        conditions: index
+                            .get_conditions()
                             .iter()
-                            .map(|column| column.field_name().to_string())
+                            .map(|condition| IndexConditionJson {
+                                field_name: condition.column.field_name().to_string(),
+                                operator: condition.operator,
+                                values: condition.values.clone(),
+                            })
                             .collect(),
                     })
                     .collect();
@@ -900,6 +956,7 @@ impl SystemConfig {
                     derived_fields,
                     composite_indexes,
                     covering_indexes,
+                    partial_indexes,
                     description: entity.description.clone(),
                 })
             })
@@ -928,7 +985,7 @@ impl SystemConfig {
         Ok(serde_json::to_string_pretty(&config)? + "\n")
     }
 
-    pub fn to_view_json(&self) -> Result<String> {
+    pub(crate) fn to_view_json(&self) -> Result<String> {
         let view = ConfigView {
             version: system_config::VERSION,
             storage: ViewStorageConfig {

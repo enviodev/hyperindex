@@ -205,7 +205,7 @@ describe("E2E tests", () => {
         Scenario.enterReorgThreshold(~indexer, ~source=sourceMock100),
       ))
 
-      // Only the most-behind chain (100 — the progress tie breaks by ascending
+      // Only the most-behind chain (100: the progress tie breaks by ascending
       // chain id) gets the follow-up query; chain 1337 sits the round out until
       // the leader's reservation releases. Advance chain 100 to head first.
       await sourceMock100.expectItemsQueries([
@@ -523,9 +523,10 @@ describe("E2E tests", () => {
       ],
     ))
     t.expect(
-      await Promise.all2((
+      await Promise.all3((
         restarted.metric("envio_effect_call_total"),
         restarted.metric("envio_effect_cache"),
+        restarted.metric("envio_effect_cache_invalidations"),
       )),
       ~message="Should recompute the invalidated entry and keep the cache count",
     ).toEqual((
@@ -541,6 +542,8 @@ describe("E2E tests", () => {
           labels: dict{"effect": "testEffectWithCache", "scope": "crossChain"},
         },
       ],
+      // Counted across scopes, so it has no scope label.
+      [{value: "1", labels: dict{"effect": "testEffectWithCache"}}],
     ))
 
     // Sorted: rows come back in whatever order the storage holds them, which
@@ -1233,7 +1236,7 @@ describe("E2E tests", () => {
       // Step 1: Resolve height (blockLag=200 by default, headBlock=19800)
       sourceMock.resolveGetHeightOrThrow(20_000)
 
-      // Step 2: Query 1 — resolve at block 500 (range=501)
+      // Step 2: Query 1, resolve at block 500 (range=501)
       await sourceMock.expectItemsQueries([
         {
           partitionId: "0",
@@ -1245,7 +1248,7 @@ describe("E2E tests", () => {
       ])
       await indexer.getBatchWritePromise()
 
-      // Step 3: Query 2 — resolve at block 800 (range=300)
+      // Step 3: Query 2: resolve at block 800 (range=300)
       await sourceMock.expectItemsQueries([
         {
           partitionId: "0",
@@ -1259,7 +1262,7 @@ describe("E2E tests", () => {
 
       // Chunking activates: chunkRange=min(300,500)=300, chunkSize=ceil(300*1.8)=540.
       // Uniform chunks are tiled from the range start (no probes).
-      // Phase A — chunks grow:
+      // Phase A, chunks grow:
       // Resolve the first three chunks at their full 540 boundaries. Full-size
       // responses update the heuristic (540 >= chunkRange 300), climbing chunkRange
       // to 540 so the next tail chunks grow to ceil(540*1.8)=972.
@@ -1306,7 +1309,7 @@ describe("E2E tests", () => {
         {partitionId: "0", reply: LeavePending},
       ])
 
-      // Phase B — chunks shrink on partial response:
+      // Phase B, chunks shrink on partial response:
       // Resolve the first pending chunk (at queue front) at a small partial range
       // (100 blocks) so the partition advances and the heuristic shrinks.
       let firstPending = sourceMock.pendingItemsQueries->Array.get(0)->Option.getOrThrow
@@ -1338,7 +1341,7 @@ describe("E2E tests", () => {
     async (~t, ~indexer, ~source) => {
       let sourceMock = source(1337)
 
-      // Setup: same preamble — get to 4 chunked queries
+      // Setup: same preamble, get to 4 chunked queries
       sourceMock.resolveGetHeightOrThrow(10_000)
       await sourceMock.expectItemsQueries([
         {
@@ -1404,7 +1407,7 @@ describe("E2E tests", () => {
       await Utils.delay(0)
       await Utils.delay(0)
 
-      // Item at 2000 should NOT be in DB yet — earlier chunks haven't completed,
+      // Item at 2000 should NOT be in DB yet: earlier chunks haven't completed,
       // so bufferBlockNumber=800 and 2000 > 800 means it's not ready.
       t.expect(
         await (indexer.query("SimpleEntity"): promise<array<simpleEntity>>),
@@ -1437,7 +1440,7 @@ describe("E2E tests", () => {
       ])
       await indexer.getBatchWritePromise()
 
-      // Only item-850 should be in DB — chunk2 hasn't completed,
+      // Only item-850 should be in DB: chunk2 hasn't completed,
       // so chunk3's item at 2000 is still beyond the buffer.
       t.expect(
         await (indexer.query("SimpleEntity"): promise<array<simpleEntity>>),
@@ -1445,7 +1448,7 @@ describe("E2E tests", () => {
       ).toEqual([{id: "item-850", value: "from-chunk1"}])
 
       // Step 3: chunk2 (1341-1880) bridging chunk1 and chunk3 should still be pending.
-      // Step 4: Resolve chunk2 — now the range is contiguous through chunk3,
+      // Step 4: Resolve chunk2. Now the range is contiguous through chunk3,
       // bufferBlockNumber advances to 2420 and the item at 2000 becomes ready.
       await sourceMock.expectItemsQueries([
         {
@@ -1487,9 +1490,15 @@ describe("E2E tests", () => {
       // One partition for the config addresses, querying to the reorg threshold.
       // Register DC1 at block 5000 and DC2 at block 25100. The 20100-block gap
       // exceeds tooFarBlockRange (20000), so they cannot share a partition. The
-      // events at blocks 3000-3099 give the chain a density signal; without one
-      // it is cold and its target block is capped, which would gate the far
-      // partitions this choreography relies on fetching in parallel.
+      // events give the chain a density signal; without one it is cold and its
+      // target block is capped, which would gate the far partitions this
+      // choreography relies on fetching in parallel. Until the batch that takes
+      // them commits, the chain has no density for a new partition, so the
+      // registrations wait for that batch.
+      let releaseRegistrations = ref(() => ())
+      let registrationsReleased = Promise.make(
+        (resolve, _) => releaseRegistrations := (() => resolve()),
+      )
       await sourceMock.expectItemsQueries([
         {
           partitionId: "0",
@@ -1504,6 +1513,7 @@ describe("E2E tests", () => {
                 blockNumber: 5000,
                 logIndex: 0,
                 contractRegister: async args => {
+                  await registrationsReleased
                   let context = args.context->asRegisterContext
                   context.chain.gravatar.add(
                     "0x1111111111111111111111111111111111111111"->Address.unsafeFromString,
@@ -1526,6 +1536,7 @@ describe("E2E tests", () => {
         },
       ])
       await indexer.getBatchWritePromise()
+      releaseRegistrations.contents()
 
       await sourceMock.expectItemsQueries([
         {fromBlock: 5000, reply: LeavePending},
@@ -1547,10 +1558,16 @@ describe("E2E tests", () => {
         {fromBlock: 5000, reply: Respond({items: [], latestFetchedBlockNumber: 99800})},
         {fromBlock: 25101, reply: Respond({items: [], latestFetchedBlockNumber: 99800})},
       ])
-      // The chain's first height, then the wait for a new one at the threshold.
-      await sourceMock.expectNewHeightCalls(2)
+      // The batch at the threshold enters it, and the merged partition fetches
+      // to the head by address. Whether a newer head lands before that entry
+      // is thread timing, so the test lets the entry happen first.
+      await indexer.getBatchWritePromise()
+      await sourceMock.expectItemsQueries([
+        {fromBlock: 99801, reply: Respond({items: [], latestFetchedBlockNumber: 100_000})},
+      ])
+      // The next head is within 200 blocks of what the chain fetched.
       sourceMock.resolveGetHeightOrThrow(100_100)
-      await sourceMock.expectItemsQueries([{fromBlock: 99801, reply: LeavePending}])
+      await sourceMock.expectItemsQueries([{fromBlock: 100_001, reply: LeavePending}])
       t.expect(
         sourceMock.pendingItemsQueries->Array.map(
           query => (
@@ -1589,7 +1606,7 @@ describe("E2E tests", () => {
       ).toEqual([{value: "1", labels: Dict.make()}])
 
       // Chains are at block 100, need to advance to 300 after threshold entry.
-      // Only the most-behind chain (100 — the progress tie breaks by ascending
+      // Only the most-behind chain (100: the progress tie breaks by ascending
       // chain id) holds a query; 1337 queries once the leader's budget releases.
       await sourceMock100.expectItemsQueries([
         {fromBlock: 101, reply: Respond({items: [], latestFetchedBlockNumber: 300})},
@@ -1664,7 +1681,7 @@ describe("E2E tests", () => {
   // that is only slightly behind its own head must keep polling for new blocks.
   // The buggy scheduler drops such a chain as NothingToQuery (it is below its
   // head, so it won't wait, yet the drained budget leaves it no query), so it is
-  // never dispatched — it stops fetching AND stops polling getHeightOrThrow, and
+  // never dispatched: it stops fetching AND stops polling getHeightOrThrow, and
   // its head tracking goes silent.
   noRollbackMultichainScenario->Scenario.it(
     "Multichain realtime: a near-head chain keeps polling while another chain backfills a large range",

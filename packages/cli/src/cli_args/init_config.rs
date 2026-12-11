@@ -2,13 +2,11 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumIter, EnumString};
 
-pub mod evm {
-    use std::collections::HashMap;
+pub(crate) mod evm {
+    use std::collections::BTreeMap;
 
     use anyhow::{Context, Result};
     use clap::ValueEnum;
-    use itertools::Itertools;
-    use serde::{Deserialize, Serialize};
     use strum::{Display, EnumIter, EnumString};
 
     use crate::{
@@ -21,13 +19,13 @@ pub mod evm {
             },
             system_config::EvmAbi,
         },
-        utils::unique_hashmap,
+        utils::unique_map,
     };
 
     use super::InitConfig;
 
-    #[derive(Clone, Debug, ValueEnum, Serialize, Deserialize, EnumIter, EnumString, Display)]
-    pub enum Template {
+    #[derive(Clone, Debug, ValueEnum, EnumIter, EnumString, Display)]
+    pub(crate) enum Template {
         Greeter,
         Erc20,
         #[strum(serialize = "Feature: External Calls")]
@@ -40,17 +38,17 @@ pub mod evm {
     ///the auto config generation. Values can come from etherscan or
     ///abis etc.
     #[derive(Clone, Debug)]
-    pub struct ContractImportSelection {
+    pub(crate) struct ContractImportSelection {
         pub selected_contracts: Vec<SelectedContract>,
     }
 
     ///Converts the selection object into a human config
     type ContractName = String;
     impl ContractImportSelection {
-        pub fn to_human_config(&self, init_config: &InitConfig) -> Result<HumanConfig> {
-            let mut chains_map: HashMap<u64, Chain> = HashMap::new();
-            let mut global_contracts: HashMap<ContractName, GlobalContract<ContractConfig>> =
-                HashMap::new();
+        pub(crate) fn to_human_config(&self, init_config: &InitConfig) -> Result<HumanConfig> {
+            let mut chains_map: BTreeMap<u64, Chain> = BTreeMap::new();
+            let mut global_contracts: BTreeMap<ContractName, GlobalContract<ContractConfig>> =
+                BTreeMap::new();
 
             for selected_contract in self.selected_contracts.clone() {
                 let is_multi_chain_contract = selected_contract.chains.len() > 1;
@@ -77,7 +75,7 @@ pub mod evm {
                         },
                     };
 
-                    unique_hashmap::try_insert(
+                    unique_map::try_insert(
                         &mut global_contracts,
                         selected_contract.name.clone(),
                         global_contract,
@@ -107,11 +105,11 @@ pub mod evm {
 
                     let chain = chains_map
                         .entry(selected_chain.network.get_network_id())
-                        .or_insert({
+                        .or_insert_with(|| {
                             let rpc = match &selected_chain.network {
                                 NetworkKind::Supported(_) => None,
                                 NetworkKind::Unsupported { rpc_url, .. } => {
-                                    Some(RpcSelection::Url(rpc_url.to_string()))
+                                    Some(RpcSelection::Url(rpc_url.clone()))
                                 }
                             };
 
@@ -153,11 +151,7 @@ pub mod evm {
                 }
             }
 
-            let contracts = match global_contracts
-                .into_values()
-                .sorted_by_key(|v| v.name.clone())
-                .collect::<Vec<_>>()
-            {
+            let contracts = match global_contracts.into_values().collect::<Vec<_>>() {
                 values if values.is_empty() => None,
                 values => Some(values),
             };
@@ -176,7 +170,7 @@ pub mod evm {
                 },
                 ecosystem: None,
                 contracts,
-                chains: chains_map.into_values().sorted_by_key(|v| v.id).collect(),
+                chains: chains_map.into_values().collect(),
                 rollback_on_reorg: None,
                 save_full_history: None,
                 field_selection: None,
@@ -195,13 +189,13 @@ pub mod evm {
     }
 
     #[derive(Clone, Debug, Display)]
-    pub enum InitFlow {
+    pub(crate) enum InitFlow {
         Template(Template),
         ContractImport(ContractImportSelection),
     }
 
     impl InitFlow {
-        pub fn uses_hypersync(&self) -> bool {
+        pub(crate) fn uses_hypersync(&self) -> bool {
             match self {
                 Self::Template(_) => true,
                 Self::ContractImport(selection) => selection.uses_hypersync(),
@@ -210,11 +204,10 @@ pub mod evm {
     }
 }
 
-pub mod fuel {
+pub(crate) mod fuel {
     use std::collections::HashMap;
 
     use clap::ValueEnum;
-    use serde::{Deserialize, Serialize};
     use strum::{Display, EnumIter, EnumString, IntoEnumIterator};
 
     use crate::{
@@ -227,19 +220,19 @@ pub mod fuel {
 
     use super::InitConfig;
 
-    #[derive(Clone, Debug, ValueEnum, Serialize, Deserialize, EnumIter, EnumString, Display)]
-    pub enum Template {
+    #[derive(Clone, Debug, ValueEnum, EnumIter, EnumString, Display)]
+    pub(crate) enum Template {
         Greeter,
     }
 
     #[derive(Clone, Debug, Display, Eq, Hash, PartialEq, EnumIter, EnumString, ValueEnum)]
-    pub enum Network {
+    pub(crate) enum Network {
         Mainnet = 9889,
         Testnet = 0,
     }
 
     #[derive(Clone, Debug)]
-    pub struct SelectedContract {
+    pub(crate) struct SelectedContract {
         pub name: String,
         pub addresses: Vec<Address>,
         pub abi: FuelAbi,
@@ -248,18 +241,18 @@ pub mod fuel {
     }
 
     impl SelectedContract {
-        pub fn get_vendored_abi_file_path(&self) -> String {
+        pub(crate) fn get_vendored_abi_file_path(&self) -> String {
             format!("abis/{}-abi.json", self.name.to_lowercase())
         }
     }
 
     #[derive(Clone, Debug)]
-    pub struct ContractImportSelection {
+    pub(crate) struct ContractImportSelection {
         pub contracts: Vec<SelectedContract>,
     }
 
     impl ContractImportSelection {
-        pub fn to_human_config(&self, init_config: &InitConfig) -> HumanConfig {
+        pub(crate) fn to_human_config(&self, init_config: &InitConfig) -> HumanConfig {
             let mut contracts_by_network: HashMap<Network, Vec<SelectedContract>> = HashMap::new();
 
             for contract in self.contracts.clone() {
@@ -281,7 +274,6 @@ pub mod fuel {
                         start_block: StartBlock::Number(0),
                         end_block: None,
                         hyperfuel_config: None,
-                        max_reorg_depth: None,
                         block_lag: None,
                         block_throttle: None,
                         contracts: Some(
@@ -332,38 +324,37 @@ pub mod fuel {
     }
 
     #[derive(Clone, Debug, Display)]
-    pub enum InitFlow {
+    pub(crate) enum InitFlow {
         Template(Template),
         ContractImport(ContractImportSelection),
     }
 }
 
-pub mod svm {
+pub(crate) mod svm {
     use clap::ValueEnum;
-    use serde::{Deserialize, Serialize};
     use strum::{Display, EnumIter, EnumString};
 
-    #[derive(Clone, Debug, ValueEnum, Serialize, Deserialize, EnumIter, EnumString, Display)]
-    pub enum Template {
+    #[derive(Clone, Debug, ValueEnum, EnumIter, EnumString, Display)]
+    pub(crate) enum Template {
         #[strum(serialize = "USDC Transfers (SPL Token instructions)")]
         UsdcTransfers,
     }
 
     #[derive(Clone, Debug, Display)]
-    pub enum InitFlow {
+    pub(crate) enum InitFlow {
         Template(Template),
     }
 }
 
 #[derive(Clone, Debug, Display)]
-pub enum Ecosystem {
+pub(crate) enum Ecosystem {
     Evm { init_flow: evm::InitFlow },
     Svm { init_flow: svm::InitFlow },
     Fuel { init_flow: fuel::InitFlow },
 }
 
 impl Ecosystem {
-    pub fn uses_hypersync(&self) -> bool {
+    pub(crate) fn uses_hypersync(&self) -> bool {
         match self {
             Self::Evm { init_flow } => init_flow.uses_hypersync(),
             Self::Svm { .. } => true,
@@ -372,15 +363,11 @@ impl Ecosystem {
     }
 }
 
-#[derive(
-    Clone, Debug, ValueEnum, Serialize, Deserialize, EnumIter, EnumString, PartialEq, Eq, Display,
-)]
+#[derive(Clone, Debug, ValueEnum)]
 ///Which language do you want to write in?
-pub enum Language {
+pub(crate) enum Language {
     #[clap(name = "typescript")]
     TypeScript,
-    #[clap(name = "rescript")]
-    ReScript,
 }
 
 #[derive(
@@ -396,7 +383,7 @@ pub enum Language {
     Eq,
     Display,
 )]
-pub enum PackageManager {
+pub(crate) enum PackageManager {
     #[clap(name = "pnpm")]
     #[strum(serialize = "pnpm")]
     Pnpm,
@@ -413,7 +400,7 @@ pub enum PackageManager {
 
 impl PackageManager {
     /// Shell command used for `install` and `run <script>` invocations.
-    pub fn cmd(&self) -> &'static str {
+    pub(crate) fn cmd(self) -> &'static str {
         match self {
             PackageManager::Pnpm => "pnpm",
             PackageManager::Npm => "npm",
@@ -424,19 +411,19 @@ impl PackageManager {
 
     /// What a user types to run a package.json script. npm and bun only run
     /// custom scripts through `run`.
-    pub fn run_script_command(&self, script: &str) -> String {
+    pub(crate) fn run_script_command(self, script: &str) -> String {
         match self {
             PackageManager::Pnpm | PackageManager::Yarn => format!("{} {script}", self.cmd()),
             PackageManager::Npm | PackageManager::Bun => format!("{} run {script}", self.cmd()),
         }
     }
 
-    pub fn install_command(&self) -> String {
+    pub(crate) fn install_command(self) -> String {
         format!("{} install", self.cmd())
     }
 
     /// Runs a binary installed in the project's node_modules.
-    pub fn exec_command(&self, binary: &str) -> String {
+    pub(crate) fn exec_command(self, binary: &str) -> String {
         match self {
             PackageManager::Pnpm | PackageManager::Yarn => format!("{} {binary}", self.cmd()),
             PackageManager::Npm => format!("npx {binary}"),
@@ -445,7 +432,7 @@ impl PackageManager {
     }
 
     /// The package manager whose lockfile the project has.
-    pub fn detect(project_root: &std::path::Path) -> Option<Self> {
+    pub(crate) fn detect(project_root: &std::path::Path) -> Option<Self> {
         [
             ("pnpm-lock.yaml", PackageManager::Pnpm),
             ("package-lock.json", PackageManager::Npm),
@@ -461,7 +448,7 @@ impl PackageManager {
     /// The templates' docs spell commands with pnpm. This rewrites the ones
     /// they use, scripts, `install` and `tsc`, and leaves any other `pnpm`
     /// command as written.
-    pub fn rewrite_commands(&self, text: &str) -> String {
+    pub(crate) fn rewrite_commands(self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
         while let Some(at) = rest.find("pnpm ") {
@@ -500,7 +487,7 @@ impl PackageManager {
     /// Default when `--package-manager` isn't given: `pnpm` if it's on the
     /// PATH, otherwise `npm`. Node.js ships with `npm`, so it's always
     /// available as the last-resort fallback.
-    pub fn resolve_default() -> Self {
+    pub(crate) fn resolve_default() -> Self {
         let pnpm_available = std::process::Command::new("pnpm")
             .arg("--version")
             .stdout(std::process::Stdio::null())
@@ -517,18 +504,17 @@ impl PackageManager {
 }
 
 #[derive(Clone, Debug)]
-pub struct InitConfig {
+pub(crate) struct InitConfig {
     pub name: String,
     pub directory: String,
     pub ecosystem: Ecosystem,
-    pub language: Language,
     pub api_token: Option<String>,
     pub package_manager: PackageManager,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{evm, fuel, Ecosystem, InitConfig, Language, PackageManager};
+    use super::{evm, fuel, Ecosystem, InitConfig, PackageManager};
 
     #[test]
     fn contract_import_opts_into_strict_hex_type() {
@@ -536,7 +522,6 @@ mod tests {
             name: "t".to_string(),
             directory: ".".to_string(),
             ecosystem,
-            language: Language::TypeScript,
             api_token: None,
             package_manager: PackageManager::Pnpm,
         };

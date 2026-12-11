@@ -6,6 +6,7 @@ type chainRegistrations = {
   onEventRegistrations: array<Internal.onEventRegistration>,
   onBlockRegistrations: array<Internal.onBlockRegistration>,
   onTransactionRegistrations: array<Internal.onTransactionRegistration>,
+  onRollbackHandlers: array<Internal.onRollbackHandler>,
 }
 
 // The finished registration state returned by `finishRegistration`.
@@ -22,6 +23,8 @@ type activeRegistration = {
   // What registering itself has to say, e.g. an `onBlock` matching no chain.
   logger: Logger.t,
   registrationsByChainId: dict<chainRegistrations>,
+  // Effects the handler files defined without `mode`, named in one warning.
+  deprecatedEffectNames: array<string>,
   mutable finished: bool,
 }
 
@@ -31,6 +34,7 @@ let getKey = (~contractName, ~eventName) => contractName ++ "." ++ eventName
 // empty (production starts each isolate empty and registers once).
 let resetOnEventRegistrations = () => {
   EnvioGlobal.value.activeRegistration = None
+  EnvioGlobal.value.deprecatedEffectNames = None
 }
 
 let getActiveRegistration = () =>
@@ -64,7 +68,7 @@ let withRegistration = (fn: activeRegistration => unit) => {
 
 // Idempotent: handlers register once (import-cached), so the first call builds
 // the registration and every later call reuses it. `config` must be the full
-// chain set — registrations resolve for all its chains here, and
+// chain set: registrations resolve for all its chains here, and
 // `finishRegistration` later narrows to whatever config it's given.
 let startRegistration = (~config: Config.t, ~logger) => {
   switch getActiveRegistration() {
@@ -74,9 +78,11 @@ let startRegistration = (~config: Config.t, ~logger) => {
       config,
       logger,
       registrationsByChainId: Dict.make(),
+      deprecatedEffectNames: [],
       finished: false,
     }
     EnvioGlobal.value.activeRegistration = Some(r->(Utils.magic: activeRegistration => unknown))
+    EnvioGlobal.value.deprecatedEffectNames = Some(r.deprecatedEffectNames)
     // Replay pre-registered callbacks in source (FIFO) order, then clear. For
     // multiple handlers on one event this replay order is the dispatch order, so
     // it must not reverse (which `Array.pop` would).
@@ -96,17 +102,23 @@ let makeRegistration = (~config: Config.t, ~logger): registration => {
   config,
   logger,
   registrationsByChainId: Dict.make(),
+  deprecatedEffectNames: [],
   finished: false,
 }
 
 // Makes `registration` the target of `indexer.onEvent` & co. for the duration
-// of `fn`, restoring whatever was active before — so one caller's handlers
+// of `fn`, restoring whatever was active before, so one caller's handlers
 // never land in another's registration. Concurrent scopes would still clobber
 // each other: the pointer they swap is process-global.
 let useRegistration = async (registration: registration, fn) => {
   let previous = EnvioGlobal.value.activeRegistration
+  let previousDeprecatedEffectNames = EnvioGlobal.value.deprecatedEffectNames
   EnvioGlobal.value.activeRegistration = Some(registration->(Utils.magic: registration => unknown))
-  let restore = () => EnvioGlobal.value.activeRegistration = previous
+  EnvioGlobal.value.deprecatedEffectNames = Some(registration.deprecatedEffectNames)
+  let restore = () => {
+    EnvioGlobal.value.activeRegistration = previous
+    EnvioGlobal.value.deprecatedEffectNames = previousDeprecatedEffectNames
+  }
   switch await fn() {
   | result =>
     restore()
@@ -126,6 +138,7 @@ let getChainRegistrations = (r: activeRegistration, ~chainId: ChainId.t): chainR
       onEventRegistrations: [],
       onBlockRegistrations: [],
       onTransactionRegistrations: [],
+      onRollbackHandlers: [],
     }
     r.registrationsByChainId->Dict.set(key, fresh)
     fresh
@@ -193,7 +206,7 @@ let isFuelSkippedByWhere = (reg: Internal.onEventRegistration) =>
   ).skippedByWhere
 
 // Two chain registrations target the same fetched log when they share the
-// event, the wildcard flag, and (on EVM and Fuel) the resolved `where` — a handler and
+// event, the wildcard flag, and (on EVM and Fuel) the resolved `where`: a handler and
 // a contractRegister that agree on all three can be merged into one
 // registration (so one item per log runs both). `where` is compared on the
 // resolved structure (each topic constraint, `Values` by hex arrays and
@@ -274,7 +287,7 @@ let mergeRegistrations = (resolved: array<Internal.onEventRegistration>, ~config
 }
 
 // A `where` that is `false` for this chain (on EVM, resolved to no topic
-// filters) should never be fetched or dispatched here — drop it.
+// filters) should never be fetched or dispatched here, so drop it.
 let isDroppedByWhere = (~config: Config.t, reg: Internal.onEventRegistration) =>
   switch config.ecosystem.name {
   | Evm => (reg->getResolvedWhere).topicFilters->Utils.Array.isEmpty
@@ -303,7 +316,7 @@ let describeConfigured = (registration: activeRegistration, ~contractName) => {
 
 // Resolve one `onEvent`/`contractRegister` call into a registration for every
 // chain in the config (the full chain set) and store it in registration order.
-// Building runs the user's `where` callback here — once per chain — so a broken
+// Building runs the user's `where` callback here (once per chain), so a broken
 // filter throws at the call site. A chain that doesn't define the event is
 // skipped.
 let addOnEventRegistration = (
@@ -528,7 +541,7 @@ let finishRegistration = (~config: Config.t): registrationsByChainId => {
         // unless raw events are enabled, in which case a bare registration is
         // added to fetch them. Otherwise they're reported once below. Keyed on
         // the resolved registrations (before the where-empty drop) so a
-        // `where: false` event still counts as registered — its handler opted
+        // `where: false` event still counts as registered: its handler opted
         // out of this chain, so it gets no raw-event registration either.
         let rawEventRegs = []
         chainConfig.contracts->Array.forEach(contract => {
@@ -601,6 +614,9 @@ let finishRegistration = (~config: Config.t): registrationsByChainId => {
             onTransactionRegistrations: stored->Option.mapOr([], chainRegs =>
               chainRegs.onTransactionRegistrations->Array.copy
             ),
+            onRollbackHandlers: stored->Option.mapOr([], chainRegs =>
+              chainRegs.onRollbackHandlers->Array.copy
+            ),
           },
         )
       })
@@ -616,6 +632,13 @@ let finishRegistration = (~config: Config.t): registrationsByChainId => {
           )
           ->Array.joinUnsafe(", ")
         r.logger->Logger.info(`Events without a handler, skipped for indexing: ${groups}`)
+      }
+
+      if r.deprecatedEffectNames->Utils.Array.notEmpty {
+        let names = r.deprecatedEffectNames->Array.map(name => `"${name}"`)->Array.joinUnsafe(", ")
+        r.logger->Logger.warn(
+          `Deprecated: these effects call createEffect without "mode": ${names}. To migrate each: (1) add mode: "readWithSpeculativeInput", "crossChain", "timeout" and "retry"; (2) a throw is then retried without end and blocks indexing, so catch a failure that will not pass and return it through "output" (null, or a tagged union), with context.cache = false unless it should be stored; (3) remove try/catch around context.effect in handlers and branch on the returned value.`,
+        )
       }
 
       registrationsByChainId
@@ -641,7 +664,7 @@ let throwIfFinishedRegistration = (~methodName) => {
 }
 
 // Shape of the user-returned `{_gte?, _lte?, _every?}` filter chunk after
-// the ecosystem-specific wrapper is stripped. Shared across all ecosystems —
+// the ecosystem-specific wrapper is stripped. Shared across all ecosystems:
 // the outer `block.number` / `block.height` / `slot` unwrap lives on each
 // ecosystem's `onBlockFilterSchema`, and the inner range fields are the
 // same everywhere.
@@ -655,7 +678,7 @@ type blockRange = {
 // with a readable schema error pointing at the offending key, instead of
 // silently registering a broken filter. `_every` defaults to 1 inside the
 // schema so the caller always sees a plain `int`, and `intMin(1)` rejects
-// zero/negative strides — `(blockNumber - startBlock) % 0` would crash and
+// zero/negative strides: `(blockNumber - startBlock) % 0` would crash and
 // any negative stride would never match.
 let blockRangeSchema: S.t<blockRange> = S.object(s => {
   _gte: s.field("_gte", S.option(S.int)),
@@ -686,7 +709,7 @@ let extractRange = (filter: unknown, ~name, ~ecosystem: Ecosystem.t): blockRange
     )
   }
 
-// Mirrors `Envio.onBlockWhereArgs` without depending on the module.
+// The argument of the `indexer.onBlock` / `onSlot` `where` callback.
 type onBlockWhereArgs = {chain: unknown}
 
 let isPlainObject = (value: unknown) =>
@@ -695,7 +718,7 @@ let isPlainObject = (value: unknown) =>
 // `where` is evaluated once per configured chain at registration time.
 // Decoded ranges/stride feed directly into the per-chain registration store
 // so the fetcher's `(blockNumber - handlerStartBlock) % interval === 0`
-// math in `FetchState` stays untouched. Deferred via `withRegistration` so
+// math in the Rust fetch state stays untouched. Deferred via `withRegistration` so
 // the per-chain loop sees the registration's config, which may be a narrowed
 // version of the generated one (TestIndexer runs with a per-test chain
 // subset). `where` arrives unvalidated (`unknown`) straight from the user's
@@ -740,7 +763,7 @@ let registerOnBlock = (
 
       // Predicate returns `true` → match with no filter; `false` → skip;
       // any plain object → structured filter. `undefined`/`null` returns
-      // are rejected — the TS type excludes `void`, so a missing return is
+      // are rejected: the TS type excludes `void`, so a missing return is
       // a user bug we surface early rather than silently match-all.
       let result = switch where {
       | None => %raw(`true`)
@@ -754,7 +777,7 @@ let registerOnBlock = (
       } else if isPlainObject(result) {
         (true, extractRange(result, ~name, ~ecosystem))
       } else {
-        // Reject numbers, strings, functions, arrays, undefined, null —
+        // Reject numbers, strings, functions, arrays, undefined, null:
         // anything that isn't bool or a plain object would silently
         // misregister.
         JsError.throwWithMessage(
@@ -807,7 +830,7 @@ let registerOnBlock = (
     })
 
     // Catches misconfigured `where` predicates that return `false` for every
-    // configured chain — the handler would otherwise never fire with no hint.
+    // configured chain: the handler would otherwise never fire with no hint.
     // Includes the ecosystem-specific method name so SVM users see "onSlot"
     // and don't get confused looking for a "Block handler" they never wrote.
     if !matchedAny.contents {
@@ -817,6 +840,18 @@ let registerOnBlock = (
     }
   })
 }
+
+// Runs for every chain a rollback moves.
+let registerOnRollback = (handler: Internal.onRollbackHandler) =>
+  withRegistration(registration =>
+    registration.config.chainMap
+    ->ChainMap.values
+    ->Array.forEach(chainConfig =>
+      (registration->getChainRegistrations(~chainId=chainConfig.id)).onRollbackHandlers
+      ->Array.push(handler)
+      ->ignore
+    )
+  )
 
 let addressPattern = RegExp.fromString(`^0x[0-9a-fA-F]{40}$`)
 

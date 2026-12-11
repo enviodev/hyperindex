@@ -2,7 +2,10 @@ use crate::{
     clap_definitions::{ConfigSubcommand, JsonSchema, MetricsSubcommand, Script, SkillsSubcommand},
     cli_args::clap_definitions::{CommandLineArgs, CommandType, ProjectPaths},
     commands,
-    config_parsing::{human_config, system_config::SystemConfig},
+    config_parsing::{
+        human_config,
+        system_config::{SystemConfig, VERSION},
+    },
     constants::project_paths::DEFAULT_CONFIG_PATH,
     docker_env,
     project_paths::ParsedProjectPaths,
@@ -12,26 +15,27 @@ use crate::{
 mod codegen;
 mod config;
 mod dev;
-pub mod init;
+pub(crate) mod init;
 mod local;
 mod metrics;
 mod skills;
 mod tools;
 
 use anyhow::{Context, Result};
+use clap::{CommandFactory, FromArgMatches};
 use schemars::schema_for;
 
 /// A deferred work item the executor asks its host to run after Rust returns.
-/// Anything that must run in the JS event loop — migrations, indexer start,
-/// anything that loads `envio/src/*.res.mjs` — is encoded as a `Command`.
+/// Anything that must run in the JS event loop (migrations, indexer start,
+/// anything that loads `envio/src/*.res.mjs`) is encoded as a `Command`.
 ///
 /// Wire format: serde-tagged JSON on the `kind` field.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum Command {
+pub(crate) enum Command {
     /// `reset: true` wipes the schema before the indexer's first init call;
-    /// the runtime always runs `Persistence.prepare` either way (DB compat and
-    /// migration decisions live in ReScript now).
+    /// the runtime makes the storage fit the config either way (see
+    /// `indexer::startup`).
     Start {
         reset: bool,
         cwd: String,
@@ -49,19 +53,42 @@ pub enum Command {
 
 /// `envio_package_dir` is only consumed by `get_envio_version` on dev builds
 /// (to stamp the `envio` `file:{dir}` dep into generated / init
-/// `package.json`s). Commands that don't call it — `script` subcommands —
+/// `package.json`s). Commands that don't call it (`script` subcommands)
 /// may pass `None`; init/codegen/dev/start on a dev build without it will
 /// error out of `get_envio_version`.
 ///
 /// Returns `None` for commands that finish entirely in Rust. The NAPI shim
 /// forwards that to JS as `null` so the host exits cleanly.
-pub async fn execute(
+pub(crate) async fn execute(
     command_line_args: CommandLineArgs,
     envio_package_dir: Option<&str>,
 ) -> Result<Option<Command>> {
     let project_flags = project_flags(&command_line_args.project_paths);
     let command = execute_command(command_line_args, envio_package_dir).await?;
     Ok(command.map(|command| command.with_project_flags(project_flags)))
+}
+
+/// Runs a `script` subcommand named by the process arguments. Those finish in
+/// Rust, so they need no Node host; every other command hands work to the
+/// host's JS dispatch and is refused.
+pub async fn run_script_from_process_args() -> Result<()> {
+    let command_line_args = CommandLineArgs::from_arg_matches(
+        &CommandLineArgs::command().version(VERSION).get_matches(),
+    )
+    .context("Failed parsing command line arguments")?;
+
+    if !matches!(command_line_args.command, CommandType::Script(_)) {
+        anyhow::bail!(
+            "This example only supports `script` subcommands. Run envio via the NAPI host \
+             (packages/envio/bin.mjs) for init/codegen/dev/start/etc."
+        );
+    }
+
+    execute(command_line_args, None)
+        .await
+        .context("Failed cli execution")?;
+
+    Ok(())
 }
 
 /// The flags the operator gave to find the project, which every command the
@@ -103,7 +130,7 @@ async fn execute_command(
         }
 
         CommandType::Codegen => {
-            codegen::run_codegen(&parsed_project_paths).await?;
+            codegen::run_codegen(&parsed_project_paths)?;
             Ok(None)
         }
 
@@ -149,11 +176,9 @@ async fn execute_command(
             // codegen output (e.g. after an `envio` package upgrade).
             // Mirrors `envio dev`; the JS side handles DB compat via
             // `envio_info`.
-            commands::codegen::run_codegen(&config)
-                .await
-                .context("Failed running codegen")?;
+            commands::codegen::run_codegen(&config).context("Failed running codegen")?;
 
-            // `envio start` doesn't manage Docker — users are expected to
+            // `envio start` doesn't manage Docker; users are expected to
             // have their own services and env vars set up (e.g. via .env).
             Ok(Some(build_start_command(
                 &config,
@@ -216,7 +241,7 @@ async fn execute_command(
 ///
 /// `ENVIO_CONFIG` is root-relative: consumers resolve it against
 /// `cwd` / `--directory`, so a cwd-joined value would double the prefix.
-pub fn build_start_command(
+pub(crate) fn build_start_command(
     config: &SystemConfig,
     reset: bool,
     is_dev: bool,
@@ -323,8 +348,11 @@ fn validate_chain_selection(config: &SystemConfig, chains: &[u64], restart: bool
 }
 
 /// Returns a `Value` (not a string) so the serde payload embeds the config
-/// as a nested JSON object — the JS side then skips the extra `JSON.parse`.
-pub fn public_config_value(config: &SystemConfig, is_dev: bool) -> Result<serde_json::Value> {
+/// as a nested JSON object, so the JS side then skips the extra `JSON.parse`.
+pub(crate) fn public_config_value(
+    config: &SystemConfig,
+    is_dev: bool,
+) -> Result<serde_json::Value> {
     serde_json::from_str(&config.to_public_config_json(is_dev)?)
         .context("Failed parsing public config JSON")
 }
@@ -376,7 +404,6 @@ chains:
             Some(PER_CHAIN_SCHEMA),
             &HashMap::new(),
             &HashMap::new(),
-            false,
         )
         .expect("config should parse")
     }

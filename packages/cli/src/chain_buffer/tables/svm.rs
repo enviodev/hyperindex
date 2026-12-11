@@ -15,6 +15,7 @@ use crate::chain_buffer::deliver::{
     SvmLamportsOut,
 };
 use crate::ecosystems::svm::types::bigint_u64;
+use crate::js_number::u64_to_js;
 
 pub(crate) mod instruction_column {
     /// The program's id, base58: the bytes the address store keys it by.
@@ -42,7 +43,7 @@ pub(crate) fn instructions_schema() -> Schema {
     }
 }
 
-const PATH_LEVELS: usize = 5;
+const PATH_LEVELS: u32 = 5;
 const PATH_STEP_BITS: u32 = 12;
 
 /// An instruction's place in its transaction's call tree as one word that
@@ -50,18 +51,18 @@ const PATH_STEP_BITS: u32 = 12;
 /// children.
 pub(crate) fn encode_path(path: &[u32]) -> Result<u64> {
     anyhow::ensure!(
-        path.len() <= PATH_LEVELS,
+        path.len() <= PATH_LEVELS as usize,
         "instruction path {path:?} is deeper than {PATH_LEVELS} levels"
     );
     let mut word = 0u64;
-    for (level, step) in path.iter().enumerate() {
+    for (level, step) in (0..PATH_LEVELS).zip(path) {
         let step = u64::from(*step) + 1;
         anyhow::ensure!(
             step < 1 << PATH_STEP_BITS,
             "instruction path {path:?} has a step past {}",
             (1 << PATH_STEP_BITS) - 2
         );
-        word |= step << (PATH_STEP_BITS * (PATH_LEVELS - 1 - level) as u32);
+        word |= step << (PATH_STEP_BITS * (PATH_LEVELS - 1 - level));
     }
     Ok(word)
 }
@@ -69,25 +70,32 @@ pub(crate) fn encode_path(path: &[u32]) -> Result<u64> {
 pub(crate) fn decode_path(mut word: u64) -> Vec<i64> {
     let mut path = Vec::new();
     for level in 0..PATH_LEVELS {
-        let shift = PATH_STEP_BITS * (PATH_LEVELS - 1 - level) as u32;
+        let shift = PATH_STEP_BITS * (PATH_LEVELS - 1 - level);
         let step = (word >> shift) & ((1 << PATH_STEP_BITS) - 1);
         if step == 0 {
             break;
         }
-        path.push(step as i64 - 1);
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "a step holds PATH_STEP_BITS bits"
+        )]
+        let step = step as i64;
+        path.push(step - 1);
         word &= !(((1 << PATH_STEP_BITS) - 1) << shift);
     }
     path
 }
 
-pub(crate) fn encode_strings<S: AsRef<str>>(values: &[S]) -> Vec<u8> {
+pub(crate) fn encode_strings<S: AsRef<str>>(values: &[S]) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     for value in values {
         let value = value.as_ref().as_bytes();
-        bytes.extend_from_slice(&(value.len() as u32).to_le_bytes());
+        let length = u32::try_from(value.len())
+            .with_context(|| format!("a {}-byte string is past 4 GiB", value.len()))?;
+        bytes.extend_from_slice(&length.to_le_bytes());
         bytes.extend_from_slice(value);
     }
-    bytes
+    Ok(bytes)
 }
 
 pub(crate) fn decode_strings(mut bytes: &[u8]) -> Vec<String> {
@@ -127,7 +135,7 @@ pub(crate) fn push_instruction(builder: &mut ChunkBuilder, row: &InstructionRow)
     );
     builder.set_bytes(instruction_column::PROGRAM_ID, row.program_id.as_bytes());
     if let Some(accounts) = row.accounts {
-        builder.set_bytes(instruction_column::ACCOUNTS, &encode_strings(accounts));
+        builder.set_bytes(instruction_column::ACCOUNTS, &encode_strings(accounts)?);
     }
     builder.set_bytes(instruction_column::DATA, row.data);
     builder.set_u64(instruction_column::IS_INNER, u64::from(row.is_inner));
@@ -136,7 +144,7 @@ pub(crate) fn push_instruction(builder: &mut ChunkBuilder, row: &InstructionRow)
             .iter()
             .flat_map(|(kind, message)| [kind.as_str(), message.as_str()])
             .collect();
-        builder.set_bytes(instruction_column::LOGS, &encode_strings(&flat));
+        builder.set_bytes(instruction_column::LOGS, &encode_strings(&flat)?);
     }
     Ok(())
 }
@@ -158,7 +166,7 @@ impl<'a> InstructionView<'a> {
         let row = *row;
         Some(InstructionView {
             slot: row.block_number(),
-            transaction_index: row.position() as u32,
+            transaction_index: row.position(),
             path: row.tiebreak(),
             program_id: std::str::from_utf8(row.bytes_at(instruction_column::PROGRAM_ID)?).ok()?,
             accounts: row
@@ -182,7 +190,7 @@ impl<'a> InstructionView<'a> {
 /// mask and its column in the blocks table.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, VariantArray)]
 #[repr(i32)]
-pub enum SvmBlockField {
+pub(crate) enum SvmBlockField {
     Slot = 0,
     Time = 1,
     Hash = 2,
@@ -199,7 +207,7 @@ impl SvmBlockField {
     pub(crate) const TRANSACTION_COUNTS_MASK: u64 = (1 << SvmBlockField::TransactionCount as u32)
         | (1 << SvmBlockField::FailedTransactionCount as u32);
 
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         use SvmBlockField::*;
         match self {
             Slot => "slot",
@@ -240,7 +248,7 @@ const SLOT_BIT: u64 = 1 << SvmBlockField::Slot as u32;
 /// How many transactions HyperSync stores for a slot, which leaves out votes,
 /// and how many of those failed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SvmTransactionCounts {
+pub(crate) struct SvmTransactionCounts {
     pub total: u64,
     pub failed: u64,
 }
@@ -259,13 +267,19 @@ pub(crate) fn push_block(
     builder: &mut ChunkBuilder,
     block: &simple::Block,
     counts: Option<SvmTransactionCounts>,
-) {
+) -> Result<()> {
     use SvmBlockField::*;
-    let Some(slot) = block.slot else { return };
+    let Some(slot) = block.slot else {
+        return Ok(());
+    };
+    let time = block
+        .block_time
+        .map(|time| u64::try_from(time).with_context(|| format!("block_time {time} is negative")))
+        .transpose()?;
     let hash = block.blockhash.map(|hash| hash.to_string());
     let parent_hash = block.parent_blockhash.map(|hash| hash.to_string());
     let fetched = SLOT_BIT
-        | present_bit(Time, block.block_time.is_some())
+        | present_bit(Time, time.is_some())
         | present_bit(Hash, hash.is_some())
         | present_bit(Height, block.block_height.is_some())
         | present_bit(ParentSlot, block.parent_slot.is_some())
@@ -276,7 +290,7 @@ pub(crate) fn push_block(
             0
         };
     builder.push_row(make_key(slot, 0), 0, fetched);
-    builder.set_optional_u64(Time as usize, block.block_time.map(|time| time as u64));
+    builder.set_optional_u64(Time as usize, time);
     builder.set_optional_bytes(Hash as usize, hash.as_deref().map(str::as_bytes));
     builder.set_optional_u64(Height as usize, block.block_height);
     builder.set_optional_u64(ParentSlot as usize, block.parent_slot);
@@ -288,6 +302,7 @@ pub(crate) fn push_block(
         builder.set_u64(TransactionCount as usize, counts.total);
         builder.set_u64(FailedTransactionCount as usize, counts.failed);
     }
+    Ok(())
 }
 
 /// Appends a slot known only by its hash and maybe its time.
@@ -309,7 +324,7 @@ pub(crate) fn push_observed_block(
 }
 
 pub(crate) fn block_timestamp(row: &RowRef) -> Option<i64> {
-    row.u64_at(BLOCK_TIME_COLUMN).map(|time| time as i64)
+    row.u64_at(BLOCK_TIME_COLUMN).map(u64_to_js)
 }
 
 /// A hash as JS spells it: the base58 text the column holds.
@@ -335,11 +350,11 @@ fn block_column(
             numbers
                 .iter()
                 .zip(masks)
-                .map(|(number, mask)| (mask & bit != 0).then_some(*number as i64))
+                .map(|(number, mask)| (mask & bit != 0).then_some(u64_to_js(*number)))
                 .collect(),
         ),
         Time => Column::I64(cells(rows, masks, bit, |row| {
-            Ok(row.u64_at(column).map(|time| time as i64))
+            Ok(row.u64_at(column).map(u64_to_js))
         })?),
         Hash | ParentHash => Column::Str(cells(rows, masks, bit, |row| {
             Ok(row.bytes_at(column).map(utf8))
@@ -376,7 +391,7 @@ pub(crate) fn block_columns(
 /// selection mask and its column in the transactions table.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, VariantArray)]
 #[repr(i32)]
-pub enum SvmTxField {
+pub(crate) enum SvmTxField {
     TransactionIndex = 0,
     Signature = 1,
     FeePayer = 2,
@@ -392,7 +407,7 @@ pub enum SvmTxField {
 }
 
 impl SvmTxField {
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         use SvmTxField::*;
         match self {
             TransactionIndex => "transactionIndex",
@@ -569,7 +584,7 @@ pub(crate) fn push_transaction(
     builder.set_optional_u64(Fee as usize, t.fee);
     builder.set_optional_u64(ComputeUnitsConsumed as usize, t.compute_units_consumed);
     if let Some(keys) = &account_keys {
-        builder.set_bytes(AccountKeys as usize, &encode_strings(keys));
+        builder.set_bytes(AccountKeys as usize, &encode_strings(keys)?);
     }
     builder.set_optional_bytes(
         RecentBlockhash as usize,
@@ -577,7 +592,7 @@ pub(crate) fn push_transaction(
     );
     builder.set_optional_bytes(Version as usize, t.version.as_deref().map(str::as_bytes));
     if let Some(signatures) = &all_signatures {
-        builder.set_bytes(AllSignatures as usize, &encode_strings(signatures));
+        builder.set_bytes(AllSignatures as usize, &encode_strings(signatures)?);
     }
     builder.set_optional_bytes(AccountActivities as usize, activities.as_deref());
     Ok(())

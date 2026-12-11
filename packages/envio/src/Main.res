@@ -1,22 +1,21 @@
-let getIndexerState = () =>
-  EnvioGlobal.value.indexerState->(Utils.magic: option<unknown> => option<IndexerState.t>)
-let setIndexerState = (state: IndexerState.t) =>
-  EnvioGlobal.value.indexerState = Some(state->(Utils.magic: IndexerState.t => unknown))
+let getHostState = () =>
+  EnvioGlobal.value.hostState->(Utils.magic: option<unknown> => option<HostState.t>)
+let setHostState = (state: HostState.t) =>
+  EnvioGlobal.value.hostState = Some(state->(Utils.magic: HostState.t => unknown))
 
-// The initial state is set by Main.start before handler modules load, so that
-// the exported indexer value can lazily expose DB state (startBlock,
-// endBlock, isRealtime, dynamic contract addresses) once it's ready.
-let getInitialState = () =>
-  EnvioGlobal.value.initialState->(Utils.magic: option<unknown> => option<Persistence.initialState>)
+// Set by Main.start before handler modules load, so the exported indexer value
+// shows where each chain starts (startBlock, endBlock, isRealtime, contract
+// addresses) and, once it runs, where it is.
+let getGlobalIndexer = () =>
+  EnvioGlobal.value.indexer->(Utils.magic: option<unknown> => option<Indexer.t>)
 // None while a run is starting, so the getters read the config rather than a
-// previous run's state.
-let setGlobalInitialState = (initialState: option<Persistence.initialState>) =>
-  EnvioGlobal.value.initialState =
-    initialState->(Utils.magic: option<Persistence.initialState> => option<unknown>)
+// previous run's indexer.
+let setGlobalIndexer = (indexer: option<Indexer.t>) =>
+  EnvioGlobal.value.indexer = indexer->(Utils.magic: option<Indexer.t> => option<unknown>)
 
-let getInitialChainState = (~chainId: ChainId.t): option<Persistence.initialChainState> =>
-  getInitialState()->Option.flatMap(initialState =>
-    initialState.chains->Array.find(c => c.id === chainId)
+let getStartingChain = (~chainId: ChainId.t): option<Runtime.chainProgress> =>
+  getGlobalIndexer()->Option.flatMap(indexer =>
+    indexer->Indexer.chains->Array.find(chain => chain.id === chainId)
   )
 
 // Importing `generated` must not trigger `Config.load()`,
@@ -39,9 +38,9 @@ let buildChainsObject = (~config: Config.t) => {
       {
         enumerable: true,
         get: () => {
-          switch getInitialChainState(~chainId=chainConfig.id) {
-          | Some(chainState) => chainState.startBlock
-          // Only before persistence is ready, which in a real run is before any
+          switch getStartingChain(~chainId=chainConfig.id) {
+          | Some(chain) => chain.startBlock
+          // Only before the indexer is made, which in a real run is before any
           // handler module has loaded. The test indexer sits here for good.
           | None => chainConfig->Config.startBlockOrZero
           }
@@ -53,11 +52,9 @@ let buildChainsObject = (~config: Config.t) => {
       {
         enumerable: true,
         get: () => {
-          // Persistence may store endBlock=None (eg the test indexer's
-          // auto-exit mode where the user didn't specify an endBlock).
-          // Only override the config when persistence has an explicit value.
-          switch getInitialChainState(~chainId=chainConfig.id) {
-          | Some({endBlock: Some(_) as eb}) => eb
+          // Only override the config when storage has an explicit value.
+          switch getStartingChain(~chainId=chainConfig.id) {
+          | Some({endBlock: Some(_) as endBlock}) => endBlock
           | _ => chainConfig.endBlock
           }
         },
@@ -68,23 +65,7 @@ let buildChainsObject = (~config: Config.t) => {
       "isRealtime",
       {
         enumerable: true,
-        get: () => {
-          switch getIndexerState() {
-          | Some(state) => state->IndexerState.isRealtime
-          // Before the global state is available (eg during handler
-          // module load after resume), derive from persistence: every chain
-          // must have previously caught up to head or endBlock.
-          | None =>
-            config.chainMap
-            ->ChainMap.values
-            ->Array.every(c =>
-              switch getInitialChainState(~chainId=c.id) {
-              | Some(chainState) => chainState.timestampCaughtUpToHeadOrEndblock->Option.isSome
-              | None => false
-              }
-            )
-          }
-        },
+        get: () => getGlobalIndexer()->Option.mapOr(false, Runtime.isRealtime),
       },
     )
     ->ignore
@@ -99,34 +80,11 @@ let buildChainsObject = (~config: Config.t) => {
         "addresses",
         {
           enumerable: true,
-          get: () => {
-            switch getIndexerState() {
-            | Some(state) => {
-                let chainState = state->IndexerState.getChainState(~chainId=chainConfig.id)
-                chainState->ChainState.contractAddresses(~contractName=contract.name)
-              }
-            // Before the global state is available (eg during handler
-            // module load after resume), read them off what persistence
-            // restored — which already holds the config's own addresses
-            // alongside the dynamically registered ones.
-            | None =>
-              switch getInitialState() {
-              | Some(initialState) =>
-                switch initialState.chains->Array.find(c => c.id === chainConfig.id) {
-                | Some(chainState) =>
-                  chainState.addressRows->AddressRows.renderOfContract(
-                    ~ecosystem=(config.ecosystem.name :> string),
-                    ~shouldChecksum=!config.lowercaseAddresses,
-                    ~contractId=initialState.contractMapping->ContractMapping.idOfOrThrow(
-                      contract.name,
-                    ),
-                  )
-                | None => contract.addresses
-                }
-              | None => contract.addresses
-              }
-            }
-          },
+          get: () =>
+            switch getGlobalIndexer() {
+            | Some(indexer) => indexer->Indexer.contractAddresses(chainConfig.id, contract.name)
+            | None => contract.addresses
+            },
         },
       )
       ->ignore
@@ -152,33 +110,21 @@ let buildChainsObject = (~config: Config.t) => {
 }
 
 let getGlobalIndexer = (): 'indexer => {
-  // Parse eventIdentity config to extract contractName, eventName, and options.
-  // Supports two runtime formats:
-  // - From TypeScript: { contract: "X", event: "Y", wildcard?, where?, fields? }
-  // - From ReScript GADT: { event: { contract: "X", _0: "Y" }, wildcard?, where?, fields? }
+  // Parse eventIdentity config `{contract, event, wildcard?, where?, fields?}`
+  // to extract contractName, eventName, and options.
   let parseIdentityConfig = (identityConfig: 'a) => {
     let raw =
       identityConfig->(
         Utils.magic: 'a => {
-          "contract": unknown,
-          "event": unknown,
+          "contract": string,
+          "event": string,
           "wildcard": option<bool>,
           "where": option<JSON.t>,
           "fields": option<unknown>,
         }
       )
-    // Detect format: if "contract" is a string, it's the TS format
-    let (contractName, eventName) = if typeof(raw["contract"]) === #string {
-      // TS format: { contract: "X", event: "Y" }
-      (
-        raw["contract"]->(Utils.magic: unknown => string),
-        raw["event"]->(Utils.magic: unknown => string),
-      )
-    } else {
-      // ReScript GADT format: { event: { contract: "X", _0: "Y" } }
-      let event = raw["event"]->(Utils.magic: unknown => {"contract": string, "_0": string})
-      (event["contract"], event["_0"])
-    }
+    let contractName = raw["contract"]
+    let eventName = raw["event"]
     let wildcard = raw["wildcard"]
     let where = raw["where"]
     let fields = raw["fields"]
@@ -210,28 +156,20 @@ let getGlobalIndexer = (): 'indexer => {
     )
   }
 
-  // SVM identity: `{program, instruction}` from TS or
-  // `{instruction: GADT{contract, _0}}` from ReScript. Same two-format dance
-  // as the EVM `parseIdentityConfig`, but reading the SVM-native field names.
+  // SVM identity `{program, instruction, where?, fields?}`: the EVM
+  // `parseIdentityConfig` with the SVM-native field names.
   let parseSvmIdentityConfig = (identityConfig: 'a) => {
     let raw =
       identityConfig->(
         Utils.magic: 'a => {
-          "program": unknown,
-          "instruction": unknown,
+          "program": string,
+          "instruction": string,
           "where": option<JSON.t>,
           "fields": option<unknown>,
         }
       )
-    let (programName, instructionName) = if typeof(raw["program"]) === #string {
-      (
-        raw["program"]->(Utils.magic: unknown => string),
-        raw["instruction"]->(Utils.magic: unknown => string),
-      )
-    } else {
-      let inst = raw["instruction"]->(Utils.magic: unknown => {"contract": string, "_0": string})
-      (inst["contract"], inst["_0"])
-    }
+    let programName = raw["program"]
+    let instructionName = raw["instruction"]
     let where = raw["where"]
     let fields = raw["fields"]
     let eventOptions: option<Internal.eventOptions<_>> = switch (where, fields) {
@@ -293,6 +231,11 @@ let getGlobalIndexer = (): 'indexer => {
     let _ = RollbackCommit.register(callback->(Utils.magic: 'a => RollbackCommit.callback))
   }
 
+  let onRollbackFn = (handler: 'a) => {
+    HandlerRegister.throwIfFinishedRegistration(~methodName="onRollback")
+    HandlerRegister.registerOnRollback(handler->(Utils.magic: 'a => Internal.onRollbackHandler))
+  }
+
   let getChainsObject = config => {
     let (chains, _) = buildChainsObject(~config)
     chains->(Utils.magic: {..} => dict<unknown>)
@@ -323,8 +266,8 @@ let getGlobalIndexer = (): 'indexer => {
   }
 
   // Ecosystem-specific surface: EVM/Fuel expose event + block handlers; SVM
-  // exposes slot handlers only. The TS `.d.ts` already models this separation
-  // — the Proxy mirrors it at runtime so `Object.keys(indexer)` reflects the
+  // exposes slot handlers only. The TS `.d.ts` already models this separation.
+  // The Proxy mirrors it at runtime so `Object.keys(indexer)` reflects the
   // actually-callable methods and typos surface via the unknown-prop throw
   // rather than silent `undefined` returns.
   //
@@ -348,6 +291,7 @@ let getGlobalIndexer = (): 'indexer => {
             "contractRegister",
             "onBlock",
             ...ecosystem === Evm ? ["onTransaction"] : [],
+            "onRollback",
             "~internalAndWillBeRemovedSoon_onRollbackCommit",
           ]
         | Svm => [
@@ -357,6 +301,7 @@ let getGlobalIndexer = (): 'indexer => {
             "chains",
             "onInstruction",
             "onSlot",
+            "onRollback",
             "~internalAndWillBeRemovedSoon_onRollbackCommit",
           ]
         }
@@ -383,6 +328,7 @@ let getGlobalIndexer = (): 'indexer => {
     | "onBlock" | "onSlot" => onBlockFn->(Utils.magic: (('a, 'b) => unit) => unknown)
     // Reached on Fuel and SVM too, where registering says why it can't.
     | "onTransaction" => onTransactionFn->(Utils.magic: (('a, 'b) => unit) => unknown)
+    | "onRollback" => onRollbackFn->(Utils.magic: ('a => unit) => unknown)
     | "~internalAndWillBeRemovedSoon_onRollbackCommit" =>
       onRollbackCommitFn->(Utils.magic: ('a => unit) => unknown)
     | _ =>
@@ -395,7 +341,7 @@ let getGlobalIndexer = (): 'indexer => {
 
   let traps: Utils.Proxy.traps<{..}> = {
     // Engine internals (`Symbol.toStringTag`, `Symbol.toPrimitive`, inspect
-    // hooks, etc.) read symbol-keyed properties — fall through to the
+    // hooks, etc.) read symbol-keyed properties: fall through to the
     // underlying null-proto target so stringification / inspection of the
     // indexer value stays well-behaved instead of throwing.
     get: (~target, ~prop) =>
@@ -425,28 +371,17 @@ let getGlobalIndexer = (): 'indexer => {
   Utils.Proxy.make(Utils.Object.createNullObject(), traps)->(Utils.magic: {..} => 'indexer)
 }
 
-let migrateStorage = async (storage, ~config: Config.t, ~logger, ~reset) => {
-  let _: Persistence.prepared = await storage->Persistence.prepare(
-    ~logger,
-    ~reset,
-    ~chainConfigs=config.chainMap->ChainMap.values,
-    ~contractMapping=config.contractMapping,
-    ~envioInfo=config.envioInfo,
-    ~resetCommand="envio local db-migrate setup"->Config.withProjectFlags(~config),
-    ~runCommand=None,
-    ~addChainCommand=?config->Config.addChainCommand,
-    ~lowercaseAddresses=config.lowercaseAddresses,
-    // A migration command runs once and exits, with nobody watching it recover:
-    // an unreachable chain should say so now rather than hold the command open.
-    ~startBlockRetry=StartBlockResolver.Once,
-  )
-}
-
 let migrate = async (~logger, ~reset) => {
   let config = Config.load()
-  let storage = Storage.makeStorageFromEnv(~config, ~logger)
-  await storage->migrateStorage(~config, ~logger, ~reset)
-  await storage.close()
+  let indexer = await Indexer.make(
+    ~storage=Storage.optionsFromEnv(~config),
+    ~config,
+    ~purpose=Migrate,
+    ~reset,
+    ~isDevelopmentMode=false,
+    ~logger,
+  )
+  await indexer->StorageClient.close
 }
 
 let dropSchema = async (~logger) => {
@@ -476,8 +411,7 @@ exception FatalError(exn)
     // Set by `envio dev` via the public config's `isDev` field; `envio start`
     // leaves it false so the process exits cleanly when indexing completes.
     let isDevelopmentMode = !isTest && config.isDev
-    let storage = Storage.makeStorageFromEnv(~config, ~logger)
-    setGlobalInitialState(None)
+    setGlobalIndexer(None)
     let autoLoadFiles = await HandlerLoader.getAutoLoadFiles(~config)
     // A worker's supervisor has checked the handlers already, and the test
     // indexer leaves type checking to the user's test setup.
@@ -485,18 +419,26 @@ exception FatalError(exn)
       isTest || Worker.isEnabled()
         ? Promise.resolve()
         : HandlerLoader.typeCheck(~config, ~logger, ~autoLoadFiles)
-    let (initialState, ()) = await Promise.all2((
-      storage->Persistence.initForRun(~logger, ~config, ~reset, ~isDevelopmentMode),
+    let (indexer, ()) = await Promise.all2((
+      Indexer.make(
+        ~storage=Storage.optionsFromEnv(~config),
+        ~config,
+        ~purpose=Index,
+        ~reset,
+        ~isDevelopmentMode,
+        ~logger,
+      ),
       typeCheck,
     ))
+    let storage = Storage.make(~client=indexer)
     // Before handler files load: they may read the indexer's chains at module
     // top level, which should show the database's state.
-    setGlobalInitialState(Some(initialState))
+    setGlobalIndexer(Some(indexer))
 
     // Loads user handler files, which register handler/contractRegister/where
     // state into the global `HandlerRegister` registry as a side effect; this
     // returns that state resolved into per-chain registrations. `config` itself
-    // is never mutated by registration — it holds only event definitions.
+    // is never mutated by registration: it holds only event definitions.
     let registrationsByChainId = await HandlerLoader.registerAllHandlers(
       ~config,
       ~logger,
@@ -512,9 +454,9 @@ exception FatalError(exn)
     | Some(patchConfig) => patchConfig(config, registrationsByChainId)
     | None => config
     }
-    // The single fatal-error handler, invoked once via IndexerState.errorExit.
+    // The single fatal-error handler, invoked once via HostState.errorExit.
     // It logs the failure once (with chain context) and rejects the run wrapped in
-    // `FatalError` so callers know it's already logged — `Bin.res` just exits, the
+    // `FatalError` so callers know it's already logged: `Bin.res` just exits, the
     // test worker unwraps and re-throws it to the parent thread. `runUntilFatalError`
     // only ever rejects: on a clean run it stays pending and the process exits via
     // ExitOnCaughtUp / when the indexer loop drains.
@@ -530,7 +472,7 @@ exception FatalError(exn)
     }
     let envioVersion = Utils.EnvioPackage.value.version
 
-    let getMetrics = () => getIndexerState()->Option.map(IndexerState.toMetrics)
+    let getMetrics = () => getHostState()->Option.map(HostState.toMetrics)
     let dumpEffectCache = () => storage.dumpEffectCache()
 
     // A worker reports through its supervisor, which owns the one server and the
@@ -548,11 +490,11 @@ exception FatalError(exn)
       )
     }
 
-    let state = IndexerState.makeFromDbState(
+    let state = HostState.makeFromDbState(
       ~config,
       ~logger,
       ~storage,
-      ~initialState,
+      ~indexer,
       ~registrationsByChainId,
       ~isDevelopmentMode,
       ~shouldUseTui,
@@ -560,15 +502,16 @@ exception FatalError(exn)
       ~holdRealtime=Worker.config()->Option.mapOr(false, worker => worker.holdRealtime),
       ~onError,
     )
+    setHostState(state)
+    // Before what reads the run's metrics: the TUI draws its first frame at once.
+    state->RuntimeHost.start
     if shouldUseTui {
-      Tui.start(~config, ~logger, ~getMetrics=() => state->IndexerState.toMetrics)
+      Tui.start(~config, ~logger, ~getMetrics=() => state->HostState.toMetrics)
     }
     Worker.bindRun(
-      ~getMetrics=() => state->IndexerState.toMetrics,
-      ~onReleaseRealtime=() => state->IndexerState.releaseRealtime,
+      ~getMetrics=() => state->HostState.toMetrics,
+      ~onReleaseRealtime=() => state->HostState.runtime->Runtime.releaseRealtime,
     )
-    setIndexerState(state)
-    state->IndexerLoop.start
     await runUntilFatalError
   }
 )
@@ -576,7 +519,7 @@ exception FatalError(exn)
 // Starts this process's part of a run: the group's supervisor when the budget
 // and the schema afford splitting the chains across processes, and the indexer
 // itself otherwise. A worker is already one process's part, so it never splits
-// again — `planForRun` refuses an isolated config.
+// again: `planForRun` refuses an isolated config.
 let start = async (
   ~logger,
   ~reset=false,

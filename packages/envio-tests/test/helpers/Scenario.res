@@ -4,7 +4,7 @@
 type backend = IndexerRunner.backend
 
 // A backend this scenario can't run on, and why. The reason shows up in the
-// skip message — an opt-out nobody can explain is an opt-out nobody revisits.
+// skip message: an opt-out nobody can explain is an opt-out nobody revisits.
 type unsupported = {backend: backend, reason: string}
 
 let configuresOwnStorage = [#postgres, #both]->Array.map((backend): unsupported => {
@@ -58,7 +58,7 @@ let defaultMethods: array<MockSource.method> = [#getHeightOrThrow, #getItemsOrTh
 // ClickHouse alone, so every handler read, getWhere and rollback reads it there.
 // The both leg keeps every entity in Postgres and ClickHouse, so every batch
 // writes the two together. It's a config choice a user makes in YAML, so it's
-// made there rather than by patching the parsed config — that way the entities
+// made there rather than by patching the parsed config. That way the entities
 // pick up their storage flags through the same parse a user's would.
 let withLegStorage = configYaml =>
   if configYaml->String.match(/^storage:/m)->Option.isSome {
@@ -128,11 +128,45 @@ let make = (
   }
 }
 
+// Makes a scenario the way a user's shell or `.env` file would with the
+// environment variable `name` set to `value`, or unset for None: a config
+// reads the environment when it is made, and the variable is restored after.
+let makeWithEnvironmentVariable = (name, value: option<string>, make) => {
+  let env = NodeJs.Process.process.env
+  let previous = env->Dict.get(name)
+  let setTo = value =>
+    switch value {
+    | Some(value) => env->Dict.set(name, value)
+    | None => env->Dict.delete(name)
+    }
+  setTo(value)
+  switch make() {
+  | scenario =>
+    setTo(previous)
+    scenario
+  | exception exn =>
+    setTo(previous)
+    throw(exn)
+  }
+}
+
+// Every source's known height, as `envio_source_known_height` reports them
+// once the first is known, for a run whose sources answer over real I/O.
+let firstKnownHeights = async (indexer: IndexerRunner.t) => {
+  let knownHeights = ref([])
+  while knownHeights.contents->Array.length === 0 {
+    // Real time: the height is read over real I/O.
+    await Utils.delay(5)
+    knownHeights := (await indexer.metric("envio_source_known_height"))
+  }
+  knownHeights.contents
+}
+
 // Swap every mocked chain's source for the test double. The rest of the config
-// — chains, contracts, block ranges, reorg settings — is whatever the YAML said.
+// (chains, contracts, block ranges, reorg settings) is whatever the YAML said.
 //
 // The runner starts every chain in the config, so a chain left unmocked would
-// query the source its YAML names — a live URL. Requiring the two sets to match
+// query the source its YAML names: a live URL. Requiring the two sets to match
 // exactly turns that into a failure at setup rather than a hanging test.
 let withMockSources = (config: Config.t, ~sources: array<(int, MockSource.t)>) => {
   let configured = config.chainMap->ChainMap.keys
@@ -162,7 +196,7 @@ let withMockSources = (config: Config.t, ~sources: array<(int, MockSource.t)>) =
     )
   }
 
-  // A chain may be given several mocks — a Sync and a Realtime one, say — and
+  // A chain may be given several mocks (a Sync and a Realtime one, say), and
   // they reach its source config in the order `~sources` listed them.
   let chainMap = config.chainMap->ChainMap.mapWithKey((chainId, chainConfig) =>
     switch sources->Array.filter(((mockedChain, _)) => mockedChain->ChainId.fromInt == chainId) {
@@ -454,6 +488,14 @@ let it = (
     }
   }
 }
+
+// The message a run that cannot start stops with, from the sources its
+// config.yaml names. None for a run that started.
+let startError = async (scenario: t) =>
+  switch await scenario->run(~yamlSources=true, async (~indexer as _, ~source as _) => ()) {
+  | () => None
+  | exception exn => exn->Utils.exnMessage->Option.map(IndexerRunner.stripLogsLink)
+  }
 
 // Answers a query's attempts one after another with `reply`, advancing the
 // clock by each wait the retry schedule promises before the next. An attempt

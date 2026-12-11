@@ -3,7 +3,7 @@
 //! fight over the same one, and concurrent requests for one index share its
 //! build.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -18,6 +18,7 @@ use super::error::{message_of, sql_state, Explained};
 use super::index_definition::{drop_query, IndexColumn, IndexDefinition, BTREE};
 use super::index_row;
 use super::param::Param;
+use crate::js_number::count_to_js;
 use crate::logger::{BoundLogger, Level};
 use crate::storage::schema::Direction;
 
@@ -29,18 +30,18 @@ use crate::storage::schema::Direction;
 /// schema would hold different tables.
 ///
 /// An automatic getWhere index is an optimization nobody declared, so
-/// `LeadingColumns` is enough — an existing composite that already starts with
+/// `LeadingColumns` is enough: an existing composite that already starts with
 /// the column serves the query, and building a second one would only cost write
 /// amplification.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Coverage {
+pub(crate) enum Coverage {
     Exact,
     LeadingColumns,
 }
 
 /// What a build is for, which decides how much an existing index has to match.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Purpose {
+pub(crate) enum Purpose {
     /// Serves a getWhere filter.
     Query,
     /// Promised by the schema, on an indexer that is already ready.
@@ -60,7 +61,7 @@ impl Purpose {
 /// table for as long as it runs, so a stalled-looking indexer has to be
 /// explainable from these alone.
 #[derive(Clone, PartialEq, Debug)]
-pub enum IndexEvent {
+pub(crate) enum IndexEvent {
     /// Indexes PostgreSQL reports as unusable, found on a reload.
     Invalid { names: Vec<String> },
     /// What a backfill's finalization owes before the indexer is ready.
@@ -99,7 +100,7 @@ pub enum IndexEvent {
     Committed { count: u32, seconds: f64 },
 }
 
-pub type Report = Arc<dyn Fn(IndexEvent) + Send + Sync>;
+pub(crate) type Report = Arc<dyn Fn(IndexEvent) + Send + Sync>;
 
 const SLOW_ON_LARGE_DATABASE: &str = "This can take a long time on a large database.";
 
@@ -107,7 +108,7 @@ fn seconds_text(seconds: f64) -> String {
     format!("{}", (seconds * 100.0).round() / 100.0)
 }
 
-fn failure(error: &str, code: &Option<String>) -> Value {
+fn failure(error: &str, code: Option<&str>) -> Value {
     match code {
         Some(code) => json!({"err": error, "code": code}),
         None => json!({"err": error}),
@@ -120,7 +121,7 @@ fn log_postgres(logger: &BoundLogger, level: Level, msg: &str, mut params: Value
 }
 
 impl IndexEvent {
-    pub fn log(&self, logger: &BoundLogger, pg_schema: &str) {
+    pub(crate) fn log(&self, logger: &BoundLogger, pg_schema: &str) {
         if let IndexEvent::Planned { rebuilt, .. } = self {
             if !rebuilt.is_empty() {
                 log_postgres(
@@ -229,7 +230,7 @@ impl IndexEvent {
                         .collect::<Vec<_>>()
                         .join(", "),
                 ),
-                failure(error, code),
+                failure(error, code.as_deref()),
             ),
             IndexEvent::Failed {
                 purpose: Purpose::Schema,
@@ -243,7 +244,7 @@ impl IndexEvent {
                     "Failed to restore the schema index \"{name}\". Queries relying on it run \
                      unindexed until the next restart."
                 ),
-                failure(error, code),
+                failure(error, code.as_deref()),
             ),
             IndexEvent::ResyncFailed { name, error, code } => (
                 Level::TRACE,
@@ -251,7 +252,7 @@ impl IndexEvent {
                     "Could not re-read the index \"{name}\" after a failed build. The next \
                      attempt reads it again."
                 ),
-                failure(error, code),
+                failure(error, code.as_deref()),
             ),
             IndexEvent::Committed { count, seconds } => (
                 Level::INFO,
@@ -267,7 +268,7 @@ impl IndexEvent {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct Entry {
+pub(crate) struct Entry {
     pub name: String,
     pub table_name: String,
     pub method: String,
@@ -277,10 +278,14 @@ pub struct Entry {
     pub is_valid: bool,
     pub is_unique: bool,
     /// An index with a WHERE clause only covers rows inside its predicate, so
-    /// it can't stand in for the unrestricted index a filter needs.
+    /// it can't stand in for the unrestricted index a filter needs. It is the
+    /// declared partial index it is named after and no other.
     pub is_partial: bool,
     pub is_expression: bool,
     pub predicate: Option<String>,
+    /// The index and table this one was cascaded from, when Postgres built it
+    /// as a partition's share of an index on the partitioned parent.
+    pub cascaded_from: Option<(String, String)>,
 }
 
 fn columns_text(columns: &[IndexColumn]) -> String {
@@ -292,6 +297,31 @@ fn columns_text(columns: &[IndexColumn]) -> String {
 }
 
 impl Entry {
+    /// Postgres prints a predicate back rewritten (a list as
+    /// `= ANY (ARRAY[...])`, casts added), so its text can't be compared with
+    /// the one the index was created with. The name can: it carries a hash of
+    /// the whole identity, predicate included, so a partial index under a
+    /// definition's name was built for that predicate. A partition's share of
+    /// an index on its parent is named by Postgres instead, and is known by
+    /// the parent index it was cascaded from.
+    fn is_restricted_as(&self, definition: &IndexDefinition) -> bool {
+        match &definition.predicate {
+            None => !self.is_partial,
+            Some(_) => {
+                self.is_partial
+                    && (self.name == definition.name()
+                        || self.cascaded_from.as_ref().is_some_and(|(index, table)| {
+                            *index
+                                == IndexDefinition {
+                                    table_name: table.clone(),
+                                    ..definition.clone()
+                                }
+                                .name()
+                        }))
+            }
+        }
+    }
+
     /// A btree's key columns are ordered, so an index leading with the
     /// requested columns can serve them. The reverse isn't true, which is why
     /// order matters.
@@ -306,7 +336,7 @@ impl Entry {
 
     /// Why the index can't serve a request, in the order the checks are worth
     /// reporting.
-    pub fn reject_reason(
+    pub(crate) fn reject_reason(
         &self,
         definition: &IndexDefinition,
         coverage: Coverage,
@@ -315,11 +345,19 @@ impl Entry {
             Some(format!("it is on table \"{}\"", self.table_name))
         } else if !self.is_valid {
             Some("PostgreSQL reports it as invalid or not ready".to_string())
-        } else if self.is_partial {
+        } else if self.is_partial && !self.is_restricted_as(definition) {
             Some(format!(
-                "it is partial (WHERE {}), so it only covers part of the table",
-                self.predicate.as_deref().unwrap_or("...")
+                "it is partial (WHERE {}), {}",
+                self.predicate.as_deref().unwrap_or("..."),
+                match &definition.predicate {
+                    None => "so it only covers part of the table".to_string(),
+                    Some(declared) => format!(
+                        "and nothing says those are the rows of the declared WHERE {declared}"
+                    ),
+                }
             ))
+        } else if !self.is_restricted_as(definition) {
+            Some("it covers the whole table, unlike the declared partial index".to_string())
         } else if self.is_expression {
             Some("it indexes an expression rather than plain columns".to_string())
         } else if self.method != definition.method {
@@ -361,7 +399,7 @@ impl Entry {
         self.table_name == definition.table_name
             && self.method == definition.method
             && !self.is_unique
-            && !self.is_partial
+            && self.is_restricted_as(definition)
             && !self.is_expression
             && self.columns == definition.columns
             && self.include == definition.include
@@ -370,9 +408,9 @@ impl Entry {
 
 /// A build the catalog doesn't already cover. `is_rebuild` means an unusable
 /// index holds the generated name with exactly this identity, so it can only
-/// be one of ours — dropped and built again rather than left to block the name.
+/// be one of ours, dropped and built again rather than left to block the name.
 #[derive(Debug, PartialEq)]
-pub struct Prepared {
+pub(crate) struct Prepared {
     pub definition: IndexDefinition,
     pub name: String,
     pub is_rebuild: bool,
@@ -380,28 +418,28 @@ pub struct Prepared {
 }
 
 #[derive(Default)]
-pub struct Catalog {
-    by_name: HashMap<String, Entry>,
+pub(crate) struct Catalog {
+    by_name: BTreeMap<String, Entry>,
     /// Coverage is asked per filtered column on every batched getWhere load,
     /// and scanning the whole schema there would make the hot path grow with
     /// it. Answers are memoized and thrown away whenever the catalog moves.
-    covering: HashMap<(Coverage, String), Option<String>>,
+    covered: HashMap<(Coverage, String), bool>,
 }
 
 impl Catalog {
-    pub fn new(entries: Vec<Entry>) -> Self {
+    pub(crate) fn new(entries: Vec<Entry>) -> Self {
         Self {
             by_name: entries
                 .into_iter()
                 .map(|entry| (entry.name.clone(), entry))
                 .collect(),
-            covering: HashMap::new(),
+            covered: HashMap::new(),
         }
     }
 
     fn set(&mut self, entry: Entry) {
         self.by_name.insert(entry.name.clone(), entry);
-        self.covering.clear();
+        self.covered.clear();
     }
 
     /// Puts one index back in step with the database.
@@ -410,41 +448,36 @@ impl Catalog {
             Some(entry) => self.set(entry),
             None => {
                 self.by_name.remove(name);
-                self.covering.clear();
+                self.covered.clear();
             }
         }
     }
 
-    pub fn covers(&mut self, definition: &IndexDefinition, coverage: Coverage) -> bool {
+    pub(crate) fn covers(&mut self, definition: &IndexDefinition, coverage: Coverage) -> bool {
         let key = (coverage, definition.key());
-        if let Some(found) = self.covering.get(&key) {
-            return found.is_some();
+        if let Some(&covered) = self.covered.get(&key) {
+            return covered;
         }
-        let found = self
+        let covered = self
             .by_name
             .values()
-            .find(|entry| entry.reject_reason(definition, coverage).is_none())
-            .map(|entry| entry.name.clone());
-        let covered = found.is_some();
-        self.covering.insert(key, found);
+            .any(|entry| entry.reject_reason(definition, coverage).is_none());
+        self.covered.insert(key, covered);
         covered
     }
 
-    pub fn invalid_names(&self) -> Vec<String> {
-        let mut names = self
-            .by_name
+    pub(crate) fn invalid_names(&self) -> Vec<String> {
+        self.by_name
             .values()
             .filter(|entry| !entry.is_valid)
             .map(|entry| entry.name.clone())
-            .collect::<Vec<_>>();
-        names.sort();
-        names
+            .collect()
     }
 
     /// `None` when the catalog already covers the definition. Resolving this
     /// before any DDL runs means a name held by an unrelated index fails while
     /// nothing is half-built.
-    pub fn prepare(
+    pub(crate) fn prepare(
         &mut self,
         definition: &IndexDefinition,
         coverage: Coverage,
@@ -517,7 +550,7 @@ fn built_by_another(error: &anyhow::Error) -> bool {
     }
 }
 
-pub trait Db: Send + Sync {
+pub(crate) trait Db: Send + Sync {
     fn run(&self, sql: &str) -> impl Future<Output = Result<()>> + Send;
     /// The schema's indexes, or the one named.
     fn read(
@@ -554,7 +587,9 @@ fn catalog_query(by_name: bool) -> String {
   coalesce(
     array_agg(a.attname::text ORDER BY a.attname) FILTER (WHERE k.ord > ix.indnkeyatts),
     '{{}}'
-  )
+  ),
+  pi.relname::text,
+  pt.relname::text
 FROM pg_index ix
 JOIN pg_class i ON i.oid = ix.indexrelid
 JOIN pg_class t ON t.oid = ix.indrelid
@@ -562,9 +597,14 @@ JOIN pg_namespace n ON n.oid = t.relnamespace
 JOIN pg_am am ON am.oid = i.relam
 JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) ON true
 LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+LEFT JOIN pg_inherits inh ON inh.inhrelid = ix.indexrelid
+LEFT JOIN pg_index pix ON pix.indexrelid = inh.inhparent
+LEFT JOIN pg_class pi ON pi.oid = pix.indexrelid
+LEFT JOIN pg_class pt ON pt.oid = pix.indrelid
 WHERE n.nspname = $1{}
 GROUP BY t.relname, i.relname, am.amname, ix.indisvalid, ix.indisready,
-         ix.indisunique, ix.indpred, ix.indrelid, ix.indexrelid, (ix.indexprs IS NOT NULL);",
+         ix.indisunique, ix.indpred, ix.indrelid, ix.indexrelid, (ix.indexprs IS NOT NULL),
+         pi.relname, pt.relname;",
         if by_name { " AND i.relname = $2" } else { "" }
     )
 }
@@ -581,6 +621,9 @@ fn entry_from_row(row: &Row) -> Result<Entry> {
         is_partial: row.try_get(5)?,
         is_expression: row.try_get(6)?,
         predicate: row.try_get(7)?,
+        cascaded_from: row
+            .try_get::<_, Option<String>>(11)?
+            .zip(row.try_get::<_, Option<String>>(12)?),
         include: row.try_get(10)?,
         columns: names
             .into_iter()
@@ -610,7 +653,7 @@ impl Db for PgClient {
     }
 }
 
-pub struct Indexes<D> {
+pub(crate) struct Indexes<D> {
     db: D,
     pg_schema: String,
     report: Report,
@@ -639,7 +682,7 @@ impl<D> Drop for Flight<'_, D> {
 }
 
 impl<D: Db> Indexes<D> {
-    pub fn new(db: D, pg_schema: String, report: Report) -> Self {
+    pub(crate) fn new(db: D, pg_schema: String, report: Report) -> Self {
         Self {
             db,
             pg_schema,
@@ -652,7 +695,7 @@ impl<D: Db> Indexes<D> {
 
     /// Replaces the catalog with the database's, so a restart plans against
     /// what is there rather than what an earlier run built.
-    pub async fn reload(&self) -> Result<()> {
+    pub(crate) async fn reload(&self) -> Result<()> {
         let catalog = Catalog::new(self.db.read(&self.pg_schema, None).await?);
         let invalid = catalog.invalid_names();
         *self.catalog.lock().unwrap() = catalog;
@@ -666,7 +709,7 @@ impl<D: Db> Indexes<D> {
     /// the schema, a getWhere filter or the primary key. An included column
     /// counts as much as a key one: it sits in the same index entry, under the
     /// same size limit.
-    pub fn btree_columns(&self, table_name: &str) -> HashSet<String> {
+    pub(crate) fn btree_columns(&self, table_name: &str) -> HashSet<String> {
         self.catalog
             .lock()
             .unwrap()
@@ -683,7 +726,7 @@ impl<D: Db> Indexes<D> {
             .collect()
     }
 
-    pub fn covers_all(&self, definitions: &[IndexDefinition], coverage: Coverage) -> bool {
+    pub(crate) fn covers_all(&self, definitions: &[IndexDefinition], coverage: Coverage) -> bool {
         let mut catalog = self.catalog.lock().unwrap();
         definitions
             .iter()
@@ -693,7 +736,7 @@ impl<D: Db> Indexes<D> {
     /// Builds whatever the catalog doesn't cover. Never fails: a failed build
     /// is reported and recorded nowhere, so what it was for runs unindexed and
     /// the next request retries.
-    pub async fn ensure(&self, definitions: Vec<IndexDefinition>, purpose: Purpose) {
+    pub(crate) async fn ensure(&self, definitions: Vec<IndexDefinition>, purpose: Purpose) {
         futures_util::future::join_all(
             definitions
                 .iter()
@@ -793,10 +836,10 @@ impl<D: Db> Indexes<D> {
     ///
     /// Not serialised with `ensure`: it runs with processing paused, so no
     /// getWhere can be building alongside it. A sibling process driving other
-    /// chains of the same schema can, though — it builds the same indexes at
+    /// chains of the same schema can, though: it builds the same indexes at
     /// the same moment, which is why a lost create is re-read rather than taken
     /// as a failure.
-    pub async fn finalize(&self, definitions: Vec<IndexDefinition>) -> Result<usize> {
+    pub(crate) async fn finalize(&self, definitions: Vec<IndexDefinition>) -> Result<usize> {
         // `Exact`, so the set built here is decided by the schema alone.
         let missing = {
             let mut catalog = self.catalog.lock().unwrap();
@@ -811,7 +854,7 @@ impl<D: Db> Indexes<D> {
         };
         if !definitions.is_empty() {
             (self.report)(IndexEvent::Planned {
-                declared: definitions.len() as u32,
+                declared: count_to_js(definitions.len()),
                 missing: missing
                     .iter()
                     .map(|prepared| prepared.name.clone())
@@ -884,7 +927,7 @@ impl<D: Db> Indexes<D> {
         }
     }
 
-    pub fn report(&self, event: IndexEvent) {
+    pub(crate) fn report(&self, event: IndexEvent) {
         (self.report)(event)
     }
 }
@@ -913,6 +956,7 @@ mod tests {
             table_name: table_name.to_string(),
             columns: vec![column(name)],
             include: Vec::new(),
+            predicate: None,
             method: BTREE.to_string(),
         }
     }
@@ -922,6 +966,7 @@ mod tests {
             table_name: table_name.to_string(),
             columns: names.iter().map(|name| column(name)).collect(),
             include: Vec::new(),
+            predicate: None,
             method: BTREE.to_string(),
         }
     }
@@ -946,6 +991,7 @@ mod tests {
             is_partial: false,
             is_expression: false,
             predicate: None,
+            cascaded_from: None,
         }
     }
 
@@ -1138,7 +1184,7 @@ mod tests {
     }
 
     /// A btree on (a, b) is sorted by `a` first, so it serves everything a
-    /// btree on (a) does — for a getWhere. Nothing in it is ordered by `b`
+    /// btree on (a) does, for a getWhere. Nothing in it is ordered by `b`
     /// alone, and a declared index is held to exactly what it declares.
     #[test]
     fn a_composite_stands_in_for_its_leading_column_only() {
@@ -1240,6 +1286,121 @@ mod tests {
                 [None, create_covering],
                 [create_plain, None],
             ]
+        );
+    }
+
+    /// A declared partial index is the one built under its name: an index over
+    /// the whole table, or one restricted to other rows, leaves it to be
+    /// built. Neither serves a getWhere, and the whole-table index a schema
+    /// declares next to it is built all the same.
+    #[test]
+    fn a_partial_index_is_only_the_one_built_for_its_predicate() {
+        let whole = single("Tx", "safe_id");
+        let restricted_to = |predicate: &str| IndexDefinition {
+            predicate: Some(predicate.to_string()),
+            ..whole.clone()
+        };
+        let executed = restricted_to("\"isExecuted\" = true");
+        let pending = restricted_to("\"isExecuted\" = false");
+        let as_postgres_reports = |definition: &IndexDefinition| Entry {
+            is_partial: true,
+            predicate: Some("(\"isExecuted\" = true)".to_string()),
+            ..built(definition, &definition.name())
+        };
+        let built_executed = as_postgres_reports(&executed);
+        let verdicts = |entry: &Entry, definition: &IndexDefinition| {
+            (
+                entry.reject_reason(definition, Coverage::Exact),
+                entry.is_exactly(definition),
+            )
+        };
+        let planned = |entries: Vec<Entry>| {
+            let mut catalog = Catalog::new(entries);
+            [&whole, &executed, &pending].map(|definition| {
+                catalog
+                    .prepare(definition, Coverage::Exact, SCHEMA)
+                    .unwrap()
+                    .is_some()
+            })
+        };
+        assert_eq!(
+            (
+                [
+                    verdicts(&built_executed, &executed),
+                    verdicts(&built_executed, &pending),
+                    verdicts(&built_executed, &whole),
+                    verdicts(&built(&whole, &whole.name()), &executed),
+                ],
+                built_executed.reject_reason(&whole, Coverage::LeadingColumns),
+                planned(vec![]),
+                planned(vec![built_executed.clone()]),
+                planned(vec![built(&whole, &whole.name())]),
+            ),
+            (
+                [
+                    (None, true),
+                    (
+                        Some(
+                            "it is partial (WHERE (\"isExecuted\" = true)), and nothing says those are the \
+                             rows of the declared WHERE \"isExecuted\" = false"
+                                .to_string()
+                        ),
+                        false
+                    ),
+                    (
+                        Some(
+                            "it is partial (WHERE (\"isExecuted\" = true)), so it only covers part of the \
+                             table"
+                                .to_string()
+                        ),
+                        false
+                    ),
+                    (
+                        Some(
+                            "it covers the whole table, unlike the declared partial index"
+                                .to_string()
+                        ),
+                        false
+                    ),
+                ],
+                Some(
+                    "it is partial (WHERE (\"isExecuted\" = true)), so it only covers part of the table"
+                        .to_string()
+                ),
+                [true, true, true],
+                [true, false, true],
+                [false, true, true],
+            )
+        );
+    }
+
+    /// An unusable index under a partial definition's name is the indexer's
+    /// own, so it is rebuilt rather than refused.
+    #[test]
+    fn an_invalid_partial_index_is_rebuilt_under_its_name() {
+        let definition = IndexDefinition {
+            predicate: Some("\"isExecuted\" = true".to_string()),
+            ..single("Tx", "safe_id")
+        };
+        let mut catalog = Catalog::new(vec![Entry {
+            is_partial: true,
+            is_valid: false,
+            predicate: Some("(\"isExecuted\" = true)".to_string()),
+            ..built(&definition, &definition.name())
+        }]);
+        assert_eq!(
+            catalog
+                .prepare(&definition, Coverage::Exact, SCHEMA)
+                .unwrap(),
+            Some(Prepared {
+                name: definition.name(),
+                is_rebuild: true,
+                queries: vec![
+                    drop_query(SCHEMA, &definition.name()),
+                    definition.create_query(SCHEMA)
+                ],
+                definition,
+            })
         );
     }
 

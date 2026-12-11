@@ -17,7 +17,7 @@ pub struct AccessList {
 impl From<&format::AccessList> for AccessList {
     fn from(a: &format::AccessList) -> Self {
         Self {
-            address: map_hex_string(&a.address),
+            address: map_hex_string(a.address.as_ref()),
             storage_keys: a
                 .storage_keys
                 .as_ref()
@@ -76,17 +76,16 @@ pub(crate) fn encode_address(addr: &FixedSizeData<20>, should_checksum: bool) ->
     }
 }
 
-pub(crate) fn map_hex_string<T: Hex>(v: &Option<T>) -> Option<String> {
-    v.as_ref().map(|v| v.encode_hex())
+pub(crate) fn map_hex_string<T: Hex>(v: Option<&T>) -> Option<String> {
+    v.map(|v| v.encode_hex())
 }
 
-pub(crate) fn map_i64<T: AsRef<[u8]>>(opt: &Option<T>) -> Result<Option<i64>> {
-    opt.as_ref()
-        .map(|v| {
-            i64::try_from(ruint::aliases::U256::from_be_slice(v.as_ref()))
-                .context("converting U256 to i64")
-        })
-        .transpose()
+pub(crate) fn map_i64<T: AsRef<[u8]>>(opt: Option<&T>) -> Result<Option<i64>> {
+    opt.map(|v| {
+        i64::try_from(ruint::aliases::U256::from_be_slice(v.as_ref()))
+            .context("converting U256 to i64")
+    })
+    .transpose()
 }
 
 fn convert_bigint_unsigned(v: U256) -> BigInt {

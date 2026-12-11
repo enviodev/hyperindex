@@ -62,14 +62,6 @@ type itemsPage = {
   knownHeight: option<int>,
 }
 
-// A fetched range as SourceManager hands it on.
-type blockRangeFetchResponse = {
-  page: BufferPage.t,
-  latestFetchedBlockNumber: int,
-  knownHeight: int,
-  totalTimeElapsed: float,
-}
-
 type sourceFor = Sync | Fallback | Realtime
 
 // Why a height subscription's connection ended. Closed, so a consumer decides
@@ -118,21 +110,33 @@ let downReasonLabel = reason =>
 // Connection state of a height subscription, reported by every transport.
 // `Down` repeats on each failed retry while the stream stays broken, and `Live`
 // fires on every (re)connect, so consumers must treat both as idempotent.
-// `detail` is whatever the provider said for this one failure — an error
+// `detail` is whatever the provider said for this one failure: an error
 // message, or the frame nobody could read.
 type heightSubscriptionStatus = Live | Down({reason: heightSubscriptionDownReason, detail?: string})
 
-type t = {
-  name: string,
-  sourceFor: sourceFor,
-  chainId: ChainId.t,
-  poweredByHyperSync: bool,
-  /* Frequency (in ms) used when polling for new events on this network. */
-  pollingInterval: int,
+// What a partition fetches, one list per table a source can query: event
+// registrations select logs, block registrations select blocks, transaction
+// registrations select transactions. Not all of them empty.
+type selection = {
+  onEventRegistrations: array<Internal.onEventRegistration>,
+  // Only the registrations that select block fields: a block handler reading
+  // just the number is generated locally and never reaches a source.
+  onBlockRegistrations: array<Internal.onBlockRegistration>,
+  onTransactionRegistrations: array<Internal.onTransactionRegistration>,
+  // Contract names this query fetches address-free even though their
+  // registrations depend on addresses. The source passes these to the client so
+  // their log selections carry no server-side address filter; the client then
+  // gates each item against the chain's address store instead of the
+  // partition's set. Absent for normal partitions.
+  clientFilteredContracts?: array<string>,
+}
+
+// A source implemented in JavaScript (a test's, or `simulate`'s), answering
+// the fetch loop's calls itself.
+type js = {
   // None for a source that cannot read block hashes, which is then never
   // asked to find how deep a reorg went.
   getBlockHashes: option<array<int> => promise<outcome<BufferPage.t>>>,
-  getHeight: unit => promise<outcome<int>>,
   getItems: (
     ~fromBlock: int,
     // Inclusive. None asks for everything the backend has from `fromBlock` on.
@@ -149,23 +153,38 @@ type t = {
     // to provide it. None when every block of the range is final.
     ~reorgableFrom: option<int>,
     ~knownHeight: int,
+    // Whether the chain fetches at the head (`FetchState::is_head_fetching`), where a
+    // new block is one request at a time and their number is what costs. An
+    // RPC source then asks for its contracts at once.
+    ~isHeadFetching: bool,
     ~partitionId: string,
-    ~selection: FetchState.selection,
+    ~selection: selection,
     ~retry: int,
   ) => promise<outcome<itemsPage>>,
   createHeightSubscription?: (
-    // The stream's staleness and reconnect timers run on the clock of the
-    // manager that subscribes, not one the source was built with.
+    // The clock of the manager that subscribes, not one the source was built
+    // with.
     ~clock: Clock.t,
     ~onHeight: int => unit,
     ~onStatus: heightSubscriptionStatus => unit,
   ) => unit => unit,
   // Invoked when a reorg or an internally inconsistent response means what the
-  // source is holding may describe an orphaned chain — for RPC, the reads still
-  // in flight, which anything asking afterwards would otherwise join. The
-  // stores are rolled back separately; this is only about what the source
-  // itself carries. Deliberately takes no rollback target: the deepest reorged
-  // block isn't known until the depth search runs, and that search reads back
-  // through this very state.
+  // source is holding may describe an orphaned chain. The stores are rolled
+  // back separately; this is only about what the source itself carries.
+  // Deliberately takes no rollback target: the deepest reorged block isn't
+  // known until the depth search runs, and that search reads back through this
+  // very state.
   onReorg?: unit => unit,
+}
+
+// A production source is Rust's own, built by `indexer.start` from
+// config.yaml, and never reaches JavaScript. This is the one JavaScript makes.
+type t = {
+  name: string,
+  sourceFor: sourceFor,
+  poweredByHyperSync: bool,
+  /* Frequency (in ms) used when polling for new events on this network. */
+  pollingInterval: int,
+  getHeight: unit => promise<outcome<int>>,
+  implementation: js,
 }

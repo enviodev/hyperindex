@@ -16,7 +16,7 @@ type effectStats
 type cacheEntry = {
   output: Internal.effectOutput,
   chainId: ChainId.t,
-  checkpointId: Internal.checkpointId,
+  block: ChangeBlock.t,
 }
 
 type effectCacheInMemTable = {
@@ -44,6 +44,11 @@ let resetForRollback: t => unit
 
 let startCall: effectStats => Clock.timeRef
 let endCall: (effectStats, ~startTimerRef: Clock.timeRef) => unit
+let recordTimeout: effectStats => unit
+// Counts a failed attempt that is retried. Some(the retried failures that got
+// no line since the last warning) when this one is due a warning: at most one
+// a minute per effect and scope.
+let recordRetriedFailure: effectStats => option<int>
 let queueEnqueued: (effectStats, ~count: int) => unit
 let queueDequeued: (effectStats, ~count: int) => unit
 let addQueueWaitSeconds: (effectStats, ~seconds: float) => unit

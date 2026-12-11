@@ -12,6 +12,7 @@ use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
 
 use crate::chain_buffer::Ecosystem;
+use crate::js_number::u64_to_js;
 use columns::{Entries, Id, KeyIndex};
 
 /// Binary form of an address, the identity the store keys on.
@@ -19,11 +20,11 @@ use columns::{Entries, Id, KeyIndex};
 /// EVM and Fuel addresses are hex-decoded (20 and 32 bytes), so a checksummed
 /// spelling and a lowercase one are the same key. SVM pubkeys keep their base58
 /// bytes: that encoding is already canonical and case-sensitive, so decoding
-/// would buy nothing and would cost a decode per routed instruction — where the
+/// would buy nothing and would cost a decode per routed instruction, where the
 /// raw `programId` string is what the source hands us.
 type Key = Box<[u8]>;
 
-/// The fixed key width of an ecosystem, or `None` for SVM — whose base58 keys
+/// The fixed key width of an ecosystem, or `None` for SVM, whose base58 keys
 /// are the address text itself and vary in length.
 fn key_width(ecosystem: Ecosystem) -> Option<usize> {
     match ecosystem {
@@ -37,7 +38,7 @@ fn key_width(ecosystem: Ecosystem) -> Option<usize> {
 /// address for the ecosystem. Callers surface that as an `invalid` verdict
 /// rather than throwing: a malformed dynamic registration should be skipped
 /// with a warning, not take the indexer down.
-fn address_key(ecosystem: Ecosystem, address: &str) -> Option<Key> {
+pub(crate) fn address_key(ecosystem: Ecosystem, address: &str) -> Option<Key> {
     match key_width(ecosystem) {
         Some(width) => crate::hex::decode_fixed(address, width).map(|b| b.into_boxed_slice()),
         None => (!address.is_empty()).then(|| address.as_bytes().to_vec().into_boxed_slice()),
@@ -46,7 +47,7 @@ fn address_key(ecosystem: Ecosystem, address: &str) -> Option<Key> {
 
 /// Render a key back to its canonical string: lowercase hex for the hex
 /// ecosystems, the base58 text itself for SVM. Everything the store hands back
-/// is spelled this way — a query's address filter, a log line, a rejected row —
+/// is spelled this way (a query's address filter, a log line, a rejected row)
 /// except at the one user-facing boundary below.
 fn address_string(ecosystem: Ecosystem, key: &[u8]) -> String {
     match ecosystem {
@@ -56,10 +57,14 @@ fn address_string(ecosystem: Ecosystem, key: &[u8]) -> String {
 }
 
 /// Render a key the way the indexer shows addresses to the user, following the
-/// chain's `lowercaseAddresses` setting — the spelling `chain.<Contract>.addresses`
+/// chain's `lowercaseAddresses` setting: the spelling `chain.<Contract>.addresses`
 /// answers with, and the one every address the sources hand back is encoded in.
 /// The caller supplies the setting, because the store holds keys, not spellings.
-fn shown_address_string(ecosystem: Ecosystem, should_checksum: bool, key: &[u8]) -> String {
+pub(crate) fn shown_address_string(
+    ecosystem: Ecosystem,
+    should_checksum: bool,
+    key: &[u8],
+) -> String {
     match ecosystem {
         Ecosystem::Evm if should_checksum => {
             let bytes = <[u8; 20]>::try_from(key).expect("EVM key width");
@@ -70,7 +75,7 @@ fn shown_address_string(ecosystem: Ecosystem, should_checksum: bool, key: &[u8])
 }
 
 /// A user-supplied EVM address: `0x` and 40 hex digits. Any digit casing is
-/// accepted — a checksum is recomputed, never verified — but unlike
+/// accepted (a checksum is recomputed, never verified), but unlike
 /// `hex::decode_fixed` an uppercase `0X` prefix is not.
 pub(crate) fn parse_evm_address(address: &str) -> Option<[u8; 20]> {
     let digits = address.strip_prefix("0x")?;
@@ -83,7 +88,7 @@ pub(crate) fn parse_evm_address(address: &str) -> Option<[u8; 20]> {
 }
 
 #[napi]
-pub fn normalize_evm_address(address: String, should_checksum: bool) -> Option<String> {
+pub(crate) fn normalize_evm_address(address: String, should_checksum: bool) -> Option<String> {
     parse_evm_address(&address)
         .map(|key| shown_address_string(Ecosystem::Evm, should_checksum, &key))
 }
@@ -100,7 +105,10 @@ fn address_topic(key: &[u8]) -> String {
 /// holds and the bytes a store keys on can't fork.
 #[cfg_attr(test, allow(dead_code))]
 #[napi]
-pub fn encode_addresses(ecosystem: String, addresses: Vec<String>) -> napi::Result<Vec<Buffer>> {
+pub(crate) fn encode_addresses(
+    ecosystem: String,
+    addresses: Vec<String>,
+) -> napi::Result<Vec<Buffer>> {
     let ecosystem = Ecosystem::parse(&ecosystem).map_err(crate::chain_buffer::to_napi)?;
     addresses
         .iter()
@@ -118,8 +126,8 @@ pub fn encode_addresses(ecosystem: String, addresses: Vec<String>) -> napi::Resu
 
 /// Walks a packed address column, yielding one key slice per row. Every column
 /// carries its keys' lengths, so this is also where a column that doesn't hold
-/// what it claims — a key of the wrong width for the ecosystem, or bytes the
-/// lengths don't account for — is rejected rather than decoded into keys that
+/// what it claims (a key of the wrong width for the ecosystem, or bytes the
+/// lengths don't account for) is rejected rather than decoded into keys that
 /// can never match a log address.
 fn key_slices<'a>(
     ecosystem: Ecosystem,
@@ -162,7 +170,7 @@ fn key_slices<'a>(
 /// The inverse of `encode_addresses`, and the only decoder.
 #[cfg_attr(test, allow(dead_code))]
 #[napi]
-pub fn render_addresses(
+pub(crate) fn render_addresses(
     ecosystem: String,
     should_checksum: bool,
     bytes: Buffer,
@@ -175,48 +183,18 @@ pub fn render_addresses(
         .collect())
 }
 
-/// The addresses of one contract inside a packed column of seeded rows, as
-/// canonical strings — what `chain.<Contract>.addresses` answers before the
-/// indexer state exists and the resumed rows are all there is.
-#[cfg_attr(test, allow(dead_code))]
-#[napi]
-pub fn render_contract_addresses(
-    ecosystem: String,
-    should_checksum: bool,
-    bytes: Buffer,
-    lengths: Vec<u32>,
-    contract_ids: Vec<u32>,
-    contract_id: u32,
-) -> napi::Result<Vec<String>> {
-    let ecosystem = Ecosystem::parse(&ecosystem).map_err(crate::chain_buffer::to_napi)?;
-    let keys = key_slices(ecosystem, &bytes, &lengths)?;
-    if keys.len() != contract_ids.len() {
-        return Err(napi::Error::from_reason(format!(
-            "Packed addresses hold {} keys but {} contract ids.",
-            keys.len(),
-            contract_ids.len()
-        )));
-    }
-    Ok(keys
-        .into_iter()
-        .zip(contract_ids)
-        .filter(|&(_, id)| id == contract_id)
-        .map(|(key, _)| shown_address_string(ecosystem, should_checksum, key))
-        .collect())
-}
-
-/// The config's contract names in canonical order — their position is the id
+/// The config's contract names in canonical order: their position is the id
 /// `envio_contracts` stores and every address row references. Byte order, so
 /// the ids never depend on the order contracts happen to be declared in.
 #[cfg_attr(test, allow(dead_code))]
 #[napi]
-pub fn canonical_contract_names(mut names: Vec<String>) -> Vec<String> {
+pub(crate) fn canonical_contract_names(mut names: Vec<String>) -> Vec<String> {
     names.sort_unstable_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
     names.dedup();
     names
 }
 
-/// `max(max(registrationBlock, 0), contractStartBlock)` — a config address
+/// `max(max(registrationBlock, 0), contractStartBlock)`: a config address
 /// (registration block -1) starts at its contract's start block, a dynamic one
 /// no earlier than the block that registered it.
 fn derive_effective_start_block(registration_block: i64, contract_start_block: i64) -> i64 {
@@ -301,8 +279,11 @@ impl StoreInner {
     }
 
     /// Live ids from `min_id` up that `keep` accepts, in set order.
-    fn sorted_live_ids(&self, min_id: Id, keep: impl Fn(&Entry) -> bool) -> Vec<Id> {
-        let ids = (min_id..self.entries.len() as Id)
+    fn sorted_live_ids(&self, min_id: usize, keep: impl Fn(&Entry) -> bool) -> Vec<Id> {
+        let ids = self
+            .entries
+            .ids()
+            .skip(min_id)
             .filter(|&id| !self.entries.is_dead(id) && keep(&self.entry(id)))
             .collect();
         self.sorted_ids(ids)
@@ -335,20 +316,14 @@ impl StoreInner {
         retired: &mut bool,
     ) -> RegistrationVerdict {
         let Some(key) = address_key(self.ecosystem, &reg.address) else {
-            return RegistrationVerdict {
-                kind: VERDICT_INVALID.to_string(),
-                fetchable: false,
-            };
+            return RegistrationVerdict::Invalid;
         };
         let contract_idx = self
             .contract_idx(&reg.contract_name)
             .expect("register_all validates every contract name before applying the batch");
         if let Some(id) = self.live_id_for(&key, contract_idx) {
             if reg.registration_block >= self.entries.registration_block(id) {
-                return RegistrationVerdict {
-                    kind: VERDICT_DUPLICATE.to_string(),
-                    fetchable: false,
-                };
+                return RegistrationVerdict::Duplicate;
             }
             self.retire(id);
             *retired = true;
@@ -357,8 +332,7 @@ impl StoreInner {
         if track_unwritten {
             self.unwritten.push(id);
         }
-        RegistrationVerdict {
-            kind: VERDICT_ADDED.to_string(),
+        RegistrationVerdict::Added {
             fetchable: self.contract_depends_on_addresses[contract_idx as usize],
         }
     }
@@ -388,6 +362,11 @@ impl StoreInner {
         None
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "`with_ecosystem` holds at most u16::MAX contracts, and every caller checks the \
+                  block with `check_registration_block` first"
+    )]
     fn insert(&mut self, key: &[u8], contract_idx: u32, registration_block: i64) -> Id {
         let id = self
             .entries
@@ -435,48 +414,39 @@ pub struct AddressRegistration {
     pub registration_block: i64,
 }
 
-#[napi(object)]
-pub struct RegistrationVerdict {
-    pub kind: String,
-    pub fetchable: bool,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum RegistrationVerdict {
+    /// `fetchable` is false when nothing on this chain is fetched by address
+    /// for the contract. The address is still stored and persisted.
+    Added {
+        fetchable: bool,
+    },
+    /// Already registered for the contract from this block or an earlier one.
+    Duplicate,
+    Invalid,
 }
 
-pub const VERDICT_ADDED: &str = "added";
-pub const VERDICT_DUPLICATE: &str = "duplicate";
-pub const VERDICT_INVALID: &str = "invalid";
-
-#[napi(object)]
-pub struct StartBlockGroup {
+pub(crate) struct StartBlockGroup {
     pub start_block: i64,
     pub count: i64,
 }
 
-#[napi(object)]
-pub struct RolledBackAddress {
-    pub address: Buffer,
-    pub contract_id: u32,
+pub(crate) struct RolledBackAddress {
+    pub(crate) address: Vec<u8>,
+    pub(crate) contract_id: u32,
 }
 
-#[napi(object)]
-pub struct DrainedAddress {
-    pub address: Buffer,
+pub(crate) struct DrainedAddress {
+    pub address: Vec<u8>,
     pub contract_id: u32,
     pub registration_block: i64,
-    pub checkpoint_idx: u32,
 }
 
-#[napi(object)]
-pub struct RejectedRow {
+pub(crate) struct RejectedRow {
     pub address: String,
     pub contract_name: String,
     pub effective_start_block: i64,
     pub existing_effective_start_block: i64,
-}
-
-#[napi(object)]
-pub struct ContractAddressCount {
-    pub contract_name: String,
-    pub count: i64,
 }
 
 #[napi(object)]
@@ -489,14 +459,16 @@ pub struct MakeSetOptions {
     pub limit: Option<i64>,
 }
 
+/// Cloning shares the store, as the chain's sources and fetch loop do.
 #[napi]
+#[derive(Clone)]
 pub struct AddressStore {
     inner: Arc<RwLock<StoreInner>>,
 }
 
 #[napi]
 impl AddressStore {
-    /// `contracts` are every contract the config declares — registering an
+    /// `contracts` are every contract the config declares; registering an
     /// address for a name that isn't among them is a caller bug, not a
     /// user-facing rejection.
     #[napi(factory)]
@@ -514,11 +486,14 @@ impl AddressStore {
         Self::with_ecosystem(Ecosystem::Fuel, contracts)
     }
 
+    pub(crate) fn ecosystem(&self) -> Ecosystem {
+        self.read().ecosystem
+    }
+
     /// The id the next added address will get. Captured before a batch, it
     /// becomes the `minId` that selects exactly that batch's additions.
-    #[napi]
-    pub fn next_id(&self) -> i64 {
-        self.read().entries.len() as i64
+    pub(crate) fn next_id(&self) -> i64 {
+        u64_to_js(self.read().entries.len() as u64)
     }
 
     /// Registers a batch of dynamic registrations, resolving each address
@@ -526,81 +501,18 @@ impl AddressStore {
     /// address registered twice for one contract inside a single batch resolves
     /// just as it does across batches. What it adds is marked pending
     /// persistence.
-    #[napi]
-    pub fn register_batch(
+    pub(crate) fn register_batch(
         &self,
         registrations: Vec<AddressRegistration>,
     ) -> napi::Result<Vec<RegistrationVerdict>> {
         self.register_all(registrations, true)
     }
 
-    /// Registers rows the database already holds, columnar: one packed buffer of
-    /// address keys with their `lengths`, plus the parallel contract ids and
-    /// registration blocks. The only way in for a stored address — config ones
-    /// and the dynamic ones a resume restores — and nothing it adds is marked
-    /// pending, so nothing is ever written back. Only the (defensive)
-    /// rejections come back rendered.
-    #[napi]
-    pub fn seed_rows(
-        &self,
-        addresses: Buffer,
-        lengths: Vec<u32>,
-        contract_ids: Vec<u32>,
-        registration_blocks: Vec<i64>,
-    ) -> napi::Result<Vec<RejectedRow>> {
-        let mut store = self.inner.write().unwrap();
-        let count = contract_ids.len();
-        if lengths.len() != count || registration_blocks.len() != count {
-            return Err(napi::Error::from_reason(format!(
-                "Seeded address columns disagree: {count} contract ids, {} address lengths, {} \
-                 registration blocks.",
-                lengths.len(),
-                registration_blocks.len()
-            )));
-        }
-        for &contract_idx in &contract_ids {
-            if contract_idx as usize >= store.contract_names.len() {
-                return Err(napi::Error::from_reason(format!(
-                    "Seeded address row names contract id {contract_idx}, which the chain's \
-                     store doesn't hold."
-                )));
-            }
-        }
-        for &registration_block in &registration_blocks {
-            check_registration_block(registration_block)?;
-        }
-        let keys = key_slices(store.ecosystem, &addresses, &lengths)?;
-        Ok(keys
-            .into_iter()
-            .enumerate()
-            .filter_map(|(row, key)| {
-                store.seed_one(key, contract_ids[row], registration_blocks[row])
-            })
-            .collect())
-    }
-
     /// Drains the registrations awaiting persistence whose registration block is
-    /// at or below `to_block_inclusive` — everything the batch being written
-    /// covers — pairing each with the checkpoint at its registration block.
-    /// What sits above that block stays pending for a later batch.
-    ///
-    /// A drained registration with no checkpoint at its block means it came from
-    /// an event this batch never processed, so the caller has no write to
-    /// attribute it to. That errors with the queue untouched, so the caller can
-    /// fail without the store having lied about what is still pending.
-    #[napi]
-    pub fn drain_for_write(
-        &self,
-        to_block_inclusive: i64,
-        checkpoint_block_numbers: Vec<i64>,
-    ) -> napi::Result<Vec<DrainedAddress>> {
+    /// at or below `to_block_inclusive`, everything the batch being written
+    /// covers. What sits above that block stays pending for a later batch.
+    pub(crate) fn drain_for_write(&self, to_block_inclusive: i64) -> Vec<DrainedAddress> {
         let mut store = self.inner.write().unwrap();
-        let checkpoint_by_block: HashMap<i64, u32> = checkpoint_block_numbers
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(idx, &block)| (block, idx as u32))
-            .collect();
         let mut drained = Vec::new();
         let mut pending = Vec::new();
         for &id in store.unwritten.iter() {
@@ -609,33 +521,23 @@ impl AddressStore {
                 pending.push(id);
                 continue;
             }
-            let Some(&checkpoint_idx) = checkpoint_by_block.get(&entry.registration_block) else {
-                return Err(napi::Error::from_reason(format!(
-                    "Registered address {} at block {} has no checkpoint in the batch that writes \
-                     it.",
-                    address_string(store.ecosystem, entry.key),
-                    entry.registration_block
-                )));
-            };
             drained.push(DrainedAddress {
-                address: entry.key.to_vec().into(),
+                address: entry.key.to_vec(),
                 contract_id: entry.contract_idx,
                 registration_block: entry.registration_block,
-                checkpoint_idx,
             });
         }
         store.unwritten = pending;
-        Ok(drained)
+        drained
     }
 
     /// How many registrations await persistence.
-    #[napi]
-    pub fn pending_count(&self) -> i64 {
-        self.read().unwritten.len() as i64
+    pub(crate) fn pending_count(&self) -> i64 {
+        u64_to_js(self.read().unwritten.len() as u64)
     }
 
     /// An ordered snapshot of one contract's addresses. Empty selections are
-    /// legal — a wildcard partition carries an empty set rather than none.
+    /// legal: a wildcard partition carries an empty set rather than none.
     #[napi]
     pub fn make_set(&self, contract_name: String, options: Option<MakeSetOptions>) -> AddressSet {
         let options = options.unwrap_or_default();
@@ -643,7 +545,7 @@ impl AddressStore {
         let ids = match store.contract_idx(&contract_name) {
             None => Vec::new(),
             Some(contract_idx) => {
-                let min_id = options.min_id.unwrap_or(0).clamp(0, i64::from(Id::MAX)) as Id;
+                let min_id = non_negative_usize(options.min_id.unwrap_or(0));
                 let ids = store.sorted_live_ids(min_id, |entry| {
                     entry.contract_idx == contract_idx
                         && options
@@ -660,19 +562,18 @@ impl AddressStore {
         AddressSet::new(self.inner.clone(), ids)
     }
 
-    /// A set holding nothing — what an address-free (wildcard) partition
+    /// A set holding nothing: what an address-free (wildcard) partition
     /// carries, so every partition is queried through the same handle.
-    #[napi]
-    pub fn empty_set(&self) -> AddressSet {
+    pub(crate) fn empty_set(&self) -> AddressSet {
         AddressSet::new(self.inner.clone(), Vec::new())
     }
 
     /// Live registration counts for the contracts this chain has something to
-    /// say about — one it fetches by address, or one it holds addresses for.
+    /// say about: one it fetches by address, or one it holds addresses for.
     /// Every store holds every contract of every chain, so reporting all of
-    /// them would give each chain a series per contract it never sees.
-    #[napi]
-    pub fn contract_counts(&self) -> Vec<ContractAddressCount> {
+    /// them would give each chain a series per contract it never sees. Each
+    /// is a contract name and its count.
+    pub(crate) fn contract_counts(&self) -> Vec<(String, i64)> {
         let store = self.read();
         store
             .contract_names
@@ -681,15 +582,11 @@ impl AddressStore {
             .filter(|(idx, _)| {
                 store.contract_depends_on_addresses[*idx] || store.live_count_by_contract[*idx] > 0
             })
-            .map(|(idx, name)| ContractAddressCount {
-                contract_name: name.clone(),
-                count: i64::from(store.live_count_by_contract[idx]),
-            })
+            .map(|(idx, name)| (name.clone(), i64::from(store.live_count_by_contract[idx])))
             .collect()
     }
 
-    #[napi]
-    pub fn contract_count(&self, contract_name: String) -> i64 {
+    pub(crate) fn contract_count(&self, contract_name: String) -> i64 {
         let store = self.read();
         store.contract_idx(&contract_name).map_or(0, |idx| {
             i64::from(store.live_count_by_contract[idx as usize])
@@ -697,18 +594,16 @@ impl AddressStore {
     }
 
     /// The bytes the store's registrations and their index hold.
-    #[napi]
-    pub fn heap_bytes(&self) -> f64 {
+    pub(crate) fn heap_bytes(&self) -> f64 {
         let store = self.read();
         (store.entries.heap_bytes() + store.index.heap_bytes() + store.unwritten.capacity() * 4)
             as f64
     }
 
-    /// Every live registration across every contract — the count the chain
+    /// Every live registration across every contract: the count the chain
     /// reports as `numAddresses`. An address registered for two contracts
     /// counts twice, once per registration.
-    #[napi]
-    pub fn size(&self) -> i64 {
+    pub(crate) fn size(&self) -> i64 {
         self.read()
             .live_count_by_contract
             .iter()
@@ -717,7 +612,7 @@ impl AddressStore {
     }
 
     /// Whether an address is registered for a contract and already started at
-    /// `block_number` — the chain-wide gate, exposed for the simulate source,
+    /// `block_number`. It is the chain-wide gate, exposed for the simulate source,
     /// which has no real query boundary to gate at.
     #[napi]
     pub fn is_indexed_at(&self, address: String, contract_name: String, block_number: i64) -> bool {
@@ -740,20 +635,19 @@ impl AddressStore {
     /// Only registrations the database may already hold are reported: one still
     /// queued for insert never reached it, and config addresses are never
     /// dropped at all (their registration block is below every target).
-    #[napi]
-    pub fn rollback(&self, target_block: i64) -> Vec<RolledBackAddress> {
+    pub(crate) fn rollback(&self, target_block: i64) -> Vec<RolledBackAddress> {
         let mut guard = self.inner.write().unwrap();
         let store = &mut *guard;
         let pending_insert: HashSet<Id> = store.unwritten.iter().copied().collect();
         let mut rolled_back = Vec::new();
-        for id in 0..store.entries.len() as Id {
+        for id in store.entries.ids() {
             if store.entries.is_dead(id) || store.entries.registration_block(id) <= target_block {
                 continue;
             }
             store.retire(id);
             if !pending_insert.contains(&id) {
                 rolled_back.push(RolledBackAddress {
-                    address: store.entries.key(id).to_vec().into(),
+                    address: store.entries.key(id).to_vec(),
                     contract_id: store.entries.contract_idx(id),
                 });
             }
@@ -768,11 +662,10 @@ impl AddressStore {
     /// Contract names holding at least one dynamically registered address. The
     /// fetch state reads it to know which contracts need dynamic-contract
     /// partitions after a seed.
-    #[napi]
-    pub fn dynamic_contract_names(&self) -> Vec<String> {
+    pub(crate) fn dynamic_contract_names(&self) -> Vec<String> {
         let store = self.read();
         let mut seen = vec![false; store.contract_names.len()];
-        for id in 0..store.entries.len() as Id {
+        for id in store.entries.ids() {
             if !store.entries.is_dead(id) && store.entries.registration_block(id) != -1 {
                 seen[store.entries.contract_idx(id) as usize] = true;
             }
@@ -785,7 +678,7 @@ impl AddressStore {
     }
 
     /// Every address registered under one contract, in set order, spelled the
-    /// way the chain shows addresses — what `chain.<Contract>.addresses` answers
+    /// way the chain shows addresses: what `chain.<Contract>.addresses` answers
     /// with.
     #[napi]
     pub fn contract_addresses(&self, contract_name: String, should_checksum: bool) -> Vec<String> {
@@ -804,7 +697,7 @@ impl AddressStore {
 }
 
 impl AddressStore {
-    fn with_ecosystem(
+    pub(crate) fn with_ecosystem(
         ecosystem: Ecosystem,
         contracts: Vec<AddressStoreContract>,
     ) -> napi::Result<Self> {
@@ -819,14 +712,14 @@ impl AddressStore {
         let mut contract_start_blocks = Vec::with_capacity(contracts.len());
         let mut contract_idx_by_name = HashMap::with_capacity(contracts.len());
         let mut contract_depends_on_addresses = Vec::with_capacity(contracts.len());
-        for contract in contracts {
+        for (contract_idx, contract) in (0..=u16::MAX).zip(contracts) {
             if contract_idx_by_name.contains_key(&contract.name) {
                 return Err(napi::Error::from_reason(format!(
                     "Contract \"{}\" is listed twice in the address store's contract list.",
                     contract.name,
                 )));
             }
-            contract_idx_by_name.insert(contract.name.clone(), contract_names.len() as u32);
+            contract_idx_by_name.insert(contract.name.clone(), u32::from(contract_idx));
             contract_names.push(contract.name);
             contract_start_blocks.push(contract.start_block.unwrap_or(0).max(0));
             contract_depends_on_addresses.push(contract.depends_on_addresses);
@@ -849,6 +742,50 @@ impl AddressStore {
 
     fn read(&self) -> RwLockReadGuard<'_, StoreInner> {
         self.inner.read().unwrap()
+    }
+
+    /// Registers rows the database already holds, columnar: one packed buffer of
+    /// address keys with their `lengths`, plus the parallel contract ids and
+    /// registration blocks. The only way in for a stored address (config ones
+    /// and the dynamic ones a resume restores), and nothing it adds is marked
+    /// pending, so nothing is ever written back. Only the (defensive)
+    /// rejections come back rendered.
+    pub(crate) fn seed_columns(
+        &self,
+        addresses: &[u8],
+        lengths: &[u32],
+        contract_ids: &[u32],
+        registration_blocks: &[i64],
+    ) -> napi::Result<Vec<RejectedRow>> {
+        let mut store = self.inner.write().unwrap();
+        let count = contract_ids.len();
+        if lengths.len() != count || registration_blocks.len() != count {
+            return Err(napi::Error::from_reason(format!(
+                "Seeded address columns disagree: {count} contract ids, {} address lengths, {} \
+                 registration blocks.",
+                lengths.len(),
+                registration_blocks.len()
+            )));
+        }
+        for &contract_idx in contract_ids {
+            if contract_idx as usize >= store.contract_names.len() {
+                return Err(napi::Error::from_reason(format!(
+                    "Seeded address row names contract id {contract_idx}, which the chain's \
+                     store doesn't hold."
+                )));
+            }
+        }
+        for &registration_block in registration_blocks {
+            check_registration_block(registration_block)?;
+        }
+        let keys = key_slices(store.ecosystem, addresses, lengths)?;
+        Ok(keys
+            .into_iter()
+            .enumerate()
+            .filter_map(|(row, key)| {
+                store.seed_one(key, contract_ids[row], registration_blocks[row])
+            })
+            .collect())
     }
 
     /// Shared handle for the matchers, which hold the store for the lifetime
@@ -890,14 +827,20 @@ impl AddressStore {
     }
 }
 
+/// A position or count from JavaScript, a negative one read as 0.
+fn non_negative_usize(value: i64) -> usize {
+    usize::try_from(value.max(0)).unwrap_or(usize::MAX)
+}
+
 fn apply_window(ids: &[Id], offset: Option<i64>, limit: Option<i64>) -> Vec<Id> {
-    let start = offset.unwrap_or(0).max(0) as usize;
+    let start = non_negative_usize(offset.unwrap_or(0));
     if start >= ids.len() {
         return Vec::new();
     }
     let end = match limit {
-        Some(limit) if limit <= 0 => start,
-        Some(limit) => start.saturating_add(limit as usize).min(ids.len()),
+        Some(limit) => start
+            .saturating_add(non_negative_usize(limit))
+            .min(ids.len()),
         None => ids.len(),
     };
     ids[start..end].to_vec()
@@ -943,7 +886,7 @@ impl RenderedSet {
 
 /// A snapshot: the ids are fixed at construction, so a tombstoned entry stays
 /// in sets built before it died. Only `filter_by_registration_block` prunes
-/// those — everything else reports them, on purpose. Pruning here instead would
+/// those; everything else reports them, on purpose. Pruning here instead would
 /// shift the offsets `start_block_groups` hands to `slice` mid-flight.
 ///
 /// A rollback rebuilds the fetch state's partitions from filtered sets straight
@@ -953,6 +896,7 @@ impl RenderedSet {
 /// different: its address is live under the new entry, so a set holding the
 /// retired id still asks for it and matching keeps its items.
 #[napi]
+#[derive(Clone)]
 pub struct AddressSet {
     store: Arc<RwLock<StoreInner>>,
     ids: Arc<[Id]>,
@@ -962,9 +906,8 @@ pub struct AddressSet {
 
 #[napi]
 impl AddressSet {
-    #[napi]
-    pub fn size(&self) -> i64 {
-        self.ids.len() as i64
+    pub(crate) fn size(&self) -> i64 {
+        u64_to_js(self.ids.len() as u64)
     }
 
     /// Whether this set holds the address under `contract_name` and it has
@@ -988,8 +931,7 @@ impl AddressSet {
     }
 
     /// How many of one contract's addresses this set holds.
-    #[napi]
-    pub fn count_for(&self, contract_name: String) -> i64 {
+    pub(crate) fn count_for(&self, contract_name: String) -> i64 {
         let Some(contract_idx) = self.store.read().unwrap().contract_idx(&contract_name) else {
             return 0;
         };
@@ -999,8 +941,7 @@ impl AddressSet {
             .map_or(0, |(_, count)| i64::from(*count))
     }
 
-    #[napi]
-    pub fn contract_names(&self) -> Vec<String> {
+    pub(crate) fn contract_names(&self) -> Vec<String> {
         let store = self.store.read().unwrap();
         self.counts()
             .iter()
@@ -1020,21 +961,18 @@ impl AddressSet {
     }
 
     /// Distinct effective start blocks in this set, ascending.
-    #[napi]
-    pub fn start_block_groups(&self) -> Vec<StartBlockGroup> {
+    pub(crate) fn start_block_groups(&self) -> Vec<StartBlockGroup> {
         let store = self.store.read().unwrap();
         group_start_blocks(&store, &self.ids)
     }
 
-    #[napi]
-    pub fn slice(&self, offset: i64, limit: Option<i64>) -> AddressSet {
+    pub(crate) fn slice(&self, offset: i64, limit: Option<i64>) -> AddressSet {
         let ids = apply_window(&self.ids, Some(offset), limit);
         AddressSet::new(self.store.clone(), ids)
     }
 
     /// Keeps only the named contracts' addresses, in set order.
-    #[napi]
-    pub fn filter_by_contracts(&self, contract_names: Vec<String>) -> AddressSet {
+    pub(crate) fn filter_by_contracts(&self, contract_names: Vec<String>) -> AddressSet {
         let store = self.store.read().unwrap();
         let kept: HashSet<u32> = contract_names
             .iter()
@@ -1053,8 +991,7 @@ impl AddressSet {
     /// Drops addresses registered after `target_block`, and any the store has
     /// since tombstoned. Ordering is preserved, so the result is still a valid
     /// set without re-sorting.
-    #[napi]
-    pub fn filter_by_registration_block(&self, target_block: i64) -> AddressSet {
+    pub(crate) fn filter_by_registration_block(&self, target_block: i64) -> AddressSet {
         let store = self.store.read().unwrap();
         let ids = self
             .ids
@@ -1070,10 +1007,9 @@ impl AddressSet {
 
     /// Union with another set of the same store, keeping set order. Duplicate
     /// ids collapse, so merging overlapping partitions can't double-count.
-    #[napi]
-    pub fn merge(&self, other: &AddressSet) -> AddressSet {
+    pub(crate) fn merge(&self, other: &AddressSet) -> AddressSet {
         // Not a debug assert: ids are store-scoped, so a foreign id silently
-        // indexes into the wrong entry — or out of bounds — and the query
+        // indexes into the wrong entry (or out of bounds), and the query
         // built from the result fetches addresses nobody registered.
         assert!(
             Arc::ptr_eq(&self.store, &other.store),
@@ -1149,7 +1085,9 @@ impl AddressSet {
             .iter()
             .filter_map(|name| store.contract_idx(name))
             .map(|contract_idx| {
-                (0..store.entries.len() as Id)
+                store
+                    .entries
+                    .ids()
                     .filter(|&id| {
                         !store.entries.is_dead(id) && store.entries.contract_idx(id) == contract_idx
                     })
@@ -1222,7 +1160,10 @@ pub(crate) mod test_support {
             })
             .collect();
         for verdict in store.register_all(registrations, false).unwrap() {
-            assert_eq!(verdict.kind, VERDICT_ADDED, "test fixture address rejected");
+            assert!(
+                matches!(verdict, RegistrationVerdict::Added { .. }),
+                "test fixture address rejected"
+            );
         }
         store
     }
@@ -1246,5 +1187,201 @@ pub(crate) mod test_support {
         contract_names.iter().fold(store.empty_set(), |acc, name| {
             acc.merge(&store.make_set(name.to_string(), None))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CHILD: &str = "0x00000000000000000000000000000000000000c1";
+    const ORDERS: [[i64; 3]; 6] = [
+        [30, 10, 20],
+        [30, 20, 10],
+        [10, 30, 20],
+        [10, 20, 30],
+        [20, 30, 10],
+        [20, 10, 30],
+    ];
+
+    /// What the store says about `CHILD` once every registration is in.
+    type Described = (bool, bool, i64, Vec<(i64, i64)>, Vec<i64>);
+
+    fn indexed_from_the_lowest() -> Described {
+        (false, true, 1, vec![(10, 1)], vec![10])
+    }
+
+    fn child_store(start_block: Option<i64>) -> AddressStore {
+        AddressStore::with_ecosystem(
+            Ecosystem::Evm,
+            vec![AddressStoreContract {
+                name: "Child".to_string(),
+                start_block,
+                depends_on_addresses: true,
+            }],
+        )
+        .unwrap()
+    }
+
+    fn registration(registration_block: i64) -> AddressRegistration {
+        AddressRegistration {
+            address: CHILD.to_string(),
+            contract_name: "Child".to_string(),
+            registration_block,
+        }
+    }
+
+    fn register(store: &AddressStore, blocks: &[i64]) -> Vec<RegistrationVerdict> {
+        store
+            .register_batch(blocks.iter().copied().map(registration).collect())
+            .unwrap()
+    }
+
+    const ADDED: RegistrationVerdict = RegistrationVerdict::Added { fetchable: true };
+
+    fn groups(set: &AddressSet) -> Vec<(i64, i64)> {
+        set.start_block_groups()
+            .into_iter()
+            .map(|group| (group.start_block, group.count))
+            .collect()
+    }
+
+    fn drained_blocks(store: &AddressStore) -> Vec<i64> {
+        store
+            .drain_for_write(1000)
+            .into_iter()
+            .map(|drained| drained.registration_block)
+            .collect()
+    }
+
+    fn child_set(store: &AddressStore, min_id: i64) -> AddressSet {
+        store.make_set(
+            "Child".to_string(),
+            Some(MakeSetOptions {
+                min_id: Some(min_id),
+                ..MakeSetOptions::default()
+            }),
+        )
+    }
+
+    fn describe(store: &AddressStore, id_cursor: i64) -> Described {
+        (
+            store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 9),
+            store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 10),
+            store.contract_count("Child".to_string()),
+            groups(&child_set(store, id_cursor)),
+            drained_blocks(store),
+        )
+    }
+
+    // https://github.com/enviodev/hyperindex/issues/1810
+    #[test]
+    fn an_address_registered_in_one_batch_each_is_indexed_from_the_lowest_block() {
+        let described: Vec<_> = ORDERS
+            .iter()
+            .map(|order| {
+                let store = child_store(None);
+                let verdicts: Vec<RegistrationVerdict> = order
+                    .iter()
+                    .flat_map(|&block| register(&store, &[block]))
+                    .collect();
+                (*order, verdicts, describe(&store, 0))
+            })
+            .collect();
+        let expected: Vec<_> = ORDERS
+            .iter()
+            .map(|order| {
+                let verdicts = order
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, block)| {
+                        if order[..idx].iter().all(|earlier| earlier > block) {
+                            ADDED
+                        } else {
+                            RegistrationVerdict::Duplicate
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                (*order, verdicts, indexed_from_the_lowest())
+            })
+            .collect();
+        assert_eq!(described, expected);
+    }
+
+    // https://github.com/enviodev/hyperindex/issues/1810
+    #[test]
+    fn an_address_registered_in_one_batch_is_indexed_from_the_lowest_block() {
+        let described: Vec<_> = ORDERS
+            .iter()
+            .map(|order| {
+                let store = child_store(None);
+                let id_cursor = store.next_id();
+                register(&store, order);
+                (*order, describe(&store, id_cursor))
+            })
+            .collect();
+        let expected: Vec<_> = ORDERS
+            .iter()
+            .map(|order| (*order, indexed_from_the_lowest()))
+            .collect();
+        assert_eq!(described, expected);
+    }
+
+    // https://github.com/enviodev/hyperindex/issues/1810
+    #[test]
+    fn a_set_taken_before_an_earlier_registration_fetches_the_address_from_it() {
+        let store = child_store(None);
+        register(&store, &[30]);
+        let before = child_set(&store, 0);
+        register(&store, &[10]);
+        assert_eq!(
+            (
+                before.addresses(),
+                before.contains_at(CHILD.to_string(), "Child".to_string(), 10),
+                groups(&child_set(&store, 0)),
+            ),
+            (vec![CHILD.to_string()], true, vec![(10, 1)]),
+        );
+    }
+
+    // Below the contract's start block both registrations start at 200, so
+    // only their blocks tell them apart: the earlier one is what a rollback to
+    // between them keeps.
+    // https://github.com/enviodev/hyperindex/issues/1810
+    #[test]
+    fn the_earlier_of_two_registrations_below_the_contract_start_block_is_kept() {
+        let store = child_store(Some(200));
+        let verdicts: Vec<RegistrationVerdict> = [150, 110]
+            .iter()
+            .flat_map(|&block| register(&store, &[block]))
+            .collect();
+        assert_eq!(
+            (
+                verdicts,
+                store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 199),
+                store.is_indexed_at(CHILD.to_string(), "Child".to_string(), 200),
+                drained_blocks(&store),
+            ),
+            (vec![ADDED, ADDED], false, true, vec![110],),
+        );
+    }
+
+    // https://github.com/enviodev/hyperindex/issues/1810
+    #[test]
+    fn merging_sets_across_a_same_start_replacement_keeps_the_live_entry() {
+        let store = child_store(Some(200));
+        register(&store, &[150]);
+        let retired = child_set(&store, 0);
+        let id_cursor = store.next_id();
+        register(&store, &[110]);
+        let live = child_set(&store, id_cursor);
+        let after_rollback = |set: AddressSet| set.filter_by_registration_block(130).addresses();
+        assert_eq!(
+            (
+                after_rollback(retired.merge(&live)),
+                after_rollback(live.merge(&retired)),
+            ),
+            (vec![CHILD.to_string()], vec![CHILD.to_string()]),
+        );
     }
 }

@@ -40,25 +40,32 @@ type effectStats = {
   // The rows the storage held when this process started. Every worker of a
   // split run starts from the same rows of a cross-chain cache.
   mutable cacheCountAtStart: int,
+  // Failed attempts in a handler's run that were retried.
+  mutable retryCount: float,
+  // Attempts ended by the effect's timeout.
+  mutable timeoutCount: float,
+  // When the last failure warning was written, and how many retried failures
+  // got no line since: one warning per effect and scope, at most once a minute.
+  mutable lastFailureWarningAt: option<float>,
+  mutable failedAttemptsNotLogged: int,
 }
 
-// A handler output, stamped with the checkpoint that produced it on the chain
-// whose handler ran it. A cross-chain effect's entries come from several
-// chains, and under per-chain sequences an id only compares against its own
-// chain's committed one.
+// A handler output, stamped with the block whose handler produced it. A
+// cross-chain effect's entries come from several chains, each written as far
+// as its own chain is.
 type cacheEntry = {
   output: Internal.effectOutput,
   chainId: ChainId.t,
-  checkpointId: Internal.checkpointId,
+  block: ChangeBlock.t,
 }
 
 type effectCacheInMemTable = {
   // Cache keys whose handler output is persisted on the next write. Drained
-  // each write; eviction is driven by the per-entry checkpointId instead.
+  // each write; eviction is driven by the per-entry block instead.
   mutable idsToStore: array<string>,
   mutable invalidationsCount: int,
-  // Committed entries are dropped once persisted or re-derivable, mirroring
-  // entity changes; a db read is stamped loadedFromDbCheckpointId.
+  // Written entries are dropped once persisted or re-derivable, mirroring
+  // entity changes; a db read is stamped LoadedFromDb.
   mutable dict: dict<cacheEntry>,
   mutable changesCount: float,
   effect: Internal.effect,
@@ -132,6 +139,28 @@ let endCall = (stats: effectStats, ~startTimerRef) => {
   stats.callSecondsTotal = stats.callSecondsTotal +. stats.clock->Clock.secondsSince(startTimerRef)
 }
 
+let recordTimeout = (stats: effectStats) => stats.timeoutCount = stats.timeoutCount +. 1.
+
+let failureWarningIntervalMs = 60000.
+
+// Counts a failed attempt that is retried. Returns how many retried failures
+// went unlogged before it when this one is due a warning: the first, then the
+// first that comes a minute or more after the last warning. No timer is armed.
+let recordRetriedFailure = (stats: effectStats) => {
+  stats.retryCount = stats.retryCount +. 1.
+  let now = stats.clock.now()
+  switch stats.lastFailureWarningAt {
+  | Some(lastAt) if now -. lastAt < failureWarningIntervalMs =>
+    stats.failedAttemptsNotLogged = stats.failedAttemptsNotLogged + 1
+    None
+  | _ =>
+    let notLogged = stats.failedAttemptsNotLogged
+    stats.lastFailureWarningAt = Some(now)
+    stats.failedAttemptsNotLogged = 0
+    Some(notLogged)
+  }
+}
+
 let queueEnqueued = (stats: effectStats, ~count) => stats.queueCount = stats.queueCount + count
 
 let queueDequeued = (stats: effectStats, ~count) => stats.queueCount = stats.queueCount - count
@@ -163,6 +192,8 @@ let statsToMetrics = (stats: effectStats): Metrics.effectMetrics => {
   invalidationsCount: stats.invalidationsCount,
   cacheCount: stats.hasCache ? Some(stats.cacheCount) : None,
   cacheCountAtStart: stats.cacheCountAtStart,
+  retryCount: stats.retryCount,
+  timeoutCount: stats.timeoutCount,
 }
 
 // Full per-effect metrics for every live table, plus a cache-only entry for
@@ -185,6 +216,8 @@ let toMetrics = (self: t): array<Metrics.effectMetrics> => {
       invalidationsCount: 0.,
       cacheCount: Some(count),
       cacheCountAtStart: count,
+      retryCount: 0.,
+      timeoutCount: 0.,
     })
     ->ignore
   })
@@ -195,7 +228,7 @@ let toMetrics = (self: t): array<Metrics.effectMetrics> => {
 // creation the rate-limit window is built from the effect config and any
 // matching unregistered cache count is consumed. A table recreated after a
 // rollback keeps its surviving stats and rate-limit window because the table
-// object itself survives — only its cache is cleared.
+// object itself survives: only its cache is cleared.
 let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) => {
   let tableName = Internal.EffectCache.toTableName(~effectName=effect.name, ~scope)
   switch self.tables->Utils.Dict.dangerouslyGetNonOption(tableName) {
@@ -216,6 +249,10 @@ let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) 
       cacheCount: 0,
       hasCache: false,
       cacheCountAtStart: 0,
+      retryCount: 0.,
+      timeoutCount: 0.,
+      lastFailureWarningAt: None,
+      failedAttemptsNotLogged: 0,
     }
     switch self.unregisteredCacheCounts->Utils.Dict.dangerouslyGetNonOption(tableName) {
     | Some({count}) =>
@@ -257,7 +294,7 @@ let forEach = (self: t, fn) => self.tables->Utils.Dict.forEach(fn)
 
 // Clear the cache-derived fields on every table in place. The cache is
 // re-derivable from the db, but stats and the rate-limit window must survive a
-// reorg — so the table object (their owner) is kept and only its cache reset.
+// reorg, so the table object (their owner) is kept and only its cache reset.
 let resetForRollback = (self: t) =>
   self.tables->Utils.Dict.forEach(t => {
     t.dict = Dict.make()

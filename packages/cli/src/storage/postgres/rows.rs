@@ -3,8 +3,8 @@
 //! `tokio_postgres` asks the server for binary (its Bind always sends result
 //! format 1), while the schemas on the other side are written against each
 //! type's text form. So each type is decoded from binary here and rendered into
-//! the JavaScript value its text form parses to. Where the two could differ —
-//! `numeric` above all — the text rendering is reproduced digit for digit
+//! the JavaScript value its text form parses to. Where the two could differ
+//! (`numeric` above all), the text rendering is reproduced digit for digit
 //! rather than approximated through a float.
 //!
 //! `int8` and `numeric` arrive as strings: only int2, int4, oid, float4 and
@@ -25,20 +25,20 @@ const MILLIS_PER_DAY: i64 = 86_400_000;
 /// The OIDs decoded as something other than text. The ones absent here are the
 /// reason `int8` and `numeric` come back as strings.
 mod oid {
-    pub const BOOL: u32 = 16;
-    pub const BYTEA: u32 = 17;
-    pub const INT8: u32 = 20;
-    pub const INT2: u32 = 21;
-    pub const INT4: u32 = 23;
-    pub const JSON: u32 = 114;
-    pub const OID: u32 = 26;
-    pub const FLOAT4: u32 = 700;
-    pub const FLOAT8: u32 = 701;
-    pub const DATE: u32 = 1082;
-    pub const TIMESTAMP: u32 = 1114;
-    pub const TIMESTAMPTZ: u32 = 1184;
-    pub const NUMERIC: u32 = 1700;
-    pub const JSONB: u32 = 3802;
+    pub(super) const BOOL: u32 = 16;
+    pub(super) const BYTEA: u32 = 17;
+    pub(super) const INT8: u32 = 20;
+    pub(super) const INT2: u32 = 21;
+    pub(super) const INT4: u32 = 23;
+    pub(super) const JSON: u32 = 114;
+    pub(super) const OID: u32 = 26;
+    pub(super) const FLOAT4: u32 = 700;
+    pub(super) const FLOAT8: u32 = 701;
+    pub(super) const DATE: u32 = 1082;
+    pub(super) const TIMESTAMP: u32 = 1114;
+    pub(super) const TIMESTAMPTZ: u32 = 1184;
+    pub(super) const NUMERIC: u32 = 1700;
+    pub(super) const JSONB: u32 = 3802;
 }
 use oid::*;
 
@@ -75,14 +75,17 @@ fn be_i64(raw: &[u8], at: usize) -> Result<i64> {
 ///
 /// The wire form is base-10000: a count of digits, the power of 10000 the first
 /// of them sits at, a sign, and how many decimal places the value was declared
-/// to carry. That last one is why this cannot go through a float — `1.50` and
+/// to carry. That last one is why this cannot go through a float: `1.50` and
 /// `1.5` are the same number and different values, and the column stores which
 /// one it was.
-pub fn numeric_to_string(raw: &[u8]) -> Result<String> {
-    let digit_count = be_i16(raw, 0)? as usize;
-    let weight = be_i16(raw, 2)? as i32;
-    let sign = be_i16(raw, 4)? as u16;
-    let scale = be_i16(raw, 6)? as usize;
+pub(crate) fn numeric_to_string(raw: &[u8]) -> Result<String> {
+    let digit_count = be_i16(raw, 0)?;
+    let digit_count =
+        usize::try_from(digit_count).with_context(|| format!("{digit_count} numeric digits"))?;
+    let weight = i32::from(be_i16(raw, 2)?);
+    let sign = be_i16(raw, 4)?.cast_unsigned();
+    let scale = be_i16(raw, 6)?;
+    let scale = usize::try_from(scale).with_context(|| format!("a numeric scale of {scale}"))?;
 
     match sign {
         NUMERIC_NAN => return Ok("NaN".to_string()),
@@ -96,11 +99,10 @@ pub fn numeric_to_string(raw: &[u8]) -> Result<String> {
         .map(|index| be_i16(raw, 8 + index * 2))
         .collect::<Result<Vec<_>>>()?;
     let digit_at = |index: i32| -> i16 {
-        if index < 0 {
-            0
-        } else {
-            digits.get(index as usize).copied().unwrap_or(0)
-        }
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| digits.get(index).copied())
+            .unwrap_or(0)
     };
 
     let mut rendered = String::new();
@@ -125,7 +127,7 @@ pub fn numeric_to_string(raw: &[u8]) -> Result<String> {
     if scale > 0 {
         rendered.push('.');
         // Four decimal places arrive per digit, so the last one is usually cut
-        // part way through — and a value can end before its declared scale
+        // part way through, and a value can end before its declared scale
         // does, which is what the zero padding is for.
         let mut fraction = String::new();
         let mut index = weight + 1;
@@ -140,23 +142,22 @@ pub fn numeric_to_string(raw: &[u8]) -> Result<String> {
 }
 
 fn decode_array<'a>(raw: &'a [u8], element: &Type) -> Result<Cell<'a>> {
-    let dimensions = be_i32(raw, 0)? as usize;
-    match dimensions {
+    match be_i32(raw, 0)? {
         0 => return Ok(Cell::Arr(Vec::new())),
         1 => {}
-        _ => bail!("a {dimensions}-dimensional array has no column to be read into"),
+        dimensions => bail!("a {dimensions}-dimensional array has no column to be read into"),
     }
-    let total = be_i32(raw, 12)? as usize;
+    let total = be_i32(raw, 12)?;
+    let total = usize::try_from(total).with_context(|| format!("an array of {total} elements"))?;
     let mut at = 20;
     let mut flat = Vec::with_capacity(total);
     for _ in 0..total {
         let length = be_i32(raw, at)?;
         at += 4;
-        if length < 0 {
+        let Ok(length) = usize::try_from(length) else {
             flat.push(Cell::Null);
             continue;
-        }
-        let length = length as usize;
+        };
         let bytes = raw
             .get(at..at + length)
             .context("an array element ran past the end of the value")?;
@@ -166,7 +167,7 @@ fn decode_array<'a>(raw: &'a [u8], element: &Type) -> Result<Cell<'a>> {
     Ok(Cell::Arr(flat))
 }
 
-pub fn decode<'a>(ty: &Type, raw: &'a [u8]) -> Result<Cell<'a>> {
+pub(crate) fn decode<'a>(ty: &Type, raw: &'a [u8]) -> Result<Cell<'a>> {
     if let Kind::Array(element) = ty.kind() {
         return decode_array(raw, element);
     }
@@ -175,8 +176,8 @@ pub fn decode<'a>(ty: &Type, raw: &'a [u8]) -> Result<Cell<'a>> {
         BYTEA => Cell::Bytes(Cow::Borrowed(raw)),
         INT2 => Cell::Num(f64::from(be_i16(raw, 0)?)),
         INT4 | OID => Cell::Num(f64::from(be_i32(raw, 0)?)),
-        FLOAT4 => Cell::Num(f64::from(f32::from_bits(be_i32(raw, 0)? as u32))),
-        FLOAT8 => Cell::Num(f64::from_bits(be_i64(raw, 0)? as u64)),
+        FLOAT4 => Cell::Num(f64::from(f32::from_bits(be_i32(raw, 0)?.cast_unsigned()))),
+        FLOAT8 => Cell::Num(f64::from_bits(be_i64(raw, 0)?.cast_unsigned())),
         // Not a number: a 64-bit integer does not fit one.
         INT8 => Cell::Str(Cow::Owned(be_i64(raw, 0)?.to_string())),
         NUMERIC => Cell::Str(Cow::Owned(numeric_to_string(raw)?)),
@@ -256,7 +257,7 @@ fn column_read(column: &Column) -> ColumnRead {
 ///
 /// The columns come from the statement rather than from the rows, so an empty
 /// result still describes them.
-pub fn decode_rows<'a>(rows: &'a [Row], columns: &[Column]) -> Result<Decoded<'a>> {
+pub(crate) fn decode_rows<'a>(rows: &'a [Row], columns: &[Column]) -> Result<Decoded<'a>> {
     // One run of cells for the whole result rather than a `Vec` per row: the
     // cells borrow the bytes the rows already hold, so this is the only
     // allocation the decode makes, and `int8` and `numeric` the only values in
@@ -277,7 +278,7 @@ pub fn decode_rows<'a>(rows: &'a [Row], columns: &[Column]) -> Result<Decoded<'a
     })
 }
 
-pub fn into_result(rows: &[Row], columns: &[Column]) -> Result<ResultSet> {
+pub(crate) fn into_result(rows: &[Row], columns: &[Column]) -> Result<ResultSet> {
     decode_rows(rows, columns)?.lay_out()
 }
 
@@ -289,9 +290,9 @@ mod tests {
     /// against values whose text Postgres is known to produce.
     fn numeric(weight: i16, sign: u16, scale: i16, digits: &[i16]) -> Vec<u8> {
         let mut raw = Vec::new();
-        raw.extend_from_slice(&(digits.len() as i16).to_be_bytes());
+        raw.extend_from_slice(&i16::try_from(digits.len()).unwrap().to_be_bytes());
         raw.extend_from_slice(&weight.to_be_bytes());
-        raw.extend_from_slice(&(sign as i16).to_be_bytes());
+        raw.extend_from_slice(&sign.to_be_bytes());
         raw.extend_from_slice(&scale.to_be_bytes());
         for digit in digits {
             raw.extend_from_slice(&digit.to_be_bytes());
@@ -440,13 +441,13 @@ mod tests {
         raw.extend_from_slice(&1i32.to_be_bytes()); // one dimension
         raw.extend_from_slice(&0i32.to_be_bytes()); // no nulls flag
         raw.extend_from_slice(&element_oid.to_be_bytes());
-        raw.extend_from_slice(&(elements.len() as i32).to_be_bytes());
+        raw.extend_from_slice(&i32::try_from(elements.len()).unwrap().to_be_bytes());
         raw.extend_from_slice(&1i32.to_be_bytes()); // lower bound
         for element in elements {
             match element {
                 None => raw.extend_from_slice(&(-1i32).to_be_bytes()),
                 Some(bytes) => {
-                    raw.extend_from_slice(&(bytes.len() as i32).to_be_bytes());
+                    raw.extend_from_slice(&i32::try_from(bytes.len()).unwrap().to_be_bytes());
                     raw.extend_from_slice(bytes);
                 }
             }

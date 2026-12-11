@@ -74,7 +74,7 @@ describe("Client-side address filtering item dedup", () => {
 
       // The addresses register after the response that carried them, so the
       // collapsed partition starts at their registration block and re-queries
-      // block 10 — the overlap the dedup must absorb. It re-delivers the
+      // block 10, the overlap the dedup must absorb. It re-delivers the
       // block-10 event; advance both partitions so the buffered block-10 event
       // becomes processable. The re-delivered copy must be deduped.
       await sourceMock.expectItemsQueries([
@@ -93,7 +93,11 @@ describe("Client-side address filtering item dedup", () => {
           reply: Respond({items: [], latestFetchedBlockNumber: 200}),
         },
       ])
-      await indexer.getBatchWritePromise()
+      // Not the next written batch: the batch that registered the addresses
+      // asked for these ranges before its handlers ran, so it can still be
+      // running here, and it would be that next batch.
+      // https://github.com/enviodev/hyperindex/actions/runs/48309795685/job/148325129939
+      await indexer.waitUntilIdle()
 
       t.expect(
         (await indexer.query("Processed"): array<processed>),

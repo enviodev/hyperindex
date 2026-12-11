@@ -89,21 +89,8 @@ let fromItems = (items: array<Internal.item>, ~blocks, ~ecosystem: Ecosystem.nam
     ),
   )
 
-@send external firstRowBlockNumber: t => Null.t<int> = "firstRowBlockNumber"
-
 // Moves another page's rows into this one.
 @send external append: (t, t) => unit = "append"
-
-// The lowest block whose received hash differs from the stored one.
-type hashMismatch = {blockNumber: int, storedHash: string, receivedHash: string}
-
-// A block this response reported two hashes for. Such a response is
-// retried rather than taken for a reorg.
-@send external responseConflict: t => Null.t<hashMismatch> = "responseConflict"
-
-// The requested blocks the response holds no hash for. On SVM a slot the
-// cursor covered without a block counts as held: the chain skipped it.
-@send external missingHashes: (t, array<int>) => array<int> = "missingHashes"
 
 type svmTxInput = {
   slot: int,

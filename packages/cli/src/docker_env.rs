@@ -1,8 +1,3 @@
-#![allow(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: waiting on local Docker services"
-)]
-
 use crate::utils::project_env::ProjectEnv;
 use anyhow::Context;
 use bollard::models::{
@@ -236,7 +231,7 @@ const DEFAULT_PG_HOST: &str = "localhost";
 const DEFAULT_CH_URL: &str = "http://localhost:8123";
 
 struct EnvConfig {
-    /// None when the user hasn't set ENVIO_PG_HOST — that's our signal that
+    /// None when the user hasn't set ENVIO_PG_HOST; that's our signal that
     /// they want the Dockerised Postgres and we'll point everything at
     /// DEFAULT_PG_HOST. Some(value) means "I manage this myself", which
     /// bypasses the container entirely regardless of what the value is
@@ -337,7 +332,7 @@ impl EnvConfig {
         self.pg_host.is_some()
     }
 
-    /// The host string to connect to — either the user-provided value when
+    /// The host string to connect to: either the user-provided value when
     /// external, or DEFAULT_PG_HOST for our own container.
     fn pg_host_str(&self) -> &str {
         self.pg_host.as_deref().unwrap_or(DEFAULT_PG_HOST)
@@ -349,14 +344,14 @@ impl EnvConfig {
         self.ch_host.is_some()
     }
 
-    /// The raw URL string — either the user-provided value when external,
+    /// The raw URL string: either the user-provided value when external,
     /// or DEFAULT_CH_URL for our own container.
     fn ch_host_str(&self) -> &str {
         self.ch_host.as_deref().unwrap_or(DEFAULT_CH_URL)
     }
 
     /// Parse the effective URL (user's when external, default otherwise).
-    /// The caller decides when to fail — we only parse if ClickHouse is
+    /// The caller decides when to fail: we only parse if ClickHouse is
     /// actually selected, so users who never opt into ClickHouse can keep
     /// garbage in ENVIO_CLICKHOUSE_HOST.
     fn ch_url(&self) -> anyhow::Result<ClickHouseUrl> {
@@ -446,6 +441,10 @@ async fn pull_image_once(docker: &Docker, image: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "waits on local Docker services in real time, outside any indexer clock"
+)]
 async fn ensure_image(docker: &Docker, image: &str) -> anyhow::Result<()> {
     if docker.inspect_image(image).await.is_ok() {
         return Ok(());
@@ -563,6 +562,10 @@ async fn container_exists(docker: &Docker, name: &str) -> bool {
 }
 
 /// Try to connect to a TCP port to check if a service is already listening.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "waits on local Docker services in real time, outside any indexer clock"
+)]
 async fn is_service_reachable(host: &str, port: u16) -> bool {
     tokio::time::timeout(Duration::from_secs(2), TcpStream::connect((host, port)))
         .await
@@ -804,7 +807,7 @@ async fn ensure_container_with_post_create(
 /// only need to construct one value and the signature can grow without
 /// touching every call site.
 #[derive(Debug, Clone, Copy)]
-pub struct UpOptions<'a> {
+pub(crate) struct UpOptions<'a> {
     pub project_root: &'a Path,
     pub clickhouse: bool,
 }
@@ -812,13 +815,16 @@ pub struct UpOptions<'a> {
 /// Return value from `up()` so callers know which services are active and
 /// get any env vars the indexer subprocess must see (e.g. credentials for a
 /// ClickHouse container we just booted).
-pub struct UpResult {
+pub(crate) struct UpResult {
     pub hasura_enabled: bool,
-    pub clickhouse_enabled: bool,
     pub indexer_env: Vec<(String, String)>,
 }
 
-pub async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
+#[expect(
+    clippy::disallowed_methods,
+    reason = "waits on local Docker services in real time, outside any indexer clock"
+)]
+pub(crate) async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
     let env = EnvConfig::from_project(opts.project_root);
     let pg_host_port: u16 = env.pg_port.parse().with_context(|| {
         format!(
@@ -836,7 +842,7 @@ pub async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
     })?;
 
     // Parse the ClickHouse URL only when the project actually opts into
-    // ClickHouse — garbage in ENVIO_CLICKHOUSE_HOST shouldn't break users
+    // ClickHouse: garbage in ENVIO_CLICKHOUSE_HOST shouldn't break users
     // who never turn ClickHouse on.
     let ch_url = if opts.clickhouse {
         Some(env.ch_url()?)
@@ -927,7 +933,7 @@ pub async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
     }
 
     // Build the env vars we need to pass to the indexer subprocess. When
-    // ClickHouse is selected, the runtime requires all four variables set —
+    // ClickHouse is selected, the runtime requires all four variables set;
     // we pass them unconditionally so that both the managed-container case
     // (runtime sees our container creds) and the external case (runtime
     // sees the user-provided URL as-is) work without the user having to
@@ -956,7 +962,6 @@ pub async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
     if !need_pg && !need_hasura && !need_ch {
         return Ok(UpResult {
             hasura_enabled: env.hasura_enabled,
-            clickhouse_enabled: opts.clickhouse,
             indexer_env,
         });
     }
@@ -1054,7 +1059,7 @@ pub async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
         // When Postgres runs in our own container, Hasura reaches it via the
         // shared Docker network using the container name on the internal port.
         // When Postgres is externally-managed, point Hasura at the user-
-        // supplied host/port — the user is responsible for ensuring that
+        // supplied host/port; the user is responsible for ensuring that
         // address is routable from the Hasura container.
         let (db_host, db_port) = if pg_external {
             (env.pg_host_str(), pg_host_port)
@@ -1120,7 +1125,7 @@ pub async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
         Ok(())
     };
 
-    // ClickHouse pipeline — only entered when ch_url was parsed (opts.clickhouse),
+    // ClickHouse pipeline: only entered when ch_url was parsed (opts.clickhouse),
     // so the `if let` always matches when need_ch is true. No expect() needed.
     let clickhouse_pipeline = async {
         let Some(url) = ch_url_ref else {
@@ -1298,12 +1303,11 @@ pub async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
 
     Ok(UpResult {
         hasura_enabled: env.hasura_enabled,
-        clickhouse_enabled: opts.clickhouse,
         indexer_env,
     })
 }
 
-pub async fn down() -> anyhow::Result<()> {
+pub(crate) async fn down() -> anyhow::Result<()> {
     let docker = connect_docker().await?;
 
     println!("Stopping containers...");
@@ -1336,7 +1340,7 @@ pub async fn down() -> anyhow::Result<()> {
 
     // 404 = network already gone (e.g. `up()` short-circuited when all
     // services were reachable externally, so `ensure_network` never ran).
-    // 403 = network still has active endpoints — typically a stray
+    // 403 = network still has active endpoints, typically a stray
     // container (test harness, manual `docker run`, ...) that we don't own.
     // Force-disconnect everything attached first so the second remove
     // attempt succeeds; if it still doesn't, treat it as a warning rather
@@ -1369,13 +1373,18 @@ pub async fn down() -> anyhow::Result<()> {
         };
 
         // Only force-disconnect endpoints we can prove are ours via the
-        // CONFIG_HASH_LABEL — by this point our own containers have already
+        // CONFIG_HASH_LABEL: by this point our own containers have already
         // been removed by stop_and_remove(), so anything left is either a
         // stale Envio container from an aborted previous run, or someone
         // else's container that happens to share this network. Touching the
         // latter would be hostile (breaking a parallel dev session, etc.);
         // leaving it attached drops us into the warning path below.
         if let Some(containers) = inspect.containers {
+            #[expect(
+                clippy::iter_over_hash_type,
+                clippy::disallowed_methods,
+                reason = "each container is checked on its own; the order shows nowhere"
+            )]
             for container_id in containers.keys() {
                 let is_envio_owned = get_container_config_hash(docker, container_id)
                     .await
@@ -1543,7 +1552,7 @@ mod tests {
     #[test]
     fn pg_is_external_iff_env_var_set() {
         assert!(!default_env().pg_is_external());
-        // Any value — even "localhost" — counts as external when explicitly set.
+        // Any value (even "localhost") counts as external when explicitly set.
         let values = ["localhost", "127.0.0.1", "db.example.com"];
         let results: Vec<bool> = values
             .iter()

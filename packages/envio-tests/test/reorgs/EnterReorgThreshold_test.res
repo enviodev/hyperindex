@@ -4,7 +4,7 @@ open Vitest
 //
 // Entry is a one-time whole-indexer transition that requires EVERY chain to
 // satisfy `isReadyToEnterReorgThreshold` at the same batch-completion check
-// (BatchProcessing.res `Array.every`). Without a tolerance, a chain that reached
+// (`has_arrived_at_head` in the runtime). Without a tolerance, a chain that reached
 // its lagged head is un-readied the moment its head advances by a block. With
 // more than one live chain the head of some chain is always advancing, so the
 // conjunction is never observed and the indexer sits below the threshold forever.
@@ -121,7 +121,7 @@ describe("PIN: multichain indexer enters the reorg threshold", () => {
       ])
       await indexer.getBatchWritePromise()
 
-      // Chain A is now at its lagged head with an empty buffer — momentarily
+      // Chain A is now at its lagged head with an empty buffer, momentarily
       // ready. Chain B has not responded, so the entry check fails here.
       t.expect(
         await indexer.metric("envio_reorg_threshold"),
@@ -131,10 +131,12 @@ describe("PIN: multichain indexer enters the reorg threshold", () => {
       // Chain A's head advances while it idles at its lagged head, so its frontier
       // (800) now trails the lagged head (801). Without a tolerance this would
       // un-ready chain A and defer entry; the 100-block tolerance keeps it ready.
-      // (Chain A cannot re-query 801 yet — chain B holds the shared fetch budget.)
+      // (Chain A cannot re-query 801 yet: chain B holds the shared fetch budget.)
       await chainA.expectNewHeightCalls(1)
       chainA.resolveGetHeightOrThrow(1001)
       await waitKnownHeight(indexer, ~chainId="100", ~height="1001")
+      // The wait that follows polls at once, like any new wait.
+      await chainA.expectNewHeightCalls(1)
 
       // Chain B now reaches its own pre-threshold head and produces a batch,
       // triggering the whole-indexer entry check.
@@ -151,7 +153,7 @@ describe("PIN: multichain indexer enters the reorg threshold", () => {
       await indexer.getBatchWritePromise()
 
       // Both chains are within the tolerance of their lagged heads, so the indexer
-      // enters — even though chain A's head advanced past its frontier before
+      // enters, even though chain A's head advanced past its frontier before
       // chain B caught up.
       t.expect(
         await indexer.metric("envio_reorg_threshold"),
@@ -172,7 +174,7 @@ describe("PIN: multichain indexer enters the reorg threshold", () => {
       source.resolveGetHeightOrThrow(1000)
       // max_reorg_depth holds the chain 200 blocks below head before the
       // threshold, so it queries up to block 800. Respond 50 blocks short of the
-      // lagged head (750 < 800) — within the 100-block tolerance, so the chain
+      // lagged head (750 < 800), within the 100-block tolerance, so the chain
       // enters despite not reaching 800 exactly.
       await source.expectItemsQueries([
         {

@@ -374,7 +374,7 @@ fn records_each_defect_against_what_carries_it() {
 /// Codama's default `optionalAccountStrategy` fills an absent optional account
 /// with the program id, so every later account stays at its declared position.
 /// Under `omitted` the slot is gone, and a non-trailing optional shifts
-/// everything after it — this parser pairs names to accounts by position, as
+/// everything after it. This parser pairs names to accounts by position, as
 /// the runtime does, so it would report the wrong pubkey under every later
 /// name.
 #[test]
@@ -423,7 +423,7 @@ fn demotes_omitted_strategy_instructions_with_a_middle_optional() {
     );
 }
 
-/// Two Anchor composite groups routinely nest the same inner name — in the
+/// Two Anchor composite groups routinely nest the same inner name: in the
 /// program's source they are separate namespaces, and Anchor's own clients
 /// address them through the group. Flattening them to bare names collides two
 /// valid slots, so a member is named for the group that declares it.
@@ -596,7 +596,7 @@ fn reads_the_scenario_idls_as_the_upstream_parser_does() {
 }
 
 /// Deterministic mutation fuzzing over the real fixtures. `parse_idl` takes
-/// untrusted JSON, so no input may panic — every rejection has to arrive as an
+/// untrusted JSON, so no input may panic: every rejection has to arrive as an
 /// `Err`. A seeded walk keeps a failure reproducible from the printed seed.
 #[test]
 fn mutated_fixtures_never_panic() {
@@ -648,7 +648,7 @@ fn mutated_fixtures_never_panic() {
                 4 => Value::String("\u{1F600}".into()),
                 _ => Value::Array(vec![]),
             };
-            let target = (next(&mut state) % 4000) as i64;
+            let target = i64::try_from(next(&mut state) % 4000).unwrap();
 
             let mut replaced = None;
             replace_nth(
@@ -678,7 +678,7 @@ fn mutated_fixtures_never_panic() {
     }
 }
 
-/// Types that share subtrees are ordinary — a struct referenced from two
+/// Types that share subtrees are ordinary: a struct referenced from two
 /// fields, thirty levels down. Resolving nominal references per occurrence
 /// doubles the work at every level, which reads as a hang rather than as a
 /// wrong answer, so this pins that the cost stays flat.
@@ -704,8 +704,8 @@ fn resolves_shared_type_graphs_without_blowing_up() {
         types.join(",")
     );
 
-    // Bounded, because resolving per occurrence would not fail this assertion
-    // — it would run for hours and surface as a CI timeout pointing nowhere.
+    // Bounded, because resolving per occurrence would not fail this assertion:
+    // it would run for hours and surface as a CI timeout pointing nowhere.
     let started = std::time::Instant::now();
     let idl = parse_idl("idl.json", &json).expect("parse");
     assert_eq!(
@@ -720,8 +720,8 @@ fn resolves_shared_type_graphs_without_blowing_up() {
 }
 
 /// A type that cannot be resolved condemns every type reaching it, and a long
-/// dependency chain reaches a long way. Settling one name per pass — re-walking
-/// every remaining type from scratch each time — is cubic in the number of
+/// dependency chain reaches a long way. Settling one name per pass (re-walking
+/// every remaining type from scratch each time) is cubic in the number of
 /// types, which surfaces as a codegen that never returns rather than as a wrong
 /// answer.
 #[test]
@@ -748,7 +748,7 @@ fn settles_a_long_chain_of_unresolvable_types_in_one_pass() {
     );
 
     // Bounded, because settling one name per pass would not fail an assertion
-    // on the outcome — it would surface as a CI timeout pointing nowhere.
+    // on the outcome: it would surface as a CI timeout pointing nowhere.
     let started = std::time::Instant::now();
     let idl = parse_idl("idl.json", &json).expect("parse");
     assert_eq!(
@@ -765,7 +765,7 @@ fn settles_a_long_chain_of_unresolvable_types_in_one_pass() {
 }
 
 /// Codegen hands `defined_types` to the runtime's type registry whole, so a
-/// type that cannot be resolved must not travel with it — even when nothing
+/// type that cannot be resolved must not travel with it, even when nothing
 /// reaches it and the file is otherwise fine.
 #[test]
 fn prunes_types_it_cannot_resolve_from_the_registry() {
@@ -800,7 +800,7 @@ fn prunes_types_it_cannot_resolve_from_the_registry() {
     );
 }
 
-/// A type that reaches itself is ordinary — a linked list, a tree node — and
+/// A type that reaches itself is ordinary (a linked list, a tree node) and
 /// decodable, since the `Option` terminates it. Condemning one would take
 /// every instruction that touches it out of reach.
 #[test]
@@ -836,7 +836,7 @@ fn resolves_self_referential_types() {
 }
 
 /// The reference walk recurses one frame per link, and a chain of defined types
-/// is as deep as the file makes it — each type node shallow enough that serde's
+/// is as deep as the file makes it, each type node shallow enough that serde's
 /// own nesting limit never sees it. A depth this walk cannot afford has to
 /// arrive as a demotion, not as the stack running out under the whole CLI.
 #[test]

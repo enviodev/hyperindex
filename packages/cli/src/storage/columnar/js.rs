@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use napi::bindgen_prelude::{ArrayBuffer, FromNapiValue, Object};
 use napi::{Env, JsValue};
 
-use super::{Arena, ColumnKind};
+use super::{Arena, ColumnKind, RowWidths};
 
 /// Wraps arena memory in an `ArrayBuffer` JavaScript can write through.
 ///
@@ -17,8 +17,8 @@ use super::{Arena, ColumnKind};
 /// and frees them when it is dropped, so a collected `ArrayBuffer` must not.
 fn lend<'env>(env: &'env Env, data: *mut u8, len: usize) -> napi::Result<ArrayBuffer<'env>> {
     let buffer = unsafe { ArrayBuffer::from_external(env, data, len, (), |_, _| ())? };
-    // A runtime that refuses external backing stores — Electron, or Node run
-    // with `--no-external-buffers` — hands back a copy instead, and napi says so
+    // A runtime that refuses external backing stores (Electron, or Node run
+    // with `--no-external-buffers`) hands back a copy instead, and napi says so
     // only by pointing the `ArrayBuffer` somewhere else. JavaScript would then
     // fill bytes Rust never reads, which no test downstream could tell from an
     // empty batch, so refuse the stage while it is still an error.
@@ -34,7 +34,10 @@ fn lend<'env>(env: &'env Env, data: *mut u8, len: usize) -> napi::Result<ArrayBu
 
 /// Every buffer of `arena`, column by column, in the order the column's kind
 /// lays them out. The arena is in its filling phase from here on.
-pub fn expose<'env>(env: &'env Env, arena: &mut Arena) -> napi::Result<Vec<ArrayBuffer<'env>>> {
+pub(crate) fn expose<'env>(
+    env: &'env Env,
+    arena: &mut Arena,
+) -> napi::Result<Vec<ArrayBuffer<'env>>> {
     let mut buffers = Vec::new();
     for column in arena.columns.iter_mut() {
         for (data, len) in column.buffers() {
@@ -46,15 +49,15 @@ pub fn expose<'env>(env: &'env Env, arena: &mut Arena) -> napi::Result<Vec<Array
 
 /// Replaces one variable-width column's payload with a larger one holding the
 /// same bytes. `stale` has to be the buffer that describes the allocation about
-/// to move, which the arena checks — detaching some other buffer would leave a
+/// to move, which the arena checks: detaching some other buffer would leave a
 /// live view over memory this is about to free.
 ///
 /// The growth runs before the detach, so a column too wide to grow leaves
-/// `stale` attached and still the column's payload — an abort can then detach
+/// `stale` attached and still the column's payload: an abort can then detach
 /// it, and the error the caller sees is the one that says why. Nothing runs
 /// between the two: JavaScript is blocked in this call, so the moment where the
 /// old buffer describes a freed allocation is not one it can write in.
-pub fn grow<'env>(
+pub(crate) fn grow<'env>(
     env: &'env Env,
     arena: &mut Arena,
     column: u32,
@@ -71,13 +74,13 @@ pub fn grow<'env>(
 /// Ends the lending phase, in whichever direction it ran: detaches every buffer
 /// JavaScript hands back, then checks that this covered all of the arena's. A
 /// buffer the caller forgot would be a live view over memory Rust is about to
-/// read and then free, so it fails instead — and the caller has to keep the
+/// read and then free, so it fails instead, and the caller has to keep the
 /// arena rather than free it.
 ///
 /// Does nothing for an arena that is already detached, which is the abort after
 /// a commit that detached everything and then failed to seal. Counting those
 /// buffers as missing would report the cleanup instead of the failure.
-pub fn detach_all(arena: &mut Arena, buffers: Vec<ArrayBuffer>) -> napi::Result<()> {
+pub(crate) fn detach_all(arena: &mut Arena, buffers: Vec<ArrayBuffer>) -> napi::Result<()> {
     if !arena.is_lent() {
         return Ok(());
     }
@@ -111,7 +114,7 @@ fn to_napi(err: anyhow::Error) -> napi::Error {
 /// Hands a filled arena's buffers to JavaScript to read from. The mirror of
 /// [`expose`]: the same memory, lent the other way round, and taken back by the
 /// same [`detach_all`].
-pub fn lend_for_reading<'env>(
+pub(crate) fn lend_for_reading<'env>(
     env: &'env Env,
     arena: &mut Arena,
 ) -> napi::Result<Vec<ArrayBuffer<'env>>> {
@@ -121,39 +124,61 @@ pub fn lend_for_reading<'env>(
     expose(env, arena).inspect_err(|_| arena.finish_lending())
 }
 
+/// What a staged batch holds, for sizing the next batch like it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum StagedLayout {
+    /// An entity's changes, by its index in the schema.
+    Changes(u32),
+    RawEvents,
+    EffectCache,
+}
+
 /// A batch lent to JavaScript to fill, and the names its columns are sealed
 /// under.
-pub struct Staged {
+pub(crate) struct Staged {
     pub names: Vec<String>,
     pub arena: Arena,
+    pub layout: StagedLayout,
 }
 
 /// The batches lent out, by handle, from `begin` until a store takes them to
 /// write.
 #[derive(Default)]
-pub struct Stages {
+pub(crate) struct Stages {
     batches: Mutex<HashMap<u32, Staged>>,
+    /// By layout, the row widths its last committed batch sealed with.
+    widths: Mutex<HashMap<StagedLayout, RowWidths>>,
 }
 
 impl Stages {
     /// Lays out a batch and lends JavaScript its buffers, as
     /// `{ handle, buffers }`. Nothing may await between here and `commit`.
-    pub fn begin<'env>(
+    pub(crate) fn begin<'env>(
         &self,
         env: &'env Env,
         handle: u32,
         rows: u32,
         kinds: &[ColumnKind],
         names: Vec<String>,
+        layout: StagedLayout,
     ) -> napi::Result<Object<'env>> {
-        let mut arena = Arena::new(rows as usize, kinds).map_err(to_napi)?;
+        let mut arena = Arena::sized_for(
+            rows as usize,
+            kinds,
+            self.widths.lock().unwrap().get(&layout),
+        )
+        .map_err(to_napi)?;
         let buffers = expose(env, &mut arena)?;
         // Storing the arena moves its `Vec` headers, not the allocations the
         // buffers above point into, so the lending survives the move.
-        self.batches
-            .lock()
-            .unwrap()
-            .insert(handle, Staged { names, arena });
+        self.batches.lock().unwrap().insert(
+            handle,
+            Staged {
+                names,
+                arena,
+                layout,
+            },
+        );
         let mut result = Object::new(env)?;
         result.set("handle", handle)?;
         result.set("buffers", buffers)?;
@@ -161,11 +186,11 @@ impl Stages {
     }
 
     #[cfg(test)]
-    pub fn insert(&self, handle: u32, staged: Staged) {
+    pub(crate) fn insert(&self, handle: u32, staged: Staged) {
         self.batches.lock().unwrap().insert(handle, staged);
     }
 
-    pub fn grow<'env>(
+    pub(crate) fn grow<'env>(
         &self,
         env: &'env Env,
         handle: u32,
@@ -180,18 +205,23 @@ impl Stages {
 
     /// Ends the filling phase: every buffer is detached, so a view JavaScript
     /// kept throws rather than writing into memory Rust is about to read.
-    pub fn commit(&self, handle: u32, buffers: Vec<ArrayBuffer>) -> napi::Result<()> {
+    pub(crate) fn commit(&self, handle: u32, buffers: Vec<ArrayBuffer>) -> napi::Result<()> {
         let mut batches = self.batches.lock().unwrap();
         detach_or_abandon(&mut batches, handle, buffers)?;
         let staged = batches.get_mut(&handle).ok_or_else(|| unknown(handle))?;
-        staged.arena.seal(&staged.names).map_err(to_napi)
+        staged.arena.seal(&staged.names).map_err(to_napi)?;
+        self.widths
+            .lock()
+            .unwrap()
+            .insert(staged.layout, staged.arena.row_widths());
+        Ok(())
     }
 
     /// Drops a batch that threw while it was being filled, detaching its
     /// buffers first. A batch that cannot hand them back is abandoned, which is
     /// safe, and the failure is returned for the caller to mention: the error
     /// that sent it here is the one worth throwing.
-    pub fn abort(&self, handle: u32, buffers: Vec<ArrayBuffer>) -> Option<napi::Error> {
+    pub(crate) fn abort(&self, handle: u32, buffers: Vec<ArrayBuffer>) -> Option<napi::Error> {
         let mut batches = self.batches.lock().unwrap();
         if !batches.contains_key(&handle) {
             return None;
@@ -203,7 +233,7 @@ impl Stages {
 
     /// Hands over a committed batch to be written. One that was never committed
     /// stays where it is, still lent out, for `abort` to take back.
-    pub fn take_sealed(&self, handle: u32) -> napi::Result<Staged> {
+    pub(crate) fn take_sealed(&self, handle: u32) -> napi::Result<Staged> {
         let mut batches = self.batches.lock().unwrap();
         if !batches
             .get(&handle)
@@ -220,7 +250,7 @@ impl Stages {
 
     /// How many batches are lent out or waiting to be written.
     #[cfg(test)]
-    pub fn count(&self) -> usize {
+    pub(crate) fn count(&self) -> usize {
         self.batches.lock().unwrap().len()
     }
 }
@@ -231,7 +261,7 @@ fn unknown(handle: u32) -> napi::Error {
 
 /// Detaches a staged batch's buffers. A batch that cannot hand them all back
 /// still has a JavaScript view into its arena, and that allocation has to
-/// outlive the view — so it leaves the registry without being freed. The handle
+/// outlive the view, so it leaves the registry without being freed. The handle
 /// stops working, which is what makes the leak one batch rather than a write
 /// into memory that has been handed to something else.
 fn detach_or_abandon(
@@ -264,6 +294,7 @@ mod tests {
             Staged {
                 names: vec![],
                 arena,
+                layout: StagedLayout::RawEvents,
             },
         );
         let refused = stages

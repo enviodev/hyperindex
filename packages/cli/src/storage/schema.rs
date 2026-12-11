@@ -10,6 +10,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 
 use super::types::Sequence;
+use crate::config_parsing::entity_parsing::{IndexLiteral, IndexOperator};
 use crate::config_parsing::human_config::ColumnNameFormat;
 use crate::config_parsing::system_config::ChainIdMode;
 use crate::storage::columnar::ColumnKind;
@@ -40,7 +41,7 @@ pub enum FieldType {
 
 /// How a value has to arrive in a staged batch: what JavaScript turns it into,
 /// and so the slot it travels in. One encoding per value whatever store keeps
-/// it — each store converts from it on its own side.
+/// it: each store converts from it on its own side.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[napi_derive::napi(string_enum)]
 pub enum Encoding {
@@ -114,6 +115,10 @@ pub struct Field {
     pub is_nullable: bool,
     pub is_primary_key: bool,
     pub is_index: bool,
+    /// The entity a reference points at, by its schema name.
+    pub linked_entity: Option<String>,
+    /// What schema.graphql documents it with.
+    pub description: Option<String>,
 }
 
 impl Field {
@@ -128,6 +133,8 @@ impl Field {
             is_nullable: false,
             is_primary_key: false,
             is_index: false,
+            linked_entity: None,
+            description: None,
         }
     }
 
@@ -141,36 +148,54 @@ impl Field {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Direction {
+pub(crate) enum Direction {
     Asc,
     Desc,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct IndexField {
+pub(crate) struct IndexField {
     /// The schema field, as `@index` names it.
     pub field: String,
     pub direction: Direction,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct CompositeIndex {
+pub(crate) struct CompositeIndex {
     pub fields: Vec<IndexField>,
     /// Schema fields the index carries without keying on them.
     pub include: Vec<String>,
+    /// The rows a partial index is restricted to: every condition holds.
+    /// Empty for an index over the whole table.
+    pub filter: Vec<IndexCondition>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Deserialize)]
-pub struct DerivedFrom {
+#[serde(rename_all = "camelCase")]
+pub(crate) struct IndexCondition {
+    /// The schema field compared.
+    #[serde(rename = "fieldName")]
+    pub field: String,
+    pub operator: IndexOperator,
+    /// One value, or the values of an `_in`.
+    pub values: Vec<IndexLiteral>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Deserialize)]
+pub(crate) struct DerivedFrom {
+    /// What schema.graphql names the derived field itself.
+    #[serde(rename = "fieldName")]
+    pub name: String,
     #[serde(rename = "derivedFromEntity")]
     pub entity: String,
     #[serde(rename = "derivedFromField")]
     pub field: String,
+    pub description: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ClickHouseOptions {
+pub(crate) struct ClickHouseOptions {
     pub partition_by: Option<String>,
     pub order_by: Option<Vec<String>>,
     pub ttl: Option<String>,
@@ -179,7 +204,7 @@ pub struct ClickHouseOptions {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Deserialize)]
-pub struct SkippingIndex {
+pub(crate) struct SkippingIndex {
     pub name: String,
     pub expr: String,
     #[serde(rename = "type")]
@@ -191,13 +216,13 @@ pub struct SkippingIndex {
 /// key, but no handler sees it: a batch's rows take it from the chain they
 /// were written for.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct ChainIdColumn {
+pub(crate) struct ChainIdColumn {
     pub pg_column: String,
     pub ch_column: String,
 }
 
 impl ChainIdColumn {
-    pub fn field(&self) -> Field {
+    pub(crate) fn field(&self) -> Field {
         Field {
             pg_column: self.pg_column.clone(),
             ch_column: self.ch_column.clone(),
@@ -207,13 +232,13 @@ impl ChainIdColumn {
     }
 }
 
-pub const CHAIN_ID_FIELD: &str = "chainId";
-pub const ID_FIELD: &str = "id";
+pub(crate) const CHAIN_ID_FIELD: &str = "chainId";
+pub(crate) const ID_FIELD: &str = "id";
 const HISTORY_TABLE_PREFIX: &str = "envio_history_";
 const MAX_PG_TABLE_NAME_LENGTH: usize = 63;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Entity {
+pub(crate) struct Entity {
     /// Its position in the config, which is how the runtime names it.
     pub index: usize,
     /// The schema's name for it, which its Postgres table and its ClickHouse
@@ -229,13 +254,18 @@ pub struct Entity {
     /// Fields resolved from the other side of a relationship, which nothing
     /// stores.
     pub derived_from: Vec<DerivedFrom>,
+    /// `@internal`: stored and usable in handlers, but left out of the GraphQL
+    /// API.
+    pub internal: bool,
+    /// What schema.graphql documents it with.
+    pub description: Option<String>,
 }
 
 /// Postgres truncates identifiers past its limit on its own, which would
 /// collapse two long names onto one. Cutting the readable half and keeping
 /// `unique_suffix` whole makes every generated name distinct by construction,
 /// so the suffix has to be something already unique to the table it names.
-pub fn fit_pg_table_name(full_name: &str, unique_suffix: &str) -> String {
+pub(crate) fn fit_pg_table_name(full_name: &str, unique_suffix: &str) -> String {
     if full_name.len() > MAX_PG_TABLE_NAME_LENGTH {
         let keep = MAX_PG_TABLE_NAME_LENGTH.saturating_sub(unique_suffix.len());
         let mut cut = keep.min(full_name.len());
@@ -249,7 +279,7 @@ pub fn fit_pg_table_name(full_name: &str, unique_suffix: &str) -> String {
 }
 
 impl Entity {
-    pub fn id(&self) -> Result<(usize, &Field)> {
+    pub(crate) fn id(&self) -> Result<(usize, &Field)> {
         self.fields
             .iter()
             .enumerate()
@@ -260,7 +290,7 @@ impl Entity {
     /// The Postgres column an index or a relationship names by its schema
     /// spelling: a declared field's, or the chain column envio appends to a
     /// per-chain entity.
-    pub fn pg_column(&self, schema_name: &str) -> Option<&str> {
+    pub(crate) fn pg_column(&self, schema_name: &str) -> Option<&str> {
         self.fields
             .iter()
             .find(|field| field.schema_name == schema_name)
@@ -279,7 +309,7 @@ impl Entity {
     /// name can never collide with the table another entity claims; past the
     /// identifier limit the entity index keeps what survives truncation
     /// unique.
-    pub fn partition_table_name(&self, chain_id: i64) -> String {
+    pub(crate) fn partition_table_name(&self, chain_id: i64) -> String {
         fit_pg_table_name(
             &format!("{}${chain_id}", self.name),
             &format!("${}${chain_id}", self.index),
@@ -288,7 +318,7 @@ impl Entity {
 }
 
 /// A Date's milliseconds as the ISO instant a timestamp column reads.
-pub fn iso_millis(ms: i64) -> String {
+pub(crate) fn iso_millis(ms: i64) -> String {
     let days = ms.div_euclid(86_400_000);
     let ms = ms.rem_euclid(86_400_000);
     // Days since 1970-01-01 to a civil date, via a 400-year era whose day
@@ -311,11 +341,11 @@ pub fn iso_millis(ms: i64) -> String {
     )
 }
 
-pub const RAW_EVENTS_TABLE: &str = "raw_events";
+pub(crate) const RAW_EVENTS_TABLE: &str = "raw_events";
 
 /// What a raw event row stores, in the order a staged batch lays it out. The
 /// `serial` key is the table's own.
-pub fn raw_event_fields() -> Vec<Field> {
+pub(crate) fn raw_event_fields() -> Vec<Field> {
     let field = Field::new;
     vec![
         field("chain_id", FieldType::ChainId),
@@ -333,7 +363,7 @@ pub fn raw_event_fields() -> Vec<Field> {
     ]
 }
 
-pub fn raw_events_key() -> Field {
+pub(crate) fn raw_events_key() -> Field {
     Field {
         is_nullable: true,
         is_primary_key: true,
@@ -342,7 +372,7 @@ pub fn raw_events_key() -> Field {
 }
 
 /// Every effect's cache keeps the same two columns, whatever its output.
-pub fn effect_cache_fields() -> Vec<Field> {
+pub(crate) fn effect_cache_fields() -> Vec<Field> {
     vec![
         Field {
             is_primary_key: true,
@@ -357,7 +387,7 @@ pub fn effect_cache_fields() -> Vec<Field> {
 
 /// `$` can't occur in a GraphQL entity name, so it marks where a truncated
 /// name stops and the index that keeps it unique begins.
-pub fn history_table_name(entity_name: &str, entity_index: usize) -> String {
+pub(crate) fn history_table_name(entity_name: &str, entity_index: usize) -> String {
     fit_pg_table_name(
         &format!("{HISTORY_TABLE_PREFIX}{entity_name}"),
         &format!("${entity_index}"),
@@ -365,7 +395,7 @@ pub fn history_table_name(entity_name: &str, entity_index: usize) -> String {
 }
 
 #[derive(Debug)]
-pub struct Schema {
+pub(crate) struct Schema {
     pub entities: Vec<Arc<Entity>>,
     pub enums: Vec<(String, Vec<String>)>,
     pub sequence: Sequence,
@@ -373,7 +403,7 @@ pub struct Schema {
 }
 
 impl Schema {
-    pub fn empty(chain_id_mode: ChainIdMode) -> Self {
+    pub(crate) fn empty(chain_id_mode: ChainIdMode) -> Self {
         Self {
             entities: Vec::new(),
             enums: Vec::new(),
@@ -382,7 +412,7 @@ impl Schema {
         }
     }
 
-    pub fn entity(&self, index: u32) -> Result<&Arc<Entity>> {
+    pub(crate) fn entity(&self, index: u32) -> Result<&Arc<Entity>> {
         self.entities
             .get(index as usize)
             .ok_or_else(|| anyhow!("The schema has no entity {index}"))
@@ -391,7 +421,7 @@ impl Schema {
     /// The entities, enums and storage settings of the config the CLI wrote,
     /// read the way the runtime reads them: whatever the CLI left out because
     /// it is the default is resolved here, to the same default.
-    pub fn from_config_json(json: &str) -> Result<Self> {
+    pub(crate) fn from_config_json(json: &str) -> Result<Self> {
         let config: ConfigJson =
             serde_json::from_str(json).context("Failed reading the config's entities")?;
         config.resolve()
@@ -443,12 +473,25 @@ struct EntityJson {
     composite_indexes: Vec<Vec<CompositeIndexJson>>,
     #[serde(default, rename = "coveringIndices")]
     covering_indexes: Vec<CoveringIndexJson>,
+    #[serde(default, rename = "partialIndices")]
+    partial_indexes: Vec<PartialIndexJson>,
+    #[serde(default)]
+    internal: bool,
+    description: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct CoveringIndexJson {
     fields: Vec<CompositeIndexJson>,
     include: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct PartialIndexJson {
+    fields: Vec<CompositeIndexJson>,
+    include: Vec<String>,
+    #[serde(rename = "where")]
+    conditions: Vec<IndexCondition>,
 }
 
 #[derive(Deserialize)]
@@ -483,6 +526,7 @@ struct PropertyJson {
     enum_name: Option<String>,
     precision: Option<u32>,
     scale: Option<u32>,
+    description: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -587,16 +631,22 @@ impl EntityJson {
         let composite_indexes = self
             .composite_indexes
             .into_iter()
-            .map(|fields| (fields, Vec::new()))
+            .map(|fields| (fields, Vec::new(), Vec::new()))
             .chain(
                 self.covering_indexes
                     .into_iter()
-                    .map(|index| (index.fields, index.include)),
+                    .map(|index| (index.fields, index.include, Vec::new())),
             )
-            .map(|(fields, include)| {
+            .chain(
+                self.partial_indexes
+                    .into_iter()
+                    .map(|index| (index.fields, index.include, index.conditions)),
+            )
+            .map(|(fields, include, filter)| {
                 Ok(CompositeIndex {
                     fields: index_fields(fields)?,
                     include,
+                    filter,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -610,6 +660,8 @@ impl EntityJson {
             clickhouse,
             composite_indexes,
             derived_from: self.derived_fields,
+            internal: self.internal,
+            description: self.description,
         })
     }
 }
@@ -659,15 +711,17 @@ impl PropertyJson {
             is_array: self.is_array,
             is_nullable: self.is_nullable,
             is_index: self.is_index,
+            linked_entity: self.linked_entity,
+            description: self.description,
         })
     }
 }
 
 #[cfg(test)]
-pub mod test_support {
+pub(crate) mod test_support {
     use super::*;
 
-    pub fn id() -> Field {
+    pub(crate) fn id() -> Field {
         Field {
             is_primary_key: true,
             ..Field::new(ID_FIELD, FieldType::String)
@@ -675,7 +729,7 @@ pub mod test_support {
     }
 
     /// An entity both stores keep, per-chain when `chain_id` names its column.
-    pub fn entity(name: &str, fields: Vec<Field>, chain_id: Option<&str>) -> Entity {
+    pub(crate) fn entity(name: &str, fields: Vec<Field>, chain_id: Option<&str>) -> Entity {
         Entity {
             index: 0,
             name: name.to_string(),
@@ -689,6 +743,8 @@ pub mod test_support {
             clickhouse: Some(ClickHouseOptions::default()),
             composite_indexes: Vec::new(),
             derived_from: Vec::new(),
+            internal: false,
+            description: None,
         }
     }
 }
@@ -702,7 +758,7 @@ mod tests {
 
     fn schema_of(yaml: &str, graphql: &str) -> Schema {
         let config =
-            SystemConfig::parse_yaml(yaml, Some(graphql), &HashMap::new(), &HashMap::new(), false)
+            SystemConfig::parse_yaml(yaml, Some(graphql), &HashMap::new(), &HashMap::new())
                 .unwrap();
         Schema::from_config_json(&config.to_public_config_json(false).unwrap()).unwrap()
     }

@@ -2,24 +2,6 @@
 // Should be an entry point after we get rid of the generated project.
 // Don't forget to keep index.d.ts in sync with this file.
 
-// Ecosystem-scoped argument records for `indexer.onBlock` / `indexer.onSlot`
-// handlers. Mirror the TypeScript shapes in `packages/envio/index.d.ts`
-// (`EvmOnBlockHandlerArgs`, `FuelOnBlockHandlerArgs`, `SvmOnSlotHandlerArgs`).
-type evmOnBlockArgs<'context> = {
-  block: {number: int},
-  context: 'context,
-}
-
-type fuelOnBlockArgs<'context> = {
-  block: {height: int},
-  context: 'context,
-}
-
-type svmOnSlotArgs<'context> = {
-  slot: int,
-  context: 'context,
-}
-
 type svmLamports = {
   pre: bigint,
   post: bigint,
@@ -102,22 +84,6 @@ type svmInstruction = {
 type svmOnInstructionArgs<'context> = {
   instruction: svmInstruction,
   context: 'context,
-}
-
-// Internal-only type for the `indexer.onBlock` (and SVM `onSlot`) `where`
-// callback argument. The canonical TypeScript shape lives in
-// `packages/envio/index.d.ts`; the ReScript declaration here is free to
-// diverge.
-type onBlockWhereArgs<'chain> = {chain: 'chain}
-
-// `where` returns a value interpreted at runtime by `Main.res::onBlockHandlerFn`:
-//   - `false` → skip this chain
-//   - `true` / omit → register on this chain with no extra filter
-//   - a filter object whose shape is ecosystem-specific (see the `Evm*` /
-//     `Fuel*` / `Svm*` `OnBlock`/`OnSlot` types in `packages/envio/index.d.ts`)
-type onBlockOptions<'chain> = {
-  name: string,
-  where?: onBlockWhereArgs<'chain> => unknown,
 }
 
 type whereOperator<'fieldType> = {
@@ -210,6 +176,21 @@ let createEffect = (
       `Invalid effect name "${options.name}". Effect names may contain letters, numbers, underscores, hyphens and dots (but must not start with a dot or contain a path separator), because the name is used as the cache table name and cache file path.`,
     )
   }
+  if options.name === "__proto__" {
+    JsError.throwWithMessage(`Invalid effect name "__proto__". It is a reserved JavaScript property name, so the effect's calls could not be listed under it. Choose another name.`)
+  }
+  let mode = EffectOptions.parseOrThrow(
+    ~name=options.name,
+    options->(Utils.magic: effectOptions<'input, 'output> => dict<unknown>),
+  )
+  switch mode {
+  | DeprecatedReadWithSpeculativeInput =>
+    switch EnvioGlobal.value.deprecatedEffectNames {
+    | Some(names) => names->Array.push(options.name)->ignore
+    | None => ()
+    }
+  | ReadWithSpeculativeInput(_) => ()
+  }
   let outputSchema =
     S.schema(_ => options.output)->(Utils.magic: S.t<S.t<'output>> => S.t<Internal.effectOutput>)
   let itemSchema = S.schema((s): Internal.effectCacheItem => {
@@ -218,10 +199,11 @@ let createEffect = (
   })
   {
     name: options.name,
+    mode,
     handler: handler->(
-      Utils.magic: (effectArgs<'input> => promise<'output>) => Internal.effectArgs => promise<
-        Internal.effectOutput,
-      >
+      Utils.magic: (
+        effectArgs<'input> => promise<'output>
+      ) => Internal.effectHandlerArgs => promise<Internal.effectOutput>
     ),
     // This is the way to make the createEffect API
     // work without the need for users to call S.schema themselves,
@@ -253,14 +235,6 @@ let createEffect = (
   }->(Utils.magic: Internal.effect => effect<'input, 'output>)
 }
 
-type fuelBlockInput = {
-  id?: string,
-  height?: int,
-  time?: int,
-}
-
-type fuelTransactionInput = {id?: string}
-
 type evmSimulateItem = {
   contract: string,
   event: string,
@@ -269,16 +243,6 @@ type evmSimulateItem = {
   logIndex?: int,
   block?: Internal.evmBlockInput,
   transaction?: Internal.evmTransactionInput,
-}
-
-type fuelSimulateItem = {
-  contract: string,
-  event: string,
-  params: JSON.t,
-  srcAddress?: Address.t,
-  logIndex?: int,
-  block?: fuelBlockInput,
-  transaction?: fuelTransactionInput,
 }
 
 type svmSimulateItem = {

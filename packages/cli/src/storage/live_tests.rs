@@ -58,6 +58,7 @@ impl Live {
                 schema,
                 postgres: Arc::new(postgres),
                 clickhouse: Some(Arc::new(clickhouse)),
+                hasura: None,
             },
             name,
         }
@@ -137,6 +138,7 @@ async fn a_clickhouse_built_alongside_another_postgres_schema_has_diverged() {
         schema: a.storage.schema.clone(),
         postgres: a.storage.postgres.clone(),
         clickhouse: b.storage.clickhouse.clone(),
+        hasura: None,
     };
 
     let holding = crossed.holding().await;
@@ -150,7 +152,7 @@ async fn a_clickhouse_built_alongside_another_postgres_schema_has_diverged() {
 }
 
 /// ClickHouse only ever holds what Postgres committed, so one whose Postgres
-/// schema is gone holds data nothing says how far it got — or is another
+/// schema is gone holds data nothing says how far it got, or is another
 /// deployment's, still backfilling towards its first event and holding no
 /// batch yet.
 #[tokio::test]
@@ -330,8 +332,8 @@ async fn clickhouse_commits_what_postgres_committed_whatever_its_caches_do() {
     );
 }
 
-/// What a user writes into a ClickHouse table's definition — a `ttl`, an
-/// `orderBy` — only the server checks. ClickHouse is built first, so a table it
+/// What a user writes into a ClickHouse table's definition (a `ttl`, an
+/// `orderBy`) only the server checks. ClickHouse is built first, so a table it
 /// refuses leaves Postgres as it was, and the next start sets both up again
 /// rather than refusing them as diverged.
 #[tokio::test]
@@ -406,11 +408,14 @@ async fn a_resume_reads_only_the_chains_it_indexes() {
     let chain_ids =
         |chains: &[ResumedChain]| chains.iter().map(|chain| chain.id).collect::<Vec<_>>();
     let read = |resumed: super::Resumed| {
-        let columns = resumed.addresses.arena.columns();
         (
             chain_ids(&resumed.chains),
-            (0..resumed.addresses.arena.rows())
-                .map(|row| (columns[0].f64_at(row), columns[1].bytes_at(row).to_vec()))
+            resumed
+                .addresses
+                .chain_ids
+                .iter()
+                .zip(&resumed.addresses.addresses)
+                .map(|(&chain_id, address)| (chain_id as f64, address.clone()))
                 .collect::<Vec<_>>(),
             resumed
                 .caches
@@ -474,6 +479,7 @@ async fn startup_reads_the_address_table_only_to_resume_a_chain() {
             .unwrap(),
         ),
         clickhouse: None,
+        hasura: None,
     };
     let chain = |id| ChainConfig {
         id,

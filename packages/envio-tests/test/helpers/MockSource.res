@@ -63,8 +63,8 @@ let callbacksOf = (event: mockSourceEvent) =>
   | None => None
   }
 
-// MockSource items choose their callback at response time, after ChainState has
-// already been created. Install one stable registration up front and dispatch
+// MockSource items choose their callback at response time, after the chain has
+// already been made. Install one stable registration up front and dispatch
 // through callback metadata carried only by the test payload.
 let makeMockSourceRegistration = (
   ~index,
@@ -97,7 +97,7 @@ let makeMockSourceRegistration = (
     eventConfig: ({
       // Keep the synthetic registration in the same address-dependent fetch
       // partition as the config's registrations. MockSource ignores the
-      // query selection, while ChainState still owns and resolves this slot.
+      // query selection, while the chain still owns and resolves this slot.
       contractName,
       name: "MockEvent",
       paramsRawEventSchema: EventConfigBuilder.buildParamsSchema([]),
@@ -139,7 +139,7 @@ type mockSourceRegistrations = {
 type mockSourceRegistrationRef = ref<option<mockSourceRegistrations>>
 // `isWildcard` decides whether the chain's mock registration depends on
 // addresses, and so whether its partition is an address partition or a wildcard
-// one — the two take different paths through a rollback.
+// one: the two take different paths through a rollback.
 type mockSourceState = {
   onEventRegistrationRef: mockSourceRegistrationRef,
   // The chain's own registrations, for items that name the event they are.
@@ -196,6 +196,7 @@ let installMockSourceRegistrations = (
           onEventRegistrations: [],
           onBlockRegistrations: [],
           onTransactionRegistrations: [],
+          onRollbackHandlers: [],
         }
         registrationsByChainId->Dict.set(key, registrations)
         registrations
@@ -269,7 +270,7 @@ type pendingItemsQuery = {
 @get external addresses: pendingItemsQuery => array<Address.t> = "addresses"
 @get external reorgableFrom: pendingItemsQuery => option<int> = "reorgableFrom"
 // The registrations the query fetches for.
-@get external selection: pendingItemsQuery => FetchState.selection = "selection"
+@get external selection: pendingItemsQuery => Source.selection = "selection"
 
 // A block the chain has, for the block handlers of the query's selection that
 // run on it. Its number, timestamp and hash are those of `itemMock`'s block.
@@ -287,6 +288,13 @@ type transactionMock = {
   fields: dict<unknown>,
 }
 
+// A block as reorg detection compares it: its number and the hash a source
+// reported for it.
+type blockData = {
+  blockHash: string,
+  blockNumber: int,
+}
+
 type itemsResponse = {
   items: array<itemMock>,
   blocks?: array<blockMock>,
@@ -295,7 +303,7 @@ type itemsResponse = {
   latestFetchedBlockNumber?: int,
   latestFetchedBlockHash?: string,
   knownHeight?: int,
-  prevRangeLastBlock?: ReorgDetection.blockData,
+  prevRangeLastBlock?: blockData,
   requestStats?: array<Source.requestStat>,
 }
 
@@ -347,14 +355,14 @@ type t = {
   // Use array of bool instead of array of unit,
   // for better logging during debugging
   getHeightOrThrowCalls: array<bool>,
-  // Answers every height call in flight, or — with none in flight — the next one
+  // Answers every height call in flight, or, with none in flight, the next one
   // to arrive. A chain has one head, so unlike an item query there is nothing to
   // choose between here.
   resolveGetHeightOrThrow: int => unit,
   // Answers a single height request instead of every one at once, for tests
   // where which of two in-flight calls answers is the point. The index counts
-  // every call the source has taken, in the order it took them — including calls
-  // a standing height answered on the spot — and answering one that has already
+  // every call the source has taken, in the order it took them (including calls
+  // a standing height answered on the spot), and answering one that has already
   // settled does nothing. An index for a call the source never took throws.
   resolveGetHeightOrThrowAt: (~index: int, int) => unit,
   rejectGetHeightOrThrow: 'exn. 'exn => unit,
@@ -418,6 +426,9 @@ type t = {
   // reported, and throws when there is none. `requestStats` are the requests
   // the failed lookup made, reported on the response as a real source does.
   failGetBlockHashes: (Source.failure, ~requestStats: array<Source.requestStat>=?) => unit,
+  // Rejects every block-hash lookup in flight with an error thrown, as a source
+  // with a bug does, and throws when there is none.
+  throwGetBlockHashes: string => unit,
   // Waits for the rollback's block-hash lookup of exactly `blockNumbers`, then
   // replies with `reply`. A lookup of other blocks, or more than one pending,
   // fails at once naming what was asked. A rollback only looks up hashes when
@@ -426,8 +437,8 @@ type t = {
   // What the source has been asked and not answered, for a failure report.
   describeState: unit => string,
   // Throws if a height answer given before its call arrived is still waiting
-  // for one, naming the call sites — or, on virtual time and in a test that
-  // accounts for height calls with `expectNewHeightCalls`, if the source
+  // for one, naming the call sites, or (on virtual time and in a test that
+  // accounts for height calls with `expectNewHeightCalls`) if the source
   // took one no expectation accounted for. Run at the end of a passing
   // scenario.
   validateAnswersClaimed: unit => unit,
@@ -440,6 +451,9 @@ type t = {
   heightSubscriptionCloseCalls: array<bool>,
   triggerHeightSubscription: int => unit,
   setHeightSubscriptionStatus: Source.heightSubscriptionStatus => unit,
+  // The next subscription throws this message instead of subscribing: a bug
+  // in the source.
+  throwOnNextHeightSubscription: string => unit,
 }
 
 // The pending item queries that aren't in `seen`, in arrival order, added to
@@ -617,13 +631,16 @@ let make = (
   let answerHeight = height =>
     caller => caller["resolve"]({Source.result: Ok(height), requestStats: []})
   let getBlockHashesCalls = []
-  let blockHashCallers: Map.t<int, Source.outcome<BufferPage.t> => unit> = Map.make()
-  let settleBlockHashLookups = (ids, response) =>
+  let blockHashCallers: Map.t<
+    int,
+    (Source.outcome<BufferPage.t> => unit, JsError.t => unit),
+  > = Map.make()
+  let settleBlockHashLookups = (ids, settle) =>
     ids->Array.forEach(id =>
       switch blockHashCallers->Map.get(id) {
-      | Some(resolve) =>
+      | Some(caller) =>
         blockHashCallers->Map.delete(id)->ignore
-        resolve(response)
+        settle(caller)
       | None => ()
       }
     )
@@ -633,6 +650,7 @@ let make = (
   let heightSubscriptionCallbacks: array<int => unit> = []
   let heightSubscriptionStatusCallbacks: array<Source.heightSubscriptionStatus => unit> = []
   let heightSubscriptionUnsubscribed = ref(false)
+  let heightSubscriptionThrows = ref(None)
   let state: mockSourceState = {
     onEventRegistrationRef: ref(None),
     chainRegistrationsRef: ref([]),
@@ -796,7 +814,7 @@ let make = (
   let isFetchedFor = (
     item: itemMock,
     registration: Internal.onEventRegistration,
-    ~selection: FetchState.selection,
+    ~selection: Source.selection,
     ~addressSet,
   ) => {
     let contractName = registration.eventConfig.contractName
@@ -820,7 +838,7 @@ let make = (
     ~fromBlock,
     ~toBlock,
     ~knownHeight,
-    ~selection: FetchState.selection,
+    ~selection: Source.selection,
     ~addressSet: AddressSet.t,
   ): Source.itemsPage => {
     let items = response.items
@@ -844,7 +862,7 @@ let make = (
       ),
     ]
     let prevEntry = switch response.prevRangeLastBlock {
-    | Some(prevRangeLastBlock: ReorgDetection.blockData) =>
+    | Some(prevRangeLastBlock: blockData) =>
       Some(
         (
           {
@@ -1203,11 +1221,17 @@ let make = (
     resolveGetBlockHashes: blockHashes =>
       ledger
       ->Ledger.settleAllBlockHashLookups("resolveGetBlockHashes")
-      ->settleBlockHashLookups(blockHashes->blockHashesResponse),
+      ->settleBlockHashLookups(((resolve, _)) => resolve(blockHashes->blockHashesResponse)),
     failGetBlockHashes: (failure, ~requestStats=[]) =>
       ledger
       ->Ledger.settleAllBlockHashLookups("failGetBlockHashes")
-      ->settleBlockHashLookups({Source.result: Error(failure), requestStats}),
+      ->settleBlockHashLookups(((resolve, _)) =>
+        resolve({Source.result: Error(failure), requestStats})
+      ),
+    throwGetBlockHashes: message =>
+      ledger
+      ->Ledger.settleAllBlockHashLookups("throwGetBlockHashes")
+      ->settleBlockHashLookups(((_, reject)) => reject(JsError.make(message))),
     expectBlockHashLookup: async ({blockNumbers, reply}, ~within=2000.) => {
       let deadline = Date.now() +. within
       let rec awaitLookup = async () => {
@@ -1226,7 +1250,7 @@ let make = (
         }
       }
       let id = await awaitLookup()
-      [id]->settleBlockHashLookups(reply->blockHashesResponse)
+      [id]->settleBlockHashLookups(((resolve, _)) => resolve(reply->blockHashesResponse))
     },
     validateAnswersClaimed: () => {
       switch ledger->Ledger.unclaimedAnswersMessage->Nullable.toOption {
@@ -1265,6 +1289,7 @@ let make = (
         heightSubscriptionCallbacks->Array.forEach(callback => callback(height))
       }
     },
+    throwOnNextHeightSubscription: message => heightSubscriptionThrows := Some(message),
     setHeightSubscriptionStatus: status => {
       if !heightSubscriptionUnsubscribed.contents {
         note(
@@ -1277,25 +1302,25 @@ let make = (
       }
     },
     source: {
-      let source: Source.t = {
-        name: "MockSource",
-        sourceFor,
-        poweredByHyperSync: false,
-        chainId,
-        pollingInterval,
-        getBlockHashes: methods->Array.includes(#getBlockHashes)
+      let getBlockHashes =
+        methods->Array.includes(#getBlockHashes)
           ? Some(
               blockNumbers => {
                 getBlockHashesCalls->Array.push(blockNumbers)->ignore
                 let id = ledger->Ledger.takeBlockHashLookup(blockNumbers)
-                let promise = Promise.make((resolve, _reject) =>
-                  blockHashCallers->Map.set(id, resolve)
+                let promise = Promise.make((resolve, reject) =>
+                  blockHashCallers->Map.set(id, (resolve, reject))
                 )
                 notifyArrival()
                 promise
               },
             )
-          : None,
+          : None
+      let source: Source.t = {
+        name: "MockSource",
+        sourceFor,
+        poweredByHyperSync: false,
+        pollingInterval,
         getHeight: implement(#getHeightOrThrow, () => {
           getHeightOrThrowCalls->Array.push(true)->ignore
           notifyArrival()
@@ -1320,120 +1345,130 @@ let make = (
             )
           }
         }),
-        getItems: implement(#getItemsOrThrow, (
-          ~fromBlock,
-          ~toBlock,
-          ~addressSet,
-          ~reorgableFrom,
-          ~knownHeight,
-          ~partitionId,
-          ~selection,
-          ~retry,
-        ) => {
-          let addresses = addressSet->AddressSet.addresses
-          let id =
-            ledger->Ledger.takeItemsQuery(
-              partitionId,
-              fromBlock,
-              toBlock->Null.fromOption,
-              retry,
-              addresses->Array.map(address => address->Address.toString->String.toLowerCase),
-              knownHeight,
+        implementation: {
+          getBlockHashes,
+          getItems: implement(#getItemsOrThrow, (
+            ~fromBlock,
+            ~toBlock,
+            ~addressSet,
+            ~reorgableFrom,
+            ~knownHeight,
+            ~isHeadFetching as _,
+            ~partitionId,
+            ~selection,
+            ~retry,
+          ) => {
+            let addresses = addressSet->AddressSet.addresses
+            let id =
+              ledger->Ledger.takeItemsQuery(
+                partitionId,
+                fromBlock,
+                toBlock->Null.fromOption,
+                retry,
+                addresses->Array.map(address => address->Address.toString->String.toLowerCase),
+                knownHeight,
+              )
+            note(
+              `items query ${fromBlock->Int.toString}..${toBlock->Option.mapOr("", toBlock =>
+                  toBlock->Int.toString
+                )} (partition ${partitionId})`,
             )
-          note(
-            `items query ${fromBlock->Int.toString}..${toBlock->Option.mapOr("", toBlock =>
-                toBlock->Int.toString
-              )} (partition ${partitionId})`,
-          )
-          let promise = Promise.make((resolve, reject) => {
-            let query: pendingItemsQuery = {
-              partitionId,
-              fromBlock,
-              toBlock: switch toBlock {
-              | Some(toBlock) => Bounded(toBlock)
-              | None => Unbounded
-              },
-              retryCount: retry,
-            }
-            let settle = () => {
-              ledger->Ledger.settleItemsQuery(id)
-              queriesById->Map.delete(id)->ignore
-              switch pendingItemsQueries->Array.indexOf(query) {
-              | -1 => ()
-              | index =>
-                pendingItemsQueries->Array.splice(~start=index, ~remove=1, ~insert=[])->ignore
+            let promise = Promise.make((resolve, reject) => {
+              let query: pendingItemsQuery = {
+                partitionId,
+                fromBlock,
+                toBlock: switch toBlock {
+                | Some(toBlock) => Bounded(toBlock)
+                | None => Unbounded
+                },
+                retryCount: retry,
               }
-            }
-            let queryControl = {
-              respond: response => {
-                // Built first, so a reply that can't be built leaves the query pending.
-                let built = makeItemsResponse(
-                  response,
-                  ~partitionId,
-                  ~fromBlock,
-                  ~toBlock,
-                  ~knownHeight,
-                  ~selection,
-                  ~addressSet,
-                )
-                settle()
-                resolve({
-                  Source.result: Ok(built),
-                  requestStats: response.requestStats->Option.getOr([]),
-                })
-              },
-              fail: (failure, ~requestStats) => {
-                settle()
-                resolve({Source.result: Error(failure), requestStats})
-              },
-              throw: exn => {
-                settle()
-                reject(exn)
-              },
-            }
-            query
-            ->Utils.Object.definePropertyWithValue("__id", {enumerable: false, value: id})
-            ->Utils.Object.definePropertyWithValue(
-              "addresses",
-              {enumerable: false, value: addresses},
-            )
-            ->Utils.Object.definePropertyWithValue(
-              "reorgableFrom",
-              {enumerable: false, value: reorgableFrom},
-            )
-            ->Utils.Object.definePropertyWithValue(
-              "selection",
-              {enumerable: false, value: selection},
-            )
-            ->Utils.Object.definePropertyWithValue(
-              "__control",
-              {enumerable: false, value: queryControl},
-            )
-            ->ignore
-            queriesById->Map.set(id, query)
-            pendingItemsQueries->Array.push(query)
-          })
-          notifyArrival()
-          promise
-        }),
-        onReorg: () => ledger->Ledger.recordReorg,
-        createHeightSubscription: ?switch methods->Array.includes(#createHeightSubscription) {
-        | true =>
-          Some(
-            (~clock as _, ~onHeight, ~onStatus) => {
-              heightSubscriptionCalls->Array.push(true)->ignore
-              heightSubscriptionCallbacks->Array.push(onHeight)->ignore
-              heightSubscriptionStatusCallbacks->Array.push(onStatus)->ignore
-              heightSubscriptionUnsubscribed := false
-              () => {
-                heightSubscriptionCloseCalls->Array.push(true)->ignore
-                heightSubscriptionUnsubscribed := true
-                heightSubscriptionCallbacks->Utils.Array.clearInPlace
-                heightSubscriptionStatusCallbacks->Utils.Array.clearInPlace
+              let settle = () => {
+                ledger->Ledger.settleItemsQuery(id)
+                queriesById->Map.delete(id)->ignore
+                switch pendingItemsQueries->Array.indexOf(query) {
+                | -1 => ()
+                | index =>
+                  pendingItemsQueries->Array.splice(~start=index, ~remove=1, ~insert=[])->ignore
+                }
               }
-            },
-          )
-        | false => None
+              let queryControl = {
+                respond: response => {
+                  // Built first, so a reply that can't be built leaves the query pending.
+                  let built = makeItemsResponse(
+                    response,
+                    ~partitionId,
+                    ~fromBlock,
+                    ~toBlock,
+                    ~knownHeight,
+                    ~selection,
+                    ~addressSet,
+                  )
+                  settle()
+                  resolve({
+                    Source.result: Ok(built),
+                    requestStats: response.requestStats->Option.getOr([]),
+                  })
+                },
+                fail: (failure, ~requestStats) => {
+                  settle()
+                  resolve({Source.result: Error(failure), requestStats})
+                },
+                throw: exn => {
+                  settle()
+                  reject(exn)
+                },
+              }
+              query
+              ->Utils.Object.definePropertyWithValue("__id", {enumerable: false, value: id})
+              ->Utils.Object.definePropertyWithValue(
+                "addresses",
+                {enumerable: false, value: addresses},
+              )
+              ->Utils.Object.definePropertyWithValue(
+                "reorgableFrom",
+                {enumerable: false, value: reorgableFrom},
+              )
+              ->Utils.Object.definePropertyWithValue(
+                "selection",
+                {enumerable: false, value: selection},
+              )
+              ->Utils.Object.definePropertyWithValue(
+                "__control",
+                {enumerable: false, value: queryControl},
+              )
+              ->ignore
+              queriesById->Map.set(id, query)
+              pendingItemsQueries->Array.push(query)
+            })
+            notifyArrival()
+            promise
+          }),
+          onReorg: () => ledger->Ledger.recordReorg,
+          createHeightSubscription: ?switch methods->Array.includes(#createHeightSubscription) {
+          | true =>
+            Some(
+              (~clock as _, ~onHeight, ~onStatus) => {
+                heightSubscriptionCalls->Array.push(true)->ignore
+                switch heightSubscriptionThrows.contents {
+                | Some(message) =>
+                  heightSubscriptionThrows := None
+                  JsError.throwWithMessage(message)
+                | None => ()
+                }
+                heightSubscriptionCallbacks->Array.push(onHeight)->ignore
+                heightSubscriptionStatusCallbacks->Array.push(onStatus)->ignore
+                heightSubscriptionUnsubscribed := false
+                () => {
+                  heightSubscriptionCloseCalls->Array.push(true)->ignore
+                  heightSubscriptionUnsubscribed := true
+                  heightSubscriptionCallbacks->Utils.Array.clearInPlace
+                  heightSubscriptionStatusCallbacks->Utils.Array.clearInPlace
+                }
+              },
+            )
+          | false => None
+          },
         },
       }
       setMockSourceState(source, state)

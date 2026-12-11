@@ -1,6 +1,6 @@
 open Vitest
 
-// Every chain has a safe block of its own — its head less its reorg depth —
+// Every chain has a safe block of its own (its head less its reorg depth)
 // below which a rollback can no longer reach. A schema whose chains can't have
 // written each other's rows prunes each chain's history down to that chain's own
 // safe checkpoint, instead of holding every chain at the lowest one any of them
@@ -92,7 +92,7 @@ let crossChainLaggingFirstScenario = Scenario.make(
 
 // A chain with no reorg depth can't be rolled back, so everything it committed
 // is safe. Under the shared sequence a cross-chain entity brings, its own last
-// id is not the bound — an idle chain's would hold every other chain's prune
+// id is not the bound: an idle chain's would hold every other chain's prune
 // back for as long as it stays idle.
 let crossChainZeroDepthScenario = Scenario.make(
   ~supervised=false,
@@ -171,11 +171,11 @@ let setCounter = (~block, ~count: bigint): MockSource.itemMock => {
   params: dict{"count": count->toUnknown},
 }
 
-let counterHistory = (indexer: IndexerRunner.t): promise<array<Change.t<counter>>> =>
+let counterHistory = (indexer: IndexerRunner.t): promise<array<HistoryRow.t<counter>>> =>
   indexer.queryHistory("Counter")
 
 // Checkpoints are pruned on the same bound as the history they anchor, so the
-// two are read together — as (id, chain) pairs, the only part a prune changes.
+// two are read together, as (id, chain) pairs, the only part a prune changes.
 let checkpointsByChain = async (indexer: IndexerRunner.t) =>
   (await indexer.queryCheckpoints())->Array.map(({id, chainId}) => (id, chainId->ChainId.toInt))
 
@@ -220,7 +220,7 @@ let driveChain100Ahead = async (~indexer: IndexerRunner.t, ~source100, ~lagging)
   await indexer.waitUntilIdle()
 }
 
-let counterSet = (~checkpointId, ~chain, ~count): Change.t<counter> => Set({
+let counterSet = (~checkpointId, ~chain, ~count): HistoryRow.t<counter> => Set({
   checkpointId,
   entityId: "total"->EntityId.unsafeOfString,
   entity: {id: "total", count, chainId: chain},
@@ -306,7 +306,7 @@ describe("Per-chain history pruning", () => {
     },
   )
 
-  // Every chain prunes, to a different checkpoint each — the case where several
+  // Every chain prunes, to a different checkpoint each: the case where several
   // bounds reach the database in one statement. The chains are given different
   // numbers of blocks on purpose, so their safe checkpoints land on different
   // ids: bounds crossed between chains would survive a symmetric setup.

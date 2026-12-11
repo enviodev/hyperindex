@@ -4,10 +4,16 @@
 
 // NAPI encodes Rust `Option<T>` as `null | T` (never `undefined`), so the
 // tighter `Null.t` captures the exact boundary shape.
-type sourceCtor
+type jsSourceCtor
+type chainSourceCtor
+type indexerCtor
+// JavaScript's one handle on Rust: the storage, the start and the running
+// loops. `Indexer` binds how it is made, `StorageClient` its storage calls and
+// `Runtime` the running loops.
+type indexer
+type clockCtor
 type chainBufferCtor
 type pageCtor
-type storageCtor
 type addressStoreCtor
 type tuiCtor
 type loggerCtor
@@ -27,7 +33,6 @@ type fromUserApiOptions = {
 type fromUserApiResult = {
   config: string,
   indexerTypes: Null.t<string>,
-  indexerCode: Null.t<string>,
 }
 
 type addon = {
@@ -41,16 +46,20 @@ type addon = {
   tsCheckHandlerFormat: string => unit,
   tsResolveCandidates: (string, Null.t<string>) => array<string>,
   tsNotFoundCandidates: (string, Null.t<string>, string) => array<string>,
-  @as("Source")
-  source: sourceCtor,
+  @as("JsSource")
+  jsSource: jsSourceCtor,
+  @as("ChainSource")
+  chainSource: chainSourceCtor,
+  @as("Indexer")
+  indexer: indexerCtor,
+  @as("Clock")
+  clock: clockCtor,
   @as("ChainBuffer")
   chainBuffer: chainBufferCtor,
   @as("Page")
   page: pageCtor,
   @as("AddressStore")
   addressStore: addressStoreCtor,
-  @as("Storage")
-  storage: storageCtor,
   @as("Tui")
   tui: tuiCtor,
   @as("Logger")
@@ -70,14 +79,6 @@ type addon = {
     ~shouldChecksum: bool,
     ~bytes: NodeJs.Buffer.t,
     ~lengths: array<int>,
-  ) => array<Address.t>,
-  renderContractAddresses: (
-    ~ecosystem: string,
-    ~shouldChecksum: bool,
-    ~bytes: NodeJs.Buffer.t,
-    ~lengths: array<int>,
-    ~contractIds: array<int>,
-    ~contractId: int,
   ) => array<Address.t>,
   canonicalContractNames: array<string> => array<string>,
   // Ordered transaction-field names exposed for the field-code contract test

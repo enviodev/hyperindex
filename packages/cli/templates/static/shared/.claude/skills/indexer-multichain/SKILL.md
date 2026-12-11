@@ -45,7 +45,7 @@ type GlobalCounter @crossChain {   # one row shared by every chain
 }
 ```
 
-`@crossChain` is only valid when `disable_default_cross_chain: true` — without
+`@crossChain` is only valid when `disable_default_cross_chain: true`. Without
 the flag entities are already cross-chain and codegen rejects the directive.
 
 Per-chain entities reserve the `chainId` column name (`chain_id` under
@@ -53,8 +53,8 @@ Per-chain entities reserve the `chainId` column name (`chain_id` under
 
 Outside a handler there is no chain in context, so the test indexer's
 chain-agnostic operations take one: `indexer.Counter.set({ id, count, chainId })`,
-and `indexer.Counter.get(id)` throws if the id exists on more than one chain —
-narrow it with `indexer.Counter.getWhere({ chainId: { _eq: 1 } })`.
+and `indexer.Counter.get(id)` throws if the id exists on more than one chain.
+Narrow it with `indexer.Counter.getWhere({ chainId: { _eq: 1 } })`.
 
 ## Entity ID Namespacing
 
@@ -66,7 +66,7 @@ const id = `${event.chainId}-${event.params.tokenId}`;
 context.Token.set({ id, ...tokenData });
 ```
 
-Never hardcode `chainId = 1` — always use `event.chainId`.
+Never hardcode `chainId = 1`. Always use `event.chainId`.
 
 Chain-specific singleton IDs (e.g., Bundle): `${event.chainId}-1`
 

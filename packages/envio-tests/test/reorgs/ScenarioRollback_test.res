@@ -1,8 +1,8 @@
 open Vitest
 
 // Rollback, entity history and resume, asserted the same way on every backend.
-// The in-memory storage used to have none of the three — it threw on the
-// rollback queries and kept no history — so these cases could only ever run
+// The in-memory storage used to have none of the three (it threw on the
+// rollback queries and kept no history), so these cases could only ever run
 // against Postgres.
 
 let scenario = Scenario.make(
@@ -84,7 +84,7 @@ describe("Scenario rollback and history", () => {
       ).toEqual([{id: "total", count: 1n}])
 
       // Block 300 comes back with a different hash, so everything after the
-      // last valid block is rolled back — including the block-200 write.
+      // last valid block is rolled back, including the block-200 write.
       source.resolveGetHeightOrThrow(301)
       await source.expectItemsQueries([
         {
@@ -99,7 +99,7 @@ describe("Scenario rollback and history", () => {
 
       // The depth search asks which blocks still hold. Only those up to 100 do,
       // so the rollback target is the checkpoint at block 100 and the block-200
-      // write has no history at or before it — it's removed rather than restored.
+      // write has no history at or before it: it's removed rather than restored.
       await Scenario.driveRollback(~indexer, ~source, ~validUpTo=100)
       await indexer.waitUntilIdle()
 
@@ -115,7 +115,7 @@ describe("Scenario rollback and history", () => {
       let source = source(1)
       await enterThresholdAndIndex(~indexer, ~source)
 
-      let history: array<Change.t<counter>> = await indexer.queryHistory("Counter")
+      let history: array<HistoryRow.t<counter>> = await indexer.queryHistory("Counter")
       t.expect(
         history->Array.map(
           change =>

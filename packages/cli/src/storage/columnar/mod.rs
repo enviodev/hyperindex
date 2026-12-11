@@ -12,7 +12,7 @@
 //! Every byte an arena lends out is Rust memory. The `ArrayBuffer`s from
 //! [`js::expose`] are *external* and their finalize callback does nothing, so
 //! garbage-collecting one frees nothing. The `Vec`s inside [`Column`] are the
-//! single owner and dropping the [`Arena`] is the single free — there is no
+//! single owner and dropping the [`Arena`] is the single free: there is no
 //! path on which both sides release the same allocation.
 //!
 //! The hazard that remains is the mirror image: a JavaScript view that outlives
@@ -29,20 +29,20 @@
 //!   reallocate anything except through [`js::grow`], which detaches the buffer
 //!   it supersedes before the `Vec` moves.
 //! * *Detached*, once [`js::detach_all`] has taken every buffer back. Nothing
-//!   outside the arena points into it, so it is safe both to read and to free —
+//!   outside the arena points into it, so it is safe both to read and to free,
 //!   and the step is what [`Arena::seal`] needs to have happened.
 //! * *Sealed*, from [`Arena::seal`] on. The values have been checked against the
 //!   row count, so the encoder may slice them.
 //!
-//! An arena that cannot reach *Detached* — a buffer was never handed back, so a
-//! view into it may still be live — must never be freed. Its owner drops it from
+//! An arena that cannot reach *Detached* (a buffer was never handed back, so a
+//! view into it may still be live) must never be freed. Its owner drops it from
 //! the registry and leaks the allocation instead; one leaked batch is the cheap
 //! side of that trade.
 //!
 //! Filling must not span an `await`: a stage that yielded to the event loop
 //! would let another stage's commit interleave with this one's writes.
 
-pub mod js;
+pub(crate) mod js;
 
 use anyhow::{bail, Context, Result};
 
@@ -87,7 +87,7 @@ impl ColumnKind {
 /// What a column holds. A list has to say what its elements are and how many of
 /// them there are in total, since the element column is sized once.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ColumnSpec {
+pub(crate) enum ColumnSpec {
     Scalar(ColumnKind),
     List {
         element: ColumnKind,
@@ -97,11 +97,15 @@ pub enum ColumnSpec {
 
 /// A zeroed vector of `len`, always holding at least one slot's worth of
 /// allocation. An empty `Vec` has no pointer to lend, and a result matching
-/// nothing — or an array with no elements — would otherwise have nothing to
+/// nothing (or an array with no elements) would otherwise have nothing to
 /// hand JavaScript.
+///
+/// Allocated zeroed rather than filled: a large allocation then comes as pages
+/// the system has already zeroed, and the part nothing writes to costs neither
+/// the time to fill it nor resident memory.
 fn sized<T: Clone + Default>(len: usize) -> Vec<T> {
-    let mut values = Vec::with_capacity(len.max(1));
-    values.resize(len, T::default());
+    let mut values = vec![T::default(); len.max(1)];
+    values.truncate(len);
     values
 }
 
@@ -109,8 +113,29 @@ fn sized<T: Clone + Default>(len: usize) -> Vec<T> {
 /// address renders to 42 bytes and an id to a little more, so most batches are
 /// filled without a single reallocation.
 const VARIABLE_GUESS_PER_ROW: usize = 64;
+
 /// Small batches would otherwise start with a capacity that every row grows.
 const MIN_VARIABLE_CAPACITY: usize = 1024;
+
+/// The most a column reserves from an earlier batch's widths. Past it the
+/// column grows as it fills, a doubling or two for the largest batches.
+const MAX_RESERVED_BYTES: usize = 256 * 1024 * 1024;
+
+/// How many bytes a row of each column took, as a sealed batch held them: zero
+/// for a fixed-width column. The next batch of the same layout reserves this
+/// much and a quarter more, rather than growing from a guess while JavaScript
+/// waits on every copy.
+pub(crate) struct RowWidths(Vec<usize>);
+
+/// Where a row of a variable or list column ends, as the `Uint32Array`
+/// JavaScript reads the offsets through.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "one column of one batch's arena stays far below 4 GiB"
+)]
+fn arena_offset(position: usize) -> u32 {
+    position as u32
+}
 
 enum Storage {
     /// One 8-byte slot per row. `f64`, `u64` and `i64` all live here as raw
@@ -120,9 +145,9 @@ enum Storage {
     /// they start. `data` is a capacity, not a length: past `ends[rows - 1]` it
     /// holds whatever the last growth zeroed.
     Variable { data: Vec<u8>, ends: Vec<u32> },
-    /// The elements laid out as a column in their own right — so an array of
+    /// The elements laid out as a column in their own right (so an array of
     /// text and an array of bytes are the same shape twice over, rather than
-    /// two — and `row_ends[row]` saying which of them belong to that row.
+    /// two), and `row_ends[row]` saying which of them belong to that row.
     ///
     /// Sized from a count taken up front, which is what the reading direction
     /// has. Filling one from JavaScript would need the element column to grow
@@ -133,7 +158,7 @@ enum Storage {
     },
 }
 
-pub struct Column {
+pub(crate) struct Column {
     kind: ColumnKind,
     storage: Storage,
     /// One byte per row, non-zero where the row carries no value. A column that
@@ -141,16 +166,24 @@ pub struct Column {
     /// and what that encodes to is the writer's business, not the arena's.
     nulls: Vec<u8>,
     /// Whether any of `nulls` is set, as sealing found it. Most batches mark
-    /// none, and the encoder asks once per cell — without this it would read a
+    /// none, and the encoder asks once per cell: without this it would read a
     /// second array, on its own cache lines, for every value it encodes.
     any_null: bool,
 }
 
 impl Column {
     fn new(kind: ColumnKind, rows: usize) -> Self {
+        Self::reserving(kind, rows, VARIABLE_GUESS_PER_ROW)
+    }
+
+    /// `per_row` is what a variable-width column reserves for each row.
+    fn reserving(kind: ColumnKind, rows: usize, per_row: usize) -> Self {
         let storage = if kind.is_variable() {
             Storage::Variable {
-                data: sized((rows * VARIABLE_GUESS_PER_ROW).max(MIN_VARIABLE_CAPACITY)),
+                data: sized(
+                    rows.saturating_mul(per_row)
+                        .clamp(MIN_VARIABLE_CAPACITY, MAX_RESERVED_BYTES),
+                ),
                 ends: sized(rows),
             }
         } else {
@@ -181,7 +214,7 @@ impl Column {
 
     /// The elements of a list column, and where each row's run of them stops.
     #[cfg(test)]
-    pub fn list(&self) -> Result<(&Column, &[u32])> {
+    pub(crate) fn list(&self) -> Result<(&Column, &[u32])> {
         match &self.storage {
             Storage::List { elements, row_ends } => Ok((elements, row_ends)),
             _ => bail!("this column is not a list"),
@@ -192,13 +225,13 @@ impl Column {
     // neither LTO nor a single codegen unit, so what would otherwise be a field
     // read becomes a cross-module call in the innermost loop there is.
     #[inline]
-    pub fn kind(&self) -> ColumnKind {
+    pub(crate) fn kind(&self) -> ColumnKind {
         self.kind
     }
 
     /// How many rows the column holds, which sealing has already checked
     /// against the arena's row count.
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         match &self.storage {
             Storage::Fixed(words) => words.len(),
             Storage::Variable { ends, .. } => ends.len(),
@@ -209,7 +242,7 @@ impl Column {
     /// Only meaningful once the arena is sealed: `any_null` is what sealing
     /// found, and before that it is still false.
     #[inline]
-    pub fn is_null(&self, row: usize) -> bool {
+    pub(crate) fn is_null(&self, row: usize) -> bool {
         self.any_null && self.nulls[row] != 0
     }
 
@@ -222,22 +255,22 @@ impl Column {
     }
 
     #[inline]
-    pub fn f64_at(&self, row: usize) -> f64 {
+    pub(crate) fn f64_at(&self, row: usize) -> f64 {
         f64::from_bits(self.words()[row])
     }
 
     #[inline]
-    pub fn u64_at(&self, row: usize) -> u64 {
+    pub(crate) fn u64_at(&self, row: usize) -> u64 {
         self.words()[row]
     }
 
     #[inline]
-    pub fn i64_at(&self, row: usize) -> i64 {
-        self.words()[row] as i64
+    pub(crate) fn i64_at(&self, row: usize) -> i64 {
+        self.words()[row].cast_signed()
     }
 
     #[inline]
-    pub fn bytes_at(&self, row: usize) -> &[u8] {
+    pub(crate) fn bytes_at(&self, row: usize) -> &[u8] {
         match &self.storage {
             Storage::Variable { data, ends } => {
                 let end = ends[row] as usize;
@@ -249,13 +282,13 @@ impl Column {
     }
 
     #[inline]
-    pub fn str_at(&self, row: usize) -> Result<&str> {
+    pub(crate) fn str_at(&self, row: usize) -> Result<&str> {
         std::str::from_utf8(self.bytes_at(row)).context("staged text is not UTF-8")
     }
 
     /// Checks what the arena lent out against what it promised, so a writer bug
     /// surfaces as an error on the batch rather than a panic deep in an
-    /// encoder — the slicing in [`Column::bytes_at`] trusts these invariants.
+    /// encoder: the slicing in [`Column::bytes_at`] trusts these invariants.
     fn seal(&mut self, name: &str, rows: usize) -> Result<()> {
         if self.nulls.len() != rows {
             bail!(
@@ -360,35 +393,66 @@ enum Phase {
 }
 
 /// One batch's columns, allocated together and filled by JavaScript.
-pub struct Arena {
+pub(crate) struct Arena {
     rows: usize,
     columns: Vec<Column>,
     phase: Phase,
 }
 
 impl Arena {
-    pub fn new(rows: usize, kinds: &[ColumnKind]) -> Result<Self> {
+    #[cfg(test)]
+    pub(crate) fn new(rows: usize, kinds: &[ColumnKind]) -> Result<Self> {
+        Self::sized_for(rows, kinds, None)
+    }
+
+    /// A batch whose variable-width columns reserve what `widths`, taken from
+    /// an earlier batch of the same layout, says their rows need. With none,
+    /// they start from a guess.
+    pub(crate) fn sized_for(
+        rows: usize,
+        kinds: &[ColumnKind],
+        widths: Option<&RowWidths>,
+    ) -> Result<Self> {
         if rows == 0 {
             bail!("a staged batch needs at least one row");
         }
-        Ok(Self::with_rows(rows, kinds))
-    }
-
-    fn with_rows(rows: usize, kinds: &[ColumnKind]) -> Self {
-        Self {
+        let per_row = |column: usize| match widths.and_then(|widths| widths.0.get(column)) {
+            Some(&width) if width > 0 => width + width / 4,
+            _ => VARIABLE_GUESS_PER_ROW,
+        };
+        Ok(Self {
             rows,
-            columns: kinds.iter().map(|&kind| Column::new(kind, rows)).collect(),
+            columns: kinds
+                .iter()
+                .enumerate()
+                .map(|(column, &kind)| Column::reserving(kind, rows, per_row(column)))
+                .collect(),
             phase: Phase::Filling,
-        }
+        })
     }
 
-    /// An arena Rust fills and JavaScript reads — a result set on its way out,
+    /// What a row of each column took, once the batch is sealed.
+    pub(crate) fn row_widths(&self) -> RowWidths {
+        RowWidths(
+            self.columns
+                .iter()
+                .map(|column| match &column.storage {
+                    Storage::Variable { ends, .. } => ends
+                        .last()
+                        .map_or(0, |&end| (end as usize).div_ceil(self.rows)),
+                    Storage::Fixed(_) | Storage::List { .. } => 0,
+                })
+                .collect(),
+        )
+    }
+
+    /// An arena Rust fills and JavaScript reads: a result set on its way out,
     /// rather than a batch on its way in. Nothing is lent yet, so it starts
     /// where a filled one that has handed its buffers back would be.
     /// Unlike a staged batch, this one may hold no rows: a query matching
     /// nothing is an ordinary answer, and the columns still have to be
     /// described so the other side builds the same views over them.
-    pub fn new_filled(rows: usize, specs: &[ColumnSpec]) -> Self {
+    pub(crate) fn new_filled(rows: usize, specs: &[ColumnSpec]) -> Self {
         Self {
             rows,
             columns: specs
@@ -404,21 +468,21 @@ impl Arena {
         }
     }
 
-    pub fn rows(&self) -> usize {
+    pub(crate) fn rows(&self) -> usize {
         self.rows
     }
 
-    pub fn columns(&self) -> &[Column] {
+    pub(crate) fn columns(&self) -> &[Column] {
         &self.columns
     }
 
-    pub fn is_sealed(&self) -> bool {
+    pub(crate) fn is_sealed(&self) -> bool {
         self.phase == Phase::Sealed
     }
 
     /// Whether JavaScript currently holds the arena's buffers, in either
     /// direction. Both end by detaching every one of them.
-    pub fn is_lent(&self) -> bool {
+    pub(crate) fn is_lent(&self) -> bool {
         self.phase == Phase::Filling || self.phase == Phase::Reading
     }
 
@@ -494,7 +558,7 @@ impl Arena {
     /// Checks the values against the row count, which is what lets the encoder
     /// slice them. Only reachable once every buffer is detached, so nothing can
     /// change them between the check and the read.
-    pub fn seal(&mut self, names: &[String]) -> Result<()> {
+    pub(crate) fn seal(&mut self, names: &[String]) -> Result<()> {
         if self.phase != Phase::Detached {
             bail!("a staged batch can only be sealed once, and not while it is still lent out");
         }
@@ -533,7 +597,7 @@ impl Column {
             data.resize(end.next_power_of_two(), 0);
         }
         data[start..end].copy_from_slice(value);
-        ends[row] = end as u32;
+        ends[row] = arena_offset(end);
     }
 
     fn write_null(&mut self, row: usize) {
@@ -555,65 +619,65 @@ impl Column {
 }
 
 impl Arena {
-    pub fn set_f64(&mut self, column: usize, row: usize, value: f64) {
+    pub(crate) fn set_f64(&mut self, column: usize, row: usize, value: f64) {
         self.columns[column].write_word(row, value.to_bits());
     }
 
-    pub fn set_bytes(&mut self, column: usize, row: usize, value: &[u8]) {
+    pub(crate) fn set_bytes(&mut self, column: usize, row: usize, value: &[u8]) {
         self.columns[column].write_bytes(row, value);
     }
 
-    pub fn mark_null(&mut self, column: usize, row: usize) {
+    pub(crate) fn mark_null(&mut self, column: usize, row: usize) {
         self.columns[column].write_null(row);
     }
 
     /// The element column of a list, written by the same calls as a top-level
-    /// one — `element` counts across the whole column, not within a row.
-    pub fn set_element_f64(&mut self, column: usize, element: usize, value: f64) {
+    /// one: `element` counts across the whole column, not within a row.
+    pub(crate) fn set_element_f64(&mut self, column: usize, element: usize, value: f64) {
         self.columns[column]
             .elements_mut()
             .write_word(element, value.to_bits());
     }
 
-    pub fn set_element_bytes(&mut self, column: usize, element: usize, value: &[u8]) {
+    pub(crate) fn set_element_bytes(&mut self, column: usize, element: usize, value: &[u8]) {
         self.columns[column]
             .elements_mut()
             .write_bytes(element, value);
     }
 
-    pub fn mark_element_null(&mut self, column: usize, element: usize) {
+    pub(crate) fn mark_element_null(&mut self, column: usize, element: usize) {
         self.columns[column].elements_mut().write_null(element);
     }
 
     /// Closes a list row at `elements` written so far, which is where the next
     /// row's own elements begin.
-    pub fn end_list_row(&mut self, column: usize, row: usize, elements: usize) {
+    pub(crate) fn end_list_row(&mut self, column: usize, row: usize, elements: usize) {
         match &mut self.columns[column].storage {
-            Storage::List { row_ends, .. } => row_ends[row] = elements as u32,
+            Storage::List { row_ends, .. } => row_ends[row] = arena_offset(elements),
             _ => panic!("column {column} is not a list"),
         }
     }
 
     #[cfg(test)]
-    pub fn set_u64(&mut self, column: usize, row: usize, value: u64) {
+    pub(crate) fn set_u64(&mut self, column: usize, row: usize, value: u64) {
         self.columns[column].write_word(row, value);
     }
 
     #[cfg(test)]
-    pub fn set_i64(&mut self, column: usize, row: usize, value: i64) {
-        self.columns[column].write_word(row, value as u64);
+    pub(crate) fn set_i64(&mut self, column: usize, row: usize, value: i64) {
+        self.columns[column].write_word(row, value.cast_unsigned());
     }
 
-    /// Nothing was lent out — the values came from Rust, not from an isolate —
+    /// Nothing was lent out (the values came from Rust, not from an isolate),
     /// so there is no buffer to detach before sealing.
     #[cfg(test)]
-    pub fn seal_unlent(&mut self, names: &[String]) -> Result<()> {
+    pub(crate) fn seal_unlent(&mut self, names: &[String]) -> Result<()> {
         self.finish_lending();
         self.seal(names)
     }
 
     #[cfg(test)]
-    pub fn seal_for_test(&mut self) -> Result<()> {
+    pub(crate) fn seal_for_test(&mut self) -> Result<()> {
         let names: Vec<String> = (0..self.columns.len()).map(|i| i.to_string()).collect();
         self.seal_unlent(&names)
     }
@@ -710,7 +774,7 @@ mod tests {
         let Storage::Variable { data, ends } = &mut arena.columns[0].storage else {
             unreachable!()
         };
-        ends[0] = data.len() as u32 + 1;
+        ends[0] = u32::try_from(data.len()).unwrap() + 1;
         assert_eq!(
             arena.seal_for_test().unwrap_err().to_string(),
             format!(
@@ -792,6 +856,64 @@ mod tests {
             (before_sealing, first, second, arena.is_lent()),
             (false, true, false, true)
         );
+    }
+
+    /// What each column reserved, as JavaScript is lent it.
+    fn payload_capacities(arena: &Arena) -> Vec<usize> {
+        arena
+            .columns
+            .iter()
+            .map(|column| match &column.storage {
+                Storage::Variable { data, .. } => data.len(),
+                Storage::Fixed(_) | Storage::List { .. } => 0,
+            })
+            .collect()
+    }
+
+    /// A batch sized from the widths an earlier batch of its layout sealed
+    /// with takes rows of that size, in any number, without growing: growing
+    /// copies the whole payload while JavaScript waits.
+    #[test]
+    fn a_batch_sized_from_an_earlier_one_fills_without_growing() {
+        let kinds = [ColumnKind::Text, ColumnKind::F64, ColumnKind::Bytes];
+        let fill = |arena: &mut Arena| {
+            for row in 0..arena.rows() {
+                arena.set_bytes(0, row, "x".repeat(2_000).as_bytes());
+                arena.set_f64(1, row, 1.0);
+                arena.set_bytes(2, row, &[0xab; 20]);
+            }
+        };
+        let mut earlier = Arena::new(100, &kinds).unwrap();
+        fill(&mut earlier);
+        earlier.seal_for_test().unwrap();
+
+        let mut later = Arena::sized_for(1_000, &kinds, Some(&earlier.row_widths())).unwrap();
+        let reserved = payload_capacities(&later);
+        fill(&mut later);
+        later.seal_for_test().unwrap();
+
+        assert_eq!(
+            (
+                reserved[0] >= 2_000_000 && reserved[2] >= 20_000,
+                payload_capacities(&later)
+            ),
+            (true, reserved)
+        );
+    }
+
+    /// One batch of a few huge rows says nothing about how many the next
+    /// one brings: reserving its width for every row of a large batch would
+    /// ask the system for more memory than it may give, and Rust aborts the
+    /// process when an allocation fails.
+    #[test]
+    fn a_wide_batch_does_not_size_a_long_one_past_the_reservation_cap() {
+        let mut wide = Arena::new(1, &[ColumnKind::Text]).unwrap();
+        wide.set_bytes(0, 0, &vec![b'x'; 1 << 20]);
+        wide.seal_for_test().unwrap();
+
+        let long = Arena::sized_for(1_000, &[ColumnKind::Text], Some(&wide.row_widths())).unwrap();
+
+        assert_eq!(payload_capacities(&long), vec![MAX_RESERVED_BYTES]);
     }
 
     #[test]

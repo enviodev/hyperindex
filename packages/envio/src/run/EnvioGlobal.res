@@ -1,7 +1,7 @@
 // The single process-wide mutable state record, stashed on `globalThis` so a
-// duplicate envio module instance — e.g. when the CLI's `bin.mjs` resolves
+// duplicate envio module instance (e.g. when the CLI's `bin.mjs` resolves
 // envio from one path but the user's handlers resolve it from
-// `node_modules/envio` — shares one state. Without this, each copy keeps its
+// `node_modules/envio`) shares one state. Without this, each copy keeps its
 // own module-level state: registration would read an empty registry and the
 // `indexer.chains` getters would silently fall back to static config values.
 //
@@ -18,8 +18,12 @@ type t = {
   mutable activeRegistration: option<unknown>,
   preRegistered: array<unknown>,
   rollbackCommitCallbacks: array<unknown>,
-  mutable indexerState: option<unknown>,
-  mutable initialState: option<unknown>,
+  mutable hostState: option<unknown>,
+  mutable indexer: option<unknown>,
+  // The active registration's list of effects defined without `mode`, which
+  // `createEffect` appends to while handler files load. `Envio` sits above
+  // `HandlerRegister` in the dependency graph, so the list is handed over here.
+  mutable deprecatedEffectNames: option<array<string>>,
 }
 
 // Record type with `mutable` so assignment typechecks; ReScript keeps the
@@ -42,8 +46,9 @@ let value: t = {
       activeRegistration: None,
       preRegistered: [],
       rollbackCommitCallbacks: [],
-      indexerState: None,
-      initialState: None,
+      hostState: None,
+      indexer: None,
+      deprecatedEffectNames: None,
     }
     globalThis.__envioGlobal = Nullable.make(fresh)
     fresh

@@ -8,7 +8,6 @@ type chainMetrics = {
   latestFetchedBlockNumber: int,
   // Clamped to endBlock once the chain has processed to it.
   knownHeight: int,
-  numBatchesFetched: int,
   startBlock: int,
   endBlock: option<int>,
   numAddresses: int,
@@ -43,8 +42,8 @@ type chainMetrics = {
   rateLimitResetInMs: option<float>,
 }
 
-// Mirrors `ChainState.hasProcessedToEndblock`, which is what clamps
-// `knownHeight` to the end block — the two must agree.
+// Mirrors `Chain::has_processed_to_end_block` in `processing/chain.rs`, which is what clamps
+// `knownHeight` to the end block, and the two must agree.
 let hasProcessedToEndblock = (m: chainMetrics) =>
   switch m.endBlock {
   | Some(endBlock) => m.progressBlockNumber >= endBlock
@@ -76,6 +75,8 @@ type effectMetrics = {
   // How many of `cacheCount`'s rows the storage already held when the process
   // started, so siblings that read the same rows count them once.
   cacheCountAtStart: int,
+  retryCount: float,
+  timeoutCount: float,
 }
 
 type storageLoadMetrics = {
@@ -235,6 +236,8 @@ let merge = (snapshots: array<t>, ~startTime, ~metricTime, ~elapsedSeconds, ~tar
         queueCount: a.queueCount + b.queueCount,
         queueWaitSeconds: a.queueWaitSeconds +. b.queueWaitSeconds,
         invalidationsCount: a.invalidationsCount +. b.invalidationsCount,
+        retryCount: a.retryCount +. b.retryCount,
+        timeoutCount: a.timeoutCount +. b.timeoutCount,
         // Every worker of a cross-chain cache starts from the rows it already
         // held: those count once, and each worker's own writes on top. Absent
         // unless some worker persists the cache at all.
@@ -380,7 +383,7 @@ let renderMetrics = (b: builder, metrics: t) => {
   }
 
   // Two sources can share a name (e.g. primary and fallback RPC urls on the
-  // same host), so aggregate by label set — duplicate samples would make
+  // same host), so aggregate by label set: duplicate samples would make
   // Prometheus reject the scrape.
   let sourceRequests = {
     let byLabels: dict<sourceRequestMetrics> = Dict.make()
@@ -419,8 +422,8 @@ let renderMetrics = (b: builder, metrics: t) => {
   }
 
   // Zero connects is the one count worth rendering flat: it is a stream that
-  // has never come up, which the disconnects say nothing about — retries at a
-  // connection that never opened are not disconnections — and which is
+  // has never come up, which the disconnects say nothing about (retries at a
+  // connection that never opened are not disconnections), and which is
   // otherwise indistinguishable from a chain that was never configured to
   // stream at all.
   let heightStreamConnects = {
@@ -692,7 +695,7 @@ let renderMetrics = (b: builder, metrics: t) => {
   // that only appears once the first empty response lands can't be alerted on.
   b->seriesOpt(
     ~name="envio_source_response_empty_total",
-    ~help="The number of responses that came back with no blocks at all — a range the source scanned and matched nothing in. Compare against envio_source_request_total for the share of requests that returned nothing.",
+    ~help="The number of responses that came back with no blocks at all: a range the source scanned and matched nothing in. Compare against envio_source_request_total for the share of requests that returned nothing.",
     ~kind="counter",
     ~entries=sourceRequests,
     ~value=s => s.responseBlocks->Option.map(_ => s.emptyResponseCount->Int.toFloat),
@@ -841,7 +844,7 @@ let renderMetrics = (b: builder, metrics: t) => {
   )
   b->seriesOpt(
     ~name="envio_effect_call_total",
-    ~help="Cumulative number of resolved Effect function calls during the indexing process.",
+    ~help="Cumulative number of runs of the Effect function that finished, retries included.",
     ~kind="counter",
     ~entries=effects,
     ~value=s => s->ifCalled(s.callCount),
@@ -852,6 +855,20 @@ let renderMetrics = (b: builder, metrics: t) => {
     ~kind="gauge",
     ~entries=effects,
     ~value=s => s->ifCalled(s.activeCallsCount->Int.toFloat),
+  )
+  b->seriesOpt(
+    ~name="envio_effect_retry_total",
+    ~help="Failed attempts of the Effect function scheduled for retry.",
+    ~kind="counter",
+    ~entries=effects,
+    ~value=s => s->ifCalled(s.retryCount),
+  )
+  b->seriesOpt(
+    ~name="envio_effect_timeout_total",
+    ~help="Attempts of the Effect function ended by its timeout.",
+    ~kind="counter",
+    ~entries=effects,
+    ~value=s => s->ifCalled(s.timeoutCount),
   )
   // Only effects that persist their cache get a sample (including a zero for
   // an existing but empty persisted table); a plain effect gets none.
@@ -1095,7 +1112,7 @@ let sampleRuntime = (): runtimeSample => {
   // Nanoseconds in the histogram; reset after sampling so each scrape reports
   // the delay distribution since the previous one, matching prom-client. With
   // no samples yet (e.g. the first scrape, which starts the sampler) the
-  // histogram reports NaN means and a sentinel min — report 0 instead.
+  // histogram reports NaN means and a sentinel min, so report 0 instead.
   let hasLagSamples = eventLoopDelay.max > 0.
   let nsToSeconds = ns => hasLagSamples && !(ns->Float.isNaN) ? ns /. 1_000_000_000. : 0.
   let sample = {

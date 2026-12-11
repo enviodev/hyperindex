@@ -1,7 +1,7 @@
 open Vitest
 
-// An indexer that finds an existing storage never runs `initialize` — it takes
-// the `resumeInitialState` path instead. ClickHouse learns its table
+// An indexer that finds an existing storage never runs `initialize`; it only
+// resumes. ClickHouse learns its table
 // shapes at registration, so anything that only registers during initialize
 // leaves a resumed indexer unable to write a single row.
 
@@ -92,7 +92,7 @@ describe("ClickHouse after a resume", () => {
 
       // Outside the reorg threshold Postgres saves no checkpoint at all, so the
       // committed checkpoint a resume trims back to is the one that means
-      // "nothing committed" — while ClickHouse holds every row written so far.
+      // "nothing committed", while ClickHouse holds every row written so far.
       let checkpoints = await indexer.queryCheckpoints()
 
       let resumed = await indexer.restart()
@@ -111,7 +111,7 @@ describe("ClickHouse after a resume", () => {
 
   // ClickHouse resolves an entity's current row as the one with the highest
   // checkpoint id, so a resume has to continue the sequence where the last run
-  // left it — a reissued id ranks a new value no higher than the stale one it
+  // left it: a reissued id ranks a new value no higher than the stale one it
   // replaces. Outside the reorg threshold no checkpoint row backs the ids, so
   // the frontier can't be recovered from those.
   scenario->Scenario.it(

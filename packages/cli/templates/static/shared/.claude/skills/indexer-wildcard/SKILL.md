@@ -57,7 +57,7 @@ indexer.onEvent(
 
 ## Combining with Event Filters (`where`)
 
-Wildcard indexing produces high event volume. Use `where` to reduce it — see the `indexer-filters` skill for object, array, function, and `addresses` forms.
+Wildcard indexing produces high event volume. Use `where` to reduce it. See the `indexer-filters` skill for object, array, function, and `addresses` forms.
 
 ```ts
 indexer.onEvent(

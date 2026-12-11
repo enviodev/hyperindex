@@ -3,11 +3,11 @@ mod fuel_prompts;
 mod inquire_helpers;
 mod shared_prompts;
 mod svm_prompts;
-pub mod validation;
+pub(crate) mod validation;
 
 use super::{
     clap_definitions::{self, InitArgs, ProjectPaths},
-    init_config::{self, InitConfig, Language},
+    init_config::{self, InitConfig},
 };
 use crate::{
     clap_definitions::InitFlow,
@@ -18,9 +18,10 @@ use anyhow::{Context, Result};
 use inquire::{Password, PasswordDisplayMode, Select, Text};
 use strum::{Display, EnumIter, IntoEnumIterator};
 use validation::{
-    contains_no_whitespace_validator, is_directory_new_validator, is_valid_folder_name,
-    is_valid_foldername_inquire_validator,
+    check_folder_can_hold_project, contains_no_whitespace_validator,
+    folder_can_hold_project_validator, is_valid_folder_name, is_valid_foldername_inquire_validator,
 };
+pub(crate) use validation::{existing_file_handling, ExistingFile};
 
 #[derive(Clone, Debug, Display, PartialEq, EnumIter)]
 enum EcosystemOption {
@@ -47,19 +48,15 @@ enum EvmInitOption {
 }
 
 impl EvmInitOption {
-    fn all_options(language: &Language) -> Vec<Self> {
-        match language {
-            // ReScript doesn't support templates/features, only contract import
-            Language::ReScript => vec![Self::ContractImportExplorer, Self::ContractImportLocal],
-            Language::TypeScript => vec![
-                Self::ContractImportExplorer,
-                Self::ContractImportLocal,
-                Self::TemplateErc20,
-                Self::TemplateGreeter,
-                Self::FeatureExternalCalls,
-                Self::FeatureFactory,
-            ],
-        }
+    fn all_options() -> Vec<Self> {
+        vec![
+            Self::ContractImportExplorer,
+            Self::ContractImportLocal,
+            Self::TemplateErc20,
+            Self::TemplateGreeter,
+            Self::FeatureExternalCalls,
+            Self::FeatureFactory,
+        ]
     }
 }
 
@@ -73,58 +70,23 @@ enum FuelInitOption {
 }
 
 impl FuelInitOption {
-    fn all_options(language: &Language) -> Vec<Self> {
-        match language {
-            // ReScript doesn't support templates, only contract import
-            Language::ReScript => vec![Self::ContractImportLocal],
-            Language::TypeScript => vec![Self::ContractImportLocal, Self::TemplateGreeter],
-        }
+    fn all_options() -> Vec<Self> {
+        vec![Self::ContractImportLocal, Self::TemplateGreeter]
     }
 }
 
-/// Result of ecosystem prompt, including the ecosystem and effective language
-/// (language may be overridden if the selected ecosystem doesn't support it)
-struct EcosystemPromptResult {
-    ecosystem: Ecosystem,
-    language: Language,
-}
-
-/// Main entry point for ecosystem selection.
-/// Handles both CLI args and interactive prompts, applying language overrides as needed.
-async fn prompt_ecosystem(
-    cli_init_flow: Option<InitFlow>,
-    language: Language,
-) -> Result<EcosystemPromptResult> {
-    let ecosystem = match cli_init_flow {
-        Some(init_flow) => get_ecosystem_from_cli(init_flow, &language).await?,
-        None => get_ecosystem_from_prompt(&language).await?,
-    };
-
-    // Apply language override (e.g., SVM only supports TypeScript)
-    let language = apply_language_override(&ecosystem, language);
-
-    Ok(EcosystemPromptResult {
-        ecosystem,
-        language,
-    })
-}
-
-/// Override language if the ecosystem doesn't support it
-fn apply_language_override(ecosystem: &Ecosystem, language: Language) -> Language {
-    if matches!(ecosystem, Ecosystem::Svm { .. }) && matches!(language, Language::ReScript) {
-        println!(
-            "Note: SVM templates are only available in TypeScript. Creating a TypeScript project."
-        );
-        Language::TypeScript
-    } else {
-        language
+/// Main entry point for ecosystem selection, from CLI args or interactive prompts.
+async fn prompt_ecosystem(cli_init_flow: Option<InitFlow>) -> Result<Ecosystem> {
+    match cli_init_flow {
+        Some(init_flow) => get_ecosystem_from_cli(init_flow).await,
+        None => get_ecosystem_from_prompt().await,
     }
 }
 
 /// Get ecosystem from CLI arguments
-async fn get_ecosystem_from_cli(init_flow: InitFlow, language: &Language) -> Result<Ecosystem> {
+async fn get_ecosystem_from_cli(init_flow: InitFlow) -> Result<Ecosystem> {
     match init_flow {
-        InitFlow::Fuel { init_flow } => get_fuel_ecosystem(init_flow, language).await,
+        InitFlow::Fuel { init_flow } => get_fuel_ecosystem(init_flow).await,
         InitFlow::Svm { init_flow } => get_svm_ecosystem(init_flow),
         InitFlow::Template(args) => Ok(Ecosystem::Evm {
             init_flow: evm::InitFlow::Template(args.template.unwrap_or(evm::Template::Greeter)),
@@ -136,7 +98,7 @@ async fn get_ecosystem_from_cli(init_flow: InitFlow, language: &Language) -> Res
 }
 
 /// Get ecosystem from interactive prompts
-async fn get_ecosystem_from_prompt(language: &Language) -> Result<Ecosystem> {
+async fn get_ecosystem_from_prompt() -> Result<Ecosystem> {
     let ecosystem_option = Select::new(
         "Choose blockchain ecosystem",
         EcosystemOption::iter().collect(),
@@ -145,8 +107,8 @@ async fn get_ecosystem_from_prompt(language: &Language) -> Result<Ecosystem> {
     .context("Failed prompting for blockchain ecosystem")?;
 
     match ecosystem_option {
-        EcosystemOption::Evm => prompt_evm_init_option(language).await,
-        EcosystemOption::Fuel => prompt_fuel_init_option(language).await,
+        EcosystemOption::Evm => prompt_evm_init_option().await,
+        EcosystemOption::Fuel => prompt_fuel_init_option().await,
         EcosystemOption::Svm => Ok(Ecosystem::Svm {
             init_flow: svm_prompts::prompt_template_init_flow(
                 clap_definitions::svm::TemplateArgs { template: None },
@@ -158,7 +120,6 @@ async fn get_ecosystem_from_prompt(language: &Language) -> Result<Ecosystem> {
 /// Get Fuel ecosystem from CLI args or prompt
 async fn get_fuel_ecosystem(
     init_flow: Option<clap_definitions::fuel::InitFlow>,
-    language: &Language,
 ) -> Result<Ecosystem> {
     match init_flow {
         Some(clap_definitions::fuel::InitFlow::Template(args)) => Ok(Ecosystem::Fuel {
@@ -167,7 +128,7 @@ async fn get_fuel_ecosystem(
         Some(clap_definitions::fuel::InitFlow::ContractImport(args)) => Ok(Ecosystem::Fuel {
             init_flow: fuel_prompts::prompt_contract_import_init_flow(args).await?,
         }),
-        None => prompt_fuel_init_option(language).await,
+        None => prompt_fuel_init_option().await,
     }
 }
 
@@ -186,10 +147,10 @@ fn get_svm_ecosystem(init_flow: Option<clap_definitions::svm::InitFlow>) -> Resu
 }
 
 /// Prompt for EVM initialization with flattened options
-async fn prompt_evm_init_option(language: &Language) -> Result<Ecosystem> {
+async fn prompt_evm_init_option() -> Result<Ecosystem> {
     let selected = Select::new(
         "Choose an initialization option",
-        EvmInitOption::all_options(language),
+        EvmInitOption::all_options(),
     )
     .prompt()
     .context("Failed prompting for EVM initialization option")?;
@@ -231,10 +192,10 @@ async fn prompt_evm_init_option(language: &Language) -> Result<Ecosystem> {
 }
 
 /// Prompt for Fuel initialization with flattened options
-async fn prompt_fuel_init_option(language: &Language) -> Result<Ecosystem> {
+async fn prompt_fuel_init_option() -> Result<Ecosystem> {
     let selected = Select::new(
         "Choose an initialization option",
-        FuelInitOption::all_options(language),
+        FuelInitOption::all_options(),
     )
     .prompt()
     .context("Failed prompting for Fuel initialization option")?;
@@ -260,7 +221,7 @@ enum ApiTokenInput {
     AddExisting,
 }
 
-pub async fn prompt_missing_init_args(
+pub(crate) async fn prompt_missing_init_args(
     init_args: InitArgs,
     project_paths: &ProjectPaths,
     is_non_interactive: bool,
@@ -285,6 +246,7 @@ pub async fn prompt_missing_init_args(
                      any of: / \\ : * ? \" ' < > |, and cannot be empty."
                 );
             }
+            check_folder_can_hold_project(args_directory).map_err(anyhow::Error::msg)?;
             args_directory.clone()
         }
         None => {
@@ -297,8 +259,8 @@ pub async fn prompt_missing_init_args(
             Text::new("Specify a folder name (ENTER to skip): ")
                 .with_default(DEFAULT_PROJECT_ROOT_PATH)
                 .with_validator(is_valid_foldername_inquire_validator)
-                .with_validator(is_directory_new_validator)
                 .with_validator(contains_no_whitespace_validator)
+                .with_validator(folder_can_hold_project_validator)
                 .prompt()?
         }
     };
@@ -309,17 +271,12 @@ pub async fn prompt_missing_init_args(
             if directory == DEFAULT_PROJECT_ROOT_PATH {
                 "envio-indexer".to_string()
             } else {
-                directory.to_string()
+                directory.clone()
             }
         }
     };
 
-    let language = init_args.language.unwrap_or(Language::TypeScript);
-
-    let EcosystemPromptResult {
-        ecosystem,
-        language,
-    } = prompt_ecosystem(init_args.init_commands, language)
+    let ecosystem = prompt_ecosystem(init_args.init_commands)
         .await
         .context("Failed getting template")?;
 
@@ -369,7 +326,6 @@ pub async fn prompt_missing_init_args(
         name,
         directory,
         ecosystem,
-        language,
         api_token,
         package_manager,
     })

@@ -4,8 +4,8 @@
 //! round-trip differently through it, and the statements here were written
 //! against text.
 //!
-//! The server tells the driver what type each parameter is — the statement's own
-//! casts decide it — so a parameter never has to name its type, only render
+//! The server tells the driver what type each parameter is (the statement's own
+//! casts decide it), so a parameter never has to name its type, only render
 //! itself.
 
 use bytes::BytesMut;
@@ -16,7 +16,7 @@ use tokio_postgres::types::{to_sql_checked, Format, IsNull, ToSql, Type};
 /// `Null` is distinct from an empty `Text`: an empty string is a value, and a
 /// column that holds one must not read back as NULL.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Param {
+pub(crate) enum Param {
     Null,
     Text(String),
 }

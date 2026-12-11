@@ -162,7 +162,7 @@ type Counter {
   })
 
   // A derived field has no column of its own, so a check that only looked at
-  // physical columns let it through — and the appended chain id then collided
+  // physical columns let it through, and the appended chain id then collided
   // with it on the entity's GraphQL surface.
   it("Rejects a @derivedFrom field that claims the chain-id name", t => {
     t.expect(
@@ -324,43 +324,6 @@ describe("Per-chain entities under snake_case columns", () => {
       ->Dict.get("chainId")
       ->Option.map(f => f.pgDbFieldName),
     ).toEqual(Some("chain_id"))
-  })
-})
-
-// A relationship between two per-chain entities is only meaningful within one
-// chain. Hasura joins on the column_mapping alone, so the chain has to be in it.
-describe("Per-chain Hasura relationships", () => {
-  it("Joins on the chain id when both sides are per-chain", t => {
-    t.expect((
-      Hasura.makeColumnMapping(
-        ~relationalKey="counter_id",
-        ~isDerivedFrom=false,
-        ~chainIdColumn=Some("chainId"),
-      ),
-      Hasura.makeColumnMapping(
-        ~relationalKey="counter_id",
-        ~isDerivedFrom=true,
-        ~chainIdColumn=Some("chainId"),
-      ),
-    )).toEqual((
-      `{"counter_id": "id", "chainId": "chainId"}`,
-      `{"id": "counter_id", "chainId": "chainId"}`,
-    ))
-  })
-
-  it("Joins on the id alone when either side is cross-chain", t => {
-    t.expect((
-      Hasura.makeColumnMapping(
-        ~relationalKey="counter_id",
-        ~isDerivedFrom=false,
-        ~chainIdColumn=None,
-      ),
-      Hasura.makeColumnMapping(
-        ~relationalKey="counter_id",
-        ~isDerivedFrom=true,
-        ~chainIdColumn=None,
-      ),
-    )).toEqual((`{"counter_id": "id"}`, `{"id": "counter_id"}`))
   })
 })
 

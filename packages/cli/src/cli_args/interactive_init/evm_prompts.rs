@@ -26,7 +26,6 @@ use crate::{
 use alloy_json_abi::{Event as AlloyEvent, JsonAbi};
 use anyhow::{Context, Result};
 use inquire::{validator::Validation, CustomType, Select, Text};
-use serde::{Deserialize, Serialize};
 use std::{env, fmt, path::PathBuf};
 use strum::IntoEnumIterator;
 
@@ -47,7 +46,7 @@ fn prompt_abi_events_selection(events: Vec<AlloyEvent>) -> Result<Vec<AlloyEvent
 impl ContractImportArgs {
     //Constructs SelectedContract via local prompt. Uses abis and manual
     //network/contract config
-    async fn get_contract_import_selection_from_local_import_args(
+    fn get_contract_import_selection_from_local_import_args(
         &self,
         local_import_args: &LocalImportArgs,
     ) -> Result<SelectedContract> {
@@ -106,28 +105,28 @@ impl ContractImportArgs {
                 e
             )),
         };
-        let contract_data = match result {
-            Ok(contract_data) => contract_data,
-            Err(err) => {
-                println!("{err}\nUse the Local ABI import option instead.");
-                return (ContractImportArgs {
-                    contract_address: Some(contract_address),
-                    ..self.clone()
-                })
-                .get_contract_import_selection_from_local_import_args(&LocalImportArgs {
-                    blockchain: Some(NetworkOrChainId::ChainId(*network as u64)),
-                    ..LocalImportArgs::default()
-                })
-                .await;
-            }
-        };
+        let contract_data =
+            match result {
+                Ok(contract_data) => contract_data,
+                Err(err) => {
+                    println!("{err}\nUse the Local ABI import option instead.");
+                    return (ContractImportArgs {
+                        contract_address: Some(contract_address),
+                        ..self.clone()
+                    })
+                    .get_contract_import_selection_from_local_import_args(&LocalImportArgs {
+                        blockchain: Some(NetworkOrChainId::ChainId(*network as u64)),
+                        ..LocalImportArgs::default()
+                    });
+                }
+            };
 
         let mut abi_events: Vec<AlloyEvent> = contract_data.abi.events().cloned().collect();
         if !self.all_events {
             abi_events = prompt_abi_events_selection(abi_events)?;
         }
 
-        let network_kind = get_converter_network_u64(*network as u64, &None, &None)?;
+        let network_kind = get_converter_network_u64(*network as u64, None, None)?;
 
         let network_selection = ContractImportNetworkSelection::new(network_kind, contract_address);
 
@@ -196,7 +195,7 @@ impl ContractImportArgs {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Debug, Clone)]
 enum NetworkSelection {
     EnterNetworkId,
     Network(HypersyncChain),
@@ -217,8 +216,8 @@ impl fmt::Display for NetworkSelection {
 ///It also checks that the network does not belong to a given list of network ids
 ///To validate that a user is not double selecting a network id
 fn prompt_for_network_id(
-    opt_rpc_url: &Option<String>,
-    opt_start_block: &Option<u64>,
+    opt_rpc_url: Option<&str>,
+    opt_start_block: Option<u64>,
     already_selected_ids: Vec<u64>,
 ) -> Result<converters::NetworkKind> {
     //Select one of our supported networks
@@ -269,8 +268,8 @@ fn prompt_for_network_id(
 //in as the 2nd arg otherwise prompt for an rpc url
 fn get_converter_network_u64(
     network_id: u64,
-    rpc_url: &Option<String>,
-    start_block: &Option<u64>,
+    rpc_url: Option<&str>,
+    start_block: Option<u64>,
 ) -> Result<converters::NetworkKind> {
     let maybe_supported_network =
         Network::from_network_id(network_id).and_then(|n| Ok(HypersyncChain::try_from(n)?));
@@ -279,11 +278,11 @@ fn get_converter_network_u64(
         Ok(s) => converters::NetworkKind::Supported(s),
         Err(_) => {
             let rpc_url = match rpc_url {
-                Some(r) => r.clone(),
+                Some(r) => r.to_string(),
                 None => prompt_for_rpc_url()?,
             };
             let start_block = match start_block {
-                Some(s) => *s,
+                Some(s) => s,
                 None => prompt_for_start_block()?,
             };
 
@@ -392,9 +391,9 @@ impl LocalImportArgs {
         match &self.blockchain {
             Some(b) => {
                 let network_id: u64 = (b.clone()).into();
-                get_converter_network_u64(network_id, &self.rpc_url, &self.start_block)
+                get_converter_network_u64(network_id, self.rpc_url.as_deref(), self.start_block)
             }
-            None => prompt_for_network_id(&self.rpc_url, &self.start_block, vec![]),
+            None => prompt_for_network_id(self.rpc_url.as_deref(), self.start_block, vec![]),
         }
     }
 
@@ -425,15 +424,10 @@ impl Contract for SelectedContract {
     }
 
     fn add_network(&mut self) -> Result<()> {
-        //In a new network case, no RPC url could be
-        //derived from CLI flags
-        const NO_RPC_URL: Option<String> = None;
-        const NO_START_BLOCK: Option<u64> = None;
-
-        //Select a new network (not from the list of existing network ids already added)
-        let selected_network =
-            prompt_for_network_id(&NO_RPC_URL, &NO_START_BLOCK, self.get_chain_ids())
-                .context("Failed selecting network")?;
+        //Select a new network (not from the list of existing network ids already added).
+        //In a new network case, no RPC url or start block could be derived from CLI flags.
+        let selected_network = prompt_for_network_id(None, None, self.get_chain_ids())
+            .context("Failed selecting network")?;
 
         //Instantiate a network_selection without any  contract addresses
         let network_selection =
@@ -461,7 +455,6 @@ async fn get_contract_import_selection(args: ContractImportArgs) -> Result<Selec
             .context("Failed getting SelectedContract from explorer"),
         LocalOrExplorerImport::Local(local_import_args) => args
             .get_contract_import_selection_from_local_import_args(local_import_args)
-            .await
             .context("Failed getting local contract selection"),
     }
 }
@@ -492,7 +485,9 @@ async fn prompt_selected_contracts(mut args: ContractImportArgs) -> Result<Vec<S
     Ok(contracts)
 }
 
-pub async fn prompt_contract_import_init_flow(mut args: ContractImportArgs) -> Result<InitFlow> {
+pub(super) async fn prompt_contract_import_init_flow(
+    mut args: ContractImportArgs,
+) -> Result<InitFlow> {
     // Apply flags from the LocalOrExplorerImport variant if present
     if let Some(import_variant) = &args.local_or_explorer {
         let (all_events, single_contract) = import_variant.get_flags();

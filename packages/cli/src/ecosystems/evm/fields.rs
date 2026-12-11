@@ -6,7 +6,7 @@ use strum::VariantArray;
 /// mask and its column in the blocks table.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, VariantArray)]
 #[repr(i32)]
-pub enum EvmBlockField {
+pub(crate) enum EvmBlockField {
     Number = 0,
     Timestamp = 1,
     Hash = 2,
@@ -37,7 +37,7 @@ pub enum EvmBlockField {
 }
 
 impl EvmBlockField {
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         use EvmBlockField::*;
         match self {
             Number => "number",
@@ -76,7 +76,7 @@ impl EvmBlockField {
 /// selection mask and its column in the transactions table.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, VariantArray)]
 #[repr(i32)]
-pub enum EvmTxField {
+pub(crate) enum EvmTxField {
     TransactionIndex = 0,
     Hash = 1,
     From = 2,
@@ -112,7 +112,7 @@ pub enum EvmTxField {
 }
 
 impl EvmTxField {
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         use EvmTxField::*;
         match self {
             TransactionIndex => "transactionIndex",
@@ -187,8 +187,8 @@ pub enum BlockField {
 
 impl BlockField {
     /// The store column this field lands in. `None` for a field the store holds
-    /// no column for, which no user selection can reach — `Evm.res` offers
-    /// exactly the store's fields — so it can only mean a query built with a
+    /// no column for, which no user selection can reach (`Evm.res` offers
+    /// exactly the store's fields), so it can only mean a query built with a
     /// field the store cannot serve.
     pub(crate) fn store_column(self) -> Option<EvmBlockField> {
         use BlockField as Q;
@@ -232,7 +232,7 @@ impl BlockField {
             .fold(0, |acc, f| acc | 1u64 << (f as u32))
     }
 
-    /// The fields a store selection mask stands for — the inverse of
+    /// The fields a store selection mask stands for: the inverse of
     /// `store_mask`, for turning an accumulated need back into a fetch.
     pub(crate) fn in_store_mask(mask: u64) -> Vec<BlockField> {
         BlockField::VARIANTS
@@ -308,7 +308,7 @@ pub(crate) fn block_field_missing(
     match field {
         // `Withdrawals` and `WithdrawalsRoot` are Shanghai-only and legitimately
         // absent on pre-Shanghai blocks; the original `evmNullableBlockFields`
-        // missed `Withdrawals` — fixed here.
+        // missed `Withdrawals`, fixed here.
         Nonce
         | Difficulty
         | TotalDifficulty
@@ -377,7 +377,7 @@ pub(crate) fn transaction_field_missing(
         GasUsed => tx.gas_used.is_none().then_some("gasUsed"),
         LogsBloom => tx.logs_bloom.is_none().then_some("logsBloom"),
         // Enum variants not represented on simple_types::Transaction in this
-        // crate version — treat as never-missing.
+        // crate version: treat as never-missing.
         L1BlockNumber
         | L1BaseFeeScalar
         | L1BlobBaseFee

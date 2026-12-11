@@ -1,15 +1,3 @@
-type evmChainConfig = {
-  startBlock?: int,
-  endBlock?: int,
-  simulate?: array<Envio.evmSimulateItem>,
-}
-
-type fuelChainConfig = {
-  startBlock?: int,
-  endBlock?: int,
-  simulate?: array<Envio.fuelSimulateItem>,
-}
-
 // Internal type used for block range validation and state management
 type chainConfig = {
   startBlock: int,
@@ -34,10 +22,31 @@ type testIndexerState = {
   addresses: AddressRows.Table.t,
   contractMapping: ContractMapping.t,
   mutable processChanges: array<unknown>,
+  // chain and block -> effect name -> the calls its handlers made, in call
+  // order, until the checkpoint is written.
+  mutable effectCallsByCheckpoint: dict<dict<array<HostState.effectCall>>>,
 }
 
-let addressRowsByChain = (state: testIndexerState) =>
-  state.addresses->AddressRows.Table.groupByChain
+let checkpointKey = (~chainId, ~blockNumber) =>
+  `${chainId->ChainId.toString}:${blockNumber->Int.toString}`
+
+@val @scope("Object") external hasOwn: (dict<'a>, string) => bool = "hasOwn"
+
+let recordEffectCall = (state: testIndexerState): HostState.effectCallRecorder =>
+  (~effectName, ~chainId, ~blockNumber, call) => {
+    let callsByEffectName =
+      state.effectCallsByCheckpoint->Utils.Dict.getOrInsertEmptyDict(
+        checkpointKey(~chainId, ~blockNumber),
+      )
+
+    // An own-key check: an effect may be named `constructor` or `toString`,
+    // which a plain lookup finds on Object.prototype.
+    if callsByEffectName->hasOwn(effectName) {
+      callsByEffectName->Dict.getUnsafe(effectName)->Array.push(call)
+    } else {
+      callsByEffectName->Dict.set(effectName, [call])
+    }
+  }
 
 let renderRows = (rows: array<AddressRows.row>, ~config: Config.t) =>
   rows->AddressRows.render(
@@ -64,7 +73,7 @@ let handleLoad = (state: testIndexerState, ~tableName: string, ~filter: EntityFi
   Internal.entity,
 > => {
   // Loads for non-entity tables (e.g. effect caches `envio_effect_<name>`) reach
-  // here too. TestIndexer never persists those, so there's nothing to return —
+  // here too. TestIndexer never persists those, so there's nothing to return:
   // an empty result makes the effect recompute instead of crashing on a missing
   // entityConfig.
   switch state.entityConfigs->Dict.get(tableName) {
@@ -72,7 +81,7 @@ let handleLoad = (state: testIndexerState, ~tableName: string, ~filter: EntityFi
   | Some(entityConfig) =>
     let entityDict = state.entities->Dict.get(tableName)->Option.getOr(Dict.make())
     // The store holds decoded entities and the filter carries decoded values,
-    // so compare directly (same approach as InMemoryTable) — no JSON round-trip.
+    // so compare directly (same approach as InMemoryTable), no JSON round-trip.
     let matcher = filter->EntityFilter.makeMatcher(~table=entityConfig.table)
     let matched = entityDict->Dict.valuesToArray->Array.filter(matcher)
     // The chain is already fixed by the scope the load ran for, so the loaded
@@ -93,25 +102,25 @@ let handleWriteBatch = (
   state: testIndexerState,
   ~config: Config.t,
   ~updatedEntities: array<Persistence.updatedEntity>,
-  ~registeredAddresses: array<AddressRows.staged>,
-  ~checkpointIds: array<bigint>,
+  ~registeredAddresses: array<AddressRows.registered>,
   ~checkpointChainIds: array<ChainId.t>,
   ~checkpointBlockNumbers: array<int>,
   ~checkpointEventsProcessed: array<int>,
 ): unit => {
-  // Group entity changes by checkpointId
-  // checkpointId -> entityName -> entityChange
+  // Group entity changes by the checkpoint of their block
+  // chain and block -> entityName -> entityChange
   let changesByCheckpoint: dict<dict<entityChange>> = Dict.make()
 
-  // checkpointId -> the addresses that checkpoint registered, rendered for the
-  // change log. Rendering is the Rust codec's job, so the rows keep their keys
-  // right up to here.
+  // chain and block -> the addresses that checkpoint registered, rendered for
+  // the change log. Rendering is the Rust codec's job, so the rows keep their
+  // keys right up to here.
   let addressesByCheckpoint: dict<array<{"address": Address.t, "contract": string}>> = Dict.make()
-  let rendered = registeredAddresses->Array.map(({row}) => row)->renderRows(~config)
-  registeredAddresses->Array.forEachWithIndex(({row, checkpointId}, idx) => {
+  let rows = registeredAddresses->Array.flatMap(AddressRows.registeredRows)
+  let rendered = rows->renderRows(~config)
+  rows->Array.forEachWithIndex((row, idx) => {
     state.addresses->AddressRows.Table.insert(row)
     addressesByCheckpoint->Utils.Dict.push(
-      checkpointId->BigInt.toString,
+      checkpointKey(~chainId=row.chainId, ~blockNumber=row.registrationBlock),
       {
         "address": rendered->Array.getUnsafe(idx),
         "contract": state.contractMapping->ContractMapping.nameOfOrThrow(row.contractId),
@@ -132,13 +141,19 @@ let handleWriteBatch = (
       dict
     }
 
-    let entityChangeFor = checkpointId => {
-      let checkpointKey = checkpointId->BigInt.toString
-      let entityChanges = switch changesByCheckpoint->Dict.get(checkpointKey) {
+    let entityChangeFor = (change: Change.t<Internal.entity>) => {
+      let key = switch change->Change.getBlock {
+      | Block(blockNumber) => checkpointKey(~chainId=change->Change.getChainId, ~blockNumber)
+      // The test indexer never rolls back, and a row read from storage is
+      // never written back.
+      | RollbackDiff | LoadedFromDb =>
+        JsError.throwWithMessage("Internal error: the test indexer wrote a change of no block.")
+      }
+      let entityChanges = switch changesByCheckpoint->Dict.get(key) {
       | Some(changes) => changes
       | None =>
         let changes = Dict.make()
-        changesByCheckpoint->Dict.set(checkpointKey, changes)
+        changesByCheckpoint->Dict.set(key, changes)
         changes
       }
       switch entityChanges->Dict.get(entityName) {
@@ -152,7 +167,7 @@ let handleWriteBatch = (
 
     let processChange = (change: Change.t<Internal.entity>) => {
       switch change {
-      | Set({entityId, entity, checkpointId}) =>
+      | Set({entityId, entity}) =>
         // The store keeps decoded entities so load comparisons (bigint /
         // BigDecimal) work on real values.
         let storedEntity = switch (chainIdField, scope->Internal.chainScopeChainId) {
@@ -163,23 +178,22 @@ let handleWriteBatch = (
         entityDict->Dict.set(rowKey(~table=entityConfig.table, ~scope, ~entityId), storedEntity)
         // The change already carries the checkpoint's chainId, so the entity
         // inside it stays unstamped.
-        entityChangeFor(checkpointId).sets
+        entityChangeFor(change).sets
         ->Array.push(entity->(Utils.magic: Internal.entity => unknown))
         ->ignore
-      | Delete({entityId, checkpointId}) =>
+      | Delete({entityId}) =>
         Dict.delete(entityDict->Obj.magic, rowKey(~table=entityConfig.table, ~scope, ~entityId))
-        entityChangeFor(checkpointId).deleted->Array.push(entityId)->ignore
+        entityChangeFor(change).deleted->Array.push(entityId)->ignore
       }
     }
 
-    // Every change carries its own checkpointId and each (id, checkpointId)
-    // appears at most once in the batch, so record them all into their buckets.
+    // Every change carries its own block and each (id, block) appears at most
+    // once in the batch, so record them all into their buckets.
     changes->Array.forEach(processChange)
   })
 
   // Build combined checkpoint + entity changes objects
-  for i in 0 to checkpointIds->Array.length - 1 {
-    let checkpointId = checkpointIds->Array.getUnsafe(i)
+  for i in 0 to checkpointChainIds->Array.length - 1 {
     let change: dict<unknown> = Dict.make()
 
     // Update progress tracking from checkpoint data
@@ -203,8 +217,11 @@ let handleWriteBatch = (
     )
 
     // Add entity changes for this checkpoint
-    let checkpointKey = checkpointId->BigInt.toString
-    switch addressesByCheckpoint->Utils.Dict.dangerouslyGetNonOption(checkpointKey) {
+    let key = checkpointKey(
+      ~chainId=checkpointChainIds->Array.getUnsafe(i),
+      ~blockNumber=checkpointBlockNumbers->Array.getUnsafe(i),
+    )
+    switch addressesByCheckpoint->Utils.Dict.dangerouslyGetNonOption(key) {
     | Some(rendered) =>
       let addressesObj: dict<unknown> = Dict.make()
       addressesObj->Dict.set(
@@ -214,7 +231,7 @@ let handleWriteBatch = (
       change->Dict.set("addresses", addressesObj->(Utils.magic: dict<unknown> => unknown))
     | None => ()
     }
-    switch changesByCheckpoint->Dict.get(checkpointKey) {
+    switch changesByCheckpoint->Dict.get(key) {
     | Some(entityChanges) =>
       entityChanges
       ->Dict.toArray
@@ -234,6 +251,15 @@ let handleWriteBatch = (
       })
     | None => ()
     }
+    switch state.effectCallsByCheckpoint->Utils.Dict.dangerouslyGetNonOption(key) {
+    | Some(callsByEffectName) =>
+      state.effectCallsByCheckpoint->Utils.Dict.deleteInPlace(key)
+      change->Dict.set(
+        "effectCalls",
+        callsByEffectName->(Utils.magic: dict<array<HostState.effectCall>> => unknown),
+      )
+    | None => ()
+    }
 
     state.processChanges
     ->Array.push(change->(Utils.magic: dict<unknown> => unknown))
@@ -241,51 +267,43 @@ let handleWriteBatch = (
   }
 }
 
-let makeInitialState = (
+// Where the run's chain starts, with every address the test indexer holds.
+let makeIndexer = (
   ~config: Config.t,
-  ~processConfigChains: dict<chainConfig>,
-  ~addressRowsByChain: dict<AddressRows.seedRows>,
-  ~contractMapping: ContractMapping.t,
-): Persistence.initialState => {
-  let chainKeys = processConfigChains->Dict.keysToArray
-  let chains = chainKeys->Array.map(chainIdStr => {
-    let chain = chainIdStr->ChainId.normalizeOrThrow
-
-    if !(config.chainMap->ChainMap.has(chain)) {
-      JsError.throwWithMessage(`Chain ${chainIdStr} is not configured in config.yaml`)
-    }
-
-    let processChainConfig = processConfigChains->Dict.getUnsafe(chainIdStr)
-    let addressRows =
-      addressRowsByChain
-      ->Utils.Dict.dangerouslyGetNonOption(chainIdStr)
-      ->Option.getOr(AddressRows.emptySeedRows())
-    // The pinned startBlock resumes the chain rather than moving its start, so
-    // contract start blocks and onBlock intervals stay what config.yaml says.
-    // https://github.com/enviodev/hyperindex/issues/1656
-    {
-      Persistence.id: chain,
-      startBlock: config.chainMap->ChainMap.get(chain)->Config.startBlockOrZero,
-      endBlock: processChainConfig.endBlock,
-      sourceBlockNumber: processChainConfig.endBlock->Option.getOr(0),
-      maxReorgDepth: 0, // No reorg support in test indexer
-      progressBlockNumber: processChainConfig.startBlock - 1,
-      progressBlockTime: None,
-      numEventsProcessed: 0.,
-      firstEventBlockNumber: None,
-      timestampCaughtUpToHeadOrEndblock: None,
-      addressRows,
-    }
-  })
-
-  {
-    cleanRun: true,
-    contractMapping,
-    cache: Dict.make(),
-    chains,
-    checkpointFrontier: Frontier.empty(),
-    reorgCheckpoints: [],
+  ~chainId as chainIdStr,
+  ~processChainConfig: chainConfig,
+  ~addresses: array<AddressRows.row>,
+) => {
+  let chainId = chainIdStr->ChainId.normalizeOrThrow
+  if !(config.chainMap->ChainMap.has(chainId)) {
+    JsError.throwWithMessage(`Chain ${chainIdStr} is not configured in config.yaml`)
   }
+  // The pinned startBlock resumes the chain rather than moving its start, so
+  // contract start blocks and onBlock intervals stay what config.yaml says.
+  // https://github.com/enviodev/hyperindex/issues/1656
+  let chain: Runtime.chainProgress = {
+    id: chainId,
+    startBlock: config.chainMap->ChainMap.get(chainId)->Config.startBlockOrZero,
+    endBlock: processChainConfig.endBlock,
+    sourceBlockNumber: processChainConfig.endBlock->Option.getOr(0),
+    maxReorgDepth: 0, // No reorg support in test indexer
+    progressBlockNumber: processChainConfig.startBlock - 1,
+    progressBlockTime: None,
+    numEventsProcessed: 0.,
+    firstEventBlockNumber: None,
+    readyAt: None,
+    checkpointId: 0n,
+  }
+  Indexer.inMemory(
+    ~config,
+    ~chains=[chain],
+    ~addresses={
+      chainIds: addresses->Array.map(row => row.chainId),
+      addresses: addresses->Array.map(row => row.address),
+      contractIds: addresses->Array.map(row => row.contractId),
+      registrationBlocks: addresses->Array.map(row => row.registrationBlock),
+    },
+  )
 }
 
 type rawChainConfig = {
@@ -411,8 +429,8 @@ let parseBlockRange = (
   {startBlock, endBlock}
 }
 
-// The store owns its entities. Copy on the boundary with user code — both when
-// handing one out (get/getAll/getOrThrow) and when taking one in (set) — so a
+// The store owns its entities. Copy on the boundary with user code, both when
+// handing one out (get/getAll/getOrThrow) and when taking one in (set), so a
 // user mutating a returned entity, or an object they passed to `set`, can't
 // corrupt the in-memory store. The copy is shallow (matching InMemoryTable):
 // scalar fields (string/bigint/BigDecimal) are immutable, but array-valued
@@ -424,7 +442,7 @@ let copyEntity = (entity: Internal.entity): Internal.entity =>
   ->(Utils.magic: dict<unknown> => Internal.entity)
 
 // Entity operations for direct manipulation outside of handlers. Unlike a
-// handler, which always runs on a known chain, these are chain-agnostic — so a
+// handler, which always runs on a known chain, these are chain-agnostic, so a
 // per-chain entity is looked up across every chain and an id present on more
 // than one is an error rather than an arbitrary pick.
 let getEntityFromState = (
@@ -570,38 +588,11 @@ type entityOperations = {
 }
 
 // Adapt the real storage interface to the in-memory entity store. In-process
-// there's no worker boundary, so entities are stored and loaded decoded — no
+// there's no worker boundary, so entities are stored and loaded decoded, no
 // JSON serialization round-trip.
 let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
   name: "test-inmemory",
   entityStoreName: _ => "test-inmemory",
-  holding: async () => Persistence.Initialized,
-  // The runner hands the loop a config-derived initial state rather than
-  // preparing a storage, so none of these is reached.
-  initialize: async (~chainConfigs as _=?, ~contractMapping as _, ~envioInfo as _) =>
-    JsError.throwWithMessage(
-      "TestIndexer: initialize should not be called; the initial state is derived from config.",
-    ),
-  readStoredConfig: async () =>
-    JsError.throwWithMessage(
-      "TestIndexer: readStoredConfig should not be called; the initial state is derived from config.",
-    ),
-  addChain: async (~chainConfig as _, ~contractMapping as _) =>
-    JsError.throwWithMessage(
-      "TestIndexer: addChain should not be called; the initial state is derived from config.",
-    ),
-  resumeInitialState: async (~chainIds as _, ~contractMapping as _) =>
-    JsError.throwWithMessage(
-      "TestIndexer: resumeInitialState should not be called; the initial state is derived from config.",
-    ),
-  takeOver: async (~committed as _) =>
-    JsError.throwWithMessage(
-      "TestIndexer: takeOver should not be called; the initial state is derived from config.",
-    ),
-  readChainProgress: async (~chainIds as _) =>
-    JsError.throwWithMessage(
-      "TestIndexer: readChainProgress should not be called; the initial state is derived from config.",
-    ),
   loadOrThrow: async (~filter, ~table: Table.table) =>
     state
     ->handleLoad(~tableName=table.tableName, ~filter)
@@ -613,6 +604,7 @@ let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
   writeBatch: async (
     ~batch,
     ~rollback as _,
+    ~checkpoints as _,
     ~config,
     ~updatedEffectsCache as _,
     ~updatedEntities,
@@ -624,7 +616,6 @@ let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
       ~config,
       ~updatedEntities,
       ~registeredAddresses,
-      ~checkpointIds=batch.checkpointIds,
       ~checkpointChainIds=batch.checkpointChainIds,
       ~checkpointBlockNumbers=batch.checkpointBlockNumbers,
       ~checkpointEventsProcessed=batch.checkpointEventsProcessed,
@@ -653,8 +644,8 @@ let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
 
 // Copy the per-chain registration arrays so a process() run's simulate-source
 // additions (SimulateItems.patchConfig pushes onEventRegistrations) never
-// mutate the shared base registration — lets independent createTestIndexer runs
-// proceed in parallel without clobbering each other's registrations.
+// mutate the shared base registration. It lets independent createTestIndexer
+// runs proceed in parallel without clobbering each other's registrations.
 let cloneRegistrations = (
   base: HandlerRegister.registrationsByChainId,
 ): HandlerRegister.registrationsByChainId => {
@@ -668,6 +659,7 @@ let cloneRegistrations = (
         HandlerRegister.onEventRegistrations: chainRegistrations.onEventRegistrations->Array.copy,
         onBlockRegistrations: chainRegistrations.onBlockRegistrations->Array.copy,
         onTransactionRegistrations: chainRegistrations.onTransactionRegistrations->Array.copy,
+        onRollbackHandlers: chainRegistrations.onRollbackHandlers->Array.copy,
       },
     )
   )
@@ -719,7 +711,7 @@ let createTestIndexer = (): t<'processConfig> => {
   let contractMapping = config.contractMapping
   let ecosystem = config.ecosystem.name
   let addresses = AddressRows.Table.make()
-  addresses->ChainState.seedConfigAddresses(~chainConfigs, ~ecosystem, ~contractMapping)
+  addresses->AddressRows.seedConfigAddresses(~chainConfigs, ~ecosystem, ~contractMapping)
 
   let state = {
     processInProgress: false,
@@ -729,6 +721,7 @@ let createTestIndexer = (): t<'processConfig> => {
     addresses,
     contractMapping,
     processChanges: [],
+    effectCallsByCheckpoint: Dict.make(),
   }
 
   // Per-instance in-memory storage over `state.entities`. Separate indexers
@@ -881,26 +874,16 @@ let createTestIndexer = (): t<'processConfig> => {
           (chainIdStr, rawChainConfig, processChainConfig)
         })
 
-        // Reset processChanges for this run
+        // Reset processChanges for this run, and drop the calls of a run that
+        // failed before its checkpoints were written.
         state.processChanges = []
+        state.effectCallsByCheckpoint = Dict.make()
 
         let runChainInProcess = async ((
           chainIdStr,
           rawChainConfig: rawChainConfig,
-          processChainConfig,
+          processChainConfig: chainConfig,
         )) => {
-          // Build initialState from resolved block range. Rebuilt per chain so
-          // later chains in the same process() call see contracts registered
-          // by earlier ones.
-          let chains: dict<chainConfig> = Dict.make()
-          chains->Dict.set(chainIdStr, processChainConfig)
-          let initialState = makeInitialState(
-            ~config,
-            ~processConfigChains=chains,
-            ~addressRowsByChain=addressRowsByChain(state),
-            ~contractMapping=state.contractMapping,
-          )
-
           // No endBlock means auto-exit mode: process one block checkpoint at a
           // time and stop after the first block with events.
           let exitAfterFirstEventBlock = processChainConfig.endBlock->Option.isNone
@@ -940,18 +923,18 @@ let createTestIndexer = (): t<'processConfig> => {
           let runConfig = {...patchedConfig, shouldRollbackOnReorg: false}
           let runConfig = exitAfterFirstEventBlock ? {...runConfig, batchSize: 1} : runConfig
 
-          let indexerStateRef = ref(None)
+          let hostStateRef = ref(None)
           // Stop the loop and let any in-flight processing/write settle, so a
           // finished run leaves nothing driving the shared state into the next.
           let cleanup = async () => {
-            switch indexerStateRef.contents {
-            | Some(indexerState) =>
-              indexerState->IndexerState.stop
+            switch hostStateRef.contents {
+            | Some(hostState) =>
+              hostState->HostState.stop
               while (
-                indexerState->IndexerState.isProcessing ||
-                  indexerState->IndexerState.writeFiber->Option.isSome
+                hostState->HostState.isRunningHandlers ||
+                  hostState->HostState.writeFiber->Option.isSome
               ) {
-                switch indexerState->IndexerState.writeFiber {
+                switch hostState->HostState.writeFiber {
                 // Await the in-flight write directly; only fall back to a tick
                 // yield while processing hasn't yet spawned a write fiber.
                 | Some(fiber) => await fiber
@@ -963,13 +946,22 @@ let createTestIndexer = (): t<'processConfig> => {
           }
           try {
             await Promise.make((resolve, reject) => {
-              let indexerState = IndexerState.makeFromDbState(
+              let hostState = HostState.makeFromDbState(
                 ~config=runConfig,
                 ~logger,
                 ~storage,
-                ~initialState,
+                // Made per chain, so later chains in the same process() call
+                // see contracts registered by earlier ones.
+                ~indexer=makeIndexer(
+                  ~config,
+                  ~chainId=chainIdStr,
+                  ~processChainConfig,
+                  ~addresses=state.addresses->AddressRows.Table.rows,
+                ),
                 ~registrationsByChainId,
                 ~exitAfterFirstEventBlock,
+                ~effectRetries=false,
+                ~effectCallRecorder=state->recordEffectCall,
                 ~onError=errHandler => {
                   errHandler->ErrorHandling.log
                   reject(errHandler->ErrorHandling.toExn)
@@ -977,8 +969,8 @@ let createTestIndexer = (): t<'processConfig> => {
                 // Caught up: resolve the run instead of exiting the process.
                 ~onExit=() => resolve(),
               )
-              indexerStateRef := Some(indexerState)
-              indexerState->IndexerLoop.start
+              hostStateRef := Some(hostState)
+              hostState->RuntimeHost.start
             })
             await cleanup()
           } catch {

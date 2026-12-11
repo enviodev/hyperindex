@@ -6,7 +6,8 @@ type app
 
 type req = private {
   headers: dict<string>,
-  method: Rest.method,
+  // The HTTP method, uppercase.
+  method: string,
   query: dict<string>,
 }
 type res

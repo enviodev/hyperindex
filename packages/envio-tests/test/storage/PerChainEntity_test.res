@@ -69,7 +69,7 @@ type GlobalCounter @crossChain {
 let scenario = Scenario.make(~supervised=false, ~schema, ~configYaml=makeConfigYaml())
 
 // The two chains need a reorg threshold to roll back within, so this variant
-// sets one — `max_reorg_depth` is per chain, so it goes in the chain blocks.
+// sets one. `max_reorg_depth` is per chain, so it goes in the chain blocks.
 let rollbackScenario = Scenario.make(
   ~supervised=false,
   ~schema,
@@ -171,7 +171,7 @@ describe("Chain-scoped rollback", () => {
         Scenario.enterReorgThreshold(~indexer, ~source=source1),
       ))
 
-      // Chain 137 writes the shared id first, then chain 1 — so chain 137's row
+      // Chain 137 writes the shared id first, then chain 1, so chain 137's row
       // sits below the checkpoint chain 1 will roll back to.
       await source137.expectItemsQueries([
         {
@@ -394,7 +394,7 @@ describe("Per-chain history and removal", () => {
                   let context = args.context->asContext
                   context.counter.deleteUnsafe("shared")
                   // Created after the rollback target with no earlier history, so the
-                  // rollback has to remove it — from chain 1 only.
+                  // rollback has to remove it, from chain 1 only.
                   context.counter.set({"id": "chain1-only", "count": 5n})
                 },
               },
@@ -594,7 +594,7 @@ describe("Effect scope under the disabled default", () => {
 
 describe("Per-chain history prune", () => {
   // The prune keeps, per (id, chain), the latest history row at or below the
-  // safe checkpoint — but only when that chain still has a row above it.
+  // safe checkpoint, but only when that chain still has a row above it.
   // Grouping by id alone would take one chain's anchor as the other's and
   // delete the row a later rollback needs, which no assertion on the entity
   // tables would reveal. The checkpoints are seeded directly so the safe point
@@ -657,7 +657,6 @@ describe("Per-chain history prune", () => {
 
           let storage = Storage.make(
             ~client=TestPgSchema.client(~pgSchema, ~config=pruneScenario.config),
-            ~ecosystem=Evm,
           )
           let prune = entityConfig =>
             storage.pruneStaleEntityHistory(

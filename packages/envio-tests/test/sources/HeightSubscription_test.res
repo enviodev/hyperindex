@@ -44,6 +44,21 @@ let streamMetrics = async (indexer: IndexerRunner.t) => {
 
 describe("Height subscription", () => {
   scenario->Scenario.it(
+    "Keeps the chain polling when the source's height subscription throws",
+    ~sources=[{chain: 1337, methods: streaming}],
+    async (~t, ~indexer, ~source) => {
+      let mock = source(1337)
+      mock.throwOnNextHeightSubscription("subscribe exploded")
+      await reachRealtime(~sync=mock)
+      await indexer.waitUntilIdle()
+      mock.resolveGetHeightOrThrow(101)
+      await mock.expectItemsQueries([{fromBlock: 101, reply: LeavePending}])
+      // Never connected, so nothing connected or went down.
+      t.expect(await streamMetrics(indexer)).toEqual(([("-", "0")], []))
+    },
+  )
+
+  scenario->Scenario.it(
     "Subscribes once the chain reaches realtime and takes the height it pushes",
     ~sources=[{chain: 1337, methods: streaming}],
     async (~t, ~indexer as _, ~source) => {
@@ -229,7 +244,7 @@ describe("Height subscription", () => {
         1,
         1,
         // The connection was delivering until it was closed, so it is counted
-        // as lost — otherwise the source would read as still pushing heights
+        // as lost; otherwise the source would read as still pushing heights
         // for the rest of the process.
         ([("-", "1")], [("unsubscribed", "1")]),
       ))
@@ -318,7 +333,7 @@ describe("Height subscription", () => {
     ~sources=[{chain: 1337, methods: streaming, pollingInterval: 10}],
     ~sourceTiming={
       newBlockStallTimeoutRealtime: 5_000,
-      getHeightRetryInterval: (~retry as _) => 300,
+      heightRetry: retryEvery(300),
     },
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
@@ -445,7 +460,7 @@ describe("Height subscription", () => {
       newBlockStallTimeoutRealtime: 5_000,
       // Retry at the polling cadence, so this stays about whether the loop is
       // still running rather than about how far it backs off.
-      getHeightRetryInterval: (~retry as _) => 20,
+      heightRetry: retryEvery(20),
     },
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
@@ -479,7 +494,7 @@ describe("Height subscription", () => {
       await Utils.delay(0)
       mock.setHeightSubscriptionStatus(Live)
       // The catch-up's 105 lands with nobody left to hand it to, while the
-      // race settles on the push's 103 — which isn't enough to end the wait.
+      // race settles on the push's 103, which isn't enough to end the wait.
       mock.resolveGetHeightOrThrow(105)
       mock.triggerHeightSubscription(103)
       await mock.expectItemsQueries([{fromBlock: 105, reply: LeavePending}])
@@ -777,7 +792,7 @@ describe("Height subscription", () => {
         ([], []),
         ([("-", "1")], []),
         // Three connects against two disconnects: the stream is up.
-        ([("-", "3")], [("closed", "1"), ("rotated", "1")]),
+        ([("-", "3")], [("rotated", "1"), ("closed", "1")]),
       ))
     },
   )

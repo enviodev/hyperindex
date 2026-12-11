@@ -8,37 +8,28 @@
 //! - the stores themselves, [`postgres`] and [`clickhouse`], each
 //!   reading what it keeps off the same domain values.
 //!
-//! JavaScript reaches all of it through [`js`], which only converts.
+//! JavaScript reaches all of it through the indexer (`indexer::storage`),
+//! which only converts.
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: retries against the database"
-)]
+pub(crate) mod batch;
+pub(crate) mod changes;
+pub(crate) mod clickhouse;
+pub(crate) mod columnar;
+pub(crate) mod effect_cache;
+pub(crate) mod handoff;
+pub(crate) mod postgres;
+pub(crate) mod rows;
+pub(crate) mod schema;
+pub(crate) mod service;
+pub(crate) mod types;
 
-pub mod batch;
-pub mod changes;
-pub mod clickhouse;
-pub mod columnar;
-pub mod effect_cache;
-pub mod handoff;
-pub mod postgres;
-pub mod rows;
-pub mod schema;
-pub mod service;
-pub mod types;
-
-// The addon registers these; a test build has no registration and would see
-// every export as dead.
-#[cfg_attr(test, allow(dead_code))]
-mod js;
 #[cfg(test)]
 mod live_tests;
 
-pub use batch::{Batch, RollbackWrite};
-pub use handoff::{Failure, Handoff, WriteError};
-pub use service::Storage;
+pub(crate) use batch::{Batch, RollbackWrite};
+pub(crate) use handoff::{Failure, Handoff, WriteError};
+pub(crate) use service::Storage;
 
-use rows::ResultSet;
 use types::{Addresses, ChainConfig, ResumedChain};
 
 #[napi_derive::napi(string_enum)]
@@ -49,9 +40,8 @@ pub enum Store {
 }
 
 /// What the stores hold before anything is initialized or resumed.
-#[napi_derive::napi(string_enum)]
-#[derive(Debug, PartialEq, Eq)]
-pub enum Holding {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Holding {
     Nothing,
     Initialized,
     /// ClickHouse holds indexed data Postgres has none of.
@@ -64,14 +54,14 @@ pub enum Holding {
 }
 
 /// What a new storage starts out with besides the schema's tables.
-pub struct Initialize {
+pub(crate) struct Initialize {
     pub chains: Vec<ChainConfig>,
     pub envio_info: String,
     pub contract_names: Vec<String>,
     pub addresses: Addresses,
 }
 
-pub struct AddChain {
+pub(crate) struct AddChain {
     pub chain: ChainConfig,
     pub addresses: Addresses,
 }
@@ -79,13 +69,13 @@ pub struct AddChain {
 /// What ClickHouse resumes to: what Postgres committed for the chains this run
 /// drives. Only their rows are trimmed: a sibling process driving another
 /// chain may be mid-write above its frontier.
-pub struct Resume {
+pub(crate) struct Resume {
     pub committed: types::Frontier,
 }
 
-pub struct Resumed {
+pub(crate) struct Resumed {
     pub chains: Vec<ResumedChain>,
-    pub addresses: ResultSet,
+    pub addresses: Addresses,
     pub reorg_checkpoints: Vec<types::ReorgCheckpoint>,
     pub caches: Vec<effect_cache::StoredCache>,
 }

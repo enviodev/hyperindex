@@ -85,6 +85,7 @@ fn param_read_kind(param: &ParamMeta) -> ReadKind {
 /// One param as the cell its column holds, formatted when the log is decoded,
 /// off the JS thread, so laying a batch out only copies bytes.
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) enum ParamCell {
     Bool(bool),
     /// A string, or a decimal integer where the column reads a bigint.

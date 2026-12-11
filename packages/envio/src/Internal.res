@@ -259,13 +259,13 @@ type genericEvent<'params, 'block, 'transaction> = {
   block: 'block,
 }
 
-// Opaque internally — the block number needed by the runtime lives on the
+// Opaque internally: the block number needed by the runtime lives on the
 // item instead.
 type event
 
 // Opaque payload an item carries. A source builds an ecosystem-specific
 // concrete payload (see `Evm.payload` / `Fuel.payload`) and erases it to this
-// type; consumers never read it directly — the ecosystem converts it back to
+// type; consumers never read it directly: the ecosystem converts it back to
 // its own payload to produce the user-facing `event`, a logger, or a raw
 // event. The concrete payload types deliberately live in the ecosystem
 // modules, not here, and are distinct per ecosystem.
@@ -275,7 +275,6 @@ type eventPayload
 // store-backed ecosystems (HyperSync) and present inline otherwise.
 @get external getPayloadTransaction: eventPayload => Nullable.t<eventTransaction> = "transaction"
 @set external setPayloadTransaction: (eventPayload, eventTransaction) => unit = "transaction"
-@get external getTransactionBlock: eventTransaction => Nullable.t<eventBlock> = "block"
 
 // Generic access to the payload's `block`: written/enriched at batch prep for
 // store-backed ecosystems (EVM/SVM HyperSync) and present inline otherwise.
@@ -328,9 +327,9 @@ type handlerArgs = {
 type handler = genericHandler<handlerArgs>
 
 // Recursive tuple/struct component metadata emitted by the CLI when an event
-// param (or any nested field) is a Solidity struct. `name` is always non-empty —
-// the CLI fills in `"0"`, `"1"`, ... for anonymous components in mixed-name
-// tuples — so the runtime can always rebuild a keyed object.
+// param (or any nested field) is a Solidity struct. `name` is always non-empty
+// (the CLI fills in `"0"`, `"1"`, ... for anonymous components in mixed-name
+// tuples), so the runtime can always rebuild a keyed object.
 type rec paramMeta = {
   name: string,
   abiType: string,
@@ -338,21 +337,11 @@ type rec paramMeta = {
   components?: array<paramMeta>,
 }
 
-// Fetch-state registry value for an indexed contract address.
-// `effectiveStartBlock` is derived from the registration block and the
-// contract's configured start block (see `FetchState.deriveEffectiveStartBlock`).
-type indexingContract = {
-  address: Address.t,
-  contractName: string,
-  registrationBlock: int,
-  effectiveStartBlock: int,
-}
-
 // What a single registration fetches and materialises. Field names are strings
-// so every ecosystem shares one type — the typed field variants are strings at
+// so every ecosystem shares one type: the typed field variants are strings at
 // runtime. Always built through `makeFieldSelection`/`unionFieldSelection`
 // below, so a set and its mask are never derived from different inputs. Unlike
-// `eventConfig`, not `private` — that would block those two constructors too,
+// `eventConfig`, not `private`: that would block those two constructors too,
 // since a private record can only be coerced from a distinct record type.
 type fieldSelection = {
   blockFields: Utils.Set.t<string>,
@@ -360,7 +349,8 @@ type fieldSelection = {
   instructionFields: Utils.Set.t<string>,
   accountActivityFields: Utils.Set.t<string>,
   logFields: Utils.Set.t<string>,
-  // The sets precompiled to the store selections `ChainState` materialises with.
+  // The sets precompiled to the store selections a chain's buffer
+  // materialises with.
   blockMask: float,
   transactionMask: float,
 }
@@ -391,7 +381,7 @@ let makeFieldSelection = (
 // its own selection, so the extra fields are unread rather than unsound.
 //
 // The overwhelmingly common case is two registrations that never named fields
-// inline and so share their event config's sets by reference — returning those
+// inline and so share their event config's sets by reference. Returning those
 // unchanged keeps the merge allocation-free.
 let unionFields = (a, b) => a === b ? a : a->Utils.Set.union(b)
 
@@ -417,7 +407,7 @@ type eventConfig = private {
   simulateParamsSchema: S.schema<eventParams>,
   // The `config.yaml` selection, which every registration of this event
   // inherits unless it names its own fields inline. Held by reference, so two
-  // un-customized registrations share one set — which is what keeps a merge
+  // un-customized registrations share one set, which is what keeps a merge
   // allocation-free and the per-source parser caches (keyed on set identity)
   // effective.
   fieldSelection: fieldSelection,
@@ -469,7 +459,7 @@ type resolvedWhere = {
 
 // Per-event, per-invocation arguments passed to a `where` callback. The
 // concrete `chain` shape (which contract key it exposes) is generated per
-// event in user-project codegen — here it's an open record so codegen'd
+// event in user-project codegen. Here it's an open record so codegen'd
 // types subtype-coerce into it cleanly.
 type onEventWhereArgs<'chain> = {chain: 'chain}
 
@@ -524,7 +514,7 @@ type svmInstructionEventConfig = {
    whose data the layout rejects is skipped. */
   args: JSON.t,
   /** Program-level nominal-type registry (`BTreeMap<String, ArgType>` JSON).
-   Duplicated on every event of the same program — the runtime dedups by
+   Duplicated on every event of the same program: the runtime dedups by
    `programId` when registering. `JSON.Null` when empty. */
   definedTypes: JSON.t,
 }
@@ -533,10 +523,10 @@ type svmInstructionEventConfig = {
 // event (`onEvent`) or a dynamic contract registers. References its definition
 // by value as `.eventConfig` and adds the handler binding plus the
 // registration/`where`-derived fetch state. Not `private`: the
-// ecosystem→base casts in sources are sound by ecosystem homogeneity — an EVM
+// ecosystem→base casts in sources are sound by ecosystem homogeneity: an EVM
 // chain only ever holds `evmOnEventRegistration`s.
 type onEventRegistration = {
-  // Chain-scoped sequential index — the registration's position in the
+  // Chain-scoped sequential index: the registration's position in the
   // chain's onEventRegistrations array, assigned when registration finishes
   // (-1 until then). Native-matched items reference their registration by this
   // index across the napi boundary; sources resolve it before creating an item.
@@ -594,7 +584,7 @@ type indexingAddress = {
 
 // Duplicate the type from item to keep item properly unboxed. Runtime event
 // items carry the registration their source already resolved from the
-// ChainState-owned registration array.
+// chain's registration array.
 type eventItem = private {
   kind: [#0],
   onEventRegistration: onEventRegistration,
@@ -602,7 +592,7 @@ type eventItem = private {
   blockNumber: int,
   logIndex: int,
   orderPath?: array<int>,
-  // Within-block transaction index — the key into the per-chain transaction
+  // Within-block transaction index: the key into the per-chain transaction
   // store. Unused (0) for ecosystems that carry the transaction inline (Fuel).
   transactionIndex: int,
   payload: eventPayload,
@@ -654,6 +644,24 @@ type onBlockRegistration = {
   // from a source: its items are generated locally, block by block.
   blockFieldMask: option<float>,
 }
+
+type rollbackProgressBlockBefore = {number: int}
+type rollbackProgressBlockAfter = {number: int}
+
+// What `indexer.onRollback` receives for one chain the rollback moved.
+type rollback = {
+  progressBlockBefore: rollbackProgressBlockBefore,
+  progressBlockAfter: rollbackProgressBlockAfter,
+  // Every entity name, each with the ids the rollback changed, possibly none.
+  changedEntityIds: dict<array<EntityId.t>>,
+}
+
+type onRollbackArgs = {
+  rollback: rollback,
+  context: handlerContext,
+}
+
+type onRollbackHandler = onRollbackArgs => promise<unit>
 
 // `transaction` carries its block as `transaction.block`.
 type onTransactionArgs = {
@@ -726,22 +734,16 @@ external castUnsafeEventItem: item => eventItem = "%identity"
 external itemBlockHolder: item => blockHolder = "%identity"
 @set external setItemTransaction: (item, eventTransaction) => unit = "transaction"
 
-@get
-external getItemBlockNumber: item => int = "blockNumber"
-// Only meaningful on an `Event`: other items have no log index, and
-// `FetchState.isSameLog` reads this only after checking the kind.
-@get
-external getItemLogIndex: item => int = "logIndex"
-@get
-external getItemOrderPath: item => Nullable.t<array<int>> = "orderPath"
-@get
-external getItemKind: item => int = "kind"
-
 let getItemChainId = item =>
   switch item {
   | Event({chainId})
   | Block({onBlockRegistration: {chainId}})
   | Transaction({onTransactionRegistration: {chainId}}) => chainId
+  }
+
+let getItemBlockNumber = item =>
+  switch item {
+  | Event({blockNumber}) | Block({blockNumber}) | Transaction({blockNumber}) => blockNumber
   }
 
 // EVM `fields` bag. Parsed from the JS object as `unknown` at registration;
@@ -825,15 +827,22 @@ external fromGenericEntityConfig: genericEntityConfig<'entity> => entityConfig =
 type effectInput
 type effectOutput
 type effectContext = private {mutable cache: bool}
+// What the effect's function is called with.
+type effectHandlerArgs = {input: effectInput, context: effectContext}
 type effectArgs = {
   input: effectInput,
-  context: effectContext,
+  // A fresh context for each attempt, so a timed-out attempt that is still
+  // running can't change the context of the attempt after it.
+  makeContext: unit => effectContext,
   cacheKey: string,
-  // The processing checkpoint that referenced this effect, on the chain whose
-  // handler ran it; stamped on the in-memory cache entry so it's evicted once
-  // that chain commits the checkpoint.
+  // What the calling handler's changes belong to (its block, or an onRollback's
+  // diff); stamped on the in-memory cache entry so it's evicted once written.
   chainId: ChainId.t,
-  checkpointId: bigint,
+  block: ChangeBlock.t,
+  // Whether a handler's preload run asked for this call. A call is shared by
+  // the runs that ask for the same input, and the first decides: a preload
+  // call makes one attempt, a handler run's call retries.
+  isPreload: bool,
 }
 type effectCacheItem = {id: string, output: effectOutput}
 type effectCacheStorageMeta = {
@@ -844,9 +853,17 @@ type rateLimitOptions = {
   callsPerDuration: int,
   durationMs: int,
 }
+// Waits between attempts: after the n-th failed attempt,
+// min(initialMs * factor^(n-1), maxMs).
+type effectBackoff = {initialMs: int, factor: float, maxMs: int}
+type effectMode =
+  | ReadWithSpeculativeInput({timeoutMs: int, backoff: effectBackoff})
+  // `createEffect` without `mode`: no timeout and no retry.
+  | DeprecatedReadWithSpeculativeInput
 type effect = {
   name: string,
-  handler: effectArgs => promise<effectOutput>,
+  mode: effectMode,
+  handler: effectHandlerArgs => promise<effectOutput>,
   storageMeta: effectCacheStorageMeta,
   defaultShouldCache: bool,
   // When true a single cache is shared across every chain and the handler must
@@ -915,23 +932,7 @@ let makeCacheTable = (~effectName, ~scope) => {
   )
 }
 
-type noOnEventWhere
-
 type checkpointId = bigint
-
-// Assigned to changes loaded from the db, which never become history.
-let loadedFromDbCheckpointId: checkpointId = 0n
 
 // Committed checkpoint before any batch is written.
 let initialCheckpointId: checkpointId = 0n
-
-type reorgCheckpoint = {
-  @as("id")
-  checkpointId: bigint,
-  @as("chain_id")
-  chainId: ChainId.t,
-  @as("block_number")
-  blockNumber: int,
-  @as("block_hash")
-  blockHash: string,
-}

@@ -1,15 +1,10 @@
-#![allow(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: wall-clock log timestamps"
-)]
-
 mod fields;
 mod format;
 mod level;
 
 use fields::Fields;
 use format::Record;
-pub use level::Level;
+pub(crate) use level::Level;
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
 use serde_json::Value;
@@ -91,6 +86,10 @@ impl<'a> Cursor<'a> {
     }
 
     /// A text that may be `ABSENT`.
+    #[expect(
+        clippy::option_option,
+        reason = "the outer None is a truncated batch, the inner one an absent text"
+    )]
     fn optional_text(&mut self) -> Option<Option<std::borrow::Cow<'a, str>>> {
         let len = u32::from_le_bytes(self.0.get(..4)?.try_into().ok()?);
         if len == ABSENT {
@@ -111,6 +110,10 @@ impl Batch {
             // the batch rather than being reported.
             let Some((level, millis, msg)) = (|| {
                 let level = Level::from_value(u32::from(*cursor.take(1)?.first()?))?;
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "`Date.now()` and `push` write whole milliseconds since 1970"
+                )]
                 let millis = f64::from_le_bytes(cursor.take(8)?.try_into().ok()?) as i64;
                 let msg = cursor.text()?;
                 for _ in 0..*cursor.take(1)?.first()? {
@@ -134,18 +137,29 @@ impl Batch {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a log line is stamped with wall-clock time, whatever clock the indexer runs on"
+    )]
     fn push(&mut self, level: Level, msg: &str, bindings: &[String], params: Option<&str>) {
         let millis = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |since| since.as_millis() as f64);
         fn push_text(bytes: &mut Vec<u8>, text: &str) {
-            bytes.extend_from_slice(&(text.len() as u32).to_le_bytes());
-            bytes.extend_from_slice(text.as_bytes());
+            let len = u32::try_from(text.len()).unwrap_or(ABSENT - 1);
+            bytes.extend_from_slice(&len.to_le_bytes());
+            bytes.extend_from_slice(&text.as_bytes()[..len as usize]);
         }
-        self.bytes.push(level.value() as u8);
+        let Ok(level) = u8::try_from(level.value()) else {
+            return;
+        };
+        // Later bound fields win, so the outermost are the ones to drop.
+        let bindings = &bindings[bindings.len().saturating_sub(usize::from(u8::MAX))..];
+        self.bytes.push(level);
         self.bytes.extend_from_slice(&millis.to_le_bytes());
         push_text(&mut self.bytes, msg);
-        self.bytes.push(bindings.len() as u8);
+        self.bytes
+            .push(u8::try_from(bindings.len()).unwrap_or(u8::MAX));
         for bindings in bindings {
             push_text(&mut self.bytes, bindings);
         }
@@ -231,6 +245,10 @@ impl Stream {
 
 /// Node may switch a terminal or pipe to non-blocking mode, so a write that
 /// would block is retried instead of being dropped with `EAGAIN`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "waits out a busy terminal or pipe in real time, outside any indexer clock"
+)]
 fn write_waiting(mut file: &File, bytes: &[u8]) -> io::Result<()> {
     let mut rest = bytes;
     while !rest.is_empty() {
@@ -294,13 +312,13 @@ fn write_to_stdout_or_above_display(bytes: &[u8]) -> io::Result<()> {
 /// A line already written by a worker's logger, passed on as it is.
 #[napi]
 #[cfg_attr(test, allow(dead_code))]
-pub fn write_stdout_line(line: String) {
+pub(crate) fn write_stdout_line(line: String) {
     let _ = write_to_stdout_or_above_display(format!("{line}\n").as_bytes());
 }
 
 #[napi]
 #[cfg_attr(test, allow(dead_code))]
-pub fn write_stderr_line(line: String) {
+pub(crate) fn write_stderr_line(line: String) {
     let line = format!("{line}\n");
     if !crate::tui::print_above_stderr(line.as_bytes()) {
         let _ = stderr().write_all(line.as_bytes());
@@ -476,6 +494,17 @@ pub struct BoundLogger {
 }
 
 impl BoundLogger {
+    /// A child carrying `fields` on every line too, as JavaScript's
+    /// `Logger.withFields` makes one.
+    pub fn with_fields(&self, fields: &Value) -> BoundLogger {
+        let mut fields_json = self.fields_json.to_vec();
+        fields_json.push(fields.to_string());
+        BoundLogger {
+            logger: self.logger.clone(),
+            fields_json: fields_json.into(),
+        }
+    }
+
     pub fn log(&self, level: Level, msg: &str, params: &Value) {
         if level.severity() < self.logger.min_level.severity() {
             return;
@@ -519,6 +548,10 @@ impl Logger {
 
     /// The writer may be stuck on a full queue as well as on a write, so the
     /// request to flush waits within the same deadline as its answer.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "waits on the writer thread in real time, outside any indexer clock"
+    )]
     fn flush_within(&self, timeout: Duration) {
         let Output::Written(sender) = &*self.output else {
             return;
@@ -763,13 +796,10 @@ mod tests {
         };
         thread::sleep(Duration::from_millis(200));
         let (flushed, gave_up) = mpsc::channel();
-        let flushing = {
-            let logger = logger.clone();
-            thread::spawn(move || {
-                logger.flush_within(Duration::from_millis(100));
-                let _ = flushed.send(());
-            })
-        };
+        let flushing = thread::spawn(move || {
+            logger.flush_within(Duration::from_millis(100));
+            let _ = flushed.send(());
+        });
         let returned = gave_up.recv_timeout(Duration::from_secs(3)).is_ok();
         drop(reader);
         filling.join().unwrap();

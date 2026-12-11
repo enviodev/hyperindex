@@ -16,6 +16,7 @@ use crate::ecosystems::evm::format::{
     AccessList as AccessListItem, Authorization as AuthorizationItem,
 };
 use crate::ecosystems::evm::registration::{ParamCell, ParamSchema};
+use crate::js_number::{count_to_js, u64_to_js};
 use crate::js_value::JsTape;
 use crate::storage::columnar::{js as columnar_js, Arena, ColumnSpec};
 use crate::storage::rows::{ColumnRead, ReadKind};
@@ -39,7 +40,7 @@ impl ArenaShape {
                 .iter()
                 .map(|column| column.element.map(|kind| kind as u8))
                 .collect(),
-            rows: rows as u32,
+            rows: count_to_js(rows),
         }
     }
 }
@@ -244,7 +245,7 @@ impl ArenaWriter {
         self.num(column, (tapes.len() - 1) as f64);
     }
 
-    fn optional_tape(&mut self, column: usize, tapes: &mut Vec<JsTape>, tape: &Option<JsTape>) {
+    fn optional_tape(&mut self, column: usize, tapes: &mut Vec<JsTape>, tape: Option<&JsTape>) {
         match tape {
             Some(tape) => self.tape(column, tapes, tape),
             None => self.null(column),
@@ -425,8 +426,8 @@ pub(crate) fn lay_out(built: Built) -> Result<BuiltItems> {
                 svm.text_list(4, accounts);
                 svm.bytes(5, data);
                 svm.bool(6, *is_inner);
-                svm.optional_tape(7, &mut tapes, args);
-                svm.optional_tape(8, &mut tapes, logs);
+                svm.optional_tape(7, &mut tapes, args.as_ref());
+                svm.optional_tape(8, &mut tapes, logs.as_ref());
                 writer.num(item_column::BLOCK_NUMBER, *slot as f64);
                 writer.num(item_column::LOG_INDEX, *transaction_index as f64);
                 writer.num(item_column::TRANSACTION_INDEX, *transaction_index as f64);
@@ -525,7 +526,7 @@ pub(crate) fn lay_out(built: Built) -> Result<BuiltItems> {
     for (registration_index, group) in params.into_iter().enumerate() {
         if let Some((columns, mut group)) = group {
             params_shapes.push(ParamsShape {
-                registration_index: registration_index as i64,
+                registration_index: u64_to_js(registration_index as u64),
                 shape: seal(&columns, &mut group.arena)?,
             });
             arenas.push(group.arena);
@@ -565,12 +566,12 @@ pub(crate) fn lay_out(built: Built) -> Result<BuiltItems> {
         transactions,
         blocks,
         tapes,
-        last_block: last_block.map(|block| block as i64),
+        last_block: last_block.map(u64_to_js),
     })
 }
 
 /// One field across all rows, `None` where a row has no value.
-pub enum Column {
+pub(crate) enum Column {
     I64(Vec<Option<i64>>),
     F64(Vec<Option<f64>>),
     Bool(Vec<Option<bool>>),
@@ -582,7 +583,7 @@ pub enum Column {
     AccountActivities(Vec<Option<Vec<SvmAccountActivityOut>>>),
 }
 
-pub struct Columns {
+pub(crate) struct Columns {
     pub len: usize,
     pub columns: Vec<(&'static str, Column)>,
 }
@@ -621,7 +622,7 @@ fn write_cells<T>(
 impl Columns {
     /// Lays the flat columns out as a sealed arena; the nested ones travel
     /// beside it.
-    pub fn into_arena(self) -> Result<(Arena, FieldRows)> {
+    pub(crate) fn into_arena(self) -> Result<(Arena, FieldRows)> {
         let mut reads = Vec::new();
         let mut flat = Vec::new();
         let mut rows = FieldRows {
@@ -711,7 +712,7 @@ impl Columns {
 }
 
 /// Decodes each field of `variants` some mask selects.
-pub fn build_columns<F: Copy>(
+pub(crate) fn build_columns<F: Copy>(
     variants: &'static [F],
     masks: &[u64],
     len: usize,
@@ -767,13 +768,17 @@ impl Results {
         let slot = match self.free.pop() {
             Some(slot) => slot,
             None => {
-                anyhow::ensure!(
-                    self.slots.len() < 1 << SLOT_BITS,
-                    "{} results are waiting to be read, more than handles can address",
-                    self.slots.len()
-                );
+                let slot = u32::try_from(self.slots.len())
+                    .ok()
+                    .filter(|slot| *slot < 1 << SLOT_BITS)
+                    .with_context(|| {
+                        format!(
+                            "{} results are waiting to be read, more than handles can address",
+                            self.slots.len()
+                        )
+                    })?;
                 self.slots.push((0, None));
-                (self.slots.len() - 1) as u32
+                slot
             }
         };
         let (generation, entry) = &mut self.slots[slot as usize];
@@ -806,6 +811,11 @@ pub(crate) fn hold(arenas: Vec<Arena>) -> Result<u32> {
         arenas,
         buffer_counts: Vec::new(),
     })
+}
+
+/// Frees a result JavaScript never read.
+pub(crate) fn discard(handle: u32) {
+    RESULTS.lock().unwrap().remove(handle);
 }
 
 pub(crate) fn lend_rows<'env>(env: &'env Env, handle: u32) -> napi::Result<Vec<ArrayBuffer<'env>>> {

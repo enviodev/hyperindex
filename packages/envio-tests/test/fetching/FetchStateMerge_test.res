@@ -338,10 +338,12 @@ indexer.contractRegister({ contract: "ContractA", event: "Registered" }, async (
     async (~t, ~indexer, ~source) => {
       let sync = source(1337)
       await sync.expectNewHeightCalls(1)
-      sync.resolveGetHeightOrThrow(2)
+      // Far enough from the start that the chain doesn't fetch at the head,
+      // which would fold both partitions into one.
+      sync.resolveGetHeightOrThrow(1000)
       await sync.expectItemsQueries([
         {partitionId: "0", reply: Respond({items: [], latestFetchedBlockNumber: 1})},
-        {partitionId: "1", reply: Respond({items: [], latestFetchedBlockNumber: 2})},
+        {partitionId: "1", reply: Respond({items: [], latestFetchedBlockNumber: 1000})},
       ])
       await sync.expectItemsQueries([{partitionId: "0", reply: LeavePending}])
       await indexer.advanceTime(1000)

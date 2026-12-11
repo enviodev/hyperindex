@@ -22,14 +22,19 @@ use crate::ecosystems::evm::fields::{
 };
 use crate::ecosystems::evm::format::map_i64;
 use crate::ecosystems::evm::rpc_fields;
+use crate::js_number::u64_to_js;
 use crate::sources::block_hash_pagination::{paginate_block_hashes, HashPage};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
 
+#[cfg(test)]
+mod block_handler_tests;
 pub(crate) mod config;
 mod field_selection;
 #[cfg(test)]
 mod served_page_tests;
+#[cfg(test)]
+mod source_tests;
 mod transaction_selection;
 mod transport;
 
@@ -183,7 +188,7 @@ impl EvmHyperSyncClient {
         )?;
         let block_selection = &block_query.selection;
         if let Some(next_block) = block_query.unread_until() {
-            let next_block = next_block as i64;
+            let next_block = i64::try_from(next_block).context("convert next_block")?;
             return Ok((
                 ItemsResponse {
                     // No request was made, so the source learned no height.
@@ -203,7 +208,7 @@ impl EvmHyperSyncClient {
         // Force-add the always-required block fields, then validate the full
         // set. Validating the forced fields (not just the selection's) is what
         // guarantees the consumer's unconditional number/timestamp/hash reads
-        // — the presence check, not the request, is the guarantee.
+        // (the presence check, not the request, is the guarantee).
         for field in BlockField::in_store_mask(block_selection.mask())
             .into_iter()
             .chain(built_transactions.block_fields.iter().copied())
@@ -280,19 +285,17 @@ impl EvmHyperSyncClient {
         };
 
         let response = self.get_raw(query).await?;
-        let response_blocks = response
-            .blocks
-            .iter()
-            .map(RecordBatch::num_rows)
-            .sum::<usize>() as i64;
+        let response_blocks = u64_to_js(
+            response
+                .blocks
+                .iter()
+                .map(RecordBatch::num_rows)
+                .sum::<usize>() as u64,
+        );
 
-        let next_block: i64 = response
-            .next_block
-            .try_into()
-            .context("convert next_block")?;
+        let next_block = response.next_block;
         // The range the page covered: `include_all_blocks` leaves no gaps in it.
-        let handler_blocks =
-            block_selection.blocks_run_on(block_query.from_block..(next_block as u64));
+        let handler_blocks = block_selection.blocks_run_on(block_query.from_block..next_block);
         let matcher = &self.evm.matcher;
         let transaction_matcher = selects_transactions.then_some(&self.chain.transaction_matcher);
         // Inline rather than `block_in_place`: matching reads the columns in
@@ -322,7 +325,8 @@ impl EvmHyperSyncClient {
                 .map(|h| h.try_into())
                 .transpose()
                 .context("convert archive_height")?,
-            next_block: block_query.fetched_until(next_block as u64) as i64,
+            next_block: i64::try_from(block_query.fetched_until(next_block))
+                .context("convert next_block")?,
             response_blocks,
         };
         Ok((items, Page::from_data(page)))
@@ -457,7 +461,6 @@ fn sorted_set<T: Ord>(mut keys: Vec<T>) -> Vec<T> {
 /// other keeps its number, hash and time for reorg detection and progress.
 /// Returns `ClientError::MissingFields` when the source omitted a requested
 /// non-nullable field or a joined row.
-#[allow(clippy::too_many_arguments)]
 fn process_response(
     blocks: &[RecordBatch],
     transactions: &[RecordBatch],
@@ -486,6 +489,12 @@ fn process_response(
                     u64_at(columns.block_number, row).context("log.blockNumber missing")?;
                 let transaction_index = u64_at(columns.transaction_index, row)
                     .context("log.transactionIndex missing")?;
+                let transaction_index = u32::try_from(transaction_index).with_context(|| {
+                    format!(
+                        "log.transactionIndex {transaction_index} is past {}",
+                        u32::MAX
+                    )
+                })?;
                 let address = fixed_bytes_at(columns.address, row, 20, "log.address")?
                     .context("log.address missing")?;
                 let mut topics = [None; 4];
@@ -504,7 +513,7 @@ fn process_response(
                 if found.registers {
                     registering_blocks.push(block_number);
                 }
-                referenced_transactions.push((block_number, transaction_index as u32));
+                referenced_transactions.push((block_number, transaction_index));
                 chain_buffer::tables::evm::push_log_row(
                     &mut log_rows,
                     &LogRow {
@@ -549,7 +558,13 @@ fn process_response(
                     }
                     continue;
                 };
-                let key = (block_number, transaction_index as u32);
+                let transaction_index = u32::try_from(transaction_index).with_context(|| {
+                    format!(
+                        "transaction.transactionIndex {transaction_index} is past {}",
+                        u32::MAX
+                    )
+                })?;
+                let key = (block_number, transaction_index);
                 let referenced = referenced_transactions.binary_search(&key).is_ok();
                 // Only a row the page may keep is read whole.
                 if !referenced && transaction_matcher.is_none() {
@@ -655,8 +670,8 @@ fn process_response(
                 number,
                 hash,
                 timestamp
-                    .and_then(|time| map_i64(&Some(time)).ok().flatten())
-                    .map(|time| time as u64),
+                    .and_then(|time| map_i64(Some(&time)).ok().flatten())
+                    .and_then(|time| u64::try_from(time).ok()),
             ),
             ReturnedBlock::Observed(ObservedBlock { number: None, .. }) => {}
         }
@@ -984,7 +999,6 @@ mod tests {
 
     /// `process_response` over rows written as the client's row types, laid
     /// out as the Arrow tables the server would send.
-    #[allow(clippy::too_many_arguments)]
     fn process_rows(
         blocks: Vec<Vec<simple_types::Block>>,
         transactions: Vec<Vec<simple_types::Transaction>>,
@@ -1007,7 +1021,7 @@ mod tests {
         )
     }
 
-    /// Same shape as `full_log`, but on a topic0 no fixture registration pins —
+    /// Same shape as `full_log`, but on a topic0 no fixture registration pins,
     /// so it routes nowhere.
     fn unmatched_log(block_number: u64) -> simple_types::Log {
         let mut topic0 = [0u8; 32];
@@ -1105,7 +1119,7 @@ mod tests {
 
     #[test]
     fn nullable_block_field_not_reported() {
-        // BaseFeePerGas is inherently nullable — server omitting it must not
+        // BaseFeePerGas is inherently nullable: server omitting it must not
         // trigger MissingFields, regardless of whether the user requested it.
         // base_fee_per_gas left None
         let block = simple_types::Block {
@@ -1314,7 +1328,7 @@ mod tests {
 
     #[test]
     fn unreferenced_block_is_judged_only_on_its_required_fields() {
-        // Block 2 backs no item, so its absent `gasUsed` can't fail the page —
+        // Block 2 backs no item, so its absent `gasUsed` can't fail the page:
         // nothing can read it. The required trio is still demanded of every
         // returned block, referenced or not.
         let block = |number: u64| simple_types::Block {
@@ -1421,7 +1435,7 @@ mod tests {
         let store = evm_store(&[]);
         let handler = BlockHandlerInput {
             index: 0,
-            start_block: 10,
+            start_block: Some(10),
             end_block: None,
             interval: 10,
             block_field_mask: Some(hash_handler_mask() as f64),
@@ -1434,6 +1448,7 @@ mod tests {
                 should_checksum: false,
                 contract_register_indexes: vec![],
                 block_handlers: vec![handler],
+                chain_start_block: 0,
                 transaction_masks: vec![],
                 event_block_masks: vec![],
                 transaction_registrations: vec![],
@@ -1456,10 +1471,10 @@ mod tests {
         .unwrap();
         let mut fetched = PageData::new(Ecosystem::Evm);
         let mut rows = fetched.blocks.builder();
-        for number in [10u64, 20] {
+        for number in [10u8, 20] {
             let block = simple_types::Block {
-                number: Some(number),
-                hash: Some([number as u8; 32].into()),
+                number: Some(u64::from(number)),
+                hash: Some([number; 32].into()),
                 ..Default::default()
             };
             chain_buffer::tables::evm::push_block(&mut rows, &block, hash_handler_mask());
@@ -1552,11 +1567,12 @@ mod tests {
                 contract_register_indexes: vec![],
                 block_handlers: vec![BlockHandlerInput {
                     index: 0,
-                    start_block: 0,
+                    start_block: None,
                     end_block: None,
                     interval: 10,
                     block_field_mask: Some(hash_handler_mask() as f64),
                 }],
+                chain_start_block: 0,
                 transaction_masks: vec![(1 << EvmTxField::Hash as u64) as f64],
                 event_block_masks: vec![0.0],
                 transaction_registrations: vec![
@@ -1666,6 +1682,151 @@ mod tests {
                 "include_all_blocks": true,
                 "field_selection": {"block": ["hash", "number"]},
             })]
+        );
+    }
+
+    fn hash_of(block_number: u64) -> String {
+        format!("0x{block_number:064x}")
+    }
+
+    fn items_query(from_block: i64, to_block: i64, reorgable_from: Option<i64>) -> ItemsQuery {
+        ItemsQuery {
+            from_block,
+            to_block: Some(to_block),
+            on_event_registration_indexes: vec![0],
+            on_block_registration_indexes: vec![],
+            on_transaction_registration_indexes: vec![],
+            client_filtered_contracts: None,
+            reorgable_from,
+        }
+    }
+
+    // The block the chain has processed up to usually carries no log of its
+    // own, and its time is what measures how far behind chain time the
+    // indexer is.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn keeps_the_timestamp_of_a_block_no_log_came_from() {
+        let (server, client, buffer, store) = served_client();
+        server
+            .push_response(
+                serde_json::json!({
+                    "nextBlock": 13,
+                    "blocks": [
+                        {"number": 10, "timestamp": 1_700_000_000, "hash": hash_of(10)},
+                        {"number": 12, "timestamp": 1_700_000_024, "hash": hash_of(12)},
+                    ],
+                    "transactions": [{
+                        "block_number": 10,
+                        "transaction_index": 3,
+                        "hash": hash_of(3),
+                        "from": SENDER,
+                        "status": 1,
+                    }],
+                    "logs": [{
+                        "block_number": 10,
+                        "log_index": 7,
+                        "transaction_index": 3,
+                        "address": TOKEN,
+                        "data": "0x",
+                        "topic0": format!("0x{}", "ab".repeat(32)),
+                        "topic1": format!("0x{:0>64}", &SENDER[2..]),
+                        "topic2": format!("0x{:0>64}", &TOKEN[2..]),
+                    }],
+                })
+                .to_string(),
+            )
+            .unwrap();
+        let (_response, page) = client
+            .get_items(
+                items_query(10, 12, Some(10)),
+                &crate::address_store::test_support::set_of(&store, &["Token"]),
+                &buffer,
+            )
+            .await
+            .unwrap();
+        buffer.merge_page(&page, 0, true);
+        assert_eq!(
+            [
+                buffer.get_block_timestamp(10, false),
+                buffer.get_block_timestamp(12, false)
+            ],
+            [Some(1_700_000_000), Some(1_700_000_024)]
+        );
+    }
+
+    // The guard's head block and the parent of the range's first block are
+    // reorg-detection inputs, so they come back hashed alongside the range.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn keeps_the_rollback_guards_blocks_in_the_page() {
+        let (server, client, buffer, store) = served_client();
+        server
+            .push_response(
+                serde_json::json!({
+                    "nextBlock": 12,
+                    "blocks": [
+                        {"number": 10, "timestamp": 1_700_000_000, "hash": hash_of(10)},
+                        {"number": 11, "timestamp": 1_700_000_012, "hash": hash_of(11)},
+                    ],
+                    "rollbackGuard": {
+                        "blockNumber": 20,
+                        "timestamp": 1_700_000_100,
+                        "hash": hash_of(20),
+                        "firstBlockNumber": 10,
+                        "firstParentHash": hash_of(9),
+                    },
+                })
+                .to_string(),
+            )
+            .unwrap();
+        let (_response, page) = client
+            .get_items(
+                items_query(10, 11, None),
+                &crate::address_store::test_support::set_of(&store, &["Token"]),
+                &buffer,
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.missing_hashes(vec![9, 10, 20, 21]), vec![21]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn paginates_the_block_hash_query() {
+        let (server, client, _buffer, _store) = served_client();
+        server
+            .push_response(
+                serde_json::json!({
+                    "nextBlock": 11,
+                    "blocks": [{"number": 10, "hash": hash_of(10)}],
+                })
+                .to_string(),
+            )
+            .unwrap();
+        server
+            .push_response(
+                serde_json::json!({
+                    "nextBlock": 13,
+                    "blocks": [
+                        {"number": 10, "hash": hash_of(10)},
+                        {"number": 11, "hash": hash_of(11)},
+                        {"number": 12, "hash": hash_of(12)},
+                    ],
+                })
+                .to_string(),
+            )
+            .unwrap();
+        let (result, _stats) = client.get_block_hashes(&[10, 12]).await;
+        let query = serde_json::json!({
+            "from_block": 10,
+            "to_block": 13,
+            "include_all_blocks": true,
+            "field_selection": {"block": ["hash", "number"]},
+        });
+        assert_eq!(
+            (
+                sent_queries(&server),
+                result.unwrap().missing_hashes(vec![10, 11, 12, 13])
+            ),
+            (vec![query.clone(), query], vec![13])
         );
     }
 

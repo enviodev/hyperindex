@@ -9,6 +9,7 @@ use napi::{check_status, sys};
 /// Arrays and objects are written as their length followed by their
 /// elements; an object's elements are key-value pairs, key first.
 #[derive(Clone, Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct JsTape(Vec<u8>);
 
 const UNDEFINED: u8 = 0;
@@ -70,9 +71,14 @@ impl JsTape {
     pub fn bigint(&mut self, negative: bool, words: &[u64]) {
         let len = words.iter().rposition(|w| *w != 0).map_or(0, |i| i + 1);
         assert!(len <= MAX_BIGINT_WORDS, "bigint wider than 256 bits");
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "asserted at most MAX_BIGINT_WORDS above"
+        )]
+        let len_byte = len as u8;
         self.tag(BIGINT);
         self.0.push(u8::from(negative));
-        self.0.push(len as u8);
+        self.0.push(len_byte);
         for word in &words[..len] {
             self.u64(*word);
         }
@@ -475,7 +481,7 @@ impl Replay {
 
     fn str(&self, bytes: &[u8]) -> napi::Result<sys::napi_value> {
         self.new_value(|env, out| unsafe {
-            sys::napi_create_string_utf8(env, bytes.as_ptr().cast(), bytes.len() as isize, out)
+            sys::napi_create_string_utf8(env, bytes.as_ptr().cast(), bytes.len().cast_signed(), out)
         })
     }
 

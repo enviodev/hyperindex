@@ -25,6 +25,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.149", features = ["raw_value"] }
 serde_yaml = "0.9.19"
 regex = "1.12"
+tempfile = "3.26.0"
 # rustls trusting the OS store and the bundled webpki roots, like the Postgres
 # client: custom CAs (corporate proxies) verify, and so do public ones in an
 # image without ca-certificates. reqwest's defaults otherwise, minus native-tls.
@@ -45,6 +46,7 @@ tokio = { version = "1.49", features = [
   "time",
   "fs",
   "io-util",
+  "sync",
 ] }
 anyhow = "1.0.101"
 sha2 = "0.10.8"
@@ -87,6 +89,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 rustls-native-certs = "0.8"
 webpki-roots = "1"
+# An RPC's `ws` url, for its newHeads subscription. TLS through the rustls
+# config built for it, on ring like everything else.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 napi = { version = "=3.8.5", features = ["napi10", "async", "serde-json"] }
 napi-derive = "=3.5.4"
 oxc = { version = "0.144.0", features = ["ast_visit", "transformer", "codegen", "semantic"] }
@@ -101,6 +106,10 @@ libc = "0.2"
 # locally and in CI agree on what is fatal.
 [lints.rust]
 warnings = "deny"
+# `dead_code` skips items another crate can reach; this keeps such `pub` from
+# spreading. It misses a type declared `pub` whose trait impls name another
+# `pub` type: rustc counts each as reachable through the other.
+unreachable_pub = "deny"
 
 [lints.clippy]
 # These take a long, flat argument list by nature; splitting them into structs
@@ -111,6 +120,50 @@ dbg_macro = "deny"
 # module schedules on a `clock::Clock` without having to opt in. Modules with
 # real time of their own say so with an `allow` and its reason.
 disallowed_methods = "deny"
+# Block numbers, chain ids, log indexes and counts cross between u64, i64, u32,
+# usize and JavaScript numbers; a wrong `as` cast corrupts them silently.
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+# A lint is silenced with `#[expect(lint, reason = "...")]`: the reason says why
+# here, and the build fails once the lint no longer fires, so it can't go stale.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+# A signature or a match says what the code does: no `async` without an await,
+# no `Result` that is never `Err`, no `self` unread, no `_` arm standing for one
+# variant, no `Option<Option<_>>`.
+unused_async = "deny"
+unnecessary_wraps = "deny"
+unused_self = "deny"
+match_wildcard_for_single_variants = "deny"
+option_option = "deny"
+ref_option = "deny"
+todo = "deny"
+# A HashMap or HashSet yields its entries in a different order each run, which
+# a log line, a query or a test would then depend on.
+iter_over_hash_type = "deny"
+# Each of these points at a form that does less work: no clone or allocation
+# that isn't needed, no argument built before it is known to be used, small
+# `Copy` values passed by value.
+redundant_clone = "deny"
+implicit_clone = "deny"
+assigning_clones = "deny"
+or_fun_call = "deny"
+format_collect = "deny"
+needless_collect = "deny"
+iter_on_single_items = "deny"
+unused_peekable = "deny"
+stable_sort_primitive = "deny"
+trivially_copy_pass_by_ref = "deny"
+rc_buffer = "deny"
+inefficient_to_string = "deny"
+large_types_passed_by_value = "deny"
+large_stack_arrays = "deny"
+unnecessary_box_returns = "deny"
+set_contains_or_insert = "deny"
+iter_with_drain = "deny"
+naive_bytecount = "deny"
+linkedlist = "deny"
 
 [features]
 hypersync_health = []

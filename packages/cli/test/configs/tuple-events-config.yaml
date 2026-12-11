@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=../../../envio/evm.schema.json
 name: tuple-events-config
 schema: ../schemas/schema.graphql
-description: Sablier V2 LockupTranched — exercises tuple event params (nested struct + tuple[]) through contract-import
+description: Sablier V2 LockupTranched, exercises tuple event params (nested struct + tuple[]) through contract-import
 chains:
   - id: 1
     rpc:

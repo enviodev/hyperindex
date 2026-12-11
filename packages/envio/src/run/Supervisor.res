@@ -49,7 +49,7 @@ let plan = (~chainIds: array<ChainId.t>, ~maxConnections: int): option<array<wor
 // Whether this run splits, and how. A schema that shares entities across chains
 // can't be split: workers each advance their own checkpoint sequence, which only
 // holds while no entity has rows another chain can reach. A run that is already
-// one chain's process doesn't split again — whoever started it owns the layout.
+// one chain's process doesn't split again: whoever started it owns the layout.
 let planForRun = (~config: Config.t, ~maxConnections=config.env.db.maxConnections) =>
   if config.isolated || !(config->Config.isPerChain) {
     None
@@ -93,7 +93,7 @@ let workerLogFilePath = (~workerIndex, ~path) => {
 // A pipe hands over whatever has been flushed, so a chunk boundary falls
 // wherever the OS put it: the tail of a chunk is a line only once the chunk
 // that ends it arrives. Reading pairs with a flush, since a process that dies
-// mid-line still wrote what it managed to — which is when it matters most.
+// mid-line still wrote what it managed to, which is when it matters most.
 let readLines = (~onLine) => {
   let pending = ref("")
   let read = chunk => {
@@ -249,7 +249,7 @@ let syncCache = {
 }
 
 // The supervisor handed its connections to the workers, so a dump opens one of
-// its own and puts the run one connection over its budget — deliberately: only
+// its own and puts the run one connection over its budget, deliberately: only
 // `envio dev` asks for a dump, and the alternative is pausing the indexing to
 // free one.
 let dumpCache = (~config, ~logger) => {
@@ -276,7 +276,7 @@ type ending =
 // every process in it, so the workers get it directly and exit on it. Reading
 // that as a failure would fail every clean shutdown under systemd.
 //
-// The kernel's out-of-memory killer sends SIGKILL, which stays a failure — as
+// The kernel's out-of-memory killer sends SIGKILL, which stays a failure, as
 // does every non-zero exit of a worker the supervisor didn't ask to stop.
 //
 // Once the supervisor is stopping, though, every exit reads as expected and the
@@ -378,11 +378,11 @@ let releaseIfAtHead = group =>
   }
 
 // The run's chains as a worker reports them before it has fetched anything:
-// where `ChainState.makeFromDbState` resumes them. A display draws these for a
+// where `HostState.makeFromDbState` resumes them. A display draws these for a
 // worker it hasn't heard from yet, and its first sight of a chain is what it
 // measures the sync pace from, so a resumed chain drawn from its start block
 // would pass the earlier runs' progress off as this one's.
-let resumedChains = (config: Config.t, ~resumed: array<Persistence.chainProgress>): array<
+let resumedChains = (config: Config.t, ~resumed: array<Runtime.chainProgress>): array<
   Metrics.chainMetrics,
 > =>
   config.chainMap
@@ -397,7 +397,7 @@ let resumedChains = (config: Config.t, ~resumed: array<Persistence.chainProgress
     }
     let sourceBlockNumber = row->Option.mapOr(0, row => row.sourceBlockNumber)
     let timestampCaughtUpToHeadOrEndblock =
-      row->Option.flatMap(row => row.timestampCaughtUpToHeadOrEndblock)
+      row->Option.flatMap(row => row.readyAt)->Option.map(Date.fromTime)
     let metrics: Metrics.chainMetrics = {
       chainId: chain.id,
       poweredByHyperSync: switch chain.sourceConfig {
@@ -411,7 +411,6 @@ let resumedChains = (config: Config.t, ~resumed: array<Persistence.chainProgress
       numEventsProcessed: row->Option.mapOr(0., row => row.numEventsProcessed),
       latestFetchedBlockNumber: Pervasives.max(progressBlockNumber, 0),
       knownHeight: sourceBlockNumber,
-      numBatchesFetched: 0,
       startBlock,
       endBlock,
       numAddresses: 0,
@@ -476,14 +475,20 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
   // chains and leave the chains it skipped with nothing to resume. The
   // supervisor closes its connections before forking, so its workers get the
   // whole budget.
-  let storage = Storage.makeStorageFromEnv(~config, ~logger)
   // Checked here once, so the workers don't each check the same handlers.
   let autoLoadFiles = await HandlerLoader.getAutoLoadFiles(~config)
-  let (resumed, ()) = await Promise.all2((
-    storage->Persistence.initForSupervisor(~logger, ~config, ~reset),
+  let (indexer, ()) = await Promise.all2((
+    Indexer.make(
+      ~storage=Storage.optionsFromEnv(~config),
+      ~config,
+      ~purpose=Supervise,
+      ~reset,
+      ~isDevelopmentMode=config.isDev,
+      ~logger,
+    ),
     HandlerLoader.typeCheck(~config, ~logger, ~autoLoadFiles),
   ))
-  await storage.close()
+  await indexer->StorageClient.close
 
   let startTime = Date.make()
   let startTimeRef = Performance.now()
@@ -505,8 +510,7 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
   let shouldUseTui = Tui.shouldUse(~config)
   // A run that resumed with every chain already caught up owes nobody a wait:
   // its workers start realtime and there is no barrier to open.
-  let holdRealtime =
-    resumed->Array.some(chain => chain.timestampCaughtUpToHeadOrEndblock->Option.isNone)
+  let holdRealtime = !(indexer->Runtime.isRealtime)
   let group = {running: [], stopping: false, holdingRealtime: holdRealtime}
   group.running =
     workers->Array.mapWithIndex((worker, workerIndex) =>
@@ -558,7 +562,7 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
   )
 
   if shouldUseTui {
-    let resumedChains = resumedChains(config, ~resumed)
+    let resumedChains = resumedChains(config, ~resumed=indexer->Indexer.chains)
     Tui.start(~config, ~logger, ~getMetrics=() =>
       group.running->displayedSnapshots(~resumedChains, ~empty=[]->merge)->merge
     )

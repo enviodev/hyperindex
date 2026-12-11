@@ -4,7 +4,7 @@
 // same way.
 
 // The public console/state chain shape. Kept to exactly this field set for
-// backward compatibility with consumers like RACE — new metric fields stay off
+// backward compatibility with consumers like RACE: new metric fields stay off
 // the HTTP response.
 type chainData = {
   chainId: ChainId.t,
@@ -44,7 +44,8 @@ let toChainData = (m: Metrics.chainMetrics): chainData => {
   numEventsProcessed: m.numEventsProcessed,
   latestFetchedBlockNumber: m.latestFetchedBlockNumber,
   knownHeight: m.knownHeight,
-  numBatchesFetched: m.numBatchesFetched,
+  // Nothing counts it; the field stays for the consumers above.
+  numBatchesFetched: 0,
   startBlock: m.startBlock,
   endBlock: m.endBlock,
   numAddresses: m.numAddresses,
@@ -100,7 +101,7 @@ let startServer = (
     res->setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
     res->setHeader("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept")
 
-    if req.method === Rest.Options {
+    if req.method === "OPTIONS" {
       res->sendStatus(200)
     } else {
       next()

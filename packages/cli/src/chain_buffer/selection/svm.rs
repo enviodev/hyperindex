@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -14,6 +14,7 @@ use crate::config_parsing::human_config::svm::ArgDef;
 use crate::ecosystems::svm::borsh_decoder::{parse_defined_types, ArgsSchema};
 use crate::ecosystems::svm::types::{hex_to_bytes, parse_values, required};
 use crate::hex::to_hex;
+use crate::js_number::u64_to_js;
 use crate::registration_start_block::has_started;
 
 /// One instruction call with the fields matching and item building read, lifted
@@ -130,7 +131,7 @@ pub struct SvmProgramInput {
 }
 
 pub(crate) struct Registration {
-    pub index: i64,
+    pub index: u32,
     pub is_wildcard: bool,
     /// Earliest slot this registration accepts; `None` is unrestricted.
     pub start_block: Option<i64>,
@@ -188,7 +189,14 @@ impl Registration {
             })?;
         }
         Ok(Self {
-            index: input.index,
+            index: u32::try_from(input.index).with_context(|| {
+                format!(
+                    "registration index {} for instruction {} is outside 0 to {}",
+                    input.index,
+                    instruction.name,
+                    u32::MAX
+                )
+            })?,
             is_wildcard: input.is_wildcard,
             start_block: input.start_block,
             is_inner: input.is_inner,
@@ -213,7 +221,7 @@ impl Registration {
         call: &InstructionView,
         store: &StoreInner,
     ) -> bool {
-        let slot = call.slot as i64;
+        let slot = u64_to_js(call.slot);
         has_started(self.start_block, slot)
             && (self.is_wildcard
                 || store.is_indexed_at(call.program_id.as_bytes(), instruction.contract_idx, slot))
@@ -273,7 +281,7 @@ fn parse_accounts(values: Option<Vec<String>>, position: usize) -> Result<Vec<Ad
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct BuiltInstructionSelection {
     program_id: String,
-    /// 0, 1, 2, 4 or 8 bytes — see `Instruction::wire_prefix`.
+    /// 0, 1, 2, 4 or 8 bytes; see `Instruction::wire_prefix`.
     prefix: Vec<u8>,
     accounts: [Option<Vec<String>>; 10],
     is_inner: Option<bool>,
@@ -351,13 +359,13 @@ pub(crate) struct BuiltSelection {
 pub(crate) struct SelectionBuilder {
     instructions: Vec<Arc<Instruction>>,
     /// Registration index → (position in `instructions`, registration).
-    registrations: HashMap<i64, (usize, Arc<Registration>)>,
+    registrations: BTreeMap<i64, (usize, Arc<Registration>)>,
 }
 
 impl SelectionBuilder {
     pub(crate) fn from_programs(programs: &[SvmProgramInput], store: &StoreInner) -> Result<Self> {
         let mut instructions = Vec::new();
-        let mut registrations = HashMap::new();
+        let mut registrations = BTreeMap::new();
         for program in programs {
             let contract_idx = store.contract_idx(&program.name).with_context(|| {
                 format!(
@@ -403,7 +411,7 @@ impl SelectionBuilder {
                 for reg in &parsed {
                     anyhow::ensure!(
                         registrations
-                            .insert(reg.index, (position, Arc::clone(reg)))
+                            .insert(i64::from(reg.index), (position, Arc::clone(reg)))
                             .is_none(),
                         "Duplicate registration index {} for instruction {}",
                         reg.index,
@@ -426,9 +434,7 @@ impl SelectionBuilder {
 
     /// Every registration's index, ascending.
     pub(crate) fn registration_indexes(&self) -> Vec<i64> {
-        let mut indexes: Vec<i64> = self.registrations.keys().copied().collect();
-        indexes.sort_unstable();
-        indexes
+        self.registrations.keys().copied().collect()
     }
 
     pub(crate) fn build(&self, registration_indexes: &[i64]) -> Result<BuiltSelection> {
@@ -474,7 +480,7 @@ impl SelectionBuilder {
                 fields::push_unique(&mut instruction_columns, column);
             }
 
-            // Placeholder configs carry no real program — skip rather than
+            // Placeholder configs carry no real program: skip rather than
             // ship a degenerate match-all selection.
             if instruction.program_id.is_empty() {
                 continue;
@@ -650,7 +656,7 @@ mod tests {
         _set: &AddressSet,
         built: &BuiltSelection,
         instr: &InstructionCall,
-    ) -> Vec<i64> {
+    ) -> Vec<u32> {
         let address_store = store.handle();
         let address_store = address_store.read().unwrap();
         let view = InstructionView {
@@ -997,7 +1003,7 @@ mod tests {
         // PROG_A registered for "Owned": its registration plus the wildcard.
         let (store, set, built) = build(&programs, &[0, 1, 2], &[("Owned", PROG_A)]);
         let with_owner = route_indexes(&store, &set, &built, &instr);
-        // Nothing registered: the wildcard only — no fallback into
+        // Nothing registered: the wildcard only, no fallback into
         // program-bound registrations.
         let (store, set, built) = build(&programs, &[0, 1, 2], &[]);
         let without_owner = route_indexes(&store, &set, &built, &instr);
@@ -1035,7 +1041,7 @@ mod tests {
             instr.slot = slot;
             route_indexes(&store, &set, &built, &instr)
         };
-        assert_eq!((at(69), at(70)), (Vec::<i64>::new(), vec![0]));
+        assert_eq!((at(69), at(70)), (Vec::<u32>::new(), vec![0]));
     }
 
     #[test]
@@ -1138,7 +1144,7 @@ mod tests {
         let instr = instruction(PROG_A, &[0x21]);
         assert_eq!(
             route_indexes(&store, &set, &built, &instr),
-            Vec::<i64>::new()
+            Vec::<u32>::new()
         );
     }
 

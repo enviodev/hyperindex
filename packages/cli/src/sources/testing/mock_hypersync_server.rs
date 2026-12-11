@@ -2,8 +2,8 @@
 //!
 //! The query path never touches JS: the Rust `hypersync_client` builds the
 //! query, POSTs it, and decodes the response, so nothing on the JS side can
-//! observe or fake it. This server sits at the far end of that stack — real
-//! HTTP, real wire format — so a test can assert on the query the client
+//! observe or fake it. This server sits at the far end of that stack (real
+//! HTTP, real wire format), so a test can assert on the query the client
 //! actually sent and hand back a page the client actually decodes.
 //!
 //! Requests are captured as JSON text: a `Json` query verbatim, a Cap'n Proto
@@ -12,11 +12,6 @@
 //! format: a packed Cap'n Proto message carrying one Arrow IPC file per table.
 //!
 //! EVM only.
-
-#![allow(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: a test server answering in real time"
-)]
 
 use std::collections::{HashMap, VecDeque};
 use std::net::TcpListener as StdTcpListener;
@@ -39,6 +34,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 
+use crate::js_number::u64_to_js;
 use crate::sources::testing::mock_http;
 
 const QUERY_PATH: &str = "/query/arrow-ipc";
@@ -61,10 +57,10 @@ struct State {
     /// Response specs, one per query. An exhausted queue serves an empty page
     /// covering the queried range, so a test only has to pin the pages it
     /// cares about.
-    responses: VecDeque<Value>,
+    responses: VecDeque<QueuedResponse>,
     /// HTTP-level replies for `/height`, one per request. An exhausted queue
     /// answers with `height`.
-    height_replies: VecDeque<Value>,
+    height_replies: VecDeque<RawReply>,
     /// Rows the server holds the way HyperSync holds a chain: a query no queued
     /// response answers gets the rows its selection matches. See `chain_page`.
     chain: Option<Value>,
@@ -74,8 +70,8 @@ struct State {
 }
 
 struct FixedPage {
-    plain: Arc<Vec<u8>>,
-    cached: Arc<Vec<u8>>,
+    plain: Arc<[u8]>,
+    cached: Arc<[u8]>,
 }
 
 /// A HyperSync server bound to a localhost port, ephemeral unless one is given.
@@ -112,7 +108,7 @@ impl MockHyperSyncServer {
             .port();
 
         let state = Arc::new(Mutex::new(State {
-            height: height.unwrap_or(0).max(0) as u64,
+            height: u64::try_from(height.unwrap_or(0)).unwrap_or(0),
             ..Default::default()
         }));
         let (shutdown, shutdown_rx) = watch::channel(false);
@@ -143,7 +139,7 @@ impl MockHyperSyncServer {
 
     #[napi]
     pub fn set_height(&self, height: i64) {
-        self.state.lock().unwrap().height = height.max(0) as u64;
+        self.state.lock().unwrap().height = u64::try_from(height).unwrap_or(0);
     }
 
     /// Queue the page the next query is answered with. See `build_page` for the
@@ -153,7 +149,11 @@ impl MockHyperSyncServer {
         let value: Value = serde_json::from_str(&spec)
             .context("parse mock hypersync response spec")
             .map_err(err)?;
-        self.state.lock().unwrap().responses.push_back(value);
+        let response = match raw_reply(&value).map_err(err)? {
+            Some(reply) => QueuedResponse::Reply(reply),
+            None => QueuedResponse::Page(value),
+        };
+        self.state.lock().unwrap().responses.push_back(response);
         Ok(())
     }
 
@@ -164,10 +164,10 @@ impl MockHyperSyncServer {
         let value: Value = serde_json::from_str(&spec)
             .context("parse mock hypersync height reply")
             .map_err(err)?;
-        if raw_reply(&value).is_none() {
-            return Err(err("a height reply needs a `status`"));
-        }
-        self.state.lock().unwrap().height_replies.push_back(value);
+        let reply = raw_reply(&value)
+            .map_err(err)?
+            .ok_or_else(|| err("a height reply needs a `status`"))?;
+        self.state.lock().unwrap().height_replies.push_back(reply);
         Ok(())
     }
 
@@ -210,7 +210,7 @@ impl MockHyperSyncServer {
     /// size of the encoded page.
     #[cfg(test)]
     pub(crate) fn serve_fixed_page(&self, spec: &Value) -> Result<usize> {
-        let encode = |wrap| build_page(Some(spec), &Value::Null, 0, wrap).map(Arc::new);
+        let encode = |wrap| build_page(Some(spec), &Value::Null, 0, wrap).map(Arc::from);
         let page = FixedPage {
             plain: encode(Wrap::Plain)?,
             cached: encode(Wrap::Cached)?,
@@ -224,7 +224,7 @@ impl MockHyperSyncServer {
     /// chain's server encodes, on its own query path.
     #[cfg(test)]
     pub(crate) fn serve_fixed_body(&self, body: Vec<u8>) {
-        let body = Arc::new(body);
+        let body: Arc<[u8]> = Arc::from(body);
         self.state.lock().unwrap().fixed_page = Some(FixedPage {
             plain: body.clone(),
             cached: body,
@@ -285,7 +285,7 @@ async fn handle_connection(
                     let mut state = state.lock().unwrap();
                     (state.height_replies.pop_front(), state.height)
                 };
-                if let Some(raw) = reply.as_ref().and_then(raw_reply) {
+                if let Some(raw) = reply {
                     write_raw_reply(&mut stream, &raw).await?;
                     continue;
                 }
@@ -388,9 +388,11 @@ async fn answer_query(
     };
     // A spec carrying a status answers at the HTTP level instead of with a
     // page: rate limiting and payload-too-large are statuses the client acts on.
-    if let Some(raw) = spec.as_ref().and_then(raw_reply) {
-        return write_raw_reply(stream, &raw).await;
-    }
+    let spec = match spec {
+        Some(QueuedResponse::Reply(raw)) => return write_raw_reply(stream, &raw).await,
+        Some(QueuedResponse::Page(spec)) => Some(spec),
+        None => None,
+    };
     let page = serde_json::from_str(&body)
         .context("expected a JSON query body")
         .and_then(|query: Value| {
@@ -595,8 +597,22 @@ struct RawReply {
     body: String,
 }
 
-fn raw_reply(spec: &Value) -> Option<RawReply> {
-    let status = spec.get("status")?.as_u64()? as u16;
+/// What a queued response answers a query with, decided when it is queued.
+enum QueuedResponse {
+    Reply(RawReply),
+    /// A page spec, in the shape `build_page` reads.
+    Page(Value),
+}
+
+/// `None` for a spec without a `status`, which is a page instead.
+fn raw_reply(spec: &Value) -> Result<Option<RawReply>> {
+    let Some(status) = spec.get("status") else {
+        return Ok(None);
+    };
+    let status = status
+        .as_u64()
+        .and_then(|status| u16::try_from(status).ok())
+        .with_context(|| format!("`status` must be a number from 0 to 65535, got {status}"))?;
     let headers = spec
         .get("headers")
         .and_then(Value::as_object)
@@ -615,7 +631,7 @@ fn raw_reply(spec: &Value) -> Option<RawReply> {
                 .collect()
         })
         .unwrap_or_default();
-    Some(RawReply {
+    Ok(Some(RawReply {
         status,
         headers,
         body: spec
@@ -623,7 +639,7 @@ fn raw_reply(spec: &Value) -> Option<RawReply> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
-    })
+    }))
 }
 
 async fn write_raw_reply(stream: &mut TcpStream, raw: &RawReply) -> Result<()> {
@@ -649,6 +665,10 @@ async fn write_response(
 /// The height stream the source subscribes to at the head. Emits the current
 /// height on connect and on every change, with the keep-alive pings the client
 /// uses to tell a live connection from a stale one.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test server answering in real time, as a real endpoint would"
+)]
 async fn stream_heights(
     stream: &mut TcpStream,
     state: Arc<Mutex<State>>,
@@ -721,7 +741,7 @@ fn build_page(spec: Option<&Value>, query: &Value, height: u64, wrap: Wrap) -> R
     let archive_height = spec
         .get("archiveHeight")
         .and_then(Value::as_i64)
-        .unwrap_or(height as i64);
+        .unwrap_or_else(|| u64_to_js(height));
 
     let blocks = encode_table(spec.get("blocks"), block_kind).context("encode blocks")?;
     let transactions =
@@ -756,8 +776,8 @@ fn build_page(spec: Option<&Value>, query: &Value, height: u64, wrap: Wrap) -> R
         }
 
         // `traces` is left unset on purpose: the client only reads it when the
-        // field is present, and an unset Data field would decode as zero bytes
-        // — not a valid Arrow IPC file.
+        // field is present, and an unset Data field would decode as zero bytes,
+        // not a valid Arrow IPC file.
         let mut data = response.init_data();
         data.set_blocks(&blocks);
         data.set_transactions(&transactions);
@@ -807,7 +827,7 @@ enum Kind {
     Bool,
     /// Fixed-width binary (hashes, addresses) and opaque data, verbatim.
     Bytes,
-    /// Big-endian integer with no leading zero bytes — the encoding the client
+    /// Big-endian integer with no leading zero bytes: the encoding the client
     /// requires of every numeric binary column.
     Quantity,
 }
@@ -1061,6 +1081,19 @@ mod tests {
                 .flat_map(|batch| simple_types::Log::from_arrow(batch).expect("logs"))
                 .collect(),
         }
+    }
+
+    /// Served as a page, a status that fits no HTTP reply would hide the
+    /// failure the fixture meant to inject.
+    #[test]
+    fn a_response_with_a_status_past_u16_is_refused() {
+        let server = MockHyperSyncServer::new(None, None).unwrap();
+        assert_eq!(
+            server
+                .push_response(r#"{"status": 65965}"#.to_string())
+                .map_err(|error| error.reason.clone()),
+            Err("`status` must be a number from 0 to 65535, got 65965".to_string())
+        );
     }
 
     #[test]

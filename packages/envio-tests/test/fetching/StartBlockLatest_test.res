@@ -178,6 +178,39 @@ describe("start_block: latest", () => {
       )).toEqual(([(1337, 500)], 0))
     },
   )
+
+  scenario->Scenario.it(
+    "migrates storage that exists without making a source to read the head",
+    ~sources=[{chain: 1337, methods, autoHeight: 500}],
+    async (~t, ~indexer, ~source as _) => {
+      // A HyperSync source can't be made without an API token, and the head
+      // is read only when storage is built.
+      let hyperSyncWithoutToken = {
+        ...Config.hyperSync("https://1337.hypersync.xyz", ~env=indexer.config.env),
+        apiToken: None,
+      }
+      let config = {
+        ...indexer.config,
+        chainMap: indexer.config.chainMap->ChainMap.mapWithKey(
+          (_, chain): Config.chain => {
+            ...chain,
+            sourceConfig: EvmSourceConfig({hypersync: Some(hyperSyncWithoutToken), rpcs: []}),
+          },
+        ),
+      }
+      let logger = Logger.makeInMemory()
+      let migrated = await Indexer.make(
+        ~storage=Storage.optionsFromEnv(~config, ~pgSchema=indexer.pgSchema),
+        ~config,
+        ~purpose=Migrate,
+        ~reset=false,
+        ~isDevelopmentMode=false,
+        ~logger,
+      )
+      await migrated->StorageClient.close
+      t.expect(await persistedStartBlocks(indexer)).toEqual([(1337, 500)])
+    },
+  )
 })
 
 // What startup refused with, without the line that says where its logs went.
@@ -217,7 +250,7 @@ describe("start_block: latest against sources that struggle", () => {
             ],
           },
         ],
-        ~sourceTiming={getHeightRetryInterval: (~retry as _) => 1},
+        ~sourceTiming={heightRetry: RealtimeChain.retryEvery(1)},
       ),
     ).toEqual([(1337, 777)])
   })

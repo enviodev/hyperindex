@@ -167,16 +167,18 @@ let counters = async (indexer: IndexerRunner.t): array<counter> =>
   (await indexer.query("Counter"))->Array.toSorted((a: counter, b) =>
     Int.compare(a.chainId, b.chainId)
   )
-let counterHistory = (indexer: IndexerRunner.t): promise<array<Change.t<counter>>> =>
+let counterHistory = (indexer: IndexerRunner.t): promise<array<HistoryRow.t<counter>>> =>
   indexer.queryHistory("Counter")
 
 // Brings both chains into the reorg threshold and up to block 102, with chain
-// 1337 writing block 102 first — so chain 100's block-102 checkpoint carries a
+// 1337 writing block 102 first, so chain 100's block-102 checkpoint carries a
 // higher id than the chain-1337 rows a reorg on 1337 has to delete.
 let driveBothChainsToBlock102 = async (
   ~indexer: IndexerRunner.t,
   ~source100: MockSource.t,
   ~source1337: MockSource.t,
+  // Otherwise both chains report the same hash for every block number.
+  ~chain1337Block102Hash=?,
 ) => {
   let _ = await Promise.all2((
     Scenario.enterReorgThreshold(~indexer, ~source=source100),
@@ -202,7 +204,11 @@ let driveBothChainsToBlock102 = async (
   await source1337.expectItemsQueries([
     {
       fromBlock: 102,
-      reply: Respond({items: [transfer(~block=102, ~count=13372n)], latestFetchedBlockNumber: 102}),
+      reply: Respond({
+        items: [transfer(~block=102, ~count=13372n)],
+        latestFetchedBlockNumber: 102,
+        latestFetchedBlockHash: ?chain1337Block102Hash,
+      }),
     },
   ])
   await indexer.getBatchWritePromise()
@@ -216,13 +222,13 @@ let driveBothChainsToBlock102 = async (
 }
 
 // Reorgs `source` at `atBlock`: the range above it comes back reporting a
-// different hash, and the depth search re-fetches `scanned` — the blocks the
+// different hash, and the depth search re-fetches `scanned`: the blocks the
 // chain still has hashes for. A block listed as `#valid` answers with the hash
 // already stored and `#orphaned` with a different one, so the rollback targets
 // the highest valid block among them.
 //
 // A rollback that reaches `sibling` resets its in-flight queries, so those are
-// voided in the mock first — otherwise its pre-rollback queries stay pending
+// voided in the mock first. Otherwise its pre-rollback queries stay pending
 // there and the ones it re-issues can't be told apart from them. An isolated
 // rollback leaves the sibling indexing, and passes no `sibling` to void.
 let reorgAt = async (
@@ -247,7 +253,7 @@ let reorgAt = async (
     chunksAbove ? [reorg, {partitionId: "0", reply: LeavePending}] : [reorg],
   )
   // The depth search drops the source's orphaned-chain state before it reads
-  // any hash, so this is the one point both shapes of the search pass through —
+  // any hash, so this is the one point both shapes of the search pass through,
   // and the only thing separating "the rollback hasn't started" from "there is
   // no rollback" for a search that never asks for a hash at all.
   await Scenario.waitUntil(
@@ -397,7 +403,7 @@ let checkpoint = (~id, ~chain, ~block, ~events): InternalTable.Checkpoints.t => 
   eventsProcessed: events,
 }
 
-let counterSet = (~checkpointId, ~chain, ~count): Change.t<counter> => Set({
+let counterSet = (~checkpointId, ~chain, ~count): HistoryRow.t<counter> => Set({
   checkpointId,
   entityId: "total"->EntityId.unsafeOfString,
   entity: {id: "total", count, chainId: chain},
@@ -456,6 +462,102 @@ describe("Isolated multichain rollback", () => {
         (byChain(100), byChain(1337)),
         ~message="Each chain's ids are 1, 2 against its own ascending blocks",
       ).toEqual(([(1n, 101), (2n, 102)], [(1n, 101), (2n, 102)]))
+    },
+  )
+
+  // A resume checks each chain's blocks against the hashes that chain stored.
+  // Two chains share block numbers, not hashes, so a chain compared against its
+  // sibling's hashes reports a reorg that never happened.
+  scenario->Scenario.it(
+    "Resumes each chain against its own stored block hashes",
+    ~sources=[{chain: 100, methods}, {chain: 1337, methods}],
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      let source100 = source(100)
+      let source1337 = source(1337)
+
+      await driveBothChainsToBlock102(
+        ~indexer,
+        ~source100,
+        ~source1337,
+        ~chain1337Block102Hash="0x102b",
+      )
+
+      source100.setAutoHeight(300)
+      source1337.setAutoHeight(300)
+      let restarted = await indexer.restart()
+
+      await source1337.expectItemsQueries([
+        {
+          coversBlock: 103,
+          reply: Respond({
+            items: [transfer(~block=103, ~count=13373n)],
+            latestFetchedBlockNumber: 103,
+            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102b"},
+          }),
+        },
+      ])
+      await restarted.getBatchWritePromise()
+      await source100.expectItemsQueries([
+        {
+          coversBlock: 103,
+          reply: Respond({
+            items: [transfer(~block=103, ~count=1003n)],
+            latestFetchedBlockNumber: 103,
+          }),
+        },
+      ])
+      await restarted.getBatchWritePromise()
+
+      t.expect(
+        (
+          await counters(restarted),
+          await progressByChain(restarted),
+          source100.reorgCallCount(),
+          source1337.reorgCallCount(),
+        ),
+        ~message="Both chains index block 103 with no reorg",
+      ).toEqual((
+        [{id: "total", count: 1003n, chainId: 100}, {id: "total", count: 13373n, chainId: 1337}],
+        progress(~chain100="103", ~chain1337="103"),
+        0,
+        0,
+      ))
+    },
+  )
+
+  // The hashes a chain scanned before a restart are its only record of the
+  // blocks it indexed, so a reorg the restart slept through still shows up.
+  scenario->Scenario.it(
+    "Rolls back a reorg that happened while the indexer was stopped",
+    ~sources=[{chain: 100, methods}, {chain: 1337, methods}],
+    ~reorgThresholdReadyTolerance=0,
+    async (~t, ~indexer, ~source) => {
+      let source100 = source(100)
+      let source1337 = source(1337)
+
+      await driveBothChainsToBlock102(~indexer, ~source100, ~source1337)
+
+      source100.setAutoHeight(300)
+      source1337.setAutoHeight(300)
+      let restarted = await indexer.restart()
+      await reorgAt(
+        ~indexer=restarted,
+        ~source=source1337,
+        ~sibling=source100,
+        ~atBlock=102,
+        ~scanned=[(101, #valid)],
+        ~chunksAbove=false,
+      )
+      await reindexBlock102(~indexer=restarted, ~source=source1337, ~count=999n)
+
+      t.expect(
+        (await counters(restarted), await progressByChain(restarted)),
+        ~message="Chain 1337 re-indexes block 102 from the new chain",
+      ).toEqual((
+        [{id: "total", count: 1002n, chainId: 100}, {id: "total", count: 999n, chainId: 1337}],
+        progress(~chain100="102", ~chain1337="102"),
+      ))
     },
   )
 
@@ -841,7 +943,7 @@ describe("Isolated multichain rollback", () => {
   )
   // The superseding rollback recomputes progress from the checkpoints, and a
   // chain the superseded diff already moved can land on exactly the block it is
-  // already at — reporting no move of its own. It is still a chain whose stored
+  // already at, reporting no move of its own. It is still a chain whose stored
   // progress the write has to correct, so the superseded diff's rows have to
   // survive into this one.
   scenario->Scenario.it(
@@ -861,7 +963,7 @@ describe("Isolated multichain rollback", () => {
       await reorgAtBlock102(~indexer, ~source=source1337, ~sibling=source100)
 
       // Only chain 1337 re-indexes, so its batch is what carries the merged
-      // diff — including chain 100's progress row, which this rollback had no
+      // diff, including chain 100's progress row, which this rollback had no
       // move of its own to report.
       await reindexBlock102(~indexer, ~source=source1337, ~count=999n)
 
@@ -878,7 +980,7 @@ describe("Isolated multichain rollback", () => {
 
   // A rollback never moves a chain forward. When the superseded diff took its
   // chain below every checkpoint that chain has left, the rollback replacing it
-  // recomputes that chain's progress from those same checkpoints — a block the
+  // recomputes that chain's progress from those same checkpoints: a block the
   // chain is no longer at. Only the chain that reorged this time is clamped to
   // its own fork block, so the superseded chain has to be held down by where the
   // first rollback already left it.
@@ -915,7 +1017,7 @@ describe("Isolated multichain rollback", () => {
 
       // No batch has carried that diff, so this reorg supersedes it. Chain 1337
       // is no longer the reorg chain, so its progress is recomputed from the
-      // block-150 checkpoint still in the database — 49 blocks above where the
+      // block-150 checkpoint still in the database, 49 blocks above where the
       // superseded rollback left it.
       await reorgAt(
         ~indexer,
@@ -943,7 +1045,7 @@ describe("Isolated multichain rollback", () => {
   // The fork block bounds where a rollback may leave a chain, whether or not the
   // chain still has a checkpoint at or below it. Recomputing progress from the
   // checkpoints alone lands on the block below the lowest one deleted, which
-  // sits above the fork whenever the chain has no checkpoint in between — the
+  // sits above the fork whenever the chain has no checkpoint in between: the
   // blocks between the fork and that checkpoint carried no events on the
   // orphaned chain, but the chain that replaced it can have its own.
   fullHistoryScenario->Scenario.it(
@@ -957,7 +1059,7 @@ describe("Isolated multichain rollback", () => {
       await driveToDistantChain1337(~indexer, ~source100, ~source1337)
 
       // Chain 1337 has nothing hashed below block 150, so the rollback falls
-      // back to block 100, the block below the reorg window — while the
+      // back to block 100, the block below the reorg window, while the
       // recompute from the block-150 checkpoint it deletes would land on 149.
       await reorgAt(
         ~indexer,
@@ -1049,7 +1151,7 @@ describe("Isolated multichain rollback", () => {
   // rollback the two frontiers differ: the rollback's diff moved chain 1337 to
   // an id of its own, while chain 100 kept indexing past it. A row of chain
   // 1337's that reached ClickHouse but never Postgres sits at an id chain 100 has
-  // committed — and only chain 1337's copy goes.
+  // committed, and only chain 1337's copy goes.
   clickHouseScenario->Scenario.it(
     "Trims ClickHouse to each chain's own frontier on a resume after an isolated rollback",
     ~sources=[{chain: 100, methods}, {chain: 1337, methods}],
@@ -1127,7 +1229,7 @@ describe("Isolated multichain rollback", () => {
   )
 
   // ClickHouse is append-only, so a rollback reaches it as a diff row stamped with
-  // the first checkpoint id after what the chain had committed — above the rows
+  // the first checkpoint id after what the chain had committed, above the rows
   // it replaces, so it outranks them. Only the chain's own next batch lifts the
   // frontier past that id, though, and the view reads nothing above it: while a
   // sibling carries the diff, the frontier sits between the orphaned rows and
@@ -1164,7 +1266,7 @@ describe("Isolated multichain rollback", () => {
         ~scanned=[(101, #valid), (102, #valid)],
       )
 
-      // Only chain 100 progresses, so its batch is what commits the diff — and
+      // Only chain 100 progresses, so its batch is what commits the diff, and
       // its own ids never reach the one the diff carries.
       await source100.expectItemsQueries([
         {coversBlock: 103, reply: Respond({items: [], latestFetchedBlockNumber: 104})},
@@ -1182,7 +1284,7 @@ describe("Isolated multichain rollback", () => {
             )
           )->String.trim,
           // The diff's own checkpoint, carrying the chain it belongs to and the
-          // block the rollback left it on — nothing else would put it under the
+          // block the rollback left it on: nothing else would put it under the
           // frontier the view reads.
 
           (

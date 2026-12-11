@@ -1,7 +1,7 @@
 //! Per-field RPC knowledge: which store column a requested field lands in,
 //! which JSON-RPC response carries it, and how its raw value decodes.
 //!
-//! The store field enums are the single source of field identity — their
+//! The store field enums are the single source of field identity: their
 //! ordinal is the selection-mask bit and their `name()` is both the JS property
 //! and, for every EVM field, the JSON-RPC response key. Decoding targets
 //! `simple_types`, the same structs the HyperSync path fills, so both sources
@@ -113,12 +113,18 @@ pub(crate) fn tx_mask(fields: &[TransactionField]) -> u64 {
 /// The block field the store derives from its key, so a row always has it.
 pub(crate) const BLOCK_KEY_MASK: u64 = 1u64 << (EvmBlockField::Number as u32);
 
+/// The block field every log carries itself, as `blockHash`.
+pub(crate) const BLOCK_HASH_MASK: u64 = 1u64 << (EvmBlockField::Hash as u32);
+
+/// The block field most logs carry too, as `blockTimestamp`.
+pub(crate) const BLOCK_TIMESTAMP_MASK: u64 = 1u64 << (EvmBlockField::Timestamp as u32);
+
 /// The reorg-detection fields every fetched block carries, whatever the user
 /// selected: the key, the timestamp the indexer reports progress with, and the
 /// two hashes a fork is detected by.
 pub(crate) const BLOCK_OBSERVATION_MASK: u64 = BLOCK_KEY_MASK
-    | (1u64 << (EvmBlockField::Timestamp as u32))
-    | (1u64 << (EvmBlockField::Hash as u32))
+    | BLOCK_TIMESTAMP_MASK
+    | BLOCK_HASH_MASK
     | (1u64 << (EvmBlockField::ParentHash as u32));
 
 /// Transaction fields left out of the chain-wide read, so that only a page
@@ -147,7 +153,7 @@ pub(crate) fn tx_mask_of(carrier: Carrier) -> u64 {
     MASKS[carrier as usize]
 }
 
-/// The requested fields a selection mask stands for — the inverse of
+/// The requested fields a selection mask stands for: the inverse of
 /// `tx_mask`, for turning an accumulated need back into a fetch.
 pub(crate) fn tx_fields_in(mask: u64) -> Vec<TransactionField> {
     use strum::VariantArray;
@@ -158,7 +164,7 @@ pub(crate) fn tx_fields_in(mask: u64) -> Vec<TransactionField> {
         .collect()
 }
 
-pub fn parse_hex_u64(s: &str) -> Result<u64> {
+pub(crate) fn parse_hex_u64(s: &str) -> Result<u64> {
     let hex = s
         .strip_prefix("0x")
         .or_else(|| s.strip_prefix("0X"))

@@ -53,18 +53,6 @@ module Checkpoints = {
     eventsProcessed: s.field("events_processed", S.int),
   })
 
-  // The checkpoint a rollback's diff rows are stamped with. It never reaches
-  // Postgres — there the diff is written straight to the entity table — but
-  // ClickHouse keeps the diff as history rows, and a checkpoint row for each,
-  // which is what maps a history row back to its block.
-  type diffCheckpoint = {
-    chainId: ChainId.t,
-    checkpointId: Internal.checkpointId,
-    // Where the rollback left the chain. At or below its stored progress, so a
-    // resume counts the row as covered rather than as something to trim back to.
-    blockNumber: int,
-  }
-
   let tableName = "envio_checkpoints"
 }
 
@@ -87,9 +75,4 @@ module RawEvents = {
       mkField("serial", BigSerial, ~isNullable, ~isPrimaryKey, ~fieldSchema=S.null(S.bigint)),
     ],
   )
-}
-
-module Views = {
-  let metaViewName = "_meta"
-  let chainMetadataViewName = "chain_metadata"
 }

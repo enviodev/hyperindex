@@ -94,20 +94,21 @@ describe("A rollback of an address registration", () => {
         },
       ])
       await indexer.getBatchWritePromise()
+      // The chain is within 200 blocks of the head it can fetch, so it fetches
+      // at the head: the registered contract is read address-free, and the
+      // config's NftFactory address by address, in one ChainWide partition
+      // from the registration block.
       await source.expectItemsQueries([
-        // The chain starts within 200 blocks of the head it can fetch, so the
-        // registered contract is read address-free. Its address registers after
-        // the config partition passed block 100, so a catch-up reads it from
-        // the registration block up to there.
         {
           partitionId: "3",
           fromBlock: 50,
           toBlock: Bounded(100),
           reply: Respond({items: []}),
         },
+      ])
+      await source.expectItemsQueries([
         {
-          // The partition the config's addresses are fetched in.
-          partitionId: "0",
+          partitionId: "3",
           fromBlock: 101,
           reply: Respond({
             items: [
@@ -118,15 +119,13 @@ describe("A rollback of an address registration", () => {
         },
       ])
       await indexer.getBatchWritePromise()
+      // NftFactory, now dynamic, is read address-free too: the ChainWide
+      // partition re-reads from its registration block up to where it was.
       await source.expectItemsQueries([
         {
-          partitionId: "3",
-          fromBlock: 101,
-          reply: Respond({items: [], latestFetchedBlockNumber: 300}),
-        },
-        {
-          partitionId: "4",
-          fromBlock: 101,
+          partitionId: "5",
+          fromBlock: 200,
+          toBlock: Bounded(300),
           reply: Respond({items: [], latestFetchedBlockNumber: 300}),
         },
       ])
@@ -168,21 +167,15 @@ describe("An address registered again for the same contract", () => {
           toBlock: Bounded(100),
           reply: Respond({items: []}),
         },
+      ])
+      await source.expectItemsQueries([
         {
-          partitionId: "0",
+          partitionId: "3",
           fromBlock: 101,
           reply: Respond({
             items: [registering(~blockNumber=200, ~event="Gravatar.TestEvent", [shared])],
             latestFetchedBlockNumber: 300,
           }),
-        },
-      ])
-      await indexer.getBatchWritePromise()
-      await source.expectItemsQueries([
-        {
-          partitionId: "3",
-          fromBlock: 101,
-          reply: Respond({items: [], latestFetchedBlockNumber: 300}),
         },
       ])
       await indexer.waitUntilIdle()

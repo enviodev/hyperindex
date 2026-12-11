@@ -144,65 +144,6 @@ describe("ChainId runtime representation", () => {
   })
 })
 
-// The ReScript `chainId` type is the one generated surface that changes with
-// the mode, so assert on the generated code rather than the config JSON.
-let generatedRescript = (~id) =>
-  Core.fromUserApi(
-    ~schema,
-    ~withIndexerTypes=true,
-    `
-name: generated-rescript
-chains:
-${evmChain(~id)}
-`,
-  ).indexerCode->Null.getOrThrow
-
-describe("ChainIdMode generated ReScript surface", () => {
-  it("keeps the polyvariant union and its exhaustive match for int32 ids", t => {
-    let code = generatedRescript(~id="2147483647")
-    t.expect((
-      code->String.includes("type chainId = [#2147483647]"),
-      code->String.includes("switch chainId {\n  | #2147483647 => indexer.chains."),
-      code->String.includes("type chainId = ChainId.t"),
-    )).toEqual((true, true, false))
-  })
-
-  it("uses ChainId.t when only a skipped chain is wide", t => {
-    // Skipped chains still get a `chainId` case, so `#2494104990` would be an
-    // out-of-range int polyvariant if the mode ignored them.
-    let code = Core.fromUserApi(
-      ~schema,
-      ~withIndexerTypes=true,
-      `
-name: skipped-wide-rescript
-chains:
-  - id: 1
-    rpc: https://rpc.example.test
-    start_block: 0
-  - id: 2494104990
-    skip: true
-    rpc: https://rpc.example.test
-    start_block: 0
-`,
-    ).indexerCode->Null.getOrThrow
-    t.expect((
-      code->String.includes("type chainId = ChainId.t"),
-      code->String.includes("#2494104990"),
-    )).toEqual((true, false))
-  })
-
-  it("falls back to ChainId.t when an id exceeds int32", t => {
-    // ReScript integer polyvariants are int32-bound, so a wide config can't use
-    // them — getChainById becomes a keyed lookup instead of an exhaustive match.
-    let code = generatedRescript(~id="2494104990")
-    t.expect((
-      code->String.includes("type chainId = ChainId.t"),
-      code->String.includes("->Dict.get(chainId->ChainId.toString)"),
-      code->String.includes("type chainId = [#"),
-    )).toEqual((true, true, false))
-  })
-})
-
 describe("ChainIdMode generated TypeScript surface", () => {
   it("keeps chain.id a number and the id union a numeric literal union", _ =>
     InternalTestIndexer.fromUserApi(
@@ -239,34 +180,4 @@ expectType<TypeEqual<EvmOnEventContext["chain"]["id"], 2494104990>>(true);
 `,
     )->ignore
   )
-})
-
-describe("ChainIdMode compat check", () => {
-  it("reports a stored/current mode mismatch on its own", t => {
-    // Int32 omits the key entirely, so widening shows up as an added key.
-    let int32 = `{"version": "1.0.0", "name": "demo"}`->JSON.parseOrThrow
-    let int64 = `{"version": "1.0.0", "chainIdMode": "int64", "name": "demo"}`->JSON.parseOrThrow
-    t.expect((
-      Config.diffPaths(~stored=int32, ~current=int64),
-      Config.diffPaths(~stored=int64, ~current=int32),
-      Config.diffPaths(~stored=int32, ~current=int32),
-    )).toEqual((["chainIdMode"], ["chainIdMode"], []))
-  })
-
-  it("fails the resume with the standard incompatible-config message", t => {
-    t.expect(
-      Config.incompatibleMessage(
-        ["chainIdMode"],
-        ~resetCommand="envio local db-migrate setup",
-        ~runCommand=None,
-        ~hasClickhouse=false,
-      ),
-    ).toBe(`The following config changes are incompatible with the existing indexer data:
-
-    - chainIdMode
-
-Pick one:
-  1. Revert the changes above      # resume indexing where it left off
-  2. envio local db-migrate setup  # delete all indexed data and start over`)
-  })
 })

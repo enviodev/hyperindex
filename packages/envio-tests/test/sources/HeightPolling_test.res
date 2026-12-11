@@ -30,11 +30,10 @@ type Gravatar {
 
 let fail = (mock: MockSource.t) => mock.rejectGetHeightOrThrow(JsError.make("height unavailable"))
 
-let ramp = SourceManager.makeGetHeightRetryInterval(
-  ~initialRetryInterval=50,
-  ~backoffMultiplicative=2,
-  ~maxRetryInterval=10_000,
-)
+let ramp: Runtime.retrySchedule = {
+  initialMillis: 50,
+  maxMillis: 10_000,
+}
 
 describe("Polling only for someone", () => {
   scenario->Scenario.it(
@@ -168,7 +167,7 @@ describe("Polling behind a stream", () => {
   scenario->Scenario.it(
     "Keeps polling a new connection until a poll made after it accounts for its head",
     ~sources=[{chain: 1337, methods: streaming, pollingInterval: 5}],
-    ~sourceTiming={getHeightRetryInterval: (~retry as _) => 1},
+    ~sourceTiming={heightRetry: retryEvery(1)},
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
       await reach(~sync=mock)
@@ -205,6 +204,9 @@ describe("Polling behind a stream", () => {
       polled.setAutoHeight(102)
       await indexer.advanceTime(10)
       await polled->answerQuery(~fromBlock=102, ~toBlock=102)
+      // The next wait's first poll included: the height feed's work settles
+      // first.
+      await indexer.advanceTime(0)
       await polled.expectNewHeightCallsAtLeast(1)
       // The answer ended the wait, and with it the distrusted stream's polling.
       await streamed.expectNewHeightCalls(0)
@@ -252,7 +254,7 @@ describe("Polling behind a stream", () => {
   scenario->Scenario.it(
     "Sits out the backoff when the stream drops while polls are failing",
     ~sources=[{chain: 1337, methods: streaming, pollingInterval: 10_000}],
-    ~sourceTiming={getHeightRetryInterval: (~retry as _) => 10_000},
+    ~sourceTiming={heightRetry: retryEvery(10_000)},
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
       await reach(~sync=mock)
@@ -269,7 +271,7 @@ describe("Polling behind a stream", () => {
   scenario->Scenario.it(
     "Keeps polling when a replaced connection's catch-up lands late",
     ~sources=[{chain: 1337, methods: streaming, pollingInterval: 5}],
-    ~sourceTiming={getHeightRetryInterval: (~retry as _) => 1},
+    ~sourceTiming={heightRetry: retryEvery(1)},
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
       await reach(~sync=mock)
@@ -295,7 +297,7 @@ describe("Height poll failures", () => {
   scenario->Scenario.it(
     "Gives up on a poll that never answers and polls again",
     ~sources=[{chain: 1337, pollingInterval: 10_000}],
-    ~sourceTiming={heightPollTimeout: 50, getHeightRetryInterval: (~retry as _) => 1},
+    ~sourceTiming={heightPollTimeout: 50, heightRetry: retryEvery(1)},
     async (~t, ~indexer, ~source) => {
       let mock = source(1337)
       await mock.expectNewHeightCalls(1)
@@ -311,7 +313,7 @@ describe("Height poll failures", () => {
   scenario->Scenario.it(
     "Waits the whole poll timeout before giving up on a poll",
     ~sources=[{chain: 1337, pollingInterval: 10_000}],
-    ~sourceTiming={heightPollTimeout: 50, getHeightRetryInterval: (~retry as _) => 1},
+    ~sourceTiming={heightPollTimeout: 50, heightRetry: retryEvery(1)},
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
       await mock.expectNewHeightCalls(1)
@@ -328,7 +330,7 @@ describe("Height poll failures", () => {
   scenario->Scenario.it(
     "Uses a height that answers after the poll was given up on",
     ~sources=[{chain: 1337, pollingInterval: 10_000}],
-    ~sourceTiming={heightPollTimeout: 50, getHeightRetryInterval: (~retry as _) => 10_000},
+    ~sourceTiming={heightPollTimeout: 50, heightRetry: retryEvery(10_000)},
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
       await mock.expectNewHeightCalls(1)
@@ -341,9 +343,20 @@ describe("Height poll failures", () => {
   )
 
   scenario->Scenario.it(
+    "Backs off a source whose height call throws rather than rejecting",
+    // Without `#getHeightOrThrow`, the mock's height call throws as it is made.
+    ~sources=[{chain: 1337, methods: [#getItemsOrThrow]}],
+    ~sourceTiming={heightRetry: retryEvery(1_000)},
+    async (~t, ~indexer, ~source as _) => {
+      await indexer.advanceTime(1_000)
+      t.expect(indexer->heightRetryIntervals).toEqual(["1000", "1000"])
+    },
+  )
+
+  scenario->Scenario.it(
     "Lets any answer reset the poll backoff, even one that proves no connection",
     ~sources=[{chain: 1337, methods: streaming, pollingInterval: 5}],
-    ~sourceTiming={getHeightRetryInterval: ramp},
+    ~sourceTiming={heightRetry: ramp},
     async (~t, ~indexer, ~source) => {
       let mock = source(1337)
       await reach(~sync=mock)
@@ -354,7 +367,7 @@ describe("Height poll failures", () => {
       await indexer.advanceTime(100)
       await mock.expectNewHeightCalls(1)
       // The stream connects while that poll is out. Asked before the connection,
-      // its answer can't prove it, so polling goes on — but the endpoint did
+      // its answer can't prove it, so polling goes on, but the endpoint did
       // answer, which is all the backoff measures.
       mock.setHeightSubscriptionStatus(Live)
       mock.resolveGetHeightOrThrow(100)
@@ -369,7 +382,7 @@ describe("Height poll failures", () => {
   scenario->Scenario.it(
     "Resets the poll backoff when a push recovers the stream after failed polls",
     ~sources=[{chain: 1337, methods: streaming, pollingInterval: 10_000}],
-    ~sourceTiming={getHeightRetryInterval: ramp},
+    ~sourceTiming={heightRetry: ramp},
     async (~t, ~indexer, ~source) => {
       let mock = source(1337)
       await reach(~sync=mock)
@@ -394,7 +407,7 @@ describe("Height poll failures", () => {
   scenario->Scenario.it(
     "Keeps the backoff a failing endpoint earned when its stream flaps",
     ~sources=[{chain: 1337, methods: streaming, pollingInterval: 10_000}],
-    ~sourceTiming={getHeightRetryInterval: (~retry as _) => 10_000},
+    ~sourceTiming={heightRetry: retryEvery(10_000)},
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
       await reach(~sync=mock)
@@ -428,7 +441,7 @@ describe("Height poll failures", () => {
   scenario->Scenario.it(
     "Drops the backoff when a push shows the source answering after all",
     ~sources=[{chain: 1337, methods: streaming, pollingInterval: 10_000}],
-    ~sourceTiming={getHeightRetryInterval: (~retry as _) => 60_000},
+    ~sourceTiming={heightRetry: retryEvery(60_000)},
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
       await reach(~sync=mock)

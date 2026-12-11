@@ -1,15 +1,12 @@
 //! HyperSync endpoint health checks that require network access.
 //! Run with: cargo test --features hypersync_health --test hypersync_health
 #![cfg(feature = "hypersync_health")]
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "a test against live endpoints, backing off on the real clock"
 )]
 
-use envio::config_parsing::chain_helpers::HypersyncChain;
-use envio::config_parsing::hypersync_endpoints::network_to_hypersync_url;
-use envio::scripts::print_missing_networks::{format_extra_chain, Diff};
-use strum::IntoEnumIterator;
+use envio::{all_hypersync_endpoints, Diff};
 
 async fn fetch_hypersync_health(hypersync_endpoint: &str) -> anyhow::Result<bool> {
     let client = reqwest::Client::builder()
@@ -25,7 +22,7 @@ const MAX_RETRIES: u32 = 3;
 
 #[tokio::test]
 async fn all_supported_endpoints_are_healthy() {
-    // Iterating HypersyncChain::iter() alone only covers chains already in
+    // Probing the enum's endpoints alone only covers chains already in
     // the enum, so chains added to the HyperSync API but missing from the
     // enum slip through, and chains the API dropped stay in the enum until
     // their endpoint dies. Report either kind of drift alongside the probe
@@ -44,18 +41,13 @@ async fn all_supported_endpoints_are_healthy() {
         drift.push(format!(
             "Network enum has HypersyncChain entries the API no longer lists \
              (drop their HypersyncChain subenum):\n{}",
-            diff.extra_chains
-                .iter()
-                .map(format_extra_chain)
-                .collect::<Vec<_>>()
-                .join("\n")
+            diff.extra_chains.join("\n")
         ));
     }
     // Probe every endpoint before reporting, so neither drift nor one dead
     // chain masks the rest.
     let mut failures = Vec::new();
-    for network in HypersyncChain::iter() {
-        let url = network_to_hypersync_url(&network);
+    for url in all_hypersync_endpoints() {
         let mut last_err = None;
         for attempt in 0..=MAX_RETRIES {
             if attempt > 0 {

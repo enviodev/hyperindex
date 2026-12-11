@@ -2,7 +2,7 @@ open Vitest
 
 // When the first dynamic registration for a contract arrives while a
 // mixed-contract partition is idle, registerDynamicContracts splits that
-// contract's addresses into their own partition — but the split partition
+// contract's addresses into their own partition, but the split partition
 // takes the original's mutPendingQueries array by reference. Both partitions
 // then push and consume queries in the same mutable array, so one partition's
 // consumeFetchedQueries can consume the other's fetched query and advance its
@@ -85,7 +85,7 @@ describe("Dynamic-registration partition split queue aliasing", () => {
 
       // The chain's ground truth: one event per static contract at block
       // 150,000, past the split. A query delivers an event when it covers the
-      // block and carries the emitter's address — exactly what a real source
+      // block and carries the emitter's address: exactly what a real source
       // would return.
       let worldEvents = [
         (gravatarAddress, 150_000, 0, "gravatar-150000"),
@@ -132,7 +132,7 @@ describe("Dynamic-registration partition split queue aliasing", () => {
       sourceMock.resolveGetHeightOrThrow(100_000)
 
       // Partition "0" holds both static config addresses (Gravatar + NftFactory)
-      // merged together — the mixed partition this test splits. It fetches its
+      // merged together: the mixed partition this test splits. It fetches its
       // whole range to 99,800 at once and sits idle there: the SimpleNft
       // partition holds the chain's frontier back, so it doesn't wait for a new
       // block either. It has to be idle when the registration lands: a
@@ -219,13 +219,18 @@ describe("Dynamic-registration partition split queue aliasing", () => {
         {partitionId: "4", fromBlock: 20_050, reply: LeavePending},
       ])
       await indexer.waitUntilIdle()
+      // The new head both answers partition "2" and wakes the new-block wait.
+      // When the two land in separate turns, a second fetch tick sends "2"'s
+      // later chunks early, so only each partition's first query past the split
+      // is pinned.
       let afterSplit =
         sourceMock.pendingItemsQueries
+        ->Array.filter(query => query.fromBlock <= 99_801)
         ->Array.map(
           query => (query.partitionId, query.fromBlock, query->MockSource.addresses->Array.length),
         )
         // Partitions sharing a fromBlock go out in an enqueue order this test
-        // doesn't describe — break the tie on id.
+        // doesn't describe, so break the tie on id.
         ->Array.toSorted(
           ((pA, a, _), (pB, b, _)) => a === b ? String.compare(pA, pB) : Int.compare(a, b),
         )
@@ -234,7 +239,8 @@ describe("Dynamic-registration partition split queue aliasing", () => {
       // frontiers: Gravatar at 140,000, NftFactory at 120,000.
       await sourceMock.expectItemsQueries([
         respondTo("0", ~fromBlock=99_801, ~toBlock=140_000),
-        {partitionId: "2", fromBlock: 99_801, reply: LeavePending},
+        // With its later chunks too, if they went out early.
+        {partitionId: "2", reply: LeavePending},
         {partitionId: "3", fromBlock: 99_801, reply: LeavePending},
       ])
       await sourceMock.expectItemsQueries([
@@ -244,11 +250,11 @@ describe("Dynamic-registration partition split queue aliasing", () => {
         {partitionId: "0", fromBlock: 140_001, reply: LeavePending},
       ])
 
-      // Gravatar's next query (140,001..) resolves first — for Gravatar's
+      // Gravatar's next query (140,001..) resolves first, for Gravatar's
       // address only, delivering its block-150,000 event. NftFactory's next
       // query (120,001..) then lands exactly at 140,000. With an aliased queue,
       // NftFactory's consume pass eats Gravatar's fetched result and jumps its
-      // frontier to 160,000 — blocks 140,001-160,000 are never queried with the
+      // frontier to 160,000: blocks 140,001-160,000 are never queried with the
       // NftFactory addresses, so its block-150,000 event is lost.
       await sourceMock.expectItemsQueries([
         respondTo("0", ~fromBlock=140_001, ~toBlock=160_000),

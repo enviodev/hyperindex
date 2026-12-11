@@ -1,7 +1,7 @@
 //! The test double that stands in for a chain's data source.
 //!
 //! It is the ledger of everything the indexer has asked a source and the test
-//! has not answered yet — height calls, item queries, block-hash lookups — and
+//! has not answered yet (height calls, item queries, block-hash lookups), and
 //! it decides what a test's expectations match and what is wrong with them. It
 //! answers nothing itself. Every call is recorded under an id, and every answer
 //! a test gives comes back as the ids to settle, so whoever holds the pending
@@ -17,6 +17,8 @@
 use std::collections::{HashSet, VecDeque};
 
 use napi_derive::napi;
+
+use crate::js_number::count_to_js;
 
 /// An answer for a height call startup makes before a test body can answer it.
 #[napi(object)]
@@ -37,7 +39,7 @@ pub struct MockHeightCall {
 
 #[napi(object)]
 #[derive(Clone, Debug, PartialEq)]
-pub struct MockItemsQuery {
+pub(crate) struct MockItemsQuery {
     pub id: u32,
     pub partition_id: String,
     pub from_block: i64,
@@ -228,6 +230,10 @@ fn describe_expected(entry: &MockExpectedQuery) -> String {
 }
 
 /// The `toBlock` an entry pins, if any: `Some(None)` for an unbounded query.
+#[expect(
+    clippy::option_option,
+    reason = "the outer None pins nothing, the inner one an unbounded query"
+)]
 fn expected_to_block(entry: &MockExpectedQuery) -> Option<Option<i64>> {
     if entry.to_block_unbounded == Some(true) {
         Some(None)
@@ -310,12 +316,15 @@ impl Ledger {
     }
 
     fn pending_height_indices(&self) -> Vec<u32> {
-        self.height_calls
-            .iter()
-            .enumerate()
+        (0u32..)
+            .zip(&self.height_calls)
             .filter(|(_, pending)| **pending)
-            .map(|(index, _)| index as u32)
+            .map(|(index, _)| index)
             .collect()
+    }
+
+    fn height_calls_taken(&self) -> u32 {
+        count_to_js(self.height_calls.len())
     }
 
     fn settle_heights(&mut self, indices: &[u32]) {
@@ -325,7 +334,7 @@ impl Ledger {
     }
 
     fn take_height_call(&mut self) -> MockHeightCall {
-        let index = self.height_calls.len() as u32;
+        let index = self.height_calls_taken();
         let answer = match self.startup_heights.pop_front() {
             Some(scripted) => Some(scripted),
             None => self
@@ -357,7 +366,7 @@ impl Ledger {
         }
     }
 
-    // Answers every call in flight, or — with none in flight — the next one to
+    // Answers every call in flight, or (with none in flight) the next one to
     // arrive. A chain has one head, so there is nothing to choose between.
     fn resolve_height(&mut self, height: i64, site: String) -> Vec<u32> {
         let indices = self.pending_height_indices();
@@ -398,14 +407,14 @@ impl Ledger {
 
     /// Calls taken since the last expectation that accounted for some.
     fn new_height_calls(&self) -> u32 {
-        let taken = self.height_calls.len() as u32;
+        let taken = self.height_calls_taken();
         taken - self.claimed_height_calls.min(taken)
     }
 
     /// Met once exactly `count` calls have arrived since the last expectation,
     /// which it then accounts for.
     fn check_new_height_calls(&mut self, count: u32) -> MockHeightCallsCheck {
-        let taken = self.height_calls.len() as u32;
+        let taken = self.height_calls_taken();
         let new = self.new_height_calls();
         if new > count {
             MockHeightCallsCheck {
@@ -428,7 +437,7 @@ impl Ledger {
     /// For a step whose number of polls rides on the clock's jitter: met once
     /// `count` calls are in, and then accounts for every call so far.
     fn check_new_height_calls_at_least(&mut self, count: u32) -> bool {
-        let taken = self.height_calls.len() as u32;
+        let taken = self.height_calls_taken();
         let done = self.new_height_calls() >= count;
         if done {
             self.claimed_height_calls = self.claimed_height_calls.max(taken);
@@ -456,7 +465,7 @@ impl Ledger {
     }
 
     fn unclaimed_height_calls_message(&self) -> Option<String> {
-        let taken = self.height_calls.len() as u32;
+        let taken = self.height_calls_taken();
         if taken <= self.claimed_height_calls {
             return None;
         }
@@ -708,7 +717,7 @@ impl Ledger {
             }
             let latest = reply
                 .latest_fetched_block_number
-                .unwrap_or(query.to_block.unwrap_or(query.from_block));
+                .unwrap_or_else(|| query.to_block.unwrap_or(query.from_block));
             if let Some(block) = reply
                 .item_block_numbers
                 .iter()
@@ -825,8 +834,11 @@ impl Ledger {
         } else {
             self.pending_queries
                 .iter()
-                .map(|query| format!("\n    {}", describe_query(query, &QUERY_FIELDS, None)))
-                .collect()
+                .fold(String::new(), |mut out, query| {
+                    out.push_str("\n    ");
+                    out.push_str(&describe_query(query, &QUERY_FIELDS, None));
+                    out
+                })
         };
         let lookups = if self.pending_lookups.is_empty() {
             "none".to_string()

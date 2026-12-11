@@ -1,6 +1,6 @@
 use super::{
     format, logo,
-    state::{Chain, Eta, Messages, Progress, State, TuiInfo},
+    state::{Chain, Eta, MessageColor, Messages, Progress, State, TuiInfo},
 };
 use ratatui::{
     style::{Color, Style},
@@ -9,10 +9,10 @@ use ratatui::{
 use unicode_width::UnicodeWidthChar;
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-pub const SPINNER_INTERVAL_MS: u64 = 80;
+pub(super) const SPINNER_INTERVAL_MS: u64 = 80;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum ColorLevel {
+pub(super) enum ColorLevel {
     None,
     Basic,
     Ansi256,
@@ -23,7 +23,7 @@ impl ColorLevel {
     /// What the terminal supports, read from the environment the way chalk
     /// read it: `FORCE_COLOR` sets a minimum, and `NO_COLOR` or
     /// `FORCE_COLOR=0` turn colour off.
-    pub fn detect(var: impl Fn(&str) -> Option<String>) -> Self {
+    pub(super) fn detect(var: impl Fn(&str) -> Option<String>) -> Self {
         let forced = var("FORCE_COLOR").map(|value| match value.as_str() {
             "0" | "false" => ColorLevel::None,
             "2" => ColorLevel::Ansi256,
@@ -53,12 +53,12 @@ impl ColorLevel {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Palette {
+pub(super) struct Palette {
     pub level: ColorLevel,
 }
 
 impl Palette {
-    pub fn rgb(self, (r, g, b): (u8, u8, u8)) -> Color {
+    pub(super) fn rgb(self, (r, g, b): (u8, u8, u8)) -> Color {
         match self.level {
             ColorLevel::TrueColor => Color::Rgb(r, g, b),
             ColorLevel::Ansi256 => Color::Indexed(ansi256(r, g, b)),
@@ -69,7 +69,7 @@ impl Palette {
     /// The brand's coral to gold. The 16 colours have no orange, so a basic
     /// terminal gets the 256-colour codes, which practically every terminal
     /// reporting as basic understands anyway.
-    pub fn brand(self, rgb: (u8, u8, u8)) -> Color {
+    pub(super) fn brand(self, rgb: (u8, u8, u8)) -> Color {
         match self.level {
             ColorLevel::Basic => Color::Indexed(ansi256(rgb.0, rgb.1, rgb.2)),
             _ => self.rgb(rgb),
@@ -81,7 +81,11 @@ impl Palette {
             _ => color,
         }
     }
-    // The terminal's own foreground, so the text follows its theme.
+    #[expect(
+        clippy::unused_self,
+        reason = "the terminal's own foreground, so the text follows its theme; called like the \
+                  palette's other styles"
+    )]
     fn text(self) -> Style {
         Style::new()
     }
@@ -103,21 +107,25 @@ impl Palette {
     fn link(self) -> Style {
         self.text().underlined()
     }
-    /// The colours envio's server names its messages by.
-    fn message(self, name: &str) -> Color {
-        match name {
-            "primary" => self.rgb((0x98, 0x60, 0xE5)),
-            "secondary" => self.rgb((0xFF, 0xBB, 0x2F)),
-            "info" => self.rgb((0x6C, 0xBF, 0xEE)),
-            "danger" => self.rgb((0xFF, 0x82, 0x69)),
-            "success" => self.rgb((0x3B, 0x8C, 0x3D)),
-            "gray" => self.named(Color::DarkGray),
-            _ => self.named(Color::Gray),
+    fn message(self, color: MessageColor) -> Color {
+        match color {
+            MessageColor::Primary => self.rgb((0x98, 0x60, 0xE5)),
+            MessageColor::Secondary => self.rgb((0xFF, 0xBB, 0x2F)),
+            MessageColor::Info => self.rgb((0x6C, 0xBF, 0xEE)),
+            MessageColor::Danger => self.rgb((0xFF, 0x82, 0x69)),
+            MessageColor::Success => self.rgb((0x3B, 0x8C, 0x3D)),
+            MessageColor::Gray => self.named(Color::DarkGray),
+            MessageColor::White => self.named(Color::Gray),
         }
     }
 }
 
 /// The xterm 256-colour cube.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a grey step rounds into 0..=24 and a cube level into 0..=5"
+)]
 fn ansi256(r: u8, g: u8, b: u8) -> u8 {
     if r == g && g == b {
         return match r {
@@ -131,6 +139,11 @@ fn ansi256(r: u8, g: u8, b: u8) -> u8 {
 }
 
 /// The closest of the 16 standard colours to a 256-colour code.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "each channel lies in [0, 1], so it rounds to 0 or 1"
+)]
 fn basic(code: u8) -> Color {
     let (r, g, b) = if code >= 232 {
         let level = ((code - 232) as f64 * 10. + 8.) / 255.;
@@ -332,6 +345,11 @@ fn events(chain: &Chain, palette: Palette) -> Spans {
 }
 
 fn bar(chain: &Chain, width: usize, palette: Palette) -> Spans {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "`fraction` lies in [0, 1], so the cells lie in 0..=width"
+    )]
     let cells = |block: i64| ((fraction(chain, block) * width as f64).round() as usize).min(width);
     let (lit, buffered) = match chain.progress {
         Progress::Synced { .. } => (width, width),
@@ -684,7 +702,7 @@ fn notices(state: &State, inner: usize, palette: Palette) -> Vec<Line<'static>> 
             for message in messages {
                 notices.push((
                     vec![
-                        span("● ", Style::new().fg(palette.message(&message.color))),
+                        span("● ", Style::new().fg(palette.message(message.color))),
                         span(message.content.clone(), palette.text()),
                     ],
                     None,
@@ -757,7 +775,7 @@ fn wrap_words(spans: Spans, width: usize, first: usize, indent: usize) -> Vec<Li
 
 /// The frame at most `height` rows tall: when it doesn't fit, the logo goes
 /// first, then the blank lines between sections, and only then content.
-pub fn frame(
+pub(super) fn frame(
     state: &State,
     now: f64,
     tick: usize,
@@ -889,6 +907,10 @@ mod tests {
             graphql_password: Some("testing".to_string()),
             dev_console_url: Some("https://envio.dev/console".to_string()),
             clickhouse_url: None,
+            envio_app_url: "https://envio.dev".to_string(),
+            envio_api_token: None,
+            hyper_sync_networks: vec![],
+            rpc_networks: vec![],
         }
     }
 
@@ -971,7 +993,7 @@ mod tests {
 
     fn news() -> Messages {
         Messages::Loaded(vec![TuiMessage {
-            color: "secondary".to_string(),
+            color: MessageColor::Secondary,
             content: "Base HyperSync is 2x faster! pnpm up envio".to_string(),
         }])
     }
@@ -1280,7 +1302,7 @@ mod tests {
     // The 256 and 16 colour codes chalk's ansi-styles picks for the same hex.
     #[test]
     fn downsamples_colours_to_the_terminal_level() {
-        let secondary = |level| Palette { level }.message("secondary");
+        let secondary = |level| Palette { level }.message(MessageColor::Secondary);
         assert_eq!(
             [
                 ColorLevel::TrueColor,

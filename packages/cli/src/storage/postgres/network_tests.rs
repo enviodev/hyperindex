@@ -74,7 +74,7 @@ async fn client_port(client: &PgClient) -> u16 {
         )
         .await
         .unwrap();
-    rows.first().expect("one row").get::<_, i32>(0) as u16
+    u16::try_from(rows.first().expect("one row").get::<_, i32>(0)).unwrap()
 }
 
 /// The statement went out and was received; its answer never comes. TCP has

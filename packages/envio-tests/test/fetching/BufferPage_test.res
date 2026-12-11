@@ -1,19 +1,14 @@
 open Vitest
 
+// Items built in JS, as a mock source makes them, enter the buffer as plain
+// data and reach their handler as built.
+
 let chainId = 1->ChainId.fromInt
 
 let registration = {
   "index": 0,
   "fieldSelection": {"transactionMask": 0., "blockMask": 0.},
 }->(Utils.magic: {..} => Internal.onEventRegistration)
-
-let context: StoredItems.context = {
-  chainId,
-  ecosystem: Evm,
-  onEventRegistrations: [registration],
-  onBlockRegistrations: [],
-  onTransactionRegistrations: [],
-}
 
 let eventWithPayload = (payload: dict<unknown>): Internal.item => Internal.Event({
   chainId,
@@ -24,41 +19,143 @@ let eventWithPayload = (payload: dict<unknown>): Internal.item => Internal.Event
   payload: payload->(Utils.magic: dict<unknown> => Internal.eventPayload),
 })
 
+let pageOf = items => BufferPage.fromItems(items, ~blocks=[], ~ecosystem=Evm)
+
+let scenario = Scenario.make(
+  ~configYaml=`
+name: buffer-page
+chains:
+  - id: 1
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    contracts:
+      - name: Gravatar
+        address: "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
+        events:
+          - event: "TestEvent()"
+`,
+  ~schema=`
+type Gravatar {
+  id: ID!
+}
+`,
+)
+
+// What a handler read of each event: its params, transaction and block.
+type received = {
+  params: unknown,
+  transaction: unknown,
+  block: unknown,
+}
+
+// Runs `items` through the indexer, giving back each event its handler
+// received.
+let handle = async (
+  items: array<MockSource.itemMock>,
+  ~indexer: IndexerRunner.t,
+  ~source: MockSource.t,
+) => {
+  let events = []
+  source.resolveGetHeightOrThrow(300)
+  await source.expectItemsQueries([
+    {
+      fromBlock: 1,
+      reply: Respond({
+        items: items->Array.map(item => {
+          ...item,
+          handler: async ({event}) => {
+            let {params, transaction, block} = event->(Utils.magic: Internal.event => received)
+            events->Array.push({params, transaction, block})
+          },
+        }),
+        latestFetchedBlockNumber: 100,
+      }),
+    },
+  ])
+  await indexer.getBatchWritePromise()
+  events
+}
+
+let block5 = %raw(`{"number": 5, "timestamp": 5, "hash": "0x5"}`)
+
+describe("A mocked item", () => {
+  scenario->Scenario.it(
+    "reaches its handler with every kind of value its payload holds, and a transaction of its own",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      let params = () =>
+        dict{
+          "zero": 0n->(Utils.magic: bigint => unknown),
+          "negative": -5n->(Utils.magic: bigint => unknown),
+          "uint256Max": 115792089237316195423570985008687907853269984665640564039457584007913129639935n->(
+            Utils.magic: bigint => unknown
+          ),
+          "bytes": Uint8Array.fromArray([1, 2, 255])->(Utils.magic: Uint8Array.t => unknown),
+          "nested": {"list": [1, 2], "missing": Nullable.null, "flag": true}->(
+            Utils.magic: {"list": array<int>, "missing": Nullable.t<int>, "flag": bool} => unknown
+          ),
+          "absent": %raw(`undefined`),
+          "text": "0xabc"->(Utils.magic: string => unknown),
+        }
+      let events = await [
+        {MockSource.blockNumber: 5, logIndex: 0, params: params()},
+        {blockNumber: 5, logIndex: 1},
+      ]->handle(~indexer, ~source=source(1))
+
+      // Items of one transaction that select none of its fields each get an
+      // empty object of their own, which carries the block.
+      t.expect((
+        events,
+        (events->Array.getUnsafe(0)).transaction === (events->Array.getUnsafe(1)).transaction,
+      )).toEqual((
+        [
+          {
+            params: params()->(Utils.magic: dict<unknown> => unknown),
+            transaction: %raw(`{"block": {"number": 5, "timestamp": 5, "hash": "0x5"}}`),
+            block: block5,
+          },
+          {
+            params: %raw(`{}`),
+            transaction: %raw(`{"block": {"number": 5, "timestamp": 5, "hash": "0x5"}}`),
+            block: block5,
+          },
+        ],
+        false,
+      ))
+    },
+  )
+
+  scenario->Scenario.it(
+    "keeps its own transaction and block, the block on the transaction",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      let events = await [
+        {
+          MockSource.blockNumber: 5,
+          logIndex: 0,
+          transactionFields: dict{"hash": "0xtxhash"->(Utils.magic: string => unknown)},
+        },
+      ]->handle(~indexer, ~source=source(1))
+
+      t.expect(events).toEqual([
+        {
+          params: %raw(`{}`),
+          transaction: %raw(`{"hash": "0xtxhash", "block": {"number": 5, "timestamp": 5, "hash": "0x5"}}`),
+          block: block5,
+        },
+      ])
+    },
+  )
+})
+
 describe("BufferPage.fromItems", () => {
-  Async.it("keeps every kind of value a simulated payload holds", async t => {
-    let payload = dict{
-      "zero": 0n->(Utils.magic: bigint => unknown),
-      "negative": -5n->(Utils.magic: bigint => unknown),
-      "uint256Max": 115792089237316195423570985008687907853269984665640564039457584007913129639935n->(
-        Utils.magic: bigint => unknown
-      ),
-      "bytes": Uint8Array.fromArray([1, 2, 255])->(Utils.magic: Uint8Array.t => unknown),
-      "nested": {"list": [1, 2], "missing": Nullable.null, "flag": true}->(
-        Utils.magic: {"list": array<int>, "missing": Nullable.t<int>, "flag": bool} => unknown
-      ),
-      "absent": %raw(`undefined`),
-      "text": "0xabc"->(Utils.magic: string => unknown),
-    }
-    let taken = await TestChainBuffer.pageOf([
-      eventWithPayload(payload->Dict.copy),
-    ])->TestChainBuffer.buildAll(
-      ~buffer=TestChainBuffer.decodedBuffer(~onEventRegistrations=[registration]),
-      ~context,
-    )
-
-    // A payload without its own transaction and block reads them from the
-    // chain's buffer; with no field selected, each is an empty object, and the
-    // transaction carries the block.
-    payload->Dict.set("transaction", %raw(`{"block": {}}`))
-    payload->Dict.set("block", %raw(`{}`))
-    t.expect(taken).toEqual([eventWithPayload(payload)])
-  })
-
   it("refuses an object that isn't plain data instead of storing its keys alone", t => {
     let withDate = dict{"at": Date.fromTime(0.)->(Utils.magic: Date.t => unknown)}
 
     t->toThrowErrorEqual(
-      () => TestChainBuffer.pageOf([eventWithPayload(withDate)]),
+      () => pageOf([eventWithPayload(withDate)]),
       "a class instance (an object whose prototype isn't Object.prototype, such as a Date or Map) can't be stored as a JS value tape on DecodedEventInput.item",
     )
   })
@@ -71,7 +168,7 @@ describe("BufferPage.fromItems", () => {
     }
 
     t->toThrowErrorEqual(
-      () => TestChainBuffer.pageOf([eventWithPayload(tooWide)]),
+      () => pageOf([eventWithPayload(tooWide)]),
       "a bigint wider than 256 bits can't be stored as a JS value tape on DecodedEventInput.item",
     )
   })

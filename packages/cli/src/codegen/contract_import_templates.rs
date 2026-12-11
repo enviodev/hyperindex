@@ -1,6 +1,6 @@
 ///Helpers for enumerating event params with their original positional index.
 ///Tuple params (including `tuple[]` / `tuple[N]`) are kept intact as single
-///entity fields typed as JSON — the handler converts the whole value (see
+///entity fields typed as JSON: the handler converts the whole value (see
 ///`json_value`) and the entity column stores the nested object as JSON. This
 ///keeps the contract-import path uniform for every ABI type
 ///without having to invent column names for nested struct fields.
@@ -14,7 +14,7 @@ mod nested_params {
     ///so the rest of the template code can depend on a stable shape even if
     ///the enumeration logic grows in the future.
     #[derive(Debug, Clone, PartialEq)]
-    pub struct FlattenedEventParam {
+    pub(super) struct FlattenedEventParam {
         pub event_param_pos: usize,
         pub event_param: EventParam,
     }
@@ -32,7 +32,7 @@ mod nested_params {
         ///Key to use for the generated entity column. Same as the event param
         ///name in almost all cases; `id` is renamed to `event_id` because `id`
         ///is reserved for the entity primary key.
-        pub fn get_entity_key(&self) -> CapitalizedOptions {
+        pub(super) fn get_entity_key(&self) -> CapitalizedOptions {
             let mut entity_key = self.get_param_name();
             if entity_key == "id" {
                 entity_key = "event_id".to_string();
@@ -43,13 +43,18 @@ mod nested_params {
         ///Key used to access the param on the runtime event object. Always the
         ///param name; only differs from `get_entity_key` when the entity key
         ///was renamed.
-        pub fn get_event_param_key(&self) -> CapitalizedOptions {
+        pub(super) fn get_event_param_key(&self) -> CapitalizedOptions {
             self.get_param_name().to_capitalized_options()
         }
 
         ///Used for constructing in tests
         #[cfg(test)]
-        pub fn new(name: &str, kind: AbiType, indexed: bool, event_param_pos: usize) -> Self {
+        pub(super) fn new(
+            name: &str,
+            kind: AbiType,
+            indexed: bool,
+            event_param_pos: usize,
+        ) -> Self {
             FlattenedEventParam {
                 event_param_pos,
                 event_param: EventParam {
@@ -61,7 +66,7 @@ mod nested_params {
         }
     }
 
-    pub fn flatten_event_inputs(event_inputs: Vec<EventParam>) -> Vec<FlattenedEventParam> {
+    pub(super) fn flatten_event_inputs(event_inputs: Vec<EventParam>) -> Vec<FlattenedEventParam> {
         event_inputs
             .into_iter()
             .enumerate()
@@ -89,11 +94,6 @@ mod json_value {
         }
     }
 
-    ///The component's key on the decoded JS object.
-    fn js_key(field: &RecordField) -> &str {
-        field.as_name.as_deref().unwrap_or(&field.name)
-    }
-
     ///An unnamed component is keyed by its position.
     fn is_position(key: &str) -> bool {
         key.chars().all(|c| c.is_ascii_digit())
@@ -115,10 +115,10 @@ mod json_value {
         let entries = fields
             .iter()
             .map(|field| {
-                let key = js_key(field);
                 format!(
-                    "{inner_indent}{key}: {},\n",
-                    field_value(field, key, &inner_indent)
+                    "{inner_indent}{}: {},\n",
+                    field.name,
+                    field_value(field, &field.name, &inner_indent)
                 )
             })
             .join("");
@@ -127,7 +127,7 @@ mod json_value {
 
     ///`value` is an expression of `type_ident`; `indent` is that of the line it
     ///starts on.
-    pub fn typescript(type_ident: &TypeIdent, value: &str, indent: &str) -> String {
+    pub(super) fn typescript(type_ident: &TypeIdent, value: &str, indent: &str) -> String {
         typescript_at(type_ident, value, indent, 0)
     }
 
@@ -163,7 +163,7 @@ mod json_value {
 
     ///The value [`typescript`] renders for the param's default value, in which
     ///every bigint is `0n` and every array is empty.
-    pub fn typescript_default(type_ident: &TypeIdent, indent: &str) -> String {
+    pub(super) fn typescript_default(type_ident: &TypeIdent, indent: &str) -> String {
         match type_ident {
             TypeIdent::BigInt => "\"0\"".to_string(),
             TypeIdent::Array(_) => "[]".to_string(),
@@ -172,134 +172,47 @@ mod json_value {
                     typescript_default(&field.type_ident, inner_indent)
                 })
             }
-            other => typescript(other, &other.get_default_value_non_rescript(), indent),
-        }
-    }
-
-    fn rescript_object<'a>(
-        fields: &'a [RecordField],
-        indent: &str,
-        field_value: impl Fn(&'a RecordField, &str, &str) -> String,
-    ) -> String {
-        let inner_indent = format!("{indent}  ");
-        let entries = fields
-            .iter()
-            .map(|field| {
-                let key = js_key(field);
-                format!(
-                    "{inner_indent}\"{key}\": {},\n",
-                    field_value(field, key, &inner_indent)
-                )
-            })
-            .join("");
-        format!("JSON.Object(dict{{\n{entries}{indent}}})")
-    }
-
-    ///`value` is an expression of `type_ident`; `indent` is that of the line it
-    ///starts on. ReScript's `JSON.t` is a variant, so every value is wrapped,
-    ///not only the ones holding a bigint.
-    pub fn rescript(type_ident: &TypeIdent, value: &str, indent: &str) -> String {
-        rescript_at(type_ident, value, indent, 0)
-    }
-
-    fn rescript_at(type_ident: &TypeIdent, value: &str, indent: &str, depth: usize) -> String {
-        match type_ident {
-            TypeIdent::BigInt => format!("JSON.String({value}->BigInt.toString)"),
-            TypeIdent::Bool => format!("JSON.Boolean({value})"),
-            TypeIdent::String | TypeIdent::StrictHex | TypeIdent::Hex => {
-                format!("JSON.String({value})")
-            }
-            TypeIdent::Address => format!("JSON.String({value}->Address.toString)"),
-            TypeIdent::Array(inner) => {
-                let item = item_name(depth);
-                format!(
-                    "JSON.Array({value}->Array.map({item} => {}))",
-                    rescript_at(inner, &item, indent, depth + 1)
-                )
-            }
-            TypeIdent::Record(fields) => {
-                rescript_object(fields, indent, |field, key, inner_indent| {
-                    rescript_at(
-                        &field.type_ident,
-                        &format!("{value}[\"{key}\"]"),
-                        inner_indent,
-                        depth,
-                    )
-                })
-            }
-            other => unreachable!("a contract import param can't decode to {other:?}"),
-        }
-    }
-
-    ///The value [`rescript`] renders for the param's default value, in which
-    ///every bigint is `0n` and every array is empty.
-    pub fn rescript_default(type_ident: &TypeIdent, indent: &str) -> String {
-        match type_ident {
-            TypeIdent::BigInt => "JSON.String(\"0\")".to_string(),
-            TypeIdent::Array(_) => "JSON.Array([])".to_string(),
-            TypeIdent::Record(fields) => {
-                rescript_object(fields, indent, |field, _, inner_indent| {
-                    rescript_default(&field.type_ident, inner_indent)
-                })
-            }
-            other => rescript(other, &other.get_default_value_rescript(), indent),
+            other => typescript(other, &other.get_default_value_typescript(), indent),
         }
     }
 }
 
 use super::env_template;
 use crate::{
-    cli_args::init_config::Language,
     config_parsing::{
         entity_parsing::{Field, FieldType},
-        event_parsing::abi_to_rescript_type,
+        event_parsing::abi_to_type_ident,
         system_config::{self, Ecosystem, EventKind, SystemConfig},
     },
     template_dirs::TemplateDirs,
-    type_schema::{RecordField, TypeIdent},
+    type_schema::TypeIdent,
     utils::text::{Capitalize, CapitalizedOptions},
 };
 use anyhow::{Context, Result};
 use nested_params::{flatten_event_inputs, FlattenedEventParam};
-use serde::Serialize;
 use std::{path::Path, vec};
 
 ///The struct that houses all the details of each contract necessary for
 ///populating the contract import templates
-#[derive(Serialize)]
-pub struct AutoSchemaHandlerTemplate {
+pub(crate) struct AutoSchemaHandlerTemplate {
     imported_contracts: Vec<Contract>,
     envio_api_token: Option<String>,
     first_chain_id: u64,
 }
 
-#[derive(Serialize)]
-pub struct Contract {
+pub(crate) struct Contract {
     name: CapitalizedOptions,
     imported_events: Vec<Event>,
 }
 
 impl Contract {
-    fn from_config_contract(
-        contract: &system_config::Contract,
-        is_fuel: bool,
-        language: &Language,
-    ) -> Result<Self> {
+    fn from_config_contract(contract: &system_config::Contract, is_fuel: bool) -> Result<Self> {
         let mut imported_events = Vec::new();
 
         for event in &contract.events {
-            match Event::from_config_event(event, contract, is_fuel, language) {
-                Ok(Some(ev)) => imported_events.push(ev),
-                Ok(None) => {
-                    // Event was skipped due to unsupported types - warning already logged
-                }
-                Err(e) => {
-                    // Log warning and skip this event instead of failing the whole import
-                    eprintln!(
-                        "Warning: Skipping event '{}' in contract '{}': {}",
-                        event.name, contract.name, e
-                    );
-                }
+            // None is an event skipped for its unsupported types, already warned about.
+            if let Some(event) = Event::from_config_event(event, contract, is_fuel) {
+                imported_events.push(event);
             }
         }
 
@@ -318,7 +231,7 @@ impl Contract {
     }
 
     /// Generates TypeScript handler file content for this contract
-    pub fn generate_typescript_handler_content(&self, _is_fuel: bool) -> String {
+    pub(crate) fn generate_typescript_handler_content(&self, _is_fuel: bool) -> String {
         let mut content = String::new();
 
         // Header comment
@@ -378,58 +291,8 @@ impl Contract {
         content
     }
 
-    /// Generates ReScript handler file content for this contract
-    pub fn generate_rescript_handler_content(&self, _is_fuel: bool) -> String {
-        let mut content = String::new();
-
-        // Header comment
-        content.push_str("/*\n");
-        content.push_str(
-            " * Please refer to https://docs.envio.dev for a thorough guide on all Envio indexer \
-             features\n",
-        );
-        content.push_str(" */\n");
-        content.push('\n');
-        content.push_str("open Indexer\n");
-
-        // Handler registrations using indexer.onEvent + GADT event identity
-        for event in &self.imported_events {
-            content.push('\n');
-            content.push_str(&format!(
-                "indexer.onEvent({{event: {}({})}}, async ({{event, context}}) => {{\n",
-                self.name.capitalized, event.name
-            ));
-            content.push_str(&format!(
-                "  let entity: Entities.{}_{}.t = {{\n",
-                self.name.capitalized, event.name
-            ));
-            content.push_str(&format!("    id: {},\n", event.entity_id_from_event_code));
-
-            for param in &event.params {
-                let base = format!("event.params.{}", param.event_key.uncapitalized);
-                let value = match &param.json_type {
-                    Some(json_type) => json_value::rescript(json_type, &base, "    "),
-                    None if param.is_eth_address => format!("{base}\n      ->Address.toString"),
-                    None => base,
-                };
-                content.push_str(&format!(
-                    "    {}: {},\n",
-                    param.entity_key.uncapitalized, value
-                ));
-            }
-
-            content.push_str("  }\n\n");
-            content.push_str(&format!(
-                "  context.\\\"{}_{}\".set(entity)\n",
-                self.name.capitalized, event.name
-            ));
-            content.push_str("})\n");
-        }
-
-        content
-    }
     /// Generates TypeScript test file content for this contract
-    pub fn generate_typescript_test_content(&self, is_fuel: bool, chain_id: u64) -> String {
+    pub(crate) fn generate_typescript_test_content(&self, is_fuel: bool, chain_id: u64) -> String {
         let first_event = match self.imported_events.first() {
             Some(event) => event,
             None => return String::new(),
@@ -458,7 +321,7 @@ impl Contract {
             }
         }
 
-        // Mock event test — skip for Fuel because Fuel event params can't be
+        // Mock event test: skip for Fuel because Fuel event params can't be
         // extracted from the ABI yet, so the generated mock may be incomplete.
         if !is_fuel {
             content.push_str(&format!(
@@ -581,206 +444,35 @@ impl Contract {
 
         content
     }
-
-    /// Generates ReScript test file content for this contract
-    pub fn generate_rescript_test_content(&self, is_fuel: bool, chain_id: u64) -> String {
-        let first_event = match self.imported_events.first() {
-            Some(event) => event,
-            None => return String::new(),
-        };
-
-        let contract_name = &self.name.capitalized;
-        let event_name = &first_event.name;
-        let entity_name = format!("{}_{}", contract_name, event_name);
-        let entity_id = format!("{}_0_0", chain_id);
-
-        let mut content = String::new();
-
-        content.push_str("open Vitest\n");
-        content.push_str("open Indexer\n");
-
-        // Mock event test — skip for Fuel because Fuel event params can't be
-        // extracted from the ABI yet, so the generated mock may be incomplete.
-        if !is_fuel {
-            content.push_str(&format!(
-                "\ndescribe(\"{} contract {} event tests\", () => {{\n",
-                contract_name, event_name
-            ));
-            content.push_str(&format!(
-                "  Async.it(\"{} handler creates {} entity\", async t => {{\n",
-                event_name, entity_name
-            ));
-            content.push_str("    let indexer = createTestIndexer()\n");
-
-            // Process with simulate item using makeSimulateItem
-            content.push_str("\n    let _ = await indexer.process({\n");
-            content.push_str("      chains: {\n");
-            content.push_str(&format!("        \\\"{}\": {{\n", chain_id));
-
-            // Generate makeSimulateItem call using GADT-based eventIdentity
-            if first_event.params.is_empty() {
-                content.push_str(&format!(
-                    "          simulate: [makeSimulateItem(OnEvent({{event: {}({})}}))],\n",
-                    contract_name, event_name
-                ));
-            } else {
-                content.push_str(&format!(
-                    "          simulate: [\n\x20           makeSimulateItem(\n\x20             \
-                     OnEvent({{\n\x20               event: {}({}),\n\x20               params: \
-                     {{\n",
-                    contract_name, event_name
-                ));
-                for param in &first_event.params {
-                    content.push_str(&format!(
-                        "                  {}: {},\n",
-                        param.res_name, param.default_value_rescript
-                    ));
-                }
-                content.push_str("              },\n");
-                content.push_str("            }),\n");
-                content.push_str("          ),\n");
-                content.push_str("          ],\n");
-            }
-
-            content.push_str("        },\n");
-            content.push_str("      },\n");
-            content.push_str("    })\n");
-
-            // Get actual entity and assert against expected
-            content.push_str(&format!(
-                "\n    let actual{contract_name}{event_name} = await \
-                 indexer.\\\"{entity_name}\".getOrThrow(\"{entity_id}\")\n",
-            ));
-
-            content.push_str(&format!(
-                "\n    let expected{contract_name}{event_name}: \
-                 Entities.{entity_name}.testIndexerRow = {{\n\x20     id: \"{entity_id}\",\n",
-            ));
-            for param in &first_event.params {
-                let value = match &param.json_type {
-                    Some(json_type) => json_value::rescript_default(json_type, "      "),
-                    None if param.is_eth_address => {
-                        format!("{}->Address.toString", param.default_value_rescript)
-                    }
-                    None => param.default_value_rescript.clone(),
-                };
-                content.push_str(&format!(
-                    "      {}: {},\n",
-                    param.entity_key.uncapitalized, value
-                ));
-            }
-            content.push_str(&format!("      chainId: {chain_id},\n"));
-            content.push_str("    }\n");
-
-            // Assert
-            content.push_str(&format!(
-                "\n    t.expect(\n\x20     actual{contract_name}{event_name},\n\x20     \
-                 ~message=\"Actual {entity_name} should be the same as the expected \
-                 {entity_name}\",\n\x20   ).toEqual(expected{contract_name}{event_name})\n",
-            ));
-
-            content.push_str("  })\n");
-            content.push_str("})\n");
-        }
-
-        // Auto-exit smoke test: fetches first block with events from HyperSync and exits
-        let chain_config_type = if is_fuel {
-            "fuelChainConfig"
-        } else {
-            "evmChainConfig"
-        };
-        content.push_str("\ndescribe(\"Indexer smoke test\", () => {\n");
-        content.push_str(&format!(
-            "  Async.it(\"processes the first block with events on chain {}\", async t => {{\n",
-            chain_id
-        ));
-        content.push_str("    let indexer = createTestIndexer()\n\n");
-        content.push_str(&format!(
-            "    let result = await indexer.process({{\n      chains: {{\n        \\\"{}\": ({{}} \
-             : TestIndexer.{}),\n      }},\n    }})\n\n",
-            chain_id, chain_config_type
-        ));
-        content.push_str("    t.expect(\n");
-        content.push_str("      result.changes->Array.length,\n");
-        content.push_str("      ~message=\"Should have at least one change\",\n");
-        content.push_str("    ).toBeGreaterThan(0)\n");
-        content.push_str("  }, ~timeout=60_000)\n");
-        content.push_str("})\n");
-
-        content
-    }
 }
 
-#[derive(Serialize)]
-pub struct Event {
+pub(crate) struct Event {
     name: String,
     entity_id_from_event_code: String,
-    create_mock_code: String,
     params: Vec<Param>,
 }
 
 impl Event {
     /// Returns the code to get the entity id from an event
-    pub fn get_entity_id_code(is_fuel: bool, language: &Language) -> String {
-        let int_as_string = |int_var_name| match language {
-            Language::ReScript => format!("{int_var_name}->Belt.Int.toString"),
-            Language::TypeScript => int_var_name,
-        };
-        let int_event_prop_as_string =
-            |event_prop: &str| int_as_string(format!("event.{event_prop}"));
-        let chain_id_str = match language {
-            Language::ReScript => int_as_string("(event.chainId :> int)".to_string()),
-            Language::TypeScript => "event.chainId".to_string(),
-        };
-
+    pub(crate) fn get_entity_id_code(is_fuel: bool) -> String {
         let block_number_field = match is_fuel {
             true => "block.height",
             false => "block.number",
         };
-        let block_number_str = int_event_prop_as_string(block_number_field);
-
-        let log_index_str = int_event_prop_as_string("logIndex");
-
-        format!("`${{{chain_id_str}}}_${{{block_number_str}}}_${{{log_index_str}}}`",)
-    }
-
-    fn get_create_mock_code(
-        event: &system_config::Event,
-        contract: &system_config::Contract,
-        is_fuel: bool,
-        language: &Language,
-    ) -> String {
-        let event_module = format!("{}.{}", contract.name.capitalize(), event.name.capitalize());
-        match is_fuel {
-            true => {
-                let data_code = match language {
-                    Language::ReScript => "%raw(`{}`)",
-                    Language::TypeScript => "{}",
-                };
-                format!(
-                    "{event_module}.mock({{data: {data_code} /* It mocks event fields with \
-                     default values, so you only need to provide data */}})"
-                )
-            } // FIXME: Generate default data
-            false => format!(
-                "{event_module}.createMockEvent({{/* It mocks event fields with default values. \
-                 You can overwrite them if you need */}})"
-            ),
-        }
+        format!("`${{event.chainId}}_${{event.{block_number_field}}}_${{event.logIndex}}`")
     }
 
     fn from_config_event(
         event: &system_config::Event,
         contract: &system_config::Contract,
         is_fuel: bool,
-        language: &Language,
-    ) -> Result<Option<Self>> {
+    ) -> Option<Self> {
         let empty_params = vec![];
         let params = match &event.kind {
             EventKind::Params(params) => params,
             EventKind::Fuel(_) => &empty_params,
             // `contract_import` only drives the EVM/Fuel ABI-driven import flow.
-            // Solana programs declare instructions explicitly in the YAML — no
+            // Solana programs declare instructions explicitly in the YAML; no
             // params shape exists here.
             EventKind::Svm(_) => &empty_params,
         };
@@ -807,23 +499,21 @@ impl Event {
 
         // If any parameter has unsupported types, skip the entire event
         if has_unsupported_types {
-            return Ok(None);
+            return None;
         }
 
-        Ok(Some(Event {
-            name: event.name.to_string(),
-            entity_id_from_event_code: Event::get_entity_id_code(is_fuel, language),
-            create_mock_code: Event::get_create_mock_code(event, contract, is_fuel, language),
+        Some(Event {
+            name: event.name.clone(),
+            entity_id_from_event_code: Event::get_entity_id_code(is_fuel),
             params: converted_params,
-        }))
+        })
     }
 }
 
 ///Param is used both in the context of an entity and an event for the generating
 ///schema and handlers.
-#[derive(Serialize, Clone)]
-pub struct Param {
-    res_name: String,
+#[derive(Clone)]
+pub(crate) struct Param {
     js_name: String,
     ///Entity column name. Matches the param name, except for `id` which is
     ///renamed to `event_id` to avoid clashing with the entity primary key.
@@ -834,9 +524,7 @@ pub struct Param {
     is_eth_address: bool,
     ///Set when the param is a tuple (struct), `tuple[]`, or `tuple[N]`, which
     ///is stored in a Json entity field and has to be converted to JSON first.
-    #[serde(skip)]
     json_type: Option<TypeIdent>,
-    default_value_rescript: String,
     default_value_typescript: String,
 }
 
@@ -844,29 +532,24 @@ impl Param {
     fn from_event_param(flattened_event_param: FlattenedEventParam) -> Result<Self> {
         use crate::config_parsing::abi_compat::AbiType;
 
-        let js_name = flattened_event_param.event_param.name.to_string();
-        let res_name = RecordField::to_valid_rescript_name(&js_name);
-        let eth_param: crate::config_parsing::event_parsing::EvmEventParam =
-            (&flattened_event_param.event_param).into();
-        let type_ident = abi_to_rescript_type(&eth_param);
-        let default_value_rescript = type_ident.get_default_value_rescript();
-        let default_value_typescript = type_ident.get_default_value_non_rescript();
+        let js_name = flattened_event_param.event_param.name.clone();
+        let type_ident = abi_to_type_ident(&flattened_event_param.event_param.kind);
+        let default_value_typescript = type_ident.get_default_value_typescript();
 
         // Detect tuple / array-of-tuple params. These get flattened to a
         // single JSON entity column instead of per-field expansion, so the
         // contract-import path handles every ABI shape uniformly.
         let json_type = match &flattened_event_param.event_param.kind {
-            AbiType::Tuple(_) => Some(type_ident.clone()),
+            AbiType::Tuple(_) => Some(type_ident),
             AbiType::Array(inner) | AbiType::FixedArray(inner, _)
                 if matches!(inner.as_ref(), AbiType::Tuple(_)) =>
             {
-                Some(type_ident.clone())
+                Some(type_ident)
             }
             _ => None,
         };
 
         Ok(Param {
-            res_name,
             js_name,
             entity_key: flattened_event_param.get_entity_key(),
             event_key: flattened_event_param.get_event_param_key(),
@@ -879,7 +562,6 @@ impl Param {
             ))?,
             is_eth_address: matches!(flattened_event_param.event_param.kind, AbiType::Address),
             json_type,
-            default_value_rescript,
             default_value_typescript,
         })
     }
@@ -896,20 +578,12 @@ impl From<Param> for Field {
 }
 
 impl AutoSchemaHandlerTemplate {
-    pub fn try_from(
-        config: SystemConfig,
-        language: &Language,
-        envio_api_token: Option<String>,
-    ) -> Result<Self> {
+    pub(crate) fn try_from(config: SystemConfig, envio_api_token: Option<String>) -> Result<Self> {
         let imported_contracts = config
             .get_contracts()
             .iter()
             .map(|contract| {
-                Contract::from_config_contract(
-                    contract,
-                    config.get_ecosystem() == Ecosystem::Fuel,
-                    language,
-                )
+                Contract::from_config_contract(contract, config.get_ecosystem() == Ecosystem::Fuel)
             })
             .collect::<Result<_>>()?;
         let first_chain_id = config.chains.values().next().map(|c| c.id).unwrap_or(1);
@@ -921,12 +595,7 @@ impl AutoSchemaHandlerTemplate {
     }
 
     /// Generates individual handler files for each contract in src/handlers/
-    pub fn generate_handler_files(
-        &self,
-        lang: &Language,
-        project_root: &Path,
-        is_fuel: bool,
-    ) -> Result<()> {
+    pub(crate) fn generate_handler_files(&self, project_root: &Path, is_fuel: bool) -> Result<()> {
         use std::fs;
 
         // Create src/handlers directory
@@ -938,30 +607,20 @@ impl AutoSchemaHandlerTemplate {
 
         // Generate a handler file for each contract
         for contract in &self.imported_contracts {
-            let (file_extension, content) = match lang {
-                Language::TypeScript => {
-                    ("ts", contract.generate_typescript_handler_content(is_fuel))
-                }
-                Language::ReScript => ("res", contract.generate_rescript_handler_content(is_fuel)),
-            };
+            let file_path = handlers_dir.join(format!("{}.ts", contract.name.capitalized));
 
-            let file_name = format!("{}.{}", contract.name.capitalized, file_extension);
-            let file_path = handlers_dir.join(&file_name);
-
-            fs::write(&file_path, content)
-                .context(format!("Failed to write handler file at {:?}", file_path))?;
+            fs::write(
+                &file_path,
+                contract.generate_typescript_handler_content(is_fuel),
+            )
+            .context(format!("Failed to write handler file at {:?}", file_path))?;
         }
 
         Ok(())
     }
 
     /// Generates test files for the first contract in src/
-    fn generate_test_files(
-        &self,
-        lang: &Language,
-        project_root: &Path,
-        is_fuel: bool,
-    ) -> Result<()> {
+    fn generate_test_files(&self, project_root: &Path, is_fuel: bool) -> Result<()> {
         use std::fs;
 
         let first_contract = match self.imported_contracts.first() {
@@ -973,27 +632,18 @@ impl AutoSchemaHandlerTemplate {
         fs::create_dir_all(&src_dir)
             .context(format!("Failed to create src directory at {:?}", src_dir))?;
 
-        let (file_name, content) = match lang {
-            Language::TypeScript => (
-                "indexer.test.ts",
-                first_contract.generate_typescript_test_content(is_fuel, self.first_chain_id),
-            ),
-            Language::ReScript => (
-                "Indexer_test.res",
-                first_contract.generate_rescript_test_content(is_fuel, self.first_chain_id),
-            ),
-        };
-
-        let file_path = src_dir.join(file_name);
-        fs::write(&file_path, content)
-            .context(format!("Failed to write test file at {:?}", file_path))?;
+        let file_path = src_dir.join("indexer.test.ts");
+        fs::write(
+            &file_path,
+            first_contract.generate_typescript_test_content(is_fuel, self.first_chain_id),
+        )
+        .context(format!("Failed to write test file at {:?}", file_path))?;
 
         Ok(())
     }
 
-    pub fn generate_contract_import_templates(
+    pub(crate) fn generate_contract_import_templates(
         &self,
-        lang: &Language,
         project_root: &Path,
         is_fuel: bool,
     ) -> Result<()> {
@@ -1008,11 +658,11 @@ impl AutoSchemaHandlerTemplate {
             .context("Failed extracting shared static files")?;
 
         // Generate per-contract handler files in src/handlers/
-        self.generate_handler_files(lang, project_root, is_fuel)
+        self.generate_handler_files(project_root, is_fuel)
             .context("Failed generating handler files")?;
 
         // Generate test file for the first contract
-        self.generate_test_files(lang, project_root, is_fuel)
+        self.generate_test_files(project_root, is_fuel)
             .context("Failed generating test files")?;
 
         fs::write(
@@ -1026,7 +676,7 @@ impl AutoSchemaHandlerTemplate {
     }
 
     fn render_env(&self) -> String {
-        env_template::render(&self.envio_api_token)
+        env_template::render(self.envio_api_token.as_deref())
     }
 
     fn render_schema_graphql(&self) -> String {
@@ -1145,10 +795,7 @@ mod test {
         assert_eq!(expected_event_keys, actual_event_keys);
     }
 
-    fn get_test_template_helper(
-        configs_file_name: &str,
-        language: &Language,
-    ) -> AutoSchemaHandlerTemplate {
+    fn get_test_template_helper(configs_file_name: &str) -> AutoSchemaHandlerTemplate {
         use crate::{
             config_parsing::system_config::SystemConfig, project_paths::ParsedProjectPaths,
         };
@@ -1160,62 +807,43 @@ mod test {
         let config = SystemConfig::parse_from_project_files(&project_paths)
             .expect("Deserialized yml config should be parseable");
 
-        AutoSchemaHandlerTemplate::try_from(config, language, None)
+        AutoSchemaHandlerTemplate::try_from(config, None)
             .expect("should be able to create template")
     }
 
     #[test]
     fn schema_graphql_for_evm() {
-        let template = get_test_template_helper("config1.yaml", &Language::TypeScript);
+        let template = get_test_template_helper("config1.yaml");
         insta::assert_snapshot!(template.render_schema_graphql());
     }
 
     #[test]
     fn typescript_test_file_for_evm() {
-        let template = get_test_template_helper("config1.yaml", &Language::TypeScript);
+        let template = get_test_template_helper("config1.yaml");
         let content = template.imported_contracts[0]
             .generate_typescript_test_content(false, template.first_chain_id);
         insta::assert_snapshot!(content);
     }
 
     #[test]
-    fn rescript_test_file_for_evm() {
-        let template = get_test_template_helper("config1.yaml", &Language::ReScript);
-        let content = template.imported_contracts[0]
-            .generate_rescript_test_content(false, template.first_chain_id);
-        insta::assert_snapshot!(content);
-    }
-
-    #[test]
     fn typescript_test_file_for_fuel() {
-        let template = get_test_template_helper("fuel-config.yaml", &Language::TypeScript);
+        let template = get_test_template_helper("fuel-config.yaml");
         let content = template.imported_contracts[0]
             .generate_typescript_test_content(true, template.first_chain_id);
         insta::assert_snapshot!(content);
     }
 
     #[test]
-    fn rescript_test_file_for_fuel() {
-        let template = get_test_template_helper("fuel-config.yaml", &Language::ReScript);
-        let content = template.imported_contracts[0]
-            .generate_rescript_test_content(true, template.first_chain_id);
-        insta::assert_snapshot!(content);
-    }
-
-    #[test]
     fn test_get_entity_id_code() {
-        const IS_FUEL: bool = true;
         assert_eq!(
-            Event::get_entity_id_code(!IS_FUEL, &Language::ReScript),
-            "`${(event.chainId :> \
-             int)->Belt.Int.toString}_${event.block.number->Belt.Int.toString}_${event.\
-             logIndex->Belt.Int.toString}`"
-                .to_string()
-        );
-
-        assert_eq!(
-            Event::get_entity_id_code(IS_FUEL, &Language::TypeScript),
-            "`${event.chainId}_${event.block.height}_${event.logIndex}`".to_string()
+            (
+                Event::get_entity_id_code(false),
+                Event::get_entity_id_code(true)
+            ),
+            (
+                "`${event.chainId}_${event.block.number}_${event.logIndex}`".to_string(),
+                "`${event.chainId}_${event.block.height}_${event.logIndex}`".to_string()
+            )
         );
     }
 
@@ -1227,38 +855,23 @@ mod test {
 
     #[test]
     fn typescript_handler_for_tuple_events() {
-        let template = get_test_template_helper("tuple-events-config.yaml", &Language::TypeScript);
+        let template = get_test_template_helper("tuple-events-config.yaml");
         let content = template.imported_contracts[0].generate_typescript_handler_content(false);
         insta::assert_snapshot!(content);
     }
 
     #[test]
-    fn rescript_handler_for_tuple_events() {
-        let template = get_test_template_helper("tuple-events-config.yaml", &Language::ReScript);
-        let content = template.imported_contracts[0].generate_rescript_handler_content(false);
-        insta::assert_snapshot!(content);
-    }
-
-    #[test]
     fn typescript_test_file_for_tuple_events() {
-        let template = get_test_template_helper("tuple-events-config.yaml", &Language::TypeScript);
+        let template = get_test_template_helper("tuple-events-config.yaml");
         let content = template.imported_contracts[0]
             .generate_typescript_test_content(false, template.first_chain_id);
-        insta::assert_snapshot!(content);
-    }
-
-    #[test]
-    fn rescript_test_file_for_tuple_events() {
-        let template = get_test_template_helper("tuple-events-config.yaml", &Language::ReScript);
-        let content = template.imported_contracts[0]
-            .generate_rescript_test_content(false, template.first_chain_id);
         insta::assert_snapshot!(content);
     }
 
     // https://github.com/enviodev/hyperindex/issues/1872
     #[test]
     fn typescript_test_file_for_bytes_events() {
-        let template = get_test_template_helper("bytes-events-config.yaml", &Language::TypeScript);
+        let template = get_test_template_helper("bytes-events-config.yaml");
         let content = template.imported_contracts[0]
             .generate_typescript_test_content(false, template.first_chain_id);
         insta::assert_snapshot!(content);
@@ -1267,35 +880,16 @@ mod test {
     // https://github.com/enviodev/hyperindex/issues/1678
     #[test]
     fn typescript_handler_for_json_bigint_events() {
-        let template =
-            get_test_template_helper("json-bigint-events-config.yaml", &Language::TypeScript);
+        let template = get_test_template_helper("json-bigint-events-config.yaml");
         let content = template.imported_contracts[0].generate_typescript_handler_content(false);
         insta::assert_snapshot!(content);
     }
 
     #[test]
-    fn rescript_handler_for_json_bigint_events() {
-        let template =
-            get_test_template_helper("json-bigint-events-config.yaml", &Language::ReScript);
-        let content = template.imported_contracts[0].generate_rescript_handler_content(false);
-        insta::assert_snapshot!(content);
-    }
-
-    #[test]
     fn typescript_test_file_for_json_bigint_events() {
-        let template =
-            get_test_template_helper("json-bigint-events-config.yaml", &Language::TypeScript);
+        let template = get_test_template_helper("json-bigint-events-config.yaml");
         let content = template.imported_contracts[0]
             .generate_typescript_test_content(false, template.first_chain_id);
-        insta::assert_snapshot!(content);
-    }
-
-    #[test]
-    fn rescript_test_file_for_json_bigint_events() {
-        let template =
-            get_test_template_helper("json-bigint-events-config.yaml", &Language::ReScript);
-        let content = template.imported_contracts[0]
-            .generate_rescript_test_content(false, template.first_chain_id);
         insta::assert_snapshot!(content);
     }
 }

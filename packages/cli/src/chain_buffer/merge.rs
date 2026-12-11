@@ -1,15 +1,13 @@
 //! A page joins the buffer: its block hashes are checked against the stored
 //! ones first, and on a mismatch nothing of it is merged.
 
-use napi_derive::napi;
-
 use super::matching::transactions::TransactionView;
 use super::page::PageData;
 use super::tables::table::{make_key, Table, LAST_BLOCK};
 use super::{Ecosystem, Shared, Tables};
+use crate::js_number::u64_to_js;
 
 /// The lowest block whose received hash differs from the stored one.
-#[napi(object)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HashMismatch {
     pub block_number: i64,
@@ -33,7 +31,7 @@ pub(crate) fn first_hash_mismatch(
             let stored = stored.find(make_key(row.block_number(), 0), 0)?;
             let stored = stored.bytes_at(column)?;
             (stored != received).then(|| HashMismatch {
-                block_number: row.block_number() as i64,
+                block_number: u64_to_js(row.block_number()),
                 stored_hash: ecosystem.hash_text(stored),
                 received_hash: ecosystem.hash_text(received),
             })

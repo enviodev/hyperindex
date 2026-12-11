@@ -1,4 +1,4 @@
-// Direct `indexer.<Entity>` access on a test indexer — the store a test seeds
+// Direct `indexer.<Entity>` access on a test indexer: the store a test seeds
 // and reads outside of `process()`, and the guards that keep it out of a run.
 let _ = InternalTestIndexer.fromUserApi(
   ~configYaml=`

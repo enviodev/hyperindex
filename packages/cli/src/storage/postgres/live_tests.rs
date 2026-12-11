@@ -149,7 +149,7 @@ async fn text_bytea_and_json_come_back_as_themselves() {
 }
 
 /// Postgres counts from 2000 and JavaScript from 1970, so an epoch that is not
-/// shifted lands thirty years out — far enough to be obvious in a test and
+/// shifted lands thirty years out: far enough to be obvious in a test and
 /// quiet enough to miss in a column.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
@@ -242,7 +242,7 @@ async fn a_text_parameter_round_trips() {
 }
 
 /// An array parameter is one text literal, and the elements have to survive the
-/// characters that literal reads — a comma, a brace, a quote, a backslash.
+/// characters that literal reads: a comma, a brace, a quote, a backslash.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
 async fn an_array_parameter_survives_its_own_punctuation() {
@@ -419,7 +419,10 @@ async fn a_transaction_commits_what_it_did() {
         .await
         .expect("the table is made");
     transaction
-        .execute("INSERT INTO committed_rows VALUES (1), (2)", &[])
+        .execute(
+            "INSERT INTO committed_rows VALUES (1), (2)",
+            &[] as &[Param],
+        )
         .await
         .expect("the rows go in");
     let (rows, _) = transaction
@@ -446,7 +449,7 @@ async fn a_rollback_undoes_what_it_did() {
         .await
         .expect("the table is made");
     transaction
-        .execute("INSERT INTO rolled_back_rows VALUES (1)", &[])
+        .execute("INSERT INTO rolled_back_rows VALUES (1)", &[] as &[Param])
         .await
         .expect("the row goes in");
     transaction
@@ -510,7 +513,7 @@ async fn a_failed_statement_leaves_a_transaction_that_can_still_be_rolled_back()
     let client = client();
     let transaction = client.begin().await.expect("the transaction opens");
     let failure = transaction
-        .execute("SELECT 1 FROM nothing_is_here", &[])
+        .execute("SELECT 1 FROM nothing_is_here", &[] as &[Param])
         .await;
     assert!(failure.is_err(), "the statement names no table");
     transaction
@@ -532,11 +535,11 @@ async fn a_commit_after_a_failed_statement_is_refused() {
         .expect("the table is made");
     let transaction = client.begin().await.expect("the transaction opens");
     transaction
-        .execute("INSERT INTO failed_commit VALUES (1)", &[])
+        .execute("INSERT INTO failed_commit VALUES (1)", &[] as &[Param])
         .await
         .expect("the row is written");
     let _ = transaction
-        .execute("SELECT 1 FROM nothing_is_here", &[])
+        .execute("SELECT 1 FROM nothing_is_here", &[] as &[Param])
         .await;
 
     let outcome = transaction
@@ -573,7 +576,7 @@ async fn a_statement_arriving_after_the_rollback_is_refused() {
         .expect("the transaction rolls back");
 
     let outcome = late
-        .execute("INSERT INTO late_rows VALUES (1)", &[])
+        .execute("INSERT INTO late_rows VALUES (1)", &[] as &[Param])
         .await
         .map(|_| ())
         .map_err(|error| super::error::message_of(&error));
@@ -623,7 +626,7 @@ async fn a_staged_batch_unnests_into_its_table() {
     for (row, text) in ["a,b", "{\"x\"}\\", ""].iter().enumerate() {
         arena.set_bytes(0, row, text.as_bytes());
         arena.set_f64(1, row, row as f64);
-        arena.set_bytes(2, row, &[0xde, row as u8]);
+        arena.set_bytes(2, row, &[0xde, u8::try_from(row).unwrap()]);
         arena.set_bytes(3, row, b"1.50");
     }
     arena.mark_null(3, 2);
@@ -694,7 +697,7 @@ async fn a_failure_reports_the_message_the_server_gave() {
         .await
         .expect_err("nothing divides by zero");
     let missing = client
-        .execute("SELECT 1 FROM nothing_is_here", &[])
+        .execute("SELECT 1 FROM nothing_is_here", &[] as &[Param])
         .await
         .expect_err("the table does not exist");
 
@@ -735,7 +738,7 @@ async fn a_statement_that_returns_no_columns_is_an_empty_result() {
 
 /// A prepared statement carries the plan the server made for it, and the plan
 /// describes the columns it returns. Change the table under it and executing it
-/// again is refused with "cached plan must not change result type" — which
+/// again is refused with "cached plan must not change result type", which
 /// would arrive inside whatever transaction the caller was in and abort it.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
@@ -871,6 +874,7 @@ async fn a_backfill_that_loses_its_index_to_an_orphaned_build_still_finishes() {
             direction: Direction::Asc,
         }],
         include: Vec::new(),
+        predicate: None,
         method: BTREE.to_string(),
     };
     storage.indexes.reload().await.unwrap();
@@ -980,6 +984,7 @@ async fn a_covering_index_reads_back_as_declared_and_serves_an_index_only_scan()
             },
         ],
         include: vec!["balance".to_string(), "note".to_string()],
+        predicate: None,
         method: BTREE.to_string(),
     };
     let plain = IndexDefinition {
@@ -1047,6 +1052,231 @@ async fn a_covering_index_reads_back_as_declared_and_serves_an_index_only_scan()
             ),
             true
         )
+    );
+}
+
+/// Postgres has to take every predicate the schema can declare, over the
+/// column types it declares them on, and the catalog has to recognise the
+/// index it built from one on the next start: by its name, since the predicate
+/// reads back rewritten. An index over the whole table, or one restricted to
+/// other rows, is not it, and a partial index never serves a getWhere.
+#[tokio::test]
+#[ignore = "needs a Postgres server"]
+async fn a_partial_index_is_built_from_its_declaration_and_recognised_afterwards() {
+    use super::indexes::{Coverage, Db};
+    use super::schema_indexes::schema_indexes;
+    use crate::storage::schema::Schema;
+
+    let schema = "live_partial_index";
+    let client = client();
+    client
+        .batch(&format!(
+            "DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}; \
+             CREATE TYPE {schema}.\"Status\" AS ENUM ('Pending', 'Executed'); \
+             CREATE TABLE {schema}.\"Tx\" (id text PRIMARY KEY, safe_id text, nonce numeric, \
+             \"blockNumber\" int, fee numeric, ratio double precision, \"isExecuted\" boolean, \
+             status {schema}.\"Status\", note text, \"executedAt\" timestamptz); \
+             INSERT INTO {schema}.\"Tx\" SELECT i::text, 'safe' || (i % 50), i, i, i, i, \
+             i % 100 = 0, 'Pending', 'n', NULL FROM generate_series(1, 5000) i"
+        ))
+        .await
+        .unwrap();
+    client
+        .batch(&format!("VACUUM ANALYZE {schema}.\"Tx\""))
+        .await
+        .unwrap();
+
+    let declared = |index: &str| {
+        let config = crate::config_parsing::system_config::SystemConfig::parse_yaml(
+            "name: live-partial-index\nchains:\n  - id: 1\n    start_block: 0\n",
+            Some(&format!(
+                "enum Status {{
+  Pending
+  Executed
+}}
+type Safe {{
+  id: ID!
+}}
+type Tx {index} {{
+  id: ID!
+  safe: Safe!
+  nonce: BigInt!
+  blockNumber: Int!
+  fee: BigDecimal!
+  ratio: Float!
+  isExecuted: Boolean!
+  status: Status!
+  note: String!
+  executedAt: Timestamp
+}}"
+            )),
+            &std::collections::HashMap::new(),
+            &std::collections::HashMap::new(),
+        )
+        .unwrap();
+        let schema =
+            Schema::from_config_json(&config.to_public_config_json(false).unwrap()).unwrap();
+        schema_indexes(&schema, None)
+            .into_iter()
+            .find(|definition| definition.table_name == "Tx")
+            .unwrap()
+    };
+    let executed = declared("@index(fields: [\"safe\"], where: { isExecuted: { _eq: true } })");
+    let pending = declared("@index(fields: [\"safe\"], where: { isExecuted: { _eq: false } })");
+    let everything = declared(
+        "@index(fields: [\"safe\"], include: [\"nonce\"], where: { blockNumber: { _gte: 10, \
+         _lt: 4000 }, nonce: { _gt: \"12345678901234567890123\" }, fee: { _lte: \"1.5\" }, \
+         ratio: { _gt: -0.5 }, status: { _in: [Executed, \"Pending\"] }, safe: { _in: \
+         [\"safe1\", \"it's\"] }, note: { _eq: \"a\\\\b\" }, executedAt: { _is_null: false } })",
+    );
+    let whole = super::index_definition::IndexDefinition {
+        predicate: None,
+        ..executed.clone()
+    };
+    for definition in [&executed, &everything] {
+        client
+            .batch(&definition.create_query(schema))
+            .await
+            .unwrap();
+    }
+
+    let entries = Db::read(&client, schema, None).await.unwrap();
+    let entry = |name: String| entries.iter().find(|entry| entry.name == name).unwrap();
+    let built = entry(executed.name());
+    let read_back = (
+        built.predicate.clone(),
+        entry(everything.name()).reject_reason(&everything, Coverage::Exact),
+        built.reject_reason(&executed, Coverage::Exact),
+        built.reject_reason(&pending, Coverage::Exact),
+        built.reject_reason(&whole, Coverage::Exact),
+        built.reject_reason(&whole, Coverage::LeadingColumns),
+    );
+
+    let plan = client
+        .query(
+            &format!(
+                "EXPLAIN (COSTS OFF) SELECT id FROM {schema}.\"Tx\" WHERE safe_id = 'safe0' \
+                 AND \"isExecuted\""
+            ),
+            &[],
+        )
+        .await
+        .unwrap()
+        .0
+        .iter()
+        .map(|row| row.get::<_, String>(0))
+        .collect::<Vec<_>>()
+        .join("\n");
+    client
+        .batch(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            executed.describe(),
+            everything.describe(),
+            read_back,
+            plan.contains(&executed.name())
+        ),
+        (
+            "Tx(safe_id) where \"isExecuted\" = true using btree".to_string(),
+            "Tx(safe_id) include (nonce) where \"blockNumber\" >= 10 AND \"blockNumber\" < 4000 \
+             AND \"executedAt\" IS NOT NULL AND \"fee\" <= 1.5 AND \"nonce\" > 12345678901234567890123 AND \"note\" = E'a\\\\b' \
+             AND \"ratio\" > -0.5 AND \"safe_id\" IN ('it''s', 'safe1') AND \"status\" IN \
+             ('Executed', 'Pending') using btree"
+                .to_string(),
+            (
+                Some("\"isExecuted\" = true".to_string()),
+                None,
+                None,
+                Some(
+                    "it is partial (WHERE \"isExecuted\" = true), and nothing says those are the rows \
+                     of the declared WHERE \"isExecuted\" = false"
+                        .to_string()
+                ),
+                Some(
+                    "it is partial (WHERE \"isExecuted\" = true), so it only covers part of the table"
+                        .to_string()
+                ),
+                Some(
+                    "it is partial (WHERE \"isExecuted\" = true), so it only covers part of the table"
+                        .to_string()
+                ),
+            ),
+            true
+        )
+    );
+}
+
+/// A per-chain entity's partial index declared on the parent reaches each
+/// partition under a name Postgres picks, so a run driving one chain can only
+/// know its partition's share by the parent index it came from. Without that
+/// it builds the same index again beside it.
+#[tokio::test]
+#[ignore = "needs a Postgres server"]
+async fn a_partial_index_cascaded_to_a_partition_is_recognised_there() {
+    use super::index_definition::{IndexColumn, IndexDefinition, BTREE};
+    use super::indexes::{Coverage, Db};
+    use crate::storage::schema::Direction;
+
+    let schema = "live_partial_index_partition";
+    let client = client();
+    client
+        .batch(&format!(
+            "DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}; \
+             CREATE TABLE {schema}.\"Tx\" (id text, \"chainId\" int, note text, \"isExecuted\" \
+             boolean) PARTITION BY LIST (\"chainId\"); \
+             CREATE TABLE {schema}.\"Tx$1\" PARTITION OF {schema}.\"Tx\" FOR VALUES IN (1)"
+        ))
+        .await
+        .unwrap();
+    let on = |table: &str, predicate: &str| IndexDefinition {
+        table_name: table.to_string(),
+        columns: vec![IndexColumn {
+            name: "note".to_string(),
+            direction: Direction::Asc,
+        }],
+        include: Vec::new(),
+        predicate: Some(predicate.to_string()),
+        method: BTREE.to_string(),
+    };
+    client
+        .batch(&on("Tx", "\"isExecuted\" = true").create_query(schema))
+        .await
+        .unwrap();
+    client
+        .batch(&format!(
+            "CREATE TABLE {schema}.\"Tx$10\" PARTITION OF {schema}.\"Tx\" FOR VALUES IN (10)"
+        ))
+        .await
+        .unwrap();
+
+    let entries = Db::read(&client, schema, None).await.unwrap();
+    client
+        .batch(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+    let reasons = ["Tx$1", "Tx$10"].map(|table| {
+        let cascaded = entries
+            .iter()
+            .find(|entry| entry.table_name == table)
+            .unwrap();
+        (
+            cascaded.name == on(table, "\"isExecuted\" = true").name(),
+            cascaded.reject_reason(&on(table, "\"isExecuted\" = true"), Coverage::Exact),
+            cascaded.reject_reason(&on(table, "\"isExecuted\" = false"), Coverage::Exact),
+        )
+    });
+
+    let other = Some(
+        "it is partial (WHERE \"isExecuted\" = true), and nothing says those are the rows of the \
+         declared WHERE \"isExecuted\" = false"
+            .to_string(),
+    );
+    assert_eq!(
+        reasons,
+        [(false, None, other.clone()), (false, None, other)]
     );
 }
 
@@ -1145,7 +1375,7 @@ async fn a_connection_the_server_dropped_is_not_handed_out_again() {
 
 /// The statement that was in flight when the connection went is the one failure
 /// there is no hiding: it may have reached the server or not, so it is reported
-/// rather than repeated — as the server's own parting message, rather than a
+/// rather than repeated, as the server's own parting message, rather than a
 /// socket error that says nothing about what happened.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
@@ -1178,9 +1408,9 @@ async fn a_statement_cut_off_mid_flight_reports_what_ended_it() {
 /// Which of the two wordings comes back depends on whether the driver had read
 /// the server's parting message before the statement went out, which is not
 /// something the caller can arrange.
-fn says_the_connection_went(message: &Option<String>) -> bool {
+fn says_the_connection_went(message: Option<&str>) -> bool {
     matches!(
-        message.as_deref(),
+        message,
         Some("connection closed") | Some("terminating connection due to administrator command")
     )
 }
@@ -1229,7 +1459,7 @@ async fn a_transaction_whose_connection_dies_gives_its_slot_back() {
 
     terminate(pid).await;
     let inside = transaction
-        .execute("SELECT 1", &[])
+        .execute("SELECT 1", &[] as &[Param])
         .await
         .err()
         .map(|error| super::error::message_of(&error));
@@ -1242,8 +1472,8 @@ async fn a_transaction_whose_connection_dies_gives_its_slot_back() {
 
     assert_eq!(
         (
-            says_the_connection_went(&inside),
-            says_the_connection_went(&ending),
+            says_the_connection_went(inside.as_deref()),
+            says_the_connection_went(ending.as_deref()),
             after != pid
         ),
         (true, true, true),
@@ -1283,7 +1513,7 @@ async fn a_statement_waits_for_the_transaction_holding_the_only_connection() {
 /// where it is and how it writes dates down.
 ///
 /// Both settings change the text the server renders a timestamp as. The binary
-/// read here is always microseconds from 2000 in UTC — so the column moves with
+/// read here is always microseconds from 2000 in UTC, so the column moves with
 /// neither, while the text beside it moves with both.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
@@ -1322,7 +1552,7 @@ async fn a_timestamp_is_the_same_instant_in_any_session_the_server_keeps() {
 /// A hosted database usually sets `statement_timeout`, and a batch write is
 /// exactly the statement it cuts short. The cancellation is the server's, so it
 /// arrives as the server's message and not as a connection that merely stopped
-/// answering — and the connection is still good afterwards.
+/// answering, and the connection is still good afterwards.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
 async fn a_statement_the_server_cancels_says_so_and_leaves_the_connection() {
@@ -1353,7 +1583,7 @@ async fn a_statement_the_server_cancels_says_so_and_leaves_the_connection() {
 /// A schema with many entities sends more statement shapes than a connection
 /// keeps prepared, so the cache is dropped and refilled while the indexer is
 /// running. Every statement still answers across that, including the one
-/// prepared before the drop — a statement the server no longer knows about
+/// prepared before the drop: a statement the server no longer knows about
 /// would be the failure this is here for.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
@@ -1371,7 +1601,11 @@ async fn more_statements_than_the_cache_holds_all_answer() {
 
     assert_eq!(
         (
-            answers.iter().take(shapes).copied().eq(0..shapes as i32),
+            answers
+                .iter()
+                .take(shapes)
+                .copied()
+                .eq(0..i32::try_from(shapes).unwrap()),
             answers.last().copied()
         ),
         (true, Some(0))
@@ -1469,8 +1703,8 @@ async fn a_table_copies_out_to_a_file_and_back_in() {
 }
 
 /// A transaction's connection goes back to the pool only once the transaction
-/// has been seen to end. One let go any other way — its commit failed while a
-/// statement still held it, or it was dropped with nothing sent — may still be
+/// has been seen to end. One let go any other way (its commit failed while a
+/// statement still held it, or it was dropped with nothing sent) may still be
 /// inside that transaction, and the next caller handed it would be too.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
@@ -1489,8 +1723,8 @@ async fn a_transaction_that_never_ended_does_not_hand_its_connection_on() {
     assert_eq!(seen, "envio-live-test");
 }
 
-/// A dump that fails part way — the server erroring after rows have already
-/// streamed — must leave the file it was replacing as it was. A truncated TSV
+/// A dump that fails part way (the server erroring after rows have already
+/// streamed) must leave the file it was replacing as it was. A truncated TSV
 /// would load on the next start as a cache holding only its first rows.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
@@ -1668,5 +1902,162 @@ async fn every_list_type_is_written_as_the_handler_set_it() {
                 "1700000000123".to_string(),
             ]
         )
+    );
+}
+
+/// A write of large rows holds a bounded share of them at once, not several
+/// copies of the whole write: the literal, the bind message and the
+/// connection's write buffer each grow with what one statement carries.
+#[test]
+#[ignore = "needs a Postgres server"]
+fn a_large_write_holds_a_bounded_share_of_its_rows() {
+    use crate::allocation_counter::{count_this_thread, measure_exclusively, reset, totals};
+    use crate::storage::changes::test_support::{change_set, Change};
+    use crate::storage::changes::ChangeSet;
+    use crate::storage::schema::test_support::{entity, id};
+    use crate::storage::schema::{Field, FieldType, Schema};
+    use crate::storage::types::{ChainConfig, Sequence};
+    use crate::storage::{Batch, Handoff, Initialize};
+    use std::sync::Arc;
+
+    const ROWS: usize = 4_000;
+    let pg_schema = "live_large_write";
+    let doc = |row: usize| {
+        let item = format!(r#"{{"row":{row},"hash":"0x{row:064x}","quoted":"a \"b\" \\c"}},"#);
+        format!("[{}null]", item.repeat(32 * 1024 / item.len()))
+    };
+    let ids = (0..ROWS).map(|row| format!("{row:05}")).collect::<Vec<_>>();
+    let docs = (0..ROWS).map(doc).collect::<Vec<_>>();
+    let staged_bytes = docs.iter().map(String::len).sum::<usize>() as u64;
+
+    let schema = Arc::new(Schema {
+        entities: vec![Arc::new(entity(
+            "Doc",
+            vec![id(), Field::new("doc", FieldType::String)],
+            None,
+        ))],
+        enums: Vec::new(),
+        sequence: Sequence::SharedAcrossChains,
+        chain_id_mode: super::pg_type::ChainIdMode::Int32,
+    });
+    let values = ids
+        .iter()
+        .zip(&docs)
+        .map(|(id, doc)| [Some(id.as_str()), Some(doc.as_str())])
+        .collect::<Vec<_>>();
+    let changes = Arc::new(change_set(
+        schema.entities[0].clone(),
+        None,
+        false,
+        &values
+            .iter()
+            .map(|values| Change::Set(values, 1))
+            .collect::<Vec<_>>(),
+    ));
+    let storage = Arc::new(
+        super::storage::Storage::new(
+            client(),
+            super::storage::Settings {
+                pg_schema: pg_schema.to_string(),
+                pg_user: "postgres".to_string(),
+                numeric_array_as_text: false,
+                isolated: false,
+            },
+            schema.clone(),
+            Arc::new(|_| ()),
+        )
+        .unwrap(),
+    );
+    let write = {
+        let storage = storage.clone();
+        move |changes: Arc<ChangeSet>| {
+            let storage = storage.clone();
+            async move {
+                storage
+                    .write_batch(
+                        &Batch {
+                            changes: vec![changes],
+                            ..Batch::default()
+                        },
+                        Handoff::default(),
+                    )
+                    .await
+                    .unwrap_or_else(|_| panic!("the write failed"));
+            }
+        }
+    };
+
+    // Warmed up by a write of one row, not of the same rows: a connection
+    // keeps the buffers its largest message grew, so a second large write
+    // would find them already allocated.
+    let _exclusive = measure_exclusively();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .on_thread_start(count_this_thread)
+        .build()
+        .unwrap();
+    let warm_up = Arc::new(change_set(
+        schema.entities[0].clone(),
+        None,
+        false,
+        &[Change::Set(&values[0], 1)],
+    ));
+    runtime
+        .block_on(runtime.spawn({
+            let (storage, write) = (storage, write.clone());
+            async move {
+                storage
+                    .initialize(
+                        &Initialize {
+                            chains: vec![ChainConfig {
+                                id: 1,
+                                ecosystem: "evm".to_string(),
+                                start_block: 0,
+                                end_block: None,
+                                max_reorg_depth: 0,
+                            }],
+                            envio_info: "{}".to_string(),
+                            contract_names: Vec::new(),
+                            addresses: Default::default(),
+                        },
+                        "instance",
+                        false,
+                    )
+                    .await
+                    .unwrap();
+                write(warm_up).await;
+            }
+        }))
+        .unwrap();
+    reset();
+    runtime.block_on(runtime.spawn(write(changes))).unwrap();
+    let peak_live_bytes = totals().peak_live_bytes;
+
+    let stored = runtime.block_on(async {
+        let client = client();
+        let (rows, _) = client
+            .query(
+                &format!("SELECT id, doc FROM \"{pg_schema}\".\"Doc\" ORDER BY id"),
+                &[],
+            )
+            .await
+            .unwrap();
+        client
+            .batch(&format!("DROP SCHEMA \"{pg_schema}\" CASCADE"))
+            .await
+            .unwrap();
+        rows.iter()
+            .map(|row| (row.get::<_, String>(0), row.get::<_, String>(1)))
+            .collect::<Vec<_>>()
+    });
+
+    assert_eq!(
+        (
+            stored == ids.into_iter().zip(docs).collect::<Vec<_>>(),
+            peak_live_bytes < staged_bytes / 3
+        ),
+        (true, true),
+        "peak live {} bytes for {staged_bytes} staged",
+        peak_live_bytes
     );
 }

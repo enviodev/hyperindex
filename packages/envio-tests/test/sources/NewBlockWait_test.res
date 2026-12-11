@@ -108,11 +108,7 @@ describe("Waiting for the first height", () => {
     "Backs a failing height poll off further each time, starting over after an answer",
     ~sources=[{chain: 1337, pollingInterval: 1}],
     ~sourceTiming={
-      getHeightRetryInterval: SourceManager.makeGetHeightRetryInterval(
-        ~initialRetryInterval=4,
-        ~backoffMultiplicative=2,
-        ~maxRetryInterval=10,
-      ),
+      heightRetry: {initialMillis: 4, maxMillis: 10},
     },
     async (~t, ~indexer, ~source) => {
       let sync = source(1337)
@@ -141,11 +137,7 @@ describe("Waiting for the first height", () => {
     "Keeps polling a healthy source at its own interval while another one's polls fail",
     ~sources=[{chain: 1337, pollingInterval: 1}, {chain: 1337, pollingInterval: 1}],
     ~sourceTiming={
-      getHeightRetryInterval: SourceManager.makeGetHeightRetryInterval(
-        ~initialRetryInterval=4,
-        ~backoffMultiplicative=2,
-        ~maxRetryInterval=10,
-      ),
+      heightRetry: {initialMillis: 4, maxMillis: 10},
     },
     async (~t, ~indexer, ~source) => {
       let failing = source(1337)
@@ -344,6 +336,22 @@ describe("Waiting for a new block in realtime", () => {
       await sync.expectNewHeightCalls(0)
       live.resolveGetHeightOrThrow(101)
       await live.expectItemsQueries([{fromBlock: 101, reply: LeavePending}])
+    },
+  )
+
+  scenario->Scenario.it(
+    "Starts a restart that is already realtime on the live source, with no switch to it",
+    ~sources=[{chain: 1337}, {chain: 1337, sourceFor: Realtime}],
+    async (~t, ~indexer, ~source) => {
+      let sync = source(1337)
+      let live = source(1337, ~index=1)
+      await backfill(~sync)
+      await indexer.getBatchWritePromise()
+
+      let _ = await indexer.restart()
+      live.resolveGetHeightOrThrow(101)
+      await live.expectItemsQueries([{fromBlock: 101, reply: LeavePending}])
+      t.expect(indexer->hasLog("Switching data-source")).toBe(false)
     },
   )
 })

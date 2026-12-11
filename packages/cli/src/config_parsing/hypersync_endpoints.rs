@@ -1,12 +1,19 @@
 use anyhow::Context;
+use strum::IntoEnumIterator;
 
 use super::chain_helpers::{HypersyncChain, Network};
 
-pub fn network_to_hypersync_url(network: &HypersyncChain) -> String {
-    format!("https://{}.hypersync.xyz", *network as u64)
+fn network_to_hypersync_url(network: HypersyncChain) -> String {
+    format!("https://{}.hypersync.xyz", network as u64)
 }
 
-pub fn get_default_hypersync_endpoint(chain_id: u64) -> anyhow::Result<String> {
+pub fn all_hypersync_endpoints() -> Vec<String> {
+    HypersyncChain::iter()
+        .map(network_to_hypersync_url)
+        .collect()
+}
+
+pub(crate) fn get_default_hypersync_endpoint(chain_id: u64) -> anyhow::Result<String> {
     let network_name = Network::from_network_id(chain_id)
         .context(format!("Getting network name from id ({})", chain_id))?;
 
@@ -15,7 +22,7 @@ pub fn get_default_hypersync_endpoint(chain_id: u64) -> anyhow::Result<String> {
         network_name, chain_id
     ))?;
 
-    Ok(network_to_hypersync_url(&network))
+    Ok(network_to_hypersync_url(network))
 }
 
 #[cfg(test)]

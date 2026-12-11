@@ -1,23 +1,23 @@
 //! What the indexer wants an index to be, and the DDL for it.
 //!
 //! A table, its ordered key columns with their directions, the columns it
-//! carries without keying on them, and an access method. That tuple is the
-//! index's identity; the name is derived from it
+//! carries without keying on them, the rows it is restricted to, and an access
+//! method. That tuple is the index's identity; the name is derived from it
 //! rather than being part of it, so the catalog can always be matched on what
 //! an index actually covers.
 
-pub const BTREE: &str = "btree";
+pub(crate) const BTREE: &str = "btree";
 
 use crate::storage::schema::Direction;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct IndexColumn {
+pub(crate) struct IndexColumn {
     pub name: String,
     pub direction: Direction,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct IndexDefinition {
+pub(crate) struct IndexDefinition {
     pub table_name: String,
     pub columns: Vec<IndexColumn>,
     /// Columns stored in the index's leaf entries but never searched or
@@ -25,6 +25,9 @@ pub struct IndexDefinition {
     /// the index alone. Sorted: Postgres keeps no meaning in their order, and
     /// two spellings of one set have to be one identity.
     pub include: Vec<String>,
+    /// The condition a partial index is restricted to, as the SQL its WHERE
+    /// clause is written with. `None` indexes every row.
+    pub predicate: Option<String>,
     pub method: String,
 }
 
@@ -36,8 +39,8 @@ const PG_MAX_IDENTIFIER_LENGTH: usize = 63;
 const MAX_PREFIX_LENGTH: usize = PG_MAX_IDENTIFIER_LENGTH - HASH_LENGTH - 1;
 
 /// Hashes the UTF-16 code units of `input`: deployed index names were built
-/// that way. Every key is ASCII in practice — table and column names come from
-/// GraphQL — but the encoding is part of the identity either way.
+/// that way. Every key is ASCII in practice (table and column names come from
+/// GraphQL), but the encoding is part of the identity either way.
 fn fnv1a(input: &str, seed: i32) -> i32 {
     let mut hash = seed;
     for unit in input.encode_utf16() {
@@ -81,11 +84,11 @@ impl IndexDefinition {
     /// The index's identity. Two definitions covering the same thing share it,
     /// which is how a list of them is deduped.
     ///
-    /// The included columns are appended only when there are some: an index
-    /// without them has to keep the key, and with it the name, every deployed
-    /// schema already holds.
-    pub fn key(&self) -> String {
-        let key = format!(
+    /// The included columns and the predicate are appended only when there
+    /// are some: an index without them has to keep the key, and with it the
+    /// name, every deployed schema already holds.
+    pub(crate) fn key(&self) -> String {
+        let mut key = format!(
             "{}|{}|{}",
             self.table_name,
             self.method,
@@ -95,21 +98,27 @@ impl IndexDefinition {
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        if self.include.is_empty() {
-            key
-        } else {
-            format!("{key}|include:{}", self.include.join(","))
+        if !self.include.is_empty() {
+            key.push_str(&format!("|include:{}", self.include.join(",")));
         }
+        if let Some(predicate) = &self.predicate {
+            key.push_str(&format!("|where:{predicate}"));
+        }
+        key
     }
 
-    pub fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         let include = if self.include.is_empty() {
             String::new()
         } else {
             format!(" include ({})", self.include.join(", "))
         };
+        let predicate = match &self.predicate {
+            None => String::new(),
+            Some(predicate) => format!(" where {predicate}"),
+        };
         format!(
-            "{}({}){include} using {}",
+            "{}({}){include}{predicate} using {}",
             self.table_name,
             self.columns
                 .iter()
@@ -127,8 +136,8 @@ impl IndexDefinition {
     /// 32-bit arithmetic.
     fn identity_hash(&self) -> String {
         let key = self.key();
-        let low = (fnv1a(&key, FNV_OFFSET_BASIS) as u32) >> 2;
-        let high = (fnv1a(&key, FNV_OFFSET_BASIS ^ 0x27d4eb2f) as u32) >> 12;
+        let low = fnv1a(&key, FNV_OFFSET_BASIS).cast_unsigned() >> 2;
+        let high = fnv1a(&key, FNV_OFFSET_BASIS ^ 0x27d4eb2f).cast_unsigned() >> 12;
         format!("{}{}", to_base36(low, 6), to_base36(high, 4))
     }
 
@@ -149,9 +158,9 @@ impl IndexDefinition {
     /// Postgres truncates identifiers past 63 bytes on its own, and two long
     /// field names would then collapse onto one name. Truncating only the
     /// readable half and keeping the hash whole makes every generated name
-    /// distinct by construction. Prefixes are ASCII — GraphQL names are — so
+    /// distinct by construction. Prefixes are ASCII (GraphQL names are), so
     /// characters and Postgres' byte limit line up.
-    pub fn name(&self) -> String {
+    pub(crate) fn name(&self) -> String {
         let prefix = self.readable_prefix();
         let prefix = if prefix.chars().count() > MAX_PREFIX_LENGTH {
             prefix.chars().take(MAX_PREFIX_LENGTH).collect()
@@ -177,10 +186,10 @@ impl IndexDefinition {
     /// queries keep being served while it runs. The indexer is the only writer,
     /// and every caller is happy to wait on it.
     ///
-    /// No `IF NOT EXISTS` either — a skipped create is indistinguishable from a
+    /// No `IF NOT EXISTS` either: a skipped create is indistinguishable from a
     /// successful one, and the whole point of the generated name is that nothing
     /// else can hold it.
-    pub fn create_query(&self, pg_schema: &str) -> String {
+    pub(crate) fn create_query(&self, pg_schema: &str) -> String {
         let using = if self.method == BTREE {
             String::new()
         } else {
@@ -198,8 +207,12 @@ impl IndexDefinition {
                     .join(", ")
             )
         };
+        let predicate = match &self.predicate {
+            None => String::new(),
+            Some(predicate) => format!(" WHERE {predicate}"),
+        };
         format!(
-            "CREATE INDEX \"{}\" ON \"{pg_schema}\".\"{}\"{using}({}){include};",
+            "CREATE INDEX \"{}\" ON \"{pg_schema}\".\"{}\"{using}({}){include}{predicate};",
             self.name(),
             self.table_name,
             self.columns_sql()
@@ -207,7 +220,7 @@ impl IndexDefinition {
     }
 }
 
-pub fn drop_query(pg_schema: &str, index_name: &str) -> String {
+pub(crate) fn drop_query(pg_schema: &str, index_name: &str) -> String {
     format!("DROP INDEX IF EXISTS \"{pg_schema}\".\"{index_name}\";")
 }
 
@@ -234,6 +247,7 @@ mod tests {
             table_name: table_name.to_string(),
             columns,
             include: Vec::new(),
+            predicate: None,
             method: method.to_string(),
         }
     }
@@ -335,7 +349,7 @@ mod tests {
                 covering.describe(),
                 covering.create_query("test_schema"),
                 plain.name(),
-                including(plain.clone(), &["balance"]).name(),
+                including(plain, &["balance"]).name(),
             ),
             (
                 "Token|btree|owner,created_at DESC|include:balance,tokenId".to_string(),
@@ -344,6 +358,40 @@ mod tests {
                 "CREATE INDEX \"Token_owner_created_at_desc_8p0rq3huq3\" ON \"test_schema\".\"Token\"(\"owner\", \"created_at\" DESC) INCLUDE (\"balance\", \"tokenId\");".to_string(),
                 "Token_owner_created_at_desc_2baizzlj79".to_string(),
                 "Token_owner_created_at_desc_8wytdmk5to".to_string(),
+            )
+        );
+    }
+
+    /// A partial index is another index than the one over the whole table,
+    /// and than one restricted to other rows, so the predicate is part of the
+    /// identity and the name. Neither moves for an index that has none.
+    #[test]
+    fn a_predicate_makes_another_identity_under_the_same_readable_name() {
+        let whole = including(
+            definition("Token", vec![asc("owner"), desc("created_at")], BTREE),
+            &["balance"],
+        );
+        let restricted_to = |predicate: &str| IndexDefinition {
+            predicate: Some(predicate.to_string()),
+            ..whole.clone()
+        };
+        let partial = restricted_to("\"isBurned\" = false");
+        assert_eq!(
+            (
+                partial.key(),
+                partial.describe(),
+                partial.create_query("test_schema"),
+                whole.name(),
+                restricted_to("\"isBurned\" = true").name(),
+            ),
+            (
+                "Token|btree|owner,created_at DESC|include:balance|where:\"isBurned\" = false"
+                    .to_string(),
+                "Token(owner, created_at DESC) include (balance) where \"isBurned\" = false using btree"
+                    .to_string(),
+                "CREATE INDEX \"Token_owner_created_at_desc_83ma771ktv\" ON \"test_schema\".\"Token\"(\"owner\", \"created_at\" DESC) INCLUDE (\"balance\") WHERE \"isBurned\" = false;".to_string(),
+                "Token_owner_created_at_desc_8wytdmk5to".to_string(),
+                "Token_owner_created_at_desc_0euhz3eow7".to_string(),
             )
         );
     }

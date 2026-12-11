@@ -22,7 +22,7 @@ use super::shared_prompts::{
     prompt_template, prompt_to_continue_adding, Contract, SelectItem,
 };
 
-pub fn prompt_template_init_flow(args: TemplateArgs) -> Result<InitFlow> {
+pub(super) fn prompt_template_init_flow(args: TemplateArgs) -> Result<InitFlow> {
     let chosen_template = match args.template {
         Some(template) => template,
         None => {
@@ -107,12 +107,16 @@ impl Contract for SelectedContract {
     }
 
     fn add_network(&mut self) -> Result<()> {
-        todo!("Fuel supports only one network at the moment")
+        unreachable!("the Fuel flow never offers to add a network")
     }
 }
 
 //Constructs SelectedContract via local prompt. Uses abis and manual
 //network/contract config
+#[expect(
+    clippy::unused_async,
+    reason = "`prompt_to_continue_adding` takes it as a future, as it takes the EVM one, which awaits"
+)]
 async fn get_contract_import_selection(mut args: ContractImportArgs) -> Result<SelectedContract> {
     let local_or_explorer_import = get_local_or_explorer_import(&args);
     let LocalOrExplorerImport::Local(local_import_args) = local_or_explorer_import;
@@ -201,7 +205,7 @@ async fn prompt_selected_contracts(mut args: ContractImportArgs) -> Result<Vec<S
     Ok(contracts)
 }
 
-pub async fn prompt_contract_import_init_flow(args: ContractImportArgs) -> Result<InitFlow> {
+pub(super) async fn prompt_contract_import_init_flow(args: ContractImportArgs) -> Result<InitFlow> {
     Ok(InitFlow::ContractImport(ContractImportSelection {
         contracts: prompt_selected_contracts(args)
             .await

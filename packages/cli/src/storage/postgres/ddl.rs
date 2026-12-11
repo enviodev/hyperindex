@@ -1,13 +1,11 @@
-use anyhow::Result;
-
 use super::pg_type::{pg_field_type, ChainIdMode};
 use crate::storage::schema::FieldType;
 
 /// One column of a table, as the caller describes it. `name` is already the
-/// database name — a `column_name_format` rename is resolved before the spec is
+/// database name: a `column_name_format` rename is resolved before the spec is
 /// built, so nothing here has to know the schema field it came from.
 #[derive(Clone)]
-pub struct ColumnSpec {
+pub(crate) struct ColumnSpec {
     pub name: String,
     pub field_type: FieldType,
     pub is_array: bool,
@@ -17,7 +15,7 @@ pub struct ColumnSpec {
 }
 
 #[derive(Clone)]
-pub struct TableSpec {
+pub(crate) struct TableSpec {
     pub table_name: String,
     pub columns: Vec<ColumnSpec>,
     /// Set for a per-chain entity, whose rows are split into one partition per
@@ -30,12 +28,12 @@ pub struct TableSpec {
 /// A column that carries a default takes it in place of `NOT NULL`: the default
 /// is what makes the column safe to omit, and the two were never emitted
 /// together.
-pub fn create_table_query(
+pub(crate) fn create_table_query(
     spec: &TableSpec,
     pg_schema: &str,
     is_numeric_array_as_text: bool,
     chain_id_mode: ChainIdMode,
-) -> Result<String> {
+) -> String {
     let columns = spec
         .columns
         .iter()
@@ -80,14 +78,14 @@ pub fn create_table_query(
         None => String::new(),
     };
 
-    Ok(format!(
+    format!(
         "CREATE TABLE IF NOT EXISTS \"{pg_schema}\".\"{}\"({columns}{primary_key}){partition_by};",
         spec.table_name
-    ))
+    )
 }
 
 /// One chain's partition of a per-chain entity's table.
-pub fn create_partition_query(
+pub(crate) fn create_partition_query(
     pg_schema: &str,
     table_name: &str,
     partition_name: &str,
@@ -115,7 +113,7 @@ mod tests {
     }
 
     fn render(spec: &TableSpec) -> String {
-        create_table_query(spec, "test_schema", false, ChainIdMode::Int32).unwrap()
+        create_table_query(spec, "test_schema", false, ChainIdMode::Int32)
     }
 
     #[test]

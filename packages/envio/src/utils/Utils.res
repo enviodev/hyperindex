@@ -20,16 +20,6 @@ let clearTimeoutRef = timeoutId => {
   timeoutId := None
 }
 
-// Keeps the doubling from overflowing on something that has been failing for
-// days. Every caller's delay reaches its cap long before this.
-let maxBackoffExponent = 20
-
-let expBackoff = (~base, ~exp, ~maxMillis) =>
-  Pervasives.min(
-    base * Math.pow(2.0, ~exp=Pervasives.min(exp, maxBackoffExponent)->Int.toFloat)->Float.toInt,
-    maxMillis,
-  )
-
 let delay = milliseconds =>
   Promise.make((resolve, _) => {
     let _interval = setTimeout(_ => {
@@ -453,7 +443,7 @@ module Bytes = {
 
 module Schema = {
   // A ReScript `option` is `undefined` at runtime, so `S.null`'s serializer
-  // treats only `undefined` as the empty case — a genuine `null`, which a JS
+  // treats only `undefined` as the empty case: a genuine `null`, which a JS
   // handler writes for a field it doesn't set, reaches the value serializer
   // and crashes it (`null.toString()` for a BigInt column). Collapse both to
   // `None` before the value serializer sees them.
@@ -641,6 +631,7 @@ module Map = {
   @send external has: (t<'k, 'v>, 'k) => bool = "has"
   @send external set: (t<'k, 'v>, 'k, 'v) => t<'k, 'v> = "set"
   @send external delete: (t<'k, 'v>, 'k) => bool = "delete"
+  @send external forEach: (t<'k, 'v>, ('v, 'k) => unit) => unit = "forEach"
 }
 
 // An object that names the property it doesn't have, for user-facing APIs

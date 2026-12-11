@@ -52,7 +52,7 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ context }) =>
   ~unsupported=Scenario.noClickHouse("BigThing's unbounded BigInt id has no ClickHouse precision"),
 )
 
-describe("Non-string entity id — end-to-end via the in-process indexer", () => {
+describe("Non-string entity id: end-to-end via the in-process indexer", () => {
   scenario->Scenario.it(
     "round-trips Int/BigInt ids and foreign keys and deletes by numeric id",
     ~sources=[{chain: 1337}],
@@ -168,7 +168,7 @@ chains:
 // The public `EntityChangeValue.deleted` type in index.d.ts is derived from the
 // entity id (`EntityId<Entity>`), so the ids the test indexer actually reports
 // must be the raw scalars rather than stringified ones.
-// Parsed, never run — these cases only need the entity configs. Parsed through
+// Parsed, never run: these cases only need the entity configs. Parsed through
 // `fromUserApi` rather than `Scenario.make` so the ClickHouse leg doesn't shape
 // the config for a schema whose BigInt id has no precision.
 let idTypesConfig = {
@@ -215,8 +215,9 @@ describe("Test indexer reports deleted ids with the entity's id type", () => {
       entities: Dict.make(),
       entityConfigs,
       addresses: AddressRows.Table.make(),
-      contractMapping: ContractMapping.empty,
+      contractMapping: ContractMapping.make(~names=[]),
       processChanges: [],
+      effectCallsByCheckpoint: Dict.make(),
     }
   }
 
@@ -229,11 +230,10 @@ describe("Test indexer reports deleted ids with the entity's id type", () => {
         {
           entityConfig,
           scope: Internal.CrossChain,
-          changes: [Change.Delete({entityId, checkpointId: 1n})],
+          changes: [Change.Delete({entityId, chainId: 1337->ChainId.fromInt, block: Block(5)})],
           shouldSaveHistory: true,
         },
       ],
-      ~checkpointIds=[1n],
       ~checkpointChainIds=[1337->ChainId.fromInt],
       ~checkpointBlockNumbers=[5],
       ~checkpointEventsProcessed=[1],
@@ -272,7 +272,7 @@ describe("Test indexer reports deleted ids with the entity's id type", () => {
 })
 
 // A custom `orderBy` replaces `id` in the ClickHouse sorting key, so the fields
-// it lists are what must sort numerically — and a relation sorts by the id it
+// it lists are what must sort numerically, and a relation sorts by the id it
 // stores, not by the entity it points at.
 describe("ClickHouse orderBy sort-key validation", () => {
   let parseWithClickHouse = schema =>

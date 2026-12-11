@@ -12,10 +12,10 @@ metadata:
 
 ## Entity Rules
 
-- Every type is an entity — **no `@entity` decorator** (unlike TheGraph)
-- Must have an `id` field first — `ID!` (recommended), or `String!`, `Int!`, `BigInt!`
+- Every type is an entity: **no `@entity` decorator** (unlike TheGraph)
+- Must have an `id` field first: `ID!` (recommended), or `String!`, `Int!`, `BigInt!`
 - Names: 1-63 chars, alphanumeric + underscore, no reserved words
-- Relationship fields use the **entity type directly**: `collection: NftCollection!` — **never** add `_id` in the schema field name
+- Relationship fields use the **entity type directly**: `collection: NftCollection!`. **Never** add `_id` in the schema field name
 - The `_id` suffix only appears in TypeScript handlers (added by codegen): schema field `collection` → handler field `collection_id`, typed as the referenced entity's id
 
 ## Scalar Types
@@ -28,10 +28,10 @@ metadata:
 | `Float!` | `number` | |
 | `Boolean!` | `boolean` | |
 | `BigInt!` | `bigint` | Use `@config(precision: N)` for custom precision |
-| `BigDecimal!` | `BigDecimal` | Use `@config(precision: N, scale: M)` |
+| `BigDecimal!` | `BigDecimal` | Use `@config(precision: N, scale: M)`. Import it from `envio` |
 | `Bytes!` | `Hex` or `Uint8Array` | Depends on `bytes_type` in config.yaml: `hex` (the EVM/Fuel default) gives a hex-encoded `Hex` (a `string`, or `` `0x${string}` `` with `strict_hex_type: true`), `uint8array` gives a `Uint8Array` stored as raw bytes. SVM is always `Uint8Array` |
 | `Timestamp!` | `Date` | |
-| `Json!` | `JSON` | JSON values only — store a `bigint` as its `.toString()` |
+| `Json!` | `JSON` | JSON values only. Store a `bigint` as its `.toString()` |
 
 ## Enums
 
@@ -51,7 +51,7 @@ type Pool {
 
 ## @derivedFrom
 
-Virtual reverse-lookup — **cannot access in handlers**, only in API queries:
+Virtual reverse-lookup. **Cannot access in handlers**, only in API queries:
 
 ```graphql
 type Pool {
@@ -61,13 +61,13 @@ type Pool {
 
 type Swap {
   id: ID!
-  pool: Pool!  # entity reference — field name matches @derivedFrom "field" arg
+  pool: Pool!  # entity reference; field name matches @derivedFrom "field" arg
 }
 ```
 
 **Critical rules:**
-- The `field` argument must match the **schema field name** on the child entity — which is the entity reference name (`"pool"`), **not** `"pool_id"`
-- In TypeScript handlers, set this relationship using the `_id` suffix: `pool_id: poolEntity.id` — codegen transforms `pool: Pool!` → `pool_id` in the TypeScript type
+- The `field` argument must match the **schema field name** on the child entity, which is the entity reference name (`"pool"`), **not** `"pool_id"`
+- In TypeScript handlers, set this relationship using the `_id` suffix: `pool_id: poolEntity.id`. Codegen transforms `pool: Pool!` → `pool_id` in the TypeScript type
 - **Never write `pool_id: String!` in the schema when using `@derivedFrom(field: "pool")`.** The schema field must be `pool: Pool!`; the `_id` is a codegen artifact for handlers only
 
 ## @index
@@ -94,7 +94,7 @@ type Trade @index(fields: ["poolId", ["date", "DESC"]]) {
 }
 ```
 
-Covering index — `include` stores extra columns in the index without keying on them, so a query that reads only the key and included columns is answered from the index alone (a Postgres index-only scan):
+Covering index: `include` stores extra columns in the index without keying on them, so a query that reads only the key and included columns is answered from the index alone (a Postgres index-only scan):
 
 ```graphql
 type Trade @index(fields: ["poolId", ["date", "DESC"]], include: ["volume"]) {
@@ -105,10 +105,22 @@ type Trade @index(fields: ["poolId", ["date", "DESC"]], include: ["volume"]) {
 }
 ```
 
+Partial index: `where` restricts the index to the rows that hold every condition, so it is smaller and cheaper to keep up to date than one over the whole table. Postgres can use it for a query whose own filter implies the conditions:
+
+```graphql
+type Trade @index(fields: ["poolId"], where: { isSettled: { _eq: false }, volume: { _gte: "1000" } }) {
+  id: ID!
+  poolId: String!
+  isSettled: Boolean!
+  volume: BigDecimal!
+}
+```
+
 - Fields default to ASC; use `["field", "DESC"]` for descending
+- `where` takes the `getWhere` operators (`_eq`, `_gt`, `_gte`, `_lt`, `_lte`, `_in`) on Boolean, Int, Float, BigInt, BigDecimal, String, ID, enum and entity fields (compared by id); a Boolean takes only `_eq`. A BigInt or BigDecimal too large for a GraphQL number is written as a string of its digits. `_is_null: true` / `_is_null: false` restricts it to the rows where an optional field of any type is unset or set, e.g. `where: { settledAt: { _is_null: false } }`. It is Postgres-only, combines with `include`, and never serves a `getWhere`: that needs an index over every row
 - `include` takes plain field names (no direction), works with one or more key `fields`, and is Postgres-only. Keep included columns small: they are copied into the index, and an index entry is limited to about 2.7 kB
 - IDs and `@derivedFrom` fields are automatically indexed
-- Any non-derived field is queryable via `context.Entity.getWhere()`. Indexes are never created up front: `@index` fields are built together when the backfill finishes, before the indexer reports ready, and any field — marked or not — is indexed on the spot if a `getWhere` needs it earlier, pausing indexing while it builds
+- Any non-derived field is queryable via `context.Entity.getWhere()`. Indexes are never created up front: `@index` fields are built together when the backfill finishes, before the indexer reports ready, and any field, marked or not, is indexed on the spot if a `getWhere` needs it earlier, pausing indexing while it builds
 
 ## @config
 
@@ -122,14 +134,15 @@ type Trade @index(fields: ["poolId", ["date", "DESC"]], include: ["volume"]) {
 | Decimal of unknown size or decimals | `BigDecimal!` |
 | Small integer: fee in bps, token decimals, tick | `Int!`, not `BigInt` |
 
+- `precision` takes 1 to 1000 and `scale` 0 to 1000, whatever the entity is stored in; codegen refuses anything else. For a value too large for that, leave out `@config`.
 - **Postgres** rounds a bounded value to `scale` decimals and stops the indexer on one with more than `precision − scale` whole digits.
 - **ClickHouse** stores precision ≤ 76 (with scale ≤ precision) as a numeric `Decimal(P, S)`. Anything else is a `String`: cast it in SQL (`toUInt256(x)`, `toInt256(x)`, `toDecimal256(x, 18)`), keep it out of `clickhouse.orderBy`, and give an entity whose `BigInt` id is unbounded an `orderBy` of other fields.
 
 ## Array Rules
 
-- Supported: `[Type!]!` — non-nullable elements, non-nullable array
+- Supported: `[Type!]!`, non-nullable elements, non-nullable array
 - **Not supported**: `[Type]!` (nullable elements), nested arrays, `[Boolean!]!`, `[Timestamp!]!`
-- Entity arrays require `@derivedFrom` — bare `[Swap!]!` without it causes a codegen error
+- Entity arrays require `@derivedFrom`. A bare `[Swap!]!` without it causes a codegen error
 
 ## Example
 
@@ -147,8 +160,8 @@ type Token {
 type Pool @index(fields: ["token0", "token1"]) {
   id: ID!
   poolType: PoolType!
-  token0: Token!   # entity reference — handler uses token0_id
-  token1: Token!   # entity reference — handler uses token1_id
+  token0: Token!   # entity reference; handler uses token0_id
+  token1: Token!   # entity reference; handler uses token1_id
   reserve0: BigInt!
   reserve1: BigInt!
   totalValueLocked: BigDecimal! @config(precision: 30, scale: 15)
@@ -157,7 +170,7 @@ type Pool @index(fields: ["token0", "token1"]) {
 
 type Swap {
   id: ID!
-  pool: Pool! @index   # entity reference — handler uses pool_id; @derivedFrom field arg = "pool"
+  pool: Pool! @index   # entity reference, handler uses pool_id; @derivedFrom field arg = "pool"
   sender: String! @index
   amount0In: BigInt!
   amount1In: BigInt!

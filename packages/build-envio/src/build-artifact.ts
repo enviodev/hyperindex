@@ -48,18 +48,6 @@ const README_PATH = path.join(REPO_ROOT, "packages/cli/README.md");
 
 const LICENSES_DIR = path.join(REPO_ROOT, "licenses");
 
-/** Files/dirs to copy from envio package into dist. */
-const PUBLISH_FILES = [
-  "bin.mjs",
-  "evm.schema.json",
-  "fuel.schema.json",
-  "svm.schema.json",
-  "rescript.json",
-  "index.d.ts",
-  "index.js",
-  "src",
-];
-
 // ── Core logic ──────────────────────────────────────────────────────
 
 /**
@@ -132,12 +120,17 @@ export function copyLicenses(licensesDir: string, destDir: string): void {
 /**
  * Copies a file or directory recursively from src to dest.
  */
+// ReScript sources: the runtime loads only their compiled `.res.mjs`.
+export const isRescriptSource = (file: string): boolean => /\.resi?$/.test(file);
+
 function copyRecursive(src: string, dest: string): void {
   const stat = fs.statSync(src);
   if (stat.isDirectory()) {
     fs.mkdirSync(dest, { recursive: true });
     for (const entry of fs.readdirSync(src)) {
-      copyRecursive(path.join(src, entry), path.join(dest, entry));
+      if (!isRescriptSource(entry)) {
+        copyRecursive(path.join(src, entry), path.join(dest, entry));
+      }
     }
   } else {
     fs.copyFileSync(src, dest);
@@ -145,11 +138,25 @@ function copyRecursive(src: string, dest: string): void {
 }
 
 /**
- * Copies publish-worthy files from envioDir into outDir.
+ * The entries of a package.json `files` list: what npm publishes, and so the
+ * only list of what the artifact ships.
+ */
+export function readPublishFiles(envioDir: string): string[] {
+  const pkg = JSON.parse(fs.readFileSync(path.join(envioDir, "package.json"), "utf-8"));
+  return pkg.files;
+}
+
+/**
+ * Copies the package.json `files` entries from envioDir into outDir.
  */
 export function copyPublishFiles(envioDir: string, outDir: string): void {
+  // A rebuild into the same directory must not keep files a later build
+  // stopped shipping.
+  fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
-  for (const file of PUBLISH_FILES) {
+  for (const file of readPublishFiles(envioDir)) {
+    // The licenses live at the repo root, and `copyLicenses` brings them.
+    if (file === "licenses") continue;
     const src = path.join(envioDir, file);
     const dest = path.join(outDir, file);
     if (!fs.existsSync(src)) {

@@ -23,6 +23,13 @@ import { bytesToHex } from "viem";
 const noopEffect = createEffect(
   {
     name: "noopEffect",
+    mode: "readWithSpeculativeInput",
+    crossChain: true,
+    timeout: { seconds: 10 },
+    retry: {
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
     input: undefined,
     output: undefined,
     rateLimit: false,
@@ -42,6 +49,13 @@ const noopEffect = createEffect(
 const getFiles = createEffect(
   {
     name: "getFiles",
+    mode: "readWithSpeculativeInput",
+    crossChain: true,
+    timeout: { seconds: 10 },
+    retry: {
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
     input: {
       foo: S.string,
       bar: S.optional(S.string),
@@ -87,6 +101,13 @@ const getFiles = createEffect(
 const getBalance = createEffect(
   {
     name: "getBalance",
+    mode: "readWithSpeculativeInput",
+    crossChain: true,
+    timeout: { seconds: 10 },
+    retry: {
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
     input: {
       address: S.address,
       blockNumber: S.optional(S.bigint),
@@ -510,7 +531,7 @@ indexer.onEvent(
   },
   async (_) => {},
 );
-// `where` keeps the event on chain 137 but drops it on chain 100 — used to
+// `where` keeps the event on chain 137 but drops it on chain 100, used to
 // assert that a `false` where removes the chain's registration entirely.
 indexer.onEvent(
   {
@@ -577,6 +598,13 @@ indexer.contractRegister({ contract: "Gravatar", event: "FactoryEvent" }, async 
 const testEffectWithCache = createEffect(
   {
     name: "testEffectWithCache",
+    mode: "readWithSpeculativeInput",
+    crossChain: true,
+    timeout: { seconds: 10 },
+    retry: {
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
     input: {
       id: S.string,
     },
@@ -610,6 +638,13 @@ const testEffectWithCache = createEffect(
 const throwingEffect = createEffect(
   {
     name: "throwingEffect",
+    mode: "readWithSpeculativeInput",
+    crossChain: true,
+    timeout: { seconds: 10 },
+    retry: {
+      backoff: { initial: { milliseconds: 250 }, factor: 2, max: { seconds: 10 } },
+      giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+    },
     input: {
       id: S.string,
     },
@@ -929,7 +964,7 @@ indexer.onEvent({ contract: "Gravatar", event: "EmptyEvent" }, async ({ event, c
 });
 
 // No-op handler so Noop.EmptyEvent can be processed and simulated without
-// writing any entity — used by the multichain ordering test. Pinned to chain 1:
+// writing any entity, used by the multichain ordering test. Pinned to chain 1:
 // Noop is also configured on chain 137 (with an address), and registering it
 // there would add an extra fetch partition that the rollback/reorg tests (which
 // expect a single partition per chain) don't account for.
@@ -941,7 +976,7 @@ indexer.onEvent(
 // Regression test for https://github.com/enviodev/hyperindex/issues/538:
 // the `contactDetails` param is a Solidity struct (`ContactDetails { name, email }`),
 // and the handler must see it as a named record so that `.name` / `.email`
-// field access works — not as a positional tuple that would require indexing.
+// field access works, not as a positional tuple that would require indexing.
 indexer.onEvent({ contract: "Gravatar", event: "TestEvent" }, async ({ event, context }) => {
   context.SimpleEntity.set({
     id: `TestEvent_${event.params.id}`,
@@ -958,9 +993,8 @@ indexer.onEvent({ contract: "Gravatar", event: "TestEvent" }, async ({ event, co
 //
 // All non-skip-all predicates pin to chain 137 (configured in config.yaml
 // but not used by any existing simulate/process test) so the handlers
-// register without crashing the per-chain validation in `ChainState.res`
-// and don't fire on existing test runs (which would pollute the
-// `result.changes` array). Handlers are no-ops — the value here is
+// register but don't fire on existing test runs (which would pollute the
+// `result.changes` array). Handlers are no-ops: the value here is
 // validating the registration paths (`where` evaluated per chain, range
 // schema parsed) without throwing. End-to-end block-firing behavior is
 // covered by `packages/envio-tests/test/fetching/FetchStateBlockHandlers_test.res` at the layer below.
@@ -978,7 +1012,7 @@ indexer.onBlock(
   },
   async () => {},
 );
-// `test_onblock_default` would register on every configured chain — but
+// `test_onblock_default` would register on every configured chain, but
 // that fires on every block of every test indexer run, polluting their
 // `result.changes` deep-equal assertions. Pin it to chain 137 too; the
 // `where: undefined` branch in `Main.res::onBlockFn` is covered separately

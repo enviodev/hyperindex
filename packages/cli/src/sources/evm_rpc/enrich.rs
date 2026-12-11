@@ -4,20 +4,21 @@
 //! Whether a response is fetched is decided by what the page itself wants; how
 //! much of it is decoded is not. A response already carries every field of what
 //! it describes, so it is read for everything any registration on the chain
-//! selects — never, though, for a field that would drag in a second response.
+//! selects, but never for a field that would drag in a second response.
 //!
 //! Serving a field from the store rather than refetching it is safe because
 //! every log carries its own `blockHash` into the page: a stored row from a
 //! dead fork disagrees with the response, and the merge reports a reorg before
-//! anything is materialised. Where a reorg is not handled at all — detect-only
-//! mode, or a fork deeper than the configured window — such a row keeps the
+//! anything is materialised. Where a reorg is not handled at all (detect-only
+//! mode, or a fork deeper than the configured window), such a row keeps the
 //! dead fork's values until it is pruned.
 //!
 //! The checked head blocks are the exception. The comparison rests on them, so
 //! they are never answered from the store. Each one's parent hash observes the
 //! block below it, the seam to the previous range included.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
 use futures_util::future::join_all;
@@ -32,8 +33,8 @@ use crate::chain_buffer::tables::evm::{push_block, push_transaction};
 use crate::chain_buffer::Ecosystem;
 use crate::ecosystems::evm::fields::{BlockField, TransactionField};
 use crate::ecosystems::evm::rpc_fields::{
-    tx_fields_in, tx_mask_of, Carrier, BLOCK_KEY_MASK, BLOCK_OBSERVATION_MASK,
-    TX_EAGER_EXCLUDED_MASK,
+    tx_fields_in, tx_mask_of, Carrier, BLOCK_HASH_MASK, BLOCK_KEY_MASK, BLOCK_OBSERVATION_MASK,
+    BLOCK_TIMESTAMP_MASK, TX_EAGER_EXCLUDED_MASK,
 };
 use crate::ecosystems::evm::rpc_responses::{self as responses, ResponseError};
 
@@ -64,7 +65,7 @@ pub(crate) type Fetches = Inflight<FetchKey, Fetched>;
 pub(crate) type TxKey = (u64, u32);
 
 /// One outstanding JSON-RPC read, as the deduplication map keys it. A hash is
-/// held as its bytes — the one canonical form — and rendered where the request
+/// held as its bytes (the one canonical form) and rendered where the request
 /// is built.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum FetchKey {
@@ -178,7 +179,7 @@ impl EnrichError {
 
 /// The most severe of several failures, rather than whichever settled first. A
 /// page's reads are grouped by field selection in a `HashMap`, so "first" is
-/// not stable between runs — and the choice decides whether the source is
+/// not stable between runs, and the choice decides whether the source is
 /// disabled or merely backs off.
 fn worst_of(errors: impl IntoIterator<Item = EnrichError>) -> Option<EnrichError> {
     errors.into_iter().max_by_key(EnrichError::severity)
@@ -211,8 +212,73 @@ pub(crate) struct SelectedFields {
     pub tx_mask: u64,
 }
 
+/// Whether this provider's `blockTimestamp` on logs can stand in for a header
+/// read. Not every node's can: Arbitrum's own sends 0 on every log. A provider
+/// is judged by the first header a page needs that its logs gave a timestamp
+/// for, and distrusted for good once any header disagrees with its logs.
+#[derive(Default)]
+pub(crate) struct LogTimestampTrust(AtomicU8);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LogTimestampVerdict {
+    Unverified,
+    Trusted,
+    Distrusted,
+}
+
+impl LogTimestampTrust {
+    const UNVERIFIED: u8 = 0;
+    const TRUSTED: u8 = 1;
+    const DISTRUSTED: u8 = 2;
+
+    fn verdict(&self) -> LogTimestampVerdict {
+        match self.0.load(Ordering::Relaxed) {
+            Self::UNVERIFIED => LogTimestampVerdict::Unverified,
+            Self::TRUSTED => LogTimestampVerdict::Trusted,
+            _ => LogTimestampVerdict::Distrusted,
+        }
+    }
+
+    /// Trust an unverified provider; a distrusted one stays distrusted.
+    fn trust(&self) {
+        let _ = self.0.compare_exchange(
+            Self::UNVERIFIED,
+            Self::TRUSTED,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+    }
+
+    fn distrust(&self) {
+        self.0.store(Self::DISTRUSTED, Ordering::Relaxed);
+    }
+}
+
+/// What the logs of one block say its timestamp is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LogTimestamp {
+    /// No log references the block: a block handler runs on it.
+    NoLogs,
+    /// Every log of the block carried this one.
+    Agreed(u64),
+    /// A log carried none, or two carried different ones, so only the
+    /// header can say.
+    Unknown,
+}
+
+impl LogTimestamp {
+    fn with(self, carried: Option<u64>) -> Self {
+        match (self, carried) {
+            (LogTimestamp::NoLogs, Some(timestamp)) => LogTimestamp::Agreed(timestamp),
+            (LogTimestamp::Agreed(agreed), Some(timestamp)) if agreed == timestamp => self,
+            _ => LogTimestamp::Unknown,
+        }
+    }
+}
+
 struct ReferencedBlock {
     mask: u64,
+    log_timestamp: LogTimestamp,
     /// Every distinct hash the logs of this block reported. Each enters the
     /// page as its own observation, so two selections whose `eth_getLogs`
     /// responses straddle a fork disagree inside the page and are caught,
@@ -224,7 +290,7 @@ struct ReferencedTransaction {
     mask: u64,
     /// The hash the first log of this transaction reported. Two logs sharing a
     /// (block, index) but naming different transactions could only come from
-    /// different forks, and their blocks disagree too — which the block
+    /// different forks, and their blocks disagree too, which the block
     /// observations above catch before anything is materialised.
     hash: format::Hash,
 }
@@ -233,27 +299,27 @@ struct ReferencedTransaction {
 /// their items selected unioned per key.
 #[derive(Default)]
 pub(crate) struct PageRefs {
-    blocks: HashMap<u64, ReferencedBlock>,
-    transactions: HashMap<TxKey, ReferencedTransaction>,
+    blocks: BTreeMap<u64, ReferencedBlock>,
+    transactions: BTreeMap<TxKey, ReferencedTransaction>,
 }
 
 impl PageRefs {
+    /// `block_timestamp` is the one the log carried, if any.
     pub(crate) fn add(
         &mut self,
         block_number: u64,
         transaction_index: u32,
         block_hash: &format::Hash,
+        block_timestamp: Option<u64>,
         transaction_hash: &format::Hash,
         fields: SelectedFields,
     ) {
         let block = self
             .blocks
             .entry(block_number)
-            .or_insert_with(|| ReferencedBlock {
-                mask: 0,
-                log_hashes: Vec::new(),
-            });
+            .or_insert_with(ReferencedBlock::new);
         block.mask |= fields.block_mask;
+        block.log_timestamp = block.log_timestamp.with(block_timestamp);
         if !block.log_hashes.contains(block_hash) {
             block.log_hashes.push(block_hash.clone());
         }
@@ -272,11 +338,42 @@ impl PageRefs {
     pub(crate) fn add_block(&mut self, block_number: u64, block_mask: u64) {
         self.blocks
             .entry(block_number)
-            .or_insert_with(|| ReferencedBlock {
-                mask: 0,
-                log_hashes: Vec::new(),
-            })
+            .or_insert_with(ReferencedBlock::new)
             .mask |= block_mask;
+    }
+}
+
+impl ReferencedBlock {
+    fn new() -> Self {
+        ReferencedBlock {
+            mask: 0,
+            log_timestamp: LogTimestamp::NoLogs,
+            log_hashes: Vec::new(),
+        }
+    }
+
+    /// The timestamp to take from the logs rather than the header, when the
+    /// provider is trusted with it.
+    fn trusted_timestamp(&self, verdict: LogTimestampVerdict) -> Option<u64> {
+        match (verdict, self.log_timestamp) {
+            (LogTimestampVerdict::Trusted, LogTimestamp::Agreed(timestamp)) => Some(timestamp),
+            _ => None,
+        }
+    }
+
+    /// The block fields its logs fill, so that a block wanting no more costs
+    /// no header read: the hash every log carries, and the timestamp.
+    fn fields_from_logs(&self, verdict: LogTimestampVerdict) -> u64 {
+        let hash = if self.log_hashes.is_empty() {
+            0
+        } else {
+            BLOCK_HASH_MASK
+        };
+        let timestamp = match self.trusted_timestamp(verdict) {
+            Some(_) => BLOCK_TIMESTAMP_MASK,
+            None => 0,
+        };
+        BLOCK_KEY_MASK | hash | timestamp
     }
 }
 
@@ -292,6 +389,7 @@ pub(crate) struct EnrichRequest<'a> {
     pub block_read: &'a BlockRead,
     /// The union of every registration's transaction selection on this chain.
     pub chain_tx_mask: u64,
+    pub log_timestamps: &'a LogTimestampTrust,
 }
 
 /// Read one JSON-RPC result, sharing an identical request already in flight.
@@ -378,9 +476,40 @@ pub(crate) async fn page(
         known,
         block_read,
         chain_tx_mask,
+        log_timestamps,
     } = request;
 
-    let block_numbers = plan_blocks(&refs, checked_blocks, known);
+    // A source not yet judged first reads one header the page needs and whose
+    // logs gave a timestamp, so the page that trusts the source reads no other
+    // header for a timestamp. That header is one of the page's reads, filled
+    // and checked with the rest.
+    let mut verification_header = Vec::new();
+    if log_timestamps.verdict() == LogTimestampVerdict::Unverified {
+        let unverified = plan_blocks(
+            &refs,
+            checked_blocks,
+            known,
+            LogTimestampVerdict::Unverified,
+        );
+        if let Some(number) = first_block_with_log_timestamp(&refs, &unverified) {
+            verification_header =
+                fetch_blocks(client, fetches, block_read, &[number], prefetched_blocks).await?;
+            if log_timestamps_disagree(&refs, &verification_header) {
+                log_timestamps.distrust();
+            } else {
+                log_timestamps.trust();
+            }
+        }
+    }
+
+    // Read once, so the page plans and fills under the same verdict.
+    let verdict = log_timestamps.verdict();
+    let mut block_numbers = plan_blocks(&refs, checked_blocks, known, verdict);
+    block_numbers.retain(|&number| {
+        !verification_header
+            .iter()
+            .any(|header| header.number == Some(number))
+    });
     let tx_plan = plan_transactions(&refs, known, chain_tx_mask);
 
     // Both sides are awaited, then judged together. Taking whichever failed
@@ -401,7 +530,10 @@ pub(crate) async fn page(
     )
     .await;
     let (blocks, transactions) = match (blocks, transactions) {
-        (Ok(blocks), Ok(transactions)) => (blocks, transactions),
+        (Ok(mut blocks), Ok(transactions)) => {
+            blocks.extend(verification_header);
+            (blocks, transactions)
+        }
         (blocks, transactions) => {
             return Err(
                 worst_of([blocks.err(), transactions.err()].into_iter().flatten())
@@ -410,15 +542,19 @@ pub(crate) async fn page(
         }
     };
 
+    check_trusted_log_timestamps(&refs, &blocks, log_timestamps, verdict)?;
+
     // What the logs themselves observed of each block, which the fetched blocks
     // and the stored chain are then cross-validated against.
     let log_observations: Vec<Block> = refs
         .blocks
         .iter()
         .flat_map(|(&number, block_ref)| {
+            let timestamp = block_ref.trusted_timestamp(verdict);
             block_ref.log_hashes.iter().map(move |hash| Block {
                 number: Some(number),
                 hash: Some(hash.clone()),
+                timestamp: timestamp.map(Into::into),
                 ..Default::default()
             })
         })
@@ -445,6 +581,62 @@ pub(crate) async fn page(
     Ok(())
 }
 
+/// The lowest of `planned` whose logs agree on a timestamp, so that which
+/// header judges a source does not depend on map order.
+fn first_block_with_log_timestamp(refs: &PageRefs, planned: &[u64]) -> Option<u64> {
+    planned
+        .iter()
+        .copied()
+        .filter(|number| {
+            refs.blocks
+                .get(number)
+                .is_some_and(|block| matches!(block.log_timestamp, LogTimestamp::Agreed(_)))
+        })
+        .min()
+}
+
+/// Whether a header disagrees with the timestamp its block's logs agreed on.
+fn log_timestamps_disagree(refs: &PageRefs, headers: &[Block]) -> bool {
+    headers.iter().any(|header| {
+        let logs = header
+            .number
+            .and_then(|number| refs.blocks.get(&number))
+            .map(|block| block.log_timestamp);
+        match (logs, header.timestamp.as_ref()) {
+            (Some(LogTimestamp::Agreed(from_logs)), Some(timestamp)) => {
+                *timestamp != from_logs.into()
+            }
+            _ => false,
+        }
+    })
+}
+
+/// A page that took timestamps from its logs fails when a header it read
+/// anyway disagrees with them, so that the retry reads headers; as it does when
+/// another page saw a disagreement while this one was in flight.
+fn check_trusted_log_timestamps(
+    refs: &PageRefs,
+    headers: &[Block],
+    trust: &LogTimestampTrust,
+    verdict: LogTimestampVerdict,
+) -> Result<(), EnrichError> {
+    if verdict != LogTimestampVerdict::Trusted {
+        return Ok(());
+    }
+    if log_timestamps_disagree(refs, headers) {
+        trust.distrust();
+    }
+    match trust.verdict() {
+        LogTimestampVerdict::Distrusted => Err(EnrichError::Transient(
+            "The RPC sent block timestamps on its logs that disagree with its block headers, \
+             so block timestamps are read from the headers from now on. Retrying the block \
+             range."
+                .to_string(),
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// What a transaction row built from its log holds: its key and hash.
 const LOG_TRANSACTION_FIELDS: u64 = (1
     << crate::ecosystems::evm::fields::EvmTxField::TransactionIndex as u32)
@@ -464,10 +656,10 @@ fn add_transactions(
     Ok(())
 }
 
-/// Merge a plan's results into a page: the hash-only observations first, since
-/// they claim no field coverage, then the fetched blocks under the fields they
-/// were read for. Every fetched block contributes its parent as one more
-/// observation — this response's own view of the block below, which
+/// Merge a plan's results into a page: the observations first, each covering
+/// its hash and any timestamp it holds, then the fetched blocks under the fields
+/// they were read for. Every fetched block contributes its parent as one more
+/// observation: this response's own view of the block below, which
 /// cross-validates against the stored chain at no extra request.
 fn fill_block_page(
     page: &mut PageData,
@@ -488,7 +680,12 @@ fn fill_block_page(
     }));
     let mut rows = page.blocks.builder();
     for block in &observations {
-        push_block(&mut rows, block, 0);
+        let timestamp = if block.timestamp.is_some() {
+            BLOCK_TIMESTAMP_MASK
+        } else {
+            0
+        };
+        push_block(&mut rows, block, BLOCK_HASH_MASK | timestamp);
     }
     page.add_blocks(rows.finish());
     let mut rows = page.blocks.builder();
@@ -532,8 +729,8 @@ impl BlockRead {
 }
 
 /// The transactions to read from one pair of responses. Unlike blocks, what a
-/// transaction costs depends on its selection — a receipt, a transaction, or
-/// both — so the page's rows are grouped by that and each group is read for as
+/// transaction costs depends on its selection (a receipt, a transaction, or
+/// both), so the page's rows are grouped by that and each group is read for as
 /// much as its own responses happen to carry.
 struct TxReadPlan {
     covering: u64,
@@ -546,15 +743,23 @@ struct TxReadPlan {
 /// the chain buffer does not already hold everything this page needs of. The
 /// range's own boundaries get no read of their own: the checked blocks reach
 /// at least as deep as the reorg window, and nothing below it is compared.
-/// `checked` is ascending.
-fn plan_blocks(refs: &PageRefs, checked: &[u64], known: &dyn Known) -> Vec<u64> {
+/// What the block's logs fill needs no read. `checked` is ascending.
+fn plan_blocks(
+    refs: &PageRefs,
+    checked: &[u64],
+    known: &dyn Known,
+    verdict: LogTimestampVerdict,
+) -> Vec<u64> {
     let mut numbers = checked.to_vec();
     numbers.extend(
         refs.blocks
             .iter()
             .filter(|(number, block_ref)| {
                 checked.binary_search(number).is_err()
-                    && !known.has_block_fields(**number, block_ref.mask & !BLOCK_KEY_MASK)
+                    && !known.has_block_fields(
+                        **number,
+                        block_ref.mask & !block_ref.fields_from_logs(verdict),
+                    )
             })
             .map(|(&number, _)| number),
     );
@@ -567,7 +772,7 @@ fn plan_blocks(refs: &PageRefs, checked: &[u64], known: &dyn Known) -> Vec<u64> 
 ///
 /// Whether to read is decided by what the page itself wants; how much to decode
 /// is not. Once a response is being fetched anyway it is read for everything
-/// the chain selects that it happens to carry — but never for a field that
+/// the chain selects that it happens to carry, but never for a field that
 /// would drag in a second response, which would turn a wider selection
 /// elsewhere into requests this page does not need.
 fn plan_transactions(refs: &PageRefs, known: &dyn Known, chain_mask: u64) -> Vec<TxReadPlan> {
@@ -784,7 +989,7 @@ mod tests {
             for transaction in transactions {
                 let key = (
                     u64::from(transaction.block_number.unwrap()),
-                    u64::from(transaction.transaction_index.unwrap()) as u32,
+                    u32::try_from(u64::from(transaction.transaction_index.unwrap())).unwrap(),
                 );
                 *self.transactions.lock().unwrap().entry(key).or_default() |= covering;
             }
@@ -833,6 +1038,7 @@ mod tests {
             number,
             0,
             &hash(0xbb),
+            None,
             &hash(0xcc),
             SelectedFields {
                 block_mask,
@@ -870,7 +1076,12 @@ mod tests {
             }],
             wanted,
         );
-        let plan = plan_blocks(&refs_for(50, wanted, 0), &[], &known);
+        let plan = plan_blocks(
+            &refs_for(50, wanted, 0),
+            &[],
+            &known,
+            LogTimestampVerdict::Unverified,
+        );
         assert_eq!(planned_numbers(&plan), Vec::<u64>::new());
     }
 
@@ -885,7 +1096,12 @@ mod tests {
             block_bit(EvmBlockField::GasUsed),
         );
         let miner = block_bit(EvmBlockField::Miner);
-        let plan = plan_blocks(&refs_for(50, miner, 0), &[], &known);
+        let plan = plan_blocks(
+            &refs_for(50, miner, 0),
+            &[],
+            &known,
+            LogTimestampVerdict::Unverified,
+        );
         assert_eq!(planned_numbers(&plan), vec![50]);
     }
 
@@ -893,14 +1109,19 @@ mod tests {
     fn a_page_with_no_checked_blocks_and_no_wanted_fields_reads_nothing() {
         // Below the checked head blocks no reorg can reach the range, so its
         // boundaries are not worth a request.
-        let plan = plan_blocks(&PageRefs::default(), &[], &TestKnown::default());
+        let plan = plan_blocks(
+            &PageRefs::default(),
+            &[],
+            &TestKnown::default(),
+            LogTimestampVerdict::Unverified,
+        );
         assert_eq!(planned_numbers(&plan), Vec::<u64>::new());
     }
 
     #[test]
     fn a_checked_head_block_is_read_once_even_when_the_store_covers_it() {
         // A checked block is this range's reorg observation, so a stored answer
-        // — which is some earlier response's view of it — will not do.
+        // (which is some earlier response's view of it) will not do.
         let known = TestKnown::default();
         known.insert_evm_blocks_covering(
             vec![Block {
@@ -910,7 +1131,12 @@ mod tests {
             }],
             BLOCK_OBSERVATION_MASK,
         );
-        let plan = plan_blocks(&refs_for(59, 0, 0), &[58, 59, 60], &known);
+        let plan = plan_blocks(
+            &refs_for(59, 0, 0),
+            &[58, 59, 60],
+            &known,
+            LogTimestampVerdict::Unverified,
+        );
         assert_eq!(planned_numbers(&plan), vec![58, 59, 60]);
     }
 
@@ -918,7 +1144,12 @@ mod tests {
     fn a_block_no_item_wants_fields_from_is_not_read() {
         // Its hash still reaches the page as an observation off the log, which
         // is all reorg detection needs from it.
-        let plan = plan_blocks(&refs_for(50, 0, 0), &[], &TestKnown::default());
+        let plan = plan_blocks(
+            &refs_for(50, 0, 0),
+            &[],
+            &TestKnown::default(),
+            LogTimestampVerdict::Unverified,
+        );
         assert_eq!(planned_numbers(&plan), Vec::<u64>::new());
     }
 
@@ -926,7 +1157,12 @@ mod tests {
     fn a_checked_block_an_item_wants_nothing_from_is_still_read() {
         // The item makes the block referenced but selects no field of it; it is
         // still checked, so its reorg observation is read.
-        let plan = plan_blocks(&refs_for(60, 0, 0), &[60], &TestKnown::default());
+        let plan = plan_blocks(
+            &refs_for(60, 0, 0),
+            &[60],
+            &TestKnown::default(),
+            LogTimestampVerdict::Unverified,
+        );
         assert_eq!(planned_numbers(&plan), vec![60]);
     }
 
@@ -985,6 +1221,7 @@ mod tests {
             50,
             0,
             &hash(0xbb),
+            None,
             &hash(0xcc),
             SelectedFields {
                 block_mask: 0,
@@ -995,6 +1232,7 @@ mod tests {
             50,
             1,
             &hash(0xbb),
+            None,
             &hash(0xdd),
             SelectedFields {
                 block_mask: 0,
@@ -1017,6 +1255,7 @@ mod tests {
                 50,
                 index,
                 &block_hash,
+                None,
                 &hash(0xcc),
                 SelectedFields {
                     block_mask: 0,
@@ -1025,6 +1264,33 @@ mod tests {
             );
         }
         assert_eq!(refs.blocks[&50].log_hashes, vec![hash(0xaa), hash(0xbb)]);
+    }
+
+    #[test]
+    fn a_block_takes_its_timestamp_from_its_logs_only_when_every_log_agrees() {
+        // Each selection's `eth_getLogs` can be answered by a different node,
+        // and one may not send the field or send another value.
+        let fold = |carried: &[Option<u64>]| {
+            carried
+                .iter()
+                .fold(LogTimestamp::NoLogs, |folded, &timestamp| {
+                    folded.with(timestamp)
+                })
+        };
+        assert_eq!(
+            [
+                fold(&[Some(7), Some(7)]),
+                fold(&[Some(7), None]),
+                fold(&[None, Some(7)]),
+                fold(&[Some(7), Some(8)]),
+            ],
+            [
+                LogTimestamp::Agreed(7),
+                LogTimestamp::Unknown,
+                LogTimestamp::Unknown,
+                LogTimestamp::Unknown,
+            ]
+        );
     }
 
     #[test]
@@ -1042,7 +1308,8 @@ mod tests {
                 50,
                 index,
                 &hash(0xbb),
-                &hash(0xc0 + index as u8),
+                None,
+                &hash(0xc0 + u8::try_from(index).unwrap()),
                 SelectedFields {
                     block_mask: 0,
                     tx_mask: mask,
@@ -1083,7 +1350,12 @@ mod tests {
         let gas_used = block_bit(EvmBlockField::GasUsed);
         let read = BlockRead::for_chain(miner | gas_used);
         let known = TestKnown::default();
-        let first = plan_blocks(&refs_for(50, miner, 0), &[], &known);
+        let first = plan_blocks(
+            &refs_for(50, miner, 0),
+            &[],
+            &known,
+            LogTimestampVerdict::Unverified,
+        );
         known.insert_evm_blocks_covering(
             vec![Block {
                 number: Some(50),
@@ -1091,7 +1363,12 @@ mod tests {
             }],
             read.covering,
         );
-        let second = plan_blocks(&refs_for(50, gas_used, 0), &[], &known);
+        let second = plan_blocks(
+            &refs_for(50, gas_used, 0),
+            &[],
+            &known,
+            LogTimestampVerdict::Unverified,
+        );
         assert_eq!(
             (planned_numbers(&first), planned_numbers(&second)),
             (vec![50], vec![])
@@ -1101,7 +1378,7 @@ mod tests {
     #[test]
     fn a_transaction_is_read_for_every_chain_field_its_responses_carry() {
         // `input` rides the same `eth_getTransactionByHash` the page already
-        // pays for, so it is decoded too — but `gasUsed` is on the receipt, and
+        // pays for, so it is decoded too, but `gasUsed` is on the receipt, and
         // widening to it would cost a request this page never needed.
         let gas = tx_bit(EvmTxField::Gas);
         let input = tx_bit(EvmTxField::Input);

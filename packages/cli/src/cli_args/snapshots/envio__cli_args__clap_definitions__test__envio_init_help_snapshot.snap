@@ -27,7 +27,7 @@ Options:
   -l, --language <LANGUAGE>
           The language used to write handlers
           
-          [possible values: typescript, rescript]
+          [possible values: typescript]
 
       --package-manager <PACKAGE_MANAGER>
           The package manager used for `install` and post-init build steps (default: pnpm)
