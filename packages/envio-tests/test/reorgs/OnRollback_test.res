@@ -25,9 +25,14 @@ let chainYaml = (~id) =>
 `
 
 let handlers = `
-import { indexer } from "envio";
+import { indexer, createEffect, S } from "envio";
 
 const log = () => ((globalThis as unknown as { onRollbackLog: unknown[] }).onRollbackLog ??= []);
+
+const describeRollback = createEffect(
+  { name: "describeRollback", input: S.string, output: S.string, cache: true, rateLimit: false },
+  async ({ input }) => "rolled back to " + input,
+);
 
 indexer.onEvent({ contract: "Registry", event: "Set" }, async ({ event, context }) => {
   context.Pool.set({ id: event.params.id, value: event.params.value });
@@ -51,6 +56,7 @@ indexer.onRollback(async ({ rollback, context }) => {
   const poolsWithValueOne = (await context.Pool.getWhere({ value: { _eq: 1n } }))
     .map((pool) => pool.id)
     .sort();
+  await context.effect(describeRollback, rollback.progressBlockAfter.number.toString());
   log().push({
     chainId: context.chain.id,
     isPreload: context.isPreload,
@@ -244,9 +250,18 @@ describe("indexer.onRollback", () => {
       ])
       await indexer.getBatchWritePromise()
 
-      t.expect(readLog()->(Utils.magic: array<JSON.t> => array<unknown>)).toEqual(
+      t.expect((
+        readLog()->(Utils.magic: array<JSON.t> => array<unknown>),
+        await indexer.queryEffectCache(
+          {"name": "describeRollback"}->(
+            Utils.magic: {"name": string} => Envio.effect<string, string>
+          ),
+          ~scope=Chain(1->ChainId.fromInt),
+        ),
+      )).toEqual((
         rolledBackTo101AndRefetched->Array.concat(["onEvent c=1 at block 302"->toUnknown]),
-      )
+        [{"id": `"101"`, "output": "rolled back to 101"->JSON.String}],
+      ))
     },
   )
 
