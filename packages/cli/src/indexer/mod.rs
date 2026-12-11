@@ -411,3 +411,50 @@ impl StartupStorage for ServiceStartup {
         self.storage.read_chain_progress(chain_ids).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn before_the_start_a_contract_shows_only_its_own_stored_addresses_on_the_chain() {
+        let config = config::StartupConfig::from_public_json(
+            &json!({
+                "name": "indexer",
+                "storage": {"postgres": true, "clickhouse": false},
+                "evm": {
+                    "addressFormat": "lowercase",
+                    "contracts": {"Pool": {"abi": []}, "Token": {"abi": []}},
+                    "chains": [{"name": "1", "id": 1, "startBlock": 0}]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let key = |byte: u8| vec![byte; 20];
+        let indexer = Indexer::new(
+            None,
+            Some(ConfigChains {
+                config,
+                progress: vec![],
+            }),
+        );
+        // Pool is contract 0 and Token contract 1: ids follow the names' order.
+        *indexer.starting_rows() = StartingRows {
+            addresses: Addresses {
+                chain_ids: vec![1, 1, 10, 1],
+                addresses: vec![key(1), key(2), key(3), key(4)],
+                contract_ids: vec![1, 0, 1, 1],
+                registration_blocks: vec![-1, 5, 6, 7],
+            },
+            reorg_checkpoints: vec![],
+        };
+        assert_eq!(
+            indexer.contract_addresses(1, "Token".to_string()).unwrap(),
+            vec![
+                "0x0101010101010101010101010101010101010101",
+                "0x0404040404040404040404040404040404040404",
+            ]
+        );
+    }
+}
