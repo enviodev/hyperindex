@@ -176,6 +176,9 @@ let createEffect = (
       `Invalid effect name "${options.name}". Effect names may contain letters, numbers, underscores, hyphens and dots (but must not start with a dot or contain a path separator), because the name is used as the cache table name and cache file path.`,
     )
   }
+  if options.name === "__proto__" {
+    JsError.throwWithMessage(`Invalid effect name "__proto__". It is a reserved JavaScript property name, so the effect's calls could not be listed under it. Choose another name.`)
+  }
   let mode = EffectOptions.parseOrThrow(
     ~name=options.name,
     options->(Utils.magic: effectOptions<'input, 'output> => dict<unknown>),
