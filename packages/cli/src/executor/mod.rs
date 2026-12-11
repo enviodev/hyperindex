@@ -40,15 +40,56 @@ pub(crate) enum Command {
         reset: bool,
         cwd: String,
         env: serde_json::Map<String, serde_json::Value>,
-        config: serde_json::Value,
+        config: ConfigSource,
     },
     Migrate {
         reset: bool,
-        config: serde_json::Value,
+        config: ConfigSource,
     },
     DropSchema {
-        config: serde_json::Value,
+        config: ConfigSource,
     },
+}
+
+/// Where the runtime loads the project's config from, and what the command
+/// decided on top of it: `ProjectConfig.load`'s options.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ConfigSource {
+    directory: String,
+    /// Relative to `directory`.
+    config_path: String,
+    command: CommandFields,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CommandFields {
+    /// `--chain`: the chains this process drives. Absent drives every chain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    isolated_chains: Option<Vec<u64>>,
+    is_dev: bool,
+    /// The operator's `-d` / `--config` flags, repeated in every command the
+    /// runtime prints for them to run next.
+    project_flags: String,
+}
+
+impl ConfigSource {
+    pub(crate) fn of(config: &SystemConfig) -> Self {
+        ConfigSource {
+            directory: config
+                .parsed_project_paths
+                .project_root
+                .to_string_lossy()
+                .into_owned(),
+            config_path: config
+                .parsed_project_paths
+                .config_relative_to_root()
+                .to_string_lossy()
+                .into_owned(),
+            command: CommandFields::default(),
+        }
+    }
 }
 
 /// `envio_package_dir` is only consumed by `get_envio_version` on dev builds
@@ -109,7 +150,7 @@ impl Command {
             let (Command::Start { config, .. }
             | Command::Migrate { config, .. }
             | Command::DropSchema { config }) = &mut self;
-            config["projectFlags"] = project_flags.into();
+            config.command.project_flags = project_flags;
         }
         self
     }
@@ -248,9 +289,9 @@ pub(crate) fn build_start_command(
     reset: bool,
     is_dev: bool,
     extra_env: &[(String, String)],
-    // `--chain`: rides in the public config as `isolatedChains`, next to
-    // `isDev`, so the runtime reads the selection off the config it already
-    // parses. Empty means every chain, which is what a run without the flag does.
+    // `--chain`: rides with the config's source as `isolatedChains`, next to
+    // `isDev`. Empty means every chain, which is what a run without the flag
+    // does.
     chains: &[u64],
 ) -> Result<Command> {
     let config_path = config
@@ -264,9 +305,10 @@ pub(crate) fn build_start_command(
             .chain(extra_env.iter().map(|(k, v)| (k.clone(), v.clone().into())))
             .collect();
 
-    let mut public_config = public_config_value(config, is_dev)?;
+    let mut source = ConfigSource::of(config);
+    source.command.is_dev = is_dev;
     if !chains.is_empty() {
-        public_config["isolatedChains"] = chains.iter().copied().collect();
+        source.command.isolated_chains = Some(chains.to_vec());
     }
 
     Ok(Command::Start {
@@ -277,7 +319,7 @@ pub(crate) fn build_start_command(
             .to_string_lossy()
             .into_owned(),
         env,
-        config: public_config,
+        config: source,
     })
 }
 
@@ -347,16 +389,6 @@ fn validate_chain_selection(config: &SystemConfig, chains: &[u64], restart: bool
     }
 
     Ok(())
-}
-
-/// Returns a `Value` (not a string) so the serde payload embeds the config
-/// as a nested JSON object — the JS side then skips the extra `JSON.parse`.
-pub(crate) fn public_config_value(
-    config: &SystemConfig,
-    is_dev: bool,
-) -> Result<serde_json::Value> {
-    serde_json::from_str(&config.to_public_config_json(is_dev)?)
-        .context("Failed parsing public config JSON")
 }
 
 #[cfg(test)]
@@ -476,7 +508,7 @@ mod project_flags_tests {
             .expect("the command should run")
             .expect("the command should hand work to the runtime");
         match command {
-            Command::Migrate { config, .. } => config["projectFlags"].clone(),
+            Command::Migrate { config, .. } => config.command.project_flags.into(),
             other => panic!("expected a migration, got {other:?}"),
         }
     }

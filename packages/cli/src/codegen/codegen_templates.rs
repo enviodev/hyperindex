@@ -1179,7 +1179,7 @@ mod test {
             .expect("Deserialized yml config should be parseable");
 
         config
-            .to_public_config_json(false)
+            .to_public_config_json()
             .expect("should be able to serialize public config JSON")
     }
 

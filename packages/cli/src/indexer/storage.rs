@@ -12,7 +12,6 @@ use napi_derive::napi;
 use serde_json::json;
 
 use super::Indexer;
-use crate::config_parsing::system_config::ChainIdMode;
 use crate::entity_filter::Condition;
 use crate::indexer_env::HasuraEnv;
 use crate::js_number::{checkpoint_id_from_js, count_to_js, exact_integer};
@@ -334,18 +333,13 @@ pub(crate) struct StorageHandle {
 }
 
 impl StorageHandle {
-    /// The storage of the entities `config_json` (the config the CLI wrote)
-    /// declares, or of none. Logs what Postgres's indexes are doing and what
+    /// The storage of `schema`'s entities. Logs what Postgres's indexes are doing and what
     /// ClickHouse retried through `logger`.
     pub(crate) fn connect(
         options: StorageOptions,
-        config_json: Option<&str>,
+        schema: Arc<Schema>,
         logger: BoundLogger,
     ) -> napi::Result<Self> {
-        let schema = Arc::new(match config_json {
-            Some(json) => Schema::from_config_json(json).map_err(to_napi)?,
-            None => Schema::empty(ChainIdMode::Int32),
-        });
         let pg = options.postgres;
         let hasura = pg
             .hasura

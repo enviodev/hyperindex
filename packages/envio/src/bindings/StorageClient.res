@@ -175,18 +175,17 @@ type writeTiming = {store: store, seconds: float}
 external openNative: (
   Core.indexerCtor,
   options,
-  Null.t<string>,
+  Null.t<Core.projectConfig>,
   Logger.native,
   array<string>,
 ) => t = "open"
 
-// The indexer of the entities `configJson` declares (the config the CLI
-// wrote), or of none, kept in the stores `options` names, made only for its
+// The indexer of the entities `config` declares, or of none, kept in the stores `options` names, made only for its
 // storage. The addon logs through `logger` itself, with the fields bound to it.
-let make = (options, ~configJson=?, ~logger: Logger.t) =>
+let make = (options, ~config=?, ~logger: Logger.t) =>
   Core.getAddon().indexer->openNative(
     options,
-    configJson->Null.fromOption,
+    config->Null.fromOption,
     logger.output.native,
     logger.boundFieldsJson,
   )

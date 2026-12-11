@@ -286,10 +286,7 @@ mod tests {
             &std::collections::HashMap::new(),
         )
         .unwrap();
-        let schema = crate::storage::schema::Schema::from_config_json(
-            &config.to_public_config_json(false).unwrap(),
-        )
-        .unwrap();
+        let schema = crate::storage::schema::Schema::from_system_config(&config).unwrap();
         let entity = schema
             .entities
             .iter()

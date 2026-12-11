@@ -10,8 +10,7 @@ external checkDeclarations: string => array<string> = "checkDeclarations"
 // Type errors in a config's generated types and in envio's own declarations,
 // as reported to a project that turns `skipLibCheck` off.
 let declarationErrors = (~schema=?, ~files=?, configYaml) => {
-  let {indexerTypes} = Core.fromUserApi(~schema?, ~files?, ~withIndexerTypes=true, configYaml)
-  switch indexerTypes->Null.toOption {
+  switch Core.indexerTypesFromUserApi(~schema?, ~files?, configYaml) {
   | Some(typesDts) => checkDeclarations(typesDts)
   | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
   }
@@ -94,21 +93,13 @@ let claimProcess = (~site) => {
 }
 
 let completionsAt = (~schema=?, ~env=?, ~files=?, ~handlers, ~configYaml): array<string> => {
-  let {indexerTypes} = Core.fromUserApi(
-    ~schema?,
-    ~env?,
-    ~files?,
-    ~withIndexerTypes=true,
-    configYaml,
-  )
-  switch indexerTypes->Null.toOption {
+  switch Core.indexerTypesFromUserApi(~schema?, ~env?, ~files?, configYaml) {
   | Some(typesDts) => completionsAtUnsafe(typesDts, handlers)
   | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
   }
 }
 
-// Parse the same YAML a user supplies, then cross the public JSON boundary used
-// at runtime. `handlers` and `test` are ordinary user modules — the same source
+// Parse the same YAML a user supplies, the way the runtime parses config.yaml. `handlers` and `test` are ordinary user modules — the same source
 // a project puts in `src/handlers/*.ts` and `src/indexer.test.ts` — type-checked
 // against the config's generated types, and with `test`, evaluated: priming the
 // config is what lets the real `createTestIndexer` from "envio" run with no
@@ -129,16 +120,10 @@ let fromUserApi = (
   ~configYaml,
 ): parsed => {
   let withIndexerTypes = handlers->Option.isSome || test->Option.isSome
-  let {config: configJson, indexerTypes} = Core.fromUserApi(
-    ~schema?,
-    ~env?,
-    ~files?,
-    ~withIndexerTypes,
-    configYaml,
-  )
+  let native = Core.projectConfigFromUserApi(configYaml, {?schema, ?env, ?files, withIndexerTypes})
 
   let typeErrors = if withIndexerTypes {
-    let typesDts = switch indexerTypes->Null.toOption {
+    let typesDts = switch native->Core.indexerTypesRaw->Null.toOption {
     | Some(typesDts) => typesDts
     | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
     }
@@ -150,8 +135,7 @@ let fromUserApi = (
     None
   }
 
-  let publicConfigJson = configJson->JSON.parseOrThrow
-  let config = Config.fromPublic(publicConfigJson)
+  let config = Config.fromNative(native)
 
   let registrationsRef = ref(None)
   let registrations = () =>
@@ -215,7 +199,7 @@ let fromUserApi = (
 
       // Makes `Config.load()` resolve to this fixture, which is what lets the
       // real `createTestIndexer` from "envio" run with no project on disk.
-      Config.prime(publicConfigJson)
+      Config.prime(config)
       HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
 
       mkdirSync(tmpDir, {"recursive": true})

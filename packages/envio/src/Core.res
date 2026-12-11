@@ -23,24 +23,43 @@ type mockHyperSyncServerCtor
 type mockSourceCtor
 // Test-only: the virtual clock a scenario's source layer runs on.
 type virtualClockCtor
+// The project's config as Rust decoded it: `Config` reads it, and it makes the
+// indexer.
+type projectConfig
+type projectConfigCtor
+
+// What the command decided rather than the project's files.
+type commandFields = {
+  // The chains an `envio start --chain` process drives.
+  isolatedChains?: array<ChainId.t>,
+  isDev?: bool,
+  // The operator's `-d` / `--config` flags, repeated in every command the
+  // runtime prints for them to run next.
+  projectFlags?: string,
+}
+
+type loadConfigOptions = {
+  // The project root. Defaults to the working directory.
+  directory?: string,
+  // Relative to `directory`. Defaults to `ENVIO_CONFIG`, else `config.yaml`.
+  configPath?: string,
+  command?: commandFields,
+}
+
 type fromUserApiOptions = {
   schema?: string,
   env?: dict<string>,
   files?: dict<string>,
   withIndexerTypes?: bool,
-}
-
-type fromUserApiResult = {
-  config: string,
-  indexerTypes: Null.t<string>,
+  command?: commandFields,
 }
 
 type addon = {
-  getConfigJson: (~configPath: Null.t<string>, ~directory: Null.t<string>) => string,
   readIndexerEnv: unit => string,
   encodeIndexedTopic: (~abiType: string, ~value: unknown) => EvmTypes.Hex.t,
   isSvmPubkey: (~value: string) => bool,
-  fromUserApi: (string, fromUserApiOptions) => fromUserApiResult,
+  @as("ProjectConfig")
+  projectConfig: projectConfigCtor,
   runCli: (~args: array<string>, ~envioPackageDir: Null.t<string>) => promise<Null.t<string>>,
   loadTs: string => string,
   tsCheckHandlerFormat: string => unit,
@@ -286,31 +305,28 @@ let getAddon = () =>
     }
   }
 
-let getConfigJson = (~configPath=?, ~directory=?) => {
-  let addon = getAddon()
-  addon.getConfigJson(
-    ~configPath=configPath->Null.fromOption,
-    ~directory=directory->Null.fromOption,
-  )
-}
+@send
+external loadProjectConfigRaw: (projectConfigCtor, loadConfigOptions) => projectConfig = "load"
+@send
+external fromUserApiRaw: (projectConfigCtor, string, fromUserApiOptions) => projectConfig =
+  "fromUserApi"
+@send external isolateConfig: (projectConfig, array<ChainId.t>) => projectConfig = "isolate"
+@get external indexerTypesRaw: projectConfig => Null.t<string> = "indexerTypes"
+
+let loadProjectConfig = options => getAddon().projectConfig->loadProjectConfigRaw(options)
 
 // Pure config entry point: no cwd, config file, schema file, .env, or process env lookup.
 // A supplied schema is authoritative; omitted or blank schema text means an empty schema.
-// With `withIndexerTypes`, the single parse also returns the generated
-// `.envio/types.d.ts`, so callers can type-check handlers against the config's
-// `indexer` surface without re-parsing.
-let fromUserApi = (~schema=?, ~env=?, ~files=?, ~withIndexerTypes=false, yaml) => {
-  let addon = getAddon()
-  addon.fromUserApi(
-    yaml,
-    {
-      ?schema,
-      ?env,
-      ?files,
-      withIndexerTypes,
-    },
-  )
-}
+let projectConfigFromUserApi = (yaml, options) =>
+  getAddon().projectConfig->fromUserApiRaw(yaml, options)
+
+// With `withIndexerTypes`, the single parse also generates `.envio/types.d.ts`,
+// so callers can type-check handlers against the config's `indexer` surface
+// without re-parsing.
+let indexerTypesFromUserApi = (~schema=?, ~env=?, ~files=?, yaml) =>
+  projectConfigFromUserApi(yaml, {?schema, ?env, ?files, withIndexerTypes: true})
+  ->indexerTypesRaw
+  ->Null.toOption
 
 let runCli = args => {
   let addon = getAddon()

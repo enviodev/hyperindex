@@ -41,7 +41,7 @@ let makeClient = (
 ): StorageClient.t =>
   StorageClient.make(
     {postgres, ?clickhouse},
-    ~configJson=?config->Option.map(config => config.publicJson->JSON.stringify),
+    ~config=?config->Option.map(config => config.native),
     ~logger,
   )
 
@@ -677,7 +677,7 @@ let clientFromEnv = (
 ) =>
   StorageClient.make(
     optionsFromEnv(~config, ~pgSchema?, ~maxConnections?, ~port?),
-    ~configJson=config.publicJson->JSON.stringify,
+    ~config=config.native,
     ~logger,
   )
 

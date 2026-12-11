@@ -48,9 +48,8 @@ pub enum SourceFor {
 }
 
 /// `Config.hyperSync`.
-#[napi(object)]
 #[derive(Clone)]
-pub struct HyperSyncOptions {
+pub(crate) struct HyperSyncOptions {
     pub url: String,
     pub api_token: Option<String>,
     pub http_req_timeout_millis: u32,
@@ -62,9 +61,8 @@ pub struct HyperSyncOptions {
 
 /// `Config.sourceSyncOptions`: what config.yaml set, with environment
 /// overrides applied. Defaults are filled in here.
-#[napi(object)]
 #[derive(Clone)]
-pub struct RpcSyncOptions {
+pub(crate) struct RpcSyncOptions {
     pub initial_block_interval: Option<u32>,
     pub backoff_multiplicative: Option<f64>,
     pub acceleration_additive: Option<u32>,
@@ -74,9 +72,8 @@ pub struct RpcSyncOptions {
     pub polling_interval: Option<u32>,
 }
 
-#[napi(object)]
 #[derive(Clone)]
-pub struct RpcOptions {
+pub(crate) struct RpcOptions {
     pub url: String,
     pub source_for: SourceFor,
     pub ws: Option<String>,
@@ -84,9 +81,8 @@ pub struct RpcOptions {
     pub sync_config: RpcSyncOptions,
 }
 
-#[napi(object)]
 #[derive(Clone)]
-pub struct ChainSourcesConfig {
+pub(crate) struct ChainSourcesConfig {
     pub chain_id: i64,
     pub ecosystem: String,
     pub hyper_sync: Option<HyperSyncOptions>,

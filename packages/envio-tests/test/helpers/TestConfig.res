@@ -14,8 +14,7 @@ type SimpleEntity {
 }
 `
 
-let fromUserApi = (~schema=defaultSchema, configYaml) =>
-  Core.fromUserApi(~schema, configYaml).config->JSON.parseOrThrow->Config.fromPublic
+let fromUserApi = (~schema=defaultSchema, configYaml) => Config.fromUserApi(~schema, configYaml)
 
 let make = (~chainId=1, ~schema=defaultSchema) =>
   fromUserApi(
