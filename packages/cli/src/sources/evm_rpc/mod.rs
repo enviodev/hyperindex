@@ -398,6 +398,10 @@ impl EvmRpcClient {
             .collect();
         // Registrations are fixed once the client is built, so what a response
         // is read for is too.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a union of masks, the same in any order"
+        )]
         let chain_fields =
             registration_fields
                 .values()
@@ -947,6 +951,10 @@ impl EvmRpcClient {
         if checked_blocks.is_empty() {
             return Ok(());
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "collected into a map keyed by block, the same in any order"
+        )]
         let checked_headers: HashMap<u64, head_checks::CheckedHeader> = headers
             .iter()
             .map(|(&block, header)| (block, head_checks::CheckedHeader::read(header)))

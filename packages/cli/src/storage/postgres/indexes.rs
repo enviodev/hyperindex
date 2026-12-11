@@ -3,7 +3,7 @@
 //! fight over the same one, and concurrent requests for one index share its
 //! build.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -419,7 +419,8 @@ pub(crate) struct Prepared {
 
 #[derive(Default)]
 pub(crate) struct Catalog {
-    by_name: HashMap<String, Entry>,
+    /// By name, so the index named as covering a filter is the same every run.
+    by_name: BTreeMap<String, Entry>,
     /// Coverage is asked per filtered column on every batched getWhere load,
     /// and scanning the whole schema there would make the hot path grow with
     /// it. Answers are memoized and thrown away whenever the catalog moves.
@@ -469,14 +470,11 @@ impl Catalog {
     }
 
     pub(crate) fn invalid_names(&self) -> Vec<String> {
-        let mut names = self
-            .by_name
+        self.by_name
             .values()
             .filter(|entry| !entry.is_valid)
             .map(|entry| entry.name.clone())
-            .collect::<Vec<_>>();
-        names.sort();
-        names
+            .collect()
     }
 
     /// `None` when the catalog already covers the definition. Resolving this

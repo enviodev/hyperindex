@@ -1,8 +1,3 @@
-#![expect(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: waiting on local Docker services"
-)]
-
 use crate::utils::project_env::ProjectEnv;
 use anyhow::Context;
 use bollard::models::{
@@ -446,6 +441,10 @@ async fn pull_image_once(docker: &Docker, image: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "waits on local Docker services in real time, outside any indexer clock"
+)]
 async fn ensure_image(docker: &Docker, image: &str) -> anyhow::Result<()> {
     if docker.inspect_image(image).await.is_ok() {
         return Ok(());
@@ -563,6 +562,10 @@ async fn container_exists(docker: &Docker, name: &str) -> bool {
 }
 
 /// Try to connect to a TCP port to check if a service is already listening.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "waits on local Docker services in real time, outside any indexer clock"
+)]
 async fn is_service_reachable(host: &str, port: u16) -> bool {
     tokio::time::timeout(Duration::from_secs(2), TcpStream::connect((host, port)))
         .await
@@ -817,6 +820,10 @@ pub(crate) struct UpResult {
     pub indexer_env: Vec<(String, String)>,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "waits on local Docker services in real time, outside any indexer clock"
+)]
 pub(crate) async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
     let env = EnvConfig::from_project(opts.project_root);
     let pg_host_port: u16 = env.pg_port.parse().with_context(|| {
@@ -1375,6 +1382,7 @@ pub(crate) async fn down() -> anyhow::Result<()> {
         if let Some(containers) = inspect.containers {
             #[expect(
                 clippy::iter_over_hash_type,
+                clippy::disallowed_methods,
                 reason = "each container is checked on its own; the order shows nowhere"
             )]
             for container_id in containers.keys() {
