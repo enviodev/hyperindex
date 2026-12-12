@@ -140,10 +140,10 @@ let gateOf = (loop: Delivery.t, ~chainId) =>
   ->Option.flatMap(rows => rows->Array.get(0))
   ->Option.map(first => first.checkpointId)
 
-let canStart = (row: row, ~now, ~gate) =>
+let canStart = (row: row, ~gate) =>
   !row.isAttempting &&
   !row.isCancelled &&
-  row.notBefore <= now &&
+  !row.isBackingOff &&
   gate->Option.mapOr(true, gate => row.checkpointId < gate)
 
 let rec readIfLow = (state: HostState.t, lane: lane) =>
@@ -157,7 +157,6 @@ let rec readIfLow = (state: HostState.t, lane: lane) =>
 and pump = (state: HostState.t) => {
   let loop = state->HostState.deliveries
   if state->isSending {
-    let now = (state->HostState.clock).now()
     let lanes = loop.lanes->Map.values->Iterator.toArray
     lanes->Array.forEach(lane => state->readIfLow(lane))
     loop.boundaries->Map.forEachWithKey((rows, chainId) =>
@@ -170,9 +169,7 @@ and pump = (state: HostState.t) => {
           )
         if !removedInFlight {
           rows->Array.forEach(row =>
-            if (
-              row.checkpointId === first.checkpointId && !row.isAttempting && row.notBefore <= now
-            ) {
+            if row.checkpointId === first.checkpointId && !row.isAttempting && !row.isBackingOff {
               state->start(row)
             }
           )
@@ -183,7 +180,7 @@ and pump = (state: HostState.t) => {
     lanes->Array.forEach(lane => {
       let gate = loop->gateOf(~chainId=lane.chainId)
       lane.rows->Set.forEach(row =>
-        if row->canStart(~now, ~gate) {
+        if row->canStart(~gate) {
           state->start(row)
         }
       )
@@ -285,7 +282,7 @@ and attempt = async (
         | _ =>
           loop.outcomes.failed->Array.push({row, error: Some(error)})->ignore
           let waitMs = backoff->LoadLayer.backoffMs(~failures=row.attemptCount)
-          row.notBefore = clock.now() +. waitMs->Int.toFloat
+          row.isBackingOff = true
           switch inMemTable.stats->EffectState.recordRetriedFailure {
           | Some(failedAttemptsNotLogged) =>
             logger->Logger.warn(
@@ -318,15 +315,18 @@ and attempt = async (
 
 // A failed row's backoff passed. Held back by a gate or a pause, it is started
 // by the pump that lifts it.
-and retry = (state: HostState.t, row: row) =>
+and retry = (state: HostState.t, row: row) => {
+  row.isBackingOff = false
   if row.isRollbackBoundary {
     state->pump
-  } else if state->isSending && row.lane.rows->Set.has(row) {
-    let now = (state->HostState.clock).now()
-    if row->canStart(~now, ~gate=state->HostState.deliveries->gateOf(~chainId=row.lane.chainId)) {
-      state->start(row)
-    }
+  } else if (
+    state->isSending &&
+    row.lane.rows->Set.has(row) &&
+    row->canStart(~gate=state->HostState.deliveries->gateOf(~chainId=row.lane.chainId))
+  ) {
+    state->start(row)
   }
+}
 
 // Fills a lane's window from storage. A commit while the read is on its way
 // leaves its rows to the next read, which starts past the cursor.
@@ -369,7 +369,7 @@ and rowOf = (lane: lane, stored: StorageClient.storedDelivery): row => {
   input: stored.input,
   attemptCount: stored.attemptCount,
   firstAttemptedAt: stored.firstAttemptedAt->Nullable.toOption,
-  notBefore: 0.,
+  isBackingOff: false,
   isAttempting: false,
   isCancelled: false,
 }
@@ -542,7 +542,7 @@ let onWriteCommitted = (
         input: saved.input,
         attemptCount: 0,
         firstAttemptedAt: None,
-        notBefore: 0.,
+        isBackingOff: false,
         isAttempting: false,
         isCancelled: false,
       }

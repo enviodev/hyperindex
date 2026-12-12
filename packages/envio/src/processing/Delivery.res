@@ -31,8 +31,10 @@ type rec row = {
   mutable attemptCount: int,
   // Unix milliseconds.
   mutable firstAttemptedAt: option<float>,
-  // On the run's clock: the backoff after a failed attempt.
-  mutable notBefore: float,
+  // Waiting out the backoff after a failed attempt, until its retry timer
+  // fires. A flag, not a time: a Node timer can fire a little before the
+  // monotonic clock reaches the time it was armed for.
+  mutable isBackingOff: bool,
   mutable isAttempting: bool,
   // A rollback removed its block while an attempt was on the way. The attempt
   // finishes, and nothing is tried again.
