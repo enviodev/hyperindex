@@ -253,6 +253,30 @@ describe("A reorg", () => {
   )
 
   singleChainScenario->Scenario.it(
+    "records a removed block's delivery as sent when its running attempt succeeds",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      start(~hang=["notify:b@210"])
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      await indexer.advanceTime(0)
+      await Scenario.reorgAbove(~indexer, ~source, ~head=300, ~validUpTo=101)
+      await indexer.advanceTime(0)
+      resolveHung("notify:b@210")
+      await indexer.advanceTime(0)
+      t.expect((readState().sent, await indexer->statuses)).toEqual((
+        ["notify:a@50", "notify:a@200", "notify:b@210", "rollback:101"],
+        [
+          notifyRow(~id="a", ~block=50, "succeeded"),
+          notifyRow(~id="a", ~block=200, "succeeded"),
+          notifyRow(~id="b", ~block=210, "succeeded"),
+          rollbackRow(~toBlock=101, "succeeded"),
+        ],
+      ))
+    },
+  )
+
+  singleChainScenario->Scenario.it(
     "deeper than one whose onRollback delivery is unsent sends both, in order",
     ~sources=[{chain: 1, methods}],
     async (~t, ~indexer, ~source) => {

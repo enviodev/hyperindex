@@ -340,8 +340,8 @@ type deliveryOutcome = {
   checkpointId: bigint,
   index: int,
   attemptCount: int,
-  // Unix milliseconds.
-  firstAttemptedAt: float,
+  // Unix milliseconds. Absent for one given up before its function ran.
+  firstAttemptedAt?: float,
   error?: string,
 }
 

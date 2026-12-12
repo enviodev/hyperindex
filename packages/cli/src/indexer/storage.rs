@@ -172,8 +172,8 @@ pub struct DeliveryOutcomeInput {
     pub checkpoint_id: BigInt,
     pub index: i32,
     pub attempt_count: i32,
-    /// Unix milliseconds.
-    pub first_attempted_at: f64,
+    /// Unix milliseconds. None for one given up before its function ran.
+    pub first_attempted_at: Option<f64>,
     pub error: Option<String>,
 }
 

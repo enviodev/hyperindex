@@ -13,6 +13,8 @@ type State = {
   // Inputs, as "effect:pool", whose attempts throw; each listed step is used
   // once, "always" never runs out.
   failures: Record<string, number | "always">;
+  // Inputs whose next attempt never settles.
+  hangs: string[];
   attempts: string[];
   sent: string[];
   // Written by the storage wrapper, so a send shows whether it came after.
@@ -27,6 +29,10 @@ const send = async (name: string, input: { pool: string; amount: bigint }, chain
   const s = state();
   const key = name + ":" + input.pool;
   s.attempts.push(key);
+  if (s.hangs.includes(key)) {
+    s.hangs = s.hangs.filter((hang) => hang !== key);
+    return new Promise<void>(() => {});
+  }
   const left = s.failures[key];
   if (left === "always" || (typeof left === "number" && left > 0)) {
     if (typeof left === "number") s.failures[key] = left - 1;
@@ -91,7 +97,18 @@ const legacy = createEffect(
   async ({ input }) => input,
 );
 
-const deliveries = { notifySwap, notifyOther, notifyBounded };
+const notifyLimited = createEffect(
+  {
+    ...deliveryOptions(),
+    name: "notifyLimited",
+    rateLimit: { calls: 1, per: "second" },
+    timeout: { seconds: 2 },
+    retry: { backoff, giveUpAfter: "never" },
+  },
+  async ({ input, context }) => send("notifyLimited", input, context.chain.id),
+);
+
+const deliveries = { notifySwap, notifyOther, notifyBounded, notifyLimited };
 
 indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
   const s = state();
@@ -152,16 +169,17 @@ type state = {
 
 let setState: (
   ~failures: dict<JSON.t>,
+  ~hangs: array<string>,
   ~alsoCall: array<string>,
   ~readCallsDelivery: bool,
-) => unit = %raw(`(failures, alsoCall, readCallsDelivery) => {
-  globalThis.effectDelivery = { failures, attempts: [], sent: [], timeline: [], handlerSaw: [], alsoCall, readCallsDelivery };
+) => unit = %raw(`(failures, hangs, alsoCall, readCallsDelivery) => {
+  globalThis.effectDelivery = { failures, hangs, attempts: [], sent: [], timeline: [], handlerSaw: [], alsoCall, readCallsDelivery };
 }`)
 let readState: unit => state = %raw(`() => globalThis.effectDelivery`)
 let noteTimeline: string => unit = %raw(`(line) => globalThis.effectDelivery.timeline.push(line)`)
 
-let start = (~failures=[], ~alsoCall=[], ~readCallsDelivery=false) =>
-  setState(~failures=Dict.fromArray(failures), ~alsoCall, ~readCallsDelivery)
+let start = (~failures=[], ~hangs=[], ~alsoCall=[], ~readCallsDelivery=false) =>
+  setState(~failures=Dict.fromArray(failures), ~hangs, ~alsoCall, ~readCallsDelivery)
 let times = count => JSON.Encode.int(count)
 let always = JSON.Encode.string("always")
 
@@ -287,6 +305,7 @@ describe("A delivery", () => {
           ("getPrice", "readWithSpeculativeInput"),
           ("legacy", "readWithSpeculativeInput"),
           ("notifyBounded", "durableDeliveryAfterCommit"),
+          ("notifyLimited", "durableDeliveryAfterCommit"),
           ("notifyOther", "durableDeliveryAfterCommit"),
           ("notifySwap", "durableDeliveryAfterCommit"),
         ],
@@ -301,8 +320,12 @@ describe("A delivery", () => {
       start(~failures=[("notifySwap:p5", times(2))])
       await deliver(source(1), ~blocks=[5])
       await indexer.getBatchWritePromise()
-      await indexer.advanceTime(999)
-      let beforeFirstRetry = readState().attempts->Array.length
+      // A commit during the backoff starts what it saved, not the waiting one.
+      await indexer.advanceTime(500)
+      await deliver(source(1), ~blocks=[106], ~latest=200)
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(499)
+      let beforeFirstRetry = readState().attempts->Array.copy
       await indexer.advanceTime(1)
       await indexer.advanceTime(2000)
       t.expect((
@@ -312,9 +335,9 @@ describe("A delivery", () => {
         await indexer.queryDeliveries(),
         indexer->warnings,
       )).toEqual((
-        1,
-        ["notifySwap:p5", "notifySwap:p5", "notifySwap:p5"],
-        ["notifySwap:p5 amount 5 on chain 1"],
+        ["notifySwap:p5", "notifySwap:p106"],
+        ["notifySwap:p5", "notifySwap:p106", "notifySwap:p5", "notifySwap:p5"],
+        ["notifySwap:p106 amount 106 on chain 1", "notifySwap:p5 amount 5 on chain 1"],
         [
           row(
             ~checkpointId=1,
@@ -324,6 +347,15 @@ describe("A delivery", () => {
             ~firstAttemptedAt=0.,
             ~finishedAt=3000.,
             ~lastError="notifySwap:p5 failed",
+          ),
+          row(
+            ~checkpointId=3,
+            ~pool="p106",
+            ~status="succeeded",
+            ~attemptCount=1,
+            ~requestedAt=500.,
+            ~firstAttemptedAt=500.,
+            ~finishedAt=500.,
           ),
         ],
         [("notifySwap", `Effect "notifySwap" ${retryWarning}`, Some(JSON.Encode.int(1)))],
@@ -450,6 +482,120 @@ describe("A delivery", () => {
     },
   )
 
+  // More than the 5000 a run holds per effect and chain at a time.
+  scenario->Scenario.it(
+    "still pending at a restart is sent by the next run however many there are",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notifySwap:p5", always)])
+      let source = source(1)
+      source.resolveGetHeightOrThrow(100)
+      await source.expectItemsQueries([
+        {
+          reply: Respond({
+            items: Array.fromInitializer(
+              ~length=5001,
+              logIndex => {
+                MockSource.event: "Token.Transfer",
+                blockNumber: 5,
+                logIndex,
+              },
+            ),
+            latestFetchedBlockNumber: 100,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      start()
+      let resumed = await indexer.restart()
+      await resumed.advanceTime(0)
+      let deliveries = await resumed.queryDeliveries()
+      t.expect((
+        readState().sent->Array.length,
+        deliveries->Array.length,
+        deliveries->Array.every(row => row.status === "succeeded"),
+      )).toEqual((5001, 5001, true))
+    },
+  )
+
+  scenario->Scenario.it(
+    "saved by an effect the code no longer creates stays pending, with a warning at start",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notifySwap:p5", always)])
+      await deliver(source(1), ~blocks=[5])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      await indexer.stop()
+      // As an earlier version of the code, which named the effect differently,
+      // would have left it.
+      await indexer.usePostgresSql(
+        async sql => {
+          let _: array<unknown> = await sql->Sql.queryForTests(
+            `UPDATE "${indexer.pgSchema}"."envio_effects" SET "effect_name" = 'oldNotifySwap' WHERE "effect_name" = 'notifySwap'`,
+          )
+        },
+      )
+      start()
+      let resumed = await indexer.restart()
+      await resumed.advanceTime(0)
+      t.expect((
+        readState().attempts,
+        (await resumed.queryDeliveries())->Array.map(row => (row.effect, row.status)),
+        resumed.infoAndAboveLogs()->Array.filterMap(
+          ({msg}) => msg->String.includes("saved delivery") ? Some(msg) : None,
+        ),
+      )).toEqual((
+        [],
+        [("oldNotifySwap", "pending")],
+        [
+          `1 saved delivery belongs to "oldNotifySwap", an effect this code no longer creates with mode "durableDeliveryAfterCommit". It stays pending in the table "envio_deliveries" and is not sent. Restore the effect under that name to send it.`,
+        ],
+      ))
+    },
+  )
+
+  scenario->Scenario.it(
+    "whose saved input no longer matches the effect's input schema is given up",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      // Its one attempt never ends, so storage holds no attempt of it.
+      start(~hangs=["notifySwap:p5"])
+      await deliver(source(1), ~blocks=[5])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      await indexer.stop()
+      // As an earlier version of the code, with another input schema, would
+      // have saved it.
+      await indexer.usePostgresSql(
+        async sql => {
+          let _: array<unknown> = await sql->Sql.queryForTests(
+            `UPDATE "${indexer.pgSchema}"."envio_deliveries" SET "input" = '{"pool":"p5"}'`,
+          )
+        },
+      )
+      start()
+      let resumed = await indexer.restart()
+      await resumed.advanceTime(0)
+      t.expect((
+        readState().attempts,
+        (await resumed.queryDeliveries())->Array.map(
+          row => (row.status, row.attemptCount, row.firstAttemptedAt),
+        ),
+        resumed
+        ->warnings
+        ->Array.filterMap(((_, msg, _)) => msg->String.includes("gave up") ? Some(msg) : None),
+      )).toEqual((
+        [],
+        [("given_up", 0, None)],
+        [
+          `Effect "notifySwap" gave up on a delivery: its saved input no longer matches the effect's "input" schema. It is not sent again. Its input and last error stay in the table "envio_deliveries" with status "given_up".`,
+        ],
+      ))
+    },
+  )
+
   scenario->Scenario.it(
     "of an effect that never gives up does not hold another effect's deliveries",
     ~sources=[{chain: 1}],
@@ -468,6 +614,63 @@ describe("A delivery", () => {
         "notifyOther:p5 amount 5 on chain 1",
         "notifyOther:p106 amount 106 on chain 1",
       ])
+    },
+  )
+
+  scenario->Scenario.it("is sent within its effect's rate limit", ~sources=[{chain: 1}], async (
+    ~t,
+    ~indexer,
+    ~source,
+  ) => {
+    start(~alsoCall=["notifyLimited"])
+    await deliver(source(1), ~blocks=[5, 6, 7])
+    await indexer.getBatchWritePromise()
+    let limitedAttempts = () =>
+      readState().attempts->Array.filter(key => key->String.startsWith("notifyLimited"))
+    await indexer.advanceTime(0)
+    let atStart = limitedAttempts()
+    await indexer.advanceTime(1000)
+    let afterASecond = limitedAttempts()
+    await indexer.advanceTime(1000)
+    t.expect((atStart, afterASecond, limitedAttempts())).toEqual((
+      ["notifyLimited:p5"],
+      ["notifyLimited:p5", "notifyLimited:p6"],
+      ["notifyLimited:p5", "notifyLimited:p6", "notifyLimited:p7"],
+    ))
+  })
+
+  scenario->Scenario.it(
+    "whose attempt outlasts its timeout is retried",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~hangs=["notifyLimited:p5"], ~alsoCall=["notifyLimited"])
+      await deliver(source(1), ~blocks=[5])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(1999)
+      let beforeTimeout = readState().attempts->Array.copy
+      await indexer.advanceTime(1)
+      await indexer.advanceTime(1000)
+      t.expect((
+        beforeTimeout,
+        readState().attempts,
+        (await indexer.queryDeliveries())->Array.filter(row => row.effect === "notifyLimited"),
+      )).toEqual((
+        ["notifySwap:p5", "notifyLimited:p5"],
+        ["notifySwap:p5", "notifyLimited:p5", "notifyLimited:p5"],
+        [
+          row(
+            ~effect="notifyLimited",
+            ~index=1,
+            ~checkpointId=1,
+            ~pool="p5",
+            ~status="succeeded",
+            ~attemptCount=2,
+            ~firstAttemptedAt=0.,
+            ~finishedAt=3000.,
+            ~lastError=`Effect "notifyLimited" did not finish within its timeout of 2 seconds.`,
+          ),
+        ],
+      ))
     },
   )
 

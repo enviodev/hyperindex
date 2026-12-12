@@ -258,8 +258,8 @@ pub(crate) struct DeliveryOutcome {
     pub checkpoint_id: i64,
     pub index: i32,
     pub attempt_count: i32,
-    /// Unix milliseconds.
-    pub first_attempted_at: f64,
+    /// Unix milliseconds. None for one given up before its function ran.
+    pub first_attempted_at: Option<f64>,
     /// The last failure, for one that failed or was given up.
     pub error: Option<String>,
 }
