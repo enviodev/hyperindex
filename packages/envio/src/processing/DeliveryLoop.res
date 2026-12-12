@@ -68,7 +68,7 @@ let outcomeOf = ({row, error}: Delivery.outcome): StorageClient.deliveryOutcome 
   checkpointId: row.checkpointId,
   index: row.index,
   attemptCount: row.attemptCount,
-  firstAttemptedAt: row.firstAttemptedAt->Option.getOr(0.),
+  firstAttemptedAt: ?row.firstAttemptedAt,
   ?error,
 }
 
@@ -194,10 +194,6 @@ and pump = (state: HostState.t) => {
 
 and start = (state: HostState.t, row: row) => {
   row.isAttempting = true
-  row.attemptCount = row.attemptCount + 1
-  if row.firstAttemptedAt->Option.isNone {
-    row.firstAttemptedAt = Some((state->HostState.clock).wallTime())
-  }
   let inMemTable =
     state
     ->HostState.effectState
@@ -232,6 +228,10 @@ and attempt = async (
     let outcome = switch row.input->S.parseJsonStringOrThrow(effect.input) {
     | exception exn => Error(#badInput(exn))
     | input =>
+      row.attemptCount = row.attemptCount + 1
+      if row.firstAttemptedAt->Option.isNone {
+        row.firstAttemptedAt = Some(clock.wallTime())
+      }
       let run: RunScope.deliveryRun = {
         effectName: effect.name,
         chainLogger: (state->HostState.getChain(~chainId)).logger,
@@ -395,8 +395,6 @@ let laneFor = (state: HostState.t, ~effect: Internal.effect, ~effectId, ~chainId
   }
 }
 
-let plural = (count, ~one, ~many) => `${count->Int.toString} ${count === 1 ? one : many}`
-
 // Registers the effects and reads what the chains still have to send. The
 // first write that saves a delivery waits for it: a delivery is saved under its
 // effect's id. Code that creates no delivery skips it, so the deliveries of an
@@ -448,11 +446,9 @@ let start = (state: HostState.t) => {
             state
             ->HostState.logger
             ->Logger.warn(
-              `${plural(
-                  count,
-                  ~one="saved delivery belongs",
-                  ~many="saved deliveries belong",
-                )} to "${stored.name}", an effect this code no longer creates with mode "${EffectOptions.deliveryMode}". They stay pending in the table "envio_deliveries" and are not sent. Restore the effect under that name to send them.`,
+              count === 1
+                ? `1 saved delivery belongs to "${stored.name}", an effect this code no longer creates with mode "${EffectOptions.deliveryMode}". It stays pending in the table "envio_deliveries" and is not sent. Restore the effect under that name to send it.`
+                : `${count->Int.toString} saved deliveries belong to "${stored.name}", an effect this code no longer creates with mode "${EffectOptions.deliveryMode}". They stay pending in the table "envio_deliveries" and are not sent. Restore the effect under that name to send them.`,
             )
           | None => ()
           }
