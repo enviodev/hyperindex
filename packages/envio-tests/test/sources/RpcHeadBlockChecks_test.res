@@ -54,6 +54,9 @@ type fault =
   | LaggingReplicaRefusingAsArchive({block: int, mutable answers: int})
   // Throttles the next reads of `block` by hash with a JSON-RPC error.
   | RateLimitedBlockHashReads({block: int, mutable answers: int})
+  // The next range answer leaves `block` out, while unfiltered hash reads of
+  // it are capped at the same time.
+  | RangeHoleCappingUnfiltered({block: int, mutable holeAnswers: int})
 
 type chain = {
   mutable height: int,
@@ -130,6 +133,31 @@ let getLogs = (request, filter, ~fault, ~calls) => {
     )
   switch fault {
   | NoBlockHashReads if filter->Dict.has("blockHash") => archiveRefusal()
+  | RangeHoleCappingUnfiltered(hole)
+    if hole.holeAnswers > 0 && touches(hole.block) && fromBlock < toBlock => {
+      hole.holeAnswers = hole.holeAnswers - 1
+      envelope(
+        request,
+        "result",
+        JSON.Array(
+          matched
+          ->Array.filter(log => log.blockNumber != hole.block)
+          ->Array.map(log => rpcLog(log)),
+        ),
+      )
+    }
+  | RangeHoleCappingUnfiltered(hole)
+    if hole.block == fromBlock && filter->Dict.has("blockHash") && !(filter->Dict.has("address")) =>
+    envelope(
+      request,
+      "error",
+      JSON.Object(
+        dict{
+          "code": JSON.Number(-32005.),
+          "message": JSON.String("query returned more than 10000 results"),
+        },
+      ),
+    )
   | RateLimitedBlockHashReads(limit)
     if limit.answers > 0 && filter->Dict.has("blockHash") && touches(limit.block) =>
     limit.answers = limit.answers - 1
@@ -307,6 +335,76 @@ let failoverScenario = makeScenario(
         for: fallback
         polling_interval: 10`,
 )
+
+// Two contracts whose Transfer events filter the `from` param differently:
+// selections no merged range read and no fold can serve, so a head page asks
+// for each on its own, and the answers that end up missing the same block
+// share one unfiltered recheck of it.
+let otherHolder = "0x4000000000000000000000000000000000000004"
+let sharedRecheckScenario = Scenario.make(
+  ~configYaml=`
+name: rpc-head-block-checks-shared-recheck
+contracts:
+  - name: Token
+    events:
+      - event: Transfer(address indexed from, address indexed to, uint256 value)
+  - name: Watcher
+    events:
+      - event: Transfer(address indexed from, address indexed to, uint256 value)
+chains:
+  - id: 1337
+    rpc:
+      url: ${ServedEvmChain.url(rpcPort)}
+      for: sync
+      polling_interval: 10
+    start_block: 1
+    max_reorg_depth: 5
+    contracts:
+      - name: Token
+        address: "${token}"
+      - name: Watcher
+        address: "${otherToken}"
+`,
+  ~schema=`
+type Seen {
+  id: ID!
+}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+indexer.onEvent(
+  { contract: "Token", event: "Transfer", where: { params: { from: ["${holder}"] } } },
+  async ({ event, context }) => {
+    context.Seen.set({ id: \`\${event.block.number}-\${event.logIndex}-\${event.params.value}\` });
+  },
+);
+
+indexer.onEvent(
+  { contract: "Watcher", event: "Transfer", where: { params: { from: ["${otherHolder}"] } } },
+  async ({ event, context }) => {
+    context.Seen.set({ id: \`w-\${event.block.number}-\${event.logIndex}\` });
+  },
+);
+`,
+  // A real RPC source against a local server: its requests resolve on real I/O.
+  ~virtualTime=false,
+)
+
+// The same event the Watcher's filter matches on its own contract, so a block
+// holding both contracts' Transfer logs is a block no answer's bloom can rule
+// out.
+let watcherEvent = (~blockNumber, ~logIndex): ServedEvmChain.log => {
+  blockNumber,
+  logIndex,
+  address: otherToken,
+  topics: [
+    transferTopic,
+    otherHolder->ServedEvmChain.addressTopic,
+    otherHolder->ServedEvmChain.addressTopic,
+  ],
+  data: blockNumber->ServedEvmChain.hex->ServedEvmChain.dropPrefix->ServedEvmChain.word,
+}
 
 type seen = {id: string}
 
@@ -801,5 +899,92 @@ describe("RPC head block checks", () => {
       )
     },
     ~timeout=60_000,
+  )
+
+  Async.it(
+    "shares one unfiltered recheck of a head block between the answers that both miss it",
+    async t => {
+      await runAtHead(
+        ~scenario=sharedRecheckScenario,
+        ~logs=[
+          event(~blockNumber=22),
+          watcherEvent(~blockNumber=22, ~logIndex=1),
+          event(~blockNumber=23),
+          watcherEvent(~blockNumber=23, ~logIndex=1),
+        ],
+        ~height=23,
+        // Both answers hold none of blocks 22 and 23, and no answer's bloom
+        // can rule them out: two answers want each block, which one
+        // unfiltered read answers for both.
+        ~fault=LaggingReplica({block: 22, answers: 2}),
+        ~waitFor="w-23-1",
+        async (~indexer, ~backfill as _, ~head) => {
+          t.expect((
+            await indexer->seenIds,
+            head->Array.filter(call => call->String.startsWith("getLogs")),
+          )).toEqual((
+            [
+              "22-0-22",
+              "23-0-23",
+              "3-0-3",
+              // The shared reads answer for Watcher's logs too: matching
+              // routes them by registration.
+              "w-22-1",
+              "w-23-1",
+            ],
+            [
+              // Each answer reads the range on its own: a merged read would
+              // narrow the filters the contracts name differently.
+              "getLogs 21-23",
+              "getLogs 21-23",
+              // One read of block 22 for both answers, one of block 23:
+              // per-answer reads would make four.
+              "getLogs block 22",
+              "getLogs block 23",
+            ],
+          ))
+        },
+      )
+    },
+  )
+
+  Async.it(
+    "falls back to each answer's own read when a provider caps the unfiltered one",
+    async t => {
+      await runAtHead(
+        ~scenario=sharedRecheckScenario,
+        ~logs=[
+          event(~blockNumber=22),
+          watcherEvent(~blockNumber=22, ~logIndex=1),
+          event(~blockNumber=24),
+          watcherEvent(~blockNumber=24, ~logIndex=1),
+        ],
+        ~height=24,
+        // Both range answers leave block 22 out, so both answers want it; the
+        // provider refuses to hand out a whole block.
+        ~fault=RangeHoleCappingUnfiltered({block: 22, holeAnswers: 2}),
+        ~waitFor="w-24-1",
+        async (~indexer, ~backfill as _, ~head) => {
+          t.expect((
+            await indexer->seenIds,
+            head->Array.filter(call => call->String.startsWith("getLogs")),
+          )).toEqual((
+            // No event lost: the capped shared read falls back to the
+            // answers' own filtered reads, which each answer's contract's
+            // logs come back through.
+            ["22-0-22", "24-0-24", "3-0-3", "w-22-1", "w-24-1"],
+            [
+              "getLogs 21-24",
+              "getLogs 21-24",
+              // The shared unfiltered read, capped, then each answer's own
+              // read of block 22.
+              "getLogs block 22",
+              "getLogs block 22",
+              "getLogs block 22",
+            ],
+          ))
+        },
+      )
+    },
   )
 })
