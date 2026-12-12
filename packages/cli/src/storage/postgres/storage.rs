@@ -833,7 +833,6 @@ impl Storage {
                     Ok(StoredEffect {
                         name: cell(row, 0)?,
                         id: cell(row, 1)?,
-                        mode: cell(row, 2)?,
                     })
                 })
                 .collect::<Result<_>>()?,

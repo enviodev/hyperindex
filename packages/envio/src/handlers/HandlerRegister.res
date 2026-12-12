@@ -23,9 +23,8 @@ type activeRegistration = {
   // What registering itself has to say, e.g. an `onBlock` matching no chain.
   logger: Logger.t,
   registrationsByChainId: dict<chainRegistrations>,
-  // Effects the handler files defined without `mode`, named in one warning.
-  deprecatedEffectNames: array<string>,
-  // Every effect the handler files created, by name.
+  // Every effect the handler files created, by name. Those without `mode` are
+  // named in one warning.
   effects: Map.t<string, Internal.effect>,
   mutable finished: bool,
 }
@@ -36,7 +35,6 @@ let getKey = (~contractName, ~eventName) => contractName ++ "." ++ eventName
 // empty (production starts each isolate empty and registers once).
 let resetOnEventRegistrations = () => {
   EnvioGlobal.value.activeRegistration = None
-  EnvioGlobal.value.deprecatedEffectNames = None
   EnvioGlobal.value.effects = None
 }
 
@@ -85,12 +83,10 @@ let startRegistration = (~config: Config.t, ~logger) => {
       config,
       logger,
       registrationsByChainId: Dict.make(),
-      deprecatedEffectNames: [],
       effects: Map.make(),
       finished: false,
     }
     EnvioGlobal.value.activeRegistration = Some(r->(Utils.magic: activeRegistration => unknown))
-    EnvioGlobal.value.deprecatedEffectNames = Some(r.deprecatedEffectNames)
     EnvioGlobal.value.effects = effectsSlot(r.effects)
     // Replay pre-registered callbacks in source (FIFO) order, then clear. For
     // multiple handlers on one event this replay order is the dispatch order, so
@@ -111,7 +107,6 @@ let makeRegistration = (~config: Config.t, ~logger): registration => {
   config,
   logger,
   registrationsByChainId: Dict.make(),
-  deprecatedEffectNames: [],
   effects: Map.make(),
   finished: false,
 }
@@ -128,14 +123,11 @@ let activeEffects = () => getActiveRegistration()->Option.mapOr([], effectsOf)
 // each other: the pointer they swap is process-global.
 let useRegistration = async (registration: registration, fn) => {
   let previous = EnvioGlobal.value.activeRegistration
-  let previousDeprecatedEffectNames = EnvioGlobal.value.deprecatedEffectNames
   let previousEffects = EnvioGlobal.value.effects
   EnvioGlobal.value.activeRegistration = Some(registration->(Utils.magic: registration => unknown))
-  EnvioGlobal.value.deprecatedEffectNames = Some(registration.deprecatedEffectNames)
   EnvioGlobal.value.effects = effectsSlot(registration.effects)
   let restore = () => {
     EnvioGlobal.value.activeRegistration = previous
-    EnvioGlobal.value.deprecatedEffectNames = previousDeprecatedEffectNames
     EnvioGlobal.value.effects = previousEffects
   }
   switch await fn() {
@@ -653,8 +645,17 @@ let finishRegistration = (~config: Config.t): registrationsByChainId => {
         r.logger->Logger.info(`Events without a handler, skipped for indexing: ${groups}`)
       }
 
-      if r.deprecatedEffectNames->Utils.Array.notEmpty {
-        let names = r.deprecatedEffectNames->Array.map(name => `"${name}"`)->Array.joinUnsafe(", ")
+      let deprecatedEffectNames =
+        r
+        ->effectsOf
+        ->Array.filterMap(effect =>
+          switch effect.mode {
+          | DeprecatedReadWithSpeculativeInput => Some(effect.name)
+          | ReadWithSpeculativeInput(_) | DurableDeliveryAfterCommit(_) => None
+          }
+        )
+      if deprecatedEffectNames->Utils.Array.notEmpty {
+        let names = deprecatedEffectNames->Array.map(name => `"${name}"`)->Array.joinUnsafe(", ")
         r.logger->Logger.warn(
           `Deprecated: these effects call createEffect without "mode": ${names}. To migrate each: (1) add mode: "readWithSpeculativeInput", "crossChain", "timeout" and "retry"; (2) a throw is then retried without end and blocks indexing, so catch a failure that will not pass and return it through "output" (null, or a tagged union), with context.cache = false unless it should be stored; (3) remove try/catch around context.effect in handlers and branch on the returned value.`,
         )

@@ -310,7 +310,7 @@ external rollbackProgressDiff: (t, bounds) => promise<array<progressDiff>> = "ro
 
 type effectRegistration = {name: string, mode: string}
 
-type storedEffect = {name: string, id: int, mode: string}
+type storedEffect = {name: string, id: int}
 
 type pendingDeliveries = {effectId: int, chainId: ChainId.t, count: int}
 

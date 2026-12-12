@@ -215,7 +215,6 @@ mod tests {
 pub(crate) struct StoredEffect {
     pub name: String,
     pub id: i32,
-    pub mode: String,
 }
 
 /// How many deliveries of an effect wait to be sent on a chain.

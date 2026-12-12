@@ -202,7 +202,7 @@ pub(crate) fn upsert_effects(pg_schema: &str) -> String {
 
 pub(crate) fn read_effects(pg_schema: &str) -> String {
     format!(
-        "SELECT \"effect_name\", \"effect_id\", \"mode\"::TEXT FROM \"{pg_schema}\".\"{EFFECTS}\" \
+        "SELECT \"effect_name\", \"effect_id\" FROM \"{pg_schema}\".\"{EFFECTS}\" \
          ORDER BY \"effect_id\";"
     )
 }

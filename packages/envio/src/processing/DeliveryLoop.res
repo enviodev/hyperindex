@@ -34,7 +34,7 @@ let isDrained = (loop: Delivery.t) =>
   loop.lanes
   ->Map.values
   ->Iterator.toArray
-  ->Array.every(lane => lane.rows->Utils.Array.isEmpty && !lane.hasMore && !lane.isReading) &&
+  ->Array.every(lane => lane.rows->Set.size === 0 && !lane.hasMore && !lane.isReading) &&
   loop.boundaries->Map.values->Iterator.toArray->Array.every(Utils.Array.isEmpty) &&
   !loop.isRecording &&
   loop.outcomes.succeeded->Utils.Array.isEmpty &&
@@ -52,26 +52,19 @@ let wakeDrainWaiters = (state: HostState.t) => {
 
 let removeRow = (state: HostState.t, row: row) => {
   let loop = state->HostState.deliveries
+  let chainId = row.lane.chainId
   if row.isRollbackBoundary {
-    switch loop.boundaries->Map.get(row.chainId) {
-    | Some(rows) =>
-      loop.boundaries->Map.set(row.chainId, rows->Array.filter(other => other !== row))
+    switch loop.boundaries->Map.get(chainId) {
+    | Some(rows) => loop.boundaries->Map.set(chainId, rows->Array.filter(other => other !== row))
     | None => ()
     }
   } else {
-    switch loop.effectIds->Map.get(row.effect.name) {
-    | Some(effectId) =>
-      switch loop.lanes->Map.get(laneKey(~effectId, ~chainId=row.chainId)) {
-      | Some(lane) => lane.rows = lane.rows->Array.filter(other => other !== row)
-      | None => ()
-      }
-    | None => ()
-    }
+    row.lane.rows->Set.delete(row)->ignore
   }
 }
 
 let outcomeOf = ({row, error}: Delivery.outcome): StorageClient.deliveryOutcome => {
-  chainId: row.chainId,
+  chainId: row.lane.chainId,
   checkpointId: row.checkpointId,
   index: row.index,
   attemptCount: row.attemptCount,
@@ -122,8 +115,8 @@ let retryWarning = (~effectName, ~isRollbackBoundary) =>
 let givenUpTail = `It is not sent again. Its input and last error stay in the table "envio_deliveries" with status "given_up".`
 
 let rowLogger = (state: HostState.t, row: row) =>
-  (state->HostState.getChain(~chainId=row.chainId)).logger->Logger.withFields({
-    "effect": row.effect.name,
+  (state->HostState.getChain(~chainId=row.lane.chainId)).logger->Logger.withFields({
+    "effect": row.lane.effect.name,
   })
 
 // The context a delivery's function gets: there is no handler to read from or
@@ -134,32 +127,46 @@ let contextOf = (logger, ~chainId) =>
     "chain": {"id": chainId},
   }->(Utils.magic: {..} => Internal.effectContext)
 
-let rec pump = (state: HostState.t) => {
+let isSending = (state: HostState.t) => {
   let loop = state->HostState.deliveries
-  if loop.state === Running && !loop.isPaused && !(state->HostState.isStopped) {
+  loop.state === Running && !loop.isPaused && !(state->HostState.isStopped)
+}
+
+// The lowest pending onRollback delivery of a chain holds back what comes
+// after it.
+let gateOf = (loop: Delivery.t, ~chainId) =>
+  loop.boundaries
+  ->Map.get(chainId)
+  ->Option.flatMap(rows => rows->Array.get(0))
+  ->Option.map(first => first.checkpointId)
+
+let canStart = (row: row, ~now, ~gate) =>
+  !row.isAttempting &&
+  !row.isCancelled &&
+  row.notBefore <= now &&
+  gate->Option.mapOr(true, gate => row.checkpointId < gate)
+
+let rec readIfLow = (state: HostState.t, lane: lane) =>
+  if lane.hasMore && !lane.isReading && lane.rows->Set.size < windowSize / 2 {
+    state->read(lane)->ignore
+  }
+
+// Starts everything that may start. Runs whenever a gate can lift: on start,
+// after a commit or a rollback, and when an onRollback delivery or an attempt
+// of a removed block ends.
+and pump = (state: HostState.t) => {
+  let loop = state->HostState.deliveries
+  if state->isSending {
     let now = (state->HostState.clock).now()
-    loop.lanes
-    ->Map.values
-    ->Iterator.toArray
-    ->Array.forEach(lane =>
-      if lane.hasMore && !lane.isReading && lane.rows->Array.length < windowSize / 2 {
-        state->read(lane)->ignore
-      }
-    )
-    // The lowest pending onRollback delivery of each chain holds back what
-    // comes after it.
-    let gates = Map.make()
+    let lanes = loop.lanes->Map.values->Iterator.toArray
+    lanes->Array.forEach(lane => state->readIfLow(lane))
     loop.boundaries->Map.forEachWithKey((rows, chainId) =>
       switch rows->Array.get(0) {
       | Some(first) =>
-        gates->Map.set(chainId, first.checkpointId)
         let removedInFlight =
-          loop.lanes
-          ->Map.values
-          ->Iterator.toArray
-          ->Array.some(lane =>
+          lanes->Array.some(lane =>
             lane.chainId === chainId &&
-              lane.rows->Array.some(row => row.isAttempting && row.isCancelled)
+              lane.rows->Set.values->Iterator.toArray->Array.some(row => row.isCancelled)
           )
         if !removedInFlight {
           rows->Array.forEach(row =>
@@ -173,18 +180,10 @@ let rec pump = (state: HostState.t) => {
       | None => ()
       }
     )
-    loop.lanes
-    ->Map.values
-    ->Iterator.toArray
-    ->Array.forEach(lane => {
-      let gate = gates->Map.get(lane.chainId)
-      lane.rows->Array.forEach(row =>
-        if (
-          !row.isAttempting &&
-          !row.isCancelled &&
-          row.notBefore <= now &&
-          gate->Option.mapOr(true, gate => row.checkpointId < gate)
-        ) {
+    lanes->Array.forEach(lane => {
+      let gate = loop->gateOf(~chainId=lane.chainId)
+      lane.rows->Set.forEach(row =>
+        if row->canStart(~now, ~gate) {
           state->start(row)
         }
       )
@@ -202,7 +201,7 @@ and start = (state: HostState.t, row: row) => {
   let inMemTable =
     state
     ->HostState.effectState
-    ->EffectState.getTable(~effect=row.effect, ~scope=Chain(row.chainId))
+    ->EffectState.getTable(~effect=row.lane.effect, ~scope=Chain(row.lane.chainId))
   LoadLayer.executeWithRateLimit(
     ~effectArgs=[row],
     ~inMemTable,
@@ -219,33 +218,34 @@ and attempt = async (
   if !(state->HostState.isStopped) {
     let clock = state->HostState.clock
     let loop = state->HostState.deliveries
-    let (timeoutMs, backoff, giveUpAfterMs) = switch row.effect.mode {
+    let {effect, chainId} = row.lane
+    let (timeoutMs, backoff, giveUpAfterMs) = switch effect.mode {
     | DurableDeliveryAfterCommit({timeoutMs, backoff, giveUpAfterMs}) => (
         timeoutMs,
         backoff,
         giveUpAfterMs,
       )
     | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
-      JsError.throwWithMessage(`Internal error: effect "${row.effect.name}" is not a delivery.`)
+      JsError.throwWithMessage(`Internal error: effect "${effect.name}" is not a delivery.`)
     }
     let logger = state->rowLogger(row)
-    let outcome = switch row.input->S.parseJsonStringOrThrow(row.effect.input) {
+    let outcome = switch row.input->S.parseJsonStringOrThrow(effect.input) {
     | exception exn => Error(#badInput(exn))
     | input =>
       let run: RunScope.deliveryRun = {
-        effectName: row.effect.name,
-        chainLogger: (state->HostState.getChain(~chainId=row.chainId)).logger,
+        effectName: effect.name,
+        chainLogger: (state->HostState.getChain(~chainId)).logger,
       }
       switch await LoadLayer.runWithTimeout(
-        ~effect=row.effect,
+        ~effect,
         ~timeoutMs=Some(timeoutMs),
         ~stats=inMemTable.stats,
         ~clock,
         () =>
           RunScope.enterDelivery(run, () =>
-            row.effect.handler({
+            effect.handler({
               input,
-              context: contextOf(logger, ~chainId=row.chainId),
+              context: contextOf(logger, ~chainId),
             })
           ),
       ) {
@@ -262,7 +262,7 @@ and attempt = async (
       state->removeRow(row)
       loop.outcomes.givenUp->Array.push({row, error: Some(exn->errorText)})->ignore
       logger->Logger.warn(
-        `Effect "${row.effect.name}" gave up on a delivery: its saved input no longer matches the effect's "input" schema. ${givenUpTail}`,
+        `Effect "${effect.name}" gave up on a delivery: its saved input no longer matches the effect's "input" schema. ${givenUpTail}`,
         ~params={"err": exn->Utils.prettifyExn},
       )
     | Error(#failed(exn)) =>
@@ -277,7 +277,7 @@ and attempt = async (
           state->removeRow(row)
           loop.outcomes.givenUp->Array.push({row, error: Some(error)})->ignore
           logger->Logger.warn(
-            `Effect "${row.effect.name}" gave up on a delivery: "retry.giveUpAfter" of ${EffectOptions.formatDuration(
+            `Effect "${effect.name}" gave up on a delivery: "retry.giveUpAfter" of ${EffectOptions.formatDuration(
                 giveUpAfterMs,
               )} passed since its first attempt. ${givenUpTail}`,
             ~params={"err": exn},
@@ -289,7 +289,7 @@ and attempt = async (
           switch inMemTable.stats->EffectState.recordRetriedFailure {
           | Some(failedAttemptsNotLogged) =>
             logger->Logger.warn(
-              retryWarning(~effectName=row.effect.name, ~isRollbackBoundary=row.isRollbackBoundary),
+              retryWarning(~effectName=effect.name, ~isRollbackBoundary=row.isRollbackBoundary),
               ~params={
                 "input": row.input->LoadLayer.cutText(~limit=1000),
                 "err": exn,
@@ -301,12 +301,31 @@ and attempt = async (
             )
           | None => ()
           }
-          clock.setTimeout(~label="delivery retry", () => state->pump, waitMs)->ignore
+          clock.setTimeout(~label="delivery retry", () => state->retry(row), waitMs)->ignore
         }
       }
     }
     state->recordOutcomes->ignore
+    if row.isRollbackBoundary || row.isCancelled {
+      state->pump
+    } else {
+      if state->isSending {
+        state->readIfLow(row.lane)
+      }
+      state->wakeDrainWaiters
+    }
+  }
+
+// A failed row's backoff passed. Held back by a gate or a pause, it is started
+// by the pump that lifts it.
+and retry = (state: HostState.t, row: row) =>
+  if row.isRollbackBoundary {
     state->pump
+  } else if state->isSending && row.lane.rows->Set.has(row) {
+    let now = (state->HostState.clock).now()
+    if row->canStart(~now, ~gate=state->HostState.deliveries->gateOf(~chainId=row.lane.chainId)) {
+      state->start(row)
+    }
   }
 
 // Fills a lane's window from storage. A commit while the read is on its way
@@ -315,7 +334,7 @@ and read = async (state: HostState.t, lane: lane) => {
   lane.isReading = true
   lane.hasMore = false
   let rollbacks = lane.rollbacks
-  let limit = windowSize - lane.rows->Array.length
+  let limit = windowSize - lane.rows->Set.size
   let storage = state->HostState.storage
   let read = await state->ConnectionRetry.retryUntilReachable(~operation="pending deliveries", () =>
     storage.readPendingDeliveries(
@@ -329,7 +348,7 @@ and read = async (state: HostState.t, lane: lane) => {
   switch read {
   | Some(_) if lane.rollbacks !== rollbacks => lane.hasMore = true
   | Some(stored) =>
-    stored->Array.forEach(stored => lane.rows->Array.push(lane->rowOf(stored))->ignore)
+    stored->Array.forEach(stored => lane.rows->Set.add(lane->rowOf(stored)))
     switch stored->Array.at(-1) {
     | Some(last) => lane.cursor = Some((last.checkpointId, last.index))
     | None => ()
@@ -343,8 +362,7 @@ and read = async (state: HostState.t, lane: lane) => {
 }
 
 and rowOf = (lane: lane, stored: StorageClient.storedDelivery): row => {
-  effect: lane.effect,
-  chainId: stored.chainId,
+  lane,
   checkpointId: stored.checkpointId,
   index: stored.index,
   isRollbackBoundary: stored.isRollbackBoundary,
@@ -366,7 +384,7 @@ let laneFor = (state: HostState.t, ~effect: Internal.effect, ~effectId, ~chainId
       effect,
       effectId,
       chainId,
-      rows: [],
+      rows: Set.make(),
       cursor: None,
       hasMore: false,
       isReading: false,
@@ -502,12 +520,16 @@ let onWriteCommitted = (
         switch floorOf(lane.chainId) {
         | Some(floor) =>
           lane.rollbacks = lane.rollbacks + 1
-          lane.rows->Array.forEach(row =>
+          lane.rows->Set.forEach(row =>
             if row.checkpointId > floor {
               row.isCancelled = true
+
+              // One on its way stays until its attempt ends.
+              if !row.isAttempting {
+                lane.rows->Set.delete(row)->ignore
+              }
             }
           )
-          lane.rows = lane.rows->Array.filter(row => !row.isCancelled || row.isAttempting)
         | None => ()
         }
       )
@@ -517,8 +539,7 @@ let onWriteCommitted = (
       let lane =
         state->laneFor(~effect=queued.effect, ~effectId=saved.effectId, ~chainId=saved.chainId)
       let row = {
-        effect: queued.effect,
-        chainId: saved.chainId,
+        lane,
         checkpointId: saved.checkpointId,
         index: saved.index,
         isRollbackBoundary: saved.isRollbackBoundary,
@@ -533,8 +554,8 @@ let onWriteCommitted = (
         let rows = loop.boundaries->Map.get(saved.chainId)->Option.getOr([])
         rows->Array.push(row)->ignore
         loop.boundaries->Map.set(saved.chainId, rows)
-      } else if !lane.hasMore && !lane.isReading && lane.rows->Array.length < windowSize {
-        lane.rows->Array.push(row)->ignore
+      } else if !lane.hasMore && !lane.isReading && lane.rows->Set.size < windowSize {
+        lane.rows->Set.add(row)
         lane.cursor = Some((saved.checkpointId, saved.index))
       } else {
         lane.hasMore = true

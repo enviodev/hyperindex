@@ -133,7 +133,6 @@ pub struct EffectRegistration {
 pub struct StoredEffectOutput {
     pub name: String,
     pub id: i32,
-    pub mode: String,
 }
 
 #[napi(object, object_from_js = false)]
@@ -934,7 +933,6 @@ impl Indexer {
                 .map(|effect| StoredEffectOutput {
                     name: effect.name,
                     id: effect.id,
-                    mode: effect.mode,
                 })
                 .collect(),
             pending: resumed

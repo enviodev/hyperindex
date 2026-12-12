@@ -19,9 +19,10 @@ type queued = {
 
 // A saved delivery, pending until an attempt of its function succeeds or it is
 // given up.
-type row = {
-  effect: Internal.effect,
-  chainId: ChainId.t,
+type rec row = {
+  // Its effect and chain. A delivery called from onRollback is held in
+  // `boundaries` instead of its lane's window.
+  lane: lane,
   checkpointId: Internal.checkpointId,
   index: int,
   isRollbackBoundary: bool,
@@ -39,12 +40,12 @@ type row = {
 }
 
 // One effect's deliveries on one chain, read from storage a window at a time.
-type lane = {
+and lane = {
   effect: Internal.effect,
   effectId: int,
   chainId: ChainId.t,
-  // In key order: what the window holds and has not finished.
-  mutable rows: array<row>,
+  // What the window holds and has not finished.
+  rows: Set.t<row>,
   // The last key the window took, from a read or a commit.
   mutable cursor: option<(Internal.checkpointId, int)>,
   // Storage holds pending rows past the cursor.

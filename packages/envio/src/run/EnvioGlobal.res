@@ -20,12 +20,9 @@ type t = {
   rollbackCommitCallbacks: array<unknown>,
   mutable hostState: option<unknown>,
   mutable indexer: option<unknown>,
-  // The active registration's list of effects defined without `mode`, which
-  // `createEffect` appends to while handler files load. `Envio` sits above
-  // `HandlerRegister` in the dependency graph, so the list is handed over here.
-  mutable deprecatedEffectNames: option<array<string>>,
   // The active registration's effects by name, which `createEffect` adds to
-  // while handler files load: a delivery is saved under its effect's name.
+  // while handler files load. `Envio` sits above
+  // `HandlerRegister` in the dependency graph, so the map is handed over here.
   mutable effects: option<Map.t<string, unknown>>,
 }
 
@@ -51,7 +48,6 @@ let value: t = {
       rollbackCommitCallbacks: [],
       hostState: None,
       indexer: None,
-      deprecatedEffectNames: None,
       effects: None,
     }
     globalThis.__envioGlobal = Nullable.make(fresh)

@@ -228,14 +228,6 @@ let createEffect = (
     ~name=options.name,
     options->(Utils.magic: effectOptions<'input, 'output> => dict<unknown>),
   )
-  switch mode {
-  | DeprecatedReadWithSpeculativeInput =>
-    switch EnvioGlobal.value.deprecatedEffectNames {
-    | Some(names) => names->Array.push(options.name)->ignore
-    | None => ()
-    }
-  | ReadWithSpeculativeInput(_) | DurableDeliveryAfterCommit(_) => ()
-  }
   let outputSchema = switch mode {
   // A delivery has no output; its cache table is never written.
   | DurableDeliveryAfterCommit(_) => S.unit->(Utils.magic: S.t<unit> => S.t<Internal.effectOutput>)

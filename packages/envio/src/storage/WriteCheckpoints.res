@@ -80,36 +80,9 @@ let batch = (checkpoints: t) => checkpoints.batch
 let frontier = (checkpoints: t) => checkpoints.frontier
 let writtenBlocks = (checkpoints: t) => checkpoints.writtenBlocks
 
-let idOf = (checkpoints: t, ~scope: Internal.chainScope, ~chainId, ~block: ChangeBlock.t) =>
-  switch block {
-  | Block(blockNumber) =>
-    switch checkpoints.idByBlockByChain
-    ->ChainId.Dict.dangerouslyGetNonOption(chainId)
-    ->Option.flatMap(idByBlock => idByBlock->Map.get(blockNumber)) {
-    | Some(id) => id
-    | None =>
-      JsError.throwWithMessage(
-        `Internal error: block ${blockNumber->Int.toString} of chain ${chainId->ChainId.toString} has changes to write but no checkpoint in the write.`,
-      )
-    }
-  // A chain's diff rows take the checkpoint of the chain's diff. A cross-chain
-  // row exists only under one shared sequence, where the diff's ids were handed
-  // out in one run and the row takes the last of them.
-  | RollbackDiff =>
-    switch switch scope {
-    | Chain(chainId) => checkpoints.diff->Array.find(diff => diff.chainId === chainId)
-    | CrossChain => checkpoints.diff->Array.at(-1)
-    } {
-    | Some({checkpointId}) => checkpointId
-    | None =>
-      JsError.throwWithMessage(
-        "Internal error: a rollback restored rows for a chain its diff never moved.",
-      )
-    }
-  | LoadedFromDb =>
-    JsError.throwWithMessage("Internal error: a row read from storage is never written back.")
-  }
-
+// A chain's diff rows take the checkpoint of the chain's diff. A cross-chain
+// row exists only under one shared sequence, where the diff's ids were handed
+// out in one run and the row takes the last of them.
 let findIdOf = (checkpoints: t, ~scope: Internal.chainScope, ~chainId, ~block: ChangeBlock.t) =>
   switch block {
   | Block(blockNumber) =>
@@ -122,4 +95,18 @@ let findIdOf = (checkpoints: t, ~scope: Internal.chainScope, ~chainId, ~block: C
     | CrossChain => checkpoints.diff->Array.at(-1)
     }->Option.map(diff => diff.checkpointId)
   | LoadedFromDb => None
+  }
+
+let idOf = (checkpoints: t, ~scope, ~chainId, ~block: ChangeBlock.t) =>
+  switch checkpoints->findIdOf(~scope, ~chainId, ~block) {
+  | Some(id) => id
+  | None =>
+    JsError.throwWithMessage(
+      switch block {
+      | Block(blockNumber) =>
+        `Internal error: block ${blockNumber->Int.toString} of chain ${chainId->ChainId.toString} has changes to write but no checkpoint in the write.`
+      | RollbackDiff => "Internal error: a rollback restored rows for a chain its diff never moved."
+      | LoadedFromDb => "Internal error: a row read from storage is never written back."
+      },
+    )
   }
