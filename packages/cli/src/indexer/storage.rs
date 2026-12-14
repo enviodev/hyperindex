@@ -36,7 +36,7 @@ use crate::storage::schema::{
 };
 use crate::storage::types::{
     Addresses, Bounds, ChainMeta, Checkpoints, DeliveryOutcome, DeliveryOutcomes, DiffCheckpoint,
-    Frontier, Progress, StoredDelivery,
+    Frontier, PendingDeliveriesOfEffect, Progress, StoredDelivery,
 };
 use crate::storage::{Failure, Store, WriteError};
 
@@ -143,6 +143,25 @@ pub struct PendingDeliveriesOutput {
 }
 
 #[napi(object, object_from_js = false)]
+#[derive(Clone)]
+pub struct PendingDeliveriesOfEffectOutput {
+    pub effect_name: String,
+    pub count: u32,
+    /// The SQL that gives them up instead.
+    pub give_up_sql: String,
+}
+
+impl From<PendingDeliveriesOfEffect> for PendingDeliveriesOfEffectOutput {
+    fn from(pending: PendingDeliveriesOfEffect) -> Self {
+        PendingDeliveriesOfEffectOutput {
+            effect_name: pending.effect_name,
+            count: count_to_js(pending.count),
+            give_up_sql: pending.give_up_sql,
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
 pub struct DeliveryOutput {
     pub chain_id: i64,
     pub checkpoint_id: BigInt,
@@ -172,8 +191,8 @@ pub struct DeliveryOutcomeInput {
     pub checkpoint_id: BigInt,
     pub index: i32,
     pub attempt_count: i32,
-    /// Unix milliseconds. None for one given up before its function ran.
-    pub first_attempted_at: Option<f64>,
+    /// Unix milliseconds.
+    pub first_attempted_at: f64,
     pub error: Option<String>,
 }
 

@@ -11,8 +11,9 @@ type queued = {
   block: ChangeBlock.t,
   // Called from onRollback: sent before any later delivery of its chain.
   isRollbackBoundary: bool,
-  // JSON text.
-  input: string,
+  input: Internal.effectInput,
+  // The input as saved: JSON text.
+  inputJson: string,
   // Unix milliseconds.
   requestedAt: float,
 }
@@ -26,8 +27,9 @@ type rec row = {
   checkpointId: Internal.checkpointId,
   index: int,
   isRollbackBoundary: bool,
-  // JSON text.
-  input: string,
+  input: Internal.effectInput,
+  // The input as saved: JSON text.
+  inputJson: string,
   mutable attemptCount: int,
   // Unix milliseconds.
   mutable firstAttemptedAt: option<float>,
@@ -60,6 +62,8 @@ and lane = {
 
 type outcome = {
   row: row,
+  // Unix milliseconds.
+  firstAttemptedAt: float,
   error: option<string>,
 }
 

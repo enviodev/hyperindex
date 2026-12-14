@@ -106,6 +106,13 @@ type addresses = {
 }
 
 // `chainId` is left out for a cross-chain cache.
+type pendingDeliveriesOfEffect = {
+  effectName: string,
+  count: int,
+  // The SQL that gives them up instead.
+  giveUpSql: string,
+}
+
 type storedEffectCache = {
   effectName: string,
   chainId?: ChainId.t,
@@ -340,8 +347,8 @@ type deliveryOutcome = {
   checkpointId: bigint,
   index: int,
   attemptCount: int,
-  // Unix milliseconds. Absent for one given up before its function ran.
-  firstAttemptedAt?: float,
+  // Unix milliseconds.
+  firstAttemptedAt: float,
   error?: string,
 }
 

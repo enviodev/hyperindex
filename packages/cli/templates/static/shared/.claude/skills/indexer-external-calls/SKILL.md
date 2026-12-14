@@ -138,7 +138,7 @@ indexer.onEvent({ contract: "Pool", event: "Swap" }, async ({ event, context }) 
 - Each call is a row in the table `envio_deliveries`, with `status` `pending`, `succeeded`, `given_up` or `rolled_back`, its input, attempt count and last error. Rows are kept.
 - Not allowed: `output`, `cache`, and calling a delivery from inside another effect's function (that function also runs ahead of time). Return a value from the read and call the delivery from the handler.
 - The function's `context` has `log` and `chain` only.
-- The effect name is how saved deliveries find their effect: renaming or removing it leaves its pending rows unsent, with a warning at start.
+- The effect name and `input` schema are how saved deliveries find their effect and read back. A start with pending rows of a name the code no longer creates as a delivery, or with a saved input the schema no longer parses, stops with an error. It names the fix: restore the effect or its schema, or run the SQL it prints to give those rows up.
 
 ## Pass minimum input
 

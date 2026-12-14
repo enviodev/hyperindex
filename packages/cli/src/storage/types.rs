@@ -225,6 +225,15 @@ pub(crate) struct PendingDeliveries {
     pub count: i64,
 }
 
+/// How many deliveries saved under an effect's name wait to be sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingDeliveriesOfEffect {
+    pub effect_name: String,
+    pub count: i64,
+    /// The SQL that gives them up instead.
+    pub give_up_sql: String,
+}
+
 /// A saved delivery waiting to be sent.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredDelivery {
@@ -258,8 +267,8 @@ pub(crate) struct DeliveryOutcome {
     pub checkpoint_id: i64,
     pub index: i32,
     pub attempt_count: i32,
-    /// Unix milliseconds. None for one given up before its function ran.
-    pub first_attempted_at: Option<f64>,
+    /// Unix milliseconds.
+    pub first_attempted_at: f64,
     /// The last failure, for one that failed or was given up.
     pub error: Option<String>,
 }

@@ -115,6 +115,8 @@ type t = {
   // The effect cache tables the storage holds, by table name, each with the
   // row count read at startup plus what this process has written since.
   storedEffectCaches: dict<Persistence.effectCacheRecord>,
+  // What storage held to send when the run started, per effect name.
+  pendingDeliveriesAtStart: array<StorageClient.pendingDeliveriesOfEffect>,
   mutable rollback: option<Persistence.rollback>,
   // Taken by the next batch to run, which may be processed well before the
   // write that takes `rollback`.
@@ -213,6 +215,7 @@ let make = (
   ~committedFrontier=Frontier.empty(),
   ~writtenBlocks=WrittenBlocks.make(),
   ~storedEffectCaches=Dict.make(),
+  ~pendingDeliveriesAtStart=[],
   ~isDevelopmentMode=false,
   ~shouldUseTui=false,
   ~exitAfterFirstEventBlock=false,
@@ -275,6 +278,7 @@ let make = (
     entities: EntityTables.make(config.userEntities->EntityTables.crossChain),
     effectState: EffectState.make(~clock, ()),
     storedEffectCaches,
+    pendingDeliveriesAtStart,
     rollback: None,
     rollbackForHandlers: None,
     committedFrontier,
@@ -424,6 +428,7 @@ let makeFromDbState = (
     ->Array.map(chain => (chain.id, chain.progressBlockNumber))
     ->WrittenBlocks.fromEntries,
     ~storedEffectCaches,
+    ~pendingDeliveriesAtStart=indexer->Indexer.pendingDeliveries,
     ~isDevelopmentMode,
     ~shouldUseTui,
     ~exitAfterFirstEventBlock,

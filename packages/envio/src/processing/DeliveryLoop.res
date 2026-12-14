@@ -63,12 +63,14 @@ let removeRow = (state: HostState.t, row: row) => {
   }
 }
 
-let outcomeOf = ({row, error}: Delivery.outcome): StorageClient.deliveryOutcome => {
+let outcomeOf = (
+  {row, firstAttemptedAt, error}: Delivery.outcome,
+): StorageClient.deliveryOutcome => {
   chainId: row.lane.chainId,
   checkpointId: row.checkpointId,
   index: row.index,
   attemptCount: row.attemptCount,
-  firstAttemptedAt: ?row.firstAttemptedAt,
+  firstAttemptedAt,
   ?error,
 }
 
@@ -113,6 +115,29 @@ let retryWarning = (~effectName, ~isRollbackBoundary) =>
       : ""}`
 
 let givenUpTail = `It is not sent again. Its input and last error stay in the table "envio_deliveries" with status "given_up".`
+
+let giveUpSqlOf = (state: HostState.t, ~effectName) =>
+  state.pendingDeliveriesAtStart
+  ->Array.find(pending => pending.effectName === effectName)
+  ->Option.map(pending => pending.giveUpSql)
+
+let fail = (state: HostState.t, message) =>
+  state->HostState.errorExit(
+    Utils.Error.make(message)->ErrorHandling.make(~logger=state->HostState.logger, ~msg=message),
+  )
+
+// Only a row saved by an earlier run can fail: this run saves what its own
+// schema serialized.
+let failOnInputMismatch = (state: HostState.t, ~effect: Internal.effect, error: S.error) => {
+  let fix = switch state->giveUpSqlOf(~effectName=effect.name) {
+  | Some(sql) =>
+    `Change "input" back to the schema it was saved with, or give up the effect's pending deliveries with this SQL, then start the indexer again: ${sql}`
+  | None => `Change "input" back to the schema it was saved with, then start the indexer again.`
+  }
+  state->fail(
+    `A saved delivery of the effect "${effect.name}" no longer matches its "input" schema, so it can't be sent: ${error->S.Error.message}. ${fix}`,
+  )
+}
 
 let rowLogger = (state: HostState.t, row: row) =>
   (state->HostState.getChain(~chainId=row.lane.chainId)).logger->Logger.withFields({
@@ -222,57 +247,47 @@ and attempt = async (
       JsError.throwWithMessage(`Internal error: effect "${effect.name}" is not a delivery.`)
     }
     let logger = state->rowLogger(row)
-    let outcome = switch row.input->S.parseJsonStringOrThrow(effect.input) {
-    | exception exn => Error(#badInput(exn))
-    | input =>
-      row.attemptCount = row.attemptCount + 1
-      if row.firstAttemptedAt->Option.isNone {
-        row.firstAttemptedAt = Some(clock.wallTime())
-      }
-      let run: RunScope.deliveryRun = {
-        effectName: effect.name,
-        chainLogger: (state->HostState.getChain(~chainId)).logger,
-      }
-      switch await LoadLayer.runWithTimeout(
-        ~effect,
-        ~timeoutMs=Some(timeoutMs),
-        ~stats=inMemTable.stats,
-        ~clock,
-        () =>
-          RunScope.enterDelivery(run, () =>
-            effect.handler({
-              input,
-              context: contextOf(logger, ~chainId),
-            })
-          ),
-      ) {
-      | Ok(_) => Ok()
-      | Error(exn) => Error(#failed(exn))
-      }
+    row.attemptCount = row.attemptCount + 1
+    let firstAttemptedAt = switch row.firstAttemptedAt {
+    | Some(at) => at
+    | None =>
+      let at = clock.wallTime()
+      row.firstAttemptedAt = Some(at)
+      at
     }
+    let run: RunScope.deliveryRun = {
+      effectName: effect.name,
+      chainLogger: (state->HostState.getChain(~chainId)).logger,
+    }
+    let outcome = await LoadLayer.runWithTimeout(
+      ~effect,
+      ~timeoutMs=Some(timeoutMs),
+      ~stats=inMemTable.stats,
+      ~clock,
+      () =>
+        RunScope.enterDelivery(run, () =>
+          effect.handler({
+            input: row.input,
+            context: contextOf(logger, ~chainId),
+          })
+        ),
+    )
     row.isAttempting = false
     switch outcome {
-    | Ok() =>
+    | Ok(_) =>
       state->removeRow(row)
-      loop.outcomes.succeeded->Array.push({row, error: None})->ignore
-    | Error(#badInput(exn)) =>
-      state->removeRow(row)
-      loop.outcomes.givenUp->Array.push({row, error: Some(exn->errorText)})->ignore
-      logger->Logger.warn(
-        `Effect "${effect.name}" gave up on a delivery: its saved input no longer matches the effect's "input" schema. ${givenUpTail}`,
-        ~params={"err": exn->Utils.prettifyExn},
-      )
-    | Error(#failed(exn)) =>
+      loop.outcomes.succeeded->Array.push({row, firstAttemptedAt, error: None})->ignore
+    | Error(exn) =>
       let error = exn->errorText
-      let failingForMs = clock.wallTime() -. row.firstAttemptedAt->Option.getOr(clock.wallTime())
+      let failingForMs = clock.wallTime() -. firstAttemptedAt
       if row.isCancelled {
         state->removeRow(row)
-        loop.outcomes.failed->Array.push({row, error: Some(error)})->ignore
+        loop.outcomes.failed->Array.push({row, firstAttemptedAt, error: Some(error)})->ignore
       } else {
         switch giveUpAfterMs {
         | Some(giveUpAfterMs) if failingForMs >= giveUpAfterMs =>
           state->removeRow(row)
-          loop.outcomes.givenUp->Array.push({row, error: Some(error)})->ignore
+          loop.outcomes.givenUp->Array.push({row, firstAttemptedAt, error: Some(error)})->ignore
           logger->Logger.warn(
             `Effect "${effect.name}" gave up on a delivery: "retry.giveUpAfter" of ${EffectOptions.formatDuration(
                 giveUpAfterMs,
@@ -280,7 +295,7 @@ and attempt = async (
             ~params={"err": exn},
           )
         | _ =>
-          loop.outcomes.failed->Array.push({row, error: Some(error)})->ignore
+          loop.outcomes.failed->Array.push({row, firstAttemptedAt, error: Some(error)})->ignore
           let waitMs = backoff->LoadLayer.backoffMs(~failures=row.attemptCount)
           row.isBackingOff = true
           switch inMemTable.stats->EffectState.recordRetriedFailure {
@@ -288,7 +303,7 @@ and attempt = async (
             logger->Logger.warn(
               retryWarning(~effectName=effect.name, ~isRollbackBoundary=row.isRollbackBoundary),
               ~params={
-                "input": row.input->LoadLayer.cutText(~limit=1000),
+                "input": row.inputJson->LoadLayer.cutText(~limit=1000),
                 "err": exn,
                 "attempt": row.attemptCount,
                 "failingForSeconds": (failingForMs /. 1000.)->Math.floor,
@@ -348,25 +363,37 @@ and read = async (state: HostState.t, lane: lane) => {
   switch read {
   | Some(_) if lane.rollbacks !== rollbacks => lane.hasMore = true
   | Some(stored) =>
-    stored->Array.forEach(stored => lane.rows->Set.add(lane->rowOf(stored)))
-    switch stored->Array.at(-1) {
-    | Some(last) => lane.cursor = Some((last.checkpointId, last.index))
-    | None => ()
-    }
-    if stored->Array.length >= limit {
-      lane.hasMore = true
+    switch lane->rowsOf(stored) {
+    | Error(error) => state->failOnInputMismatch(~effect=lane.effect, error)
+    | Ok(rows) =>
+      rows->Array.forEach(row => lane.rows->Set.add(row))
+      switch stored->Array.at(-1) {
+      | Some(last) => lane.cursor = Some((last.checkpointId, last.index))
+      | None => ()
+      }
+      if stored->Array.length >= limit {
+        lane.hasMore = true
+      }
     }
   | None => lane.hasMore = true
   }
   state->pump
 }
 
+// Fails on the first input the effect's schema no longer parses.
+and rowsOf = (lane: lane, stored: array<StorageClient.storedDelivery>) =>
+  switch stored->Array.map(stored => lane->rowOf(stored)) {
+  | exception S.Raised(error) => Error(error)
+  | rows => Ok(rows)
+  }
+
 and rowOf = (lane: lane, stored: StorageClient.storedDelivery): row => {
   lane,
   checkpointId: stored.checkpointId,
   index: stored.index,
   isRollbackBoundary: stored.isRollbackBoundary,
-  input: stored.input,
+  input: stored.input->S.parseJsonStringOrThrow(lane.effect.input),
+  inputJson: stored.input,
   attemptCount: stored.attemptCount,
   firstAttemptedAt: stored.firstAttemptedAt->Nullable.toOption,
   isBackingOff: false,
@@ -395,79 +422,94 @@ let laneFor = (state: HostState.t, ~effect: Internal.effect, ~effectId, ~chainId
   }
 }
 
+// Saved deliveries the code no longer creates an effect for can't be sent,
+// so the start stops rather than leave them behind unnoticed.
+let removedEffectsError = (state: HostState.t) => {
+  let created = state->deliveryEffects->Array.map(effect => effect.name)
+  switch state.pendingDeliveriesAtStart->Array.filter(({effectName}) =>
+    !(created->Array.includes(effectName))
+  ) {
+  | [] => None
+  | removed =>
+    removed
+    ->Array.map(({effectName, count, giveUpSql}) => {
+      let (deliveries, they, them) =
+        count === 1
+          ? ("1 saved delivery belongs", "it", "it")
+          : (`${count->Int.toString} saved deliveries belong`, "they", "them")
+      `${deliveries} to "${effectName}", an effect this code no longer creates with mode "${EffectOptions.deliveryMode}", so ${they} can't be sent. Create the effect "${effectName}" with that mode again to send ${them}, or give ${them} up with this SQL, then start the indexer again: ${giveUpSql}`
+    })
+    ->Array.joinUnsafe(" ")
+    ->Some
+  }
+}
+
 // Registers the effects and reads what the chains still have to send. The
 // first write that saves a delivery waits for it: a delivery is saved under its
-// effect's id. Code that creates no delivery skips it, so the deliveries of an
-// effect removed with the last one are left pending without a warning.
+// effect's id.
 let start = (state: HostState.t) => {
   let loop = state->HostState.deliveries
-  if state.runsDeliveries && loop.state === Idle && state->deliveryEffects->Utils.Array.notEmpty {
-    let run = async () => {
-      let storage = state->HostState.storage
-      let effects = state->HostState.effects
-      let resumed = await state->ConnectionRetry.retryUntilReachable(
-        ~operation="effects registration",
-        () =>
-          storage.resumeEffects(
-            ~effects=effects->Array.map((effect): StorageClient.effectRegistration => {
-              name: effect.name,
-              mode: effect.mode->Envio.modeName,
-            }),
-            ~chainIds=state->chainIds,
-          ),
-      )
-      switch resumed {
-      | None => ()
-      | Some({effects: stored, pending, rollbackBoundaries}) =>
-        stored->Array.forEach(stored => loop.effectIds->Map.set(stored.name, stored.id))
-        let deliveryEffectById = Map.make()
-        state
-        ->deliveryEffects
-        ->Array.forEach(effect =>
-          switch loop.effectIds->Map.get(effect.name) {
-          | Some(effectId) => deliveryEffectById->Map.set(effectId, effect)
-          | None => ()
-          }
+  switch state->removedEffectsError {
+  | Some(message) => state->fail(message)
+  | None
+    if state.runsDeliveries &&
+    loop.state === Idle &&
+    state->deliveryEffects->Utils.Array.notEmpty => {
+      let run = async () => {
+        let storage = state->HostState.storage
+        let effects = state->HostState.effects
+        let resumed = await state->ConnectionRetry.retryUntilReachable(
+          ~operation="effects registration",
+          () =>
+            storage.resumeEffects(
+              ~effects=effects->Array.map((effect): StorageClient.effectRegistration => {
+                name: effect.name,
+                mode: effect.mode->Envio.modeName,
+              }),
+              ~chainIds=state->chainIds,
+            ),
         )
-        let removedCounts = Map.make()
-        pending->Array.forEach(({effectId, chainId, count}) =>
-          switch deliveryEffectById->Map.get(effectId) {
-          | Some(effect) => (state->laneFor(~effect, ~effectId, ~chainId)).hasMore = true
-          | None =>
-            removedCounts->Map.set(
-              effectId,
-              removedCounts->Map.get(effectId)->Option.getOr(0) + count,
-            )
-          }
-        )
-        stored->Array.forEach(stored =>
-          switch removedCounts->Map.get(stored.id) {
-          | Some(count) =>
-            state
-            ->HostState.logger
-            ->Logger.warn(
-              count === 1
-                ? `1 saved delivery belongs to "${stored.name}", an effect this code no longer creates with mode "${EffectOptions.deliveryMode}". It stays pending in the table "envio_deliveries" and is not sent. Restore the effect under that name to send it.`
-                : `${count->Int.toString} saved deliveries belong to "${stored.name}", an effect this code no longer creates with mode "${EffectOptions.deliveryMode}". They stay pending in the table "envio_deliveries" and are not sent. Restore the effect under that name to send them.`,
-            )
-          | None => ()
-          }
-        )
-        rollbackBoundaries->Array.forEach(stored =>
-          switch deliveryEffectById->Map.get(stored.effectId) {
-          | Some(effect) =>
-            let lane = state->laneFor(~effect, ~effectId=stored.effectId, ~chainId=stored.chainId)
-            let rows = loop.boundaries->Map.get(stored.chainId)->Option.getOr([])
-            rows->Array.push(lane->rowOf(stored))->ignore
-            loop.boundaries->Map.set(stored.chainId, rows)
-          | None => ()
-          }
-        )
-        loop.state = Running
-        state->pump
+        switch resumed {
+        | None => ()
+        | Some({effects: stored, pending, rollbackBoundaries}) =>
+          stored->Array.forEach(stored => loop.effectIds->Map.set(stored.name, stored.id))
+          let deliveryEffectById = Map.make()
+          state
+          ->deliveryEffects
+          ->Array.forEach(effect =>
+            switch loop.effectIds->Map.get(effect.name) {
+            | Some(effectId) => deliveryEffectById->Map.set(effectId, effect)
+            | None => ()
+            }
+          )
+          // The start refused any pending row of an effect the code doesn't
+          // create, so every one has its effect here.
+          pending->Array.forEach(({effectId, chainId}) =>
+            switch deliveryEffectById->Map.get(effectId) {
+            | Some(effect) => (state->laneFor(~effect, ~effectId, ~chainId)).hasMore = true
+            | None => ()
+            }
+          )
+          rollbackBoundaries->Array.forEach(stored =>
+            switch deliveryEffectById->Map.get(stored.effectId) {
+            | Some(effect) =>
+              let lane = state->laneFor(~effect, ~effectId=stored.effectId, ~chainId=stored.chainId)
+              switch lane->rowsOf([stored]) {
+              | Ok(rows) =>
+                let chainRows = loop.boundaries->Map.get(stored.chainId)->Option.getOr([])
+                loop.boundaries->Map.set(stored.chainId, chainRows->Array.concat(rows))
+              | Error(error) => state->failOnInputMismatch(~effect, error)
+              }
+            | None => ()
+            }
+          )
+          loop.state = Running
+          state->pump
+        }
       }
+      loop.state = Starting(run())
     }
-    loop.state = Starting(run())
+  | None => ()
   }
 }
 
@@ -486,7 +528,7 @@ let toSave = (state: HostState.t, taken: array<(Delivery.queued, Internal.checkp
       )
     },
     isRollbackBoundary: queued.isRollbackBoundary,
-    input: queued.input,
+    input: queued.inputJson,
     requestedAt: queued.requestedAt,
   })
 }
@@ -539,7 +581,8 @@ let onWriteCommitted = (
         checkpointId: saved.checkpointId,
         index: saved.index,
         isRollbackBoundary: saved.isRollbackBoundary,
-        input: saved.input,
+        input: queued.input,
+        inputJson: saved.input,
         attemptCount: 0,
         firstAttemptedAt: None,
         isBackingOff: false,
@@ -581,18 +624,14 @@ let whenDrained = async (state: HostState.t) => {
   }
 }
 
-// How many deliveries of this code's effects storage still holds pending.
+// How many deliveries storage still holds pending on the run's chains. The
+// start refused any of an effect the code doesn't create.
 let pendingCount = async (state: HostState.t) => {
-  let loop = state->HostState.deliveries
   let storage = state->HostState.storage
-  let ids = state->deliveryEffects->Array.filterMap(effect => loop.effectIds->Map.get(effect.name))
   switch await state->ConnectionRetry.retryUntilReachable(~operation="pending deliveries", () =>
     storage.resumeEffects(~effects=[], ~chainIds=state->chainIds)
   ) {
-  | Some({pending}) =>
-    pending->Array.reduce(0, (total, {effectId, count}) =>
-      ids->Array.includes(effectId) ? total + count : total
-    )
+  | Some({pending}) => pending->Array.reduce(0, (total, {count}) => total + count)
   | None => 0
   }
 }

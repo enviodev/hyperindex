@@ -40,9 +40,10 @@ use crate::storage::schema::{
 };
 use crate::storage::types::{
     Addresses, Bounds, ChainConfig, ChainMeta, Checkpoints, DeliveryOutcome, DeliveryOutcomes,
-    Frontier, PendingDeliveries, Progress, ProgressDiff, ReorgCheckpoint, ResumedChain,
-    ResumedEffects, Sequence, StoredConfig, StoredDelivery, StoredEffect, CHAINS_TABLE,
-    CHANGE_COLUMN, CHECKPOINT_ID_COLUMN, DELETE, DELIVERY_ERROR_CHARS, SET,
+    Frontier, PendingDeliveries, PendingDeliveriesOfEffect, Progress, ProgressDiff,
+    ReorgCheckpoint, ResumedChain, ResumedEffects, Sequence, StoredConfig, StoredDelivery,
+    StoredEffect, CHAINS_TABLE, CHANGE_COLUMN, CHECKPOINT_ID_COLUMN, DELETE, DELIVERY_ERROR_CHARS,
+    SET,
 };
 use crate::storage::{
     AddChain, Batch, Failure, Handoff, Initialize, Resumed, RollbackWrite, WriteError,
@@ -753,18 +754,21 @@ impl Storage {
     /// tens of millions of addresses costs every process that reads it whole.
     pub(crate) async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed> {
         let schema = self.schema();
-        let (read_addresses, read_checkpoints) = (
+        let (read_addresses, read_checkpoints, read_pending_deliveries) = (
             internal::read_addresses_of_chains(schema),
             internal::read_reorg_checkpoints(schema),
+            internal::pending_deliveries_by_effect_name(schema),
         );
         let params = [chain_ids_param(chain_ids)];
-        let (chains, (address_rows, _), (checkpoints, _), caches, ()) = futures_util::try_join!(
-            self.read_chain_progress(chain_ids),
-            self.client.query(&read_addresses, &params),
-            self.client.query(&read_checkpoints, &params),
-            self.effect_caches(|cache| cache.serves(chain_ids)),
-            self.indexes.reload(),
-        )?;
+        let (chains, (address_rows, _), (checkpoints, _), (pending_delivery_rows, _), caches, ()) =
+            futures_util::try_join!(
+                self.read_chain_progress(chain_ids),
+                self.client.query(&read_addresses, &params),
+                self.client.query(&read_checkpoints, &params),
+                self.client.query(&read_pending_deliveries, &params),
+                self.effect_caches(|cache| cache.serves(chain_ids)),
+                self.indexes.reload(),
+            )?;
         let mut addresses = Addresses::default();
         for row in &address_rows {
             addresses.chain_ids.push(cell(row, 0)?);
@@ -789,6 +793,17 @@ impl Storage {
                 })
                 .collect::<Result<_>>()?,
             caches,
+            pending_deliveries: pending_delivery_rows
+                .iter()
+                .map(|row| {
+                    let effect_name: String = cell(row, 0)?;
+                    Ok(PendingDeliveriesOfEffect {
+                        give_up_sql: internal::give_up_pending_deliveries(schema, &effect_name),
+                        effect_name,
+                        count: cell(row, 1)?,
+                    })
+                })
+                .collect::<Result<_>>()?,
         })
     }
 
@@ -1688,7 +1703,7 @@ fn outcome_params(outcomes: &[DeliveryOutcome], with_error: bool) -> Vec<Param> 
         array_literal(
             outcomes
                 .iter()
-                .map(|o| o.first_attempted_at.map(|at| at.to_string())),
+                .map(|o| Some(o.first_attempted_at.to_string())),
         ),
     ];
     if with_error {

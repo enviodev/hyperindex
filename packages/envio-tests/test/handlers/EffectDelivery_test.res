@@ -519,9 +519,13 @@ describe("A delivery", () => {
     },
   )
 
+  // Sending it is what the run owes, so a start that can't is refused rather
+  // than left to look done.
+  let removedEffectErrors = []
   scenario->Scenario.it(
-    "saved by an effect the code no longer creates stays pending, with a warning at start",
+    "saved by an effect the code no longer creates stops the indexer at start",
     ~sources=[{chain: 1}],
+    ~onError=error => removedEffectErrors->Array.push(error.msg)->ignore,
     async (~t, ~indexer, ~source) => {
       start(~failures=[("notifySwap:p5", always)])
       await deliver(source(1), ~blocks=[5])
@@ -530,35 +534,39 @@ describe("A delivery", () => {
       await indexer.stop()
       // As an earlier version of the code, which named the effect differently,
       // would have left it.
-      await indexer.usePostgresSql(
-        async sql => {
-          let _: array<unknown> = await sql->Sql.queryForTests(
-            `UPDATE "${indexer.pgSchema}"."envio_effects" SET "effect_name" = 'oldNotifySwap' WHERE "effect_name" = 'notifySwap'`,
-          )
-        },
-      )
+      await indexer.usePostgresSql(async sql => {
+        let _: array<unknown> = await sql->Sql.queryForTests(
+          `UPDATE "${indexer.pgSchema}"."envio_effects" SET "effect_name" = 'oldNotifySwap' WHERE "effect_name" = 'notifySwap'`,
+        )
+      })
       start()
       let resumed = await indexer.restart()
-      await resumed.advanceTime(0)
+      await Scenario.waitUntil(
+        () => removedEffectErrors->Utils.Array.notEmpty,
+        ~message="the start to fail",
+      )
+      let schema = indexer.pgSchema
       t.expect((
         readState().attempts,
         (await resumed.queryDeliveries())->Array.map(row => (row.effect, row.status)),
-        resumed.infoAndAboveLogs()->Array.filterMap(
-          ({msg}) => msg->String.includes("saved delivery") ? Some(msg) : None,
-        ),
+        removedEffectErrors,
       )).toEqual((
         [],
         [("oldNotifySwap", "pending")],
         [
-          `1 saved delivery belongs to "oldNotifySwap", an effect this code no longer creates with mode "durableDeliveryAfterCommit". It stays pending in the table "envio_deliveries" and is not sent. Restore the effect under that name to send it.`,
+          Some(
+            `1 saved delivery belongs to "oldNotifySwap", an effect this code no longer creates with mode "durableDeliveryAfterCommit", so it can't be sent. Create the effect "oldNotifySwap" with that mode again to send it, or give it up with this SQL, then start the indexer again: UPDATE "${schema}"."envio_deliveries" SET "status" = 'given_up' WHERE "status" = 'pending' AND "effect_id" = (SELECT "effect_id" FROM "${schema}"."envio_effects" WHERE "effect_name" = 'oldNotifySwap');`,
+          ),
         ],
       ))
     },
   )
 
+  let badInputErrors = []
   scenario->Scenario.it(
-    "whose saved input no longer matches the effect's input schema is given up",
+    "whose saved input no longer matches the effect's input schema stops the indexer",
     ~sources=[{chain: 1}],
+    ~onError=error => badInputErrors->Array.push(error.msg)->ignore,
     async (~t, ~indexer, ~source) => {
       // Its one attempt never ends, so storage holds no attempt of it.
       start(~hangs=["notifySwap:p5"])
@@ -568,29 +576,33 @@ describe("A delivery", () => {
       await indexer.stop()
       // As an earlier version of the code, with another input schema, would
       // have saved it.
-      await indexer.usePostgresSql(
-        async sql => {
-          let _: array<unknown> = await sql->Sql.queryForTests(
-            `UPDATE "${indexer.pgSchema}"."envio_deliveries" SET "input" = '{"pool":"p5"}'`,
-          )
-        },
-      )
+      await indexer.usePostgresSql(async sql => {
+        let _: array<unknown> = await sql->Sql.queryForTests(
+          `UPDATE "${indexer.pgSchema}"."envio_deliveries" SET "input" = '{"pool":"p5"}'`,
+        )
+      })
       start()
       let resumed = await indexer.restart()
-      await resumed.advanceTime(0)
+      await Scenario.waitUntil(
+        () => badInputErrors->Utils.Array.notEmpty,
+        ~message="the run to fail",
+      )
+      let schema = indexer.pgSchema
       t.expect((
         readState().attempts,
-        (await resumed.queryDeliveries())->Array.map(
-          row => (row.status, row.attemptCount, row.firstAttemptedAt),
-        ),
-        resumed
-        ->warnings
-        ->Array.filterMap(((_, msg, _)) => msg->String.includes("gave up") ? Some(msg) : None),
+        (await resumed.queryDeliveries())->Array.map(row => (
+          row.status,
+          row.attemptCount,
+          row.firstAttemptedAt,
+        )),
+        badInputErrors,
       )).toEqual((
         [],
-        [("given_up", 0, None)],
+        [("pending", 0, None)],
         [
-          `Effect "notifySwap" gave up on a delivery: its saved input no longer matches the effect's "input" schema. It is not sent again. Its input and last error stay in the table "envio_deliveries" with status "given_up".`,
+          Some(
+            `A saved delivery of the effect "notifySwap" no longer matches its "input" schema, so it can't be sent: Failed parsing at ["amount"]. Reason: Expected BigInt, received undefined. Change "input" back to the schema it was saved with, or give up the effect's pending deliveries with this SQL, then start the indexer again: UPDATE "${schema}"."envio_deliveries" SET "status" = 'given_up' WHERE "status" = 'pending' AND "effect_id" = (SELECT "effect_id" FROM "${schema}"."envio_effects" WHERE "effect_name" = 'notifySwap');`,
+          ),
         ],
       ))
     },

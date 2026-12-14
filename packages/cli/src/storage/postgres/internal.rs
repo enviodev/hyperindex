@@ -207,6 +207,28 @@ pub(crate) fn read_effects(pg_schema: &str) -> String {
     )
 }
 
+/// How many deliveries wait to be sent on the chains of `$1`, per effect name:
+/// a start checks each name against the effects its code creates.
+pub(crate) fn pending_deliveries_by_effect_name(pg_schema: &str) -> String {
+    format!(
+        "SELECT e.\"effect_name\", COUNT(*)::int8 FROM \"{pg_schema}\".\"{DELIVERIES}\" d\nJOIN \
+         \"{pg_schema}\".\"{EFFECTS}\" e ON e.\"effect_id\" = d.\"effect_id\"\nWHERE d.\"status\" = \
+         'pending' AND d.\"chain_id\" = ANY($1::int8[])\nGROUP BY e.\"effect_name\"\nORDER BY \
+         e.\"effect_name\";"
+    )
+}
+
+/// What a user runs to give up an effect's pending deliveries rather than
+/// send them, shown in the error that stops a start that can't send them.
+pub(crate) fn give_up_pending_deliveries(pg_schema: &str, effect_name: &str) -> String {
+    let effect_name = super::schema_indexes::text_literal(effect_name);
+    format!(
+        "UPDATE \"{pg_schema}\".\"{DELIVERIES}\" SET \"status\" = 'given_up' WHERE \"status\" = \
+         'pending' AND \"effect_id\" = (SELECT \"effect_id\" FROM \"{pg_schema}\".\"{EFFECTS}\" WHERE \
+         \"effect_name\" = {effect_name});"
+    )
+}
+
 /// How many deliveries wait to be sent, per effect and chain of `$1`.
 pub(crate) fn pending_delivery_counts(pg_schema: &str) -> String {
     format!(
@@ -819,6 +841,14 @@ mod tests {
     }
 
     #[test]
+    fn a_user_gives_up_an_effects_pending_deliveries_by_its_name() {
+        assert_eq!(
+            give_up_pending_deliveries("s", "it's"),
+            "UPDATE \"s\".\"envio_deliveries\" SET \"status\" = 'given_up' WHERE \"status\" = 'pending' AND \"effect_id\" = (SELECT \"effect_id\" FROM \"s\".\"envio_effects\" WHERE \"effect_name\" = 'it''s');"
+        );
+    }
+
+    #[test]
     fn a_lane_reads_its_pending_deliveries_in_key_order() {
         assert_eq!(
             (
@@ -826,8 +856,9 @@ mod tests {
                 read_pending_deliveries("s"),
                 pending_rollback_boundaries("s"),
                 pending_delivery_counts("s"),
+                pending_deliveries_by_effect_name("s"),
             ),
-            ("INSERT INTO \"s\".\"envio_effects\" (\"effect_name\", \"mode\")\nSELECT * FROM unnest($1::TEXT[], $2::TEXT[]::\"s\".envio_effect_mode[])\nON CONFLICT(\"effect_name\") DO UPDATE SET \"mode\" = EXCLUDED.\"mode\";".to_string(), "SELECT \"chain_id\"::int8, \"checkpoint_id\"::int8, \"delivery_index_in_checkpoint\", \"effect_id\", \"is_rollback_boundary\", \"input\", \"attempt_count\", (extract(epoch FROM \"first_attempted_at\") * 1000)::float8\nFROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND NOT \"is_rollback_boundary\" AND \"effect_id\" = $1::int4 AND \"chain_id\" = $2::int8\n  AND (\"checkpoint_id\", \"delivery_index_in_checkpoint\") > ($3::int8, $4::int4)\nORDER BY \"chain_id\", \"effect_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\"\nLIMIT $5::int8;".to_string(), "SELECT \"chain_id\"::int8, \"checkpoint_id\"::int8, \"delivery_index_in_checkpoint\", \"effect_id\", \"is_rollback_boundary\", \"input\", \"attempt_count\", (extract(epoch FROM \"first_attempted_at\") * 1000)::float8\nFROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND \"is_rollback_boundary\" AND \"chain_id\" = ANY($1::int8[])\nORDER BY \"chain_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\";".to_string(), "SELECT \"effect_id\", \"chain_id\"::int8, COUNT(*)::int8 FROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND \"chain_id\" = ANY($1::int8[])\nGROUP BY \"effect_id\", \"chain_id\"\nORDER BY \"effect_id\", \"chain_id\";".to_string())
+            ("INSERT INTO \"s\".\"envio_effects\" (\"effect_name\", \"mode\")\nSELECT * FROM unnest($1::TEXT[], $2::TEXT[]::\"s\".envio_effect_mode[])\nON CONFLICT(\"effect_name\") DO UPDATE SET \"mode\" = EXCLUDED.\"mode\";".to_string(), "SELECT \"chain_id\"::int8, \"checkpoint_id\"::int8, \"delivery_index_in_checkpoint\", \"effect_id\", \"is_rollback_boundary\", \"input\", \"attempt_count\", (extract(epoch FROM \"first_attempted_at\") * 1000)::float8\nFROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND NOT \"is_rollback_boundary\" AND \"effect_id\" = $1::int4 AND \"chain_id\" = $2::int8\n  AND (\"checkpoint_id\", \"delivery_index_in_checkpoint\") > ($3::int8, $4::int4)\nORDER BY \"chain_id\", \"effect_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\"\nLIMIT $5::int8;".to_string(), "SELECT \"chain_id\"::int8, \"checkpoint_id\"::int8, \"delivery_index_in_checkpoint\", \"effect_id\", \"is_rollback_boundary\", \"input\", \"attempt_count\", (extract(epoch FROM \"first_attempted_at\") * 1000)::float8\nFROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND \"is_rollback_boundary\" AND \"chain_id\" = ANY($1::int8[])\nORDER BY \"chain_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\";".to_string(), "SELECT \"effect_id\", \"chain_id\"::int8, COUNT(*)::int8 FROM \"s\".\"envio_deliveries\"\nWHERE \"status\" = 'pending' AND \"chain_id\" = ANY($1::int8[])\nGROUP BY \"effect_id\", \"chain_id\"\nORDER BY \"effect_id\", \"chain_id\";".to_string(), "SELECT e.\"effect_name\", COUNT(*)::int8 FROM \"s\".\"envio_deliveries\" d\nJOIN \"s\".\"envio_effects\" e ON e.\"effect_id\" = d.\"effect_id\"\nWHERE d.\"status\" = 'pending' AND d.\"chain_id\" = ANY($1::int8[])\nGROUP BY e.\"effect_name\"\nORDER BY e.\"effect_name\";".to_string())
         );
     }
 }

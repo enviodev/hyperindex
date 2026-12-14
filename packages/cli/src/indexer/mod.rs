@@ -37,7 +37,8 @@ use resume_plan::{Stored, StoredChain};
 use runtime::ChainProgress;
 use startup::{Options, Purpose, Started, StartupError, StartupStorage};
 use storage::{
-    stored_effect_cache, AddressesInput, StorageHandle, StorageOptions, StoredEffectCache,
+    stored_effect_cache, AddressesInput, PendingDeliveriesOfEffectOutput, StorageHandle,
+    StorageOptions, StoredEffectCache,
 };
 
 #[napi(object)]
@@ -84,6 +85,7 @@ struct ConfigChains {
 struct IndexingChains {
     chains: ConfigChains,
     effect_caches: Vec<StoredEffectCache>,
+    pending_deliveries: Vec<PendingDeliveriesOfEffectOutput>,
     /// Emptied by the start once every chain is built.
     starting_rows: Mutex<StartingRows>,
     running: OnceLock<Arc<Running>>,
@@ -282,6 +284,7 @@ impl Indexer {
                     progress: chains,
                 },
                 vec![],
+                vec![],
                 StartingRows::new(storage::addresses(addresses)?, vec![])?,
             ),
         })
@@ -300,6 +303,16 @@ impl Indexer {
     pub fn stored_effect_caches(&self) -> Vec<StoredEffectCache> {
         match &self.chains {
             IndexerChains::Indexing(indexing) => indexing.effect_caches.clone(),
+            IndexerChains::None | IndexerChains::Supervising(_) => vec![],
+        }
+    }
+
+    /// The deliveries the chains still have to send, per effect name, as the
+    /// indexer resumed them.
+    #[napi]
+    pub fn pending_deliveries(&self) -> Vec<PendingDeliveriesOfEffectOutput> {
+        match &self.chains {
+            IndexerChains::Indexing(indexing) => indexing.pending_deliveries.clone(),
             IndexerChains::None | IndexerChains::Supervising(_) => vec![],
         }
     }
@@ -345,11 +358,13 @@ impl IndexerChains {
     fn indexing(
         chains: ConfigChains,
         effect_caches: Vec<StoredEffectCache>,
+        pending_deliveries: Vec<PendingDeliveriesOfEffectOutput>,
         starting_rows: StartingRows,
     ) -> IndexerChains {
         IndexerChains::Indexing(Box::new(IndexingChains {
             chains,
             effect_caches,
+            pending_deliveries,
             starting_rows: Mutex::new(starting_rows),
             running: OnceLock::new(),
         }))
@@ -383,9 +398,14 @@ impl Indexer {
                 addresses,
                 reorg_checkpoints,
                 caches,
+                pending_deliveries,
             }) => IndexerChains::indexing(
                 config_chains(chains),
                 caches.into_iter().map(stored_effect_cache).collect(),
+                pending_deliveries
+                    .into_iter()
+                    .map(PendingDeliveriesOfEffectOutput::from)
+                    .collect(),
                 StartingRows::new(addresses, reorg_checkpoints)?,
             ),
         };
@@ -522,6 +542,7 @@ mod tests {
                     config,
                     progress: vec![],
                 },
+                vec![],
                 vec![],
                 StartingRows::new(
                     Addresses {

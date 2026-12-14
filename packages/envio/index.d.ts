@@ -332,6 +332,9 @@ export type ReadWithSpeculativeInputOptions<Input, Output> = EffectOptionsBase<I
  *   up.
  * - Each call is a row in the table `envio_deliveries`, with its status:
  *   `pending`, `succeeded`, `given_up` or `rolled_back`.
+ * - Keep `name` and `input` while deliveries are pending: a start finding
+ *   pending rows of a name the code doesn't create, or a saved input `input`
+ *   no longer parses, stops with an error naming the fix.
  */
 export type DurableDeliveryAfterCommitOptions<Input> = EffectOptionsBase<Input> & {
   readonly mode: "durableDeliveryAfterCommit";

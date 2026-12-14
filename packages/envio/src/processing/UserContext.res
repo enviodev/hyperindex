@@ -82,7 +82,7 @@ let callDelivery = (
   | None => ()
   }
   if !run.isPreload {
-    let input = input->S.reverseConvertToJsonStringOrThrow(effect.input)
+    let inputJson = input->S.reverseConvertToJsonStringOrThrow(effect.input)
     params.hostState->HostState.queueDelivery({
       effect,
       chainId: run->RunScope.handlerChainId,
@@ -92,6 +92,7 @@ let callDelivery = (
       | Item(_) => false
       },
       input,
+      inputJson,
       requestedAt: (params.hostState->HostState.clock).wallTime(),
     })
   }
