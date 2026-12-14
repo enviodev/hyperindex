@@ -147,8 +147,6 @@ pub struct PendingDeliveriesOutput {
 pub struct PendingDeliveriesOfEffectOutput {
     pub effect_name: String,
     pub count: u32,
-    /// The SQL that gives them up instead.
-    pub give_up_sql: String,
 }
 
 impl From<PendingDeliveriesOfEffect> for PendingDeliveriesOfEffectOutput {
@@ -156,7 +154,6 @@ impl From<PendingDeliveriesOfEffect> for PendingDeliveriesOfEffectOutput {
         PendingDeliveriesOfEffectOutput {
             effect_name: pending.effect_name,
             count: count_to_js(pending.count),
-            give_up_sql: pending.give_up_sql,
         }
     }
 }

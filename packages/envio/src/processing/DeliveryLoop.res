@@ -116,28 +116,18 @@ let retryWarning = (~effectName, ~isRollbackBoundary) =>
 
 let givenUpTail = `It is not sent again. Its input and last error stay in the table "envio_deliveries" with status "given_up".`
 
-let giveUpSqlOf = (state: HostState.t, ~effectName) =>
-  state.pendingDeliveriesAtStart
-  ->Array.find(pending => pending.effectName === effectName)
-  ->Option.map(pending => pending.giveUpSql)
-
 let fail = (state: HostState.t, message) =>
   state->HostState.errorExit(
     Utils.Error.make(message)->ErrorHandling.make(~logger=state->HostState.logger, ~msg=message),
   )
 
-// Only a row saved by an earlier run can fail: this run saves what its own
-// schema serialized.
-let failOnInputMismatch = (state: HostState.t, ~effect: Internal.effect, error: S.error) => {
-  let fix = switch state->giveUpSqlOf(~effectName=effect.name) {
-  | Some(sql) =>
-    `Change "input" back to the schema it was saved with, or give up the effect's pending deliveries with this SQL, then start the indexer again: ${sql}`
-  | None => `Change "input" back to the schema it was saved with, then start the indexer again.`
-  }
+// To use a new input, a new effect takes over: the saved deliveries can only
+// be read with the schema they were saved with. Only a row saved by an
+// earlier run can fail, this run saves what its own schema serialized.
+let failOnInputMismatch = (state: HostState.t, ~effect: Internal.effect, error: S.error) =>
   state->fail(
-    `A saved delivery of the effect "${effect.name}" no longer matches its "input" schema, so it can't be sent: ${error->S.Error.message}. ${fix}`,
+    `A saved delivery of the effect "${effect.name}" doesn't match its "input" schema, so it can't be sent: ${error->S.Error.message}. Change "input" back so "${effect.name}" sends what is saved. To use a new input, create a new effect under another name, and remove "${effect.name}" only once it has no saved deliveries left.`,
   )
-}
 
 let rowLogger = (state: HostState.t, row: row) =>
   (state->HostState.getChain(~chainId=row.lane.chainId)).logger->Logger.withFields({
@@ -432,12 +422,12 @@ let removedEffectsError = (state: HostState.t) => {
   | [] => None
   | removed =>
     removed
-    ->Array.map(({effectName, count, giveUpSql}) => {
+    ->Array.map(({effectName, count}) => {
       let (deliveries, they, them) =
         count === 1
           ? ("1 saved delivery belongs", "it", "it")
           : (`${count->Int.toString} saved deliveries belong`, "they", "them")
-      `${deliveries} to "${effectName}", an effect this code no longer creates with mode "${EffectOptions.deliveryMode}", so ${they} can't be sent. Create the effect "${effectName}" with that mode again to send ${them}, or give ${them} up with this SQL, then start the indexer again: ${giveUpSql}`
+      `${deliveries} to "${effectName}", an effect this code no longer creates with mode "${EffectOptions.deliveryMode}", so ${they} can't be sent. Create "${effectName}" again so it sends ${them}, and remove the effect only once it has no saved deliveries left. To drop ${them} instead, give "${effectName}" a function that does nothing.`
     })
     ->Array.joinUnsafe(" ")
     ->Some

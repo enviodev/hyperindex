@@ -545,7 +545,6 @@ describe("A delivery", () => {
         () => removedEffectErrors->Utils.Array.notEmpty,
         ~message="the start to fail",
       )
-      let schema = indexer.pgSchema
       t.expect((
         readState().attempts,
         (await resumed.queryDeliveries())->Array.map(row => (row.effect, row.status)),
@@ -554,9 +553,7 @@ describe("A delivery", () => {
         [],
         [("oldNotifySwap", "pending")],
         [
-          Some(
-            `1 saved delivery belongs to "oldNotifySwap", an effect this code no longer creates with mode "durableDeliveryAfterCommit", so it can't be sent. Create the effect "oldNotifySwap" with that mode again to send it, or give it up with this SQL, then start the indexer again: UPDATE "${schema}"."envio_deliveries" SET "status" = 'given_up' WHERE "status" = 'pending' AND "effect_id" = (SELECT "effect_id" FROM "${schema}"."envio_effects" WHERE "effect_name" = 'oldNotifySwap');`,
-          ),
+          Some(`1 saved delivery belongs to "oldNotifySwap", an effect this code no longer creates with mode "durableDeliveryAfterCommit", so it can't be sent. Create "oldNotifySwap" again so it sends it, and remove the effect only once it has no saved deliveries left. To drop it instead, give "oldNotifySwap" a function that does nothing.`),
         ],
       ))
     },
@@ -587,7 +584,6 @@ describe("A delivery", () => {
         () => badInputErrors->Utils.Array.notEmpty,
         ~message="the run to fail",
       )
-      let schema = indexer.pgSchema
       t.expect((
         readState().attempts,
         (await resumed.queryDeliveries())->Array.map(row => (
@@ -600,9 +596,7 @@ describe("A delivery", () => {
         [],
         [("pending", 0, None)],
         [
-          Some(
-            `A saved delivery of the effect "notifySwap" no longer matches its "input" schema, so it can't be sent: Failed parsing at ["amount"]. Reason: Expected BigInt, received undefined. Change "input" back to the schema it was saved with, or give up the effect's pending deliveries with this SQL, then start the indexer again: UPDATE "${schema}"."envio_deliveries" SET "status" = 'given_up' WHERE "status" = 'pending' AND "effect_id" = (SELECT "effect_id" FROM "${schema}"."envio_effects" WHERE "effect_name" = 'notifySwap');`,
-          ),
+          Some(`A saved delivery of the effect "notifySwap" doesn't match its "input" schema, so it can't be sent: Failed parsing at ["amount"]. Reason: Expected BigInt, received undefined. Change "input" back so "notifySwap" sends what is saved. To use a new input, create a new effect under another name, and remove "notifySwap" only once it has no saved deliveries left.`),
         ],
       ))
     },

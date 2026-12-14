@@ -796,10 +796,8 @@ impl Storage {
             pending_deliveries: pending_delivery_rows
                 .iter()
                 .map(|row| {
-                    let effect_name: String = cell(row, 0)?;
                     Ok(PendingDeliveriesOfEffect {
-                        give_up_sql: internal::give_up_pending_deliveries(schema, &effect_name),
-                        effect_name,
+                        effect_name: cell(row, 0)?,
                         count: cell(row, 1)?,
                     })
                 })

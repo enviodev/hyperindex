@@ -218,17 +218,6 @@ pub(crate) fn pending_deliveries_by_effect_name(pg_schema: &str) -> String {
     )
 }
 
-/// What a user runs to give up an effect's pending deliveries rather than
-/// send them, shown in the error that stops a start that can't send them.
-pub(crate) fn give_up_pending_deliveries(pg_schema: &str, effect_name: &str) -> String {
-    let effect_name = super::schema_indexes::text_literal(effect_name);
-    format!(
-        "UPDATE \"{pg_schema}\".\"{DELIVERIES}\" SET \"status\" = 'given_up' WHERE \"status\" = \
-         'pending' AND \"effect_id\" = (SELECT \"effect_id\" FROM \"{pg_schema}\".\"{EFFECTS}\" WHERE \
-         \"effect_name\" = {effect_name});"
-    )
-}
-
 /// How many deliveries wait to be sent, per effect and chain of `$1`.
 pub(crate) fn pending_delivery_counts(pg_schema: &str) -> String {
     format!(
@@ -837,14 +826,6 @@ mod tests {
                 record_given_up_deliveries("s"),
             ),
             ("UPDATE \"s\".\"envio_deliveries\" d SET \"status\" = 'succeeded', \"finished_at\" = to_timestamp($6::float8 / 1000), \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000))\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index AND d.\"status\" IN ('pending', 'rolled_back');".to_string(), "UPDATE \"s\".\"envio_deliveries\" d SET \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_error\" = o.last_error\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::TEXT[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_error)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index;".to_string(), "UPDATE \"s\".\"envio_deliveries\" d SET \"status\" = 'given_up', \"finished_at\" = to_timestamp($7::float8 / 1000), \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_error\" = o.last_error\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::TEXT[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_error)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index AND d.\"status\" = 'pending';".to_string())
-        );
-    }
-
-    #[test]
-    fn a_user_gives_up_an_effects_pending_deliveries_by_its_name() {
-        assert_eq!(
-            give_up_pending_deliveries("s", "it's"),
-            "UPDATE \"s\".\"envio_deliveries\" SET \"status\" = 'given_up' WHERE \"status\" = 'pending' AND \"effect_id\" = (SELECT \"effect_id\" FROM \"s\".\"envio_effects\" WHERE \"effect_name\" = 'it''s');"
         );
     }
 

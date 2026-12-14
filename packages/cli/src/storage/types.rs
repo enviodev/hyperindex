@@ -230,8 +230,6 @@ pub(crate) struct PendingDeliveries {
 pub(crate) struct PendingDeliveriesOfEffect {
     pub effect_name: String,
     pub count: i64,
-    /// The SQL that gives them up instead.
-    pub give_up_sql: String,
 }
 
 /// A saved delivery waiting to be sent.

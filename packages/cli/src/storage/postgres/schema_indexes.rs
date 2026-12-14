@@ -22,7 +22,7 @@ fn single(table_name: &str, column: &str) -> IndexDefinition {
 
 /// The escape form whenever the text holds a backslash, so the literal reads
 /// the same whatever `standard_conforming_strings` is set to.
-pub(crate) fn text_literal(text: &str) -> String {
+fn text_literal(text: &str) -> String {
     let quoted = text.replace('\'', "''");
     if quoted.contains('\\') {
         format!("E'{}'", quoted.replace('\\', "\\\\"))

@@ -109,8 +109,6 @@ type addresses = {
 type pendingDeliveriesOfEffect = {
   effectName: string,
   count: int,
-  // The SQL that gives them up instead.
-  giveUpSql: string,
 }
 
 type storedEffectCache = {
