@@ -528,7 +528,8 @@ let buildContractEvents = (
   })
 
 // The config Rust decoded, as JavaScript reads it.
-let fromNative = (native: Core.projectConfig, ~env=IndexerEnv.read()) => {
+let fromNative = (native: Core.projectConfig) => {
+  let env = IndexerEnv.ofConfig(native)
   let host = native->hostOf
   let ecosystemName = host.ecosystem
   let ecosystem = switch ecosystemName {
@@ -623,32 +624,6 @@ let fromNative = (native: Core.projectConfig, ~env=IndexerEnv.read()) => {
   }
 }
 
-// Narrows a config to the chains one `envio start --chain` process drives.
-// Rust keeps the contract ids whole: they are what the migration that created
-// the schema stored.
-// Narrows the chains already built, so what a caller set on them stays.
-let isolate = (config: t, ~chainIds: array<ChainId.t>) => {
-  // Within the current selection, so the native config and `chainMap` keep
-  // driving the same chains.
-  chainIds->Array.forEach(chainId => config->getChain(~chainId)->ignore)
-  let native = config.native->Core.isolateConfig(chainIds)
-  let chains =
-    config.chainMap->ChainMap.values->Array.filter(chain => chainIds->Array.includes(chain.id))
-  {
-    ...config,
-    native,
-    chainMap: chains->Array.map(chain => (chain.id, chain))->ChainMap.fromArrayUnsafe,
-    defaultChain: chains->Array.get(0),
-    isolated: true,
-  }
-}
-
-// A config parsed the way a user's project would, from `yaml` and what the
-// options give, never the filesystem. `env` feeds the YAML's interpolation;
-// runtime settings still come from the process environment.
-let fromUserApi = (~schema=?, ~env=?, ~files=?, ~command=?, yaml) =>
-  Core.projectConfigFromUserApi(yaml, {?schema, ?env, ?files, ?command})->fromNative
-
 let normalizeEvmAddress = (config: t, address: Address.t) =>
   Core.getAddon().normalizeEvmAddress(
     ~address=address->Address.toString,
@@ -707,9 +682,6 @@ let setSource = (options: Core.loadConfigOptions): unit => {
   cached := None
 }
 
-// Makes `load` return `config`: what a test indexer runs.
-let prime = (config: t): unit => cached := Some(config)
-
 // Parsed once per process: what the command, or a worker's supervisor,
 // decided is part of what `setSource` gave.
 let load = () =>
@@ -721,3 +693,22 @@ let load = () =>
       c
     }
   }
+
+// What only tests call.
+module Testing = {
+  // A config parsed the way a user's project would, from `yaml` and what the
+  // options give, never the filesystem. `env` feeds the YAML's interpolation;
+  // runtime settings still come from the process environment.
+  let fromUserApi = (~schema=?, ~env=?, ~files=?, ~command=?, yaml) =>
+    Core.Testing.projectConfigFromUserApi(yaml, {?schema, ?env, ?files, ?command})->fromNative
+
+  // The same config, loaded again driving only `chainIds`: what an `envio
+  // start --chain` process loads.
+  let isolate = (config: t, ~chainIds: array<ChainId.t>) =>
+    config.native
+    ->Core.Testing.projectConfigWithCommand({isolatedChains: chainIds, isDev: config.isDev})
+    ->fromNative
+
+  // Makes `load` return `config`: what a test indexer runs.
+  let prime = (config: t): unit => cached := Some(config)
+}

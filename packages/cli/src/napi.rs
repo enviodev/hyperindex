@@ -6,14 +6,8 @@ use clap::{CommandFactory, FromArgMatches};
 /// once, as JSON in the shape of `IndexerEnv.t`.
 #[napi_derive::napi]
 pub(crate) fn read_indexer_env() -> napi::Result<String> {
-    use std::io::IsTerminal;
-    let env = crate::indexer_env::IndexerEnv::read(
-        &crate::env::var,
-        crate::indexer_env::Terminal {
-            stdout_is_tty: std::io::stdout().is_terminal(),
-        },
-    )
-    .map_err(napi::Error::from_reason)?;
+    let env = crate::config_parsing::indexer_env::IndexerEnv::from_process()
+        .map_err(napi::Error::from_reason)?;
     serde_json::to_string(&env)
         .map_err(|e| napi::Error::from_reason(format!("Failed serializing the environment: {e}")))
 }

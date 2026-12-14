@@ -15,7 +15,6 @@ mod cli_args;
 mod clock;
 mod ecosystems;
 mod entity_filter;
-mod env;
 mod fetching;
 #[cfg_attr(
     test,
@@ -36,7 +35,6 @@ mod docker_env;
 mod executor;
 mod hex;
 mod hypersync_http;
-mod indexer_env;
 mod js_number;
 mod js_value;
 #[cfg(test)]

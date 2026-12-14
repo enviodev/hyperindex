@@ -1,4 +1,4 @@
-// The environment as Rust read and validated it (`indexer_env.rs`). The
+// The environment as Rust read and validated it (`config_parsing/indexer_env.rs`). The
 // runtime takes it as config and never reads the environment itself.
 
 // Puts the working directory's .env into the process environment, where Rust
@@ -94,4 +94,9 @@ type t = {
 
 let prodEnvioAppUrl = "https://envio.dev"
 
+// Before any config loads: what the process starts its logger with.
 let read = (): t => Core.getAddon().readIndexerEnv()->JSON.parseOrThrow->(Utils.magic: JSON.t => t)
+
+// What the config was loaded with.
+let ofConfig = (native: Core.projectConfig): t =>
+  native->Core.configEnvJson->(Utils.magic: JSON.t => t)

@@ -18,12 +18,13 @@ use serde_json::Value;
 use crate::chain_buffer::Ecosystem;
 use crate::config_parsing::human_config::svm::ArgType;
 use crate::config_parsing::human_config::{ColumnNameFormat, StartBlock as HumanStartBlock};
+use crate::config_parsing::indexer_env::IndexerEnv;
+use crate::config_parsing::process_env::ProcessEnv;
 use crate::config_parsing::public_config::{
     ChainConfig, ContractConfig, EntityJson, EventParam, EventParamComponent, PublicConfigJson,
     RpcConfig, SvmEventItem,
 };
 use crate::config_parsing::system_config::{ChainIdMode, SystemConfig, VERSION};
-use crate::indexer_env::{IndexerEnv, Terminal};
 use crate::sources::evm_hypersync::config::SerializationFormat;
 use crate::sources::source::{
     ChainSourcesConfig, HyperSyncOptions, RpcOptions, RpcSyncOptions, SourceFor,
@@ -128,16 +129,13 @@ pub struct LoadConfigOptions {
     pub command: Option<CommandFields>,
 }
 
-/// `fromUserApi`'s options.
+/// `testing.projectConfigFromUserApi`'s options.
 #[napi(object)]
 #[derive(Default)]
-pub struct FromUserApiOptions {
+pub(crate) struct FromUserApiOptions {
     pub schema: Option<String>,
     pub env: Option<HashMap<String, String>>,
     pub files: Option<HashMap<String, String>>,
-    /// Also generate the `.envio/types.d.ts` contents, so a caller can
-    /// type-check handlers against the config's generated `indexer` surface.
-    pub with_indexer_types: Option<bool>,
     pub command: Option<CommandFields>,
 }
 
@@ -149,6 +147,9 @@ pub(crate) struct IndexerConfig {
     /// process drives.
     pub sources: HashMap<i64, ChainSourcesConfig>,
     pub host: HostConfig,
+    /// Every environment variable the runtime reads, read once with the
+    /// config.
+    pub env: Arc<IndexerEnv>,
 }
 
 /// The project's config, loaded once per process: what JavaScript reads it
@@ -156,26 +157,13 @@ pub(crate) struct IndexerConfig {
 #[napi]
 pub struct ProjectConfig {
     pub(crate) inner: Arc<IndexerConfig>,
-    /// What `inner` was decoded from, for `isolate`.
+    /// What `inner` was decoded from, so a test can load it again under
+    /// another command.
     system: Arc<SystemConfig>,
-    command: CommandFields,
-    env: Arc<IndexerEnv>,
-    indexer_types: Option<String>,
 }
 
 fn to_napi(error: anyhow::Error) -> napi::Error {
     napi::Error::from_reason(format!("{error:#}"))
-}
-
-fn read_env() -> napi::Result<IndexerEnv> {
-    use std::io::IsTerminal;
-    IndexerEnv::read(
-        &crate::env::var,
-        Terminal {
-            stdout_is_tty: std::io::stdout().is_terminal(),
-        },
-    )
-    .map_err(napi::Error::from_reason)
 }
 
 #[napi]
@@ -187,60 +175,14 @@ impl ProjectConfig {
         let project_root = options.directory.unwrap_or_else(|| ".".to_string());
         let config_path = options
             .config_path
-            .or_else(|| crate::env::var("ENVIO_CONFIG"))
+            .or_else(|| ProcessEnv::read().config_path)
             .unwrap_or_else(|| "config.yaml".to_string());
         let project_paths =
             crate::project_paths::ParsedProjectPaths::new(&project_root, &config_path).map_err(
                 |e| napi::Error::from_reason(format!("Failed parsing project paths: {e}")),
             )?;
         let system = SystemConfig::parse_from_project_files(&project_paths).map_err(to_napi)?;
-        ProjectConfig::new(system, options.command.unwrap_or_default(), None)
-    }
-
-    /// Parses an inline config the way a user's project would, without the
-    /// filesystem or the process environment: the schema, interpolation
-    /// variables and ABI/IDL file bodies are given.
-    #[napi(factory)]
-    pub fn from_user_api(
-        yaml: String,
-        options: Option<FromUserApiOptions>,
-    ) -> napi::Result<ProjectConfig> {
-        let options = options.unwrap_or_default();
-        let system = SystemConfig::parse_yaml(
-            &yaml,
-            options.schema.as_deref(),
-            &options.env.unwrap_or_default(),
-            &options.files.unwrap_or_default(),
-        )
-        .map_err(to_napi)?;
-        let indexer_types = if options.with_indexer_types.unwrap_or(false) {
-            let template = crate::codegen::codegen_templates::ProjectTemplate::from_config(&system)
-                .map_err(|e| {
-                    napi::Error::from_reason(format!("Failed generating indexer types: {e:#}"))
-                })?;
-            Some(template.indexer_types_dts().to_string())
-        } else {
-            None
-        };
-        ProjectConfig::new(system, options.command.unwrap_or_default(), indexer_types)
-    }
-
-    /// The same config, driving only `chainIds`: what an `envio start
-    /// --chain` process loads.
-    #[napi]
-    pub fn isolate(&self, chain_ids: Vec<i64>) -> napi::Result<ProjectConfig> {
-        let command = CommandFields {
-            isolated_chains: Some(chain_ids),
-            ..self.command.clone()
-        };
-        let inner = IndexerConfig::new(&self.system, &command, &self.env).map_err(to_napi)?;
-        Ok(ProjectConfig {
-            inner: Arc::new(inner),
-            system: self.system.clone(),
-            command,
-            env: self.env.clone(),
-            indexer_types: self.indexer_types.clone(),
-        })
+        ProjectConfig::new(Arc::new(system), options.command.unwrap_or_default())
     }
 
     /// What JavaScript reads off the config.
@@ -250,29 +192,69 @@ impl ProjectConfig {
             .map_err(|error| napi::Error::from_reason(format!("{error}")))
     }
 
-    /// The generated `.envio/types.d.ts`, when `fromUserApi` asked for it.
-    #[napi(getter)]
-    pub fn indexer_types(&self) -> Option<String> {
-        self.indexer_types.clone()
+    /// Every environment variable the runtime reads, as the config was loaded
+    /// with, in the shape of `IndexerEnv.t`.
+    #[napi]
+    pub fn env(&self) -> napi::Result<Value> {
+        serde_json::to_value(&*self.inner.env)
+            .map_err(|error| napi::Error::from_reason(format!("{error}")))
     }
 }
 
 impl ProjectConfig {
-    fn new(
-        system: SystemConfig,
-        command: CommandFields,
-        indexer_types: Option<String>,
-    ) -> napi::Result<ProjectConfig> {
-        let env = read_env()?;
-        let inner = IndexerConfig::new(&system, &command, &env).map_err(to_napi)?;
+    fn new(system: Arc<SystemConfig>, command: CommandFields) -> napi::Result<ProjectConfig> {
+        let env = IndexerEnv::from_process().map_err(napi::Error::from_reason)?;
+        let inner = IndexerConfig::new(&system, &command, Arc::new(env)).map_err(to_napi)?;
         Ok(ProjectConfig {
             inner: Arc::new(inner),
-            system: Arc::new(system),
-            command,
-            env: Arc::new(env),
-            indexer_types,
+            system,
         })
     }
+}
+
+// --- Only tests call these. ---
+
+/// Parses an inline config the way a user's project would, without the
+/// filesystem: the schema, interpolation variables and ABI/IDL file bodies
+/// are given. Runtime settings still come from the process environment.
+#[napi(namespace = "testing")]
+pub(crate) fn project_config_from_user_api(
+    yaml: String,
+    options: Option<FromUserApiOptions>,
+) -> napi::Result<ProjectConfig> {
+    let options = options.unwrap_or_default();
+    let system = SystemConfig::parse_yaml(
+        &yaml,
+        options.schema.as_deref(),
+        &options.env.unwrap_or_default(),
+        &options.files.unwrap_or_default(),
+    )
+    .map_err(to_napi)?;
+    ProjectConfig::new(Arc::new(system), options.command.unwrap_or_default())
+}
+
+/// The same config, loaded again under `command`: what a worker started with
+/// those flags loads.
+#[napi(namespace = "testing")]
+pub(crate) fn project_config_with_command(
+    config: &ProjectConfig,
+    command: CommandFields,
+) -> napi::Result<ProjectConfig> {
+    let inner =
+        IndexerConfig::new(&config.system, &command, config.inner.env.clone()).map_err(to_napi)?;
+    Ok(ProjectConfig {
+        inner: Arc::new(inner),
+        system: config.system.clone(),
+    })
+}
+
+/// The `.envio/types.d.ts` codegen writes for the config, so a test can
+/// type-check handlers against its generated `indexer` surface.
+#[napi(namespace = "testing")]
+pub(crate) fn indexer_types(config: &ProjectConfig) -> napi::Result<String> {
+    let template = crate::codegen::codegen_templates::ProjectTemplate::from_config(&config.system)
+        .map_err(|e| napi::Error::from_reason(format!("Failed generating indexer types: {e:#}")))?;
+    Ok(template.indexer_types_dts().to_string())
 }
 
 /// An EVM event param, `indexed` and `components` spelled out.
@@ -496,7 +478,7 @@ impl IndexerConfig {
     pub(crate) fn new(
         system: &SystemConfig,
         command: &CommandFields,
-        env: &IndexerEnv,
+        env: Arc<IndexerEnv>,
     ) -> Result<Self> {
         let config = system.public_config()?;
         let envio_info =
@@ -643,7 +625,7 @@ impl IndexerConfig {
             .map(|(chain, config)| {
                 Ok((
                     chain.id,
-                    chain_sources(chain.id, config, ecosystem, env, env.max_partition_size)?,
+                    chain_sources(chain.id, config, ecosystem, &env, env.max_partition_size)?,
                 ))
             })
             .collect::<Result<_>>()?;
@@ -664,7 +646,7 @@ impl IndexerConfig {
                         start_block: contract.start_block,
                     })
                     .collect(),
-                sources: host_sources(config, env),
+                sources: host_sources(config, &env),
             })
             .collect();
         let chains: Vec<Chain> = driven.into_iter().map(|(chain, _)| chain).collect();
@@ -763,6 +745,7 @@ impl IndexerConfig {
             schema: Arc::new(schema),
             sources,
             host,
+            env,
         })
     }
 
@@ -944,6 +927,7 @@ fn envio_info_of(mut public_config: Value) -> Value {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::config_parsing::indexer_env::Terminal;
     use serde_json::json;
 
     pub(crate) fn test_env() -> IndexerEnv {
@@ -959,7 +943,7 @@ pub(crate) mod tests {
     pub(crate) fn config_of(yaml: &str, schema: &str, command: CommandFields) -> IndexerConfig {
         let system =
             SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new()).unwrap();
-        IndexerConfig::new(&system, &command, &test_env()).unwrap()
+        IndexerConfig::new(&system, &command, Arc::new(test_env())).unwrap()
     }
 
     /// What starting reads off `yaml`, with no schema and no command flags.
@@ -1073,7 +1057,7 @@ chains:
                 isolated_chains: Some(vec![1]),
                 ..CommandFields::default()
             },
-            &test_env(),
+            Arc::new(test_env()),
         )
         .err()
         .map(|error| format!("{error:#}"));

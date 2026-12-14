@@ -325,8 +325,9 @@ impl Tui {
             },
             logger: logger.bind(bound_fields_json),
         };
-        if let Some(home) = crate::env::var("HOME") {
-            info.project_dir = format::home_relative(&info.project_dir, &home);
+        let process_env = crate::config_parsing::process_env::ProcessEnv::read();
+        if let Some(home) = process_env.home.as_deref() {
+            info.project_dir = format::home_relative(&info.project_dir, home);
         }
         let to_napi =
             |e: io::Error| napi::Error::from_reason(format!("Failed to start the TUI: {e}"));
@@ -335,7 +336,7 @@ impl Tui {
         let mut session = Session::new(
             tty.clone(),
             Palette {
-                level: ColorLevel::detect(crate::env::var),
+                level: ColorLevel::detect(&process_env.color),
             },
         );
         if let Some(cursor) = cursor_position() {

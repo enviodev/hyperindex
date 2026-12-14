@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::internal::{CHAIN_METADATA_VIEW, META_VIEW};
-use crate::indexer_env::HasuraEnv;
+use crate::config_parsing::indexer_env::HasuraEnv;
 use crate::logger::{BoundLogger, Level};
 use crate::storage::schema::{Entity, RAW_EVENTS_TABLE, Schema};
 

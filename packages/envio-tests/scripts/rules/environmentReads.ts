@@ -33,7 +33,7 @@ export const findEnvironmentReads = (files: file[]): violation[] =>
                   file: path,
                   line: index + 1,
                   title: "Reads the environment in ReScript",
-                  fix: "Read it in packages/cli/src/indexer_env.rs, add it to IndexerEnv.t, and read it from config.env.",
+                  fix: "Read it in packages/cli/src/config_parsing/indexer_env.rs, add it to IndexerEnv.t, and read it from config.env.",
                 },
               ]
             : [],

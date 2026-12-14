@@ -565,7 +565,7 @@ test("logging in a test", () => {
 
 test("the runtime reading the environment", () => {
   const path = "packages/envio/src/processing/Batch.res";
-  const fix = "Read it in packages/cli/src/indexer_env.rs, add it to IndexerEnv.t, and read it from config.env.";
+  const fix = "Read it in packages/cli/src/config_parsing/indexer_env.rs, add it to IndexerEnv.t, and read it from config.env.";
   const bad = [
     fileOf(
       path,

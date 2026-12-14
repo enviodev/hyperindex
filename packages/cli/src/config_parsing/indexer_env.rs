@@ -259,7 +259,7 @@ fn javascript_integer(value: &str) -> Option<i64> {
     crate::js_number::exact_integer(value.trim().parse::<f64>().ok()?)
 }
 
-pub(crate) fn parse_bool(value: &str) -> Option<bool> {
+pub(super) fn parse_bool(value: &str) -> Option<bool> {
     match value {
         "true" | "t" | "1" => Some(true),
         "false" | "f" | "0" => Some(false),
@@ -270,7 +270,7 @@ pub(crate) fn parse_bool(value: &str) -> Option<bool> {
 /// Whether a process draws the progress display: `ENVIO_TUI` when it says,
 /// else only when someone is watching. Piped output, CI, coding agents
 /// (`CLAUDECODE`) and terminals without ANSI support (`TERM=dumb`) aren't.
-pub(crate) fn shows_progress_display(
+pub(super) fn shows_progress_display(
     explicit: Option<bool>,
     lookup: &dyn Fn(&str) -> Option<String>,
     terminal: &Terminal,
@@ -313,6 +313,18 @@ pub(crate) fn server_port(lookup: &dyn Fn(&str) -> Option<String>) -> Result<u16
 }
 
 impl IndexerEnv {
+    /// Every variable the indexer runtime uses, read off the process and
+    /// validated once.
+    pub(crate) fn from_process() -> Result<Self, String> {
+        use std::io::IsTerminal;
+        Self::read(
+            &super::env::var,
+            Terminal {
+                stdout_is_tty: std::io::stdout().is_terminal(),
+            },
+        )
+    }
+
     pub(crate) fn read(
         lookup: &dyn Fn(&str) -> Option<String>,
         terminal: Terminal,
