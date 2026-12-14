@@ -534,11 +534,9 @@ describe("A delivery", () => {
       await indexer.stop()
       // As an earlier version of the code, which named the effect differently,
       // would have left it.
-      await indexer.usePostgresSql(async sql => {
-        let _: array<unknown> = await sql->Sql.queryForTests(
-          `UPDATE "${indexer.pgSchema}"."envio_effects" SET "effect_name" = 'oldNotifySwap' WHERE "effect_name" = 'notifySwap'`,
-        )
-      })
+      await indexer.queryInternalTables(
+        `UPDATE "${indexer.pgSchema}"."envio_effects" SET "effect_name" = 'oldNotifySwap' WHERE "effect_name" = 'notifySwap'`,
+      )
       start()
       let resumed = await indexer.restart()
       await Scenario.waitUntil(
@@ -573,11 +571,9 @@ describe("A delivery", () => {
       await indexer.stop()
       // As an earlier version of the code, with another input schema, would
       // have saved it.
-      await indexer.usePostgresSql(async sql => {
-        let _: array<unknown> = await sql->Sql.queryForTests(
-          `UPDATE "${indexer.pgSchema}"."envio_deliveries" SET "input" = '{"pool":"p5"}'`,
-        )
-      })
+      await indexer.queryInternalTables(
+        `UPDATE "${indexer.pgSchema}"."envio_deliveries" SET "input" = '{"pool":"p5"}'`,
+      )
       start()
       let resumed = await indexer.restart()
       await Scenario.waitUntil(

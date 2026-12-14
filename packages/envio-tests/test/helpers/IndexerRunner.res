@@ -194,6 +194,9 @@ type rec t = {
   // Skipped, without calling back, when the run's config keeps no entity in
   // Postgres, as the harness ClickHouse leg does.
   usePostgresSql: (StorageClient.t => promise<unit>) => promise<unit>,
+  // Runs a statement on the indexer's own tables, which stay in Postgres
+  // whatever stores the entities.
+  queryInternalTables: string => promise<unit>,
   // Quiesce the run: its loops keep driving the database otherwise, and the
   // schema is dropped out from under them at the end of `run`.
   stop: unit => promise<unit>,
@@ -1073,6 +1076,9 @@ let run = async (
         } else {
           Promise.resolve()
         },
+      queryInternalTables: async query => {
+        let _: array<unknown> = await sql->Sql.queryForTests(query)
+      },
       stop,
       infoAndAboveLogs: () => logger->Logger.inMemoryLines->Array.filterMap(toInfoLogEntry),
       allLogsAsJson: () => logger->Logger.inMemoryLines,
