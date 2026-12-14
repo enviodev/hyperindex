@@ -174,9 +174,10 @@ enum Command {
 /// How often the display reads the chains again.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
-fn run(
-    mut session: Session<Tty>,
-    tty: Tty,
+/// Draws until stopped. `size` reads the terminal's size before each frame.
+fn run<W: Write>(
+    mut session: Session<W>,
+    size: impl Fn() -> io::Result<Size>,
     mut state: State,
     readings: &Readings,
     commands: mpsc::Receiver<Command>,
@@ -213,7 +214,7 @@ fn run(
         }
         let tick = (started.elapsed().as_millis() / SPINNER_INTERVAL_MS as u128) as usize;
         let printed = (!printed.is_empty()).then(|| printed.join("\n"));
-        let result = tty.size().and_then(|size| match stop {
+        let result = size().and_then(|size| match stop {
             Some(_) => session.finish(printed.as_deref(), &state, now_ms(), tick, size),
             None => session.render(printed.as_deref(), &state, now_ms(), tick, size),
         });
@@ -350,7 +351,7 @@ impl Tui {
                 let _restore = ShowCursorOnPanic(tty.clone());
                 run(
                     session,
-                    tty,
+                    || tty.size(),
                     State::new(info, start_time),
                     &readings,
                     receiver,
@@ -387,6 +388,107 @@ impl Tui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::indexer::config::StartupConfig;
+    use crate::indexer::metrics::{ChainMetrics, Snapshot, WorkerReport};
+    use crate::indexer::runtime::ChainProgress;
+    use testing::Emulator;
+
+    /// A supervisor's readings of one chain, which its worker has processed
+    /// `events` events on.
+    fn worker_report(events: f64) -> WorkerReport {
+        WorkerReport {
+            snapshot: Snapshot {
+                chains: vec![ChainMetrics {
+                    chain_id: 1,
+                    start_block: 100,
+                    first_event_block_number: Some(100),
+                    progress_block_number: 500,
+                    buffer_block_number: 500,
+                    source_block_number: 1_000,
+                    num_events_processed: events,
+                    ..ChainMetrics::default()
+                }],
+                ..Snapshot::default()
+            },
+            runtime: Default::default(),
+        }
+    }
+
+    // The display reads the run every half second, and the frame it stops on
+    // stays on the user's screen: a worker that reports and exits just before
+    // the run ends must still be in it.
+    #[test]
+    fn stops_on_a_frame_with_the_runs_latest_readings() {
+        let readings = Readings::new();
+        readings.start_supervising(
+            &StartupConfig::from_public_json(
+                &serde_json::json!({
+                    "name": "indexer",
+                    "storage": {"postgres": true, "clickhouse": false},
+                    "evm": {
+                        "contracts": {"Gravatar": {"abi": []}},
+                        "chains": [{"name": "1", "id": 1, "startBlock": 100}]
+                    }
+                })
+                .to_string(),
+            )
+            .unwrap(),
+            &[ChainProgress {
+                id: 1,
+                start_block: 100,
+                end_block: None,
+                max_reorg_depth: 200,
+                progress_block_number: -1,
+                progress_block_time: None,
+                num_events_processed: 0.,
+                first_event_block_number: None,
+                ready_at: None,
+                source_block_number: 0,
+                checkpoint_id: napi::bindgen_prelude::BigInt::from(0u64),
+            }],
+            Arc::new(crate::clock::SystemClock::new()),
+            100.,
+        );
+        readings
+            .add_worker_report("1".to_string(), worker_report(2.))
+            .unwrap();
+        let size = Size {
+            width: 100,
+            height: 30,
+        };
+        let emulator = Emulator::new(size);
+        let (commands, receiver) = mpsc::channel();
+        let display = {
+            let (session, readings) = (emulator.session(), readings.clone());
+            thread::spawn(move || {
+                run(
+                    session,
+                    move || Ok(size),
+                    State::new(TuiInfo::default(), 0.),
+                    &readings,
+                    receiver,
+                );
+            })
+        };
+        while emulator.written() == 0 {
+            thread::yield_now();
+        }
+        readings
+            .add_worker_report("1".to_string(), worker_report(3.))
+            .unwrap();
+        let (ack, done) = mpsc::channel();
+        commands.send(Command::Stop(ack)).unwrap();
+        done.recv().unwrap();
+        display.join().unwrap();
+        assert_eq!(
+            emulator
+                .lines()
+                .into_iter()
+                .filter(|line| line.starts_with("  Chain"))
+                .collect::<Vec<_>>(),
+            ["  Chain 1 rpc ━━━━━━━━━━━━━━━━━───────────────────── 44% 500/1,000 blocks 3 events"]
+        );
+    }
 
     #[test]
     fn reads_where_the_terminal_reports_the_cursor() {

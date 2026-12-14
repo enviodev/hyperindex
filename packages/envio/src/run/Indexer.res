@@ -20,7 +20,8 @@ type headRetry =
   // default for a migration, which nobody watches recover.
   | @as("Once") Once
 
-// Serves metrics, health and the dev console over HTTP from the start.
+// Serves metrics, health and the dev console over HTTP once the indexer is
+// set up.
 type serve = {
   // Overrides the port the environment names. 0 binds any free port, which
   // `httpPort` then reads.

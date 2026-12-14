@@ -3,7 +3,7 @@
 //! what its workers last reported. Rust's own numbers are read straight off
 //! the running loops; JavaScript is asked for its counters once per scrape.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::config::{StartBlock, StartupConfig};
@@ -65,7 +65,7 @@ pub(crate) struct Supervising {
     /// Every chain where it resumed, in config order: what the display draws
     /// for a worker it hasn't heard from yet.
     resumed: Vec<ChainMetrics>,
-    workers: Mutex<HashMap<String, WorkerReport>>,
+    workers: Mutex<BTreeMap<String, WorkerReport>>,
 }
 
 impl Readings {

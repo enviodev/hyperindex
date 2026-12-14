@@ -61,7 +61,8 @@ pub struct MakeOptions {
     /// Where the effect cache is uploaded from when storage is built.
     pub cache_dir: String,
     pub source_timing: Option<SourceTiming>,
-    /// Serves metrics, health and the dev console over HTTP from the start.
+    /// Serves metrics, health and the dev console over HTTP once the indexer
+    /// is set up.
     pub serve: Option<ServeOptions>,
 }
 
@@ -95,10 +96,19 @@ struct Server {
     _keep_process_alive: Option<ThreadsafeFunction<(), (), (), Status, false, false>>,
 }
 
-impl Server {
-    /// Binds the port `indexer_env` names, or `serve.port`, and serves from
-    /// the napi runtime until dropped.
-    fn start(
+/// A server that has everything it serves but its port, which it binds once
+/// the indexer is set up: health answers for an indexer that is ready.
+struct UnboundServer {
+    port: u16,
+    routes: Arc<http::Routes>,
+    logger: BoundLogger,
+    keep_process_alive: Option<ThreadsafeFunction<(), (), (), Status, false, false>>,
+}
+
+impl UnboundServer {
+    /// Serves on the port `indexer_env` names, or `serve.port`. Made on the
+    /// JavaScript thread, which holding the process open needs.
+    fn new(
         env: Env,
         serve: ServeOptions,
         indexer_env: &IndexerEnv,
@@ -106,7 +116,7 @@ impl Server {
         readings: Arc<Readings>,
         dump_effect_cache: http::DumpEffectCache,
         logger: BoundLogger,
-    ) -> napi::Result<Server> {
+    ) -> napi::Result<UnboundServer> {
         let port = match serve.port {
             Some(port) => u16::try_from(port).map_err(|_| {
                 napi::Error::from_reason(format!(
@@ -115,19 +125,40 @@ impl Server {
             })?,
             None => indexer_env.server_port,
         };
-        let listener = http::bind(port).map_err(napi::Error::from_reason)?;
+        let keep_process_alive = if serve.keep_process_alive {
+            Some(
+                env.create_function_from_closure::<(), (), _>("indexerServer", |_| Ok(()))?
+                    .build_threadsafe_function::<()>()
+                    .callee_handled::<false>()
+                    .weak::<false>()
+                    .build()?,
+            )
+        } else {
+            None
+        };
+        Ok(UnboundServer {
+            port,
+            routes: Arc::new(http::Routes {
+                readings,
+                is_development_mode,
+                envio_app_url: indexer_env.envio_app_url.clone(),
+                dump_effect_cache,
+                dumping: Mutex::new(None),
+            }),
+            logger,
+            keep_process_alive,
+        })
+    }
+
+    /// Binds the port and serves from the napi runtime until dropped.
+    fn bind(self) -> napi::Result<Server> {
+        let listener = http::bind(self.port).map_err(napi::Error::from_reason)?;
         let port = listener
             .local_addr()
             .map_err(|error| napi::Error::from_reason(error.to_string()))?
             .port();
-        let routes = Arc::new(http::Routes {
-            readings,
-            is_development_mode,
-            envio_app_url: indexer_env.envio_app_url.clone(),
-            dump_effect_cache,
-            dumping: Mutex::new(None),
-        });
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let (routes, logger) = (self.routes, self.logger);
         napi::bindgen_prelude::within_runtime_if_available(|| {
             tokio::spawn(async move {
                 let stopped = async {
@@ -142,21 +173,10 @@ impl Server {
                 }
             })
         });
-        let keep_process_alive = if serve.keep_process_alive {
-            Some(
-                env.create_function_from_closure::<(), (), _>("indexerServer", |_| Ok(()))?
-                    .build_threadsafe_function::<()>()
-                    .callee_handled::<false>()
-                    .weak::<false>()
-                    .build()?,
-            )
-        } else {
-            None
-        };
         Ok(Server {
             port,
             _stop: stop,
-            _keep_process_alive: keep_process_alive,
+            _keep_process_alive: self.keep_process_alive,
         })
     }
 }
@@ -378,7 +398,7 @@ impl Indexer {
                         PathBuf::from(&options.cache_dir),
                     ),
                 };
-                let server = Server::start(
+                let server = UnboundServer::new(
                     *env,
                     serve,
                     &indexer_env,
@@ -432,6 +452,7 @@ impl Indexer {
                 startup::start(&startup_storage, &heads, &config, &startup_options, &logger).await;
             match started {
                 Ok(started) => {
+                    let server = server.map(UnboundServer::bind).transpose()?;
                     let indexer = Indexer::started(config, storage, started, readings, server)?;
                     if let IndexerChains::Supervising(chains) = &indexer.chains {
                         indexer.readings.start_supervising(
