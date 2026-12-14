@@ -1,8 +1,3 @@
-#![expect(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: wall-clock log timestamps"
-)]
-
 mod fields;
 mod format;
 mod level;
@@ -142,6 +137,10 @@ impl Batch {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a log line is stamped with wall-clock time, whatever clock the indexer runs on"
+    )]
     fn push(&mut self, level: Level, msg: &str, bindings: &[String], params: Option<&str>) {
         let millis = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -246,6 +245,10 @@ impl Stream {
 
 /// Node may switch a terminal or pipe to non-blocking mode, so a write that
 /// would block is retried instead of being dropped with `EAGAIN`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "waits out a busy terminal or pipe in real time, outside any indexer clock"
+)]
 fn write_waiting(mut file: &File, bytes: &[u8]) -> io::Result<()> {
     let mut rest = bytes;
     while !rest.is_empty() {
@@ -545,6 +548,10 @@ impl Logger {
 
     /// The writer may be stuck on a full queue as well as on a write, so the
     /// request to flush waits within the same deadline as its answer.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "waits on the writer thread in real time, outside any indexer clock"
+    )]
     fn flush_within(&self, timeout: Duration) {
         let Output::Written(sender) = &*self.output else {
             return;

@@ -29,7 +29,7 @@ use crate::{
     },
     project_paths::{path_utils, ParsedProjectPaths},
     type_schema::TypeIdent,
-    utils::unique_hashmap,
+    utils::unique_map,
 };
 use alloy_json_abi::{Event as AlloyEvent, JsonAbi};
 use anyhow::{anyhow, Context, Result};
@@ -55,7 +55,7 @@ type ContractNameKey = String;
 type NetworkIdKey = u64;
 // Keeps config.yaml order: the run splits chains across workers in that order.
 type ChainMap = IndexMap<NetworkIdKey, Chain>;
-type ContractMap = HashMap<ContractNameKey, Contract>;
+type ContractMap = BTreeMap<ContractNameKey, Contract>;
 
 // Chains are inserted in the order config.yaml lists them, so map positions are
 // the YAML item positions.
@@ -197,6 +197,11 @@ impl<'a> MemoryConfigSource<'a> {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "finds the one file a path names; two keys naming the same file is the caller's \
+                  mistake"
+    )]
     fn read_virtual_file(&self, path: &str) -> Result<ResolvedConfigFile> {
         let normalized = path_utils::normalize_path(PathBuf::from(path));
         let raw = self
@@ -929,9 +934,7 @@ pub(crate) fn validate_clickhouse_nullable_arrays(
 //Getter methods for system config
 impl SystemConfig {
     pub(crate) fn get_contracts(&self) -> Vec<&Contract> {
-        let mut contracts: Vec<&Contract> = self.contracts.values().collect();
-        contracts.sort_by_key(|c| c.name.clone());
-        contracts
+        self.contracts.values().collect()
     }
 
     pub(crate) fn get_ecosystem(&self) -> Ecosystem {
@@ -943,17 +946,11 @@ impl SystemConfig {
     }
 
     pub(crate) fn get_entities(&self) -> Vec<&Entity> {
-        let mut entities: Vec<&Entity> = self.schema.entities.values().collect();
-        //For consistent templating in alphabetical order
-        entities.sort_by_key(|e| e.name.clone());
-        entities
+        self.schema.entities_by_name()
     }
 
     pub(crate) fn get_gql_enums(&self) -> Vec<&GraphQLEnum> {
-        let mut enums: Vec<&GraphQLEnum> = self.schema.enums.values().collect();
-        //For consistent templating in alphabetical order
-        enums.sort_by_key(|e| e.name.clone());
-        enums
+        self.schema.enums.values().collect()
     }
 
     pub(crate) fn from_human_config(
@@ -971,7 +968,7 @@ impl SystemConfig {
         source: &dyn ConfigSource,
     ) -> Result<Self> {
         let mut chains: ChainMap = IndexMap::new();
-        let mut contracts: ContractMap = HashMap::new();
+        let mut contracts: ContractMap = BTreeMap::new();
 
         let base_config = human_config.get_base_config();
         let default_scope = base_config.default_chain_scope();
@@ -1015,7 +1012,7 @@ impl SystemConfig {
                         .context("Failed parsing globally defined contract")?;
 
                         //Check if contract exists
-                        unique_hashmap::try_insert(&mut contracts, contract.name.clone(), contract)
+                        unique_map::try_insert(&mut contracts, contract.name.clone(), contract)
                             .context("Failed inserting globally defined contract")?;
                     }
                 }
@@ -1055,7 +1052,7 @@ impl SystemConfig {
                                 ))?;
 
                                 //Check if contract exists
-                                unique_hashmap::try_insert(
+                                unique_map::try_insert(
                                     &mut contracts,
                                     contract.name.clone(),
                                     contract,
@@ -1177,7 +1174,7 @@ impl SystemConfig {
                         )?;
 
                         //Check if contract exists
-                        unique_hashmap::try_insert(&mut contracts, contract.name.clone(), contract)
+                        unique_map::try_insert(&mut contracts, contract.name.clone(), contract)
                             .context("Failed inserting globally defined contract")?;
                     }
                 }
@@ -1206,7 +1203,7 @@ impl SystemConfig {
                                 )?;
 
                                 //Check if contract exists
-                                unique_hashmap::try_insert(
+                                unique_map::try_insert(
                                     &mut contracts,
                                     contract.name.clone(),
                                     contract,

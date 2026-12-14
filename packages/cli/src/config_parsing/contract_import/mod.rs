@@ -1,8 +1,3 @@
-#![expect(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: the `envio init` contract import"
-)]
-
 pub(crate) mod converters;
 
 use crate::{
@@ -53,6 +48,10 @@ pub(crate) async fn contract_import(
 }
 
 #[async_recursion]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "`envio init` waits on a block explorer in real time, outside any indexer clock"
+)]
 async fn contract_import_with_timeout(
     network: &NetworkWithExplorer,
     address: &Address,
