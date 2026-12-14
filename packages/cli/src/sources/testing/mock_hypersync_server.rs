@@ -12,10 +12,6 @@
 //! format: a packed Cap'n Proto message carrying one Arrow IPC file per table.
 //!
 //! EVM only.
-#![expect(
-    clippy::disallowed_methods,
-    reason = "a test's stand-in server, on a thread and runtime of its own like a real one across the network"
-)]
 
 use parking_lot::Mutex;
 use std::collections::{HashMap, VecDeque};

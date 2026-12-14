@@ -529,7 +529,7 @@ impl ChainBuffer {
     ) -> Result<HeldItems> {
         let snapshots = self.snapshots(from_block, to_block);
         let shared = self.shared.clone();
-        crate::clock::run_off_polling_thread(move || {
+        tokio::task::spawn_blocking(move || {
             let built = walk::build(&shared, &snapshots, range, target_items as usize)?;
             let meta = built.items.iter().map(walk::Item::meta).collect();
             Ok(HeldItems {

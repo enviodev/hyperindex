@@ -195,7 +195,7 @@ impl Storage {
     /// the async workers: it is pure CPU over every cell of the batch.
     async fn insert_changes(&self, table: Arc<Table>, changes: Vec<Arc<ChangeSet>>) -> Result<()> {
         let encoding = table.clone();
-        let encoded = crate::clock::run_off_polling_thread(move || {
+        let encoded = tokio::task::spawn_blocking(move || {
             let rows = changes.iter().map(|changes| changes.len()).sum();
             let mut body = Vec::with_capacity(rows * (encoding.columns().len() + 2) * 12);
             let mut row_offsets = Vec::with_capacity(rows);

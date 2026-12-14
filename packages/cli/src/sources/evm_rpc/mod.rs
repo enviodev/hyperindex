@@ -1100,7 +1100,7 @@ impl EvmRpcClient {
         evm: Arc<EvmRegistrations>,
     ) -> Result<Vec<MatchedLog>, RpcError> {
         // Many logs, each a few compares; keep them off the libuv thread.
-        crate::clock::run_off_polling_thread(move || {
+        tokio::task::spawn_blocking(move || {
             let matcher = &evm.matcher;
             let store = matcher.read_store();
             let mut matched = Vec::new();
