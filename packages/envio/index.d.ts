@@ -2330,7 +2330,7 @@ type FuelSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
             transaction?: Partial<Contracts[C][E]["transaction"]>;
             /** Event parameters. Keys match the event's parameter names. A param
              * left out takes its type's zero value. */
-            params: Contracts[C][E]["params"];
+            params?: Partial<Contracts[C][E]["params"]>;
           };
         }[keyof Contracts[C]];
       }[keyof Contracts]
@@ -2385,7 +2385,7 @@ type SvmSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
             /** Whether this is a CPI-invoked inner instruction. */
             isInner?: boolean;
             /** Decoded args. Keys match the instruction's arg names. An arg left out takes its type's zero value. */
-            args?: Programs[P][I] extends { args: infer A } ? A : unknown;
+            args?: Programs[P][I] extends { args: infer A } ? Partial<A> : unknown;
             /** Named accounts. Keys match the instruction's account names. */
             accounts?: Programs[P][I] extends { accounts: infer Acc extends Record<string, unknown> }
               ? { readonly [K in keyof Acc]?: { readonly address: string } }

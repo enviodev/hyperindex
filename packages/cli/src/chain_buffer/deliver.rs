@@ -620,10 +620,10 @@ fn write_cells<T>(
 }
 
 impl Columns {
-    /// Runs `restore` on every text cell.
-    pub(crate) fn restore_text(&mut self, restore: impl Fn(&mut String)) {
-        for (_, column) in &mut self.columns {
-            if let Column::Str(cells) = column {
+    /// Runs `restore` on the text cells of the columns named in `names`.
+    pub(crate) fn restore_text(&mut self, names: &[&str], restore: impl Fn(&mut String)) {
+        for (name, column) in &mut self.columns {
+            if let (Column::Str(cells), true) = (column, names.contains(name)) {
                 cells.iter_mut().flatten().for_each(&restore);
             }
         }

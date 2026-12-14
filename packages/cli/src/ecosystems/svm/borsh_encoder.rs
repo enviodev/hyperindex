@@ -11,8 +11,8 @@ use serde_json::Value;
 
 use super::borsh_decoder::{ArgsSchema, DefinedTypes};
 use crate::ecosystems::simulated_value::{
-    array, at_index, at_key, boolean, bytes, expected, fixed_bytes, object, signed, text, unsigned,
-    ValueError, ValueResult,
+    array, at_index, at_key, boolean, bytes, expected, fixed_bytes, object, shown, signed, text,
+    unsigned, ValueError, ValueResult,
 };
 
 impl ArgsSchema {
@@ -96,9 +96,18 @@ fn write_value(
         SvmFieldType::I128 => out.extend(signed_le(value, 16)?),
         #[expect(
             clippy::cast_possible_truncation,
-            reason = "an f32 arg holds what the test wrote for it"
+            reason = "a non-finite f32 is caught below; any finite f64 rounds to f32"
         )]
-        SvmFieldType::F32 => out.extend_from_slice(&(number(value)? as f32).to_le_bytes()),
+        SvmFieldType::F32 => {
+            let narrowed = number(value)? as f32;
+            if !narrowed.is_finite() {
+                return Err(ValueError::new(format!(
+                    "{} does not fit in f32",
+                    shown(value)
+                )));
+            }
+            out.extend_from_slice(&narrowed.to_le_bytes());
+        }
         SvmFieldType::F64 => out.extend_from_slice(&number(value)?.to_le_bytes()),
         SvmFieldType::String => {
             let text = text(value)?;
@@ -464,6 +473,61 @@ mod tests {
         })
     }
 
+    // An arg left out takes its type's zero value: the first enum variant for a
+    // `Defined` enum, `null` for an `Option`, the zero of each other type.
+    #[test]
+    fn omitted_args_take_their_zero_value() {
+        let fields = vec![
+            UpstreamNamedField {
+                name: "flag".into(),
+                ty: SvmFieldType::Bool,
+            },
+            UpstreamNamedField {
+                name: "small".into(),
+                ty: SvmFieldType::U8,
+            },
+            UpstreamNamedField {
+                name: "big".into(),
+                ty: SvmFieldType::U64,
+            },
+            UpstreamNamedField {
+                name: "text".into(),
+                ty: SvmFieldType::String,
+            },
+            UpstreamNamedField {
+                name: "blob".into(),
+                ty: SvmFieldType::Bytes,
+            },
+            UpstreamNamedField {
+                name: "maybe".into(),
+                ty: SvmFieldType::Option(Box::new(SvmFieldType::U8)),
+            },
+            UpstreamNamedField {
+                name: "account".into(),
+                ty: SvmFieldType::Pubkey,
+            },
+            UpstreamNamedField {
+                name: "mode".into(),
+                ty: SvmFieldType::Defined("Mode".into()),
+            },
+        ];
+        let schema = schema(fields);
+        let data = schema.encode(&json!({})).unwrap();
+        assert_eq!(
+            decoded(&schema, &data),
+            Some(json!({
+                "flag": false,
+                "small": 0.0,
+                "big": "0",
+                "text": "",
+                "blob": "0x",
+                "maybe": null,
+                "account": "11111111111111111111111111111111",
+                "mode": "In",
+            }))
+        );
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(2000))]
 
@@ -474,9 +538,9 @@ mod tests {
             prop_assert_eq!(decoded(&schema, &data), Some(args));
         }
 
-        // An arg left out takes its zero value, which decodes like any other.
+        // An arg left out, for any schema, still produces data the decoder reads.
         #[test]
-        fn encodes_left_out_args_as_zero_values(types in prop::collection::vec(field_type(), 0..4)) {
+        fn encodes_left_out_args_as_decodable_zero_values(types in prop::collection::vec(field_type(), 0..4)) {
             let fields: Vec<UpstreamNamedField> = types
                 .into_iter()
                 .enumerate()

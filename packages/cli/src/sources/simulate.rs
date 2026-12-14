@@ -683,7 +683,10 @@ impl<'a> Reader<'a> {
     ) -> Result<(), String> {
         let mut fields = fields.clone();
         for key in ["from", "to"] {
-            if let Some(given) = fields.get_mut(key).filter(|given| given.is_string()) {
+            if let Some(given) = fields
+                .get_mut(key)
+                .filter(|given| given.as_str().is_some_and(|text| !text.is_empty()))
+            {
                 let address = at_key(key, || self.placeholders.address(given, 20))
                     .map_err(|error| error.describe("transaction"))?;
                 *given = Value::String(format!("0x{}", faster_hex::hex_string(&address)));
@@ -731,7 +734,7 @@ impl<'a> Reader<'a> {
             .evm_transactions
             .get(&block)
             .and_then(|transactions| transactions.keys().next_back())
-            .map_or(0, |index| index + 1);
+            .map_or(0, |index| index.saturating_add(1));
         let transaction_index = Self::transaction_index(&fields, next_free).map_err(fail)?;
         if !self
             .simulated_transactions
@@ -790,14 +793,14 @@ impl<'a> Reader<'a> {
         let log_index = match item.get("logIndex") {
             None | Some(Value::Null) => {
                 let log_index = self.next_log_index;
-                self.next_log_index += 1;
+                self.next_log_index = log_index.saturating_add(1);
                 log_index
             }
             Some(given) => {
                 let log_index =
                     at_key("logIndex", || value::unsigned_u64(given)).map_err(in_item)?;
                 if log_index >= self.next_log_index {
-                    self.next_log_index = log_index + 1;
+                    self.next_log_index = log_index.saturating_add(1);
                 }
                 log_index
             }
@@ -1041,7 +1044,7 @@ impl<'a> Reader<'a> {
             None => vec![paths
                 .last_key_value()
                 .and_then(|(path, _)| path.first())
-                .map_or(0, |last| last + 1)],
+                .map_or(0, |last| last.saturating_add(1))],
         };
         if let Some(first) = paths.get(&path) {
             return Err(format!(
@@ -1171,7 +1174,21 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn finish(self) -> Result<Rows, String> {
+    fn finish(mut self) -> Result<Rows, String> {
+        // A failed transaction's instructions had their state changes rolled
+        // back, so production hands none of them to a handler. Each stays
+        // undelivered, and the run reports it.
+        let svm_transactions = &self.svm_transactions;
+        self.events.retain(|row| match row {
+            EventRow::Svm {
+                slot,
+                transaction_index,
+                ..
+            } => svm_transactions
+                .get(&(*slot, *transaction_index))
+                .is_none_or(|(transaction, _)| transaction.success != Some(false)),
+            EventRow::Evm { .. } | EventRow::Fuel { .. } => true,
+        });
         let ecosystem = self.shared.ecosystem;
         let [_, transactions_schema, blocks_schema] = ecosystem.schemas();
         let mut transactions = Table::new(transactions_schema);

@@ -228,6 +228,43 @@ pub(crate) fn fixed_bytes(value: &Value, len: usize) -> ValueResult<Vec<u8>> {
     Ok(decoded)
 }
 
+/// What an address a test wrote reads as.
+pub(crate) enum WrittenAddress {
+    /// Hex: `len` bytes, or fewer padded on the left with zeros, as the
+    /// handler API's filters read a short one.
+    Hex(Vec<u8>),
+    /// Text that isn't hex, such as `"0xalice"`.
+    Placeholder(String),
+}
+
+/// `value` as a `len`-byte address: hex is an address, anything else a
+/// placeholder.
+pub(crate) fn written_address(value: &Value, len: usize) -> ValueResult<WrittenAddress> {
+    let too_long = || {
+        ValueError::new(format!(
+            "expected a {len}-byte 0x-hex address, got {}",
+            shown(value)
+        ))
+    };
+    let text = value
+        .as_str()
+        .ok_or_else(|| expected("a 0x-hex address", value))?;
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
+    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Ok(WrittenAddress::Placeholder(text.to_string()));
+    }
+    if digits.len() > len * 2 {
+        return Err(too_long());
+    }
+    let padded = format!("{digits:0>width$}", width = len * 2);
+    let mut address = vec![0; len];
+    faster_hex::hex_decode(padded.as_bytes(), &mut address).map_err(|_| too_long())?;
+    Ok(WrittenAddress::Hex(address))
+}
+
 /// Addresses a test wrote as placeholders, such as `"0xalice"`. Each stands
 /// in as a real address made from its keccak256, so matching and decoding see
 /// a real one, and turns back into the placeholder on its way to the handler.
@@ -238,29 +275,20 @@ pub(crate) struct PlaceholderAddresses {
 }
 
 impl PlaceholderAddresses {
-    /// `value` as a `len`-byte address: itself when it is one, otherwise the
+    /// `value` as a `len`-byte address: itself when it is hex, otherwise the
     /// stand-in of the placeholder it spells.
     pub(crate) fn address(&mut self, value: &Value, len: usize) -> ValueResult<Vec<u8>> {
-        if let Ok(address) = fixed_bytes(value, len) {
-            return Ok(address);
-        }
-        let placeholder = match value {
-            Value::String(placeholder) if !placeholder.is_empty() => placeholder,
-            Value::Null
-            | Value::Bool(_)
-            | Value::Number(_)
-            | Value::Array(_)
-            | Value::Object(_)
-            | Value::String(_) => {
-                return Err(expected("a 0x-hex address or a placeholder string", value))
+        match written_address(value, len)? {
+            WrittenAddress::Hex(address) => Ok(address),
+            WrittenAddress::Placeholder(placeholder) => {
+                let stand_in = keccak256(placeholder.as_bytes())[..len].to_vec();
+                self.by_stand_in.insert(
+                    format!("0x{}", faster_hex::hex_string(&stand_in)),
+                    placeholder,
+                );
+                Ok(stand_in)
             }
-        };
-        let stand_in = keccak256(placeholder.as_bytes())[..len].to_vec();
-        self.by_stand_in.insert(
-            format!("0x{}", faster_hex::hex_string(&stand_in)),
-            placeholder.clone(),
-        );
-        Ok(stand_in)
+        }
     }
 
     pub(crate) fn is_empty(&self) -> bool {

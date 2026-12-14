@@ -199,8 +199,8 @@ pub(crate) struct Built {
 
 impl Built {
     /// Each address that stands in for a placeholder, as the placeholder:
-    /// a log's source and address params, and the transactions' and blocks'
-    /// text fields.
+    /// a log's source and address params, and the transactions' `from` and
+    /// `to`, the only places a test can write one.
     pub(crate) fn restore_placeholders(&mut self, placeholders: &PlaceholderAddresses) {
         let restore = |text: &mut String| {
             if let Some(placeholder) = placeholders.placeholder_of(text) {
@@ -215,8 +215,9 @@ impl Built {
                     ..
                 } => {
                     restore(src_address);
-                    for cell in &mut params.cells {
-                        if let ParamCell::Text(text) = cell {
+                    for (cell, param) in params.cells.iter_mut().zip(&params.schema.params) {
+                        if let (ParamCell::Text(text), "address") = (cell, param.abi_type.as_str())
+                        {
                             if let Some(placeholder) = placeholders.placeholder_of(text) {
                                 *text = placeholder.as_str().into();
                             }
@@ -230,11 +231,8 @@ impl Built {
                 | Item::Decoded { .. } => {}
             }
         }
-        for columns in [&mut self.transactions, &mut self.blocks]
-            .into_iter()
-            .flatten()
-        {
-            columns.restore_text(restore);
+        if let Some(transactions) = &mut self.transactions {
+            transactions.restore_text(&["from", "to"], restore);
         }
     }
 }

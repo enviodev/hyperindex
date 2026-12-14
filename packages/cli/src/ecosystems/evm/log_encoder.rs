@@ -13,7 +13,7 @@ use super::registration::ParamMeta;
 use super::topic_encoding::{coerce_json_value, topic_of};
 use crate::ecosystems::simulated_value::{
     self as value, array, at_index, at_key, expected, integer, shown, PlaceholderAddresses,
-    ValueError, ValueResult,
+    ValueError, ValueResult, WrittenAddress,
 };
 
 /// A log's topics and data.
@@ -227,13 +227,12 @@ fn to_dyn(
                 *bits,
             ))
         }
-        DynSolType::Address => value::fixed_bytes(value, 20)
-            .map(|address| DynSolValue::Address(Address::from_slice(&address)))
-            .map_err(|_| {
-                ValueError::new(format!(
-                    "expected a 20-byte 0x-hex address, got {value}. A placeholder such as \"0xalice\" works only for srcAddress, a top-level param and a transaction's from and to"
-                ))
-            }),
+        DynSolType::Address => match value::written_address(value, 20)? {
+            WrittenAddress::Hex(address) => Ok(DynSolValue::Address(Address::from_slice(&address))),
+            WrittenAddress::Placeholder(_) => Err(ValueError::new(format!(
+                "expected a 20-byte 0x-hex address, got {value}. A placeholder such as \"0xalice\" works only for srcAddress, a top-level param and a transaction's from and to"
+            ))),
+        },
         DynSolType::Bool => value::boolean(value).map(DynSolValue::Bool),
         DynSolType::String => value::text(value).map(|text| DynSolValue::String(text.to_string())),
         DynSolType::Bytes => value::bytes(value).map(DynSolValue::Bytes),

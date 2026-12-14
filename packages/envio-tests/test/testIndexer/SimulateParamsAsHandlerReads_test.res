@@ -89,6 +89,25 @@ describe("simulate params as the handler reads them", () => {
     ]);
   });
 
+  it("pads a short hex address to a real one, as the handler API's filters do", async (t) => {
+    const indexer = createTestIndexer();
+    await indexer.process({
+      chains: {
+        1: {
+          startBlock: 1,
+          endBlock: 10,
+          simulate: [
+            { contract: "Registry", event: "Named", srcAddress: "0xregistry", params: { to: "0x01", share: { holder, amount: 1n } } },
+          ],
+        },
+      },
+    });
+
+    t.expect((await indexer.Naming.getAll()).map(({ to }) => to)).toEqual([
+      "0x0000000000000000000000000000000000000001",
+    ]);
+  });
+
   it("names the hash to give for an indexed string written as its text", async (t) => {
     const indexer = createTestIndexer();
     await t
