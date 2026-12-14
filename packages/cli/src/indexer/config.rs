@@ -73,6 +73,8 @@ pub(crate) struct Chain {
     pub block_lag: i64,
     pub block_throttle: i64,
     pub contracts: Vec<Contract>,
+    /// Fetched from HyperSync (HyperFuel for Fuel) rather than an RPC.
+    pub powered_by_hyper_sync: bool,
 }
 
 #[derive(Debug)]
@@ -631,6 +633,8 @@ impl IndexerConfig {
                 max_reorg_depth: max_reorg_depth(ecosystem, chain.max_reorg_depth),
                 block_lag: chain.block_lag,
                 block_throttle: chain.block_throttle,
+                // Fuel and SVM chains are only ever fetched from HyperSync.
+                powered_by_hyper_sync: ecosystem != Ecosystem::Evm || chain.hypersync.is_some(),
                 contracts: declared_names
                     .iter()
                     // An SVM program the config left off a chain has nothing
@@ -1014,6 +1018,11 @@ pub(crate) mod tests {
         IndexerConfig::new(&system, &command, &test_env()).unwrap()
     }
 
+    /// What starting reads off `yaml`, with no schema and no command flags.
+    pub(crate) fn startup_of(yaml: &str) -> StartupConfig {
+        config_of(yaml, "", CommandFields::default()).startup
+    }
+
     const TWO_CHAINS: &str = r#"
 name: indexer
 address_format: lowercase
@@ -1093,6 +1102,7 @@ chains:
                             start_block: None
                         },
                     ],
+                    powered_by_hyper_sync: true,
                 }],
                 true,
                 vec!["Pool".to_string(), "Token".to_string()],
