@@ -142,13 +142,17 @@ const enclosingHeaders = (code: string[], index: number) => {
 // A wait inside a loop that checks for what it waits on is a poll, which ends
 // when the thing arrives, however slow the machine. A loop that runs until a
 // span of real time has passed (`while Date.now() -. since < ...`) checks for
-// nothing: it is a fixed wait.
-export const isInPoll = (code: string[], index: number) =>
-  [code[index], ...enclosingHeaders(code, index)].some(
-    (header) =>
-      /\bfor\b|\blet rec\b/.test(header) ||
-      (/\bwhile\b/.test(header) && !/\bwhile\s*\(?\s*Date\.now\(\)\s*-/.test(header)),
+// nothing: it is a fixed wait. So is a `for` loop that waits on every pass: it
+// counts as a poll only where an `if` inside it guards the wait.
+export const isInPoll = (code: string[], index: number) => {
+  const headers = [code[index], ...enclosingHeaders(code, index)];
+  return headers.some(
+    (header, depth) =>
+      /\blet rec\b/.test(header) ||
+      (/\bwhile\b/.test(header) && !/\bwhile\s*\(?\s*Date\.now\(\)\s*-/.test(header)) ||
+      (/\bfor\b/.test(header) && headers.slice(1, depth).some((inner) => /^\s*(?:\}\s*else\s+)?if\b/.test(inner))),
   );
+};
 
 // A real wait: a zero delay is a turn of the event loop, not time.
 export const realDelay = /\bUtils\.delay\((?!0\))([^)]*)\)/;

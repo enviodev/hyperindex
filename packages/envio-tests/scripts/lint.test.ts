@@ -407,6 +407,42 @@ test("one event loop turn in a scenario test", () => {
   );
 });
 
+test("a fixed count of turns in a for loop", () => {
+  const path = "packages/envio-tests/test/Counted_test.res";
+  const fix =
+    "Replace it with `await indexer.advanceTime(0)`, which returns once the indexer has settled, " +
+    "however many turns that takes.";
+  const bad = [
+    fileOf(
+      path,
+      'scenario->Scenario.it("counts", async (~indexer, ~source) => {',
+      "  for _ in 0 to 300 {",
+      "    if source.pendingItemsQueries->Utils.Array.notEmpty {",
+      "      source.drainPendingItemsQueries()",
+      "    }",
+      "    await Utils.delay(0)",
+      "  }",
+      "})",
+    ),
+  ];
+  const good = [
+    fileOf(
+      path,
+      'scenario->Scenario.it("counts", async (~indexer, ~source) => {',
+      "  for _ in 0 to 600 {",
+      "    if !exited.contents {",
+      "      await Utils.delay(0)",
+      "    }",
+      "  }",
+      "})",
+    ),
+  ];
+  deepEqual(
+    { bad: findRealTimeOnVirtualTime(bad), good: findRealTimeOnVirtualTime(good) },
+    { bad: violationsIn(path)([6, "One event loop turn in a scenario test", fix]), good: [] },
+  );
+});
+
 test("a real sleep in a test", () => {
   const path = "packages/envio-tests/test/handlers/Late_test.res";
   const fix =

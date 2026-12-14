@@ -105,11 +105,9 @@ let traceThroughRollback = async (
   | Some(lookup) => mock.expectBlockHashLookup(lookup)
   | None => Promise.resolve()
   }
+  let rollbacksBefore = indexer.snapshot().rollbackCount
   let trace = []
-  for _ in 0 to 300 {
-    if answerRefetch && mock.pendingItemsQueries->Array.length > 0 {
-      mock.drainPendingItemsQueries(~latestFetchedBlockNumber=301)
-    }
+  let takeSample = async () => {
     let sample = `${await metricValue(indexer, "envio_progress_block")}|${await metricValue(
         indexer,
         "envio_progress_block_time_seconds",
@@ -117,8 +115,28 @@ let traceThroughRollback = async (
     if trace->Array.last != Some(sample) {
       trace->Array.push(sample)->ignore
     }
+  }
+  let isRolledBack = () =>
+    indexer.snapshot().rollbackCount > rollbacksBefore && !indexer.isResolvingReorg()
+  let hasRefetchToAnswer = () => answerRefetch && mock.pendingItemsQueries->Utils.Array.notEmpty
+  // Sampled on every turn, since each state in between is what is checked,
+  // until the rollback has run and its re-fetch is answered.
+  let turns = ref(0)
+  while (!isRolledBack() || hasRefetchToAnswer()) && turns.contents < 5000 {
+    turns := turns.contents + 1
+    if hasRefetchToAnswer() {
+      mock.drainPendingItemsQueries(~latestFetchedBlockNumber=301)
+    }
+    await takeSample()
     await Utils.delay(0)
   }
+  if !isRolledBack() {
+    JsError.throwWithMessage(
+      `The rollback didn't finish within ${turns.contents->Int.toString} turns`,
+    )
+  }
+  await indexer.advanceTime(0)
+  await takeSample()
   await lookupAnswered
   trace
 }
