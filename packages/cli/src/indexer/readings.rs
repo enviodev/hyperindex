@@ -667,20 +667,37 @@ mod tests {
 
     #[test]
     fn merges_worker_reports_in_the_order_the_workers_were_forked() {
+        // Chain 137 comes first in config.yaml, so neither the worker keys ("1" < "137")
+        // nor the order the reports arrive in matches the order the workers were forked.
+        let config = StartupConfig::from_public_json(
+            &json!({
+                "name": "indexer",
+                "storage": {"postgres": true, "clickhouse": false},
+                "evm": {
+                    "contracts": {"Gravatar": {"abi": []}},
+                    "chains": [
+                        {"name": "137", "id": 137, "startBlock": 0},
+                        {"name": "1", "id": 1, "startBlock": 100}
+                    ]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let progress = [resumed_row(137, 0), resumed_row(1, 100)];
         let readings = Readings::new();
-        let config = config();
         readings.start_supervising(
             &config,
-            &[resumed_row(1, 100), resumed_row(137, 0)],
+            &progress,
             Arc::new(crate::clock::SystemClock::new()),
             100.,
         );
-        let resumed = resumed_chains(&config, &[resumed_row(1, 100), resumed_row(137, 0)]);
+        let resumed = resumed_chains(&config, &progress);
         readings
-            .add_worker_report("137".to_string(), report(resumed[1].clone()))
+            .add_worker_report("1".to_string(), report(resumed[1].clone()))
             .unwrap();
         readings
-            .add_worker_report("1".to_string(), report(resumed[0].clone()))
+            .add_worker_report("137".to_string(), report(resumed[0].clone()))
             .unwrap();
         assert_eq!(
             readings.console().map(|console| console
@@ -688,7 +705,7 @@ mod tests {
                 .iter()
                 .map(|chain| chain.chain_id)
                 .collect::<Vec<_>>()),
-            Some(vec![1, 137])
+            Some(vec![137, 1])
         );
     }
 }
