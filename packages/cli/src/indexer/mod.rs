@@ -13,9 +13,10 @@ pub(crate) mod runtime;
 mod startup;
 pub(crate) mod storage;
 
+use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use napi::bindgen_prelude::PromiseRaw;
@@ -368,10 +369,8 @@ impl IndexerChains {
 }
 
 impl IndexingChains {
-    fn starting_rows(&self) -> std::sync::MutexGuard<'_, StartingRows> {
-        self.starting_rows
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    fn starting_rows(&self) -> MutexGuard<'_, StartingRows> {
+        self.starting_rows.lock()
     }
 }
 
