@@ -1,0 +1,4 @@
+type Gravatar {
+  id: ID!
+  owner: String!
+}
