@@ -12,16 +12,16 @@ use super::{
 use crate::{
     clap_definitions::InitFlow,
     constants::project_paths::DEFAULT_PROJECT_ROOT_PATH,
-    init_config::{evm, fuel, Ecosystem},
+    init_config::{Ecosystem, evm, fuel},
 };
 use anyhow::{Context, Result};
 use inquire::{Password, PasswordDisplayMode, Select, Text};
 use strum::{Display, EnumIter, IntoEnumIterator};
+pub(crate) use validation::{ExistingFile, existing_file_handling};
 use validation::{
     check_folder_can_hold_project, contains_no_whitespace_validator,
     folder_can_hold_project_validator, is_valid_folder_name, is_valid_foldername_inquire_validator,
 };
-pub(crate) use validation::{existing_file_handling, ExistingFile};
 
 #[derive(Clone, Debug, Display, PartialEq, EnumIter)]
 enum EcosystemOption {
@@ -232,14 +232,10 @@ pub(crate) async fn prompt_missing_init_args(
             // segment against the per-folder rules so an apostrophe or other
             // shell-unsafe char in any component fails fast.
             let has_invalid_component =
-                std::path::Path::new(args_directory)
-                    .components()
-                    .any(|c| match c {
-                        std::path::Component::Normal(s) => {
-                            s.to_str().is_none_or(|s| !is_valid_folder_name(s))
-                        }
-                        _ => false,
-                    });
+                std::path::Path::new(args_directory).components().any(|c| {
+                    matches!(c, std::path::Component::Normal(s)
+                            if s.to_str().is_none_or(|s| !is_valid_folder_name(s)))
+                });
             if has_invalid_component {
                 anyhow::bail!(
                     "Invalid --directory value {args_directory:?}: folder names cannot contain \

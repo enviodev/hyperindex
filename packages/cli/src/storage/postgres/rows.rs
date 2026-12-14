@@ -10,10 +10,10 @@
 //! `int8` and `numeric` arrive as strings: only int2, int4, oid, float4 and
 //! float8 become numbers.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::borrow::Cow;
-use tokio_postgres::types::{FromSql, Kind, Type};
 use tokio_postgres::Row;
+use tokio_postgres::types::{FromSql, Kind, Type};
 
 use super::client::Column;
 use crate::storage::rows::{Cell, ColumnRead, Decoded, ReadKind, ResultSet};
@@ -246,6 +246,10 @@ fn read_kind(ty: &Type) -> ReadKind {
 
 /// What JavaScript makes of a column: a list of its elements' reading where
 /// the type is an array, the scalar's own reading otherwise.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "`Kind` is non-exhaustive, and every kind but an array is read as a scalar"
+)]
 fn column_read(column: &Column) -> ColumnRead {
     match column.ty.kind() {
         Kind::Array(element) => ColumnRead::list(&column.name, read_kind(element)),

@@ -7,6 +7,7 @@ use format::Record;
 pub(crate) use level::Level;
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
+use parking_lot::Mutex;
 use serde_json::Value;
 use std::{
     fs::{self, File, OpenOptions},
@@ -14,7 +15,7 @@ use std::{
     mem::ManuallyDrop,
     os::fd::FromRawFd,
     path::Path,
-    sync::{mpsc, Arc, Mutex, OnceLock},
+    sync::{Arc, OnceLock, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -450,7 +451,7 @@ fn sinks_for_strategy(config: &LoggerConfig) -> napi::Result<Vec<Sink>> {
             return Err(napi::Error::from_reason(format!(
                 "Invalid LOG_STRATEGY \"{other}\". Expected one of: {}.",
                 LOG_STRATEGIES.join(", ")
-            )))
+            )));
         }
     })
 }
@@ -528,9 +529,8 @@ impl Logger {
     fn take(&self, batch: Batch) {
         match &*self.output {
             Output::Memory(lines) => {
-                if let Ok(mut lines) = lines.lock() {
-                    batch.with_records(|record| lines.push(format::to_captured_line(record)));
-                }
+                let mut lines = lines.lock();
+                batch.with_records(|record| lines.push(format::to_captured_line(record)));
             }
             Output::Written(sender) => {
                 let _ = sender.send(Message::Batch(batch));
@@ -634,7 +634,7 @@ impl Logger {
     #[napi]
     pub fn in_memory_lines(&self) -> Vec<Value> {
         match &*self.output {
-            Output::Memory(lines) => lines.lock().map(|lines| lines.clone()).unwrap_or_default(),
+            Output::Memory(lines) => lines.lock().clone(),
             Output::Written(_) => Vec::new(),
         }
     }
@@ -923,7 +923,9 @@ mod tests {
             .map(|error| error.reason.clone())
         };
         let expected = |strategy: &str| {
-            Some(format!("Invalid LOG_STRATEGY \"{strategy}\". Expected one of: console-pretty, console-raw, ecs-console, ecs-console-multistream, ecs-file, file-only, both-prettyconsole."))
+            Some(format!(
+                "Invalid LOG_STRATEGY \"{strategy}\". Expected one of: console-pretty, console-raw, ecs-console, ecs-console-multistream, ecs-file, file-only, both-prettyconsole."
+            ))
         };
         assert_eq!(
             (refusal("nope"), refusal("in-memory")),

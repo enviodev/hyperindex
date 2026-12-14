@@ -1,6 +1,6 @@
 use std::fmt;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 use crate::config_parsing::system_config::ChainIdMode;
 use crate::storage::schema::{Field, FieldType};
@@ -49,20 +49,21 @@ pub(crate) const MAX_DECIMAL_PRECISION: u32 = 76;
 impl ChType {
     /// The type a value has once it is known to be there.
     pub fn base(&self) -> &ChType {
-        match self {
-            ChType::Nullable(inner) => inner,
-            other => other,
+        if let ChType::Nullable(inner) = self {
+            inner
+        } else {
+            self
         }
     }
 
     pub fn enum_value(&self, name: &str) -> Option<i16> {
-        match self {
-            ChType::Enum { variants } => variants
-                .iter()
-                .position(|variant| variant == name)
-                .and_then(|index| i16::try_from(index + 1).ok()),
-            _ => None,
-        }
+        let ChType::Enum { variants } = self else {
+            return None;
+        };
+        variants
+            .iter()
+            .position(|variant| variant == name)
+            .and_then(|index| i16::try_from(index + 1).ok())
     }
 
     pub fn enum_bytes(variants: &[String]) -> usize {
@@ -137,7 +138,10 @@ impl Field {
                     bail!("an Enum field has no variants");
                 }
                 if variants.len() > i16::MAX as usize {
-                    bail!("an Enum field has {} variants, more than a ClickHouse Enum16 column can number", variants.len());
+                    bail!(
+                        "an Enum field has {} variants, more than a ClickHouse Enum16 column can number",
+                        variants.len()
+                    );
                 }
                 ChType::Enum {
                     variants: variants.clone(),

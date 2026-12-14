@@ -47,63 +47,21 @@ type chainProgress = {
 
 // --- A chain's sources. ---
 
-// Rust builds a chain's production sources from this config at the start:
+// Rust builds a chain's production sources from config.yaml at the start:
 // HyperSync for EVM, Fuel and SVM, and RPC for EVM.
 
-type rpcSourceConfig = {
-  url: string,
-  sourceFor: Source.sourceFor,
-  ws?: string,
-  headers?: dict<string>,
-  // Rust fills in the defaults of what config.yaml leaves out.
-  syncConfig: Config.sourceSyncOptions,
-}
-
-type sourcesConfig = {
-  chainId: int,
-  ecosystem: Ecosystem.name,
-  // A missing API token fails here, with how to get one.
-  hyperSync?: Config.hyperSync,
-  rpcs: array<rpcSourceConfig>,
-  maxAddressesPerRequest: int,
-  userAgent: string,
-}
-
-let userAgent = `hyperindex/${Utils.EnvioPackage.value.version}`
-
-// The addon sources config.yaml names for a chain, which Rust builds. None for
-// a chain whose sources JavaScript makes (`hostSourcesOf`).
-let sourcesConfigOf = (chainConfig: Config.chain, ~maxAddressesPerRequest: int): option<
-  sourcesConfig,
-> => {
-  let fromChainConfig = (~hyperSync=?, ~rpcs=[]) => Some({
-    chainId: chainConfig.id->ChainId.toInt,
-    ecosystem: chainConfig.ecosystem,
-    ?hyperSync,
-    rpcs,
-    maxAddressesPerRequest,
-    userAgent,
-  })
+// A chain whose sources JavaScript makes (`hostSourcesOf`) rather than Rust
+// from config.yaml.
+let isHostSourced = (chainConfig: Config.chain) =>
   switch chainConfig.sourceConfig {
-  | Config.EvmSourceConfig({hypersync, rpcs}) =>
-    fromChainConfig(
-      ~hyperSync=?hypersync,
-      ~rpcs=rpcs->Array.map((rpc): rpcSourceConfig => {
-        url: rpc.url,
-        sourceFor: rpc.sourceFor,
-        ws: ?rpc.ws,
-        headers: ?rpc.headers,
-        syncConfig: rpc.syncConfig,
-      }),
-    )
-  | Config.FuelSourceConfig({hypersync})
-  | Config.SvmSourceConfig({hypersync}) =>
-    fromChainConfig(~hyperSync=hypersync)
-  | Config.SimulateSourceConfig(_)
-  | Config.CustomSources(_) =>
-    None
+  | Config.SimulateSourceConfig(_) | Config.CustomSources(_) => true
+  | Config.EvmSourceConfig(_) | Config.FuelSourceConfig(_) | Config.SvmSourceConfig(_) => false
   }
-}
+
+let hostSourcedChainIds = (config: Config.t) =>
+  config.chainMap
+  ->ChainMap.values
+  ->Array.filterMap(chainConfig => chainConfig->isHostSourced ? Some(chainConfig.id) : None)
 
 // The sources JavaScript makes for a chain: the test indexer's simulated one,
 // and the ready-made ones tests hand over.
@@ -202,7 +160,6 @@ type startChain = {
   onEventRegistrations: array<eventRegistrationRecord>,
   onBlockRegistrations: array<blockRegistrationRecord>,
   onTransactionRegistrations: array<transactionRegistrationRecord>,
-  sources?: sourcesConfig,
   boundFieldsJson: array<string>,
 }
 
@@ -211,7 +168,6 @@ let startChainOf = (
   ~onEventRegistrations: array<Internal.onEventRegistration>,
   ~onBlockRegistrations: array<Internal.onBlockRegistration>,
   ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
-  ~maxAddressesPerRequest,
   ~logger: Logger.t,
 ): startChain => {
   chainId: chainConfig.id,
@@ -235,7 +191,6 @@ let startChainOf = (
   onTransactionRegistrations: onTransactionRegistrations->Array.map((
     reg
   ): transactionRegistrationRecord => {index: reg.index}),
-  sources: ?(chainConfig->sourcesConfigOf(~maxAddressesPerRequest)),
   boundFieldsJson: logger.boundFieldsJson,
 }
 
@@ -303,9 +258,14 @@ type request =
       progressBeforeRollback: array<chainBlock>,
     })
   | FinalizeBackfill({request: int, chainIds: array<ChainId.t>})
-  | Exit({request: int})
+  | Flush({request: int})
+  | Exit({})
   | StageChainMeta({chains: array<chainMeta>})
   | ArrivedAtHead({})
+  // Report what only JavaScript counts, for a scrape. Answered `Metrics`,
+  // with a runtime sample when `runtime`: taking one resets the event loop
+  // histogram, so only a runtime scrape asks for it.
+  | ReportMetrics({request: int, runtime: bool})
   | Failed({message: string, cause?: string})
 
 // --- What ReScript answers. ---
@@ -321,6 +281,7 @@ type answer =
   | RollbackPrepared({progressDiffs: array<progressDiff>, forkBlocks: array<chainBlock>})
   | RollbackCommitted(unit)
   | Finalized({readyAt: float})
+  | Metrics({counters: HostCounters.t, runtime?: NodeRuntime.sample})
 
 // --- The class. ---
 
@@ -345,6 +306,7 @@ external startNative: (
   t,
   startConfig,
   array<startChain>,
+  array<ChainId.t>,
   array<chainSource>,
   array<ChainId.t>,
   Logger.native,
@@ -358,6 +320,7 @@ let start = (
   indexer: t,
   ~config,
   ~chains,
+  ~hostSourcedChainIds: array<ChainId.t>,
   ~hostSources: array<(ChainId.t, chainSource)>,
   ~logger: Logger.t,
   ~clock: Clock.t,
@@ -366,6 +329,7 @@ let start = (
   indexer->startNative(
     config,
     chains,
+    hostSourcedChainIds,
     hostSources->Array.map(((_, source)) => source),
     hostSources->Array.map(((chainId, _)) => chainId),
     logger.output.native,
@@ -414,65 +378,3 @@ type writtenCheckpoints = {
 }
 @send
 external recordWrittenCheckpoints: (t, writtenCheckpoints) => unit = "recordWrittenCheckpoints"
-
-type chainMetrics = {
-  chainId: ChainId.t,
-  firstEventBlockNumber: option<int>,
-  committedProgressBlockNumber: int,
-  committedProgressBlockTime: option<int>,
-  progressLatencyMs: option<int>,
-  readyAt: option<float>,
-  numEventsProcessed: float,
-  bufferBlockNumber: int,
-  // The end block once the chain has processed to it, else the head.
-  knownHeight: int,
-  sourceBlockNumber: int,
-  startBlock: int,
-  endBlock: option<int>,
-  partitionsCount: int,
-  blockRangeFetchSeconds: float,
-  blockRangeFetchCount: float,
-  blockRangeFetchedEvents: float,
-  blockRangeFetchedBlocks: float,
-  parseSeconds: float,
-  reorgCount: int,
-  reorgDetectedBlock: option<int>,
-  rollbackTargetBlock: option<int>,
-  poweredByHyperSync: bool,
-  // Every live registration, an address registered for two contracts counted
-  // twice.
-  numAddresses: int,
-  // Contract name and count, in the chain's contract-id order.
-  addressesByContract: array<(string, int)>,
-  addressStoreBytes: float,
-  bufferRowCount: int,
-  bufferBytes: float,
-  // Partition queries in flight on the chain's sources.
-  inFlightCount: int,
-  // The status times count the status the sources are in now up to this
-  // reading.
-  idleSeconds: float,
-  waitingForNewBlockSeconds: float,
-  queryingSeconds: float,
-  // Rate-limit waits, the one in progress included.
-  rateLimitTimeMs: float,
-  // Until the longest rate-limit window in progress resets.
-  rateLimitResetInMs: option<float>,
-}
-
-type metrics = {
-  isInReorgThreshold: bool,
-  hasArrivedAtHead: bool,
-  processingStalledOnFetchSeconds: float,
-  rollbackSeconds: float,
-  rollbackCount: int,
-  rollbackEventsCount: float,
-  chains: array<chainMetrics>,
-  sourceRequests: array<Metrics.sourceRequestMetrics>,
-  // A source with no height yet is left out.
-  sourceHeights: array<Metrics.sourceHeightMetrics>,
-  // Every source a wait has asked for a height stream, one that never
-  // connected included.
-  sourceHeightStreams: array<Metrics.sourceHeightStreamMetrics>,
-}
-@send external metrics: t => metrics = "metrics"

@@ -629,7 +629,7 @@ fn mutated_fixtures_never_panic() {
             Value::Array(items) => items
                 .iter_mut()
                 .for_each(|child| replace_nth(child, target, new, replaced)),
-            _ => {}
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
         }
     }
 
@@ -685,9 +685,11 @@ fn mutated_fixtures_never_panic() {
 #[test]
 fn resolves_shared_type_graphs_without_blowing_up() {
     let depth = 40;
-    let mut types = vec![r#"{ "name": "T0", "type": { "kind": "struct",
+    let mut types = vec![
+        r#"{ "name": "T0", "type": { "kind": "struct",
              "fields": [{ "name": "x", "type": "u8" }] } }"#
-        .to_string()];
+            .to_string(),
+    ];
     for i in 1..depth {
         types.push(format!(
             r#"{{ "name": "T{i}", "type": {{ "kind": "struct", "fields": [

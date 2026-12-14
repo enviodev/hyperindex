@@ -7,11 +7,11 @@ use hypersync_client::format;
 use hypersync_client::simple_types;
 use strum::VariantArray;
 
-use super::table::{make_key, ChunkBuilder, ColumnKind, RowRef, Schema, MAX_POSITION};
-use crate::chain_buffer::deliver::{build_columns, cells, hex_quantity, Column, Columns};
+use super::table::{ChunkBuilder, ColumnKind, MAX_POSITION, RowRef, Schema, make_key};
+use crate::chain_buffer::deliver::{Column, Columns, build_columns, cells, hex_quantity};
 use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
 use crate::ecosystems::evm::format::{
-    encode_address, map_i64, AccessList as AccessListItem, Authorization as AuthorizationItem,
+    AccessList as AccessListItem, Authorization as AuthorizationItem, encode_address, map_i64,
 };
 use crate::js_number::u64_to_js;
 
@@ -383,7 +383,10 @@ impl EvmTxField {
             TransactionIndex | Status | Type | L1FeeScalar => ColumnKind::U64,
             Hash | Root => ColumnKind::Fixed(32),
             From | To | ContractAddress => ColumnKind::Fixed(20),
-            _ => ColumnKind::Var,
+            Gas | GasPrice | MaxPriorityFeePerGas | MaxFeePerGas | CumulativeGasUsed
+            | EffectiveGasPrice | GasUsed | Input | Nonce | Value | V | R | S | LogsBloom
+            | YParity | MaxFeePerBlobGas | BlobVersionedHashes | L1Fee | L1GasPrice | L1GasUsed
+            | GasUsedForL1 | AccessList | AuthorizationList => ColumnKind::Var,
         }
     }
 }
@@ -642,14 +645,14 @@ mod tests {
             .columns
             .iter()
             .map(|(name, column)| {
-                (
-                    *name,
-                    match column {
-                        Column::I64(values) => format!("{values:?}"),
-                        Column::Big(values) => format!("{values:?}"),
-                        _ => "other".to_string(),
-                    },
-                )
+                let described = if let Column::I64(values) = column {
+                    format!("{values:?}")
+                } else if let Column::Big(values) = column {
+                    format!("{values:?}")
+                } else {
+                    "other".to_string()
+                };
+                (*name, described)
             })
             .collect();
         assert_eq!(

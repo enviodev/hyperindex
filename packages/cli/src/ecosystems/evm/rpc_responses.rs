@@ -7,15 +7,15 @@
 //! against: one source of truth for which fields a chain may legitimately not
 //! have.
 
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
 use hypersync_client::format;
 use hypersync_client::simple_types::{Block, Transaction};
 use serde_json::Value as Json;
 
 use super::fields::{
-    block_field_missing, transaction_field_missing, BlockField, EvmTxField, TransactionField,
+    BlockField, EvmTxField, TransactionField, block_field_missing, transaction_field_missing,
 };
-use super::rpc_fields::{set_block_field, set_tx_field, tx_carrier, tx_field_column, Carrier};
+use super::rpc_fields::{Carrier, set_block_field, set_tx_field, tx_carrier, tx_field_column};
 
 /// Why a response could not be turned into a row. The two are handled very
 /// differently (one stops the source, the other only delays it), so they are
@@ -178,6 +178,11 @@ pub(crate) fn fill_effective_gas_price(tx: &mut Transaction, transaction: &Json)
 /// `accessList` unless it is typed, and no `authorizationList` unless it is
 /// EIP-7702, so their absence is the transaction's shape rather than a gap in
 /// the response. HyperSync serves both as columns and keeps flagging them.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "every other field defers to `transaction_field_missing`, whose exhaustive match \
+              decides for a new field"
+)]
 fn rpc_transaction_field_missing(
     tx: &Transaction,
     field: TransactionField,

@@ -7,10 +7,10 @@ type startCmd = {
   reset: bool,
   cwd: string,
   env: dict<JSON.t>,
-  config: JSON.t,
+  config: Core.loadConfigOptions,
 }
-type migrateCmd = {reset: bool, config: JSON.t}
-type dropSchemaCmd = {config: JSON.t}
+type migrateCmd = {reset: bool, config: Core.loadConfigOptions}
+type dropSchemaCmd = {config: Core.loadConfigOptions}
 
 type command =
   | Start(startCmd)
@@ -64,17 +64,17 @@ let runWith = async (args, ~env, ~logger) => {
       | Some(json) =>
         switch decodeCommand(json->JSON.parseOrThrow) {
         | Start({reset, cwd, env, config}) =>
-          Config.prime(config)
           processChdir(cwd)
           // Before the config reads the environment: `envio dev` hands its
           // ClickHouse settings over here.
           applyEnv(env)
+          Config.setSource(config)
           await Main.start(~logger, ~reset)
         | Migrate({reset, config}) =>
-          Config.prime(config)
+          Config.setSource(config)
           await Main.migrate(~logger, ~reset)
         | DropSchema({config}) =>
-          Config.prime(config)
+          Config.setSource(config)
           await Main.dropSchema(~logger)
         }
       }

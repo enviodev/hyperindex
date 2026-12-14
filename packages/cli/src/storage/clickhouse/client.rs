@@ -1,11 +1,12 @@
-use std::sync::{Arc, Mutex, RwLock};
+use parking_lot::{Mutex, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use bytes::Bytes;
 
 use super::row_binary::EncodedRows;
-use super::select::{External, Read, EXTERNAL_STRUCTURE};
+use super::select::{EXTERNAL_STRUCTURE, External, Read};
 
 const MAX_RETRIES: u32 = 8;
 
@@ -183,12 +184,12 @@ impl Client {
     }
 
     fn http(&self) -> reqwest::Client {
-        self.http.read().unwrap().0.clone()
+        self.http.read().0.clone()
     }
 
     #[cfg(test)]
     fn idle_timeout(&self) -> Duration {
-        self.http.read().unwrap().1
+        self.http.read().1
     }
 
     /// Keeps idle sockets as long as the answer says the server does. A pool
@@ -202,7 +203,7 @@ impl Client {
         else {
             return;
         };
-        let mut http = self.http.write().unwrap();
+        let mut http = self.http.write();
         if http.1 == timeout {
             return;
         }
@@ -302,7 +303,7 @@ impl Client {
         else {
             return Ok(());
         };
-        let mut served_by = self.served_by.lock().unwrap();
+        let mut served_by = self.served_by.lock();
         match served_by.as_deref() {
             None => {
                 *served_by = Some(node.to_string());
@@ -388,7 +389,9 @@ impl Client {
                     pending.push((mid, end, retries - 1));
                     pending.push((start, mid, retries - 1));
                 }
-                _ => pending.push((start, end, retries - 1)),
+                Retry::Never | Retry::SameRows | Retry::Halved => {
+                    pending.push((start, end, retries - 1))
+                }
             }
         }
         Ok(())
@@ -679,7 +682,7 @@ mod tests {
     use super::*;
     use crate::storage::clickhouse::ch_type::ChType;
     use crate::storage::clickhouse::mock_server::MockClickHouse;
-    use crate::storage::clickhouse::row_binary::{encode_values, Value};
+    use crate::storage::clickhouse::row_binary::{Value, encode_values};
     use pretty_assertions::assert_eq;
 
     struct TestClient {
@@ -689,7 +692,7 @@ mod tests {
 
     impl TestClient {
         fn warnings(&self) -> Vec<String> {
-            self.warnings.lock().unwrap().clone()
+            self.warnings.lock().clone()
         }
     }
 
@@ -706,7 +709,7 @@ mod tests {
         let client = Client::new(
             connection(url),
             tuning,
-            Arc::new(move |message: &str| collected.lock().unwrap().push(message.to_string())),
+            Arc::new(move |message: &str| collected.lock().push(message.to_string())),
         )
         .unwrap();
         TestClient { client, warnings }
@@ -1180,18 +1183,26 @@ mod tests {
         );
     }
 
-    /// An address nothing listens on, so every connection to it is refused.
-    async fn refused_url() -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        drop(listener);
-        url
+    /// A port held bound but never listened on: every connection to it is
+    /// refused, and no other test can take it while this is alive. A port
+    /// let go of instead could be reused by a server another test starts.
+    struct RefusedAddress {
+        _bound: tokio::net::TcpSocket,
+        url: String,
+    }
+
+    fn refused_address() -> RefusedAddress {
+        let bound = tokio::net::TcpSocket::new_v4().unwrap();
+        bound.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let url = format!("http://{}", bound.local_addr().unwrap());
+        RefusedAddress { _bound: bound, url }
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_refused_connection_is_retried() {
+        let refused = refused_address();
         let client = client_at(
-            refused_url().await,
+            refused.url.clone(),
             Tuning {
                 retries: 3,
                 max_retry_delay: Duration::ZERO,
@@ -1220,7 +1231,8 @@ mod tests {
     /// setting to check, and the cause said once.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_unreachable_server_names_the_host_setting() {
-        let url = refused_url().await;
+        let refused = refused_address();
+        let url = refused.url.clone();
         let client = client_at(
             url.clone(),
             Tuning {
@@ -1332,8 +1344,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_batch_stops_retrying_once_it_is_out_of_time() {
+        let refused = refused_address();
         let client = client_at(
-            refused_url().await,
+            refused.url.clone(),
             Tuning {
                 retries: 8,
                 max_retry_delay: Duration::ZERO,

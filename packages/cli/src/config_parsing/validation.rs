@@ -1,17 +1,21 @@
 // use super::chain_helpers;
 use super::human_config::svm::{ArgDef, ArgType};
-use super::human_config::{self, evm::HumanConfig, StartBlock};
+use super::human_config::{self, StartBlock, evm::HumanConfig};
 use crate::constants::reserved_keywords::RESERVED_NAMES;
 use crate::storage::types::MAX_STORED_BLOCK;
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
 use regex::Regex;
+use std::sync::LazyLock;
 
 // It must start with a letter or underscore.
 // It can contain letters, numbers, and underscores.
 // It must have a maximum length of 63 characters (the first character + 62 subsequent characters)
+static POSTGRES_DB_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[a-zA-Z_][a-zA-Z0-9_]{0,62}$").expect("a literal pattern compiles")
+});
+
 pub(crate) fn is_valid_postgres_db_name(name: &str) -> bool {
-    let re = Regex::new(r"^[a-zA-Z_][a-zA-Z0-9_]{0,62}$").unwrap();
-    re.is_match(name)
+    POSTGRES_DB_NAME.is_match(name)
 }
 
 pub(crate) fn is_valid_ethereum_address(address: &str) -> bool {
@@ -72,13 +76,11 @@ fn check_reserved_words(words: &[String]) -> Vec<String> {
 }
 
 fn is_valid_identifier(s: &str) -> bool {
-    // Check if the string is empty
-    if s.is_empty() {
+    let Some(first_char) = s.chars().next() else {
         return false;
-    }
+    };
 
     // Check the first character to ensure it's not a digit
-    let first_char = s.chars().next().unwrap();
     if let '0'..='9' = first_char {
         return false;
     }
@@ -153,21 +155,20 @@ pub(crate) fn validate_no_contract_start_block_with_latest<T>(
     start_block: StartBlock,
     contracts: Option<&Vec<human_config::ChainContract<T>>>,
 ) -> anyhow::Result<()> {
-    if let StartBlock::Tag(_) = start_block {
-        if let Some(contract) = contracts
+    if let StartBlock::Tag(_) = start_block
+        && let Some(contract) = contracts
             .into_iter()
             .flatten()
             .find(|contract| contract.start_block.is_some())
-        {
-            return Err(anyhow!(
-                "Contract {:?} on chain {} sets start_block, but the chain's start_block is \
+    {
+        return Err(anyhow!(
+            "Contract {:?} on chain {} sets start_block, but the chain's start_block is \
                  \"latest\". A contract can't start before its chain does, and \"latest\" \
                  isn't known until the indexer first runs. Remove the contract's start_block, \
                  or pin the chain's start_block to a fixed value.",
-                contract.name,
-                chain_id
-            ));
-        }
+            contract.name,
+            chain_id
+        ));
     }
     Ok(())
 }
@@ -191,6 +192,32 @@ fn validate_blocks_fit_storage(
     Ok(())
 }
 
+/// Rejects an address listed twice for one contract on a chain, which would
+/// write the same address row twice. Addresses are compared
+/// case-insensitively: checksum and lowercase spellings are one address at
+/// runtime. The same address under two different contracts is allowed: each
+/// contract indexes it with its own events.
+fn validate_addresses_listed_once<T>(
+    chain_id: impl std::fmt::Display,
+    contracts: Option<&[human_config::ChainContract<T>]>,
+) -> anyhow::Result<()> {
+    let mut addresses_by_contract = std::collections::HashSet::new();
+    for contract in contracts.unwrap_or_default() {
+        for contract_address in contract.address.clone().into_iter() {
+            if !addresses_by_contract.insert((contract_address.to_lowercase(), &contract.name)) {
+                return Err(anyhow!(
+                    "Address {} is listed multiple times for the contract {} on chain {}. \
+                     Please remove the duplicate from your config.",
+                    contract_address,
+                    contract.name,
+                    chain_id
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_deserialized_fuel_config_yaml(
     fuel_config: &human_config::fuel::HumanConfig,
 ) -> anyhow::Result<()> {
@@ -207,6 +234,7 @@ pub(crate) fn validate_deserialized_fuel_config_yaml(
             chain.start_block,
             chain.contracts.as_ref(),
         )?;
+        validate_addresses_listed_once(chain.id, chain.contracts.as_deref())?;
     }
     validate_contract_names_unique(&defined_contract_names(
         fuel_config.contracts.as_ref(),
@@ -225,14 +253,13 @@ impl human_config::evm::Chain {
         // to a concrete block (see `indexer::latest_start_block`).
         if let (Some(network_endblock), StartBlock::Number(start_block)) =
             (self.end_block, self.start_block)
+            && network_endblock < start_block
         {
-            if network_endblock < start_block {
-                return Err(anyhow!(
-                    "The config has an end_block smaller than start_block for chain {}. end_block \
+            return Err(anyhow!(
+                "The config has an end_block smaller than start_block for chain {}. end_block \
                      must be greater than or equal to start_block.",
-                    self.id
-                ));
-            }
+                self.id
+            ));
         }
         Ok(())
     }
@@ -259,13 +286,6 @@ pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> any
         chain.validate_endblock_lte_startblock()?;
         chain.validate_no_contract_start_block_with_latest()?;
 
-        // Addresses are compared case-insensitively: checksum and lowercase
-        // spellings of the same address are one address at runtime. The same
-        // address under two different contracts is allowed: each contract
-        // indexes it with its own events.
-        let mut addresses_by_contract: std::collections::HashSet<(String, String)> =
-            std::collections::HashSet::new();
-
         for contract in chain.contracts.as_ref().unwrap_or(&vec![]) {
             // Checking if contract addresses are valid addresses
             for contract_address in contract.address.clone().into_iter() {
@@ -278,20 +298,9 @@ pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> any
                         contract_address,
                     ));
                 }
-
-                if !addresses_by_contract
-                    .insert((contract_address.to_lowercase(), contract.name.clone()))
-                {
-                    return Err(anyhow!(
-                        "Address {} is listed multiple times for the contract {} on chain {}. \
-                         Please remove the duplicate from your config.",
-                        contract_address,
-                        contract.name,
-                        chain.id
-                    ));
-                }
             }
         }
+        validate_addresses_listed_once(chain.id, chain.contracts.as_deref())?;
     }
     let contract_names = defined_contract_names(
         evm_config.contracts.as_ref(),
@@ -581,9 +590,11 @@ mod tests {
             super::StartBlock::Tag(super::human_config::StartBlockTag::Latest),
             None,
         );
-        assert!(chain_no_end_block
-            .validate_endblock_lte_startblock()
-            .is_ok());
+        assert!(
+            chain_no_end_block
+                .validate_endblock_lte_startblock()
+                .is_ok()
+        );
     }
 
     #[test]

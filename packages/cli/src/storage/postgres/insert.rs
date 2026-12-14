@@ -7,7 +7,7 @@
 //! keeping it as one value.
 
 use super::ddl::ColumnSpec;
-use super::pg_type::{pg_field_type, ChainIdMode};
+use super::pg_type::{ChainIdMode, pg_field_type};
 use crate::storage::schema::FieldType;
 
 /// How a column's array of values is cast in an `unnest`. An enum array is sent
@@ -27,7 +27,22 @@ fn unnest_cast(column: &ColumnSpec, pg_schema: &str, chain_id_mode: ChainIdMode)
     );
     match column.field_type {
         FieldType::Enum { .. } => format!("TEXT[]::{array_type}"),
-        _ => array_type,
+        FieldType::String
+        | FieldType::Boolean
+        | FieldType::Uint32
+        | FieldType::UInt52
+        | FieldType::SmallInt
+        | FieldType::Bytea
+        | FieldType::UInt64
+        | FieldType::Int32
+        | FieldType::ChainId
+        | FieldType::Number
+        | FieldType::BigInt { .. }
+        | FieldType::BigDecimal { .. }
+        | FieldType::Serial
+        | FieldType::BigSerial
+        | FieldType::Json
+        | FieldType::Date => array_type,
     }
 }
 

@@ -9,10 +9,10 @@ use hypersync_client_solana::simple_types as simple;
 use serde::{Deserialize, Serialize};
 use strum::VariantArray;
 
-use super::table::{make_key, ChunkBuilder, ColumnKind, RowRef, Schema, MAX_POSITION};
+use super::table::{ChunkBuilder, ColumnKind, MAX_POSITION, RowRef, Schema, make_key};
 use crate::chain_buffer::deliver::{
-    build_columns, cells, utf8, Column, Columns, SvmAccountActivityOut, SvmAccountTokenOut,
-    SvmLamportsOut,
+    Column, Columns, SvmAccountActivityOut, SvmAccountTokenOut, SvmLamportsOut, build_columns,
+    cells, utf8,
 };
 use crate::ecosystems::svm::types::bigint_u64;
 use crate::js_number::u64_to_js;
@@ -100,11 +100,10 @@ pub(crate) fn encode_strings<S: AsRef<str>>(values: &[S]) -> Result<Vec<u8>> {
 
 pub(crate) fn decode_strings(mut bytes: &[u8]) -> Vec<String> {
     let mut values = Vec::new();
-    while bytes.len() >= 4 {
-        let len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
-        let end = (4 + len).min(bytes.len());
-        values.push(utf8(&bytes[4..end]));
-        bytes = &bytes[end..];
+    while let Some((len, rest)) = bytes.split_first_chunk::<4>() {
+        let end = (u32::from_le_bytes(*len) as usize).min(rest.len());
+        values.push(utf8(&rest[..end]));
+        bytes = &rest[end..];
     }
     values
 }
@@ -225,7 +224,9 @@ impl SvmBlockField {
         use SvmBlockField::*;
         match self {
             Hash | ParentHash => ColumnKind::Var,
-            _ => ColumnKind::U64,
+            Slot | Time | Height | ParentSlot | TransactionCount | FailedTransactionCount => {
+                ColumnKind::U64
+            }
         }
     }
 }
@@ -254,11 +255,7 @@ pub(crate) struct SvmTransactionCounts {
 }
 
 fn present_bit(field: SvmBlockField, present: bool) -> u64 {
-    if present {
-        1 << field as u32
-    } else {
-        0
-    }
+    if present { 1 << field as u32 } else { 0 }
 }
 
 /// Appends a HyperSync block, with its slot's transaction counts when the
@@ -429,7 +426,8 @@ impl SvmTxField {
         use SvmTxField::*;
         match self {
             TransactionIndex | Success | Fee | ComputeUnitsConsumed => ColumnKind::U64,
-            _ => ColumnKind::Var,
+            Signature | FeePayer | Err | AccountKeys | RecentBlockhash | Version
+            | AllSignatures | AccountActivities => ColumnKind::Var,
         }
     }
 }
@@ -599,11 +597,7 @@ pub(crate) fn push_transaction(
 }
 
 fn present_tx_bit(field: SvmTxField, present: bool) -> u64 {
-    if present {
-        1 << field as u32
-    } else {
-        0
-    }
+    if present { 1 << field as u32 } else { 0 }
 }
 
 fn transaction_column(

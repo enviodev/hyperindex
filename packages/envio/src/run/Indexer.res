@@ -20,6 +20,17 @@ type headRetry =
   // default for a migration, which nobody watches recover.
   | @as("Once") Once
 
+// Serves metrics, health and the dev console over HTTP once the indexer is
+// set up.
+type serve = {
+  // Overrides the port the environment names. 0 binds any free port, which
+  // `httpPort` then reads.
+  port?: int,
+  // Holds the process open while it serves, as a listening Node server does:
+  // off for a test's indexer.
+  keepProcessAlive: bool,
+}
+
 type options = {
   purpose: purpose,
   reset: bool,
@@ -28,15 +39,16 @@ type options = {
   headRetry?: headRetry,
   cacheDir: string,
   sourceTiming?: Runtime.nativeTiming,
+  serve?: serve,
 }
 
 @send
 external makeNative: (
   Core.indexerCtor,
   StorageClient.options,
-  string,
+  Core.projectConfig,
   options,
-  array<Runtime.sourcesConfig>,
+  array<ChainId.t>,
   array<Runtime.chainSource>,
   array<ChainId.t>,
   Logger.native,
@@ -47,7 +59,7 @@ external makeNative: (
 @send
 external inMemoryNative: (
   Core.indexerCtor,
-  string,
+  Core.projectConfig,
   array<Runtime.chainProgress>,
   StorageClient.addresses,
 ) => t = "inMemory"
@@ -55,6 +67,22 @@ external inMemoryNative: (
 // Where each chain starts, or where it stood for a supervisor. Empty for an
 // indexer that runs no chain.
 @send external chains: t => array<Runtime.chainProgress> = "chains"
+
+// The port the indexer serves on: None for one that doesn't serve.
+@get external httpPort: t => Nullable.t<int> = "httpPort"
+
+// What JavaScript reports alongside Rust's own readings.
+type hostReport = {counters: HostCounters.t, runtime: NodeRuntime.sample}
+
+// What a split run's worker reports to its supervisor, as an opaque string.
+@send external metricsSnapshot: (t, hostReport) => string = "metricsSnapshot"
+
+// Keeps a worker's latest `metricsSnapshot`, which the supervisor's server and
+// display then read. The worker id labels the worker's runtime samples.
+@send external addWorkerSnapshot: (t, string, string) => unit = "addWorkerSnapshot"
+
+// Whether every chain has reached its head or end block.
+@send external hasArrivedAtHead: t => bool = "hasArrivedAtHead"
 
 @send
 external storedEffectCaches: t => array<StorageClient.storedEffectCache> = "storedEffectCaches"
@@ -64,12 +92,10 @@ external storedEffectCaches: t => array<StorageClient.storedEffectCache> = "stor
 @send
 external contractAddresses: (t, ChainId.t, string) => array<Address.t> = "contractAddresses"
 
-// What reads the head of a `latest` chain: the config of the sources Rust
-// makes, which it makes only when it resolves that head, and the sources
-// JavaScript makes. No registrations exist yet, and none are needed to ask a
-// backend how far it has got.
-let latestStartBlockSources = (config: Config.t, ~clock) => {
-  let sourcesConfigs = []
+// The sources JavaScript makes that read the head of a `latest` chain. Rust
+// reads the others from config.yaml's. No registrations exist yet, and none
+// are needed to ask a backend how far it has got.
+let latestStartBlockHostSources = (config: Config.t, ~clock) => {
   let hostSources = []
   let hostSourceChainIds = []
   config.chainMap
@@ -78,10 +104,6 @@ let latestStartBlockSources = (config: Config.t, ~clock) => {
     switch chainConfig.startBlock {
     | Block(_) => ()
     | Latest =>
-      // Only the height is read, never an address-filtered range.
-      chainConfig
-      ->Runtime.sourcesConfigOf(~maxAddressesPerRequest=1)
-      ->Option.forEach(sourcesConfig => sourcesConfigs->Array.push(sourcesConfig)->ignore)
       let addressStore = AddressStore.make(~ecosystem=chainConfig.ecosystem, ~contracts=[])
       chainConfig
       // With no block handler, nothing counts from the chain's start block.
@@ -93,7 +115,7 @@ let latestStartBlockSources = (config: Config.t, ~clock) => {
       })
     }
   )
-  (sourcesConfigs, hostSources, hostSourceChainIds)
+  (hostSources, hostSourceChainIds)
 }
 
 // The indexer of the config's chains, kept in the stores `storage` names.
@@ -107,13 +129,14 @@ let make = async (
   ~cacheDir=Storage.defaultCacheDir(),
   ~headRetry=?,
   ~sourceTiming: Runtime.timing={},
+  ~serve=?,
 ) => {
   let clock = sourceTiming.clock->Option.getOr(Clock.real)
-  let (sourcesConfigs, hostSources, hostSourceChainIds) = config->latestStartBlockSources(~clock)
+  let (hostSources, hostSourceChainIds) = config->latestStartBlockHostSources(~clock)
 
   await Core.getAddon().indexer->makeNative(
     storage,
-    config.publicJson->JSON.stringify,
+    config.native,
     {
       purpose,
       reset,
@@ -121,8 +144,9 @@ let make = async (
       ?headRetry,
       cacheDir: cacheDir->NodeJs.Path.toString,
       sourceTiming: sourceTiming->Runtime.nativeTimingOf,
+      ?serve,
     },
-    sourcesConfigs,
+    config->Runtime.hostSourcedChainIds,
     hostSources,
     hostSourceChainIds,
     logger.output.native,
@@ -134,7 +158,7 @@ let make = async (
 // The test indexer's: its entities stay in JavaScript's memory, and its chains
 // start where the run's block range puts them, from `addresses`.
 let inMemory = (~config: Config.t, ~chains, ~addresses) =>
-  Core.getAddon().indexer->inMemoryNative(config.publicJson->JSON.stringify, chains, addresses)
+  Core.getAddon().indexer->inMemoryNative(config.native, chains, addresses)
 
 // Where each chain's checkpoint sequence stands in the storage.
 let committedFrontier = (indexer: t) =>

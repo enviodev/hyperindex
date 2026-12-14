@@ -1,18 +1,18 @@
 use super::{
     chain_helpers::get_max_reorg_depth_from_id,
     entity_parsing::{
-        schema_source_label, ClickHouseEntityStorage, DefaultChainScope, Entity, EntityColumn,
-        GqlScalar, GraphQLEnum, Schema, MAX_PG_IDENTIFIER_LENGTH, RESERVED_CHAIN_ID_FIELD_NAMES,
+        ClickHouseEntityStorage, DefaultChainScope, Entity, EntityColumn, GqlScalar, GraphQLEnum,
+        MAX_PG_IDENTIFIER_LENGTH, RESERVED_CHAIN_ID_FIELD_NAMES, Schema, schema_source_label,
     },
     env_interpolation::interpolate_config_variables,
     human_config::{
-        self,
+        self, BytesType, HumanConfig,
         evm::{
             Chain as EvmChain, EventConfig as EvmEventConfig, For, HumanConfig as EvmConfig, Rpc,
             RpcSelection,
         },
         fuel::{EventConfig as FuelEventConfig, HumanConfig as FuelConfig},
-        svm, BytesType, HumanConfig,
+        svm,
     },
     hypersync_endpoints,
     numeric::Precision,
@@ -25,14 +25,14 @@ use crate::{
     constants::links,
     ecosystems::evm::abi::AbiOrNestedAbi,
     ecosystems::fuel::abi::{
-        FuelAbi, BURN_EVENT_NAME, CALL_EVENT_NAME, MINT_EVENT_NAME, TRANSFER_EVENT_NAME,
+        BURN_EVENT_NAME, CALL_EVENT_NAME, FuelAbi, MINT_EVENT_NAME, TRANSFER_EVENT_NAME,
     },
-    project_paths::{path_utils, ParsedProjectPaths},
+    project_paths::{ParsedProjectPaths, path_utils},
     type_schema::TypeIdent,
     utils::unique_map,
 };
 use alloy_json_abi::{Event as AlloyEvent, JsonAbi};
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use indexmap::IndexMap;
 use itertools::Itertools;
 
@@ -48,7 +48,7 @@ use hypersync_client_solana::decode::{
     EnumVariant as SvmEnumVariant, FieldType as SvmFieldType, NamedField as SvmNamedField,
 };
 
-use super::svm_catalog::{instruction_catalog, warn_about_unindexable, ResolvedInstruction};
+use super::svm_catalog::{ResolvedInstruction, instruction_catalog, warn_about_unindexable};
 use super::svm_idl::{self, ProgramIdl};
 
 type ContractNameKey = String;
@@ -600,7 +600,7 @@ pub(crate) fn validate_db_column_names(storage: Storage, schema: &Schema) -> any
                     field_names_by_column
                         .entry(column)
                         .or_default()
-                        .push(pg_field.field_name.clone());
+                        .push(pg_field.field_name);
                 }
             }
             for (column, field_names) in field_names_by_column {
@@ -667,12 +667,13 @@ const CLICKHOUSE_DECIMAL_MAX_PRECISION: u32 =
 /// BigDecimal needs both parameters: `@config(precision:)` alone is rejected
 /// by the field parser, so naming only it would send the user in a circle.
 fn precision_fix(stored: &GqlScalar) -> String {
-    match stored {
-        GqlScalar::BigDecimal(_) => format!(
+    if matches!(stored, GqlScalar::BigDecimal(_)) {
+        format!(
             "Add `@config(precision: N, scale: M)` with M <= N <= \
              {CLICKHOUSE_DECIMAL_MAX_PRECISION}"
-        ),
-        _ => format!("Add `@config(precision: N)` with N <= {CLICKHOUSE_DECIMAL_MAX_PRECISION}"),
+        )
+    } else {
+        format!("Add `@config(precision: N)` with N <= {CLICKHOUSE_DECIMAL_MAX_PRECISION}")
     }
 }
 
@@ -697,7 +698,15 @@ pub(crate) fn validate_clickhouse_sorting_key_scalars(
             }
             None => true,
         },
-        _ => false,
+        GqlScalar::ID
+        | GqlScalar::String
+        | GqlScalar::Int
+        | GqlScalar::Float
+        | GqlScalar::Boolean
+        | GqlScalar::Timestamp
+        | GqlScalar::Bytes
+        | GqlScalar::Json
+        | GqlScalar::Custom(_) => false,
     };
 
     for entity in schema.entities_by_name() {
@@ -739,19 +748,19 @@ pub(crate) fn validate_clickhouse_sorting_key_scalars(
                 }
             }
             None => {
-                if let Ok(id_scalar @ GqlScalar::BigInt(_)) = entity.get_id_scalar() {
-                    if stored_as_string(&id_scalar) {
-                        return Err(anyhow!(
-                            "Invalid storage for `{}`. Its `id` is a BigInt, which ClickHouse \
+                if let Ok(id_scalar @ GqlScalar::BigInt(_)) = entity.get_id_scalar()
+                    && stored_as_string(&id_scalar)
+                {
+                    return Err(anyhow!(
+                        "Invalid storage for `{}`. Its `id` is a BigInt, which ClickHouse \
                              stores as a String (sorted lexicographically, not numerically) \
                              unless a precision is set. Since `id` is ClickHouse's sorting key, \
                              add `@config(precision: N)` with N <= \
                              {CLICKHOUSE_DECIMAL_MAX_PRECISION} so the id stores as a numeric \
                              Decimal, or set `@storage(clickhouse: {{orderBy: [...]}})` to sort \
                              by other fields.",
-                            entity.name
-                        ));
-                    }
+                        entity.name
+                    ));
                 }
             }
         }
@@ -1196,7 +1205,7 @@ impl SystemConfig {
                                 ))?;
 
                                 let contract = Contract::new(
-                                    contract.name.clone(),
+                                    contract.name,
                                     l_contract.handler,
                                     events,
                                     Abi::fuel(fuel_abi),
@@ -1240,7 +1249,7 @@ impl SystemConfig {
                                     return Err(anyhow!(
                                         "Fuel network id {} is not supported",
                                         network.id
-                                    ))
+                                    ));
                                 }
                             },
                         },
@@ -1456,7 +1465,7 @@ impl SystemConfig {
                 return Err(anyhow!(
                     "Failed to deserialize config. The ecosystem \"{}\" is not supported.",
                     ecosystem
-                ))
+                ));
             }
             None => Ecosystem::Evm,
         };
@@ -1583,28 +1592,33 @@ impl DataSource {
                 continue;
             }
             match parse_url(rpc.url.as_str()) {
-              None => return Err(anyhow!("The RPC url \"{}\" is incorrect format. The RPC url needs to start with either http:// or https://", rpc.url)),
-              Some(url) => {
-                let ws = match rpc.ws.as_deref().filter(|ws_url| !ws_url.is_empty()) {
-                    Some(ws_url) => {
-                        if ws_url.starts_with("wss://") || ws_url.starts_with("ws://") {
-                            Some(ws_url.trim_end_matches('/').to_string())
-                        } else {
-                            return Err(anyhow!(
-                                "The WebSocket URL \"{}\" is in incorrect format. \
+                None => {
+                    return Err(anyhow!(
+                        "The RPC url \"{}\" is incorrect format. The RPC url needs to start with either http:// or https://",
+                        rpc.url
+                    ));
+                }
+                Some(url) => {
+                    let ws = match rpc.ws.as_deref().filter(|ws_url| !ws_url.is_empty()) {
+                        Some(ws_url) => {
+                            if ws_url.starts_with("wss://") || ws_url.starts_with("ws://") {
+                                Some(ws_url.trim_end_matches('/').to_string())
+                            } else {
+                                return Err(anyhow!(
+                                    "The WebSocket URL \"{}\" is in incorrect format. \
                                  Expected wss:// or ws:// protocol.",
-                                ws_url
-                            ));
+                                    ws_url
+                                ));
+                            }
                         }
-                    }
-                    None => None,
-                };
-                rpcs.push(Rpc {
-                    url,
-                    ws,
-                    ..rpc.clone()
-                })
-              }
+                        None => None,
+                    };
+                    rpcs.push(Rpc {
+                        url,
+                        ws,
+                        ..rpc.clone()
+                    })
+                }
             }
         }
 
@@ -1626,7 +1640,7 @@ impl DataSource {
             None => {
                 let url = hypersync_endpoint_url.ok_or_else(|| {
                     anyhow!(
-                    "Failed to automatically find HyperSync endpoint for the chain {chain_id}. \
+                        "Failed to automatically find HyperSync endpoint for the chain {chain_id}. \
                      If the chain is supported by HyperSync, provide the endpoint manually:\n\n\
                      chains:\n  - id: {chain_id}\n    hypersync_config:\n      \
                      url: https://{chain_id}.hypersync.xyz\n\n\
@@ -1634,9 +1648,9 @@ impl DataSource {
                      chains:\n  - id: {chain_id}\n    rpc:\n      \
                      url: https://your-rpc-endpoint\n      for: sync\n\n\
                      Read more: {docs_url}",
-                    chain_id = network.id,
-                    docs_url = links::DOC_CONFIGURATION_SCHEMA_HYPERSYNC_CONFIG
-                )
+                        chain_id = network.id,
+                        docs_url = links::DOC_CONFIGURATION_SCHEMA_HYPERSYNC_CONFIG
+                    )
                 })?;
 
                 let parsed_url = parse_url(&url).ok_or_else(|| anyhow!(
@@ -2143,18 +2157,17 @@ impl Contract {
                 (EventKind::Fuel(_), Some(sighash)) => Some(sighash.clone()),
                 (EventKind::Svm(_), _) | (_, None) => None,
             };
-            if let Some(dispatch_key) = dispatch_key {
-                if let Some(existing) =
+            if let Some(dispatch_key) = dispatch_key
+                && let Some(existing) =
                     seen_by_dispatch_key.insert(dispatch_key, event.name.clone())
-                {
-                    return Err(anyhow!(
-                        "Contract {name} has two events the indexer can't tell apart: \
+            {
+                return Err(anyhow!(
+                    "Contract {name} has two events the indexer can't tell apart: \
                          \"{existing}\" and \"{}\". They match the same on-chain data, so the \
                          indexer can't decide which one a log belongs to. Please remove one of \
                          them.",
-                        event.name,
-                    ));
-                }
+                    event.name,
+                ));
             }
         }
 
@@ -2747,8 +2760,8 @@ mod test {
             .expect("in-memory config");
 
         assert_eq!(
-            filesystem.to_public_config_json(false).unwrap(),
-            memory.to_public_config_json(false).unwrap(),
+            filesystem.to_public_config_json().unwrap(),
+            memory.to_public_config_json().unwrap(),
         );
     }
 
@@ -2938,8 +2951,8 @@ mod test {
             .expect("in-memory config");
 
         assert_eq!(
-            filesystem.to_public_config_json(false).unwrap(),
-            memory.to_public_config_json(false).unwrap(),
+            filesystem.to_public_config_json().unwrap(),
+            memory.to_public_config_json().unwrap(),
         );
     }
 
@@ -3148,12 +3161,10 @@ chains:
             .iter()
             .find(|p| p.name == "playerBoostInfo")
             .expect("playerBoostInfo");
-        let names: Vec<Option<&str>> = match &tuple_param.kind {
-            crate::config_parsing::abi_compat::AbiType::Tuple(fields) => {
-                fields.iter().map(|f| f.name.as_deref()).collect()
-            }
-            other => panic!("expected Tuple, got {:?}", other),
+        let crate::config_parsing::abi_compat::AbiType::Tuple(fields) = &tuple_param.kind else {
+            panic!("expected Tuple, got {:?}", tuple_param.kind);
         };
+        let names: Vec<Option<&str>> = fields.iter().map(|f| f.name.as_deref()).collect();
         assert_eq!(
             names,
             vec![Some("a"), Some("b"), Some("c"), Some("d"), Some("e")]
@@ -3404,7 +3415,7 @@ chains:
     // --- validate_entity_storage: per-entity storage routing checks ---
 
     mod entity_storage_validation {
-        use super::super::{validate_entity_storage, validate_relationship_storage, Storage};
+        use super::super::{Storage, validate_entity_storage, validate_relationship_storage};
         use crate::config_parsing::entity_parsing::{
             ClickHouseEntityStorage, ClickHouseTableOptions, Entity, Field, FieldType, Schema,
         };
@@ -3642,7 +3653,7 @@ type SecretB @internal {
     // --- validate_db_column_names: snake_case column collision checks ---
 
     mod db_column_name_validation {
-        use super::super::{validate_db_column_names, Storage};
+        use super::super::{Storage, validate_db_column_names};
         use crate::config_parsing::{
             entity_parsing::{DefaultChainScope, Schema},
             human_config::{BytesType, ColumnNameFormat},
@@ -3733,7 +3744,7 @@ type Transfer {
     // on ClickHouse-backed entities ---
 
     mod clickhouse_nullable_array_validation {
-        use super::super::{validate_clickhouse_nullable_arrays, Storage, StorageBackend};
+        use super::super::{Storage, StorageBackend, validate_clickhouse_nullable_arrays};
         use crate::config_parsing::{
             entity_parsing::{DefaultChainScope, Schema},
             human_config::{BytesType, ColumnNameFormat},
@@ -3864,16 +3875,18 @@ type Foo {
                 .contracts
                 .values()
                 .flat_map(|c| &c.events)
-                .map(|e| match &e.kind {
-                    EventKind::Svm(k) => (
+                .map(|e| {
+                    let EventKind::Svm(k) = &e.kind else {
+                        panic!("expected an Svm event kind, got {:?}", e.kind)
+                    };
+                    (
                         e.name.clone(),
                         k.discriminator.clone(),
                         k.accounts.iter().map(ToString::to_string).collect(),
                         k.args
                             .as_ref()
                             .map(|args| args.iter().map(|a| a.name.clone()).collect()),
-                    ),
-                    other => panic!("expected an Svm event kind, got {other:?}"),
+                    )
                 })
                 .collect()
         }
@@ -3920,7 +3933,7 @@ type Foo {
             .expect("config");
 
             let public: serde_json::Value =
-                serde_json::from_str(&config.to_public_config_json(false).expect("public config"))
+                serde_json::from_str(&config.to_public_config_json().expect("public config"))
                     .expect("json");
             let contract = &public["svm"]["programs"]["Pool"];
 
@@ -4586,11 +4599,11 @@ type Foo {
             .expect("parse");
 
             let contract = config.contracts.values().next().expect("program");
+            let Abi::Svm(abi) = &contract.abi else {
+                panic!("expected Svm abi, got {:?}", contract.abi);
+            };
             assert_eq!(
-                match &contract.abi {
-                    Abi::Svm(abi) => (&abi.source, svm_events(&config)),
-                    other => panic!("expected Svm abi, got {other:?}"),
-                },
+                (&abi.source, svm_events(&config)),
                 (&SvmSchemaSource::Inline, vec![])
             );
         }
@@ -4612,9 +4625,11 @@ type Foo {
             let kinds: Vec<_> = token_metadata
                 .events
                 .iter()
-                .map(|e| match &e.kind {
-                    EventKind::Svm(k) => (e.name.clone(), k.discriminator.clone()),
-                    _ => panic!("expected Svm event kind, got {:?}", e.kind),
+                .map(|e| {
+                    let EventKind::Svm(k) = &e.kind else {
+                        panic!("expected Svm event kind, got {:?}", e.kind)
+                    };
+                    (e.name.clone(), k.discriminator.clone())
                 })
                 .collect();
             assert_eq!(

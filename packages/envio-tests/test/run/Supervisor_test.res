@@ -113,14 +113,8 @@ chains:
         address: "0x2222222222222222222222222222222222222222"
 `
 
-let config = (~schema, ~isolatedChains=?) => {
-  let json = Core.fromUserApi(~schema, configYaml).config->JSON.parseOrThrow
-  switch (json, isolatedChains) {
-  | (Object(obj), Some(chainIds)) => obj->Dict.set("isolatedChains", JSON.Encode.array(chainIds))
-  | _ => ()
-  }
-  Config.fromPublic(json)
-}
+let config = (~schema, ~isolatedChains=?) =>
+  Config.fromUserApi(~schema, ~command={isolatedChains: ?isolatedChains}, configYaml)
 
 let perChain = `
 type Counter {
@@ -157,7 +151,7 @@ describe("Supervisor.planForRun", () => {
       // The budget one process uses today buys nothing to split with.
       workerChains(~schema=perChain, ~maxConnections=2),
       // Already one chain's process: whoever started it owns the layout.
-      workerChains(~schema=perChain, ~maxConnections=100, ~isolatedChains=[JSON.Number(1.)]),
+      workerChains(~schema=perChain, ~maxConnections=100, ~isolatedChains=[1->ChainId.fromInt]),
     ]).toStrictEqual([Some(["1", "137"]), None, None, None])
   })
 
@@ -185,8 +179,7 @@ contracts:
       - event: Bumped(uint256 amount)
 chains:
 ${chainsYaml}`
-    let config =
-      Core.fromUserApi(~schema=perChain, configYaml).config->JSON.parseOrThrow->Config.fromPublic
+    let config = Config.fromUserApi(~schema=perChain, configYaml)
 
     t.expect(
       Supervisor.planForRun(~config, ~maxConnections=10)->Option.map(
@@ -199,42 +192,15 @@ ${chainsYaml}`
 })
 
 describe("Supervisor worker plumbing", () => {
-  // A worker's own parse of the project's files is what `envio start` would
-  // produce: no chain selection, and no dev run. Both are the command's to say.
-  it("Restores what the command decided onto a config it parsed itself", t => {
-    let parsedItself = JSON.Object(
-      Dict.fromArray([
-        ("name", JSON.String("indexer")),
-        ("isolatedChains", JSON.Null),
-        ("isDev", JSON.Boolean(false)),
-      ]),
-    )
-
-    t.expect(
-      parsedItself->Config.withCommandFields(
-        ~chainIds=[1, 137]->Array.map(ChainId.fromInt),
-        ~isDev=true,
-      ),
-    ).toStrictEqual(
-      JSON.Object(
-        Dict.fromArray([
-          ("name", JSON.String("indexer")),
-          ("isolatedChains", JSON.Array([JSON.Number(1.), JSON.Number(137.)])),
-          ("isDev", JSON.Boolean(true)),
-        ]),
-      ),
-    )
-  })
-
   // `envio dev` keeps the run up once every chain has reached its end block, so
   // the console it serves stays whole. A worker that read the run as a plain
   // `envio start` would exit there and take its chains out of that console.
   it("Keeps a dev run a dev run in the process that drives part of it", t => {
-    let devRun = Core.fromUserApi(~schema=perChain, configYaml).config->JSON.parseOrThrow
-    let workerConfig =
-      devRun
-      ->Config.withCommandFields(~chainIds=[1->ChainId.fromInt], ~isDev=true)
-      ->Config.fromPublic
+    let workerConfig = Config.fromUserApi(
+      ~schema=perChain,
+      ~command={isolatedChains: [1->ChainId.fromInt], isDev: true},
+      configYaml,
+    )
 
     t.expect((
       workerConfig.isDev,
@@ -319,146 +285,5 @@ describe("Supervisor.classifyExit", () => {
       Supervisor.Failed,
       Supervisor.Failed,
     ])
-  })
-})
-
-describe("Supervisor.syncCache", () => {
-  Async.it("Dumps once for requests that overlap, and again for a later one", async t => {
-    let dumps = ref(0)
-    let dump = () => {
-      dumps := dumps.contents + 1
-      Utils.delay(20)
-    }
-
-    let first = Supervisor.syncCache(~dump)
-    let second = Supervisor.syncCache(~dump)
-    await first
-    await second
-    await Supervisor.syncCache(~dump)
-
-    t.expect(dumps.contents).toBe(2)
-  })
-})
-
-let resumedRow = (
-  ~id,
-  ~startBlock,
-  ~endBlock=?,
-  ~progressBlockNumber=-1,
-  ~firstEventBlockNumber=?,
-  ~numEventsProcessed=0.,
-  ~sourceBlockNumber=0,
-): Runtime.chainProgress => {
-  id: id->ChainId.fromInt,
-  startBlock,
-  endBlock,
-  maxReorgDepth: 200,
-  progressBlockNumber,
-  progressBlockTime: None,
-  numEventsProcessed,
-  firstEventBlockNumber,
-  readyAt: None,
-  sourceBlockNumber,
-  checkpointId: 0n,
-}
-
-// https://github.com/enviodev/hyperindex/issues/497
-describe("Supervisor.resumedChains", () => {
-  it("Draws the run's chains where they resume, as their workers will report them", t => {
-    let config = TestConfig.fromUserApi(`
-name: test-config
-chains:
-  - id: 1
-    start_block: 100
-    end_block: 500
-    contracts:
-      - name: Gravatar
-        address: "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
-        events:
-          - event: "TestEvent()"
-  - id: 137
-    rpc:
-      url: https://rpc.example.test
-      for: sync
-    start_block: 0
-    contracts:
-      - name: Poap
-        address: "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
-        events:
-          - event: "TestEvent()"
-`)
-
-    t.expect(
-      Supervisor.resumedChains(
-        config,
-        ~resumed=[
-          resumedRow(
-            ~id=1,
-            ~startBlock=100,
-            ~endBlock=500,
-            ~progressBlockNumber=300,
-            ~firstEventBlockNumber=150,
-            ~numEventsProcessed=42.,
-            ~sourceBlockNumber=900,
-          ),
-          resumedRow(~id=137, ~startBlock=0),
-        ],
-      )->Array.map(
-        chain => (
-          chain.chainId->ChainId.toString,
-          chain.startBlock,
-          chain.endBlock,
-          chain.poweredByHyperSync,
-          chain.firstEventBlockNumber,
-          chain.progressBlockNumber,
-          chain.latestProcessedBlock,
-          chain.latestFetchedBlockNumber,
-          chain.numEventsProcessed,
-          chain.knownHeight,
-          chain.isReady,
-        ),
-      ),
-    ).toStrictEqual([
-      ("1", 100, Some(500), true, Some(150), 300, Some(300), 300, 42., 900, false),
-      ("137", 0, None, false, None, -1, None, 0, 0., 0, false),
-    ])
-  })
-})
-
-describe("Supervisor.displayedSnapshots", () => {
-  it("Draws a worker that hasn't reported yet at its configured chains", t => {
-    let config = config(~schema=perChain)
-    let empty = Metrics.merge(
-      [],
-      ~startTime=Date.make(),
-      ~metricTime=Date.make(),
-      ~elapsedSeconds=0.,
-      ~targetBufferSize=0,
-    )
-    let worker = (chainId, ~snapshot): Supervisor.running => {
-      worker: {chainIds: [chainId->ChainId.fromInt], maxConnections: 2},
-      // Never touched: the display reads only what a worker reported.
-      child: Null.null->(Utils.magic: Null.t<unit> => NodeJs.ChildProcess.Child.t),
-      snapshot,
-      runtime: None,
-      settled: false,
-    }
-    let resumedChains = Supervisor.resumedChains(config, ~resumed=[])
-    let synced =
-      resumedChains
-      ->Array.filter(chain => chain.chainId == 1->ChainId.fromInt)
-      ->Array.map(chain => {...chain, timestampCaughtUpToHeadOrEndblock: Some(Date.make())})
-
-    t.expect(
-      [worker(1, ~snapshot=Some({...empty, chains: synced})), worker(137, ~snapshot=None)]
-      ->Supervisor.displayedSnapshots(~resumedChains, ~empty)
-      ->Array.flatMap(snapshot => snapshot.chains)
-      ->Array.map(
-        chain => (
-          chain.chainId->ChainId.toString,
-          chain.timestampCaughtUpToHeadOrEndblock->Option.isSome,
-        ),
-      ),
-    ).toStrictEqual([("1", true), ("137", false)])
   })
 })

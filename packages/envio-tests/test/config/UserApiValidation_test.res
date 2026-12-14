@@ -84,7 +84,7 @@ chains:
     let chain = config.chainMap->ChainMap.values->Array.getUnsafe(0)
     t.expect(chain.sourceConfig).toEqual(
       Config.EvmSourceConfig({
-        hypersync: Some(Config.hyperSync("https://1.hypersync.xyz", ~env=config.env)),
+        hypersync: Some("https://1.hypersync.xyz"),
         rpcs: [],
       }),
     )
@@ -108,14 +108,12 @@ chains:
     let chain = config.chainMap->ChainMap.values->Array.getUnsafe(0)
     t.expect(chain.sourceConfig).toEqual(
       Config.EvmSourceConfig({
-        hypersync: Some(Config.hyperSync("https://1.hypersync.xyz", ~env=config.env)),
+        hypersync: Some("https://1.hypersync.xyz"),
         rpcs: [
           {
             url: "https://rpc.example.test",
             sourceFor: Source.Realtime,
             syncConfig: {},
-            ws: None,
-            headers: None,
           },
         ],
       }),
@@ -740,6 +738,29 @@ chains:
     )
   })
 
+  it("rejects an address listed twice for one Fuel contract", t => {
+    expectParseError(
+      t,
+      ~files=fuelFiles,
+      `
+name: fuel-duplicate-address
+ecosystem: fuel
+chains:
+  - id: 0
+    start_block: 0
+    contracts:
+      - name: Greeter
+        address:
+          - 0xb9bc445e5696c966dcf7e5d1237bd03c04e3ba6929bdaedfeebc7aae784c3a0b
+          - 0xB9BC445E5696C966DCF7E5D1237BD03C04E3BA6929BDAEDFEEBC7AAE784C3A0B
+        abi_file_path: abis/greeter-abi.json
+        events:
+          - name: NewGreeting
+`,
+      "Address 0xB9BC445E5696C966DCF7E5D1237BD03C04E3BA6929BDAEDFEEBC7AAE784C3A0B is listed multiple times for the contract Greeter on chain 0. Please remove the duplicate from your config.",
+    )
+  })
+
   it("rejects two differently-named events that share a dispatch signature", t => {
     expectParseError(
       t,
@@ -1311,7 +1332,7 @@ chains:
     )
     let chain = config.chainMap->ChainMap.values->Array.getUnsafe(0)
     switch chain.sourceConfig {
-    | Config.EvmSourceConfig({hypersync: Some({url})}) =>
+    | Config.EvmSourceConfig({hypersync: Some(url)}) =>
       t.expect(url).toBe("https://eth.hypersync.xyz")
     | _ => t.expect("unexpected source").toBe("EVM HyperSync source")
     }
@@ -1744,7 +1765,7 @@ programs:
         chain => (
           chain.id->ChainId.toString,
           switch chain.sourceConfig {
-          | Config.SvmSourceConfig({hypersync: {url}}) => url
+          | Config.SvmSourceConfig({hypersync: url}) => url
           | _ => "unexpected source"
           },
         ),
@@ -1773,7 +1794,7 @@ programs:
     )
     let chain = config.chainMap->ChainMap.values->Array.getUnsafe(0)
     switch chain.sourceConfig {
-    | Config.SvmSourceConfig({hypersync: {url}}) =>
+    | Config.SvmSourceConfig({hypersync: url}) =>
       t.expect(url).toBe("https://custom.hypersync.test")
     | _ => t.expect("unexpected source").toBe("SVM HyperSync source")
     }

@@ -1,5 +1,5 @@
 use alloy_json_abi::{AbiItem, JsonAbi};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
@@ -16,7 +16,7 @@ fn items_mut(abi: &mut Value) -> Option<&mut Vec<Value>> {
     match abi {
         Value::Array(items) => Some(items),
         Value::Object(object) => object.get_mut("abi")?.as_array_mut(),
-        _ => None,
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => None,
     }
 }
 

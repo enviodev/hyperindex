@@ -183,13 +183,15 @@ mod test {
 
     #[test]
     fn package_json_with_extra_deps() {
-        insta::assert_snapshot!(template(
-            "1.2.3",
-            vec![
-                ("viem".to_string(), "2.54.0".to_string()),
-                ("foo".to_string(), "1.0.0".to_string())
-            ]
-        )
-        .render_package_json());
+        insta::assert_snapshot!(
+            template(
+                "1.2.3",
+                vec![
+                    ("viem".to_string(), "2.54.0".to_string()),
+                    ("foo".to_string(), "1.0.0".to_string())
+                ]
+            )
+            .render_package_json()
+        );
     }
 }

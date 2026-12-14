@@ -11,12 +11,12 @@ use anyhow::Result;
 use super::decoded::DecodedEvent;
 use super::deliver::{Columns, EMPTY_LINK};
 use super::matching::transactions::TransactionView;
-use super::tables::evm::{self, log_column, LogView};
+use super::tables::evm::{self, LogView, log_column};
 use super::tables::fuel::ReceiptView;
 use super::tables::svm::InstructionView;
-use super::tables::table::{make_key, RowRef, Snapshot};
+use super::tables::table::{RowRef, Snapshot, make_key};
 use super::{
-    decode, matching, Ecosystem, EvmRegistrations, Registrations, Shared, SvmRegistrations,
+    Ecosystem, EvmRegistrations, Registrations, Shared, SvmRegistrations, decode, matching,
 };
 use crate::ecosystems::evm::registration::EvmParams;
 use crate::js_value::JsTape;
@@ -564,7 +564,9 @@ fn join(shared: &Shared, snapshots: &Snapshots, items: &[Item]) -> Result<Joined
         let (transaction, block) = shared.reads(item);
         if let Some((key, mask)) = transaction {
             if transaction_keys.last() == Some(&key) {
-                *transaction_masks.last_mut().unwrap() |= mask;
+                *transaction_masks
+                    .last_mut()
+                    .expect("a mask is pushed with each transaction key") |= mask;
             } else {
                 transaction_keys.push(key);
                 transaction_masks.push(mask);
@@ -573,7 +575,9 @@ fn join(shared: &Shared, snapshots: &Snapshots, items: &[Item]) -> Result<Joined
         }
         if let Some((number, mask)) = block {
             if block_numbers.last() == Some(&number) {
-                *block_masks.last_mut().unwrap() |= mask;
+                *block_masks
+                    .last_mut()
+                    .expect("a mask is pushed with each block number") |= mask;
             } else {
                 block_numbers.push(number);
                 block_masks.push(mask);
@@ -771,20 +775,23 @@ mod tests {
         buffer
             .build_items_for_test(0, 100)
             .into_iter()
-            .map(|item| match item {
-                Item::Transaction {
+            .map(|item| {
+                let Item::Transaction {
                     block_number,
                     transaction_index,
                     registration,
-                } => (block_number, transaction_index, registration),
-                _ => panic!("only transaction items were stored"),
+                } = item
+                else {
+                    panic!("only transaction items were stored")
+                };
+                (block_number, transaction_index, registration)
             })
             .collect()
     }
 
     #[test]
-    fn transactions_run_their_handlers_in_order_and_a_row_without_the_filters_field_runs_none_of_its(
-    ) {
+    fn transactions_run_their_handlers_in_order_and_a_row_without_the_filters_field_runs_none_of_its()
+     {
         let from_bit = 1 << EvmTxField::From as u64;
         assert_eq!(
             walked(&[

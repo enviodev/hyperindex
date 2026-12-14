@@ -1,4 +1,4 @@
-use super::pg_type::{pg_field_type, ChainIdMode};
+use super::pg_type::{ChainIdMode, pg_field_type};
 use crate::storage::schema::FieldType;
 
 /// One column of a table, as the caller describes it. `name` is already the

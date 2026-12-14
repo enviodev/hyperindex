@@ -17,13 +17,13 @@ use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::selection::svm as selection;
 use crate::chain_buffer::selection::svm_fields as fields;
 use crate::chain_buffer::tables::svm::{
-    push_block, push_instruction, push_transaction, InstructionRow, InstructionView, SvmBlockField,
-    SvmTransactionCounts,
+    InstructionRow, InstructionView, SvmBlockField, SvmTransactionCounts, push_block,
+    push_instruction, push_transaction,
 };
 use crate::chain_buffer::{ChainBuffer, Ecosystem, Shared, SvmRegistrations};
 use crate::ecosystems::svm::types;
 use crate::hypersync_http::HttpClient;
-use crate::sources::block_hash_pagination::{paginate_block_hashes, HashPage};
+use crate::sources::block_hash_pagination::{HashPage, paginate_block_hashes};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
 pub(crate) use config::SvmClientConfig;
@@ -476,10 +476,10 @@ fn build_page(
     let reads_activity = !built.account_activity_columns.is_empty();
     let mut activities: HashMap<(u64, u32), Vec<&simple::AccountActivity>> = HashMap::new();
     for row in &resp.account_activity {
-        if let (Some(slot), Some(index), Some(_)) = (row.slot, row.transaction_index, row.account) {
-            if referenced_transactions.contains(&(slot, index)) {
-                activities.entry((slot, index)).or_default().push(row);
-            }
+        if let (Some(slot), Some(index), Some(_)) = (row.slot, row.transaction_index, row.account)
+            && referenced_transactions.contains(&(slot, index))
+        {
+            activities.entry((slot, index)).or_default().push(row);
         }
     }
     let mut kept: HashSet<(u64, u32)> = HashSet::new();
@@ -563,10 +563,11 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::address_store::test_support::svm_store;
     use crate::address_store::AddressStore;
+    use crate::address_store::test_support::svm_store;
+    use crate::chain_buffer::deliver::Column;
     use crate::chain_buffer::matching::ContractRegisters;
-    use crate::chain_buffer::tables::svm::{block_columns, transaction_columns, SvmTxField};
+    use crate::chain_buffer::tables::svm::{SvmTxField, block_columns, transaction_columns};
     use crate::chain_buffer::tables::table::make_key;
     use crate::chain_buffer::walk::Item;
     use crate::chain_buffer::{ChainBuffer, ChainBufferConfig};
@@ -720,9 +721,12 @@ mod tests {
             // spin straight back into the closed window.
             failure_for(serde_json::json!({"status": 429})).await,
         ]
-        .map(|error| match error {
-            ClientError::RateLimited { reset_ms } => Some(reset_ms),
-            _ => None,
+        .map(|error| {
+            if let ClientError::RateLimited { reset_ms } = error {
+                Some(reset_ms)
+            } else {
+                None
+            }
         });
         assert_eq!(resets, [Some(42_000), Some(1_000)]);
     }
@@ -828,8 +832,7 @@ mod tests {
         response: &mut simple::SolanaResponse,
     ) -> PageData {
         let builder =
-            selection::SelectionBuilder::from_programs(programs, &store.handle().read().unwrap())
-                .unwrap();
+            selection::SelectionBuilder::from_programs(programs, &store.handle().read()).unwrap();
         let built = builder.build(&builder.registration_indexes()).unwrap();
         let matcher = SvmMatcher::new(&builder, ContractRegisters::default(), store).unwrap();
         build_page(response, &built, &matcher, &[], None).unwrap()
@@ -886,18 +889,21 @@ mod tests {
     fn decoded_args(items: &[Item]) -> Vec<(u32, u32, Option<JsValue>)> {
         items
             .iter()
-            .map(|item| match item {
-                Item::Svm {
+            .map(|item| {
+                let Item::Svm {
                     transaction_index,
                     registration,
                     args,
                     ..
-                } => (
+                } = item
+                else {
+                    panic!("expected an instruction item")
+                };
+                (
                     *transaction_index,
                     *registration,
                     args.as_ref().map(JsValue::of),
-                ),
-                _ => panic!("expected an instruction item"),
+                )
             })
             .collect()
     }
@@ -905,11 +911,14 @@ mod tests {
     fn logs_of(items: &[Item]) -> Vec<(u32, Option<JsValue>)> {
         items
             .iter()
-            .map(|item| match item {
-                Item::Svm {
+            .map(|item| {
+                let Item::Svm {
                     registration, logs, ..
-                } => (*registration, logs.as_ref().map(JsValue::of)),
-                _ => panic!("expected an instruction item"),
+                } = item
+                else {
+                    panic!("expected an instruction item")
+                };
+                (*registration, logs.as_ref().map(JsValue::of))
             })
             .collect()
     }
@@ -1294,22 +1303,26 @@ mod tests {
         let described: Vec<String> = columns
             .columns
             .iter()
-            .map(|(name, column)| match column {
-                crate::chain_buffer::deliver::Column::Str(values) => format!("{name} {values:?}"),
-                crate::chain_buffer::deliver::Column::AccountActivities(rows) => format!(
-                    "{name} {:?}",
-                    rows.iter()
-                        .map(|row| row.as_ref().map(|activities| activities
-                            .iter()
-                            .map(|a| (
-                                a.address.clone(),
-                                a.lamports.is_some(),
-                                a.token.as_ref().map(|t| t.mint.clone())
-                            ))
-                            .collect::<Vec<_>>()))
-                        .collect::<Vec<_>>()
-                ),
-                _ => name.to_string(),
+            .map(|(name, column)| {
+                if let Column::Str(values) = column {
+                    format!("{name} {values:?}")
+                } else if let Column::AccountActivities(rows) = column {
+                    format!(
+                        "{name} {:?}",
+                        rows.iter()
+                            .map(|row| row.as_ref().map(|activities| activities
+                                .iter()
+                                .map(|a| (
+                                    a.address.clone(),
+                                    a.lamports.is_some(),
+                                    a.token.as_ref().map(|t| t.mint.clone())
+                                ))
+                                .collect::<Vec<_>>()))
+                            .collect::<Vec<_>>()
+                    )
+                } else {
+                    name.to_string()
+                }
             })
             .collect();
 
@@ -1324,10 +1337,14 @@ mod tests {
         let blocks: Vec<String> = blocks
             .columns
             .iter()
-            .map(|(name, column)| match column {
-                crate::chain_buffer::deliver::Column::I64(values) => format!("{name} {values:?}"),
-                crate::chain_buffer::deliver::Column::Str(values) => format!("{name} {values:?}"),
-                _ => name.to_string(),
+            .map(|(name, column)| {
+                if let Column::I64(values) = column {
+                    format!("{name} {values:?}")
+                } else if let Column::Str(values) = column {
+                    format!("{name} {values:?}")
+                } else {
+                    name.to_string()
+                }
             })
             .collect();
 
@@ -1401,13 +1418,16 @@ mod tests {
         let skipped: Vec<(u64, bool)> = buffer
             .build_items_for_test(10, 12)
             .iter()
-            .map(|item| match item {
-                Item::Block {
+            .map(|item| {
+                let Item::Block {
                     block_number,
                     skipped,
                     ..
-                } => (block_number.to_owned(), skipped.to_owned()),
-                _ => panic!("expected a block item"),
+                } = item
+                else {
+                    panic!("expected a block item")
+                };
+                (block_number.to_owned(), skipped.to_owned())
             })
             .collect();
         assert_eq!(skipped, vec![(10, false), (11, true), (12, false)]);
@@ -1483,15 +1503,18 @@ mod tests {
         let items: Vec<(u64, u32, Vec<i64>, u32)> = buffer
             .build_items_for_test(0, u64::MAX)
             .into_iter()
-            .map(|item| match item {
-                Item::Svm {
+            .map(|item| {
+                let Item::Svm {
                     slot,
                     transaction_index,
                     path,
                     registration,
                     ..
-                } => (slot, transaction_index, path, registration),
-                _ => panic!("expected an instruction item"),
+                } = item
+                else {
+                    panic!("expected an instruction item")
+                };
+                (slot, transaction_index, path, registration)
             })
             .collect();
         // An SVM page reports no height of its own.

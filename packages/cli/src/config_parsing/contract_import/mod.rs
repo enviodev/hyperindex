@@ -6,7 +6,7 @@ use crate::{
     ecosystems::evm::{abi::AbiOrNestedAbi, address::Address},
 };
 use alloy_json_abi::JsonAbi;
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
 use async_recursion::async_recursion;
 use serde::Deserialize;
 use tokio::time::Duration;
@@ -44,7 +44,9 @@ pub(crate) async fn contract_import(
     address: &Address,
     retry: u64,
 ) -> anyhow::Result<ContractImportResult> {
-    contract_import_with_timeout(network, address, retry, REQUEST_TIMEOUT).await
+    let api_url =
+        crate::env::var("ENVIO_API_URL").unwrap_or_else(|| "https://envio.dev/api".to_string());
+    contract_import_with_timeout(&api_url, network, address, retry, REQUEST_TIMEOUT).await
 }
 
 #[async_recursion]
@@ -53,13 +55,12 @@ pub(crate) async fn contract_import(
     reason = "`envio init` waits on a block explorer in real time, outside any indexer clock"
 )]
 async fn contract_import_with_timeout(
+    api_url: &str,
     network: &NetworkWithExplorer,
     address: &Address,
     retry: u64,
     timeout: Duration,
 ) -> anyhow::Result<ContractImportResult> {
-    let api_url =
-        crate::env::var("ENVIO_API_URL").unwrap_or_else(|| "https://envio.dev/api".to_string());
     // Without a timeout an API that holds the socket open never returns, and the
     // retry below never sees the error that would let it try again. The timeout
     // spans the body read too, not just the connect and send.
@@ -96,7 +97,8 @@ async fn contract_import_with_timeout(
                 return Err(anyhow!("Failed to fetch contract import. {}", err));
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
-            return contract_import_with_timeout(network, address, retry + 1, timeout).await;
+            return contract_import_with_timeout(api_url, network, address, retry + 1, timeout)
+                .await;
         }
     };
 
@@ -130,35 +132,10 @@ mod tests {
     use super::*;
     use crate::config_parsing::chain_helpers::NetworkWithExplorer;
     use crate::sources::testing::mock_http;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::AsyncWriteExt;
     use tokio::net::TcpListener;
-
-    /// `ENVIO_API_URL` is process-wide, so the tests that point it at their own
-    /// server take turns.
-    static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-    /// Puts `ENVIO_API_URL` back when the test ends, so a listener that is about
-    /// to close does not stay installed for whoever runs next.
-    struct ApiUrl(Option<String>);
-
-    impl ApiUrl {
-        fn set(url: String) -> Self {
-            let previous = crate::env::var("ENVIO_API_URL");
-            std::env::set_var("ENVIO_API_URL", url);
-            Self(previous)
-        }
-    }
-
-    impl Drop for ApiUrl {
-        fn drop(&mut self) {
-            match &self.0 {
-                Some(previous) => std::env::set_var("ENVIO_API_URL", previous),
-                None => std::env::remove_var("ENVIO_API_URL"),
-            }
-        }
-    }
 
     async fn listener() -> (TcpListener, String) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -176,7 +153,6 @@ mod tests {
     /// carries no timeout, so the retry never saw an error to act on.
     #[tokio::test]
     async fn stalled_api_fails_instead_of_hanging() {
-        let _lock = ENV_LOCK.lock().await;
         let (listener, url) = listener().await;
         // Accept and then never answer, holding the socket open.
         tokio::spawn(async move {
@@ -185,13 +161,13 @@ mod tests {
                 accepted.push(stream);
             }
         });
-        let _api_url = ApiUrl::set(url);
 
         // `retry` past the limit, so this measures one request rather than the
         // backoff between attempts.
         let result = tokio::time::timeout(
             Duration::from_secs(5),
             contract_import_with_timeout(
+                &url,
                 &NetworkWithExplorer::EthereumMainnet,
                 &address(),
                 3,
@@ -210,7 +186,6 @@ mod tests {
     /// rather than on `send`, which is just as transient and just as retryable.
     #[tokio::test]
     async fn stalled_body_is_retried() {
-        let _lock = ENV_LOCK.lock().await;
         let (listener, url) = listener().await;
         let connections = Arc::new(AtomicUsize::new(0));
         let counted = connections.clone();
@@ -232,10 +207,10 @@ mod tests {
                 held.push(stream);
             }
         });
-        let _api_url = ApiUrl::set(url);
 
         // One attempt left, so a working retry means exactly one extra request.
         let result = contract_import_with_timeout(
+            &url,
             &NetworkWithExplorer::EthereumMainnet,
             &address(),
             2,
@@ -254,7 +229,6 @@ mod tests {
     /// attempt would fetch the same thing, so it fails on the first one.
     #[tokio::test]
     async fn unparsable_body_is_not_retried() {
-        let _lock = ENV_LOCK.lock().await;
         let (listener, url) = listener().await;
         let connections = Arc::new(AtomicUsize::new(0));
         let counted = connections.clone();
@@ -275,9 +249,9 @@ mod tests {
                 .ok();
             }
         });
-        let _api_url = ApiUrl::set(url);
 
         let result = contract_import_with_timeout(
+            &url,
             &NetworkWithExplorer::EthereumMainnet,
             &address(),
             0,
@@ -294,7 +268,6 @@ mod tests {
 
     #[tokio::test]
     async fn answered_request_returns_the_contract() {
-        let _lock = ENV_LOCK.lock().await;
         let (listener, url) = listener().await;
         tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
@@ -316,9 +289,9 @@ mod tests {
             .await
             .unwrap();
         });
-        let _api_url = ApiUrl::set(url);
 
         let result = contract_import_with_timeout(
+            &url,
             &NetworkWithExplorer::EthereumMainnet,
             &address(),
             0,
@@ -326,9 +299,8 @@ mod tests {
         )
         .await;
 
-        let contract = match result.unwrap() {
-            ContractImportResult::Contract(contract) => contract,
-            _ => panic!("expected a decoded contract"),
+        let ContractImportResult::Contract(contract) = result.unwrap() else {
+            panic!("expected a decoded contract");
         };
         assert_eq!(
             (

@@ -3,13 +3,14 @@
 //! processing half (`processing/chain.rs`) tells this one the few facts
 //! fetching reads from it (`ProcessingFacts`).
 
+use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 
 use serde_json::json;
 
 use super::fetch_state::{
-    float_to_int, make_selection, EventRegistration, FetchState, NextQuery, Query, Selection,
+    EventRegistration, FetchState, NextQuery, Query, Selection, float_to_int, make_selection,
 };
 use super::source_manager::{BlockRangeFetchResponse, SourceManager};
 use crate::address_store::AddressStore;
@@ -139,11 +140,11 @@ impl ChainFetch {
     }
 
     pub(crate) fn fetch_state(&self) -> MutexGuard<'_, FetchState> {
-        self.fetch_state.lock().unwrap()
+        self.fetch_state.lock()
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap()
+        self.state.lock()
     }
 
     pub(crate) fn set_facts(&self, update: impl FnOnce(&mut ProcessingFacts)) {

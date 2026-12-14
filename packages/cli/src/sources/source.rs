@@ -4,8 +4,8 @@
 //! exception.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use futures_util::future::BoxFuture;
@@ -13,9 +13,9 @@ use napi_derive::napi;
 use serde_json::json;
 
 use super::data_source::{DataSource, SourceBug};
-use super::evm_hypersync::{self, config::SerializationFormat, EvmHyperSyncClient};
+use super::evm_hypersync::{self, EvmHyperSyncClient, config::SerializationFormat};
 use super::evm_rpc::{EvmRpcClient, EvmRpcClientConfig, NextPageParams};
-use super::failure::{block_u32, ClientError, SourceFailure};
+use super::failure::{ClientError, SourceFailure, block_u32};
 use super::fuel_hypersync::{self, FuelHyperSyncClient};
 use super::heights::feed::{HeightDone, HeightOutcome, HeightSource, HeightStream, StreamHandle};
 use super::heights::hypersync_sse::HyperSyncSse;
@@ -48,9 +48,8 @@ pub enum SourceFor {
 }
 
 /// `Config.hyperSync`.
-#[napi(object)]
 #[derive(Clone)]
-pub struct HyperSyncOptions {
+pub(crate) struct HyperSyncOptions {
     pub url: String,
     pub api_token: Option<String>,
     pub http_req_timeout_millis: u32,
@@ -62,9 +61,8 @@ pub struct HyperSyncOptions {
 
 /// `Config.sourceSyncOptions`: what config.yaml set, with environment
 /// overrides applied. Defaults are filled in here.
-#[napi(object)]
 #[derive(Clone)]
-pub struct RpcSyncOptions {
+pub(crate) struct RpcSyncOptions {
     pub initial_block_interval: Option<u32>,
     pub backoff_multiplicative: Option<f64>,
     pub acceleration_additive: Option<u32>,
@@ -74,9 +72,8 @@ pub struct RpcSyncOptions {
     pub polling_interval: Option<u32>,
 }
 
-#[napi(object)]
 #[derive(Clone)]
-pub struct RpcOptions {
+pub(crate) struct RpcOptions {
     pub url: String,
     pub source_for: SourceFor,
     pub ws: Option<String>,
@@ -84,9 +81,8 @@ pub struct RpcOptions {
     pub sync_config: RpcSyncOptions,
 }
 
-#[napi(object)]
 #[derive(Clone)]
-pub struct ChainSourcesConfig {
+pub(crate) struct ChainSourcesConfig {
     pub chain_id: i64,
     pub ecosystem: String,
     pub hyper_sync: Option<HyperSyncOptions>,
@@ -259,14 +255,12 @@ async fn fetch_items(
             }
         };
         let hypersync_failure = |product: &'static str| {
-            move |message: String| {
-                SourceFailure::Backoff {
-                    message: format!(
-                        "Unexpected issue while fetching events from {product} client. Attempt a retry."
-                    ),
-                    backoff_millis: None,
-                    cause: Some(message),
-                }
+            move |message: String| SourceFailure::Backoff {
+                message: format!(
+                    "Unexpected issue while fetching events from {product} client. Attempt a retry."
+                ),
+                backoff_millis: None,
+                cause: Some(message),
             }
         };
         Ok(match &*client {
@@ -506,6 +500,13 @@ impl Source {
     }
 
     fn warn_once_if_unauthorized(&self, error: &ClientError) {
+        let product = match &*self.client {
+            SourceClient::FuelHyperSync(_) => "HyperFuel",
+            SourceClient::EvmHyperSync(_) | SourceClient::SvmHyperSync(_) => "HyperSync",
+            // An RPC source never sends the ENVIO_API_TOKEN, so its 401 is about
+            // the url's own credentials, which its error already reports.
+            SourceClient::EvmRpc(_) => return,
+        };
         let ClientError::Other(error) = error else {
             return;
         };
@@ -514,10 +515,6 @@ impl Source {
         {
             return;
         }
-        let product = match &*self.client {
-            SourceClient::FuelHyperSync(_) => "HyperFuel",
-            _ => "HyperSync",
-        };
         self.logger.log(
             Level::ERROR,
             &format!(
@@ -730,6 +727,24 @@ mod tests {
     /// Each source a chain's config makes, by name, and whether it has a
     /// height stream to open.
     fn streams(ecosystem: &str, hyper_sync: bool, rpc_ws: &[Option<&str>]) -> Vec<(String, bool)> {
+        let rpcs = rpc_ws
+            .iter()
+            .map(|ws| ("https://rpc.example.test".to_string(), *ws))
+            .collect::<Vec<_>>();
+        sources(ecosystem, hyper_sync, &rpcs, &Logger::make_in_memory())
+            .iter()
+            .map(|source| (source.name.clone(), source.height_stream().is_some()))
+            .collect()
+    }
+
+    /// The sources a chain's config makes, with an RPC source for each url and
+    /// its optional WebSocket url.
+    fn sources(
+        ecosystem: &str,
+        hyper_sync: bool,
+        rpcs: &[(String, Option<&str>)],
+        logger: &Logger,
+    ) -> Vec<Source> {
         let registrations = match ecosystem {
             "svm" => RegistrationsInput::Svm { programs: vec![] },
             "fuel" => RegistrationsInput::Fuel {
@@ -764,10 +779,10 @@ mod tests {
                 enable_query_caching: true,
                 log_filter: "error".to_string(),
             }),
-            rpcs: rpc_ws
+            rpcs: rpcs
                 .iter()
-                .map(|ws| RpcOptions {
-                    url: "https://rpc.example.test".to_string(),
+                .map(|(url, ws)| RpcOptions {
+                    url: url.clone(),
                     source_for: SourceFor::Sync,
                     ws: ws.map(str::to_string),
                     headers: None,
@@ -785,11 +800,39 @@ mod tests {
             max_addresses_per_request: 1_000,
             user_agent: "test".to_string(),
         };
-        make_chain_sources(config, &buffer, &Logger::make_in_memory().bind(Vec::new()))
-            .unwrap()
-            .iter()
-            .map(|source| (source.name.clone(), source.height_stream().is_some()))
-            .collect()
+        make_chain_sources(config, &buffer, &logger.bind(Vec::new())).unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_rpc_refusing_its_own_credentials_does_not_blame_the_envio_api_token() {
+        use crate::sources::testing::mock_rpc_server::{MockRpcServer, Reply, expect};
+        let server = MockRpcServer::new(vec![expect(
+            "eth_blockNumber",
+            Reply::Raw {
+                status: 401,
+                headers: vec![],
+                body: "unauthorized".to_string(),
+            },
+        )]);
+        let logger = Logger::make_in_memory();
+        let rpc = sources("evm", false, &[(server.url(), None)], &logger)
+            .into_iter()
+            .next()
+            .unwrap();
+        assert_eq!(
+            (rpc.read_height().await.result, logger.in_memory_lines()),
+            (
+                Err(SourceFailure::Backoff {
+                    message: "invalid JSON-RPC response for eth_blockNumber (HTTP 401 \
+                              Unauthorized): expected value at line 1 column 1; body: \
+                              unauthorized"
+                        .to_string(),
+                    backoff_millis: None,
+                    cause: None,
+                }),
+                Vec::<serde_json::Value>::new()
+            )
+        );
     }
 
     #[test]

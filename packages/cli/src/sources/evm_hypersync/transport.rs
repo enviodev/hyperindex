@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use arrow::array::RecordBatch;
 use capnp::serialize::OwnedSegments;
 use hypersync_client::RateLimitInfo;
@@ -13,8 +13,8 @@ use hypersync_net_types::{ArchiveHeight, Query, RollbackGuard};
 use reqwest::Method;
 
 use crate::hypersync_http::{
-    classify_reply, locate_file, read_files_in_message, read_packed_message, HttpClient,
-    HttpVersion, Reply,
+    HttpClient, HttpVersion, Reply, classify_reply, locate_file, read_files_in_message,
+    read_packed_message,
 };
 
 #[derive(Clone, Copy)]
@@ -142,7 +142,9 @@ impl Transport {
                 Ok(reply) => match attempt_of(reply, Root::Cached).await? {
                     // The server doesn't hold the query under its id yet.
                     Attempt::NotCached => {}
-                    attempt => return Ok(attempt),
+                    attempt @ (Attempt::Response(_)
+                    | Attempt::RateLimited(_)
+                    | Attempt::PayloadTooLarge) => return Ok(attempt),
                 },
                 Err(error) => {
                     log::warn!("Failed cache query, will retry full query. {error:#}")

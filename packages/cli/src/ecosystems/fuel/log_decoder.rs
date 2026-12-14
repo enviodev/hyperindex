@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use fuel_abi_types::abi::program::ProgramABI;
 use fuel_abi_types::abi::unified_program::{
     UnifiedProgramABI, UnifiedTypeApplication, UnifiedTypeDeclaration,
@@ -833,9 +833,11 @@ mod tests {
             decoder(&abi_logging(&shape), LOG_ID)
                 .unwrap()
                 .decode_tree(data)
-                .map(|value| match value {
-                    JsValue::Arr(items) => items.len(),
-                    _ => unreachable!(),
+                .map(|value| {
+                    let JsValue::Arr(items) = value else {
+                        unreachable!()
+                    };
+                    items.len()
                 })
         };
         let unit_array = |n| Shape::Array(Box::new(Shape::Unit), n);

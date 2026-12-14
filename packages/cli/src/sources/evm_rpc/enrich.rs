@@ -18,23 +18,23 @@
 //! block below it, the seam to the previous range included.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use futures_util::future::join_all;
 use hypersync_client::format::{self, Hex};
 use hypersync_client::simple_types::{Block, Transaction};
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 
 use super::client::{JsonRpcClient, RpcError};
 use super::inflight::Inflight;
+use crate::chain_buffer::Ecosystem;
 use crate::chain_buffer::page::PageData;
 use crate::chain_buffer::tables::evm::{push_block, push_transaction};
-use crate::chain_buffer::Ecosystem;
 use crate::ecosystems::evm::fields::{BlockField, TransactionField};
 use crate::ecosystems::evm::rpc_fields::{
-    tx_fields_in, tx_mask_of, Carrier, BLOCK_HASH_MASK, BLOCK_KEY_MASK, BLOCK_OBSERVATION_MASK,
-    BLOCK_TIMESTAMP_MASK, TX_EAGER_EXCLUDED_MASK,
+    BLOCK_HASH_MASK, BLOCK_KEY_MASK, BLOCK_OBSERVATION_MASK, BLOCK_TIMESTAMP_MASK, Carrier,
+    TX_EAGER_EXCLUDED_MASK, tx_fields_in, tx_mask_of,
 };
 use crate::ecosystems::evm::rpc_responses::{self as responses, ResponseError};
 
@@ -90,7 +90,7 @@ impl FetchKey {
     fn wider(&self) -> Option<FetchKey> {
         match self {
             FetchKey::Block(number) => Some(FetchKey::FullBlock(*number)),
-            _ => None,
+            FetchKey::FullBlock(_) | FetchKey::Transaction(_) | FetchKey::Receipt(_) => None,
         }
     }
 
@@ -538,7 +538,7 @@ pub(crate) async fn page(
             return Err(
                 worst_of([blocks.err(), transactions.err()].into_iter().flatten())
                     .expect("one of the two sides failed"),
-            )
+            );
         }
     };
 
@@ -633,7 +633,7 @@ fn check_trusted_log_timestamps(
              range."
                 .to_string(),
         )),
-        _ => Ok(()),
+        LogTimestampVerdict::Unverified | LogTimestampVerdict::Trusted => Ok(()),
     }
 }
 
@@ -963,7 +963,7 @@ async fn read_opt(
 mod tests {
     use super::*;
     use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
-    use std::sync::Mutex;
+    use parking_lot::Mutex;
 
     /// What an earlier page left the chain holding, by the fields each row
     /// was read for.
@@ -976,12 +976,7 @@ mod tests {
     impl TestKnown {
         fn insert_evm_blocks_covering(&self, blocks: Vec<Block>, covering: u64) {
             for block in blocks {
-                *self
-                    .blocks
-                    .lock()
-                    .unwrap()
-                    .entry(block.number.unwrap())
-                    .or_default() |= covering;
+                *self.blocks.lock().entry(block.number.unwrap()).or_default() |= covering;
             }
         }
 
@@ -991,7 +986,7 @@ mod tests {
                     u64::from(transaction.block_number.unwrap()),
                     u32::try_from(u64::from(transaction.transaction_index.unwrap())).unwrap(),
                 );
-                *self.transactions.lock().unwrap().entry(key).or_default() |= covering;
+                *self.transactions.lock().entry(key).or_default() |= covering;
             }
         }
     }
@@ -1002,7 +997,6 @@ mod tests {
                 || self
                     .blocks
                     .lock()
-                    .unwrap()
                     .get(&block_number)
                     .is_some_and(|covered| covered & mask == mask)
         }
@@ -1012,7 +1006,6 @@ mod tests {
                 || self
                     .transactions
                     .lock()
-                    .unwrap()
                     .get(&key)
                     .is_some_and(|covered| covered & mask == mask)
         }

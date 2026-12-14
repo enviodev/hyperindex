@@ -2,12 +2,13 @@
 //! column, the way storage hands JavaScript a query result, and lent to it
 //! until it has read them.
 
-use std::sync::{LazyLock, Mutex};
+use parking_lot::Mutex;
+use std::sync::LazyLock;
 
 use alloy_primitives::U256;
 use anyhow::{Context, Result};
-use napi::bindgen_prelude::ArrayBuffer;
 use napi::Env;
+use napi::bindgen_prelude::ArrayBuffer;
 use napi_derive::napi;
 
 use super::tables::table::RowRef;
@@ -18,7 +19,7 @@ use crate::ecosystems::evm::format::{
 use crate::ecosystems::evm::registration::{ParamCell, ParamSchema};
 use crate::js_number::{count_to_js, u64_to_js};
 use crate::js_value::JsTape;
-use crate::storage::columnar::{js as columnar_js, Arena, ColumnSpec};
+use crate::storage::columnar::{Arena, ColumnSpec, js as columnar_js};
 use crate::storage::rows::{ColumnRead, ReadKind};
 
 /// The columns of an arena, which JavaScript builds its views from.
@@ -624,6 +625,7 @@ impl Columns {
     /// beside it.
     pub(crate) fn into_arena(self) -> Result<(Arena, FieldRows)> {
         let mut reads = Vec::new();
+        let mut specs = Vec::new();
         let mut flat = Vec::new();
         let mut rows = FieldRows {
             shape: ArenaShape::of(&[], self.len),
@@ -632,7 +634,13 @@ impl Columns {
             account_activities: None,
         };
         for (name, column) in self.columns {
-            let column = match column {
+            let scalar = |kind: ReadKind| {
+                (
+                    ColumnRead::scalar(name, kind),
+                    ColumnSpec::Scalar(kind.slot()),
+                )
+            };
+            let (read, spec) = match column {
                 Column::AccessList(values) => {
                     rows.access_list = Some(values);
                     continue;
@@ -645,28 +653,22 @@ impl Columns {
                     rows.account_activities = Some(values);
                     continue;
                 }
-                column => column,
+                Column::Bool(_) => scalar(ReadKind::Bool),
+                Column::Big(_) => scalar(ReadKind::BigInt),
+                Column::Str(_) => scalar(ReadKind::Text),
+                Column::I64(_) | Column::F64(_) => scalar(ReadKind::Float),
+                Column::StrVec(ref lists) => (
+                    ColumnRead::list(name, ReadKind::Text),
+                    ColumnSpec::List {
+                        element: ReadKind::Text.slot(),
+                        elements: lists.iter().flatten().map(Vec::len).sum(),
+                    },
+                ),
             };
-            reads.push(match &column {
-                Column::Bool(_) => ColumnRead::scalar(name, ReadKind::Bool),
-                Column::Big(_) => ColumnRead::scalar(name, ReadKind::BigInt),
-                Column::Str(_) => ColumnRead::scalar(name, ReadKind::Text),
-                Column::StrVec(_) => ColumnRead::list(name, ReadKind::Text),
-                _ => ColumnRead::scalar(name, ReadKind::Float),
-            });
+            reads.push(read);
+            specs.push(spec);
             flat.push(column);
         }
-        let specs: Vec<ColumnSpec> = reads
-            .iter()
-            .zip(&flat)
-            .map(|(read, column)| match column {
-                Column::StrVec(lists) => ColumnSpec::List {
-                    element: ReadKind::Text.slot(),
-                    elements: lists.iter().flatten().map(Vec::len).sum(),
-                },
-                _ => ColumnSpec::Scalar(read.kind.slot()),
-            })
-            .collect();
         let mut arena = Arena::new_filled(self.len, &specs);
         for (index, column) in flat.into_iter().enumerate() {
             match column {
@@ -807,7 +809,7 @@ static RESULTS: LazyLock<Mutex<Results>> = LazyLock::new(Default::default);
 /// Keeps sealed arenas until JavaScript has read them through `lend_rows` and
 /// `release_rows`, by the handle this returns.
 pub(crate) fn hold(arenas: Vec<Arena>) -> Result<u32> {
-    RESULTS.lock().unwrap().insert(Lent {
+    RESULTS.lock().insert(Lent {
         arenas,
         buffer_counts: Vec::new(),
     })
@@ -815,11 +817,11 @@ pub(crate) fn hold(arenas: Vec<Arena>) -> Result<u32> {
 
 /// Frees a result JavaScript never read.
 pub(crate) fn discard(handle: u32) {
-    RESULTS.lock().unwrap().remove(handle);
+    RESULTS.lock().remove(handle);
 }
 
 pub(crate) fn lend_rows<'env>(env: &'env Env, handle: u32) -> napi::Result<Vec<ArrayBuffer<'env>>> {
-    let mut results = RESULTS.lock().unwrap();
+    let mut results = RESULTS.lock();
     let lent = results
         .entry(handle)
         .and_then(Option::as_mut)
@@ -832,7 +834,9 @@ pub(crate) fn lend_rows<'env>(env: &'env Env, handle: u32) -> napi::Result<Vec<A
                 buffers.extend(lent_buffers);
             }
             Err(error) => {
-                let lent = results.remove(handle).unwrap();
+                let lent = results
+                    .remove(handle)
+                    .expect("the handle was found above under the same lock");
                 give_back(lent, buffers).ok();
                 return Err(error);
             }
@@ -842,7 +846,7 @@ pub(crate) fn lend_rows<'env>(env: &'env Env, handle: u32) -> napi::Result<Vec<A
 }
 
 pub(crate) fn release_rows(handle: u32, buffers: Vec<ArrayBuffer>) -> napi::Result<()> {
-    let Some(lent) = RESULTS.lock().unwrap().remove(handle) else {
+    let Some(lent) = RESULTS.lock().remove(handle) else {
         return Ok(());
     };
     give_back(lent, buffers)

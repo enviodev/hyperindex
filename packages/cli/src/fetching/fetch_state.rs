@@ -179,11 +179,7 @@ fn derive_selection_start_block(start_blocks: &[Option<i64>]) -> Option<i64> {
         }
         idx += 1;
     }
-    if unrestricted {
-        None
-    } else {
-        earliest
-    }
+    if unrestricted { None } else { earliest }
 }
 
 pub(crate) fn make_selection(
@@ -937,7 +933,10 @@ fn create_partitions(
             PartitionRole::ByAddress {
                 dynamic_contract: None,
             } => &mut non_dynamic_partitions,
-            _ => &mut dynamic_partitions,
+            PartitionRole::ByAddress { .. }
+            | PartitionRole::ChainWide
+            | PartitionRole::RegistrationCatchUp
+            | PartitionRole::BlocksOrTransactions => &mut dynamic_partitions,
         };
 
         // A set is ordered by effective_start_block, so its start-block groups are
@@ -1352,11 +1351,7 @@ fn push_forward_candidates(
     // proportionally fewer items; one starting at the frontier gets the full
     // even share.
     let frontier_cursor = in_range_states.iter().fold(chain_target_block, |min, fs| {
-        if fs.cursor < min {
-            fs.cursor
-        } else {
-            min
-        }
+        if fs.cursor < min { fs.cursor } else { min }
     });
     let range_to_target = chain_target_block - frontier_cursor + 1;
     let range_target_density = if in_range_count > 0 && range_to_target > 0 {
@@ -2282,11 +2277,7 @@ impl FetchState {
         // does the final budgeting against the full chain_target_items.
         let fresh_budget = {
             let budget = chain_target_items - chain_reserved;
-            if 0. > budget {
-                0.
-            } else {
-                budget
-            }
+            if 0. > budget { 0. } else { budget }
         };
 
         let is_in_range = |fs: &PartitionFillState<'_>| {

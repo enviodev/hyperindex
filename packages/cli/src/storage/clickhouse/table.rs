@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 
 use super::ch_type::ChType;
 use super::ddl::{self, Column, EntitySpec};
@@ -34,7 +34,14 @@ impl Field {
             FieldType::Bytea => ReadKind::Bytes,
             FieldType::Json => ReadKind::Json,
             FieldType::Date => ReadKind::Timestamp,
-            _ => ReadKind::Text,
+            FieldType::String
+            | FieldType::Uint32
+            | FieldType::UInt52
+            | FieldType::UInt64
+            | FieldType::BigInt { .. }
+            | FieldType::BigDecimal { .. }
+            | FieldType::BigSerial
+            | FieldType::Enum { .. } => ReadKind::Text,
         }
     }
 }
@@ -133,7 +140,7 @@ impl Table {
 pub(crate) mod test_support {
     use super::*;
     use crate::storage::clickhouse::ch_type::test_support::field;
-    use crate::storage::schema::{test_support::entity, ChainIdColumn};
+    use crate::storage::schema::{ChainIdColumn, test_support::entity};
 
     pub(crate) fn column(name: &str, field_type: &str) -> Field {
         Field {
@@ -286,10 +293,7 @@ mod tests {
             &std::collections::HashMap::new(),
         )
         .unwrap();
-        let schema = crate::storage::schema::Schema::from_config_json(
-            &config.to_public_config_json(false).unwrap(),
-        )
-        .unwrap();
+        let schema = crate::storage::schema::Schema::from_system_config(&config).unwrap();
         let entity = schema
             .entities
             .iter()

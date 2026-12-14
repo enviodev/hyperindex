@@ -2,14 +2,14 @@ use crate::{
     cli_args::{
         clap_definitions::{InitArgs, ProjectPaths},
         init_config::{self, Ecosystem},
-        interactive_init::{existing_file_handling, prompt_missing_init_args, ExistingFile},
+        interactive_init::{ExistingFile, existing_file_handling, prompt_missing_init_args},
     },
     codegen::{contract_import_templates, init_templates::InitTemplates},
     commands,
     config_parsing::{
         entity_parsing::Schema,
         human_config::HumanConfig,
-        system_config::{get_envio_version, SystemConfig},
+        system_config::{SystemConfig, get_envio_version},
     },
     project_paths::ParsedProjectPaths,
     template_dirs::TemplateDirs,
@@ -241,7 +241,7 @@ pub(crate) async fn run_init_args(
             init_flow:
                 init_config::evm::InitFlow::Template(init_config::evm::Template::FeatureExternalCalls),
         } => vec![("viem".to_string(), "2.54.0".to_string())],
-        _ => vec![],
+        Ecosystem::Evm { .. } | Ecosystem::Svm { .. } | Ecosystem::Fuel { .. } => vec![],
     };
 
     let init_template = InitTemplates::new(

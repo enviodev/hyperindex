@@ -245,11 +245,22 @@ let start = (state: HostState.t) => {
         let readyAt = await FinalizeBackfill.run(state, ~chainIds)
         readyAt->Option.map(readyAt => Runtime.Finalized({readyAt: readyAt->Date.getTime}))
       })
-    | Exit({request}) =>
+    | Flush({request}) =>
       answerWith(request, async () => {
-        await ExitOnCaughtUp.run(state)
+        await state->Writing.flush
         Some(Runtime.Done())
       })
+    | ReportMetrics({request, runtime}) =>
+      state
+      ->HostState.runtime
+      ->Runtime.answer(
+        request,
+        Metrics({
+          counters: state->HostState.hostCounters,
+          runtime: ?(runtime ? Some(NodeRuntime.sample()) : None),
+        }),
+      )
+    | Exit(_) => ExitOnCaughtUp.run(state)
     | StageChainMeta({chains}) => state->stageChainMeta(chains)
     | ArrivedAtHead(_) =>
       switch state->HostState.onArrivedAtHead {

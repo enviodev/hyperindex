@@ -7,15 +7,15 @@
 
 use std::collections::HashSet;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use hypersync_client_solana::decode::{EnumVariant, FieldType, NamedField};
 use serde_json::{Map, Value};
 
 use crate::config_parsing::human_config::svm::MAX_ARRAY_LEN;
 
 use super::{
-    account_slot, collect_instructions, declared_array, le_bytes, parse_defined_types,
-    required_str, IdlAccount, Positions, ProgramIdl,
+    IdlAccount, Positions, ProgramIdl, account_slot, collect_instructions, declared_array,
+    le_bytes, parse_defined_types, required_str,
 };
 
 pub(super) fn parse(
@@ -636,10 +636,11 @@ fn parse_enum_variant(v: &Value, enum_path: &str) -> Result<EnumVariant> {
             let inner = v
                 .get("struct")
                 .ok_or_else(|| anyhow!("{path}: struct variant has no 'struct'"))?;
-            match parse_type(inner, &path)? {
-                FieldType::Struct(fields) => Some(fields),
-                other => bail!("{path}: struct variant resolved to {other:?}"),
-            }
+            let resolved = parse_type(inner, &path)?;
+            let FieldType::Struct(fields) = resolved else {
+                bail!("{path}: struct variant resolved to {resolved:?}")
+            };
+            Some(fields)
         }
         "enumTupleVariantTypeNode" => {
             let inner = v
@@ -648,10 +649,11 @@ fn parse_enum_variant(v: &Value, enum_path: &str) -> Result<EnumVariant> {
             // Through `parse_type` rather than straight to `positional_fields`:
             // Codama types this as a nested node, so the wrapper needs the same
             // key checks as any other type.
-            match parse_type(inner, &path)? {
-                FieldType::Struct(fields) => Some(fields),
-                other => bail!("{path}: tuple variant resolved to {other:?}"),
-            }
+            let resolved = parse_type(inner, &path)?;
+            let FieldType::Struct(fields) = resolved else {
+                bail!("{path}: tuple variant resolved to {resolved:?}")
+            };
+            Some(fields)
         }
         other => bail!("{path}: unsupported enum variant kind '{other}'"),
     };

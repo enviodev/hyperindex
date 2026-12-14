@@ -99,7 +99,7 @@ describe("@index(include:)", () => {
       schemaWith(`@index(fields: ["tokenId", "collection"]) @index(fields: [["tokenId", "DESC"]], include: ["id", "collection"])`),
     )
     let entities = (
-      config.publicJson->(Utils.magic: JSON.t => {"entities": array<{..}>})
+      config.native->Config.hostOf->(Utils.magic: Config.hostConfig => {"entities": array<{..}>})
     )["entities"]
     t.expect(
       entities->Array.map(entity => (entity["compositeIndices"], entity["coveringIndices"])),
@@ -223,7 +223,7 @@ describe("@index(where:)", () => {
       partialSchemaWith(`@index(fields: ["safe"], include: ["nonce"], where: { status: { _in: [Pending, "Executed"] }, isExecuted: { _eq: true }, blockNumber: { _lt: 200, _gte: 100 } })`),
     )
     let entities = (
-      config.publicJson->(Utils.magic: JSON.t => {"entities": array<{..}>})
+      config.native->Config.hostOf->(Utils.magic: Config.hostConfig => {"entities": array<{..}>})
     )["entities"]
     t.expect(
       entities
@@ -274,7 +274,7 @@ describe("@index(where: { _is_null })", () => {
       partialSchemaWith(`@index(fields: ["nonce"], where: { executedAt: { _is_null: false } })`),
     )
     let entities = (
-      config.publicJson->(Utils.magic: JSON.t => {"entities": array<{..}>})
+      config.native->Config.hostOf->(Utils.magic: Config.hostConfig => {"entities": array<{..}>})
     )["entities"]
     t.expect(
       entities

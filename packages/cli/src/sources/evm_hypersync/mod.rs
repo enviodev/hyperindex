@@ -9,21 +9,20 @@ use hypersync_client::{
 
 use crate::address_store::AddressSet;
 use crate::chain_buffer::{
-    self,
-    matching::transactions::{TransactionMatcher, TransactionView},
+    self, ChainBuffer, Ecosystem, EvmRegistrations, Shared,
     matching::EvmMatcher,
+    matching::transactions::{TransactionMatcher, TransactionView},
     page::{Page, PageData},
     selection::evm::BuiltLogSelection,
     tables::evm::{LogRow, LogView},
-    ChainBuffer, Ecosystem, EvmRegistrations, Shared,
 };
 use crate::ecosystems::evm::fields::{
-    block_field_missing, transaction_field_missing, BlockField, TransactionField,
+    BlockField, TransactionField, block_field_missing, transaction_field_missing,
 };
 use crate::ecosystems::evm::format::map_i64;
 use crate::ecosystems::evm::rpc_fields;
 use crate::js_number::u64_to_js;
-use crate::sources::block_hash_pagination::{paginate_block_hashes, HashPage};
+use crate::sources::block_hash_pagination::{HashPage, paginate_block_hashes};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
 
@@ -738,7 +737,31 @@ impl ObservedBlock<'_> {
             BlockField::Number => self.number.is_none().then_some("number"),
             BlockField::Hash => self.hash.is_none().then_some("hash"),
             BlockField::Timestamp => self.timestamp.is_none().then_some("timestamp"),
-            _ => None,
+            BlockField::ParentHash
+            | BlockField::Nonce
+            | BlockField::Sha3Uncles
+            | BlockField::LogsBloom
+            | BlockField::TransactionsRoot
+            | BlockField::StateRoot
+            | BlockField::ReceiptsRoot
+            | BlockField::Miner
+            | BlockField::Difficulty
+            | BlockField::TotalDifficulty
+            | BlockField::ExtraData
+            | BlockField::Size
+            | BlockField::GasLimit
+            | BlockField::GasUsed
+            | BlockField::Uncles
+            | BlockField::BaseFeePerGas
+            | BlockField::BlobGasUsed
+            | BlockField::ExcessBlobGas
+            | BlockField::ParentBeaconBlockRoot
+            | BlockField::WithdrawalsRoot
+            | BlockField::Withdrawals
+            | BlockField::L1BlockNumber
+            | BlockField::SendCount
+            | BlockField::SendRoot
+            | BlockField::MixHash => None,
         }
     }
 }
@@ -1050,10 +1073,10 @@ mod tests {
         .err()
         .expect("expected MissingFields error");
 
-        match err {
-            ClientError::MissingFields(fields) => assert_eq!(fields, vec!["block".to_string()]),
-            other => panic!("unexpected error: {other:?}"),
-        }
+        let ClientError::MissingFields(fields) = err else {
+            panic!("unexpected error: {err:?}");
+        };
+        assert_eq!(fields, vec!["block".to_string()]);
     }
 
     #[test]
@@ -1077,12 +1100,10 @@ mod tests {
         .err()
         .expect("expected MissingFields error");
 
-        match err {
-            ClientError::MissingFields(fields) => {
-                assert_eq!(fields, vec!["block.timestamp".to_string()])
-            }
-            other => panic!("unexpected error: {other:?}"),
-        }
+        let ClientError::MissingFields(fields) = err else {
+            panic!("unexpected error: {err:?}");
+        };
+        assert_eq!(fields, vec!["block.timestamp".to_string()]);
     }
 
     #[test]
@@ -1109,12 +1130,10 @@ mod tests {
         .err()
         .expect("expected MissingFields error");
 
-        match err {
-            ClientError::MissingFields(fields) => {
-                assert_eq!(fields, vec!["block.timestamp".to_string()])
-            }
-            other => panic!("unexpected error: {other:?}"),
-        }
+        let ClientError::MissingFields(fields) = err else {
+            panic!("unexpected error: {err:?}");
+        };
+        assert_eq!(fields, vec!["block.timestamp".to_string()]);
     }
 
     #[test]
@@ -1175,12 +1194,10 @@ mod tests {
         .err()
         .expect("expected MissingFields error");
 
-        match err {
-            ClientError::MissingFields(fields) => {
-                assert_eq!(fields, vec!["transaction.hash".to_string()])
-            }
-            other => panic!("unexpected error: {other:?}"),
-        }
+        let ClientError::MissingFields(fields) = err else {
+            panic!("unexpected error: {err:?}");
+        };
+        assert_eq!(fields, vec!["transaction.hash".to_string()]);
     }
 
     #[test]
@@ -1206,12 +1223,10 @@ mod tests {
         .err()
         .expect("expected MissingFields error");
 
-        match err {
-            ClientError::MissingFields(fields) => {
-                assert_eq!(fields, vec!["transaction".to_string()])
-            }
-            other => panic!("unexpected error: {other:?}"),
-        }
+        let ClientError::MissingFields(fields) = err else {
+            panic!("unexpected error: {err:?}");
+        };
+        assert_eq!(fields, vec!["transaction".to_string()]);
     }
 
     #[test]

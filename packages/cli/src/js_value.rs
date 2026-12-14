@@ -178,7 +178,9 @@ impl<'a> Reader<'a> {
     }
 
     fn u64(&mut self) -> napi::Result<u64> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+        let (head, tail) = self.0.split_first_chunk::<8>().ok_or_else(corrupt)?;
+        self.0 = tail;
+        Ok(u64::from_le_bytes(*head))
     }
 
     fn len(&mut self) -> napi::Result<usize> {
@@ -571,8 +573,8 @@ impl Replay {
 #[cfg(test)]
 pub(crate) mod test_value {
     use super::{JsTape, Key, Reader, Token};
-    use ruint::aliases::U256;
     use ruint::UintTryFrom;
+    use ruint::aliases::U256;
 
     /// The JS value a tape replays to, for Rust tests to assert on.
     #[derive(Debug, Clone, PartialEq)]
@@ -662,8 +664,8 @@ pub(crate) mod test_value {
 
 #[cfg(test)]
 mod tests {
-    use super::test_value::JsValue;
     use super::JsTape;
+    use super::test_value::JsValue;
     use ruint::aliases::U256;
 
     #[test]

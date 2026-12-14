@@ -12,7 +12,7 @@
 
 use std::sync::LazyLock;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use hypersync_client::format::{self, Hex};
 use hypersync_client::simple_types::{Block, Transaction};
 use serde_json::Value as Json;
@@ -203,7 +203,9 @@ fn decimal_f64(field: &str, raw: &Json) -> Result<f64> {
         Json::String(s) => s
             .parse()
             .with_context(|| format!("field {field:?} value {s:?} is not a decimal")),
-        other => Err(anyhow!("field {field:?} expected a decimal, got {other}")),
+        other @ (Json::Null | Json::Bool(_) | Json::Array(_) | Json::Object(_)) => {
+            Err(anyhow!("field {field:?} expected a decimal, got {other}"))
+        }
     }
 }
 

@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{Result, anyhow, ensure};
 use arrow::array::{Array, BooleanArray, UInt64Array};
 use arrow::record_batch::RecordBatch;
 use hypersync_solana_net_types::field_selection::{
