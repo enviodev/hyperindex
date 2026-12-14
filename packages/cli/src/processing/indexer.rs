@@ -979,8 +979,12 @@ impl Indexer {
     async fn exit(&self) -> Step {
         self.stage_chain_meta();
         self.host
-            .ask(|request| HostRequest::Exit { request })
+            .ask(|request| HostRequest::Flush { request })
             .await?;
+        // A reorg found during the flush parks a rollback to recover instead.
+        if !self.fetcher.is_resolving_reorg() {
+            self.host.tell(HostRequest::Exit);
+        }
         Ok(())
     }
 
