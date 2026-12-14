@@ -18,7 +18,8 @@ use super::tables::table::{make_key, RowRef, Snapshot};
 use super::{
     decode, matching, Ecosystem, EvmRegistrations, Registrations, Shared, SvmRegistrations,
 };
-use crate::ecosystems::evm::registration::EvmParams;
+use crate::ecosystems::evm::registration::{EvmParams, ParamCell};
+use crate::ecosystems::simulated_value::PlaceholderAddresses;
 use crate::js_value::JsTape;
 
 pub(crate) enum Item {
@@ -194,6 +195,45 @@ pub(crate) struct Built {
     pub(crate) transactions: Option<Columns>,
     pub(crate) blocks: Option<Columns>,
     pub(crate) last_block: Option<u64>,
+}
+
+impl Built {
+    /// Each address that stands in for a placeholder, as the placeholder:
+    /// a log's source and address params, and the transactions' and blocks'
+    /// text fields.
+    pub(crate) fn restore_placeholders(&mut self, placeholders: &PlaceholderAddresses) {
+        let restore = |text: &mut String| {
+            if let Some(placeholder) = placeholders.placeholder_of(text) {
+                text.clone_from(placeholder);
+            }
+        };
+        for item in &mut self.items {
+            match item {
+                Item::EvmLog {
+                    src_address,
+                    params,
+                    ..
+                } => {
+                    restore(src_address);
+                    for cell in &mut params.cells {
+                        if let ParamCell::Text(text) = cell {
+                            if let Some(placeholder) = placeholders.placeholder_of(text) {
+                                *text = placeholder.as_str().into();
+                            }
+                        }
+                    }
+                }
+                Item::Fuel { src_address, .. } => restore(src_address),
+                _ => {}
+            }
+        }
+        for columns in [&mut self.transactions, &mut self.blocks]
+            .into_iter()
+            .flatten()
+        {
+            columns.restore_text(restore);
+        }
+    }
 }
 
 /// The buffer as one build reads it.

@@ -1,7 +1,9 @@
 //! An event's params, as a handler would receive them, back to the topics and
 //! data of a log that decodes to them. `simulate` builds logs with it, so a
 //! simulated event goes through the matcher and decoder a fetched one does. A
-//! param the value leaves out takes its type's zero value.
+//! param the value leaves out takes its type's zero value. An indexed param
+//! of a dynamic type reaches handlers as the keccak256 hash of its value, so
+//! that hash is what a test gives for it.
 
 use alloy_dyn_abi::{DynSolType, DynSolValue};
 use alloy_primitives::{Address, FixedBytes, I256, U256};
@@ -10,7 +12,8 @@ use serde_json::Value;
 use super::registration::ParamMeta;
 use super::topic_encoding::{coerce_json_value, topic_of};
 use crate::ecosystems::simulated_value::{
-    array, at_index, at_key, expected, integer, shown, ValueError, ValueResult,
+    self as value, array, at_index, at_key, expected, integer, shown, PlaceholderAddresses,
+    ValueError, ValueResult,
 };
 
 /// A log's topics and data.
@@ -20,11 +23,13 @@ pub(crate) struct EncodedLog {
 }
 
 /// The log of an event with topic0 `sighash` (none for an anonymous event)
-/// and `params`, carrying `values`: an object keyed by param name.
+/// and `params`, carrying `values`: an object keyed by param name. An address
+/// param may be a placeholder, which `placeholders` gives a stand-in for.
 pub(crate) fn encode_log(
     sighash: Option<[u8; 32]>,
     params: &[ParamMeta],
     values: &Value,
+    placeholders: &mut PlaceholderAddresses,
 ) -> ValueResult<EncodedLog> {
     let entries = match values {
         Value::Null => serde_json::Map::new(),
@@ -38,9 +43,21 @@ pub(crate) fn encode_log(
             let ty = DynSolType::parse(&param.abi_type).map_err(|error| {
                 ValueError::new(format!("unknown ABI type {}: {error}", param.abi_type))
             })?;
-            let value = match entries.get(&param.name) {
-                Some(value) => to_dyn(&ty, param.components.as_deref(), value)?,
-                None => zero(&ty),
+            let components = param.components.as_deref();
+            let given = entries.get(&param.name);
+            if param.indexed && is_hashed(&ty) {
+                topics.push(match given {
+                    Some(given) => hash_topic(&ty, components, given, &param.abi_type)?,
+                    None => [0; 32],
+                });
+                return Ok(());
+            }
+            let value = match (given, &ty) {
+                (Some(given), DynSolType::Address) => {
+                    DynSolValue::Address(Address::from_slice(&placeholders.address(given, 20)?))
+                }
+                (Some(given), _) => to_dyn(&ty, components, given)?,
+                (None, _) => zero(&ty),
             };
             if param.indexed {
                 let topic = topic_of(&ty, value, &param.abi_type)
@@ -66,6 +83,47 @@ pub(crate) fn encode_log(
         topics,
         data: DynSolValue::Tuple(body).abi_encode_params(),
     })
+}
+
+/// Whether an indexed param of `ty` is logged as the keccak256 hash of its
+/// value rather than the value itself.
+fn is_hashed(ty: &DynSolType) -> bool {
+    matches!(
+        ty,
+        DynSolType::String
+            | DynSolType::Bytes
+            | DynSolType::Array(_)
+            | DynSolType::FixedArray(..)
+            | DynSolType::Tuple(_)
+    )
+}
+
+/// The topic of an indexed param logged as a hash: the 32-byte hash a test
+/// gave, as the handler receives it. Given the value itself, the error names
+/// the hash to give instead.
+fn hash_topic(
+    ty: &DynSolType,
+    components: Option<&[ParamMeta]>,
+    given: &Value,
+    abi_type: &str,
+) -> ValueResult<[u8; 32]> {
+    if let (Value::String(_), Ok(hash)) = (given, value::fixed_bytes(given, 32)) {
+        return Ok(hash.try_into().expect("32 bytes"));
+    }
+    let hint = to_dyn(ty, components, given)
+        .ok()
+        .and_then(|value| topic_of(ty, value, abi_type).ok())
+        .map(|hash| {
+            format!(
+                ", here {} (the hash of {})",
+                Value::String(format!("0x{}", faster_hex::hex_string(&hash))),
+                given
+            )
+        })
+        .unwrap_or_default();
+    Err(ValueError::new(format!(
+        "an indexed {abi_type} param reaches handlers as the keccak256 hash of its value, so give that 32-byte 0x-hex hash{hint}"
+    )))
 }
 
 /// `value` as `ty`. A tuple is an array in order or, where `components`
@@ -167,7 +225,22 @@ fn to_dyn(
                 *bits,
             ))
         }
-        leaf => coerce_json_value(leaf, value.clone())
+        DynSolType::Address => value::fixed_bytes(value, 20)
+            .map(|address| DynSolValue::Address(Address::from_slice(&address)))
+            .map_err(|_| {
+                ValueError::new(format!(
+                    "expected a 20-byte 0x-hex address, got {value}. A placeholder such as \"0xalice\" works only for srcAddress, a top-level param and a transaction's from and to"
+                ))
+            }),
+        DynSolType::Bool => value::boolean(value).map(DynSolValue::Bool),
+        DynSolType::String => value::text(value).map(|text| DynSolValue::String(text.to_string())),
+        DynSolType::Bytes => value::bytes(value).map(DynSolValue::Bytes),
+        DynSolType::FixedBytes(len) => {
+            let mut word = [0u8; 32];
+            word[..*len].copy_from_slice(&value::fixed_bytes(value, *len)?);
+            Ok(DynSolValue::FixedBytes(word.into(), *len))
+        }
+        DynSolType::Function => coerce_json_value(ty, value.clone())
             .map_err(|error| ValueError::new(format!("{error:#}"))),
     }
 }
@@ -230,6 +303,7 @@ mod tests {
                 "amount": "-5",
                 "details": {"name": "Alice"},
             }),
+            &mut PlaceholderAddresses::default(),
         )
         .unwrap();
         let event = DynSolEvent::new(
@@ -265,6 +339,7 @@ mod tests {
             None,
             &[param("amount", "uint8", false)],
             &json!({"amount": 256}),
+            &mut PlaceholderAddresses::default(),
         )
         .err()
         .unwrap();

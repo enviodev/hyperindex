@@ -2276,7 +2276,8 @@ type EvmSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
             event: E;
             /** Override the source address. Defaults to the first contract address.
              * Handlers run only if the address is indexed for the contract at the
-             * item's block, or the handler is a wildcard. */
+             * item's block, or the handler is a wildcard. A placeholder such as
+             * `"0xfoo"` reaches wildcard handlers, which receive it as written. */
             srcAddress?: Address;
             /** Override the log index. Auto-increments by default. */
             logIndex?: number;
@@ -2285,10 +2286,15 @@ type EvmSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
             /** Override transaction fields. The event belongs to the block's
              * transaction at `transactionIndex` (0 by default, settable when
              * selected), sharing its fields with a simulated transaction and
-             * other events there; a field given twice must agree. */
+             * other events there; a field given twice must agree. `from` and `to`
+             * may be placeholder addresses such as `"0xalice"`. */
             transaction?: Partial<Omit<Contracts[C][E]["transaction"], "block">>;
-            /** Event parameters. Keys match the event's parameter names. A param
-             * left out takes its type's zero value. */
+            /** Event parameters as the handler reads them, keyed by parameter
+             * name. A param left out takes its type's zero value. An indexed
+             * `string`, `bytes`, array or tuple param is the 32-byte keccak256
+             * hash the handler receives. A top-level address param may be a
+             * placeholder such as `"0xalice"`, which the handler receives as
+             * written. */
             params?: Partial<Contracts[C][E]["params"]>;
           };
         }[keyof Contracts[C]];
@@ -2319,7 +2325,8 @@ type FuelSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
             event: E;
             /** Override the source address. Defaults to the first contract address.
              * Handlers run only if the address is indexed for the contract at the
-             * item's block, or the handler is a wildcard. */
+             * item's block, or the handler is a wildcard. A placeholder such as
+             * `"0xfoo"` reaches wildcard handlers, which receive it as written. */
             srcAddress?: Address;
             /** Override the log index. Auto-increments by default. */
             logIndex?: number;

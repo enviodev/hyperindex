@@ -32,7 +32,7 @@ use crate::clock::Clock;
 use crate::ecosystems::evm::fields::EvmTxField;
 use crate::ecosystems::evm::log_encoder::encode_log;
 use crate::ecosystems::simulated_value::{
-    self as value, at_index, at_key, ValueError, ValueResult,
+    self as value, at_index, at_key, PlaceholderAddresses, ValueError, ValueResult,
 };
 
 /// A registration as `simulate` items name it.
@@ -432,6 +432,7 @@ struct Rows {
     transactions: Table,
     blocks: Table,
     delivery: BTreeMap<DeliveryKey, usize>,
+    placeholders: PlaceholderAddresses,
 }
 
 /// An error in item `index`, as the test reads it.
@@ -534,6 +535,7 @@ struct Reader<'a> {
     svm_transactions: BTreeMap<(u64, u32), (simple::Transaction, Vec<simple::AccountActivity>)>,
     /// SVM: per `(slot, transaction)`, its instructions' paths to the item.
     svm_paths: HashMap<(u64, u32), BTreeMap<Vec<u32>, usize>>,
+    placeholders: PlaceholderAddresses,
 }
 
 /// An error the test reads, marked as about its `simulate` items.
@@ -679,7 +681,15 @@ impl<'a> Reader<'a> {
         block: u64,
         transaction_index: u32,
     ) -> Result<(), String> {
-        let incoming = rpc_object(fields, false).map_err(|error| error.describe("transaction"))?;
+        let mut fields = fields.clone();
+        for key in ["from", "to"] {
+            if let Some(given) = fields.get_mut(key).filter(|given| given.is_string()) {
+                let address = at_key(key, || self.placeholders.address(given, 20))
+                    .map_err(|error| error.describe("transaction"))?;
+                *given = Value::String(format!("0x{}", faster_hex::hex_string(&address)));
+            }
+        }
+        let incoming = rpc_object(&fields, false).map_err(|error| error.describe("transaction"))?;
         let held = self
             .evm_transactions
             .entry(block)
@@ -798,11 +808,7 @@ impl<'a> Reader<'a> {
         let address_len = if ecosystem == Ecosystem::Fuel { 32 } else { 20 };
         let src_address = match item.get("srcAddress") {
             Some(given) if !given.is_null() => at_key("srcAddress", || {
-                value::fixed_bytes(given, address_len).map_err(|_| {
-                    ValueError::new(format!(
-                        "expected a {address_len}-byte 0x-hex address, got {given}"
-                    ))
-                })
+                self.placeholders.address(given, address_len)
             })
             .map_err(in_item)?,
             _ => match (&declared.first_address, is_wildcard) {
@@ -846,8 +852,10 @@ impl<'a> Reader<'a> {
                     .transpose()
                     .map_err(in_item)?
                     .map(|sighash| <[u8; 32]>::try_from(sighash).unwrap_or_default());
-                let log = at_key("params", || encode_log(sighash, &input.params, &params))
-                    .map_err(in_item)?;
+                let log = at_key("params", || {
+                    encode_log(sighash, &input.params, &params, &mut self.placeholders)
+                })
+                .map_err(in_item)?;
                 EventRow::Evm {
                     block_number: block,
                     log_index,
@@ -1217,6 +1225,7 @@ impl<'a> Reader<'a> {
             transactions,
             blocks,
             delivery: self.delivery,
+            placeholders: self.placeholders,
         })
     }
 }
@@ -1523,6 +1532,7 @@ fn read_rows(chain: &SimulateChain, shared: &Shared) -> Result<Rows, String> {
         svm_blocks: BTreeMap::new(),
         svm_transactions: BTreeMap::new(),
         svm_paths: HashMap::new(),
+        placeholders: PlaceholderAddresses::default(),
     };
     for (index, item) in items.iter().enumerate() {
         reader.read(index, item)?;
@@ -1570,6 +1580,7 @@ impl SimulateSource {
     pub(crate) fn new(chain: &SimulateChain, buffer: &ChainBuffer) -> Result<Self, String> {
         let shared = buffer.shared();
         let mut rows = read_rows(chain, &shared)?;
+        buffer.restore_placeholders(std::mem::take(&mut rows.placeholders));
         let delivery = Arc::new(SimulateDelivery {
             pending: Mutex::new(std::mem::take(&mut rows.delivery)),
         });

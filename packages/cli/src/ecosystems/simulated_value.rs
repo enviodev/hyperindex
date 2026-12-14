@@ -3,6 +3,9 @@
 //! hex. An error names where in the value it sits, so the message points at
 //! the field the test has to change.
 
+use std::collections::BTreeMap;
+
+use alloy_primitives::keccak256;
 use ruint::aliases::U256;
 use serde_json::Value;
 
@@ -217,6 +220,44 @@ pub(crate) fn fixed_bytes(value: &Value, len: usize) -> ValueResult<Vec<u8>> {
         )));
     }
     Ok(decoded)
+}
+
+/// Addresses a test wrote as placeholders, such as `"0xalice"`. Each stands
+/// in as a real address made from its keccak256, so matching and decoding see
+/// a real one, and turns back into the placeholder on its way to the handler.
+#[derive(Debug, Default)]
+pub(crate) struct PlaceholderAddresses {
+    /// The stand-in, as lowercase `0x` hex, to the placeholder.
+    by_stand_in: BTreeMap<String, String>,
+}
+
+impl PlaceholderAddresses {
+    /// `value` as a `len`-byte address: itself when it is one, otherwise the
+    /// stand-in of the placeholder it spells.
+    pub(crate) fn address(&mut self, value: &Value, len: usize) -> ValueResult<Vec<u8>> {
+        if let Ok(address) = fixed_bytes(value, len) {
+            return Ok(address);
+        }
+        let placeholder = match value {
+            Value::String(placeholder) if !placeholder.is_empty() => placeholder,
+            _ => return Err(expected("a 0x-hex address or a placeholder string", value)),
+        };
+        let stand_in = keccak256(placeholder.as_bytes())[..len].to_vec();
+        self.by_stand_in.insert(
+            format!("0x{}", faster_hex::hex_string(&stand_in)),
+            placeholder.clone(),
+        );
+        Ok(stand_in)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.by_stand_in.is_empty()
+    }
+
+    /// The placeholder `rendered` stands in for, in any letter case.
+    pub(crate) fn placeholder_of(&self, rendered: &str) -> Option<&String> {
+        self.by_stand_in.get(&rendered.to_ascii_lowercase())
+    }
 }
 
 #[cfg(test)]

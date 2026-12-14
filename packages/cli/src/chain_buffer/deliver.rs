@@ -620,6 +620,15 @@ fn write_cells<T>(
 }
 
 impl Columns {
+    /// Runs `restore` on every text cell.
+    pub(crate) fn restore_text(&mut self, restore: impl Fn(&mut String)) {
+        for (_, column) in &mut self.columns {
+            if let Column::Str(cells) = column {
+                cells.iter_mut().flatten().for_each(&restore);
+            }
+        }
+    }
+
     /// Lays the flat columns out as a sealed arena; the nested ones travel
     /// beside it.
     pub(crate) fn into_arena(self) -> Result<(Arena, FieldRows)> {
