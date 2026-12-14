@@ -26,7 +26,7 @@ use super::svm_hypersync::{self, SvmHyperSyncClient};
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
 use crate::chain_buffer::{ChainBuffer, Ecosystem};
-use crate::clock::Clock;
+use crate::clock::{Busy, Clock};
 use crate::logger::{BoundLogger, Level};
 
 /// How often a HyperSync source is asked for the height while nothing is
@@ -450,12 +450,7 @@ impl DataSource for Source {
         address_set: AddressSet,
     ) -> BoxFuture<'static, Result<ItemsAnswer, SourceBug>> {
         let fetching = fetch_items(self.client.clone(), self.buffer.clone(), query, address_set);
-        let call = self.clock.network_call();
-        on_runtime(async move {
-            let answer = fetching.await;
-            drop(call);
-            answer
-        })
+        on_runtime(self.clock.network_call(), fetching)
     }
 
     fn get_block_hashes(
@@ -463,11 +458,8 @@ impl DataSource for Source {
         block_numbers: Vec<u32>,
     ) -> BoxFuture<'static, Result<BlockHashesAnswer, SourceBug>> {
         let client = self.client.clone();
-        let call = self.clock.network_call();
-        on_runtime(async move {
-            let answer = fetch_block_hashes(client, block_numbers).await;
-            drop(call);
-            Ok(answer)
+        on_runtime(self.clock.network_call(), async move {
+            Ok(fetch_block_hashes(client, block_numbers).await)
         })
     }
 
@@ -477,10 +469,17 @@ impl DataSource for Source {
 }
 
 /// Runs a request on the tokio runtime, whoever polls the answer: the fetch
-/// loop polls on the JavaScript thread, which mustn't decode pages.
+/// loop polls on the JavaScript thread, which mustn't decode pages. `call`
+/// is held until the request has its answer.
 fn on_runtime<T: Send + 'static>(
+    call: Busy,
     request: impl std::future::Future<Output = Result<T, SourceBug>> + Send + 'static,
 ) -> BoxFuture<'static, Result<T, SourceBug>> {
+    let request = async move {
+        let answer = request.await;
+        drop(call);
+        answer
+    };
     let running = napi::bindgen_prelude::within_runtime_if_available(|| tokio::spawn(request));
     Box::pin(async move {
         running
