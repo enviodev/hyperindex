@@ -5,10 +5,11 @@
 //! Sources are referred to by their index in `sources`. Nothing here holds the state lock across an `await` or a
 //! call into a height feed, which may answer a waiter before it returns.
 
+use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use futures_util::future::join_all;
@@ -269,14 +270,14 @@ fn stalled_log(retry: u32, warn_after: u32, msg: String, stalled: &str) -> (Leve
 /// An object's fields without the ones a ReScript record would leave
 /// `undefined`, which `JSON.stringify` drops.
 fn without_nulls(value: Value) -> Value {
-    match value {
-        Value::Object(map) => Value::Object(
-            map.into_iter()
-                .filter(|(_, value)| !value.is_null())
-                .collect::<Map<String, Value>>(),
-        ),
-        other => other,
-    }
+    let Value::Object(map) = value else {
+        return value;
+    };
+    Value::Object(
+        map.into_iter()
+            .filter(|(_, value)| !value.is_null())
+            .collect::<Map<String, Value>>(),
+    )
 }
 
 /// The provider's own words about a failure, logged as an error object so a
@@ -465,7 +466,7 @@ impl SourceManager {
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap()
+        self.inner.lock()
     }
 
     fn name(&self, index: usize) -> &str {
@@ -551,7 +552,7 @@ impl SourceManager {
         inner.idle_seconds
             + match inner.status {
                 Status::Idle => self.seconds_since(inner.status_start),
-                _ => 0.,
+                Status::WaitingForNewBlock | Status::Querying => 0.,
             }
     }
 
@@ -560,7 +561,7 @@ impl SourceManager {
         inner.waiting_for_new_block_seconds
             + match inner.status {
                 Status::WaitingForNewBlock => self.seconds_since(inner.status_start),
-                _ => 0.,
+                Status::Idle | Status::Querying => 0.,
             }
     }
 
@@ -569,7 +570,7 @@ impl SourceManager {
         inner.querying_seconds
             + match inner.status {
                 Status::Querying => self.seconds_since(inner.status_start),
-                _ => 0.,
+                Status::Idle | Status::WaitingForNewBlock => 0.,
             }
     }
 
@@ -910,7 +911,7 @@ impl SourceManager {
     fn take_hold(state: &mut SourceState) -> Option<WaiterHandle> {
         match std::mem::replace(&mut state.health, Health::Working) {
             Health::Held { release, .. } => Some(release),
-            other => {
+            other @ (Health::Working | Health::Recovering { .. }) => {
                 state.health = other;
                 None
             }
@@ -1329,7 +1330,7 @@ impl SourceManager {
                     () = self.stopped() => return known_height,
                     // Ahead of the poke, which re-arms: a poke due at once
                     // every time would otherwise keep the stall from firing.
-                    () = async { stall.as_mut().unwrap().await }, if stall.is_some() => {
+                    () = async { stall.as_mut().expect("the branch runs only while armed").await }, if stall.is_some() => {
                         stall = None;
                         if !wait.settled.load(Ordering::SeqCst) {
                             self.on_stall(&wait, is_realtime, reduced_polling, stall_timeout);
@@ -1850,7 +1851,7 @@ impl Wait {
     /// A copy of the waiters, to act on with the lock released: acting on one
     /// can answer the wait, and settling takes the lock.
     fn watched(&self) -> Vec<WaiterHandle> {
-        self.watched.lock().unwrap().clone()
+        self.watched.lock().clone()
     }
 
     /// Registering can answer the wait on the spot, from a height the source
@@ -1897,7 +1898,7 @@ impl Wait {
         );
         // Checked under the lock settling drains: a waiter pushed after the
         // drain would poll on for a wait that already returned.
-        let mut watched = self.watched.lock().unwrap();
+        let mut watched = self.watched.lock();
         if self.settled.load(Ordering::SeqCst) {
             drop(watched);
             waiter.unsubscribe();
@@ -1913,7 +1914,7 @@ impl Wait {
         // Before anything else: the sources still watching have no reason to
         // keep polling for a height this wait already has. Safe to repeat:
         // unsubscribing twice removes a waiter that is already gone.
-        for waiter in std::mem::take(&mut *self.watched.lock().unwrap()) {
+        for waiter in std::mem::take(&mut *self.watched.lock()) {
             waiter.unsubscribe();
         }
         let Some(manager) = self.manager.upgrade() else {
@@ -1947,7 +1948,7 @@ impl Wait {
             "New blocks successfully found.",
             &json!({ "source": manager.name(answered_index), "newBlockHeight": height }),
         );
-        if let Some(answer) = self.answer.lock().unwrap().take() {
+        if let Some(answer) = self.answer.lock().take() {
             let _ = answer.send(height);
         }
     }

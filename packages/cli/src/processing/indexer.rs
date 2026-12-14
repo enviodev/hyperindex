@@ -4,9 +4,10 @@
 //! task on the JavaScript thread, one at a time, between JavaScript's own
 //! steps (see `js_thread`).
 
+use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use anyhow::{Context as _, Result};
@@ -52,8 +53,8 @@ fn failing_on_panic(me: Weak<Indexer>, step: Task) -> Task {
                 let failed = std::panic::catch_unwind(AssertUnwindSafe(|| {
                     indexer.fail(UNEXPECTED_ERROR_MESSAGE, Some(cause.clone()))
                 }));
-                // The step panicked holding a lock `fail` takes: still report
-                // it, through the one path that takes none of them.
+                // `fail` panicked in turn: still report the failure, through
+                // the one path that takes no lock.
                 if failed.is_err() {
                     indexer.host.tell(HostRequest::Failed {
                         message: UNEXPECTED_ERROR_MESSAGE.to_string(),
@@ -272,7 +273,7 @@ impl Indexer {
     }
 
     fn run(&self) -> MutexGuard<'_, Run> {
-        self.run.lock().unwrap()
+        self.run.lock()
     }
 
     fn chain(&self, chain_id: u64) -> Option<&Chain> {

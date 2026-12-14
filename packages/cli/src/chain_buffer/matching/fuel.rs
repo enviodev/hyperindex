@@ -1,7 +1,8 @@
 //! A chain's Fuel registrations compiled once, and which of them a receipt
 //! belongs to. Like EVM matching, it reads the address store and nothing else.
 
-use std::sync::{Arc, RwLock, RwLockReadGuard};
+use parking_lot::{RwLock, RwLockReadGuard};
+use std::sync::Arc;
 
 use anyhow::Result;
 
@@ -38,7 +39,7 @@ impl FuelMatcher {
     ) -> Result<Self> {
         let store = address_store.handle();
         let mut registrations: Vec<FuelRegistration> = {
-            let inner = store.read().unwrap();
+            let inner = store.read();
             parse_registrations(inputs, &inner)?
         }
         .into_iter()
@@ -53,7 +54,7 @@ impl FuelMatcher {
     }
 
     pub(crate) fn read_store(&self) -> RwLockReadGuard<'_, StoreInner> {
-        self.store.read().unwrap()
+        self.store.read()
     }
 
     /// Calls `f` with every registration the receipt belongs to, in index

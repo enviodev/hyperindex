@@ -17,10 +17,11 @@
     reason = "a test's stand-in server, on a thread and runtime of its own like a real one across the network"
 )]
 
+use parking_lot::Mutex;
 use std::collections::{HashMap, VecDeque};
 use std::net::TcpListener as StdTcpListener;
 use std::str::FromStr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use arrow::array::{
@@ -143,7 +144,7 @@ impl MockHyperSyncServer {
 
     #[napi]
     pub fn set_height(&self, height: i64) {
-        self.state.lock().unwrap().height = u64::try_from(height).unwrap_or(0);
+        self.state.lock().height = u64::try_from(height).unwrap_or(0);
     }
 
     /// Queue the page the next query is answered with. See `build_page` for the
@@ -157,7 +158,7 @@ impl MockHyperSyncServer {
             Some(reply) => QueuedResponse::Reply(reply),
             None => QueuedResponse::Page(value),
         };
-        self.state.lock().unwrap().responses.push_back(response);
+        self.state.lock().responses.push_back(response);
         Ok(())
     }
 
@@ -171,7 +172,7 @@ impl MockHyperSyncServer {
         let reply = raw_reply(&value)
             .map_err(err)?
             .ok_or_else(|| err("a height reply needs a `status`"))?;
-        self.state.lock().unwrap().height_replies.push_back(reply);
+        self.state.lock().height_replies.push_back(reply);
         Ok(())
     }
 
@@ -182,21 +183,21 @@ impl MockHyperSyncServer {
         let value: Value = serde_json::from_str(&spec)
             .context("parse mock hypersync chain spec")
             .map_err(err)?;
-        self.state.lock().unwrap().chain = Some(value);
+        self.state.lock().chain = Some(value);
         Ok(())
     }
 
     /// Drain the query bodies received so far, oldest first.
     #[napi]
     pub fn take_queries(&self) -> Vec<String> {
-        std::mem::take(&mut self.state.lock().unwrap().queries)
+        std::mem::take(&mut self.state.lock().queries)
     }
 
     /// Drain the capnp query bodies the client had to upload in full, oldest
     /// first. A query answered from its cached id isn't among them.
     #[napi]
     pub fn take_uploads(&self) -> Vec<String> {
-        std::mem::take(&mut self.state.lock().unwrap().uploads)
+        std::mem::take(&mut self.state.lock().uploads)
     }
 
     #[napi]
@@ -220,7 +221,7 @@ impl MockHyperSyncServer {
             cached: encode(Wrap::Cached)?,
         };
         let size = page.plain.len();
-        self.state.lock().unwrap().fixed_page = Some(page);
+        self.state.lock().fixed_page = Some(page);
         Ok(size)
     }
 
@@ -229,7 +230,7 @@ impl MockHyperSyncServer {
     #[cfg(test)]
     pub(crate) fn serve_fixed_body(&self, body: Vec<u8>) {
         let body: Arc<[u8]> = Arc::from(body);
-        self.state.lock().unwrap().fixed_page = Some(FixedPage {
+        self.state.lock().fixed_page = Some(FixedPage {
             plain: body.clone(),
             cached: body,
         });
@@ -286,7 +287,7 @@ async fn handle_connection(
         match (request.method.as_str(), path) {
             ("GET", HEIGHT_PATH) => {
                 let (reply, height) = {
-                    let mut state = state.lock().unwrap();
+                    let mut state = state.lock();
                     (state.height_replies.pop_front(), state.height)
                 };
                 if let Some(raw) = reply {
@@ -317,7 +318,7 @@ async fn handle_connection(
                     to_block,
                     id,
                 }) => {
-                    let cached = state.lock().unwrap().cached_queries.get(&id).cloned();
+                    let cached = state.lock().cached_queries.get(&id).cloned();
                     match cached {
                         Some(query) => {
                             let query = Query {
@@ -346,7 +347,7 @@ async fn handle_connection(
                 }) => {
                     let body = serde_json::to_string(&query).context("serialize capnp query")?;
                     {
-                        let mut state = state.lock().unwrap();
+                        let mut state = state.lock();
                         state.uploads.push(body.clone());
                         if should_cache {
                             let id = QueryId::from_query(&query).context("hash capnp query")?;
@@ -372,7 +373,7 @@ async fn answer_query(
     wrap: Wrap,
 ) -> Result<()> {
     let fixed_page = {
-        let state = state.lock().unwrap();
+        let state = state.lock();
         state.fixed_page.as_ref().map(|page| match wrap {
             Wrap::Plain => page.plain.clone(),
             Wrap::Cached => page.cached.clone(),
@@ -382,7 +383,7 @@ async fn answer_query(
         return write_response(stream, 200, "application/octet-stream", &page).await;
     }
     let (spec, chain, height) = {
-        let mut state = state.lock().unwrap();
+        let mut state = state.lock();
         state.queries.push(body.clone());
         (
             state.responses.pop_front(),
@@ -686,7 +687,7 @@ async fn stream_heights(
 
     let mut sent: Option<u64> = None;
     loop {
-        let height = state.lock().unwrap().height;
+        let height = state.lock().height;
         let frame = if sent == Some(height) {
             "event: ping\ndata: \n\n".to_string()
         } else {
@@ -850,7 +851,22 @@ fn block_kind(name: &str) -> Result<Kind> {
         | BlockField::BlobGasUsed
         | BlockField::ExcessBlobGas
         | BlockField::SendCount => Kind::Quantity,
-        _ => Kind::Bytes,
+        BlockField::Hash
+        | BlockField::ParentHash
+        | BlockField::Sha3Uncles
+        | BlockField::LogsBloom
+        | BlockField::TransactionsRoot
+        | BlockField::StateRoot
+        | BlockField::ReceiptsRoot
+        | BlockField::Miner
+        | BlockField::ExtraData
+        | BlockField::MixHash
+        | BlockField::Nonce
+        | BlockField::Uncles
+        | BlockField::ParentBeaconBlockRoot
+        | BlockField::WithdrawalsRoot
+        | BlockField::Withdrawals
+        | BlockField::SendRoot => Kind::Bytes,
     })
 }
 
@@ -859,7 +875,14 @@ fn log_kind(name: &str) -> Result<Kind> {
     Ok(match field {
         LogField::BlockNumber | LogField::LogIndex | LogField::TransactionIndex => Kind::U64,
         LogField::Removed => Kind::Bool,
-        _ => Kind::Bytes,
+        LogField::TransactionHash
+        | LogField::BlockHash
+        | LogField::Address
+        | LogField::Data
+        | LogField::Topic0
+        | LogField::Topic1
+        | LogField::Topic2
+        | LogField::Topic3 => Kind::Bytes,
     })
 }
 
@@ -881,7 +904,35 @@ fn transaction_kind(name: &str) -> Result<Kind> {
         | TransactionField::AuthorizationList
         | TransactionField::BlobVersionedHashes
         | TransactionField::Sighash => Kind::Bytes,
-        _ => Kind::Quantity,
+        TransactionField::Gas
+        | TransactionField::Nonce
+        | TransactionField::Value
+        | TransactionField::CumulativeGasUsed
+        | TransactionField::EffectiveGasPrice
+        | TransactionField::GasUsed
+        | TransactionField::GasPrice
+        | TransactionField::V
+        | TransactionField::R
+        | TransactionField::S
+        | TransactionField::MaxPriorityFeePerGas
+        | TransactionField::MaxFeePerGas
+        | TransactionField::ChainId
+        | TransactionField::YParity
+        | TransactionField::L1Fee
+        | TransactionField::L1GasPrice
+        | TransactionField::L1GasUsed
+        | TransactionField::L1FeeScalar
+        | TransactionField::GasUsedForL1
+        | TransactionField::MaxFeePerBlobGas
+        | TransactionField::BlobGasPrice
+        | TransactionField::BlobGasUsed
+        | TransactionField::DepositNonce
+        | TransactionField::DepositReceiptVersion
+        | TransactionField::L1BaseFeeScalar
+        | TransactionField::L1BlobBaseFee
+        | TransactionField::L1BlobBaseFeeScalar
+        | TransactionField::L1BlockNumber
+        | TransactionField::Mint => Kind::Quantity,
     })
 }
 
@@ -1006,7 +1057,9 @@ fn as_u64(value: &Value) -> Result<u64> {
             }
             Ok(out)
         }
-        _ => bail!("expected a number or a hex string, got {value}"),
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => {
+            bail!("expected a number or a hex string, got {value}")
+        }
     }
 }
 
@@ -1020,16 +1073,18 @@ fn as_bytes(value: &Value, kind: Kind) -> Result<Vec<u8>> {
             let n = n.as_u64().context("expected a non-negative integer")?;
             n.to_be_bytes().to_vec()
         }
-        _ => bail!("expected a hex string, got {value}"),
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => {
+            bail!("expected a hex string, got {value}")
+        }
     };
-    Ok(match kind {
-        // The client rejects a leading zero byte on a quantity, and an empty
-        // one; zero itself is a single zero byte.
-        Kind::Quantity => match bytes.iter().position(|byte| *byte != 0) {
-            Some(start) => bytes[start..].to_vec(),
-            None => vec![0],
-        },
-        _ => bytes,
+    if kind != Kind::Quantity {
+        return Ok(bytes);
+    }
+    // The client rejects a leading zero byte on a quantity, and an empty one;
+    // zero itself is a single zero byte.
+    Ok(match bytes.iter().position(|byte| *byte != 0) {
+        Some(start) => bytes[start..].to_vec(),
+        None => vec![0],
     })
 }
 
