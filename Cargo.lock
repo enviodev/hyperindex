@@ -1919,6 +1919,7 @@ dependencies = [
  "open",
  "oxc",
  "oxc_resolver",
+ "parking_lot",
  "paste",
  "pathdiff",
  "pretty_assertions",

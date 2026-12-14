@@ -89,7 +89,10 @@ impl<F: FnMut(&str) -> Option<String>> Interpolator<F> {
                 output.push_str(&resolved);
                 i = close + 1;
             } else {
-                let ch = input[i..].chars().next().unwrap();
+                let ch = input[i..]
+                    .chars()
+                    .next()
+                    .expect("the loop runs while i is inside the input, on a char boundary");
                 output.push(ch);
                 i += ch.len_utf8();
             }

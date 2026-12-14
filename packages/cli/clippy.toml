@@ -1,3 +1,4 @@
+allow-unwrap-in-tests = true
 disallowed-methods = [
   { path = "tokio::time::sleep", reason = "sleep on the `clock::Clock` the source was given, so a test on virtual time sees and moves the timer" },
   { path = "tokio::time::sleep_until", reason = "sleep on the `clock::Clock` the source was given, so a test on virtual time sees and moves the timer" },
@@ -21,4 +22,8 @@ disallowed-methods = [
   { path = "std::collections::HashMap::drain", reason = "a HashMap yields its entries in a different order each run: iterate a BTreeMap, or sort first" },
   { path = "std::collections::HashSet::iter", reason = "a HashSet yields its entries in a different order each run: iterate a BTreeSet, or sort first" },
   { path = "std::collections::HashSet::drain", reason = "a HashSet yields its entries in a different order each run: iterate a BTreeSet, or sort first" },
+]
+disallowed-types = [
+  { path = "std::sync::Mutex", reason = "use `parking_lot::Mutex`: a std lock poisons on a panic, and every later lock of it fails too" },
+  { path = "std::sync::RwLock", reason = "use `parking_lot::RwLock`: a std lock poisons on a panic, and every later lock of it fails too" },
 ]

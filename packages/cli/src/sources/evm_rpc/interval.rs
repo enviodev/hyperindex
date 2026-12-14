@@ -1,5 +1,5 @@
+use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 /// The sync-tuning knobs of an RPC source (config.yaml's sync options, with
 /// defaults filled in by `Source`), minus the fields that are not paging
@@ -33,7 +33,7 @@ impl IntervalState {
     }
 
     fn source_max_interval(&self, ceiling: u64) -> u64 {
-        self.source_max.lock().unwrap().unwrap_or(ceiling)
+        self.source_max.lock().unwrap_or(ceiling)
     }
 
     /// Reads this partition's suggested interval, clamped to the source-wide
@@ -44,7 +44,6 @@ impl IntervalState {
         let partition = self
             .partitions
             .lock()
-            .unwrap()
             .get(partition_id)
             .copied()
             .unwrap_or(cfg.initial_block_interval);
@@ -59,7 +58,7 @@ impl IntervalState {
         cfg: &SyncConfig,
         source_max: u64,
     ) {
-        self.partitions.lock().unwrap().insert(
+        self.partitions.lock().insert(
             partition_id.to_string(),
             (executed_interval + cfg.acceleration_additive).min(source_max),
         );
@@ -68,7 +67,6 @@ impl IntervalState {
     pub(super) fn set_partition(&self, partition_id: &str, interval: u64) {
         self.partitions
             .lock()
-            .unwrap()
             .insert(partition_id.to_string(), interval);
     }
 
@@ -79,7 +77,7 @@ impl IntervalState {
     /// otherwise raise a cap that was just lowered. `ceiling` is only the
     /// configured default, for when nothing has capped the source yet.
     pub(super) fn tighten_source_max(&self, ceiling: u64, interval: u64) -> u64 {
-        let mut source_max = self.source_max.lock().unwrap();
+        let mut source_max = self.source_max.lock();
         let capped = source_max.unwrap_or(ceiling).min(interval);
         *source_max = Some(capped);
         capped
