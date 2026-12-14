@@ -212,6 +212,12 @@ impl Reader<'_> {
         })
     }
 
+    /// The port the indexer serves metrics, health and the console on.
+    fn server_port(&mut self) -> u16 {
+        let metrics_port = self.port("METRICS_PORT").unwrap_or(DEFAULT_SERVER_PORT);
+        self.port("ENVIO_INDEXER_PORT").unwrap_or(metrics_port)
+    }
+
     fn bool(&mut self, name: &str) -> Option<bool> {
         self.parsed(name, |value| {
             parse_bool(value).ok_or_else(|| "true or false".to_string())
@@ -291,6 +297,21 @@ fn aggregate_entities(value: &str) -> Result<Vec<String>, String> {
     Ok(entities)
 }
 
+const DEFAULT_SERVER_PORT: u16 = 9898;
+
+/// The port the indexer serves on, read the way the indexer reads it, for a
+/// command that talks to a running indexer.
+pub(crate) fn server_port(lookup: &dyn Fn(&str) -> Option<String>) -> Result<u16, String> {
+    let mut env = Reader {
+        lookup,
+        is_production: false,
+        invalid: vec![],
+        missing: vec![],
+    };
+    let port = env.server_port();
+    env.finish(port)
+}
+
 impl IndexerEnv {
     pub(crate) fn read(
         lookup: &dyn Fn(&str) -> Option<String>,
@@ -305,8 +326,7 @@ impl IndexerEnv {
 
         let max_partition_size = env.u32("MAX_PARTITION_SIZE").unwrap_or(5_000);
 
-        let metrics_port = env.port("METRICS_PORT").unwrap_or(9898);
-        let server_port = env.port("ENVIO_INDEXER_PORT").unwrap_or(metrics_port);
+        let server_port = env.server_port();
 
         let tui = shows_progress_display(env.bool("ENVIO_TUI"), lookup, &terminal);
 

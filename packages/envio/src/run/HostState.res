@@ -143,12 +143,6 @@ type t = {
   mutable chainMetaDirty: bool,
   // Throttles metadata-only writes when no batches flow.
   chainMetaThrottler: Throttler.t,
-  targetBufferSize: int,
-  indexerStartTime: Date.t,
-  // Monotonic peer of indexerStartTime, on the run's clock. Elapsed run time is
-  // derived from this so an NTP correction can't move it out of step with the
-  // clock-based counters that get divided by it.
-  indexerStartTimeRef: Clock.timeRef,
   // When an entity's history was last pruned. No key = never pruned yet,
   // which counts as overdue.
   lastPrunedAtMillis: dict<float>,
@@ -177,7 +171,7 @@ type t = {
   mutable isRunningHandlers: bool,
   // None off the simulate path.
   simulateDeadInputTracker: option<SimulateDeadInputTracker.t>,
-  // --- Metric counters, rendered by Metrics at scrape time. ---
+  // --- Metric counters, rendered by Rust at scrape time. ---
   mutable preloadSeconds: float,
   mutable processingSeconds: float,
   mutable processingStalledOnStorageWriteSeconds: float,
@@ -278,9 +272,6 @@ let make = (
     chainMeta: Dict.make(),
     chainMetaDirty: false,
     chainMetaThrottler,
-    targetBufferSize,
-    indexerStartTime: Date.make(),
-    indexerStartTimeRef: clock->Clock.readTimeRef,
     lastPrunedAtMillis: Dict.make(),
     loadManager: LoadManager.make(),
     onError,
@@ -562,81 +553,25 @@ let setRunningHandlers = (state: t, isRunningHandlers) =>
 let lastPrunedAtMillis = (state: t) => state.lastPrunedAtMillis
 let simulateDeadInputTracker = (state: t) => state.simulateDeadInputTracker
 
-// Read-only snapshot of every metric; the single window into the mutable
-// counters for the /metrics endpoint, the TUI and the console API.
-let toMetrics = (state: t): Metrics.t => {
-  let runtimeMetrics = state.runtime->Runtime.metrics
+// What only JavaScript counts, cumulative since the process started: what it
+// answers when Rust asks for a scrape, or a worker reports to its supervisor.
+let hostCounters = (state: t): HostCounters.t => {
   let historyPrunes = []
   state.historyPruneStats->Utils.Dict.forEachWithKey((s, entityName) =>
     historyPrunes->Array.push({
-      Metrics.entity: entityName,
+      HostCounters.entity: entityName,
       seconds: s.seconds,
       count: s.count,
     })
   )
   {
-    startTime: state.indexerStartTime,
-    metricTime: Date.make(),
-    elapsedSeconds: state.clock->Clock.secondsSince(state.indexerStartTimeRef),
-    targetBufferSize: state.targetBufferSize,
-    isInReorgThreshold: runtimeMetrics.isInReorgThreshold,
-    hasArrivedAtHead: runtimeMetrics.hasArrivedAtHead,
-    rollbackEnabled: state.config.shouldRollbackOnReorg,
-    maxBatchSize: state.config.batchSize,
     preloadSeconds: state.preloadSeconds,
     processingSeconds: state.processingSeconds,
-    processingStalledOnFetchSeconds: runtimeMetrics.processingStalledOnFetchSeconds,
     processingStalledOnStorageWriteSeconds: state.processingStalledOnStorageWriteSeconds,
-    rollbackSeconds: runtimeMetrics.rollbackSeconds,
-    rollbackCount: runtimeMetrics.rollbackCount,
-    rollbackEventsCount: runtimeMetrics.rollbackEventsCount,
-    chains: runtimeMetrics.chains->Array.map((chain): Metrics.chainMetrics => {
-      let readyAt = chain.readyAt
-      {
-        chainId: chain.chainId,
-        poweredByHyperSync: chain.poweredByHyperSync,
-        firstEventBlockNumber: chain.firstEventBlockNumber,
-        latestProcessedBlock: chain.committedProgressBlockNumber === -1
-          ? None
-          : Some(chain.committedProgressBlockNumber),
-        timestampCaughtUpToHeadOrEndblock: readyAt->Option.map(Date.fromTime),
-        numEventsProcessed: chain.numEventsProcessed,
-        latestFetchedBlockNumber: Pervasives.max(chain.bufferBlockNumber, 0),
-        knownHeight: chain.knownHeight,
-        startBlock: chain.startBlock,
-        endBlock: chain.endBlock,
-        numAddresses: chain.numAddresses,
-        addressesByContract: chain.addressesByContract,
-        isReady: readyAt->Option.isSome,
-        sourceBlockNumber: chain.sourceBlockNumber,
-        progressBlockNumber: chain.committedProgressBlockNumber,
-        progressLatencyMs: chain.progressLatencyMs,
-        progressBlockTime: chain.committedProgressBlockTime,
-        concurrency: chain.inFlightCount,
-        partitionsCount: chain.partitionsCount,
-        bufferSize: chain.bufferRowCount,
-        bufferBytes: chain.bufferBytes,
-        addressStoreBytes: chain.addressStoreBytes,
-        bufferBlockNumber: chain.bufferBlockNumber,
-        idleSeconds: chain.idleSeconds,
-        waitingForNewBlockSeconds: chain.waitingForNewBlockSeconds,
-        queryingSeconds: chain.queryingSeconds,
-        blockRangeFetchSeconds: chain.blockRangeFetchSeconds,
-        parseSeconds: chain.parseSeconds,
-        blockRangeFetchCount: chain.blockRangeFetchCount,
-        blockRangeFetchedEvents: chain.blockRangeFetchedEvents,
-        blockRangeFetchedBlocks: chain.blockRangeFetchedBlocks,
-        reorgCount: chain.reorgCount,
-        reorgDetectedBlock: chain.reorgDetectedBlock,
-        rollbackTargetBlock: chain.rollbackTargetBlock,
-        rateLimitTimeMs: chain.rateLimitTimeMs,
-        rateLimitResetInMs: chain.rateLimitResetInMs,
-      }
-    }),
     handlers: state.handlerStatBySeries
     ->Dict.valuesToArray
     ->Array.map(s => {
-      Metrics.contract: s.contract,
+      HostCounters.contract: s.contract,
       event: s.event,
       processingSeconds: s.processingSeconds,
       processingCount: s.processingCount,
@@ -648,7 +583,7 @@ let toMetrics = (state: t): Metrics.t => {
     storageLoads: state.storageLoadStats
     ->Dict.valuesToArray
     ->Array.map(s => {
-      Metrics.operation: s.operation,
+      HostCounters.operation: s.operation,
       storage: s.storage,
       seconds: s.seconds,
       secondsTotal: s.secondsTotal,
@@ -659,16 +594,27 @@ let toMetrics = (state: t): Metrics.t => {
     storageWrites: state.storageWriteStats
     ->Dict.valuesToArray
     ->Array.map(s => {
-      Metrics.storage: s.storage,
+      HostCounters.storage: s.storage,
       seconds: s.seconds,
       count: s.count,
     }),
     historyPrunes,
-    sourceRequests: runtimeMetrics.sourceRequests,
-    sourceHeights: runtimeMetrics.sourceHeights,
-    sourceHeightStreams: runtimeMetrics.sourceHeightStreams,
   }
 }
+
+// The snapshot a split run's worker hands its supervisor, opaque to both.
+let metricsSnapshot = (state: t) =>
+  state.runtime->Indexer.metricsSnapshot({
+    counters: state->hostCounters,
+    runtime: NodeRuntime.sample(),
+  })
+
+// What a split run's worker reports to its supervisor.
+let workerReport = (state: t) => Worker.Snapshot({
+  snapshot: state->metricsSnapshot,
+  hasArrivedAtHead: state.runtime->Indexer.hasArrivedAtHead,
+})
+
 // --- Metric counters. ---
 
 let recordBatchDurations = (state: t, ~loadDuration, ~handlerDuration) => {
