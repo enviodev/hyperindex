@@ -8,7 +8,8 @@ pub(crate) mod fuel;
 pub(crate) mod svm;
 pub(crate) mod transactions;
 
-use std::sync::{Arc, RwLock, RwLockReadGuard};
+use parking_lot::{RwLock, RwLockReadGuard};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use hypersync_client::format::{Hex, LogArgument};
@@ -203,7 +204,7 @@ impl EvmMatcher {
     ) -> Result<Self> {
         let store = address_store.handle();
         let mut registrations = {
-            let inner = store.read().unwrap();
+            let inner = store.read();
             inputs
                 .iter()
                 .map(|input| compile(input, &inner))
@@ -225,7 +226,7 @@ impl EvmMatcher {
     }
 
     pub(crate) fn read_store(&self) -> RwLockReadGuard<'_, StoreInner> {
-        self.store.read().unwrap()
+        self.store.read()
     }
 
     /// Calls `f` with every registration the log belongs to, in index order.

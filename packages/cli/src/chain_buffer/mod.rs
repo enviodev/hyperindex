@@ -16,7 +16,8 @@ pub(crate) mod simulate_evm;
 pub(crate) mod tables;
 pub(crate) mod walk;
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use parking_lot::{Mutex, MutexGuard};
+use std::sync::Arc;
 
 use anyhow::Result;
 use napi::bindgen_prelude::ArrayBuffer;
@@ -181,7 +182,7 @@ impl Registrations {
             RegistrationsInput::Svm { programs } => {
                 let selection = svm_selection::SelectionBuilder::from_programs(
                     &programs,
-                    &address_store.handle().read().unwrap(),
+                    &address_store.handle().read(),
                 )?;
                 Registrations::Svm(Arc::new(SvmRegistrations {
                     matcher: matching::svm::SvmMatcher::new(
@@ -196,7 +197,7 @@ impl Registrations {
                 Registrations::Fuel(Arc::new(FuelRegistrations {
                     selection: fuel_selection::SelectionBuilder::from_registrations(
                         &registrations,
-                        &address_store.handle().read().unwrap(),
+                        &address_store.handle().read(),
                     )?,
                     matcher: matching::fuel::FuelMatcher::new(
                         &registrations,
@@ -483,7 +484,7 @@ impl ChainBuffer {
     }
 
     pub(crate) fn tables(&self) -> MutexGuard<'_, Tables> {
-        self.tables.lock().unwrap()
+        self.tables.lock()
     }
 
     fn snapshots(&self, from_block: u64, to_block: u64) -> walk::Snapshots {
@@ -848,7 +849,7 @@ impl ChainBuffer {
         requested.sort_unstable();
         requested.dedup();
         let tables = self.tables();
-        let page = page.data.lock().unwrap();
+        let page = page.data.lock();
         let column = self.shared.ecosystem.hash_column();
         let mut latest = None;
         for block_number in requested {

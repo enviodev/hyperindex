@@ -340,8 +340,8 @@ fn config_address_rows(config: &StartupConfig, chain: &Chain) -> Result<Addresse
 
 #[cfg(test)]
 mod tests {
+    use parking_lot::Mutex;
     use std::collections::VecDeque;
-    use std::sync::Mutex;
 
     use serde_json::{json, Value};
 
@@ -364,11 +364,10 @@ mod tests {
 
     impl StartupStorage for FakeStorage {
         async fn holding(&self) -> Result<Holding> {
-            *self.holding_calls.lock().unwrap() += 1;
+            *self.holding_calls.lock() += 1;
             Ok(self
                 .holdings
                 .lock()
-                .unwrap()
                 .pop_front()
                 .expect("a scripted holding"))
         }
@@ -376,14 +375,14 @@ mod tests {
             Ok(self.stored.clone().expect("a stored config"))
         }
         async fn initialize(&self, input: Initialize) -> Result<()> {
-            self.initialized.lock().unwrap().push(input.chains);
+            self.initialized.lock().push(input.chains);
             Ok(())
         }
         async fn upload_effect_cache(&self) -> Result<()> {
             Ok(())
         }
         async fn add_chain(&self, input: AddChain) -> Result<()> {
-            self.added.lock().unwrap().push(input.chain);
+            self.added.lock().push(input.chain);
             Ok(())
         }
         async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed> {
@@ -426,7 +425,7 @@ mod tests {
         }
 
         fn initialized(&self) -> Vec<Vec<ChainConfig>> {
-            self.initialized.lock().unwrap().clone()
+            self.initialized.lock().clone()
         }
     }
 
@@ -521,7 +520,7 @@ mod tests {
             (
                 first,
                 reset,
-                *storage.holding_calls.lock().unwrap(),
+                *storage.holding_calls.lock(),
                 storage.initialized()
             ),
             (
@@ -560,7 +559,7 @@ mod tests {
             (
                 refusal_of(&empty, &isolated, &options(Purpose::Index, false)).await,
                 refusal_of(&set_up, &isolated, &options(Purpose::Index, false)).await,
-                set_up.added.lock().unwrap().clone(),
+                set_up.added.lock().clone(),
             ),
             (
                 Some(
