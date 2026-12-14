@@ -178,7 +178,9 @@ impl<'a> Reader<'a> {
     }
 
     fn u64(&mut self) -> napi::Result<u64> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+        let (head, tail) = self.0.split_first_chunk::<8>().ok_or_else(corrupt)?;
+        self.0 = tail;
+        Ok(u64::from_le_bytes(*head))
     }
 
     fn len(&mut self) -> napi::Result<usize> {

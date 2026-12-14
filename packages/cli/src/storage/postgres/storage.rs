@@ -1,10 +1,11 @@
 //! The indexer's Postgres storage: every statement it runs, and the
 //! transactions they run in.
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
 use futures_util::future::join_all;
@@ -403,7 +404,6 @@ impl Storage {
     pub(crate) fn effect_cache_table(&self, name: &str) -> Arc<Table> {
         self.caches
             .lock()
-            .unwrap()
             .entry(name.to_string())
             .or_insert_with(|| Arc::new(Table::effect_cache(name)))
             .clone()
@@ -1082,7 +1082,10 @@ impl Storage {
             WriteError::Failed(failure) if is_connection_lost(&failure.error) => {
                 WriteError::Unwritten(failure)
             }
-            error => error,
+            error @ (WriteError::Failed(_)
+            | WriteError::Gated
+            | WriteError::Unwritten(_)
+            | WriteError::Uncertain(_)) => error,
         };
         // Moved in, so the handoff goes as soon as the transaction is done and a
         // store waiting on its word never waits on the caches too.
@@ -1483,7 +1486,11 @@ impl Storage {
                         ColumnKind::Bytes => value
                             .iter()
                             .fold("0x".to_string(), |hex, byte| hex + &format!("{byte:02x}")),
-                        _ => String::from_utf8_lossy(value).into_owned(),
+                        ColumnKind::F64
+                        | ColumnKind::U64
+                        | ColumnKind::I64
+                        | ColumnKind::Text
+                        | ColumnKind::List => String::from_utf8_lossy(value).into_owned(),
                     },
                     bytes: value.len(),
                 })

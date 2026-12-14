@@ -2,7 +2,7 @@
 //! hold an event a `contractRegister` runs on, and what validating the
 //! response needs.
 
-use std::sync::Mutex;
+use parking_lot::Mutex;
 
 use napi_derive::napi;
 
@@ -189,7 +189,7 @@ impl Page {
     }
 
     pub(crate) fn take(&self) -> PageData {
-        let mut data = self.data.lock().unwrap();
+        let mut data = self.data.lock();
         let ecosystem = data.ecosystem;
         std::mem::replace(&mut *data, PageData::new(ecosystem))
     }
@@ -231,7 +231,7 @@ impl Page {
     ) -> napi::Result<Self> {
         let page = Page::from_js("svm".to_string(), blocks, None)?;
         {
-            let mut data = page.data.lock().unwrap();
+            let mut data = page.data.lock();
             let mut rows = data.transactions.builder();
             crate::chain_buffer::tables::svm::push_simulated_transactions(
                 &mut rows,
@@ -273,27 +273,23 @@ impl Page {
             return;
         }
         let other = other.take();
-        self.data.lock().unwrap().append(other);
+        self.data.lock().append(other);
     }
 
     pub(crate) fn first_row_block_number(&self) -> Option<i64> {
-        self.data
-            .lock()
-            .unwrap()
-            .first_row_block_number()
-            .map(u64_to_js)
+        self.data.lock().first_row_block_number().map(u64_to_js)
     }
 
     /// A block this response reported two hashes for. Such a response is
     /// retried rather than taken for a reorg.
     pub(crate) fn response_conflict(&self) -> Option<HashMismatch> {
-        self.data.lock().unwrap().conflict.clone()
+        self.data.lock().conflict.clone()
     }
 
     /// The requested blocks this response holds no hash for. On SVM a slot
     /// the cursor covered without a block was skipped, and counts as held.
     pub(crate) fn missing_hashes(&self, block_numbers: Vec<i64>) -> Vec<i64> {
-        let data = self.data.lock().unwrap();
+        let data = self.data.lock();
         block_numbers
             .into_iter()
             .filter(|number| {
