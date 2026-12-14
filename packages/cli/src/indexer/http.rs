@@ -82,7 +82,9 @@ pub(crate) fn bind(port: u16) -> Result<StdTcpListener, String> {
     Ok(listener)
 }
 
-/// Serves every connection `listener` accepts, until `stop` resolves.
+/// Serves every connection `listener` accepts, until `stop` resolves. Then
+/// it closes the connections still open: a client keeps one alive between
+/// requests, and would otherwise go on being answered.
 pub(crate) async fn serve(
     listener: StdTcpListener,
     routes: Arc<Routes>,
@@ -90,6 +92,7 @@ pub(crate) async fn serve(
 ) -> io::Result<()> {
     let listener = TcpListener::from_std(listener)?;
     let mut stop = std::pin::pin!(stop);
+    let mut connections = tokio::task::JoinSet::new();
     loop {
         let (stream, _) = tokio::select! {
             accepted = listener.accept() => match accepted {
@@ -97,10 +100,15 @@ pub(crate) async fn serve(
                 // A connection reset before it was accepted is the client's.
                 Err(_) => continue,
             },
-            () = &mut stop => return Ok(()),
+            // Lets go of the connections that have closed.
+            Some(_) = connections.join_next() => continue,
+            () = &mut stop => {
+                connections.shutdown().await;
+                return Ok(());
+            }
         };
         let routes = routes.clone();
-        tokio::spawn(async move {
+        connections.spawn(async move {
             let service = service_fn(move |request| {
                 let routes = routes.clone();
                 async move { Ok::<_, Infallible>(routes.respond(request).await) }

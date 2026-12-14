@@ -45,7 +45,8 @@ struct Server {
     url: String,
     readings: Arc<Readings>,
     dumps: Arc<AtomicUsize>,
-    _stop: tokio::sync::oneshot::Sender<()>,
+    stop: tokio::sync::oneshot::Sender<()>,
+    serving: tokio::task::JoinHandle<io::Result<()>>,
 }
 
 fn server(is_development_mode: bool) -> Server {
@@ -68,14 +69,15 @@ fn server(is_development_mode: bool) -> Server {
     let listener = bind(0).unwrap();
     let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    tokio::spawn(serve(listener, routes, async {
+    let serving = tokio::spawn(serve(listener, routes, async {
         let _ = stopped.await;
     }));
     Server {
         url,
         readings,
         dumps,
-        _stop: stop,
+        stop,
+        serving,
     }
 }
 
@@ -93,6 +95,28 @@ async fn answers_health_and_unknown_paths() {
             get(&format!("{}/nothing", server.url)).await.0,
         ),
         ((200, "OK".to_string()), 404)
+    );
+}
+
+// A stopped server answers nothing more, on a connection a client keeps open
+// as much as on a new one.
+#[tokio::test]
+async fn stops_answering_on_connections_already_open() {
+    let server = server(false);
+    let client = reqwest::Client::new();
+    let healthz = format!("{}/healthz", server.url);
+    let before = client.get(&healthz).send().await.unwrap().status().as_u16();
+    let _ = server.stop.send(());
+    server.serving.await.unwrap().unwrap();
+    let after = client
+        .get(&healthz)
+        .send()
+        .await
+        .map(|response| response.status().as_u16());
+    assert_eq!(
+        (before, after.is_err()),
+        (200, true),
+        "after the stop: {after:?}"
     );
 }
 
