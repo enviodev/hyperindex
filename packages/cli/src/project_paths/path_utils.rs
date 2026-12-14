@@ -27,6 +27,10 @@ pub(crate) fn get_config_path_relative_to_root(
     Ok(path)
 }
 
+#[expect(
+    clippy::panic,
+    reason = "a path above the filesystem root stops the CLI on purpose"
+)]
 pub(crate) fn normalize_path(path: PathBuf) -> PathBuf {
     let mut components = path.components();
 
@@ -60,9 +64,10 @@ pub(crate) fn normalize_path(path: PathBuf) -> PathBuf {
                     // Step further up parent directories
                     normalized_path_buf.push(PathBuf::from("../"));
                 } else {
-                    // Still in a child directory, come back out of it. Only the
-                    // root has nothing to pop, and `/..` is `/` itself.
-                    normalized_path_buf.pop();
+                    // Still in a child directly, come back out of it
+                    if !normalized_path_buf.pop() {
+                        panic!("Trying to descend below the root directory")
+                    }
                 }
             }
             Component::Normal(c) => {
@@ -102,6 +107,12 @@ mod tests {
         backtrack_to_parents_parent:   "my_dir/../another_dir/../../../my_file.js",    "../../my_file.js",
         root:                          "/my_dir/another_dir/../../my_file.js",         "/my_file.js",
         start_with_parent:             "../my_dir/another_dir/../my_file.js",          "../my_dir/my_file.js",
-        parent_of_root:                "/../my_file.js",                               "/my_file.js",
     );
+
+    #[test]
+    #[should_panic]
+    fn normalize_path_root_parent() {
+        let unnormalized_path = PathBuf::from("/../my_file.js");
+        normalize_path(unnormalized_path);
+    }
 }
