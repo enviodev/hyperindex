@@ -83,6 +83,19 @@ fn spawn_on_runtime(task: Task) {
     }
 }
 
+/// Runs CPU-heavy `work` on the runtime's blocking pool, off the thread that
+/// polls the task awaiting its result. Unlike a [`Clock::spawn`] task, it only
+/// hands a value back, so where it runs changes no order a test can see.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the one place CPU work leaves the polling thread"
+)]
+pub(crate) fn run_off_polling_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> tokio::task::JoinHandle<T> {
+    tokio::task::spawn_blocking(work)
+}
+
 /// Real time, for production. Monotonic, like the ReScript `Clock.real`: every
 /// reading is only compared with another from the same side.
 pub(crate) struct SystemClock {

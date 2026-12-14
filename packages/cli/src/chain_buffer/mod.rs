@@ -519,10 +519,6 @@ impl ChainBuffer {
         self.build_for_test(from_block, to_block).items
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "CPU work off the polling thread; its result returns to the awaiting task as a wake"
-    )]
     async fn build(
         &self,
         range: walk::Range,
@@ -532,7 +528,7 @@ impl ChainBuffer {
     ) -> Result<HeldItems> {
         let snapshots = self.snapshots(from_block, to_block);
         let shared = self.shared.clone();
-        tokio::task::spawn_blocking(move || {
+        crate::clock::run_off_polling_thread(move || {
             let built = walk::build(&shared, &snapshots, range, target_items as usize)?;
             let meta = built.items.iter().map(walk::Item::meta).collect();
             Ok(HeldItems {

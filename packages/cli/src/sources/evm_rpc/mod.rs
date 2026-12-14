@@ -1089,16 +1089,12 @@ impl EvmRpcClient {
         .map_err(|error| EnrichError::Rpc(Arc::new(error)))
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "CPU work off the polling thread; its result returns to the awaiting task as a wake"
-    )]
     async fn match_logs(
         raw_logs: Vec<RawLog>,
         evm: Arc<EvmRegistrations>,
     ) -> Result<Vec<MatchedLog>, RpcError> {
         // Many logs, each a few compares; keep them off the libuv thread.
-        tokio::task::spawn_blocking(move || {
+        crate::clock::run_off_polling_thread(move || {
             let matcher = &evm.matcher;
             let store = matcher.read_store();
             let mut matched = Vec::new();
