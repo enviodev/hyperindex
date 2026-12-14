@@ -6,23 +6,26 @@ use serde_json::json;
 use super::*;
 use crate::clock::SystemClock;
 use crate::indexer::config::StartupConfig;
+use crate::indexer::config::tests::startup_of;
 use crate::indexer::metrics::{RuntimeSample, Snapshot, WorkerReport};
 use crate::indexer::runtime::ChainProgress;
 
 fn config() -> StartupConfig {
-    StartupConfig::from_public_json(
-        &json!({
-            "name": "indexer",
-            "storage": {"postgres": true, "clickhouse": false},
-            "evm": {
-                "contracts": {"Gravatar": {"abi": []}},
-                "chains": [{"name": "1", "id": 1, "startBlock": 100, "endBlock": 500,
-                            "hypersync": "https://1.hypersync.xyz"}]
-            }
-        })
-        .to_string(),
+    startup_of(
+        r#"
+name: indexer
+contracts:
+  - name: Gravatar
+    events:
+      - event: NewGravatar()
+chains:
+  - id: 1
+    start_block: 100
+    end_block: 500
+    contracts:
+      - name: Gravatar
+"#,
     )
-    .unwrap()
 }
 
 fn resumed() -> ChainProgress {
