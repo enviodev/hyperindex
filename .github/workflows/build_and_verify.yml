@@ -61,7 +61,7 @@ jobs:
   # envio package build has no Rust dependency.
   build-envio-package:
     runs-on: ubuntu-22.04
-    # A cold cargo cache makes the release build alone take ~8.5 minutes.
+    # A cold cargo cache makes the addon build alone take several minutes.
     timeout-minutes: 20
     needs: authorize
 
@@ -90,10 +90,13 @@ jobs:
           node-version: 24
           cache: "pnpm"
 
+      # The `ci` profile is release without fat LTO, which costs about two and a
+      # half minutes here for a smaller binary the tests don't need. Releases
+      # still build with it (build-platforms.yml).
       - name: Build envio NAPI addon
         env:
           SVM_TARGET_PLATFORM: linux-amd64
-        run: cargo build --release --lib --locked
+        run: cargo build --profile ci --lib --locked
 
       - name: Install dependencies
         run: pnpm install
@@ -103,7 +106,7 @@ jobs:
           node packages/build-envio/build-platform-package.ts \
             --version "0.0.1-dev" --platform "linux" --arch "x64" --out "envio-linux-x64"
           mkdir -p envio-linux-x64
-          cp target/release/libenvio.so envio-linux-x64/envio.node
+          cp target/ci/libenvio.so envio-linux-x64/envio.node
 
       - name: Build envio package
         run: node packages/build-envio/src/build-artifact.ts --version 0.0.1-dev --out envio-dist
@@ -251,7 +254,9 @@ jobs:
   # reason. The clickhouse leg keeps every entity in ClickHouse alone, beside
   # the Postgres that keeps the indexer's own state; the both leg keeps every
   # entity in each. A scenario whose config sets its own storage keeps it on
-  # every leg, which is why each leg has both servers.
+  # every leg, which is why each leg has both servers. Each leg splits its test
+  # files across two runners: the suite is many files of similar length, so
+  # two halves take about half as long.
   envio-tests:
     runs-on: ubuntu-latest
     needs: build-envio-package
@@ -261,6 +266,7 @@ jobs:
       fail-fast: false
       matrix:
         storage: [postgres, clickhouse, both]
+        shard: [1, 2]
 
     services:
       postgres:
@@ -301,9 +307,10 @@ jobs:
         working-directory: packages/envio-tests
         run: pnpm lint
 
-      - name: envio-tests (${{ matrix.storage }})
+      # `pnpm test` would run the lint above a second time.
+      - name: envio-tests (${{ matrix.storage }} ${{ matrix.shard }}/2)
         working-directory: packages/envio-tests
-        run: pnpm test
+        run: pnpm rescript && pnpm vitest run --shard=${{ matrix.shard }}/2
         env:
           ENVIO_TEST_STORAGE: ${{ matrix.storage }}
           ENVIO_API_TOKEN: ${{ secrets.ENVIO_API_TOKEN }}
@@ -313,7 +320,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: envio-tests-logs-${{ matrix.storage }}
+          name: envio-tests-logs-${{ matrix.storage }}-${{ matrix.shard }}
           path: packages/envio-tests/.test-logs
           # The folder's own name starts with a dot.
           include-hidden-files: true
@@ -331,7 +338,7 @@ jobs:
             - **Branch:** ${{ github.ref_name }}
             - **Commit:** [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})
             - **Triggering Actor:** ${{ github.triggering_actor }}
-          details: "envio-tests (${{ matrix.storage }}) Failed on main!"
+          details: "envio-tests (${{ matrix.storage }} ${{ matrix.shard }}/2) Failed on main!"
           webhookUrl: ${{ secrets.DISCORD_WEBHOOK }}
 
   # Scenario integration tests
