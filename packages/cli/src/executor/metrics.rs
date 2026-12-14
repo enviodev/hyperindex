@@ -6,7 +6,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn resolve_port(project_root: &Path) -> Result<u16> {
     let env = ProjectEnv::new(project_root);
-    if env.var("METRICS_PORT").is_some() && env.var("ENVIO_INDEXER_PORT").is_none() {
+    // An empty value is unset, as the indexer reads it.
+    let var = |name: &str| env.var(name).filter(|value| !value.is_empty());
+    if var("METRICS_PORT").is_some() && var("ENVIO_INDEXER_PORT").is_none() {
         return Err(anyhow!(
             "`envio metrics` doesn't read METRICS_PORT, an old name the indexer still \
              listens on. Rename METRICS_PORT to ENVIO_INDEXER_PORT, and both the indexer \
@@ -79,6 +81,20 @@ mod test {
             "`envio metrics` doesn't read METRICS_PORT, an old name the indexer still \
              listens on. Rename METRICS_PORT to ENVIO_INDEXER_PORT, and both the indexer \
              and `envio metrics` will use it."
+        );
+    }
+
+    // An empty value is unset, as the indexer reads it.
+    #[test]
+    fn treats_an_empty_port_variable_as_unset() {
+        let empty_metrics_port = project_with_env("METRICS_PORT=\n");
+        let empty_indexer_port = project_with_env("METRICS_PORT=9899\nENVIO_INDEXER_PORT=\n");
+        assert_eq!(
+            (
+                resolve_port(empty_metrics_port.path()).ok(),
+                resolve_port(empty_indexer_port.path()).ok(),
+            ),
+            (Some(9898), None)
         );
     }
 

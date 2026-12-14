@@ -44,7 +44,10 @@ fn resumed() -> ChainProgress {
 struct Server {
     url: String,
     readings: Arc<Readings>,
+    routes: Arc<Routes>,
     dumps: Arc<AtomicUsize>,
+    /// Each permit lets one effect cache dump finish.
+    dump_gate: Arc<tokio::sync::Semaphore>,
     stop: tokio::sync::oneshot::Sender<()>,
     serving: tokio::task::JoinHandle<io::Result<()>>,
 }
@@ -53,14 +56,19 @@ fn server(is_development_mode: bool) -> Server {
     let readings = Readings::new();
     let dumps = Arc::new(AtomicUsize::new(0));
     let counted = dumps.clone();
+    let dump_gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let gate = dump_gate.clone();
     let routes = Arc::new(Routes {
         readings: readings.clone(),
         is_development_mode,
         envio_app_url: "http://localhost:3000".to_string(),
         dump_effect_cache: Arc::new(move || {
             counted.fetch_add(1, Ordering::SeqCst);
-            Box::pin(async {
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            let gate = gate.clone();
+            Box::pin(async move {
+                if let Ok(permit) = gate.acquire().await {
+                    permit.forget();
+                }
                 Ok(())
             })
         }),
@@ -69,13 +77,15 @@ fn server(is_development_mode: bool) -> Server {
     let listener = bind(0).unwrap();
     let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let serving = tokio::spawn(serve(listener, routes, async {
+    let serving = tokio::spawn(serve(listener, routes.clone(), async {
         let _ = stopped.await;
     }));
     Server {
         url,
         readings,
+        routes,
         dumps,
+        dump_gate,
         stop,
         serving,
     }
@@ -242,22 +252,63 @@ async fn serves_the_console_state_in_the_shape_its_consumers_read() {
 async fn dumps_once_for_requests_that_overlap_and_again_for_a_later_one() {
     let disabled = server(false);
     let dev = server(true);
+    // Both requests have joined the dump before the gate lets it finish:
+    // `join!` polls each in turn before the third opens the gate.
+    let (first, second, ()) =
+        tokio::join!(dev.routes.sync_cache(), dev.routes.sync_cache(), async {
+            dev.dump_gate.add_permits(1);
+        });
+    dev.dump_gate.add_permits(1);
+    let later = dev.routes.sync_cache().await;
+    dev.dump_gate.add_permits(1);
     let client = reqwest::Client::new();
     let sync = |url: &str| {
         let request = client.post(format!("{url}/console/syncCache"));
         async move { request.send().await.unwrap().text().await.unwrap() }
     };
-    let (first, second) = tokio::join!(sync(&dev.url), sync(&dev.url));
-    let later = sync(&dev.url).await;
-    let refused = sync(&disabled.url).await;
+    let served = [sync(&dev.url).await, sync(&disabled.url).await];
     assert_eq!(
         (
-            [first, second, later, refused],
+            [first, second, later],
+            served,
             dev.dumps.load(Ordering::SeqCst),
             disabled.dumps.load(Ordering::SeqCst),
         ),
-        (["true", "true", "true", "false"].map(String::from), 2, 0)
+        (
+            [true, true, true],
+            ["true", "false"].map(String::from),
+            3,
+            0
+        )
     );
+}
+
+// A client that never finishes its request header is let go, as Node's
+// server did, rather than holding a connection for good. On paused time,
+// the 30 seconds pass at once.
+#[tokio::test(start_paused = true)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "bounds the test on tokio's paused clock, which the server's timer runs on"
+)]
+async fn lets_go_of_a_connection_that_never_finishes_its_header() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let server = server(false);
+    let mut stream = tokio::net::TcpStream::connect(server.url.trim_start_matches("http://"))
+        .await
+        .unwrap();
+    stream
+        .write_all(b"GET /healthz HTTP/1.1\r\nHost: indexer\r\n")
+        .await
+        .unwrap();
+    let mut answered = Vec::new();
+    let closed = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        stream.read_to_end(&mut answered),
+    )
+    .await;
+    // hyper closes the connection without an answer.
+    assert_eq!((closed.is_ok(), answered), (true, Vec::new()));
 }
 
 #[tokio::test]

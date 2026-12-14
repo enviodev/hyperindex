@@ -9,6 +9,7 @@ use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener as StdTcpListener};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use parking_lot::Mutex;
 
@@ -23,7 +24,7 @@ use hyper::header::{
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use serde::{Serialize, Serializer};
 use tokio::net::TcpListener;
 
@@ -82,9 +83,17 @@ pub(crate) fn bind(port: u16) -> Result<StdTcpListener, String> {
     Ok(listener)
 }
 
+/// How long to wait before accepting again after a failure that isn't one
+/// client's, such as the process being out of file descriptors.
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
+
 /// Serves every connection `listener` accepts, until `stop` resolves. Then
 /// it closes the connections still open: a client keeps one alive between
 /// requests, and would otherwise go on being answered.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the server waits in real time, outside any indexer clock"
+)]
 pub(crate) async fn serve(
     listener: StdTcpListener,
     routes: Arc<Routes>,
@@ -94,17 +103,30 @@ pub(crate) async fn serve(
     let mut stop = std::pin::pin!(stop);
     let mut connections = tokio::task::JoinSet::new();
     loop {
-        let (stream, _) = tokio::select! {
-            accepted = listener.accept() => match accepted {
-                Ok(accepted) => accepted,
-                // A connection reset before it was accepted is the client's.
-                Err(_) => continue,
-            },
+        let accepted = tokio::select! {
+            accepted = listener.accept() => accepted,
             // Lets go of the connections that have closed.
             Some(_) = connections.join_next() => continue,
-            () = &mut stop => {
-                connections.shutdown().await;
-                return Ok(());
+            () = &mut stop => break,
+        };
+        let stream = match accepted {
+            Ok((stream, _)) => stream,
+            // A client that hung up before it was accepted.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset
+                ) =>
+            {
+                continue
+            }
+            // Accepting again at once would fail the same way until whatever
+            // ran out frees up.
+            Err(_) => {
+                tokio::select! {
+                    () = tokio::time::sleep(ACCEPT_RETRY_DELAY) => continue,
+                    () = &mut stop => break,
+                }
             }
         };
         let routes = routes.clone();
@@ -113,12 +135,18 @@ pub(crate) async fn serve(
                 let routes = routes.clone();
                 async move { Ok::<_, Infallible>(routes.respond(request).await) }
             });
-            // A client that hangs up mid-response is no error of the indexer's.
+            // hyper's 30 second header timeout needs a timer to run on: without
+            // one, a client that never finishes its header holds the
+            // connection for good. A client that hangs up mid-response is no
+            // error of the indexer's.
             let _ = http1::Builder::new()
+                .timer(TokioTimer::new())
                 .serve_connection(TokioIo::new(stream), service)
                 .await;
         });
     }
+    connections.shutdown().await;
+    Ok(())
 }
 
 fn text(
