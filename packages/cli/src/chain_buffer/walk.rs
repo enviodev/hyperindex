@@ -224,7 +224,10 @@ impl Built {
                     }
                 }
                 Item::Fuel { src_address, .. } => restore(src_address),
-                _ => {}
+                Item::Svm { .. }
+                | Item::Block { .. }
+                | Item::Transaction { .. }
+                | Item::Decoded { .. } => {}
             }
         }
         for columns in [&mut self.transactions, &mut self.blocks]
@@ -823,13 +826,16 @@ mod tests {
         buffer
             .build_items_for_test(0, 100)
             .into_iter()
-            .map(|item| match item {
-                Item::Transaction {
+            .map(|item| {
+                let Item::Transaction {
                     block_number,
                     transaction_index,
                     registration,
-                } => (block_number, transaction_index, registration),
-                _ => panic!("only transaction items were stored"),
+                } = item
+                else {
+                    panic!("only transaction items were stored")
+                };
+                (block_number, transaction_index, registration)
             })
             .collect()
     }

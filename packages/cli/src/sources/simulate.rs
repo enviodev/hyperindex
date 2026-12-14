@@ -466,7 +466,7 @@ fn rpc_value(key: &str, value: &Value, is_block: bool) -> ValueResult<Option<Val
         Value::String(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => {
             Some(quantity(value)?)
         }
-        _ => Some(value.clone()),
+        Value::String(_) | Value::Array(_) | Value::Object(_) => Some(value.clone()),
     })
 }
 
@@ -882,7 +882,11 @@ impl<'a> Reader<'a> {
                     at_key("params", || {
                         let params = match &params {
                             Value::Null => None,
-                            params => Some(value::object(params)?),
+                            params @ (Value::Bool(_)
+                            | Value::Number(_)
+                            | Value::String(_)
+                            | Value::Array(_)
+                            | Value::Object(_)) => Some(value::object(params)?),
                         };
                         Ok(params
                             .and_then(|params| params.get(key))

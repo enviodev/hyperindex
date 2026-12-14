@@ -70,7 +70,11 @@ pub(crate) fn kind_of(value: &Value) -> &'static str {
 pub(crate) fn shown(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
-        other => other.to_string(),
+        other @ (Value::Null
+        | Value::Bool(_)
+        | Value::Number(_)
+        | Value::Array(_)
+        | Value::Object(_)) => other.to_string(),
     }
 }
 
@@ -123,7 +127,7 @@ pub(crate) fn integer(value: &Value) -> ValueResult<(bool, U256)> {
             .map_err(|_| ValueError::new(format!("{text} is past 256 bits")))?;
             Ok((negative && !magnitude.is_zero(), magnitude))
         }
-        _ => Err(not_integer()),
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => Err(not_integer()),
     }
 }
 
@@ -206,7 +210,9 @@ pub(crate) fn bytes(value: &Value) -> ValueResult<Vec<u8>> {
             .enumerate()
             .map(|(index, item)| at_index(index, || Ok(unsigned(item, 8)?.to::<u8>())))
             .collect(),
-        _ => Err(expected("bytes as 0x hex", value)),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => {
+            Err(expected("bytes as 0x hex", value))
+        }
     }
 }
 
@@ -240,7 +246,14 @@ impl PlaceholderAddresses {
         }
         let placeholder = match value {
             Value::String(placeholder) if !placeholder.is_empty() => placeholder,
-            _ => return Err(expected("a 0x-hex address or a placeholder string", value)),
+            Value::Null
+            | Value::Bool(_)
+            | Value::Number(_)
+            | Value::Array(_)
+            | Value::Object(_)
+            | Value::String(_) => {
+                return Err(expected("a 0x-hex address or a placeholder string", value))
+            }
         };
         let stand_in = keccak256(placeholder.as_bytes())[..len].to_vec();
         self.by_stand_in.insert(

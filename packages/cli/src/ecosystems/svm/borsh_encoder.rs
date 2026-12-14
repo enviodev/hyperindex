@@ -162,7 +162,11 @@ fn write_value(
                     let (name, body) = entries.iter().next().expect("one entry");
                     (name.as_str(), Some(body))
                 }
-                _ => {
+                Value::Null
+                | Value::Bool(_)
+                | Value::Number(_)
+                | Value::Array(_)
+                | Value::Object(_) => {
                     return Err(expected(
                         "a variant name, or an object with the variant as its one key",
                         value,

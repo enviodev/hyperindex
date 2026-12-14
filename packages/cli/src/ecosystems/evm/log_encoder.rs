@@ -34,7 +34,9 @@ pub(crate) fn encode_log(
     let entries = match values {
         Value::Null => serde_json::Map::new(),
         Value::Object(entries) => entries.clone(),
-        other => return Err(expected("an object of params", other)),
+        other @ (Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_)) => {
+            return Err(expected("an object of params", other))
+        }
     };
     let mut topics: Vec<[u8; 32]> = sighash.into_iter().collect();
     let mut body = Vec::new();
@@ -151,7 +153,7 @@ fn to_dyn(
                     .collect::<ValueResult<Vec<_>>>()
                     .map(DynSolValue::Tuple)
             }
-            _ => {
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
                 let values = array(value)?;
                 if values.len() != types.len() {
                     return Err(ValueError::new(format!(
