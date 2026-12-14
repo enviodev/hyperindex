@@ -159,6 +159,7 @@ impl Indexer {
         let source_timing = timing(config.source_timing.take());
         let clock = clock.clock();
         let js_thread = JsThread::of(env)?;
+        let engine = js_thread.engine(clock.is_virtual())?;
         let host = Host::new(
             js_thread.clone(),
             clock.clone(),
@@ -221,6 +222,7 @@ impl Indexer {
             target_buffer_size: config.target_buffer_size,
             logger: logger.bind(Vec::new()),
             clock: clock.clone(),
+            engine,
             js_thread,
             host,
         });

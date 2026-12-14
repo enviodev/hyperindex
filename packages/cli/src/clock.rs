@@ -44,6 +44,9 @@ pub(crate) trait Clock: Send + Sync {
     /// Held while work this clock's caller started runs where no task of its
     /// own can show it: a call queued to JavaScript, until JavaScript ran it.
     fn busy(&self) -> Busy;
+    /// Whether a test moves the time, which then waits for the loops to
+    /// settle: they run in lockstep with it on the JavaScript thread.
+    fn is_virtual(&self) -> bool;
 }
 
 /// See [`Clock::busy`]. Inert on the system clock.
@@ -129,6 +132,10 @@ impl Clock for SystemClock {
 
     fn busy(&self) -> Busy {
         Busy(None)
+    }
+
+    fn is_virtual(&self) -> bool {
+        false
     }
 }
 
@@ -433,6 +440,10 @@ impl Clock for VirtualClock {
 
     fn busy(&self) -> Busy {
         Busy::on(&self.busy)
+    }
+
+    fn is_virtual(&self) -> bool {
+        true
     }
 }
 

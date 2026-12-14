@@ -56,8 +56,8 @@ pub(crate) enum Action {
     Ready(Vec<Query>),
 }
 
-/// Where a chain's queries and waits run: one at a time, as the loop did in
-/// ReScript (see `js_thread`).
+/// Where a chain's queries and waits run: one at a time, on the indexer's
+/// engine (see `engine`).
 pub(crate) type Spawn = Box<dyn Fn(Task) + Send + Sync>;
 
 /// The run's state, kept once for the whole indexer: fetching decides on it,

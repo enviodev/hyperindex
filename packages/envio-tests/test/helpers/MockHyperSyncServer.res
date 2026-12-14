@@ -48,6 +48,9 @@ type chain = {
   blocks: array<JSON.t>,
   transactions?: array<JSON.t>,
   logs: array<JSON.t>,
+  // Ends every page this many blocks after the query's first, as a HyperSync
+  // page that ran out of time does. Unset, a page runs to the server's height.
+  blocksPerPage?: int,
 }
 
 /// Hold `chain`'s rows the way HyperSync holds a chain: a query no queued page

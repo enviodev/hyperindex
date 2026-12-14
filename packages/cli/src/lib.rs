@@ -14,6 +14,7 @@ mod chain_buffer;
 mod cli_args;
 mod clock;
 mod ecosystems;
+mod engine;
 mod entity_filter;
 mod env;
 mod fetching;

@@ -424,15 +424,22 @@ fn not_cached() -> Result<Vec<u8>> {
 /// `[from_block, to_block)` some log selection matches, the transactions some
 /// transaction selection matches or a returned log belongs to, and the blocks
 /// those rows belong to, or every block of the range when the query includes
-/// all blocks. The range ends at the server's height, as HyperSync's does.
+/// all blocks. The range ends at the server's height, as HyperSync's does,
+/// and after `blocksPerPage` blocks when the chain names it, as a HyperSync
+/// page that ran out of time does.
 /// Each row carries only the fields the query selected for its table.
 fn chain_page(chain: &Value, query: &Value, height: u64) -> Value {
     let from_block = query.get("from_block").and_then(Value::as_u64).unwrap_or(0);
+    let page_end = chain
+        .get("blocksPerPage")
+        .and_then(Value::as_u64)
+        .map_or(u64::MAX, |blocks| from_block.saturating_add(blocks));
     let next_block = query
         .get("to_block")
         .and_then(Value::as_u64)
         .unwrap_or(u64::MAX)
         .min(height + 1)
+        .min(page_end)
         .max(from_block);
     let rows = |table: &str| -> &[Value] {
         chain

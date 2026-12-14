@@ -1,28 +1,26 @@
 //! The JavaScript thread, as Rust code that works with JavaScript reaches it:
-//! the fetch loop's tasks run here, then what the loop does next on its own
-//! (a fetch event handled by processing), then everything Rust hands to
-//! JavaScript (a call to a JavaScript source), all in one order.
+//! everything Rust hands to JavaScript (a call to a JavaScript source, a host
+//! request) runs here, in the order it was handed over.
 //!
-//! The loop shares its chains' fetch state, buffer and address store with
-//! ReScript, which reads and changes them between its own steps. Polled here,
-//! one task at a time and in the order they woke, a response is handled whole
-//! between two JavaScript steps, and what it hands to JavaScript arrives right
-//! after it, before anything else runs: the guarantees the loop had when it
-//! ran in ReScript. The I/O a task awaits still runs on the tokio runtime,
-//! whose context each poll enters.
+//! The loops run on an engine (see `engine`). On a test's virtual clock it is
+//! this thread's own, run in lockstep with JavaScript: polled here, one task
+//! at a time and in the order they woke, a step is handled whole between two
+//! JavaScript steps, and what it hands to JavaScript arrives right after it,
+//! before anything else runs. A call from JavaScript that wakes Rust (a
+//! source's answer, a fetch tick) holds no lock when it is done, so it runs
+//! what it woke right there ([`run_woken`]). Work woken on another thread (a
+//! height poll, a source's response) waits for a turn of its own, as a
+//! promise settled there did: it never lands inside a JavaScript step.
 //!
-//! A call from JavaScript that wakes Rust (a source's answer, a fetch tick)
-//! holds no lock when it is done, so it runs what it woke right there
-//! ([`run_woken`]). Work woken on another thread (a height poll, a production
-//! source's response) waits for a turn of its own, as a promise settled there
-//! did: it never lands inside a JavaScript step.
+//! On the real clock each indexer's engine has a thread of its own, and what
+//! a step hands to JavaScript waits in that thread's outbox until the step is
+//! done, then arrives in one turn: JavaScript never sees half a step.
 
 use parking_lot::{Mutex, MutexGuard};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
-use std::task::{Context, Wake, Waker};
 use std::thread::{self, ThreadId};
 
 use napi::bindgen_prelude::{Function, FunctionRef, JsObjectValue, JsValuesTupleIntoVec, Unknown};
@@ -30,7 +28,8 @@ use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, Status};
 use tokio::sync::oneshot;
 
-use crate::clock::{Busy, Clock, Task};
+use crate::clock::Busy;
+use crate::engine::{Driver, Engine, EngineThread};
 
 /// Asks JavaScript for a turn that runs what is queued. Weak, so nothing
 /// queued keeps the process alive.
@@ -42,6 +41,8 @@ pub(crate) type Delivery = Box<dyn FnOnce(Env) -> napi::Result<()> + Send>;
 
 thread_local! {
     static THIS_THREAD: RefCell<Option<Arc<JsThread>>> = const { RefCell::new(None) };
+    /// On an engine thread, what the step under way hands to JavaScript.
+    static OUTBOX: RefCell<Option<Vec<(Delivery, Busy)>>> = const { RefCell::new(None) };
 }
 
 /// Runs what a call from JavaScript woke. Called at the end of that call,
@@ -54,23 +55,29 @@ pub(crate) fn run_woken(env: Env) -> napi::Result<()> {
     }
 }
 
-/// What the loop does next on its own, with no JavaScript in it: a fetch
-/// event handled by processing.
-pub(crate) type FollowUp = Box<dyn FnOnce() + Send>;
+/// Puts `delivery` in this thread's outbox, if it is an engine thread's.
+/// Gives it back otherwise.
+fn into_outbox(delivery: Delivery, busy: Busy) -> Option<(Delivery, Busy)> {
+    OUTBOX.with(|outbox| match outbox.borrow_mut().as_mut() {
+        Some(outbox) => {
+            outbox.push((delivery, busy));
+            None
+        }
+        None => Some((delivery, busy)),
+    })
+}
 
 #[derive(Default)]
-struct Queues {
-    tasks: VecDeque<Arc<JsTask>>,
-    follow_ups: VecDeque<(FollowUp, Busy)>,
-    deliveries: VecDeque<(Delivery, Busy)>,
-}
+struct Deliveries(VecDeque<(Delivery, Busy)>);
 
 pub(crate) struct JsThread {
     thread: ThreadId,
     /// Queued on the JavaScript thread itself.
-    here: Mutex<Queues>,
+    here: Mutex<Deliveries>,
     /// Queued on another thread, for the next turn.
-    elsewhere: Mutex<Queues>,
+    elsewhere: Mutex<Deliveries>,
+    /// The engine of the indexers on virtual time, run on this thread.
+    lockstep: Arc<Engine>,
     /// Running the queues now: a run asked for meanwhile is this one's to
     /// finish.
     running: AtomicBool,
@@ -89,17 +96,15 @@ struct AfterEventLoopTurn {
     asked: bool,
 }
 
-struct JsTask {
-    future: Mutex<Option<Task>>,
-    /// Queued for a poll, holding the clock busy from the wake until that
-    /// poll has run, so a test settling on virtual time waits for it. One
-    /// lock, so a wake during a poll keeps a guard of its own for the next.
-    queued: Mutex<Option<Busy>>,
-    /// Being polled: a wake now is the task yielding, and waits for the next
-    /// turn, so no task keeps JavaScript from running.
-    polling: AtomicBool,
-    clock: Arc<dyn Clock>,
-    js_thread: Weak<JsThread>,
+/// The lockstep engine asks for a run as a turn of this thread.
+struct TurnDriver(Arc<OnceLock<Weak<JsThread>>>);
+
+impl Driver for TurnDriver {
+    fn ask_run(&self) {
+        if let Some(js_thread) = self.0.get().and_then(Weak::upgrade) {
+            js_thread.ask_turn();
+        }
+    }
 }
 
 impl JsThread {
@@ -125,6 +130,7 @@ impl JsThread {
             thread: thread::current().id(),
             here: Mutex::default(),
             elsewhere: Mutex::default(),
+            lockstep: Engine::on_this_thread(Box::new(TurnDriver(me.clone()))),
             running: AtomicBool::new(false),
             turn_asked: AtomicBool::new(false),
             turn,
@@ -135,50 +141,55 @@ impl JsThread {
         Ok(js_thread)
     }
 
-    /// Runs `future` here, counted busy on `clock` whenever it is runnable.
-    pub(crate) fn spawn(self: &Arc<Self>, clock: Arc<dyn Clock>, future: Task) {
-        let task = Arc::new(JsTask {
-            future: Mutex::new(Some(future)),
-            queued: Mutex::new(None),
-            polling: AtomicBool::new(false),
-            clock,
-            js_thread: Arc::downgrade(self),
-        });
-        task.wake_by_ref();
+    /// The engine an indexer runs its loops on: this thread's own, in
+    /// lockstep with a test that drives the clock, or a thread of its own.
+    pub(crate) fn engine(self: &Arc<Self>, lockstep: bool) -> napi::Result<Arc<Engine>> {
+        if lockstep {
+            return Ok(self.lockstep.clone());
+        }
+        let js_thread = Arc::downgrade(self);
+        EngineThread::start(
+            || OUTBOX.with(|outbox| *outbox.borrow_mut() = Some(Vec::new())),
+            move || {
+                let step = OUTBOX.with(|outbox| {
+                    outbox
+                        .borrow_mut()
+                        .as_mut()
+                        .map(std::mem::take)
+                        .unwrap_or_default()
+                });
+                if let (false, Some(js_thread)) = (step.is_empty(), js_thread.upgrade()) {
+                    js_thread.elsewhere.lock().0.extend(step);
+                    js_thread.ask_turn();
+                }
+            },
+        )
+        .map_err(|error| {
+            napi::Error::from_reason(format!(
+                "Failed to start the indexer's engine thread: {error}"
+            ))
+        })
     }
 
     /// Hands `delivery` to JavaScript, after what is already queued. `busy`
     /// is held until it ran.
     pub(crate) fn deliver(&self, busy: Busy, delivery: Delivery) {
-        self.queues().deliveries.push_back((delivery, busy));
-        self.ask_turn();
-    }
-
-    /// Runs `follow_up` once the step now running is done, before anything
-    /// that step handed to JavaScript and before the next task. `busy` is
-    /// held until it ran.
-    pub(crate) fn after_poll(&self, busy: Busy, follow_up: FollowUp) {
-        self.queues().follow_ups.push_back((follow_up, busy));
-        self.ask_turn();
+        if let Some((delivery, busy)) = into_outbox(delivery, busy) {
+            self.deliveries().0.push_back((delivery, busy));
+            self.ask_turn();
+        }
     }
 
     /// Hands `delivery` to JavaScript on its next turn, wherever it was made,
     /// as a promise settled there would be. `busy` is held until it ran.
     pub(crate) fn deliver_next_turn(&self, busy: Busy, delivery: Delivery) {
-        self.elsewhere.lock().deliveries.push_back((delivery, busy));
-        self.ask_turn();
-    }
-
-    fn push(&self, task: Arc<JsTask>, next_turn: bool) {
-        if next_turn {
-            self.elsewhere.lock().tasks.push_back(task);
-        } else {
-            self.queues().tasks.push_back(task);
+        if let Some((delivery, busy)) = into_outbox(delivery, busy) {
+            self.elsewhere.lock().0.push_back((delivery, busy));
+            self.ask_turn();
         }
-        self.ask_turn();
     }
 
-    fn queues(&self) -> MutexGuard<'_, Queues> {
+    fn deliveries(&self) -> MutexGuard<'_, Deliveries> {
         if thread::current().id() == self.thread {
             self.here.lock()
         } else {
@@ -192,15 +203,15 @@ impl JsThread {
         }
     }
 
-    /// Runs what is queued, and what that queues, until nothing is left: a
-    /// step's follow-ups first, then every delivery, before the next poll, so
-    /// the loop finishes its own reaction to a step without waiting on
-    /// JavaScript, and what a step handed to JavaScript arrives before the
-    /// next step runs. A turn also takes up what other threads queued since
-    /// the last one. A delivery that throws ends the run with its error, for
-    /// the caller to throw, and what is left waits for the next turn: napi
-    /// took the exception off the call, and JavaScript refuses every call
-    /// while it is thrown again.
+    /// Runs what is queued, and what that queues, until nothing is left: the
+    /// lockstep engine's follow-ups first, then every delivery, before its
+    /// next poll, so the loop finishes its own reaction to a step without
+    /// waiting on JavaScript, and what a step handed to JavaScript arrives
+    /// before the next step runs. A turn also takes up what other threads
+    /// queued since the last one. A delivery that throws ends the run with
+    /// its error, for the caller to throw, and what is left waits for the
+    /// next turn: napi took the exception off the call, and JavaScript
+    /// refuses every call while it is thrown again.
     fn run(&self, env: Env, is_turn: bool) -> napi::Result<()> {
         if self.running.swap(true, Ordering::SeqCst) {
             return Ok(());
@@ -217,34 +228,21 @@ impl JsThread {
         if is_turn {
             self.turn_asked.store(false, Ordering::SeqCst);
             let elsewhere = std::mem::take(&mut *self.elsewhere.lock());
-            let mut here = self.here.lock();
-            here.tasks.extend(elsewhere.tasks);
-            here.follow_ups.extend(elsewhere.follow_ups);
-            here.deliveries.extend(elsewhere.deliveries);
+            self.here.lock().0.extend(elsewhere.0);
         }
-        loop {
-            let follow_up = self.here.lock().follow_ups.pop_front();
-            if let Some((follow_up, busy)) = follow_up {
-                follow_up();
-                drop(busy);
-                continue;
+        self.lockstep.run(is_turn, || {
+            let delivery = self.here.lock().0.pop_front();
+            let Some((delivery, busy)) = delivery else {
+                return Ok(false);
+            };
+            let delivered = delivery(env);
+            drop(busy);
+            if delivered.is_err() {
+                self.ask_turn();
             }
-            let delivery = self.here.lock().deliveries.pop_front();
-            if let Some((delivery, busy)) = delivery {
-                let delivered = delivery(env);
-                drop(busy);
-                if delivered.is_err() {
-                    self.ask_turn();
-                    return delivered;
-                }
-                continue;
-            }
-            let task = self.here.lock().tasks.pop_front();
-            match task {
-                Some(task) => task.poll(),
-                None => return self.ask_event_loop_turn(env),
-            }
-        }
+            delivered.map(|()| true)
+        })?;
+        self.ask_event_loop_turn(env)
     }
 
     /// Resolves on the event loop's next turn. A turn asked through the
@@ -259,6 +257,11 @@ impl JsThread {
             .lock()
             .parked
             .push((turned, busy));
+        // Off this thread nothing else ends a run here, which is what asks
+        // for the turn.
+        if thread::current().id() != self.thread {
+            self.ask_turn();
+        }
         // Dropped unsent only with the thread, which ends the wait too.
         let _ = on_turn.await;
     }
@@ -343,53 +346,6 @@ impl<Args: JsValuesTupleIntoVec + Send + 'static> JsCallback<Args> {
             js_thread.deliver_next_turn(busy, delivery);
         } else {
             js_thread.deliver(busy, delivery);
-        }
-    }
-}
-
-impl JsTask {
-    fn poll(self: &Arc<Self>) {
-        self.polling.store(true, Ordering::SeqCst);
-        let busy = self.queued.lock().take();
-        let mut slot = self.future.lock();
-        if let Some(future) = slot.as_mut() {
-            let waker = Waker::from(self.clone());
-            let mut context = Context::from_waker(&waker);
-            let ready = napi::bindgen_prelude::within_runtime_if_available(|| {
-                future.as_mut().poll(&mut context).is_ready()
-            });
-            if ready {
-                *slot = None;
-            }
-        }
-        self.polling.store(false, Ordering::SeqCst);
-        drop(slot);
-        drop(busy);
-    }
-}
-
-impl Wake for JsTask {
-    fn wake(self: Arc<Self>) {
-        self.wake_by_ref();
-    }
-
-    fn wake_by_ref(self: &Arc<Self>) {
-        let Some(js_thread) = self.js_thread.upgrade() else {
-            return;
-        };
-        // Taken outside the lock: the clock may wake tasks under its own.
-        let busy = self.clock.busy();
-        let newly_queued = {
-            let mut queued = self.queued.lock();
-            if queued.is_none() {
-                *queued = Some(busy);
-                true
-            } else {
-                false
-            }
-        };
-        if newly_queued {
-            js_thread.push(self.clone(), self.polling.load(Ordering::SeqCst));
         }
     }
 }

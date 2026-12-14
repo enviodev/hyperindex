@@ -1,8 +1,8 @@
 //! The indexer's loops: processing batches, rolling back on a reorg, running
 //! contractRegister handlers, and the transitions across them (entering the
 //! reorg threshold, finalizing the backfill, exiting). Every step runs as a
-//! task on the JavaScript thread, one at a time, between JavaScript's own
-//! steps (see `js_thread`).
+//! task on the indexer's engine, one at a time: on a thread of its own, or on
+//! a test's virtual clock between JavaScript's own steps (see `engine`).
 
 use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashMap;
@@ -21,6 +21,7 @@ use super::host::{
 };
 use crate::address_store::AddressRegistration;
 use crate::clock::{Clock, Task};
+use crate::engine::Engine;
 use crate::fetching::fetcher::{FetchEvent, Fetcher};
 use crate::indexer::storage::RegisteredAddresses;
 use crate::js_number::{chain_id_from_js, u64_to_js};
@@ -41,29 +42,41 @@ const UNEXPECTED_ERROR_MESSAGE: &str = "Indexer has failed with an unexpected er
 fn failing_on_panic(me: Weak<Indexer>, step: Task) -> Task {
     Box::pin(async move {
         if let Err(panic) = AssertUnwindSafe(step).catch_unwind().await {
-            let message = panic
-                .downcast_ref::<&str>()
-                .map(|message| (*message).to_string())
-                .or_else(|| panic.downcast_ref::<String>().cloned())
-                .unwrap_or_default();
             if let Some(indexer) = me.upgrade() {
-                let cause = format!(
-                    "A step panicked: {message}. This is a bug in envio: report it at https://github.com/enviodev/hyperindex/issues with these logs."
-                );
-                let failed = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                    indexer.fail(UNEXPECTED_ERROR_MESSAGE, Some(cause.clone()))
-                }));
-                // `fail` panicked in turn: still report the failure, through
-                // the one path that takes no lock.
-                if failed.is_err() {
-                    indexer.host.tell(HostRequest::Failed {
-                        message: UNEXPECTED_ERROR_MESSAGE.to_string(),
-                        cause: Some(cause),
-                    });
-                }
+                fail_on_panic(&indexer, panic.as_ref());
             }
         }
     })
+}
+
+/// The same for work run in place, such as a follow-up: on the engine's own
+/// thread a panic would otherwise end that thread and every loop with it.
+fn failing_on_panic_now(indexer: &Indexer, work: impl FnOnce()) {
+    if let Err(panic) = std::panic::catch_unwind(AssertUnwindSafe(work)) {
+        fail_on_panic(indexer, panic.as_ref());
+    }
+}
+
+fn fail_on_panic(indexer: &Indexer, panic: &(dyn std::any::Any + Send)) {
+    let message = panic
+        .downcast_ref::<&str>()
+        .map(|message| (*message).to_string())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_default();
+    let cause = format!(
+        "A step panicked: {message}. This is a bug in envio: report it at https://github.com/enviodev/hyperindex/issues with these logs."
+    );
+    let failed = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        indexer.fail(UNEXPECTED_ERROR_MESSAGE, Some(cause.clone()))
+    }));
+    // `fail` panicked in turn: still report the failure, through the one path
+    // that takes no lock.
+    if failed.is_err() {
+        indexer.host.tell(HostRequest::Failed {
+            message: UNEXPECTED_ERROR_MESSAGE.to_string(),
+            cause: Some(cause),
+        });
+    }
 }
 
 pub(crate) struct RunConfig {
@@ -161,6 +174,7 @@ pub(crate) struct Indexer {
     run: Mutex<Run>,
     logger: BoundLogger,
     clock: Arc<dyn Clock>,
+    engine: Arc<Engine>,
     js_thread: Arc<JsThread>,
 }
 
@@ -191,6 +205,7 @@ pub(crate) struct IndexerParts {
     pub(crate) target_buffer_size: f64,
     pub(crate) logger: BoundLogger,
     pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) engine: Arc<Engine>,
     pub(crate) js_thread: Arc<JsThread>,
     pub(crate) host: Host,
 }
@@ -204,6 +219,7 @@ impl Indexer {
             target_buffer_size,
             logger,
             clock,
+            engine,
             js_thread,
             host,
         } = parts;
@@ -218,8 +234,8 @@ impl Indexer {
             }
         }
         let indexer = Arc::new_cyclic(|me: &Weak<Indexer>| {
-            let (spawning, spawn_clock, spawner) = (js_thread.clone(), clock.clone(), me.clone());
-            let (following, busy_clock, notified) = (js_thread.clone(), clock.clone(), me.clone());
+            let (spawning, spawn_clock, spawner) = (engine.clone(), clock.clone(), me.clone());
+            let (following, busy_clock, notified) = (engine.clone(), clock.clone(), me.clone());
             let fetcher = Fetcher::new(
                 chains.iter().map(|chain| chain.fetch.clone()).collect(),
                 target_buffer_size,
@@ -237,7 +253,7 @@ impl Indexer {
                         busy_clock.busy(),
                         Box::new(move || {
                             if let Some(indexer) = indexer.upgrade() {
-                                indexer.on_fetch_event(event);
+                                failing_on_panic_now(&indexer, || indexer.on_fetch_event(event));
                             }
                         }),
                     );
@@ -264,6 +280,7 @@ impl Indexer {
                 }),
                 logger,
                 clock,
+                engine,
                 js_thread,
             }
         });
@@ -281,7 +298,7 @@ impl Indexer {
 
     fn launch(self: &Arc<Self>, step: impl Future<Output = ()> + Send + 'static) {
         if !self.fetcher.is_stopped() {
-            self.js_thread.spawn(
+            self.engine.spawn(
                 self.clock.clone(),
                 failing_on_panic(Arc::downgrade(self), Box::pin(step)),
             );
