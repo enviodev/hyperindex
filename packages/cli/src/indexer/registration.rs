@@ -520,6 +520,10 @@ fn param_meta(param: &ParamJson) -> ParamMeta {
 }
 
 /// The topics a `where` value for an indexed param stands for.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "a `where` value that isn't a list stands for one topic"
+)]
 fn topics_of(param: &ParamJson, value: &Value) -> napi::Result<Vec<String>> {
     let encode = |value: &Value| {
         encode_indexed_topic_value(&param.abi_type, value.clone())
@@ -547,6 +551,10 @@ fn addresses_marker(value: &Value) -> bool {
 }
 
 /// The topic filters of an EVM `where` for one chain.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "a JSON shape the `where` doesn't accept is an error, whatever the shape"
+)]
 fn evm_filters(
     event: &HostEvent,
     contract_name: &str,
@@ -682,6 +690,10 @@ fn svm_account_names(event: &HostEvent) -> Vec<Option<String>> {
         .unwrap_or_default()
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "a JSON shape the `where` doesn't accept is an error, whatever the shape"
+)]
 fn svm_filter(
     event: &HostEvent,
     contract_name: &str,
@@ -1128,6 +1140,10 @@ impl Registry {
 /// An `onTransaction` filter's `from`, `to` and `status`.
 type TransactionFilterParts = (Option<Vec<String>>, Option<Vec<String>>, Option<i64>);
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "a JSON shape the `where` doesn't accept is an error, whatever the shape"
+)]
 fn transaction_filter(
     value: &Value,
     name: &str,
