@@ -1059,7 +1059,10 @@ mod tests {
         );
     }
 
-    fn cross_chain_scopes_of(disable_default_cross_chain: bool, schema: &str) -> Vec<Value> {
+    fn cross_chain_scopes_of(
+        disable_default_cross_chain: bool,
+        schema: &str,
+    ) -> Vec<Option<Value>> {
         let yaml = format!(
             "name: cross-chain\n{}\ncontracts:\n  - name: Counters\n    events:\n      - event: Bumped(uint256 amount)\nchains:\n  - id: 1\n    start_block: 0\n    contracts:\n      - name: Counters\n        address: \"0x1111111111111111111111111111111111111111\"\n",
             if disable_default_cross_chain {
@@ -1069,16 +1072,13 @@ mod tests {
             }
         );
         let record = record_of(&yaml, schema);
-        let mut scopes = vec![record
-            .get("defaultCrossChain")
-            .cloned()
-            .unwrap_or(Value::Null)];
+        let mut scopes = vec![record.get("defaultCrossChain").cloned()];
         scopes.extend(
             record["entities"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|entity| entity.get("crossChain").cloned().unwrap_or(Value::Null)),
+                .map(|entity| entity.get("crossChain").cloned()),
         );
         scopes
     }
@@ -1094,8 +1094,8 @@ mod tests {
                 cross_chain_scopes_of(true, &with_global_counter)
             ),
             (
-                vec![Value::Null, Value::Null],
-                vec![json!(false), Value::Null, json!(true)]
+                vec![None, None],
+                vec![Some(json!(false)), None, Some(json!(true))]
             )
         );
     }
