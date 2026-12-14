@@ -519,6 +519,45 @@ describe("A delivery", () => {
     },
   )
 
+  // A saved batch's deliveries are already in memory, so the run keeps them
+  // past the 5000 it reads from storage at a time, once: a later commit
+  // waits in storage until the lane runs low.
+  scenario->Scenario.it(
+    "saved beyond 5000 at once are all attempted right after the commit",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notifySwap:p5", always)])
+      let source = source(1)
+      source.resolveGetHeightOrThrow(100)
+      await source.expectItemsQueries([
+        {
+          reply: Respond({
+            items: Array.fromInitializer(
+              ~length=5001,
+              logIndex => {
+                MockSource.event: "Token.Transfer",
+                blockNumber: 5,
+                logIndex,
+              },
+            ),
+            latestFetchedBlockNumber: 5,
+          }),
+        },
+      ])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      let attemptedAfterFirstCommit = readState().attempts->Array.length
+      // Over the window now: the next commit's delivery waits in storage.
+      await deliver(source, ~blocks=[6])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      t.expect((
+        attemptedAfterFirstCommit,
+        readState().attempts->Array.filter(attempt => attempt === "notifySwap:p6"),
+      )).toEqual((5001, []))
+    },
+  )
+
   // Sending it is what the run owes, so a start that can't is refused rather
   // than left to look done.
   let removedEffectErrors = []

@@ -13,7 +13,7 @@
 
 open Delivery
 
-// The most rows one lane holds at a time.
+// The most rows one lane reads from storage at a time.
 let windowSize = 5000
 
 let chainIds = (state: HostState.t) =>
@@ -563,6 +563,19 @@ let onWriteCommitted = (
       )
     | None => ()
     }
+    // A lane under its window keeps the whole commit, past the window if need
+    // be: the batch held it in memory already, and with nothing older left in
+    // storage the cursor can move past it. So a lane holds at most a window
+    // and one commit.
+    let keptCommit = Map.make()
+    let keepsCommit = lane =>
+      switch keptCommit->Map.get(lane) {
+      | Some(keeps) => keeps
+      | None =>
+        let keeps = !lane.hasMore && !lane.isReading && lane.rows->Set.size < windowSize
+        keptCommit->Map.set(lane, keeps)
+        keeps
+      }
     saved->Array.forEach(((queued, saved)) => {
       let lane =
         state->laneFor(~effect=queued.effect, ~effectId=saved.effectId, ~chainId=saved.chainId)
@@ -583,7 +596,7 @@ let onWriteCommitted = (
         let rows = loop.boundaries->Map.get(saved.chainId)->Option.getOr([])
         rows->Array.push(row)->ignore
         loop.boundaries->Map.set(saved.chainId, rows)
-      } else if !lane.hasMore && !lane.isReading && lane.rows->Set.size < windowSize {
+      } else if lane->keepsCommit {
         lane.rows->Set.add(row)
         lane.cursor = Some((saved.checkpointId, saved.index))
       } else {
