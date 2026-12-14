@@ -14,7 +14,7 @@
 //! Shank (Metaplex's generator) emits the same top-level shape and is read
 //! here too, but it dispatches on `discriminant`, never on a hashed name.
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use hypersync_client_solana::decode::{EnumVariant, FieldType, NamedField};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -24,8 +24,8 @@ use crate::config_parsing::human_config::svm::MAX_ARRAY_LEN;
 use crate::utils::text::Capitalize;
 
 use super::{
-    account_slot, collect_instructions, declared_array, declared_optional, le_bytes,
-    parse_defined_types, required_str, IdlAccount, Positions, ProgramIdl,
+    IdlAccount, Positions, ProgramIdl, account_slot, collect_instructions, declared_array,
+    declared_optional, le_bytes, parse_defined_types, required_str,
 };
 
 pub(super) fn parse(

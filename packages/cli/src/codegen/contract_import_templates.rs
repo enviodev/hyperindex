@@ -248,7 +248,7 @@ use crate::{
     utils::text::{Capitalize, CapitalizedOptions},
 };
 use anyhow::{Context, Result};
-use nested_params::{flatten_event_inputs, FlattenedEventParam};
+use nested_params::{FlattenedEventParam, flatten_event_inputs};
 use std::{path::Path, vec};
 
 ///The struct that houses all the details of each contract necessary for

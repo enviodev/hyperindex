@@ -708,12 +708,11 @@ impl Ledger {
             let describe = describe_query(query, &QUERY_FIELDS, None);
             if let (Some(latest), Some(to_block)) =
                 (reply.latest_fetched_block_number, query.to_block)
+                && latest > to_block
             {
-                if latest > to_block {
-                    return Some(format!(
-                        "expectItemsQueries can't reply latestFetchedBlockNumber {latest} to {describe}: a source never fetches past the toBlock it was asked for"
-                    ));
-                }
+                return Some(format!(
+                    "expectItemsQueries can't reply latestFetchedBlockNumber {latest} to {describe}: a source never fetches past the toBlock it was asked for"
+                ));
             }
             let latest = reply
                 .latest_fetched_block_number
@@ -747,13 +746,13 @@ impl Ledger {
             return Err("drainPendingItemsQueries has no pending query to drain".to_string());
         }
         for query in &self.pending_queries {
-            if let (Some(latest), Some(to_block)) = (latest, query.to_block) {
-                if latest > to_block {
-                    return Err(format!(
-                        "drainPendingItemsQueries can't reply latestFetchedBlockNumber {latest} to {}: a source never fetches past the toBlock it was asked for. Drain without ~latestFetchedBlockNumber to answer each query up to its own toBlock.",
-                        describe_query(query, &QUERY_FIELDS, None)
-                    ));
-                }
+            if let (Some(latest), Some(to_block)) = (latest, query.to_block)
+                && latest > to_block
+            {
+                return Err(format!(
+                    "drainPendingItemsQueries can't reply latestFetchedBlockNumber {latest} to {}: a source never fetches past the toBlock it was asked for. Drain without ~latestFetchedBlockNumber to answer each query up to its own toBlock.",
+                    describe_query(query, &QUERY_FIELDS, None)
+                ));
             }
         }
         Ok(self
@@ -1154,7 +1153,9 @@ mod tests {
         ledger.resolve_height(5, "Foo_test.res:3".to_string());
         assert_eq!(
             ledger.unclaimed_answers_message().as_deref(),
-            Some("Chain 1 registered these mock answers before their call arrived, and no call ever claimed them:\n  resolveGetHeightOrThrow at Foo_test.res:3")
+            Some(
+                "Chain 1 registered these mock answers before their call arrived, and no call ever claimed them:\n  resolveGetHeightOrThrow at Foo_test.res:3"
+            )
         );
     }
 
@@ -1175,7 +1176,9 @@ mod tests {
             (
                 true,
                 2,
-                Some("Height calls no expectation accounted for on source for chain 1: 2 (calls 3 to 4). Name each poll where the test causes it with `expectNewHeightCalls(n)`, so one nobody planned for fails at the step that caused it.")
+                Some(
+                    "Height calls no expectation accounted for on source for chain 1: 2 (calls 3 to 4). Name each poll where the test causes it with `expectNewHeightCalls(n)`, so one nobody planned for fails at the step that caused it."
+                )
             )
         );
     }
@@ -1232,7 +1235,9 @@ mod tests {
             (outcome.status.as_str(), outcome.message.as_deref()),
             (
                 "error",
-                Some("expectItemsQueries can reply to more than one pending query with entry #0 {reply: Respond(…)}:\n  {partitionId: \"0\", fromBlock: 0, toBlock: Unbounded, retryCount: 0}\n  {partitionId: \"1\", fromBlock: 0, toBlock: Unbounded, retryCount: 0}\nGive each query its own entry, told apart by partitionId:\n  {partitionId: \"0\", reply: …}\n  {partitionId: \"1\", reply: …}")
+                Some(
+                    "expectItemsQueries can reply to more than one pending query with entry #0 {reply: Respond(…)}:\n  {partitionId: \"0\", fromBlock: 0, toBlock: Unbounded, retryCount: 0}\n  {partitionId: \"1\", fromBlock: 0, toBlock: Unbounded, retryCount: 0}\nGive each query its own entry, told apart by partitionId:\n  {partitionId: \"0\", reply: …}\n  {partitionId: \"1\", reply: …}"
+                )
             )
         );
     }
@@ -1270,7 +1275,9 @@ mod tests {
         }]);
         assert_eq!(
             outcome.message.as_deref(),
-            Some("expectItemsQueries matched every entry, but these pending queries are in none:\n  {partitionId: \"1\", fromBlock: 5, toBlock: Unbounded, retryCount: 0}\nReply to them in this list, or keep them pending:\n  {partitionId: \"1\", reply: LeavePending}")
+            Some(
+                "expectItemsQueries matched every entry, but these pending queries are in none:\n  {partitionId: \"1\", fromBlock: 5, toBlock: Unbounded, retryCount: 0}\nReply to them in this list, or keep them pending:\n  {partitionId: \"1\", reply: LeavePending}"
+            )
         );
     }
 
@@ -1287,7 +1294,9 @@ mod tests {
             (outcome.status.as_str(), outcome.message.as_deref()),
             (
                 "wait",
-                Some("expectItemsQueries timed out. Expected:\n  #0 {fromBlock: 101, toBlock: Unbounded, reply: LeavePending} (matches no pending query)\nPending:\n  {partitionId: \"0\", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}")
+                Some(
+                    "expectItemsQueries timed out. Expected:\n  #0 {fromBlock: 101, toBlock: Unbounded, reply: LeavePending} (matches no pending query)\nPending:\n  {partitionId: \"0\", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}"
+                )
             )
         );
     }
@@ -1341,7 +1350,9 @@ mod tests {
         ]);
         assert_eq!(
             outcome.message.as_deref(),
-            Some("expectItemsQueries timed out. Expected:\n  #0 {partitionId: \"0\", reply: Respond(…)}\n  #1 {partitionId: \"1\", address: \"0xAb\", reply: Respond(…)} (matches no pending query)\nPending:\n  {partitionId: \"0\", fromBlock: 1, toBlock: Unbounded, retryCount: 0}\nThe list replies only once every entry matches, but the indexer may send a query only after an earlier one is answered. If an unmatched entry is such a follow-up, expect it in a later expectItemsQueries call.")
+            Some(
+                "expectItemsQueries timed out. Expected:\n  #0 {partitionId: \"0\", reply: Respond(…)}\n  #1 {partitionId: \"1\", address: \"0xAb\", reply: Respond(…)} (matches no pending query)\nPending:\n  {partitionId: \"0\", fromBlock: 1, toBlock: Unbounded, retryCount: 0}\nThe list replies only once every entry matches, but the indexer may send a query only after an earlier one is answered. If an unmatched entry is such a follow-up, expect it in a later expectItemsQueries call."
+            )
         );
     }
 
@@ -1359,7 +1370,9 @@ mod tests {
                     item_block_numbers: vec![200],
                 }])
                 .as_deref(),
-            Some("expectItemsQueries can't reply an item at block 200 to {partitionId: \"0\", fromBlock: 101, toBlock: Unbounded, retryCount: 0}: a source only returns items between the query's fromBlock and the latestFetchedBlockNumber it replies (101). The query is unbounded, so a reply without latestFetchedBlockNumber stops at its fromBlock. To fetch up to the height the indexer knew, reply latestFetchedBlockNumber: 300")
+            Some(
+                "expectItemsQueries can't reply an item at block 200 to {partitionId: \"0\", fromBlock: 101, toBlock: Unbounded, retryCount: 0}: a source only returns items between the query's fromBlock and the latestFetchedBlockNumber it replies (101). The query is unbounded, so a reply without latestFetchedBlockNumber stops at its fromBlock. To fetch up to the height the indexer knew, reply latestFetchedBlockNumber: 300"
+            )
         );
     }
 
@@ -1386,7 +1399,9 @@ mod tests {
             ),
             (
                 true,
-                Some("expectItemsQueries can't reply an item at block 60 to {partitionId: \"0\", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}: a source only returns items between the query's fromBlock and the latestFetchedBlockNumber it replies (50)")
+                Some(
+                    "expectItemsQueries can't reply an item at block 60 to {partitionId: \"0\", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}: a source only returns items between the query's fromBlock and the latestFetchedBlockNumber it replies (50)"
+                )
             )
         );
     }
@@ -1400,7 +1415,9 @@ mod tests {
         assert_eq!(
             (wrong.message.as_deref(), right.status.as_str(), right.id),
             (
-                Some("expectBlockHashLookup expected a lookup of [100], but the pending lookup asks for [200]"),
+                Some(
+                    "expectBlockHashLookup expected a lookup of [100], but the pending lookup asks for [200]"
+                ),
                 "matched",
                 Some(id)
             )

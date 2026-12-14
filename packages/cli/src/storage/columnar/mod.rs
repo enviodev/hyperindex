@@ -44,7 +44,7 @@
 
 pub(crate) mod js;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 
 /// How a column's values are laid out. The ordinals are part of the interface:
 /// JavaScript reads them back from a registered table to pick which view to

@@ -2,11 +2,11 @@
 
 use super::ddl::{ColumnSpec, TableSpec};
 use super::history::bounds;
-use super::pg_type::{pg_field_type, ChainIdMode};
+use super::pg_type::{ChainIdMode, pg_field_type};
 use crate::storage::schema::FieldType;
 use crate::storage::types::{
-    ChainConfig, Sequence, CHAINS_TABLE as CHAINS, CHECKPOINTS_TABLE as CHECKPOINTS,
-    INFO_TABLE as INFO,
+    CHAINS_TABLE as CHAINS, CHECKPOINTS_TABLE as CHECKPOINTS, ChainConfig, INFO_TABLE as INFO,
+    Sequence,
 };
 
 pub(crate) const CONTRACTS: &str = "envio_contracts";

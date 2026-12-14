@@ -116,14 +116,10 @@ fn hash_key(key: &[u8]) -> u64 {
         hash ^ (hash >> 29)
     };
     let mut hash = key.len() as u64;
-    let mut words = key.chunks_exact(8);
-    for word in &mut words {
-        hash = mix(
-            hash,
-            u64::from_le_bytes(word.try_into().expect("8-byte chunk")),
-        );
+    let (words, rest) = key.as_chunks::<8>();
+    for word in words {
+        hash = mix(hash, u64::from_le_bytes(*word));
     }
-    let rest = words.remainder();
     if !rest.is_empty() {
         let mut word = [0u8; 8];
         word[..rest.len()].copy_from_slice(rest);

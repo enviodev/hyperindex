@@ -3,14 +3,14 @@ use std::{fmt::Display, future::Future};
 use super::{
     inquire_helpers::FilePathCompleter,
     validation::{
-        contains_no_whitespace_validator, first_char_is_alphabet_validator,
-        is_only_alpha_numeric_characters_validator, UniqueValueValidator,
+        UniqueValueValidator, contains_no_whitespace_validator, first_char_is_alphabet_validator,
+        is_only_alpha_numeric_characters_validator,
     },
 };
 
 use anyhow::{Context, Result};
 use async_recursion::async_recursion;
-use inquire::{validator::Validation, CustomType, MultiSelect, Select, Text};
+use inquire::{CustomType, MultiSelect, Select, Text, validator::Validation};
 
 use std::str::FromStr;
 use strum::{EnumIter, IntoEnumIterator};

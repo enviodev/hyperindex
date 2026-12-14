@@ -1,6 +1,6 @@
 use super::level::Level;
 use chrono::{DateTime, Local};
-use serde_json::{value::RawValue, Map, Value};
+use serde_json::{Map, Value, value::RawValue};
 use std::io::Write;
 
 pub(super) struct Record<'a> {
@@ -295,7 +295,7 @@ fn pretty_error(value: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fields::{merge_later_wins, parse_object_fields, Fields};
+    use super::super::fields::{Fields, merge_later_wins, parse_object_fields};
     use super::*;
 
     const AT_EPOCH: i64 = 1_700_000_000_123;
@@ -327,7 +327,12 @@ mod tests {
     #[test]
     fn json_line_puts_level_and_time_first_and_msg_last() {
         assert_eq!(
-            render(Level::INFO, "hello \"you\"", &fields(r#"{"chainId":1,"block":5}"#), write_json_line),
+            render(
+                Level::INFO,
+                "hello \"you\"",
+                &fields(r#"{"chainId":1,"block":5}"#),
+                write_json_line
+            ),
             "{\"level\":30,\"time\":1700000000123,\"chainId\":1,\"block\":5,\"msg\":\"hello \\\"you\\\"\"}\n"
         );
     }
@@ -338,7 +343,9 @@ mod tests {
             render(
                 Level::ERROR,
                 "failed",
-                &fields(r#"{"chainId":1,"err":{"type":"Error","message":"boom","stack":"Error: boom\n    at x"}}"#),
+                &fields(
+                    r#"{"chainId":1,"err":{"type":"Error","message":"boom","stack":"Error: boom\n    at x"}}"#
+                ),
                 write_ecs_line
             ),
             "{\"log.level\":\"error\",\"@timestamp\":\"2023-11-14T22:13:20.123Z\",\"ecs.version\":\"1.6.0\",\"chainId\":1,\"error\":{\"type\":\"Error\",\"message\":\"boom\",\"stack_trace\":\"Error: boom\\n    at x\"},\"message\":\"failed\"}\n"
@@ -392,7 +399,12 @@ mod tests {
     #[test]
     fn ecs_line_keeps_a_thrown_value_that_isnt_an_error() {
         assert_eq!(
-            render(Level::ERROR, "failed", &fields(r#"{"err":{"RE_EXN_ID":"Foo"}}"#), write_ecs_line),
+            render(
+                Level::ERROR,
+                "failed",
+                &fields(r#"{"err":{"RE_EXN_ID":"Foo"}}"#),
+                write_ecs_line
+            ),
             "{\"log.level\":\"error\",\"@timestamp\":\"2023-11-14T22:13:20.123Z\",\"ecs.version\":\"1.6.0\",\"err\":{\"RE_EXN_ID\":\"Foo\"},\"message\":\"failed\"}\n"
         );
     }

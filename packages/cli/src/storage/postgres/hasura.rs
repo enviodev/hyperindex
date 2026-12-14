@@ -12,12 +12,12 @@
 use std::time::Duration;
 
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::internal::{CHAIN_METADATA_VIEW, META_VIEW};
 use crate::indexer_env::HasuraEnv;
 use crate::logger::{BoundLogger, Level};
-use crate::storage::schema::{Entity, Schema, RAW_EVENTS_TABLE};
+use crate::storage::schema::{Entity, RAW_EVENTS_TABLE, Schema};
 
 /// Hasura's answer to a request repeating what its metadata already holds.
 const ALREADY_DONE_CODES: [&str; 2] = ["already-exists", "already-tracked"];

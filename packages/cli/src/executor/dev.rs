@@ -2,11 +2,11 @@ use crate::{
     commands,
     config_parsing::system_config::SystemConfig,
     docker_env,
-    executor::{build_start_command, Command},
+    executor::{Command, build_start_command},
     project_paths::ParsedProjectPaths,
     service_health::{self, EndpointHealth},
 };
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 
 pub(super) async fn run_dev(project_paths: ParsedProjectPaths, restart: bool) -> Result<Command> {
     let config =

@@ -3,7 +3,7 @@
 //! costs nothing to read.
 
 use anyhow::{Context, Result};
-use arrow::array::{BinaryArray, Int64Array, RecordBatch, UInt64Array, UInt8Array};
+use arrow::array::{BinaryArray, Int64Array, RecordBatch, UInt8Array, UInt64Array};
 
 use crate::arrow_columns::{bytes_at, primitive_at, typed_column, u64_at};
 use crate::sources::failure::ClientError;

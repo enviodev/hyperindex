@@ -31,7 +31,7 @@ use serde_json::json;
 use crate::address_store::shown_address_string;
 use crate::clock::ClockHandle;
 use crate::fetching::fetch_state::SeedRows;
-use crate::fetching::source_manager_js::{sources_by_chain, timing, ChainSource, SourceTiming};
+use crate::fetching::source_manager_js::{ChainSource, SourceTiming, sources_by_chain, timing};
 use crate::indexer_env::{IndexerEnv, Terminal};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::processing::indexer::Indexer as Running;
@@ -46,7 +46,7 @@ use resume_plan::{Stored, StoredChain};
 use runtime::ChainProgress;
 use startup::{Options, Purpose, Started, StartupError, StartupStorage};
 use storage::{
-    stored_effect_cache, AddressesInput, StorageHandle, StorageOptions, StoredEffectCache,
+    AddressesInput, StorageHandle, StorageOptions, StoredEffectCache, stored_effect_cache,
 };
 
 #[napi(object)]
