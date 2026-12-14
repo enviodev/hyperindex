@@ -59,7 +59,7 @@ where
             Ok(page) => page,
             Err(error) => return (Err(error), request_stats),
         };
-        aggregate.data.lock().unwrap().append(page.page);
+        aggregate.data.lock().append(page.page);
         if page.next >= to_exclusive {
             return (Ok(()), request_stats);
         }
@@ -149,7 +149,6 @@ mod tests {
         let collected = aggregate
             .data
             .lock()
-            .unwrap()
             .blocks
             .rows_in_block_range(0, 1 << 30)
             .map(|row| row.block_number())

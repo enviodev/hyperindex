@@ -53,9 +53,10 @@ async fn both(client: &PgClient, expression: &str) -> (Cell<'static>, Option<Str
         .await
         .unwrap_or_else(|error| panic!("`{sql}` failed: {error:#}"));
     let row = rows.first().expect("one row");
-    let rendered = match row.get::<_, Cell>(1) {
-        Cell::Str(rendered) => Some(rendered.into_owned()),
-        _ => None,
+    let rendered = if let Cell::Str(rendered) = row.get::<_, Cell>(1) {
+        Some(rendered.into_owned())
+    } else {
+        None
     };
     (row.get::<_, Cell>(0).into_owned(), rendered)
 }
