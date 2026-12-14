@@ -249,6 +249,28 @@ describe("HandlerRegister multiple registrations", () => {
     ).toEqual([(Some("h1"), None, 0), (Some("h2"), None, 1)])
   })
 
+  // A queued call fails when `startRegistration` replays it, under that
+  // function's stack: the error carries the stack of the call instead, which
+  // leads to the line in the handler file.
+  it("fails a replayed registration with the stack of the call that made it", t => {
+    HandlerRegister.resetOnEventRegistrations()
+    setHandler(~eventName="Nonexistent", makeHandler())
+    let stack = try {
+      HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
+      None
+    } catch {
+    | JsExn(error) => error->JsExn.stack
+    }
+    t.expect(
+      stack->Option.map(
+        stack => (
+          stack->String.includes("HandlerRegister_test.res.mjs"),
+          stack->String.includes("startRegistration"),
+        ),
+      ),
+    ).toEqual(Some((true, false)))
+  })
+
   // A registration matching no configured chain can never be dispatched, so it
   // is reported at the call site instead of silently doing nothing.
   it("throws when the event is not configured on the contract", t => {

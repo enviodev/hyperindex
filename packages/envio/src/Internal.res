@@ -449,14 +449,6 @@ type topicFilter = {
   topic3: topicConstraint,
 }
 
-// The registered `where` fully resolved at registration time for one chain.
-// `topicFilters` is in disjunctive normal form (outer array is OR);
-// an empty array means the `where` returned `false` for this chain.
-type resolvedWhere = {
-  topicFilters: array<topicFilter>,
-  startBlock: option<int>,
-}
-
 // Per-event, per-invocation arguments passed to a `where` callback. The
 // concrete `chain` shape (which contract key it exposes) is generated per
 // event in user-project codegen. Here it's an open record so codegen'd
@@ -540,7 +532,9 @@ type onEventRegistration = {
 
 type evmOnEventRegistration = {
   ...onEventRegistration,
-  resolvedWhere: resolvedWhere,
+  // The `where`'s topic filters for this chain, in disjunctive normal form
+  // (the outer array is OR). Empty when the `where` returned `false`.
+  topicFilters: array<topicFilter>,
 }
 
 type indexingAddress = {

@@ -13,6 +13,34 @@ const NOT_FOUND_CODES = new Set([
 
 let registered = false;
 
+// A frame of a module `loadTs` transformed, at the TypeScript line and column.
+const toSourcePosition = (callSite) => {
+  const fileName = callSite.getFileName();
+  const line = callSite.getLineNumber();
+  const column = callSite.getColumnNumber();
+  if (!fileName || !TS_URL.test(fileName) || line == null || column == null) return callSite;
+  const entry = module.findSourceMap(fileName)?.findEntry(line - 1, column - 1);
+  if (entry?.originalLine === undefined) return callSite;
+  return new Proxy(callSite, {
+    get(target, key) {
+      if (key === "getLineNumber") return () => entry.originalLine + 1;
+      if (key === "getColumnNumber") return () => entry.originalColumn + 1;
+      const value = target[key];
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+};
+
+// Node maps stack frames only while `Error.prepareStackTrace` is its own. A test
+// runner replaces it with a formatter that maps the modules it loaded itself
+// (vitest does), and would print the transformed lines of handler files.
+const mapLoadedTsInStackFormatter = () => {
+  const formatter = Error.prepareStackTrace;
+  if (typeof formatter !== "function") return;
+  Error.prepareStackTrace = (error, callSites) =>
+    formatter(error, callSites.map(toSourcePosition));
+};
+
 // Node's own resolver still resolves every candidate the addon offers, so
 // package exports and conditions behave as they do without the hooks.
 export const register = (addon) => {
@@ -25,6 +53,7 @@ export const register = (addon) => {
 
   // Node ignores the source maps `loadTs` inlines unless this is on.
   module.setSourceMapsSupport(true);
+  mapLoadedTsInStackFormatter();
 
   // What legacy decorators lower to; tslib's `__decorate`, `__param` and
   // `__metadata`.

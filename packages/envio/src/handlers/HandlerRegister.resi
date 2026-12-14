@@ -10,6 +10,9 @@ type registrations = {
 }
 
 let startRegistration: (~config: Config.t, ~logger: Logger.t) => unit
+// Throws when one of `files`, the handler files about to be imported, already
+// registered handlers outside the loader.
+let throwIfEvaluatedBeforeLoad: (~files: array<string>) => unit
 
 type registration
 let makeRegistration: (~config: Config.t, ~logger: Logger.t) => registration

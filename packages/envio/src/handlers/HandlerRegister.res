@@ -35,6 +35,11 @@ type activeRegistration = {
   onRollbackHandlers: array<Internal.onRollbackHandler>,
   // Effects the handler files defined without `mode`, named in one warning.
   deprecatedEffectNames: array<string>,
+  // The file of each call's innermost frame outside envio, absolute: the file
+  // that made it, whoever evaluated that file.
+  callerFiles: Utils.Set.t<string>,
+  // The handler files `HandlerLoader` imported, absolute.
+  loadedFiles: Utils.Set.t<string>,
   mutable finished: bool,
 }
 
@@ -56,16 +61,85 @@ let preRegistered =
     Utils.magic: array<unknown> => array<activeRegistration => unit>
   )
 
+// The frames of the stack a registration call was made with, and the file of
+// the innermost one outside envio, Node and dependencies, if any.
+type callStack = {frames: string, callerFile: option<string>}
+
+@module("node:url") external fileURLToPath: string => string = "fileURLToPath"
+
+let envioDirectory = fileURLToPath(%raw(`new URL("../..", import.meta.url).href`))
+
+let captureCallStack: (
+  ~envioDirectory: string,
+  ~fileURLToPath: string => string,
+) => callStack = %raw(`(envioDirectory, fileURLToPath) => {
+  const frames = (new Error().stack ?? "").split("\n").slice(1);
+  for (const frame of frames) {
+    const location = frame.match(/\(?((?:file:\/\/|\/|[A-Za-z]:\\)[^()]*?):\d+:\d+\)?$/)?.[1];
+    if (location === undefined) continue;
+    const file = location.startsWith("file://") ? fileURLToPath(location) : location;
+    if (/[\\/]node_modules[\\/]/.test(file) || file.startsWith(envioDirectory)) continue;
+    return { frames: frames.join("\n"), callerFile: file };
+  }
+  return { frames: frames.join("\n"), callerFile: undefined };
+}`)
+
+// A call replayed from `preRegistered` fails under `startRegistration`'s stack:
+// give its error the stack of the call instead, which leads to the handler file.
+let withCallStack: (unknown, callStack) => unit = %raw(`(error, callStack) => {
+  if (error instanceof Error) {
+    error.stack = error.name + ": " + error.message + "\n" + callStack.frames;
+  }
+}`)
+
 let withRegistration = (fn: activeRegistration => unit) => {
+  let callStack = captureCallStack(~envioDirectory, ~fileURLToPath)
+  let run = (r: activeRegistration) => {
+    switch callStack.callerFile {
+    | Some(file) => r.callerFiles->Utils.Set.add(file)->ignore
+    | None => ()
+    }
+    fn(r)
+  }
   switch getActiveRegistration() {
-  | None => preRegistered->Array.push(fn)
+  | None =>
+    preRegistered->Array.push(r =>
+      try run(r) catch {
+      | JsExn(error) =>
+        error->(Utils.magic: JsExn.t => unknown)->withCallStack(callStack)
+        throw(JsExn(error))
+      }
+    )
   | Some(r) =>
     if r.finished {
       JsError.throwWithMessage(
         "The indexer finished initializing, so no more handlers can be registered. Make sure the handlers are registered on the top level of the file.",
       )
     } else {
-      fn(r)
+      run(r)
+    }
+  }
+}
+
+// A handler file that registered before `HandlerLoader` imported it was
+// evaluated by someone else, a test runner usually, and importing it again
+// would register every handler in it a second time.
+let throwIfEvaluatedBeforeLoad = (~files: array<string>) => {
+  switch getActiveRegistration() {
+  | None => ()
+  | Some(r) =>
+    let evaluatedElsewhere =
+      files->Array.filter(file =>
+        !(r.loadedFiles->Utils.Set.has(file)) && r.callerFiles->Utils.Set.has(file)
+      )
+    files->Array.forEach(file => r.loadedFiles->Utils.Set.add(file)->ignore)
+    switch evaluatedElsewhere->Array.get(0) {
+    | Some(file) =>
+      let relativeFile = NodeJs.Path.relative(NodeJs.Process.cwd(), file)
+      JsError.throwWithMessage(
+        `The handler file ${relativeFile} registered handlers before envio loaded it, so loading it would register every handler in it twice. A test most likely imports it while config.yaml already loads it. Remove that import: createTestIndexer loads the handler files itself.`,
+      )
+    | None => ()
     }
   }
 }
@@ -83,6 +157,8 @@ let makeRegistration = (~config: Config.t, ~logger): registration => {
   callbacks: [],
   onRollbackHandlers: [],
   deprecatedEffectNames: [],
+  callerFiles: Utils.Set.make(),
+  loadedFiles: Utils.Set.make(),
   finished: false,
 }
 
@@ -627,6 +703,22 @@ let fieldSelectionOf = (fields: Core.compiledFields): Internal.fieldSelection =>
   transactionMask: fields.transactionMask,
 }
 
+let withTopicFilters = (
+  registration: Internal.onEventRegistration,
+  topicFilters,
+): Internal.evmOnEventRegistration => {
+  index: registration.index,
+  eventConfig: registration.eventConfig,
+  handler: ?registration.handler,
+  contractRegister: registration.contractRegister,
+  isWildcard: registration.isWildcard,
+  filterByAddresses: registration.filterByAddresses,
+  dependsOnAddresses: registration.dependsOnAddresses,
+  startBlock: registration.startBlock,
+  fieldSelection: registration.fieldSelection,
+  topicFilters,
+}
+
 // A chain's compiled registrations, with their callbacks.
 let chainRegistrationsOf = (
   r: activeRegistration,
@@ -644,7 +736,7 @@ let chainRegistrationsOf = (
           contract.events->Array.find(eventConfig => eventConfig.name === event.eventName)
         )
         ->Option.getOrThrow
-      let registration: Internal.evmOnEventRegistration = {
+      let registration: Internal.onEventRegistration = {
         index: event.index,
         eventConfig,
         handler: ?(event.handlerSlot->Option.map(slot => r->callbackOf(slot))),
@@ -657,12 +749,12 @@ let chainRegistrationsOf = (
         | Some(fields) => fields->fieldSelectionOf
         | None => eventConfig.fieldSelection
         },
-        resolvedWhere: {
-          topicFilters: event.topicFilters->Option.getOr([]),
-          startBlock: event.startBlock,
-        },
       }
-      (registration :> Internal.onEventRegistration)
+      switch event.topicFilters {
+      | Some(topicFilters) =>
+        (registration->withTopicFilters(topicFilters) :> Internal.onEventRegistration)
+      | None => registration
+      }
     }),
     onBlockRegistrations: blocks->Array.map((block): Internal.onBlockRegistration => {
       index: block.index,

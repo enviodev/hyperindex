@@ -38,6 +38,8 @@ describe("Indexer Testing", () => {
 
 Run `pnpm test`. Vitest auto-fills the snapshots on first run. Review and commit.
 
+Don't import handler files in a test: `createTestIndexer()` loads the files config.yaml names itself, and a file a test also imports would register its handlers twice, which fails with an error naming the file.
+
 ## Process API
 
 ### Auto-exit (recommended for getting started)

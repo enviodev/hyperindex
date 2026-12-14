@@ -34,6 +34,12 @@ let importHandler = async file => {
   await Utils.importPath(toAbsolutePath(file)->NodeJs.Url.pathToFileURL->NodeJs.Url.toString)
 }
 
+// Keeps the error the handler file threw as `cause`: its stack is what points
+// at the line of the handler file that failed.
+let throwLoadError: (string, exn) => 'a = %raw(`(message, exn) => {
+  throw new Error(message, { cause: exn?.RE_EXN_ID === "JsExn" ? exn._1 : exn });
+}`)
+
 let registerContractHandlers = async (~logger, ~contractName, ~handler: option<string>) => {
   switch handler {
   | None => ()
@@ -47,8 +53,9 @@ let registerContractHandlers = async (~logger, ~contractName, ~handler: option<s
         `Failed to load handler file for contract ${contractName}: ${handlerPath}`,
         exn,
       )
-      JsError.throwWithMessage(
+      throwLoadError(
         `Failed to load handler file for contract ${contractName}: ${handlerPath}. Cause: ${cause}`,
+        exn,
       )
     }
   }
@@ -108,6 +115,11 @@ let registerAllHandlers = async (
   ~autoLoadFiles,
 ): HandlerRegister.registrations => {
   HandlerRegister.startRegistration(~config, ~logger)
+  HandlerRegister.throwIfEvaluatedBeforeLoad(
+    ~files=autoLoadFiles
+    ->Array.concat(config.contractHandlers->Array.filterMap(({handler}) => handler))
+    ->Array.map(toAbsolutePath),
+  )
   registerTsHooks()
 
   let _ = await autoLoadFiles
@@ -115,7 +127,7 @@ let registerAllHandlers = async (
     importHandler(file)->Promise.catch(exn => {
       let cause = exn->Utils.prettifyExn->Obj.magic
       logger->Logger.errorWithExn(`Failed to auto-load handler file: ${file}`, exn)
-      JsError.throwWithMessage(`Failed to auto-load handler file: ${file}. Cause: ${cause}`)
+      throwLoadError(`Failed to auto-load handler file: ${file}. Cause: ${cause}`, exn)
     })
   })
   ->Promise.all

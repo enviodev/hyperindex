@@ -124,7 +124,7 @@ let makeMockSourceRegistration = (
       ~blockMaskFn=Evm.eventBlockFieldMask,
       ~transactionMaskFn=Evm.eventTransactionFieldMask,
     ),
-    resolvedWhere: {topicFilters: [], startBlock: None},
+    topicFilters: [],
   }: Internal.evmOnEventRegistration :> Internal.onEventRegistration)
 }
 
