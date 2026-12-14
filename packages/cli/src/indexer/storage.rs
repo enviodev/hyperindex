@@ -1,7 +1,8 @@
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use napi::bindgen_prelude::{
     ArrayBuffer, BigInt, Buffer, FromNapiRef, FromNapiValue, Object, PromiseRaw,
@@ -41,6 +42,7 @@ use crate::storage::types::{
 use crate::storage::{Failure, Store, WriteError};
 
 #[napi(object)]
+#[derive(Clone)]
 pub struct PostgresOptions {
     pub host: String,
     pub port: u32,
@@ -58,6 +60,7 @@ pub struct PostgresOptions {
 }
 
 #[napi(object)]
+#[derive(Clone)]
 pub struct ClickHouseOptions {
     pub url: String,
     pub username: String,
@@ -68,6 +71,7 @@ pub struct ClickHouseOptions {
 }
 
 #[napi(object)]
+#[derive(Clone)]
 pub struct StorageOptions {
     pub postgres: PostgresOptions,
     pub clickhouse: Option<ClickHouseOptions>,
@@ -737,7 +741,7 @@ impl Indexer {
         env: &'env Env,
         handle: u32,
     ) -> napi::Result<Vec<ArrayBuffer<'env>>> {
-        let mut results = self.storage()?.results.lock().unwrap();
+        let mut results = self.storage()?.results.lock();
         let arena = results
             .get_mut(&handle)
             .ok_or_else(|| napi::Error::from_reason(format!("Unknown result {handle}")))?;
@@ -753,7 +757,7 @@ impl Indexer {
     /// abandoned rather than freed.
     #[napi]
     pub fn release_result(&self, handle: u32, buffers: Vec<ArrayBuffer>) -> napi::Result<()> {
-        let mut results = self.storage()?.results.lock().unwrap();
+        let mut results = self.storage()?.results.lock();
         let Some(arena) = results.get_mut(&handle) else {
             return Ok(());
         };
@@ -1110,7 +1114,7 @@ impl StorageHandle {
                 .collect(),
             rows: count_to_js(arena.rows()),
         };
-        self.results.lock().unwrap().insert(result.handle, arena);
+        self.results.lock().insert(result.handle, arena);
         result
     }
 

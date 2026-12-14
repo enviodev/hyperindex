@@ -3,9 +3,10 @@
 //! fight over the same one, and concurrent requests for one index share its
 //! build.
 
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{anyhow, bail, Result};
@@ -677,7 +678,7 @@ struct Flight<'a, D> {
 
 impl<D> Drop for Flight<'_, D> {
     fn drop(&mut self) {
-        self.indexes.inflight.lock().unwrap().remove(&self.key);
+        self.indexes.inflight.lock().remove(&self.key);
     }
 }
 
@@ -698,7 +699,7 @@ impl<D: Db> Indexes<D> {
     pub(crate) async fn reload(&self) -> Result<()> {
         let catalog = Catalog::new(self.db.read(&self.pg_schema, None).await?);
         let invalid = catalog.invalid_names();
-        *self.catalog.lock().unwrap() = catalog;
+        *self.catalog.lock() = catalog;
         if !invalid.is_empty() {
             (self.report)(IndexEvent::Invalid { names: invalid });
         }
@@ -712,7 +713,6 @@ impl<D: Db> Indexes<D> {
     pub(crate) fn btree_columns(&self, table_name: &str) -> HashSet<String> {
         self.catalog
             .lock()
-            .unwrap()
             .by_name
             .values()
             .filter(|entry| entry.table_name == table_name && entry.method == BTREE)
@@ -727,7 +727,7 @@ impl<D: Db> Indexes<D> {
     }
 
     pub(crate) fn covers_all(&self, definitions: &[IndexDefinition], coverage: Coverage) -> bool {
-        let mut catalog = self.catalog.lock().unwrap();
+        let mut catalog = self.catalog.lock();
         definitions
             .iter()
             .all(|definition| catalog.covers(definition, coverage))
@@ -749,8 +749,8 @@ impl<D: Db> Indexes<D> {
         let coverage = purpose.coverage();
         let key = (coverage, definition.key());
         let joined = {
-            let mut inflight = self.inflight.lock().unwrap();
-            if self.catalog.lock().unwrap().covers(definition, coverage) {
+            let mut inflight = self.inflight.lock();
+            if self.catalog.lock().covers(definition, coverage) {
                 return;
             }
             match inflight.get(&key) {
@@ -776,7 +776,6 @@ impl<D: Db> Indexes<D> {
         let table = self
             .tables
             .lock()
-            .unwrap()
             .entry(definition.table_name.clone())
             .or_default()
             .clone();
@@ -787,7 +786,6 @@ impl<D: Db> Indexes<D> {
         let planned = self
             .catalog
             .lock()
-            .unwrap()
             .prepare(definition, coverage, &self.pg_schema);
         let outcome = match planned {
             Ok(None) => return,
@@ -842,7 +840,7 @@ impl<D: Db> Indexes<D> {
     pub(crate) async fn finalize(&self, definitions: Vec<IndexDefinition>) -> Result<usize> {
         // `Exact`, so the set built here is decided by the schema alone.
         let missing = {
-            let mut catalog = self.catalog.lock().unwrap();
+            let mut catalog = self.catalog.lock();
             definitions
                 .iter()
                 .filter_map(|definition| {
@@ -876,7 +874,6 @@ impl<D: Db> Indexes<D> {
                 if self
                     .catalog
                     .lock()
-                    .unwrap()
                     .prepare(&prepared.definition, Coverage::Exact, &self.pg_schema)?
                     .is_some()
                 {
@@ -907,7 +904,7 @@ impl<D: Db> Indexes<D> {
             .into_iter()
             .find(|entry| entry.name == prepared.name);
         let entry = verify(prepared, entry, &self.pg_schema)?;
-        self.catalog.lock().unwrap().set(entry);
+        self.catalog.lock().set(entry);
         Ok(())
     }
 
@@ -918,7 +915,7 @@ impl<D: Db> Indexes<D> {
     /// fails too, the next attempt wastes a create before landing here again.
     async fn resync(&self, name: &str) {
         match self.db.read(&self.pg_schema, Some(name)).await {
-            Ok(entries) => self.catalog.lock().unwrap().resync(name, entries),
+            Ok(entries) => self.catalog.lock().resync(name, entries),
             Err(error) => (self.report)(IndexEvent::ResyncFailed {
                 name: name.to_string(),
                 error: message_of(&error),
@@ -1030,7 +1027,6 @@ mod tests {
         fn creates(&self) -> usize {
             self.statements
                 .lock()
-                .unwrap()
                 .iter()
                 .filter(|statement| statement.starts_with("CREATE"))
                 .count()
@@ -1039,7 +1035,7 @@ mod tests {
 
     impl Db for Fake {
         async fn run(&self, sql: &str) -> Result<()> {
-            self.statements.lock().unwrap().push(sql.to_string());
+            self.statements.lock().push(sql.to_string());
             let running = self.running.fetch_add(1, Ordering::SeqCst) + 1;
             self.most_running.fetch_max(running, Ordering::SeqCst);
             // Leaves room for anything that could run alongside to start.
@@ -1047,14 +1043,14 @@ mod tests {
                 tokio::task::yield_now().await;
             }
             self.running.fetch_sub(1, Ordering::SeqCst);
-            let mut entries = self.entries.lock().unwrap();
+            let mut entries = self.entries.lock();
             if let Some(definition) = self
                 .known
                 .iter()
                 .find(|definition| definition.create_query(SCHEMA) == sql)
             {
                 let name = definition.name();
-                if self.refused.lock().unwrap().contains(&name) {
+                if self.refused.lock().contains(&name) {
                     bail!("permission denied for table {}", definition.table_name);
                 }
                 entries.push(built(definition, &name));
@@ -1076,7 +1072,6 @@ mod tests {
             Ok(self
                 .entries
                 .lock()
-                .unwrap()
                 .iter()
                 .filter(|entry| name.is_none_or(|name| entry.name == name))
                 .cloned()
@@ -1092,7 +1087,7 @@ mod tests {
         let indexes = Indexes::new(
             fake,
             SCHEMA.to_string(),
-            Arc::new(move |event| sink.lock().unwrap().push(event)),
+            Arc::new(move |event| sink.lock().push(event)),
         );
         indexes.reload().await.unwrap();
         (indexes, events)
@@ -1102,7 +1097,6 @@ mod tests {
         let mut names = indexes
             .catalog
             .lock()
-            .unwrap()
             .by_name
             .keys()
             .cloned()
@@ -1114,7 +1108,6 @@ mod tests {
     fn kinds(events: &Events) -> Vec<&'static str> {
         events
             .lock()
-            .unwrap()
             .iter()
             .map(|event| match event {
                 IndexEvent::Invalid { .. } => "invalid",
@@ -1524,7 +1517,7 @@ mod tests {
     #[tokio::test]
     async fn concurrent_requests_for_one_index_share_its_build() {
         let fake = Fake::knowing(vec![owner()], vec![]);
-        fake.refused.lock().unwrap().insert(owner().name());
+        fake.refused.lock().insert(owner().name());
         let (indexes, events) = indexes(fake).await;
         join(
             indexes.ensure(vec![owner()], Purpose::Query),
@@ -1598,11 +1591,11 @@ mod tests {
     #[tokio::test]
     async fn a_failed_build_is_reported_and_retried_on_the_next_request() {
         let fake = Fake::knowing(vec![owner()], vec![]);
-        fake.refused.lock().unwrap().insert(owner().name());
+        fake.refused.lock().insert(owner().name());
         let (indexes, events) = indexes(fake).await;
         indexes.ensure(vec![owner()], Purpose::Query).await;
         let after_failure = names(&indexes);
-        indexes.db.refused.lock().unwrap().clear();
+        indexes.db.refused.lock().clear();
         indexes.ensure(vec![owner()], Purpose::Query).await;
         assert_eq!(
             (after_failure, names(&indexes), kinds(&events)),
@@ -1631,11 +1624,11 @@ mod tests {
     async fn a_finalization_keeps_what_it_built_and_retries_only_the_rest() {
         let declared = vec![owner(), minted(), single("Token", "burnt_at")];
         let fake = Fake::knowing(declared.clone(), vec![]);
-        fake.refused.lock().unwrap().insert(minted().name());
+        fake.refused.lock().insert(minted().name());
         let (indexes, _) = indexes(fake).await;
         let failed = indexes.finalize(declared.clone()).await.is_err();
         let after_failure = names(&indexes);
-        indexes.db.refused.lock().unwrap().clear();
+        indexes.db.refused.lock().clear();
         let built = indexes.finalize(declared).await.unwrap();
         assert_eq!(
             (failed, after_failure, built, indexes.db.creates()),
@@ -1647,13 +1640,13 @@ mod tests {
     async fn a_reload_replaces_the_catalog_and_reports_unusable_indexes() {
         let (indexes, events) = indexes(Fake::knowing(vec![owner()], vec![])).await;
         indexes.ensure(vec![owner()], Purpose::Query).await;
-        *indexes.db.entries.lock().unwrap() = vec![Entry {
+        *indexes.db.entries.lock() = vec![Entry {
             is_valid: false,
             ..built(&minted(), "Token_minted_at")
         }];
         indexes.reload().await.unwrap();
         assert_eq!(
-            (names(&indexes), events.lock().unwrap().last().cloned()),
+            (names(&indexes), events.lock().last().cloned()),
             (
                 vec!["Token_minted_at".to_string()],
                 Some(IndexEvent::Invalid {

@@ -14,14 +14,13 @@ let awaitDeliveries = async (state: HostState.t) => {
   }
 }
 
-// Flush, then exit unless a reorg landed during the flush (which parks a
-// rollback to recover instead).
+// Exits once the runtime decided to: everything is processed and written.
+// Deliveries are still being sent then.
 let run = async (state: HostState.t) => {
-  await state->Writing.flush
   if (state->HostState.deliveries).state !== Idle {
     await state->awaitDeliveries
   }
-  if !(state->HostState.isStopped) && !(state->HostState.runtime->Runtime.isResolvingReorg) {
+  if !(state->HostState.isStopped) {
     // A simulate run fails here when a provided item never reached a handler:
     // dead test code. The tracker is None (a no-op) off the simulate path.
     switch state
@@ -33,7 +32,7 @@ let run = async (state: HostState.t) => {
       | None =>
         state->HostState.logger->Logger.info("Exiting with success")
         if Worker.isEnabled() {
-          Worker.exitAfterReporting(~metrics=state->HostState.toMetrics)
+          Worker.exitAfterReporting(~report=state->HostState.workerReport)
         } else {
           NodeJs.process->NodeJs.exitWithCode(Success)
         }

@@ -15,8 +15,8 @@ pub(crate) fn get_config_path_relative_to_root(
     let config_directory = project_paths.config.parent().ok_or_else(|| {
         anyhow!(
             "Unexpected config file should have a parent directory {}, {}",
-            project_paths.config.to_str().unwrap(),
-            relative_config_path.to_str().unwrap()
+            project_paths.config.display(),
+            relative_config_path.display()
         )
     })?;
 

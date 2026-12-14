@@ -21,13 +21,14 @@ pub(crate) enum StartBlock {
 
 impl<'de> Deserialize<'de> for StartBlock {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match Value::deserialize(deserializer)? {
-            Value::String(tag) if tag == "latest" => Ok(StartBlock::Latest),
-            value => value
-                .as_i64()
-                .map(StartBlock::Block)
-                .ok_or_else(|| serde::de::Error::custom("expected a block number or \"latest\"")),
+        let value = Value::deserialize(deserializer)?;
+        if value.as_str() == Some("latest") {
+            return Ok(StartBlock::Latest);
         }
+        value
+            .as_i64()
+            .map(StartBlock::Block)
+            .ok_or_else(|| serde::de::Error::custom("expected a block number or \"latest\""))
     }
 }
 
@@ -48,6 +49,8 @@ pub(crate) struct Chain {
     pub block_lag: i64,
     pub block_throttle: i64,
     pub contracts: Vec<Contract>,
+    /// Fetched from HyperSync (HyperFuel for Fuel) rather than an RPC.
+    pub powered_by_hyper_sync: bool,
 }
 
 #[derive(Debug)]
@@ -116,6 +119,7 @@ struct ChainJson {
     block_throttle: i64,
     #[serde(default)]
     contracts: BTreeMap<String, ChainContractJson>,
+    hypersync: Option<String>,
 }
 
 /// By default, one less than the 200 blocks behind the head a source checks
@@ -170,6 +174,8 @@ impl StartupConfig {
                 max_reorg_depth: max_reorg_depth(ecosystem, chain.max_reorg_depth),
                 block_lag: chain.block_lag,
                 block_throttle: chain.block_throttle,
+                // Fuel and SVM chains are only ever fetched from HyperSync.
+                powered_by_hyper_sync: ecosystem != Ecosystem::Evm || chain.hypersync.is_some(),
                 contracts: declared
                     .iter()
                     // An SVM program the config left off a chain has nothing
@@ -269,6 +275,7 @@ mod tests {
                         "maxReorgDepth": 50,
                         "blockLag": 3,
                         "blockThrottle": 7,
+                        "hypersync": "https://137.hypersync.xyz",
                         "contracts": {"Token": {"addresses": ["0xAb"], "startBlock": 20}}
                     }
                 ]
@@ -309,6 +316,7 @@ mod tests {
                             start_block: Some(20)
                         },
                     ],
+                    powered_by_hyper_sync: true,
                 }],
                 true,
                 vec!["Pool".to_string(), "Token".to_string()],

@@ -754,6 +754,5 @@ let makeStorageFromEnv = (
   ~config: Config.t,
   ~logger,
   ~pgSchema=config.env.db.schema,
-  ~maxConnections=?,
   ~cacheDir=?,
-) => make(~client=clientFromEnv(~config, ~logger, ~pgSchema, ~maxConnections?), ~cacheDir?)
+) => make(~client=clientFromEnv(~config, ~logger, ~pgSchema), ~cacheDir?)

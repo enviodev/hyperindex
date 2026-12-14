@@ -57,13 +57,13 @@ let planForRun = (~config: Config.t, ~maxConnections=config.env.db.maxConnection
     plan(~chainIds=config.chainMap->ChainMap.values->Array.map(chain => chain.id), ~maxConnections)
   }
 
-// One forked worker: the process, the chains it drives, and the last snapshot
-// it reported.
+// One forked worker: the process, the chains it drives, and whether its last
+// report said it had arrived at the head.
 type running = {
   worker: worker,
   child: NodeJs.ChildProcess.Child.t,
-  mutable snapshot: option<Metrics.t>,
-  mutable runtime: option<Metrics.runtimeSample>,
+  // None until it first reports.
+  mutable hasArrivedAtHead: option<bool>,
   // A spawn failure can raise `error` and `exit` both, and a worker counted
   // twice would end the run while its siblings are still indexing.
   mutable settled: bool,
@@ -151,7 +151,7 @@ let fork = (
   ~pipeOutput=false,
   ~onOutput=line => Core.getAddon().writeStdoutLine(line),
   ~onErrorOutput=line => Core.getAddon().writeStderrLine(line),
-  ~onSnapshot=() => (),
+  ~onSnapshot: string => unit=_ => (),
 ) => {
   let env = NodeJs.Process.process.env->Dict.copy
   env->Dict.set(
@@ -203,13 +203,12 @@ let fork = (
       }
     )
   }
-  let running = {worker, child, snapshot: None, runtime: None, settled: false}
+  let running = {worker, child, hasArrivedAtHead: None, settled: false}
   child->NodeJs.ChildProcess.Child.onMessage(message =>
     switch message {
-    | Worker.Snapshot({metrics, runtime}) => {
-        running.snapshot = Some(metrics)
-        running.runtime = Some(runtime)
-        onSnapshot()
+    | Worker.Snapshot({snapshot, hasArrivedAtHead}) => {
+        running.hasArrivedAtHead = Some(hasArrivedAtHead)
+        onSnapshot(snapshot)
       }
     }
   )
@@ -230,31 +229,6 @@ type group = {
 let stop = group => {
   group.stopping = true
   group.running->Array.forEach(r => r.child->NodeJs.ChildProcess.Child.kill("SIGTERM")->ignore)
-}
-
-// The dev console's cache dump belongs to the supervisor: a dump copies every
-// effect cache table in the schema, so a worker asked to do it would copy its
-// siblings' chains too, and several asked at once would write the same files at
-// the same time. Overlapping requests join the dump in flight for that reason.
-let syncCache = {
-  let inFlight = ref(None)
-  (~dump) =>
-    switch inFlight.contents {
-    | Some(dumping) => dumping
-    | None =>
-      let dumping = dump()->Promise.finally(() => inFlight := None)
-      inFlight := Some(dumping)
-      dumping
-    }
-}
-
-// The supervisor handed its connections to the workers, so a dump opens one of
-// its own and puts the run one connection over its budget, deliberately: only
-// `envio dev` asks for a dump, and the alternative is pausing the indexing to
-// free one.
-let dumpCache = (~config, ~logger) => {
-  let storage = Storage.makeStorageFromEnv(~config, ~logger, ~maxConnections=1)
-  storage.dumpEffectCache()->Promise.finally(() => storage.close()->Promise.ignore)
 }
 
 // How a group ended. `Finished` is every worker exiting cleanly on its own,
@@ -359,8 +333,7 @@ let awaitExit = async (group, ~logger): outcome => {
 let isRunAtHead = (running: array<running>) =>
   running->Utils.Array.notEmpty &&
     running->Array.every(r =>
-      r.child->NodeJs.ChildProcess.Child.connected &&
-        r.snapshot->Option.mapOr(false, snapshot => snapshot.hasArrivedAtHead)
+      r.child->NodeJs.ChildProcess.Child.connected && r.hasArrivedAtHead->Option.getOr(false)
     )
 
 // Holds every worker at the head until the last of them arrives, then releases
@@ -377,95 +350,6 @@ let releaseIfAtHead = group =>
     )
   }
 
-// The run's chains as a worker reports them before it has fetched anything:
-// where `HostState.makeFromDbState` resumes them. A display draws these for a
-// worker it hasn't heard from yet, and its first sight of a chain is what it
-// measures the sync pace from, so a resumed chain drawn from its start block
-// would pass the earlier runs' progress off as this one's.
-let resumedChains = (config: Config.t, ~resumed: array<Runtime.chainProgress>): array<
-  Metrics.chainMetrics,
-> =>
-  config.chainMap
-  ->ChainMap.values
-  ->Array.map((chain): Metrics.chainMetrics => {
-    let row = resumed->Array.find(row => row.id == chain.id)
-    let startBlock = row->Option.mapOr(chain->Config.startBlockOrZero, row => row.startBlock)
-    let endBlock = row->Option.mapOr(chain.endBlock, row => row.endBlock)
-    let progressBlockNumber = switch row {
-    | Some({progressBlockNumber}) if progressBlockNumber >= 0 => progressBlockNumber
-    | _ => startBlock - 1
-    }
-    let sourceBlockNumber = row->Option.mapOr(0, row => row.sourceBlockNumber)
-    let timestampCaughtUpToHeadOrEndblock =
-      row->Option.flatMap(row => row.readyAt)->Option.map(Date.fromTime)
-    let metrics: Metrics.chainMetrics = {
-      chainId: chain.id,
-      poweredByHyperSync: switch chain.sourceConfig {
-      | EvmSourceConfig({hypersync}) => hypersync->Option.isSome
-      | FuelSourceConfig(_) | SvmSourceConfig(_) => true
-      | SimulateSourceConfig(_) | CustomSources(_) => false
-      },
-      firstEventBlockNumber: row->Option.flatMap(row => row.firstEventBlockNumber),
-      latestProcessedBlock: progressBlockNumber === -1 ? None : Some(progressBlockNumber),
-      timestampCaughtUpToHeadOrEndblock,
-      numEventsProcessed: row->Option.mapOr(0., row => row.numEventsProcessed),
-      latestFetchedBlockNumber: Pervasives.max(progressBlockNumber, 0),
-      knownHeight: sourceBlockNumber,
-      startBlock,
-      endBlock,
-      numAddresses: 0,
-      addressesByContract: [],
-      isReady: timestampCaughtUpToHeadOrEndblock->Option.isSome,
-      sourceBlockNumber,
-      progressBlockNumber,
-      progressLatencyMs: None,
-      progressBlockTime: row->Option.flatMap(row => row.progressBlockTime),
-      concurrency: 0,
-      partitionsCount: 0,
-      bufferSize: 0,
-      bufferBytes: 0.,
-      addressStoreBytes: 0.,
-      bufferBlockNumber: progressBlockNumber,
-      idleSeconds: 0.,
-      waitingForNewBlockSeconds: 0.,
-      queryingSeconds: 0.,
-      blockRangeFetchSeconds: 0.,
-      parseSeconds: 0.,
-      blockRangeFetchCount: 0.,
-      blockRangeFetchedEvents: 0.,
-      blockRangeFetchedBlocks: 0.,
-      reorgCount: 0,
-      reorgDetectedBlock: None,
-      rollbackTargetBlock: None,
-      rateLimitTimeMs: 0.,
-      rateLimitResetInMs: None,
-    }
-    switch (metrics->Metrics.hasProcessedToEndblock, endBlock) {
-    | (true, Some(endBlock)) => {...metrics, knownHeight: endBlock}
-    | _ => metrics
-    }
-  })
-
-// Per worker rather than all or nothing: a worker done within its first report
-// interval is heard from only as it exits, and a display holding just its
-// siblings' finished chains would read as synced while it still indexes.
-let displayedSnapshots = (
-  running: array<running>,
-  ~resumedChains: array<Metrics.chainMetrics>,
-  ~empty: Metrics.t,
-) =>
-  running->Array.map(r =>
-    switch r.snapshot {
-    | Some(snapshot) => snapshot
-    | None => {
-        ...empty,
-        chains: resumedChains->Array.filter(chain =>
-          r.worker.chainIds->Array.includes(chain.chainId)
-        ),
-      }
-    }
-  )
-
 // Runs the group: creates the schema for every chain, forks a worker per plan
 // entry, and serves the run's metrics, console and display from what they
 // report. Returns once every worker has exited; throws if any of them failed.
@@ -477,6 +361,10 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
   // whole budget.
   // Checked here once, so the workers don't each check the same handlers.
   let autoLoadFiles = await HandlerLoader.getAutoLoadFiles(~config)
+  // The supervisor serves the run's metrics, console and display from what its
+  // workers report. The dev console's cache dump is the supervisor's too: a
+  // dump copies every effect cache table in the schema, so a worker asked to
+  // do it would copy its siblings' chains as well.
   let (indexer, ()) = await Promise.all2((
     Indexer.make(
       ~storage=Storage.optionsFromEnv(~config),
@@ -485,13 +373,11 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
       ~reset,
       ~isDevelopmentMode=config.isDev,
       ~logger,
+      ~serve={keepProcessAlive: true},
     ),
     HandlerLoader.typeCheck(~config, ~logger, ~autoLoadFiles),
   ))
   await indexer->StorageClient.close
-
-  let startTime = Date.make()
-  let startTimeRef = Performance.now()
 
   // The counts ride as fields rather than in the sentence: the connection limit
   // is the only setting that decides any of this, and a reader who wants to
@@ -521,51 +407,15 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
         ~isDev=config.isDev,
         ~indexerEnv=config.env,
         ~pipeOutput=shouldUseTui,
-        ~onSnapshot=() => group->releaseIfAtHead,
+        ~onSnapshot=snapshot => {
+          indexer->Indexer.addWorkerSnapshot(worker->name, snapshot)
+          group->releaseIfAtHead
+        },
       )
     )
 
-  let reported = () => group.running->Array.filterMap(r => r.snapshot)
-  let merge = snapshots =>
-    Metrics.merge(
-      snapshots,
-      ~startTime,
-      ~metricTime=Date.make(),
-      ~elapsedSeconds=startTimeRef->Performance.secondsSince,
-      // The run's pool, which its workers hold a share of each. Reporting the
-      // shares added back up would say the same thing less directly, and say
-      // nothing at all before every worker has reported.
-      ~targetBufferSize=config.env.indexingMaxBufferSize,
-    )
-
-  Server.startServer(
-    ~logger,
-    // Nothing to report until a worker has: the run reads as initializing
-    // rather than as an indexer with no chains.
-    ~getMetrics=() =>
-      switch reported() {
-      | [] => None
-      | snapshots => Some(snapshots->merge)
-      },
-    ~envioVersion=Utils.EnvioPackage.value.version,
-    // The workers' readings, each under a `worker` label: theirs are the memory
-    // and the event loop the indexing runs on.
-    ~collectRuntime=() =>
-      Metrics.renderRuntime(
-        group.running->Array.filterMap(r =>
-          r.runtime->Option.map(runtime => (`worker="${r.worker->name}"`, runtime))
-        ),
-      ),
-    ~isDevelopmentMode=config.isDev,
-    ~onSyncCache=() => syncCache(~dump=() => dumpCache(~config, ~logger)),
-    ~env=config.env,
-  )
-
   if shouldUseTui {
-    let resumedChains = resumedChains(config, ~resumed=indexer->Indexer.chains)
-    Tui.start(~config, ~logger, ~getMetrics=() =>
-      group.running->displayedSnapshots(~resumedChains, ~empty=[]->merge)->merge
-    )
+    Tui.start(~config, ~logger, ~indexer)
   }
 
   // Whichever signal asks the run to stop, the supervisor is the one that

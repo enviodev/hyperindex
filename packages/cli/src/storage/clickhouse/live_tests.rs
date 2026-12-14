@@ -311,10 +311,12 @@ fn rows(result: &ResultSet) -> Vec<Vec<String>> {
                     if column.is_null(row) {
                         return "null".to_string();
                     }
-                    match read.kind {
-                        ReadKind::Text | ReadKind::Json => column.str_at(row).unwrap().to_string(),
-                        ReadKind::Bytes => format!("{:?}", column.bytes_at(row)),
-                        _ => column.f64_at(row).to_string(),
+                    if matches!(read.kind, ReadKind::Text | ReadKind::Json) {
+                        column.str_at(row).unwrap().to_string()
+                    } else if matches!(read.kind, ReadKind::Bytes) {
+                        format!("{:?}", column.bytes_at(row))
+                    } else {
+                        column.f64_at(row).to_string()
                     }
                 })
                 .collect()
@@ -1319,7 +1321,7 @@ const ENVIO_CLOUD_INDEXER_GRANTS: &str = "SELECT, INSERT, ALTER, CREATE TABLE, C
 fn with_cloud_settings(
     connection: Connection,
     schema: &Arc<Schema>,
-    warnings: Arc<std::sync::Mutex<Vec<String>>>,
+    warnings: Arc<parking_lot::Mutex<Vec<String>>>,
 ) -> Storage {
     let engine = format!(
         "Replicated('/clickhouse/databases/{}', '{{shard}}', '{{replica}}')",
@@ -1328,7 +1330,7 @@ fn with_cloud_settings(
     Storage::new(
         connection,
         Tuning::default(),
-        Arc::new(move |warning: &str| warnings.lock().unwrap().push(warning.to_string())),
+        Arc::new(move |warning: &str| warnings.lock().push(warning.to_string())),
         Settings {
             replicated: true,
             database_engine: Some(engine),
@@ -1363,7 +1365,7 @@ async fn the_indexer_runs_within_the_grants_envio_cloud_gives_it() {
     let user = format!("{database}_rw");
     let account = schema.entities[0].clone();
 
-    let warnings = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let warnings = Arc::new(parking_lot::Mutex::new(Vec::new()));
     with_cloud_settings(connection(&database), &schema, Arc::default())
         .initialize(&initialize_input())
         .await
@@ -1473,7 +1475,7 @@ async fn the_indexer_runs_within_the_grants_envio_cloud_gives_it() {
     )
     .await;
     assert_eq!(
-        (outcome, trimmed_rows_left, warnings.lock().unwrap().clone()),
+        (outcome, trimmed_rows_left, warnings.lock().clone()),
         (
             Ok(vec![row(&["a", "alice", "1"])]),
             "0".to_string(),

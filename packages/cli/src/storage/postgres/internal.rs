@@ -4,7 +4,8 @@ use super::ddl::{ColumnSpec, TableSpec};
 use super::history::bounds;
 use super::pg_type::{pg_field_type, ChainIdMode};
 use crate::storage::schema::{
-    effect_mode_type, FieldType, DELIVERIES_TABLE as DELIVERIES, EFFECTS_TABLE as EFFECTS,
+    effect_mode_type, FieldType, DELIVERIES_TABLE as DELIVERIES, DELIVERY_STATUSES,
+    DELIVERY_STATUS_TYPE, EFFECTS_TABLE as EFFECTS, EFFECT_MODES, EFFECT_MODE_TYPE,
 };
 use crate::storage::types::{
     ChainConfig, Sequence, CHAINS_TABLE as CHAINS, CHECKPOINTS_TABLE as CHECKPOINTS,
@@ -159,20 +160,17 @@ pub(crate) fn tables(sequence: Sequence) -> Vec<TableSpec> {
 /// created.
 pub(crate) fn enum_types(pg_schema: &str) -> Vec<String> {
     [
-        crate::storage::schema::effect_mode_type(),
-        crate::storage::schema::delivery_status_type(),
+        (EFFECT_MODE_TYPE, EFFECT_MODES.as_slice()),
+        (DELIVERY_STATUS_TYPE, DELIVERY_STATUSES.as_slice()),
     ]
     .iter()
-    .filter_map(|field_type| match field_type {
-        FieldType::Enum { name, variants } => Some(format!(
-            "CREATE TYPE \"{pg_schema}\".{name} AS ENUM({});",
-            variants
-                .iter()
-                .map(|variant| format!("'{variant}'"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
-        _ => None,
+    .map(|(name, variants)| {
+        let variants = variants
+            .iter()
+            .map(|variant| format!("'{variant}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("CREATE TYPE \"{pg_schema}\".{name} AS ENUM({variants});")
     })
     .collect()
 }
