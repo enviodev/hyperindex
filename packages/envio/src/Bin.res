@@ -89,7 +89,7 @@ let runWith = async (args, ~env, ~logger) => {
     // `err` field buries the real cause under a nested `err: { type, message,
     // stack, ... }` block.
     let message = switch exn->JsExn.anyToExnInternal {
-    | JsExn(e) => e->UserStack.summarize
+    | JsExn(e) => e->UserStack.summarize->Option.getOr("Failed at initialization")
     | _ => "Failed at initialization"
     }
     logger->Logger.error(message)

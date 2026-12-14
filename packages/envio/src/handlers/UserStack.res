@@ -27,11 +27,14 @@ let userFrames = stack => stack->frames->Array.filter(frame => frame->location->
 
 let setStack: (JsExn.t, string) => unit = %raw(`(error, stack) => { error.stack = stack }`)
 
-// The error's message, then the user frames of its stack: what to fix and where.
-let summarize = (error: JsExn.t) => {
-  let message = error->JsExn.message->Option.getOr("")
-  switch error->JsExn.stack->Option.mapOr([], userFrames) {
-  | [] => message
-  | frames => `${message}\n${frames->Array.join("\n")}`
-  }
-}
+// The error's message, then the user frames of its stack: what to fix and
+// where. None for a thrown value that isn't an error.
+let summarize = (error: JsExn.t) =>
+  error
+  ->JsExn.message
+  ->Option.map(message =>
+    switch error->JsExn.stack->Option.mapOr([], userFrames) {
+    | [] => message
+    | frames => `${message}\n${frames->Array.join("\n")}`
+    }
+  )
