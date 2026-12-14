@@ -56,29 +56,6 @@ let preRegistered =
     Utils.magic: array<unknown> => array<activeRegistration => unit>
   )
 
-@module("node:url") external fileURLToPath: string => string = "fileURLToPath"
-
-let envioDirectory = fileURLToPath(%raw(`new URL("../..", import.meta.url).href`))
-
-let currentStack: unit => string = %raw(`() => new Error().stack ?? ""`)
-
-let stackFrames = stack =>
-  stack->String.split("\n")->Array.filter(line => line->String.trimStart->String.startsWith("at "))
-
-// The file and line of a stack frame in user code: outside envio, Node and
-// dependencies.
-let userLocation: string => option<(string, string)> = frame =>
-  switch frame->String.match(/(?:\(|at )((?:file:\/\/|\/|[A-Za-z]:\\)[^()]*?):(\d+):\d+\)?$/) {
-  | Some([_, Some(location), Some(line)]) =>
-    let file = location->String.startsWith("file://") ? fileURLToPath(location) : location
-    if /[\\/]node_modules[\\/]/->RegExp.test(file) || file->String.startsWith(envioDirectory) {
-      None
-    } else {
-      Some((file, line))
-    }
-  | _ => None
-  }
-
 // The user code that made a registration call, innermost first: its stack
 // frames, and their `path:line` relative to the working directory, which Rust
 // compares to tell one call site from another.
@@ -86,9 +63,9 @@ type callSite = {frames: array<string>, locations: array<string>}
 
 let captureCallSite = (): callSite => {
   let located =
-    currentStack()
-    ->stackFrames
-    ->Array.filterMap(frame => frame->userLocation->Option.map(location => (frame, location)))
+    UserStack.current()
+    ->UserStack.frames
+    ->Array.filterMap(frame => frame->UserStack.location->Option.map(location => (frame, location)))
   {
     frames: located->Array.map(((frame, _)) => frame),
     locations: located->Array.map(((_, (file, line))) =>
@@ -97,8 +74,6 @@ let captureCallSite = (): callSite => {
   }
 }
 
-let setStack: (JsExn.t, string) => unit = %raw(`(error, stack) => { error.stack = stack }`)
-
 // An error the registration raised, in Rust or here, gets the user's frames as
 // its stack, which name the line of the call and nothing else. An error user
 // code threw from a `where` callback keeps its own.
@@ -106,13 +81,13 @@ let pointAtCallSite = (error, callSite) => {
   let raisedByEnvio =
     error
     ->JsExn.stack
-    ->Option.flatMap(stack => stack->stackFrames->Array.get(0))
-    ->Option.flatMap(userLocation)
+    ->Option.flatMap(stack => stack->UserStack.frames->Array.get(0))
+    ->Option.flatMap(UserStack.location)
     ->Option.isNone
   if raisedByEnvio && callSite.frames->Utils.Array.notEmpty {
     let name = error->JsExn.name->Option.getOr("Error")
     let message = error->JsExn.message->Option.getOr("")
-    error->setStack(`${name}: ${message}\n${callSite.frames->Array.join("\n")}`)
+    error->UserStack.setStack(`${name}: ${message}\n${callSite.frames->Array.join("\n")}`)
   }
 }
 
