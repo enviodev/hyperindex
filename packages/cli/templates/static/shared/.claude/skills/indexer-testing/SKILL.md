@@ -93,18 +93,10 @@ for it, and runs the handlers a fetched one would:
   or the handler is a wildcard.
 - `where` filters apply: params, SVM accounts, start blocks.
 - Params are written as the handler reads them. An indexed `string`, `bytes`,
-  array or tuple param reaches the handler as its keccak256 hash, as on chain,
-  so give that 32-byte hash; written as its value, the run fails naming the
-  hash to give.
-- An address may be a placeholder such as `"0xalice"` in `srcAddress`, a
-  top-level address param and a transaction's `from` and `to`. The handler
-  receives it as written. A placeholder `srcAddress` reaches only wildcard
-  handlers, since it is indexed for no contract.
-- A param (SVM arg) left out takes its type's zero value. A value that doesn't
-  fit its ABI type fails the run with its path, for example
-  `chains.1.simulate[0].params.amount: 256 does not fit in uint8`.
-- An item no handler runs on fails the run, naming its index. Fix the item or
-  the filter rather than dropping the check.
+  array or tuple param is its keccak256 hash, as on chain.
+- An address may be a placeholder such as `"0xalice"`.
+- A param (SVM arg) left out takes its type's zero value.
+- An item no handler runs on fails the run.
 
 ## Entity State API
 
