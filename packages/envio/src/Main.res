@@ -427,6 +427,9 @@ exception FatalError(exn)
         ~reset,
         ~isDevelopmentMode,
         ~logger,
+        // A worker reports through its supervisor, which owns the one server
+        // and the one display the run has.
+        ~serve=?isTest || Worker.isEnabled() ? None : Some({Indexer.keepProcessAlive: true}),
       ),
       typeCheck,
     ))
@@ -470,24 +473,8 @@ exception FatalError(exn)
       errHandler->ErrorHandling.log
       (onErrorReject.contents->Option.getUnsafe)(FatalError(errHandler.exn->Utils.prettifyExn))
     }
-    let envioVersion = Utils.EnvioPackage.value.version
-
-    let getMetrics = () => getHostState()->Option.map(HostState.toMetrics)
-    let dumpEffectCache = () => storage.dumpEffectCache()
-
-    // A worker reports through its supervisor, which owns the one server and the
-    // one display the run has.
     if !isTest && !Worker.isEnabled() {
-      Metrics.startRuntimeCollectors()
-      Server.startServer(
-        ~logger,
-        ~onSyncCache=() => dumpEffectCache()->Promise.thenResolve(ignore),
-        ~collectRuntime=Metrics.collectRuntime,
-        ~isDevelopmentMode,
-        ~envioVersion,
-        ~getMetrics,
-        ~env=config.env,
-      )
+      NodeRuntime.startCollectors()
     }
 
     let state = HostState.makeFromDbState(
@@ -506,10 +493,10 @@ exception FatalError(exn)
     // Before what reads the run's metrics: the TUI draws its first frame at once.
     state->RuntimeHost.start
     if shouldUseTui {
-      Tui.start(~config, ~logger, ~getMetrics=() => state->HostState.toMetrics)
+      Tui.start(~config, ~logger, ~indexer)
     }
     Worker.bindRun(
-      ~getMetrics=() => state->HostState.toMetrics,
+      ~report=() => state->HostState.workerReport,
       ~onReleaseRealtime=() => state->HostState.runtime->Runtime.releaseRealtime,
     )
     await runUntilFatalError

@@ -3,11 +3,10 @@ use serde::{Deserialize, Serialize};
 use strum::{Display, EnumIter, EnumString};
 
 pub(crate) mod evm {
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
 
     use anyhow::{Context, Result};
     use clap::ValueEnum;
-    use itertools::Itertools;
     use strum::{Display, EnumIter, EnumString};
 
     use crate::{
@@ -20,7 +19,7 @@ pub(crate) mod evm {
             },
             system_config::EvmAbi,
         },
-        utils::unique_hashmap,
+        utils::unique_map,
     };
 
     use super::InitConfig;
@@ -47,9 +46,9 @@ pub(crate) mod evm {
     type ContractName = String;
     impl ContractImportSelection {
         pub(crate) fn to_human_config(&self, init_config: &InitConfig) -> Result<HumanConfig> {
-            let mut chains_map: HashMap<u64, Chain> = HashMap::new();
-            let mut global_contracts: HashMap<ContractName, GlobalContract<ContractConfig>> =
-                HashMap::new();
+            let mut chains_map: BTreeMap<u64, Chain> = BTreeMap::new();
+            let mut global_contracts: BTreeMap<ContractName, GlobalContract<ContractConfig>> =
+                BTreeMap::new();
 
             for selected_contract in self.selected_contracts.clone() {
                 let is_multi_chain_contract = selected_contract.chains.len() > 1;
@@ -76,7 +75,7 @@ pub(crate) mod evm {
                         },
                     };
 
-                    unique_hashmap::try_insert(
+                    unique_map::try_insert(
                         &mut global_contracts,
                         selected_contract.name.clone(),
                         global_contract,
@@ -152,11 +151,7 @@ pub(crate) mod evm {
                 }
             }
 
-            let contracts = match global_contracts
-                .into_values()
-                .sorted_by_key(|v| v.name.clone())
-                .collect::<Vec<_>>()
-            {
+            let contracts = match global_contracts.into_values().collect::<Vec<_>>() {
                 values if values.is_empty() => None,
                 values => Some(values),
             };
@@ -175,7 +170,7 @@ pub(crate) mod evm {
                 },
                 ecosystem: None,
                 contracts,
-                chains: chains_map.into_values().sorted_by_key(|v| v.id).collect(),
+                chains: chains_map.into_values().collect(),
                 rollback_on_reorg: None,
                 save_full_history: None,
                 field_selection: None,

@@ -180,8 +180,8 @@ let commitCacheCount = (inMemTable: effectCacheInMemTable, ~count) => {
   inMemTable.stats.hasCache = true
 }
 
-let statsToMetrics = (stats: effectStats): Metrics.effectMetrics => {
-  Metrics.effect: stats.effectName,
+let statsToMetrics = (stats: effectStats): HostCounters.effectMetrics => {
+  HostCounters.effect: stats.effectName,
   scope: stats.scope->Internal.chainScopeToString,
   callSeconds: stats.callSeconds,
   callSecondsTotal: stats.callSecondsTotal,
@@ -200,12 +200,12 @@ let statsToMetrics = (stats: effectStats): Metrics.effectMetrics => {
 // each effect that hasn't run this session (envio_effect_cache only). Such an
 // entry is removed once its table is created, so the two never double-count the
 // same effect.
-let toMetrics = (self: t): array<Metrics.effectMetrics> => {
+let toMetrics = (self: t): array<HostCounters.effectMetrics> => {
   let metrics = self.tables->Utils.Dict.mapValuesToArray(t => t.stats->statsToMetrics)
   self.unregisteredCacheCounts->Utils.Dict.forEach(({effectName, scope, count}) => {
     metrics
     ->Array.push({
-      Metrics.effect: effectName,
+      HostCounters.effect: effectName,
       scope: scope->Internal.chainScopeToString,
       callSeconds: 0.,
       callSecondsTotal: 0.,

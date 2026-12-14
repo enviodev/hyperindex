@@ -5,7 +5,8 @@
 //! What a response sets off outside fetching (processing, a contractRegister
 //! run, a rollback) is told to JavaScript as a [`FetchEvent`].
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use parking_lot::{Mutex, MutexGuard};
+use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
@@ -95,7 +96,7 @@ impl Fetcher {
     /// Held only for a read or a move: never across an await, nor while
     /// taking a lock of fetching's.
     pub(crate) fn run(&self) -> MutexGuard<'_, RunState> {
-        self.run.lock().unwrap()
+        self.run.lock()
     }
 
     pub(crate) fn is_realtime(&self) -> bool {

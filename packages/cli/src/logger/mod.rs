@@ -1,8 +1,3 @@
-#![expect(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: wall-clock log timestamps"
-)]
-
 mod fields;
 mod format;
 mod level;
@@ -12,6 +7,7 @@ use format::Record;
 pub(crate) use level::Level;
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
+use parking_lot::Mutex;
 use serde_json::Value;
 use std::{
     fs::{self, File, OpenOptions},
@@ -19,7 +15,7 @@ use std::{
     mem::ManuallyDrop,
     os::fd::FromRawFd,
     path::Path,
-    sync::{mpsc, Arc, Mutex, OnceLock},
+    sync::{mpsc, Arc, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -142,6 +138,10 @@ impl Batch {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a log line is stamped with wall-clock time, whatever clock the indexer runs on"
+    )]
     fn push(&mut self, level: Level, msg: &str, bindings: &[String], params: Option<&str>) {
         let millis = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -246,6 +246,10 @@ impl Stream {
 
 /// Node may switch a terminal or pipe to non-blocking mode, so a write that
 /// would block is retried instead of being dropped with `EAGAIN`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "waits out a busy terminal or pipe in real time, outside any indexer clock"
+)]
 fn write_waiting(mut file: &File, bytes: &[u8]) -> io::Result<()> {
     let mut rest = bytes;
     while !rest.is_empty() {
@@ -525,9 +529,8 @@ impl Logger {
     fn take(&self, batch: Batch) {
         match &*self.output {
             Output::Memory(lines) => {
-                if let Ok(mut lines) = lines.lock() {
-                    batch.with_records(|record| lines.push(format::to_captured_line(record)));
-                }
+                let mut lines = lines.lock();
+                batch.with_records(|record| lines.push(format::to_captured_line(record)));
             }
             Output::Written(sender) => {
                 let _ = sender.send(Message::Batch(batch));
@@ -545,6 +548,10 @@ impl Logger {
 
     /// The writer may be stuck on a full queue as well as on a write, so the
     /// request to flush waits within the same deadline as its answer.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "waits on the writer thread in real time, outside any indexer clock"
+    )]
     fn flush_within(&self, timeout: Duration) {
         let Output::Written(sender) = &*self.output else {
             return;
@@ -627,7 +634,7 @@ impl Logger {
     #[napi]
     pub fn in_memory_lines(&self) -> Vec<Value> {
         match &*self.output {
-            Output::Memory(lines) => lines.lock().map(|lines| lines.clone()).unwrap_or_default(),
+            Output::Memory(lines) => lines.lock().clone(),
             Output::Written(_) => Vec::new(),
         }
     }

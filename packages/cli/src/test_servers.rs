@@ -4,6 +4,7 @@
 //! Postgres comes from the binaries on `PATH`, or from where Debian and Ubuntu
 //! install them. ClickHouse comes from `PATH`, or is downloaded once on Linux.
 
+use parking_lot::Mutex;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
@@ -11,7 +12,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 pub(crate) const PASSWORD: &str = "testing";
@@ -339,7 +340,7 @@ fn free_port() -> u16 {
             .and_then(|listener| listener.local_addr())
             .unwrap()
             .port();
-        if HANDED_OUT.lock().unwrap().insert(port) {
+        if HANDED_OUT.lock().insert(port) {
             return port;
         }
     }

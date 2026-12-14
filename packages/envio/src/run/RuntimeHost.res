@@ -267,11 +267,17 @@ let start = (state: HostState.t) => {
       answerWith(request, () => FinalizeBackfill.buildSchemaIndexes(state, ~chainIds))
     | SetReadyAt({request, chainIds}) =>
       answerWith(request, () => FinalizeBackfill.setReadyAt(state, ~chainIds))
-    | Exit({request}) =>
-      answerWith(request, async () => {
-        ExitOnCaughtUp.run(state)
-        Some(Runtime.Done())
-      })
+    | ReportMetrics({request, runtime}) =>
+      state
+      ->HostState.runtime
+      ->Runtime.answer(
+        request,
+        Metrics({
+          counters: state->HostState.hostCounters,
+          runtime: ?(runtime ? Some(NodeRuntime.sample()) : None),
+        }),
+      )
+    | Exit(_) => ExitOnCaughtUp.run(state)
     | StageChainMeta({chains}) => state->stageChainMeta(chains)
     | ArrivedAtHead(_) =>
       switch state->HostState.onArrivedAtHead {

@@ -3,16 +3,19 @@
 //! JavaScript runs handlers, writes and reads storage, and keeps the
 //! in-memory store; Rust decides when.
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::future::Future;
+use std::sync::Arc;
 
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use crate::address_store::AddressRegistration;
 use crate::chain_buffer::deliver::BuiltItems;
 use crate::clock::Clock;
+use crate::indexer::metrics::{HostCounters, RuntimeSample};
 use crate::indexer::storage::RegisteredAddresses;
 use crate::js_thread::{JsCallback, JsThread};
 
@@ -138,13 +141,16 @@ pub enum HostRequest {
     BuildSchemaIndexes { request: u32, chain_ids: Vec<i64> },
     /// Commit these chains' `ready_at`. Answered `ReadyAt`.
     SetReadyAt { request: u32, chain_ids: Vec<i64> },
-    /// Exit with success: every chain is processed to its end block and
-    /// written. Answered `Done`.
-    Exit { request: u32 },
+    /// Exit: every chain is processed to its end block and written.
+    Exit,
     /// Stage each chain's metadata for the next write.
     StageChainMeta { chains: Vec<ChainMeta> },
     /// A run holding its realtime transitions has got as far as it can.
     ArrivedAtHead,
+    /// Report what only JavaScript counts, for a scrape. Answered
+    /// `Metrics`, with a runtime sample when `runtime`: taking one resets the
+    /// event loop histogram, so only a runtime scrape asks for it.
+    ReportMetrics { request: u32, runtime: bool },
     /// A failure processing or fetching can't recover from, already logged.
     Failed {
         message: String,
@@ -161,6 +167,10 @@ pub struct ProgressDiff {
 
 /// JavaScript's answer to a request.
 #[napi(discriminant = "kind", object_to_js = false)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "made once per answer and consumed straight away"
+)]
 pub enum HostAnswer {
     Done,
     Registrations {
@@ -175,6 +185,10 @@ pub enum HostAnswer {
     ReadyAt {
         /// Milliseconds since the epoch of the committed `ready_at`.
         ready_at: f64,
+    },
+    Metrics {
+        counters: HostCounters,
+        runtime: Option<RuntimeSample>,
     },
 }
 
@@ -194,6 +208,8 @@ pub(crate) struct Host {
     clock: Arc<dyn Clock>,
     dispatch: JsCallback<HostRequest>,
     pending: Mutex<Pending>,
+    /// Whether `stop` has run, for whatever waits on it.
+    stopped: watch::Sender<bool>,
 }
 
 impl Host {
@@ -207,6 +223,16 @@ impl Host {
             clock,
             dispatch,
             pending: Mutex::default(),
+            stopped: watch::channel(false).0,
+        }
+    }
+
+    /// Resolves once `stop` has run.
+    pub(crate) fn stopped(&self) -> impl Future<Output = ()> + Send + 'static {
+        let mut stopped = self.stopped.subscribe();
+        async move {
+            // Err is the host dropped, which stops it as well.
+            let _ = stopped.wait_for(|stopped| *stopped).await;
         }
     }
 
@@ -226,7 +252,7 @@ impl Host {
     ) -> Result<HostAnswer, Stopped> {
         let (sender, receiver) = oneshot::channel();
         let request = {
-            let mut pending = self.pending.lock().unwrap();
+            let mut pending = self.pending.lock();
             if pending.stopped {
                 return Err(Stopped);
             }
@@ -241,7 +267,7 @@ impl Host {
 
     /// An answer to a request nothing waits for any more is dropped.
     pub(crate) fn answer(&self, request: u32, answer: HostAnswer) {
-        let sender = self.pending.lock().unwrap().waiting.remove(&request);
+        let sender = self.pending.lock().waiting.remove(&request);
         if let Some(sender) = sender {
             let _ = sender.send(answer);
         }
@@ -251,11 +277,12 @@ impl Host {
     /// already told, a failure included, has been delivered.
     pub(crate) fn stop(&self) {
         let waiting = {
-            let mut pending = self.pending.lock().unwrap();
+            let mut pending = self.pending.lock();
             pending.stopped = true;
             std::mem::take(&mut pending.waiting)
         };
         drop(waiting);
+        self.stopped.send_replace(true);
         self.dispatch
             .release(&self.js_thread, self.clock.busy(), false);
     }

@@ -5,13 +5,9 @@
 //! over them. A read only sees rows at or below its chain's frontier, and a
 //! resume trims away whatever a batch Postgres never committed left above it.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: retries against the ClickHouse server"
-)]
-
+use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
 use futures_util::future::try_join_all;
@@ -48,6 +44,10 @@ pub(crate) struct Settings {
 /// dropped, with nothing to read, still starts past every earlier run.
 const VERSION_FENCE: u64 = 1 << 20;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "row versions order writes across processes, so they follow the wall clock"
+)]
 fn unix_micros() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -150,7 +150,7 @@ impl Storage {
     }
 
     fn frontier(&self) -> Frontier {
-        self.chains.lock().unwrap().frontier.clone()
+        self.chains.lock().frontier.clone()
     }
 
     async fn insert(&self, table: &str, query: &str, encoded: &EncodedRows) -> Result<()> {
@@ -229,7 +229,7 @@ impl Storage {
         // Spent whether the insert lands or not: one that failed here can
         // still land later, and must not tie with the next.
         let version = {
-            let mut chains = self.chains.lock().unwrap();
+            let mut chains = self.chains.lock();
             chains.version += 1;
             chains.version
         };
@@ -255,7 +255,7 @@ impl Storage {
             .insert_whole(CHAINS_TABLE, &query, &encoded)
             .await
             .with_context(|| format!("Failed inserting into ClickHouse table `{CHAINS_TABLE}`"))?;
-        self.chains.lock().unwrap().frontier.extend(moved);
+        self.chains.lock().frontier.extend(moved);
         Ok(())
     }
 
@@ -409,7 +409,7 @@ impl Storage {
         }))
         .await?;
 
-        *self.chains.lock().unwrap() = Chains {
+        *self.chains.lock() = Chains {
             frontier: Frontier::new(),
             version: previous_version + VERSION_FENCE,
         };
@@ -739,7 +739,7 @@ impl Storage {
     /// can't land over them.
     async fn resume_inner(&self, input: &Resume) -> Result<()> {
         let version = self.read_version().await?.max(unix_micros());
-        *self.chains.lock().unwrap() = Chains {
+        *self.chains.lock() = Chains {
             frontier: Frontier::new(),
             version: version + VERSION_FENCE,
         };
@@ -886,7 +886,7 @@ impl Storage {
     pub(crate) async fn reset(&self) -> Result<()> {
         self.check_for_initialize().await?;
         self.reset_database().await?;
-        *self.chains.lock().unwrap() = Chains::default();
+        *self.chains.lock() = Chains::default();
         Ok(())
     }
 }

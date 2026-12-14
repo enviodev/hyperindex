@@ -123,7 +123,9 @@ impl ChangeSet {
         let column = self.id_column();
         match column.kind() {
             ColumnKind::Text | ColumnKind::Bytes => Key::Bytes(column.bytes_at(row)),
-            _ => Key::Bits(column.u64_at(row)),
+            ColumnKind::F64 | ColumnKind::U64 | ColumnKind::I64 | ColumnKind::List => {
+                Key::Bits(column.u64_at(row))
+            }
         }
     }
 
@@ -208,7 +210,11 @@ pub(crate) mod test_support {
                     None => arena.mark_null(column, row),
                     Some(value) => match kinds[column] {
                         ColumnKind::F64 => arena.set_f64(column, row, value.parse().unwrap()),
-                        _ => arena.set_bytes(column, row, value.as_bytes()),
+                        ColumnKind::U64
+                        | ColumnKind::I64
+                        | ColumnKind::Text
+                        | ColumnKind::Bytes
+                        | ColumnKind::List => arena.set_bytes(column, row, value.as_bytes()),
                     },
                 }
             }

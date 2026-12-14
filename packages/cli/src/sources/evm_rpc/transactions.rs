@@ -161,6 +161,7 @@ pub(crate) async fn read(
     page: &mut PageData,
 ) -> Result<Vec<u64>, EnrichError> {
     let mut candidates = Vec::new();
+    #[expect(clippy::disallowed_methods, reason = "sorted on the next line")]
     let mut block_numbers: Vec<&u64> = blocks.keys().collect();
     block_numbers.sort_unstable();
     for &block_number in block_numbers {

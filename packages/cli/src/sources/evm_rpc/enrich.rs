@@ -17,7 +17,7 @@
 //! they are never answered from the store. Each one's parent hash observes the
 //! block below it, the seam to the previous range included.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
@@ -90,7 +90,7 @@ impl FetchKey {
     fn wider(&self) -> Option<FetchKey> {
         match self {
             FetchKey::Block(number) => Some(FetchKey::FullBlock(*number)),
-            _ => None,
+            FetchKey::FullBlock(_) | FetchKey::Transaction(_) | FetchKey::Receipt(_) => None,
         }
     }
 
@@ -299,8 +299,8 @@ struct ReferencedTransaction {
 /// their items selected unioned per key.
 #[derive(Default)]
 pub(crate) struct PageRefs {
-    blocks: HashMap<u64, ReferencedBlock>,
-    transactions: HashMap<TxKey, ReferencedTransaction>,
+    blocks: BTreeMap<u64, ReferencedBlock>,
+    transactions: BTreeMap<TxKey, ReferencedTransaction>,
 }
 
 impl PageRefs {
@@ -633,7 +633,7 @@ fn check_trusted_log_timestamps(
              range."
                 .to_string(),
         )),
-        _ => Ok(()),
+        LogTimestampVerdict::Unverified | LogTimestampVerdict::Trusted => Ok(()),
     }
 }
 
@@ -783,11 +783,6 @@ fn plan_transactions(refs: &PageRefs, known: &dyn Known, chain_mask: u64) -> Vec
     }
 
     let mut by_reads: HashMap<ResponsesToRead, Group> = HashMap::new();
-    #[expect(
-        clippy::iter_over_hash_type,
-        reason = "the groups are fetched concurrently and their rows keyed by block and index, \
-                  so this order reaches no output"
-    )]
     for (&key, tx_ref) in &refs.transactions {
         let wanted = tx_ref.mask & !tx_mask_of(Carrier::Log);
         if known.has_transaction_fields(key, wanted) {
@@ -968,7 +963,7 @@ async fn read_opt(
 mod tests {
     use super::*;
     use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
-    use std::sync::Mutex;
+    use parking_lot::Mutex;
 
     /// What an earlier page left the chain holding, by the fields each row
     /// was read for.
@@ -981,12 +976,7 @@ mod tests {
     impl TestKnown {
         fn insert_evm_blocks_covering(&self, blocks: Vec<Block>, covering: u64) {
             for block in blocks {
-                *self
-                    .blocks
-                    .lock()
-                    .unwrap()
-                    .entry(block.number.unwrap())
-                    .or_default() |= covering;
+                *self.blocks.lock().entry(block.number.unwrap()).or_default() |= covering;
             }
         }
 
@@ -996,7 +986,7 @@ mod tests {
                     u64::from(transaction.block_number.unwrap()),
                     u32::try_from(u64::from(transaction.transaction_index.unwrap())).unwrap(),
                 );
-                *self.transactions.lock().unwrap().entry(key).or_default() |= covering;
+                *self.transactions.lock().entry(key).or_default() |= covering;
             }
         }
     }
@@ -1007,7 +997,6 @@ mod tests {
                 || self
                     .blocks
                     .lock()
-                    .unwrap()
                     .get(&block_number)
                     .is_some_and(|covered| covered & mask == mask)
         }
@@ -1017,7 +1006,6 @@ mod tests {
                 || self
                     .transactions
                     .lock()
-                    .unwrap()
                     .get(&key)
                     .is_some_and(|covered| covered & mask == mask)
         }

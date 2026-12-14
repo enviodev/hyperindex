@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -359,13 +359,13 @@ pub(crate) struct BuiltSelection {
 pub(crate) struct SelectionBuilder {
     instructions: Vec<Arc<Instruction>>,
     /// Registration index → (position in `instructions`, registration).
-    registrations: HashMap<i64, (usize, Arc<Registration>)>,
+    registrations: BTreeMap<i64, (usize, Arc<Registration>)>,
 }
 
 impl SelectionBuilder {
     pub(crate) fn from_programs(programs: &[SvmProgramInput], store: &StoreInner) -> Result<Self> {
         let mut instructions = Vec::new();
-        let mut registrations = HashMap::new();
+        let mut registrations = BTreeMap::new();
         for program in programs {
             let contract_idx = store.contract_idx(&program.name).with_context(|| {
                 format!(
@@ -434,9 +434,7 @@ impl SelectionBuilder {
 
     /// Every registration's index, ascending.
     pub(crate) fn registration_indexes(&self) -> Vec<i64> {
-        let mut indexes: Vec<i64> = self.registrations.keys().copied().collect();
-        indexes.sort_unstable();
-        indexes
+        self.registrations.keys().copied().collect()
     }
 
     pub(crate) fn build(&self, registration_indexes: &[i64]) -> Result<BuiltSelection> {
@@ -646,7 +644,7 @@ mod tests {
         let store = svm_store(&entries);
         let names: Vec<&str> = entries.iter().map(|(name, _)| *name).collect();
         let set = set_of(&store, &names);
-        let built = SelectionBuilder::from_programs(programs, &store.handle().read().unwrap())
+        let built = SelectionBuilder::from_programs(programs, &store.handle().read())
             .unwrap()
             .build(indexes)
             .unwrap();
@@ -660,7 +658,7 @@ mod tests {
         instr: &InstructionCall,
     ) -> Vec<u32> {
         let address_store = store.handle();
-        let address_store = address_store.read().unwrap();
+        let address_store = address_store.read();
         let view = InstructionView {
             slot: instr.slot,
             transaction_index: instr.transaction_index,
@@ -1031,13 +1029,11 @@ mod tests {
             }])
             .unwrap();
         let set = set_of(&store, &["Owned"]);
-        let built = SelectionBuilder::from_programs(
-            std::slice::from_ref(&owned),
-            &store.handle().read().unwrap(),
-        )
-        .unwrap()
-        .build(&[0])
-        .unwrap();
+        let built =
+            SelectionBuilder::from_programs(std::slice::from_ref(&owned), &store.handle().read())
+                .unwrap()
+                .build(&[0])
+                .unwrap();
         let at = |slot: u64| {
             let mut instr = instruction(PROG_A, &[0x21]);
             instr.slot = slot;
@@ -1153,8 +1149,7 @@ mod tests {
     #[test]
     fn unknown_registration_index_errors() {
         let store = svm_store(&[]);
-        let builder =
-            SelectionBuilder::from_programs(&[], &store.handle().read().unwrap()).unwrap();
+        let builder = SelectionBuilder::from_programs(&[], &store.handle().read()).unwrap();
         let err = builder.build(&[7]).err().unwrap();
         assert!(format!("{err:#}").contains("Unknown registration index 7"));
     }

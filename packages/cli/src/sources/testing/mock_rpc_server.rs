@@ -7,14 +7,10 @@
 //! free, which keeps a page's concurrent reads stable. `verify` names every
 //! request nothing expected and every expected call that never came.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: a test server answering in real time"
-)]
-
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::net::TcpListener as StdTcpListener;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -169,7 +165,7 @@ impl MockRpcServer {
 
     /// Every request received so far, in arrival order.
     pub(crate) fn transcript(&self) -> Vec<RpcRequest> {
-        self.state.lock().unwrap().transcript.clone()
+        self.state.lock().transcript.clone()
     }
 
     /// The params of every request of `method`, in arrival order.
@@ -184,7 +180,7 @@ impl MockRpcServer {
     /// Panics naming the requests nothing expected and the calls that never
     /// came.
     pub(crate) fn verify(&self) {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         let pending: Vec<String> = state
             .expectations
             .iter()
@@ -247,7 +243,7 @@ fn parse(request: &mock_http::Request) -> Option<RpcRequest> {
 
 /// The reply of the expectation `request` takes, if one matches.
 fn take_reply(state: &Mutex<State>, request: RpcRequest) -> Option<Reply> {
-    let mut state = state.lock().unwrap();
+    let mut state = state.lock();
     let phase = state
         .expectations
         .iter()
@@ -305,7 +301,9 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<Mutex<State>>) -> s
                     reply = *next;
                 }
                 Reply::Dynamic(make) => reply = make(&request),
-                settled => break settled,
+                settled @ (Reply::Result(_) | Reply::Error { .. } | Reply::Raw { .. }) => {
+                    break settled
+                }
             }
         };
         let (status, headers, body) = match reply {

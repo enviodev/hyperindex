@@ -37,6 +37,10 @@ pub(crate) struct Storage {
 /// is told apart from one built beside another initialize of the same config.
 /// Unique to it with overwhelming odds, which is all telling deployments apart
 /// needs.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the wall clock only makes the instance id unique across deployments"
+)]
 fn new_instance() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();

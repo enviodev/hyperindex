@@ -1,7 +1,11 @@
 use anyhow::{anyhow, Context, Result};
 use fuel_abi_types::abi::unified_program::{UnifiedProgramABI, UnifiedTypeApplication};
-use itertools::Itertools;
-use std::{collections::HashMap, fs, path::PathBuf};
+use indexmap::IndexMap;
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    path::PathBuf,
+};
 
 use crate::{
     type_schema::{RecordField, TypeDecl, TypeDeclMulti, TypeExpr, TypeIdent, VariantConstr},
@@ -62,8 +66,9 @@ pub(crate) struct FuelLog {
 pub(crate) struct FuelAbi {
     pub raw: String,
     program: UnifiedProgramABI,
-    logs: HashMap<String, FuelLog>,
-    types: HashMap<usize, FuelType>,
+    /// In the order the ABI declares them, which `envio init` lists them in.
+    logs: IndexMap<String, FuelLog>,
+    types: BTreeMap<usize, FuelType>,
 }
 
 impl FuelAbi {
@@ -71,8 +76,8 @@ impl FuelAbi {
         Ok(UnifiedProgramABI::from_json_abi(raw)?)
     }
 
-    fn decode_types(program: &UnifiedProgramABI) -> Result<HashMap<usize, FuelType>> {
-        let mut types_map: HashMap<usize, FuelType> = HashMap::new();
+    fn decode_types(program: &UnifiedProgramABI) -> Result<BTreeMap<usize, FuelType>> {
+        let mut types_map: BTreeMap<usize, FuelType> = BTreeMap::new();
 
         //eg "generic T" returns "T" for keyword "generic"
         fn extract_value_after_keyword(keyword: &str, input: &str) -> Option<String> {
@@ -328,7 +333,7 @@ impl FuelAbi {
 
     fn get_type_application(
         abi_application: &UnifiedTypeApplication,
-        types: &HashMap<usize, FuelType>,
+        types: &BTreeMap<usize, FuelType>,
     ) -> Result<TypeIdent> {
         let fuel_type = types
             .get(&abi_application.type_id)
@@ -347,9 +352,9 @@ impl FuelAbi {
 
     fn decode_logs(
         program: &UnifiedProgramABI,
-        types: &HashMap<usize, FuelType>,
-    ) -> Result<HashMap<String, FuelLog>> {
-        let mut logs_map: HashMap<String, FuelLog> = HashMap::new();
+        types: &BTreeMap<usize, FuelType>,
+    ) -> Result<IndexMap<String, FuelLog>> {
+        let mut logs_map: IndexMap<String, FuelLog> = IndexMap::new();
         let mut names_count: HashMap<String, u8> = HashMap::new();
 
         if let Some(logged_types) = &program.logged_types {
@@ -467,13 +472,35 @@ impl FuelAbi {
     }
 
     pub(crate) fn to_type_decl_multi(&self) -> TypeDeclMulti {
-        let type_declerations = self
-            .types
-            .values()
-            .sorted_by_key(|t| t.id)
-            .map(|t| t.type_decl.clone())
-            .collect();
+        let type_declerations = self.types.values().map(|t| t.type_decl.clone()).collect();
 
         TypeDeclMulti::new(type_declerations)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FuelAbi;
+    use std::path::PathBuf;
+
+    #[test]
+    fn logs_keep_the_order_the_abi_declares_them_in() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test/abis/greeter-abi.json");
+        let log_ids_per_parse: Vec<Vec<String>> = (0..20)
+            .map(|_| {
+                FuelAbi::parse(path.clone())
+                    .expect("the greeter ABI parses")
+                    .get_logs()
+                    .into_iter()
+                    .map(|log| log.id)
+                    .collect()
+            })
+            .collect();
+        let abi_order = vec![
+            "4485582493926303652".to_string(),
+            "5679770223941778533".to_string(),
+            "5586735131546214350".to_string(),
+        ];
+        assert_eq!(log_ids_per_parse, vec![abi_order; 20]);
     }
 }
