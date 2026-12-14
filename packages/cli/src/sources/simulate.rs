@@ -518,7 +518,9 @@ struct Reader<'a> {
     chain: &'a SimulateChain,
     shared: &'a Shared,
     current_block: u64,
-    next_log_index: u64,
+    /// The next logIndex an item that leaves it out takes, or `None` once every
+    /// automatic logIndex is used up.
+    next_log_index: Option<u64>,
     /// `(block, position)` to the first item there.
     coordinates: HashMap<(u64, u64), usize>,
     events: Vec<EventRow>,
@@ -656,16 +658,21 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    /// An EVM transaction's own fields, checked, and its index: given, or
-    /// `default`.
-    fn transaction_index(fields: &Map<String, Value>, default: u32) -> Result<u32, String> {
+    /// An EVM transaction's own fields, checked, and its index: the one it
+    /// gives, or `next_free` when it leaves `transactionIndex` out. `next_free`
+    /// is evaluated only then, so an explicit index never depends on there
+    /// being room left to auto-increment.
+    fn transaction_index(
+        fields: &Map<String, Value>,
+        next_free: impl FnOnce() -> Result<u32, String>,
+    ) -> Result<u32, String> {
         for key in fields.keys() {
             if !EvmTxField::VARIANTS.iter().any(|field| field.name() == key) {
                 return Err(format!("unknown transaction field \"{key}\""));
             }
         }
         match fields.get("transactionIndex") {
-            None | Some(Value::Null) => Ok(default),
+            None | Some(Value::Null) => next_free(),
             Some(index) => index
                 .as_u64()
                 .and_then(|index| u32::try_from(index).ok())
@@ -730,19 +737,21 @@ impl<'a> Reader<'a> {
             .map_err(|error| item_error(chain_id, index, error))?
             .cloned()
             .unwrap_or_default();
-        let next_free = match self
-            .evm_transactions
-            .get(&block)
-            .and_then(|transactions| transactions.keys().next_back())
-        {
-            Some(highest) => highest.checked_add(1).ok_or_else(|| {
-                fail(format!(
-                    "block {block} already holds a transaction at index {highest}, the highest a transactionIndex can take. Give this transaction an explicit transactionIndex."
-                ))
-            })?,
-            None => 0,
-        };
-        let transaction_index = Self::transaction_index(&fields, next_free).map_err(fail)?;
+        let transaction_index = Self::transaction_index(&fields, || {
+            match self
+                .evm_transactions
+                .get(&block)
+                .and_then(|transactions| transactions.keys().next_back())
+            {
+                Some(highest) => highest.checked_add(1).ok_or_else(|| {
+                    format!(
+                        "block {block} already holds a transaction at index {highest}, the highest a transactionIndex can take. Give this transaction an explicit transactionIndex."
+                    )
+                }),
+                None => Ok(0),
+            }
+        })
+        .map_err(fail)?;
         if !self
             .simulated_transactions
             .insert((block, transaction_index))
@@ -799,15 +808,24 @@ impl<'a> Reader<'a> {
 
         let log_index = match item.get("logIndex") {
             None | Some(Value::Null) => {
-                let log_index = self.next_log_index;
-                self.next_log_index = log_index.saturating_add(1);
+                let log_index = self.next_log_index.ok_or_else(|| {
+                    simulate_error(
+                        "every automatic logIndex on this chain is used up. Give this event an explicit logIndex.".to_string(),
+                    )
+                })?;
+                self.next_log_index = log_index.checked_add(1);
                 log_index
             }
             Some(given) => {
                 let log_index =
                     at_key("logIndex", || value::unsigned_u64(given)).map_err(in_item)?;
-                if log_index >= self.next_log_index {
-                    self.next_log_index = log_index.saturating_add(1);
+                // Keep the auto cursor ahead of every index handed out, and let
+                // it run out (None) once an index reaches the maximum. An
+                // already-exhausted cursor stays exhausted.
+                if let Some(next) = self.next_log_index {
+                    if log_index >= next {
+                        self.next_log_index = log_index.checked_add(1);
+                    }
                 }
                 log_index
             }
@@ -846,7 +864,7 @@ impl<'a> Reader<'a> {
                     format!("simulate: event at index {index} on chain {chain_id}: {message}")
                 };
                 let fields = transaction.cloned().unwrap_or_default();
-                let transaction_index = Self::transaction_index(&fields, 0).map_err(fail)?;
+                let transaction_index = Self::transaction_index(&fields, || Ok(0)).map_err(fail)?;
                 self.add_transaction_fields(&fields, block, transaction_index)
                     .map_err(fail)?;
                 let evm = self.shared.evm().map_err(|error| format!("{error:#}"))?;
@@ -1555,7 +1573,7 @@ fn read_rows(chain: &SimulateChain, shared: &Shared) -> Result<Rows, String> {
         chain,
         shared,
         current_block: chain.first_block,
-        next_log_index: 0,
+        next_log_index: Some(0),
         coordinates: HashMap::new(),
         events: Vec::new(),
         delivery: BTreeMap::new(),
@@ -1819,5 +1837,22 @@ mod tests {
                 )
             )
         );
+    }
+
+    #[test]
+    fn an_explicit_transaction_index_never_consults_the_auto_increment() {
+        let mut fields = Map::new();
+        fields.insert("transactionIndex".to_string(), Value::from(7u32));
+        // The regression: an explicit index must not depend on there being room
+        // left to auto-increment, so a `next_free` that errors is never reached.
+        assert_eq!(
+            Reader::transaction_index(&fields, || Err("next_free consulted".to_string())),
+            Ok(7)
+        );
+    }
+
+    #[test]
+    fn an_omitted_transaction_index_takes_the_next_free() {
+        assert_eq!(Reader::transaction_index(&Map::new(), || Ok(4)), Ok(4));
     }
 }
