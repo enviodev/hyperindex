@@ -192,7 +192,8 @@ type rec t = {
   // The config the indexer runs under, storage settings included.
   config: Config.t,
   // Skipped, without calling back, when the run's config keeps no entity in
-  // Postgres, as the harness ClickHouse leg does.
+  // Postgres, as the harness ClickHouse leg does: for entity tables. A
+  // statement on the indexer's own tables goes to `queryInternalTables`.
   usePostgresSql: (StorageClient.t => promise<unit>) => promise<unit>,
   // Runs a statement on the indexer's own tables, which stay in Postgres
   // whatever stores the entities.
