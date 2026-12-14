@@ -6,6 +6,13 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn resolve_port(project_root: &Path) -> Result<u16> {
     let env = ProjectEnv::new(project_root);
+    if env.var("METRICS_PORT").is_some() && env.var("ENVIO_INDEXER_PORT").is_none() {
+        return Err(anyhow!(
+            "`envio metrics` doesn't read METRICS_PORT, an old name the indexer still \
+             listens on. Rename METRICS_PORT to ENVIO_INDEXER_PORT, and both the indexer \
+             and `envio metrics` will use it."
+        ));
+    }
     crate::indexer_env::server_port(&|name| env.var(name)).map_err(|message| anyhow!(message))
 }
 
@@ -26,7 +33,7 @@ pub(super) async fn run(runtime: bool, project_root: &Path) -> Result<()> {
     let response = client.get(&url).send().await.map_err(|e| {
         anyhow!(
             "Failed to fetch metrics from {url}: {e}. Is the indexer running? Set \
-             ENVIO_INDEXER_PORT or METRICS_PORT if it's listening on a different port."
+             ENVIO_INDEXER_PORT if it's listening on a different port."
         )
     })?;
 
@@ -62,10 +69,23 @@ mod test {
         assert_eq!(resolve_port(project.path()).unwrap(), 9899);
     }
 
+    // METRICS_PORT is the old name the indexer still listens on, so that
+    // deployments keep working; new features read ENVIO_INDEXER_PORT only.
     #[test]
-    fn reads_the_port_the_indexer_falls_back_to_from_metrics_port() {
+    fn refuses_metrics_port_and_names_the_variable_to_set() {
         let project = project_with_env("METRICS_PORT=9899\n");
-        assert_eq!(resolve_port(project.path()).unwrap(), 9899);
+        assert_eq!(
+            resolve_port(project.path()).unwrap_err().to_string(),
+            "`envio metrics` doesn't read METRICS_PORT, an old name the indexer still \
+             listens on. Rename METRICS_PORT to ENVIO_INDEXER_PORT, and both the indexer \
+             and `envio metrics` will use it."
+        );
+    }
+
+    #[test]
+    fn reads_envio_indexer_port_over_metrics_port_as_the_indexer_does() {
+        let project = project_with_env("METRICS_PORT=9899\nENVIO_INDEXER_PORT=9900\n");
+        assert_eq!(resolve_port(project.path()).unwrap(), 9900);
     }
 
     #[test]
