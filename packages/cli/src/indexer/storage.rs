@@ -39,6 +39,7 @@ use crate::storage::types::{
 use crate::storage::{Failure, Store, WriteError};
 
 #[napi(object)]
+#[derive(Clone)]
 pub struct PostgresOptions {
     pub host: String,
     pub port: u32,
@@ -56,6 +57,7 @@ pub struct PostgresOptions {
 }
 
 #[napi(object)]
+#[derive(Clone)]
 pub struct ClickHouseOptions {
     pub url: String,
     pub username: String,
@@ -66,6 +68,7 @@ pub struct ClickHouseOptions {
 }
 
 #[napi(object)]
+#[derive(Clone)]
 pub struct StorageOptions {
     pub postgres: PostgresOptions,
     pub clickhouse: Option<ClickHouseOptions>,
