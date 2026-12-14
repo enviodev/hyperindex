@@ -442,8 +442,10 @@ external skippedEventsMessage: compiledRegistrations => Null.t<string> = "skippe
 
 let loadProjectConfig = options => getAddon().projectConfig->loadProjectConfigRaw(options)
 
-// Pure config entry point: no cwd, config file, schema file, .env, or process env lookup.
-// A supplied schema is authoritative; omitted or blank schema text means an empty schema.
+// Config entry point without cwd, config file, schema file or .env lookup: the
+// options' `env` feeds the YAML's interpolation, and runtime settings still come
+// from the process environment. A supplied schema is authoritative; omitted or
+// blank schema text means an empty schema.
 let projectConfigFromUserApi = (yaml, options) =>
   getAddon().projectConfig->fromUserApiRaw(yaml, options)
 
