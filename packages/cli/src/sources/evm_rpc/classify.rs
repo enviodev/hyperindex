@@ -288,7 +288,9 @@ mod tests {
         ];
         assert_eq!(
             messages.map(is_result_cap_message),
-            [true, true, true, true, false, false, false, false, false, false]
+            [
+                true, true, true, true, false, false, false, false, false, false
+            ]
         );
     }
 
@@ -320,15 +322,23 @@ mod tests {
         ];
         assert_eq!(
             refusals.map(|(status, code, message)| is_rate_limited(status, code, message)),
-            [true, true, true, true, true, true, false, false, false, false, false]
+            [
+                true, true, true, true, true, true, false, false, false, false, false
+            ]
         );
     }
 
     #[test]
     fn unsupported_requests_are_told_from_a_block_the_node_does_not_know() {
         let refusals = [
-            (-32602, "Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode"),
-            (-32601, "the method eth_getLogs does not exist/is not available"),
+            (
+                -32602,
+                "Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode",
+            ),
+            (
+                -32601,
+                "the method eth_getLogs does not exist/is not available",
+            ),
             (-32000, "blockHash filter not supported"),
             // A node that hasn't got the block, as geth, op-geth and erigon word it.
             (-32000, "unknown block"),

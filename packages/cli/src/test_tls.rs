@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
-use rustls::pki_types::PrivatePkcs8KeyDer;
 use rustls::ServerConfig;
+use rustls::pki_types::PrivatePkcs8KeyDer;
 
 /// A CA of the test's own as PEM, and a server config whose certificate it
 /// signed, naming `localhost` and nothing else.

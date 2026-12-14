@@ -5,8 +5,8 @@ use serde_json::json;
 
 use super::*;
 use crate::clock::SystemClock;
-use crate::indexer::config::tests::startup_of;
 use crate::indexer::config::StartupConfig;
+use crate::indexer::config::tests::startup_of;
 use crate::indexer::metrics::{RuntimeSample, Snapshot, WorkerReport};
 use crate::indexer::runtime::ChainProgress;
 

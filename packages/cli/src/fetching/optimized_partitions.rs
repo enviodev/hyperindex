@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use indexmap::{IndexMap, IndexSet};
 
 use super::fetch_state::{
-    floor_at_selection_start, get_min_history_range, get_min_query_range, get_trusted_density,
-    is_fetching, Partition, PartitionId, PartitionRole, PendingQuery, Query,
+    Partition, PartitionId, PartitionRole, PendingQuery, Query, floor_at_selection_start,
+    get_min_history_range, get_min_query_range, get_trusted_density, is_fetching,
 };
 
 /// Random number from my head

@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 
 use crate::js_number::field_mask_from_js;
 

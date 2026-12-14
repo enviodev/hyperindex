@@ -2,7 +2,7 @@
 //! hashes, against a local HyperSync server: what it sends, and what each
 //! answer means for the caller.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::address_store::test_support::{evm_store, set_of};
 use crate::address_store::{AddressSet, AddressStore};

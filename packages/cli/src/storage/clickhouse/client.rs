@@ -2,11 +2,11 @@ use parking_lot::{Mutex, RwLock};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use bytes::Bytes;
 
 use super::row_binary::EncodedRows;
-use super::select::{External, Read, EXTERNAL_STRUCTURE};
+use super::select::{EXTERNAL_STRUCTURE, External, Read};
 
 const MAX_RETRIES: u32 = 8;
 
@@ -682,7 +682,7 @@ mod tests {
     use super::*;
     use crate::storage::clickhouse::ch_type::ChType;
     use crate::storage::clickhouse::mock_server::MockClickHouse;
-    use crate::storage::clickhouse::row_binary::{encode_values, Value};
+    use crate::storage::clickhouse::row_binary::{Value, encode_values};
     use pretty_assertions::assert_eq;
 
     struct TestClient {

@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 use strum::VariantArray;
 
 use super::config::{HostChain, HostContract, HostEvent, IndexerConfig, ParamJson, ProjectConfig};
+use crate::chain_buffer::Ecosystem;
 use crate::chain_buffer::matching::transactions::OnTransactionRegistrationInput;
 use crate::chain_buffer::schedule::BlockHandlerInput;
 use crate::chain_buffer::selection::fuel::{FuelEventKind, FuelOnEventRegistrationInput};
@@ -25,7 +26,6 @@ use crate::chain_buffer::selection::svm::{
 use crate::chain_buffer::selection::svm_fields;
 use crate::chain_buffer::tables::fuel::FuelBlockField;
 use crate::chain_buffer::tables::svm::{SvmBlockField, SvmTxField};
-use crate::chain_buffer::Ecosystem;
 use crate::chain_buffer::{ChainHandlers, RegistrationsInput};
 use crate::ecosystems::evm::fields::{BlockField, EvmBlockField, EvmTxField, TransactionField};
 use crate::ecosystems::evm::registration::{OnEventRegistrationInput, ParamMeta};
@@ -563,10 +563,10 @@ fn topics_of(param: &ParamJson, value: &Value) -> napi::Result<Vec<String>> {
     // A tuple filter value is itself an array, so a directly-passed tuple is
     // indistinguishable from an OR-list by shape alone. A single tuple is the
     // common case, so it is tried first.
-    if param.abi_type.starts_with('(') {
-        if let Ok(topic) = encode(value) {
-            return Ok(vec![topic]);
-        }
+    if param.abi_type.starts_with('(')
+        && let Ok(topic) = encode(value)
+    {
+        return Ok(vec![topic]);
     }
     each(value)
 }
@@ -656,7 +656,7 @@ fn evm_filters(
         Some(_) => {
             return Err(reason(
                 "Invalid where configuration. Expected an object".to_string(),
-            ))
+            ));
         }
     };
 
@@ -686,12 +686,12 @@ fn evm_filters(
 }
 
 fn fuel_filter(contract_name: &str, chain_where: Option<&ChainWhere>) -> napi::Result<EventFilter> {
-    if let Some(Value::Object(object)) = chain_where.map(|chain_where| &chain_where.value) {
-        if let Some(key) = object.keys().find(|key| *key != "block") {
-            return Err(reason(format!(
-                "Invalid where configuration for {contract_name}. Unknown field \"{key}\". Fuel events can only be filtered by `block`."
-            )));
-        }
+    if let Some(Value::Object(object)) = chain_where.map(|chain_where| &chain_where.value)
+        && let Some(key) = object.keys().find(|key| *key != "block")
+    {
+        return Err(reason(format!(
+            "Invalid where configuration for {contract_name}. Unknown field \"{key}\". Fuel events can only be filtered by `block`."
+        )));
     }
     Ok(EventFilter::Fuel {
         skipped: matches!(
@@ -758,7 +758,7 @@ fn svm_filter(
         Some(_) => {
             return Err(invalid(
                 "The \"isInner\" filter must be a boolean.".to_string(),
-            ))
+            ));
         }
     };
     let accounts = svm_account_names(event);
@@ -831,7 +831,7 @@ fn svm_filter(
         Some(_) => {
             return Err(invalid(
                 "Expected \"accounts\" to be an object or an array of objects.".to_string(),
-            ))
+            ));
         }
     };
     // An empty AND-group matches every instruction, so it makes the whole OR
@@ -947,7 +947,13 @@ impl Registry {
                 let object = fields_object(
                     fields,
                     &registration,
-                    &["instruction", "transaction", "accountActivity", "block", "log"],
+                    &[
+                        "instruction",
+                        "transaction",
+                        "accountActivity",
+                        "block",
+                        "log",
+                    ],
                     "instruction, transaction, accountActivity, block and log",
                 )?;
                 let instruction = parse_fields(
@@ -971,13 +977,8 @@ impl Registry {
                     &registration,
                     object.contains_key("accountActivity"),
                 )?;
-                let block = parse_fields(
-                    object,
-                    "block",
-                    &svm_block_fields(),
-                    &registration,
-                    false,
-                )?;
+                let block =
+                    parse_fields(object, "block", &svm_block_fields(), &registration, false)?;
                 // Counts over every transaction of a slot, which only a slot
                 // handler selects for now: in an instruction's query, the
                 // instruction selection narrows the transactions returned.
@@ -1025,10 +1026,10 @@ impl Registry {
         for chain in self.chains() {
             for chain_contract in &chain.contracts {
                 contract_names.push(&chain_contract.name);
-                if chain_contract.name == contract_name {
-                    if let Some(contract) = self.contract(contract_name) {
-                        event_names.extend(contract.events.iter().map(|event| event.name.as_str()));
-                    }
+                if chain_contract.name == contract_name
+                    && let Some(contract) = self.contract(contract_name)
+                {
+                    event_names.extend(contract.events.iter().map(|event| event.name.as_str()));
                 }
             }
         }
@@ -1147,7 +1148,7 @@ impl Registry {
             Ecosystem::Fuel => {
                 return Err(reason(format!(
                     "Fuel block handlers can't select block fields. Remove the fields option of {registration}."
-                )))
+                )));
             }
             Ecosystem::Evm => "number",
             Ecosystem::Svm => "slot",
@@ -1315,12 +1316,12 @@ impl Registry {
                 .iter()
                 .find(|chain| chain.id == range.chain_id)
                 .and_then(|chain| chain.end_block);
-            if let Some(chain_end_block) = chain_end_block {
-                if range.end_block.unwrap_or(chain_end_block) > chain_end_block {
-                    return Err(reason(format!(
-                        "The end block for onBlock handler \"{name}\" is greater than the chain end block ({chain_end_block}). This is not supported yet."
-                    )));
-                }
+            if let Some(chain_end_block) = chain_end_block
+                && range.end_block.unwrap_or(chain_end_block) > chain_end_block
+            {
+                return Err(reason(format!(
+                    "The end block for onBlock handler \"{name}\" is greater than the chain end block ({chain_end_block}). This is not supported yet."
+                )));
             }
         }
         self.record(CallOptions::Block(call.clone()), call_site)?;
@@ -1895,7 +1896,7 @@ impl CompiledRegistrations {
                             block_fields: fields.block.clone(),
                             account_activity_fields: fields.account_activity.clone(),
                             log_fields: fields.log.clone(),
-                            instruction_fields: fields.instruction.clone(),
+                            instruction_fields: fields.instruction,
                         },
                     );
                 }

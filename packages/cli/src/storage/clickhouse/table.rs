@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 
 use super::ch_type::ChType;
 use super::ddl::{self, Column, EntitySpec};
@@ -140,7 +140,7 @@ impl Table {
 pub(crate) mod test_support {
     use super::*;
     use crate::storage::clickhouse::ch_type::test_support::field;
-    use crate::storage::schema::{test_support::entity, ChainIdColumn};
+    use crate::storage::schema::{ChainIdColumn, test_support::entity};
 
     pub(crate) fn column(name: &str, field_type: &str) -> Field {
         Field {

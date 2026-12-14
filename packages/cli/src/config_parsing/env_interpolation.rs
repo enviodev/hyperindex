@@ -2,7 +2,7 @@
 //! the raw config file before it is parsed as YAML. A default may nest another
 //! `${...}` expression and is evaluated lazily, only when its value is used.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 enum DefaultExpr<'a> {
     None,

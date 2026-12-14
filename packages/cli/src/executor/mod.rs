@@ -496,7 +496,7 @@ chains:
 
 #[cfg(test)]
 mod project_flags_tests {
-    use super::{execute, Command};
+    use super::{Command, execute};
     use crate::cli_args::clap_definitions::CommandLineArgs;
     use clap::Parser;
 

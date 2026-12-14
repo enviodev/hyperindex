@@ -1,14 +1,14 @@
 //! What a chain's fetching starts from, as `indexer.start` reads it off the
 //! config and the chain's stored progress.
 
-use super::chain::{resumed_chain_density, ChainFetchConfig, ProcessingFacts};
+use super::chain::{ChainFetchConfig, ProcessingFacts, resumed_chain_density};
 use super::fetch_state::{
     BlockRegistration, EventRegistration, FetchState, MakeParams, Notice, SeedRows,
     TransactionRegistration,
 };
 use crate::address_store::AddressStore;
-use crate::chain_buffer::schedule::block_handler_start;
 use crate::chain_buffer::Ecosystem;
+use crate::chain_buffer::schedule::block_handler_start;
 use crate::js_number::chain_id_from_js;
 
 pub(crate) struct ChainFetchParams {

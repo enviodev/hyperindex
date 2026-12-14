@@ -1,10 +1,10 @@
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use bytes::Bytes;
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
-use futures_util::{pin_mut, SinkExt, StreamExt};
+use futures_util::{SinkExt, StreamExt, pin_mut};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_postgres::config::SslMode;
 use tokio_postgres::types::{ToSql, Type};
@@ -180,10 +180,10 @@ impl Pinned {
 
 impl Drop for Pinned {
     fn drop(&mut self) {
-        if *self.stage.get_mut() != Stage::Ended {
-            if let Some(object) = self.object.take() {
-                let _ = deadpool_postgres::Object::take(object);
-            }
+        if *self.stage.get_mut() != Stage::Ended
+            && let Some(object) = self.object.take()
+        {
+            let _ = deadpool_postgres::Object::take(object);
         }
     }
 }

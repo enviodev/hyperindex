@@ -3,7 +3,7 @@
 //! its own protocol, and every copy of a row matches the same registrations
 //! whichever source fetched it.
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 
 use hypersync_client::simple_types::Transaction;
 

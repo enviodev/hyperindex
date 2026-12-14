@@ -9,13 +9,13 @@ use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use futures_util::future::try_join_all;
 
 use super::ch_type::{self, ChType};
-use super::client::{error_code, Client, Connection, Tuning, Warn};
-use super::ddl::{self, Topology, CHAIN_ID_COLUMN, ID_COLUMN};
-use super::row_binary::{self, encode_values, EncodedRows, Value};
+use super::client::{Client, Connection, Tuning, Warn, error_code};
+use super::ddl::{self, CHAIN_ID_COLUMN, ID_COLUMN, Topology};
+use super::row_binary::{self, EncodedRows, Value, encode_values};
 use super::select;
 use super::table::Table;
 use super::{literal, quoted, table_ref};
@@ -25,8 +25,8 @@ use crate::storage::changes::ChangeSet;
 use crate::storage::rows::{self, Cell, ColumnRead, Decoded, ReadKind, ResultSet};
 use crate::storage::schema::{Entity, Schema};
 use crate::storage::types::{
-    Bounds, Checkpoints, Frontier, Sequence, CHAINS_TABLE, CHECKPOINTS_TABLE, CHECKPOINT_ID_COLUMN,
-    INFO_TABLE,
+    Bounds, CHAINS_TABLE, CHECKPOINT_ID_COLUMN, CHECKPOINTS_TABLE, Checkpoints, Frontier,
+    INFO_TABLE, Sequence,
 };
 use crate::storage::{Batch, Failure, Handoff, Initialize, Resume, WriteError};
 
@@ -894,7 +894,7 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::changes::test_support::{change_set, Change};
+    use crate::storage::changes::test_support::{Change, change_set};
     use crate::storage::clickhouse::mock_server::MockClickHouse;
     use crate::storage::clickhouse::table::test_support::{column, entity_input};
     use crate::storage::types::{Addresses, ChainConfig, Frontier};

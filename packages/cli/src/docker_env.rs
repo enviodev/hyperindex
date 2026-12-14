@@ -9,7 +9,7 @@ use bollard::query_parameters::{
     CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
     RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
 };
-use bollard::{Docker, API_DEFAULT_VERSION};
+use bollard::{API_DEFAULT_VERSION, Docker};
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -153,26 +153,25 @@ async fn try_socket(path: &str) -> Option<Docker> {
 /// 4. Common Podman socket paths
 async fn connect_docker() -> anyhow::Result<Docker> {
     // Try Docker defaults (respects DOCKER_HOST env var)
-    if let Ok(docker) = Docker::connect_with_local_defaults() {
-        if docker.ping().await.is_ok() {
-            if let Some(host) = crate::env::var("DOCKER_HOST") {
-                println!("Connected to Docker via DOCKER_HOST ({host})");
-            } else {
-                println!("Connected to Docker via default socket");
-            }
-            return Ok(docker);
+    if let Ok(docker) = Docker::connect_with_local_defaults()
+        && docker.ping().await.is_ok()
+    {
+        if let Some(host) = crate::env::var("DOCKER_HOST") {
+            println!("Connected to Docker via DOCKER_HOST ({host})");
+        } else {
+            println!("Connected to Docker via default socket");
         }
+        return Ok(docker);
     }
 
     // Try well-known Docker Desktop socket paths (macOS, Linux Desktop)
     for path in docker_socket_candidates() {
-        if path.exists() {
-            if let Some(path_str) = path.to_str() {
-                if let Some(docker) = try_socket(path_str).await {
-                    println!("Connected to Docker via {path_str}");
-                    return Ok(docker);
-                }
-            }
+        if path.exists()
+            && let Some(path_str) = path.to_str()
+            && let Some(docker) = try_socket(path_str).await
+        {
+            println!("Connected to Docker via {path_str}");
+            return Ok(docker);
         }
     }
 
@@ -187,13 +186,12 @@ async fn connect_docker() -> anyhow::Result<Docker> {
 
     // Try common Podman socket paths
     for path in podman_socket_candidates() {
-        if path.exists() {
-            if let Some(path_str) = path.to_str() {
-                if let Some(docker) = try_socket(path_str).await {
-                    println!("Connected to Podman via {path_str}");
-                    return Ok(docker);
-                }
-            }
+        if path.exists()
+            && let Some(path_str) = path.to_str()
+            && let Some(docker) = try_socket(path_str).await
+        {
+            println!("Connected to Podman via {path_str}");
+            return Ok(docker);
         }
     }
 
@@ -786,11 +784,11 @@ async fn ensure_container_with_post_create(
         .await
         .with_context(|| format!("Failed creating container {name}"))?;
 
-    if inject_default_user_override {
-        if let Err(e) = inject_clickhouse_users_override(docker, name).await {
-            stop_and_remove(docker, name).await;
-            return Err(e);
-        }
+    if inject_default_user_override
+        && let Err(e) = inject_clickhouse_users_override(docker, name).await
+    {
+        stop_and_remove(docker, name).await;
+        return Err(e);
     }
 
     if let Err(e) = start_container(docker, name, host_port).await {
@@ -886,20 +884,21 @@ pub(crate) async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
             port = pg_host_port
         );
     }
-    if let Some(url) = ch_url_ref {
-        if ch_external && !ch_alive {
-            anyhow::bail!(
-                "ClickHouse is not reachable at {scheme}://{host}:{port}/ping (from \
+    if let Some(url) = ch_url_ref
+        && ch_external
+        && !ch_alive
+    {
+        anyhow::bail!(
+            "ClickHouse is not reachable at {scheme}://{host}:{port}/ping (from \
                  ENVIO_CLICKHOUSE_HOST={raw:?}).\n\nPossible fixes:\n- Verify ClickHouse is \
                  running and the /ping endpoint responds.\n- Check that the URL scheme, host, and \
                  port are correct.\n- Unset ENVIO_CLICKHOUSE_HOST to let the CLI start a local \
                  Docker container instead.",
-                raw = env.ch_host_str(),
-                scheme = url.scheme,
-                host = url.host,
-                port = url.port
-            );
-        }
+            raw = env.ch_host_str(),
+            scheme = url.scheme,
+            host = url.host,
+            port = url.port
+        );
     }
 
     let need_pg = !pg_external && !pg_alive;

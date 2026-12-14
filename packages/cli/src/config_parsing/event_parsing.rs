@@ -72,7 +72,7 @@ pub(crate) fn abi_to_type_ident(ty: &AbiType) -> TypeIdent {
 }
 #[cfg(test)]
 mod tests {
-    use super::{abi_to_type_ident, AbiType};
+    use super::{AbiType, abi_to_type_ident};
     use crate::config_parsing::abi_compat::{self, AbiTupleField};
     use crate::type_schema::{RecordField, TypeIdent};
 

@@ -10,7 +10,7 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use hypersync_client_solana::decode::{FieldType, NamedField};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
@@ -238,11 +238,11 @@ fn validate(idl: &mut ProgramIdl) {
 
 fn demote(idl: &mut ProgramIdl, demoted: Unusable) {
     for (name, reason) in demoted {
-        if let Some(ix) = idl.instructions.remove(&name) {
-            if !ix.discriminator.is_empty() {
-                idl.declared_discriminators
-                    .insert(name.clone(), ix.discriminator);
-            }
+        if let Some(ix) = idl.instructions.remove(&name)
+            && !ix.discriminator.is_empty()
+        {
+            idl.declared_discriminators
+                .insert(name.clone(), ix.discriminator);
         }
         idl.unusable.insert(name, reason);
     }

@@ -20,8 +20,8 @@ use parking_lot::{Mutex, MutexGuard};
 use std::sync::Arc;
 
 use anyhow::Result;
-use napi::bindgen_prelude::ArrayBuffer;
 use napi::Env;
+use napi::bindgen_prelude::ArrayBuffer;
 use napi_derive::napi;
 use strum::VariantArray;
 
@@ -40,7 +40,7 @@ use selection::fuel as fuel_selection;
 use selection::fuel::FuelOnEventRegistrationInput;
 use selection::svm as svm_selection;
 use selection::svm::SvmProgramInput;
-use table::{make_key, ChunkBuilder, RowRef, Schema, Table, LAST_BLOCK};
+use table::{ChunkBuilder, LAST_BLOCK, RowRef, Schema, Table, make_key};
 use tables::{evm, fuel, svm, table};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -882,11 +882,11 @@ impl ChainBuffer {
         if ecosystem != Ecosystem::Svm || !allow_skipped_slot {
             return None;
         }
-        let timestamp = tables
+
+        tables
             .blocks
             .rows_down_from_block(number)
-            .find_map(|row| ecosystem.block_timestamp(&row));
-        timestamp
+            .find_map(|row| ecosystem.block_timestamp(&row))
     }
 
     #[napi]

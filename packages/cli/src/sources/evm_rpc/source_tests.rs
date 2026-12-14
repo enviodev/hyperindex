@@ -2,7 +2,7 @@
 //! JSON-RPC server: the requests it makes, and what each answer means for the
 //! caller.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::address_store::test_support::{evm_store, set_of};
 use crate::address_store::{AddressSet, AddressStore};
@@ -14,10 +14,10 @@ use crate::ecosystems::evm::topic_filter::TopicFilterInput;
 use crate::sources::failure::SourceFailure;
 use crate::sources::source::{ItemsQuery, RpcSyncOptions, Source};
 use crate::sources::testing::chain_sources::{
-    block_handlers, blocks_query, default_sync_options, events_query, evm_block_handler_buffer,
-    evm_buffer, fetch, row_count, rpc_source, Fetched, HEADERS, SPARSE,
+    Fetched, HEADERS, SPARSE, block_handlers, blocks_query, default_sync_options, events_query,
+    evm_block_handler_buffer, evm_buffer, fetch, row_count, rpc_source,
 };
-use crate::sources::testing::mock_rpc_server::{expect, Expectation, MockRpcServer, Reply};
+use crate::sources::testing::mock_rpc_server::{Expectation, MockRpcServer, Reply, expect};
 
 fn hex(number: u64) -> String {
     format!("0x{number:x}")
@@ -309,16 +309,18 @@ mod event_pages {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn decodes_event_params_and_parses_hex_log_fields() {
-        let server = MockRpcServer::new(vec![expect(
-            "eth_getLogs",
-            Reply::Result(json!([rpc_log(100, format!("0x{}", "ab".repeat(32)), 1)])),
-        )
-        .params(json!([{
-            "fromBlock": "0x64",
-            "toBlock": "0x64",
-            "topics": [[TRANSFER]],
-            "address": [CONTRACT],
-        }]))]);
+        let server = MockRpcServer::new(vec![
+            expect(
+                "eth_getLogs",
+                Reply::Result(json!([rpc_log(100, format!("0x{}", "ab".repeat(32)), 1)])),
+            )
+            .params(json!([{
+                "fromBlock": "0x64",
+                "toBlock": "0x64",
+                "topics": [[TRANSFER]],
+                "address": [CONTRACT],
+            }])),
+        ]);
         let store = store();
         let source = source_at(&server, transfer(), &store, default_sync_options());
         let fetched = fetch_events(&source, 3, 100, 100, &set_of(&store, &["ERC20"]))
@@ -383,11 +385,13 @@ mod event_pages {
     // narrower range to retry is the point of the call, not a failure of it.
     #[tokio::test(flavor = "multi_thread")]
     async fn reports_a_classified_provider_error_as_a_retry_decision() {
-        let server = MockRpcServer::new(vec![expect(
-            "eth_getLogs",
-            Reply::error(-32005, "eth_getLogs is limited to a 1000 blocks range"),
-        )
-        .params(json!([{"fromBlock": "0x0", "toBlock": "0x1388", "topics": [[TRANSFER]]}]))]);
+        let server = MockRpcServer::new(vec![
+            expect(
+                "eth_getLogs",
+                Reply::error(-32005, "eth_getLogs is limited to a 1000 blocks range"),
+            )
+            .params(json!([{"fromBlock": "0x0", "toBlock": "0x1388", "topics": [[TRANSFER]]}])),
+        ]);
         let wildcard = OnEventRegistrationInput {
             index: 0,
             topic_count: 1,
@@ -556,8 +560,8 @@ mod event_pages {
     // own count of what it holds open.
     #[tokio::test(flavor = "multi_thread")]
     async fn holds_the_block_reads_a_page_fans_out_to_at_the_request_limit() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
 
         const LIMIT: usize =
             crate::sources::evm_rpc::client::JsonRpcClient::default_max_concurrent_requests();
@@ -702,7 +706,7 @@ mod event_pages {
             registration(4, "Excluded", true, Some(vec![])),
         ];
         let server = MockRpcServer::new(vec![
-            expect("eth_getLogs", Reply::Result(json!([]))).times(3)
+            expect("eth_getLogs", Reply::Result(json!([]))).times(3),
         ]);
         let store = evm_store(&[
             ("ERC20", &[CONTRACT]),
@@ -1697,8 +1701,8 @@ mod contract {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn spends_no_address_request_when_the_wildcard_part_of_an_over_cap_block_is_over_the_cap_too(
-    ) {
+    async fn spends_no_address_request_when_the_wildcard_part_of_an_over_cap_block_is_over_the_cap_too()
+     {
         let wildcard_sighash = format!("0x{}", "11".repeat(32));
         let over_cap = || Reply::error(-32005, "query returned more than 10000 results");
         let server = MockRpcServer::new(vec![
