@@ -253,6 +253,41 @@ describe("A reorg", () => {
   )
 
   singleChainScenario->Scenario.it(
+    "whose onRollback delivery is still unsent at a restart holds the replayed blocks' deliveries in the next run",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      start(~hang=["rollback:101"])
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      await indexer.advanceTime(0)
+      await Scenario.reorgAbove(
+        ~indexer,
+        ~source,
+        ~head=300,
+        ~validUpTo=101,
+        ~refetched=[set(~block=150, ~id="c", ~value=1n)],
+      )
+      await indexer.advanceTime(0)
+      await indexer.stop()
+      // Fails once more, so a replayed delivery not held back would go first.
+      start(~failures=[("rollback:101", 1)])
+      let resumed = await indexer.restart()
+      await resumed.advanceTime(0)
+      await resumed.advanceTime(5000)
+      t.expect((readState().attempts, await resumed->statuses)).toEqual((
+        ["rollback:101", "rollback:101", "notify:c@150"],
+        [
+          notifyRow(~id="a", ~block=50, "succeeded"),
+          notifyRow(~id="a", ~block=200, "succeeded"),
+          notifyRow(~id="b", ~block=210, "succeeded"),
+          rollbackRow(~toBlock=101, "succeeded"),
+          notifyRow(~id="c", ~block=150, "succeeded"),
+        ],
+      ))
+    },
+  )
+
+  singleChainScenario->Scenario.it(
     "records a removed block's delivery as sent when its running attempt succeeds",
     ~sources=[{chain: 1, methods}],
     async (~t, ~indexer, ~source) => {
