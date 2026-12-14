@@ -685,9 +685,7 @@ fn decode_value<'a>(reader: &mut Reader<'a>, ch_type: &ChType, kind: ReadKind) -
         ChType::Int64 => integer_cell(reader.signed(8)?, kind),
         ChType::UInt32 => integer_cell(i128::try_from(reader.unsigned(4)?)?, kind),
         ChType::UInt64 => integer_cell(i128::try_from(reader.unsigned(8)?)?, kind),
-        ChType::Float64 => Cell::Num(f64::from_le_bytes(
-            reader.take(8)?.try_into().expect("took eight bytes"),
-        )),
+        ChType::Float64 => Cell::Num(f64::from_le_bytes(reader.take(8)?.try_into()?)),
         ChType::DateTime64 => Cell::Timestamp(reader.signed(8)? as f64),
         ChType::Decimal { precision, scale } => Cell::Str(Cow::Owned(decimal_text(
             reader.decimal(decimal_bytes(*precision)?)?,

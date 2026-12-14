@@ -606,7 +606,7 @@ pub(crate) mod evm {
             write!(
                 f,
                 "# yaml-language-server: $schema=./node_modules/envio/evm.schema.json\n{}",
-                serde_yaml::to_string(self).expect("Failed to serialize config")
+                serde_yaml::to_string(self).map_err(|_| std::fmt::Error)?
             )
         }
     }
@@ -1011,7 +1011,7 @@ pub(crate) mod fuel {
             write!(
                 f,
                 "# yaml-language-server: $schema=./node_modules/envio/fuel.schema.json\n{}",
-                serde_yaml::to_string(self).expect("Failed to serialize config")
+                serde_yaml::to_string(self).map_err(|_| std::fmt::Error)?
             )
         }
     }
@@ -1832,7 +1832,7 @@ pub(crate) mod svm {
             write!(
                 f,
                 "# yaml-language-server: $schema=./node_modules/envio/svm.schema.json\n{}",
-                serde_yaml::to_string(self).expect("Failed to serialize config")
+                serde_yaml::to_string(self).map_err(|_| std::fmt::Error)?
             )
         }
     }
