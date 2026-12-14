@@ -1,12 +1,16 @@
 //! The indexer, JavaScript's one handle on Rust: `Indexer.make` connects the
 //! storage, makes it fit the config and resumes where each chain starts, and
 //! `start` runs the fetch and processing loops from there. Every storage call
-//! goes through it too (`storage`). JavaScript hosts the rest: handlers, the
-//! in-memory entity store, the server and the display.
+//! goes through it too (`storage`), and it serves the run's metrics, health and
+//! dev console over HTTP (`http`). JavaScript hosts the rest: handlers and the
+//! in-memory entity store.
 
 pub(crate) mod config;
 mod config_diff;
+mod http;
 mod latest_start_block;
+pub(crate) mod metrics;
+pub(crate) mod readings;
 mod resume_plan;
 pub(crate) mod runtime;
 mod startup;
@@ -19,7 +23,8 @@ use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use napi::bindgen_prelude::PromiseRaw;
-use napi::Env;
+use napi::threadsafe_function::ThreadsafeFunction;
+use napi::{Env, Status};
 use napi_derive::napi;
 use serde_json::json;
 
@@ -27,12 +32,15 @@ use crate::address_store::shown_address_string;
 use crate::clock::ClockHandle;
 use crate::fetching::fetch_state::SeedRows;
 use crate::fetching::source_manager_js::{sources_by_chain, timing, ChainSource, SourceTiming};
+use crate::indexer_env::{IndexerEnv, Terminal};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::processing::indexer::Indexer as Running;
 use crate::storage::effect_cache::CacheEvent;
 use crate::storage::types::{Addresses, Frontier, ReorgCheckpoint, ResumedChain, Sequence};
 use crate::storage::{AddChain, Holding, Initialize, Resumed};
 use latest_start_block::HeadRetry;
+use metrics::WorkerReport;
+use readings::Readings;
 use resume_plan::{Stored, StoredChain};
 use runtime::ChainProgress;
 use startup::{Options, Purpose, Started, StartupError, StartupStorage};
@@ -53,6 +61,19 @@ pub struct MakeOptions {
     /// Where the effect cache is uploaded from when storage is built.
     pub cache_dir: String,
     pub source_timing: Option<SourceTiming>,
+    /// Serves metrics, health and the dev console over HTTP once the indexer
+    /// is set up.
+    pub serve: Option<ServeOptions>,
+}
+
+#[napi(object)]
+pub struct ServeOptions {
+    /// Overrides the port the environment names. 0 binds any free port, which
+    /// `httpPort` then reads.
+    pub port: Option<u32>,
+    /// Holds the process open while it serves, as a listening Node server
+    /// does: off for a test's indexer.
+    pub keep_process_alive: bool,
 }
 
 #[napi]
@@ -60,6 +81,159 @@ pub struct Indexer {
     /// None when JavaScript keeps the entities in memory: the test indexer.
     storage: Option<StorageHandle>,
     chains: IndexerChains,
+    /// What the server and the display read the run from.
+    readings: Arc<Readings>,
+    /// None for an indexer that doesn't serve. Stops serving when dropped.
+    server: Option<Server>,
+}
+
+/// The HTTP server of a serving indexer.
+struct Server {
+    port: u16,
+    /// Dropped to stop serving.
+    _stop: tokio::sync::oneshot::Sender<()>,
+    /// Holds the Node process open while set.
+    _keep_process_alive: Option<ThreadsafeFunction<(), (), (), Status, false, false>>,
+}
+
+/// A server that has everything it serves but its port, which it binds once
+/// the indexer is set up: health answers for an indexer that is ready.
+struct UnboundServer {
+    port: u16,
+    routes: Arc<http::Routes>,
+    logger: BoundLogger,
+    keep_process_alive: Option<ThreadsafeFunction<(), (), (), Status, false, false>>,
+}
+
+impl UnboundServer {
+    /// Serves on the port `indexer_env` names, or `serve.port`. Made on the
+    /// JavaScript thread, which holding the process open needs.
+    fn new(
+        env: Env,
+        serve: ServeOptions,
+        indexer_env: &IndexerEnv,
+        is_development_mode: bool,
+        readings: Arc<Readings>,
+        dump_effect_cache: http::DumpEffectCache,
+        logger: BoundLogger,
+    ) -> napi::Result<UnboundServer> {
+        let port = match serve.port {
+            Some(port) => u16::try_from(port).map_err(|_| {
+                napi::Error::from_reason(format!(
+                    "Expected a port between 0 and 65535, received {port}"
+                ))
+            })?,
+            None => indexer_env.server_port,
+        };
+        let keep_process_alive = if serve.keep_process_alive {
+            Some(
+                env.create_function_from_closure::<(), (), _>("indexerServer", |_| Ok(()))?
+                    .build_threadsafe_function::<()>()
+                    .callee_handled::<false>()
+                    .weak::<false>()
+                    .build()?,
+            )
+        } else {
+            None
+        };
+        Ok(UnboundServer {
+            port,
+            routes: Arc::new(http::Routes {
+                readings,
+                is_development_mode,
+                envio_app_url: indexer_env.envio_app_url.clone(),
+                dump_effect_cache,
+                dumping: Mutex::new(None),
+            }),
+            logger,
+            keep_process_alive,
+        })
+    }
+
+    /// Binds the port and serves from the napi runtime until dropped, or
+    /// until the run stops: a process that exits takes its server with it,
+    /// and `envio dev` keeps serving because its run doesn't stop.
+    fn bind(self) -> napi::Result<Server> {
+        let listener = http::bind(self.port).map_err(napi::Error::from_reason)?;
+        let port = listener
+            .local_addr()
+            .map_err(|error| napi::Error::from_reason(error.to_string()))?
+            .port();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let run_stopped = self.routes.readings.run_stopped();
+        let (routes, logger) = (self.routes, self.logger);
+        napi::bindgen_prelude::within_runtime_if_available(|| {
+            tokio::spawn(async move {
+                let stopped = async {
+                    tokio::select! {
+                        _ = stopped => {}
+                        () = run_stopped => {}
+                    }
+                };
+                if let Err(error) = http::serve(listener, routes, stopped).await {
+                    logger.log(
+                        Level::ERROR,
+                        "The indexer server stopped serving.",
+                        &json!({ "err": error.to_string() }),
+                    );
+                }
+            })
+        });
+        Ok(Server {
+            port,
+            _stop: stop,
+            _keep_process_alive: self.keep_process_alive,
+        })
+    }
+}
+
+/// Dumps the effect cache through the indexer's own storage.
+fn dump_on(
+    storage: Arc<crate::storage::Storage>,
+    logger: BoundLogger,
+    cache_dir: PathBuf,
+) -> http::DumpEffectCache {
+    Arc::new(move || {
+        let storage = storage.clone();
+        let logger = logger.clone();
+        let cache_dir = cache_dir.clone();
+        Box::pin(async move {
+            let report = |event: CacheEvent| event.log(&logger, &cache_dir);
+            storage.dump_effect_cache(&cache_dir, &report).await;
+            Ok(())
+        })
+    })
+}
+
+/// Dumps the effect cache through a storage of its own, closed once done.
+fn dump_on_own_connection(
+    options: StorageOptions,
+    schema: Arc<crate::storage::schema::Schema>,
+    logger: BoundLogger,
+    cache_dir: PathBuf,
+) -> http::DumpEffectCache {
+    Arc::new(move || {
+        let connected = StorageHandle::connect(options.clone(), schema.clone(), logger.clone());
+        let logger = logger.clone();
+        let cache_dir = cache_dir.clone();
+        Box::pin(async move {
+            let storage = match connected {
+                Ok(storage) => storage,
+                Err(error) => {
+                    logger.log(
+                        Level::ERROR,
+                        "Failed to sync the effect cache",
+                        &json!({ "err": error.reason }),
+                    );
+                    return Err(error.reason.clone());
+                }
+            };
+            let report = |event: CacheEvent| event.log(&storage.logger, &cache_dir);
+            storage.inner.dump_effect_cache(&cache_dir, &report).await;
+            storage.inner.close();
+            Ok(())
+        })
+    })
 }
 
 /// What the indexer does with the config's chains.
@@ -189,8 +363,62 @@ impl Indexer {
     ) -> napi::Result<PromiseRaw<'env, Indexer>> {
         let logger = logger.bind(bound_fields_json);
         let config = config.inner.clone();
-        let storage = StorageHandle::connect(storage, config.schema.clone(), logger.clone())?;
         let purpose = options.purpose;
+        let readings = Readings::new();
+        // The supervisor hands its connections to the workers, so a dump
+        // opens one of its own: only `envio dev` asks for one, and the
+        // alternative is pausing the indexing to free one.
+        let dump_storage = options
+            .serve
+            .as_ref()
+            .filter(|_| purpose == Purpose::Supervise)
+            .map(|_| StorageOptions {
+                postgres: storage::PostgresOptions {
+                    max_connections: 1,
+                    ..storage.postgres.clone()
+                },
+                clickhouse: storage.clickhouse.clone(),
+            });
+        let storage = StorageHandle::connect(storage, config.schema.clone(), logger.clone())?;
+        let (server, target_buffer_size) = match options.serve {
+            Some(serve) => {
+                use std::io::IsTerminal;
+                let indexer_env = IndexerEnv::read(
+                    &crate::env::var,
+                    Terminal {
+                        stdout_is_tty: std::io::stdout().is_terminal(),
+                    },
+                )
+                .map_err(napi::Error::from_reason)?;
+                let dump_effect_cache = match dump_storage {
+                    Some(dump_storage) => dump_on_own_connection(
+                        dump_storage,
+                        config.schema.clone(),
+                        logger.clone(),
+                        PathBuf::from(&options.cache_dir),
+                    ),
+                    None => dump_on(
+                        storage.inner.clone(),
+                        storage.logger.clone(),
+                        PathBuf::from(&options.cache_dir),
+                    ),
+                };
+                let server = UnboundServer::new(
+                    *env,
+                    serve,
+                    &indexer_env,
+                    options.is_development_mode,
+                    readings.clone(),
+                    dump_effect_cache,
+                    logger.clone(),
+                )?;
+                (
+                    Some(server),
+                    f64::from(indexer_env.indexing_max_buffer_size),
+                )
+            }
+            None => (None, 0.),
+        };
         let host_sources_by_chain = sources_by_chain(
             &latest_start_block_sources,
             latest_start_block_source_chain_ids,
@@ -216,6 +444,7 @@ impl Indexer {
             timing: timing(options.source_timing),
             clock: clock.clock(),
         };
+        let run_clock = clock.clock();
         let service = storage.inner.clone();
         let startup_options = Options {
             purpose,
@@ -238,7 +467,19 @@ impl Indexer {
             )
             .await;
             match started {
-                Ok(started) => Indexer::started(config, storage, started),
+                Ok(started) => {
+                    let server = server.map(UnboundServer::bind).transpose()?;
+                    let indexer = Indexer::started(config, storage, started, readings, server)?;
+                    if let IndexerChains::Supervising(chains) = &indexer.chains {
+                        indexer.readings.start_supervising(
+                            &chains.config.startup,
+                            &chains.progress,
+                            run_clock,
+                            target_buffer_size,
+                        );
+                    }
+                    Ok(indexer)
+                }
                 Err(StartupError::Refused(message)) => Err(napi::Error::from_reason(message)),
                 Err(StartupError::Failed(error)) => {
                     let message = format!("{error:#}");
@@ -273,6 +514,8 @@ impl Indexer {
         Ok(Indexer {
             storage: Some(storage),
             chains: IndexerChains::None,
+            readings: Readings::new(),
+            server: None,
         })
     }
 
@@ -295,6 +538,8 @@ impl Indexer {
                 vec![],
                 StartingRows::new(storage::addresses(addresses)?, vec![])?,
             ),
+            readings: Readings::new(),
+            server: None,
         })
     }
 
@@ -304,6 +549,27 @@ impl Indexer {
         self.config_chains()
             .map(|chains| chains.progress.clone())
             .unwrap_or_default()
+    }
+
+    /// The port the indexer serves on: None for one that doesn't serve.
+    #[napi(getter)]
+    pub fn http_port(&self) -> Option<u32> {
+        self.server.as_ref().map(|server| u32::from(server.port))
+    }
+
+    /// Keeps a split run's worker's latest `metricsSnapshot`, which the
+    /// supervisor's server and display then read. `workerId` labels the
+    /// worker's runtime samples.
+    #[napi]
+    pub fn add_worker_snapshot(&self, worker_id: String, snapshot: String) -> napi::Result<()> {
+        let report: WorkerReport = serde_json::from_str(&snapshot).map_err(|error| {
+            napi::Error::from_reason(format!(
+                "A worker sent an unreadable metrics snapshot: {error}"
+            ))
+        })?;
+        self.readings
+            .add_worker_report(worker_id, report)
+            .map_err(napi::Error::from_reason)
     }
 
     /// The effect caches storage holds, as the indexer resumed them.
@@ -374,11 +640,18 @@ impl IndexingChains {
 }
 
 impl Indexer {
+    /// What the display reads the run from.
+    pub(crate) fn readings(&self) -> Arc<Readings> {
+        self.readings.clone()
+    }
+
     /// The indexer a start leaves: what it resumed stays here for `start`.
     fn started(
         config: Arc<config::IndexerConfig>,
         storage: StorageHandle,
         started: Started,
+        readings: Arc<Readings>,
+        server: Option<Server>,
     ) -> napi::Result<Indexer> {
         let config_chains = |chains: Vec<ResumedChain>| ConfigChains {
             config,
@@ -401,6 +674,8 @@ impl Indexer {
         Ok(Indexer {
             storage: Some(storage),
             chains,
+            readings,
+            server,
         })
     }
 
@@ -551,6 +826,8 @@ chains:
                 )
                 .unwrap(),
             ),
+            readings: Readings::new(),
+            server: None,
         };
         assert_eq!(
             indexer.contract_addresses(1, "Token".to_string()).unwrap(),

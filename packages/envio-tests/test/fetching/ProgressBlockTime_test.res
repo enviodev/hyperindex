@@ -107,13 +107,15 @@ let traceThroughRollback = async (
   }
   let trace = []
   for _ in 0 to 300 {
-    if answerRefetch && mock.pendingItemsQueries->Array.length > 0 {
+    // The refetch is answered only once the trace holds the rolled-back
+    // state, which would otherwise race the scrape that should see it.
+    if answerRefetch && trace->Array.length > 1 && mock.pendingItemsQueries->Array.length > 0 {
       mock.drainPendingItemsQueries(~latestFetchedBlockNumber=301)
     }
-    let sample = `${await metricValue(indexer, "envio_progress_block")}|${await metricValue(
-        indexer,
-        "envio_progress_block_time_seconds",
-      )}`
+    let sample =
+      (await indexer.metrics(["envio_progress_block", "envio_progress_block_time_seconds"]))
+      ->Array.map(samples => samples->Array.map(m => m.value)->Array.join(","))
+      ->Array.join("|")
     if trace->Array.last != Some(sample) {
       trace->Array.push(sample)->ignore
     }
