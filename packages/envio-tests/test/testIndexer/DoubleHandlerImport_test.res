@@ -30,22 +30,25 @@ describe("A handler file a test imports while config.yaml loads it", () => {
   it("fails, naming the file, instead of running its handlers twice", async (t) => {
     const indexer = createTestIndexer();
 
-    await t
-      .expect(
-        indexer.process({
-          chains: {
-            1: {
-              simulate: [
-                { contract: "Token", event: "Transfer", params: { value: 1n } },
-                { contract: "Token", event: "Transfer", params: { value: 2n } },
-              ],
-            },
+    const error = await indexer
+      .process({
+        chains: {
+          1: {
+            simulate: [
+              { contract: "Token", event: "Transfer", params: { value: 1n } },
+              { contract: "Token", event: "Transfer", params: { value: 2n } },
+            ],
           },
-        }),
-      )
-      .rejects.toThrowError(
-        "The handler file test/fixtures/double_import/Totals.ts registered handlers before envio loaded it, so loading it would register every handler in it twice. A test most likely imports it while config.yaml already loads it. Remove that import: createTestIndexer loads the handler files itself.",
+        },
+      })
+      .then(
+        () => undefined,
+        (error: Error) => error,
       );
+
+    t.expect(error?.message).toBe(
+      "\`indexer.onEvent\` for Token.Transfer at test/fixtures/double_import/Totals.ts:3 was called a second time with the same options, so its handler would run twice for each event. The file was evaluated twice: a test most likely imports it, or a module that imports it, while config.yaml already loads it. Remove that import: createTestIndexer loads the handler files itself.",
+    );
   });
 });
 `,

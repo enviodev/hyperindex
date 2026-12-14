@@ -16,25 +16,18 @@ chains:
   ~test=`
 import { describe, it } from "vitest";
 import { createTestIndexer } from "envio";
-import { relative } from "node:path";
-
-// The first stack frame in a fixture, relative to the working directory.
-const fixtureFrame = (error: unknown) => {
-  const cause = (error as { cause?: { stack?: string } }).cause;
-  const frame = cause?.stack?.split("\\n").find((line) => line.includes("/test/fixtures/"));
-  const location = frame?.match(/(\\/[^\\s()]+:\\d+):\\d+/)?.[1];
-  return location === undefined ? undefined : relative(process.cwd(), location);
-};
 
 describe("An invalid registration", () => {
-  it("keeps the stack of the call that made it", async (t) => {
+  it("fails with the message and the line of the call, and nothing else", async (t) => {
     const indexer = createTestIndexer();
     const error = await indexer.process({ chains: { 1: { simulate: [] } } }).then(
       () => undefined,
-      (error: unknown) => error,
+      (error: Error) => error,
     );
 
-    t.expect(fixtureFrame(error)).toBe("test/fixtures/invalid_where/Transfers.ts:5");
+    t.expect(error?.stack?.replaceAll(process.cwd(), ".")).toBe(
+      "Error: Invalid where configuration. Unknown field \\"parmas\\". Indexed parameter filters must be nested under \\\`params\\\` and block-range filters under \\\`block\\\`\\n    at file://./test/fixtures/invalid_where/Transfers.ts:5:9",
+    );
   });
 });
 `,

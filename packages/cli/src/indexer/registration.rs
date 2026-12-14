@@ -40,6 +40,7 @@ const ADDRESSES_OF: &str = "$addressesOf";
 
 /// One chain's `where` of an `onEvent`, `onInstruction` or `contractRegister`
 /// call, as JavaScript ran it.
+#[derive(Clone, PartialEq)]
 #[napi(object, object_to_js = false)]
 pub struct ChainWhere {
     pub chain_id: i64,
@@ -52,6 +53,7 @@ pub struct ChainWhere {
     pub reads_addresses: bool,
 }
 
+#[derive(Clone, PartialEq)]
 #[napi(object, object_to_js = false)]
 pub struct OnEventCall {
     pub contract_name: String,
@@ -63,9 +65,12 @@ pub struct OnEventCall {
     pub fields: Option<Value>,
     /// Absent without a `where`.
     pub where_by_chain: Option<Vec<ChainWhere>>,
+    /// The user frames of the call, innermost first, each `path:line`.
+    pub call_site: Vec<String>,
 }
 
 /// One chain an `onBlock` or `onSlot` `where` keeps.
+#[derive(Clone, PartialEq)]
 #[napi(object, object_to_js = false)]
 pub struct ChainBlockRange {
     pub chain_id: i64,
@@ -76,25 +81,32 @@ pub struct ChainBlockRange {
     pub interval: i64,
 }
 
+#[derive(Clone, PartialEq)]
 #[napi(object, object_to_js = false)]
 pub struct OnBlockCall {
     pub name: String,
     pub fields: Option<Value>,
     pub ranges: Vec<ChainBlockRange>,
+    /// The user frames of the call, innermost first, each `path:line`.
+    pub call_site: Vec<String>,
 }
 
 /// One chain an `onTransaction` `where` keeps: `true` or its filter object.
+#[derive(Clone, PartialEq)]
 #[napi(object, object_to_js = false)]
 pub struct ChainTransactionWhere {
     pub chain_id: i64,
     pub value: Value,
 }
 
+#[derive(Clone, PartialEq)]
 #[napi(object, object_to_js = false)]
 pub struct OnTransactionCall {
     pub name: String,
     pub fields: Option<Value>,
     pub where_by_chain: Vec<ChainTransactionWhere>,
+    /// The user frames of the call, innermost first, each `path:line`.
+    pub call_site: Vec<String>,
 }
 
 /// The fields one registration reads, by table, in selection order.
@@ -272,12 +284,33 @@ struct ChainCalls {
     transactions: Vec<TransactionRegistrationEntry>,
 }
 
+/// A call's options: everything but its call site.
+#[derive(Clone, PartialEq)]
+enum CallOptions {
+    Event(OnEventCall),
+    Block(OnBlockCall),
+    Transaction(OnTransactionCall),
+}
+
+struct RecordedCall {
+    options: CallOptions,
+    call_site: Vec<String>,
+}
+
+/// One call site, as two module instances of a file report it: a runner that
+/// evaluates the file itself can add its importer's frames below the file's.
+fn same_call_site(a: &[String], b: &[String]) -> bool {
+    let shared = a.len().min(b.len());
+    shared > 0 && a[..shared] == b[..shared]
+}
+
 /// The calls the handler files made, against the config they were made for.
 #[napi]
 pub struct Registry {
     config: Arc<IndexerConfig>,
     next_slot: u32,
     by_chain: BTreeMap<i64, ChainCalls>,
+    calls: Vec<RecordedCall>,
 }
 
 fn reason(message: String) -> napi::Error {
@@ -303,6 +336,8 @@ fn capitalize(text: &str) -> String {
 struct Nouns {
     contract: &'static str,
     event: &'static str,
+    block: &'static str,
+    on_event_method: &'static str,
     on_block_method: &'static str,
 }
 
@@ -311,11 +346,15 @@ fn nouns(ecosystem: Ecosystem) -> Nouns {
         Ecosystem::Svm => Nouns {
             contract: "program",
             event: "instruction",
+            block: "slot",
+            on_event_method: "onInstruction",
             on_block_method: "onSlot",
         },
         Ecosystem::Evm | Ecosystem::Fuel => Nouns {
             contract: "contract",
             event: "event",
+            block: "block",
+            on_event_method: "onEvent",
             on_block_method: "onBlock",
         },
     }
@@ -786,6 +825,50 @@ impl Registry {
             .find(|contract| contract.name == name)
     }
 
+    /// Keeps a valid call, unless its file already made it: a file evaluated
+    /// twice registers everything in it twice.
+    fn record(&mut self, options: CallOptions, call_site: Vec<String>) -> napi::Result<()> {
+        if let Some(location) = call_site.first() {
+            if self.calls.iter().any(|recorded| {
+                recorded.options == options && same_call_site(&recorded.call_site, &call_site)
+            }) {
+                return Err(reason(self.repeated_call_message(&options, location)));
+            }
+        }
+        self.calls.push(RecordedCall { options, call_site });
+        Ok(())
+    }
+
+    fn repeated_call_message(&self, options: &CallOptions, location: &str) -> String {
+        let nouns = nouns(self.ecosystem());
+        let (call, runs) = match options {
+            CallOptions::Event(call) => (
+                format!(
+                    "`indexer.{}` for {}.{}",
+                    if call.is_contract_register {
+                        "contractRegister"
+                    } else {
+                        nouns.on_event_method
+                    },
+                    call.contract_name,
+                    call.event_name
+                ),
+                nouns.event,
+            ),
+            CallOptions::Block(call) => (
+                format!("`indexer.{}(\"{}\")`", nouns.on_block_method, call.name),
+                nouns.block,
+            ),
+            CallOptions::Transaction(call) => (
+                format!("`indexer.onTransaction(\"{}\")`", call.name),
+                "transaction",
+            ),
+        };
+        format!(
+            "{call} at {location} was called a second time with the same options, so its handler would run twice for each {runs}. The file was evaluated twice: a test most likely imports it, or a module that imports it, while config.yaml already loads it. Remove that import: createTestIndexer loads the handler files itself."
+        )
+    }
+
     fn take_slot(&mut self) -> u32 {
         let slot = self.next_slot;
         self.next_slot += 1;
@@ -1151,15 +1234,18 @@ impl Registry {
             config: config.inner.clone(),
             next_slot: 0,
             by_chain: BTreeMap::new(),
+            calls: Vec::new(),
         }
     }
 
     /// An `onEvent`, `onInstruction` or `contractRegister` call. Returns the
     /// slot its callback is found by.
     #[napi]
-    pub fn on_event(&mut self, call: OnEventCall) -> napi::Result<u32> {
+    pub fn on_event(&mut self, mut call: OnEventCall) -> napi::Result<u32> {
+        let call_site = std::mem::take(&mut call.call_site);
         let slot = self.next_slot;
         let resolved = self.resolve_on_event(&call, slot)?;
+        self.record(CallOptions::Event(call), call_site)?;
         self.take_slot();
         for (chain_id, registration) in resolved {
             self.chain_calls(chain_id).events.push(registration);
@@ -1169,7 +1255,8 @@ impl Registry {
 
     /// An `onBlock` or `onSlot` call.
     #[napi]
-    pub fn on_block(&mut self, call: OnBlockCall) -> napi::Result<u32> {
+    pub fn on_block(&mut self, mut call: OnBlockCall) -> napi::Result<u32> {
+        let call_site = std::mem::take(&mut call.call_site);
         let block_field_mask = self.on_block_mask(&call.name, call.fields.as_ref())?;
         let name = &call.name;
         for range in &call.ranges {
@@ -1192,6 +1279,7 @@ impl Registry {
                 }
             }
         }
+        self.record(CallOptions::Block(call.clone()), call_site)?;
         let slot = self.take_slot();
         for range in call.ranges {
             self.chain_calls(range.chain_id)
@@ -1210,7 +1298,8 @@ impl Registry {
 
     /// An `onTransaction` call.
     #[napi]
-    pub fn on_transaction(&mut self, call: OnTransactionCall) -> napi::Result<u32> {
+    pub fn on_transaction(&mut self, mut call: OnTransactionCall) -> napi::Result<u32> {
+        let call_site = std::mem::take(&mut call.call_site);
         let (block, transaction) = match &call.fields {
             None => (vec!["number".to_string()], vec![]),
             Some(fields) => parse_evm_fields(
@@ -1228,6 +1317,7 @@ impl Registry {
                     .map(|filter| (chain_where.chain_id, filter))
             })
             .collect::<napi::Result<Vec<_>>>()?;
+        self.record(CallOptions::Transaction(call.clone()), call_site)?;
         let slot = self.take_slot();
         for (chain_id, (from, to, status)) in filters {
             self.chain_calls(chain_id)
@@ -2003,6 +2093,7 @@ mod tests {
             config: Arc::new(config_of(yaml, "type A { id: ID! }", Default::default())),
             next_slot: 0,
             by_chain: BTreeMap::new(),
+            calls: Vec::new(),
         }
     }
 
@@ -2037,6 +2128,14 @@ chains:
             is_wildcard: false,
             fields: None,
             where_by_chain,
+            call_site: vec![],
+        }
+    }
+
+    fn called_at(call_site: &[&str], call: OnEventCall) -> OnEventCall {
+        OnEventCall {
+            call_site: call_site.iter().map(|frame| frame.to_string()).collect(),
+            ..call
         }
     }
 
@@ -2140,6 +2239,50 @@ chains:
     }
 
     #[test]
+    fn a_file_evaluated_twice_is_refused_at_its_second_call() {
+        let mut registry = registry(TWO_CHAINS);
+        // A test runner's copy of the file can report its importer below it.
+        registry
+            .on_event(called_at(
+                &["src/handlers/Totals.ts:3", "test/indexer.test.ts:1"],
+                on_event(false, None),
+            ))
+            .unwrap();
+        let message = registry
+            .on_event(called_at(
+                &["src/handlers/Totals.ts:3"],
+                on_event(false, None),
+            ))
+            .unwrap_err()
+            .reason
+            .clone();
+        assert_eq!(
+            message,
+            "`indexer.onEvent` for Token.Transfer at src/handlers/Totals.ts:3 was called a second time with the same options, so its handler would run twice for each event. The file was evaluated twice: a test most likely imports it, or a module that imports it, while config.yaml already loads it. Remove that import: createTestIndexer loads the handler files itself."
+        );
+    }
+
+    #[test]
+    fn a_line_registering_other_options_or_a_helper_called_from_two_lines_is_allowed() {
+        let mut registry = registry(TWO_CHAINS);
+        let keep_all = Some(vec![chain_where(1, json!(true))]);
+        let accepted = [
+            called_at(&["src/handlers/Totals.ts:3"], on_event(false, None)),
+            called_at(&["src/handlers/Totals.ts:3"], on_event(false, keep_all)),
+            called_at(
+                &["src/helpers.ts:2", "src/handlers/Totals.ts:8"],
+                on_event(true, None),
+            ),
+            called_at(
+                &["src/helpers.ts:2", "src/handlers/Totals.ts:9"],
+                on_event(true, None),
+            ),
+        ]
+        .map(|call| registry.on_event(call).is_ok());
+        assert_eq!(accepted, [true; 4]);
+    }
+
+    #[test]
     fn a_registration_no_chain_configures_is_refused_naming_what_is() {
         let mut registry = registry(TWO_CHAINS);
         let messages = [
@@ -2207,6 +2350,7 @@ programs:
                     is_wildcard: false,
                     fields: None,
                     where_by_chain: value.map(|value| vec![chain_where(SOLANA, value)]),
+                    call_site: vec![],
                 })
                 .unwrap();
         }
@@ -2261,6 +2405,7 @@ programs:
                     is_wildcard: false,
                     fields: None,
                     where_by_chain: None,
+                    call_site: vec![],
                 })
                 .unwrap();
         }

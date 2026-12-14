@@ -35,11 +35,6 @@ type activeRegistration = {
   onRollbackHandlers: array<Internal.onRollbackHandler>,
   // Effects the handler files defined without `mode`, named in one warning.
   deprecatedEffectNames: array<string>,
-  // The file of each call's innermost frame outside envio, absolute: the file
-  // that made it, whoever evaluated that file.
-  callerFiles: Utils.Set.t<string>,
-  // The handler files `HandlerLoader` imported, absolute.
-  loadedFiles: Utils.Set.t<string>,
   mutable finished: bool,
 }
 
@@ -61,86 +56,84 @@ let preRegistered =
     Utils.magic: array<unknown> => array<activeRegistration => unit>
   )
 
-// The frames of the stack a registration call was made with, and the file of
-// the innermost one outside envio, Node and dependencies, if any.
-type callStack = {frames: string, callerFile: option<string>}
-
 @module("node:url") external fileURLToPath: string => string = "fileURLToPath"
 
 let envioDirectory = fileURLToPath(%raw(`new URL("../..", import.meta.url).href`))
 
-let captureCallStack: (
-  ~envioDirectory: string,
-  ~fileURLToPath: string => string,
-) => callStack = %raw(`(envioDirectory, fileURLToPath) => {
-  const frames = (new Error().stack ?? "").split("\n").slice(1);
-  for (const frame of frames) {
-    const location = frame.match(/\(?((?:file:\/\/|\/|[A-Za-z]:\\)[^()]*?):\d+:\d+\)?$/)?.[1];
-    if (location === undefined) continue;
-    const file = location.startsWith("file://") ? fileURLToPath(location) : location;
-    if (/[\\/]node_modules[\\/]/.test(file) || file.startsWith(envioDirectory)) continue;
-    return { frames: frames.join("\n"), callerFile: file };
-  }
-  return { frames: frames.join("\n"), callerFile: undefined };
-}`)
+let currentStack: unit => string = %raw(`() => new Error().stack ?? ""`)
 
-// A call replayed from `preRegistered` fails under `startRegistration`'s stack:
-// give its error the stack of the call instead, which leads to the handler file.
-let withCallStack: (unknown, callStack) => unit = %raw(`(error, callStack) => {
-  if (error instanceof Error) {
-    error.stack = error.name + ": " + error.message + "\n" + callStack.frames;
-  }
-}`)
+let stackFrames = stack =>
+  stack->String.split("\n")->Array.filter(line => line->String.trimStart->String.startsWith("at "))
 
-let withRegistration = (fn: activeRegistration => unit) => {
-  let callStack = captureCallStack(~envioDirectory, ~fileURLToPath)
-  let run = (r: activeRegistration) => {
-    switch callStack.callerFile {
-    | Some(file) => r.callerFiles->Utils.Set.add(file)->ignore
-    | None => ()
-    }
-    fn(r)
-  }
-  switch getActiveRegistration() {
-  | None =>
-    preRegistered->Array.push(r =>
-      try run(r) catch {
-      | JsExn(error) =>
-        error->(Utils.magic: JsExn.t => unknown)->withCallStack(callStack)
-        throw(JsExn(error))
-      }
-    )
-  | Some(r) =>
-    if r.finished {
-      JsError.throwWithMessage(
-        "The indexer finished initializing, so no more handlers can be registered. Make sure the handlers are registered on the top level of the file.",
-      )
+// The file and line of a stack frame in user code: outside envio, Node and
+// dependencies.
+let userLocation: string => option<(string, string)> = frame =>
+  switch frame->String.match(/(?:\(|at )((?:file:\/\/|\/|[A-Za-z]:\\)[^()]*?):(\d+):\d+\)?$/) {
+  | Some([_, Some(location), Some(line)]) =>
+    let file = location->String.startsWith("file://") ? fileURLToPath(location) : location
+    if /[\\/]node_modules[\\/]/->RegExp.test(file) || file->String.startsWith(envioDirectory) {
+      None
     } else {
-      run(r)
+      Some((file, line))
     }
+  | _ => None
+  }
+
+// The user code that made a registration call, innermost first: its stack
+// frames, and their `path:line` relative to the working directory, which Rust
+// compares to tell one call site from another.
+type callSite = {frames: array<string>, locations: array<string>}
+
+let captureCallSite = (): callSite => {
+  let located =
+    currentStack()
+    ->stackFrames
+    ->Array.filterMap(frame => frame->userLocation->Option.map(location => (frame, location)))
+  {
+    frames: located->Array.map(((frame, _)) => frame),
+    locations: located->Array.map(((_, (file, line))) =>
+      `${NodeJs.Path.relative(NodeJs.Process.cwd(), file)}:${line}`
+    ),
   }
 }
 
-// A handler file that registered before `HandlerLoader` imported it was
-// evaluated by someone else, a test runner usually, and importing it again
-// would register every handler in it a second time.
-let throwIfEvaluatedBeforeLoad = (~files: array<string>) => {
-  switch getActiveRegistration() {
-  | None => ()
-  | Some(r) =>
-    let evaluatedElsewhere =
-      files->Array.filter(file =>
-        !(r.loadedFiles->Utils.Set.has(file)) && r.callerFiles->Utils.Set.has(file)
-      )
-    files->Array.forEach(file => r.loadedFiles->Utils.Set.add(file)->ignore)
-    switch evaluatedElsewhere->Array.get(0) {
-    | Some(file) =>
-      let relativeFile = NodeJs.Path.relative(NodeJs.Process.cwd(), file)
-      JsError.throwWithMessage(
-        `The handler file ${relativeFile} registered handlers before envio loaded it, so loading it would register every handler in it twice. A test most likely imports it while config.yaml already loads it. Remove that import: createTestIndexer loads the handler files itself.`,
-      )
-    | None => ()
+let setStack: (JsExn.t, string) => unit = %raw(`(error, stack) => { error.stack = stack }`)
+
+// An error the registration raised, in Rust or here, gets the user's frames as
+// its stack, which name the line of the call and nothing else. An error user
+// code threw from a `where` callback keeps its own.
+let pointAtCallSite = (error, callSite) => {
+  let raisedByEnvio =
+    error
+    ->JsExn.stack
+    ->Option.flatMap(stack => stack->stackFrames->Array.get(0))
+    ->Option.flatMap(userLocation)
+    ->Option.isNone
+  if raisedByEnvio && callSite.frames->Utils.Array.notEmpty {
+    let name = error->JsExn.name->Option.getOr("Error")
+    let message = error->JsExn.message->Option.getOr("")
+    error->setStack(`${name}: ${message}\n${callSite.frames->Array.join("\n")}`)
+  }
+}
+
+let withRegistration = (fn: (activeRegistration, ~callSite: array<string>) => unit) => {
+  let callSite = captureCallSite()
+  let run = (r: activeRegistration) =>
+    try {
+      if r.finished {
+        JsError.throwWithMessage(
+          "The indexer finished initializing, so no more handlers can be registered. Make sure the handlers are registered on the top level of the file.",
+        )
+      }
+      fn(r, ~callSite=callSite.locations)
+    } catch {
+    | JsExn(error) =>
+      error->pointAtCallSite(callSite)
+      JsExn.throw(error)
     }
+  switch getActiveRegistration() {
+  | None => preRegistered->Array.push(run)
+  | Some(r) => run(r)
   }
 }
 
@@ -157,8 +150,6 @@ let makeRegistration = (~config: Config.t, ~logger): registration => {
   callbacks: [],
   onRollbackHandlers: [],
   deprecatedEffectNames: [],
-  callerFiles: Utils.Set.make(),
-  loadedFiles: Utils.Set.make(),
   finished: false,
 }
 
@@ -377,6 +368,7 @@ let declaresEvent = (chainConfig: Config.chain, ~contractName, ~eventName) =>
 // filter throws at the call site.
 let addOnEventRegistration = (
   r: activeRegistration,
+  ~callSite,
   ~contractName,
   ~eventName,
   ~callback: unknown,
@@ -405,13 +397,15 @@ let addOnEventRegistration = (
     isWildcard: eventOptions->Option.flatMap(options => options.wildcard)->Option.getOr(false),
     fields: ?(eventOptions->Option.flatMap(options => options.fields)),
     ?whereByChain,
+    callSite,
   })
   r->keepCallback(~slot, callback)
 }
 
 let setHandler = (~contractName, ~eventName, handler, ~eventOptions) =>
-  withRegistration(r =>
+  withRegistration((r, ~callSite) =>
     r->addOnEventRegistration(
+      ~callSite,
       ~contractName,
       ~eventName,
       ~callback=handler->(Utils.magic: Internal.genericHandler<'args> => unknown),
@@ -423,8 +417,9 @@ let setHandler = (~contractName, ~eventName, handler, ~eventOptions) =>
   )
 
 let setContractRegister = (~contractName, ~eventName, contractRegister, ~eventOptions) =>
-  withRegistration(r =>
+  withRegistration((r, ~callSite) =>
     r->addOnEventRegistration(
+      ~callSite,
       ~contractName,
       ~eventName,
       ~callback=contractRegister->(
@@ -496,7 +491,7 @@ let registerOnBlock = (
   ~handler: Internal.onBlockArgs => promise<unit>,
   ~getChainsObject: Config.t => dict<unknown>,
 ) => {
-  withRegistration(r => {
+  withRegistration((r, ~callSite) => {
     let config = r.config
     let ecosystem = config.ecosystem
     let chainsDict = getChainsObject(config)
@@ -558,6 +553,7 @@ let registerOnBlock = (
       name,
       fields: ?(fields === %raw(`undefined`) ? None : Some(fields->plainData)),
       ranges,
+      callSite,
     })
     r->keepCallback(~slot, handler)
 
@@ -573,7 +569,7 @@ let registerOnBlock = (
 
 // Runs for every chain a rollback moves.
 let registerOnRollback = (handler: Internal.onRollbackHandler) =>
-  withRegistration(r => r.onRollbackHandlers->Array.push(handler)->ignore)
+  withRegistration((r, ~callSite as _) => r.onRollbackHandlers->Array.push(handler)->ignore)
 
 // --- onTransaction ---
 
@@ -629,7 +625,7 @@ let registerOnTransaction = (
         ) :> string)}.`,
     )
   }
-  withRegistration(r => {
+  withRegistration((r, ~callSite) => {
     let config = r.config
     if config.ecosystem.name !== Evm {
       JsError.throwWithMessage(
@@ -678,6 +674,7 @@ let registerOnTransaction = (
       name,
       fields: ?(fields === %raw(`undefined`) ? None : Some(fields->plainData)),
       whereByChain,
+      callSite,
     })
     r->keepCallback(~slot, handler)
 

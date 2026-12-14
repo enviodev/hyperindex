@@ -337,6 +337,8 @@ type onEventCall = {
   isWildcard: bool,
   fields?: unknown,
   whereByChain?: array<chainWhere>,
+  // The user frames of the call, innermost first, each `path:line`.
+  callSite: array<string>,
 }
 
 type chainBlockRange = {
@@ -347,7 +349,12 @@ type chainBlockRange = {
   interval: int,
 }
 
-type onBlockCall = {name: string, fields?: unknown, ranges: array<chainBlockRange>}
+type onBlockCall = {
+  name: string,
+  fields?: unknown,
+  ranges: array<chainBlockRange>,
+  callSite: array<string>,
+}
 
 type chainTransactionWhere = {chainId: ChainId.t, value: unknown}
 
@@ -355,6 +362,7 @@ type onTransactionCall = {
   name: string,
   fields?: unknown,
   whereByChain: array<chainTransactionWhere>,
+  callSite: array<string>,
 }
 
 // The fields a registration reads when it names its own.
