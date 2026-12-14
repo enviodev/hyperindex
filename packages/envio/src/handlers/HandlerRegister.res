@@ -60,7 +60,7 @@ let preRegistered =
 
 // The user code that made a registration call, innermost first: its stack
 // frames, for an error to name, and their files, for Rust to compare.
-type callSite = {frames: array<string>, files: array<string>, line: int}
+type callSite = {frames: array<string>, files: array<string>}
 
 let captureCallSite = (): callSite => {
   let located =
@@ -70,10 +70,6 @@ let captureCallSite = (): callSite => {
   {
     frames: located->Array.map(((frame, _)) => frame),
     files: located->Array.map(((_, (file, _))) => NodeJs.Path.relative(NodeJs.Process.cwd(), file)),
-    line: located
-    ->Array.get(0)
-    ->Option.flatMap(((_, (_, line))) => line->Int.fromString)
-    ->Option.getOr(0),
   }
 }
 
@@ -96,7 +92,7 @@ let withRegistration = (fn: (activeRegistration, ~callSite: Core.callSite) => un
           "The indexer finished initializing, so no more handlers can be registered. Make sure the handlers are registered on the top level of the file.",
         )
       }
-      fn(r, ~callSite={files: callSite.files, line: callSite.line, loadedByEnvio})
+      fn(r, ~callSite={files: callSite.files, loadedByEnvio})
     } catch {
     | JsExn(error) =>
       error->pointAtCallSite(callSite)
@@ -169,8 +165,15 @@ let useRegistration = async (registration: registration, fn) => {
   }
 }
 
-let keepCallback = (r: activeRegistration, ~slot, callback: 'callback) =>
-  r.callbacks->Array.setUnsafe(slot, callback->(Utils.magic: 'callback => unknown))
+// Keeps the callback of a call Rust kept. Whether it did: a call a test's copy
+// of its file already made is left out, so the handler runs once.
+let keepCallback = (r: activeRegistration, ~slot: Nullable.t<int>, callback: 'callback) =>
+  switch slot->Nullable.toOption {
+  | Some(slot) =>
+    r.callbacks->Array.setUnsafe(slot, callback->(Utils.magic: 'callback => unknown))
+    true
+  | None => false
+  }
 
 let callbackOf = (r: activeRegistration, slot): 'callback =>
   r.callbacks->Array.getUnsafe(slot)->(Utils.magic: unknown => 'callback)
@@ -375,7 +378,7 @@ let addOnEventRegistration = (
     ?whereByChain,
     callSite,
   })
-  r->keepCallback(~slot, callback)
+  r->keepCallback(~slot, callback)->ignore
 }
 
 let setHandler = (~contractName, ~eventName, handler, ~eventOptions) =>
@@ -531,9 +534,9 @@ let registerOnBlock = (
       ranges,
       callSite,
     })
-    r->keepCallback(~slot, handler)
+    let kept = r->keepCallback(~slot, handler)
 
-    if ranges->Utils.Array.isEmpty {
+    if kept && ranges->Utils.Array.isEmpty {
       r.logger
       ->Logger.withFields({"onBlock": name})
       ->Logger.warn(
@@ -545,7 +548,11 @@ let registerOnBlock = (
 
 // Runs for every chain a rollback moves.
 let registerOnRollback = (handler: Internal.onRollbackHandler) =>
-  withRegistration((r, ~callSite as _) => r.onRollbackHandlers->Array.push(handler)->ignore)
+  withRegistration((r, ~callSite) =>
+    if r.registry->Core.registryOnRollback(callSite) {
+      r.onRollbackHandlers->Array.push(handler)->ignore
+    }
+  )
 
 // --- onTransaction ---
 
@@ -654,9 +661,9 @@ let registerOnTransaction = (
       whereByChain,
       callSite,
     })
-    r->keepCallback(~slot, handler)
+    let kept = r->keepCallback(~slot, handler)
 
-    if whereByChain->Utils.Array.isEmpty {
+    if kept && whereByChain->Utils.Array.isEmpty {
       r.logger
       ->Logger.withFields({"onTransaction": name})
       ->Logger.warn(

@@ -288,8 +288,6 @@ pub struct CallSite {
     /// The user files on the call's stack, innermost first, relative to the
     /// working directory.
     pub files: Vec<String>,
-    /// The line of the call in the innermost file.
-    pub line: u32,
     /// Made while envio's loader evaluated the handler files, rather than by a
     /// module something else, such as a test, imported.
     pub loaded_by_envio: bool,
@@ -308,14 +306,6 @@ impl CallSite {
             && shared > 0
             && self.files[..shared] == earlier.files[..shared]
     }
-
-    fn location(&self) -> String {
-        format!(
-            "{}:{}",
-            self.files.first().map_or("", String::as_str),
-            self.line
-        )
-    }
 }
 
 /// A call's options: everything but its call site.
@@ -324,6 +314,7 @@ enum CallOptions {
     Event(OnEventCall),
     Block(OnBlockCall),
     Transaction(OnTransactionCall),
+    Rollback,
 }
 
 struct RecordedCall {
@@ -363,8 +354,6 @@ fn capitalize(text: &str) -> String {
 struct Nouns {
     contract: &'static str,
     event: &'static str,
-    block: &'static str,
-    on_event_method: &'static str,
     on_block_method: &'static str,
 }
 
@@ -373,15 +362,11 @@ fn nouns(ecosystem: Ecosystem) -> Nouns {
         Ecosystem::Svm => Nouns {
             contract: "program",
             event: "instruction",
-            block: "slot",
-            on_event_method: "onInstruction",
             on_block_method: "onSlot",
         },
         Ecosystem::Evm | Ecosystem::Fuel => Nouns {
             contract: "contract",
             event: "event",
-            block: "block",
-            on_event_method: "onEvent",
             on_block_method: "onBlock",
         },
     }
@@ -865,49 +850,18 @@ impl Registry {
     }
 
     /// Keeps a valid call, unless a copy of its file already made it: a file
-    /// evaluated twice registers everything in it twice.
-    fn record(&mut self, options: CallOptions, call_site: CallSite) -> napi::Result<()> {
-        if self
+    /// evaluated twice, once by a test's import and once by envio's loader,
+    /// keeps the test's copy, the one the test runner mocks. Whether it kept
+    /// the call.
+    fn record(&mut self, options: CallOptions, call_site: CallSite) -> bool {
+        let repeated = self
             .calls
             .iter()
-            .any(|recorded| recorded.options == options && call_site.repeats(&recorded.call_site))
-        {
-            return Err(reason(
-                self.repeated_call_message(&options, &call_site.location()),
-            ));
+            .any(|recorded| recorded.options == options && call_site.repeats(&recorded.call_site));
+        if !repeated {
+            self.calls.push(RecordedCall { options, call_site });
         }
-        self.calls.push(RecordedCall { options, call_site });
-        Ok(())
-    }
-
-    fn repeated_call_message(&self, options: &CallOptions, location: &str) -> String {
-        let nouns = nouns(self.ecosystem());
-        let (call, runs) = match options {
-            CallOptions::Event(call) => (
-                format!(
-                    "`indexer.{}` for {}.{}",
-                    if call.is_contract_register {
-                        "contractRegister"
-                    } else {
-                        nouns.on_event_method
-                    },
-                    call.contract_name,
-                    call.event_name
-                ),
-                nouns.event,
-            ),
-            CallOptions::Block(call) => (
-                format!("`indexer.{}(\"{}\")`", nouns.on_block_method, call.name),
-                nouns.block,
-            ),
-            CallOptions::Transaction(call) => (
-                format!("`indexer.onTransaction(\"{}\")`", call.name),
-                "transaction",
-            ),
-        };
-        format!(
-            "{call} at {location} was called a second time with the same options, so its handler would run twice for each {runs}. The file was evaluated twice: a test most likely imports it, or a module that imports it, while config.yaml already loads it. Remove that import: createTestIndexer loads the handler files itself."
-        )
+        !repeated
     }
 
     fn take_slot(&mut self) -> u32 {
@@ -1284,23 +1238,26 @@ impl Registry {
     }
 
     /// An `onEvent`, `onInstruction` or `contractRegister` call. Returns the
-    /// slot its callback is found by.
+    /// slot its callback is found by, or nothing for a call a test's copy of
+    /// its file already made.
     #[napi]
-    pub fn on_event(&mut self, mut call: OnEventCall) -> napi::Result<u32> {
+    pub fn on_event(&mut self, mut call: OnEventCall) -> napi::Result<Option<u32>> {
         let call_site = std::mem::take(&mut call.call_site);
         let slot = self.next_slot;
         let resolved = self.resolve_on_event(&call, slot)?;
-        self.record(CallOptions::Event(call), call_site)?;
+        if !self.record(CallOptions::Event(call), call_site) {
+            return Ok(None);
+        }
         self.take_slot();
         for (chain_id, registration) in resolved {
             self.chain_calls(chain_id).events.push(registration);
         }
-        Ok(slot)
+        Ok(Some(slot))
     }
 
-    /// An `onBlock` or `onSlot` call.
+    /// An `onBlock` or `onSlot` call: its slot, as `on_event`'s.
     #[napi]
-    pub fn on_block(&mut self, mut call: OnBlockCall) -> napi::Result<u32> {
+    pub fn on_block(&mut self, mut call: OnBlockCall) -> napi::Result<Option<u32>> {
         let call_site = std::mem::take(&mut call.call_site);
         let block_field_mask = self.on_block_mask(&call.name, call.fields.as_ref())?;
         let name = &call.name;
@@ -1324,7 +1281,9 @@ impl Registry {
                 )));
             }
         }
-        self.record(CallOptions::Block(call.clone()), call_site)?;
+        if !self.record(CallOptions::Block(call.clone()), call_site) {
+            return Ok(None);
+        }
         let slot = self.take_slot();
         for range in call.ranges {
             self.chain_calls(range.chain_id)
@@ -1338,12 +1297,12 @@ impl Registry {
                     block_field_mask,
                 });
         }
-        Ok(slot)
+        Ok(Some(slot))
     }
 
-    /// An `onTransaction` call.
+    /// An `onTransaction` call: its slot, as `on_event`'s.
     #[napi]
-    pub fn on_transaction(&mut self, mut call: OnTransactionCall) -> napi::Result<u32> {
+    pub fn on_transaction(&mut self, mut call: OnTransactionCall) -> napi::Result<Option<u32>> {
         let call_site = std::mem::take(&mut call.call_site);
         let (block, transaction) = match &call.fields {
             None => (vec!["number".to_string()], vec![]),
@@ -1362,7 +1321,9 @@ impl Registry {
                     .map(|filter| (chain_where.chain_id, filter))
             })
             .collect::<napi::Result<Vec<_>>>()?;
-        self.record(CallOptions::Transaction(call.clone()), call_site)?;
+        if !self.record(CallOptions::Transaction(call.clone()), call_site) {
+            return Ok(None);
+        }
         let slot = self.take_slot();
         for (chain_id, (from, to, status)) in filters {
             self.chain_calls(chain_id)
@@ -1377,7 +1338,14 @@ impl Registry {
                     block_field_mask,
                 });
         }
-        Ok(slot)
+        Ok(Some(slot))
+    }
+
+    /// An `onRollback` call: whether to keep its handler, as `on_event`
+    /// decides.
+    #[napi]
+    pub fn on_rollback(&mut self, call_site: CallSite) -> bool {
+        self.record(CallOptions::Rollback, call_site)
     }
 
     /// Each of `chain_ids`' registrations, as indexing runs them.
@@ -2177,16 +2145,10 @@ chains:
         }
     }
 
-    fn called_at(
-        files: &[&str],
-        line: u32,
-        loaded_by_envio: bool,
-        call: OnEventCall,
-    ) -> OnEventCall {
+    fn called_at(files: &[&str], loaded_by_envio: bool, call: OnEventCall) -> OnEventCall {
         OnEventCall {
             call_site: CallSite {
                 files: files.iter().map(|file| file.to_string()).collect(),
-                line,
                 loaded_by_envio,
             },
             ..call
@@ -2293,57 +2255,58 @@ chains:
     }
 
     #[test]
-    fn a_file_a_test_imported_is_refused_when_envio_loads_it_again() {
+    fn a_file_a_test_imported_registers_nothing_when_envio_loads_it_again() {
         let mut registry = registry(TWO_CHAINS);
-        // The test runner's copy reports its importer below it, and another line:
-        // its transform kept no source map.
-        registry
-            .on_event(called_at(
+        // The test runner's copy reports its importer below it.
+        let slots = [
+            called_at(
                 &["src/handlers/Totals.ts", "test/indexer.test.ts"],
-                5,
                 false,
                 on_event(false, None),
-            ))
-            .unwrap();
-        let message = registry
-            .on_event(called_at(
-                &["src/handlers/Totals.ts"],
-                3,
-                true,
-                on_event(false, None),
-            ))
-            .unwrap_err()
-            .reason
-            .clone();
-        assert_eq!(
-            message,
-            "`indexer.onEvent` for Token.Transfer at src/handlers/Totals.ts:3 was called a second time with the same options, so its handler would run twice for each event. The file was evaluated twice: a test most likely imports it, or a module that imports it, while config.yaml already loads it. Remove that import: createTestIndexer loads the handler files itself."
-        );
+            ),
+            called_at(&["src/handlers/Totals.ts"], true, on_event(false, None)),
+        ]
+        .map(|call| registry.on_event(call).unwrap());
+        assert_eq!(slots, [Some(0), None]);
     }
 
     #[test]
-    fn the_same_options_twice_from_one_load_or_from_a_test_through_a_helper_are_allowed() {
+    fn an_on_rollback_a_test_imported_is_not_kept_again_when_envio_loads_its_file() {
+        let mut registry = registry(TWO_CHAINS);
+        let site = |files: &[&str], loaded_by_envio| CallSite {
+            files: files.iter().map(|file| file.to_string()).collect(),
+            loaded_by_envio,
+        };
+        let kept = [
+            site(&["src/handlers/Totals.ts", "test/indexer.test.ts"], false),
+            site(&["src/handlers/Totals.ts"], true),
+            site(&["src/handlers/Other.ts"], true),
+        ]
+        .map(|call_site| registry.on_rollback(call_site));
+        assert_eq!(kept, [true, false, true]);
+    }
+
+    #[test]
+    fn the_same_options_twice_from_one_load_or_from_a_test_through_a_helper_are_kept() {
         let mut registry = registry(TWO_CHAINS);
         let accepted = [
             // Two handlers of one event in one handler file.
-            called_at(&["src/handlers/Totals.ts"], 3, true, on_event(false, None)),
-            called_at(&["src/handlers/Totals.ts"], 7, true, on_event(false, None)),
+            called_at(&["src/handlers/Totals.ts"], true, on_event(false, None)),
+            called_at(&["src/handlers/Totals.ts"], true, on_event(false, None)),
             // A test registers through a helper the handler files use too.
             called_at(
                 &["src/helpers.ts", "test/indexer.test.ts"],
-                2,
                 false,
                 on_event(true, None),
             ),
             called_at(
                 &["src/helpers.ts", "src/handlers/Totals.ts"],
-                2,
                 true,
                 on_event(true, None),
             ),
         ]
-        .map(|call| registry.on_event(call).is_ok());
-        assert_eq!(accepted, [true; 4]);
+        .map(|call| registry.on_event(call).unwrap());
+        assert_eq!(accepted, [Some(0), Some(1), Some(2), Some(3)]);
     }
 
     #[test]

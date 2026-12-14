@@ -337,8 +337,6 @@ type callSite = {
   // The user files on the call's stack, innermost first, relative to the
   // working directory.
   files: array<string>,
-  // The line of the call in the innermost file.
-  line: int,
   loadedByEnvio: bool,
 }
 
@@ -429,9 +427,13 @@ type compiledChain = {
 
 @send external makeRegistryRaw: (registryCtor, projectConfig) => registry = "of"
 let makeRegistry = config => getAddon().registry->makeRegistryRaw(config)
-@send external registryOnEvent: (registry, onEventCall) => int = "onEvent"
-@send external registryOnBlock: (registry, onBlockCall) => int = "onBlock"
-@send external registryOnTransaction: (registry, onTransactionCall) => int = "onTransaction"
+// The slot a call's callback is kept by, or nothing for a call a test's copy of
+// its file already made.
+@send external registryOnEvent: (registry, onEventCall) => Nullable.t<int> = "onEvent"
+@send external registryOnBlock: (registry, onBlockCall) => Nullable.t<int> = "onBlock"
+@send
+external registryOnTransaction: (registry, onTransactionCall) => Nullable.t<int> = "onTransaction"
+@send external registryOnRollback: (registry, callSite) => bool = "onRollback"
 @send
 external compileRegistrations: (registry, array<ChainId.t>) => compiledRegistrations = "compile"
 @send external compiledChain: (compiledRegistrations, ChainId.t) => compiledChain = "chain"
