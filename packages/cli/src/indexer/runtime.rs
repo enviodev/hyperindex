@@ -4,8 +4,6 @@
 
 use std::sync::Arc;
 
-use parking_lot::Mutex;
-
 use napi::bindgen_prelude::{BigInt, Function};
 use napi::Env;
 use napi_derive::napi;
@@ -237,7 +235,6 @@ impl Indexer {
             rollback_enabled: config.should_rollback_on_reorg,
             max_batch_size: config.batch_size,
             target_buffer_size: config.target_buffer_size,
-            last_host_report: Mutex::default(),
         });
         running.start();
         run_woken(env)

@@ -5,11 +5,12 @@
 
 use parking_lot::Mutex;
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use crate::address_store::AddressRegistration;
 use crate::chain_buffer::deliver::BuiltItems;
@@ -202,6 +203,8 @@ pub(crate) struct Host {
     clock: Arc<dyn Clock>,
     dispatch: JsCallback<HostRequest>,
     pending: Mutex<Pending>,
+    /// Whether `stop` has run, for whatever waits on it.
+    stopped: watch::Sender<bool>,
 }
 
 impl Host {
@@ -215,6 +218,16 @@ impl Host {
             clock,
             dispatch,
             pending: Mutex::default(),
+            stopped: watch::channel(false).0,
+        }
+    }
+
+    /// Resolves once `stop` has run.
+    pub(crate) fn stopped(&self) -> impl Future<Output = ()> + Send + 'static {
+        let mut stopped = self.stopped.subscribe();
+        async move {
+            // Err is the host dropped, which stops it as well.
+            let _ = stopped.wait_for(|stopped| *stopped).await;
         }
     }
 
@@ -264,6 +277,7 @@ impl Host {
             std::mem::take(&mut pending.waiting)
         };
         drop(waiting);
+        self.stopped.send_replace(true);
         self.dispatch
             .release(&self.js_thread, self.clock.busy(), false);
     }

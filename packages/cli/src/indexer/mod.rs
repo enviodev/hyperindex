@@ -151,7 +151,9 @@ impl UnboundServer {
         })
     }
 
-    /// Binds the port and serves from the napi runtime until dropped.
+    /// Binds the port and serves from the napi runtime until dropped, or
+    /// until the run stops: a process that exits takes its server with it,
+    /// and `envio dev` keeps serving because its run doesn't stop.
     fn bind(self) -> napi::Result<Server> {
         let listener = http::bind(self.port).map_err(napi::Error::from_reason)?;
         let port = listener
@@ -159,11 +161,15 @@ impl UnboundServer {
             .map_err(|error| napi::Error::from_reason(error.to_string()))?
             .port();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let run_stopped = self.routes.readings.run_stopped();
         let (routes, logger) = (self.routes, self.logger);
         napi::bindgen_prelude::within_runtime_if_available(|| {
             tokio::spawn(async move {
                 let stopped = async {
-                    let _ = stopped.await;
+                    tokio::select! {
+                        _ = stopped => {}
+                        () = run_stopped => {}
+                    }
                 };
                 if let Err(error) = http::serve(listener, routes, stopped).await {
                     logger.log(

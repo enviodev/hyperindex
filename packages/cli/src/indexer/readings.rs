@@ -4,9 +4,11 @@
 //! the running loops; JavaScript is asked for its counters once per scrape.
 
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
 use std::sync::Arc;
 
 use parking_lot::Mutex;
+use tokio::sync::watch;
 
 use super::config::{StartBlock, StartupConfig};
 use super::metrics::{
@@ -32,7 +34,7 @@ pub(crate) fn wall_clock_ms() -> f64 {
 }
 
 pub(crate) struct Readings {
-    phase: Mutex<Phase>,
+    phase: watch::Sender<Phase>,
 }
 
 #[derive(Clone)]
@@ -54,8 +56,6 @@ pub(crate) struct Indexing {
     pub rollback_enabled: bool,
     pub max_batch_size: u32,
     pub target_buffer_size: f64,
-    /// JavaScript's last answer, for a scrape after it has stopped answering.
-    pub last_host_report: Mutex<HostReport>,
 }
 
 /// A split run's supervisor: its workers' latest reports, by worker.
@@ -73,16 +73,36 @@ pub(crate) struct Supervising {
 impl Readings {
     pub(crate) fn new() -> Arc<Readings> {
         Arc::new(Readings {
-            phase: Mutex::new(Phase::Starting),
+            phase: watch::channel(Phase::Starting).0,
         })
     }
 
     fn phase(&self) -> Phase {
-        self.phase.lock().clone()
+        self.phase.borrow().clone()
     }
 
     fn set_phase(&self, phase: Phase) {
-        *self.phase.lock() = phase;
+        self.phase.send_replace(phase);
+    }
+
+    /// Resolves once this process's run has started and then stopped. A
+    /// supervisor's run is its workers', which never stops it.
+    pub(crate) fn run_stopped(&self) -> impl Future<Output = ()> + Send + 'static {
+        let mut phases = self.phase.subscribe();
+        async move {
+            loop {
+                let indexing = match &*phases.borrow_and_update() {
+                    Phase::Indexing(indexing) => Some(indexing.clone()),
+                    Phase::Starting | Phase::Supervising(_) => None,
+                };
+                if let Some(indexing) = indexing {
+                    return indexing.running.host.stopped().await;
+                }
+                if phases.changed().await.is_err() {
+                    return std::future::pending().await;
+                }
+            }
+        }
     }
 
     pub(crate) fn start_indexing(&self, indexing: Indexing) {
@@ -177,10 +197,12 @@ impl Readings {
     pub(crate) async fn render_metrics(&self) -> String {
         let snapshot = match self.phase() {
             Phase::Starting => None,
-            Phase::Indexing(indexing) => {
-                let report = indexing.ask_host(false).await;
-                Some(indexing.snapshot(report.counters))
-            }
+            // A stopped run reads as one not started yet: the server stops
+            // serving it in a moment.
+            Phase::Indexing(indexing) => indexing
+                .ask_host(false)
+                .await
+                .map(|report| indexing.snapshot(report.counters)),
             Phase::Supervising(supervising) => supervising.merged(),
         };
         metrics::render(snapshot.as_ref())
@@ -191,10 +213,10 @@ impl Readings {
     pub(crate) async fn render_runtime_metrics(&self) -> String {
         match self.phase() {
             Phase::Starting => metrics::render_runtime(&[]),
-            Phase::Indexing(indexing) => {
-                let report = indexing.ask_host(true).await;
-                metrics::render_runtime(&[(None, &report.runtime)])
-            }
+            Phase::Indexing(indexing) => match indexing.ask_host(true).await {
+                Some(report) => metrics::render_runtime(&[(None, &report.runtime)]),
+                None => metrics::render_runtime(&[]),
+            },
             Phase::Supervising(supervising) => {
                 let reports = supervising.reports();
                 let samples: Vec<(Option<&str>, &RuntimeSample)> = reports
@@ -230,25 +252,24 @@ pub(crate) struct ConsoleRun {
 impl Indexing {
     /// JavaScript's counters, and its runtime sample when `runtime`: sampling
     /// resets the event loop histogram, so only a runtime scrape asks for it.
-    /// A run that has stopped answers with what it last reported.
-    async fn ask_host(&self, runtime: bool) -> HostReport {
+    /// None once the run has stopped.
+    async fn ask_host(&self, runtime: bool) -> Option<HostReport> {
         let answer = self
             .running
             .host
             .ask(|request| HostRequest::ReportMetrics { request, runtime })
             .await;
-        let mut last = self.last_host_report.lock();
-        if let Ok(HostAnswer::Metrics {
+        let Ok(HostAnswer::Metrics {
             counters,
             runtime: sample,
         }) = answer
-        {
-            last.counters = counters;
-            if let Some(sample) = sample {
-                last.runtime = sample;
-            }
-        }
-        last.clone()
+        else {
+            return None;
+        };
+        Some(HostReport {
+            counters,
+            runtime: sample.unwrap_or_default(),
+        })
     }
 
     fn snapshot(&self, host: HostCounters) -> Snapshot {

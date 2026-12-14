@@ -73,4 +73,26 @@ describe("The indexer server", () => {
       true,
     ))
   })
+
+  // A stopped run serves nothing: a process that exits takes its server with
+  // it, and a test indexer frees its port. `envio dev` keeps serving after its
+  // chains finish because its run doesn't stop.
+  scenario->Scenario.it("stops serving once its run stops", ~sources=[{chain: 1337}], async (
+    ~t,
+    ~indexer,
+    ~source,
+  ) => {
+    source(1337).setAutoHeight(100)
+    let servedBefore = (await indexer.metric("envio_info"))->Array.length > 0
+    await indexer.stop()
+    // The server stops on its own task: each scrape is a real round trip,
+    // which gives it the moment it takes.
+    let rec refusedWithin = async scrapes =>
+      switch await indexer.metric("envio_info") {
+      | _ if scrapes > 1 => await refusedWithin(scrapes - 1)
+      | _ => false
+      | exception _ => true
+      }
+    t.expect((servedBefore, await refusedWithin(100))).toEqual((true, true))
+  })
 })
