@@ -632,7 +632,7 @@ fn evm_filters(
                 }
             }
             match object.get("params") {
-                None | Some(Value::Null) => vec![default()?],
+                None => vec![default()?],
                 Some(Value::Object(params)) => vec![params_filter(params)?],
                 Some(Value::Array(entries)) if entries.is_empty() => vec![default()?],
                 Some(Value::Array(entries)) => entries
@@ -1204,9 +1204,8 @@ fn transaction_filter(
     {
         return Err(fail(format!("Unknown field `{key}`. {shape}")));
     }
-    let given = |key: &str| inner.get(key).filter(|value| !value.is_null());
     let addresses = |key: &str| -> napi::Result<Option<Vec<String>>> {
-        let Some(value) = given(key) else {
+        let Some(value) = inner.get(key) else {
             return Ok(None);
         };
         let values = value.as_array().ok_or_else(|| {
@@ -1230,7 +1229,7 @@ fn transaction_filter(
             .collect::<napi::Result<_>>()
             .map(Some)
     };
-    let status = match given("status") {
+    let status = match inner.get("status") {
         None => SUCCEEDED,
         Some(value) => {
             let outcomes = value.as_array().ok_or_else(|| {

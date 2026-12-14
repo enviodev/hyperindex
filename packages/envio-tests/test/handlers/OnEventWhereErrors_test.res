@@ -63,16 +63,38 @@ describe("onEvent where errors", () => {
     );
   });
 
+  it("names params that is null rather than omitted", (t) => {
+    t.expect(errorOf({ params: null })).toBe(
+      "Invalid where configuration. Expected \\\`params\\\` to be an object or an array of objects",
+    );
+  });
+
   it("names a param the event doesn't index", (t) => {
     t.expect({
       missing: errorOf({ params: { from: ZERO, to: ZERO } }, "Burn"),
       notIndexed: errorOf({ params: { value: 1n } }, "Burn"),
+      ownProtoKey: errorOf({ params: JSON.parse('{"__proto__": "0x0"}') }),
     }).toEqual({
       missing:
         'Invalid where configuration. The event doesn\\'t have an indexed parameter "to" and can\\'t use it for filtering',
       notIndexed:
         'Invalid where configuration. The event doesn\\'t have an indexed parameter "value" and can\\'t use it for filtering',
+      ownProtoKey:
+        'Invalid where configuration. The event doesn\\'t have an indexed parameter "__proto__" and can\\'t use it for filtering',
     });
+  });
+
+  it("keeps the stack of an error a where callback throws, even from a built-in", (t) => {
+    let error: Error | undefined;
+    try {
+      indexer.onEvent(
+        { contract: "ERC20", event: "Transfer", where: () => JSON.parse("{") },
+        async () => {},
+      );
+    } catch (thrown) {
+      error = thrown as Error;
+    }
+    t.expect(error?.stack?.split("\\n")[1]).toBe("    at JSON.parse (<anonymous>)");
   });
 
   it("takes chain.<Contract>.addresses only as a param value, untransformed", (t) => {

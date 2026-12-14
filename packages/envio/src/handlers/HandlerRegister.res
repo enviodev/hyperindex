@@ -80,19 +80,12 @@ let captureCallSite = (): callSite => {
 // An error the registration raised, in Rust or here, gets the user's frames as
 // its stack, which name the line of the call and nothing else. An error user
 // code threw from a `where` callback keeps its own.
-let pointAtCallSite = (error, callSite) => {
-  let raisedByEnvio =
-    error
-    ->JsExn.stack
-    ->Option.flatMap(stack => stack->UserStack.frames->Array.get(0))
-    ->Option.flatMap(UserStack.location)
-    ->Option.isNone
-  if raisedByEnvio && callSite.frames->Utils.Array.notEmpty {
+let pointAtCallSite = (error, callSite) =>
+  if error->UserStack.isRaisedByEnvio && callSite.frames->Utils.Array.notEmpty {
     let name = error->JsExn.name->Option.getOr("Error")
     let message = error->JsExn.message->Option.getOr("")
     error->UserStack.setStack(`${name}: ${message}\n${callSite.frames->Array.join("\n")}`)
   }
-}
 
 let withRegistration = (fn: (activeRegistration, ~callSite: Core.callSite) => unit) => {
   let callSite = captureCallSite()
@@ -265,7 +258,7 @@ let toWhereData: (unknown, unknown, unknown) => unknown = %raw(`
     if (typeof value === "function" || value === undefined) return null;
     if (Array.isArray(value)) return value.map(function (item) { return record(item, probe, marker); });
     if (value !== null && typeof value === "object") {
-      var out = {};
+      var out = Object.create(null);
       Object.keys(value).forEach(function (key) {
         if (value[key] !== undefined) out[key] = record(value[key], probe, marker);
       });
@@ -308,9 +301,11 @@ let evaluateWhere = (
     let chain = Dict.make()
     chain->Dict.set("id", chainId->(Utils.magic: ChainId.t => unknown))
     chain->Dict.set(contractName, contractObj->(Utils.magic: {..} => unknown))
-    (where->(Utils.magic: unknown => Internal.onEventWhereArgs<dict<unknown>> => unknown))({
-      chain: chain,
-    })
+    UserStack.runUserCode(() =>
+      (where->(Utils.magic: unknown => Internal.onEventWhereArgs<dict<unknown>> => unknown))({
+        chain: chain,
+      })
+    )
   } else {
     where
   }
@@ -500,7 +495,7 @@ let registerOnBlock = (
         // A missing return is a user bug, surfaced rather than read as `true`.
         let result = switch where {
         | None => %raw(`true`)
-        | Some(predicate) => predicate({chain: chainObj})
+        | Some(predicate) => UserStack.runUserCode(() => predicate({chain: chainObj}))
         }
         let range = if result === %raw(`true`) {
           Some(defaultBlockRange)
@@ -631,7 +626,9 @@ let registerOnTransaction = (
           chainsDict
           ->Dict.getUnsafe(chainId->ChainId.toString)
           ->makeOnTransactionChainArg(~chainConfig, ~name)
-        let result = where({chain: chain->(Utils.magic: dict<unknown> => unknown)})
+        let result = UserStack.runUserCode(
+          () => where({chain: chain->(Utils.magic: dict<unknown> => unknown)}),
+        )
         if result === %raw(`false`) {
           None
         } else if result === %raw(`true`) || isPlainObject(result) {
