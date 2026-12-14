@@ -393,8 +393,7 @@ mod tests {
     use crate::indexer::runtime::ChainProgress;
     use testing::Emulator;
 
-    /// A supervisor's readings of one chain, which its worker has processed
-    /// `events` events on.
+    /// A worker's report of chain 1, with `events` events processed.
     fn worker_report(events: f64) -> WorkerReport {
         WorkerReport {
             snapshot: Snapshot {

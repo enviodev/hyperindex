@@ -62,14 +62,17 @@ pub(crate) fn bind(port: u16) -> Result<StdTcpListener, String> {
         }
         bound => bound,
     };
-    let listener = listener.map_err(|error| match error.kind() {
-        io::ErrorKind::AddrInUse => format!(
-            "Port {port} is already in use. To fix this either:\n  \
-             1. Kill the process using the port: lsof -ti :{port} | xargs kill -9\n  \
-             2. Use a different port by setting the ENVIO_INDEXER_PORT environment variable: \
-             ENVIO_INDEXER_PORT=9899 envio start"
-        ),
-        _ => format!("Failed to start the indexer server on port {port}: {error}"),
+    let listener = listener.map_err(|error| {
+        if error.kind() == io::ErrorKind::AddrInUse {
+            format!(
+                "Port {port} is already in use. To fix this either:\n  \
+                 1. Kill the process using the port: lsof -ti :{port} | xargs kill -9\n  \
+                 2. Use a different port by setting the ENVIO_INDEXER_PORT environment variable: \
+                 ENVIO_INDEXER_PORT=9899 envio start"
+            )
+        } else {
+            format!("Failed to start the indexer server on port {port}: {error}")
+        }
     })?;
     listener
         .set_nonblocking(true)
