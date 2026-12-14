@@ -1082,7 +1082,10 @@ impl Storage {
             WriteError::Failed(failure) if is_connection_lost(&failure.error) => {
                 WriteError::Unwritten(failure)
             }
-            error => error,
+            error @ (WriteError::Failed(_)
+            | WriteError::Gated
+            | WriteError::Unwritten(_)
+            | WriteError::Uncertain(_)) => error,
         };
         // Moved in, so the handoff goes as soon as the transaction is done and a
         // store waiting on its word never waits on the caches too.
@@ -1483,7 +1486,11 @@ impl Storage {
                         ColumnKind::Bytes => value
                             .iter()
                             .fold("0x".to_string(), |hex, byte| hex + &format!("{byte:02x}")),
-                        _ => String::from_utf8_lossy(value).into_owned(),
+                        ColumnKind::F64
+                        | ColumnKind::U64
+                        | ColumnKind::I64
+                        | ColumnKind::Text
+                        | ColumnKind::List => String::from_utf8_lossy(value).into_owned(),
                     },
                     bytes: value.len(),
                 })

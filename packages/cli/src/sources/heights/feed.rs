@@ -641,7 +641,7 @@ impl Feed {
                 // real and the request was paid for, but it does not clear the
                 // ramp: taking longer than the whole timeout is the endpoint
                 // being unwell.
-                _ => {
+                Poll::Idle | Poll::Requesting { .. } | Poll::Sleeping { .. } => {
                     if let Ok(late) = outcome {
                         state.count_requests(late.request_stats);
                         if let Ok(height) = late.result {
@@ -971,7 +971,15 @@ impl Feed {
                             state.subscribe_rejected_warned = true;
                             Level::WARN
                         }
-                        _ => Level::TRACE,
+                        DownReason::Rotated
+                        | DownReason::Closed
+                        | DownReason::Stale
+                        | DownReason::Unreadable
+                        | DownReason::ConnectFailed
+                        | DownReason::SubscribeRejected
+                        | DownReason::TransportError
+                        | DownReason::Http(_)
+                        | DownReason::Unsubscribed => Level::TRACE,
                     };
                     let label = reason.label();
                     self.logger.log(

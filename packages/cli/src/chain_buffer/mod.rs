@@ -233,24 +233,24 @@ pub(crate) struct Shared {
 
 impl Shared {
     pub(crate) fn evm(&self) -> Result<Arc<EvmRegistrations>> {
-        match &self.registrations {
-            Registrations::Evm(evm) => Ok(evm.clone()),
-            _ => anyhow::bail!("the chain buffer holds no EVM registrations"),
-        }
+        let Registrations::Evm(evm) = &self.registrations else {
+            anyhow::bail!("the chain buffer holds no EVM registrations")
+        };
+        Ok(evm.clone())
     }
 
     pub(crate) fn svm(&self) -> Result<Arc<SvmRegistrations>> {
-        match &self.registrations {
-            Registrations::Svm(svm) => Ok(svm.clone()),
-            _ => anyhow::bail!("the chain buffer holds no SVM registrations"),
-        }
+        let Registrations::Svm(svm) = &self.registrations else {
+            anyhow::bail!("the chain buffer holds no SVM registrations")
+        };
+        Ok(svm.clone())
     }
 
     pub(crate) fn fuel(&self) -> Result<Arc<FuelRegistrations>> {
-        match &self.registrations {
-            Registrations::Fuel(fuel) => Ok(fuel.clone()),
-            _ => anyhow::bail!("the chain buffer holds no Fuel registrations"),
-        }
+        let Registrations::Fuel(fuel) = &self.registrations else {
+            anyhow::bail!("the chain buffer holds no Fuel registrations")
+        };
+        Ok(fuel.clone())
     }
 
     pub(crate) fn has_contract_register(&self, registration: u32) -> bool {
@@ -1326,14 +1326,14 @@ mod tests {
             .columns
             .into_iter()
             .map(|(name, column)| {
-                (
-                    name,
-                    match column {
-                        Column::I64(values) => format!("{values:?}"),
-                        Column::Str(values) => format!("{values:?}"),
-                        _ => "other".to_string(),
-                    },
-                )
+                let described = if let Column::I64(values) = column {
+                    format!("{values:?}")
+                } else if let Column::Str(values) = column {
+                    format!("{values:?}")
+                } else {
+                    "other".to_string()
+                };
+                (name, described)
             })
             .collect();
         (

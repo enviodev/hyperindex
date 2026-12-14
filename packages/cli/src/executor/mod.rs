@@ -473,10 +473,10 @@ mod project_flags_tests {
             .await
             .expect("the command should run")
             .expect("the command should hand work to the runtime");
-        match command {
-            Command::Migrate { config, .. } => config["projectFlags"].clone(),
-            other => panic!("expected a migration, got {other:?}"),
-        }
+        let Command::Migrate { config, .. } = command else {
+            panic!("expected a migration, got {command:?}");
+        };
+        config["projectFlags"].clone()
     }
 
     // The runtime prints commands for the operator to run next, and they have to

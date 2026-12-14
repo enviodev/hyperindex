@@ -44,7 +44,7 @@ pub struct Diff {
 
 impl Diff {
     pub async fn get() -> Result<Self> {
-        let url = "https://chains.hyperquery.xyz/active_chains";
+        let url = "https://chains.enviodev.xyz/active_chains";
         let response = reqwest::get(url).await?;
         let chains: Vec<Chain> = response.json::<Vec<Chain>>().await?;
 
