@@ -257,6 +257,28 @@ describe("Simulate item defaults", () => {
       ],
     });
   });
+
+  it("rejects an auto transactionIndex past the highest a transaction can take", async (t) => {
+    const indexer = createTestIndexer();
+    await t
+      .expect(
+        indexer.process({
+          chains: {
+            1: {
+              startBlock: 1,
+              endBlock: 10,
+              simulate: [
+                { transaction: { transactionIndex: 4294967295 } },
+                { transaction: {} },
+              ],
+            },
+          },
+        }),
+      )
+      .rejects.toThrow(
+        "already holds a transaction at index 4294967295, the highest a transactionIndex can take. Give this transaction an explicit transactionIndex.",
+      );
+  });
 });
 `,
 )

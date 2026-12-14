@@ -730,11 +730,18 @@ impl<'a> Reader<'a> {
             .map_err(|error| item_error(chain_id, index, error))?
             .cloned()
             .unwrap_or_default();
-        let next_free = self
+        let next_free = match self
             .evm_transactions
             .get(&block)
             .and_then(|transactions| transactions.keys().next_back())
-            .map_or(0, |index| index.saturating_add(1));
+        {
+            Some(highest) => highest.checked_add(1).ok_or_else(|| {
+                fail(format!(
+                    "block {block} already holds a transaction at index {highest}, the highest a transactionIndex can take. Give this transaction an explicit transactionIndex."
+                ))
+            })?,
+            None => 0,
+        };
         let transaction_index = Self::transaction_index(&fields, next_free).map_err(fail)?;
         if !self
             .simulated_transactions
@@ -1041,10 +1048,17 @@ impl<'a> Reader<'a> {
             .map_err(in_item)?,
             // The transaction's next top-level instruction: paths sort by
             // their first step, so the last one holds the highest.
-            None => vec![paths
-                .last_key_value()
-                .and_then(|(path, _)| path.first())
-                .map_or(0, |last| last.saturating_add(1))],
+            None => {
+                let next = match paths.last_key_value().and_then(|(path, _)| path.first()) {
+                    Some(highest) => highest.checked_add(1).ok_or_else(|| {
+                        in_item(ValueError::new(format!(
+                            "the transaction already holds an instruction at top-level index {highest}, the highest a path step can take. Give this instruction an explicit path."
+                        )))
+                    })?,
+                    None => 0,
+                };
+                vec![next]
+            }
         };
         if let Some(first) = paths.get(&path) {
             return Err(format!(
