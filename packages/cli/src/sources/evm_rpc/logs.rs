@@ -173,7 +173,7 @@ pub(super) async fn request_selection_logs<'a>(
             return Ok(vec![LogsAnswer {
                 selection: Cow::Borrowed(selection),
                 logs,
-            }])
+            }]);
         }
         Err(error) => error,
     };

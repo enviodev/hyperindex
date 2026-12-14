@@ -302,7 +302,7 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<Mutex<State>>) -> s
                 }
                 Reply::Dynamic(make) => reply = make(&request),
                 settled @ (Reply::Result(_) | Reply::Error { .. } | Reply::Raw { .. }) => {
-                    break settled
+                    break settled;
                 }
             }
         };

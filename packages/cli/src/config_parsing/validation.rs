@@ -155,21 +155,20 @@ pub(crate) fn validate_no_contract_start_block_with_latest<T>(
     start_block: StartBlock,
     contracts: Option<&Vec<human_config::ChainContract<T>>>,
 ) -> anyhow::Result<()> {
-    if let StartBlock::Tag(_) = start_block {
-        if let Some(contract) = contracts
+    if let StartBlock::Tag(_) = start_block
+        && let Some(contract) = contracts
             .into_iter()
             .flatten()
             .find(|contract| contract.start_block.is_some())
-        {
-            return Err(anyhow!(
-                "Contract {:?} on chain {} sets start_block, but the chain's start_block is \
+    {
+        return Err(anyhow!(
+            "Contract {:?} on chain {} sets start_block, but the chain's start_block is \
                  \"latest\". A contract can't start before its chain does, and \"latest\" \
                  isn't known until the indexer first runs. Remove the contract's start_block, \
                  or pin the chain's start_block to a fixed value.",
-                contract.name,
-                chain_id
-            ));
-        }
+            contract.name,
+            chain_id
+        ));
     }
     Ok(())
 }
@@ -227,14 +226,13 @@ impl human_config::evm::Chain {
         // to a concrete block (see `indexer::latest_start_block`).
         if let (Some(network_endblock), StartBlock::Number(start_block)) =
             (self.end_block, self.start_block)
+            && network_endblock < start_block
         {
-            if network_endblock < start_block {
-                return Err(anyhow!(
-                    "The config has an end_block smaller than start_block for chain {}. end_block \
+            return Err(anyhow!(
+                "The config has an end_block smaller than start_block for chain {}. end_block \
                      must be greater than or equal to start_block.",
-                    self.id
-                ));
-            }
+                self.id
+            ));
         }
         Ok(())
     }

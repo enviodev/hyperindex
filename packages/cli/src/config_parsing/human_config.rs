@@ -9,8 +9,8 @@ impl<T: Clone + JsonSchema> JsonSchema for SingleOrList<T> {
         "SingleOrList".into()
     }
 
-    fn json_schema(gen: &mut SchemaGenerator) -> Schema {
-        let t_schema = T::json_schema(gen);
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let t_schema = T::json_schema(generator);
         json_schema!({
           "anyOf": [
             t_schema,
@@ -34,11 +34,11 @@ impl JsonSchema for Addresses {
         "Addresses".into()
     }
 
-    fn json_schema(gen: &mut SchemaGenerator) -> Schema {
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         let t_schema = json_schema!({
           "anyOf": [
-            String::json_schema(gen),
-            usize::json_schema(gen),
+            String::json_schema(generator),
+            usize::json_schema(generator),
           ]
         });
         json_schema!({
@@ -1727,7 +1727,7 @@ pub(crate) mod svm {
                 other => {
                     return Err(A::Error::custom(format!(
                         "unknown composite type '{other}', expected one of {COMPOSITE_NAMES}"
-                    )))
+                    )));
                 }
             };
             if let Some(extra) = map.next_key::<String>()? {

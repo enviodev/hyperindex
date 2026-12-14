@@ -180,10 +180,10 @@ impl Pinned {
 
 impl Drop for Pinned {
     fn drop(&mut self) {
-        if *self.stage.get_mut() != Stage::Ended {
-            if let Some(object) = self.object.take() {
-                let _ = deadpool_postgres::Object::take(object);
-            }
+        if *self.stage.get_mut() != Stage::Ended
+            && let Some(object) = self.object.take()
+        {
+            let _ = deadpool_postgres::Object::take(object);
         }
     }
 }

@@ -138,7 +138,10 @@ impl Field {
                     bail!("an Enum field has no variants");
                 }
                 if variants.len() > i16::MAX as usize {
-                    bail!("an Enum field has {} variants, more than a ClickHouse Enum16 column can number", variants.len());
+                    bail!(
+                        "an Enum field has {} variants, more than a ClickHouse Enum16 column can number",
+                        variants.len()
+                    );
                 }
                 ChType::Enum {
                     variants: variants.clone(),

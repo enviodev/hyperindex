@@ -123,19 +123,19 @@ fn log_postgres(logger: &BoundLogger, level: Level, msg: &str, mut params: Value
 
 impl IndexEvent {
     pub(crate) fn log(&self, logger: &BoundLogger, pg_schema: &str) {
-        if let IndexEvent::Planned { rebuilt, .. } = self {
-            if !rebuilt.is_empty() {
-                log_postgres(
-                    logger,
-                    Level::WARN,
-                    &format!(
-                        "PostgreSQL reports {} of the indexer's own indexes as invalid, so they \
+        if let IndexEvent::Planned { rebuilt, .. } = self
+            && !rebuilt.is_empty()
+        {
+            log_postgres(
+                logger,
+                Level::WARN,
+                &format!(
+                    "PostgreSQL reports {} of the indexer's own indexes as invalid, so they \
                          can't serve queries. Rebuilding them.",
-                        rebuilt.len()
-                    ),
-                    json!({"indexes": rebuilt}),
-                );
-            }
+                    rebuilt.len()
+                ),
+                json!({"indexes": rebuilt}),
+            );
         }
         let (level, msg, params) = match self {
             IndexEvent::Invalid { names } => (

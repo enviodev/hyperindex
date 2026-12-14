@@ -412,10 +412,10 @@ mod sig_parser {
         }
         fn try_keyword(&mut self, kw: &str) -> bool {
             let mark = self.pos;
-            if let Some(id) = self.ident() {
-                if id == kw {
-                    return true;
-                }
+            if let Some(id) = self.ident()
+                && id == kw
+            {
+                return true;
             }
             self.pos = mark;
             false

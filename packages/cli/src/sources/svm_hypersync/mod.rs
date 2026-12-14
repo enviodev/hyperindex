@@ -476,10 +476,10 @@ fn build_page(
     let reads_activity = !built.account_activity_columns.is_empty();
     let mut activities: HashMap<(u64, u32), Vec<&simple::AccountActivity>> = HashMap::new();
     for row in &resp.account_activity {
-        if let (Some(slot), Some(index), Some(_)) = (row.slot, row.transaction_index, row.account) {
-            if referenced_transactions.contains(&(slot, index)) {
-                activities.entry((slot, index)).or_default().push(row);
-            }
+        if let (Some(slot), Some(index), Some(_)) = (row.slot, row.transaction_index, row.account)
+            && referenced_transactions.contains(&(slot, index))
+        {
+            activities.entry((slot, index)).or_default().push(row);
         }
     }
     let mut kept: HashSet<(u64, u32)> = HashSet::new();

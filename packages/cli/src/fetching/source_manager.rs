@@ -888,10 +888,9 @@ impl SourceManager {
                     generation: replaced_generation,
                     ..
                 } = replaced
+                    && replaced_generation != generation
                 {
-                    if replaced_generation != generation {
-                        release.unsubscribe();
-                    }
+                    release.unsubscribe();
                 }
                 return;
             }
@@ -1518,7 +1517,7 @@ impl SourceManager {
                         &logger,
                         "Failed to fetch block Range".to_string(),
                         Some(bug),
-                    ))
+                    ));
                 }
             };
             let (result, request_stats) = match answer {
@@ -1737,7 +1736,7 @@ impl SourceManager {
                         &logger,
                         "Failed to fetch block hashes".to_string(),
                         Some(bug),
-                    ))
+                    ));
                 }
             };
             let (result, request_stats) = match answer {

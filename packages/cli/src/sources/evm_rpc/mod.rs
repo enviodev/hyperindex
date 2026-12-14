@@ -1072,7 +1072,7 @@ impl EvmRpcClient {
             Err(RpcError::JsonRpc { .. } | RpcError::MalformedResponse(_)) => {
                 return Err(EnrichError::BehindHead {
                     block_number: block,
-                })
+                });
             }
             Err(error) => return Err(EnrichError::Rpc(Arc::new(error))),
         };

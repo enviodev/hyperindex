@@ -238,11 +238,11 @@ fn validate(idl: &mut ProgramIdl) {
 
 fn demote(idl: &mut ProgramIdl, demoted: Unusable) {
     for (name, reason) in demoted {
-        if let Some(ix) = idl.instructions.remove(&name) {
-            if !ix.discriminator.is_empty() {
-                idl.declared_discriminators
-                    .insert(name.clone(), ix.discriminator);
-            }
+        if let Some(ix) = idl.instructions.remove(&name)
+            && !ix.discriminator.is_empty()
+        {
+            idl.declared_discriminators
+                .insert(name.clone(), ix.discriminator);
         }
         idl.unusable.insert(name, reason);
     }

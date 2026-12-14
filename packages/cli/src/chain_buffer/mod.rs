@@ -884,11 +884,11 @@ impl ChainBuffer {
         if ecosystem != Ecosystem::Svm || !allow_skipped_slot {
             return None;
         }
-        let timestamp = tables
+
+        tables
             .blocks
             .rows_down_from_block(number)
-            .find_map(|row| ecosystem.block_timestamp(&row));
-        timestamp
+            .find_map(|row| ecosystem.block_timestamp(&row))
     }
 
     #[napi]

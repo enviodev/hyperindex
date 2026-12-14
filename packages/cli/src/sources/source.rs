@@ -259,14 +259,12 @@ async fn fetch_items(
             }
         };
         let hypersync_failure = |product: &'static str| {
-            move |message: String| {
-                SourceFailure::Backoff {
-                    message: format!(
-                        "Unexpected issue while fetching events from {product} client. Attempt a retry."
-                    ),
-                    backoff_millis: None,
-                    cause: Some(message),
-                }
+            move |message: String| SourceFailure::Backoff {
+                message: format!(
+                    "Unexpected issue while fetching events from {product} client. Attempt a retry."
+                ),
+                backoff_millis: None,
+                cause: Some(message),
             }
         };
         Ok(match &*client {

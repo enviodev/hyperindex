@@ -538,7 +538,7 @@ pub(crate) async fn page(
             return Err(
                 worst_of([blocks.err(), transactions.err()].into_iter().flatten())
                     .expect("one of the two sides failed"),
-            )
+            );
         }
     };
 

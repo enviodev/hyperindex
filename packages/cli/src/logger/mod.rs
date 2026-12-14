@@ -451,7 +451,7 @@ fn sinks_for_strategy(config: &LoggerConfig) -> napi::Result<Vec<Sink>> {
             return Err(napi::Error::from_reason(format!(
                 "Invalid LOG_STRATEGY \"{other}\". Expected one of: {}.",
                 LOG_STRATEGIES.join(", ")
-            )))
+            )));
         }
     })
 }
@@ -923,7 +923,9 @@ mod tests {
             .map(|error| error.reason.clone())
         };
         let expected = |strategy: &str| {
-            Some(format!("Invalid LOG_STRATEGY \"{strategy}\". Expected one of: console-pretty, console-raw, ecs-console, ecs-console-multistream, ecs-file, file-only, both-prettyconsole."))
+            Some(format!(
+                "Invalid LOG_STRATEGY \"{strategy}\". Expected one of: console-pretty, console-raw, ecs-console, ecs-console-multistream, ecs-file, file-only, both-prettyconsole."
+            ))
         };
         assert_eq!(
             (refusal("nope"), refusal("in-memory")),

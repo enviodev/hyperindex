@@ -258,10 +258,10 @@ async fn prepare(
                 // After Incompatible: a config change is reported first, since
                 // its message names what to revert.
                 _ if holding == Holding::Diverged => {
-                    return Err(StartupError::Refused(diverged_message(&commands.reset)))
+                    return Err(StartupError::Refused(diverged_message(&commands.reset)));
                 }
                 _ if holding == Holding::Outdated => {
-                    return Err(incompatible(vec![OLDER_ENVIO.to_string()]))
+                    return Err(incompatible(vec![OLDER_ENVIO.to_string()]));
                 }
                 Plan::Resume => {}
                 Plan::AddChain(chain) => {

@@ -229,15 +229,13 @@ pub(crate) fn sort_for_batch(chains: &[ChainOrderInput], target_items: u32) -> V
 async fn build_items(chain: &mut ChainBeforeBatch, target_items: u32) -> Result<HeldItems> {
     let from_block = chain.progress_block_number + 1;
     let max_block = chain.buffer_block_number;
-    if let Some(prebuilt) = chain.prebuilt.take() {
-        if prebuilt.from_block == from_block
-            && prebuilt.max_block <= max_block
-            && prebuilt.target_items == target_items
-        {
-            if let Ok(built) = prebuilt.items.await {
-                return built;
-            }
-        }
+    if let Some(prebuilt) = chain.prebuilt.take()
+        && prebuilt.from_block == from_block
+        && prebuilt.max_block <= max_block
+        && prebuilt.target_items == target_items
+        && let Ok(built) = prebuilt.items.await
+    {
+        return built;
     }
     chain
         .buffer

@@ -565,15 +565,15 @@ fn resolve_order_by(
 
     // `id` narrows a sorting key that leads with something coarser, so it is
     // only redundant on its own: that is the key ClickHouse already gets.
-    if let [only] = resolved.as_slice() {
-        if only.column.field_name() == ID_FIELD_NAME {
-            return Err(directive_error(
-                resolver.entity,
-                ORDER_BY_DIRECTIVE,
-                "`id` on its own is already the sorting key when no `orderBy` is given",
-                "Drop the `orderBy`, or add the columns to sort by alongside `id`.",
-            ));
-        }
+    if let [only] = resolved.as_slice()
+        && only.column.field_name() == ID_FIELD_NAME
+    {
+        return Err(directive_error(
+            resolver.entity,
+            ORDER_BY_DIRECTIVE,
+            "`id` on its own is already the sorting key when no `orderBy` is given",
+            "Drop the `orderBy`, or add the columns to sort by alongside `id`.",
+        ));
     }
 
     resolved
@@ -904,7 +904,7 @@ fn resolve_filter(
                                 "Use `{name}: {{ _is_null: false }}` to index the rows where it \
                                  is set."
                             ),
-                        ))
+                        ));
                     }
                 };
                 return Ok(IndexCondition {
@@ -1444,12 +1444,12 @@ fn parse_index_directive_where(
                     return Err(anyhow!(
                         "`_in` on `{field}` should be a list of at least one value, e.g. \
                          `{field}: {{ _in: [1, 2] }}`."
-                    ))
+                    ));
                 }
                 (_, Value::List(_) | Value::Object(_)) => {
                     return Err(anyhow!(
                         "`{name}` on `{field}` should be a single value. Only `_in` takes a list."
-                    ))
+                    ));
                 }
                 (_, value) => vec![value.clone()],
             };
@@ -1500,7 +1500,7 @@ fn parse_index_directive_columns(
                             return Err(anyhow!(
                                 "Index direction must be \"ASC\" or \"DESC\", got \"{}\"",
                                 dir
-                            ))
+                            ));
                         }
                     };
                     Ok((field_name.clone(), direction))
@@ -1731,7 +1731,7 @@ impl Entity {
                                      can't compare"
                                 ),
                                 "Restrict the index by another field.",
-                            )
+                            );
                         }
                     };
                     if let Some(value) = condition

@@ -731,7 +731,9 @@ mod tests {
                 created.lines().rev().take(3).collect::<Vec<_>>()
             ),
             (
-                Some("CREATE TABLE IF NOT EXISTS `test_db`.`envio_checkpoints` ON CLUSTER '{cluster}' ("),
+                Some(
+                    "CREATE TABLE IF NOT EXISTS `test_db`.`envio_checkpoints` ON CLUSTER '{cluster}' ("
+                ),
                 Some("  `chain_id` UInt64,"),
                 vec![
                     "SETTINGS replicated_deduplication_window = 0",

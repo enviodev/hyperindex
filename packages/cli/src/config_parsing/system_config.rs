@@ -748,19 +748,19 @@ pub(crate) fn validate_clickhouse_sorting_key_scalars(
                 }
             }
             None => {
-                if let Ok(id_scalar @ GqlScalar::BigInt(_)) = entity.get_id_scalar() {
-                    if stored_as_string(&id_scalar) {
-                        return Err(anyhow!(
-                            "Invalid storage for `{}`. Its `id` is a BigInt, which ClickHouse \
+                if let Ok(id_scalar @ GqlScalar::BigInt(_)) = entity.get_id_scalar()
+                    && stored_as_string(&id_scalar)
+                {
+                    return Err(anyhow!(
+                        "Invalid storage for `{}`. Its `id` is a BigInt, which ClickHouse \
                              stores as a String (sorted lexicographically, not numerically) \
                              unless a precision is set. Since `id` is ClickHouse's sorting key, \
                              add `@config(precision: N)` with N <= \
                              {CLICKHOUSE_DECIMAL_MAX_PRECISION} so the id stores as a numeric \
                              Decimal, or set `@storage(clickhouse: {{orderBy: [...]}})` to sort \
                              by other fields.",
-                            entity.name
-                        ));
-                    }
+                        entity.name
+                    ));
                 }
             }
         }
@@ -1249,7 +1249,7 @@ impl SystemConfig {
                                     return Err(anyhow!(
                                         "Fuel network id {} is not supported",
                                         network.id
-                                    ))
+                                    ));
                                 }
                             },
                         },
@@ -1465,7 +1465,7 @@ impl SystemConfig {
                 return Err(anyhow!(
                     "Failed to deserialize config. The ecosystem \"{}\" is not supported.",
                     ecosystem
-                ))
+                ));
             }
             None => Ecosystem::Evm,
         };
@@ -1592,28 +1592,33 @@ impl DataSource {
                 continue;
             }
             match parse_url(rpc.url.as_str()) {
-              None => return Err(anyhow!("The RPC url \"{}\" is incorrect format. The RPC url needs to start with either http:// or https://", rpc.url)),
-              Some(url) => {
-                let ws = match rpc.ws.as_deref().filter(|ws_url| !ws_url.is_empty()) {
-                    Some(ws_url) => {
-                        if ws_url.starts_with("wss://") || ws_url.starts_with("ws://") {
-                            Some(ws_url.trim_end_matches('/').to_string())
-                        } else {
-                            return Err(anyhow!(
-                                "The WebSocket URL \"{}\" is in incorrect format. \
+                None => {
+                    return Err(anyhow!(
+                        "The RPC url \"{}\" is incorrect format. The RPC url needs to start with either http:// or https://",
+                        rpc.url
+                    ));
+                }
+                Some(url) => {
+                    let ws = match rpc.ws.as_deref().filter(|ws_url| !ws_url.is_empty()) {
+                        Some(ws_url) => {
+                            if ws_url.starts_with("wss://") || ws_url.starts_with("ws://") {
+                                Some(ws_url.trim_end_matches('/').to_string())
+                            } else {
+                                return Err(anyhow!(
+                                    "The WebSocket URL \"{}\" is in incorrect format. \
                                  Expected wss:// or ws:// protocol.",
-                                ws_url
-                            ));
+                                    ws_url
+                                ));
+                            }
                         }
-                    }
-                    None => None,
-                };
-                rpcs.push(Rpc {
-                    url,
-                    ws,
-                    ..rpc.clone()
-                })
-              }
+                        None => None,
+                    };
+                    rpcs.push(Rpc {
+                        url,
+                        ws,
+                        ..rpc.clone()
+                    })
+                }
             }
         }
 
@@ -1635,7 +1640,7 @@ impl DataSource {
             None => {
                 let url = hypersync_endpoint_url.ok_or_else(|| {
                     anyhow!(
-                    "Failed to automatically find HyperSync endpoint for the chain {chain_id}. \
+                        "Failed to automatically find HyperSync endpoint for the chain {chain_id}. \
                      If the chain is supported by HyperSync, provide the endpoint manually:\n\n\
                      chains:\n  - id: {chain_id}\n    hypersync_config:\n      \
                      url: https://{chain_id}.hypersync.xyz\n\n\
@@ -1643,9 +1648,9 @@ impl DataSource {
                      chains:\n  - id: {chain_id}\n    rpc:\n      \
                      url: https://your-rpc-endpoint\n      for: sync\n\n\
                      Read more: {docs_url}",
-                    chain_id = network.id,
-                    docs_url = links::DOC_CONFIGURATION_SCHEMA_HYPERSYNC_CONFIG
-                )
+                        chain_id = network.id,
+                        docs_url = links::DOC_CONFIGURATION_SCHEMA_HYPERSYNC_CONFIG
+                    )
                 })?;
 
                 let parsed_url = parse_url(&url).ok_or_else(|| anyhow!(
@@ -2152,18 +2157,17 @@ impl Contract {
                 (EventKind::Fuel(_), Some(sighash)) => Some(sighash.clone()),
                 (EventKind::Svm(_), _) | (_, None) => None,
             };
-            if let Some(dispatch_key) = dispatch_key {
-                if let Some(existing) =
+            if let Some(dispatch_key) = dispatch_key
+                && let Some(existing) =
                     seen_by_dispatch_key.insert(dispatch_key, event.name.clone())
-                {
-                    return Err(anyhow!(
-                        "Contract {name} has two events the indexer can't tell apart: \
+            {
+                return Err(anyhow!(
+                    "Contract {name} has two events the indexer can't tell apart: \
                          \"{existing}\" and \"{}\". They match the same on-chain data, so the \
                          indexer can't decide which one a log belongs to. Please remove one of \
                          them.",
-                        event.name,
-                    ));
-                }
+                    event.name,
+                ));
             }
         }
 
