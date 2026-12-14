@@ -113,21 +113,22 @@ fn chain_name(ecosystem: &str, chain_id: &str) -> Option<String> {
     if ecosystem != "evm" {
         return None;
     }
+    let network = Network::from_network_id(chain_id.parse().ok()?).ok()?;
+    if network == Network::EthereumMainnet {
+        return Some("Ethereum".to_string());
+    }
     Some(
-        match Network::from_network_id(chain_id.parse().ok()?).ok()? {
-            Network::EthereumMainnet => "Ethereum".to_string(),
-            network => network
-                .to_string()
-                .split('-')
-                .map(|word| {
-                    let mut chars = word.chars();
-                    chars.next().map_or(String::new(), |first| {
-                        first.to_uppercase().chain(chars).collect()
-                    })
+        network
+            .to_string()
+            .split('-')
+            .map(|word| {
+                let mut chars = word.chars();
+                chars.next().map_or(String::new(), |first| {
+                    first.to_uppercase().chain(chars).collect()
                 })
-                .collect::<Vec<_>>()
-                .join(" "),
-        },
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
     )
 }
 
@@ -320,7 +321,7 @@ impl State {
                 .iter()
                 .filter_map(|chain| match chain.progress {
                     Progress::Synced { caught_up_at, .. } => Some(caught_up_at),
-                    _ => None,
+                    Progress::SearchingForEvents | Progress::Syncing { .. } => None,
                 })
                 .fold(0., f64::max);
             let took = caught_up_at - self.info.start_time;

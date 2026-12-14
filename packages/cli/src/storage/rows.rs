@@ -161,7 +161,12 @@ pub(crate) fn lay_out(cells: &[Cell<'_>], columns: Vec<ColumnRead>) -> Result<Re
                     .step_by(width)
                     .map(|cell| match cell {
                         Cell::Arr(items) => items.len(),
-                        _ => 0,
+                        Cell::Null
+                        | Cell::Bool(_)
+                        | Cell::Num(_)
+                        | Cell::Str(_)
+                        | Cell::Bytes(_)
+                        | Cell::Timestamp(_) => 0,
                     })
                     .sum(),
             }),
@@ -257,7 +262,13 @@ pub(crate) fn rollback(
                     .filter(|(column, _)| *column != change)
                     .map(|(_, cell)| cell.clone()),
             ),
-            other => bail!("`{CHANGE_COLUMN}` holds {other:?}, which is no change"),
+            other @ (Cell::Null
+            | Cell::Bool(_)
+            | Cell::Num(_)
+            | Cell::Str(_)
+            | Cell::Bytes(_)
+            | Cell::Timestamp(_)
+            | Cell::Arr(_)) => bail!("`{CHANGE_COLUMN}` holds {other:?}, which is no change"),
         }
     }
     let mut restored_columns = restored.columns;

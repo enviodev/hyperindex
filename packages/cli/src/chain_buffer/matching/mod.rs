@@ -132,7 +132,7 @@ impl Topic0Index {
             for filter in &registration.filters {
                 match &filter.0[0] {
                     TopicConstraint::Values(values) => topics.extend(values.iter().copied()),
-                    _ => open = true,
+                    TopicConstraint::Any | TopicConstraint::ContractAddresses => open = true,
                 }
             }
             if open {
