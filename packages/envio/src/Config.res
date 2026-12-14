@@ -644,7 +644,8 @@ let isolate = (config: t, ~chainIds: array<ChainId.t>) => {
 }
 
 // A config parsed the way a user's project would, from `yaml` and what the
-// options give, never the filesystem or the process environment.
+// options give, never the filesystem. `env` feeds the YAML's interpolation;
+// runtime settings still come from the process environment.
 let fromUserApi = (~schema=?, ~env=?, ~files=?, ~command=?, yaml) =>
   Core.projectConfigFromUserApi(yaml, {?schema, ?env, ?files, ?command})->fromNative
 
