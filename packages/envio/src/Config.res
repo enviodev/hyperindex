@@ -702,12 +702,25 @@ module Testing = {
   let fromUserApi = (~schema=?, ~env=?, ~files=?, ~command=?, yaml) =>
     Core.Testing.projectConfigFromUserApi(yaml, {?schema, ?env, ?files, ?command})->fromNative
 
-  // The same config, loaded again driving only `chainIds`: what an `envio
-  // start --chain` process loads.
-  let isolate = (config: t, ~chainIds: array<ChainId.t>) =>
-    config.native
-    ->Core.Testing.projectConfigWithCommand({isolatedChains: chainIds, isDev: config.isDev})
-    ->fromNative
+  // The same config driving only `chainIds`: Rust loads it again under
+  // `envio start --chain`'s command, and the chains already built stay, so
+  // what a test set on them stays too.
+  let isolate = (config: t, ~chainIds: array<ChainId.t>) => {
+    chainIds->Array.forEach(chainId => config->getChain(~chainId)->ignore)
+    let native = config.native->Core.Testing.projectConfigWithCommand({
+      isolatedChains: chainIds,
+      isDev: config.isDev,
+    })
+    let chains =
+      config.chainMap->ChainMap.values->Array.filter(chain => chainIds->Array.includes(chain.id))
+    {
+      ...config,
+      native,
+      chainMap: chains->Array.map(chain => (chain.id, chain))->ChainMap.fromArrayUnsafe,
+      defaultChain: chains->Array.get(0),
+      isolated: true,
+    }
+  }
 
   // Makes `load` return `config`: what a test indexer runs.
   let prime = (config: t): unit => cached := Some(config)

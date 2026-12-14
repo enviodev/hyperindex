@@ -1156,7 +1156,7 @@ chains:
     skip: true
     start_block: 0
 `,
-      "Failed serializing config: All chains are skipped. At least one chain must be active to run the indexer.",
+      "All chains are skipped. At least one chain must be active to run the indexer.",
     ),
   ]->Array.forEach(((name, yaml, message)) => {
     it(name, t => expectParseError(t, yaml, message))
