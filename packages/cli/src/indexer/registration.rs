@@ -65,8 +65,7 @@ pub struct OnEventCall {
     pub fields: Option<Value>,
     /// Absent without a `where`.
     pub where_by_chain: Option<Vec<ChainWhere>>,
-    /// The user frames of the call, innermost first, each `path:line`.
-    pub call_site: Vec<String>,
+    pub call_site: CallSite,
 }
 
 /// One chain an `onBlock` or `onSlot` `where` keeps.
@@ -87,8 +86,7 @@ pub struct OnBlockCall {
     pub name: String,
     pub fields: Option<Value>,
     pub ranges: Vec<ChainBlockRange>,
-    /// The user frames of the call, innermost first, each `path:line`.
-    pub call_site: Vec<String>,
+    pub call_site: CallSite,
 }
 
 /// One chain an `onTransaction` `where` keeps: `true` or its filter object.
@@ -105,8 +103,7 @@ pub struct OnTransactionCall {
     pub name: String,
     pub fields: Option<Value>,
     pub where_by_chain: Vec<ChainTransactionWhere>,
-    /// The user frames of the call, innermost first, each `path:line`.
-    pub call_site: Vec<String>,
+    pub call_site: CallSite,
 }
 
 /// The fields one registration reads, by table, in selection order.
@@ -284,6 +281,43 @@ struct ChainCalls {
     transactions: Vec<TransactionRegistrationEntry>,
 }
 
+/// Where user code made a registration call.
+#[napi(object)]
+#[derive(Clone, Default, PartialEq)]
+pub struct CallSite {
+    /// The user files on the call's stack, innermost first, relative to the
+    /// working directory.
+    pub files: Vec<String>,
+    /// The line of the call in the innermost file.
+    pub line: u32,
+    /// Made while envio's loader evaluated the handler files, rather than by a
+    /// module something else, such as a test, imported.
+    pub loaded_by_envio: bool,
+}
+
+impl CallSite {
+    /// Whether `self`, made by envio's loader, repeats `earlier`, made by a
+    /// module something else imported: the same file evaluated a second time,
+    /// once by a test's import and once by envio. Compared by file, not line: the test
+    /// runner transforms its copy, and a transform without a source map shifts
+    /// its lines. A runner can add the importer's files below the file's own.
+    fn repeats(&self, earlier: &CallSite) -> bool {
+        let shared = self.files.len().min(earlier.files.len());
+        self.loaded_by_envio
+            && !earlier.loaded_by_envio
+            && shared > 0
+            && self.files[..shared] == earlier.files[..shared]
+    }
+
+    fn location(&self) -> String {
+        format!(
+            "{}:{}",
+            self.files.first().map_or("", String::as_str),
+            self.line
+        )
+    }
+}
+
 /// A call's options: everything but its call site.
 #[derive(Clone, PartialEq)]
 enum CallOptions {
@@ -294,14 +328,7 @@ enum CallOptions {
 
 struct RecordedCall {
     options: CallOptions,
-    call_site: Vec<String>,
-}
-
-/// One call site, as two module instances of a file report it: a runner that
-/// evaluates the file itself can add its importer's frames below the file's.
-fn same_call_site(a: &[String], b: &[String]) -> bool {
-    let shared = a.len().min(b.len());
-    shared > 0 && a[..shared] == b[..shared]
+    call_site: CallSite,
 }
 
 /// The calls the handler files made, against the config they were made for.
@@ -837,15 +864,17 @@ impl Registry {
             .find(|contract| contract.name == name)
     }
 
-    /// Keeps a valid call, unless its file already made it: a file evaluated
-    /// twice registers everything in it twice.
-    fn record(&mut self, options: CallOptions, call_site: Vec<String>) -> napi::Result<()> {
-        if let Some(location) = call_site.first() {
-            if self.calls.iter().any(|recorded| {
-                recorded.options == options && same_call_site(&recorded.call_site, &call_site)
-            }) {
-                return Err(reason(self.repeated_call_message(&options, location)));
-            }
+    /// Keeps a valid call, unless a copy of its file already made it: a file
+    /// evaluated twice registers everything in it twice.
+    fn record(&mut self, options: CallOptions, call_site: CallSite) -> napi::Result<()> {
+        if self
+            .calls
+            .iter()
+            .any(|recorded| recorded.options == options && call_site.repeats(&recorded.call_site))
+        {
+            return Err(reason(
+                self.repeated_call_message(&options, &call_site.location()),
+            ));
         }
         self.calls.push(RecordedCall { options, call_site });
         Ok(())
@@ -2144,13 +2173,22 @@ chains:
             is_wildcard: false,
             fields: None,
             where_by_chain,
-            call_site: vec![],
+            call_site: CallSite::default(),
         }
     }
 
-    fn called_at(call_site: &[&str], call: OnEventCall) -> OnEventCall {
+    fn called_at(
+        files: &[&str],
+        line: u32,
+        loaded_by_envio: bool,
+        call: OnEventCall,
+    ) -> OnEventCall {
         OnEventCall {
-            call_site: call_site.iter().map(|frame| frame.to_string()).collect(),
+            call_site: CallSite {
+                files: files.iter().map(|file| file.to_string()).collect(),
+                line,
+                loaded_by_envio,
+            },
             ..call
         }
     }
@@ -2255,18 +2293,23 @@ chains:
     }
 
     #[test]
-    fn a_file_evaluated_twice_is_refused_at_its_second_call() {
+    fn a_file_a_test_imported_is_refused_when_envio_loads_it_again() {
         let mut registry = registry(TWO_CHAINS);
-        // A test runner's copy of the file can report its importer below it.
+        // The test runner's copy reports its importer below it, and another line:
+        // its transform kept no source map.
         registry
             .on_event(called_at(
-                &["src/handlers/Totals.ts:3", "test/indexer.test.ts:1"],
+                &["src/handlers/Totals.ts", "test/indexer.test.ts"],
+                5,
+                false,
                 on_event(false, None),
             ))
             .unwrap();
         let message = registry
             .on_event(called_at(
-                &["src/handlers/Totals.ts:3"],
+                &["src/handlers/Totals.ts"],
+                3,
+                true,
                 on_event(false, None),
             ))
             .unwrap_err()
@@ -2279,18 +2322,23 @@ chains:
     }
 
     #[test]
-    fn a_line_registering_other_options_or_a_helper_called_from_two_lines_is_allowed() {
+    fn the_same_options_twice_from_one_load_or_from_a_test_through_a_helper_are_allowed() {
         let mut registry = registry(TWO_CHAINS);
-        let keep_all = Some(vec![chain_where(1, json!(true))]);
         let accepted = [
-            called_at(&["src/handlers/Totals.ts:3"], on_event(false, None)),
-            called_at(&["src/handlers/Totals.ts:3"], on_event(false, keep_all)),
+            // Two handlers of one event in one handler file.
+            called_at(&["src/handlers/Totals.ts"], 3, true, on_event(false, None)),
+            called_at(&["src/handlers/Totals.ts"], 7, true, on_event(false, None)),
+            // A test registers through a helper the handler files use too.
             called_at(
-                &["src/helpers.ts:2", "src/handlers/Totals.ts:8"],
+                &["src/helpers.ts", "test/indexer.test.ts"],
+                2,
+                false,
                 on_event(true, None),
             ),
             called_at(
-                &["src/helpers.ts:2", "src/handlers/Totals.ts:9"],
+                &["src/helpers.ts", "src/handlers/Totals.ts"],
+                2,
+                true,
                 on_event(true, None),
             ),
         ]
@@ -2366,7 +2414,7 @@ programs:
                     is_wildcard: false,
                     fields: None,
                     where_by_chain: value.map(|value| vec![chain_where(SOLANA, value)]),
-                    call_site: vec![],
+                    call_site: CallSite::default(),
                 })
                 .unwrap();
         }
@@ -2421,7 +2469,7 @@ programs:
                     is_wildcard: false,
                     fields: None,
                     where_by_chain: None,
-                    call_site: vec![],
+                    call_site: CallSite::default(),
                 })
                 .unwrap();
         }

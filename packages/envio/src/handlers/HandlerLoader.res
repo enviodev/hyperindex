@@ -90,12 +90,13 @@ let registerAllHandlers = async (
   HandlerRegister.startRegistration(~config, ~logger)
   registerTsHooks()
 
-  let _ = await autoLoadFiles->Array.map(importHandler)->Promise.all
-
-  let _ = await config.contractHandlers
-  ->Array.filterMap(({handler}) => handler)
-  ->Array.map(importHandler)
-  ->Promise.all
+  await HandlerRegister.whileLoading(async () => {
+    let _ = await autoLoadFiles->Array.map(importHandler)->Promise.all
+    let _ = await config.contractHandlers
+    ->Array.filterMap(({handler}) => handler)
+    ->Array.map(importHandler)
+    ->Promise.all
+  })
 
   HandlerRegister.finishRegistration(~config)
 }

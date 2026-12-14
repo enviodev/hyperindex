@@ -330,6 +330,18 @@ type chainWhere = {
   readsAddresses: bool,
 }
 
+// Where user code made a registration call. Rust compares the files of a call
+// envio's loader made with those of one a module something else imported made,
+// to tell a file a test imported and envio evaluated again.
+type callSite = {
+  // The user files on the call's stack, innermost first, relative to the
+  // working directory.
+  files: array<string>,
+  // The line of the call in the innermost file.
+  line: int,
+  loadedByEnvio: bool,
+}
+
 type onEventCall = {
   contractName: string,
   eventName: string,
@@ -337,8 +349,7 @@ type onEventCall = {
   isWildcard: bool,
   fields?: unknown,
   whereByChain?: array<chainWhere>,
-  // The user frames of the call, innermost first, each `path:line`.
-  callSite: array<string>,
+  callSite: callSite,
 }
 
 type chainBlockRange = {
@@ -353,7 +364,7 @@ type onBlockCall = {
   name: string,
   fields?: unknown,
   ranges: array<chainBlockRange>,
-  callSite: array<string>,
+  callSite: callSite,
 }
 
 type chainTransactionWhere = {chainId: ChainId.t, value: unknown}
@@ -362,7 +373,7 @@ type onTransactionCall = {
   name: string,
   fields?: unknown,
   whereByChain: array<chainTransactionWhere>,
-  callSite: array<string>,
+  callSite: callSite,
 }
 
 // The fields a registration reads when it names its own.

@@ -36,6 +36,8 @@ type activeRegistration = {
   // Effects the handler files defined without `mode`, named in one warning.
   deprecatedEffectNames: array<string>,
   mutable finished: bool,
+  // While envio's loader imports the handler files.
+  mutable loading: bool,
 }
 
 // Test-only: reset to fresh-import state so a new registration cycle starts
@@ -57,9 +59,8 @@ let preRegistered =
   )
 
 // The user code that made a registration call, innermost first: its stack
-// frames, and their `path:line` relative to the working directory, which Rust
-// compares to tell one call site from another.
-type callSite = {frames: array<string>, locations: array<string>}
+// frames, for an error to name, and their files, for Rust to compare.
+type callSite = {frames: array<string>, files: array<string>, line: int}
 
 let captureCallSite = (): callSite => {
   let located =
@@ -68,9 +69,11 @@ let captureCallSite = (): callSite => {
     ->Array.filterMap(frame => frame->UserStack.location->Option.map(location => (frame, location)))
   {
     frames: located->Array.map(((frame, _)) => frame),
-    locations: located->Array.map(((_, (file, line))) =>
-      `${NodeJs.Path.relative(NodeJs.Process.cwd(), file)}:${line}`
-    ),
+    files: located->Array.map(((_, (file, _))) => NodeJs.Path.relative(NodeJs.Process.cwd(), file)),
+    line: located
+    ->Array.get(0)
+    ->Option.flatMap(((_, (_, line))) => line->Int.fromString)
+    ->Option.getOr(0),
   }
 }
 
@@ -91,24 +94,26 @@ let pointAtCallSite = (error, callSite) => {
   }
 }
 
-let withRegistration = (fn: (activeRegistration, ~callSite: array<string>) => unit) => {
+let withRegistration = (fn: (activeRegistration, ~callSite: Core.callSite) => unit) => {
   let callSite = captureCallSite()
-  let run = (r: activeRegistration) =>
+  let run = (r: activeRegistration, ~loadedByEnvio) =>
     try {
       if r.finished {
         JsError.throwWithMessage(
           "The indexer finished initializing, so no more handlers can be registered. Make sure the handlers are registered on the top level of the file.",
         )
       }
-      fn(r, ~callSite=callSite.locations)
+      fn(r, ~callSite={files: callSite.files, line: callSite.line, loadedByEnvio})
     } catch {
     | JsExn(error) =>
       error->pointAtCallSite(callSite)
       JsExn.throw(error)
     }
   switch getActiveRegistration() {
-  | None => preRegistered->Array.push(run)
-  | Some(r) => run(r)
+  // A call queued before registration starts came from a module something
+  // else imported: envio's loader imports the handler files after.
+  | None => preRegistered->Array.push(r => run(r, ~loadedByEnvio=false))
+  | Some(r) => run(r, ~loadedByEnvio=r.loading)
   }
 }
 
@@ -126,6 +131,7 @@ let makeRegistration = (~config: Config.t, ~logger): registration => {
   onRollbackHandlers: [],
   deprecatedEffectNames: [],
   finished: false,
+  loading: false,
 }
 
 // Idempotent: handlers register once (import-cached), so the first call makes
@@ -752,6 +758,20 @@ let chainRegistrationsOf = (
     onRollbackHandlers: r.onRollbackHandlers->Array.copy,
   }
 }
+
+// Envio's loader imports the handler files inside `load`. A call made
+// meanwhile is the loader's; any other came from a module something else, such
+// as a test, imported.
+let whileLoading = (load: unit => promise<unit>) =>
+  switch getActiveRegistration() {
+  | Some(r) =>
+    r.loading = true
+    load()->Promise.finally(() => r.loading = false)
+  | None =>
+    JsError.throwWithMessage(
+      "The indexer has not started registering handlers, so can't load them.",
+    )
+  }
 
 let finishRegistration = (~config: Config.t): registrations => {
   switch getActiveRegistration() {
