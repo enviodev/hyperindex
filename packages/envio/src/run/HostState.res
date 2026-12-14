@@ -242,6 +242,7 @@ let make = (
         sourceTiming,
       },
       ~chains=startChains,
+      ~hostSourcedChainIds=config->Runtime.hostSourcedChainIds,
       ~hostSources,
       ~logger,
       ~clock,
@@ -358,7 +359,6 @@ let makeFromDbState = (
         ~onEventRegistrations,
         ~onBlockRegistrations,
         ~onTransactionRegistrations,
-        ~maxAddressesPerRequest=config.maxAddrInPartition,
         ~logger,
       ),
     )

@@ -511,27 +511,33 @@ fn resumed_chains(config: &StartupConfig, progress: &[ChainProgress]) -> Vec<Cha
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::indexer::config::tests::startup_of;
     use napi::bindgen_prelude::BigInt;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
 
     fn config() -> StartupConfig {
-        StartupConfig::from_public_json(
-            &json!({
-                "name": "indexer",
-                "storage": {"postgres": true, "clickhouse": false},
-                "evm": {
-                    "contracts": {"Gravatar": {"abi": []}},
-                    "chains": [
-                        {"name": "1", "id": 1, "startBlock": 100, "endBlock": 500,
-                         "hypersync": "https://1.hypersync.xyz"},
-                        {"name": "137", "id": 137, "startBlock": 0}
-                    ]
-                }
-            })
-            .to_string(),
+        startup_of(
+            r#"
+name: indexer
+contracts:
+  - name: Gravatar
+    events:
+      - event: NewGravatar()
+chains:
+  - id: 1
+    start_block: 100
+    end_block: 500
+    contracts:
+      - name: Gravatar
+  - id: 137
+    start_block: 0
+    rpc:
+      url: http://localhost:8545
+      for: sync
+    contracts:
+      - name: Gravatar
+"#,
         )
-        .unwrap()
     }
 
     fn resumed_row(id: i64, start_block: i64) -> ChainProgress {
@@ -669,21 +675,30 @@ mod tests {
     fn merges_worker_reports_in_the_order_the_workers_were_forked() {
         // Chain 137 comes first in config.yaml, so neither the worker keys ("1" < "137")
         // nor the order the reports arrive in matches the order the workers were forked.
-        let config = StartupConfig::from_public_json(
-            &json!({
-                "name": "indexer",
-                "storage": {"postgres": true, "clickhouse": false},
-                "evm": {
-                    "contracts": {"Gravatar": {"abi": []}},
-                    "chains": [
-                        {"name": "137", "id": 137, "startBlock": 0},
-                        {"name": "1", "id": 1, "startBlock": 100}
-                    ]
-                }
-            })
-            .to_string(),
-        )
-        .unwrap();
+        let config = startup_of(
+            r#"
+name: indexer
+contracts:
+  - name: Gravatar
+    events:
+      - event: NewGravatar()
+chains:
+  - id: 137
+    start_block: 0
+    rpc:
+      url: http://localhost:8545
+      for: sync
+    contracts:
+      - name: Gravatar
+  - id: 1
+    start_block: 100
+    rpc:
+      url: http://localhost:8545
+      for: sync
+    contracts:
+      - name: Gravatar
+"#,
+        );
         let progress = [resumed_row(137, 0), resumed_row(1, 100)];
         let readings = Readings::new();
         readings.start_supervising(

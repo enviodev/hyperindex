@@ -55,9 +55,11 @@ let deployment = (
   ~schema=schema,
   ~addressFormat="checksum",
   ~storage="",
+  ~command=?,
 ) =>
   Scenario.make(
     ~schema,
+    ~command?,
     ~unsupported=storage === "" ? [] : Scenario.configuresOwnStorage,
     ~configYaml=`
 name: ${name}
@@ -615,17 +617,11 @@ Pick one:
       ])
       await indexer.waitUntilReady()
       await indexer.waitUntilIdle()
-      let publicConfigJson = switch deployment(
-        ~chains=[chain(1, ~endBlock=1000)],
-      ).publicConfigJson {
-      | Object(fields) =>
-        let fields = fields->Dict.copy
-        fields->Dict.set("projectFlags", JSON.Encode.string("-d indexer --config config.head.yaml"))
-        JSON.Object(fields)
-      | json => json
-      }
       let config =
-        publicConfigJson->Config.fromPublic->Scenario.withMockSources(~sources=[(1, source)])
+        deployment(
+          ~chains=[chain(1, ~endBlock=1000)],
+          ~command={projectFlags: "-d indexer --config config.head.yaml"},
+        ).config->Scenario.withMockSources(~sources=[(1, source)])
 
       let refusal = switch await indexer.restart(~config, ()) {
       | _ => None

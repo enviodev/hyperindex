@@ -1,14 +1,5 @@
 type paramMeta = Internal.paramMeta
 
-let paramMetaSchema = S.recursive(self =>
-  S.object((s): paramMeta => {
-    name: s.field("name", S.string),
-    abiType: s.field("abiType", S.string),
-    indexed: s.fieldOr("indexed", S.bool, false),
-    components: ?s.field("components", S.option(S.array(self))),
-  })
-)
-
 // Normalize a value that could be a single item or an array into an array
 let normalizeOrThrow: 'a => array<'a> = value => {
   if Array.isArray(value->Obj.magic) {
@@ -265,35 +256,21 @@ let buildIndexedParam = (p: paramMeta): LogSelection.indexedParam => {
 
 // ============== Field selection ==============
 
-// Always-included block fields (number, timestamp, hash) are prepended
-// at runtime so they're always present regardless of config.
-let alwaysIncludedBlockFields: array<Internal.evmBlockField> = [Number, Timestamp, Hash]
-
+// What config.yaml selects for an event, as Rust resolved it.
 let resolveFieldSelection = (
-  ~blockFields: option<array<Internal.evmBlockField>>,
-  ~transactionFields: option<array<Internal.evmTransactionField>>,
-  ~globalBlockFieldsSet: Utils.Set.t<Internal.evmBlockField>,
-  ~globalTransactionFieldsSet: Utils.Set.t<Internal.evmTransactionField>,
-) => {
-  let selectedBlockFields = switch blockFields {
-  | Some(fields) => Utils.Set.fromArray(Array.concat(alwaysIncludedBlockFields, fields))
-  | None => globalBlockFieldsSet
-  }
-  let selectedTransactionFields = switch transactionFields {
-  | Some(fields) => Utils.Set.fromArray(fields)
-  | None => globalTransactionFieldsSet
-  }
+  ~blockFields: array<Internal.evmBlockField>,
+  ~transactionFields: array<Internal.evmTransactionField>,
+) =>
   Internal.makeFieldSelection(
-    ~blockFields=selectedBlockFields->(
-      Utils.magic: Utils.Set.t<Internal.evmBlockField> => Utils.Set.t<string>
+    ~blockFields=Utils.Set.fromArray(
+      blockFields->(Utils.magic: array<Internal.evmBlockField> => array<string>),
     ),
-    ~transactionFields=selectedTransactionFields->(
-      Utils.magic: Utils.Set.t<Internal.evmTransactionField> => Utils.Set.t<string>
+    ~transactionFields=Utils.Set.fromArray(
+      transactionFields->(Utils.magic: array<Internal.evmTransactionField> => array<string>),
     ),
     ~blockMaskFn=Evm.eventBlockFieldMask,
     ~transactionMaskFn=Evm.eventTransactionFieldMask,
   )
-}
 
 // `block.number` is the item's own key, so an inline selection, an event's or
 // a transaction handler's, carries it whether or not the handler listed it.
@@ -487,10 +464,8 @@ let buildEvmEventConfig = (
   ~eventName: string,
   ~sighash: option<string>,
   ~params: array<paramMeta>,
-  ~blockFields: option<array<Internal.evmBlockField>>=?,
-  ~transactionFields: option<array<Internal.evmTransactionField>>=?,
-  ~globalBlockFieldsSet: Utils.Set.t<Internal.evmBlockField>=Utils.Set.make(),
-  ~globalTransactionFieldsSet: Utils.Set.t<Internal.evmTransactionField>=Utils.Set.make(),
+  ~blockFields: array<Internal.evmBlockField>=[],
+  ~transactionFields: array<Internal.evmTransactionField>=[],
 ): Internal.evmEventConfig => {
   let topicCount =
     params->Array.reduce(sighash->Option.isSome ? 1 : 0, (acc, p) => p.indexed ? acc + 1 : acc)
@@ -500,12 +475,7 @@ let buildEvmEventConfig = (
     contractName,
     paramsRawEventSchema: buildParamsSchema(params),
     simulateParamsSchema: buildSimulateParamsSchema(params),
-    fieldSelection: resolveFieldSelection(
-      ~blockFields,
-      ~transactionFields,
-      ~globalBlockFieldsSet,
-      ~globalTransactionFieldsSet,
-    ),
+    fieldSelection: resolveFieldSelection(~blockFields, ~transactionFields),
     sighash,
     topicCount,
     paramsMetadata: params,
