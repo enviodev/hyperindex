@@ -9,10 +9,10 @@ use napi_derive::napi;
 use super::to_napi;
 use crate::js_number::u64_to_js;
 
-use super::decoded::{DecodedEvent, DecodedEventInput, DecodedEvents};
-use super::merge::{first_hash_mismatch, HashMismatch};
-use super::tables::table::{block_of_key, Chunk, Table};
 use super::Ecosystem;
+use super::decoded::{DecodedEvent, DecodedEventInput, DecodedEvents};
+use super::merge::{HashMismatch, first_hash_mismatch};
+use super::tables::table::{Chunk, Table, block_of_key};
 
 pub(crate) struct PageData {
     pub(crate) ecosystem: Ecosystem,

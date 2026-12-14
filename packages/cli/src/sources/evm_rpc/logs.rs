@@ -5,11 +5,11 @@
 
 use std::borrow::Cow;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
+use super::RawLog;
 use super::classify::is_result_cap_message;
 use super::client::{JsonRpcClient, RpcError};
-use super::RawLog;
 use crate::chain_buffer::selection::evm::{
     AddressFreeOrigin, BuiltLogSelection, Emitters, SelectionByAddress,
 };
@@ -173,7 +173,7 @@ pub(super) async fn request_selection_logs<'a>(
             return Ok(vec![LogsAnswer {
                 selection: Cow::Borrowed(selection),
                 logs,
-            }])
+            }]);
         }
         Err(error) => error,
     };

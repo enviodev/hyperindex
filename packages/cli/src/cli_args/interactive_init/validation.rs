@@ -1,7 +1,7 @@
 use alloy_json_abi::Event as AlloyEvent;
 use colored::Colorize;
 use inquire::validator::CustomTypeValidator;
-use inquire::{validator::Validation, CustomUserError};
+use inquire::{CustomUserError, validator::Validation};
 use std::collections::BTreeMap;
 use std::fmt::Display;
 

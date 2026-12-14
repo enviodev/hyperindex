@@ -1,6 +1,6 @@
 use crate::clap_definitions::ToolsSubcommand;
-use anyhow::{anyhow, Context, Result};
-use serde_json::{json, Value};
+use anyhow::{Context, Result, anyhow};
+use serde_json::{Value, json};
 use std::time::Duration;
 
 const MCP_ENDPOINT: &str = "https://docs.envio.dev/mcp";
@@ -90,13 +90,13 @@ async fn call_mcp_tool(name: &str, arguments: Value) -> Result<String> {
 
     let mut out = String::new();
     for block in content {
-        if block.get("type").and_then(Value::as_str) == Some("text") {
-            if let Some(text) = block.get("text").and_then(Value::as_str) {
-                if !out.is_empty() {
-                    out.push('\n');
-                }
-                out.push_str(text);
+        if block.get("type").and_then(Value::as_str) == Some("text")
+            && let Some(text) = block.get("text").and_then(Value::as_str)
+        {
+            if !out.is_empty() {
+                out.push('\n');
             }
+            out.push_str(text);
         }
     }
     Ok(out)

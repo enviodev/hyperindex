@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
 
@@ -52,16 +52,16 @@ impl EffectCache {
     pub(crate) fn from_table_name(table_name: &str) -> Option<Self> {
         let rest = table_name.strip_prefix("envio_")?;
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        if digits > 0 {
-            if let Some(effect_name) = rest[digits..].strip_prefix("_effect_") {
-                if effect_name.is_empty() {
-                    return None;
-                }
-                return Some(Self {
-                    effect_name: effect_name.to_string(),
-                    scope: Scope::Chain(parse_chain_id(&rest[..digits])?),
-                });
+        if digits > 0
+            && let Some(effect_name) = rest[digits..].strip_prefix("_effect_")
+        {
+            if effect_name.is_empty() {
+                return None;
             }
+            return Some(Self {
+                effect_name: effect_name.to_string(),
+                scope: Scope::Chain(parse_chain_id(&rest[..digits])?),
+            });
         }
         match rest.strip_prefix("effect_") {
             Some(effect_name) if !effect_name.is_empty() => Some(Self {

@@ -15,17 +15,17 @@ use crate::address_store::{AddressSet, StoreInner};
 use crate::chain_buffer::matching::fuel::{FuelMatcher, ReceiptMatchFields};
 use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::selection::fuel as selection;
-use crate::chain_buffer::tables::fuel::{push_block, push_receipt, ReceiptInput};
+use crate::chain_buffer::tables::fuel::{ReceiptInput, push_block, push_receipt};
 use crate::chain_buffer::{ChainBuffer, Ecosystem, FuelRegistrations};
 use crate::hypersync_http::{
-    classify_reply, locate_file, read_files_in_message, read_packed_message, HttpClient,
-    HttpVersion, Reply,
+    HttpClient, HttpVersion, Reply, classify_reply, locate_file, read_files_in_message,
+    read_packed_message,
 };
 use crate::sources::failure::ClientError;
 pub(crate) use config::ClientConfig;
 use hyperfuel_net_types as net_types;
 use selection::{BuiltSelection, RegistrationKind};
-use types::{push_unique, required, BlockColumns, ReceiptColumns, ReceiptRow};
+use types::{BlockColumns, ReceiptColumns, ReceiptRow, push_unique, required};
 
 pub(crate) struct FuelHyperSyncClient {
     http: HttpClient,
@@ -397,8 +397,8 @@ fn request_err(prefix: &str, e: anyhow::Error) -> ClientError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::address_store::test_support::fuel_store;
     use crate::address_store::AddressStore;
+    use crate::address_store::test_support::fuel_store;
     use crate::chain_buffer::matching::ContractRegisters;
     use crate::chain_buffer::selection::fuel::FuelEventKind;
     use crate::chain_buffer::tables::fuel::ReceiptView;
@@ -481,7 +481,7 @@ mod tests {
 
     /// The tables the server would send for `receipts` and `blocks`.
     fn tables(receipts: &[RawReceipt], blocks: &[Block]) -> (RecordBatch, RecordBatch) {
-        use arrow::array::{ArrayRef, BinaryArray, Int64Array, UInt64Array, UInt8Array};
+        use arrow::array::{ArrayRef, BinaryArray, Int64Array, UInt8Array, UInt64Array};
         let binary = |values: Vec<Option<Vec<u8>>>| -> ArrayRef {
             std::sync::Arc::new(BinaryArray::from_iter(values))
         };

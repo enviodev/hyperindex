@@ -6,10 +6,10 @@
 //! keys that did not exist then, so they can be removed. Between them they
 //! account for every row the rolled-back range touched.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 use crate::storage::types::{
-    Sequence, CHANGE_COLUMN, CHECKPOINT_ID_COLUMN as CHECKPOINT_COLUMN, DELETE, SET,
+    CHANGE_COLUMN, CHECKPOINT_ID_COLUMN as CHECKPOINT_COLUMN, DELETE, SET, Sequence,
 };
 
 pub(crate) const CHANGE_TYPE: &str = "ENVIO_HISTORY_CHANGE";
@@ -494,9 +494,11 @@ mod tests {
     /// table with no chain column cannot be bounded that way.
     #[test]
     fn per_chain_bounds_need_a_chain_column() {
-        assert!(bounds(Sequence::PerChain, None, "\"t\"")
-            .unwrap_err()
-            .to_string()
-            .contains("can't bound a table with no chain-id column"));
+        assert!(
+            bounds(Sequence::PerChain, None, "\"t\"")
+                .unwrap_err()
+                .to_string()
+                .contains("can't bound a table with no chain-id column")
+        );
     }
 }

@@ -7,22 +7,22 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use anyhow::{anyhow, bail, Context, Result};
-use futures_util::future::join_all;
+use anyhow::{Context, Result, anyhow, bail};
 use futures_util::StreamExt;
+use futures_util::future::join_all;
 use tokio_postgres::Row;
 
 use super::client::{PgClient, Transaction};
-use super::ddl::{create_partition_query, create_table_query, ColumnSpec, TableSpec};
+use super::ddl::{ColumnSpec, TableSpec, create_partition_query, create_table_query};
 use super::error::{is_connection_lost, sql_state, was_never_sent};
-use super::history::{History, CHANGE_TYPE};
-use super::index_definition::{IndexColumn, IndexDefinition, BTREE};
+use super::history::{CHANGE_TYPE, History};
+use super::index_definition::{BTREE, IndexColumn, IndexDefinition};
 use super::index_row;
 use super::indexes::{IndexEvent, Indexes, Report};
 use super::insert;
 use super::internal;
 use super::param::Param;
-use super::pg_type::{pg_field_type, ChainIdMode};
+use super::pg_type::{ChainIdMode, pg_field_type};
 use super::rows::{decode_rows, into_result};
 use super::schema_indexes;
 use super::select;
@@ -36,13 +36,13 @@ use crate::storage::rows::{self, ResultSet};
 use crate::storage::schema::Direction;
 use crate::storage::schema::FieldType;
 use crate::storage::schema::{
-    self, effect_cache_fields, raw_event_fields, raw_events_key, Entity, Field, Schema,
-    RAW_EVENTS_TABLE,
+    self, Entity, Field, RAW_EVENTS_TABLE, Schema, effect_cache_fields, raw_event_fields,
+    raw_events_key,
 };
 use crate::storage::types::{
-    Addresses, Bounds, ChainConfig, ChainMeta, Checkpoints, Frontier, Progress, ProgressDiff,
-    ReorgCheckpoint, ResumedChain, Sequence, StoredConfig, CHAINS_TABLE, CHANGE_COLUMN,
-    CHECKPOINT_ID_COLUMN, DELETE, SET,
+    Addresses, Bounds, CHAINS_TABLE, CHANGE_COLUMN, CHECKPOINT_ID_COLUMN, ChainConfig, ChainMeta,
+    Checkpoints, DELETE, Frontier, Progress, ProgressDiff, ReorgCheckpoint, ResumedChain, SET,
+    Sequence, StoredConfig,
 };
 use crate::storage::{
     AddChain, Batch, Failure, Handoff, Initialize, Resumed, RollbackWrite, WriteError,

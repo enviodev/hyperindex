@@ -2,7 +2,7 @@
 //! registration's ABI, the other kinds flattened from their columns.
 
 use crate::chain_buffer::deliver::utf8;
-use crate::chain_buffer::selection::fuel::{RegistrationKind, RECEIPT_TRANSFER_OUT};
+use crate::chain_buffer::selection::fuel::{RECEIPT_TRANSFER_OUT, RegistrationKind};
 use crate::chain_buffer::tables::fuel::ReceiptView;
 use crate::js_value::JsTape;
 

@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use napi_derive::napi;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -873,7 +873,7 @@ fn source_for(name: &str) -> Result<SourceFor> {
         other => {
             return Err(anyhow!(
                 "Invalid indexer config: unknown rpc for \"{other}\""
-            ))
+            ));
         }
     })
 }

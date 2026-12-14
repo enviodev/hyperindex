@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 
 use super::types::{CHANGE_COLUMN, DELETE, SET};
 use crate::storage::columnar::{Arena, ColumnKind, ColumnSpec};

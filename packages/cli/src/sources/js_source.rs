@@ -7,12 +7,12 @@
 
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use futures_util::future::BoxFuture;
-use napi::bindgen_prelude::Function;
 use napi::Env;
+use napi::bindgen_prelude::Function;
 use napi_derive::napi;
 use tokio::sync::oneshot;
 
@@ -25,7 +25,7 @@ use super::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
 use crate::clock::{Clock, ClockHandle};
-use crate::js_thread::{run_woken, Delivery, JsCallback, JsThread};
+use crate::js_thread::{Delivery, JsCallback, JsThread, run_woken};
 
 /// What the fetch loop asks of a JavaScript source. Each call but the last
 /// three is answered through the source's `answer*` methods with its `call`.

@@ -1,14 +1,14 @@
 use super::{
     entity_parsing, field_types,
-    human_config::{self, evm::For, svm::AccountSlot, ColumnNameFormat},
+    human_config::{self, ColumnNameFormat, evm::For, svm::AccountSlot},
     numeric::Precision,
     system_config::{
-        self, field_type_to_arg_type, named_field_to_arg_def, Abi, ChainIdMode, Ecosystem,
-        EventKind, FuelEventKind, SvmAbi, SvmSchemaSource, SystemConfig,
+        self, Abi, ChainIdMode, Ecosystem, EventKind, FuelEventKind, SvmAbi, SvmSchemaSource,
+        SystemConfig, field_type_to_arg_type, named_field_to_arg_def,
     },
 };
 use crate::{config_parsing::chain_helpers::Network, utils::text::Capitalize};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -1026,7 +1026,7 @@ struct ViewStorageConfig {
 #[cfg(test)]
 mod tests {
     use crate::config_parsing::system_config::SystemConfig;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     use std::collections::HashMap;
 
     // `envio_info` is diffed path by path against the record stored on the last

@@ -3,8 +3,8 @@ use super::{
         ContractImportArgs, ExplorerImportArgs, LocalImportArgs, LocalOrExplorerImport,
     },
     shared_prompts::{
-        prompt_abi_file_path, prompt_contract_address, prompt_contract_name,
-        prompt_events_selection, prompt_to_continue_adding, Contract, SelectItem,
+        Contract, SelectItem, prompt_abi_file_path, prompt_contract_address, prompt_contract_name,
+        prompt_events_selection, prompt_to_continue_adding,
     },
     validation::UniqueValueValidator,
 };
@@ -14,9 +14,8 @@ use crate::{
     config_parsing::{
         chain_helpers::{HypersyncChain, Network, NetworkWithExplorer},
         contract_import::{
-            contract_import,
+            ContractImportResult, contract_import,
             converters::{self, ContractImportNetworkSelection, SelectedContract},
-            ContractImportResult,
         },
         system_config::EvmAbi,
     },
@@ -25,7 +24,7 @@ use crate::{
 };
 use alloy_json_abi::{Event as AlloyEvent, JsonAbi};
 use anyhow::{Context, Result};
-use inquire::{validator::Validation, CustomType, Select, Text};
+use inquire::{CustomType, Select, Text, validator::Validation};
 use std::{env, fmt, path::PathBuf};
 use strum::IntoEnumIterator;
 

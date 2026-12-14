@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use super::index_definition::{IndexColumn, IndexDefinition, BTREE};
+use super::index_definition::{BTREE, IndexColumn, IndexDefinition};
 use crate::config_parsing::entity_parsing::{IndexLiteral, IndexOperator};
 use crate::storage::schema::{Direction, Entity, IndexCondition, Schema};
 
@@ -55,7 +55,7 @@ fn predicate(entity: &Entity, conditions: &[IndexCondition]) -> Option<String> {
                 IndexOperator::Lt => "<",
                 IndexOperator::Lte => "<=",
                 IndexOperator::In => {
-                    return Some(format!("\"{column}\" IN ({})", values.join(", ")))
+                    return Some(format!("\"{column}\" IN ({})", values.join(", ")));
                 }
                 IndexOperator::IsNull => {
                     let test = match condition.values.as_slice() {
@@ -397,8 +397,12 @@ type Collection {{
         };
         assert_eq!(
             (
-                with("@index(fields: [\"owner\", [\"tokenId\", \"DESC\"]], include: [\"balance\"])"),
-                with("@index(fields: [\"owner\"], include: [\"tokenId\", \"collection\", \"balance\"])"),
+                with(
+                    "@index(fields: [\"owner\", [\"tokenId\", \"DESC\"]], include: [\"balance\"])"
+                ),
+                with(
+                    "@index(fields: [\"owner\"], include: [\"tokenId\", \"collection\", \"balance\"])"
+                ),
                 with("@index(fields: [\"id\"], include: [\"owner\"])"),
                 with(
                     "@index(fields: [\"owner\", \"tokenId\"]) @index(fields: [\"owner\", \
