@@ -2,7 +2,7 @@ use crate::config_parsing::entity_parsing::DefaultChainScope;
 use crate::utils::normalized_list::{NormalizedList, SingleOrList};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
-use std::{borrow::Cow, fmt::Display};
+use std::borrow::Cow;
 
 impl<T: Clone + JsonSchema> JsonSchema for SingleOrList<T> {
     fn schema_name() -> Cow<'static, str> {
@@ -422,7 +422,7 @@ pub(crate) struct ConfigDiscriminant {
 /// Subsequent runs query HyperSync for a contract that doesn't exist and
 /// every event is dropped.
 ///
-/// Must only run on the init write path: `Display` feeds the persisted
+/// Must only run on the init write path: `to_yaml` feeds the persisted
 /// `config_hash` and quoting there would force a spurious re-migration
 /// on every existing user.
 pub(crate) fn quote_known_addresses(
@@ -499,26 +499,11 @@ impl HumanConfig {
     }
 }
 
-impl Display for HumanConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                HumanConfig::Evm(config) => config.to_string(),
-                HumanConfig::Fuel(config) => config.to_string(),
-                HumanConfig::Svm(config) => config.to_string(),
-            }
-        )
-    }
-}
-
 pub(crate) mod evm {
     use super::{ChainContract, ChainId, GlobalContract, StartBlock};
     use crate::config_parsing::human_config::{BaseConfig, BytesType};
     use schemars::JsonSchema;
     use serde::{Deserialize, Serialize};
-    use std::fmt::Display;
     use strum::Display;
 
     #[derive(Debug, Serialize, Deserialize, PartialEq, JsonSchema)]
@@ -601,13 +586,14 @@ pub(crate) mod evm {
         Lowercase,
     }
 
-    impl Display for HumanConfig {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(
-                f,
-                "# yaml-language-server: $schema=./node_modules/envio/evm.schema.json\n{}",
-                serde_yaml::to_string(self).map_err(|_| std::fmt::Error)?
-            )
+    impl HumanConfig {
+        /// The config.yaml text, led by the schema line editors read.
+        pub(crate) fn to_yaml(&self) -> anyhow::Result<String> {
+            let yaml = serde_yaml::to_string(self)
+                .map_err(|error| anyhow::anyhow!("Failed to write the config as YAML: {error}"))?;
+            Ok(format!(
+                "# yaml-language-server: $schema=./node_modules/envio/evm.schema.json\n{yaml}"
+            ))
         }
     }
 
@@ -950,8 +936,6 @@ pub(crate) mod evm {
 }
 
 pub(crate) mod fuel {
-    use std::fmt::Display;
-
     use crate::config_parsing::human_config::{BaseConfig, BytesType};
 
     use super::{ChainContract, ChainId, GlobalContract, StartBlock};
@@ -1006,13 +990,14 @@ pub(crate) mod fuel {
         pub strict_hex_type: Option<bool>,
     }
 
-    impl Display for HumanConfig {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(
-                f,
-                "# yaml-language-server: $schema=./node_modules/envio/fuel.schema.json\n{}",
-                serde_yaml::to_string(self).map_err(|_| std::fmt::Error)?
-            )
+    impl HumanConfig {
+        /// The config.yaml text, led by the schema line editors read.
+        pub(crate) fn to_yaml(&self) -> anyhow::Result<String> {
+            let yaml = serde_yaml::to_string(self)
+                .map_err(|error| anyhow::anyhow!("Failed to write the config as YAML: {error}"))?;
+            Ok(format!(
+                "# yaml-language-server: $schema=./node_modules/envio/fuel.schema.json\n{yaml}"
+            ))
         }
     }
 
@@ -1827,16 +1812,6 @@ pub(crate) mod svm {
         pub programs: Vec<Program>,
     }
 
-    impl Display for HumanConfig {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(
-                f,
-                "# yaml-language-server: $schema=./node_modules/envio/svm.schema.json\n{}",
-                serde_yaml::to_string(self).map_err(|_| std::fmt::Error)?
-            )
-        }
-    }
-
     // Workaround for https://github.com/serde-rs/serde/issues/2231
     #[derive(Debug, Serialize, Deserialize, PartialEq, JsonSchema)]
     #[serde(rename_all = "lowercase", deny_unknown_fields)]
@@ -2177,35 +2152,35 @@ address: ["0x2E645469f354BB4F5c8a05B3b30A929361cf77eC"]
         );
     }
 
-    // Display feeds PersistedState::config_hash; any drift from raw
+    // `to_yaml` feeds PersistedState::config_hash; any drift from raw
     // serde_yaml output flips the hash for every existing user on
     // upgrade and triggers a spurious re-migration.
     #[test]
-    fn evm_human_config_display_does_not_alter_serde_yaml_output() {
+    fn evm_human_config_yaml_is_serde_yaml_output_with_the_schema_line() {
         let yaml = "name: t\nschema: ./s.graphql\ncontracts:\n  - name: C\n    handler: ./h.js\n    events:\n      - event: E\nchains:\n  - id: 1\n    rpc:\n      url: https://x\n    start_block: 0\n    contracts:\n      - name: C\n        address: \"0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984\"\n";
         let cfg: super::evm::HumanConfig = serde_yaml::from_str(yaml).unwrap();
-        let out = cfg.to_string();
+        let out = cfg.to_yaml().unwrap();
         let raw = serde_yaml::to_string(&cfg).unwrap();
         let expected =
             format!("# yaml-language-server: $schema=./node_modules/envio/evm.schema.json\n{raw}");
         assert_eq!(
             out, expected,
-            "Display output must remain byte-identical for config_hash stability, header and \
+            "to_yaml output must remain byte-identical for config_hash stability, header and \
              body both."
         );
     }
 
     #[test]
-    fn evm_human_config_display_does_not_alter_serde_yaml_output_for_latest_start_block() {
+    fn evm_human_config_yaml_is_serde_yaml_output_with_the_schema_line_for_latest_start_block() {
         let yaml = "name: t\nschema: ./s.graphql\ncontracts:\n  - name: C\n    handler: ./h.js\n    events:\n      - event: E\nchains:\n  - id: 1\n    rpc:\n      url: https://x\n    start_block: latest\n    contracts:\n      - name: C\n        address: \"0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984\"\n";
         let cfg: super::evm::HumanConfig = serde_yaml::from_str(yaml).unwrap();
-        let out = cfg.to_string();
+        let out = cfg.to_yaml().unwrap();
         let raw = serde_yaml::to_string(&cfg).unwrap();
         let expected =
             format!("# yaml-language-server: $schema=./node_modules/envio/evm.schema.json\n{raw}");
         assert_eq!(
             out, expected,
-            "Display output must remain byte-identical for config_hash stability with a \
+            "to_yaml output must remain byte-identical for config_hash stability with a \
              `latest` start block too."
         );
     }
