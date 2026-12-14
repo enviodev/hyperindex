@@ -42,9 +42,6 @@ pub struct StartChain {
     pub on_event_registrations: Vec<EventRegistration>,
     pub on_block_registrations: Vec<BlockRegistration>,
     pub on_transaction_registrations: Vec<TransactionRegistration>,
-    /// The addon sources config.yaml names. Left out for a chain whose
-    /// sources JavaScript makes.
-    pub sources: Option<ChainSourcesConfig>,
     /// The fields the chain's log lines carry.
     pub bound_fields_json: Vec<String>,
 }
@@ -133,15 +130,17 @@ pub struct SafeCheckpoint {
 #[napi]
 impl Indexer {
     /// Builds every chain from where it starts and starts fetching and
-    /// processing. `hostSources` are the sources JavaScript made, with
-    /// `hostSourceChainIds` naming each one's chain. Everything the loops ask
-    /// goes to `dispatch`.
+    /// processing. A chain `hostSourcedChainIds` names fetches from the
+    /// sources JavaScript made, `hostSources`, with `hostSourceChainIds`
+    /// naming each one's chain; every other chain from the sources
+    /// config.yaml names. Everything the loops ask goes to `dispatch`.
     #[napi]
     pub fn start(
         &self,
         env: Env,
         mut config: StartConfig,
         chains: Vec<StartChain>,
+        host_sourced_chain_ids: Vec<i64>,
         host_sources: Vec<&ChainSource>,
         host_source_chain_ids: Vec<i64>,
         logger: &Logger,
@@ -173,6 +172,8 @@ impl Indexer {
                 chain.max_reorg_depth,
             )
         });
+        let max_addresses_per_request = u32::try_from(config.max_addr_in_partition)
+            .map_err(|_| napi::Error::from_reason("maxAddrInPartition must fit in a u32"))?;
         let mut host_sources_by_chain = sources_by_chain(&host_sources, host_source_chain_ids);
         let mut rows = indexing.starting_rows();
         let mut built = Vec::with_capacity(chains.len());
@@ -191,12 +192,18 @@ impl Indexer {
                 .unwrap_or_default();
             let no_rows = ChainStartingRows::default();
             let chain_rows = rows.by_chain.get(&chain.chain_id).unwrap_or(&no_rows);
+            let config_sources = if host_sourced_chain_ids.contains(&chain.chain_id) {
+                None
+            } else {
+                startup.chain_sources(chain.chain_id, max_addresses_per_request)
+            };
             built.push(build_chain(
                 chain,
                 chain_progress,
                 host_sources,
+                config_sources,
                 chain_rows,
-                startup,
+                &startup.startup,
                 &config,
                 is_in_reorg_threshold,
                 source_timing,
@@ -408,6 +415,7 @@ fn build_chain(
     chain: StartChain,
     progress: &ChainProgress,
     host_sources: Vec<Arc<dyn DataSource>>,
+    config_sources: Option<ChainSourcesConfig>,
     rows: &ChainStartingRows,
     startup: &StartupConfig,
     config: &StartConfig,
@@ -422,7 +430,6 @@ fn build_chain(
         on_event_registrations,
         on_block_registrations,
         on_transaction_registrations,
-        sources,
         bound_fields_json,
     } = chain;
     let chain_config = startup
@@ -449,7 +456,7 @@ fn build_chain(
         &address_store,
     )?;
     let mut chain_sources = host_sources;
-    if let Some(sources) = sources {
+    if let Some(sources) = config_sources {
         chain_sources.extend(
             make_chain_sources(sources, &chain_buffer, &chain_logger)
                 .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?

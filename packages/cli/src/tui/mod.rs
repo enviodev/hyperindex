@@ -382,7 +382,7 @@ impl Tui {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::indexer::config::StartupConfig;
+    use crate::indexer::config::tests::startup_of;
     use crate::indexer::metrics::{ChainMetrics, Snapshot, WorkerReport};
     use crate::indexer::runtime::ChainProgress;
     use testing::Emulator;
@@ -414,18 +414,23 @@ mod tests {
     fn stops_on_a_frame_with_the_runs_latest_readings() {
         let readings = Readings::new();
         readings.start_supervising(
-            &StartupConfig::from_public_json(
-                &serde_json::json!({
-                    "name": "indexer",
-                    "storage": {"postgres": true, "clickhouse": false},
-                    "evm": {
-                        "contracts": {"Gravatar": {"abi": []}},
-                        "chains": [{"name": "1", "id": 1, "startBlock": 100}]
-                    }
-                })
-                .to_string(),
-            )
-            .unwrap(),
+            &startup_of(
+                r#"
+name: indexer
+contracts:
+  - name: Gravatar
+    events:
+      - event: NewGravatar()
+chains:
+  - id: 1
+    start_block: 100
+    rpc:
+      url: http://localhost:8545
+      for: sync
+    contracts:
+      - name: Gravatar
+"#,
+            ),
             &[ChainProgress {
                 id: 1,
                 start_block: 100,

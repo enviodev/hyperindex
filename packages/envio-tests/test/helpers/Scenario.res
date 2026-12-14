@@ -16,7 +16,6 @@ let noClickHouse = (reason): array<unsupported> =>
 
 type t = {
   config: Config.t,
-  publicConfigJson: JSON.t,
   // Type-checked at `make`, written to disk per `run`: handlers register as an
   // import side effect, and a module URL only runs its side effects once.
   handlers: option<string>,
@@ -78,6 +77,7 @@ let make = (
   ~schema=?,
   ~env=?,
   ~files=?,
+  ~command=?,
   ~handlers=?,
   ~unsupported=[],
   ~supervised=true,
@@ -93,12 +93,9 @@ let make = (
   let configYaml = isUnsupported ? configYaml : configYaml->withLegStorage
 
   let withIndexerTypes = handlers->Option.isSome
-  let {config: configJson, indexerTypes} = Core.fromUserApi(
-    ~schema?,
-    ~env?,
-    ~files?,
-    ~withIndexerTypes,
+  let native = Core.projectConfigFromUserApi(
     configYaml,
+    {?schema, ?env, ?files, withIndexerTypes, ?command},
   )
 
   let site = UserModule.callSite()
@@ -106,7 +103,7 @@ let make = (
   switch handlers {
   | None => ()
   | Some(source) =>
-    let typesDts = switch indexerTypes->Null.toOption {
+    let typesDts = switch native->Core.indexerTypesRaw->Null.toOption {
     | Some(typesDts) => typesDts
     | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
     }
@@ -116,10 +113,8 @@ let make = (
     }
   }
 
-  let publicConfigJson = configJson->JSON.parseOrThrow
   {
-    config: Config.fromPublic(publicConfigJson),
-    publicConfigJson,
+    config: Config.fromNative(native),
     handlers,
     unsupported,
     site,
