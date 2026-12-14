@@ -81,7 +81,9 @@ pub(super) fn lines(tick: usize, rgb: impl Fn((u8, u8, u8)) -> Color) -> Vec<Lin
                         }
                         let position = column as f64 / (columns - 1) as f64;
                         Span::styled(
-                            char::from_u32(0x2800 + dots).unwrap().to_string(),
+                            char::from_u32(0x2800 + dots)
+                                .expect("eight dot bits stay in the braille block U+2800 to U+28FF")
+                                .to_string(),
                             Style::new().fg(rgb(flowing(position / 2. - phase))),
                         )
                     })

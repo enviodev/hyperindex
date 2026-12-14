@@ -6,7 +6,8 @@
 //! run, a rollback) is told to processing as a [`FetchEvent`], handled once
 //! the step that raised it is done.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use parking_lot::{Mutex, MutexGuard};
+use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
@@ -113,7 +114,7 @@ impl Fetcher {
     }
 
     fn run(&self) -> MutexGuard<'_, Run> {
-        self.run.lock().unwrap()
+        self.run.lock()
     }
 
     pub(crate) fn is_realtime(&self) -> bool {

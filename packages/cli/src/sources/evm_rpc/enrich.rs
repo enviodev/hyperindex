@@ -90,7 +90,7 @@ impl FetchKey {
     fn wider(&self) -> Option<FetchKey> {
         match self {
             FetchKey::Block(number) => Some(FetchKey::FullBlock(*number)),
-            _ => None,
+            FetchKey::FullBlock(_) | FetchKey::Transaction(_) | FetchKey::Receipt(_) => None,
         }
     }
 
@@ -633,7 +633,7 @@ fn check_trusted_log_timestamps(
              range."
                 .to_string(),
         )),
-        _ => Ok(()),
+        LogTimestampVerdict::Unverified | LogTimestampVerdict::Trusted => Ok(()),
     }
 }
 
@@ -963,7 +963,7 @@ async fn read_opt(
 mod tests {
     use super::*;
     use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
-    use std::sync::Mutex;
+    use parking_lot::Mutex;
 
     /// What an earlier page left the chain holding, by the fields each row
     /// was read for.
@@ -976,12 +976,7 @@ mod tests {
     impl TestKnown {
         fn insert_evm_blocks_covering(&self, blocks: Vec<Block>, covering: u64) {
             for block in blocks {
-                *self
-                    .blocks
-                    .lock()
-                    .unwrap()
-                    .entry(block.number.unwrap())
-                    .or_default() |= covering;
+                *self.blocks.lock().entry(block.number.unwrap()).or_default() |= covering;
             }
         }
 
@@ -991,7 +986,7 @@ mod tests {
                     u64::from(transaction.block_number.unwrap()),
                     u32::try_from(u64::from(transaction.transaction_index.unwrap())).unwrap(),
                 );
-                *self.transactions.lock().unwrap().entry(key).or_default() |= covering;
+                *self.transactions.lock().entry(key).or_default() |= covering;
             }
         }
     }
@@ -1002,7 +997,6 @@ mod tests {
                 || self
                     .blocks
                     .lock()
-                    .unwrap()
                     .get(&block_number)
                     .is_some_and(|covered| covered & mask == mask)
         }
@@ -1012,7 +1006,6 @@ mod tests {
                 || self
                     .transactions
                     .lock()
-                    .unwrap()
                     .get(&key)
                     .is_some_and(|covered| covered & mask == mask)
         }

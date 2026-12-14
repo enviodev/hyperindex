@@ -9,10 +9,10 @@
 //! Coalescing is not a bound on how much a page asks for: what survives it is
 //! still one request per distinct key, so pacing belongs elsewhere.
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::future::Future;
 use std::hash::Hash;
-use std::sync::Mutex;
 
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 
@@ -52,7 +52,7 @@ impl<K: Eq + Hash + Clone, V: Clone> Inflight<K, V> {
         V: Send + 'static,
     {
         let (key, shared) = {
-            let mut pending = self.pending.lock().unwrap();
+            let mut pending = self.pending.lock();
             let key = match wider {
                 Some(wider) if pending.contains_key(&wider) => wider,
                 _ => key,
@@ -80,7 +80,7 @@ impl<K: Eq + Hash + Clone, V: Clone> Inflight<K, V> {
     /// receive its result; what changes is that nothing new joins them, so a
     /// request issued after this point starts its own.
     pub(crate) fn clear(&self) {
-        self.pending.lock().unwrap().clear();
+        self.pending.lock().clear();
     }
 }
 
@@ -94,7 +94,7 @@ struct Retire<'a, K: Eq + Hash, V> {
 
 impl<K: Eq + Hash, V> Drop for Retire<'_, K, V> {
     fn drop(&mut self) {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.pending.lock();
         let Some(entry) = pending.get_mut(self.key) else {
             return;
         };
@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(
             (
                 cancelled.is_err(),
-                inflight.pending.lock().unwrap().len(),
+                inflight.pending.lock().len(),
                 fresh.unwrap(),
                 calls.load(Ordering::SeqCst),
             ),

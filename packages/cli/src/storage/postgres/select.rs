@@ -76,26 +76,11 @@ pub(crate) fn load_query(
                     None => format!("{column} = ANY({candidates})"),
                 }
             }
-            operator => {
-                let [value] = <[Vec<Option<String>>; 1]>::try_from(condition.values)
-                    .map_err(|_| anyhow!("A {operator:?} filter takes exactly one value"))?;
-                let placeholder = bind(if condition.is_list {
-                    array_literal(value)
-                } else {
-                    match scalar(value) {
-                        Some(text) => Param::Text(text),
-                        None => Param::Null,
-                    }
-                });
-                let sql_operator = match operator {
-                    Operator::Gt => ">",
-                    Operator::Lt => "<",
-                    Operator::Gte => ">=",
-                    Operator::Lte => "<=",
-                    _ => "=",
-                };
-                format!("{column} {sql_operator} {placeholder}")
-            }
+            Operator::Eq => comparison(condition, &column, "=", &mut bind)?,
+            Operator::Gt => comparison(condition, &column, ">", &mut bind)?,
+            Operator::Lt => comparison(condition, &column, "<", &mut bind)?,
+            Operator::Gte => comparison(condition, &column, ">=", &mut bind)?,
+            Operator::Lte => comparison(condition, &column, "<=", &mut bind)?,
         };
         parts.push(part);
     }
@@ -112,6 +97,26 @@ pub(crate) fn load_query(
         ),
         params,
     ))
+}
+
+fn comparison(
+    condition: Condition,
+    column: &str,
+    sql_operator: &str,
+    bind: &mut impl FnMut(Param) -> String,
+) -> Result<String> {
+    let operator = condition.operator;
+    let [value] = <[Vec<Option<String>>; 1]>::try_from(condition.values)
+        .map_err(|_| anyhow!("A {operator:?} filter takes exactly one value"))?;
+    let placeholder = bind(if condition.is_list {
+        array_literal(value)
+    } else {
+        match scalar(value) {
+            Some(text) => Param::Text(text),
+            None => Param::Null,
+        }
+    });
+    Ok(format!("{column} {sql_operator} {placeholder}"))
 }
 
 fn scalar(value: Vec<Option<String>>) -> Option<String> {

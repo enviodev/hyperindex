@@ -3,8 +3,8 @@
 //! The ownership and phase rules this code has to keep are written down at the
 //! top of [`super`]. Read them before changing anything here.
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 use napi::bindgen_prelude::{ArrayBuffer, FromNapiValue, Object};
 use napi::{Env, JsValue};
@@ -162,16 +162,12 @@ impl Stages {
         names: Vec<String>,
         layout: StagedLayout,
     ) -> napi::Result<Object<'env>> {
-        let mut arena = Arena::sized_for(
-            rows as usize,
-            kinds,
-            self.widths.lock().unwrap().get(&layout),
-        )
-        .map_err(to_napi)?;
+        let mut arena = Arena::sized_for(rows as usize, kinds, self.widths.lock().get(&layout))
+            .map_err(to_napi)?;
         let buffers = expose(env, &mut arena)?;
         // Storing the arena moves its `Vec` headers, not the allocations the
         // buffers above point into, so the lending survives the move.
-        self.batches.lock().unwrap().insert(
+        self.batches.lock().insert(
             handle,
             Staged {
                 names,
@@ -187,7 +183,7 @@ impl Stages {
 
     #[cfg(test)]
     pub(crate) fn insert(&self, handle: u32, staged: Staged) {
-        self.batches.lock().unwrap().insert(handle, staged);
+        self.batches.lock().insert(handle, staged);
     }
 
     pub(crate) fn grow<'env>(
@@ -198,7 +194,7 @@ impl Stages {
         needed: u32,
         stale: ArrayBuffer,
     ) -> napi::Result<ArrayBuffer<'env>> {
-        let mut batches = self.batches.lock().unwrap();
+        let mut batches = self.batches.lock();
         let staged = batches.get_mut(&handle).ok_or_else(|| unknown(handle))?;
         grow(env, &mut staged.arena, column, needed, stale)
     }
@@ -206,13 +202,12 @@ impl Stages {
     /// Ends the filling phase: every buffer is detached, so a view JavaScript
     /// kept throws rather than writing into memory Rust is about to read.
     pub(crate) fn commit(&self, handle: u32, buffers: Vec<ArrayBuffer>) -> napi::Result<()> {
-        let mut batches = self.batches.lock().unwrap();
+        let mut batches = self.batches.lock();
         detach_or_abandon(&mut batches, handle, buffers)?;
         let staged = batches.get_mut(&handle).ok_or_else(|| unknown(handle))?;
         staged.arena.seal(&staged.names).map_err(to_napi)?;
         self.widths
             .lock()
-            .unwrap()
             .insert(staged.layout, staged.arena.row_widths());
         Ok(())
     }
@@ -222,7 +217,7 @@ impl Stages {
     /// safe, and the failure is returned for the caller to mention: the error
     /// that sent it here is the one worth throwing.
     pub(crate) fn abort(&self, handle: u32, buffers: Vec<ArrayBuffer>) -> Option<napi::Error> {
-        let mut batches = self.batches.lock().unwrap();
+        let mut batches = self.batches.lock();
         if !batches.contains_key(&handle) {
             return None;
         }
@@ -234,7 +229,7 @@ impl Stages {
     /// Hands over a committed batch to be written. One that was never committed
     /// stays where it is, still lent out, for `abort` to take back.
     pub(crate) fn take_sealed(&self, handle: u32) -> napi::Result<Staged> {
-        let mut batches = self.batches.lock().unwrap();
+        let mut batches = self.batches.lock();
         if !batches
             .get(&handle)
             .ok_or_else(|| unknown(handle))?
@@ -251,7 +246,7 @@ impl Stages {
     /// How many batches are lent out or waiting to be written.
     #[cfg(test)]
     pub(crate) fn count(&self) -> usize {
-        self.batches.lock().unwrap().len()
+        self.batches.lock().len()
     }
 }
 
