@@ -8,7 +8,9 @@ use std::future::Future;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener as StdTcpListener};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
 
 use bytes::Bytes;
 use futures_util::future::{FutureExt, Shared};
@@ -215,7 +217,7 @@ impl Routes {
             return false;
         }
         let dumping = {
-            let mut in_flight = self.dumping.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut in_flight = self.dumping.lock();
             match &*in_flight {
                 Some(dumping) => dumping.clone(),
                 None => {
@@ -228,7 +230,7 @@ impl Routes {
         let result = dumping.clone().await;
         // The first to finish clears the way for a later request's own dump.
         {
-            let mut in_flight = self.dumping.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut in_flight = self.dumping.lock();
             if in_flight
                 .as_ref()
                 .is_some_and(|current| current.ptr_eq(&dumping))

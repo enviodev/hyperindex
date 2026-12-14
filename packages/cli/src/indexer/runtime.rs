@@ -2,7 +2,9 @@
 //! sources and fetch state, and the loops over them. From then on JavaScript
 //! only answers what they ask (`processing::host`) and reads what they report.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
 
 use napi::bindgen_prelude::{BigInt, Function};
 use napi::Env;

@@ -4,7 +4,9 @@
 //! the running loops; JavaScript is asked for its counters once per scrape.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
 
 use super::config::{StartBlock, StartupConfig};
 use super::metrics::{
@@ -76,14 +78,11 @@ impl Readings {
     }
 
     fn phase(&self) -> Phase {
-        self.phase
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.phase.lock().clone()
     }
 
     fn set_phase(&self, phase: Phase) {
-        *self.phase.lock().unwrap_or_else(PoisonError::into_inner) = phase;
+        *self.phase.lock() = phase;
     }
 
     pub(crate) fn start_indexing(&self, indexing: Indexing) {
@@ -116,11 +115,7 @@ impl Readings {
     ) -> Result<(), String> {
         match self.phase() {
             Phase::Supervising(supervising) => {
-                supervising
-                    .workers
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(worker, report);
+                supervising.workers.lock().insert(worker, report);
                 Ok(())
             }
             Phase::Starting | Phase::Indexing(_) => {
@@ -242,10 +237,7 @@ impl Indexing {
             .host
             .ask(|request| HostRequest::ReportMetrics { request, runtime })
             .await;
-        let mut last = self
-            .last_host_report
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut last = self.last_host_report.lock();
         if let Ok(HostAnswer::Metrics {
             counters,
             runtime: sample,
@@ -354,7 +346,6 @@ impl Supervising {
         let mut reports: Vec<(String, WorkerReport)> = self
             .workers
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .map(|(worker, report)| (worker.clone(), report.clone()))
             .collect();
