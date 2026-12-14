@@ -66,7 +66,22 @@ fn render_type(ty: &FieldType) -> String {
                 .join(", ")
         ),
         FieldType::Defined(name) => format!("@{name}"),
-        primitive => format!("{primitive:?}").to_lowercase(),
+        primitive @ (FieldType::Bool
+        | FieldType::U8
+        | FieldType::U16
+        | FieldType::U32
+        | FieldType::U64
+        | FieldType::U128
+        | FieldType::I8
+        | FieldType::I16
+        | FieldType::I32
+        | FieldType::I64
+        | FieldType::I128
+        | FieldType::F32
+        | FieldType::F64
+        | FieldType::String
+        | FieldType::Bytes
+        | FieldType::Pubkey) => format!("{primitive:?}").to_lowercase(),
     }
 }
 

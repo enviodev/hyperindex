@@ -224,7 +224,9 @@ impl SvmBlockField {
         use SvmBlockField::*;
         match self {
             Hash | ParentHash => ColumnKind::Var,
-            _ => ColumnKind::U64,
+            Slot | Time | Height | ParentSlot | TransactionCount | FailedTransactionCount => {
+                ColumnKind::U64
+            }
         }
     }
 }
@@ -428,7 +430,8 @@ impl SvmTxField {
         use SvmTxField::*;
         match self {
             TransactionIndex | Success | Fee | ComputeUnitsConsumed => ColumnKind::U64,
-            _ => ColumnKind::Var,
+            Signature | FeePayer | Err | AccountKeys | RecentBlockhash | Version
+            | AllSignatures | AccountActivities => ColumnKind::Var,
         }
     }
 }

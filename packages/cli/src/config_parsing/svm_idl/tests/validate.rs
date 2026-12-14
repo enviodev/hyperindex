@@ -629,7 +629,7 @@ fn mutated_fixtures_never_panic() {
             Value::Array(items) => items
                 .iter_mut()
                 .for_each(|child| replace_nth(child, target, new, replaced)),
-            _ => {}
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
         }
     }
 

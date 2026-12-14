@@ -111,7 +111,10 @@ impl Registration {
             RegistrationKind::LogData { rb: reg_rb, .. } => {
                 receipt_type == RECEIPT_LOG_DATA && rb == Some(*reg_rb)
             }
-            kind => kind.receipt_types().contains(&receipt_type),
+            kind @ (RegistrationKind::Mint
+            | RegistrationKind::Burn
+            | RegistrationKind::Transfer
+            | RegistrationKind::Call) => kind.receipt_types().contains(&receipt_type),
         };
         kind_matches
             && has_started(self.start_block, block)
