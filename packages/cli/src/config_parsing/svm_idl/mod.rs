@@ -10,7 +10,7 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use hypersync_client_solana::decode::{FieldType, NamedField};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};

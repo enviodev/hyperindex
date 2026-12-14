@@ -1,4 +1,4 @@
-use tokio::time::{timeout, Duration};
+use tokio::time::{Duration, timeout};
 
 // NOTE: This assumes the hasura graphql availability means the postgres database is also available
 const MAXIMUM_BACKOFF: Duration = Duration::from_secs(120); // Likely the user will kill this before it gets here, but wanted to make it quite large to allow for users with slow computers

@@ -6,7 +6,7 @@
 
 use alloy_dyn_abi::DynSolType;
 use alloy_json_abi::{Event as AlloyEvent, EventParam as AlloyEventParam, Param as AlloyParam};
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 
 /// Recursive representation of an ABI type that preserves named struct components.
 ///
@@ -210,7 +210,7 @@ pub(crate) fn parse_event_signature_to_alloy(sig: &str) -> Result<AlloyEvent> {
 /// Tuple components allow names; top-level params allow `indexed`.
 mod sig_parser {
     use super::{AlloyEvent, AlloyEventParam, AlloyParam};
-    use anyhow::{anyhow, bail, Context, Result};
+    use anyhow::{Context, Result, anyhow, bail};
 
     pub(super) fn parse(sig: &str) -> Result<AlloyEvent> {
         let mut p = Cursor::new(sig);

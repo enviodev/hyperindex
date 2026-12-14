@@ -15,7 +15,7 @@ use std::{
     mem::ManuallyDrop,
     os::fd::FromRawFd,
     path::Path,
-    sync::{mpsc, Arc, OnceLock},
+    sync::{Arc, OnceLock, mpsc},
     thread,
     time::{Duration, Instant},
 };

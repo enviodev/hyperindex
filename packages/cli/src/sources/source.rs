@@ -4,8 +4,8 @@
 //! exception.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use futures_util::future::BoxFuture;
@@ -13,9 +13,9 @@ use napi_derive::napi;
 use serde_json::json;
 
 use super::data_source::{DataSource, SourceBug};
-use super::evm_hypersync::{self, config::SerializationFormat, EvmHyperSyncClient};
+use super::evm_hypersync::{self, EvmHyperSyncClient, config::SerializationFormat};
 use super::evm_rpc::{EvmRpcClient, EvmRpcClientConfig, NextPageParams};
-use super::failure::{block_u32, ClientError, SourceFailure};
+use super::failure::{ClientError, SourceFailure, block_u32};
 use super::fuel_hypersync::{self, FuelHyperSyncClient};
 use super::heights::feed::{HeightDone, HeightOutcome, HeightSource, HeightStream, StreamHandle};
 use super::heights::hypersync_sse::HyperSyncSse;
@@ -798,7 +798,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn an_rpc_refusing_its_own_credentials_does_not_blame_the_envio_api_token() {
-        use crate::sources::testing::mock_rpc_server::{expect, MockRpcServer, Reply};
+        use crate::sources::testing::mock_rpc_server::{MockRpcServer, Reply, expect};
         let server = MockRpcServer::new(vec![expect(
             "eth_blockNumber",
             Reply::Raw {

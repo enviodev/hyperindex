@@ -6,17 +6,17 @@ use super::{
 use crate::{
     codegen::codegen_templates::DerivedFieldTemplate,
     constants::project_paths::DEFAULT_SCHEMA_PATH,
-    project_paths::{path_utils, ParsedProjectPaths},
+    project_paths::{ParsedProjectPaths, path_utils},
     type_schema::TypeIdent,
     utils::{text::Capitalize, unique_map},
 };
 use alloy_dyn_abi::DynSolType;
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
+use graphql_parser::Pos;
 use graphql_parser::schema::{
     Definition, Directive, Document, EnumType, Field as ObjField, ObjectType, Type as ObjType,
     TypeDefinition, Value,
 };
-use graphql_parser::Pos;
 use serde::{Deserialize, Serialize, Serializer};
 use std::{
     borrow::Cow,
@@ -1402,8 +1402,7 @@ fn parse_index_directive_include(
 fn parse_index_directive_where(
     directive: &Directive<'_, String>,
 ) -> anyhow::Result<Option<Vec<WrittenCondition>>> {
-    const SHAPE: &str =
-        "`where` should be an object of fields, each with the operators it is compared by, \
+    const SHAPE: &str = "`where` should be an object of fields, each with the operators it is compared by, \
          e.g. `where: { isActive: { _eq: true } }`.";
     let mut given = directive.arguments.iter().filter(|(key, _)| key == "where");
     let first = given.next();
@@ -1822,8 +1821,7 @@ fn validate_entity_shape(name: &str, fields: &[Field]) -> anyhow::Result<()> {
     Ok(())
 }
 
-const STORAGE_DIRECTIVE_HINT: &str =
-    "Expected args from {postgres, clickhouse}: `postgres` takes a boolean, `clickhouse` takes a \
+const STORAGE_DIRECTIVE_HINT: &str = "Expected args from {postgres, clickhouse}: `postgres` takes a boolean, `clickhouse` takes a \
      boolean or a table options object, e.g. @storage(postgres: true, clickhouse: true) or \
      @storage(clickhouse: {partitionBy: \"toYYYYMM(timestamp)\", orderBy: [\"timestamp\"], ttl: \
      \"timestamp + INTERVAL 2 YEAR\"}).";
@@ -2084,8 +2082,7 @@ fn parse_clickhouse_table_options(
     Ok(options)
 }
 
-const CLICKHOUSE_SKIPPING_INDEX_HINT: &str =
-    "e.g. clickhouse: {skippingIndexes: [{name: \"idx_from\", expr: \
+const CLICKHOUSE_SKIPPING_INDEX_HINT: &str = "e.g. clickhouse: {skippingIndexes: [{name: \"idx_from\", expr: \
                                           \"fromAddress\", type: \"bloom_filter(0.01)\", \
                                           granularity: 4}]}";
 
@@ -3164,15 +3161,15 @@ impl GqlScalar {
 #[cfg(test)]
 mod tests {
     use super::{
-        anyhow, ClickHouseEntityStorage, ClickHouseSkippingIndex, ClickHouseTableOptions,
-        DefaultChainScope, Entity, EntityColumn, Field, FieldType, GqlScalar, GraphQLEnum, Schema,
-        UserDefinedFieldType, DEFAULT_SCHEMA_PATH,
+        ClickHouseEntityStorage, ClickHouseSkippingIndex, ClickHouseTableOptions,
+        DEFAULT_SCHEMA_PATH, DefaultChainScope, Entity, EntityColumn, Field, FieldType, GqlScalar,
+        GraphQLEnum, Schema, UserDefinedFieldType, anyhow,
     };
     use crate::config_parsing::field_types::Primitive as PGPrimitive;
     use crate::config_parsing::human_config::BytesType;
     use crate::type_schema::TypeIdent;
     use crate::utils::text::Capitalize;
-    use graphql_parser::schema::{parse_schema, Definition, Document, ObjectType, TypeDefinition};
+    use graphql_parser::schema::{Definition, Document, ObjectType, TypeDefinition, parse_schema};
 
     fn setup_document(schema: &str) -> anyhow::Result<Document<'_, String>> {
         parse_schema::<String>(schema).map_err(|e| anyhow!("Failed to parse schema: {:?}", e))

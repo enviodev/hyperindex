@@ -9,10 +9,10 @@ use hypersync_client_solana::simple_types as simple;
 use serde::{Deserialize, Serialize};
 use strum::VariantArray;
 
-use super::table::{make_key, ChunkBuilder, ColumnKind, RowRef, Schema, MAX_POSITION};
+use super::table::{ChunkBuilder, ColumnKind, MAX_POSITION, RowRef, Schema, make_key};
 use crate::chain_buffer::deliver::{
-    build_columns, cells, utf8, Column, Columns, SvmAccountActivityOut, SvmAccountTokenOut,
-    SvmLamportsOut,
+    Column, Columns, SvmAccountActivityOut, SvmAccountTokenOut, SvmLamportsOut, build_columns,
+    cells, utf8,
 };
 use crate::ecosystems::svm::types::bigint_u64;
 use crate::js_number::u64_to_js;
@@ -255,11 +255,7 @@ pub(crate) struct SvmTransactionCounts {
 }
 
 fn present_bit(field: SvmBlockField, present: bool) -> u64 {
-    if present {
-        1 << field as u32
-    } else {
-        0
-    }
+    if present { 1 << field as u32 } else { 0 }
 }
 
 /// Appends a HyperSync block, with its slot's transaction counts when the
@@ -601,11 +597,7 @@ pub(crate) fn push_transaction(
 }
 
 fn present_tx_bit(field: SvmTxField, present: bool) -> u64 {
-    if present {
-        1 << field as u32
-    } else {
-        0
-    }
+    if present { 1 << field as u32 } else { 0 }
 }
 
 fn transaction_column(

@@ -577,9 +577,11 @@ mod tests {
 
     #[test]
     fn transaction_index_alone_fetches_no_transaction_table() {
-        assert!(transaction_query_columns(&["transactionIndex".to_string()])
-            .unwrap()
-            .is_empty());
+        assert!(
+            transaction_query_columns(&["transactionIndex".to_string()])
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -606,14 +608,20 @@ mod tests {
             instruction_query_columns(&[], false).unwrap(),
             INSTRUCTION_REQUIRED
         );
-        assert!(instruction_query_columns(&["accounts".to_string()], false)
-            .unwrap()
-            .contains(&"account_arguments"));
-        assert!(instruction_query_columns(&[], true)
-            .unwrap()
-            .contains(&"account_arguments"));
-        assert!(!instruction_query_columns(&["args".to_string()], false)
-            .unwrap()
-            .contains(&"account_arguments"));
+        assert!(
+            instruction_query_columns(&["accounts".to_string()], false)
+                .unwrap()
+                .contains(&"account_arguments")
+        );
+        assert!(
+            instruction_query_columns(&[], true)
+                .unwrap()
+                .contains(&"account_arguments")
+        );
+        assert!(
+            !instruction_query_columns(&["args".to_string()], false)
+                .unwrap()
+                .contains(&"account_arguments")
+        );
     }
 }

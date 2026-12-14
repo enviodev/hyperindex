@@ -17,13 +17,13 @@ use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::selection::svm as selection;
 use crate::chain_buffer::selection::svm_fields as fields;
 use crate::chain_buffer::tables::svm::{
-    push_block, push_instruction, push_transaction, InstructionRow, InstructionView, SvmBlockField,
-    SvmTransactionCounts,
+    InstructionRow, InstructionView, SvmBlockField, SvmTransactionCounts, push_block,
+    push_instruction, push_transaction,
 };
 use crate::chain_buffer::{ChainBuffer, Ecosystem, Shared, SvmRegistrations};
 use crate::ecosystems::svm::types;
 use crate::hypersync_http::HttpClient;
-use crate::sources::block_hash_pagination::{paginate_block_hashes, HashPage};
+use crate::sources::block_hash_pagination::{HashPage, paginate_block_hashes};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
 pub(crate) use config::SvmClientConfig;
@@ -563,11 +563,11 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::address_store::test_support::svm_store;
     use crate::address_store::AddressStore;
+    use crate::address_store::test_support::svm_store;
     use crate::chain_buffer::deliver::Column;
     use crate::chain_buffer::matching::ContractRegisters;
-    use crate::chain_buffer::tables::svm::{block_columns, transaction_columns, SvmTxField};
+    use crate::chain_buffer::tables::svm::{SvmTxField, block_columns, transaction_columns};
     use crate::chain_buffer::tables::table::make_key;
     use crate::chain_buffer::walk::Item;
     use crate::chain_buffer::{ChainBuffer, ChainBufferConfig};

@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use fuel_abi_types::abi::unified_program::{UnifiedProgramABI, UnifiedTypeApplication};
 use indexmap::IndexMap;
 use std::{

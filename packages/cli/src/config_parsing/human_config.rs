@@ -1,6 +1,6 @@
 use crate::config_parsing::entity_parsing::DefaultChainScope;
 use crate::utils::normalized_list::{NormalizedList, SingleOrList};
-use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, fmt::Display};
 
@@ -1129,8 +1129,8 @@ pub(crate) mod svm {
     use std::fmt::Display;
 
     use super::{BaseConfig, StartBlock};
-    use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
-    use serde::{de, Deserialize, Serialize};
+    use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+    use serde::{Deserialize, Serialize, de};
 
     #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
     #[serde(deny_unknown_fields)]
@@ -1848,15 +1848,15 @@ pub(crate) mod svm {
 #[cfg(test)]
 mod tests {
     use super::{
-        evm::{ContractConfig, HumanConfig},
         ChainContract, StartBlock,
+        evm::{ContractConfig, HumanConfig},
     };
     use crate::{
-        config_parsing::human_config::{fuel, BaseConfig},
+        config_parsing::human_config::{BaseConfig, fuel},
         utils::normalized_list::NormalizedList,
     };
     use pretty_assertions::assert_eq;
-    use schemars::{schema_for, Schema};
+    use schemars::{Schema, schema_for};
     use std::path::PathBuf;
 
     #[test]
@@ -2039,7 +2039,7 @@ events: []
         let expected = ChainContract {
             name: "Contract1".to_string(),
             address: NormalizedList::from(vec![
-                "0x2E645469f354BB4F5c8a05B3b30A929361cf77eC".to_string()
+                "0x2E645469f354BB4F5c8a05B3b30A929361cf77eC".to_string(),
             ]),
             start_block: None,
             config: Some(ContractConfig {
@@ -2110,7 +2110,7 @@ address: ["0x2E645469f354BB4F5c8a05B3b30A929361cf77eC"]
         let expected = ChainContract {
             name: "Contract1".to_string(),
             address: NormalizedList::from(vec![
-                "0x2E645469f354BB4F5c8a05B3b30A929361cf77eC".to_string()
+                "0x2E645469f354BB4F5c8a05B3b30A929361cf77eC".to_string(),
             ]),
             start_block: None,
             config: None,
@@ -2398,7 +2398,7 @@ programs:
     }
 
     mod start_block_yaml {
-        use super::super::{evm, fuel, svm, StartBlock, StartBlockTag};
+        use super::super::{StartBlock, StartBlockTag, evm, fuel, svm};
         use pretty_assertions::assert_eq;
 
         #[test]

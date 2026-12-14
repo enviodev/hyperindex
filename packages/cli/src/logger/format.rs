@@ -1,6 +1,6 @@
 use super::level::Level;
 use chrono::{DateTime, Local};
-use serde_json::{value::RawValue, Map, Value};
+use serde_json::{Map, Value, value::RawValue};
 use std::io::Write;
 
 pub(super) struct Record<'a> {
@@ -295,7 +295,7 @@ fn pretty_error(value: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fields::{merge_later_wins, parse_object_fields, Fields};
+    use super::super::fields::{Fields, merge_later_wins, parse_object_fields};
     use super::*;
 
     const AT_EPOCH: i64 = 1_700_000_000_123;

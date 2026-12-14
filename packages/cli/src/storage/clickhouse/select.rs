@@ -3,7 +3,7 @@
 //! ClickHouse pushes nothing through `LIMIT 1 BY`; a load names the ids it
 //! wants up front, so the primary key narrows the scan to them.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 
 use super::ch_type::ChType;
 use super::ddl::Column;
@@ -12,7 +12,7 @@ use super::table::Table;
 use super::{literal, quoted, quoted_list, table_ref};
 use crate::entity_filter::{Condition, Operator, ValueKind};
 use crate::storage::schema::FieldType;
-use crate::storage::types::{Bounds, Frontier, Sequence, CHANGE_COLUMN, CHECKPOINT_ID_COLUMN, SET};
+use crate::storage::types::{Bounds, CHANGE_COLUMN, CHECKPOINT_ID_COLUMN, Frontier, SET, Sequence};
 
 /// A read, and the lists it sends beside its text. A batch loads thousands of
 /// ids at once, more than the server's cap on a statement's length holds as
@@ -1073,8 +1073,13 @@ mod tests {
     #[test]
     fn numbers_are_recognised_by_their_spelling_alone() {
         assert_eq!(
-            ["1", "-1.5", "1e21", "2.5E-3", "", "-", "1.", ".5", "0x1", "1e"].map(is_number),
-            [true, true, true, true, false, false, false, false, false, false]
+            [
+                "1", "-1.5", "1e21", "2.5E-3", "", "-", "1.", ".5", "0x1", "1e"
+            ]
+            .map(is_number),
+            [
+                true, true, true, true, false, false, false, false, false, false
+            ]
         );
     }
 }

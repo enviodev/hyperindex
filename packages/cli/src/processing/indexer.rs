@@ -14,7 +14,7 @@ use anyhow::{Context as _, Result};
 use serde_json::json;
 
 use super::batch::{self, Batch, Prebuilt};
-use super::chain::{log_notice, Chain, Finished, RolledBackTo, REORG_THRESHOLD_ENTRY_MESSAGE};
+use super::chain::{Chain, Finished, REORG_THRESHOLD_ENTRY_MESSAGE, RolledBackTo, log_notice};
 use super::host::{
     BatchToRun, ChainBlock, ChainHistory, ChainItems, ChainMeta, Host, HostAnswer, HostRequest,
     ProgressedChain, RolledBackAddressKey, RuntimeActivity, Stopped,

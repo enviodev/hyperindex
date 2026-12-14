@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use arrow::array::{ArrayRef, BinaryArray, Int64Array, RecordBatch, UInt64Array, UInt8Array};
+use arrow::array::{ArrayRef, BinaryArray, Int64Array, RecordBatch, UInt8Array, UInt64Array};
 use arrow::datatypes::Schema;
 
 use super::config::ClientConfig;

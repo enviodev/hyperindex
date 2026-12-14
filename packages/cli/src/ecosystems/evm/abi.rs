@@ -1,5 +1,5 @@
 use alloy_json_abi::{AbiItem, JsonAbi};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};

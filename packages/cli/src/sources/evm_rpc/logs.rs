@@ -5,11 +5,11 @@
 
 use std::borrow::Cow;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
+use super::RawLog;
 use super::classify::is_result_cap_message;
 use super::client::{JsonRpcClient, RpcError};
-use super::RawLog;
 use crate::chain_buffer::selection::evm::{
     AddressFreeOrigin, BuiltLogSelection, Emitters, SelectionByAddress,
 };

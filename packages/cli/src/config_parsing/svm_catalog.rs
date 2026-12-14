@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use hypersync_client_solana::decode::NamedField as SvmNamedField;
 
 use super::human_config::{self, svm::AccountSlot};

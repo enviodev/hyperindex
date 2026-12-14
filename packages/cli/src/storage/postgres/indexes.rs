@@ -9,14 +9,14 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Instant;
 
-use anyhow::{anyhow, bail, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio_postgres::Row;
 
 use super::client::PgClient;
-use super::error::{message_of, sql_state, Explained};
-use super::index_definition::{drop_query, IndexColumn, IndexDefinition, BTREE};
+use super::error::{Explained, message_of, sql_state};
+use super::index_definition::{BTREE, IndexColumn, IndexDefinition, drop_query};
 use super::index_row;
 use super::param::Param;
 use crate::js_number::count_to_js;

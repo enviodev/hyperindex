@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use napi::bindgen_prelude::{BigInt, Function};
 use napi::Env;
+use napi::bindgen_prelude::{BigInt, Function};
 use napi_derive::napi;
 
 use super::config::{Chain as ConfigChain, StartupConfig};
@@ -15,19 +15,19 @@ use crate::chain_buffer::page::ObservedBlock;
 use crate::chain_buffer::{ChainBuffer, ChainHandlers};
 use crate::clock::{Clock, ClockHandle};
 use crate::fetching::chain::ChainFetch;
-use crate::fetching::chain_parts::{make_chain_parts, ChainFetchParams, ContractStartBlock};
+use crate::fetching::chain_parts::{ChainFetchParams, ContractStartBlock, make_chain_parts};
 use crate::fetching::fetch_state::{BlockRegistration, EventRegistration, TransactionRegistration};
 use crate::fetching::source_manager::{SourceManager, Timing};
-use crate::fetching::source_manager_js::{sources_by_chain, timing, ChainSource, SourceTiming};
+use crate::fetching::source_manager_js::{ChainSource, SourceTiming, sources_by_chain, timing};
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
-use crate::js_thread::{run_woken, JsCallback, JsThread};
+use crate::js_thread::{JsCallback, JsThread, run_woken};
 use crate::logger::Logger;
-use crate::processing::chain::{is_progress_in_reorg_threshold, log_notice, Chain, ChainStart};
+use crate::processing::chain::{Chain, ChainStart, is_progress_in_reorg_threshold, log_notice};
 use crate::processing::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
 use crate::processing::host::{ChainHistory, Host, HostAnswer, HostRequest, RuntimeActivity};
 use crate::processing::indexer::{Indexer as Running, IndexerParts, RunConfig};
 use crate::sources::data_source::DataSource;
-use crate::sources::source::{make_chain_sources, ChainSourcesConfig};
+use crate::sources::source::{ChainSourcesConfig, make_chain_sources};
 use crate::storage::types::ResumedChain;
 
 /// A chain's handlers as JavaScript registered them. Where the chain starts

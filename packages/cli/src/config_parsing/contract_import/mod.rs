@@ -6,7 +6,7 @@ use crate::{
     ecosystems::evm::{abi::AbiOrNestedAbi, address::Address},
 };
 use alloy_json_abi::JsonAbi;
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
 use async_recursion::async_recursion;
 use serde::Deserialize;
 use tokio::time::Duration;
@@ -132,8 +132,8 @@ mod tests {
     use super::*;
     use crate::config_parsing::chain_helpers::NetworkWithExplorer;
     use crate::sources::testing::mock_http;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::AsyncWriteExt;
     use tokio::net::TcpListener;
 

@@ -1,5 +1,5 @@
 use crate::utils::project_env::ProjectEnv;
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use std::{path::Path, time::Duration};
 
 const DEFAULT_PORT: u16 = 9898;

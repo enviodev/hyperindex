@@ -10,7 +10,7 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::fetch_state::{
-    float_to_int, make_selection, EventRegistration, FetchState, NextQuery, Query, Selection,
+    EventRegistration, FetchState, NextQuery, Query, Selection, float_to_int, make_selection,
 };
 use super::source_manager::{BlockRangeFetchResponse, SourceManager};
 use crate::address_store::AddressStore;

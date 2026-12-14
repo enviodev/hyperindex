@@ -1,9 +1,9 @@
 // use super::chain_helpers;
 use super::human_config::svm::{ArgDef, ArgType};
-use super::human_config::{self, evm::HumanConfig, StartBlock};
+use super::human_config::{self, StartBlock, evm::HumanConfig};
 use crate::constants::reserved_keywords::RESERVED_NAMES;
 use crate::storage::types::MAX_STORED_BLOCK;
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -581,9 +581,11 @@ mod tests {
             super::StartBlock::Tag(super::human_config::StartBlockTag::Latest),
             None,
         );
-        assert!(chain_no_end_block
-            .validate_endblock_lte_startblock()
-            .is_ok());
+        assert!(
+            chain_no_end_block
+                .validate_endblock_lte_startblock()
+                .is_ok()
+        );
     }
 
     #[test]

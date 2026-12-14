@@ -355,7 +355,7 @@ mod tests {
     use crate::ecosystems::evm::registration::ParamMeta;
     use crate::js_value::test_value::JsValue;
     use alloy_dyn_abi::DynSolValue;
-    use alloy_primitives::{hex, U256};
+    use alloy_primitives::{U256, hex};
 
     const TRANSFER: &str = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
     const TOKEN: &str = "0x00000000000000000000000000000000000000aa";

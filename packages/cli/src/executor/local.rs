@@ -2,7 +2,7 @@ use crate::{
     cli_args::clap_definitions::{DbMigrateSubcommands, LocalCommandTypes, LocalDockerSubcommands},
     config_parsing::system_config::SystemConfig,
     docker_env,
-    executor::{public_config_value, Command},
+    executor::{Command, public_config_value},
     project_paths::ParsedProjectPaths,
 };
 use anyhow::{Context, Result};

@@ -14,8 +14,8 @@ pub(crate) mod evm {
             chain_helpers,
             contract_import::converters::{NetworkKind, SelectedContract},
             human_config::{
-                evm::{Chain, ContractConfig, EventConfig, HumanConfig, RpcSelection},
                 BaseConfig, ChainContract, GlobalContract, StartBlock,
+                evm::{Chain, ContractConfig, EventConfig, HumanConfig, RpcSelection},
             },
             system_config::EvmAbi,
         },
@@ -212,8 +212,8 @@ pub(crate) mod fuel {
 
     use crate::{
         config_parsing::human_config::{
-            fuel::{Chain as ChainConfig, ContractConfig, EcosystemTag, EventConfig, HumanConfig},
             BaseConfig, ChainContract, StartBlock,
+            fuel::{Chain as ChainConfig, ContractConfig, EcosystemTag, EventConfig, HumanConfig},
         },
         ecosystems::fuel::{abi::FuelAbi, address::Address},
     };
@@ -514,7 +514,7 @@ pub(crate) struct InitConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{evm, fuel, Ecosystem, InitConfig, PackageManager};
+    use super::{Ecosystem, InitConfig, PackageManager, evm, fuel};
 
     #[test]
     fn contract_import_opts_into_strict_hex_type() {

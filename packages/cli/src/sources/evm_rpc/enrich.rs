@@ -18,23 +18,23 @@
 //! block below it, the seam to the previous range included.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use futures_util::future::join_all;
 use hypersync_client::format::{self, Hex};
 use hypersync_client::simple_types::{Block, Transaction};
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 
 use super::client::{JsonRpcClient, RpcError};
 use super::inflight::Inflight;
+use crate::chain_buffer::Ecosystem;
 use crate::chain_buffer::page::PageData;
 use crate::chain_buffer::tables::evm::{push_block, push_transaction};
-use crate::chain_buffer::Ecosystem;
 use crate::ecosystems::evm::fields::{BlockField, TransactionField};
 use crate::ecosystems::evm::rpc_fields::{
-    tx_fields_in, tx_mask_of, Carrier, BLOCK_HASH_MASK, BLOCK_KEY_MASK, BLOCK_OBSERVATION_MASK,
-    BLOCK_TIMESTAMP_MASK, TX_EAGER_EXCLUDED_MASK,
+    BLOCK_HASH_MASK, BLOCK_KEY_MASK, BLOCK_OBSERVATION_MASK, BLOCK_TIMESTAMP_MASK, Carrier,
+    TX_EAGER_EXCLUDED_MASK, tx_fields_in, tx_mask_of,
 };
 use crate::ecosystems::evm::rpc_responses::{self as responses, ResponseError};
 

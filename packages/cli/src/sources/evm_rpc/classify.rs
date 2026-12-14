@@ -288,7 +288,9 @@ mod tests {
         ];
         assert_eq!(
             messages.map(is_result_cap_message),
-            [true, true, true, true, false, false, false, false, false, false]
+            [
+                true, true, true, true, false, false, false, false, false, false
+            ]
         );
     }
 
@@ -320,7 +322,9 @@ mod tests {
         ];
         assert_eq!(
             refusals.map(|(status, code, message)| is_rate_limited(status, code, message)),
-            [true, true, true, true, true, true, false, false, false, false, false]
+            [
+                true, true, true, true, true, true, false, false, false, false, false
+            ]
         );
     }
 

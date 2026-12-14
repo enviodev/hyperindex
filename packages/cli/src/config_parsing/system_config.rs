@@ -1,18 +1,18 @@
 use super::{
     chain_helpers::get_max_reorg_depth_from_id,
     entity_parsing::{
-        schema_source_label, ClickHouseEntityStorage, DefaultChainScope, Entity, EntityColumn,
-        GqlScalar, GraphQLEnum, Schema, MAX_PG_IDENTIFIER_LENGTH, RESERVED_CHAIN_ID_FIELD_NAMES,
+        ClickHouseEntityStorage, DefaultChainScope, Entity, EntityColumn, GqlScalar, GraphQLEnum,
+        MAX_PG_IDENTIFIER_LENGTH, RESERVED_CHAIN_ID_FIELD_NAMES, Schema, schema_source_label,
     },
     env_interpolation::interpolate_config_variables,
     human_config::{
-        self,
+        self, BytesType, HumanConfig,
         evm::{
             Chain as EvmChain, EventConfig as EvmEventConfig, For, HumanConfig as EvmConfig, Rpc,
             RpcSelection,
         },
         fuel::{EventConfig as FuelEventConfig, HumanConfig as FuelConfig},
-        svm, BytesType, HumanConfig,
+        svm,
     },
     hypersync_endpoints,
     numeric::Precision,
@@ -25,14 +25,14 @@ use crate::{
     constants::links,
     ecosystems::evm::abi::AbiOrNestedAbi,
     ecosystems::fuel::abi::{
-        FuelAbi, BURN_EVENT_NAME, CALL_EVENT_NAME, MINT_EVENT_NAME, TRANSFER_EVENT_NAME,
+        BURN_EVENT_NAME, CALL_EVENT_NAME, FuelAbi, MINT_EVENT_NAME, TRANSFER_EVENT_NAME,
     },
-    project_paths::{path_utils, ParsedProjectPaths},
+    project_paths::{ParsedProjectPaths, path_utils},
     type_schema::TypeIdent,
     utils::unique_map,
 };
 use alloy_json_abi::{Event as AlloyEvent, JsonAbi};
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use indexmap::IndexMap;
 use itertools::Itertools;
 
@@ -48,7 +48,7 @@ use hypersync_client_solana::decode::{
     EnumVariant as SvmEnumVariant, FieldType as SvmFieldType, NamedField as SvmNamedField,
 };
 
-use super::svm_catalog::{instruction_catalog, warn_about_unindexable, ResolvedInstruction};
+use super::svm_catalog::{ResolvedInstruction, instruction_catalog, warn_about_unindexable};
 use super::svm_idl::{self, ProgramIdl};
 
 type ContractNameKey = String;
@@ -3415,7 +3415,7 @@ chains:
     // --- validate_entity_storage: per-entity storage routing checks ---
 
     mod entity_storage_validation {
-        use super::super::{validate_entity_storage, validate_relationship_storage, Storage};
+        use super::super::{Storage, validate_entity_storage, validate_relationship_storage};
         use crate::config_parsing::entity_parsing::{
             ClickHouseEntityStorage, ClickHouseTableOptions, Entity, Field, FieldType, Schema,
         };
@@ -3653,7 +3653,7 @@ type SecretB @internal {
     // --- validate_db_column_names: snake_case column collision checks ---
 
     mod db_column_name_validation {
-        use super::super::{validate_db_column_names, Storage};
+        use super::super::{Storage, validate_db_column_names};
         use crate::config_parsing::{
             entity_parsing::{DefaultChainScope, Schema},
             human_config::{BytesType, ColumnNameFormat},
@@ -3744,7 +3744,7 @@ type Transfer {
     // on ClickHouse-backed entities ---
 
     mod clickhouse_nullable_array_validation {
-        use super::super::{validate_clickhouse_nullable_arrays, Storage, StorageBackend};
+        use super::super::{Storage, StorageBackend, validate_clickhouse_nullable_arrays};
         use crate::config_parsing::{
             entity_parsing::{DefaultChainScope, Schema},
             human_config::{BytesType, ColumnNameFormat},

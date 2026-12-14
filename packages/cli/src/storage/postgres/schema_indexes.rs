@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use super::index_definition::{IndexColumn, IndexDefinition, BTREE};
+use super::index_definition::{BTREE, IndexColumn, IndexDefinition};
 use crate::config_parsing::entity_parsing::{IndexLiteral, IndexOperator};
 use crate::storage::schema::{Direction, Entity, IndexCondition, Schema};
 

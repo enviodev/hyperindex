@@ -1,6 +1,6 @@
 use std::fmt;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 use crate::config_parsing::system_config::ChainIdMode;
 use crate::storage::schema::{Field, FieldType};

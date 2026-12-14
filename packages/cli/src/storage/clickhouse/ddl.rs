@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use regex::{Captures, Regex};
 
 use super::ch_type::ChType;
@@ -10,7 +10,7 @@ use super::{literal, quoted, quoted_list, table_ref};
 use crate::config_parsing::system_config::ChainIdMode;
 use crate::storage::schema::{Field, SkippingIndex};
 use crate::storage::types::{
-    CHAINS_TABLE, CHANGE_COLUMN, CHECKPOINTS_TABLE, CHECKPOINT_ID_COLUMN, DELETE, INFO_TABLE, SET,
+    CHAINS_TABLE, CHANGE_COLUMN, CHECKPOINT_ID_COLUMN, CHECKPOINTS_TABLE, DELETE, INFO_TABLE, SET,
 };
 
 pub(crate) const ID_COLUMN: &str = "id";

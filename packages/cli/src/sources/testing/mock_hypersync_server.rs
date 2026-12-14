@@ -19,15 +19,15 @@ use std::net::TcpListener as StdTcpListener;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use arrow::array::{
-    ArrayRef, BinaryBuilder, BooleanBuilder, RecordBatch, UInt64Builder, UInt8Builder,
+    ArrayRef, BinaryBuilder, BooleanBuilder, RecordBatch, UInt8Builder, UInt64Builder,
 };
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::ipc::writer::FileWriter;
+use hypersync_net_types::Query;
 use hypersync_net_types::hypersync_net_types_capnp;
 use hypersync_net_types::request::{QueryId, Request as CapnpRequest};
-use hypersync_net_types::Query;
 use hypersync_net_types::{BlockField, LogField, TransactionField};
 use napi_derive::napi;
 use serde_json::Value;

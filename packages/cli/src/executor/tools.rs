@@ -1,6 +1,6 @@
 use crate::clap_definitions::ToolsSubcommand;
-use anyhow::{anyhow, Context, Result};
-use serde_json::{json, Value};
+use anyhow::{Context, Result, anyhow};
+use serde_json::{Value, json};
 use std::time::Duration;
 
 const MCP_ENDPOINT: &str = "https://docs.envio.dev/mcp";

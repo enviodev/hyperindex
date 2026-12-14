@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use arrow::array::RecordBatch;
 use capnp::serialize::OwnedSegments;
 use hypersync_client::RateLimitInfo;
@@ -13,8 +13,8 @@ use hypersync_net_types::{ArchiveHeight, Query, RollbackGuard};
 use reqwest::Method;
 
 use crate::hypersync_http::{
-    classify_reply, locate_file, read_files_in_message, read_packed_message, HttpClient,
-    HttpVersion, Reply,
+    HttpClient, HttpVersion, Reply, classify_reply, locate_file, read_files_in_message,
+    read_packed_message,
 };
 
 #[derive(Clone, Copy)]

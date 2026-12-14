@@ -1,8 +1,8 @@
 use anyhow::Context;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 mod classify;
 pub(crate) mod client;
@@ -18,14 +18,14 @@ mod transactions;
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::schedule::BlockSelection;
-use crate::chain_buffer::selection::evm::{fold_listed_selections, BuiltLogSelection};
-use crate::chain_buffer::tables::evm::{log_column, LogView};
+use crate::chain_buffer::selection::evm::{BuiltLogSelection, fold_listed_selections};
+use crate::chain_buffer::tables::evm::{LogView, log_column};
 use crate::chain_buffer::tables::table::make_key;
 use crate::chain_buffer::{ChainBuffer, Ecosystem, EvmRegistrations, Shared};
 use crate::ecosystems::evm::fields::BlockField;
 use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
 use crate::logger::{BoundLogger, Level};
-use crate::sources::failure::{block_u32, ClientError, SourceFailure};
+use crate::sources::failure::{ClientError, SourceFailure, block_u32};
 use crate::sources::request_stats::RequestStat;
 use classify::{
     is_response_too_large_message, is_unsupported_request, suggested_block_interval_from_message,

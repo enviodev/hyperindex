@@ -3,17 +3,17 @@
 //! continue, adds a chain the config only gained, and resolves a `latest`
 //! start block the one time a chain's row is written.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use napi_derive::napi;
 use serde_json::json;
 
 use super::config::{Chain, StartBlock, StartupConfig};
 use super::config_diff::{
-    diverged_message, incompatible_message, stranded_message, SET_UP_MEANWHILE_MESSAGE,
+    SET_UP_MEANWHILE_MESSAGE, diverged_message, incompatible_message, stranded_message,
 };
 use super::resume_plan::{
-    changed_config_address_paths, new_chain_ids_when_only_change, plan, Plan, Stored,
-    CONFIG_REGISTRATION_BLOCK, OLDER_ENVIO,
+    CONFIG_REGISTRATION_BLOCK, OLDER_ENVIO, Plan, Stored, changed_config_address_paths,
+    new_chain_ids_when_only_change, plan,
 };
 use crate::address_store::address_key;
 use crate::logger::{BoundLogger, Level};
@@ -343,7 +343,7 @@ mod tests {
     use parking_lot::Mutex;
     use std::collections::VecDeque;
 
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use super::*;
     use crate::chain_buffer::Ecosystem;

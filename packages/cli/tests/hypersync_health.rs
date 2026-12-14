@@ -6,7 +6,7 @@
     reason = "a test against live endpoints, backing off on the real clock"
 )]
 
-use envio::{all_hypersync_endpoints, Diff};
+use envio::{Diff, all_hypersync_endpoints};
 
 async fn fetch_hypersync_health(hypersync_endpoint: &str) -> anyhow::Result<bool> {
     let client = reqwest::Client::builder()
