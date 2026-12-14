@@ -628,6 +628,9 @@ let fromNative = (native: Core.projectConfig, ~env=IndexerEnv.read()) => {
 // the schema stored.
 // Narrows the chains already built, so what a caller set on them stays.
 let isolate = (config: t, ~chainIds: array<ChainId.t>) => {
+  // Within the current selection, so the native config and `chainMap` keep
+  // driving the same chains.
+  chainIds->Array.forEach(chainId => config->getChain(~chainId)->ignore)
   let native = config.native->Core.isolateConfig(chainIds)
   let chains =
     config.chainMap->ChainMap.values->Array.filter(chain => chainIds->Array.includes(chain.id))

@@ -193,6 +193,32 @@ fn validate_blocks_fit_storage(
     Ok(())
 }
 
+/// Rejects an address listed twice for one contract on a chain, which would
+/// write the same address row twice. Addresses are compared
+/// case-insensitively: checksum and lowercase spellings are one address at
+/// runtime. The same address under two different contracts is allowed: each
+/// contract indexes it with its own events.
+fn validate_addresses_listed_once<T>(
+    chain_id: impl std::fmt::Display,
+    contracts: Option<&[human_config::ChainContract<T>]>,
+) -> anyhow::Result<()> {
+    let mut addresses_by_contract = std::collections::HashSet::new();
+    for contract in contracts.unwrap_or_default() {
+        for contract_address in contract.address.clone().into_iter() {
+            if !addresses_by_contract.insert((contract_address.to_lowercase(), &contract.name)) {
+                return Err(anyhow!(
+                    "Address {} is listed multiple times for the contract {} on chain {}. \
+                     Please remove the duplicate from your config.",
+                    contract_address,
+                    contract.name,
+                    chain_id
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_deserialized_fuel_config_yaml(
     fuel_config: &human_config::fuel::HumanConfig,
 ) -> anyhow::Result<()> {
@@ -209,6 +235,7 @@ pub(crate) fn validate_deserialized_fuel_config_yaml(
             chain.start_block,
             chain.contracts.as_ref(),
         )?;
+        validate_addresses_listed_once(chain.id, chain.contracts.as_deref())?;
     }
     validate_contract_names_unique(&defined_contract_names(
         fuel_config.contracts.as_ref(),
@@ -261,13 +288,6 @@ pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> any
         chain.validate_endblock_lte_startblock()?;
         chain.validate_no_contract_start_block_with_latest()?;
 
-        // Addresses are compared case-insensitively: checksum and lowercase
-        // spellings of the same address are one address at runtime. The same
-        // address under two different contracts is allowed: each contract
-        // indexes it with its own events.
-        let mut addresses_by_contract: std::collections::HashSet<(String, String)> =
-            std::collections::HashSet::new();
-
         for contract in chain.contracts.as_ref().unwrap_or(&vec![]) {
             // Checking if contract addresses are valid addresses
             for contract_address in contract.address.clone().into_iter() {
@@ -280,20 +300,9 @@ pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> any
                         contract_address,
                     ));
                 }
-
-                if !addresses_by_contract
-                    .insert((contract_address.to_lowercase(), contract.name.clone()))
-                {
-                    return Err(anyhow!(
-                        "Address {} is listed multiple times for the contract {} on chain {}. \
-                         Please remove the duplicate from your config.",
-                        contract_address,
-                        contract.name,
-                        chain.id
-                    ));
-                }
             }
         }
+        validate_addresses_listed_once(chain.id, chain.contracts.as_deref())?;
     }
     let contract_names = defined_contract_names(
         evm_config.contracts.as_ref(),
