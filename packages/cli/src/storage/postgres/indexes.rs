@@ -1064,7 +1064,7 @@ mod tests {
             if name.is_some()
                 && self
                     .failing_reads
-                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                     .is_ok()
             {
                 bail!("connection terminated unexpectedly");

@@ -600,7 +600,7 @@ pub(crate) fn validate_db_column_names(storage: Storage, schema: &Schema) -> any
                     field_names_by_column
                         .entry(column)
                         .or_default()
-                        .push(pg_field.field_name.clone());
+                        .push(pg_field.field_name);
                 }
             }
             for (column, field_names) in field_names_by_column {
@@ -1205,7 +1205,7 @@ impl SystemConfig {
                                 ))?;
 
                                 let contract = Contract::new(
-                                    contract.name.clone(),
+                                    contract.name,
                                     l_contract.handler,
                                     events,
                                     Abi::fuel(fuel_abi),

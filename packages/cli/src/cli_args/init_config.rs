@@ -71,7 +71,7 @@ pub(crate) mod evm {
                         config: ContractConfig {
                             abi_file_path: None,
                             handler: None,
-                            events: events.clone(),
+                            events,
                         },
                     };
 
