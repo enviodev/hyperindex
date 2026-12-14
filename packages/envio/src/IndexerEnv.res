@@ -19,6 +19,9 @@ type rpcSync = {
   backoffMultiplicative?: float,
   accelerationAdditive?: int,
   intervalCeiling?: int,
+  // Unset means merged log reads are on. `false` turns off both the merged
+  // backfill reads and the shared unfiltered head rechecks.
+  mergedLogReads?: bool,
 }
 
 type logger = {

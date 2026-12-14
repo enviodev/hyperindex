@@ -72,6 +72,9 @@ pub struct RpcSyncOptions {
     pub backoff_millis: Option<u32>,
     pub query_timeout_millis: Option<u32>,
     pub polling_interval: Option<u32>,
+    /// `ENVIO_RPC_MERGED_LOG_READS`, unset when the variable was not given:
+    /// unset means the switch is on.
+    pub merged_log_reads: Option<bool>,
 }
 
 #[napi(object)]
@@ -691,6 +694,7 @@ pub(crate) fn make_chain_sources(
                     backoff_millis: sync.backoff_millis.unwrap_or(2_000),
                     query_timeout_millis: sync.query_timeout_millis.unwrap_or(20_000),
                     max_addresses_per_request: config.max_addresses_per_request,
+                    merged_log_reads: sync.merged_log_reads.unwrap_or(true),
                 },
                 buffer,
                 chain_logger.clone(),
@@ -768,6 +772,7 @@ mod tests {
                         backoff_millis: None,
                         query_timeout_millis: None,
                         polling_interval: None,
+                        merged_log_reads: None,
                     },
                 })
                 .collect(),

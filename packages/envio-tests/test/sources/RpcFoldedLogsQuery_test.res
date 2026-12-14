@@ -2,10 +2,10 @@ open Vitest
 
 // Once the chain fetches at the head, an RPC source asks for the contracts
 // listed in config.yaml in one eth_getLogs: every address and every event at
-// once, instead of one request per contract. It switches when the planner
-// does, on a new head. The answer can hold one contract's event from another
-// contract's address; matching drops it. A block whose folded answer is over
-// the provider's result cap is read again one request per contract.
+// once. A backfill page asks the same way, one merged request per page. A
+// block whose answer is over the provider's result cap is read again one
+// request per contract. The answer can hold one contract's event from another
+// contract's address; matching drops it.
 
 let rpcPort = 18795
 
@@ -257,15 +257,11 @@ describe("An RPC source at the head", () => {
 
           t.expect(
             (backfill, head, await indexer->ServedEvmChain.readRouted),
-            ~message="the backfill asks per contract, its last page within 200 blocks of the head included; from the next head on, one request for all three, read again per contract on the capped block; each handler sees only its own contract's logs",
+            ~message="the backfill asks each page's contracts in one merged eth_getLogs, its last page within 200 blocks of the head included; at the head one folded request covers all three, read again per contract on the capped block; each handler sees only its own contract's logs",
           ).toEqual((
             [
-              "1-150 Burn burner ok",
-              "1-150 Mint minter ok",
-              "1-150 Swap pool ok",
-              "151-300 Burn burner ok",
-              "151-300 Mint minter ok",
-              "151-300 Swap pool ok",
+              "1-150 Burn,Mint,Swap burner,minter,pool ok",
+              "151-300 Burn,Mint,Swap burner,minter,pool ok",
             ],
             [
               "301-301 Burn burner ok",

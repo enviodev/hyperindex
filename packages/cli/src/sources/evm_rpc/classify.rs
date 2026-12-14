@@ -2,6 +2,8 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
+use super::client::RpcError;
+
 // Deterministic "the range returned too much data" errors that carry no
 // numeric block-range suggestion (HyperRPC's 50k-log cap, response-size and
 // result-count limits). They depend on log density, not on a fixed block
@@ -65,6 +67,61 @@ pub(super) fn is_rate_limited(http_status: u16, code: Option<i64>, message: &str
 /// as opposed to throttling the caller or limiting the range.
 pub(super) fn is_result_cap_message(message: &str) -> bool {
     RESULT_CAP.is_match(message) && !RATE_LIMITED.is_match(message)
+}
+
+// Refusals of a filter for its own size rather than for what the answer would
+// hold: go-ethereum's `LogQueryLimit` on the addresses or one topic position,
+// and the close forms other providers use. Narrowing the filter to one
+// selection's addresses and topics is the answer to it, unlike a result cap.
+static FILTER_SIZE_REFUSAL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)exceed max addresses or topics per search position|too many addresses|too many topics",
+    )
+    .unwrap()
+});
+
+/// Whether a provider refused an `eth_getLogs` for the size of its filter —
+/// how many addresses or topic values it carries — rather than for what the
+/// answer would hold. A request narrowed to one selection's own filter is the
+/// answer to it, at any block range.
+pub(super) fn is_filter_size_refusal_message(message: &str) -> bool {
+    FILTER_SIZE_REFUSAL.is_match(message) && !RATE_LIMITED.is_match(message)
+}
+
+/// What a failed merged range read does next.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum MergedRangeRefusal {
+    /// The filter is too large for the provider: read the members on their
+    /// own, and never ask that provider for a merged one again.
+    FilterSize,
+    /// Only one block was asked for, which the page's retry cannot narrow:
+    /// read the members on their own. `counted` says whether the refusal
+    /// counts toward reading every selection on its own for good; a result
+    /// cap is a dense block and says nothing about merged reads.
+    SplitOneBlock { counted: bool },
+    /// The whole range must be asked for another way: send the error back to
+    /// the page's retry, which narrows the range or backs off.
+    WholeRange,
+}
+
+/// What a failed merged range read does next, from what the provider said.
+/// Throttling and an unreachable provider need the whole range retried, not
+/// more requests against the same provider.
+pub(super) fn merged_range_refusal(error: &RpcError, one_block: bool) -> MergedRangeRefusal {
+    match error {
+        RpcError::RateLimited { .. } | RpcError::Other(_) => MergedRangeRefusal::WholeRange,
+        RpcError::Timeout(_) | RpcError::MalformedResponse(_) if one_block => {
+            MergedRangeRefusal::SplitOneBlock { counted: false }
+        }
+        RpcError::JsonRpc { message, .. } if is_filter_size_refusal_message(message) => {
+            MergedRangeRefusal::FilterSize
+        }
+        RpcError::JsonRpc { .. } if !one_block => MergedRangeRefusal::WholeRange,
+        RpcError::JsonRpc { message, .. } => MergedRangeRefusal::SplitOneBlock {
+            counted: !is_result_cap_message(message),
+        },
+        RpcError::Timeout(_) | RpcError::MalformedResponse(_) => MergedRangeRefusal::WholeRange,
+    }
 }
 
 // Refusals of the request itself rather than of the block it names, as
@@ -309,6 +366,80 @@ mod tests {
         assert_eq!(
             refusals.map(|(status, code, message)| is_rate_limited(status, code, message)),
             [true, true, true, true, true, true, false, false, false, false, false]
+        );
+    }
+
+    #[test]
+    fn filter_size_refusals_are_told_from_caps_throttling_and_range_limits() {
+        let messages = [
+            "exceed max addresses or topics per search position",
+            "too many addresses",
+            "too many topics",
+            // Caps on the answer, throttling and range limits are not refusals
+            // of the filter.
+            "limit exceeded",
+            "query returned more than 10000 results",
+            "rate limit exceeded",
+            "block range too large",
+            "header not found",
+        ];
+        assert_eq!(
+            messages.map(is_filter_size_refusal_message),
+            [true, true, true, false, false, false, false, false]
+        );
+    }
+
+    // Every way a failed merged range read is answered, at one block and at
+    // several.
+    #[test]
+    fn a_failed_merged_range_read_is_answered_by_what_the_provider_said() {
+        let message = |text: &str| RpcError::JsonRpc {
+            code: -32062,
+            message: text.to_string(),
+        };
+        let cases = [
+            // A filter too large for the provider reads the members on their
+            // own at any range.
+            (
+                message("exceed max addresses or topics per search position"),
+                true,
+            ),
+            (message("too many topics"), false),
+            // A one-block refusal counts unless it is a result cap: a dense
+            // block says nothing about merged reads.
+            (message("query returned more than 10000 results"), true),
+            (message("header not found"), true),
+            // Over several blocks the page's retry narrows the range or backs
+            // off; throttling keeps the merged read.
+            (message("query returned more than 10000 results"), false),
+            (message("rate limit exceeded"), false),
+            (RpcError::Timeout(anyhow::anyhow!("timed out")), true),
+        ];
+        assert_eq!(
+            cases.map(|(error, one_block)| merged_range_refusal(&error, one_block)),
+            [
+                MergedRangeRefusal::FilterSize,
+                MergedRangeRefusal::FilterSize,
+                MergedRangeRefusal::SplitOneBlock { counted: false },
+                MergedRangeRefusal::SplitOneBlock { counted: true },
+                MergedRangeRefusal::WholeRange,
+                MergedRangeRefusal::WholeRange,
+                MergedRangeRefusal::SplitOneBlock { counted: false },
+            ]
+        );
+        // Timeouts and damaged answers over several whole-block requests also
+        // go back to the page's retry.
+        let timeout = RpcError::Timeout(anyhow::anyhow!("timed out"));
+        let malformed = RpcError::MalformedResponse(anyhow::anyhow!("truncated"));
+        assert_eq!(
+            (
+                merged_range_refusal(&timeout, false),
+                merged_range_refusal(&malformed, false),
+            ),
+            (
+                MergedRangeRefusal::WholeRange,
+                MergedRangeRefusal::WholeRange,
+            )
         );
     }
 

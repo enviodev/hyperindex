@@ -53,6 +53,10 @@ pub(crate) struct RpcSyncEnv {
     pub acceleration_additive: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interval_ceiling: Option<u32>,
+    /// Unset means merged log reads are on. `false` turns off both the merged
+    /// backfill reads and the shared unfiltered head rechecks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merged_log_reads: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -336,6 +340,7 @@ impl IndexerEnv {
             backoff_multiplicative: env.f64("ENVIO_RPC_BACKOFF_MULTIPLICATIVE"),
             acceleration_additive: env.u32("ENVIO_RPC_ACCELERATION_ADDITIVE"),
             interval_ceiling: env.u32("ENVIO_RPC_INTERVAL_CEILING"),
+            merged_log_reads: env.bool("ENVIO_RPC_MERGED_LOG_READS"),
         };
 
         let logger = LoggerEnv {
@@ -570,6 +575,33 @@ mod tests {
                 env.hasura.response_limit
             ),
             (9000, "old".to_string(), "indexer".to_string(), Some(50))
+        );
+    }
+
+    /// The merge switch defaults to on and says what a wrong value is.
+    #[test]
+    fn merged_log_reads_read_from_the_environment() {
+        assert_eq!(
+            (
+                read(&[]).unwrap().rpc_sync,
+                read(&[("ENVIO_RPC_MERGED_LOG_READS", "false")])
+                    .unwrap()
+                    .rpc_sync,
+            ),
+            (
+                RpcSyncEnv::default(),
+                RpcSyncEnv {
+                    merged_log_reads: Some(false),
+                    ..RpcSyncEnv::default()
+                },
+            )
+        );
+        assert_eq!(
+            read(&[("ENVIO_RPC_MERGED_LOG_READS", "maybe")]).unwrap_err(),
+            "========================================
+❌ Invalid environment variables:
+    ENVIO_RPC_MERGED_LOG_READS: Expected true or false, received \"maybe\"
+========================================"
         );
     }
 
