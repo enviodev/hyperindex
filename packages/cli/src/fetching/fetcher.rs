@@ -8,7 +8,7 @@
 use parking_lot::{Mutex, MutexGuard};
 use std::sync::Arc;
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::chain::{ChainFetch, TickView};
 use super::fetch_state::{NextQuery, Query};

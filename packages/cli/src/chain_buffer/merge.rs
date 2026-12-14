@@ -3,7 +3,7 @@
 
 use super::matching::transactions::TransactionView;
 use super::page::PageData;
-use super::tables::table::{make_key, Table, LAST_BLOCK};
+use super::tables::table::{LAST_BLOCK, Table, make_key};
 use super::{Ecosystem, Shared, Tables};
 use crate::js_number::u64_to_js;
 

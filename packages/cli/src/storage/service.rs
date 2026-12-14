@@ -4,11 +4,11 @@
 //! follows what Postgres commits.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 
 use super::batch::Batch;
 use super::effect_cache::{self, CacheEvent, CacheFile, EffectCache};

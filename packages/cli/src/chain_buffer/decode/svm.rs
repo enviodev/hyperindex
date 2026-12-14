@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::chain_buffer::selection::svm::{Instruction, Registration};
-use crate::chain_buffer::tables::svm::{decode_path, InstructionView};
+use crate::chain_buffer::tables::svm::{InstructionView, decode_path};
 use crate::chain_buffer::walk::Item;
 use crate::js_value::JsTape;
 

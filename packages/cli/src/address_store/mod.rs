@@ -139,12 +139,12 @@ fn key_slices<'a>(
     let mut total = 0;
     for &length in lengths {
         let width = length as usize;
-        if let Some(expected) = fixed_width {
-            if width != expected {
-                return Err(napi::Error::from_reason(format!(
-                    "Address keys are {expected} bytes, but a row claims {width}."
-                )));
-            }
+        if let Some(expected) = fixed_width
+            && width != expected
+        {
+            return Err(napi::Error::from_reason(format!(
+                "Address keys are {expected} bytes, but a row claims {width}."
+            )));
         }
         total += width;
     }
@@ -673,7 +673,7 @@ impl AddressStore {
         }
         seen.iter()
             .enumerate()
-            .filter(|(_, &has)| has)
+            .filter(|&(_, &has)| has)
             .map(|(idx, _)| store.contract_names[idx].clone())
             .collect()
     }

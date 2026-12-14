@@ -13,7 +13,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use tokio::sync::{mpsc, watch};
 
-use crate::clock::{jitter, Clock, Sleep};
+use crate::clock::{Clock, Sleep, jitter};
 
 /// Why a stream's connection ended. Closed, so a consumer decides what a
 /// failure means by matching on it rather than by recognising a string.

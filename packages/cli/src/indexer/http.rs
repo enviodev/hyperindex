@@ -18,8 +18,8 @@ use futures_util::future::{FutureExt, Shared};
 use http_body_util::Full;
 use hyper::body::Incoming;
 use hyper::header::{
-    HeaderValue, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
-    ACCESS_CONTROL_ALLOW_ORIGIN, CONTENT_TYPE, ORIGIN,
+    ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN,
+    CONTENT_TYPE, HeaderValue, ORIGIN,
 };
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -118,7 +118,7 @@ pub(crate) async fn serve(
                     io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset
                 ) =>
             {
-                continue
+                continue;
             }
             // Accepting again at once would fail the same way until whatever
             // ran out frees up.

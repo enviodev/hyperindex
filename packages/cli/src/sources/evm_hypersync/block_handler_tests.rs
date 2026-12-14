@@ -2,16 +2,16 @@
 //! the HyperSync source fetches like the log table: the query asks for the
 //! blocks, and the page holds those the handlers run on.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::address_store::test_support::{evm_store, set_of};
-use crate::chain_buffer::walk::Item;
 use crate::chain_buffer::ChainBuffer;
+use crate::chain_buffer::walk::Item;
 use crate::sources::failure::SourceFailure;
 use crate::sources::source::{ItemsQuery, Source};
 use crate::sources::testing::chain_sources::{
-    block_handlers, blocks_query, evm_block_handler_buffer, fetch, hyper_sync_source, Fetched,
-    EARLY, HEADERS, SPARSE,
+    EARLY, Fetched, HEADERS, SPARSE, block_handlers, blocks_query, evm_block_handler_buffer, fetch,
+    hyper_sync_source,
 };
 use crate::sources::testing::mock_hypersync_server::MockHyperSyncServer;
 

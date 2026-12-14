@@ -10,10 +10,10 @@
 //! `int8` and `numeric` arrive as strings: only int2, int4, oid, float4 and
 //! float8 become numbers.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::borrow::Cow;
-use tokio_postgres::types::{FromSql, Kind, Type};
 use tokio_postgres::Row;
+use tokio_postgres::types::{FromSql, Kind, Type};
 
 use super::client::Column;
 use crate::storage::rows::{Cell, ColumnRead, Decoded, ReadKind, ResultSet};

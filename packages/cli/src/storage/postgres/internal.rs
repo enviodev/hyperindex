@@ -2,14 +2,14 @@
 
 use super::ddl::{ColumnSpec, TableSpec};
 use super::history::bounds;
-use super::pg_type::{pg_field_type, ChainIdMode};
+use super::pg_type::{ChainIdMode, pg_field_type};
 use crate::storage::schema::{
-    effect_mode_type, FieldType, DELIVERIES_TABLE as DELIVERIES, DELIVERY_STATUSES,
-    DELIVERY_STATUS_TYPE, EFFECTS_TABLE as EFFECTS, EFFECT_MODES, EFFECT_MODE_TYPE,
+    DELIVERIES_TABLE as DELIVERIES, DELIVERY_STATUS_TYPE, DELIVERY_STATUSES, EFFECT_MODE_TYPE,
+    EFFECT_MODES, EFFECTS_TABLE as EFFECTS, FieldType, effect_mode_type,
 };
 use crate::storage::types::{
-    ChainConfig, Sequence, CHAINS_TABLE as CHAINS, CHECKPOINTS_TABLE as CHECKPOINTS,
-    INFO_TABLE as INFO,
+    CHAINS_TABLE as CHAINS, CHECKPOINTS_TABLE as CHECKPOINTS, ChainConfig, INFO_TABLE as INFO,
+    Sequence,
 };
 
 pub(crate) const CONTRACTS: &str = "envio_contracts";

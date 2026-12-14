@@ -114,8 +114,8 @@ impl<K: Eq + Hash, V> Drop for Retire<'_, K, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
     type TestInflight = Inflight<u8, Result<u32, String>>;

@@ -1,6 +1,6 @@
 use alloy_dyn_abi::{DynSolType, DynSolValue};
 use alloy_primitives::keccak256;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use napi_derive::napi;
 use serde_json::Value;
 

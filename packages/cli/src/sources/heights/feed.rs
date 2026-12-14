@@ -475,10 +475,9 @@ impl Feed {
                     timeout,
                     ..
                 } = &mut state.poll
+                    && *current == request
                 {
-                    if *current == request {
-                        *timeout = Some(timer);
-                    }
+                    *timeout = Some(timer);
                 }
             }
             Outbound::CatchUp { generation } => {

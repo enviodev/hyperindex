@@ -1,14 +1,14 @@
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
+use napi::Env;
 use napi::bindgen_prelude::{
     ArrayBuffer, BigInt, Buffer, FromNapiRef, FromNapiValue, Object, PromiseRaw,
 };
 use napi::sys;
-use napi::Env;
 use napi_derive::napi;
 use serde_json::json;
 
@@ -33,7 +33,7 @@ use crate::storage::postgres::indexes::IndexEvent;
 use crate::storage::postgres::param::Param;
 use crate::storage::rows::ResultSet;
 use crate::storage::schema::{
-    delivery_fields, effect_cache_fields, raw_event_fields, Encoding, Field, Schema,
+    Encoding, Field, Schema, delivery_fields, effect_cache_fields, raw_event_fields,
 };
 use crate::storage::types::{
     Addresses, Bounds, ChainMeta, Checkpoints, DeliveryOutcome, DeliveryOutcomes, DiffCheckpoint,
