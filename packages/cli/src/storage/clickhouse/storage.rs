@@ -5,11 +5,6 @@
 //! over them. A read only sees rows at or below its chain's frontier, and a
 //! resume trims away whatever a batch Postgres never committed left above it.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: retries against the ClickHouse server"
-)]
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -48,6 +43,10 @@ pub(crate) struct Settings {
 /// dropped, with nothing to read, still starts past every earlier run.
 const VERSION_FENCE: u64 = 1 << 20;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "row versions order writes across processes, so they follow the wall clock"
+)]
 fn unix_micros() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

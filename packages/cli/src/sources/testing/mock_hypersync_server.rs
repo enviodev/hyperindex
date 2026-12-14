@@ -13,11 +13,6 @@
 //!
 //! EVM only.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: a test server answering in real time"
-)]
-
 use std::collections::{HashMap, VecDeque};
 use std::net::TcpListener as StdTcpListener;
 use std::str::FromStr;
@@ -670,6 +665,10 @@ async fn write_response(
 /// The height stream the source subscribes to at the head. Emits the current
 /// height on connect and on every change, with the keep-alive pings the client
 /// uses to tell a live connection from a stale one.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test server answering in real time, as a real endpoint would"
+)]
 async fn stream_heights(
     stream: &mut TcpStream,
     state: Arc<Mutex<State>>,

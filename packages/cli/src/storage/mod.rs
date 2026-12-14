@@ -11,11 +11,6 @@
 //! JavaScript reaches all of it through the indexer (`indexer::storage`),
 //! which only converts.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "real time outside the source layer: retries against the database"
-)]
-
 pub(crate) mod batch;
 pub(crate) mod changes;
 pub(crate) mod clickhouse;

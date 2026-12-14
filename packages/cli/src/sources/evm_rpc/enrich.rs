@@ -17,7 +17,7 @@
 //! they are never answered from the store. Each one's parent hash observes the
 //! block below it, the seam to the previous range included.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
@@ -299,8 +299,8 @@ struct ReferencedTransaction {
 /// their items selected unioned per key.
 #[derive(Default)]
 pub(crate) struct PageRefs {
-    blocks: HashMap<u64, ReferencedBlock>,
-    transactions: HashMap<TxKey, ReferencedTransaction>,
+    blocks: BTreeMap<u64, ReferencedBlock>,
+    transactions: BTreeMap<TxKey, ReferencedTransaction>,
 }
 
 impl PageRefs {
@@ -783,11 +783,6 @@ fn plan_transactions(refs: &PageRefs, known: &dyn Known, chain_mask: u64) -> Vec
     }
 
     let mut by_reads: HashMap<ResponsesToRead, Group> = HashMap::new();
-    #[expect(
-        clippy::iter_over_hash_type,
-        reason = "the groups are fetched concurrently and their rows keyed by block and index, \
-                  so this order reaches no output"
-    )]
     for (&key, tx_ref) in &refs.transactions {
         let wanted = tx_ref.mask & !tx_mask_of(Carrier::Log);
         if known.has_transaction_fields(key, wanted) {
