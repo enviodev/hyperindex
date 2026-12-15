@@ -39,7 +39,7 @@ type chainProgress = {
 let isHostSourced = (chainConfig: Config.chain) =>
   switch chainConfig.sourceConfig {
   | Config.CustomSources(_) => true
-  | Config.EvmSourceConfig(_) | Config.FuelSourceConfig(_) | Config.SvmSourceConfig(_) => false
+  | Config.ConfigYamlSources => false
   }
 
 let hostSourcedChainIds = (config: Config.t) =>
@@ -51,9 +51,7 @@ let hostSourcedChainIds = (config: Config.t) =>
 let hostSourcesOf = (chainConfig: Config.chain): array<Source.t> =>
   switch chainConfig.sourceConfig {
   | Config.CustomSources(sources) => sources
-  | Config.EvmSourceConfig(_)
-  | Config.FuelSourceConfig(_)
-  | Config.SvmSourceConfig(_) => []
+  | Config.ConfigYamlSources => []
   }
 
 // --- A chain's source timing. ---

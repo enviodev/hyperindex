@@ -17,12 +17,20 @@ pub(crate) struct IndexerEnv {
     /// the partition size.
     pub client_filter_address_threshold: u32,
     pub in_memory_objects_target: u32,
+    /// Read by Rust alone, so not sent to JavaScript.
+    #[serde(skip)]
     pub server_port: u16,
     pub tui: bool,
+    /// Read by Rust alone, so not sent to JavaScript.
+    #[serde(skip)]
     pub envio_app_url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub envio_api_token: Option<String>,
+    /// Read by Rust alone, so not sent to JavaScript.
+    #[serde(skip)]
     pub hyper_sync: HyperSyncEnv,
+    /// Read by Rust alone, so not sent to JavaScript.
+    #[serde(skip)]
     pub rpc_sync: RpcSyncEnv,
     pub logger: LoggerEnv,
     pub db: DbEnv,
@@ -33,8 +41,7 @@ pub(crate) struct IndexerEnv {
     pub internal_worker: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct HyperSyncEnv {
     pub client_timeout_millis: u32,
     pub serialization_format: &'static str,
@@ -42,16 +49,11 @@ pub(crate) struct HyperSyncEnv {
     pub log_filter: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct RpcSyncEnv {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub initial_block_interval: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub backoff_multiplicative: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub acceleration_additive: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub interval_ceiling: Option<u32>,
 }
 
@@ -259,7 +261,7 @@ fn javascript_integer(value: &str) -> Option<i64> {
     crate::js_number::exact_integer(value.trim().parse::<f64>().ok()?)
 }
 
-pub(crate) fn parse_bool(value: &str) -> Option<bool> {
+pub(super) fn parse_bool(value: &str) -> Option<bool> {
     match value {
         "true" | "t" | "1" => Some(true),
         "false" | "f" | "0" => Some(false),
@@ -270,7 +272,7 @@ pub(crate) fn parse_bool(value: &str) -> Option<bool> {
 /// Whether a process draws the progress display: `ENVIO_TUI` when it says,
 /// else only when someone is watching. Piped output, CI, coding agents
 /// (`CLAUDECODE`) and terminals without ANSI support (`TERM=dumb`) aren't.
-pub(crate) fn shows_progress_display(
+pub(super) fn shows_progress_display(
     explicit: Option<bool>,
     lookup: &dyn Fn(&str) -> Option<String>,
     terminal: &Terminal,
@@ -313,6 +315,18 @@ pub(crate) fn server_port(lookup: &dyn Fn(&str) -> Option<String>) -> Result<u16
 }
 
 impl IndexerEnv {
+    /// Every variable the indexer runtime uses, read off the process and
+    /// validated once.
+    pub(crate) fn from_process() -> Result<Self, String> {
+        use std::io::IsTerminal;
+        Self::read(
+            &super::env::var,
+            Terminal {
+                stdout_is_tty: std::io::stdout().is_terminal(),
+            },
+        )
+    }
+
     pub(crate) fn read(
         lookup: &dyn Fn(&str) -> Option<String>,
         terminal: Terminal,

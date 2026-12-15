@@ -398,7 +398,7 @@ let run = async (
     // The calls that reached the database, past whatever `mapStorage` holds.
     let databaseCallsInFlight = ref(0)
     let config = switch chains {
-    | Some(chainIds) => baseConfig->Config.isolate(~chainIds)
+    | Some(chainIds) => baseConfig->Config.Testing.isolate(~chainIds)
     | None => baseConfig
     }
     let config = {

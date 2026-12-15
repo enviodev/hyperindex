@@ -607,12 +607,7 @@ fn simulate_chain(
                     .iter()
                     .map(|event| DeclaredEvent {
                         name: event.name.clone(),
-                        account_slots: event
-                            .svm
-                            .iter()
-                            .flat_map(|instruction| &instruction.accounts)
-                            .map(|slot| slot.name.clone())
-                            .collect(),
+                        account_slots: event.account_slots.clone(),
                     })
                     .collect(),
             })

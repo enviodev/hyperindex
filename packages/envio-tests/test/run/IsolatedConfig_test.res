@@ -44,7 +44,7 @@ chains:
 `
 
 let parse = (~schema, ~isolatedChains=?) =>
-  Config.fromUserApi(~schema, ~command={isolatedChains: ?isolatedChains}, configYaml)
+  Config.Testing.fromUserApi(~schema, ~command={isolatedChains: ?isolatedChains}, configYaml)
 
 let chainIds = (config: Config.t) => config.chainMap->ChainMap.keys->Array.map(ChainId.toString)
 

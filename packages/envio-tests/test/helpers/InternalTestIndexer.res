@@ -10,10 +10,9 @@ external checkDeclarations: string => array<string> = "checkDeclarations"
 // Type errors in a config's generated types and in envio's own declarations,
 // as reported to a project that turns `skipLibCheck` off.
 let declarationErrors = (~schema=?, ~files=?, configYaml) => {
-  switch Core.indexerTypesFromUserApi(~schema?, ~files?, configYaml) {
-  | Some(typesDts) => checkDeclarations(typesDts)
-  | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
-  }
+  Core.Testing.projectConfigFromUserApi(configYaml, {?schema, ?files})
+  ->Core.Testing.indexerTypes
+  ->checkDeclarations
 }
 
 // Member names an editor offers at the `/*HERE*/` marker of `handlers`.
@@ -93,10 +92,9 @@ let claimProcess = (~site) => {
 }
 
 let completionsAt = (~schema=?, ~env=?, ~files=?, ~handlers, ~configYaml): array<string> => {
-  switch Core.indexerTypesFromUserApi(~schema?, ~env?, ~files?, configYaml) {
-  | Some(typesDts) => completionsAtUnsafe(typesDts, handlers)
-  | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
-  }
+  Core.Testing.projectConfigFromUserApi(configYaml, {?schema, ?env, ?files})
+  ->Core.Testing.indexerTypes
+  ->completionsAtUnsafe(handlers)
 }
 
 // Parse the same YAML a user supplies, the way the runtime parses config.yaml. `handlers` and `test` are ordinary user modules (the same source
@@ -120,13 +118,10 @@ let fromUserApi = (
   ~configYaml,
 ): parsed => {
   let withIndexerTypes = handlers->Option.isSome || test->Option.isSome
-  let native = Core.projectConfigFromUserApi(configYaml, {?schema, ?env, ?files, withIndexerTypes})
+  let native = Core.Testing.projectConfigFromUserApi(configYaml, {?schema, ?env, ?files})
 
   let typeErrors = if withIndexerTypes {
-    let typesDts = switch native->Core.indexerTypesRaw->Null.toOption {
-    | Some(typesDts) => typesDts
-    | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
-    }
+    let typesDts = native->Core.Testing.indexerTypes
     switch checkSources(typesDts, {?handlers, ?test}) {
     | [] => None
     | errors => Some("Type errors:\n" ++ errors->Array.join("\n"))
@@ -199,7 +194,7 @@ let fromUserApi = (
 
       // Makes `Config.load()` resolve to this fixture, which is what lets the
       // real `createTestIndexer` from "envio" run with no project on disk.
-      Config.prime(config)
+      Config.Testing.prime(config)
       HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
 
       mkdirSync(tmpDir, {"recursive": true})

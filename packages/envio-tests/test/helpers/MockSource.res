@@ -193,21 +193,6 @@ let setMockSourceState = (source: Source.t, state: mockSourceState) => {
   ->ignore
 }
 
-// Adds a registration of the mock event on `contractName`, at the given
-// contract and event index in the chain's config, running the callbacks at the
-// given slots, and returns its index.
-@send
-external addMockEvent: (
-  Core.compiledRegistrations,
-  ChainId.t,
-  string,
-  int,
-  int,
-  bool,
-  int,
-  Nullable.t<int>,
-) => int = "addMockEvent"
-
 let installMockSourceRegistrations = (
   ~config: Config.t,
   ~registrations: HandlerRegister.registrations,
@@ -264,20 +249,22 @@ let installMockSourceRegistrations = (
       let eventConfig = contractEvents->Array.getUnsafe(eventIndex)
       let add = (~contractRegisterSlot) => {
         let index =
-          registrations.compiled->addMockEvent(
-            chainConfig.id,
-            contractName,
-            contractIndex,
-            eventIndex,
-            isWildcard,
-            handlerSlot,
-            contractRegisterSlot,
+          registrations.compiled->Core.Testing.addMockEvent(
+            ~chainId=chainConfig.id,
+            {
+              contractName,
+              contractIndex,
+              eventIndex,
+              isWildcard,
+              handlerSlot,
+              ?contractRegisterSlot,
+            },
           )
         (registrations.compiled->Core.compiledChain(chainConfig.id)).events->Array.getUnsafe(index)
       }
       let mockRegistrations = {
-        plain: add(~contractRegisterSlot=Nullable.null),
-        registering: add(~contractRegisterSlot=Nullable.make(contractRegisterSlot)),
+        plain: add(~contractRegisterSlot=None),
+        registering: add(~contractRegisterSlot=Some(contractRegisterSlot)),
         eventConfig,
       }
       sourceStates->Array.forEach(state => {

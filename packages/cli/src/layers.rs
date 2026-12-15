@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 /// Which `crate::` paths files under each directory must not name, so that
 /// imports point down: ecosystem modules, then the address store and the chain
 /// buffer, then the sources, then fetch planning, then processing. None of
-/// them reads the environment: the indexer reads it where it starts and
-/// passes values in as config.
+/// them reads the environment: only `config_parsing` can, and the indexer
+/// passes what it read in as config.
 const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
     (
         "ecosystems/",
@@ -14,7 +14,7 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
             "crate::sources",
             "crate::fetching",
             "crate::processing",
-            "crate::env",
+            "crate::config_parsing::process_env",
         ],
     ),
     (
@@ -23,7 +23,7 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
             "crate::sources",
             "crate::fetching",
             "crate::processing",
-            "crate::env",
+            "crate::config_parsing::process_env",
         ],
     ),
     (
@@ -32,15 +32,22 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
             "crate::sources",
             "crate::fetching",
             "crate::processing",
-            "crate::env",
+            "crate::config_parsing::process_env",
         ],
     ),
     (
         "sources/",
-        &["crate::fetching", "crate::processing", "crate::env"],
+        &[
+            "crate::fetching",
+            "crate::processing",
+            "crate::config_parsing::process_env",
+        ],
     ),
-    ("fetching/", &["crate::processing", "crate::env"]),
-    ("processing/", &["crate::env"]),
+    (
+        "fetching/",
+        &["crate::processing", "crate::config_parsing::process_env"],
+    ),
+    ("processing/", &["crate::config_parsing::process_env"]),
 ];
 
 fn rust_files_under(directory: &Path) -> Vec<PathBuf> {

@@ -44,8 +44,8 @@ pub(crate) async fn contract_import(
     address: &Address,
     retry: u64,
 ) -> anyhow::Result<ContractImportResult> {
-    let api_url =
-        crate::env::var("ENVIO_API_URL").unwrap_or_else(|| "https://envio.dev/api".to_string());
+    let api_url = crate::config_parsing::env::var("ENVIO_API_URL")
+        .unwrap_or_else(|| "https://envio.dev/api".to_string());
     contract_import_with_timeout(&api_url, network, address, retry, REQUEST_TIMEOUT).await
 }
 
