@@ -108,8 +108,6 @@ let drive = async (scenario, ~takeQueriedFrom, ~stepMs=100, ~maxSteps=200) => {
       let steps = ref(0)
       while !exited.contents && error.contents === None && steps.contents < maxSteps {
         await indexer.advanceTime(stepMs)
-        // Real time: every request resolves on real local I/O.
-        await Utils.delay(5)
         steps := steps.contents + 1
       }
       let rows: array<seen> = await indexer.query("Seen")

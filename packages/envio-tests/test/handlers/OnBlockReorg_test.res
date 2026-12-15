@@ -71,12 +71,13 @@ let block = (blockNumber, ~hash, ~timestamp): MockSource.blockMock => {
 // re-orged chain every block above 100 has a new hash, which a query reports
 // for the block before its range.
 let answerFromChain = async (
+  ~indexer: IndexerRunner.t,
   ~source: MockSource.t,
   ~blocks: array<MockSource.blockMock>,
   ~head,
   ~reorged=false,
 ) =>
-  for _ in 0 to 300 {
+  await Scenario.answerUntilSettled(~indexer, ~source, () => {
     if source.getBlockHashesCalls->Array.length > 0 {
       let requested = source.getBlockHashesCalls->Array.copy
       source.resolveGetBlockHashes(
@@ -102,8 +103,8 @@ let answerFromChain = async (
       (query->MockSource.control).respond({
         items: [],
         blocks: query.partitionId === "0"
-          ? blocks->Array.filter(block =>
-              block.blockNumber >= query.fromBlock && block.blockNumber <= toBlock
+          ? blocks->Array.filter(
+              block => block.blockNumber >= query.fromBlock && block.blockNumber <= toBlock,
             )
           : [],
         latestFetchedBlockNumber: toBlock,
@@ -117,8 +118,7 @@ let answerFromChain = async (
         ),
       })
     })
-    await Utils.delay(0)
-  }
+  })
 
 describe("A reorg under a block handler selecting fields", () => {
   scenario->Scenario.it(
@@ -128,6 +128,7 @@ describe("A reorg under a block handler selecting fields", () => {
       let source = source(1)
       source.resolveGetHeightOrThrow(300)
       await answerFromChain(
+        ~indexer,
         ~source,
         ~blocks=[
           block(51, ~hash="0x51", ~timestamp=1051),
@@ -142,6 +143,7 @@ describe("A reorg under a block handler selecting fields", () => {
       // The next block arrives on a new chain: everything above 100 re-orged.
       source.resolveGetHeightOrThrow(301)
       await answerFromChain(
+        ~indexer,
         ~source,
         ~blocks=[
           block(51, ~hash="0x51", ~timestamp=1051),

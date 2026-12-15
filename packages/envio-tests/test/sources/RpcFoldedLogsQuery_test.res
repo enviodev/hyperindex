@@ -213,15 +213,12 @@ indexer.onEvent({ contract: "Burner", event: "Burn" }, async ({ event, context }
 `,
 )
 
-let waitForRouted = async (indexer, id) => {
-  let deadline = Date.now() +. 10_000.
-  while !((await indexer->ServedEvmChain.readRouted)->Array.includes(id)) {
-    if Date.now() > deadline {
-      JsError.throwWithMessage(`Timed out waiting for ${id} to be indexed`)
-    }
-    await Utils.delay(10)
-  }
-}
+let waitForRouted = (indexer, id) =>
+  Scenario.waitUntilAsync(
+    async () => (await indexer->ServedEvmChain.readRouted)->Array.includes(id),
+    ~message=`${id} to be indexed`,
+    ~timeoutMs=10_000.,
+  )
 
 // The eth_getLogs ranges asked since the last take, sorted: a block's reads go
 // out at once. Head blocks asked again by hash are left out.
