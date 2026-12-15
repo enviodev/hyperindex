@@ -435,6 +435,103 @@ export function decodeEventLog(parameters) {
   return viem.decodeEventLog(parameters);
 }
 
+// Whether viem's parseEventLogs over `abi` decodes each log with at most
+// one candidate event: every event named, not anonymous, with a selector
+// of its own. Then a log's event is the one its first topic selects.
+const plainEventsOf = (abi, compiled) => {
+  if (compiled.plainEvents === undefined) {
+    let events = 0;
+    let plain = true;
+    for (const item of abi) {
+      if (item?.type !== "event") continue;
+      events++;
+      if (item.anonymous || !("name" in item) || !Array.isArray(item.inputs)) plain = false;
+    }
+    compiled.plainEvents = plain && compiled.events.selectors.length === events;
+  }
+  return compiled.plainEvents;
+};
+
+export function parseEventLogs(parameters) {
+  const { abi, args, logs, strict = true } = parameters;
+  if (typeof strict !== "boolean" || !Array.isArray(abi) || !Array.isArray(logs)) return viem.parseEventLogs(parameters);
+  const compiled = compiledAbiOf(abi);
+  if (!plainEventsOf(abi, compiled)) return viem.parseEventLogs(parameters);
+  for (const log of logs) if (log?.eventName !== undefined) return viem.parseEventLogs(parameters);
+  const eventName = !parameters.eventName ? undefined : Array.isArray(parameters.eventName) ? parameters.eventName : [parameters.eventName];
+  const result = [];
+  for (const log of logs) {
+    const formattedLog = typeof log.blockNumber === "string" ? viem.formatLog(log) : log;
+    const { topics, data } = formattedLog;
+    const row = rowOfTopic(compiled.events, topics[0]);
+    if (row < 0) continue;
+    const item = compiled.events.values[row];
+    if (eventName && !eventName.includes(item.name)) continue;
+    const { inputs } = item;
+    let indexedInputs = 0;
+    for (const input of inputs) if (input.indexed) indexedInputs++;
+    let event;
+    if (topics.length - 1 >= indexedInputs && (indexedInputs === inputs.length || (data && data !== "0x"))) {
+      try {
+        event = decodeEventLog({ abi, data, topics, strict: true });
+      } catch {}
+    }
+    if (event === undefined) {
+      if (strict) continue;
+      // As viem: the event decoded leniently, or with no args.
+      try {
+        event = viem.decodeEventLog({ abi, data, topics, strict: false });
+      } catch {
+        event = { eventName: item.name, args: inputs.some((x) => !("name" in x && x.name)) ? [] : {} };
+      }
+    }
+    if (!includesArgs({ args: event.args, inputs, matchArgs: args, topics })) continue;
+    result.push({ ...event, ...formattedLog });
+  }
+  return result;
+}
+
+// viem's own (utils/abi/parseEventLogs.ts), for an event that is not anonymous.
+function includesArgs(parameters) {
+  const { args, inputs, matchArgs, topics } = parameters;
+  if (!matchArgs) return true;
+  if (!args) return false;
+  const topicInputs = inputs.filter((input) => input.indexed).slice(0, topics.length - 1);
+  function isEqual(input, value, arg) {
+    try {
+      if (input.type === "address") return viem.isAddressEqual(value, arg);
+      if (topicInputs.includes(input) && (input.type === "string" || input.type === "bytes")) {
+        const bytes = input.type === "string" ? viem.stringToBytes(value) : viem.toBytes(value);
+        return keccak256(bytes) === arg;
+      }
+      if (typeof value === "string" && typeof arg === "string" && bytesRegex.test(input.type)) return value.toLowerCase() === arg.toLowerCase();
+      if (integerRegex.test(input.type) && (typeof value === "number" || typeof value === "bigint") && (typeof arg === "number" || typeof arg === "bigint"))
+        return BigInt(value) === BigInt(arg);
+      return value === arg;
+    } catch {
+      return false;
+    }
+  }
+  if (Array.isArray(args) && Array.isArray(matchArgs)) {
+    return matchArgs.every((value, index) => {
+      if (value === null || value === undefined) return true;
+      const input = inputs[index];
+      if (!input) return false;
+      const value_ = Array.isArray(value) ? value : [value];
+      return value_.some((value) => isEqual(input, value, args[index]));
+    });
+  }
+  if (typeof args === "object" && !Array.isArray(args) && typeof matchArgs === "object" && !Array.isArray(matchArgs))
+    return Object.entries(matchArgs).every(([key, value]) => {
+      if (value === null || value === undefined) return true;
+      const input = inputs.find((input) => input.name === key);
+      if (!input) return false;
+      const value_ = Array.isArray(value) ? value : [value];
+      return value_.some((value) => isEqual(input, value, args[key]));
+    });
+  return false;
+}
+
 export function decodeFunctionData(parameters) {
   const { abi, data } = parameters;
   // An odd digit count slices differently from how the whole decodes.
@@ -1162,6 +1259,9 @@ export function encodeEventTopics(parameters) {
 // overrides, deployless multicall or chain request format.
 export function createPublicClient(parameters) {
   const client = viem.createPublicClient(parameters);
+  // Logs decode through envio's parseEventLogs, whatever the transport.
+  const getLogs = getLogsOf(client, client.getLogs);
+  const logActions = { getLogs, getContractEvents: (parameters) => getContractEvents(getLogs, parameters) };
   const calls = client.transport[nativeCalls];
   if (
     calls === undefined ||
@@ -1169,12 +1269,58 @@ export function createPublicClient(parameters) {
     client.chain?.formatters?.transactionRequest ||
     (typeof client.batch?.multicall === "object" && client.batch.multicall.deployless)
   )
-    return client;
+    return client.extend(() => logActions);
   const viemReadContract = client.readContract;
   return client.extend(() => ({
+    ...logActions,
     readContract: (parameters) => readContractNatively(client, calls, viemReadContract, parameters),
   }));
 }
+
+// viem's getLogs (actions/public/getLogs.ts), decoding with parseEventLogs
+// above; paged by `blockRange`, viem's own.
+const getLogsOf =
+  (client, viemGetLogs) =>
+  async ({ address, blockHash, fromBlock, toBlock, event, events: events_, args, blockRange, strict: strict_ } = {}) => {
+    if (blockRange !== undefined)
+      return viemGetLogs({ address, blockHash, fromBlock, toBlock, event, events: events_, args, blockRange, strict: strict_ });
+    const strict = strict_ ?? false;
+    const events = events_ ?? (event ? [event] : undefined);
+    const topics = encodeEventFilterTopics({ args: events_ ? undefined : args, event, events: events_ });
+    const logs = blockHash
+      ? await client.request({ method: "eth_getLogs", params: [{ address, topics, blockHash }] })
+      : await client.request({
+          method: "eth_getLogs",
+          params: [
+            {
+              address,
+              topics,
+              fromBlock: typeof fromBlock === "bigint" ? viem.numberToHex(fromBlock) : fromBlock,
+              toBlock: typeof toBlock === "bigint" ? viem.numberToHex(toBlock) : toBlock,
+            },
+          ],
+        });
+    const formattedLogs = logs.map((log) => viem.formatLog(log));
+    if (!events) return formattedLogs;
+    return parseEventLogs({ abi: events, args, logs: formattedLogs, strict });
+  };
+
+// viem's (actions/public/internal/encodeEventFilterTopics.ts).
+const encodeEventFilterTopics = ({ args, event, events: events_ }) => {
+  const events = events_ ?? (event ? [event] : undefined);
+  if (!events) return [];
+  const encoded = events.flatMap((event) => encodeEventTopics({ abi: [event], eventName: event.name, args }));
+  if (event) return encoded;
+  return [encoded];
+};
+
+// viem's getContractEvents (actions/public/getContractEvents.ts), through
+// the getLogs above.
+const getContractEvents = async (getLogs, { abi, address, args, blockHash, eventName, fromBlock, toBlock, strict }) => {
+  const event = eventName ? viem.getAbiItem({ abi, name: eventName }) : undefined;
+  const events = !event ? abi.filter((x) => x.type === "event") : undefined;
+  return getLogs({ address, args, blockHash, event, events, fromBlock, toBlock, strict });
+};
 
 const readContractNatively = (client, calls, viemReadContract, parameters) => {
   // A call this path doesn't take is viem's; one it failed, viem's alone.

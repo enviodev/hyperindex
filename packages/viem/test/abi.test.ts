@@ -95,6 +95,53 @@ test("decodeEventLog matches viem on real encodings", () => {
   fc.assert(fc.property(logs.chain((l) => mutate(l.data).map((data) => ({ ...l, data }))), (l) => same("decodeEventLog", { abi: erc20, ...l })), runs);
 });
 
+test("parseEventLogs matches viem", () => {
+  // Without the anonymous event: every log has at most one candidate event.
+  const plain = erc20.filter((x) => !("anonymous" in x));
+  const events = plain.filter((x) => x.type === "event") as any[];
+  const word = fc.uint8Array({ minLength: 32, maxLength: 32 }).map((b) => viem.bytesToHex(b));
+  const address = fc.constantFrom("0x1111111111111111111111111111111111111111", "0x2222222222222222222222222222222222222222");
+  const real = fc.tuple(address, address, fc.bigInt({ min: 0n, max: 2n ** 256n - 1n })).map(([from, to, value]) => ({
+    topics: viem.encodeEventTopics({ abi: plain, eventName: "Transfer", args: { from, to } }) as string[],
+    data: viem.encodeAbiParameters([{ type: "uint256" }], [value]) as string,
+  }));
+  const named = fc.tuple(fc.constantFrom("a", "b"), fc.bigInt({ min: 0n, max: 3n })).map(([label, value]) => ({
+    topics: viem.encodeEventTopics({ abi: plain, eventName: "Named", args: { label, id: `0x${"00".repeat(32)}`, small: 1 } }) as string[],
+    data: viem.encodeAbiParameters([{ type: "tuple", components: [{ type: "uint8" }, { type: "string" }] }, { type: "uint256[]" }], [[1, "x"], [value]]) as string,
+  }));
+  const random = fc.tuple(fc.constantFrom(...events), fc.array(word, { maxLength: 4 }), encoded).map(([event, words, { data }]) => ({
+    topics: [viem.toEventSelector(formatAbiItem(event)), ...words],
+    data,
+  }));
+  const junk = fc.tuple(fc.array(word, { maxLength: 4 }), fc.constantFrom("0x", undefined, "0x1234")).map(([topics, data]) => ({ topics, data }));
+  const log = fc.tuple(fc.oneof(real, named, random, junk), fc.boolean(), fc.nat(5)).map(([l, rpc, i]) => ({
+    address: "0x3333333333333333333333333333333333333333",
+    blockHash: `0x${"44".repeat(32)}`,
+    blockNumber: rpc ? "0x10" : 16n,
+    logIndex: rpc ? `0x${i.toString(16)}` : i,
+    transactionHash: `0x${"55".repeat(32)}`,
+    transactionIndex: rpc ? "0x1" : 1,
+    removed: false,
+    ...l,
+  }));
+  const args = fc.constantFrom(
+    undefined,
+    { from: "0x1111111111111111111111111111111111111111" },
+    { from: ["0x2222222222222222222222222222222222222222", "0x1111111111111111111111111111111111111111"], to: null },
+    { label: "a" },
+    { value: 1n },
+    { missing: 1 },
+    [null, "0x2222222222222222222222222222222222222222"],
+  );
+  const eventName = fc.constantFrom(undefined, "Transfer", ["Named", "Approval"], "Anon");
+  fc.assert(
+    fc.property(fc.array(log, { maxLength: 8 }), fc.constantFrom(plain, erc20), args, eventName, fc.constantFrom(undefined, true, false), (logs, abi, args, eventName, strict) =>
+      same("parseEventLogs", { abi, logs, args, eventName, strict }),
+    ),
+    runs,
+  );
+});
+
 test("decodeFunctionData and decodeFunctionResult match viem", () => {
   const functions = erc20.filter((x) => x.type === "function");
   const selectors = functions.map((f) => viem.toFunctionSelector(formatAbiItem(f)));

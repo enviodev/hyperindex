@@ -265,3 +265,53 @@ test("clients outside the fast path are viem's", async () => {
   await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[6]] }), { client: { batch: { multicall: { deployless: true } } } });
   await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[6]], account: addresses[7] }));
 });
+
+test("getLogs and getContractEvents return what viem returns", async () => {
+  const events = viem.parseAbi([
+    "event Transfer(address indexed from, address indexed to, uint256 value)",
+    "event Approval(address indexed owner, address indexed spender, uint256 value)",
+  ]);
+  const transfer = (from: string, to: string, value: bigint) => ({
+    topics: viem.encodeEventTopics({ abi: events, eventName: "Transfer", args: { from: from as viem.Address, to: to as viem.Address } }),
+    data: viem.encodeAbiParameters([{ type: "uint256" }], [value]),
+  });
+  const rpcLogs = [
+    transfer(addresses[1], addresses[2], 5n),
+    transfer(addresses[2], addresses[1], 7n),
+    // Too few topics, no data, an unknown selector: skipped when strict,
+    // decoded leniently otherwise.
+    { topics: transfer(addresses[1], addresses[2], 1n).topics.slice(0, 2), data: "0x" },
+    { ...transfer(addresses[1], addresses[2], 1n), data: "0x" },
+    { topics: [`0x${"ab".repeat(32)}`], data: "0x" },
+    {
+      topics: viem.encodeEventTopics({ abi: events, eventName: "Approval", args: { owner: addresses[3], spender: addresses[4] } }),
+      data: viem.encodeAbiParameters([{ type: "uint256" }], [9n]),
+    },
+  ].map((log, i) => ({
+    ...log,
+    address: token.toLowerCase(),
+    blockHash: `0x${"11".repeat(32)}`,
+    blockNumber: "0x10",
+    logIndex: `0x${i.toString(16)}`,
+    transactionHash: `0x${"22".repeat(32)}`,
+    transactionIndex: "0x0",
+    removed: false,
+  }));
+  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: r.method === "eth_getLogs" ? rpcLogs : r.method === "eth_blockNumber" ? "0x20" : null } });
+  const [Transfer] = events;
+  for (const strict of [undefined, true, false]) {
+    await same((c) => c.getLogs({ address: token, event: Transfer, fromBlock: 1n, toBlock: 16n, strict }));
+    await same((c) => c.getLogs({ event: Transfer, args: { from: addresses[1] }, blockHash: `0x${"11".repeat(32)}`, strict }));
+    await same((c) => c.getLogs({ events, fromBlock: "earliest", strict }));
+    await same((c) => c.getLogs({ events, args: { to: [addresses[1], addresses[4]] } as any, strict }));
+    await same((c) => c.getContractEvents({ address: token, abi: [...events, ...abi], strict }));
+    await same((c) => c.getContractEvents({ address: token, abi: events, eventName: "Approval", args: { owner: addresses[3] }, strict }));
+  }
+  await same((c) => c.getLogs({ address: token }));
+  await same((c) => c.getLogs({ event: Transfer, fromBlock: 1n, toBlock: 20n, blockRange: 8n }));
+  // A client off the native transport decodes logs the same way.
+  const custom = (lib: any) =>
+    lib.createPublicClient({ chain: mainnet, transport: viem.custom({ request: async ({ method }: any) => (method === "eth_getLogs" ? rpcLogs : null) }) });
+  for (const strict of [true, false])
+    expect(await outcome(() => custom(envio).getContractEvents({ abi: events, strict }))).toEqual(await outcome(() => custom(viem).getContractEvents({ abi: events, strict })));
+});

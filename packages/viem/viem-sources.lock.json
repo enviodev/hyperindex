@@ -21,6 +21,7 @@
     "keccak256": "src/utils/hash/keccak256.ts",
     "labelhash": "src/utils/ens/labelhash.ts",
     "namehash": "src/utils/ens/namehash.ts",
+    "parseEventLogs": "src/utils/abi/parseEventLogs.ts",
     "recoverAddress": "src/utils/signature/recoverAddress.ts",
     "recoverMessageAddress": "src/utils/signature/recoverMessageAddress.ts",
     "recoverPublicKey": "src/utils/signature/recoverPublicKey.ts",
