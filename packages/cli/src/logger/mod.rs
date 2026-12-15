@@ -773,6 +773,7 @@ mod tests {
         let mut fds = [0; 2];
         // SAFETY: `pipe` fills both descriptors, which the `File`s then own.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // SAFETY: the two descriptors `pipe` just opened, each owned by one `File`.
         let (reader, writer) = unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) };
         let logger = std::sync::Arc::new(Logger {
             min_level: Level::TRACE,

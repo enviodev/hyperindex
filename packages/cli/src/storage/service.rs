@@ -432,7 +432,10 @@ impl Storage {
         let (clickhouse_gate, clickhouse_waited) = waited_on(postgres_committed);
         let started = Instant::now();
         let own_seconds = |waited: &AtomicU64| {
-            (started.elapsed() - Duration::from_nanos(waited.load(Ordering::Relaxed))).as_secs_f64()
+            started
+                .elapsed()
+                .saturating_sub(Duration::from_nanos(waited.load(Ordering::Relaxed)))
+                .as_secs_f64()
         };
         let clickhouse_write = async {
             clickhouse
