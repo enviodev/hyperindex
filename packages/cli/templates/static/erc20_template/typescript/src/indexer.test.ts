@@ -123,3 +123,42 @@ describe("Transfers", () => {
     ).toEqual({ from: 2n, to: 3n });
   });
 });
+
+describe("Self-transfers", () => {
+  // https://github.com/enviodev/hyperindex/issues/1953
+  it("keeps the balance when the sender and the receiver are the same account", async (t) => {
+    const indexer = createTestIndexer();
+    const [selfSender] = Addresses.mockAddresses;
+
+    indexer.Account.set({
+      id: selfSender!,
+      balance: 5n,
+      chainId: 1,
+    });
+
+    await indexer.process({
+      chains: {
+        1: {
+          simulate: [
+            {
+              contract: "ERC20",
+              event: "Transfer",
+              params: {
+                from: selfSender!,
+                to: selfSender!,
+                value: 3n,
+              },
+            },
+          ],
+        },
+      },
+    });
+
+    const account = await indexer.Account.getOrThrow(selfSender!);
+
+    t.expect(
+      account.balance,
+      "A self-transfer of 3 must leave the balance at 5"
+    ).toEqual(5n);
+  });
+});

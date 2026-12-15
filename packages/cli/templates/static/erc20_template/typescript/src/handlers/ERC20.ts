@@ -34,6 +34,13 @@ indexer.onEvent(
 indexer.onEvent(
   { contract: "ERC20", event: "Transfer" },
   async ({ event, context }) => {
+    // A self-transfer moves nothing. The sender and the receiver are the same
+    // row, so both reads below return the same balance and the two writes
+    // below count the value twice: once subtracted from it, once added to it.
+    if (event.params.from === event.params.to) {
+      return;
+    }
+
     let [senderAccount, receiverAccount] = await Promise.all([
       context.Account.get(event.params.from),
       context.Account.get(event.params.to),
