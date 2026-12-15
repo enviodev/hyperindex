@@ -470,12 +470,6 @@ type svmAccountSlot =
   | Required(string)
   | Optional(string)
 
-let svmAccountSlotName = slot =>
-  switch slot {
-  | Unnamed => None
-  | Required(name) | Optional(name) => Some(name)
-  }
-
 type svmInstructionEventConfig = {
   ...eventConfig,
   /** Base58 Solana program id this instruction belongs to. */

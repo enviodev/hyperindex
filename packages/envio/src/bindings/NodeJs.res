@@ -75,20 +75,17 @@ module Process = {
   @val @scope("process") external onSignal: (string, unit => unit) => unit = "on"
   @val @scope("process") external pid: int = "pid"
   @val @scope("process") external kill: (int, string) => bool = "kill"
-  @val @scope("process") external argv: array<string> = "argv"
 }
 
 module Buffer = {
   type t
   @val @scope("Buffer") external concat: array<t> => t = "concat"
-  @val @scope("Buffer") external alloc: int => t = "alloc"
   @get external length: t => int = "length"
   @send external toBase64: (t, @as("base64") _) => string = "toString"
   @val @scope("Buffer") external fromUint8Array: Uint8Array.t => t = "from"
   // A view over the bytes rather than a copy.
   @val @scope("Buffer")
   external fromArrayBuffer: (ArrayBuffer.t, ~byteOffset: int, ~length: int) => t = "from"
-  @val @scope("Buffer") external fromHex: (string, @as("hex") _) => t = "from"
   @send external toHex: (t, @as("hex") _) => string = "toString"
 }
 
@@ -139,11 +136,6 @@ module PerfHooks = {
 }
 
 module ChildProcess = {
-  type callback = (~error: Null.t<exn>, ~stdout: string, ~stderr: string) => unit
-
-  @module("child_process")
-  external exec: (string, callback) => unit = "exec"
-
   type execFileOptions = {
     cwd?: string,
     timeout?: int,

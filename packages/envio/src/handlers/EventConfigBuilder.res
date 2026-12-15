@@ -112,11 +112,6 @@ let buildParamsSchema = (params: array<paramMeta>): S.t<Internal.eventParams> =>
   }
 }
 
-// ============== Indexed param topic encoders ==============
-
-let getTopicEncoder = (abiType: string): (unknown => EvmTypes.Hex.t) =>
-  value => Core.getAddon().encodeIndexedTopic(~abiType, ~value)
-
 // ============== Field selection ==============
 
 // What config.yaml selects for an event, as Rust resolved it.

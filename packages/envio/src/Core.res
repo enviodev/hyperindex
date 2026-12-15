@@ -76,7 +76,6 @@ type addon = {
   // Calls the function once as the process ends: on exit, or on a signal
   // nothing else listens for, which the process then ends with.
   finishOnProcessEnd: (unit => unit) => unit,
-  encodeIndexedTopic: (~abiType: string, ~value: unknown) => EvmTypes.Hex.t,
   @as("ProjectConfig")
   projectConfig: projectConfigCtor,
   @as("Registry")

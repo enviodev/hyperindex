@@ -9,17 +9,6 @@ external toMethod: 'a => 'a = "%unsafe_to_method"
 
 @val external importPath: string => promise<unknown> = "import"
 
-// Clearing a pending timer and forgetting it are one action. A ref left holding
-// a spent id reads as a timer still pending, and the next clear looks like it
-// did something.
-let clearTimeoutRef = timeoutId => {
-  switch timeoutId.contents {
-  | Some(id) => clearTimeout(id)
-  | None => ()
-  }
-  timeoutId := None
-}
-
 let delay = milliseconds =>
   Promise.make((resolve, _) => {
     let _interval = setTimeout(_ => {
@@ -392,18 +381,6 @@ String.replaceAll("the cat and the dog", "the", "this") == "this cat and this do
   @send
   external replaceAll: (string, string, string) => string = "replaceAll"
 }
-
-/**
-Useful when an unsafe unwrap is needed on Result type
-and Error holds an exn. This is better than Result.getExn
-because the excepion is not just NOT_FOUND but will rather
-bet the actual underlying exn
-*/
-let unwrapResultExn = res =>
-  switch res {
-  | Ok(v) => v
-  | Error(exn) => exn->throw
-  }
 
 external queueMicrotask: (unit => unit) => unit = "queueMicrotask"
 

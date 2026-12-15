@@ -36,14 +36,6 @@ type failure =
   // using it.
   | Unusable({message: string, blockNumber?: int})
 
-let failureMessage = (failure: failure) =>
-  switch failure {
-  | RateLimited({resetMs}) => `Rate limited for ${resetMs->Int.toString}ms`
-  | BehindHead({blockNumber}) => `Hasn't reached block ${blockNumber->Int.toString} yet`
-  | NarrowRange({toBlock}) => `Asked for a range ending at block ${toBlock->Int.toString} instead`
-  | Backoff({message}) | WrongSourceForQuery({message}) | Unusable({message}) => message
-  }
-
 // A call's result with the requests it made, which count towards the source's
 // metrics whether or not the call succeeded.
 type outcome<'a> = {result: result<'a, failure>, requestStats: array<requestStat>}

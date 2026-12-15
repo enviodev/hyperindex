@@ -159,8 +159,8 @@ async fn execute_command(
 
             // Always regenerate so the runtime never boots against stale
             // codegen output (e.g. after an `envio` package upgrade).
-            // Mirrors `envio dev`; the JS side handles DB compat via
-            // `envio_info`.
+            // Mirrors `envio dev`; the run compares the config with the
+            // database's `envio_info` itself.
             commands::codegen::run_codegen(&config).context("Failed running codegen")?;
 
             // `envio start` doesn't manage Docker; users are expected to

@@ -937,7 +937,6 @@ test("a runtime module listening for the process ending", () => {
       "child->NodeJs.ChildProcess.Child.onExit((_, _) => ())",
       "~onExit=() => resolve(),",
     ),
-    fileOf("packages/envio/src/run/Supervisor.res", 'NodeJs.Process.onSignal("SIGTERM", stop)'),
     fileOf("packages/envio/src/bindings/NodeJs.res", '@val @scope("process") external onSignal: (string, unit => unit) => unit = "on"'),
   ];
   deepEqual(

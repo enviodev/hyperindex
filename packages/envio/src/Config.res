@@ -427,16 +427,6 @@ let getChain = (config, ~chainId) =>
         "No chain with id " ++ chainId->ChainId.toString ++ " found in config.yaml",
       )
 
-// Whether every entity belongs to exactly one chain. Read off the checkpoint
-// sequence rather than the entities again: a chain gets a counter of its own
-// only when no other chain can reach its rows, which is the same fact and the
-// one that makes splitting a run across processes safe.
-let isPerChain = (config: t) =>
-  switch config.checkpointSequence {
-  | PerChain => true
-  | SharedAcrossChains => false
-  }
-
 // The events a contract's chains index, as `HandlerRegister` resolves its
 // registrations against them.
 let buildContractEvents = (
