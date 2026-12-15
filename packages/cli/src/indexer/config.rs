@@ -70,15 +70,6 @@ pub(crate) struct Chain {
     pub powered_by_hyper_sync: bool,
 }
 
-/// One event (an SVM instruction) a contract (an SVM program) declares.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
-pub(crate) struct ConfigEvent {
-    pub name: String,
-    /// SVM: the instruction's account slot names, in order. An unnamed slot
-    /// is one the config skips over.
-    pub account_slots: Vec<Option<String>>,
-}
-
 #[derive(Debug)]
 pub(crate) struct StartupConfig {
     pub ecosystem: Ecosystem,
@@ -90,8 +81,6 @@ pub(crate) struct StartupConfig {
     /// In id order, from every configured chain: an isolated process's ids
     /// must be the ones the whole schema was stored with.
     pub contract_names: Vec<String>,
-    /// Each declared contract's events, by capitalized contract name.
-    pub contract_events: BTreeMap<String, Vec<ConfigEvent>>,
     /// What `envio_info` records: the config without its chains. A chain is
     /// recorded by its own `envio_chains` row and its config's
     /// `envio_addresses` rows instead, so adding one never rewrites this
@@ -513,25 +502,6 @@ impl IndexerConfig {
             .keys()
             .map(|name| name.to_string().capitalize())
             .collect();
-        let contract_events = declared
-            .iter()
-            .map(|(name, contract)| {
-                let events = contract
-                    .events
-                    .iter()
-                    .map(|event| ConfigEvent {
-                        name: event.name.clone(),
-                        account_slots: event
-                            .svm
-                            .iter()
-                            .flat_map(|svm| &svm.accounts)
-                            .map(|slot| slot.name.clone())
-                            .collect(),
-                    })
-                    .collect();
-                (name.to_string().capitalize(), events)
-            })
-            .collect();
 
         let all_chains: Vec<Chain> = chain_configs
             .iter()
@@ -722,7 +692,6 @@ impl IndexerConfig {
                 chains,
                 isolated,
                 contract_names,
-                contract_events,
                 envio_info,
                 lowercase_addresses,
                 has_clickhouse: storage.clickhouse,

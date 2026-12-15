@@ -456,7 +456,6 @@ mod tests {
             chains,
             isolated: false,
             contract_names: vec![],
-            contract_events: Default::default(),
             envio_info: json!({"name": "demo"}),
             lowercase_addresses: false,
             has_clickhouse: false,
