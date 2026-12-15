@@ -73,12 +73,13 @@ let transaction = (blockNumber, ~marker, ~value): MockSource.transactionMock => 
 // rollback settles. On the re-orged chain every block above 100 has a new
 // hash, which a query reports for the block before its range.
 let answerFromChain = async (
+  ~indexer: IndexerRunner.t,
   ~source: MockSource.t,
   ~transactions: array<MockSource.transactionMock>,
   ~head,
   ~reorged=false,
 ) =>
-  for _ in 0 to 300 {
+  await Scenario.answerUntilSettled(~indexer, ~source, () => {
     if source.getBlockHashesCalls->Array.length > 0 {
       let requested = source.getBlockHashesCalls->Array.copy
       source.resolveGetBlockHashes(
@@ -104,8 +105,9 @@ let answerFromChain = async (
       (query->MockSource.control).respond({
         items: [],
         transactions: query.partitionId === "0"
-          ? transactions->Array.filter(transaction =>
-              transaction.blockNumber >= query.fromBlock && transaction.blockNumber <= toBlock
+          ? transactions->Array.filter(
+              transaction =>
+                transaction.blockNumber >= query.fromBlock && transaction.blockNumber <= toBlock,
             )
           : [],
         latestFetchedBlockNumber: toBlock,
@@ -119,8 +121,7 @@ let answerFromChain = async (
         ),
       })
     })
-    await Utils.delay(0)
-  }
+  })
 
 describe("A reorg under a transaction handler", () => {
   scenario->Scenario.it(
@@ -130,6 +131,7 @@ describe("A reorg under a transaction handler", () => {
       let source = source(1)
       source.resolveGetHeightOrThrow(300)
       await answerFromChain(
+        ~indexer,
         ~source,
         ~transactions=[
           transaction(51, ~marker="51", ~value=1n),
@@ -145,6 +147,7 @@ describe("A reorg under a transaction handler", () => {
       // and block 251's transaction is gone.
       source.resolveGetHeightOrThrow(301)
       await answerFromChain(
+        ~indexer,
         ~source,
         ~transactions=[
           transaction(51, ~marker="51", ~value=1n),

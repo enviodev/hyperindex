@@ -8,7 +8,7 @@ use napi::Env;
 use napi::bindgen_prelude::{BigInt, Function};
 use napi_derive::napi;
 
-use super::config::{Chain as ConfigChain, StartupConfig};
+use super::config::{Chain as ConfigChain, HostContract, StartupConfig};
 use super::metrics::HostReport;
 use super::readings::{Indexing, wall_clock_ms};
 use super::{ChainStartingRows, ConfigChains, Indexer, IndexerChains, StartingRows};
@@ -211,6 +211,7 @@ impl Indexer {
                 config_sources,
                 chain_rows,
                 &startup.startup,
+                &startup.host.contracts,
                 &config,
                 is_in_reorg_threshold,
                 source_timing,
@@ -431,6 +432,9 @@ fn build_chain(
     config_sources: Option<ChainSourcesConfig>,
     rows: &ChainStartingRows,
     startup: &StartupConfig,
+    // What config.yaml declares of each contract: `simulate` items are read
+    // against it.
+    declared_contracts: &[HostContract],
     config: &StartConfig,
     is_in_reorg_threshold: bool,
     source_timing: Timing,
@@ -475,7 +479,14 @@ fn build_chain(
     let mut simulate_delivery = None;
     if let Some((items_json, registrations)) = simulate {
         let source = SimulateSource::new(
-            &simulate_chain(startup, chain_config, progress, items_json, registrations),
+            &simulate_chain(
+                startup,
+                declared_contracts,
+                chain_config,
+                progress,
+                items_json,
+                registrations,
+            ),
             &chain_buffer,
         )
         .map_err(napi::Error::from_reason)?;
@@ -483,7 +494,7 @@ fn build_chain(
         chain_sources = vec![Arc::new(source) as Arc<dyn DataSource>];
     } else if let Some(sources) = config_sources {
         chain_sources.extend(
-            make_chain_sources(sources, &chain_buffer, &chain_logger)
+            make_chain_sources(sources, &chain_buffer, &chain_logger, clock)
                 .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?
                 .into_iter()
                 .map(|source| Arc::new(source) as Arc<dyn DataSource>),
@@ -579,6 +590,7 @@ fn build_chain(
 /// What a chain's `simulate` items are read against.
 fn simulate_chain(
     startup: &StartupConfig,
+    declared_contracts: &[HostContract],
     chain_config: &ConfigChain,
     progress: &ChainProgress,
     items_json: String,
@@ -593,21 +605,26 @@ fn simulate_chain(
             .and_then(|end_block| u64::try_from(end_block).ok())
             .unwrap_or(0),
         chain_count: startup.chains.len(),
-        contracts: startup
-            .contract_events
+        contracts: declared_contracts
             .iter()
-            .map(|(name, events)| DeclaredContract {
-                name: name.clone(),
+            .map(|contract| DeclaredContract {
+                name: contract.name.clone(),
                 first_address: chain_config
                     .contracts
                     .iter()
-                    .find(|contract| contract.name.eq_ignore_ascii_case(name))
-                    .and_then(|contract| contract.addresses.first().cloned()),
-                events: events
+                    .find(|on_chain| on_chain.name.eq_ignore_ascii_case(&contract.name))
+                    .and_then(|on_chain| on_chain.addresses.first().cloned()),
+                events: contract
+                    .events
                     .iter()
                     .map(|event| DeclaredEvent {
                         name: event.name.clone(),
-                        account_slots: event.account_slots.clone(),
+                        account_slots: event
+                            .svm
+                            .iter()
+                            .flat_map(|svm| &svm.accounts)
+                            .map(|slot| slot.name.clone())
+                            .collect(),
                     })
                     .collect(),
             })
