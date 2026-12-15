@@ -16,6 +16,7 @@ use super::{MakeOptions, ServeOptions};
 use crate::clock::ClockHandle;
 use crate::executor::StartRun;
 use crate::logger::Level;
+use crate::process_end::{EndingSignal, handle_signals};
 use serde_json::json;
 
 /// What a run that ended exits the process with. A run that keeps going, as
@@ -238,10 +239,16 @@ async fn supervise(
     // stops the workers: an interrupt from the terminal reaches them too, but
     // they leave it to the supervisor.
     let (stop_sender, mut stop) = tokio::sync::mpsc::unbounded_channel();
-    host.listen_to_signals(&["SIGTERM", "SIGINT"], move || {
-        let _ = stop_sender.send(());
+    host.on_js_thread(move |env| {
+        handle_signals(
+            env,
+            &[EndingSignal::Terminate, EndingSignal::Interrupt],
+            move || {
+                let _ = stop_sender.send(());
+            },
+        )
     })
-    .await?;
+    .await??;
 
     // Decided before the first fork: it is what makes a worker's output the
     // supervisor's to print.

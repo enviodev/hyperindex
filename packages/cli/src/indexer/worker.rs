@@ -18,6 +18,7 @@ use super::supervisor::{Message, WorkerSettings};
 use crate::clock::ClockHandle;
 use crate::config_parsing::system_config::SystemConfig;
 use crate::logger::Level;
+use crate::process_end::{EndingSignal, handle_signals};
 use crate::project_paths::ParsedProjectPaths;
 
 /// How often a worker reports. Matches the display's own refresh, so the
@@ -46,7 +47,8 @@ pub(crate) async fn run(
     // leaves it to the supervisor, which stops every worker in turn; without
     // that, a worker gone on its own would read as a failure to the
     // supervisor still deciding what the interrupt meant.
-    host.listen_to_signals(&["SIGINT"], || ()).await?;
+    host.on_js_thread(|env| handle_signals(env, &[EndingSignal::Interrupt], || ()))
+        .await??;
 
     // A worker parses the project's files itself rather than being handed
     // the config: it carries every contract's ABI, which is far more than a

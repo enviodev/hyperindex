@@ -5,14 +5,14 @@
 //! listener decides on its own how a signal ends it.
 
 use napi::Env;
-use napi::bindgen_prelude::{FnArgs, Function, FunctionRef, JsObjectValue, Object, Unknown};
+use napi::bindgen_prelude::{FnArgs, Function, JsObjectValue, Object, Unknown};
 use napi_derive::napi;
 use std::cell::RefCell;
 
 /// The signals whose default action ends the process without an `exit`
 /// event.
 #[derive(Clone, Copy)]
-enum EndingSignal {
+pub(crate) enum EndingSignal {
     Hangup,
     Interrupt,
     Terminate,
@@ -43,10 +43,13 @@ impl EndingSignal {
 /// `process.on`.
 type Subscribe<'env> = Function<'env, FnArgs<(String, Function<'env, (), ()>)>, Unknown<'env>>;
 
+/// Something to finish before the process goes.
+type Finisher = Box<dyn FnOnce(Env) -> napi::Result<()>>;
+
 thread_local! {
     /// What is left to finish, in the order it was asked for. None until the
     /// first ask, which starts listening.
-    static FINISHERS: RefCell<Option<Vec<FunctionRef<(), ()>>>> = const { RefCell::new(None) };
+    static FINISHERS: RefCell<Option<Vec<Finisher>>> = const { RefCell::new(None) };
 }
 
 /// Calls `finish` once, as the process ends: on `exit`, or on a signal
@@ -56,6 +59,15 @@ thread_local! {
 #[napi]
 pub(crate) fn finish_on_process_end(env: Env, finish: Function<(), ()>) -> napi::Result<()> {
     let finish = finish.create_ref()?;
+    finish_with(env, move |env| finish.borrow_back(&env)?.call(()))
+}
+
+/// `finish_on_process_end` for what Rust finishes.
+pub(crate) fn finish_with(
+    env: Env,
+    finish: impl FnOnce(Env) -> napi::Result<()> + 'static,
+) -> napi::Result<()> {
+    let finish: Finisher = Box::new(finish);
     let listening = FINISHERS.with_borrow_mut(|finishers| {
         let listening = finishers.is_some();
         finishers.get_or_insert_with(Vec::new).push(finish);
@@ -79,6 +91,28 @@ pub(crate) fn finish_on_process_end(env: Env, finish: Function<(), ()>) -> napi:
     Ok(())
 }
 
+/// Calls `on_signal` whenever the process gets one of `signals`, which then no
+/// longer ends it: the process ends when the caller decides, and finishes on
+/// the `exit` that follows.
+pub(crate) fn handle_signals(
+    env: Env,
+    signals: &[EndingSignal],
+    on_signal: impl Fn() + Send + Sync + 'static,
+) -> napi::Result<()> {
+    let on_signal = std::sync::Arc::new(on_signal);
+    let process = process(&env)?;
+    let on: Subscribe = process.get_named_property("on")?;
+    for signal in signals {
+        let on_signal = on_signal.clone();
+        let listener = env.create_function_from_closure::<(), (), _>("onSignal", move |_| {
+            on_signal();
+            Ok(())
+        })?;
+        on.apply(process, (signal.name().to_string(), listener).into())?;
+    }
+    Ok(())
+}
+
 fn process(env: &Env) -> napi::Result<Object<'_>> {
     env.get_global()?.get_named_property("process")
 }
@@ -91,7 +125,7 @@ fn finish_all(env: Env) -> napi::Result<()> {
         .with_borrow_mut(|finishers| finishers.as_mut().map(std::mem::take).unwrap_or_default());
     finishers
         .into_iter()
-        .map(|finish| finish.borrow_back(&env)?.call(()))
+        .map(|finish| finish(env))
         .fold(Ok(()), Result::and)
 }
 

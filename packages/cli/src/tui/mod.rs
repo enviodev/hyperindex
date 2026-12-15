@@ -12,7 +12,6 @@ use crate::indexer::readings::Readings;
 use crate::logger::{BoundLogger, Level};
 use messages::{Asker, Question};
 use napi::Env;
-use napi::bindgen_prelude::{FnArgs, Function, FunctionRef, JsObjectValue, Object, Unknown};
 use parking_lot::Mutex;
 use render::{ColorLevel, Palette, SPINNER_INTERVAL_MS};
 use serde_json::json;
@@ -20,11 +19,9 @@ use session::{Session, Size};
 use state::TuiInfo;
 use state::{Messages, State};
 use std::{
-    cell::RefCell,
     fs::File,
     io::{self, IsTerminal, Read, Write},
     os::fd::{AsRawFd, FromRawFd},
-    rc::Rc,
     sync::{Arc, OnceLock, mpsc},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -378,10 +375,6 @@ impl Tui {
     }
 }
 
-/// The signals that end the process without an `exit` event when nothing else
-/// listens for them.
-const ENDING_SIGNALS: [&str; 3] = ["SIGINT", "SIGTERM", "SIGHUP"];
-
 /// Draws the run `readings` reads until the process ends: the display a
 /// process that draws for its run shows. One that can't start is logged
 /// through `logger`, and the run goes on without it.
@@ -395,7 +388,12 @@ pub(crate) fn draw_until_exit(
         .map_err(|error| format!("Failed to start the TUI: {error}"))
         .and_then(|tui| {
             let tui = Arc::new(Mutex::new(tui));
-            finish_on_exit(env, &tui).map_err(|error| {
+            let finished = tui.clone();
+            crate::process_end::finish_with(env, move |_| {
+                finished.lock().stop();
+                Ok(())
+            })
+            .map_err(|error| {
                 tui.lock().stop();
                 error.reason.clone()
             })
@@ -407,59 +405,6 @@ pub(crate) fn draw_until_exit(
             &json!({ "err": message }),
         );
     }
-}
-
-/// `process.on` and `process.off`.
-type Subscribe<'env> = Function<'env, FnArgs<(String, Function<'env, (), ()>)>, Unknown<'env>>;
-
-/// Finishes the display when the process exits. A signal nothing else
-/// listens for ends the process without an `exit` event, so the display
-/// finishes first and the signal is raised again once its default action is
-/// back.
-fn finish_on_exit(env: Env, tui: &Arc<Mutex<Tui>>) -> napi::Result<()> {
-    let process: Object = env.get_global()?.get_named_property("process")?;
-    let on: Subscribe = process.get_named_property("on")?;
-    let finish = {
-        let tui = tui.clone();
-        env.create_function_from_closure::<(), (), _>("finishTui", move |_| {
-            tui.lock().stop();
-            Ok(())
-        })?
-    };
-    on.apply(process, ("exit".to_string(), finish).into())?;
-    for signal in ENDING_SIGNALS {
-        // The listener removes itself, so it holds a reference to itself.
-        let listener_ref: Rc<RefCell<Option<FunctionRef<(), ()>>>> = Rc::default();
-        let listener = {
-            let tui = tui.clone();
-            let listener_ref = listener_ref.clone();
-            env.create_function_from_closure::<(), (), _>("finishTuiOnSignal", move |ctx| {
-                let env = &*ctx.env;
-                let process: Object = env.get_global()?.get_named_property("process")?;
-                let listener_count: Function<String, u32> =
-                    process.get_named_property("listenerCount")?;
-                if listener_count.apply(process, signal.to_string())? != 1 {
-                    return Ok(());
-                }
-                tui.lock().stop();
-                if let Some(listener) = listener_ref.borrow_mut().take() {
-                    let off: Subscribe = process.get_named_property("off")?;
-                    off.apply(
-                        process,
-                        (signal.to_string(), listener.borrow_back(env)?).into(),
-                    )?;
-                }
-                let kill: Function<FnArgs<(u32, String)>, Unknown> =
-                    process.get_named_property("kill")?;
-                let pid: u32 = process.get_named_property("pid")?;
-                kill.apply(process, (pid, signal.to_string()).into())?;
-                Ok(())
-            })?
-        };
-        *listener_ref.borrow_mut() = Some(listener.create_ref()?);
-        on.apply(process, (signal.to_string(), listener).into())?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

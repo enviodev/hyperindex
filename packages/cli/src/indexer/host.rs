@@ -2,11 +2,7 @@
 //! runs them, and type-checks them. Everything else about the process, from
 //! the config to the exit code, is the CLI's.
 
-use std::sync::Arc;
-
-use napi::bindgen_prelude::{
-    ClassInstance, FnArgs, Function, JsObjectValue, Object, Promise, Unknown,
-};
+use napi::bindgen_prelude::{ClassInstance, FnArgs, Function, JsObjectValue, Object, Promise};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, Status};
 use napi_derive::napi;
@@ -20,9 +16,6 @@ use crate::logger::Logger;
 /// A function of the host's, called from any thread. Weak: a pending call
 /// is what holds the process open, not the function.
 type HostFunction<Args, Return> = ThreadsafeFunction<Args, Return, Args, Status, false, true>;
-
-/// `process.on`.
-type Subscribe<'env> = Function<'env, FnArgs<(String, Function<'env, (), ()>)>, Unknown<'env>>;
 
 /// Work for the JavaScript thread, with the `Env` it runs under.
 type JsThreadJob = Box<dyn FnOnce(Env) + Send>;
@@ -151,32 +144,6 @@ impl Host {
             .call_async(())
             .await
             .map_err(|error| host_call_failed("releaseRealtime", &error))
-    }
-
-    /// Calls `on_signal` whenever the process gets one of `signals`, which no
-    /// longer ends it by default. Listens through Node's `process.on`, which
-    /// already owns the process's signal handlers.
-    pub(crate) async fn listen_to_signals(
-        &self,
-        signals: &'static [&'static str],
-        on_signal: impl Fn() + Send + Sync + 'static,
-    ) -> napi::Result<()> {
-        let on_signal = Arc::new(on_signal);
-        self.on_js_thread(move |env| {
-            let process: Object = env.get_global()?.get_named_property("process")?;
-            let on: Subscribe = process.get_named_property("on")?;
-            for signal in signals {
-                let on_signal = on_signal.clone();
-                let listener =
-                    env.create_function_from_closure::<(), (), _>("onSignal", move |_| {
-                        on_signal();
-                        Ok(())
-                    })?;
-                on.apply(process, (signal.to_string(), listener).into())?;
-            }
-            Ok(())
-        })
-        .await?
     }
 
     /// Runs `job` on the JavaScript thread, for what needs its `Env`.
