@@ -17,4 +17,8 @@ runs:
   steps:
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        key: ${{ inputs.cache-suffix }}
+        # rust-cache keys on the member crate's Cargo.toml, not the workspace
+        # root's, where the build profiles live. Without its hash, a profile
+        # change keeps restoring the old profile's build and never saves the
+        # new one.
+        key: ${{ inputs.cache-suffix }}-${{ hashFiles('Cargo.toml') }}

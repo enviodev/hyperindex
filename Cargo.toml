@@ -8,3 +8,10 @@ resolver = "2"
 [profile.release]
 lto = "fat"
 codegen-units = 1
+
+# The addon CI tests: release without the cross-crate optimisation, which
+# rebuilds in about a minute and a half instead of four. Releases keep it.
+[profile.ci]
+inherits = "release"
+lto = false
+codegen-units = 16

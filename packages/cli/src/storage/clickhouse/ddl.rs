@@ -273,8 +273,7 @@ pub(crate) fn create_history_table(
             indexes,
             ",\n  INDEX `envio_id_bloom_filter` {} TYPE bloom_filter GRANULARITY 1",
             quoted(ID_COLUMN)
-        )
-        .expect("writing to a String cannot fail");
+        )?;
     }
     for index in &entity.skipping_indexes {
         let granularity = match index.granularity {
@@ -287,8 +286,7 @@ pub(crate) fn create_history_table(
             quoted(&index.name),
             resolve_expression_columns(&index.expr, &renamed),
             index.index_type
-        )
-        .expect("writing to a String cannot fail");
+        )?;
     }
 
     Ok(format!(
