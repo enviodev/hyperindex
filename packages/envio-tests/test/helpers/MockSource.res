@@ -156,10 +156,6 @@ let setMockSourceState = (source: Source.t, state: mockSourceState) => {
   ->ignore
 }
 
-@send
-external addMockEvent: (Core.compiledRegistrations, ChainId.t, string, bool, bool) => int =
-  "addMockEvent"
-
 let installMockSourceRegistrations = (
   ~config: Config.t,
   ~registrations: HandlerRegister.registrations,
@@ -198,11 +194,11 @@ let installMockSourceRegistrations = (
       let add = (~registers) =>
         makeMockSourceRegistration(
           ~isWildcard,
-          ~index=registrations.compiled->addMockEvent(
-            chainConfig.id,
-            contractName,
-            isWildcard,
-            registers,
+          ~index=registrations.compiled->Core.Testing.addMockEvent(
+            ~chainId=chainConfig.id,
+            ~contractName,
+            ~isWildcard,
+            ~registers,
           ),
           ~contractName,
           ~registers,

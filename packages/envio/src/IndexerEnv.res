@@ -5,22 +5,6 @@
 // reads it and where user handlers expect it in `process.env`.
 %%raw(`import 'dotenv/config'`)
 
-type serializationFormat = | @as("Json") Json | @as("CapnProto") CapnProto
-
-type hyperSync = {
-  clientTimeoutMillis: int,
-  serializationFormat: serializationFormat,
-  enableQueryCaching: bool,
-  logFilter: string,
-}
-
-type rpcSync = {
-  initialBlockInterval?: int,
-  backoffMultiplicative?: float,
-  accelerationAdditive?: int,
-  intervalCeiling?: int,
-}
-
 type logger = {
   strategy: string,
   file: string,
@@ -76,14 +60,10 @@ type t = {
   // Uncommitted entity/effect changes plus unwritten batch items the store
   // holds before processing waits for the write cycle to catch up.
   inMemoryObjectsTarget: int,
-  serverPort: int,
   // Whether this process draws the progress display: `ENVIO_TUI` first, then
   // whether anything is watching.
   tui: bool,
-  envioAppUrl: string,
   envioApiToken?: string,
-  hyperSync: hyperSync,
-  rpcSync: rpcSync,
   logger: logger,
   db: db,
   clickHouse: clickHouse,
@@ -91,8 +71,6 @@ type t = {
   throttle: throttle,
   internalWorker?: string,
 }
-
-let prodEnvioAppUrl = "https://envio.dev"
 
 // Before any config loads: what the process starts its logger with.
 let read = (): t => Core.getAddon().readIndexerEnv()->JSON.parseOrThrow->(Utils.magic: JSON.t => t)

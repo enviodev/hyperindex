@@ -379,7 +379,6 @@ pub(crate) struct HostChain {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) end_block: Option<i64>,
     pub(crate) contracts: Vec<HostChainContract>,
-    sources: HostSources,
 }
 
 #[derive(Serialize, Debug)]
@@ -389,49 +388,6 @@ pub(crate) struct HostChainContract {
     pub(crate) addresses: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) start_block: Option<i64>,
-}
-
-/// The sources config.yaml names for a chain, as Rust makes them.
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
-struct HostSources {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    hyper_sync: Option<String>,
-    rpcs: Vec<HostRpc>,
-}
-
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
-struct HostRpc {
-    url: String,
-    source_for: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ws: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    headers: Option<BTreeMap<String, String>>,
-    /// With the environment's overrides applied.
-    sync_config: HostRpcSync,
-}
-
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
-struct HostRpcSync {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    initial_block_interval: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    backoff_multiplicative: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    acceleration_additive: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    interval_ceiling: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    backoff_millis: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    query_timeout_millis: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    fallback_stall_timeout: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    polling_interval: Option<u32>,
 }
 
 /// Every event's block fields start with these, whatever it selects.
@@ -646,7 +602,6 @@ impl IndexerConfig {
                         start_block: contract.start_block,
                     })
                     .collect(),
-                sources: host_sources(config, &env),
             })
             .collect();
         let chains: Vec<Chain> = driven.into_iter().map(|(chain, _)| chain).collect();
@@ -805,8 +760,8 @@ fn source_for(name: &str) -> Result<SourceFor> {
 }
 
 /// The environment overrides config.yaml for the range knobs.
-fn rpc_sync(rpc: &RpcConfig, env: &IndexerEnv) -> HostRpcSync {
-    HostRpcSync {
+fn rpc_sync(rpc: &RpcConfig, env: &IndexerEnv) -> RpcSyncOptions {
+    RpcSyncOptions {
         initial_block_interval: env
             .rpc_sync
             .initial_block_interval
@@ -822,29 +777,7 @@ fn rpc_sync(rpc: &RpcConfig, env: &IndexerEnv) -> HostRpcSync {
         interval_ceiling: env.rpc_sync.interval_ceiling.or(rpc.interval_ceiling),
         backoff_millis: rpc.backoff_millis,
         query_timeout_millis: rpc.query_timeout_millis,
-        fallback_stall_timeout: rpc.fallback_stall_timeout,
         polling_interval: rpc.polling_interval,
-    }
-}
-
-fn host_sources(chain: &ChainConfig, env: &IndexerEnv) -> HostSources {
-    HostSources {
-        hyper_sync: chain.hypersync.clone(),
-        rpcs: chain
-            .rpcs
-            .iter()
-            .map(|rpc| HostRpc {
-                url: rpc.url.clone(),
-                source_for: match rpc.source_for {
-                    "fallback" => "Fallback",
-                    "realtime" => "Realtime",
-                    _ => "Sync",
-                },
-                ws: rpc.ws.clone(),
-                headers: rpc.headers.clone(),
-                sync_config: rpc_sync(rpc, env),
-            })
-            .collect(),
     }
 }
 
@@ -872,7 +805,6 @@ fn chain_sources(
         .rpcs
         .iter()
         .map(|rpc| {
-            let sync = rpc_sync(rpc, env);
             Ok(RpcOptions {
                 url: rpc.url.clone(),
                 source_for: source_for(rpc.source_for)?,
@@ -881,15 +813,7 @@ fn chain_sources(
                     .headers
                     .as_ref()
                     .map(|headers| headers.clone().into_iter().collect()),
-                sync_config: RpcSyncOptions {
-                    initial_block_interval: sync.initial_block_interval,
-                    backoff_multiplicative: sync.backoff_multiplicative,
-                    acceleration_additive: sync.acceleration_additive,
-                    interval_ceiling: sync.interval_ceiling,
-                    backoff_millis: sync.backoff_millis,
-                    query_timeout_millis: sync.query_timeout_millis,
-                    polling_interval: sync.polling_interval,
-                },
+                sync_config: rpc_sync(rpc, env),
             })
         })
         .collect::<Result<_>>()?;
@@ -949,6 +873,142 @@ pub(crate) mod tests {
     /// What starting reads off `yaml`, with no schema and no command flags.
     pub(crate) fn startup_of(yaml: &str) -> StartupConfig {
         config_of(yaml, "", CommandFields::default()).startup
+    }
+
+    /// A chain's id, HyperSync URL and RPCs `(url, for, ws)`.
+    type ChainSources = (
+        i64,
+        Option<String>,
+        Vec<(String, SourceFor, Option<String>)>,
+    );
+
+    /// The sources Rust makes from `yaml` with `env` interpolated, by chain.
+    fn sources_of(yaml: &str, env: &[(&str, &str)]) -> Vec<ChainSources> {
+        let env = env
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        let system = SystemConfig::parse_yaml(yaml, Some(""), &env, &HashMap::new()).unwrap();
+        let config =
+            IndexerConfig::new(&system, &CommandFields::default(), Arc::new(test_env())).unwrap();
+        let mut sources: Vec<_> = config
+            .sources
+            .into_values()
+            .map(|chain| {
+                (
+                    chain.chain_id,
+                    chain.hyper_sync.map(|hyper_sync| hyper_sync.url),
+                    chain
+                        .rpcs
+                        .into_iter()
+                        .map(|rpc| (rpc.url, rpc.source_for, rpc.ws))
+                        .collect(),
+                )
+            })
+            .collect();
+        sources.sort_by_key(|(chain_id, _, _)| *chain_id);
+        sources
+    }
+
+    #[test]
+    fn makes_the_sources_config_yaml_names() {
+        let evm = |chain: &str| format!("name: sources\nchains:\n{chain}");
+        let svm = |chains: &str, program_id: &str| {
+            format!(
+                "name: sources\necosystem: svm\nchains:\n{chains}programs:\n  - name: Program\n    \
+                 program_id: {program_id}\n    instructions: []\n"
+            )
+        };
+        const PROGRAM: &str = "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s";
+        let cases = [
+            sources_of(
+                &evm(
+                    "  - id: 1\n    start_block: 0\n    rpc:\n      url: ${RPC_URL}\n      for: sync\n",
+                ),
+                &[("RPC_URL", "https://rpc.example.test")],
+            ),
+            // An entry whose url interpolates to nothing, quoted or not, is left out.
+            sources_of(
+                &evm(
+                    "  - id: 1\n    start_block: 0\n    rpc:\n      - url: ${ENVIO_RPC_URL_1:-}\n        \
+                     for: realtime\n        ws: ${ENVIO_WS_URL_1:-}\n      - url: \"${ENVIO_RPC_URL_2:-}\"\n        \
+                     for: fallback\n",
+                ),
+                &[],
+            ),
+            // A quoted ws that interpolates to nothing keeps the entry, without the ws.
+            sources_of(
+                &evm(
+                    "  - id: 1\n    start_block: 0\n    rpc:\n      - url: ${ENVIO_RPC_URL_1:-}\n        \
+                     for: realtime\n        ws: \"${ENVIO_WS_URL_1:-}\"\n",
+                ),
+                &[("ENVIO_RPC_URL_1", "https://rpc.example.test")],
+            ),
+            sources_of(
+                &evm(
+                    "  - id: 1\n    start_block: 0\n    hypersync_config:\n      url: https://eth.hypersync.xyz//\n",
+                ),
+                &[],
+            ),
+            sources_of(
+                &svm(
+                    "  - id: solana\n    start_slot: 0\n  - id: solana-devnet\n    start_slot: 0\n",
+                    &format!("\n      solana: {PROGRAM}\n      solana-devnet: {PROGRAM}"),
+                ),
+                &[],
+            ),
+            sources_of(
+                &svm(
+                    "  - id: solana\n    start_slot: 0\n    hypersync_config:\n      url: https://custom.hypersync.test//\n",
+                    PROGRAM,
+                ),
+                &[],
+            ),
+            // SVM fetches from HyperSync only.
+            sources_of(
+                &svm(
+                    "  - id: solana\n    start_slot: 0\n    rpc: https://api.mainnet-beta.solana.com\n",
+                    PROGRAM,
+                ),
+                &[],
+            ),
+        ];
+        let hyper_sync = |url: &str| Some(url.to_string());
+        assert_eq!(
+            cases,
+            [
+                vec![(
+                    1,
+                    None,
+                    vec![(
+                        "https://rpc.example.test".to_string(),
+                        SourceFor::Sync,
+                        None
+                    )]
+                )],
+                vec![(1, hyper_sync("https://1.hypersync.xyz"), vec![])],
+                vec![(
+                    1,
+                    hyper_sync("https://1.hypersync.xyz"),
+                    vec![(
+                        "https://rpc.example.test".to_string(),
+                        SourceFor::Realtime,
+                        None
+                    )]
+                )],
+                vec![(1, hyper_sync("https://eth.hypersync.xyz"), vec![])],
+                vec![
+                    (7565164, hyper_sync("https://solana.hypersync.xyz"), vec![]),
+                    (
+                        7565165,
+                        hyper_sync("https://solana-devnet.hypersync.xyz"),
+                        vec![]
+                    ),
+                ],
+                vec![(7565164, hyper_sync("https://custom.hypersync.test"), vec![])],
+                vec![(7565164, hyper_sync("https://solana.hypersync.xyz"), vec![])],
+            ]
+        );
     }
 
     const TWO_CHAINS: &str = r#"

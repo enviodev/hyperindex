@@ -8,6 +8,7 @@ mod state;
 mod testing;
 
 use crate::indexer::Indexer;
+use crate::indexer::config::ProjectConfig;
 use crate::indexer::readings::Readings;
 use crate::logger::Logger;
 use messages::{Asker, Question};
@@ -300,16 +301,20 @@ pub struct Tui {
 
 #[napi]
 impl Tui {
-    /// Draws `indexer`'s chains, from its start. Logs what it can't load
-    /// through `logger`, with `boundFieldsJson` as the JavaScript logger binds
-    /// them.
+    /// Draws `indexer`'s chains, from its start, with what `config` says of
+    /// the project. Logs what it can't load through `logger`, with
+    /// `boundFieldsJson` as the JavaScript logger binds them.
     #[napi(factory)]
     pub fn start(
-        mut info: TuiInfo,
+        config: &ProjectConfig,
         indexer: &Indexer,
         logger: &Logger,
         bound_fields_json: Vec<String>,
     ) -> napi::Result<Self> {
+        let project_dir = std::env::current_dir()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut info = TuiInfo::of(&config.inner, project_dir);
         let readings = indexer.readings();
         let start_time = readings.start_time().ok_or_else(|| {
             napi::Error::from_reason("The TUI draws an indexer that has started.")

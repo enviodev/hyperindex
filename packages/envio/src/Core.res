@@ -63,6 +63,7 @@ type testingAddon = {
   projectConfigFromUserApi: (string, fromUserApiOptions) => projectConfig,
   projectConfigWithCommand: (projectConfig, commandFields) => projectConfig,
   indexerTypes: projectConfig => string,
+  addMockEvent: (compiledRegistrations, ChainId.t, string, bool, bool) => int,
 }
 
 type addon = {
@@ -463,6 +464,11 @@ module Testing = {
 
   // The `.envio/types.d.ts` codegen writes for the config.
   let indexerTypes = config => getAddon().testing.indexerTypes(config)
+
+  // Adds the registration envio-tests' MockSource delivers its items through
+  // and returns its index.
+  let addMockEvent = (registrations, ~chainId, ~contractName, ~isWildcard, ~registers) =>
+    getAddon().testing.addMockEvent(registrations, chainId, contractName, isWildcard, registers)
 }
 
 let runCli = args => {

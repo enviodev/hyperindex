@@ -1,30 +1,9 @@
-type sourceSyncOptions = {
-  initialBlockInterval?: int,
-  backoffMultiplicative?: float,
-  accelerationAdditive?: int,
-  intervalCeiling?: int,
-  backoffMillis?: int,
-  queryTimeoutMillis?: int,
-  fallbackStallTimeout?: int,
-  pollingInterval?: int,
-}
-
 type contract = {
   name: string,
   abi: EvmTypes.Abi.t,
   addresses: array<Address.t>,
   events: array<Internal.eventConfig>,
   startBlock: option<int>,
-}
-
-// A source config.yaml names for a chain, which Rust makes.
-type evmRpcConfig = {
-  url: string,
-  sourceFor: Source.sourceFor,
-  // With environment overrides applied.
-  syncConfig: sourceSyncOptions,
-  ws?: string,
-  headers?: dict<string>,
 }
 
 // Unboxed so the runtime value is exactly what Rust's `HostConfig` holds: a
@@ -36,12 +15,10 @@ type startBlock =
 
 type simulatedTransaction = {simulateIndex: int, blockNumber: int, transactionIndex: int}
 
-// The sources a chain fetches from. Rust makes the ones config.yaml names, by
-// HyperSync URL and RPCs.
+// The sources a chain fetches from.
 type sourceConfig =
-  | EvmSourceConfig({hypersync: option<string>, rpcs: array<evmRpcConfig>})
-  | FuelSourceConfig({hypersync: string})
-  | SvmSourceConfig({hypersync: string})
+  // The ones config.yaml names, which Rust makes and runs.
+  | ConfigYamlSources
   // A `simulate` run: the items the test fed in, parsed against the chain's
   // registrations. The source itself is built with the chain's address store,
   // like every other source, so it can apply the same gates.
@@ -201,8 +178,6 @@ type hostContract = {
   svmDefinedTypes?: JSON.t,
 }
 
-type hostSources = {hyperSync?: string, rpcs: array<evmRpcConfig>}
-
 type hostChainContract = {name: string, addresses: array<string>, startBlock?: int}
 
 type hostChain = {
@@ -211,7 +186,6 @@ type hostChain = {
   startBlock: startBlock,
   endBlock?: int,
   contracts: array<hostChainContract>,
-  sources: hostSources,
 }
 
 type compositeIndexFieldJson = {fieldName: string, direction: string}
@@ -553,7 +527,6 @@ let fromNative = (native: Core.projectConfig) => {
         startBlock: chainContract.startBlock,
       }
     })
-    let {sources} = hostChain
     {
       name: hostChain.name,
       id: chainId,
@@ -561,11 +534,7 @@ let fromNative = (native: Core.projectConfig) => {
       startBlock: hostChain.startBlock,
       endBlock: ?hostChain.endBlock,
       contracts,
-      sourceConfig: switch ecosystemName {
-      | Evm => EvmSourceConfig({hypersync: sources.hyperSync, rpcs: sources.rpcs})
-      | Fuel => FuelSourceConfig({hypersync: sources.hyperSync->Option.getOrThrow})
-      | Svm => SvmSourceConfig({hypersync: sources.hyperSync->Option.getOrThrow})
-      },
+      sourceConfig: ConfigYamlSources,
     }
   })
 

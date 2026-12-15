@@ -2038,38 +2038,6 @@ impl CompiledRegistrations {
         }
     }
 
-    /// Test-only: adds the registration envio-tests' MockSource delivers its
-    /// items through, on `contract_name`, and returns its index. MockSource
-    /// runs its own callbacks, so it has no slot of its own.
-    #[napi]
-    pub fn add_mock_event(
-        &mut self,
-        chain_id: i64,
-        contract_name: String,
-        is_wildcard: bool,
-        registers: bool,
-    ) -> napi::Result<u32> {
-        if self.ecosystem() != Ecosystem::Evm {
-            return Err(reason("MockSource registrations are EVM only".to_string()));
-        }
-        let chain = self
-            .by_chain
-            .get_mut(&chain_id)
-            .ok_or_else(|| reason(format!("No registrations for chain {chain_id}")))?;
-        chain.events.push(EventRegistrationEntry {
-            contract_name,
-            event_name: "MockEvent".to_string(),
-            handler_slot: Some(u32::MAX),
-            contract_register_slot: registers.then_some(u32::MAX),
-            is_wildcard,
-            start_block: None,
-            filter: EventFilter::Mock,
-            inline_fields: Some(FieldSelection::default()),
-        });
-        u32::try_from(chain.events.len() - 1)
-            .map_err(|_| reason("Too many event registrations".to_string()))
-    }
-
     /// Adds a copy of the chain's event registration `index` and returns the
     /// copy's index: simulate gives every simulated item a registration of
     /// its own.
@@ -2087,6 +2055,38 @@ impl CompiledRegistrations {
         u32::try_from(chain.events.len() - 1)
             .map_err(|_| reason("Too many event registrations".to_string()))
     }
+}
+
+/// Adds the registration envio-tests' MockSource delivers its items through,
+/// on `contract_name`, and returns its index. MockSource runs its own
+/// callbacks, so it has no slot of its own.
+#[napi(namespace = "testing")]
+pub(crate) fn add_mock_event(
+    registrations: &mut CompiledRegistrations,
+    chain_id: i64,
+    contract_name: String,
+    is_wildcard: bool,
+    registers: bool,
+) -> napi::Result<u32> {
+    if registrations.ecosystem() != Ecosystem::Evm {
+        return Err(reason("MockSource registrations are EVM only".to_string()));
+    }
+    let chain = registrations
+        .by_chain
+        .get_mut(&chain_id)
+        .ok_or_else(|| reason(format!("No registrations for chain {chain_id}")))?;
+    chain.events.push(EventRegistrationEntry {
+        contract_name,
+        event_name: "MockEvent".to_string(),
+        handler_slot: Some(u32::MAX),
+        contract_register_slot: registers.then_some(u32::MAX),
+        is_wildcard,
+        start_block: None,
+        filter: EventFilter::Mock,
+        inline_fields: Some(FieldSelection::default()),
+    });
+    u32::try_from(chain.events.len() - 1)
+        .map_err(|_| reason("Too many event registrations".to_string()))
 }
 
 #[cfg(test)]

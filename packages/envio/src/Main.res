@@ -1,5 +1,3 @@
-let getHostState = () =>
-  EnvioGlobal.value.hostState->(Utils.magic: option<unknown> => option<HostState.t>)
 let setHostState = (state: HostState.t) =>
   EnvioGlobal.value.hostState = Some(state->(Utils.magic: HostState.t => unknown))
 
