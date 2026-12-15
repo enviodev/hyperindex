@@ -1741,7 +1741,12 @@ impl CompiledRegistrations {
                         usize::from(event.sighash.is_some())
                             + event.params.iter().filter(|param| param.indexed).count(),
                     )
-                    .expect("an event has at most four topics"),
+                    .map_err(|_| {
+                        reason(format!(
+                            "Too many indexed params on event \"{}\"",
+                            entry.event_name
+                        ))
+                    })?,
                     event_name: entry.event_name.clone(),
                     contract_name: entry.contract_name.clone(),
                     is_wildcard: entry.is_wildcard,
