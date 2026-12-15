@@ -191,6 +191,7 @@ let make = (
   ~indexer: Runtime.t,
   ~chains: array<chain>,
   // What Rust builds each chain from, and the sources JavaScript made for it.
+  ~registrations: Core.compiledRegistrations,
   ~startChains: array<Runtime.startChain>=[],
   ~hostSources: array<(ChainId.t, Runtime.chainSource)>=[],
   ~sourceTiming: Runtime.nativeTiming={},
@@ -241,6 +242,7 @@ let make = (
         reorgThresholdReadyTolerance: config.reorgThresholdReadyTolerance,
         sourceTiming,
       },
+      ~registrations,
       ~chains=startChains,
       ~hostSourcedChainIds=config->Runtime.hostSourcedChainIds,
       ~hostSources,
@@ -299,7 +301,7 @@ let makeFromDbState = (
   ~logger: Logger.t,
   ~storage: Persistence.storage,
   ~indexer: Indexer.t,
-  ~registrationsByChainId,
+  ~registrations: HandlerRegister.registrations,
   ~isDevelopmentMode=false,
   ~shouldUseTui=false,
   ~exitAfterFirstEventBlock=false,
@@ -330,15 +332,8 @@ let makeFromDbState = (
       onBlockRegistrations,
       onTransactionRegistrations,
       onRollbackHandlers,
-    }: HandlerRegister.chainRegistrations =
-      registrationsByChainId
-      ->Utils.Dict.dangerouslyGetNonOption(chainId->ChainId.toString)
-      ->Option.getOr({
-        HandlerRegister.onEventRegistrations: [],
-        onBlockRegistrations: [],
-        onTransactionRegistrations: [],
-        onRollbackHandlers: [],
-      })
+    } =
+      registrations->HandlerRegister.chainOf(~chainId)
     chains
     ->Array.push({
       logger,
@@ -353,16 +348,7 @@ let makeFromDbState = (
       onRollbackHandlers,
     })
     ->ignore
-    startChains
-    ->Array.push(
-      chainConfig->Runtime.startChainOf(
-        ~onEventRegistrations,
-        ~onBlockRegistrations,
-        ~onTransactionRegistrations,
-        ~logger,
-      ),
-    )
-    ->ignore
+    startChains->Array.push({Runtime.chainId, boundFieldsJson: logger.boundFieldsJson})->ignore
     chainConfig
     ->Runtime.hostSourcesOf(~chainStartBlock=startBlock, ~addressStore=() =>
       indexer->Runtime.addressStore(chainId)
@@ -384,6 +370,7 @@ let makeFromDbState = (
     ~logger,
     ~storage,
     ~indexer,
+    ~registrations=registrations.compiled,
     ~chains,
     ~startChains,
     ~hostSources,

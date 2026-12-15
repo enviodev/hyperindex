@@ -11,6 +11,7 @@ mod http;
 mod latest_start_block;
 pub(crate) mod metrics;
 pub(crate) mod readings;
+pub(crate) mod registration;
 mod resume_plan;
 pub(crate) mod runtime;
 mod startup;
