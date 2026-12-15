@@ -14,7 +14,7 @@ use super::startup::Purpose;
 use super::supervisor::{self, ForkSettings, Group, Outcome, WorkerFailed, worker_name};
 use super::{MakeOptions, ServeOptions};
 use crate::clock::ClockHandle;
-use crate::executor::StartRun;
+use crate::executor::{Migration, MigrationAction, StartRun};
 use crate::logger::Level;
 use crate::process_end::{EndingSignal, handle_signals};
 use serde_json::json;
@@ -102,6 +102,18 @@ fn cache_dir() -> napi::Result<PathBuf> {
         .map_err(|error| {
             napi::Error::from_reason(format!("Failed reading the working directory: {error}"))
         })
+}
+
+/// Runs `envio local db-migrate` on the process's logger.
+pub(crate) async fn migrate(migration: Migration, host: &Host) -> napi::Result<()> {
+    let Migration { config, action } = migration;
+    let logger = host.logger.bind(vec![]);
+    match action {
+        MigrationAction::Up => super::migrate(&config, false, cache_dir()?, &logger).await,
+        MigrationAction::Setup => super::migrate(&config, true, cache_dir()?, &logger).await,
+        MigrationAction::Down => super::drop_schema(&config, &logger).await,
+    }
+    .map_err(napi::Error::from_reason)
 }
 
 /// Makes the indexer of `config` the way a run serves it, on the stores the
@@ -255,7 +267,7 @@ async fn supervise(
     let draws_progress = config.env.tui;
     let group = Group::fork(
         workers,
-        &host.entry,
+        &host.entry().await?,
         &ForkSettings {
             // A run that resumed with every chain already caught up owes
             // nobody a wait: its workers start realtime and there is no

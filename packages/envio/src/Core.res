@@ -42,14 +42,6 @@ type commandFields = {
   projectFlags?: string,
 }
 
-type loadConfigOptions = {
-  // The project root. Defaults to the working directory.
-  directory?: string,
-  // Relative to `directory`. Defaults to `ENVIO_CONFIG`, else `config.yaml`.
-  configPath?: string,
-  command?: commandFields,
-}
-
 type fromUserApiOptions = {
   schema?: string,
   env?: dict<string>,
@@ -329,7 +321,7 @@ let getAddon = () =>
   }
 
 @send
-external loadProjectConfigRaw: (projectConfigCtor, loadConfigOptions) => projectConfig = "load"
+external loadProjectConfigRaw: projectConfigCtor => projectConfig = "load"
 @send external configEnvJson: projectConfig => JSON.t = "env"
 
 // One chain's `where` of an `onEvent`, `onInstruction` or `contractRegister`
@@ -453,7 +445,7 @@ external compileRegistrations: (registry, array<ChainId.t>) => compiledRegistrat
 @get
 external skippedEventsMessage: compiledRegistrations => Null.t<string> = "skippedEventsMessage"
 
-let loadProjectConfig = options => getAddon().projectConfig->loadProjectConfigRaw(options)
+let loadProjectConfig = () => getAddon().projectConfig->loadProjectConfigRaw
 
 // What only tests call.
 module Testing = {

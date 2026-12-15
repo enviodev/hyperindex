@@ -107,7 +107,7 @@ impl StartupConfig {
 /// What the command decided rather than the project's files.
 #[napi(object)]
 #[derive(Clone, Debug, Default)]
-pub struct CommandFields {
+pub(crate) struct CommandFields {
     /// The chains an `envio start --chain` process drives. Absent drives
     /// every configured chain.
     pub isolated_chains: Option<Vec<i64>>,
@@ -115,18 +115,6 @@ pub struct CommandFields {
     pub is_dev: Option<bool>,
     /// The operator's `-d` / `--config` flags.
     pub project_flags: Option<String>,
-}
-
-/// Where a process finds its project's config.
-#[napi(object)]
-#[derive(Default)]
-pub struct LoadConfigOptions {
-    /// The project root. Defaults to the working directory.
-    pub directory: Option<String>,
-    /// Relative to `directory`. Defaults to `ENVIO_CONFIG`, else
-    /// `config.yaml`.
-    pub config_path: Option<String>,
-    pub command: Option<CommandFields>,
 }
 
 /// `testing.projectConfigFromUserApi`'s options.
@@ -172,21 +160,17 @@ fn to_napi(error: anyhow::Error) -> napi::Error {
 
 #[napi]
 impl ProjectConfig {
-    /// Parses the project's files the way every command does.
+    /// Parses the working directory's project the way every command does:
+    /// `ENVIO_CONFIG`, else `config.yaml`.
     #[napi(factory)]
-    pub fn load(options: Option<LoadConfigOptions>) -> napi::Result<ProjectConfig> {
-        let options = options.unwrap_or_default();
-        let project_root = options.directory.unwrap_or_else(|| ".".to_string());
-        let config_path = options
+    pub fn load() -> napi::Result<ProjectConfig> {
+        let config_path = ProcessEnv::read()
             .config_path
-            .or_else(|| ProcessEnv::read().config_path)
             .unwrap_or_else(|| "config.yaml".to_string());
-        let project_paths =
-            crate::project_paths::ParsedProjectPaths::new(&project_root, &config_path).map_err(
-                |e| napi::Error::from_reason(format!("Failed parsing project paths: {e}")),
-            )?;
+        let project_paths = crate::project_paths::ParsedProjectPaths::new(".", &config_path)
+            .map_err(|e| napi::Error::from_reason(format!("Failed parsing project paths: {e}")))?;
         let system = SystemConfig::parse_from_project_files(&project_paths).map_err(to_napi)?;
-        ProjectConfig::new(Arc::new(system), options.command.unwrap_or_default())
+        ProjectConfig::new(Arc::new(system), CommandFields::default())
     }
 
     /// What JavaScript reads off the config.

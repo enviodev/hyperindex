@@ -13,15 +13,7 @@ type t = {
   load: Core.projectConfig => bool,
   typeCheck: unit => promise<bool>,
   startIndexer: (Indexer.t, startIndexerOptions) => promise<bool>,
-  // What a split run's worker reports to its supervisor: null until the run
-  // has started.
-  workerReport: unit => Null.t<HostState.workerReport>,
-  // The supervisor's go-ahead: every chain of the run reached the head.
-  releaseRealtime: unit => unit,
 }
-
-// The run this process is running, once it has started.
-%%private(let running: ref<option<HostState.t>> = ref(None))
 
 // Logs the exception's own message and the user code it came from, such as the
 // line of a handler file that threw while loading. Wrapping it in an `err`
@@ -70,7 +62,7 @@ let typeCheck = async (~logger) =>
 // Loads the user's handler files and runs them on `indexer`. Settles once the
 // run ends: true once it has finished, false once it failed, which is logged
 // with the chain it failed on.
-let run = async (~logger, ~indexer, ~holdRealtime, ~onExit) => {
+let run = async (~logger, ~indexer, ~holdRealtime) => {
   let config = Config.load()
   let storage = Storage.make(~client=indexer)
   // Before handler files load: they may read the indexer's chains at module
@@ -85,7 +77,6 @@ let run = async (~logger, ~indexer, ~holdRealtime, ~onExit) => {
 
   await Promise.make((resolve, _) => {
     NodeRuntime.startCollectors()
-    let stateRef = ref(None)
     let state = HostState.makeFromDbState(
       ~config,
       ~logger,
@@ -101,11 +92,11 @@ let run = async (~logger, ~indexer, ~holdRealtime, ~onExit) => {
         errHandler->ErrorHandling.log
         resolve(false)
       },
-      // Only called once the run is going, so the state is there.
-      ~onExit=() => onExit(~resolve, ~state=stateRef.contents->Option.getUnsafe),
+      ~onExit=() => {
+        logger->Logger.info("Exiting with success")
+        resolve(true)
+      },
     )
-    stateRef := Some(state)
-    running := Some(state)
     Main.setHostState(state)
     // Draws the run's progress display too, when this process is the one to.
     state->RuntimeHost.start
@@ -113,10 +104,7 @@ let run = async (~logger, ~indexer, ~holdRealtime, ~onExit) => {
 }
 
 let startIndexer = async (~logger, indexer, {holdRealtime}) =>
-  switch await run(~logger, ~indexer, ~holdRealtime, ~onExit=(~resolve, ~state as _) => {
-    logger->Logger.info("Exiting with success")
-    resolve(true)
-  }) {
+  switch await run(~logger, ~indexer, ~holdRealtime) {
   | finished => finished
   | exception exn =>
     logFailure(~logger, exn)
@@ -128,9 +116,6 @@ let make = (~logger: Logger.t): t => {
   load: native => load(~logger, native),
   typeCheck: () => typeCheck(~logger),
   startIndexer: (indexer, options) => startIndexer(~logger, indexer, options),
-  workerReport: () => running.contents->Option.map(HostState.workerReport)->Null.fromOption,
-  releaseRealtime: () =>
-    running.contents->Option.forEach(state => state->HostState.runtime->Runtime.releaseRealtime),
 }
 
 external toCore: t => Core.cliHost = "%identity"

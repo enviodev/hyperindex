@@ -149,11 +149,9 @@ type t = {
   loadManager: LoadManager.t,
   // The single fatal-error handler.
   onError: ErrorHandling.t => unit,
-  // Invoked once when the indexer catches up and would otherwise exit the
-  // process. `None` keeps the production behavior (exit the process); the
-  // in-process test runner injects a callback that resolves its run promise
-  // instead, so a caught-up run doesn't kill the test process.
-  onExit: option<unit => unit>,
+  // Invoked once when the indexer has finished: everything processed and
+  // written. Whoever started the run decides what finishing means.
+  onExit: unit => unit,
   // Told, in the processing pass that gets it there, that a run holding its
   // realtime transitions has gone as far as it can on its own. The test
   // runner's stand-in supervisor releases from it, so the release lands at a
@@ -202,7 +200,7 @@ let make = (
   ~isDevelopmentMode=false,
   ~exitAfterFirstEventBlock=false,
   ~onError: ErrorHandling.t => unit,
-  ~onExit=?,
+  ~onExit,
   ~onArrivedAtHead=?,
   ~clock=Clock.real,
   ~effectRetries=true,
@@ -307,7 +305,7 @@ let makeFromDbState = (
   // entering the reorg threshold or switching to realtime.
   ~holdRealtime=false,
   ~onError,
-  ~onExit=?,
+  ~onExit,
   ~onArrivedAtHead=?,
   ~effectRetries=?,
   ~effectCallRecorder=?,
@@ -390,7 +388,7 @@ let makeFromDbState = (
     ~isDevelopmentMode,
     ~exitAfterFirstEventBlock,
     ~onError,
-    ~onExit?,
+    ~onExit,
     ~onArrivedAtHead?,
     ~clock,
   )
@@ -594,16 +592,6 @@ let metricsSnapshot = (state: t) =>
     counters: state->hostCounters,
     runtime: NodeRuntime.sample(),
   })
-
-// What a split run's worker reports to its supervisor. `snapshot` is opaque to
-// both; whether the worker has arrived at the head rides beside it, since that
-// is what the supervisor decides on.
-type workerReport = {snapshot: string, hasArrivedAtHead: bool}
-
-let workerReport = (state: t) => {
-  snapshot: state->metricsSnapshot,
-  hasArrivedAtHead: state.runtime->Indexer.hasArrivedAtHead,
-}
 
 // --- Metric counters. ---
 

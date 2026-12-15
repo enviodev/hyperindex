@@ -41,7 +41,7 @@ pub(crate) fn ts_not_found_candidates(
 /// Runs the command `args` names. Settles with `null` once a command that
 /// finishes in Rust is done, and with the exit code once a run that `host`
 /// helped with has ended: `envio start` and `envio dev`. `host` is what
-/// JavaScript does for a run: `Host.res` makes it.
+/// JavaScript does for a run: `CliHost.res` makes it.
 #[napi_derive::napi(ts_return_type = "Promise<number | null>")]
 pub(crate) fn run_cli<'env>(
     env: &'env napi::Env,
@@ -53,14 +53,14 @@ pub(crate) fn run_cli<'env>(
     let internal_worker = crate::config_parsing::process_env::ProcessEnv::read().internal_worker;
     env.spawn_future(async move {
         // A split run's worker: its supervisor started it with no arguments.
-        if let Some(settings) = internal_worker {
-            let settings = crate::indexer::supervisor::WorkerSettings::parse(&settings)
-                .map_err(napi::Error::from_reason)?;
-            if let Some(supervisor) = crate::indexer::worker::connect(&settings).await {
-                return crate::indexer::worker::run(settings, supervisor, host)
-                    .await
-                    .map(Some);
-            }
+        if let Some(settings) = internal_worker
+            .as_deref()
+            .and_then(crate::indexer::supervisor::WorkerSettings::parse)
+            && let Some(supervisor) = crate::indexer::worker::connect(&settings).await
+        {
+            return crate::indexer::worker::run(settings, supervisor, host)
+                .await
+                .map(Some);
         }
         let mut full_args = vec!["envio".to_string()];
         full_args.extend(args);
@@ -88,7 +88,13 @@ pub(crate) fn run_cli<'env>(
 
         match run {
             None => Ok(None),
-            Some(run) => crate::indexer::run::start(run, host).await.map(Some),
+            Some(crate::executor::HostWork::Run(run)) => {
+                crate::indexer::run::start(run, host).await.map(Some)
+            }
+            Some(crate::executor::HostWork::Migrate(migration)) => {
+                crate::indexer::run::migrate(migration, &host).await?;
+                Ok(None)
+            }
         }
     })
 }

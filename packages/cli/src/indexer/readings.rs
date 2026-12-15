@@ -228,6 +228,26 @@ impl Readings {
         }
     }
 
+    /// What a split run's worker reports to its supervisor: its snapshot, JSON
+    /// encoded, and whether it has arrived at the head. None before its run
+    /// starts, and once the run has stopped.
+    pub(crate) async fn supervisor_report(&self) -> Option<(String, bool)> {
+        let Phase::Indexing(indexing) = self.phase() else {
+            return None;
+        };
+        let host = indexing.ask_host(true).await?;
+        let snapshot = self.worker_report(host).ok()?;
+        Some((snapshot, indexing.running.has_arrived_at_head()))
+    }
+
+    /// The supervisor's go-ahead for this process's run: every chain of the
+    /// split run reached the head. Does nothing before the run starts.
+    pub(crate) fn release_realtime(&self) {
+        if let Phase::Indexing(indexing) = self.phase() {
+            indexing.running.release_realtime();
+        }
+    }
+
     /// What a worker sends its supervisor, JSON encoded: its snapshot with
     /// JavaScript's counters and runtime, `host`.
     pub(crate) fn worker_report(&self, host: HostReport) -> Result<String, String> {

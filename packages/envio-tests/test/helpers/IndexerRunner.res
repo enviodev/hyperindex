@@ -322,7 +322,7 @@ let run = async (
   // have), but the hold, the predicate and the release are the production ones.
   ~superviseRun=false,
   ~onError=?,
-  ~onExit=?,
+  ~onExit=() => (),
   ~mapStorage: Persistence.storage => Persistence.storage=storage => storage,
   // Where the indexer reaches Postgres, for a test standing a proxy in front of
   // it. The test's own reads still go straight to the server.
@@ -485,7 +485,7 @@ let run = async (
       ~isDevelopmentMode=false,
       ~holdRealtime={holdRealtime || superviseRun},
       ~onError,
-      ~onExit?,
+      ~onExit,
       ~onArrivedAtHead?,
     )
     stateRef := Some(state)

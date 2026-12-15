@@ -677,6 +677,12 @@ impl IndexingChains {
 }
 
 impl Indexer {
+    /// What the run is read from, which outlives handing the indexer to
+    /// JavaScript.
+    pub(crate) fn readings(&self) -> Arc<Readings> {
+        self.readings.clone()
+    }
+
     /// What `make` does before it connects, on the JavaScript thread, which
     /// serving needs. The future it returns connects the storage, makes it
     /// fit the config and resumes where each chain starts; a supervisor's is

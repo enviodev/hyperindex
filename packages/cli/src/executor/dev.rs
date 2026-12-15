@@ -8,7 +8,11 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow};
 
-pub(super) async fn run_dev(project_paths: ParsedProjectPaths, restart: bool) -> Result<StartRun> {
+pub(super) async fn run_dev(
+    project_paths: ParsedProjectPaths,
+    restart: bool,
+    project_flags: &str,
+) -> Result<StartRun> {
     let config =
         SystemConfig::parse_from_project_files(&project_paths).context("Failed parsing config")?;
 
@@ -43,6 +47,6 @@ pub(super) async fn run_dev(project_paths: ParsedProjectPaths, restart: bool) ->
         is_dev: true,
         env: up_result.indexer_env,
         chains: vec![],
-        project_flags: String::new(),
+        project_flags: project_flags.to_string(),
     })
 }

@@ -27,6 +27,30 @@ use schemars::schema_for;
 
 /// A run of the indexer, which a command leaves for the host to start once
 /// Rust's part of the command is done: `envio start` and `envio dev`.
+/// What a command leaves to the process's Node host once Rust has done its
+/// part: what runs on the host's logger, and for a run, on its handlers.
+pub(crate) enum HostWork {
+    /// `envio start` and `envio dev`.
+    Run(StartRun),
+    /// `envio local db-migrate`.
+    Migrate(Migration),
+}
+
+/// `envio local db-migrate up`, `setup` or `down`.
+pub(crate) struct Migration {
+    pub(crate) config: crate::indexer::config::IndexerConfig,
+    pub(crate) action: MigrationAction,
+}
+
+pub(crate) enum MigrationAction {
+    /// Makes the storage fit the config.
+    Up,
+    /// Wipes the storage, then makes it fit the config.
+    Setup,
+    /// Drops the indexer's schema.
+    Down,
+}
+
 pub(crate) struct StartRun {
     pub(crate) config: SystemConfig,
     /// Wipes the schema before the indexer's first init call; the runtime
@@ -50,18 +74,14 @@ pub(crate) struct StartRun {
 /// may pass `None`; init/codegen/dev/start on a dev build without it will
 /// error out of `get_envio_version`.
 ///
-/// Returns `None` for commands that finish entirely in Rust, and the run to
-/// start for the rest.
+/// Returns `None` for commands that finish entirely in Rust, and what is left
+/// to the host for the rest.
 pub(crate) async fn execute(
     command_line_args: CommandLineArgs,
     envio_package_dir: Option<&str>,
-) -> Result<Option<StartRun>> {
+) -> Result<Option<HostWork>> {
     let project_flags = project_flags(&command_line_args.project_paths);
-    let run = execute_command(command_line_args, envio_package_dir, &project_flags).await?;
-    Ok(run.map(|run| StartRun {
-        project_flags,
-        ..run
-    }))
+    execute_command(command_line_args, envio_package_dir, &project_flags).await
 }
 
 /// Runs a `script` subcommand named by the process arguments. Those finish in
@@ -103,7 +123,7 @@ async fn execute_command(
     command_line_args: CommandLineArgs,
     envio_package_dir: Option<&str>,
     project_flags: &str,
-) -> Result<Option<StartRun>> {
+) -> Result<Option<HostWork>> {
     let global_project_paths = command_line_args.project_paths;
     let parsed_project_paths = ParsedProjectPaths::try_from(global_project_paths.clone())
         .context("Failed parsing project paths")?;
@@ -119,9 +139,9 @@ async fn execute_command(
             Ok(None)
         }
 
-        CommandType::Dev(dev_args) => Ok(Some(
-            dev::run_dev(parsed_project_paths, dev_args.restart).await?,
-        )),
+        CommandType::Dev(dev_args) => Ok(Some(HostWork::Run(
+            dev::run_dev(parsed_project_paths, dev_args.restart, project_flags).await?,
+        ))),
 
         CommandType::Stop => {
             docker_env::down().await?;
@@ -165,19 +185,18 @@ async fn execute_command(
 
             // `envio start` doesn't manage Docker; users are expected to
             // have their own services and env vars set up (e.g. via .env).
-            Ok(Some(StartRun {
+            Ok(Some(HostWork::Run(StartRun {
                 config,
                 reset: start_args.restart,
                 is_dev: false,
                 env: vec![],
                 chains: start_args.chains,
-                project_flags: String::new(),
-            }))
+                project_flags: project_flags.to_string(),
+            })))
         }
 
         CommandType::Local(local_commands) => {
-            local::run_local(&local_commands, &parsed_project_paths, project_flags).await?;
-            Ok(None)
+            local::run_local(&local_commands, &parsed_project_paths, project_flags).await
         }
 
         CommandType::Script(Script::PrintCliHelpMd) => {

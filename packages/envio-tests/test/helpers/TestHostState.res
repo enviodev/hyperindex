@@ -58,6 +58,7 @@ let make = (~config=config, ~storage=?, ~entities=[]) => {
     ~chains=[],
     // The cycle never runs here, so a write only means a test is wired wrong.
     ~onError=errHandler => errHandler->ErrorHandling.toExn->throw,
+    ~onExit=() => (),
   )
   // A run's writes record their checkpoints on the started indexer.
   hostState->HostState.startRuntime

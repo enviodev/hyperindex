@@ -585,28 +585,19 @@ let normalizeUserAddress = (config: t, address: Address.t): Address.t =>
   | Ecosystem.Fuel | Ecosystem.Svm => address
   }
 
-// Where this process loads its config from: the CLI command says, and a
-// worker or a test sets it before the first `load`. Setting it again
-// invalidates the memo.
-%%private(let source: ref<Core.loadConfigOptions> = ref(({}: Core.loadConfigOptions)))
 %%private(let cached: ref<option<t>> = ref(None))
-
-let setSource = (options: Core.loadConfigOptions): unit => {
-  source := options
-  cached := None
-}
 
 // The config the CLI loaded for this process's run: what `load` returns from
 // here on.
 let setLoaded = (native: Core.projectConfig): unit => cached := Some(native->fromNative)
 
-// Parsed once per process: what the command, or a worker's supervisor,
-// decided is part of what `setSource` gave.
+// Parsed once per process, from the working directory's project when no run
+// set it.
 let load = () =>
   switch cached.contents {
   | Some(c) => c
   | None => {
-      let c = Core.loadProjectConfig(source.contents)->fromNative
+      let c = Core.loadProjectConfig()->fromNative
       cached := Some(c)
       c
     }

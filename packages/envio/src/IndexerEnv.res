@@ -15,12 +15,7 @@ type logger = {
 }
 
 // What JavaScript reads of the database settings: Rust connects with the rest.
-type db = {
-  port: int,
-  // The budget for the whole run, not for one process: a run that splits
-  // across workers divides it among them.
-  maxConnections: int,
-}
+type db = {port: int}
 
 type throttle = {
   chainMetadataIntervalMillis: int,

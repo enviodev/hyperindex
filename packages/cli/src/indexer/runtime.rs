@@ -391,12 +391,6 @@ impl Indexer {
             .worker_report(host)
             .map_err(napi::Error::from_reason)
     }
-
-    /// Whether every chain has reached its head or end block.
-    #[napi]
-    pub fn has_arrived_at_head(&self) -> napi::Result<bool> {
-        Ok(self.running()?.has_arrived_at_head())
-    }
 }
 
 impl Indexer {

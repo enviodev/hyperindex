@@ -19,7 +19,7 @@ use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use tokio::net::unix::OwnedWriteHalf;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use super::config::IndexerConfig;
 use super::host::PlannedWorker;
@@ -126,14 +126,11 @@ pub(crate) struct WorkerSettings {
 }
 
 impl WorkerSettings {
-    /// What the supervisor set in `ENVIO_INTERNAL_WORKER`.
-    pub(crate) fn parse(json: &str) -> Result<WorkerSettings, String> {
-        serde_json::from_str(json).map_err(|error| {
-            format!(
-                "Invalid ENVIO_INTERNAL_WORKER: {error}. It is set by an indexer supervisor for \
-                 the processes it forks, and isn't meant to be set by hand."
-            )
-        })
+    /// What the supervisor set in `ENVIO_INTERNAL_WORKER`. Any other value,
+    /// such as one left in a shell from an older version, makes no worker:
+    /// the process runs the command it was given.
+    pub(crate) fn parse(json: &str) -> Option<WorkerSettings> {
+        serde_json::from_str(json).ok()
     }
 
     /// The worker's slices of the run's budgets, set over its environment
@@ -349,8 +346,6 @@ enum Event {
     },
     /// The worker's end of the socket closed: it is gone, or going.
     Disconnected { index: usize },
-    /// The process exited, and its pid is no longer the worker's.
-    Exited { index: usize },
     /// The worker has ended, its last lines passed on.
     Ended { index: usize, ending: WorkerExit },
 }
@@ -366,12 +361,12 @@ enum WorkerExit {
 /// One forked worker, as the group sees it.
 struct Running {
     worker: PlannedWorker,
-    pid: Option<u32>,
+    /// Asks the worker's watcher to send it SIGTERM. Taken once asked.
+    terminate: Option<oneshot::Sender<()>>,
     /// None until the worker connects, and again once it disconnects.
     connection: Option<OwnedWriteHalf>,
     /// None until it first reports.
     has_arrived_at_head: Option<bool>,
-    exited: bool,
     /// A worker counted twice would end the run while its siblings are still
     /// indexing.
     settled: bool,
@@ -429,21 +424,26 @@ impl Group {
     ) -> std::io::Result<Group> {
         let (sender, events) = mpsc::unbounded_channel();
         let mut running = Vec::with_capacity(workers.len());
+        // Every socket first: one that fails to bind starts no worker, rather
+        // than leaving the ones before it running with nobody to stop them.
         let mut sockets = Vec::with_capacity(workers.len());
+        let mut listeners = Vec::with_capacity(workers.len());
+        for _ in workers {
+            let socket = socket_path();
+            let _ = std::fs::remove_file(&socket);
+            listeners.push(UnixListener::bind(&socket)?);
+            sockets.push(SocketPath(socket));
+        }
         // The pretty log format colorizes on this test, and a piped worker
         // would fail it for a run the operator is watching in colour.
         let force_color =
             settings.pipe_output && std::io::IsTerminal::is_terminal(&std::io::stdout());
-        for (index, worker) in workers.iter().enumerate() {
-            let socket = socket_path();
-            let _ = std::fs::remove_file(&socket);
-            let listener = UnixListener::bind(&socket)?;
-            sockets.push(SocketPath(socket.clone()));
+        for (index, (worker, listener)) in workers.iter().zip(listeners).enumerate() {
             let worker_settings = WorkerSettings {
                 chain_ids: worker.chain_ids.clone(),
                 hold_realtime: settings.hold_realtime,
                 is_dev: settings.is_dev,
-                socket,
+                socket: sockets[index].0.clone(),
                 config_path: settings.config_path.clone(),
                 max_connections: worker.max_connections,
                 indexing_max_buffer_size: memory_share(
@@ -484,15 +484,20 @@ impl Group {
                     .stderr(output(std::io::stderr().as_fd())?)
                     .spawn()
             })();
-            let pid = spawned.as_ref().ok().and_then(tokio::process::Child::id);
+            let (terminate, terminated) = oneshot::channel();
             tokio::spawn(accept(index, listener, sender.clone()));
-            tokio::spawn(watch(index, spawned, on_output.clone(), sender.clone()));
+            tokio::spawn(watch(
+                index,
+                spawned,
+                terminated,
+                on_output.clone(),
+                sender.clone(),
+            ));
             running.push(Running {
                 worker: worker.clone(),
-                pid,
+                terminate: Some(terminate),
                 connection: None,
                 has_arrived_at_head: None,
-                exited: false,
                 settled: false,
             });
         }
@@ -509,13 +514,9 @@ impl Group {
     /// Takes the group down: every worker gets SIGTERM.
     fn stop(&mut self) {
         self.stopping = true;
-        for running in &self.running {
-            if let (false, Some(pid)) = (running.exited, running.pid) {
-                // SAFETY: `kill` has no memory effects, and the pid is a child
-                // of this process that hasn't been reaped yet.
-                unsafe {
-                    libc::kill(libc::pid_t::try_from(pid).unwrap_or(0), libc::SIGTERM);
-                }
+        for running in &mut self.running {
+            if let Some(terminate) = running.terminate.take() {
+                let _ = terminate.send(());
             }
         }
     }
@@ -591,11 +592,6 @@ impl Group {
                         running.connection = None;
                     }
                 }
-                Event::Exited { index } => {
-                    if let Some(running) = self.running.get_mut(index) {
-                        running.exited = true;
-                    }
-                }
                 Event::Ended { index, ending } => {
                     let Some(running) = self.running.get_mut(index) else {
                         continue;
@@ -604,7 +600,6 @@ impl Group {
                         continue;
                     }
                     running.settled = true;
-                    running.exited = true;
                     let ending = match ending {
                         WorkerExit::Status { code, signal } => {
                             classify_exit(code, signal, self.stopping)
@@ -643,7 +638,6 @@ impl Group {
     }
 }
 
-/// Takes the worker's connection and passes on what it reports.
 /// Hands the parent's stream to a worker. `Stdio::inherit` isn't enough: Node
 /// marks its own stdio close-on-exec, so an inherited descriptor would close
 /// in the worker. A duplicate is placed onto the worker's descriptor, which
@@ -652,6 +646,7 @@ fn inherit(parent: BorrowedFd<'_>) -> std::io::Result<Stdio> {
     Ok(Stdio::from(parent.try_clone_to_owned()?))
 }
 
+/// Takes the worker's connection and passes on what it reports.
 async fn accept(index: usize, listener: UnixListener, events: mpsc::UnboundedSender<Event>) {
     let Ok((stream, _)) = listener.accept().await else {
         return;
@@ -681,6 +676,7 @@ async fn accept(index: usize, listener: UnixListener, events: mpsc::UnboundedSen
 async fn watch(
     index: usize,
     spawned: std::io::Result<tokio::process::Child>,
+    mut terminated: oneshot::Receiver<()>,
     on_output: OnOutput,
     events: mpsc::UnboundedSender<Event>,
 ) {
@@ -705,8 +701,21 @@ async fn watch(
     if let Some(stderr) = child.stderr.take() {
         pipes.push(tokio::spawn(read_lines(stderr, Stream::Stderr, on_output)));
     }
-    let status = child.wait().await;
-    let _ = events.send(Event::Exited { index });
+    // Signalled from here, where the child is reaped: its pid is still its
+    // own for as long as `id` returns it.
+    let status = tokio::select! {
+        status = child.wait() => status,
+        Ok(()) = &mut terminated => {
+            if let Some(pid) = child.id().and_then(|pid| libc::pid_t::try_from(pid).ok()) {
+                // SAFETY: `kill` has no memory effects, and the child is not
+                // reaped yet.
+                unsafe {
+                    libc::kill(pid, libc::SIGTERM);
+                }
+            }
+            child.wait().await
+        }
+    };
     // A worker's last lines are still in its pipe when it exits, so its exit
     // counts once the pipe closes. A process the worker started can hold the
     // pipe open past that, so the wait is cut short.
@@ -805,6 +814,9 @@ mod tests {
         assert_eq!(
             [
                 WorkerSettings::parse("137").map(|_| ()),
+                // An older version's settings, which name no socket.
+                WorkerSettings::parse(r#"{"chainIds":[1],"holdRealtime":true,"isDev":false}"#)
+                    .map(|_| ()),
                 // A supervisor's settings without the hold are a worker that
                 // doesn't wait.
                 WorkerSettings::parse(
@@ -812,13 +824,7 @@ mod tests {
                 )
                 .map(|settings| assert!(!settings.hold_realtime)),
             ],
-            [
-                Err("Invalid ENVIO_INTERNAL_WORKER: invalid type: integer `137`, expected struct \
-                     WorkerSettings at line 1 column 3. It is set by an indexer supervisor for \
-                     the processes it forks, and isn't meant to be set by hand."
-                    .to_string()),
-                Ok(()),
-            ]
+            [None, None, Some(())]
         );
     }
 

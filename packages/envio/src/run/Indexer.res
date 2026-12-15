@@ -85,9 +85,6 @@ type hostReport = {counters: HostCounters.t, runtime: NodeRuntime.sample}
 // display then read. The worker id labels the worker's runtime samples.
 @send external addWorkerSnapshot: (t, string, string) => unit = "addWorkerSnapshot"
 
-// Whether every chain has reached its head or end block.
-@send external hasArrivedAtHead: t => bool = "hasArrivedAtHead"
-
 @send
 external storedEffectCaches: t => array<StorageClient.storedEffectCache> = "storedEffectCaches"
 

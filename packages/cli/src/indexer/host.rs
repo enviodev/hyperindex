@@ -36,15 +36,6 @@ pub(crate) struct PlannedWorker {
     pub(crate) max_connections: u32,
 }
 
-/// What a split run's worker reports to its supervisor.
-#[napi(object)]
-pub(crate) struct WorkerReport {
-    /// The indexer's `metricsSnapshot`, which only the supervisor's indexer
-    /// reads.
-    pub snapshot: String,
-    pub has_arrived_at_head: bool,
-}
-
 /// What the host was handed, with the functions it calls JavaScript back on.
 pub(crate) struct Host {
     /// The process's logger, which JavaScript logs through too.
@@ -52,11 +43,6 @@ pub(crate) struct Host {
     load: HostFunction<ProjectConfig, bool>,
     type_check: HostFunction<(), Promise<bool>>,
     start_indexer: HostFunction<FnArgs<(Indexer, StartIndexerOptions)>, Promise<bool>>,
-    worker_report: HostFunction<(), Option<WorkerReport>>,
-    release_realtime: HostFunction<(), ()>,
-    /// How this process was started, which a split run's workers start the
-    /// same way.
-    pub(crate) entry: Entry,
     js_thread: ThreadsafeFunction<JsThreadJob, (), (), Status, false, true>,
 }
 
@@ -86,9 +72,6 @@ impl Host {
             load: function(host, "load")?,
             type_check: function(host, "typeCheck")?,
             start_indexer: function(host, "startIndexer")?,
-            worker_report: function(host, "workerReport")?,
-            release_realtime: function(host, "releaseRealtime")?,
-            entry: entry_of(env)?,
             js_thread: run_on_js_thread,
         })
     }
@@ -129,21 +112,10 @@ impl Host {
             .map_err(|error| host_call_failed("startIndexer", &error))
     }
 
-    /// What this process reports to its supervisor: None until the run has
-    /// started.
-    pub(crate) async fn worker_report(&self) -> napi::Result<Option<WorkerReport>> {
-        self.worker_report
-            .call_async(())
-            .await
-            .map_err(|error| host_call_failed("workerReport", &error))
-    }
-
-    /// The supervisor's go-ahead: every chain of the run reached the head.
-    pub(crate) async fn release_realtime(&self) -> napi::Result<()> {
-        self.release_realtime
-            .call_async(())
-            .await
-            .map_err(|error| host_call_failed("releaseRealtime", &error))
+    /// How this process was started, which a split run's workers start the
+    /// same way.
+    pub(crate) async fn entry(&self) -> napi::Result<Entry> {
+        self.on_js_thread(entry_of).await?
     }
 
     /// Runs `job` on the JavaScript thread, for what needs its `Env`.
