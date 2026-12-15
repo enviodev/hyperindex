@@ -190,7 +190,7 @@ describe("start_block: latest", () => {
         chainMap: indexer.config.chainMap->ChainMap.mapWithKey(
           (_, chain): Config.chain => {
             ...chain,
-            sourceConfig: EvmSourceConfig({hypersync: None, rpcs: []}),
+            sourceConfig: ConfigYamlSources,
           },
         ),
       }

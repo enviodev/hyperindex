@@ -14,7 +14,7 @@ export const listedPaths = [
     path: `${runtimeRoot}${module}`,
     listedIn: "performanceReads.ts",
   })),
-  ...Object.keys(environmentAllowed).map((module) => ({
+  ...[...new Set(environmentAllowed.map(({ file }) => file))].map((module) => ({
     path: `${runtimeRoot}${module}`,
     listedIn: "environmentReads.ts",
   })),

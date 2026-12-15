@@ -1,10 +1,11 @@
 use std::collections::{HashMap, VecDeque};
 
+use crate::config_parsing::system_config::VERSION;
+use crate::indexer::config::IndexerConfig;
 use crate::indexer::metrics::ChainMetrics;
 
-#[napi_derive::napi(object)]
-#[derive(Clone, Debug, Default)]
-pub struct TuiInfo {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct TuiInfo {
     /// `"evm"`, `"fuel"` or `"svm"`.
     pub ecosystem: String,
     pub version: String,
@@ -21,6 +22,37 @@ pub struct TuiInfo {
     /// The chains config.yaml has on HyperSync, and the rest.
     pub hyper_sync_networks: Vec<i64>,
     pub rpc_networks: Vec<i64>,
+}
+
+impl TuiInfo {
+    /// What the display shows of `config`, run from `project_dir`.
+    pub(super) fn of(config: &IndexerConfig, project_dir: String) -> TuiInfo {
+        let env = &config.env;
+        let (hyper_sync_chains, rpc_chains): (Vec<_>, Vec<_>) = config
+            .startup
+            .chains
+            .iter()
+            .partition(|chain| chain.powered_by_hyper_sync);
+        TuiInfo {
+            ecosystem: config.host.ecosystem.to_string(),
+            version: VERSION.to_string(),
+            project_dir,
+            graphql_url: env.hasura.url.clone(),
+            graphql_password: (env.hasura.secret == "testing").then(|| "testing".to_string()),
+            dev_console_url: config
+                .host
+                .is_dev
+                .then(|| format!("{}/console", env.envio_app_url)),
+            clickhouse_url: match (config.startup.has_clickhouse, &env.click_house.host) {
+                (true, Some(host)) => Some(format!("{host}/play")),
+                _ => None,
+            },
+            envio_app_url: env.envio_app_url.clone(),
+            envio_api_token: env.envio_api_token.clone(),
+            hyper_sync_networks: hyper_sync_chains.iter().map(|chain| chain.id).collect(),
+            rpc_networks: rpc_chains.iter().map(|chain| chain.id).collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
@@ -334,6 +366,43 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::indexer::config::{CommandFields, tests::config_of};
+
+    #[test]
+    fn reads_what_the_display_shows_off_the_config() {
+        let config = config_of(
+            r#"
+name: indexer
+chains:
+  - id: 1
+    start_block: 0
+  - id: 999999
+    start_block: 0
+    rpc: https://rpc.example.test
+"#,
+            "",
+            CommandFields {
+                is_dev: Some(true),
+                ..CommandFields::default()
+            },
+        );
+        assert_eq!(
+            TuiInfo::of(&config, "/project".to_string()),
+            TuiInfo {
+                ecosystem: "evm".to_string(),
+                version: VERSION.to_string(),
+                project_dir: "/project".to_string(),
+                graphql_url: "http://localhost:8080".to_string(),
+                graphql_password: Some("testing".to_string()),
+                dev_console_url: Some("https://envio.dev/console".to_string()),
+                clickhouse_url: None,
+                envio_app_url: "https://envio.dev".to_string(),
+                envio_api_token: None,
+                hyper_sync_networks: vec![1],
+                rpc_networks: vec![999999],
+            }
+        );
+    }
 
     fn chain_metrics() -> ChainMetrics {
         ChainMetrics {

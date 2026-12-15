@@ -19,8 +19,8 @@ use super::{
     validation::{self, validate_names_are_identifiers},
 };
 use crate::address_store::normalize_evm_address;
+use crate::config_parsing::project_env::ProjectEnv;
 use crate::storage::clickhouse::ch_type;
-use crate::utils::project_env::ProjectEnv;
 use crate::{
     constants::links,
     ecosystems::evm::abi::AbiOrNestedAbi,
