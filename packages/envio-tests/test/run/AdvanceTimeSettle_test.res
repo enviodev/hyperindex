@@ -14,7 +14,9 @@ let rpcProxyRef = ref(None)
 let rpcServer = ref(None)
 Async.beforeAll(async () => {
   proxyRef :=
-    Some(await PostgresOutage.start(~port=proxyPort, ~upstreamPort=IndexerEnv.Testing.read().db.port))
+    Some(
+      await PostgresOutage.start(~port=proxyPort, ~upstreamPort=IndexerEnv.Testing.read().db.port),
+    )
   rpcServer :=
     Some(
       await MockRpcServer.makeWithParams(~port=rpcPort, ~getResult=(~method, ~params) =>
