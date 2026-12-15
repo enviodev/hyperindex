@@ -18,6 +18,7 @@ ripemd = "0.1"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.149", features = ["raw_value"] }
 faster-hex = "0.9"
+memchr = "2.8"
 secp256k1 = { version = "0.31", default-features = false, features = ["recovery", "std"] }
 # The RPC client behind `envio/viem`'s `http` transport: the indexer's own
 # HTTP stack (same versions and features as packages/cli), so a combined

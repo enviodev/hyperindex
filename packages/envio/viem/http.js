@@ -6,6 +6,7 @@
 
 import * as viem from "viem";
 import { native } from "./native.js";
+import { IndexedReply, shapes } from "./format.js";
 
 const defaultMaxResponseBodySize = 10_485_760;
 
@@ -49,6 +50,8 @@ class NativeResponse {
 }
 
 const deliver = (id, status, contentType, body, headers, statusText) => {
+  // Shapes the addon numbered, for the indexed replies that follow.
+  if (status === 7) return void shapes.push(...contentType);
   const request = inFlight.get(id);
   if (request === undefined) return;
   inFlight.delete(id);
@@ -56,8 +59,14 @@ const deliver = (id, status, contentType, body, headers, statusText) => {
   if (status === 2) return resolve(body.length > 1 ? body : body[0]);
   if (status === 3) return resolve(fallback());
   if (status === 4) return resolve(JSON.parse(body));
-  // What viem's http transport throws for a JSON-RPC error reply.
-  if (status === 5) return reject(new viem.RpcRequestError({ body: rpcBody, error: JSON.parse(body), url: rpcUrl }));
+  if (status === 6) return resolve(new IndexedReply(body, headers));
+  // What viem's http transport throws for a JSON-RPC error reply; for an
+  // action's own request (no `rpcUrl`), viem's action is made with the
+  // error to replay.
+  if (status === 5)
+    return rpcUrl === undefined
+      ? resolve(fallback(JSON.parse(body)))
+      : reject(new viem.RpcRequestError({ body: rpcBody, error: JSON.parse(body), url: rpcUrl }));
   signal?.removeEventListener("abort", onAbort);
   if (status === 0) reject(new TypeError("fetch failed", { cause: new Error(body) }));
   else if (status === 1)
@@ -187,7 +196,15 @@ const withNativeCalls = (config, makeTransport) => (params) => {
     const viemRequest = transport.config.request;
     const request = (args, options) => {
       const { method, params } = args;
-      if (options?.signal !== undefined || !readMethods.has(method)) return viemRequest(args, options);
+      if (options?.signal !== undefined) {
+        // The first attempt of a request an action already made natively
+        // fails with its error, as the native request below would have.
+        const error = replaying.get(options.signal);
+        if (error === undefined) return viemRequest(args, options);
+        replaying.delete(options.signal);
+        return Promise.reject(new viem.RpcRequestError({ body: { method, params }, error, url: transport.value.url }));
+      }
+      if (!readMethods.has(method)) return viemRequest(args, options);
       const fallback = () => viemRequest(args, options);
       let json;
       try {
@@ -197,7 +214,7 @@ const withNativeCalls = (config, makeTransport) => (params) => {
       }
       start();
       calls.endpoint ??= endpointOf(calls);
-      const id = native.rpcRequest(calls.endpoint, method, json);
+      const id = native.rpcRequest(calls.endpoint, method, json, false);
       if (id === undefined) return fallback();
       return queued(calls, id, fallback, 0, false, { method, params }, transport.value.url);
     };
@@ -228,6 +245,11 @@ const queued = (calls, id, fallback, delay, waits, rpcBody, rpcUrl) => {
 // so a call that failed natively is made by viem alone.
 export const viemOnly = new AbortController().signal;
 
+// Signals, each for one request whose JSON-RPC error the addon already
+// received: the transport fails its first attempt with that error, so
+// viem's request maps it and decides on retries as for its own.
+const replaying = new WeakMap();
+
 const endpointOf = (calls) =>
   native.rpcEndpoint(calls.url, calls.headers, calls.timeout ?? 0, calls.batchSize, calls.maxResponseBodySize === false ? -1 : calls.maxResponseBodySize);
 
@@ -250,3 +272,47 @@ export const sendCall = (calls, to, data, block, plan, fallback, multicall, mult
   // viem waits for the multicall batch, then for the JSON-RPC batch.
   return queued(calls, id, fallback, multicall !== undefined ? wait : 0, multicall !== undefined);
 };
+
+// Sends `method` from Rust for an action that formats its result itself:
+// resolves to an `IndexedReply`, to the parsed result where the addon could
+// not index it, or, on any failure, to `fallback(signal)`'s, which makes the
+// action through viem with `signal` on its requests (for a JSON-RPC error,
+// one that replays it). `onReply` turns a reply into the action's result,
+// and any error it throws is also viem's to make again.
+export const sendIndexed = (calls, method, params, onReply, fallback) => {
+  let json;
+  try {
+    json = viem.stringify(params);
+  } catch {
+    return fallback(viemOnly);
+  }
+  start();
+  calls.endpoint ??= endpointOf(calls);
+  const id = native.rpcRequest(calls.endpoint, method, json, true);
+  if (id === undefined) return fallback(viemOnly);
+  let fellBack = false;
+  const viaViem = (error) => {
+    fellBack = true;
+    if (error === undefined) return fallback(viemOnly);
+    const signal = new AbortController().signal;
+    replaying.set(signal, error);
+    return fallback(signal);
+  };
+  return queued(calls, id, viaViem, 0, false).then((reply) => {
+    if (fellBack) return reply;
+    try {
+      return onReply(reply);
+    } catch (error) {
+      if (error instanceof NotFound) throw error.error;
+      return fallback(viemOnly);
+    }
+  });
+};
+
+// What `onReply` throws for an action whose result is missing: viem throws
+// `error` too, so the action throws it without asking viem again.
+export class NotFound {
+  constructor(error) {
+    this.error = error;
+  }
+}

@@ -10,7 +10,9 @@ import { formatAbiItem } from "viem/utils";
 
 export * from "viem";
 export { http } from "./http.js";
-import { nativeCalls, sendCall, viemOnly } from "./http.js";
+import * as viemActions from "viem/actions";
+import { NotFound, nativeCalls, sendCall, sendIndexed, viemOnly } from "./http.js";
+import { IndexedReply, formatList, formatObject } from "./format.js";
 
 const addressRegex = /^0x[a-fA-F0-9]{40}$/;
 
@@ -1253,54 +1255,167 @@ export function encodeEventTopics(parameters) {
 
 // --- clients --------------------------------------------------------------
 
-// viem's public client; over `http` from envio/viem, its `readContract`
-// sends the call from Rust (see http.js), batched through multicall3 as
-// viem would batch it, where viem would send it the same way: no account,
-// overrides, deployless multicall or chain request format.
+// viem's public client. Logs decode through envio's parseEventLogs,
+// whatever the transport. Over `http` from envio/viem:
+// - `readContract` sends the call from Rust (see http.js), batched through
+//   multicall3 as viem would batch it, where viem would send it the same
+//   way: no account, overrides, deployless multicall or chain request
+//   format;
+// - `getBlock`, `getTransaction`, `getTransactionReceipt` and `getLogs`
+//   build their result from the reply as the addon indexed it (format.js),
+//   where the chain has no formatter of its own for it.
 export function createPublicClient(parameters) {
   const client = viem.createPublicClient(parameters);
-  // Logs decode through envio's parseEventLogs, whatever the transport.
-  const getLogs = getLogsOf(client, client.getLogs);
-  const logActions = { getLogs, getContractEvents: (parameters) => getContractEvents(getLogs, parameters) };
   const calls = client.transport[nativeCalls];
+  const getLogs = getLogsOf(client, calls, client.getLogs);
+  const actions = { getLogs, getContractEvents: (parameters) => getContractEvents(getLogs, parameters) };
+  if (calls === undefined) return client.extend(() => actions);
+  const formatters = client.chain?.formatters;
+  if (!formatters?.block) actions.getBlock = (parameters) => getBlockNatively(client, calls, parameters);
+  if (!formatters?.transaction)
+    actions.getTransaction = (parameters) => getTransactionNatively(client, calls, parameters);
+  if (!formatters?.transactionReceipt)
+    actions.getTransactionReceipt = (parameters) => getTransactionReceiptNatively(client, calls, parameters);
   if (
-    calls === undefined ||
-    client.account !== undefined ||
-    client.chain?.formatters?.transactionRequest ||
-    (typeof client.batch?.multicall === "object" && client.batch.multicall.deployless)
-  )
-    return client.extend(() => logActions);
-  const viemReadContract = client.readContract;
-  return client.extend(() => ({
-    ...logActions,
-    readContract: (parameters) => readContractNatively(client, calls, viemReadContract, parameters),
-  }));
+    client.account === undefined &&
+    !formatters?.transactionRequest &&
+    !(typeof client.batch?.multicall === "object" && client.batch.multicall.deployless)
+  ) {
+    const viemReadContract = client.readContract;
+    actions.readContract = (parameters) => readContractNatively(client, calls, viemReadContract, parameters);
+  }
+  return client.extend(() => actions);
 }
+
+// `client`, its requests made with `signal`: for an action the addon
+// failed (see sendIndexed).
+const viemOnlyClient = (client, signal) => ({
+  ...client,
+  request: (args, options) => client.request(args, { ...options, signal }),
+});
+
+const viemFormat = {
+  block: viem.formatBlock,
+  transaction: viem.formatTransaction,
+  receipt: viem.formatTransactionReceipt,
+};
+
+// The action's result from its reply, as viem's action makes it from the
+// parsed reply: `notFound()` is thrown for a missing one.
+const formatReply = (reply, context, notFound) => {
+  if (reply instanceof IndexedReply) {
+    const formatted = formatObject(reply, context);
+    if (formatted !== undefined) return formatted;
+    reply = reply.parse();
+  }
+  if (!reply) throw new NotFound(notFound());
+  return viemFormat[context](reply);
+};
+
+// viem's getBlock (actions/public/getBlock.ts).
+const getBlockNatively = async (client, calls, parameters) => {
+  const fallback = (signal = viemOnly) => viemActions.getBlock(viemOnlyClient(client, signal), parameters);
+  let method, params;
+  try {
+    const {
+      blockHash,
+      blockNumber,
+      blockTag = client.experimental_blockTag ?? "latest",
+      includeTransactions = false,
+    } = parameters ?? {};
+    if (blockHash) {
+      method = "eth_getBlockByHash";
+      params = [blockHash, includeTransactions];
+    } else {
+      method = "eth_getBlockByNumber";
+      params = [blockNumber !== undefined ? viem.numberToHex(blockNumber) : blockTag, includeTransactions];
+    }
+    const notFound = () => new viem.BlockNotFoundError({ blockHash, blockNumber });
+    return await sendIndexed(calls, method, params, (reply) => formatReply(reply, "block", notFound), fallback);
+  } catch (error) {
+    if (method === undefined) return fallback();
+    throw error;
+  }
+};
+
+// viem's getTransaction (actions/public/getTransaction.ts).
+const getTransactionNatively = async (client, calls, parameters) => {
+  const fallback = (signal = viemOnly) => viemActions.getTransaction(viemOnlyClient(client, signal), parameters);
+  let method, params;
+  try {
+    const { blockHash, blockNumber, blockTag: blockTag_, hash, index, sender, nonce } = parameters;
+    const blockTag = blockTag_ || "latest";
+    const blockNumberHex = blockNumber !== undefined ? viem.numberToHex(blockNumber) : undefined;
+    if (hash) {
+      method = "eth_getTransactionByHash";
+      params = [hash];
+    } else if (blockHash) {
+      method = "eth_getTransactionByBlockHashAndIndex";
+      params = [blockHash, viem.numberToHex(index)];
+    } else if ((blockNumberHex || blockTag) && typeof index === "number") {
+      method = "eth_getTransactionByBlockNumberAndIndex";
+      params = [blockNumberHex || blockTag, viem.numberToHex(index)];
+    } else if (sender && typeof nonce === "number") {
+      method = "eth_getTransactionBySenderAndNonce";
+      params = [sender, viem.numberToHex(nonce)];
+    } else return fallback();
+    const notFound = () => new viem.TransactionNotFoundError({ blockHash, blockNumber, blockTag, hash, index });
+    return await sendIndexed(calls, method, params, (reply) => formatReply(reply, "transaction", notFound), fallback);
+  } catch (error) {
+    if (method === undefined) return fallback();
+    throw error;
+  }
+};
+
+// viem's getTransactionReceipt (actions/public/getTransactionReceipt.ts).
+const getTransactionReceiptNatively = async (client, calls, parameters) => {
+  const fallback = (signal = viemOnly) => viemActions.getTransactionReceipt(viemOnlyClient(client, signal), parameters);
+  if (typeof parameters !== "object" || parameters === null) return fallback();
+  const { hash } = parameters;
+  const notFound = () => new viem.TransactionReceiptNotFoundError({ hash });
+  return sendIndexed(
+    calls,
+    "eth_getTransactionReceipt",
+    [hash],
+    (reply) => formatReply(reply, "receipt", notFound),
+    fallback,
+  );
+};
 
 // viem's getLogs (actions/public/getLogs.ts), decoding with parseEventLogs
 // above; paged by `blockRange`, viem's own.
 const getLogsOf =
-  (client, viemGetLogs) =>
+  (client, calls, viemGetLogs) =>
   async ({ address, blockHash, fromBlock, toBlock, event, events: events_, args, blockRange, strict: strict_ } = {}) => {
     if (blockRange !== undefined)
       return viemGetLogs({ address, blockHash, fromBlock, toBlock, event, events: events_, args, blockRange, strict: strict_ });
     const strict = strict_ ?? false;
     const events = events_ ?? (event ? [event] : undefined);
     const topics = encodeEventFilterTopics({ args: events_ ? undefined : args, event, events: events_ });
-    const logs = blockHash
-      ? await client.request({ method: "eth_getLogs", params: [{ address, topics, blockHash }] })
-      : await client.request({
-          method: "eth_getLogs",
-          params: [
-            {
-              address,
-              topics,
-              fromBlock: typeof fromBlock === "bigint" ? viem.numberToHex(fromBlock) : fromBlock,
-              toBlock: typeof toBlock === "bigint" ? viem.numberToHex(toBlock) : toBlock,
-            },
-          ],
-        });
-    const formattedLogs = logs.map((log) => viem.formatLog(log));
+    const params = blockHash
+      ? [{ address, topics, blockHash }]
+      : [
+          {
+            address,
+            topics,
+            fromBlock: typeof fromBlock === "bigint" ? viem.numberToHex(fromBlock) : fromBlock,
+            toBlock: typeof toBlock === "bigint" ? viem.numberToHex(toBlock) : toBlock,
+          },
+        ];
+    const formatLogs = (logs) => logs.map((log) => viem.formatLog(log));
+    const formattedLogs =
+      calls === undefined
+        ? formatLogs(await client.request({ method: "eth_getLogs", params }))
+        : await sendIndexed(
+            calls,
+            "eth_getLogs",
+            params,
+            (reply) =>
+              reply instanceof IndexedReply
+                ? (formatList(reply, "log") ?? formatLogs(reply.parse()))
+                : formatLogs(reply),
+            async (signal) => formatLogs(await client.request({ method: "eth_getLogs", params }, { signal })),
+          );
     if (!events) return formattedLogs;
     return parseEventLogs({ abi: events, args, logs: formattedLogs, strict });
   };

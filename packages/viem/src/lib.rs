@@ -6,6 +6,7 @@
 mod abi;
 mod hash;
 mod hex;
+mod json_index;
 mod keccak_x;
 mod napi;
 mod rpc;

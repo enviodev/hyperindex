@@ -93,6 +93,8 @@ struct CallDone {
     data: Option<Vec<u8>>,
     /// `data` is a request's JSON-RPC `error`, not its `result`.
     rpc_error: bool,
+    /// Where `data`'s values are, for a request made with `indexed`.
+    index: Option<Vec<i32>>,
 }
 
 enum Finished {
@@ -130,10 +132,12 @@ enum Work {
         /// `None` calls `to` directly.
         multicall: Option<(String, usize)>,
     },
-    /// Any read-only method, with its params as JSON (`None`: no params).
+    /// Any read-only method, with its params as JSON (`None`: no params);
+    /// `indexed`: its result comes with a `json_index` index.
     Request {
         method: String,
         params: Option<String>,
+        indexed: bool,
     },
 }
 
@@ -144,11 +148,15 @@ struct Shared {
     /// event-loop turns cost one wake-up.
     woken: AtomicBool,
     tsfn: usize,
+    /// The shapes of indexed results, sent to JS as they are first seen.
+    shapes: Mutex<crate::json_index::Shapes>,
 }
 
 /// One per Node-API environment (the main thread and each worker).
 pub(crate) struct Rpc {
     shared: Arc<Shared>,
+    /// How many of `shared.shapes` JS has.
+    shapes_sent: usize,
     next_id: u32,
     pending: u32,
     endpoints: Vec<Arc<Endpoint>>,
@@ -270,16 +278,46 @@ unsafe extern "C" fn deliver_all(
     if rpc.pending == 0 {
         unsafe { napi_unref_threadsafe_function(env, rpc.shared.tsfn as napi_threadsafe_function) };
     }
+    // New shapes first (status 7), for the results that use them.
+    {
+        let shapes = rpc.shared.shapes.lock().expect("unpoisoned");
+        if shapes.names.len() > rpc.shapes_sent {
+            unsafe {
+                let new = napi::array(env, shapes.names.len() - rpc.shapes_sent);
+                for (i, name) in shapes.names[rpc.shapes_sent..].iter().enumerate() {
+                    napi::set_element(env, new, i, napi::latin1(env, name));
+                }
+                let argv = [napi::number(env, 0.0), napi::number(env, 7.0), new];
+                let mut result = ptr::null_mut();
+                napi_call_function(
+                    env,
+                    napi::undefined(env),
+                    deliver,
+                    argv.len(),
+                    argv.as_ptr(),
+                    &mut result,
+                );
+            }
+            rpc.shapes_sent = shapes.names.len();
+        }
+    }
     for done in finished {
         let done = match done {
             Finished::Fetch(done) => done,
             Finished::Call(call) => {
                 unsafe {
+                    let mut extra = napi::undefined(env);
                     let (status, value) = match (call.data, call.plan) {
-                        (Some(json), None) => (
-                            if call.rpc_error { 5.0 } else { 4.0 },
-                            json_string(env, json),
-                        ),
+                        (Some(json), None) => match call.index {
+                            Some(index) => {
+                                extra = napi::int32_array(env, &index);
+                                (6.0, json_string(env, json))
+                            }
+                            None => (
+                                if call.rpc_error { 5.0 } else { 4.0 },
+                                json_string(env, json),
+                            ),
+                        },
                         (Some(data), Some(plan)) => {
                             let value = crate::decode_with_plan(env, plan, &data, &mut rpc.hex);
                             let mut kind = 0i32;
@@ -294,6 +332,7 @@ unsafe extern "C" fn deliver_all(
                         napi::number(env, status),
                         napi::undefined(env),
                         value,
+                        extra,
                     ];
                     let mut result = ptr::null_mut();
                     napi_call_function(
@@ -383,7 +422,9 @@ pub(crate) unsafe extern "C" fn rpc_init(env: napi_env, info: napi_callback_info
                     done: Mutex::new(Vec::new()),
                     woken: AtomicBool::new(false),
                     tsfn: tsfn as usize,
+                    shapes: Mutex::default(),
                 }),
+                shapes_sent: 0,
                 next_id: 0,
                 pending: 0,
                 endpoints: Vec::new(),
@@ -663,6 +704,7 @@ enum WireKind {
     Call,
     Aggregate,
     Request,
+    IndexedRequest,
 }
 
 /// `aggregate3((address target, bool allowFailure, bytes callData)[])`,
@@ -766,6 +808,7 @@ pub(crate) unsafe extern "C" fn rpc_flush(env: napi_env, info: napi_callback_inf
                     plan,
                     data: None,
                     rpc_error: false,
+                    index: None,
                 })
             }));
             let batched = endpoint.batch_size > 0;
@@ -799,11 +842,19 @@ fn plan_wires(queued: &[Queued]) -> (Vec<Wire>, Vec<(u32, Option<u32>)>) {
     let mut groups: Vec<((&str, &str), Vec<Member<'_>>)> = Vec::new();
     for call in queued {
         match &call.work {
-            Work::Request { method, params } => wires.push(Wire {
+            Work::Request {
+                method,
+                params,
+                indexed,
+            } => wires.push(Wire {
                 method: method.clone(),
                 params: params.clone(),
                 members: vec![(call.id, None)],
-                kind: WireKind::Request,
+                kind: if *indexed {
+                    WireKind::IndexedRequest
+                } else {
+                    WireKind::Request
+                },
             }),
             Work::Call {
                 plan,
@@ -864,26 +915,51 @@ fn plan_wires(queued: &[Queued]) -> (Vec<Wire>, Vec<(u32, Option<u32>)>) {
 
 /// Sends `chunk` in one HTTP request and finishes each of its calls.
 async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wire>, batched: bool) {
-    let results = send_calls(&endpoint, &chunk, batched).await;
+    let results = send_calls(&endpoint, &shared, &chunk, batched).await;
     let mut finished = Vec::new();
     for (wire, data) in chunk.iter().zip(results) {
+        let data = match data {
+            // An indexed request answers one call.
+            Some(Answer::Indexed(body, index)) => {
+                finished.extend(wire.members.first().map(|&(id, plan)| {
+                    Finished::Call(CallDone {
+                        id,
+                        plan,
+                        data: Some(body),
+                        rpc_error: false,
+                        index: Some(index),
+                    })
+                }));
+                continue;
+            }
+            data => data,
+        };
         let (answers, rpc_error) = match (wire.kind, data) {
             (WireKind::Aggregate, Some(Answer::Result(data))) => (
                 aggregate3_results(&data, wire.members.len())
                     .unwrap_or_else(|| vec![None; wire.members.len()]),
                 false,
             ),
-            (WireKind::Request, Some(Answer::Error(json))) => (vec![Some(json)], true),
+            (WireKind::Request | WireKind::IndexedRequest, Some(Answer::Error(json))) => {
+                (vec![Some(json)], true)
+            }
             (WireKind::Aggregate, _) => (vec![None; wire.members.len()], false),
             (_, Some(Answer::Result(data))) => (vec![Some(data)], false),
             (_, _) => (vec![None], false),
         };
         finished.extend(wire.members.iter().zip(answers).map(|(&(id, plan), data)| {
+            let index = match (&data, wire.kind, rpc_error) {
+                (Some(json), WireKind::IndexedRequest, false) => {
+                    crate::json_index::index(json, &mut shared.shapes.lock().expect("unpoisoned"))
+                }
+                _ => None,
+            };
             Finished::Call(CallDone {
                 id,
                 plan,
                 data,
                 rpc_error,
+                index,
             })
         }));
     }
@@ -904,10 +980,17 @@ struct Reply<'a> {
 enum Answer {
     Result(Vec<u8>),
     Error(Vec<u8>),
+    /// A whole reply, with its result's `json_index::index_reply`.
+    Indexed(Vec<u8>, Vec<i32>),
 }
 
 /// Each wire call's answer, `None` for any that viem should send again.
-async fn send_calls(endpoint: &Endpoint, wires: &[Wire], batched: bool) -> Vec<Option<Answer>> {
+async fn send_calls(
+    endpoint: &Endpoint,
+    shared: &Shared,
+    wires: &[Wire],
+    batched: bool,
+) -> Vec<Option<Answer>> {
     let mut body = String::with_capacity(
         wires
             .iter()
@@ -967,10 +1050,20 @@ async fn send_calls(endpoint: &Endpoint, wires: &[Wire], batched: bool) -> Vec<O
     let Ok(Some(bytes)) = tokio::time::timeout(endpoint.timeout, response).await else {
         return failed();
     };
+    // One request alone: index its result in place, one pass over the
+    // reply and no copy of it.
+    if let [wire] = wires
+        && !batched
+        && wire.kind == WireKind::IndexedRequest
+        && let Some(index) =
+            crate::json_index::index_reply(&bytes, &mut shared.shapes.lock().expect("unpoisoned"))
+    {
+        return vec![Some(Answer::Indexed(bytes, index))];
+    }
     // A request's result or error as its JSON text; a call's result as the
     // bytes of its hex.
     let data_of = |reply: &Reply<'_>, kind: WireKind| {
-        if kind == WireKind::Request {
+        if matches!(kind, WireKind::Request | WireKind::IndexedRequest) {
             // As viem: an `error` that is there fails the request.
             return match (reply.error, reply.result) {
                 (Some(error), _) if error.get() != "null" => {
@@ -1010,12 +1103,14 @@ async fn send_calls(endpoint: &Endpoint, wires: &[Wire], batched: bool) -> Vec<O
     }
 }
 
-/// `rpcRequest(endpoint, method, params)`: queues a read-only JSON-RPC
-/// request (`params` as JSON) for `rpcFlush`; its `result` comes back as
-/// JSON text (status 4), or its JSON-RPC `error` (status 5). Returns its id,
-/// or `undefined` where viem should send it.
+/// `rpcRequest(endpoint, method, params, indexed)`: queues a read-only
+/// JSON-RPC request (`params` as JSON) for `rpcFlush`; its `result` comes
+/// back as JSON text (status 4), or its JSON-RPC `error` (status 5). With
+/// `indexed`, a result `json_index` can index comes as status 6: its shapes,
+/// its text and its index. Returns its id, or `undefined` where viem should
+/// send it.
 pub(crate) unsafe extern "C" fn rpc_request(env: napi_env, info: napi_callback_info) -> napi_value {
-    let [endpoint, method, params] = unsafe { napi::args::<3>(env, info) };
+    let [endpoint, method, params, indexed] = unsafe { napi::args::<4>(env, info) };
     unsafe {
         let Some(rpc) = crate::instance(env).rpc.as_mut() else {
             return napi::undefined(env);
@@ -1057,7 +1152,11 @@ pub(crate) unsafe extern "C" fn rpc_request(env: napi_env, info: napi_callback_i
         rpc.queued.push(Queued {
             id,
             endpoint: endpoint_index,
-            work: Work::Request { method, params },
+            work: Work::Request {
+                method,
+                params,
+                indexed: napi::truthy_bool(env, indexed),
+            },
         });
         napi::number(env, f64::from(id))
     }

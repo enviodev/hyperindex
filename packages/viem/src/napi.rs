@@ -16,6 +16,7 @@ pub(crate) const NAPI_OK: napi_status = 0;
 pub(crate) const NAPI_STRING: i32 = 4;
 // napi_typedarray_type
 pub(crate) const NAPI_UINT8_ARRAY: i32 = 1;
+pub(crate) const NAPI_INT32_ARRAY: i32 = 5;
 
 unsafe extern "C" {
     pub(crate) fn napi_get_cb_info(
@@ -219,6 +220,21 @@ pub(crate) unsafe fn uint8_array(env: napi_env, bytes: &[u8]) -> napi_value {
             ptr::copy_nonoverlapping(bytes.as_ptr(), data.cast::<u8>(), bytes.len());
         }
         napi_create_typedarray(env, NAPI_UINT8_ARRAY, bytes.len(), buffer, 0, &mut out);
+    }
+    out
+}
+
+/// A fresh `Int32Array` holding `values`.
+pub(crate) unsafe fn int32_array(env: napi_env, values: &[i32]) -> napi_value {
+    let mut data: *mut c_void = ptr::null_mut();
+    let mut buffer = ptr::null_mut();
+    let mut out = ptr::null_mut();
+    unsafe {
+        napi_create_arraybuffer(env, size_of_val(values), &mut data, &mut buffer);
+        if !values.is_empty() {
+            ptr::copy_nonoverlapping(values.as_ptr(), data.cast::<i32>(), values.len());
+        }
+        napi_create_typedarray(env, NAPI_INT32_ARRAY, values.len(), buffer, 0, &mut out);
     }
     out
 }

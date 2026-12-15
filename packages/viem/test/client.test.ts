@@ -315,3 +315,89 @@ test("getLogs and getContractEvents return what viem returns", async () => {
   for (const strict of [true, false])
     expect(await outcome(() => custom(envio).getContractEvents({ abi: events, strict }))).toEqual(await outcome(() => custom(viem).getContractEvents({ abi: events, strict })));
 });
+
+test("getBlock, getTransaction, getTransactionReceipt and getLogs build what viem's formatters build, for any reply", async () => {
+  // xorshift: the same replies on every run.
+  let seed = 0x9e3779b9;
+  const random = () => {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    return (seed >>> 0) / 2 ** 32;
+  };
+  const pick = <T,>(values: readonly T[]): T => values[Math.floor(random() * values.length)];
+  const hex = (bytes: number) => `0x${Array.from({ length: bytes }, () => Math.floor(random() * 256).toString(16).padStart(2, "0")).join("")}`;
+  const absent = Symbol("absent");
+  // Mostly what nodes send, sometimes what viem's formatters still take.
+  const odd = [absent, null, "", 7, true, false, "a\"b\\n"] as const;
+  const field = (usual: () => unknown) => (random() < 0.8 ? usual() : pick(odd));
+  const quantity = () => field(() => pick(["0x0", "0x1", "0x1b", "0x1c", "0x25", "0x26", hex(1 + Math.floor(random() * 8)).replace(/^0x0+(?=.)/, "0x")]));
+  const object = (fields: Record<string, () => unknown>) => {
+    const entries = Object.entries(fields).map(([key, make]) => [key, make()] as const);
+    // Nodes send keys in any order.
+    for (let i = entries.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [entries[i], entries[j]] = [entries[j], entries[i]];
+    }
+    return Object.fromEntries(entries.filter(([, value]) => value !== absent));
+  };
+  const transaction = () =>
+    object({
+      blockHash: () => field(() => hex(32)), blockNumber: quantity, blockTimestamp: () => (random() < 0.7 ? absent : quantity()),
+      from: () => hex(20), gas: quantity, gasPrice: quantity, maxFeePerGas: quantity, maxPriorityFeePerGas: quantity,
+      maxFeePerBlobGas: () => (random() < 0.6 ? absent : quantity()), hash: () => hex(32), input: () => field(() => hex(Math.floor(random() * 40))),
+      nonce: quantity, to: () => field(() => hex(20)), transactionIndex: quantity, value: quantity,
+      type: () => (random() < 0.85 ? pick(["0x0", "0x1", "0x2", "0x3", "0x4", "0x7e", "0x64"]) : pick([...odd, "constructor"])),
+      accessList: () => field(() => [{ address: hex(20), storageKeys: [hex(32)] }]), chainId: quantity, v: quantity, r: () => hex(32), s: () => hex(32),
+      yParity: () => field(() => pick(["0x0", "0x1"])),
+      authorizationList: () => (random() < 0.7 ? absent : field(() => [{ address: hex(20), chainId: "0x1", nonce: "0x5", r: hex(32), s: hex(32), yParity: "0x1" }])),
+      blobVersionedHashes: () => (random() < 0.7 ? absent : [hex(32)]),
+      sourceHash: () => (random() < 0.8 ? absent : hex(32)),
+    });
+  const log = () =>
+    object({
+      address: () => hex(20), blockHash: () => field(() => hex(32)), blockNumber: quantity, blockTimestamp: () => (random() < 0.5 ? absent : quantity()),
+      data: () => field(() => hex(Math.floor(random() * 64))), logIndex: quantity, removed: () => field(() => false),
+      topics: () => field(() => [hex(32), hex(32)]), transactionHash: () => field(() => hex(32)), transactionIndex: quantity,
+    });
+  const list = <T,>(make: () => T) => Array.from({ length: Math.floor(random() * 5) }, make);
+  const block = () =>
+    object({
+      baseFeePerGas: quantity, blobGasUsed: quantity, difficulty: quantity, excessBlobGas: quantity, extraData: () => field(() => "0x"),
+      gasLimit: quantity, gasUsed: quantity, hash: () => field(() => hex(32)), logsBloom: () => field(() => hex(256)), miner: () => hex(20),
+      nonce: () => field(() => hex(8)), number: quantity, parentHash: () => hex(32), size: quantity, slotNumber: () => (random() < 0.7 ? absent : quantity()),
+      timestamp: quantity, totalDifficulty: quantity, uncles: () => [],
+      transactions: () => (random() < 0.85 ? pick([() => list(transaction), () => list(() => hex(32))])() : pick(odd)),
+      withdrawals: () => (random() < 0.7 ? absent : [{ address: hex(20), amount: "0x1", index: "0x0", validatorIndex: "0x2" }]),
+    });
+  const receipt = () =>
+    object({
+      blockHash: () => hex(32), blockNumber: quantity, contractAddress: () => field(() => hex(20)), cumulativeGasUsed: quantity, effectiveGasPrice: quantity,
+      from: () => hex(20), gasUsed: quantity, logs: () => (random() < 0.85 ? list(log) : pick(odd)), logsBloom: () => hex(256),
+      status: () => field(() => pick(["0x0", "0x1", "0x2"])), to: () => field(() => hex(20)), transactionHash: () => hex(32), transactionIndex: quantity,
+      type: () => field(() => pick(["0x0", "0x2", "0x7e", "constructor"])), blobGasPrice: () => (random() < 0.7 ? absent : quantity()),
+      blobGasUsed: () => (random() < 0.7 ? absent : quantity()),
+    });
+  // Every value and key, in order, undefined ones included.
+  const exactly = (o: Outcome) =>
+    JSON.stringify(o, (_, value) => (value === undefined ? "<undefined>" : typeof value === "bigint" ? `${value}n` : value));
+  let reply: unknown;
+  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: reply } });
+  const cases: [string, () => unknown, (c: any) => Promise<unknown>][] = [
+    ["block", block, (c) => c.getBlock({ blockNumber: 5n, includeTransactions: true })],
+    ["transaction", transaction, (c) => c.getTransaction({ hash: `0x${"22".repeat(32)}` })],
+    ["receipt", receipt, (c) => c.getTransactionReceipt({ hash: `0x${"22".repeat(32)}` })],
+    ["logs", () => list(log), (c) => c.getLogs({ fromBlock: 1n, toBlock: 2n })],
+  ];
+  const mismatches: unknown[] = [];
+  for (const [name, make, run] of cases)
+    for (let i = 0; i < 150; i++) {
+      reply = make();
+      const make_ = (lib: any) => lib.createPublicClient({ chain: mainnet, transport: lib.http(url, { retryCount: 0 }) });
+      const expected = exactly(await outcome(() => run(make_(viem))));
+      const actual = exactly(await outcome(() => run(make_(envio))));
+      if (actual !== expected) mismatches.push({ name, reply, expected, actual });
+    }
+  seen.length = 0;
+  expect(mismatches.slice(0, 2)).toEqual([]);
+});
