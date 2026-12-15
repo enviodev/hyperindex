@@ -131,7 +131,7 @@ type selection = {
   clientFilteredContracts?: array<string>,
 }
 
-// A source implemented in JavaScript (a test's, or `simulate`'s), answering
+// A source implemented in JavaScript (a test's), answering
 // the fetch loop's calls itself.
 type js = {
   // None for a source that cannot read block hashes, which is then never

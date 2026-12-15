@@ -229,15 +229,12 @@ let seenIds = async (indexer: IndexerRunner.t) => {
   rows->Array.map(row => row.id)->Array.toSorted(String.compare)
 }
 
-let waitForSeen = async (indexer, id) => {
-  let deadline = Date.now() +. 10_000.
-  while !((await indexer->seenIds)->Array.includes(id)) {
-    if Date.now() > deadline {
-      JsError.throwWithMessage(`Timed out waiting for ${id} to be indexed`)
-    }
-    await Utils.delay(10)
-  }
-}
+let waitForSeen = (indexer, id) =>
+  Scenario.waitUntilAsync(
+    async () => (await indexer->seenIds)->Array.includes(id),
+    ~message=`${id} to be indexed`,
+    ~timeoutMs=10_000.,
+  )
 
 // The eth_getLogs calls made since the last take, sorted: a block's reads go
 // out at once.

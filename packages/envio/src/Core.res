@@ -449,8 +449,6 @@ external compileRegistrations: (registry, array<ChainId.t>) => compiledRegistrat
 @send external compiledChain: (compiledRegistrations, ChainId.t) => compiledChain = "chain"
 @get
 external skippedEventsMessage: compiledRegistrations => Null.t<string> = "skippedEventsMessage"
-@send external copyRegistrations: compiledRegistrations => compiledRegistrations = "copy"
-@send external copyEventRegistration: (compiledRegistrations, ChainId.t, int) => int = "copyEvent"
 
 let loadProjectConfig = options => getAddon().projectConfig->loadProjectConfigRaw(options)
 

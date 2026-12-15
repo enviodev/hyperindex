@@ -32,8 +32,6 @@ let make = (~ecosystem: Ecosystem.name, ~contracts: array<contract>): t => {
 
 @send external makeSetRaw: (t, string, makeSetOptions) => AddressSet.t = "makeSet"
 
-@send external isIndexedAt: (t, Address.t, string, int) => bool = "isIndexedAt"
-
 // The one place the store spells an address the way the chain shows it: the
 // setting comes from the caller, since the store keeps keys, not spellings.
 @send

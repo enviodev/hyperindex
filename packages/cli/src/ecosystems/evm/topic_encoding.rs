@@ -20,7 +20,13 @@ pub(crate) fn encode_indexed_topic_value(abi_type: &str, value: Value) -> Result
     let value = coerce_json_value(&ty, value)
         .with_context(|| format!("Invalid filter value for indexed ABI type `{abi_type}`"))?;
 
-    let topic = match ty {
+    let topic = topic_of(&ty, value, abi_type)?;
+    Ok(format!("0x{}", faster_hex::hex_string(&topic)))
+}
+
+/// The topic an indexed param of type `ty` holding `value` carries.
+pub(crate) fn topic_of(ty: &DynSolType, value: DynSolValue, abi_type: &str) -> Result<Vec<u8>> {
+    Ok(match ty {
         DynSolType::String => {
             let DynSolValue::String(value) = value else {
                 unreachable!("value was coerced from the matching type")
@@ -54,12 +60,10 @@ pub(crate) fn encode_indexed_topic_value(abi_type: &str, value: Value) -> Result
             }
             encoded
         }
-    };
-
-    Ok(format!("0x{}", faster_hex::hex_string(&topic)))
+    })
 }
 
-fn coerce_json_value(ty: &DynSolType, value: Value) -> Result<DynSolValue> {
+pub(crate) fn coerce_json_value(ty: &DynSolType, value: Value) -> Result<DynSolValue> {
     match (ty, value) {
         (DynSolType::Bool, Value::Bool(value)) => Ok(DynSolValue::Bool(value)),
         (DynSolType::String, Value::String(value)) => Ok(DynSolValue::String(value)),

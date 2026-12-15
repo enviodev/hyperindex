@@ -1,4 +1,4 @@
-//! A source implemented in JavaScript, which tests and `simulate` use: the
+//! A source implemented in JavaScript, which tests use: the
 //! fetch loop calls it like any other source, and every call crosses to
 //! JavaScript as a [`SourceCall`] through the one `dispatch` function it was
 //! made with, on the JavaScript thread in the order it was made

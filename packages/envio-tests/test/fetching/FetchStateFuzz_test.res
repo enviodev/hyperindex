@@ -486,11 +486,9 @@ let failStalled = (fuzz, ~seed, message) =>
 let completeRollback = async (fuzz, ~seed) => {
   let ready = ref(false)
   fuzz.indexer.getRollbackReadyPromise()->Promise.thenResolve(() => ready := true)->ignore
-  let rounds = ref(0)
-  while !ready.contents && rounds.contents < 2000 {
-    if !fuzz.indexer.isWaitingOnStorage() {
-      rounds := rounds.contents + 1
-    }
+  let waves = ref(0)
+  while !ready.contents && waves.contents < 100 {
+    waves := waves.contents + 1
 
     // No query goes out while the rollback is under way, so any pending now
     // was asked of the orphaned chain.
@@ -498,8 +496,9 @@ let completeRollback = async (fuzz, ~seed) => {
       fuzz.source.pendingItemsQueries->Array.forEach(query => fuzz.stale->Set.add(query))
     }
     fuzz->answerBlockHashLookups
-    // Real time: the rollback reads and writes the database between lookups.
-    await Utils.delay(1)
+    // Settles through the rollback's database reads and writes between
+    // lookups.
+    await fuzz.indexer.advanceTime(0)
   }
   if !ready.contents {
     fuzz->failStalled(~seed, "a rollback never finished")
@@ -646,12 +645,9 @@ let injectReorg = async (fuzz, ~seed) => {
         ~latest=query.fromBlock,
         ~prevRangeLastBlock={blockNumber: reorged, blockHash: fuzz->forkHash(reorged)},
       )
-    let rounds = ref(0)
-    while fuzz->reorgsDetected === before && rounds.contents < 2000 {
-      rounds := rounds.contents + 1
-      // Real time: the reply is checked against the block store off the clock.
-      await Utils.delay(1)
-    }
+    // The reply is checked against the block store before the indexer
+    // settles, so the settle tells a detected reorg from an unnoticed one.
+    await fuzz.indexer.advanceTime(0)
 
     // Unnoticed, as for a block the indexer holds no hash of: the reply is
     // merged as an ordinary one, its registrations included.
