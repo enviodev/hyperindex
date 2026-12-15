@@ -401,6 +401,44 @@ describe("A reorg", () => {
   )
 
   // https://github.com/enviodev/hyperindex/issues/1979
+  // The wait for a removed block's running attempt ends at the effect's
+  // timeout: JS can't cancel the function, so its request may still land
+  // after onRollback's. A function that never settles can't hold the chain.
+  singleChainScenario->Scenario.it(
+    "sends onRollback's delivery once a removed block's running attempt outlasts its timeout, while that attempt may still finish",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      start(~hang=["notify:b@210"])
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      await indexer.advanceTime(0)
+      await Scenario.reorgAbove(~indexer, ~source, ~head=300, ~validUpTo=101)
+      await indexer.advanceTime(0)
+      let sentBeforeTimeout = readState().sent->Array.copy
+      await indexer.advanceTime(10 * 60 * 1000)
+      let sentAfterTimeout = readState().sent->Array.copy
+      resolveHung("notify:b@210")
+      await indexer.advanceTime(0)
+      t.expect((
+        sentBeforeTimeout,
+        sentAfterTimeout,
+        readState().sent,
+        await indexer->statuses,
+      )).toEqual((
+        ["notify:a@50", "notify:a@200"],
+        ["notify:a@50", "notify:a@200", "rollback:101"],
+        ["notify:a@50", "notify:a@200", "rollback:101", "notify:b@210"],
+        [
+          notifyRow(~id="a", ~block=50, "succeeded"),
+          notifyRow(~id="a", ~block=200, "succeeded"),
+          notifyRow(~id="b", ~block=210, "rolled_back"),
+          rollbackRow(~toBlock=101, "succeeded"),
+        ],
+      ))
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
   // A process killed between finding a reorg and writing its rollback leaves
   // the removed blocks' deliveries in place. The next run sends them, and
   // onRollback's delivery follows them once it finds the reorg again.
