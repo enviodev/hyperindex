@@ -1,12 +1,16 @@
 //! keccak256 of several short inputs at once: one Keccak-f[1600] state per
 //! 64-bit vector lane, on AVX-512 (2, 4 or 8 lanes). Two hashes take 275ns
 //! where two single ones take 510ns; eight take 460ns. Elsewhere, and for
-//! inputs past one block, it hashes one at a time.
+//! inputs past two blocks, it hashes one at a time.
 
 use crate::hash::keccak;
 
 /// The most bytes one block of keccak256 absorbs.
 const RATE: usize = 136;
+
+/// Inputs this long or longer are hashed alone: in a batch, every lane runs
+/// as many blocks as the longest input has.
+const LANE_LIMIT: usize = 2 * RATE;
 
 /// keccak256 of each input, written to `out` (same length as `inputs`).
 pub(crate) fn keccak_many(inputs: &[&[u8]], out: &mut [[u8; 32]]) {
@@ -16,8 +20,8 @@ pub(crate) fn keccak_many(inputs: &[&[u8]], out: &mut [[u8; 32]]) {
         && std::arch::is_x86_feature_detected!("avx512f")
         && std::arch::is_x86_feature_detected!("avx512vl")
     {
-        // One-block inputs go through the lanes eight at a time, longer ones
-        // one at a time.
+        // Inputs of up to two blocks go through the lanes eight at a time,
+        // longer ones one at a time.
         let mut short: [&[u8]; 8] = [&[]; 8];
         let mut short_at = [0usize; 8];
         let mut count = 0;
@@ -26,15 +30,15 @@ pub(crate) fn keccak_many(inputs: &[&[u8]], out: &mut [[u8; 32]]) {
             if short.len() == 1 {
                 hashes[0] = keccak(short[0]);
             } else {
-                // SAFETY: the features were detected above; inputs are one block.
-                unsafe { x86::keccak_block_lanes(short, &mut hashes[..short.len()]) };
+                // SAFETY: the features were detected above; inputs are at most two blocks.
+                unsafe { x86::keccak_lanes(short, &mut hashes[..short.len()]) };
             }
             for (&i, hash) in short_at.iter().zip(hashes) {
                 out[i] = hash;
             }
         };
         for (i, input) in inputs.iter().enumerate() {
-            if input.len() >= RATE {
+            if input.len() >= LANE_LIMIT {
                 out[i] = keccak(input);
                 continue;
             }
@@ -184,53 +188,114 @@ mod x86 {
     );
 
     /// keccak256 of up to 8 inputs shorter than one block.
-    #[target_feature(enable = "avx512f,avx512vl")]
-    pub(super) fn keccak_block_lanes(inputs: &[&[u8]], out: &mut [[u8; 32]]) {
-        // lanes[j][k]: the j-th 64-bit word of input k's padded block.
-        let mut lanes = [[0u64; 8]; 25];
-        for (k, input) in inputs.iter().enumerate() {
-            let mut block = [0u8; super::RATE];
-            block[..input.len()].copy_from_slice(input);
-            block[input.len()] ^= 0x01;
+    /// Block `index` of `input` as Keccak pads it (0x01, then 0x80 last).
+    fn padded_block(input: &[u8], index: usize, words: &mut [u64; 17]) {
+        let mut block = [0u8; super::RATE];
+        let start = index * super::RATE;
+        let tail = &input[start.min(input.len())..];
+        if tail.len() >= super::RATE {
+            block.copy_from_slice(&tail[..super::RATE]);
+        } else {
+            block[..tail.len()].copy_from_slice(tail);
+            block[tail.len()] ^= 0x01;
             block[super::RATE - 1] ^= 0x80;
-            for (j, word) in block.as_chunks::<8>().0.iter().enumerate() {
-                lanes[j][k] = u64::from_le_bytes(*word);
-            }
         }
-        // SAFETY (all loads and stores): each lanes[j] holds 8 u64s, 64 bytes,
-        // and the unaligned forms are used.
-        unsafe {
-            match inputs.len() {
-                0..=2 => {
-                    let mut a: [__m128i; 25] =
-                        std::array::from_fn(|j| _mm_loadu_si128(lanes[j].as_ptr().cast()));
-                    f1600_x2(&mut a);
-                    for j in 0..4 {
-                        _mm_storeu_si128(lanes[j].as_mut_ptr().cast(), a[j]);
-                    }
-                }
-                3..=4 => {
-                    let mut a: [__m256i; 25] =
-                        std::array::from_fn(|j| _mm256_loadu_si256(lanes[j].as_ptr().cast()));
-                    f1600_x4(&mut a);
-                    for j in 0..4 {
-                        _mm256_storeu_si256(lanes[j].as_mut_ptr().cast(), a[j]);
-                    }
-                }
-                _ => {
-                    let mut a: [__m512i; 25] =
-                        std::array::from_fn(|j| _mm512_loadu_si512(lanes[j].as_ptr().cast()));
-                    f1600_x8(&mut a);
-                    for j in 0..4 {
-                        _mm512_storeu_si512(lanes[j].as_mut_ptr().cast(), a[j]);
-                    }
-                }
-            }
+        for (word, chunk) in words.iter_mut().zip(block.as_chunks::<8>().0) {
+            *word = u64::from_le_bytes(*chunk);
         }
-        for (k, hash) in out.iter_mut().enumerate() {
-            for (j, chunk) in hash.as_chunks_mut::<8>().0.iter_mut().enumerate() {
-                *chunk = lanes[j][k].to_le_bytes();
+    }
+
+    // Inputs of different block counts share a batch by ending together:
+    // an input of n blocks starts n blocks before the longest ends, and its
+    // lane's state is zeroed (a masked move) just before its first block.
+    macro_rules! lanes {
+        ($name:ident, $width:literal, $t:ty, $load:ident, $store:ident, $maskz:ident, $xor:ident, $permute:ident) => {
+            #[target_feature(enable = "avx512f,avx512vl")]
+            fn $name(inputs: &[&[u8]], out: &mut [[u8; 32]]) {
+                let blocks: [usize; $width] = std::array::from_fn(|k| {
+                    inputs
+                        .get(k)
+                        .map_or(1, |input| input.len() / super::RATE + 1)
+                });
+                let steps = blocks.iter().copied().max().unwrap_or(1);
+                let mut state: [$t; 25] = unsafe { std::mem::zeroed() };
+                for step in 0..steps {
+                    let mut lanes = [[0u64; $width]; 25];
+                    let mut starting = 0u8;
+                    let mut words = [0u64; 17];
+                    for (k, input) in inputs.iter().enumerate() {
+                        let first = steps - blocks[k];
+                        if step < first {
+                            continue;
+                        }
+                        if step == first {
+                            starting |= 1 << k;
+                        }
+                        padded_block(input, step - first, &mut words);
+                        for (j, &word) in words.iter().enumerate() {
+                            lanes[j][k] = word;
+                        }
+                    }
+                    let keep = !starting;
+                    for (j, lane) in lanes.iter().enumerate() {
+                        unsafe {
+                            let block = $load(lane.as_ptr().cast());
+                            state[j] = $xor($maskz(keep, state[j]), block);
+                        }
+                    }
+                    $permute(&mut state);
+                }
+                let mut lanes = [[0u64; $width]; 4];
+                for (j, lane) in lanes.iter_mut().enumerate() {
+                    unsafe { $store(lane.as_mut_ptr().cast(), state[j]) };
+                }
+                for (k, hash) in out.iter_mut().enumerate() {
+                    for (j, chunk) in hash.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+                        *chunk = lanes[j][k].to_le_bytes();
+                    }
+                }
             }
+        };
+    }
+    lanes!(
+        lanes_x8,
+        8,
+        __m512i,
+        _mm512_loadu_si512,
+        _mm512_storeu_si512,
+        _mm512_maskz_mov_epi64,
+        _mm512_xor_si512,
+        f1600_x8
+    );
+    lanes!(
+        lanes_x4,
+        4,
+        __m256i,
+        _mm256_loadu_si256,
+        _mm256_storeu_si256,
+        _mm256_maskz_mov_epi64,
+        _mm256_xor_si256,
+        f1600_x4
+    );
+    lanes!(
+        lanes_x2,
+        2,
+        __m128i,
+        _mm_loadu_si128,
+        _mm_storeu_si128,
+        _mm_maskz_mov_epi64,
+        _mm_xor_si128,
+        f1600_x2
+    );
+
+    /// Up to 8 inputs hashed side by side, in the narrowest registers that
+    /// hold them.
+    #[target_feature(enable = "avx512f,avx512vl")]
+    pub(super) fn keccak_lanes(inputs: &[&[u8]], out: &mut [[u8; 32]]) {
+        match inputs.len() {
+            0..=2 => lanes_x2(inputs, out),
+            3..=4 => lanes_x4(inputs, out),
+            _ => lanes_x8(inputs, out),
         }
     }
 }
@@ -241,12 +306,12 @@ mod tests {
 
     #[test]
     fn matches_one_at_a_time() {
-        // Every count from 1 to 17 (so 1, 2 and 3 chunks of 8), and every
-        // length up to the last that fits one block.
+        // Every count from 1 to 17 (so 1, 2 and 3 chunks of 8), with one-
+        // and two-block inputs mixed in a batch and longer ones hashed alone.
         for count in 1..=17usize {
             let inputs: Vec<Vec<u8>> = (0..count)
                 .map(|k| {
-                    (0..(k * 37 + count) % super::RATE)
+                    (0..(k * 97 + count * 13) % (2 * super::RATE + 40))
                         .map(|i| ((i * 31 + k) % 256).to_le_bytes()[0])
                         .collect()
                 })
