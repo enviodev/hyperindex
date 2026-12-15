@@ -85,6 +85,11 @@ describe("Logging Output (process ending)", () => {
       maxBuffer: 1 << 26,
       timeout: 60_000,
     });
+    if (child.stdout === "") {
+      throw new Error(
+        `The process wrote nothing. On Ubuntu, \`unshare\` needs \`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\`.\n${child.stderr}`,
+      );
+    }
     return {
       status: child.status,
       signal: child.signal,

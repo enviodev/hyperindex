@@ -360,6 +360,12 @@ jobs:
         working-directory: packages/envio-tests
         run: pnpm lint
 
+      # Logging.test.ts runs a process as PID 1 of a PID namespace of its own,
+      # as a container runs its entrypoint, which takes a user namespace that
+      # Ubuntu's AppArmor refuses to an unprivileged user by default.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       # `pnpm test` would run the lint above a second time.
       - name: envio-tests (${{ matrix.storage }} ${{ matrix.shard }}/2)
         working-directory: packages/envio-tests
