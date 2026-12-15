@@ -73,12 +73,6 @@ type testingAddon = {
 type cliHost
 
 type addon = {
-  // What a split run's supervisor told the process it forked: null in any
-  // other process.
-  internalWorker: unit => Null.t<string>,
-  // The environment a forked worker starts with: this process's, with the
-  // overrides set over it.
-  forkedEnvironment: dict<string> => dict<string>,
   encodeIndexedTopic: (~abiType: string, ~value: unknown) => EvmTypes.Hex.t,
   @as("ProjectConfig")
   projectConfig: projectConfigCtor,
@@ -112,8 +106,6 @@ type addon = {
   addressStore: addressStoreCtor,
   @as("Logger")
   logger: loggerCtor,
-  writeStdoutLine: string => unit,
-  writeStderrLine: string => unit,
   @as("MockHyperSyncServer")
   mockHyperSyncServer: mockHyperSyncServerCtor,
   @as("MockSource")

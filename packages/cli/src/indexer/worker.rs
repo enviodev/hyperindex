@@ -1,0 +1,148 @@
+//! The worker side of a split run: a process the supervisor forked to drive a
+//! subset of the chains. It has no server and no display of its own: it
+//! reports over the socket the supervisor listens on, and the supervisor is
+//! the one operational surface.
+
+use std::sync::Arc;
+
+use serde_json::json;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+use tokio::net::unix::OwnedWriteHalf;
+
+use super::config::{CommandFields, ProjectConfig};
+use super::host::{Host, StartIndexerOptions};
+use super::run::{ExitCode, FAILURE, SUCCESS, make_indexer};
+use super::startup::Purpose;
+use super::supervisor::{Message, WorkerSettings};
+use crate::clock::ClockHandle;
+use crate::config_parsing::system_config::SystemConfig;
+use crate::logger::Level;
+use crate::project_paths::ParsedProjectPaths;
+
+/// How often a worker reports. Matches the display's own refresh, so the
+/// supervised display moves at the same rate an unsplit run's does.
+const REPORT_INTERVAL_MILLIS: u64 = 500;
+
+/// The supervisor's socket, when there is one to reach: a copy of
+/// `ENVIO_INTERNAL_WORKER` left in a shell starts nothing, and an indexer a
+/// user starts themselves takes every path it takes otherwise.
+pub(crate) async fn connect(settings: &WorkerSettings) -> Option<UnixStream> {
+    UnixStream::connect(&settings.socket).await.ok()
+}
+
+fn to_napi(error: anyhow::Error) -> napi::Error {
+    napi::Error::from_reason(format!("{error:#}"))
+}
+
+/// Runs this process's chains until they finish, fail, or the supervisor is
+/// gone.
+pub(crate) async fn run(
+    settings: WorkerSettings,
+    supervisor: UnixStream,
+    host: Host,
+) -> napi::Result<ExitCode> {
+    // A terminal's interrupt reaches the whole group at once, so the worker
+    // leaves it to the supervisor, which stops every worker in turn; without
+    // that, a worker gone on its own would read as a failure to the
+    // supervisor still deciding what the interrupt meant.
+    host.listen_to_signals(&["SIGINT"], || ()).await?;
+
+    // A worker parses the project's files itself rather than being handed
+    // the config: it carries every contract's ABI, which is far more than a
+    // spawn environment should. What the command decided rides along instead.
+    let project_paths = ParsedProjectPaths::new(".", &settings.config_path).map_err(|error| {
+        napi::Error::from_reason(format!("Failed parsing project paths: {error}"))
+    })?;
+    let system = SystemConfig::parse_from_project_files(&project_paths).map_err(to_napi)?;
+    let project_config = ProjectConfig::for_run(
+        Arc::new(system),
+        CommandFields {
+            isolated_chains: Some(settings.chain_ids.clone()),
+            is_dev: Some(settings.is_dev),
+            project_flags: None,
+        },
+        settings.budgets(),
+    )?;
+    let config = project_config.inner.clone();
+    if !host.load(project_config).await? {
+        return Ok(FAILURE);
+    }
+    // The supervisor owns the one server and the one display the run has,
+    // and has checked the handlers already.
+    let indexer = make_indexer(config, Purpose::Index, false, None, &host).await?;
+
+    let (reader, mut writer) = supervisor.into_split();
+    let finished = {
+        // The supervisor is the one that stops a worker, and the one whose
+        // absence ends it: a supervisor that dies can't tear the group down.
+        let supervisor_gone = async {
+            let mut lines = BufReader::new(reader).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                match serde_json::from_str::<Message>(&line) {
+                    Ok(Message::ReleaseRealtime) => host.release_realtime().await?,
+                    Ok(Message::Snapshot { .. }) | Err(_) => {}
+                }
+            }
+            Ok::<(), napi::Error>(())
+        };
+        tokio::select! {
+            finished = host.start_indexer(indexer, StartIndexerOptions {
+                hold_realtime: settings.hold_realtime,
+            }) => Some(finished?),
+            gone = supervisor_gone => {
+                gone?;
+                None
+            }
+            failed = report(&host, &mut writer) => match failed? {},
+        }
+    };
+    match finished {
+        // Exits only once the final snapshot is on the socket: the last
+        // periodic one can be up to an interval old, and the supervisor would
+        // go on reporting these chains as it left them.
+        Some(true) => {
+            if let Some(report) = host.worker_report().await? {
+                let _ = writer.write_all(line_of(report).as_bytes()).await;
+            }
+            Ok(SUCCESS)
+        }
+        Some(false) => Ok(FAILURE),
+        None => {
+            host.logger.bind(vec![]).log(
+                Level::ERROR,
+                "The indexer supervisor is gone. Stopping this chain's process.",
+                &json!({}),
+            );
+            Ok(FAILURE)
+        }
+    }
+}
+
+/// Reports this process's chains and its own runtime for as long as it runs,
+/// so the supervisor can merge every worker's into the one snapshot the run
+/// serves.
+async fn report(
+    host: &Host,
+    writer: &mut OwnedWriteHalf,
+) -> napi::Result<std::convert::Infallible> {
+    let clock = ClockHandle::real().clock();
+    loop {
+        clock.sleep("worker report", REPORT_INTERVAL_MILLIS).await;
+        if let Some(report) = host.worker_report().await? {
+            // A supervisor that can't be written to is gone, which its end of
+            // the socket says too.
+            if writer.write_all(line_of(report).as_bytes()).await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+}
+
+fn line_of(report: super::host::WorkerReport) -> String {
+    Message::Snapshot {
+        snapshot: report.snapshot,
+        has_arrived_at_head: report.has_arrived_at_head,
+    }
+    .line()
+}

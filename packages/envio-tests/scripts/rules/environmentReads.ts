@@ -27,11 +27,6 @@ export const environmentAllowed: { file: string; code: string; reason: string }[
     code: "%%raw(`import 'dotenv/config'`)",
     reason: "it loads .env into the process, where Rust and user handlers read it",
   },
-  {
-    file: "Bin.res",
-    code: "let setEnvVar: (string, string) => unit = %raw(`(k, v) => { process.env[k] = v; }`)",
-    reason: "it puts the variables the CLI resolved into the process its workers inherit",
-  },
 ];
 
 const environmentRead = /process\.env|dotenv/;

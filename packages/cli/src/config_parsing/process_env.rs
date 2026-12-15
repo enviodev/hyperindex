@@ -37,6 +37,9 @@ pub(crate) struct ProcessEnv {
     pub(crate) color: ColorEnv,
     /// Whether to draw a progress display rather than print plain lines.
     pub(crate) shows_progress_display: bool,
+    /// `ENVIO_INTERNAL_WORKER`: what a split run's supervisor told the process
+    /// it forked.
+    pub(crate) internal_worker: Option<String>,
 }
 
 /// What a process this one forks starts with: this process's environment,
@@ -69,6 +72,7 @@ impl ProcessEnv {
                         .iter()
                         .any(|name| env::is_set(name)),
             },
+            internal_worker: env::var("ENVIO_INTERNAL_WORKER").filter(|value| !value.is_empty()),
             shows_progress_display: shows_progress_display(
                 env::var("ENVIO_TUI").as_deref().and_then(parse_bool),
                 &env::var,

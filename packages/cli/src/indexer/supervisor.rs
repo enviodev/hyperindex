@@ -1,8 +1,32 @@
-//! A run split across processes: which chains each worker drives, and with
-//! how much of the run's connection budget.
+//! A run split across processes: which chains each worker drives and with how
+//! much of the run's budgets, and the supervisor that forks the workers, passes
+//! their output on, holds them at the head until the whole run is there, and
+//! takes the group down when one of them fails or the run is asked to stop.
+//!
+//! A worker talks to its supervisor over a Unix domain socket whose path rides
+//! in `ENVIO_INTERNAL_WORKER`, one JSON message per line: `snapshot` from the
+//! worker, `release-realtime` from the supervisor.
+
+use std::collections::HashMap;
+use std::os::fd::{AsFd, BorrowedFd};
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
+use tokio::net::UnixListener;
+use tokio::net::unix::OwnedWriteHalf;
+use tokio::sync::mpsc;
 
 use super::config::IndexerConfig;
 use super::host::PlannedWorker;
+use crate::clock::ClockHandle;
+use crate::config_parsing::indexer_env::IndexerEnv;
+use crate::config_parsing::process_env::forked_environment;
+use crate::logger::{BoundLogger, Level};
 use crate::storage::types::Sequence;
 
 /// Every worker needs enough connections to read and write without
@@ -72,10 +96,1039 @@ pub(crate) fn plan_for_run(config: &IndexerConfig) -> Option<Vec<PlannedWorker>>
     plan(&chain_ids, config.env.db.max_connections)
 }
 
+/// What a supervisor tells the process it forks, in `ENVIO_INTERNAL_WORKER`:
+/// settled before the process starts, and needed before it can load its own
+/// config.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WorkerSettings {
+    pub(crate) chain_ids: Vec<i64>,
+    /// The chains this worker drives may reach the head while chains in
+    /// another process are still backfilling, and an indexer goes realtime as
+    /// a whole or not at all. Cleared by the supervisor's `release-realtime`.
+    #[serde(default)]
+    pub(crate) hold_realtime: bool,
+    /// Which command the run was started by. A worker re-parses the project's
+    /// files, which say nothing about that, so it can only be told, and a
+    /// worker that took a dev run for a plain one would exit at its end block
+    /// and leave the console it was still serving with a chain missing.
+    pub(crate) is_dev: bool,
+    /// Where the supervisor listens for this worker.
+    pub(crate) socket: PathBuf,
+    /// The config file, relative to the project root the worker starts in.
+    pub(crate) config_path: String,
+    /// The worker's slice of the run's connection budget, which the pool it
+    /// opens is capped to.
+    pub(crate) max_connections: u32,
+    /// The worker's share of the run's memory budgets.
+    pub(crate) indexing_max_buffer_size: u32,
+    pub(crate) in_memory_objects_target: u32,
+}
+
+impl WorkerSettings {
+    /// What the supervisor set in `ENVIO_INTERNAL_WORKER`.
+    pub(crate) fn parse(json: &str) -> Result<WorkerSettings, String> {
+        serde_json::from_str(json).map_err(|error| {
+            format!(
+                "Invalid ENVIO_INTERNAL_WORKER: {error}. It is set by an indexer supervisor for \
+                 the processes it forks, and isn't meant to be set by hand."
+            )
+        })
+    }
+
+    /// The worker's slices of the run's budgets, set over its environment
+    /// when it loads its config.
+    pub(crate) fn budgets(&self) -> HashMap<String, Option<String>> {
+        HashMap::from([
+            (
+                "ENVIO_PG_MAX_CONNECTIONS".to_string(),
+                Some(self.max_connections.to_string()),
+            ),
+            (
+                "ENVIO_INDEXING_MAX_BUFFER_SIZE".to_string(),
+                Some(self.indexing_max_buffer_size.to_string()),
+            ),
+            (
+                "ENVIO_IN_MEMORY_OBJECTS_TARGET".to_string(),
+                Some(self.in_memory_objects_target.to_string()),
+            ),
+        ])
+    }
+}
+
+/// A message between a supervisor and one of its workers, one per line.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub(crate) enum Message {
+    /// From the worker. `snapshot` is the indexer's `metricsSnapshot`, which
+    /// only the supervisor's indexer reads. Whether the worker has arrived at
+    /// the head rides beside it, since that is what the supervisor decides on.
+    #[serde(rename_all = "camelCase")]
+    Snapshot {
+        snapshot: String,
+        has_arrived_at_head: bool,
+    },
+    /// From the supervisor: every chain in the run has reached the head, so
+    /// the worker may enter the reorg threshold and switch to realtime with
+    /// the rest of them.
+    ReleaseRealtime,
+}
+
+impl Message {
+    pub(crate) fn line(&self) -> String {
+        let mut line = serde_json::to_string(self).unwrap_or_default();
+        line.push('\n');
+        line
+    }
+}
+
+/// How a worker process starts: the program and the arguments the supervisor
+/// itself was started with, so a worker is the same program as its supervisor
+/// however the package was installed.
+#[derive(Clone, Debug)]
+pub(crate) struct Entry {
+    pub(crate) program: PathBuf,
+    pub(crate) args: Vec<String>,
+}
+
+/// What every worker of one run is forked with.
+pub(crate) struct ForkSettings {
+    /// Whether the workers wait for the run before going realtime. False when
+    /// every chain resumed already caught up: there is nothing left to wait
+    /// for, and a barrier nobody can open would hold the run forever.
+    pub(crate) hold_realtime: bool,
+    pub(crate) is_dev: bool,
+    pub(crate) config_path: String,
+    /// The run's budgets and log file, which each worker gets a share of.
+    pub(crate) indexer_env: Arc<IndexerEnv>,
+    /// Set over the supervisor's environment in every worker's: `envio dev`'s
+    /// ClickHouse settings.
+    pub(crate) run_env: Vec<(String, String)>,
+    /// A run that draws a display reads its workers' output instead of
+    /// letting them write to the terminal behind the frame's back.
+    pub(crate) pipe_output: bool,
+}
+
+/// Workers append to files of their own: several processes appending to one
+/// file can tear a long write apart.
+pub(crate) fn worker_log_file_path(worker_index: usize, path: &str) -> String {
+    let suffix = format!(".worker-{worker_index}");
+    // A dot in a directory name isn't an extension, and a path with no dot at
+    // all has none either: `./logs/envio` takes the suffix at the end.
+    match path.rfind('.') {
+        Some(dot) if path.rfind('/').is_none_or(|slash| dot > slash) => {
+            format!("{}{suffix}{}", &path[..dot], &path[dot..])
+        }
+        Some(_) | None => format!("{path}{suffix}"),
+    }
+}
+
+/// A worker's share of one of the run's memory budgets. Both are the whole
+/// indexer's rather than one process's, so workers that each took the whole
+/// of one would hold as many times the memory as the run happened to have
+/// workers. A budget smaller than the run has workers still leaves each one
+/// something to hold.
+fn memory_share(budget: u32, worker_count: usize) -> u32 {
+    (budget / u32::try_from(worker_count).unwrap_or(u32::MAX).max(1)).max(1)
+}
+
+/// The workers' chains, as a worker's runtime samples are labelled.
+pub(crate) fn worker_name(worker: &PlannedWorker) -> String {
+    worker
+        .chain_ids
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn label(worker: &PlannedWorker) -> String {
+    format!("[chain {}]", worker_name(worker))
+}
+
+/// Where the supervisor listens for one worker, unique within the process.
+fn socket_path() -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    std::env::temp_dir().join(format!(
+        "envio-{}-{}.sock",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+/// Removes a socket's path once nothing needs to find it.
+struct SocketPath(PathBuf);
+
+impl Drop for SocketPath {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Which of a worker's streams a line came from. Each keeps the one it was
+/// written to, so a worker's errors stay on stderr for whoever is redirecting
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Stream {
+    Stdout,
+    Stderr,
+}
+
+/// Where a piped worker's lines go.
+pub(crate) type OnOutput = Arc<dyn Fn(Stream, String) + Send + Sync>;
+
+/// A worker's lines, already written by its logger, passed on as they are,
+/// above the display.
+pub(crate) fn print_output() -> OnOutput {
+    Arc::new(|stream, line| match stream {
+        Stream::Stdout => crate::logger::write_stdout_line(&line),
+        Stream::Stderr => crate::logger::write_stderr_line(&line),
+    })
+}
+
+/// How a group ended. `Finished` is every worker exiting cleanly on its own,
+/// which is what indexing to every end block looks like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Finished,
+    Stopped,
+}
+
+/// A worker ended in a way the supervisor didn't ask for, and the rest were
+/// taken down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WorkerFailed;
+
+impl WorkerFailed {
+    pub(crate) const MESSAGE: &str =
+        "An indexer process exited with a failure. Stopped the others.";
+}
+
+/// How one worker's ending reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ending {
+    /// On its own terms, or because the supervisor asked.
+    Expected,
+    /// Asked to stop by someone other than the supervisor. A process manager
+    /// that signals a whole group reaches the workers itself, so a worker can
+    /// be told before the supervisor has decided what the signal meant.
+    Stopping,
+    Failed,
+}
+
+/// A worker that stops on a signal is being stopped, not failing: `systemctl
+/// stop` on a unit with the default `KillMode=control-group` sends SIGTERM to
+/// every process in it, so the workers get it directly and exit on it. Reading
+/// that as a failure would fail every clean shutdown under systemd.
+///
+/// The kernel's out-of-memory killer sends SIGKILL, which stays a failure, as
+/// does every non-zero exit of a worker the supervisor didn't ask to stop.
+///
+/// Once the supervisor is stopping, though, every exit reads as expected and
+/// the run exits 0: a worker that crashes on its way down is indistinguishable
+/// from one that took the SIGTERM, and a stop that reported a failure would
+/// fail every restart the crash happened to race.
+pub(crate) fn classify_exit(code: Option<i32>, signal: Option<i32>, stopping: bool) -> Ending {
+    match (stopping, code, signal) {
+        (true, _, _) | (_, Some(0), _) => Ending::Expected,
+        (_, _, Some(libc::SIGTERM)) => Ending::Stopping,
+        (false, _, _) => Ending::Failed,
+    }
+}
+
+/// What a worker's tasks tell the group.
+enum Event {
+    Connected {
+        index: usize,
+        writer: OwnedWriteHalf,
+    },
+    Report {
+        index: usize,
+        snapshot: String,
+        has_arrived_at_head: bool,
+    },
+    /// The worker's end of the socket closed: it is gone, or going.
+    Disconnected { index: usize },
+    /// The process exited, and its pid is no longer the worker's.
+    Exited { index: usize },
+    /// The worker has ended, its last lines passed on.
+    Ended { index: usize, ending: WorkerExit },
+}
+
+enum WorkerExit {
+    Status {
+        code: Option<i32>,
+        signal: Option<i32>,
+    },
+    FailedToStart(String),
+}
+
+/// One forked worker, as the group sees it.
+struct Running {
+    worker: PlannedWorker,
+    pid: Option<u32>,
+    /// None until the worker connects, and again once it disconnects.
+    connection: Option<OwnedWriteHalf>,
+    /// None until it first reports.
+    has_arrived_at_head: Option<bool>,
+    exited: bool,
+    /// A worker counted twice would end the run while its siblings are still
+    /// indexing.
+    settled: bool,
+}
+
+/// What the barrier reads off one worker.
+#[derive(Clone, Copy, Debug)]
+struct WorkerReading {
+    /// Whether the worker's end of the socket is open.
+    connected: bool,
+    /// None until it first reports.
+    has_arrived_at_head: Option<bool>,
+}
+
+/// Whether a run holding its workers back may let them go: every worker is
+/// still there to be released, has reported, and has got as far as it can on
+/// its own.
+///
+/// A worker that is gone leaves the run a process short, so there is nothing
+/// to release it into, and its last snapshot outlives it. Its socket is what
+/// says so: the worker's end closes before its exit is seen, so a process on
+/// its way out still reads as running everywhere else.
+fn is_run_at_head(workers: impl IntoIterator<Item = WorkerReading>) -> bool {
+    let mut any = false;
+    for worker in workers {
+        if !(worker.connected && worker.has_arrived_at_head == Some(true)) {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+/// The forked workers of one run, and whether their supervisor is the one
+/// taking them down, which is what tells an expected exit from the rest.
+pub(crate) struct Group {
+    running: Vec<Running>,
+    events: mpsc::UnboundedReceiver<Event>,
+    stopping: bool,
+    /// Whether the workers are still waiting for the run's leave to go
+    /// realtime.
+    holding_realtime: bool,
+    logger: BoundLogger,
+    _sockets: Vec<SocketPath>,
+}
+
+impl Group {
+    /// Forks a worker per plan entry.
+    pub(crate) fn fork(
+        workers: &[PlannedWorker],
+        entry: &Entry,
+        settings: &ForkSettings,
+        on_output: &OnOutput,
+        logger: BoundLogger,
+    ) -> std::io::Result<Group> {
+        let (sender, events) = mpsc::unbounded_channel();
+        let mut running = Vec::with_capacity(workers.len());
+        let mut sockets = Vec::with_capacity(workers.len());
+        // The pretty log format colorizes on this test, and a piped worker
+        // would fail it for a run the operator is watching in colour.
+        let force_color =
+            settings.pipe_output && std::io::IsTerminal::is_terminal(&std::io::stdout());
+        for (index, worker) in workers.iter().enumerate() {
+            let socket = socket_path();
+            let _ = std::fs::remove_file(&socket);
+            let listener = UnixListener::bind(&socket)?;
+            sockets.push(SocketPath(socket.clone()));
+            let worker_settings = WorkerSettings {
+                chain_ids: worker.chain_ids.clone(),
+                hold_realtime: settings.hold_realtime,
+                is_dev: settings.is_dev,
+                socket,
+                config_path: settings.config_path.clone(),
+                max_connections: worker.max_connections,
+                indexing_max_buffer_size: memory_share(
+                    settings.indexer_env.indexing_max_buffer_size,
+                    workers.len(),
+                ),
+                in_memory_objects_target: memory_share(
+                    settings.indexer_env.in_memory_objects_target,
+                    workers.len(),
+                ),
+            };
+            let mut overrides: HashMap<String, String> = settings.run_env.iter().cloned().collect();
+            overrides.insert(
+                "ENVIO_INTERNAL_WORKER".to_string(),
+                serde_json::to_string(&worker_settings).unwrap_or_default(),
+            );
+            overrides.insert(
+                "LOG_FILE".to_string(),
+                worker_log_file_path(index, &settings.indexer_env.logger.file),
+            );
+            if force_color {
+                overrides.insert("FORCE_COLOR".to_string(), "1".to_string());
+            }
+            let output = |parent: BorrowedFd<'_>| {
+                if settings.pipe_output {
+                    Ok(Stdio::piped())
+                } else {
+                    inherit(parent)
+                }
+            };
+            let spawned = (|| {
+                tokio::process::Command::new(&entry.program)
+                    .args(&entry.args)
+                    .env_clear()
+                    .envs(forked_environment(overrides))
+                    .stdin(inherit(std::io::stdin().as_fd())?)
+                    .stdout(output(std::io::stdout().as_fd())?)
+                    .stderr(output(std::io::stderr().as_fd())?)
+                    .spawn()
+            })();
+            let pid = spawned.as_ref().ok().and_then(tokio::process::Child::id);
+            tokio::spawn(accept(index, listener, sender.clone()));
+            tokio::spawn(watch(index, spawned, on_output.clone(), sender.clone()));
+            running.push(Running {
+                worker: worker.clone(),
+                pid,
+                connection: None,
+                has_arrived_at_head: None,
+                exited: false,
+                settled: false,
+            });
+        }
+        Ok(Group {
+            running,
+            events,
+            stopping: false,
+            holding_realtime: settings.hold_realtime,
+            logger,
+            _sockets: sockets,
+        })
+    }
+
+    /// Takes the group down: every worker gets SIGTERM.
+    fn stop(&mut self) {
+        self.stopping = true;
+        for running in &self.running {
+            if let (false, Some(pid)) = (running.exited, running.pid) {
+                // SAFETY: `kill` has no memory effects, and the pid is a child
+                // of this process that hasn't been reaped yet.
+                unsafe {
+                    libc::kill(libc::pid_t::try_from(pid).unwrap_or(0), libc::SIGTERM);
+                }
+            }
+        }
+    }
+
+    /// Holds every worker at the head until the last of them arrives, then
+    /// releases them together. Chains enter the reorg threshold and go
+    /// realtime as one indexer, and in a split run only the supervisor can see
+    /// when that is.
+    ///
+    /// Asked on every report rather than on a clock of its own: a report is
+    /// the only thing that can change the answer.
+    async fn release_if_at_head(&mut self) {
+        let workers = self.running.iter().map(|running| WorkerReading {
+            connected: running.connection.is_some(),
+            has_arrived_at_head: running.has_arrived_at_head,
+        });
+        if self.holding_realtime && !self.stopping && is_run_at_head(workers) {
+            self.holding_realtime = false;
+            let line = Message::ReleaseRealtime.line();
+            for running in &mut self.running {
+                if let Some(connection) = &mut running.connection {
+                    let _ = connection.write_all(line.as_bytes()).await;
+                }
+            }
+        }
+    }
+
+    /// Runs the group until every worker has ended, passing each report to
+    /// `on_report` with the worker it came from. A message on `stop` takes the
+    /// group down. Fails if any worker ended in a way the supervisor didn't
+    /// ask for, having first taken the rest down: one worker short leaves its
+    /// chains unindexed, and a run that kept the others going would look
+    /// healthy while falling behind.
+    pub(crate) async fn run(
+        mut self,
+        mut on_report: impl FnMut(&PlannedWorker, String),
+        stop: &mut mpsc::UnboundedReceiver<()>,
+    ) -> Result<Outcome, WorkerFailed> {
+        let mut failed = false;
+        let mut alive = self.running.len();
+        let mut stop_open = true;
+        while alive > 0 {
+            let event = tokio::select! {
+                event = self.events.recv() => event,
+                requested = stop.recv(), if stop_open => {
+                    match requested {
+                        Some(()) => self.stop(),
+                        None => stop_open = false,
+                    }
+                    continue;
+                }
+            };
+            let Some(event) = event else { break };
+            match event {
+                Event::Connected { index, writer } => {
+                    if let Some(running) = self.running.get_mut(index) {
+                        running.connection = Some(writer);
+                    }
+                }
+                Event::Report {
+                    index,
+                    snapshot,
+                    has_arrived_at_head,
+                } => {
+                    if let Some(running) = self.running.get_mut(index) {
+                        running.has_arrived_at_head = Some(has_arrived_at_head);
+                        on_report(&running.worker, snapshot);
+                    }
+                    self.release_if_at_head().await;
+                }
+                Event::Disconnected { index } => {
+                    if let Some(running) = self.running.get_mut(index) {
+                        running.connection = None;
+                    }
+                }
+                Event::Exited { index } => {
+                    if let Some(running) = self.running.get_mut(index) {
+                        running.exited = true;
+                    }
+                }
+                Event::Ended { index, ending } => {
+                    let Some(running) = self.running.get_mut(index) else {
+                        continue;
+                    };
+                    if running.settled {
+                        continue;
+                    }
+                    running.settled = true;
+                    running.exited = true;
+                    let ending = match ending {
+                        WorkerExit::Status { code, signal } => {
+                            classify_exit(code, signal, self.stopping)
+                        }
+                        WorkerExit::FailedToStart(error) => {
+                            self.logger.log(
+                                Level::ERROR,
+                                &format!("{} failed to start", label(&running.worker)),
+                                &json!({ "err": error }),
+                            );
+                            Ending::Failed
+                        }
+                    };
+                    // The rest of the run goes down either way; what differs
+                    // is whether the run reports itself as having failed.
+                    match ending {
+                        Ending::Expected => {}
+                        Ending::Stopping => self.stop(),
+                        Ending::Failed => {
+                            failed = true;
+                            self.stop();
+                        }
+                    }
+                    alive -= 1;
+                }
+            }
+        }
+        if failed {
+            return Err(WorkerFailed);
+        }
+        Ok(if self.stopping {
+            Outcome::Stopped
+        } else {
+            Outcome::Finished
+        })
+    }
+}
+
+/// Takes the worker's connection and passes on what it reports.
+/// Hands the parent's stream to a worker. `Stdio::inherit` isn't enough: Node
+/// marks its own stdio close-on-exec, so an inherited descriptor would close
+/// in the worker. A duplicate is placed onto the worker's descriptor, which
+/// clears the flag there.
+fn inherit(parent: BorrowedFd<'_>) -> std::io::Result<Stdio> {
+    Ok(Stdio::from(parent.try_clone_to_owned()?))
+}
+
+async fn accept(index: usize, listener: UnixListener, events: mpsc::UnboundedSender<Event>) {
+    let Ok((stream, _)) = listener.accept().await else {
+        return;
+    };
+    let (reader, writer) = stream.into_split();
+    let _ = events.send(Event::Connected { index, writer });
+    let mut lines = BufReader::new(reader).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        match serde_json::from_str::<Message>(&line) {
+            Ok(Message::Snapshot {
+                snapshot,
+                has_arrived_at_head,
+            }) => {
+                let _ = events.send(Event::Report {
+                    index,
+                    snapshot,
+                    has_arrived_at_head,
+                });
+            }
+            Ok(Message::ReleaseRealtime) | Err(_) => {}
+        }
+    }
+    let _ = events.send(Event::Disconnected { index });
+}
+
+/// Waits for the worker to end, passing its output on meanwhile.
+async fn watch(
+    index: usize,
+    spawned: std::io::Result<tokio::process::Child>,
+    on_output: OnOutput,
+    events: mpsc::UnboundedSender<Event>,
+) {
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(error) => {
+            let _ = events.send(Event::Ended {
+                index,
+                ending: WorkerExit::FailedToStart(error.to_string()),
+            });
+            return;
+        }
+    };
+    let mut pipes = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        pipes.push(tokio::spawn(read_lines(
+            stdout,
+            Stream::Stdout,
+            on_output.clone(),
+        )));
+    }
+    if let Some(stderr) = child.stderr.take() {
+        pipes.push(tokio::spawn(read_lines(stderr, Stream::Stderr, on_output)));
+    }
+    let status = child.wait().await;
+    let _ = events.send(Event::Exited { index });
+    // A worker's last lines are still in its pipe when it exits, so its exit
+    // counts once the pipe closes. A process the worker started can hold the
+    // pipe open past that, so the wait is cut short.
+    let closed = async {
+        for pipe in pipes {
+            let _ = pipe.await;
+        }
+    };
+    tokio::select! {
+        () = closed => {}
+        () = ClockHandle::real().clock().sleep("worker output", 1_000) => {}
+    }
+    let ending = match status {
+        Ok(status) => WorkerExit::Status {
+            code: status.code(),
+            signal: std::os::unix::process::ExitStatusExt::signal(&status),
+        },
+        Err(error) => WorkerExit::FailedToStart(error.to_string()),
+    };
+    let _ = events.send(Event::Ended { index, ending });
+}
+
+/// A pipe hands over whatever has been flushed, so a chunk boundary falls
+/// wherever the OS put it: the tail of a chunk is a line only once the chunk
+/// that ends it arrives. A process that dies mid-line still wrote what it
+/// managed to, which is passed on when the pipe closes.
+async fn read_lines(pipe: impl AsyncRead + Unpin, stream: Stream, on_output: OnOutput) {
+    let mut reader = BufReader::new(pipe);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line).await {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {
+                if line.last() == Some(&b'\n') {
+                    line.pop();
+                }
+                on_output(stream, String::from_utf8_lossy(&line).into_owned());
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::indexer::config::{CommandFields, tests::config_of};
+
+    #[test]
+    fn reads_a_signalled_worker_as_a_run_being_stopped_not_as_one_failing() {
+        assert_eq!(
+            [
+                // `systemctl stop` on a unit with the default kill mode
+                // signals every process in it, so a worker is told before its
+                // supervisor has passed it on. Its exit carries no code at all.
+                classify_exit(None, Some(libc::SIGTERM), false),
+                // The supervisor's own stop, once it has decided.
+                classify_exit(None, Some(libc::SIGTERM), true),
+                // Indexing to every end block.
+                classify_exit(Some(0), None, false),
+                // The kernel's out-of-memory killer, and a worker that threw.
+                classify_exit(None, Some(libc::SIGKILL), false),
+                classify_exit(Some(1), None, false),
+            ],
+            [
+                Ending::Stopping,
+                Ending::Expected,
+                Ending::Expected,
+                Ending::Failed,
+                Ending::Failed,
+            ]
+        );
+    }
+
+    #[test]
+    fn gives_every_worker_a_log_file_of_its_own() {
+        assert_eq!(
+            [
+                worker_log_file_path(0, "logs/envio.log"),
+                worker_log_file_path(1, "logs/envio.log"),
+                // A dot in a directory name is not an extension.
+                worker_log_file_path(1, "./logs/envio"),
+                worker_log_file_path(2, "envio"),
+            ],
+            [
+                "logs/envio.worker-0.log",
+                "logs/envio.worker-1.log",
+                "./logs/envio.worker-1",
+                "envio.worker-2",
+            ]
+        );
+    }
+
+    #[test]
+    fn counts_as_a_worker_only_with_settings_a_supervisor_wrote() {
+        assert_eq!(
+            [
+                WorkerSettings::parse("137").map(|_| ()),
+                // A supervisor's settings without the hold are a worker that
+                // doesn't wait.
+                WorkerSettings::parse(
+                    r#"{"chainIds":[1],"isDev":false,"socket":"/tmp/s","configPath":"config.yaml","maxConnections":2,"indexingMaxBufferSize":10,"inMemoryObjectsTarget":10}"#
+                )
+                .map(|settings| assert!(!settings.hold_realtime)),
+            ],
+            [
+                Err("Invalid ENVIO_INTERNAL_WORKER: invalid type: integer `137`, expected struct \
+                     WorkerSettings at line 1 column 3. It is set by an indexer supervisor for \
+                     the processes it forks, and isn't meant to be set by hand."
+                    .to_string()),
+                Ok(()),
+            ]
+        );
+    }
+
+    #[test]
+    fn holds_the_run_until_every_worker_is_there_and_has_arrived() {
+        let reading = |connected, has_arrived_at_head| WorkerReading {
+            connected,
+            has_arrived_at_head,
+        };
+        assert_eq!(
+            [
+                // One worker still backfilling speaks for the whole run.
+                is_run_at_head([reading(true, Some(true)), reading(true, Some(false))]),
+                // A worker that has yet to report drives chains nobody can see.
+                is_run_at_head([reading(true, Some(true)), reading(true, None)]),
+                is_run_at_head([reading(true, Some(true))]),
+                is_run_at_head([]),
+                // Every worker said it had arrived, and then one of them was
+                // gone: its snapshot outlives it, so a run read from the
+                // snapshots alone would still look whole.
+                is_run_at_head([reading(true, Some(true)), reading(false, Some(true))]),
+            ],
+            [false, false, true, false, false]
+        );
+    }
+
+    /// What the fixture worker reports in place of a metrics snapshot.
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct FixtureReport {
+        settings: serde_json::Value,
+        log_file: String,
+        pid: i32,
+    }
+
+    /// Fixture workers, each with the mode it ends in, forked as one group.
+    struct Fixture {
+        workers: Vec<(Vec<i64>, &'static str)>,
+        hold_realtime: bool,
+        pipe_output: bool,
+        arrived: bool,
+    }
+
+    impl Fixture {
+        fn new(workers: &[(&[i64], &'static str)]) -> Fixture {
+            Fixture {
+                workers: workers
+                    .iter()
+                    .map(|(chain_ids, mode)| (chain_ids.to_vec(), *mode))
+                    .collect(),
+                hold_realtime: false,
+                pipe_output: false,
+                arrived: false,
+            }
+        }
+    }
+
+    fn entry() -> Entry {
+        Entry {
+            program: "node".into(),
+            args: vec![format!(
+                "{}/test/supervisor/fake_worker.mjs",
+                env!("CARGO_MANIFEST_DIR")
+            )],
+        }
+    }
+
+    type Output = Arc<parking_lot::Mutex<Vec<(Stream, String)>>>;
+
+    fn fork(fixture: &Fixture) -> (Group, Output) {
+        let output: Output = Arc::default();
+        let on_output: OnOutput = {
+            let output = output.clone();
+            Arc::new(move |stream, line| output.lock().push((stream, line)))
+        };
+        let modes: serde_json::Map<String, serde_json::Value> = fixture
+            .workers
+            .iter()
+            .map(|(chain_ids, mode)| (chain_ids[0].to_string(), json!(mode)))
+            .collect();
+        let workers: Vec<PlannedWorker> = fixture
+            .workers
+            .iter()
+            .map(|(chain_ids, _)| PlannedWorker {
+                chain_ids: chain_ids.clone(),
+                max_connections: 2,
+            })
+            .collect();
+        let group = Group::fork(
+            &workers,
+            &entry(),
+            &ForkSettings {
+                hold_realtime: fixture.hold_realtime,
+                is_dev: false,
+                config_path: "config.yaml".to_string(),
+                indexer_env: Arc::new(crate::indexer::config::tests::test_env()),
+                run_env: vec![
+                    (
+                        "FAKE_WORKER_MODES".to_string(),
+                        serde_json::Value::Object(modes).to_string(),
+                    ),
+                    (
+                        "FAKE_WORKER_ARRIVED".to_string(),
+                        if fixture.arrived { "1" } else { "0" }.to_string(),
+                    ),
+                ],
+                pipe_output: fixture.pipe_output,
+            },
+            &on_output,
+            crate::logger::Logger::make_in_memory().bind(vec![]),
+        )
+        .unwrap();
+        (group, output)
+    }
+
+    /// Fails the test rather than hanging it.
+    async fn within_seconds<T>(seconds: u64, work: impl std::future::Future<Output = T>) -> T {
+        tokio::select! {
+            done = work => done,
+            () = ClockHandle::real().clock().sleep("test deadline", seconds * 1_000) => {
+                panic!("still running after {seconds}s")
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn hands_a_worker_its_chains_its_budget_share_and_its_own_log_file() {
+        let env = crate::indexer::config::tests::test_env();
+        let (stop_sender, mut stop) = mpsc::unbounded_channel();
+        let workers: Vec<PlannedWorker> = [vec![10], vec![1, 137], vec![20], vec![30]]
+            .into_iter()
+            .map(|chain_ids| PlannedWorker {
+                chain_ids,
+                max_connections: 3,
+            })
+            .collect();
+        let group = Group::fork(
+            &workers,
+            &entry(),
+            &ForkSettings {
+                hold_realtime: true,
+                is_dev: true,
+                config_path: "config.head.yaml".to_string(),
+                indexer_env: Arc::new(env.clone()),
+                run_env: vec![],
+                pipe_output: false,
+            },
+            &print_output(),
+            crate::logger::Logger::make_in_memory().bind(vec![]),
+        )
+        .unwrap();
+        let mut reports = Vec::new();
+        let outcome = within_seconds(
+            10,
+            group.run(
+                |worker, snapshot| {
+                    if worker.chain_ids == [1, 137] {
+                        reports.push(serde_json::from_str::<FixtureReport>(&snapshot).unwrap());
+                        let _ = stop_sender.send(());
+                    }
+                },
+                &mut stop,
+            ),
+        )
+        .await;
+        let report = reports.first().unwrap();
+        assert_eq!(
+            (outcome, &report.settings, report.log_file.as_str()),
+            (
+                Ok(Outcome::Stopped),
+                // Everything the supervisor decided. The project's files say
+                // nothing about which command started the run, which is why
+                // `isDev` is among them. The run's memory budgets are the whole
+                // indexer's, so a worker gets a share rather than the whole of
+                // each.
+                &json!({
+                    "chainIds": [1, 137],
+                    "holdRealtime": true,
+                    "isDev": true,
+                    "configPath": "config.head.yaml",
+                    "maxConnections": 3,
+                    "indexingMaxBufferSize": env.indexing_max_buffer_size / 4,
+                    "inMemoryObjectsTarget": env.in_memory_objects_target / 4,
+                }),
+                worker_log_file_path(1, &env.logger.file).as_str(),
+            )
+        );
+    }
+
+    /// Runs the fixture's workers to their end, with nothing asking them to
+    /// stop.
+    async fn run(fixture: &Fixture) -> (Result<Outcome, WorkerFailed>, Output) {
+        let (group, output) = fork(fixture);
+        let (_stop_sender, mut stop) = mpsc::unbounded_channel();
+        (
+            within_seconds(10, group.run(|_, _| {}, &mut stop)).await,
+            output,
+        )
+    }
+
+    #[tokio::test]
+    async fn reports_a_group_whose_every_worker_finished_on_its_own() {
+        let (outcome, _) = run(&Fixture::new(&[(&[1], "succeed"), (&[137], "succeed")])).await;
+        assert_eq!(outcome, Ok(Outcome::Finished));
+    }
+
+    #[tokio::test]
+    async fn reports_a_group_its_supervisor_took_down_as_stopped_whatever_the_exit_codes() {
+        let (group, _) = fork(&Fixture::new(&[(&[1], "linger"), (&[137], "linger")]));
+        let (stop_sender, mut stop) = mpsc::unbounded_channel();
+        stop_sender.send(()).unwrap();
+        assert_eq!(
+            within_seconds(10, group.run(|_, _| {}, &mut stop)).await,
+            Ok(Outcome::Stopped)
+        );
+    }
+
+    // A process manager that signals the whole group reaches the workers
+    // itself, so they exit on a SIGTERM the supervisor has not passed on and
+    // may not even have handled yet. Reading that as a worker dying would fail
+    // every clean shutdown under systemd's default kill mode. The sibling
+    // still goes down with it: one worker short leaves its chains unindexed.
+    #[tokio::test]
+    async fn takes_a_worker_signalled_from_outside_as_the_run_being_stopped() {
+        let (group, _) = fork(&Fixture::new(&[(&[1], "linger"), (&[137], "linger")]));
+        let (_stop_sender, mut stop) = mpsc::unbounded_channel();
+        let outcome = within_seconds(
+            10,
+            group.run(
+                |worker, snapshot| {
+                    if worker.chain_ids == [1] {
+                        let pid = serde_json::from_str::<FixtureReport>(&snapshot)
+                            .unwrap()
+                            .pid;
+                        // SAFETY: signals the fixture worker that just reported.
+                        unsafe {
+                            libc::kill(pid, libc::SIGTERM);
+                        }
+                    }
+                },
+                &mut stop,
+            ),
+        )
+        .await;
+        assert_eq!(outcome, Ok(Outcome::Stopped));
+    }
+
+    // The survivor is taken down rather than left indexing half a schema.
+    #[tokio::test]
+    async fn stops_the_group_and_fails_the_run_when_one_worker_dies() {
+        let (outcome, _) = run(&Fixture::new(&[(&[1], "fail"), (&[137], "linger")])).await;
+        assert_eq!(outcome, Err(WorkerFailed));
+    }
+
+    // A worker writing straight to the terminal tears the frame its supervisor
+    // draws. Each line keeps the stream it was written to, so redirecting the
+    // run's stderr still catches what its workers wrote there. Sorted, since
+    // stdout and stderr are two pipes and neither waits for the other.
+    #[tokio::test]
+    async fn hands_the_supervisor_every_line_a_worker_writes_on_its_own_stream() {
+        let (_, output) = run(&Fixture {
+            pipe_output: true,
+            ..Fixture::new(&[(&[1], "print")])
+        })
+        .await;
+        let mut lines = output.lock().clone();
+        lines.sort_by(|a, b| a.1.cmp(&b.1));
+        assert_eq!(
+            lines,
+            [
+                (Stream::Stdout, "first line".to_string()),
+                (Stream::Stderr, "from stderr".to_string()),
+                (Stream::Stdout, "second line".to_string()),
+            ]
+        );
+    }
+
+    // A worker's pipes close only once every process holding them has, so a
+    // supervisor waiting for that alone would never see the worker go.
+    #[tokio::test]
+    async fn sees_a_worker_exit_while_a_process_it_started_holds_its_output() {
+        let (outcome, output) = run(&Fixture {
+            pipe_output: true,
+            ..Fixture::new(&[(&[1], "orphan")])
+        })
+        .await;
+        for (_, line) in output.lock().iter() {
+            if let Some(pid) = line.strip_prefix("helper ") {
+                // SAFETY: kills the helper the fixture left behind.
+                unsafe {
+                    libc::kill(pid.parse().unwrap_or(0), libc::SIGKILL);
+                }
+            }
+        }
+        assert_eq!(outcome, Ok(Outcome::Finished));
+    }
+
+    // The release rides the workers' reports rather than a clock: the run
+    // opens on the report that completes it, and these workers exit only once
+    // released.
+    #[tokio::test]
+    async fn releases_every_worker_on_the_report_that_completes_the_run() {
+        let (outcome, _) = run(&Fixture {
+            hold_realtime: true,
+            arrived: true,
+            ..Fixture::new(&[(&[1], "await-release"), (&[137], "await-release")])
+        })
+        .await;
+        assert_eq!(outcome, Ok(Outcome::Finished));
+    }
 
     fn chains(count: i64) -> Vec<i64> {
         (1..=count).collect()

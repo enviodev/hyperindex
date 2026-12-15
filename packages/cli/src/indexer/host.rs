@@ -2,7 +2,11 @@
 //! runs them, and type-checks them. Everything else about the process, from
 //! the config to the exit code, is the CLI's.
 
-use napi::bindgen_prelude::{ClassInstance, FnArgs, Function, JsObjectValue, Object, Promise};
+use std::sync::Arc;
+
+use napi::bindgen_prelude::{
+    ClassInstance, FnArgs, Function, JsObjectValue, Object, Promise, Unknown,
+};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, Status};
 use napi_derive::napi;
@@ -10,11 +14,15 @@ use tokio::sync::oneshot;
 
 use super::Indexer;
 use super::config::ProjectConfig;
+use super::supervisor::Entry;
 use crate::logger::Logger;
 
 /// A function of the host's, called from any thread. Weak: a pending call
 /// is what holds the process open, not the function.
 type HostFunction<Args, Return> = ThreadsafeFunction<Args, Return, Args, Status, false, true>;
+
+/// `process.on`.
+type Subscribe<'env> = Function<'env, FnArgs<(String, Function<'env, (), ()>)>, Unknown<'env>>;
 
 /// Work for the JavaScript thread, with the `Env` it runs under.
 type JsThreadJob = Box<dyn FnOnce(Env) + Send>;
@@ -29,20 +37,19 @@ pub(crate) struct StartIndexerOptions {
 
 /// One process of a split run: the chains it drives and its share of the
 /// run's connection budget.
-#[napi(object)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PlannedWorker {
-    pub chain_ids: Vec<i64>,
-    pub max_connections: u32,
+    pub(crate) chain_ids: Vec<i64>,
+    pub(crate) max_connections: u32,
 }
 
-/// How `supervise` runs a split run.
+/// What a split run's worker reports to its supervisor.
 #[napi(object)]
-pub(crate) struct SuperviseOptions {
-    pub workers: Vec<PlannedWorker>,
-    pub reset: bool,
-    /// Set over the supervisor's environment in every worker's.
-    pub env: std::collections::HashMap<String, String>,
+pub(crate) struct WorkerReport {
+    /// The indexer's `metricsSnapshot`, which only the supervisor's indexer
+    /// reads.
+    pub snapshot: String,
+    pub has_arrived_at_head: bool,
 }
 
 /// What the host was handed, with the functions it calls JavaScript back on.
@@ -52,7 +59,11 @@ pub(crate) struct Host {
     load: HostFunction<ProjectConfig, bool>,
     type_check: HostFunction<(), Promise<bool>>,
     start_indexer: HostFunction<FnArgs<(Indexer, StartIndexerOptions)>, Promise<bool>>,
-    supervise: HostFunction<SuperviseOptions, Promise<bool>>,
+    worker_report: HostFunction<(), Option<WorkerReport>>,
+    release_realtime: HostFunction<(), ()>,
+    /// How this process was started, which a split run's workers start the
+    /// same way.
+    pub(crate) entry: Entry,
     js_thread: ThreadsafeFunction<JsThreadJob, (), (), Status, false, true>,
 }
 
@@ -82,7 +93,9 @@ impl Host {
             load: function(host, "load")?,
             type_check: function(host, "typeCheck")?,
             start_indexer: function(host, "startIndexer")?,
-            supervise: function(host, "supervise")?,
+            worker_report: function(host, "workerReport")?,
+            release_realtime: function(host, "releaseRealtime")?,
+            entry: entry_of(env)?,
             js_thread: run_on_js_thread,
         })
     }
@@ -123,14 +136,47 @@ impl Host {
             .map_err(|error| host_call_failed("startIndexer", &error))
     }
 
-    /// Runs a split run's workers. Settles as `start_indexer` does.
-    pub(crate) async fn supervise(&self, options: SuperviseOptions) -> napi::Result<bool> {
-        self.supervise
-            .call_async(options)
+    /// What this process reports to its supervisor: None until the run has
+    /// started.
+    pub(crate) async fn worker_report(&self) -> napi::Result<Option<WorkerReport>> {
+        self.worker_report
+            .call_async(())
             .await
-            .map_err(|error| host_call_failed("supervise", &error))?
+            .map_err(|error| host_call_failed("workerReport", &error))
+    }
+
+    /// The supervisor's go-ahead: every chain of the run reached the head.
+    pub(crate) async fn release_realtime(&self) -> napi::Result<()> {
+        self.release_realtime
+            .call_async(())
             .await
-            .map_err(|error| host_call_failed("supervise", &error))
+            .map_err(|error| host_call_failed("releaseRealtime", &error))
+    }
+
+    /// Calls `on_signal` whenever the process gets one of `signals`, which no
+    /// longer ends it by default. Listens through Node's `process.on`, which
+    /// already owns the process's signal handlers.
+    pub(crate) async fn listen_to_signals(
+        &self,
+        signals: &'static [&'static str],
+        on_signal: impl Fn() + Send + Sync + 'static,
+    ) -> napi::Result<()> {
+        let on_signal = Arc::new(on_signal);
+        self.on_js_thread(move |env| {
+            let process: Object = env.get_global()?.get_named_property("process")?;
+            let on: Subscribe = process.get_named_property("on")?;
+            for signal in signals {
+                let on_signal = on_signal.clone();
+                let listener =
+                    env.create_function_from_closure::<(), (), _>("onSignal", move |_| {
+                        on_signal();
+                        Ok(())
+                    })?;
+                on.apply(process, (signal.to_string(), listener).into())?;
+            }
+            Ok(())
+        })
+        .await?
     }
 
     /// Runs `job` on the JavaScript thread, for what needs its `Env`.
@@ -154,6 +200,23 @@ impl Host {
             napi::Error::from_reason("The JavaScript thread dropped work it was handed.")
         })
     }
+}
+
+/// How this process was started: Node, its own flags and the entry script.
+fn entry_of(env: Env) -> napi::Result<Entry> {
+    let process: Object = env.get_global()?.get_named_property("process")?;
+    let exec_path: String = process.get_named_property("execPath")?;
+    let mut args: Vec<String> = process.get_named_property("execArgv")?;
+    let argv: Vec<String> = process.get_named_property("argv")?;
+    let script = argv
+        .get(1)
+        .cloned()
+        .ok_or_else(|| napi::Error::from_reason("The process was started without a script."))?;
+    args.push(script);
+    Ok(Entry {
+        program: exec_path.into(),
+        args,
+    })
 }
 
 fn function<Args: napi::bindgen_prelude::JsValuesTupleIntoVec + 'static, Return>(

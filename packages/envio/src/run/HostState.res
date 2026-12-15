@@ -593,11 +593,15 @@ let metricsSnapshot = (state: t) =>
     runtime: NodeRuntime.sample(),
   })
 
-// What a split run's worker reports to its supervisor.
-let workerReport = (state: t) => Worker.Snapshot({
+// What a split run's worker reports to its supervisor. `snapshot` is opaque to
+// both; whether the worker has arrived at the head rides beside it, since that
+// is what the supervisor decides on.
+type workerReport = {snapshot: string, hasArrivedAtHead: bool}
+
+let workerReport = (state: t) => {
   snapshot: state->metricsSnapshot,
   hasArrivedAtHead: state.runtime->Indexer.hasArrivedAtHead,
-})
+}
 
 // --- Metric counters. ---
 

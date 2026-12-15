@@ -41,9 +41,6 @@ pub(crate) struct IndexerEnv {
     #[serde(skip)]
     pub hasura: HasuraEnv,
     pub throttle: ThrottleEnv,
-    /// Read by Rust alone, so not sent to JavaScript.
-    #[serde(skip)]
-    pub internal_worker: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -521,7 +518,6 @@ impl IndexerEnv {
             click_house,
             hasura,
             throttle,
-            internal_worker: env.raw("ENVIO_INTERNAL_WORKER"),
         };
         env.finish(value)
     }
@@ -595,7 +591,6 @@ mod tests {
                     chain_metadata_interval_millis: 500,
                     prune_stale_data_interval_millis: 30_000,
                 },
-                internal_worker: None,
             }
         );
     }

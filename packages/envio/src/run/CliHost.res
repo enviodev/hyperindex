@@ -7,21 +7,21 @@
 
 type startIndexerOptions = {holdRealtime: bool}
 
-type superviseOptions = {
-  workers: array<Supervisor.worker>,
-  reset: bool,
-  // Set over the supervisor's environment in every worker's.
-  env: dict<string>,
-}
-
 type t = {
   // The process's logger: Rust logs through the same one.
   logger: Logger.native,
   load: Core.projectConfig => bool,
   typeCheck: unit => promise<bool>,
   startIndexer: (Indexer.t, startIndexerOptions) => promise<bool>,
-  supervise: superviseOptions => promise<bool>,
+  // What a split run's worker reports to its supervisor: null until the run
+  // has started.
+  workerReport: unit => Null.t<HostState.workerReport>,
+  // The supervisor's go-ahead: every chain of the run reached the head.
+  releaseRealtime: unit => unit,
 }
+
+// The run this process is running, once it has started.
+%%private(let running: ref<option<HostState.t>> = ref(None))
 
 // Logs the exception's own message and the user code it came from, such as the
 // line of a handler file that threw while loading. Wrapping it in an `err`
@@ -105,13 +105,10 @@ let run = async (~logger, ~indexer, ~holdRealtime, ~onExit) => {
       ~onExit=() => onExit(~resolve, ~state=stateRef.contents->Option.getUnsafe),
     )
     stateRef := Some(state)
+    running := Some(state)
     Main.setHostState(state)
     // Draws the run's progress display too, when this process is the one to.
     state->RuntimeHost.start
-    Worker.bindRun(
-      ~report=() => state->HostState.workerReport,
-      ~onReleaseRealtime=() => state->HostState.runtime->Runtime.releaseRealtime,
-    )
   })
 }
 
@@ -126,49 +123,14 @@ let startIndexer = async (~logger, indexer, {holdRealtime}) =>
     false
   }
 
-let supervise = async (~logger, {workers, reset, env}) =>
-  switch await Supervisor.run(~config=Config.load(), ~logger, ~workers, ~reset, ~env) {
-  | () => true
-  | exception exn =>
-    logFailure(~logger, exn)
-    false
-  }
-
 let make = (~logger: Logger.t): t => {
   logger: logger.output.native,
   load: native => load(~logger, native),
   typeCheck: () => typeCheck(~logger),
   startIndexer: (indexer, options) => startIndexer(~logger, indexer, options),
-  supervise: options => supervise(~logger, options),
+  workerReport: () => running.contents->Option.map(HostState.workerReport)->Null.fromOption,
+  releaseRealtime: () =>
+    running.contents->Option.forEach(state => state->HostState.runtime->Runtime.releaseRealtime),
 }
-
-// A split run's worker: the process its supervisor forked to drive a subset
-// of the chains. Its working directory, its environment and the chains it
-// drives all came with the fork.
-let runWorker = async (~logger, ~worker: Worker.config) =>
-  switch {
-    Config.setSource({command: {isolatedChains: worker.chainIds, isDev: worker.isDev}})
-    let config = Config.load()
-    let _: unit => unit = logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor)
-    HandlerLoader.registerTsHooks()
-    // A worker reports through its supervisor, which owns the one server and
-    // the one display the run has, and has checked the handlers already.
-    let indexer = await Indexer.make(
-      ~config,
-      ~purpose=Index,
-      ~reset=false,
-      ~isDevelopmentMode=config.isDev,
-      ~logger,
-    )
-    await run(~logger, ~indexer, ~holdRealtime=worker.holdRealtime, ~onExit=(~resolve as _, ~state) => {
-      logger->Logger.info("Exiting with success")
-      Worker.exitAfterReporting(~report=state->HostState.workerReport)
-    })
-  } {
-  | finished => finished
-  | exception exn =>
-    logFailure(~logger, exn)
-    false
-  }
 
 external toCore: t => Core.cliHost = "%identity"

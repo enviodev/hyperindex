@@ -18,7 +18,8 @@ pub(crate) mod run;
 pub(crate) mod runtime;
 mod startup;
 pub(crate) mod storage;
-mod supervisor;
+pub(crate) mod supervisor;
+pub(crate) mod worker;
 
 use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashMap;

@@ -5,26 +5,17 @@ let runWith = async (args, ~logger) => {
     logger->Logger.errorWithExn("Unhandled promise rejection", reason)
     NodeJs.process->NodeJs.exitWithCode(Failure)
   })
-  Worker.identify()
-  switch Worker.config() {
-  | Some(worker) =>
-    Worker.bindToSupervisor(~logger)
-    if !(await CliHost.runWorker(~logger, ~worker)) {
-      NodeJs.process->NodeJs.exitWithCode(Failure)
-    }
-  | None =>
-    switch await Core.runCli(args, ~host=CliHost.make(~logger)->CliHost.toCore) {
+  switch await Core.runCli(args, ~host=CliHost.make(~logger)->CliHost.toCore) {
+  | exitCode =>
+    switch exitCode->Null.toOption {
     // A command that finishes in Rust: nothing keeps the process up after it.
-    | exitCode =>
-      switch exitCode->Null.toOption {
-      | None => ()
-      | Some(0) => NodeJs.process->NodeJs.exitWithCode(Success)
-      | Some(_) => NodeJs.process->NodeJs.exitWithCode(Failure)
-      }
-    | exception exn =>
-      CliHost.logFailure(~logger, exn)
-      NodeJs.process->NodeJs.exitWithCode(Failure)
+    | None => ()
+    | Some(0) => NodeJs.process->NodeJs.exitWithCode(Success)
+    | Some(_) => NodeJs.process->NodeJs.exitWithCode(Failure)
     }
+  | exception exn =>
+    CliHost.logFailure(~logger, exn)
+    NodeJs.process->NodeJs.exitWithCode(Failure)
   }
 }
 

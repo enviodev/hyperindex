@@ -566,7 +566,7 @@ test("logging in a test", () => {
 test("the runtime reading the environment", () => {
   const path = "packages/envio/src/processing/Batch.res";
   const fix = "Read it in packages/cli/src/config_parsing/indexer_env.rs, add it to IndexerEnv.t, and read it from config.env.";
-  const supervisor = "packages/envio/src/run/Supervisor.res";
+  const host = "packages/envio/src/run/CliHost.res";
   const core = "packages/envio/src/Core.res";
   const bad = [
     fileOf(
@@ -576,11 +576,10 @@ test("the runtime reading the environment", () => {
       '@module("dotenv") external loadDotenv: unit => unit = "config"',
     ),
     // A module that moves the environment for one reason may not read it for another.
-    fileOf(supervisor, "let env = NodeJs.Process.process.env->Dict.copy"),
+    fileOf(host, "let env = NodeJs.Process.process.env->Dict.copy"),
     fileOf(core, '@val external home: option<string> = "process.env.HOME"'),
   ];
   const good = [
-    fileOf("packages/envio/src/Bin.res", "let setEnvVar: (string, string) => unit = %raw(`(k, v) => { process.env[k] = v; }`)"),
     fileOf("packages/envio/src/IndexerEnv.res", "%%raw(`import 'dotenv/config'`)"),
     fileOf(
       core,
@@ -601,7 +600,7 @@ test("the runtime reading the environment", () => {
           [2, "Reads the environment in ReScript", fix],
           [3, "Reads the environment in ReScript", fix],
         ),
-        ...violationsIn(supervisor)([1, "Reads the environment in ReScript", fix]),
+        ...violationsIn(host)([1, "Reads the environment in ReScript", fix]),
         ...violationsIn(core)([1, "Reads the environment in ReScript", fix]),
       ],
       good: [],
@@ -716,7 +715,7 @@ test("a path a rule lists that is no longer in the repo", () => {
   const renamed = [
     "packages/envio/src/processing/LoadLayer.res",
     "packages/envio/src/utils/Clock.res",
-    "packages/envio/src/Bin.res",
+    "packages/envio/src/IndexerEnv.res",
     "packages/envio-tests/test/fixtures/ConsoleOrder.res",
   ];
   const everyListedFile = listedPaths.map(({ path }) => fileOf(path, ""));
@@ -740,7 +739,7 @@ test("a path a rule lists that is no longer in the repo", () => {
         ]),
         ...violationsIn("packages/envio-tests/scripts/rules/environmentReads.ts")([
           1,
-          "`packages/envio/src/Bin.res` is listed here and is not in the repo",
+          "`packages/envio/src/IndexerEnv.res` is listed here and is not in the repo",
           fix,
         ]),
         ...violationsIn("packages/envio-tests/scripts/rules/testLogging.ts")([

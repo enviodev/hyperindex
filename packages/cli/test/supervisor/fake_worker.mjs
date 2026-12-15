@@ -1,0 +1,64 @@
+// Stands in for a forked indexer process. `FAKE_WORKER_MODES` picks how it
+// ends, by its first chain, so a supervisor's handling of a clean finish and of
+// a failure can both be driven with real processes.
+import net from "node:net";
+
+const settings = JSON.parse(process.env.ENVIO_INTERNAL_WORKER);
+const mode = JSON.parse(process.env.FAKE_WORKER_MODES ?? "{}")[settings.chainIds[0]] ?? "report";
+
+const supervisor = net.connect(settings.socket);
+await new Promise((resolve) => supervisor.once("connect", resolve));
+
+// A real worker reports on a timer; the fixture reports once, as soon as it is
+// connected, since nothing tells it when its supervisor is listening.
+const { socket: _, ...told } = settings;
+const reported = new Promise((resolve) =>
+  supervisor.write(
+    JSON.stringify({
+      kind: "snapshot",
+      // Opaque to the supervisor: what the worker was told, which is the whole
+      // of what a worker is told before it starts.
+      snapshot: JSON.stringify({ settings: told, logFile: process.env.LOG_FILE, pid: process.pid }),
+      // The one reading the supervisor's barrier asks each worker for.
+      hasArrivedAtHead: process.env.FAKE_WORKER_ARRIVED === "1",
+    }) + "\n",
+    resolve,
+  ),
+);
+await reported;
+
+if (mode === "succeed") process.exit(0);
+if (mode === "fail") process.exit(1);
+
+// Ends the same way "succeed" does, but late enough for a supervisor to have
+// taken its report.
+if (mode === "succeed-later") setTimeout(() => process.exit(0), 60);
+
+// Writes across chunk boundaries the way a real process does: a pipe hands the
+// supervisor whatever has been flushed, not whole lines.
+if (mode === "print") {
+  process.stdout.write("first line\nsecond ");
+  process.stderr.write("from stderr\n");
+  process.stdout.write("line\n");
+  setTimeout(() => process.exit(0), 50);
+}
+
+// Leaves behind a process holding its output pipes open, as a handler that
+// starts a helper process can, so the pipes outlive the worker. Prints the
+// helper's pid for the test to clean up.
+if (mode === "orphan") {
+  const { spawn } = await import("node:child_process");
+  const helper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], {
+    stdio: ["ignore", "inherit", "inherit"],
+    detached: true,
+  });
+  helper.unref();
+  process.stdout.write(`helper ${helper.pid}\n`);
+  setTimeout(() => process.exit(0), 50);
+}
+
+// Ends only once the supervisor releases it, so a run that reaches its end is a
+// run whose barrier opened.
+if (mode === "await-release") supervisor.on("data", () => process.exit(0));
+
+// "report" and "linger" wait to be stopped: the open socket keeps them up.

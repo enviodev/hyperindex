@@ -13,24 +13,6 @@ pub(crate) fn indexer_env() -> napi::Result<String> {
         .map_err(|e| napi::Error::from_reason(format!("Failed serializing the environment: {e}")))
 }
 
-/// What a split run's supervisor told the process it forked
-/// (`ENVIO_INTERNAL_WORKER`): unset in any other process.
-#[napi_derive::napi]
-pub(crate) fn internal_worker() -> napi::Result<Option<String>> {
-    crate::config_parsing::indexer_env::IndexerEnv::from_process()
-        .map(|env| env.internal_worker)
-        .map_err(napi::Error::from_reason)
-}
-
-/// The environment a forked worker starts with: this process's, with
-/// `overrides` set over it.
-#[napi_derive::napi]
-pub(crate) fn forked_environment(
-    overrides: std::collections::HashMap<String, String>,
-) -> std::collections::HashMap<String, String> {
-    crate::config_parsing::process_env::forked_environment(overrides)
-}
-
 #[napi_derive::napi]
 pub(crate) fn load_ts(path: String) -> napi::Result<String> {
     crate::ts_loader::load(std::path::Path::new(&path)).map_err(napi::Error::from_reason)
@@ -68,7 +50,18 @@ pub(crate) fn run_cli<'env>(
     host: napi::bindgen_prelude::Object,
 ) -> napi::Result<napi::bindgen_prelude::PromiseRaw<'env, Option<i32>>> {
     let host = crate::indexer::host::Host::of(*env, &host)?;
+    let internal_worker = crate::config_parsing::process_env::ProcessEnv::read().internal_worker;
     env.spawn_future(async move {
+        // A split run's worker: its supervisor started it with no arguments.
+        if let Some(settings) = internal_worker {
+            let settings = crate::indexer::supervisor::WorkerSettings::parse(&settings)
+                .map_err(napi::Error::from_reason)?;
+            if let Some(supervisor) = crate::indexer::worker::connect(&settings).await {
+                return crate::indexer::worker::run(settings, supervisor, host)
+                    .await
+                    .map(Some);
+            }
+        }
         let mut full_args = vec!["envio".to_string()];
         full_args.extend(args);
 

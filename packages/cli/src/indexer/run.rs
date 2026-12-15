@@ -9,19 +9,21 @@ use std::sync::Arc;
 
 use super::Indexer;
 use super::config::{CommandFields, IndexerConfig, ProjectConfig};
-use super::host::{Host, StartIndexerOptions, SuperviseOptions};
+use super::host::{Host, PlannedWorker, StartIndexerOptions};
 use super::startup::Purpose;
-use super::supervisor;
+use super::supervisor::{self, ForkSettings, Group, Outcome, WorkerFailed, worker_name};
 use super::{MakeOptions, ServeOptions};
 use crate::clock::ClockHandle;
 use crate::executor::StartRun;
+use crate::logger::Level;
+use serde_json::json;
 
 /// What a run that ended exits the process with. A run that keeps going, as
 /// `envio dev` does once every chain is at its end block, never ends.
 pub(crate) type ExitCode = i32;
 
-const SUCCESS: ExitCode = 0;
-const FAILURE: ExitCode = 1;
+pub(crate) const SUCCESS: ExitCode = 0;
+pub(crate) const FAILURE: ExitCode = 1;
 
 /// Starts the run `run` describes and settles once it has ended.
 pub(crate) async fn start(run: StartRun, host: Host) -> napi::Result<ExitCode> {
@@ -48,9 +50,6 @@ pub(crate) async fn start(run: StartRun, host: Host) -> napi::Result<ExitCode> {
         .config_relative_to_root()
         .to_string_lossy()
         .into_owned();
-    let env: Vec<(String, String)> = std::iter::once(("ENVIO_CONFIG".to_string(), config_path))
-        .chain(env)
-        .collect();
     let command = CommandFields {
         isolated_chains: (!chains.is_empty()).then(|| {
             chains
@@ -73,14 +72,19 @@ pub(crate) async fn start(run: StartRun, host: Host) -> napi::Result<ExitCode> {
         return Ok(FAILURE);
     }
     match supervisor::plan_for_run(&config) {
-        Some(workers) => Ok(exit_code(
-            host.supervise(SuperviseOptions {
-                workers,
-                reset,
-                env: env.into_iter().collect(),
-            })
-            .await?,
-        )),
+        Some(workers) => {
+            supervise(
+                config,
+                &workers,
+                Split {
+                    reset,
+                    config_path,
+                    run_env: env,
+                },
+                &host,
+            )
+            .await
+        }
         None => index(config, reset, &host).await,
     }
 }
@@ -101,10 +105,11 @@ fn cache_dir() -> napi::Result<PathBuf> {
 
 /// Makes the indexer of `config` the way a run serves it, on the stores the
 /// environment names.
-async fn make_indexer(
+pub(crate) async fn make_indexer(
     config: Arc<IndexerConfig>,
     purpose: Purpose,
     reset: bool,
+    serve: Option<ServeOptions>,
     host: &Host,
 ) -> napi::Result<Indexer> {
     let logger = host.logger.bind(vec![]);
@@ -116,11 +121,7 @@ async fn make_indexer(
         head_retry: None,
         cache_dir: cache_dir()?.to_string_lossy().into_owned(),
         source_timing: None,
-        serve: Some(ServeOptions {
-            port: None,
-            keep_process_alive: true,
-            draws_progress: true,
-        }),
+        serve,
     };
     let started = host
         .on_js_thread(move |env| {
@@ -141,18 +142,8 @@ async fn make_indexer(
 /// Runs every chain in this process. The handlers are type-checked while
 /// the storage is made ready, and a check that fails ends the run there.
 async fn index(config: Arc<IndexerConfig>, reset: bool, host: &Host) -> napi::Result<ExitCode> {
-    let made = make_indexer(config, Purpose::Index, reset, host);
-    let checked = async {
-        match host.type_check().await.map_err(Some)? {
-            true => Ok(()),
-            false => Err(None),
-        }
-    };
-    let indexer = match tokio::try_join!(async { made.await.map_err(Some) }, checked) {
-        Ok((indexer, ())) => indexer,
-        Err(Some(error)) => return Err(error),
-        // Logged by the check.
-        Err(None) => return Ok(FAILURE),
+    let Some(indexer) = make_checked(config, Purpose::Index, reset, host).await? else {
+        return Ok(FAILURE);
     };
     let finished = host
         .start_indexer(
@@ -163,4 +154,152 @@ async fn index(config: Arc<IndexerConfig>, reset: bool, host: &Host) -> napi::Re
         )
         .await?;
     Ok(exit_code(finished))
+}
+
+/// The run's serving indexer, made while the host type-checks the handlers.
+/// None once the check failed, which it has logged: the run ends there.
+async fn make_checked(
+    config: Arc<IndexerConfig>,
+    purpose: Purpose,
+    reset: bool,
+    host: &Host,
+) -> napi::Result<Option<Indexer>> {
+    let serve = ServeOptions {
+        port: None,
+        keep_process_alive: true,
+        draws_progress: true,
+    };
+    let made = make_indexer(config, purpose, reset, Some(serve), host);
+    let checked = async {
+        match host.type_check().await.map_err(Some)? {
+            true => Ok(()),
+            false => Err(None),
+        }
+    };
+    match tokio::try_join!(async { made.await.map_err(Some) }, checked) {
+        Ok((indexer, ())) => Ok(Some(indexer)),
+        Err(Some(error)) => Err(error),
+        Err(None) => Ok(None),
+    }
+}
+
+/// What a split run needs beyond the config.
+struct Split {
+    reset: bool,
+    /// Where the workers find the config, relative to the project root.
+    config_path: String,
+    /// Set over the supervisor's environment in every worker's.
+    run_env: Vec<(String, String)>,
+}
+
+/// Runs the chains in `workers`' processes: creates the schema for every
+/// chain, forks a worker per plan entry, and serves the run's metrics, console
+/// and display from what they report. Settles once every worker has exited.
+async fn supervise(
+    config: Arc<IndexerConfig>,
+    workers: &[PlannedWorker],
+    split: Split,
+    host: &Host,
+) -> napi::Result<ExitCode> {
+    // Every chain's state has to exist before a worker resumes it: an
+    // isolated run refuses to initialize, precisely so it can't create rows
+    // for its own chains and leave the chains it skipped with nothing to
+    // resume. The handlers are checked here once, so the workers don't each
+    // check the same handlers. The supervisor serves the run's metrics,
+    // console and display from what its workers report.
+    let Some(indexer) = make_checked(config.clone(), Purpose::Supervise, split.reset, host).await?
+    else {
+        return Ok(FAILURE);
+    };
+    let indexer = Arc::new(indexer);
+    {
+        let indexer = indexer.clone();
+        host.on_js_thread(move |env| indexer.start_supervising(env))
+            .await?;
+    }
+    // Its workers get the whole connection budget.
+    indexer.storage()?.inner.close();
+
+    let logger = host.logger.bind(vec![]);
+    // The counts ride as fields rather than in the sentence: the connection
+    // limit is the only setting that decides any of this, and a reader who
+    // wants to change it has nothing else to go on.
+    logger.log(
+        Level::INFO,
+        "Indexing will be split across multiple processes for faster and more reliable indexing.",
+        &json!({
+            "chains": config.startup.chains.len(),
+            "processes": workers.len(),
+            "maxConnections": config.env.db.max_connections,
+        }),
+    );
+
+    // Whichever signal asks the run to stop, the supervisor is the one that
+    // stops the workers: an interrupt from the terminal reaches them too, but
+    // they leave it to the supervisor.
+    let (stop_sender, mut stop) = tokio::sync::mpsc::unbounded_channel();
+    host.listen_to_signals(&["SIGTERM", "SIGINT"], move || {
+        let _ = stop_sender.send(());
+    })
+    .await?;
+
+    // Decided before the first fork: it is what makes a worker's output the
+    // supervisor's to print.
+    let draws_progress = config.env.tui;
+    let group = Group::fork(
+        workers,
+        &host.entry,
+        &ForkSettings {
+            // A run that resumed with every chain already caught up owes
+            // nobody a wait: its workers start realtime and there is no
+            // barrier to open.
+            hold_realtime: !indexer.is_realtime(),
+            is_dev: config.host.is_dev,
+            config_path: split.config_path,
+            indexer_env: config.env.clone(),
+            run_env: split.run_env,
+            pipe_output: draws_progress,
+        },
+        &supervisor::print_output(),
+        logger.clone(),
+    )
+    .map_err(|error| {
+        napi::Error::from_reason(format!(
+            "Failed to listen for the indexer's workers: {error}"
+        ))
+    })?;
+    let outcome = group
+        .run(
+            |worker, snapshot| {
+                if let Err(error) = indexer.add_worker_snapshot(worker_name(worker), snapshot) {
+                    logger.log(
+                        Level::ERROR,
+                        "A worker's report couldn't be read.",
+                        &json!({ "err": error.reason }),
+                    );
+                }
+            },
+            &mut stop,
+        )
+        .await;
+
+    // The server and the signal listeners would keep this process up after
+    // its last worker is gone, so the group's end has to end the process. A
+    // display is the exception, as it is for a single process: it keeps the
+    // final state on screen until a stop signal ends it.
+    match outcome {
+        Err(WorkerFailed) => {
+            logger.log(Level::ERROR, WorkerFailed::MESSAGE, &json!({}));
+            Ok(FAILURE)
+        }
+        Ok(Outcome::Stopped) => Ok(SUCCESS),
+        Ok(Outcome::Finished) if !draws_progress => {
+            logger.log(Level::INFO, "Exiting with success", &json!({}));
+            Ok(SUCCESS)
+        }
+        Ok(Outcome::Finished) => {
+            stop.recv().await;
+            Ok(SUCCESS)
+        }
+    }
 }
