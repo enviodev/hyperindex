@@ -165,10 +165,6 @@ type hostEvent = {
   sighash?: string,
   params: array<Internal.paramMeta>,
   kind?: string,
-  // EVM: what the event selects, the always-selected number, timestamp and
-  // hash first.
-  blockFields: array<Internal.evmBlockField>,
-  transactionFields: array<Internal.evmTransactionField>,
   svm?: hostSvmEvent,
 }
 
@@ -500,8 +496,6 @@ let buildContractEvents = (
         ~eventName,
         ~sighash=event.sighash,
         ~params=event.params,
-        ~blockFields=event.blockFields,
-        ~transactionFields=event.transactionFields,
       ) :> Internal.eventConfig)
     }
   })

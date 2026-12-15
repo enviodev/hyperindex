@@ -753,6 +753,7 @@ mod tests {
                 transaction_masks: vec![],
                 event_block_masks: vec![],
                 transaction_registrations: vec![],
+                dispatch: Default::default(),
             },
             &crate::address_store::test_support::evm_store(&[]),
         )

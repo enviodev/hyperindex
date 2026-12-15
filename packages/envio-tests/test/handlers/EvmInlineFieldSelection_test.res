@@ -205,14 +205,15 @@ chains:
 `,
 ).config
 
-let selections = (registrations: HandlerRegister.registrations, ~chain="1") => {
-  let chainRegistrations: HandlerRegister.chainRegistrations =
-    registrations.byChainId->Utils.Dict.dangerouslyGetNonOption(chain)->Option.getOrThrow
-  chainRegistrations.onEventRegistrations->Array.map(reg => (
-    reg.fieldSelection.blockFields->Utils.Set.toArray->Array.toSorted(String.compare),
-    reg.fieldSelection.transactionFields->Utils.Set.toArray->Array.toSorted(String.compare),
+// Each registration's block and transaction fields: its inline ones, or else
+// what config.yaml selects for its event.
+let selections = (registrations: HandlerRegister.registrations, ~chain=1) =>
+  (registrations.compiled->Core.compiledChain(chain->ChainId.fromInt)).events->Array.map(({
+    fields,
+  }) => (
+    fields.blockFields->Array.toSorted(String.compare),
+    fields.transactionFields->Array.toSorted(String.compare),
   ))
-}
 
 // Registers against a config of its own, so the handler-module registrations
 // asserted above have to be read first.
@@ -288,7 +289,7 @@ describe("EVM inline field selection", () => {
         setHandler(~fields={block: ["miner"]}, ())
       },
     )
-    t.expect((registrations->selections, registrations->selections(~chain="137"))).toEqual((
+    t.expect((registrations->selections, registrations->selections(~chain=137))).toEqual((
       [(["number"], ["to"]), (["miner", "number"], [])],
       [(["miner", "number"], [])],
     ))
@@ -309,7 +310,7 @@ describe("EVM inline field selection", () => {
         )
       },
     )
-    t.expect((registrations->selections, registrations->selections(~chain="137"))).toEqual((
+    t.expect((registrations->selections, registrations->selections(~chain=137))).toEqual((
       [(["number", "parentHash"], ["gasUsed"])],
       [(["number", "parentHash"], [])],
     ))

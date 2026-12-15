@@ -11,6 +11,7 @@ use napi::Env;
 use napi::bindgen_prelude::ArrayBuffer;
 use napi_derive::napi;
 
+use super::Dispatch;
 use super::tables::table::RowRef;
 use super::walk::{Built, Item, ItemLinks};
 use crate::ecosystems::evm::format::{
@@ -125,7 +126,7 @@ pub(crate) enum ItemFormat {
 
 const FORMAT_BITS: u32 = 3;
 
-pub(crate) const ITEM_COLUMNS: [(&str, ReadKind); 8] = [
+pub(crate) const ITEM_COLUMNS: [(&str, ReadKind); 12] = [
     // The item's `ItemFormat` in the low `FORMAT_BITS`, and above them its row
     // in its format's own arena.
     ("detail", ReadKind::Float),
@@ -137,6 +138,12 @@ pub(crate) const ITEM_COLUMNS: [(&str, ReadKind); 8] = [
     ("skipped", ReadKind::Bool),
     // A decoded item's record.
     ("tape", ReadKind::Float),
+    // What JavaScript runs the item with, from `Dispatch`: its callbacks'
+    // slots, and an event's place in `Config.chain`.
+    ("handlerSlot", ReadKind::Float),
+    ("contractRegisterSlot", ReadKind::Float),
+    ("contractIndex", ReadKind::Float),
+    ("eventIndex", ReadKind::Float),
 ];
 
 mod item_column {
@@ -148,6 +155,10 @@ mod item_column {
     pub(super) const SRC_ADDRESS: usize = 5;
     pub(super) const SKIPPED: usize = 6;
     pub(super) const TAPE: usize = 7;
+    pub(super) const HANDLER_SLOT: usize = 8;
+    pub(super) const CONTRACT_REGISTER_SLOT: usize = 9;
+    pub(super) const CONTRACT_INDEX: usize = 10;
+    pub(super) const EVENT_INDEX: usize = 11;
 }
 
 fn item_columns() -> Vec<ColumnRead> {
@@ -180,7 +191,35 @@ pub(crate) fn svm_columns() -> Vec<ColumnRead> {
         ColumnRead::scalar("isInner", ReadKind::Bool),
         ColumnRead::scalar("args", ReadKind::Tape),
         ColumnRead::scalar("logs", ReadKind::Tape),
+        ColumnRead::scalar("fields", ReadKind::Float),
     ]
+}
+
+/// The instruction and log fields an SVM handler reads, one bit each, as
+/// `SvmEventItem` tests them. A name no bit stands for selects nothing.
+pub(crate) fn svm_field_bits(instruction_fields: &[String], log_fields: &[String]) -> u32 {
+    const INSTRUCTION: [&str; 6] = [
+        "programId",
+        "data",
+        "path",
+        "isInner",
+        "accounts",
+        "accountArguments",
+    ];
+    const LOG: [&str; 2] = ["kind", "message"];
+    let bit_of = |names: &[&str], offset: u32, name: &String| {
+        (0u32..)
+            .zip(names)
+            .find(|(_, known)| *known == name)
+            .map_or(0, |(position, _)| 1 << (offset + position))
+    };
+    let instruction_offset = 0;
+    let log_offset = u32::try_from(INSTRUCTION.len()).unwrap_or(u32::MAX);
+    instruction_fields
+        .iter()
+        .map(|name| bit_of(&INSTRUCTION, instruction_offset, name))
+        .chain(log_fields.iter().map(|name| bit_of(&LOG, log_offset, name)))
+        .fold(0, |bits, bit| bits | bit)
 }
 
 fn link_columns() -> Vec<ColumnRead> {
@@ -289,7 +328,7 @@ fn seal(columns: &[ColumnRead], arena: &mut Arena) -> Result<ArenaShape> {
 }
 
 /// Lays built items out as arenas and holds them for JavaScript.
-pub(crate) fn lay_out(built: Built) -> Result<BuiltItems> {
+pub(crate) fn lay_out(built: Built, dispatch: &Dispatch) -> Result<BuiltItems> {
     let Built {
         items,
         links,
@@ -429,6 +468,15 @@ pub(crate) fn lay_out(built: Built) -> Result<BuiltItems> {
                 svm.bool(6, *is_inner);
                 svm.optional_tape(7, &mut tapes, args.as_ref());
                 svm.optional_tape(8, &mut tapes, logs.as_ref());
+                svm.num(
+                    9,
+                    f64::from(
+                        dispatch
+                            .events
+                            .get(*registration as usize)
+                            .map_or(0, |event| event.svm_fields),
+                    ),
+                );
                 writer.num(item_column::BLOCK_NUMBER, *slot as f64);
                 writer.num(item_column::LOG_INDEX, *transaction_index as f64);
                 writer.num(item_column::TRANSACTION_INDEX, *transaction_index as f64);
@@ -505,6 +553,7 @@ pub(crate) fn lay_out(built: Built) -> Result<BuiltItems> {
         for column in unset {
             writer.null(*column);
         }
+        write_dispatch(&mut writer, item, dispatch);
         writer.end_row();
     }
 
@@ -569,6 +618,66 @@ pub(crate) fn lay_out(built: Built) -> Result<BuiltItems> {
         tapes,
         last_block: last_block.map(u64_to_js),
     })
+}
+
+/// The item's callbacks' slots and, for an event, its place in the config;
+/// null where `dispatch` has none.
+fn write_dispatch(writer: &mut ArenaWriter, item: &Item, dispatch: &Dispatch) {
+    let optional = |writer: &mut ArenaWriter, column: usize, value: Option<u32>| match value {
+        Some(value) => writer.num(column, f64::from(value)),
+        None => writer.null(column),
+    };
+    let (handler_slot, contract_register_slot, event) = match item {
+        Item::EvmLog { registration, .. }
+        | Item::Fuel { registration, .. }
+        | Item::Svm { registration, .. }
+        | Item::Decoded {
+            registration,
+            is_block: false,
+            ..
+        } => match dispatch.events.get(*registration as usize) {
+            Some(event) => (
+                event.handler_slot,
+                event.contract_register_slot,
+                Some(event.event),
+            ),
+            None => (None, None, None),
+        },
+        Item::Block { registration, .. }
+        | Item::Decoded {
+            registration,
+            is_block: true,
+            ..
+        } => (
+            dispatch.block_slots.get(*registration as usize).copied(),
+            None,
+            None,
+        ),
+        Item::Transaction { registration, .. } => (
+            dispatch
+                .transaction_slots
+                .get(*registration as usize)
+                .copied(),
+            None,
+            None,
+        ),
+    };
+    optional(writer, item_column::HANDLER_SLOT, handler_slot);
+    optional(
+        writer,
+        item_column::CONTRACT_REGISTER_SLOT,
+        contract_register_slot,
+    );
+    optional(
+        writer,
+        item_column::CONTRACT_INDEX,
+        event.map(|position| position.contract),
+    );
+    optional(
+        writer,
+        item_column::EVENT_INDEX,
+        event.map(|position| position.event),
+    );
 }
 
 /// One field across all rows, `None` where a row has no value.
@@ -878,5 +987,38 @@ fn give_back(mut lent: Lent, buffers: Vec<ArrayBuffer>) -> napi::Result<()> {
             std::mem::forget(lent);
             Err(error)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::svm_field_bits;
+
+    // `SvmEventItem` reads these bits by position.
+    #[test]
+    fn svm_field_bits_number_instruction_fields_then_log_fields() {
+        let names = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| name.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            [
+                svm_field_bits(
+                    &names(&[
+                        "programId",
+                        "data",
+                        "path",
+                        "isInner",
+                        "accounts",
+                        "accountArguments",
+                    ]),
+                    &names(&["kind", "message"]),
+                ),
+                svm_field_bits(&names(&["accounts", "args"]), &names(&["message"])),
+            ],
+            [0b1111_1111, 0b1001_0000]
+        );
     }
 }

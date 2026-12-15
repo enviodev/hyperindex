@@ -1,20 +1,9 @@
 type name = | @as("evm") Evm | @as("fuel") Fuel | @as("svm") Svm
 
-/** What a block handler's `fields` option selects from. */
-type onBlockFields = {
-  /** In mask order: a field's index is its bit in the blocks table's mask. */
-  fields: array<string>,
-  /** The field keying a block in the buffer, which a handler always has. */
-  keyField: string,
-  mask: Utils.Set.t<string> => float,
-}
-
 type t = {
   name: name,
   blockNumberName: string,
   blockTimestampName: string,
-  /** `None` where block handlers get the block's key alone (Fuel). */
-  onBlockFields: option<onBlockFields>,
   /** Method name that the block handler is exposed under on the public
       `indexer` object: `"onBlock"` for chain-based ecosystems, `"onSlot"`
       for SVM. Centralised here so adding a new ecosystem only requires a
@@ -76,16 +65,14 @@ let getItemEvent = {
 let loggerForItem = (item: Internal.item, ~ecosystem: t, ~logger: Logger.t): Logger.t =>
   switch item {
   | Internal.Event(_) => ecosystem.withEventFields(item->Internal.castUnsafeEventItem, ~logger)
-  | Block({blockNumber, onBlockRegistration}) =>
+  | Block({blockNumber, name}) =>
     logger->Logger.withFieldsJson(
-      `{"onBlock":${JSON.stringify(
-          JSON.String(onBlockRegistration.name),
-        )},"block":${blockNumber->Int.toString}}`,
+      `{"onBlock":${JSON.stringify(JSON.String(name))},"block":${blockNumber->Int.toString}}`,
     )
-  | Transaction({blockNumber, transactionIndex, onTransactionRegistration}) =>
+  | Transaction({blockNumber, transactionIndex, name}) =>
     logger->Logger.withFieldsJson(
       `{"onTransaction":${JSON.stringify(
-          JSON.String(onTransactionRegistration.name),
+          JSON.String(name),
         )},"block":${blockNumber->Int.toString},"transactionIndex":${transactionIndex->Int.toString}}`,
     )
   }

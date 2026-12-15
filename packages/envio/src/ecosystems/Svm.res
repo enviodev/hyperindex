@@ -1,35 +1,3 @@
-// Ordered transaction field names, the field codes shared with the Rust store
-// (`SvmTxField`). Derived from the typed field list so the two can't drift;
-// `Internal.allSvmTransactionFields` is pinned to the Rust ordinal order by a test.
-let transactionFields =
-  Internal.allSvmTransactionFields->(
-    Utils.magic: array<Internal.svmTransactionField> => array<string>
-  )
-
-// One instruction's selected transaction fields → store selection bitmask.
-// Computed per event at config build and cached on the event config.
-let eventTransactionFieldMask = FieldMask.makeMaskFn(transactionFields)
-
-// Ordered block field names. The index of each is the field code shared with the
-// Rust store (`SvmBlockField`), so keep this order in sync.
-let blockFields = [
-  "slot",
-  "time",
-  "hash",
-  "height",
-  "parentSlot",
-  "parentHash",
-  "transactionCount",
-  "failedTransactionCount",
-]
-
-// `slot` is always included (the item's key); every other block field is
-// opt-in via handler `fields.block`. All are materialised from the store.
-//
-// One instruction's selected block fields → store selection bitmask. Computed per
-// event at config build and cached on the event config.
-let eventBlockFieldMask = FieldMask.makeMaskFn(blockFields)
-
 let attachAccountActivities = (payload: Internal.eventPayload, tx: Internal.eventTransaction) => {
   let instruction = payload->(Utils.magic: Internal.eventPayload => dict<unknown>)
   let transaction = tx->(Utils.magic: Internal.eventTransaction => dict<unknown>)
@@ -75,7 +43,6 @@ let make = (): Ecosystem.t => {
   name: Svm,
   blockNumberName: "height",
   blockTimestampName: "time",
-  onBlockFields: Some({fields: blockFields, keyField: "slot", mask: eventBlockFieldMask}),
   onBlockMethodName: "onSlot",
   contractNoun: "program",
   eventNoun: "instruction",
@@ -88,7 +55,7 @@ let make = (): Ecosystem.t => {
   toEvent: eventItem => eventItem.payload->(Utils.magic: Internal.eventPayload => Internal.event),
   withEventFields: (eventItem, ~logger) =>
     logger->Logger.withFieldsJson(
-      `{${eventItem.onEventRegistration.eventConfig->instructionJson},"slot":${eventItem.blockNumber->Int.toString}}`,
+      `{${eventItem.eventConfig->instructionJson},"slot":${eventItem.blockNumber->Int.toString}}`,
     ),
   toRawEvent: _ => JsError.throwWithMessage("Raw events are not supported for SVM"),
 }

@@ -132,9 +132,7 @@ impl<'a> ReceiptView<'a> {
     }
 }
 
-/// Block field codes shared with ReScript by ordinal: the order mirrors
-/// `Fuel.res` `blockFields`, and the ordinal is the field's bit in a
-/// selection mask and its column in the blocks table.
+/// Block field codes: the ordinal is the field's bit in a selection mask and its column in the blocks table.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, VariantArray)]
 #[repr(i32)]
 pub(crate) enum FuelBlockField {

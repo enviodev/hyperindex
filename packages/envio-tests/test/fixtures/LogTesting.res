@@ -54,7 +54,7 @@ logAtEveryLevel(~shown=#info)
 logAtEveryLevel(~shown=#debug)
 logAtEveryLevel(~shown=#info)
 
-// The per-item logger reads the contract and event names off the registration
+// The per-item logger reads the contract and event names off the event config
 // and the address off the payload; nothing else about the item is logged.
 // A new item each time: an item keeps the logger first built for it.
 let makeItem = () => Internal.Event({
@@ -62,9 +62,9 @@ let makeItem = () => Internal.Event({
   blockNumber: 1,
   logIndex: 11,
   transactionIndex: 0,
-  onEventRegistration: {
-    "eventConfig": {"contractName": "Gravatar", "name": "NewGravatar"},
-  }->(Utils.magic: {..} => Internal.onEventRegistration),
+  eventConfig: {"contractName": "Gravatar", "name": "NewGravatar"}->(
+    Utils.magic: {..} => Internal.eventConfig
+  ),
   payload: {
     "srcAddress": "0xabc0000000000000000000000000000000000000"->Address.unsafeFromString,
   }->(Utils.magic: {..} => Internal.eventPayload),

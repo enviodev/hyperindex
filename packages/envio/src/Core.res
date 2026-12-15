@@ -106,15 +106,6 @@ type addon = {
     ~lengths: array<int>,
   ) => array<Address.t>,
   canonicalContractNames: array<string> => array<string>,
-  // Ordered transaction-field names exposed for the field-code contract test
-  // (the ReScript `transactionFields` arrays must match the Rust ordinals).
-  evmTransactionFieldNames: unit => array<string>,
-  svmTransactionFieldNames: unit => array<string>,
-  // Ordered block-field names for the same contract test (`blockFields` arrays
-  // must match the Rust ordinals).
-  evmBlockFieldNames: unit => array<string>,
-  svmBlockFieldNames: unit => array<string>,
-  fuelBlockFieldNames: unit => array<string>,
 }
 
 @module("node:module") external createRequire: string => {..} = "createRequire"
@@ -374,15 +365,14 @@ type onTransactionCall = {
   callSite: callSite,
 }
 
-// The fields a registration reads when it names its own.
+// The fields a registration reads: its inline ones, or else what config.yaml
+// selects for its event.
 type compiledFields = {
   blockFields: array<string>,
   transactionFields: array<string>,
   instructionFields: array<string>,
   accountActivityFields: array<string>,
   logFields: array<string>,
-  blockMask: float,
-  transactionMask: float,
 }
 
 type compiledEvent = {
@@ -395,9 +385,12 @@ type compiledEvent = {
   filterByAddresses: bool,
   dependsOnAddresses: bool,
   startBlock?: int,
-  fields?: compiledFields,
+  fields: compiledFields,
   // EVM only.
   topicFilters?: array<Internal.topicFilter>,
+  // SVM: the instruction and log fields its items deliver, as
+  // `SvmEventItem.item.fields` holds them.
+  svmFields: int,
 }
 
 type compiledBlock = {

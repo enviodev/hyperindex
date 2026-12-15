@@ -67,13 +67,14 @@ type resolveSelection = (
   ~clientFilteredContracts: option<array<string>>,
 ) => Source.selection
 
-// Resolves a query's selection against the chain's registrations. A
-// registration's index is its position in the chain's array:
-// `HandlerRegister` assigns it so.
+// Resolves a query's selection against the chain's registrations as Rust
+// compiled them, each at its index.
 let resolveSelectionOf = (
-  ~onEventRegistrations: array<Internal.onEventRegistration>,
-  ~onBlockRegistrations: array<Internal.onBlockRegistration>,
-  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
+  {
+    events: onEventRegistrations,
+    blocks: onBlockRegistrations,
+    transactions: onTransactionRegistrations,
+  }: Core.compiledChain,
 ): resolveSelection =>
   (
     ~onEventRegistrationIndexes,

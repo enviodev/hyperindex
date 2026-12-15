@@ -813,6 +813,7 @@ mod tests {
                     registration(0, Some(SENDER)),
                     registration(1, None),
                 ],
+                dispatch: Default::default(),
             },
             &store,
         )

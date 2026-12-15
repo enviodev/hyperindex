@@ -221,9 +221,7 @@ describe("FetchState client-side address filtering", () => {
               query.partitionId,
               query.fromBlock,
               selection.onBlockRegistrations->Array.map(registration => registration.name),
-              selection.onEventRegistrations->Array.map(
-                registration => registration.eventConfig.contractName,
-              ),
+              selection.onEventRegistrations->Array.map(registration => registration.contractName),
               selection.clientFilteredContracts,
             )
           },
@@ -290,7 +288,7 @@ describe("FetchState client-side address filtering", () => {
             query.partitionId,
             query->MockSource.addresses->Array.map(Address.toString),
             (query->MockSource.selection).onEventRegistrations->Array.map(
-              registration => registration.eventConfig.contractName,
+              registration => registration.contractName,
             ),
             (query->MockSource.selection).clientFilteredContracts,
           ),

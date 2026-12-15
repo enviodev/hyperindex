@@ -17,6 +17,7 @@ use strum::VariantArray;
 
 use super::config::{HostChain, HostContract, HostEvent, IndexerConfig, ParamJson, ProjectConfig};
 use crate::chain_buffer::Ecosystem;
+use crate::chain_buffer::deliver::svm_field_bits;
 use crate::chain_buffer::matching::transactions::OnTransactionRegistrationInput;
 use crate::chain_buffer::schedule::BlockHandlerInput;
 use crate::chain_buffer::selection::fuel::{FuelEventKind, FuelOnEventRegistrationInput};
@@ -26,7 +27,9 @@ use crate::chain_buffer::selection::svm::{
 use crate::chain_buffer::selection::svm_fields;
 use crate::chain_buffer::tables::fuel::FuelBlockField;
 use crate::chain_buffer::tables::svm::{SvmBlockField, SvmTxField};
-use crate::chain_buffer::{ChainHandlers, RegistrationsInput};
+use crate::chain_buffer::{
+    ChainHandlers, Dispatch, EventDispatch, EventPosition, RegistrationsInput,
+};
 use crate::ecosystems::evm::fields::{BlockField, EvmBlockField, EvmTxField, TransactionField};
 use crate::ecosystems::evm::registration::{OnEventRegistrationInput, ParamMeta};
 use crate::ecosystems::evm::topic_encoding::encode_indexed_topic_value;
@@ -162,7 +165,9 @@ enum EventFilter {
     },
     /// envio-tests' MockSource delivers its items through a registration of
     /// an EVM event config.yaml doesn't declare. It selects no logs.
-    Mock,
+    /// `position` is where MockSource put the event in JavaScript's
+    /// `Config.chain`, whose chain the registry's config may not have.
+    Mock { position: EventPosition },
 }
 
 impl EventFilter {
@@ -172,7 +177,7 @@ impl EventFilter {
                 .iter()
                 .flatten()
                 .any(|constraint| *constraint == TopicConstraint::ContractAddresses),
-            EventFilter::Fuel { .. } | EventFilter::Svm { .. } | EventFilter::Mock => false,
+            EventFilter::Fuel { .. } | EventFilter::Svm { .. } | EventFilter::Mock { .. } => false,
         }
     }
 
@@ -181,7 +186,7 @@ impl EventFilter {
         match self {
             EventFilter::Evm(filters) => filters.is_empty(),
             EventFilter::Fuel { skipped } => *skipped,
-            EventFilter::Svm { .. } | EventFilter::Mock => false,
+            EventFilter::Svm { .. } | EventFilter::Mock { .. } => false,
         }
     }
 
@@ -227,7 +232,7 @@ impl EventRegistrationEntry {
     fn start_block_matters_equal(&self, other: &EventRegistrationEntry) -> bool {
         match self.filter {
             EventFilter::Svm { .. } => true,
-            EventFilter::Evm(_) | EventFilter::Fuel { .. } | EventFilter::Mock => {
+            EventFilter::Evm(_) | EventFilter::Fuel { .. } | EventFilter::Mock { .. } => {
                 self.start_block == other.start_block
             }
         }
@@ -1579,12 +1584,13 @@ struct EventView {
     depends_on_addresses: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     start_block: Option<i64>,
-    /// Absent when it reads what config.yaml selects for its event.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    fields: Option<FieldsView>,
+    /// Its inline fields, or else what config.yaml selects for its event.
+    fields: FieldsView,
     /// EVM, as `Internal.topicFilter` holds them.
     #[serde(skip_serializing_if = "Option::is_none")]
     topic_filters: Option<Vec<Value>>,
+    /// SVM: the fields its items deliver, as `svm_field_bits` packs them.
+    svm_fields: u32,
 }
 
 #[derive(Serialize)]
@@ -1595,8 +1601,6 @@ struct FieldsView {
     instruction_fields: Vec<String>,
     account_activity_fields: Vec<String>,
     log_fields: Vec<String>,
-    block_mask: f64,
-    transaction_mask: f64,
 }
 
 #[derive(Serialize)]
@@ -1705,12 +1709,19 @@ impl CompiledRegistrations {
         let mut programs: Vec<SvmProgramInput> = Vec::new();
         let mut transaction_masks = Vec::new();
         let mut event_block_masks = Vec::new();
+        let mut event_dispatch = Vec::with_capacity(chain.events.len());
         for (index, entry) in (0u32..).zip(&chain.events) {
             let fields = self.fields_of(entry);
             let (block_mask, transaction_mask) = self.masks_of(&fields);
             transaction_masks.push(transaction_mask);
             event_block_masks.push(block_mask);
-            if entry.filter == EventFilter::Mock {
+            event_dispatch.push(EventDispatch {
+                handler_slot: entry.handler_slot,
+                contract_register_slot: entry.contract_register_slot,
+                event: self.event_position(host_chain, entry)?,
+                svm_fields: svm_field_bits(&fields.instruction, &fields.log),
+            });
+            if matches!(entry.filter, EventFilter::Mock { .. }) {
                 evm.push(OnEventRegistrationInput {
                     index: i64::from(index),
                     sighash: Some(format!("0x{}", "0".repeat(64))),
@@ -1736,7 +1747,9 @@ impl CompiledRegistrations {
                 )));
             };
             match &entry.filter {
-                EventFilter::Mock => unreachable!("a mock registration has no event to look up"),
+                EventFilter::Mock { .. } => {
+                    unreachable!("a mock registration has no event to look up")
+                }
                 EventFilter::Evm(filters) => evm.push(OnEventRegistrationInput {
                     index: i64::from(index),
                     sighash: event.sighash.clone(),
@@ -1912,6 +1925,11 @@ impl CompiledRegistrations {
                     block_field_mask: entry.block_field_mask,
                 })
                 .collect(),
+            dispatch: Dispatch {
+                events: event_dispatch,
+                block_slots: chain.blocks.iter().map(|entry| entry.slot).collect(),
+                transaction_slots: chain.transactions.iter().map(|entry| entry.slot).collect(),
+            },
         };
         let events = (0u32..)
             .zip(&chain.events)
@@ -1955,47 +1973,46 @@ impl CompiledRegistrations {
                 .events
                 .iter()
                 .enumerate()
-                .map(|(index, entry)| EventView {
-                    index,
-                    contract_name: entry.contract_name.clone(),
-                    event_name: entry.event_name.clone(),
-                    handler_slot: entry.handler_slot,
-                    contract_register_slot: entry.contract_register_slot,
-                    is_wildcard: entry.is_wildcard,
-                    filter_by_addresses: entry.filter.filter_by_addresses(),
-                    depends_on_addresses: entry.depends_on_addresses(),
-                    start_block: entry.start_block,
-                    fields: entry.inline_fields.as_ref().map(|fields| {
-                        let (block_mask, transaction_mask) = self.masks_of(fields);
-                        FieldsView {
-                            block_fields: fields.block.clone(),
-                            transaction_fields: fields.transaction.clone(),
-                            instruction_fields: fields.instruction.clone(),
-                            account_activity_fields: fields.account_activity.clone(),
-                            log_fields: fields.log.clone(),
-                            block_mask,
-                            transaction_mask,
-                        }
-                    }),
-                    topic_filters: match &entry.filter {
-                        EventFilter::Evm(filters) => Some(
-                            filters
-                                .iter()
-                                .map(|filter| {
-                                    let mut view = Map::new();
-                                    for (position, constraint) in filter.iter().enumerate() {
-                                        view.insert(
-                                            format!("topic{position}"),
-                                            topic_view(constraint, &entry.contract_name),
-                                        );
-                                    }
-                                    Value::Object(view)
-                                })
-                                .collect(),
-                        ),
-                        EventFilter::Mock => Some(vec![]),
-                        EventFilter::Fuel { .. } | EventFilter::Svm { .. } => None,
-                    },
+                .map(|(index, entry)| {
+                    let fields = self.fields_of(entry);
+                    EventView {
+                        index,
+                        contract_name: entry.contract_name.clone(),
+                        event_name: entry.event_name.clone(),
+                        handler_slot: entry.handler_slot,
+                        contract_register_slot: entry.contract_register_slot,
+                        is_wildcard: entry.is_wildcard,
+                        filter_by_addresses: entry.filter.filter_by_addresses(),
+                        depends_on_addresses: entry.depends_on_addresses(),
+                        start_block: entry.start_block,
+                        svm_fields: svm_field_bits(&fields.instruction, &fields.log),
+                        fields: FieldsView {
+                            block_fields: fields.block,
+                            transaction_fields: fields.transaction,
+                            instruction_fields: fields.instruction,
+                            account_activity_fields: fields.account_activity,
+                            log_fields: fields.log,
+                        },
+                        topic_filters: match &entry.filter {
+                            EventFilter::Evm(filters) => Some(
+                                filters
+                                    .iter()
+                                    .map(|filter| {
+                                        let mut view = Map::new();
+                                        for (position, constraint) in filter.iter().enumerate() {
+                                            view.insert(
+                                                format!("topic{position}"),
+                                                topic_view(constraint, &entry.contract_name),
+                                            );
+                                        }
+                                        Value::Object(view)
+                                    })
+                                    .collect(),
+                            ),
+                            EventFilter::Mock { .. } => Some(vec![]),
+                            EventFilter::Fuel { .. } | EventFilter::Svm { .. } => None,
+                        },
+                    }
                 })
                 .collect(),
             blocks: chain
@@ -2033,6 +2050,51 @@ impl CompiledRegistrations {
         serde_json::to_value(view).map_err(|error| reason(format!("{error}")))
     }
 
+    /// Where `entry`'s event sits in `Config.chain`, which lists the chain's
+    /// contracts as `host_chain` does and each contract's events as the
+    /// config's contract does.
+    fn event_position(
+        &self,
+        host_chain: Option<&HostChain>,
+        entry: &EventRegistrationEntry,
+    ) -> napi::Result<EventPosition> {
+        if let EventFilter::Mock { position } = entry.filter {
+            return Ok(position);
+        }
+        let missing = || {
+            reason(format!(
+                "No event \"{}\" on contract \"{}\" of this chain in config.yaml",
+                entry.event_name, entry.contract_name
+            ))
+        };
+        let contract = host_chain
+            .and_then(|chain| {
+                chain
+                    .contracts
+                    .iter()
+                    .position(|contract| contract.name == entry.contract_name)
+            })
+            .ok_or_else(missing)?;
+        let event = self
+            .config
+            .host
+            .contracts
+            .iter()
+            .find(|contract| contract.name == entry.contract_name)
+            .and_then(|contract| {
+                contract
+                    .events
+                    .iter()
+                    .position(|event| event.name == entry.event_name)
+            })
+            .ok_or_else(missing)?;
+        let to_u32 = |position: usize| u32::try_from(position).map_err(|_| missing());
+        Ok(EventPosition {
+            contract: to_u32(contract)?,
+            event: to_u32(event)?,
+        })
+    }
+
     /// Names the events no call registered, once for the whole indexer.
     #[napi(getter)]
     pub fn skipped_events_message(&self) -> Option<String> {
@@ -2040,15 +2102,19 @@ impl CompiledRegistrations {
     }
 
     /// Test-only: adds the registration envio-tests' MockSource delivers its
-    /// items through, on `contract_name`, and returns its index. MockSource
-    /// runs its own callbacks, so it has no slot of its own.
+    /// items through, on `contract_name`, running the callbacks MockSource
+    /// keeps at the slots given, and returns its index. `contract_index` and
+    /// `event_index` are where MockSource put the event in `Config.chain`.
     #[napi]
     pub fn add_mock_event(
         &mut self,
         chain_id: i64,
         contract_name: String,
+        contract_index: u32,
+        event_index: u32,
         is_wildcard: bool,
-        registers: bool,
+        handler_slot: u32,
+        contract_register_slot: Option<u32>,
     ) -> napi::Result<u32> {
         if self.ecosystem() != Ecosystem::Evm {
             return Err(reason("MockSource registrations are EVM only".to_string()));
@@ -2060,11 +2126,16 @@ impl CompiledRegistrations {
         chain.events.push(EventRegistrationEntry {
             contract_name,
             event_name: "MockEvent".to_string(),
-            handler_slot: Some(u32::MAX),
-            contract_register_slot: registers.then_some(u32::MAX),
+            handler_slot: Some(handler_slot),
+            contract_register_slot,
             is_wildcard,
             start_block: None,
-            filter: EventFilter::Mock,
+            filter: EventFilter::Mock {
+                position: EventPosition {
+                    contract: contract_index,
+                    event: event_index,
+                },
+            },
             inline_fields: Some(FieldSelection::default()),
         });
         u32::try_from(chain.events.len() - 1)

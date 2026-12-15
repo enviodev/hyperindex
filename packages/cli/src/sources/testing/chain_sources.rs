@@ -37,6 +37,7 @@ pub(crate) fn evm_buffer(
             transaction_masks: vec![],
             event_block_masks: vec![],
             transaction_registrations: vec![],
+            dispatch: Default::default(),
         },
         store,
     )
@@ -117,6 +118,7 @@ pub(crate) fn evm_block_handler_buffer(block_handlers: Vec<BlockHandlerInput>) -
             transaction_masks: vec![],
             event_block_masks: vec![],
             transaction_registrations: vec![],
+            dispatch: Default::default(),
         },
         &crate::address_store::test_support::evm_store(&[]),
     )

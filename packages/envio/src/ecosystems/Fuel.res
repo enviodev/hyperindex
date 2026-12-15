@@ -14,19 +14,6 @@ type payload = {
 external fromPayload: payload => Internal.eventPayload = "%identity"
 external toPayload: Internal.eventPayload => payload = "%identity"
 
-// Ordered block field names. The index of each is the field code shared with
-// the Rust store (`FuelBlockField`), so keep this order in sync.
-let blockFields = ["height", "id", "time"]
-
-// Fuel has no per-event block field selection: every event materialises the
-// full (height, time, id) trio, matching what the source always queries.
-let eventBlockFieldMask = FieldMask.makeMaskFn(blockFields)
-
-// Fuel keeps the transaction inline on the event payload rather than in the
-// per-chain store, so there is nothing to select and no field code to hold.
-let transactionFields = []
-let eventTransactionFieldMask = FieldMask.makeMaskFn(transactionFields)
-
 let cleanUpRawEventFieldsInPlace: JSON.t => unit = %raw(`fields => {
     delete fields.id
     delete fields.height
@@ -37,7 +24,6 @@ let make = (): Ecosystem.t => {
   name: Fuel,
   blockNumberName: "height",
   blockTimestampName: "time",
-  onBlockFields: None,
   onBlockMethodName: "onBlock",
   contractNoun: "contract",
   eventNoun: "event",

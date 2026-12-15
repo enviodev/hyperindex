@@ -1,14 +1,13 @@
 // Turns the items a chain buffer builds back into the items handlers receive,
 // with each source's own item conversion.
 
-// What rebuilding an item needs: the chain's registrations, by the index items
-// carry.
+// What rebuilding an item needs: the callbacks its row names by slot, and the
+// chain's contracts, whose events it names by position.
 type context = {
   chainId: ChainId.t,
   ecosystem: Ecosystem.name,
-  onEventRegistrations: array<Internal.onEventRegistration>,
-  onBlockRegistrations: array<Internal.onBlockRegistration>,
-  onTransactionRegistrations: array<Internal.onTransactionRegistration>,
+  contracts: array<Config.contract>,
+  registrations: HandlerRegister.registrations,
 }
 
 // Which source item a row replays to, and so which conversion builds the
@@ -201,6 +200,10 @@ let read = (rows: ChainBuffer.builtItems, ~context: context): array<Internal.ite
     let logIndexes = column("logIndex")
     let transactionIndexes = column("transactionIndex")
     let registrationIndexes = column("registrationIndex")
+    let handlerSlots = column("handlerSlot")
+    let contractRegisterSlots = column("contractRegisterSlot")
+    let contractIndexes = column("contractIndex")
+    let eventIndexes = column("eventIndex")
     let srcAddresses = column("srcAddress")
     let skipped = column("skipped")
     let tapePositions = column("tape")
@@ -216,6 +219,25 @@ let read = (rows: ChainBuffer.builtItems, ~context: context): array<Internal.ite
     // `FORMAT_BITS` in `deliver.rs`: the format below, the row above.
     let detailRow = row => details->numberAt(row)->Float.toInt->Int.shiftRightUnsigned(3)
     let tapeAt = row => rows.tapes->Array.getUnsafe(tapePositions->numberAt(row)->Float.toInt)
+    // A slot or a position, absent where the row's column is null.
+    let optionalAt = (column, row) =>
+      switch column->valueAt(row)->(Utils.magic: unknown => Null.t<float>) {
+      | Value(value) => Some(value->Float.toInt)
+      | Null => None
+      }
+    let callbackAt = (column, row) =>
+      column
+      ->optionalAt(row)
+      ->Option.map(slot => context.registrations->HandlerRegister.callbackAt(slot))
+    let eventConfigAt = row =>
+      switch (contractIndexes->optionalAt(row), eventIndexes->optionalAt(row)) {
+      | (Some(contractIndex), Some(eventIndex)) =>
+        Some(
+          (context.contracts->Array.getUnsafe(contractIndex)).events->Array.getUnsafe(eventIndex),
+        )
+      | _ => None
+      }
+    let blockHandlerSlotAt = row => handlerSlots->numberAt(row)->Float.toInt
     let items = Array.fromInitializer(~length=rows.items.rows, row => {
       let registrationIndex = registrationIndexes->numberAt(row)->Float.toInt
       switch details
@@ -235,23 +257,27 @@ let read = (rows: ChainBuffer.builtItems, ~context: context): array<Internal.ite
           ->Array.getUnsafe(registrationIndex)
           ->Array.getUnsafe(row->detailRow)
           ->(Utils.magic: dict<unknown> => Internal.eventParams),
-          ~onEventRegistration=context.onEventRegistrations
-          ->Array.getUnsafe(registrationIndex)
-          ->(Utils.magic: Internal.onEventRegistration => Internal.evmOnEventRegistration),
+          ~eventConfig=row->eventConfigAt->Option.getUnsafe,
+          ~handler=handlerSlots->callbackAt(row),
+          ~contractRegister=contractRegisterSlots->callbackAt(row),
           ~chainId=context.chainId,
         )
       | Transaction =>
+        let slot = row->blockHandlerSlotAt
         Internal.Transaction({
-          onTransactionRegistration: context.onTransactionRegistrations->Array.getUnsafe(
-            registrationIndex,
-          ),
+          name: context.registrations->HandlerRegister.handlerNameAt(slot),
+          handler: context.registrations->HandlerRegister.callbackAt(slot),
+          chainId: context.chainId,
           blockNumber: blockNumbers->numberAt(row)->Float.toInt,
           transactionIndex: transactionIndexes->numberAt(row)->Float.toInt,
         })
       | Block =>
         let skipped: bool = skipped->valueAt(row)
+        let slot = row->blockHandlerSlotAt
         Internal.Block({
-          onBlockRegistration: context.onBlockRegistrations->Array.getUnsafe(registrationIndex),
+          name: context.registrations->HandlerRegister.handlerNameAt(slot),
+          handler: context.registrations->HandlerRegister.callbackAt(slot),
+          chainId: context.chainId,
           blockNumber: blockNumbers->numberAt(row)->Float.toInt,
           skipped: ?(skipped ? Some(true) : None),
         })
@@ -261,7 +287,9 @@ let read = (rows: ChainBuffer.builtItems, ~context: context): array<Internal.ite
           ->Array.getUnsafe(row->detailRow)
           ->(Utils.magic: dict<unknown> => FuelEventItem.item)
         item->FuelEventItem.toInternalItem(
-          ~onEventRegistration=context.onEventRegistrations->Array.getUnsafe(registrationIndex),
+          ~eventConfig=row->eventConfigAt->Option.getUnsafe,
+          ~handler=handlerSlots->callbackAt(row),
+          ~contractRegister=contractRegisterSlots->callbackAt(row),
           ~chainId=context.chainId,
         )
       | SvmInstruction =>
@@ -270,26 +298,38 @@ let read = (rows: ChainBuffer.builtItems, ~context: context): array<Internal.ite
           ->Array.getUnsafe(row->detailRow)
           ->(Utils.magic: dict<unknown> => SvmEventItem.item)
         item->SvmEventItem.toInternalItem(
-          ~onEventRegistration=context.onEventRegistrations->Array.getUnsafe(registrationIndex),
+          ~eventConfig=row->eventConfigAt->Option.getUnsafe,
+          ~handler=handlerSlots->callbackAt(row),
+          ~contractRegister=contractRegisterSlots->callbackAt(row),
           ~chainId=context.chainId,
         )
       | Decoded =>
         let item = tapeAt(row)->(Utils.magic: unknown => dict<unknown>)
+        let set = (name, value: unknown) => item->Dict.set(name, value)
         switch item->Dict.getUnsafe("kind")->(Utils.magic: unknown => int) {
         | 0 =>
-          item->Dict.set(
-            "onEventRegistration",
-            context.onEventRegistrations
-            ->Array.getUnsafe(registrationIndex)
-            ->(Utils.magic: Internal.onEventRegistration => unknown),
+          set(
+            "eventConfig",
+            row->eventConfigAt->Option.getUnsafe->(Utils.magic: Internal.eventConfig => unknown),
           )
+          switch handlerSlots->callbackAt(row) {
+          | Some(handler: unknown) => set("handler", handler)
+          | None => ()
+          }
+          switch contractRegisterSlots->callbackAt(row) {
+          | Some(contractRegister: unknown) => set("contractRegister", contractRegister)
+          | None => ()
+          }
         | _ =>
-          item->Dict.set(
-            "onBlockRegistration",
-            context.onBlockRegistrations
-            ->Array.getUnsafe(registrationIndex)
-            ->(Utils.magic: Internal.onBlockRegistration => unknown),
+          let slot = row->blockHandlerSlotAt
+          set(
+            "name",
+            context.registrations
+            ->HandlerRegister.handlerNameAt(slot)
+            ->(Utils.magic: string => unknown),
           )
+          set("handler", context.registrations->HandlerRegister.callbackAt(slot))
+          set("chainId", context.chainId->(Utils.magic: ChainId.t => unknown))
         }
         item->(Utils.magic: dict<unknown> => Internal.item)
       }

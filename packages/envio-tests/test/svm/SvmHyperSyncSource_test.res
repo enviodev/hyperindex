@@ -15,26 +15,9 @@ let eventConfig: Internal.svmInstructionEventConfig = {
   paramsRawEventSchema: %raw(`null`),
   programId: metaplexProgramId->SvmTypes.Pubkey.fromStringUnsafe,
   discriminator: Some("0x21"),
-  fieldSelection: Internal.makeFieldSelection(
-    ~blockFields=Utils.Set.make(),
-    ~transactionFields=Utils.Set.make(),
-    ~blockMaskFn=Svm.eventBlockFieldMask,
-    ~transactionMaskFn=Svm.eventTransactionFieldMask,
-  ),
   accounts: [],
   args: JSON.Null,
   definedTypes: JSON.Null,
-}
-
-let reg: Internal.onEventRegistration = {
-  index: 0,
-  eventConfig: (eventConfig :> Internal.eventConfig),
-  contractRegister: None,
-  isWildcard: false,
-  filterByAddresses: false,
-  dependsOnAddresses: true,
-  startBlock: None,
-  fieldSelection: eventConfig.fieldSelection,
 }
 
 let mockItem: SvmEventItem.item = {
@@ -47,12 +30,15 @@ let mockItem: SvmEventItem.item = {
   isInner: false,
   args: Nullable.undefined,
   logs: Nullable.undefined,
+  fields: 0,
 }
 
 describe("SvmEventItem", () => {
   it("builds an instruction item for its registration", t => {
     let item = switch mockItem->SvmEventItem.toInternalItem(
-      ~onEventRegistration=(reg :> Internal.onEventRegistration),
+      ~eventConfig=(eventConfig :> Internal.eventConfig),
+      ~handler=None,
+      ~contractRegister=None,
       ~chainId,
     ) {
     | Internal.Event({
@@ -61,7 +47,7 @@ describe("SvmEventItem", () => {
         orderPath,
         transactionIndex,
         payload,
-        onEventRegistration,
+        eventConfig: itemEventConfig,
       }) =>
       let instruction = payload->(Utils.magic: Internal.eventPayload => Envio.svmInstruction)
       Some({
@@ -76,7 +62,7 @@ describe("SvmEventItem", () => {
         "block": instruction.block,
         "args": instruction.args,
         "accounts": instruction.accounts,
-        "usesSourceRegistration": onEventRegistration === (reg :> Internal.onEventRegistration),
+        "usesItsEventConfig": itemEventConfig === (eventConfig :> Internal.eventConfig),
       })
     | _ => None
     }
@@ -90,7 +76,7 @@ describe("SvmEventItem", () => {
         "block": None,
         "args": None,
         "accounts": None,
-        "usesSourceRegistration": true,
+        "usesItsEventConfig": true,
       }),
     )
   })

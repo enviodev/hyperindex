@@ -326,25 +326,17 @@ let makeFromDbState = (
   ->Array.forEach(({id: chainId}) => {
     let chainConfig = config.chainMap->ChainMap.get(Config.getChain(config, ~chainId))
     let logger = logger->Logger.withChainId(chainId)
-    let {
-      onEventRegistrations,
-      onBlockRegistrations,
-      onTransactionRegistrations,
-      onRollbackHandlers,
-    } =
-      registrations->HandlerRegister.chainOf(~chainId)
     chains
     ->Array.push({
       logger,
       itemContext: {
         chainId,
         ecosystem: chainConfig.ecosystem,
-        onEventRegistrations,
-        onBlockRegistrations,
-        onTransactionRegistrations,
+        contracts: chainConfig.contracts,
+        registrations,
       },
       entities: EntityTables.make(config.userEntities->EntityTables.perChain),
-      onRollbackHandlers,
+      onRollbackHandlers: registrations.onRollbackHandlers,
     })
     ->ignore
     startChains
@@ -358,11 +350,9 @@ let makeFromDbState = (
     ->Runtime.hostSourcesOf
     ->Runtime.chainSourcesOf(
       ~clock,
-      ~resolveSelection=JsSource.resolveSelectionOf(
-        ~onEventRegistrations,
-        ~onBlockRegistrations,
-        ~onTransactionRegistrations,
-      ),
+      ~resolveSelection=registrations.compiled
+      ->Core.compiledChain(chainId)
+      ->JsSource.resolveSelectionOf,
     )
     ->Array.forEach(source => hostSources->Array.push((chainId, source))->ignore)
   })

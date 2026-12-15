@@ -117,15 +117,20 @@ let describeRegistrations = (
     ->Array.find(((fn, _)) => fn === cr)
     ->Option.map(((_, label)) => label)
     ->Option.getOr("?")
-  let chainRegistrations: HandlerRegister.chainRegistrations =
-    registrations.byChainId->Utils.Dict.dangerouslyGetNonOption(chainKey)->Option.getOrThrow
-  chainRegistrations.onEventRegistrations
-  ->Array.filter(reg =>
-    reg.eventConfig.contractName === contractName && reg.eventConfig.name === eventName
-  )
+
+  (
+    registrations.compiled->Core.compiledChain(
+      chainKey->Int.fromString->Option.getOrThrow->ChainId.fromInt,
+    )
+  ).events
+  ->Array.filter(reg => reg.contractName === contractName && reg.eventName === eventName)
   ->Array.map(reg => (
-    reg.handler->Option.map(handlerLabel),
-    reg.contractRegister->Option.map(crLabel),
+    reg.handlerSlot->Option.map(slot =>
+      registrations->HandlerRegister.callbackAt(slot)->handlerLabel
+    ),
+    reg.contractRegisterSlot->Option.map(slot =>
+      registrations->HandlerRegister.callbackAt(slot)->crLabel
+    ),
     reg.index,
   ))
 }
