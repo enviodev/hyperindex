@@ -73,11 +73,17 @@ describe("Logging Output (shared with console.log)", () => {
 // Lines wait in a buffer before they are written, so however the process ends,
 // it writes what it logged before going.
 describe("Logging Output (process ending)", () => {
-  const runToEnd = (exit: string) => {
-    const child = spawnSync("node", ["test/fixtures/ExitFlush.res.mjs"], {
+  const runToEnd = (exit: string, { asPid1 = false } = {}) => {
+    const node = [process.execPath, "test/fixtures/ExitFlush.res.mjs"];
+    // PID 1 of a PID namespace of its own, as a container's entrypoint runs.
+    const [command, ...args] = asPid1
+      ? ["unshare", "--user", "--map-root-user", "--pid", "--fork", "--kill-child", ...node]
+      : node;
+    const child = spawnSync(command, args, {
       encoding: "utf-8",
       env: { ...process.env, ENVIO_TEST_LOGGING_FORMAT: "1", ENVIO_TEST_EXIT: exit },
       maxBuffer: 1 << 26,
+      timeout: 60_000,
     });
     return {
       status: child.status,
@@ -99,6 +105,20 @@ describe("Logging Output (process ending)", () => {
       messages: ["before"],
     });
   });
+
+  // `envio start` in a container ignored `docker stop`. The kernel never applies a signal's default action to PID 1, so raising
+  // the signal again can't end it there: the process exits as a shell reports
+  // a signal's end, 128 plus its number.
+  it.runIf(process.platform === "linux")(
+    "ends the process on a signal as a container's PID 1, too",
+    () => {
+      assert.deepEqual(runToEnd("signal", { asPid1: true }), {
+        status: 128 + 15,
+        signal: null,
+        messages: ["before"],
+      });
+    },
+  );
 
   it("leaves a signal something else handles to it", () => {
     assert.deepEqual(runToEnd("handled signal"), {

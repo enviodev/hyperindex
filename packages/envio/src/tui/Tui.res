@@ -26,20 +26,6 @@ let start = (~config: Config.t, ~logger: Logger.t, ~indexer: Indexer.t) => {
       "Failed to start the TUI. Continuing without it.",
       ~params={"err": exn->Utils.prettifyExn},
     )
-  | tui =>
-    let finish = () => tui->stop
-    NodeJs.Process.onExit(finish)
-    // A signal nothing else listens for ends the process without an `exit`
-    // event, so the display finishes first and the signal is raised again
-    // once its default action is back.
-    ["SIGINT", "SIGTERM", "SIGHUP"]->Array.forEach(signal => {
-      let rec onSignal = () =>
-        if NodeJs.Process.listenerCount(signal) === 1 {
-          finish()
-          NodeJs.Process.offSignal(signal, onSignal)
-          NodeJs.Process.kill(NodeJs.Process.pid, signal)->ignore
-        }
-      NodeJs.Process.onSignal(signal, onSignal)
-    })
+  | tui => Core.getAddon().finishOnProcessEnd(() => tui->stop)
   }
 }
