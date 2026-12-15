@@ -18,7 +18,7 @@ use serde_json::Value;
 use crate::chain_buffer::Ecosystem;
 use crate::config_parsing::human_config::svm::ArgType;
 use crate::config_parsing::human_config::{ColumnNameFormat, StartBlock as HumanStartBlock};
-use crate::config_parsing::indexer_env::IndexerEnv;
+use crate::config_parsing::indexer_env::{EnvVars, IndexerEnv};
 use crate::config_parsing::process_env::ProcessEnv;
 use crate::config_parsing::public_config::{
     ChainConfig, ContractConfig, EntityJson, EventParam, EventParamComponent, PublicConfigJson,
@@ -149,9 +149,8 @@ pub struct ProjectConfig {
     /// another command or environment.
     system: Arc<SystemConfig>,
     command: CommandFields,
-    /// What a test set over the process's environment, where `None` unsets a
-    /// variable.
-    env_overrides: HashMap<String, Option<String>>,
+    /// The variables `inner.env` was read from.
+    env_vars: Arc<EnvVars>,
 }
 
 fn to_napi(error: anyhow::Error) -> napi::Error {
@@ -197,28 +196,25 @@ impl ProjectConfig {
         command: CommandFields,
         env_overrides: HashMap<String, Option<String>>,
     ) -> napi::Result<ProjectConfig> {
-        let env =
-            IndexerEnv::from_process_with(&env_overrides).map_err(napi::Error::from_reason)?;
-        ProjectConfig::with(system, command, Arc::new(env), env_overrides)
+        ProjectConfig::with(system, command, EnvVars::of_process().with(env_overrides))
     }
 
     fn new(system: Arc<SystemConfig>, command: CommandFields) -> napi::Result<ProjectConfig> {
-        let env = IndexerEnv::from_process().map_err(napi::Error::from_reason)?;
-        ProjectConfig::with(system, command, Arc::new(env), HashMap::new())
+        ProjectConfig::with(system, command, EnvVars::of_process())
     }
 
     fn with(
         system: Arc<SystemConfig>,
         command: CommandFields,
-        env: Arc<IndexerEnv>,
-        env_overrides: HashMap<String, Option<String>>,
+        env_vars: EnvVars,
     ) -> napi::Result<ProjectConfig> {
-        let inner = IndexerConfig::new(&system, &command, env).map_err(to_napi)?;
+        let env = IndexerEnv::from_vars(&env_vars).map_err(napi::Error::from_reason)?;
+        let inner = IndexerConfig::new(&system, &command, Arc::new(env)).map_err(to_napi)?;
         Ok(ProjectConfig {
             inner: Arc::new(inner),
             system,
             command,
-            env_overrides,
+            env_vars: Arc::new(env_vars),
         })
     }
 }
@@ -251,12 +247,7 @@ pub(crate) fn project_config_with_command(
     config: &ProjectConfig,
     command: CommandFields,
 ) -> napi::Result<ProjectConfig> {
-    ProjectConfig::with(
-        config.system.clone(),
-        command,
-        config.inner.env.clone(),
-        config.env_overrides.clone(),
-    )
+    ProjectConfig::with(config.system.clone(), command, (*config.env_vars).clone())
 }
 
 /// The same config, loaded again with `env` set over the environment it was
@@ -267,14 +258,10 @@ pub(crate) fn project_config_with_env(
     config: &ProjectConfig,
     env: HashMap<String, Option<String>>,
 ) -> napi::Result<ProjectConfig> {
-    let mut env_overrides = config.env_overrides.clone();
-    env_overrides.extend(env);
-    let env = IndexerEnv::from_process_with(&env_overrides).map_err(napi::Error::from_reason)?;
     ProjectConfig::with(
         config.system.clone(),
         config.command.clone(),
-        Arc::new(env),
-        env_overrides,
+        config.env_vars.with(env),
     )
 }
 

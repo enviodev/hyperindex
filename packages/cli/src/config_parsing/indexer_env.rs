@@ -2,6 +2,8 @@
 //! in one pass. The runtime gets this as config and never reads the
 //! environment itself.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 
 use crate::fetching::fetch_state::MAX_CHAIN_CONCURRENCY;
@@ -314,24 +316,42 @@ pub(crate) fn server_port(lookup: &dyn Fn(&str) -> Option<String>) -> Result<u16
     env.finish(port)
 }
 
+/// The variables an environment was read from, kept so it can be read again
+/// with some of them changed, rather than from whatever the process holds by
+/// then.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct EnvVars(HashMap<String, String>);
+
+impl EnvVars {
+    pub(crate) fn of_process() -> Self {
+        EnvVars(super::env::vars().into_iter().collect())
+    }
+
+    /// These variables with `overrides` set over them, where `None` unsets
+    /// one.
+    pub(crate) fn with(&self, overrides: HashMap<String, Option<String>>) -> Self {
+        let mut vars = self.0.clone();
+        vars.retain(|name, _| !overrides.contains_key(name));
+        vars.extend(
+            overrides
+                .into_iter()
+                .filter_map(|(name, value)| Some((name, value?))),
+        );
+        EnvVars(vars)
+    }
+}
+
 impl IndexerEnv {
     /// Every variable the indexer runtime uses, read off the process and
     /// validated once.
     pub(crate) fn from_process() -> Result<Self, String> {
-        Self::from_process_with(&std::collections::HashMap::new())
+        Self::from_vars(&EnvVars::of_process())
     }
 
-    /// The process's environment with `overrides` set over it, where `None`
-    /// unsets a variable: what a test runs an indexer with.
-    pub(crate) fn from_process_with(
-        overrides: &std::collections::HashMap<String, Option<String>>,
-    ) -> Result<Self, String> {
+    pub(crate) fn from_vars(vars: &EnvVars) -> Result<Self, String> {
         use std::io::IsTerminal;
         Self::read(
-            &|name| match overrides.get(name) {
-                Some(value) => value.clone(),
-                None => super::env::var(name),
-            },
+            &|name| vars.0.get(name).cloned(),
             Terminal {
                 stdout_is_tty: std::io::stdout().is_terminal(),
             },
@@ -526,7 +546,6 @@ impl IndexerEnv {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     fn read(vars: &[(&str, &str)]) -> Result<IndexerEnv, String> {
         let vars: HashMap<String, String> = vars
