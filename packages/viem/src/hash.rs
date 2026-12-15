@@ -77,16 +77,50 @@ pub(crate) fn labelhash(label: &[u8]) -> [u8; 32] {
 }
 
 pub(crate) fn namehash(name: &[u8]) -> [u8; 32] {
-    let mut node = [0u8; 32];
     if name.is_empty() {
+        return [0u8; 32];
+    }
+    node_of(name)
+}
+
+/// The node of a name with at least one label: in `x.` the last label is
+/// the empty one, unlike the empty name, which is the root.
+fn node_of(name: &[u8]) -> [u8; 32] {
+    // Names share their parents (`*.eth`, `*.base.eth`): the parent's node
+    // comes from a cache, leaving the first label's two hashes.
+    match name.iter().position(|&b| b == b'.') {
+        Some(dot) => child_node(&parent_node(&name[dot + 1..]), &name[..dot]),
+        None => child_node(&[0u8; 32], name),
+    }
+}
+
+fn child_node(parent: &[u8; 32], label: &[u8]) -> [u8; 32] {
+    let mut pair = [0u8; 64];
+    pair[..32].copy_from_slice(parent);
+    pair[32..].copy_from_slice(&encoded_labelhash(label).unwrap_or_else(|| keccak(label)));
+    keccak(&pair)
+}
+
+/// Parent names kept before the cache starts over.
+const PARENT_NODES: usize = 4096;
+
+thread_local! {
+    static PARENTS: std::cell::RefCell<std::collections::HashMap<Vec<u8>, [u8; 32]>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// `namehash` of a parent name, cached.
+fn parent_node(name: &[u8]) -> [u8; 32] {
+    if let Some(node) = PARENTS.with_borrow(|parents| parents.get(name).copied()) {
         return node;
     }
-    let mut pair = [0u8; 64];
-    for label in name.rsplit(|&b| b == b'.') {
-        pair[..32].copy_from_slice(&node);
-        pair[32..].copy_from_slice(&encoded_labelhash(label).unwrap_or_else(|| keccak(label)));
-        node = keccak(&pair);
-    }
+    let node = node_of(name);
+    PARENTS.with_borrow_mut(|parents| {
+        if parents.len() >= PARENT_NODES {
+            parents.clear();
+        }
+        parents.insert(name.to_vec(), node);
+    });
     node
 }
 
@@ -291,5 +325,40 @@ mod signature_tests {
                 None
             ]
         );
+    }
+}
+
+/// See `addressKind` in lib.rs.
+pub(crate) fn address_kind(text: &[u8]) -> u8 {
+    let Some(digits) = text.strip_prefix(b"0x").filter(|d| d.len() == 40) else {
+        return 0;
+    };
+    let mut upper = false;
+    for &b in digits {
+        match b {
+            b'0'..=b'9' | b'a'..=b'f' => {}
+            b'A'..=b'F' => upper = true,
+            _ => return 0,
+        }
+    }
+    if !upper {
+        return 1;
+    }
+    let mut address = [0u8; 20];
+    for (byte, pair) in address.iter_mut().zip(digits.as_chunks::<2>().0) {
+        *byte = (hex_value(pair[0]) << 4) | hex_value(pair[1]);
+    }
+    if checksum_cached(&address)[2..] == *digits {
+        2
+    } else {
+        3
+    }
+}
+
+fn hex_value(digit: u8) -> u8 {
+    match digit {
+        b'0'..=b'9' => digit - b'0',
+        b'a'..=b'f' => digit - b'a' + 10,
+        _ => digit - b'A' + 10,
     }
 }

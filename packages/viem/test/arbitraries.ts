@@ -9,12 +9,24 @@ export const hexBytes = (min = 0, max = 64) =>
   fc.uint8Array({ minLength: min, maxLength: max }).map((b) => `0x${Buffer.from(b).toString("hex")}`);
 
 /** Strings near hex: valid, odd-length, uppercase, bad digits, bad prefix. */
+/**
+ * Hex with one digit swapped for a character above U+00FF whose low byte is
+ * that digit: a Latin-1 read truncates it back into a valid digit.
+ */
+const wideDigit = (hex: string) =>
+  fc.nat({ max: Math.max(0, hex.length - 3) }).map((i) => {
+    const at = 2 + i;
+    if (at >= hex.length) return `${hex}\u0161`;
+    return hex.slice(0, at) + String.fromCharCode(0x100 | hex.charCodeAt(at)) + hex.slice(at + 1);
+  });
+
 export const hexish = fc.oneof(
   { weight: 4, arbitrary: digits().map((d) => `0x${d}`) },
   { weight: 1, arbitrary: digits().map((d) => `0X${d}`) },
   { weight: 1, arbitrary: digits() },
   { weight: 1, arbitrary: fc.tuple(digits(0, 10), fc.string({ maxLength: 3 }), digits(0, 10)).map(([a, b, c]) => `0x${a}${b}${c}`) },
   { weight: 1, arbitrary: fc.string({ unit: "binary", maxLength: 20 }) },
+  { weight: 1, arbitrary: digits(1, 70).chain((d) => wideDigit(`0x${d}`)) },
 );
 
 export const bytes = fc.oneof(
@@ -35,6 +47,7 @@ export const addressish = fc.oneof(
   { weight: 1, arbitrary: hexBytes(19, 21) },
   { weight: 1, arbitrary: digits(39, 41).map((d) => `0x${d}`) },
   { weight: 1, arbitrary: hexish },
+  { weight: 1, arbitrary: hexBytes(20, 20).chain(wideDigit) },
 );
 
 /** Text with the code points UTF-8 conversion gets wrong: astral, lone surrogates. */

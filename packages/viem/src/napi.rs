@@ -27,13 +27,6 @@ unsafe extern "C" {
         data: *mut *mut c_void,
     ) -> napi_status;
     pub(crate) fn napi_typeof(env: napi_env, value: napi_value, result: *mut i32) -> napi_status;
-    pub(crate) fn napi_get_value_string_latin1(
-        env: napi_env,
-        value: napi_value,
-        buf: *mut c_char,
-        bufsize: usize,
-        result: *mut usize,
-    ) -> napi_status;
     pub(crate) fn napi_get_value_string_utf8(
         env: napi_env,
         value: napi_value,
@@ -253,10 +246,12 @@ pub(crate) unsafe fn is_string(env: napi_env, value: napi_value) -> bool {
         && kind == NAPI_STRING
 }
 
-/// A JS string's Latin-1 code units into `out`, replacing what it held.
-/// `false` when `value` is not a string. One copy when `out` already has room,
-/// which a reused buffer usually does.
-pub(crate) unsafe fn read_latin1(env: napi_env, value: napi_value, out: &mut Vec<u8>) -> bool {
+/// A JS string that should be ASCII (hex, an address) into `out`, replacing
+/// what it held. `false` when `value` is not a string. Read as UTF-8, so any
+/// character past ASCII arrives as bytes >= 0x80, which no hex or address
+/// parser accepts: a Latin-1 read would truncate U+0161 to `a`. One copy when
+/// `out` already has room, which a reused buffer usually does.
+pub(crate) unsafe fn read_ascii(env: napi_env, value: napi_value, out: &mut Vec<u8>) -> bool {
     out.clear();
     if value.is_null() {
         return false;
@@ -266,7 +261,7 @@ pub(crate) unsafe fn read_latin1(env: napi_env, value: napi_value, out: &mut Vec
     }
     let mut written = 0;
     if unsafe {
-        napi_get_value_string_latin1(
+        napi_get_value_string_utf8(
             env,
             value,
             out.as_mut_ptr().cast(),
@@ -278,12 +273,12 @@ pub(crate) unsafe fn read_latin1(env: napi_env, value: napi_value, out: &mut Vec
         return false;
     }
     // A full buffer may have cut the string short: size it and read again.
-    if written + 1 >= out.capacity() {
+    if written + 4 >= out.capacity() {
         let mut len = 0;
-        unsafe { napi_get_value_string_latin1(env, value, ptr::null_mut(), 0, &mut len) };
+        unsafe { napi_get_value_string_utf8(env, value, ptr::null_mut(), 0, &mut len) };
         out.reserve(len + 1);
         unsafe {
-            napi_get_value_string_latin1(env, value, out.as_mut_ptr().cast(), len + 1, &mut written)
+            napi_get_value_string_utf8(env, value, out.as_mut_ptr().cast(), len + 1, &mut written)
         };
     }
     unsafe { out.set_len(written) };

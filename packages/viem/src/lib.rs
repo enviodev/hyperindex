@@ -38,7 +38,7 @@ unsafe fn read_input(
         bytes.extend_from_slice(b);
         return true;
     }
-    if !unsafe { napi::read_latin1(env, value, text) } {
+    if !unsafe { napi::read_ascii(env, value, text) } {
         return false;
     }
     match hex::digits(text) {
@@ -103,7 +103,7 @@ digest_export!(ripemd160, hash::ripemd160);
 unsafe extern "C" fn checksum_address(env: napi_env, info: napi_callback_info) -> napi_value {
     let [value] = unsafe { napi::args::<1>(env, info) };
     SCRATCH.with_borrow_mut(|s| unsafe {
-        if !napi::read_latin1(env, value, &mut s.text) {
+        if !napi::read_ascii(env, value, &mut s.text) {
             return napi::undefined(env);
         }
         let mut out = [0u8; 42];
@@ -114,12 +114,27 @@ unsafe extern "C" fn checksum_address(env: napi_env, info: napi_callback_info) -
     })
 }
 
+/// viem's `isAddress` in one call: 0 when `value` is not `0x` and 40 hex
+/// digits, 1 when it has no uppercase digit, 2 when it is mixed case and
+/// matches its checksum, 3 when mixed case and it doesn't.
+unsafe extern "C" fn address_kind(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [value] = unsafe { napi::args::<1>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        let kind = if napi::read_ascii(env, value, &mut s.text) {
+            hash::address_kind(&s.text)
+        } else {
+            0
+        };
+        napi::number(env, f64::from(kind))
+    })
+}
+
 /// The checksummed address in an event topic (its last 20 bytes), or
 /// `undefined` unless the topic is `0x` and 64 hex digits.
 unsafe extern "C" fn topic_address(env: napi_env, info: napi_callback_info) -> napi_value {
     let [value] = unsafe { napi::args::<1>(env, info) };
     SCRATCH.with_borrow_mut(|s| unsafe {
-        if !napi::read_latin1(env, value, &mut s.text) {
+        if !napi::read_ascii(env, value, &mut s.text) {
             return napi::undefined(env);
         }
         s.bytes.clear();
@@ -190,7 +205,7 @@ unsafe extern "C" fn hash_raw_message(env: napi_env, info: napi_callback_info) -
 
 /// 20 bytes of a `0x`-prefixed 40-digit address string.
 unsafe fn read_address(env: napi_env, value: napi_value, text: &mut Vec<u8>) -> Option<[u8; 20]> {
-    if !unsafe { napi::read_latin1(env, value, text) } {
+    if !unsafe { napi::read_ascii(env, value, text) } {
         return None;
     }
     let digits = hex::digits(text)?;
@@ -499,6 +514,7 @@ unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_value)
         ("ripemd160", ripemd160),
         ("checksumAddress", checksum_address),
         ("topicAddress", topic_address),
+        ("addressKind", address_kind),
         ("labelhash", labelhash),
         ("signatureHash", signature_hash),
         ("keccakUtf8", keccak_utf8),

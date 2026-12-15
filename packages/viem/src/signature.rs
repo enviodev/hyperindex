@@ -47,3 +47,29 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod timing {
+    #[test]
+    #[ignore = "timing, run with --release --ignored --nocapture"]
+    fn primitives() {
+        let hash = crate::hash::hash_message(b"hello world");
+        let mut bytes = Vec::new();
+        assert!(crate::hex::decode_digits_into(b"a461f509887bd19e312c0c58467ce8ff8e300d3c1a90b608a760c5b80318eaf15fe57c96f9175d6cd4daad4663763baa7e78836e067d0163e9a2ccf2ff753f5b", &mut bytes));
+        let mut r_s = [0u8; 64];
+        r_s.copy_from_slice(&bytes);
+        let n = 20_000u32;
+        let start = std::time::Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(super::recover(std::hint::black_box(&hash), &r_s, 0));
+        }
+        println!("recover {:?}", start.elapsed() / n);
+        let n = 2_000_000u32;
+        let mut x = [7u8; 32];
+        let start = std::time::Instant::now();
+        for _ in 0..n {
+            x = crate::hash::keccak(std::hint::black_box(&x));
+        }
+        println!("keccak32 {:?}", start.elapsed() / n);
+    }
+}
