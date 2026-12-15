@@ -169,8 +169,6 @@ type t = {
   // A batch's handlers are running. They run on after a stop, until their
   // work settles.
   mutable isRunningHandlers: bool,
-  // None off the simulate path.
-  simulateDeadInputTracker: option<SimulateDeadInputTracker.t>,
   // --- Metric counters, rendered by Rust at scrape time. ---
   mutable preloadSeconds: float,
   mutable processingSeconds: float,
@@ -191,6 +189,7 @@ let make = (
   ~indexer: Runtime.t,
   ~chains: array<chain>,
   // What Rust builds each chain from, and the sources JavaScript made for it.
+  ~registrations: Core.compiledRegistrations,
   ~startChains: array<Runtime.startChain>=[],
   ~hostSources: array<(ChainId.t, Runtime.chainSource)>=[],
   ~sourceTiming: Runtime.nativeTiming={},
@@ -241,6 +240,7 @@ let make = (
         reorgThresholdReadyTolerance: config.reorgThresholdReadyTolerance,
         sourceTiming,
       },
+      ~registrations,
       ~chains=startChains,
       ~hostSourcedChainIds=config->Runtime.hostSourcedChainIds,
       ~hostSources,
@@ -282,7 +282,6 @@ let make = (
     effectRetries,
     effectCallRecorder,
     isRunningHandlers: false,
-    simulateDeadInputTracker: SimulateDeadInputTracker.makeFromConfig(config),
     preloadSeconds: 0.,
     processingSeconds: 0.,
     processingStalledOnStorageWriteSeconds: 0.,
@@ -299,7 +298,7 @@ let makeFromDbState = (
   ~logger: Logger.t,
   ~storage: Persistence.storage,
   ~indexer: Indexer.t,
-  ~registrationsByChainId,
+  ~registrations: HandlerRegister.registrations,
   ~isDevelopmentMode=false,
   ~shouldUseTui=false,
   ~exitAfterFirstEventBlock=false,
@@ -314,6 +313,8 @@ let makeFromDbState = (
   ~onArrivedAtHead=?,
   ~effectRetries=?,
   ~effectCallRecorder=?,
+  // The test indexer's `simulate` items as JSON, by chain id.
+  ~simulateByChainId=Dict.make(),
 ) => {
   let clock =
     sourceTiming->Option.flatMap((timing: Runtime.timing) => timing.clock)->Option.getOr(Clock.real)
@@ -322,7 +323,7 @@ let makeFromDbState = (
   let hostSources = []
   indexer
   ->Indexer.chains
-  ->Array.forEach(({id: chainId, startBlock}) => {
+  ->Array.forEach(({id: chainId}) => {
     let chainConfig = config.chainMap->ChainMap.get(Config.getChain(config, ~chainId))
     let logger = logger->Logger.withChainId(chainId)
     let {
@@ -330,15 +331,8 @@ let makeFromDbState = (
       onBlockRegistrations,
       onTransactionRegistrations,
       onRollbackHandlers,
-    }: HandlerRegister.chainRegistrations =
-      registrationsByChainId
-      ->Utils.Dict.dangerouslyGetNonOption(chainId->ChainId.toString)
-      ->Option.getOr({
-        HandlerRegister.onEventRegistrations: [],
-        onBlockRegistrations: [],
-        onTransactionRegistrations: [],
-        onRollbackHandlers: [],
-      })
+    } =
+      registrations->HandlerRegister.chainOf(~chainId)
     chains
     ->Array.push({
       logger,
@@ -354,19 +348,14 @@ let makeFromDbState = (
     })
     ->ignore
     startChains
-    ->Array.push(
-      chainConfig->Runtime.startChainOf(
-        ~onEventRegistrations,
-        ~onBlockRegistrations,
-        ~onTransactionRegistrations,
-        ~logger,
-      ),
-    )
+    ->Array.push({
+      Runtime.chainId,
+      boundFieldsJson: logger.boundFieldsJson,
+      simulate: ?(simulateByChainId->Dict.get(chainId->ChainId.toString)),
+    })
     ->ignore
     chainConfig
-    ->Runtime.hostSourcesOf(~chainStartBlock=startBlock, ~addressStore=() =>
-      indexer->Runtime.addressStore(chainId)
-    )
+    ->Runtime.hostSourcesOf
     ->Runtime.chainSourcesOf(
       ~clock,
       ~resolveSelection=JsSource.resolveSelectionOf(
@@ -384,6 +373,7 @@ let makeFromDbState = (
     ~logger,
     ~storage,
     ~indexer,
+    ~registrations=registrations.compiled,
     ~chains,
     ~startChains,
     ~hostSources,
@@ -551,7 +541,6 @@ let isRunningHandlers = (state: t) => state.isRunningHandlers
 let setRunningHandlers = (state: t, isRunningHandlers) =>
   state.isRunningHandlers = isRunningHandlers
 let lastPrunedAtMillis = (state: t) => state.lastPrunedAtMillis
-let simulateDeadInputTracker = (state: t) => state.simulateDeadInputTracker
 
 // What only JavaScript counts, cumulative since the process started: what it
 // answers when Rust asks for a scrape, or a worker reports to its supervisor.

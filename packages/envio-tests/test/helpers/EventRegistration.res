@@ -26,7 +26,6 @@ let evmOnEventRegistration = (
     contractName,
     name: "EventWithoutFields",
     paramsRawEventSchema: EventConfigBuilder.buildParamsSchema(paramsMetadata),
-    simulateParamsSchema: EventConfigBuilder.buildSimulateParamsSchema(paramsMetadata),
     fieldSelection: Internal.makeFieldSelection(
       ~blockFields=Utils.Set.fromArray(blockFieldNames)->(
         Utils.magic: Utils.Set.t<Internal.evmBlockField> => Utils.Set.t<string>
@@ -50,25 +49,22 @@ let evmOnEventRegistration = (
     startBlock,
     contractRegister: None,
     fieldSelection: eventConfig.fieldSelection,
-    resolvedWhere: {
-      topicFilters: switch eventFilters {
-      | Some(topicFilters) => topicFilters
-      | None => [
-          {
-            topic0: Values([
-              // This is a sighash in the original code
-              id->EvmTypes.Hex.fromStringUnsafe,
-            ]),
-            topic1: switch dependsOnAddresses {
-            | Some(true) => ContractAddresses({contractName: contractName})
-            | _ => Any
-            },
-            topic2: Any,
-            topic3: Any,
+    topicFilters: switch eventFilters {
+    | Some(topicFilters) => topicFilters
+    | None => [
+        {
+          topic0: Values([
+            // This is a sighash in the original code
+            id->EvmTypes.Hex.fromStringUnsafe,
+          ]),
+          topic1: switch dependsOnAddresses {
+          | Some(true) => ContractAddresses({contractName: contractName})
+          | _ => Any
           },
-        ]
-      },
-      startBlock: None,
+          topic2: Any,
+          topic3: Any,
+        },
+      ]
     },
   }
 }

@@ -45,8 +45,11 @@ fn record_free(size: usize) {
     LIVE_BYTES.fetch_sub(signed_size(size), Ordering::Relaxed);
 }
 
+// SAFETY: every call goes straight to `System` with the caller's own arguments,
+// and the counting around it neither allocates nor touches the memory.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the caller keeps `GlobalAlloc`'s contract for these arguments.
         let pointer = unsafe { System.alloc(layout) };
         if !pointer.is_null() && is_counted() {
             record_allocation(layout.size());
@@ -55,6 +58,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the caller keeps `GlobalAlloc`'s contract for these arguments.
         let pointer = unsafe { System.alloc_zeroed(layout) };
         if !pointer.is_null() && is_counted() {
             record_allocation(layout.size());
@@ -63,6 +67,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        // SAFETY: the caller keeps `GlobalAlloc`'s contract for these arguments.
         unsafe { System.dealloc(pointer, layout) };
         if is_counted() {
             record_free(layout.size());
@@ -70,6 +75,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: the caller keeps `GlobalAlloc`'s contract for these arguments.
         let moved = unsafe { System.realloc(pointer, layout, new_size) };
         if !moved.is_null() && is_counted() {
             record_free(layout.size());

@@ -15,7 +15,6 @@ mod cli_args;
 mod clock;
 mod ecosystems;
 mod entity_filter;
-mod env;
 mod fetching;
 #[cfg_attr(
     test,
@@ -36,7 +35,6 @@ mod docker_env;
 mod executor;
 mod hex;
 mod hypersync_http;
-mod indexer_env;
 mod js_number;
 mod js_value;
 #[cfg(test)]
@@ -50,6 +48,14 @@ mod logger;
     )
 )]
 mod napi;
+#[cfg_attr(
+    test,
+    expect(
+        dead_code,
+        reason = "the addon registers it; a test build has no registration"
+    )
+)]
+mod process_end;
 mod processing;
 mod project_paths;
 mod registration_start_block;

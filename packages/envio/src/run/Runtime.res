@@ -8,22 +8,6 @@
 
 type t = Core.indexer
 
-type eventRegistrationRecord = {
-  index: int,
-  contractName: string,
-  dependsOnAddresses: bool,
-  startBlock: option<int>,
-}
-
-type blockRegistrationRecord = {
-  index: int,
-  startBlock: option<int>,
-  // Whether the handler reads block fields, which a source has to fetch.
-  isFetched: bool,
-}
-
-type transactionRegistrationRecord = {index: int}
-
 // Where a chain's processing stands, as storage resumed it or, for the test
 // indexer, as the run's block range puts it.
 type chainProgress = {
@@ -54,8 +38,8 @@ type chainProgress = {
 // from config.yaml.
 let isHostSourced = (chainConfig: Config.chain) =>
   switch chainConfig.sourceConfig {
-  | Config.SimulateSourceConfig(_) | Config.CustomSources(_) => true
-  | Config.EvmSourceConfig(_) | Config.FuelSourceConfig(_) | Config.SvmSourceConfig(_) => false
+  | Config.CustomSources(_) => true
+  | Config.ConfigYamlSources => false
   }
 
 let hostSourcedChainIds = (config: Config.t) =>
@@ -63,32 +47,11 @@ let hostSourcedChainIds = (config: Config.t) =>
   ->ChainMap.values
   ->Array.filterMap(chainConfig => chainConfig->isHostSourced ? Some(chainConfig.id) : None)
 
-// The sources JavaScript makes for a chain: the test indexer's simulated one,
-// and the ready-made ones tests hand over.
-let hostSourcesOf = (
-  chainConfig: Config.chain,
-  // As storage resolved it, which config.yaml's may not say.
-  ~chainStartBlock: int,
-  // The chain's store, which Rust builds at the start, before a source is
-  // asked for anything.
-  ~addressStore: unit => AddressStore.t,
-): array<Source.t> =>
+// The ready-made sources tests hand over for a chain.
+let hostSourcesOf = (chainConfig: Config.chain): array<Source.t> =>
   switch chainConfig.sourceConfig {
-  | Config.SimulateSourceConfig({items, getBlock, endBlock, ?page}) => [
-      SimulateSource.make(
-        ~items,
-        ~getBlock,
-        ~endBlock,
-        ~chainStartBlock,
-        ~addressStore,
-        ~ecosystem=chainConfig.ecosystem,
-        ~page,
-      ),
-    ]
   | Config.CustomSources(sources) => sources
-  | Config.EvmSourceConfig(_)
-  | Config.FuelSourceConfig(_)
-  | Config.SvmSourceConfig(_) => []
+  | Config.ConfigYamlSources => []
   }
 
 // --- A chain's source timing. ---
@@ -152,46 +115,13 @@ let nativeTimingOf = (timing: timing): nativeTiming => {
 
 // --- What a chain starts from. ---
 
-// A chain's handlers as JavaScript registered them. Where the chain starts is
-// the indexer's already.
+// A chain to run. Its handlers are the compiled registrations'; where it
+// starts is the indexer's already.
 type startChain = {
   chainId: ChainId.t,
-  handlers: ChainBuffer.handlers,
-  onEventRegistrations: array<eventRegistrationRecord>,
-  onBlockRegistrations: array<blockRegistrationRecord>,
-  onTransactionRegistrations: array<transactionRegistrationRecord>,
   boundFieldsJson: array<string>,
-}
-
-let startChainOf = (
-  chainConfig: Config.chain,
-  ~onEventRegistrations: array<Internal.onEventRegistration>,
-  ~onBlockRegistrations: array<Internal.onBlockRegistration>,
-  ~onTransactionRegistrations: array<Internal.onTransactionRegistration>,
-  ~logger: Logger.t,
-): startChain => {
-  chainId: chainConfig.id,
-  handlers: ChainBuffer.handlersOf(
-    ~ecosystem=chainConfig.ecosystem,
-    ~onEventRegistrations,
-    ~onBlockRegistrations,
-    ~onTransactionRegistrations,
-  ),
-  onEventRegistrations: onEventRegistrations->Array.map((reg): eventRegistrationRecord => {
-    index: reg.index,
-    contractName: reg.eventConfig.contractName,
-    dependsOnAddresses: reg.dependsOnAddresses,
-    startBlock: reg.startBlock,
-  }),
-  onBlockRegistrations: onBlockRegistrations->Array.map((reg): blockRegistrationRecord => {
-    index: reg.index,
-    startBlock: reg.startBlock,
-    isFetched: reg->BlockItem.isFetched,
-  }),
-  onTransactionRegistrations: onTransactionRegistrations->Array.map((
-    reg
-  ): transactionRegistrationRecord => {index: reg.index}),
-  boundFieldsJson: logger.boundFieldsJson,
+  // The test indexer's `simulate` items as JSON: the chain's one source then.
+  simulate?: string,
 }
 
 // --- What the runtime asks. ---
@@ -305,6 +235,7 @@ type startConfig = {
 external startNative: (
   t,
   startConfig,
+  Core.compiledRegistrations,
   array<startChain>,
   array<ChainId.t>,
   array<chainSource>,
@@ -319,6 +250,7 @@ external startNative: (
 let start = (
   indexer: t,
   ~config,
+  ~registrations: Core.compiledRegistrations,
   ~chains,
   ~hostSourcedChainIds: array<ChainId.t>,
   ~hostSources: array<(ChainId.t, chainSource)>,
@@ -328,6 +260,7 @@ let start = (
 ) =>
   indexer->startNative(
     config,
+    registrations,
     chains,
     hostSourcedChainIds,
     hostSources->Array.map(((_, source)) => source),

@@ -117,6 +117,9 @@ describe("contracts starting far past the chain start", () => {
       "ledger-90000",
       "router-60001",
       "token-60000",
+      // The wildcard Token Transfer shares the Ledger Transfer's topic0, so it
+      // runs on the Ledger's log too once it has started.
+      "token-90000",
     ]);
   });
 

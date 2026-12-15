@@ -53,6 +53,12 @@ impl FuelMatcher {
         })
     }
 
+    pub(crate) fn registration(&self, index: u32) -> Option<&FuelRegistration> {
+        self.registrations
+            .iter()
+            .find(|registration| registration.index() == index)
+    }
+
     pub(crate) fn read_store(&self) -> RwLockReadGuard<'_, StoreInner> {
         self.store.read()
     }

@@ -52,6 +52,7 @@ let make = (~config=config, ~storage=?, ~entities=[]) => {
     | None => defaultStorage(~config)
     },
     // No chains, for store-only tests that never run the loop.
+    ~registrations=Core.makeRegistry(config.native)->Core.compileRegistrations([]),
     ~chains=[],
     // The cycle never runs here, so a write only means a test is wired wrong.
     ~onError=errHandler => errHandler->ErrorHandling.toExn->throw,

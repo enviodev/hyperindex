@@ -92,7 +92,7 @@ impl HttpClient {
     pub(crate) fn request(&self, method: Method, path: &[&str]) -> Result<reqwest::RequestBuilder> {
         let mut url = self.url.clone();
         url.path_segments_mut()
-            .expect("checked to take a path in `new`")
+            .map_err(|()| anyhow!("{} can't take a path", self.url))?
             .pop_if_empty()
             .extend(path);
         let request = self

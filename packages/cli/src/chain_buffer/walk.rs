@@ -18,7 +18,8 @@ use super::tables::table::{RowRef, Snapshot, make_key};
 use super::{
     Ecosystem, EvmRegistrations, Registrations, Shared, SvmRegistrations, decode, matching,
 };
-use crate::ecosystems::evm::registration::EvmParams;
+use crate::ecosystems::evm::registration::{EvmParams, ParamCell};
+use crate::ecosystems::simulated_value::PlaceholderAddresses;
 use crate::js_value::JsTape;
 
 pub(crate) enum Item {
@@ -83,6 +84,8 @@ pub(crate) struct ItemMeta {
     /// A transaction item's block counts as the block of the latest item a
     /// handler ran on; a block item's doesn't.
     pub(crate) is_block: bool,
+    /// A transaction item's index in its block.
+    pub(crate) transaction_index: Option<u32>,
 }
 
 /// Everything an item is ordered by but its registration: two neighbouring
@@ -120,6 +123,7 @@ impl Item {
                 block_number: *block_number,
                 log: log(*log_index, Vec::new()),
                 is_block: false,
+                transaction_index: None,
             },
             Item::Fuel {
                 block_number,
@@ -129,6 +133,7 @@ impl Item {
                 block_number: *block_number,
                 log: log(*receipt_index, Vec::new()),
                 is_block: false,
+                transaction_index: None,
             },
             Item::Svm {
                 slot,
@@ -139,16 +144,23 @@ impl Item {
                 block_number: *slot,
                 log: log(u64::from(*transaction_index), path.clone()),
                 is_block: false,
+                transaction_index: None,
             },
             Item::Block { block_number, .. } => ItemMeta {
                 block_number: *block_number,
                 log: None,
                 is_block: true,
+                transaction_index: None,
             },
-            Item::Transaction { block_number, .. } => ItemMeta {
+            Item::Transaction {
+                block_number,
+                transaction_index,
+                ..
+            } => ItemMeta {
                 block_number: *block_number,
                 log: None,
                 is_block: false,
+                transaction_index: Some(*transaction_index),
             },
             Item::Decoded {
                 block_number,
@@ -163,6 +175,7 @@ impl Item {
                     order_path: order_path.clone(),
                 }),
                 is_block: *is_block,
+                transaction_index: None,
             },
         }
     }
@@ -182,6 +195,45 @@ pub(crate) struct Built {
     pub(crate) transactions: Option<Columns>,
     pub(crate) blocks: Option<Columns>,
     pub(crate) last_block: Option<u64>,
+}
+
+impl Built {
+    /// Each address that stands in for a placeholder, as the placeholder:
+    /// a log's source and address params, and the transactions' `from` and
+    /// `to`, the only places a test can write one.
+    pub(crate) fn restore_placeholders(&mut self, placeholders: &PlaceholderAddresses) {
+        let restore = |text: &mut String| {
+            if let Some(placeholder) = placeholders.placeholder_of(text) {
+                text.clone_from(placeholder);
+            }
+        };
+        for item in &mut self.items {
+            match item {
+                Item::EvmLog {
+                    src_address,
+                    params,
+                    ..
+                } => {
+                    restore(src_address);
+                    for (cell, param) in params.cells.iter_mut().zip(&params.schema.params) {
+                        if let (ParamCell::Text(text), "address") = (cell, param.abi_type.as_str())
+                            && let Some(placeholder) = placeholders.placeholder_of(text)
+                        {
+                            *text = placeholder.as_str().into();
+                        }
+                    }
+                }
+                Item::Fuel { src_address, .. } => restore(src_address),
+                Item::Svm { .. }
+                | Item::Block { .. }
+                | Item::Transaction { .. }
+                | Item::Decoded { .. } => {}
+            }
+        }
+        if let Some(transactions) = &mut self.transactions {
+            transactions.restore_text(&["from", "to"], restore);
+        }
+    }
 }
 
 /// The buffer as one build reads it.
@@ -395,8 +447,8 @@ impl Walker<'_> {
                 .is_some()
         };
         for handler in self.shared.schedule.handlers_on(block_number) {
-            // A simulated block item stands in for the scheduled one, carrying
-            // the block the test gave it.
+            // A mock source's block item stands in for the scheduled one,
+            // carrying the block the test gave it.
             if block_decoded
                 .iter()
                 .any(|event| event.is_block && event.registration == handler.index)

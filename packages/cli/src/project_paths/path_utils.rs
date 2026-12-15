@@ -27,6 +27,10 @@ pub(crate) fn get_config_path_relative_to_root(
     Ok(path)
 }
 
+#[expect(
+    clippy::panic,
+    reason = "a path above the filesystem root stops the CLI on purpose"
+)]
 pub(crate) fn normalize_path(path: PathBuf) -> PathBuf {
     let mut components = path.components();
 

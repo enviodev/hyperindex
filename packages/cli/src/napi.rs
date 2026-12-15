@@ -6,16 +6,19 @@ use clap::{CommandFactory, FromArgMatches};
 /// once, as JSON in the shape of `IndexerEnv.t`.
 #[napi_derive::napi]
 pub(crate) fn read_indexer_env() -> napi::Result<String> {
-    use std::io::IsTerminal;
-    let env = crate::indexer_env::IndexerEnv::read(
-        &crate::env::var,
-        crate::indexer_env::Terminal {
-            stdout_is_tty: std::io::stdout().is_terminal(),
-        },
-    )
-    .map_err(napi::Error::from_reason)?;
+    let env = crate::config_parsing::indexer_env::IndexerEnv::from_process()
+        .map_err(napi::Error::from_reason)?;
     serde_json::to_string(&env)
         .map_err(|e| napi::Error::from_reason(format!("Failed serializing the environment: {e}")))
+}
+
+/// The environment a forked worker starts with: this process's, with
+/// `overrides` set over it.
+#[napi_derive::napi]
+pub(crate) fn forked_environment(
+    overrides: std::collections::HashMap<String, String>,
+) -> std::collections::HashMap<String, String> {
+    crate::config_parsing::process_env::forked_environment(overrides)
 }
 
 #[napi_derive::napi]

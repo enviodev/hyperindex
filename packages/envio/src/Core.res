@@ -27,6 +27,11 @@ type virtualClockCtor
 // indexer.
 type projectConfig
 type projectConfigCtor
+// The handler registration calls, recorded as data (`cli/src/indexer/registration.rs`).
+type registry
+type registryCtor
+// The registrations of a set of chains, numbered as indexing runs them.
+type compiledRegistrations
 
 // What the command decided rather than the project's files.
 type commandFields = {
@@ -50,18 +55,33 @@ type fromUserApiOptions = {
   schema?: string,
   env?: dict<string>,
   files?: dict<string>,
-  withIndexerTypes?: bool,
   command?: commandFields,
+}
+
+// What only tests call: `#[napi(namespace = "testing")]` in Rust.
+type testingAddon = {
+  projectConfigFromUserApi: (string, fromUserApiOptions) => projectConfig,
+  projectConfigWithCommand: (projectConfig, commandFields) => projectConfig,
+  indexerTypes: projectConfig => string,
+  addMockEvent: (compiledRegistrations, ChainId.t, string, bool, bool) => int,
 }
 
 type addon = {
   readIndexerEnv: unit => string,
+  // The environment a forked worker starts with: this process's, with the
+  // overrides set over it.
+  forkedEnvironment: dict<string> => dict<string>,
+  // Calls the function once as the process ends: on exit, or on a signal
+  // nothing else listens for, which the process then ends with.
+  finishOnProcessEnd: (unit => unit) => unit,
   encodeIndexedTopic: (~abiType: string, ~value: unknown) => EvmTypes.Hex.t,
-  isSvmPubkey: (~value: string) => bool,
   @as("ProjectConfig")
   projectConfig: projectConfigCtor,
+  @as("Registry")
+  registry: registryCtor,
   runCli: (~args: array<string>, ~envioPackageDir: Null.t<string>) => promise<Null.t<string>>,
   loadTs: string => string,
+  testing: testingAddon,
   tsCheckHandlerFormat: string => unit,
   tsResolveCandidates: (string, Null.t<string>) => array<string>,
   tsNotFoundCandidates: (string, Null.t<string>, string) => array<string>,
@@ -307,28 +327,153 @@ let getAddon = () =>
 
 @send
 external loadProjectConfigRaw: (projectConfigCtor, loadConfigOptions) => projectConfig = "load"
+@send external configEnvJson: projectConfig => JSON.t = "env"
+
+// One chain's `where` of an `onEvent`, `onInstruction` or `contractRegister`
+// call, as JavaScript ran it.
+type chainWhere = {
+  chainId: ChainId.t,
+  // `chain.<Contract>.addresses` replaced by `{"$addressesOf": "<Contract>"}`.
+  value: unknown,
+  // The `_gte` of its `block` filter.
+  startBlock?: int,
+  readsAddresses: bool,
+}
+
+// Where user code made a registration call. Rust compares the files of a call
+// envio's loader made with those of one a module something else imported made,
+// to tell a file a test imported and envio evaluated again.
+type callSite = {
+  // The user files on the call's stack, innermost first, relative to the
+  // working directory.
+  files: array<string>,
+  loadedByEnvio: bool,
+}
+
+type onEventCall = {
+  contractName: string,
+  eventName: string,
+  isContractRegister: bool,
+  isWildcard: bool,
+  fields?: unknown,
+  whereByChain?: array<chainWhere>,
+  callSite: callSite,
+}
+
+type chainBlockRange = {
+  chainId: ChainId.t,
+  chainStartBlock: int,
+  startBlock?: int,
+  endBlock?: int,
+  interval: int,
+}
+
+type onBlockCall = {
+  name: string,
+  fields?: unknown,
+  ranges: array<chainBlockRange>,
+  callSite: callSite,
+}
+
+type chainTransactionWhere = {chainId: ChainId.t, value: unknown}
+
+type onTransactionCall = {
+  name: string,
+  fields?: unknown,
+  whereByChain: array<chainTransactionWhere>,
+  callSite: callSite,
+}
+
+// The fields a registration reads when it names its own.
+type compiledFields = {
+  blockFields: array<string>,
+  transactionFields: array<string>,
+  instructionFields: array<string>,
+  accountActivityFields: array<string>,
+  logFields: array<string>,
+  blockMask: float,
+  transactionMask: float,
+}
+
+type compiledEvent = {
+  index: int,
+  contractName: string,
+  eventName: string,
+  handlerSlot?: int,
+  contractRegisterSlot?: int,
+  isWildcard: bool,
+  filterByAddresses: bool,
+  dependsOnAddresses: bool,
+  startBlock?: int,
+  fields?: compiledFields,
+  // EVM only.
+  topicFilters?: array<Internal.topicFilter>,
+}
+
+type compiledBlock = {
+  index: int,
+  name: string,
+  slot: int,
+  startBlock?: int,
+  endBlock?: int,
+  interval: int,
+  blockFieldMask?: float,
+}
+
+type compiledTransaction = {
+  index: int,
+  name: string,
+  slot: int,
+  filter: Internal.transactionFilter,
+  transactionFieldMask: float,
+  blockFieldMask: float,
+}
+
+type compiledChain = {
+  events: array<compiledEvent>,
+  blocks: array<compiledBlock>,
+  transactions: array<compiledTransaction>,
+}
+
+@send external makeRegistryRaw: (registryCtor, projectConfig) => registry = "of"
+let makeRegistry = config => getAddon().registry->makeRegistryRaw(config)
+// The slot a call's callback is kept by, or nothing for a call a test's copy of
+// its file already made.
+@send external registryOnEvent: (registry, onEventCall) => Nullable.t<int> = "onEvent"
+@send external registryOnBlock: (registry, onBlockCall) => Nullable.t<int> = "onBlock"
 @send
-external fromUserApiRaw: (projectConfigCtor, string, fromUserApiOptions) => projectConfig =
-  "fromUserApi"
-@send external isolateConfig: (projectConfig, array<ChainId.t>) => projectConfig = "isolate"
-@get external indexerTypesRaw: projectConfig => Null.t<string> = "indexerTypes"
+external registryOnTransaction: (registry, onTransactionCall) => Nullable.t<int> = "onTransaction"
+@send external registryOnRollback: (registry, callSite) => bool = "onRollback"
+@send
+external compileRegistrations: (registry, array<ChainId.t>) => compiledRegistrations = "compile"
+@send external compiledChain: (compiledRegistrations, ChainId.t) => compiledChain = "chain"
+@get
+external skippedEventsMessage: compiledRegistrations => Null.t<string> = "skippedEventsMessage"
 
 let loadProjectConfig = options => getAddon().projectConfig->loadProjectConfigRaw(options)
 
-// Config entry point without cwd, config file, schema file or .env lookup: the
-// options' `env` feeds the YAML's interpolation, and runtime settings still come
-// from the process environment. A supplied schema is authoritative; omitted or
-// blank schema text means an empty schema.
-let projectConfigFromUserApi = (yaml, options) =>
-  getAddon().projectConfig->fromUserApiRaw(yaml, options)
+// What only tests call.
+module Testing = {
+  // Config entry point without cwd, config file, schema file or .env lookup:
+  // the options' `env` feeds the YAML's interpolation, and runtime settings
+  // still come from the process environment. A supplied schema is
+  // authoritative; omitted or blank schema text means an empty schema.
+  let projectConfigFromUserApi = (yaml, options) =>
+    getAddon().testing.projectConfigFromUserApi(yaml, options)
 
-// With `withIndexerTypes`, the single parse also generates `.envio/types.d.ts`,
-// so callers can type-check handlers against the config's `indexer` surface
-// without re-parsing.
-let indexerTypesFromUserApi = (~schema=?, ~env=?, ~files=?, yaml) =>
-  projectConfigFromUserApi(yaml, {?schema, ?env, ?files, withIndexerTypes: true})
-  ->indexerTypesRaw
-  ->Null.toOption
+  // The same config, loaded again under `command`, as a worker started with
+  // those flags loads it.
+  let projectConfigWithCommand = (config, command) =>
+    getAddon().testing.projectConfigWithCommand(config, command)
+
+  // The `.envio/types.d.ts` codegen writes for the config.
+  let indexerTypes = config => getAddon().testing.indexerTypes(config)
+
+  // Adds the registration envio-tests' MockSource delivers its items through
+  // and returns its index.
+  let addMockEvent = (registrations, ~chainId, ~contractName, ~isWildcard, ~registers) =>
+    getAddon().testing.addMockEvent(registrations, chainId, contractName, isWildcard, registers)
+}
 
 let runCli = args => {
   let addon = getAddon()

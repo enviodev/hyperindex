@@ -346,15 +346,13 @@ fn supports_color(
 }
 
 fn stdout_supports_color() -> bool {
+    let color = crate::config_parsing::process_env::ProcessEnv::read().color;
     supports_color(
-        crate::env::var("FORCE_COLOR").as_deref(),
-        crate::env::is_set("NO_COLOR"),
-        crate::env::var("TERM").as_deref(),
+        color.force_color.as_deref(),
+        color.no_color.is_some(),
+        color.term.as_deref(),
         io::stdout().is_terminal(),
-        crate::env::is_set("CI")
-            && ["GITHUB_ACTIONS", "GITLAB_CI", "CIRCLECI"]
-                .iter()
-                .any(|name| crate::env::is_set(name)),
+        color.colored_ci,
     )
 }
 
@@ -773,6 +771,7 @@ mod tests {
         let mut fds = [0; 2];
         // SAFETY: `pipe` fills both descriptors, which the `File`s then own.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // SAFETY: the two descriptors `pipe` just opened, each owned by one `File`.
         let (reader, writer) = unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) };
         let logger = std::sync::Arc::new(Logger {
             min_level: Level::TRACE,

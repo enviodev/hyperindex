@@ -1,4 +1,4 @@
-use crate::utils::project_env::ProjectEnv;
+use crate::config_parsing::project_env::ProjectEnv;
 use anyhow::{Context, Result, anyhow};
 use std::{path::Path, time::Duration};
 
@@ -15,7 +15,8 @@ fn resolve_port(project_root: &Path) -> Result<u16> {
              and `envio metrics` will use it."
         ));
     }
-    crate::indexer_env::server_port(&|name| env.var(name)).map_err(|message| anyhow!(message))
+    crate::config_parsing::indexer_env::server_port(&|name| env.var(name))
+        .map_err(|message| anyhow!(message))
 }
 
 pub(super) async fn run(runtime: bool, project_root: &Path) -> Result<()> {

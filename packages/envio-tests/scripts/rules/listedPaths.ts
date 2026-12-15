@@ -3,6 +3,7 @@
 
 import { environmentAllowed } from "./environmentReads.ts";
 import { performanceAllowed } from "./performanceReads.ts";
+import { processEndAllowed } from "./processEnd.ts";
 import type { file, violation } from "./shared.ts";
 import { runtimeRoot } from "./shared.ts";
 import { clockedModules } from "./sourceClock.ts";
@@ -14,7 +15,11 @@ export const listedPaths = [
     path: `${runtimeRoot}${module}`,
     listedIn: "performanceReads.ts",
   })),
-  ...Object.keys(environmentAllowed).map((module) => ({
+  ...Object.keys(processEndAllowed).map((module) => ({
+    path: `${runtimeRoot}${module}`,
+    listedIn: "processEnd.ts",
+  })),
+  ...[...new Set(environmentAllowed.map(({ file }) => file))].map((module) => ({
     path: `${runtimeRoot}${module}`,
     listedIn: "environmentReads.ts",
   })),

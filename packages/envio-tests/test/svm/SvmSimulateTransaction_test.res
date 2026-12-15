@@ -144,6 +144,26 @@ describe("SVM simulate transaction fields", () => {
         "simulate: item at index 0 on chain 7565164 is at slot 142 but its block is slot 143. Give the slot once.",
       );
   });
+
+  it("rejects an auto instruction path past the highest a path step can take", async (t) => {
+    const indexer = createTestIndexer();
+    await t
+      .expect(
+        indexer.process({
+          chains: {
+            7565164: {
+              simulate: [
+                { program: "Swapper", instruction: "swap", slot: 142, path: [4294967295] },
+                { program: "Swapper", instruction: "swap", slot: 142 },
+              ],
+            },
+          },
+        }),
+      )
+      .rejects.toThrowError(
+        "the transaction already holds an instruction at top-level index 4294967295, the highest a path step can take. Give this instruction an explicit path.",
+      );
+  });
 });
 `,
 )

@@ -580,7 +580,7 @@ impl Column {
         match &mut self.storage {
             Storage::Fixed(words) => words[row] = bits,
             Storage::Variable { .. } | Storage::List { .. } => {
-                panic!("this column holds no fixed-width slot")
+                unreachable!("this column holds no fixed-width slot")
             }
         }
     }
@@ -589,7 +589,7 @@ impl Column {
     /// it ended, which is what JavaScript's cursor does too.
     fn write_bytes(&mut self, row: usize, value: &[u8]) {
         let Storage::Variable { data, ends } = &mut self.storage else {
-            panic!("this column holds no bytes");
+            unreachable!("this column holds no bytes");
         };
         let start = if row == 0 { 0 } else { ends[row - 1] as usize };
         let end = start + value.len();
@@ -613,7 +613,9 @@ impl Column {
     fn elements_mut(&mut self) -> &mut Column {
         match &mut self.storage {
             Storage::List { elements, .. } => elements,
-            Storage::Fixed(_) | Storage::Variable { .. } => panic!("this column holds no elements"),
+            Storage::Fixed(_) | Storage::Variable { .. } => {
+                unreachable!("this column holds no elements")
+            }
         }
     }
 }
@@ -654,7 +656,9 @@ impl Arena {
     pub(crate) fn end_list_row(&mut self, column: usize, row: usize, elements: usize) {
         match &mut self.columns[column].storage {
             Storage::List { row_ends, .. } => row_ends[row] = arena_offset(elements),
-            Storage::Fixed(_) | Storage::Variable { .. } => panic!("column {column} is not a list"),
+            Storage::Fixed(_) | Storage::Variable { .. } => {
+                unreachable!("column {column} is not a list")
+            }
         }
     }
 

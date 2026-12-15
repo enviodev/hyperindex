@@ -40,9 +40,9 @@ pub(crate) fn parse_defined_types(json: Option<&str>) -> Result<DefinedTypes> {
 /// instruction's data prefix, walked in declared order.
 #[derive(Debug)]
 pub(crate) struct ArgsSchema {
-    prefix_len: usize,
-    fields: Vec<UpstreamNamedField>,
-    defined_types: Arc<DefinedTypes>,
+    pub(super) prefix_len: usize,
+    pub(super) fields: Vec<UpstreamNamedField>,
+    pub(super) defined_types: Arc<DefinedTypes>,
 }
 
 impl ArgsSchema {

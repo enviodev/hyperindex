@@ -1,4 +1,6 @@
 allow-unwrap-in-tests = true
+allow-panic-in-tests = true
+allow-expect-in-tests = true
 disallowed-methods = [
   { path = "tokio::time::sleep", reason = "sleep on the `clock::Clock` the source was given, so a test on virtual time sees and moves the timer" },
   { path = "tokio::time::sleep_until", reason = "sleep on the `clock::Clock` the source was given, so a test on virtual time sees and moves the timer" },
@@ -8,10 +10,10 @@ disallowed-methods = [
   { path = "tokio::time::interval_at", reason = "loop over `clock::Clock` sleeps, so a test on virtual time sees and moves each tick" },
   { path = "std::thread::sleep", reason = "sleep on the `clock::Clock` the source was given, so a test on virtual time sees and moves the timer" },
   { path = "std::time::SystemTime::now", reason = "read `clock::Clock::now_ms`, so a test on virtual time controls it; `Instant::now` stays for measuring how long real work took" },
-  { path = "std::env::var", reason = "read the environment through `crate::env`, where the indexer starts, and pass the value on as config" },
-  { path = "std::env::var_os", reason = "read the environment through `crate::env`, where the indexer starts, and pass the value on as config" },
-  { path = "std::env::vars", reason = "read the environment through `crate::env`, where the indexer starts, and pass the value on as config" },
-  { path = "std::env::vars_os", reason = "read the environment through `crate::env`, where the indexer starts, and pass the value on as config" },
+  { path = "std::env::var", reason = "only `config_parsing` reads the environment: add the variable to `IndexerEnv` or `ProcessEnv` there and pass the value on as config" },
+  { path = "std::env::var_os", reason = "only `config_parsing` reads the environment: add the variable to `IndexerEnv` or `ProcessEnv` there and pass the value on as config" },
+  { path = "std::env::vars", reason = "only `config_parsing` reads the environment: add the variable to `IndexerEnv` or `ProcessEnv` there and pass the value on as config" },
+  { path = "std::env::vars_os", reason = "only `config_parsing` reads the environment: add the variable to `IndexerEnv` or `ProcessEnv` there and pass the value on as config" },
   { path = "std::collections::HashMap::iter", reason = "a HashMap yields its entries in a different order each run: iterate a BTreeMap, or sort first" },
   { path = "std::collections::HashMap::iter_mut", reason = "a HashMap yields its entries in a different order each run: iterate a BTreeMap, or sort first" },
   { path = "std::collections::HashMap::keys", reason = "a HashMap yields its entries in a different order each run: iterate a BTreeMap, or sort first" },

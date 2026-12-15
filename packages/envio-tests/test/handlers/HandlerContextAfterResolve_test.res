@@ -29,26 +29,32 @@ const echo = createEffect(
 
 const state = globalThis as unknown as { lateErrors: string[] };
 state.lateErrors = [];
+// The first event's late work, once it has run. The second event's handler
+// waits for it, so the work fires while that handler is running.
+let lateWorkRan = Promise.resolve();
 
 indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
   if (event.params.value === 1n) {
     const Account = context.Account;
     const effect = context.effect;
     const isPreload = context.isPreload;
-    setTimeout(() => {
-      try {
-        Account.set({ id: "late", balance: 1n });
-      } catch (error) {
-        if (!isPreload) state.lateErrors.push((error as Error).message);
-      }
-      try {
-        effect(echo, "late");
-      } catch (error) {
-        if (!isPreload) state.lateErrors.push((error as Error).message);
-      }
-    }, 0);
+    lateWorkRan = new Promise((resolve) =>
+      setTimeout(() => {
+        try {
+          Account.set({ id: "late", balance: 1n });
+        } catch (error) {
+          if (!isPreload) state.lateErrors.push((error as Error).message);
+        }
+        try {
+          effect(echo, "late");
+        } catch (error) {
+          if (!isPreload) state.lateErrors.push((error as Error).message);
+        }
+        resolve();
+      }, 0),
+    );
   } else {
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await lateWorkRan;
   }
   context.Account.set({ id: event.params.to, balance: event.params.value });
 });

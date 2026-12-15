@@ -153,7 +153,8 @@ let fork = (
   ~onErrorOutput=line => Core.getAddon().writeStderrLine(line),
   ~onSnapshot: string => unit=_ => (),
 ) => {
-  let env = NodeJs.Process.process.env->Dict.copy
+  // What this worker starts with over the supervisor's own environment.
+  let env = Dict.make()
   env->Dict.set(
     Worker.envVar,
     {
@@ -177,7 +178,7 @@ let fork = (
     entryPath,
     [],
     {
-      env,
+      env: Core.getAddon().forkedEnvironment(env),
       serialization: "advanced",
       stdio: pipeOutput
         ? ["inherit", "pipe", "pipe", "ipc"]

@@ -11,7 +11,7 @@ type payload = {
   logIndex: int,
   transaction?: Internal.eventTransaction,
   // HyperSync omits `block` (it lives raw in the per-chain store and is written
-  // onto the payload at batch prep); RPC/simulate build it inline.
+  // onto the payload at batch prep); RPC builds it inline.
   block?: Internal.eventBlock,
 }
 external fromPayload: payload => Internal.eventPayload = "%identity"
@@ -81,15 +81,15 @@ let make = (): Ecosystem.t => {
   eventNoun: "event",
   // EVM filter shape: `{block: {number: {_gte?, _lte?, _every?}}}`.
   // The inner range chunk is returned as raw `S.unknown` and parsed a
-  // second time in `Main.res` by the shared `blockRangeSchema`.
+  // second time in `HandlerRegister.res` by the shared `blockRangeSchema`.
   onBlockFilterSchema: S.object(s =>
     s.field("block", S.option(S.object(s2 => s2.field("number", S.unknown))))
   ),
   // EVM event filter shape: `{block: {number: {_gte?}}, params?, ...}`.
   // Only the `block.number` wrapper is unwrapped here; sibling fields
-  // like `params` are left for `LogSelection` to consume. The inner
+  // like `params` are left for Rust's registration to read. The inner
   // range chunk is validated by `eventBlockRangeSchema` in
-  // `LogSelection.res` which rejects `_lte`/`_every` (use `onBlock` for
+  // `HandlerRegister.res` which rejects `_lte`/`_every` (use `onBlock` for
   // stride- and endBlock-based block handlers).
   // `S.strict` on the inner object rejects unknown `block` fields (e.g. a
   // `numbre` typo or `block: {timestamp: ...}`) instead of silently
@@ -98,7 +98,7 @@ let make = (): Ecosystem.t => {
     s.field("block", S.option(S.object(s2 => s2.field("number", S.unknown))->S.strict))
   ),
   // The payload carries `transaction` by batch prep (HyperSync) or inline
-  // (RPC/simulate), so the event is the payload as-is.
+  // (RPC), so the event is the payload as-is.
   toEvent: eventItem => eventItem.payload->(Utils.magic: Internal.eventPayload => Internal.event),
   withEventFields: (eventItem, ~logger) =>
     logger->Logger.withFieldsJson(
