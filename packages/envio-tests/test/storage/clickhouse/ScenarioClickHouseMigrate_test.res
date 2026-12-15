@@ -65,7 +65,7 @@ describe("A migration beside a run that is indexing", () => {
     let config = indexer.config
     let logger = Logger.makeInMemory()
     let migrated = await Indexer.make(
-      ~storage=Storage.optionsFromEnv(~config, ~pgSchema=indexer.pgSchema),
+      ~storage={pgSchema: indexer.pgSchema},
       ~config,
       ~purpose=Migrate,
       ~reset=false,

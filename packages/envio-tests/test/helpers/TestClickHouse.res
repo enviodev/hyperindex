@@ -1,7 +1,8 @@
 // Every indexer under test gets its own ClickHouse database, the same way it
 // gets its own Postgres schema, so files can run in parallel against one server.
 //
-// A run reaches its database through its config's `env.clickHouse`.
+// A run reaches its database through the environment its config is loaded
+// with.
 
 let host = () =>
   switch NodeJs.Process.process.env->Dict.get("ENVIO_CLICKHOUSE_HOST") {
@@ -46,10 +47,27 @@ let make = TestPgSchema.make
 // The database of the run that last took one, for a test to read back.
 %%private(let current = ref(None))
 
-// The settings that point a run's config at `database`.
-let use = (~database): IndexerEnv.clickHouse => {
+// The environment that points a run at `database`.
+let use = (~database) => {
   current := Some(database)
-  {host: host(), username: username(), password: password(), database, replicated: false}
+  dict{
+    "ENVIO_CLICKHOUSE_HOST": Null.make(host()),
+    "ENVIO_CLICKHOUSE_USERNAME": Null.make(username()),
+    "ENVIO_CLICKHOUSE_PASSWORD": Null.make(password()),
+    "ENVIO_CLICKHOUSE_DATABASE": Null.make(database),
+    "ENVIO_CLICKHOUSE_REPLICATED": Null.null,
+    "ENVIO_CLICKHOUSE_DATABASE_ENGINE": Null.null,
+  }
+}
+
+// The environment of a run with nowhere to reach ClickHouse.
+let unset: dict<Null.t<string>> = dict{
+  "ENVIO_CLICKHOUSE_HOST": Null.null,
+  "ENVIO_CLICKHOUSE_USERNAME": Null.null,
+  "ENVIO_CLICKHOUSE_PASSWORD": Null.null,
+  "ENVIO_CLICKHOUSE_DATABASE": Null.null,
+  "ENVIO_CLICKHOUSE_REPLICATED": Null.null,
+  "ENVIO_CLICKHOUSE_DATABASE_ENGINE": Null.null,
 }
 
 let drop = async (~database) => {

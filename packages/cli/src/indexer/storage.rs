@@ -13,7 +13,9 @@ use napi_derive::napi;
 use serde_json::json;
 
 use super::Indexer;
-use crate::config_parsing::indexer_env::HasuraEnv;
+use super::config::StartupConfig;
+use crate::config_parsing::indexer_env::{ClickHouseEnv, HasuraEnv, IndexerEnv};
+use crate::config_parsing::system_config::VERSION;
 use crate::entity_filter::Condition;
 use crate::js_number::{checkpoint_id_from_js, count_to_js, exact_integer};
 use crate::logger::{BoundLogger, Level};
@@ -37,27 +39,29 @@ use crate::storage::types::{
 };
 use crate::storage::{Failure, Store, WriteError};
 
-#[napi(object)]
-#[derive(Clone)]
-pub struct PostgresOptions {
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PostgresOptions {
     pub host: String,
-    pub port: u32,
+    pub port: u16,
     pub user: String,
     pub password: String,
     pub database: String,
     /// As `ENVIO_PG_SSL_MODE` spells it.
     pub ssl: String,
     pub max_connections: u32,
+    /// What `pg_stat_activity`, and a pooler's or provider's list of who is
+    /// connected, shows the indexer's connections as.
     pub application_name: String,
     pub pg_schema: String,
     /// Tracks a schema the storage creates in Hasura, when it is enabled.
     pub hasura: Option<HasuraEnv>,
+    /// An `envio start --chain` process: builds and looks for a per-chain
+    /// entity's indexes on its own chains' partitions only.
     pub isolated: bool,
 }
 
-#[napi(object)]
-#[derive(Clone)]
-pub struct ClickHouseOptions {
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ClickHouseOptions {
     pub url: String,
     pub username: String,
     pub password: String,
@@ -66,11 +70,88 @@ pub struct ClickHouseOptions {
     pub database_engine: Option<String>,
 }
 
-#[napi(object)]
-#[derive(Clone)]
-pub struct StorageOptions {
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StorageOptions {
     pub postgres: PostgresOptions,
     pub clickhouse: Option<ClickHouseOptions>,
+}
+
+/// What a test points a storage at instead of what the environment names.
+#[napi(object, object_to_js = false)]
+#[derive(Default)]
+pub struct StorageOverrides {
+    pub pg_schema: Option<String>,
+    pub max_connections: Option<u32>,
+    pub port: Option<u32>,
+}
+
+impl StorageOptions {
+    /// The stores the environment names for a config's entities: Postgres,
+    /// and ClickHouse when the config keeps entities there. Without a config
+    /// (`startup`), Postgres alone.
+    pub(crate) fn of(
+        env: &IndexerEnv,
+        startup: Option<&StartupConfig>,
+        overrides: StorageOverrides,
+    ) -> Result<Self, String> {
+        let db = &env.db;
+        let port = match overrides.port {
+            Some(port) => u16::try_from(port).map_err(|_| format!("`{port}` is not a port"))?,
+            None => db.port,
+        };
+        let postgres = PostgresOptions {
+            host: db.host.clone(),
+            port,
+            user: db.user.clone(),
+            password: db.password.clone(),
+            database: db.database.clone(),
+            ssl: db.ssl_mode.to_string(),
+            max_connections: overrides.max_connections.unwrap_or(db.max_connections),
+            application_name: format!("hyperindex/{VERSION}"),
+            pg_schema: overrides.pg_schema.unwrap_or_else(|| db.schema.clone()),
+            hasura: startup.map(|_| env.hasura.clone()),
+            isolated: startup.is_some_and(|startup| startup.isolated),
+        };
+        let clickhouse = startup
+            .filter(|startup| startup.has_clickhouse)
+            .map(|_| clickhouse_options(&env.click_house))
+            .transpose()?;
+        Ok(StorageOptions {
+            postgres,
+            clickhouse,
+        })
+    }
+}
+
+/// Every connection setting has to be there: an unset one would otherwise
+/// reach the server as an empty value and fail there, for a reason naming
+/// neither.
+fn clickhouse_options(env: &ClickHouseEnv) -> Result<ClickHouseOptions, String> {
+    let mut missing = vec![];
+    let mut required = |value: &Option<String>, name: &'static str| {
+        value.clone().unwrap_or_else(|| {
+            missing.push(name);
+            String::new()
+        })
+    };
+    let url = required(&env.host, "ENVIO_CLICKHOUSE_HOST");
+    let username = required(&env.username, "ENVIO_CLICKHOUSE_USERNAME");
+    let password = required(&env.password, "ENVIO_CLICKHOUSE_PASSWORD");
+    let database = required(&env.database, "ENVIO_CLICKHOUSE_DATABASE");
+    if !missing.is_empty() {
+        return Err(format!(
+            "ClickHouse storage is enabled but required env vars are not set: {}. Please set them, disable clickhouse in the `storage` config, or run `envio dev` for a pre-configured local ClickHouse.",
+            missing.join(", ")
+        ));
+    }
+    Ok(ClickHouseOptions {
+        url,
+        username,
+        password,
+        database,
+        replicated: env.replicated,
+        database_engine: env.database_engine.clone(),
+    })
 }
 
 /// One value a staged row carries, and how JavaScript has to encode it.
@@ -351,11 +432,9 @@ impl StorageHandle {
             .map(|settings| Hasura::new(settings, pg.pg_schema.clone(), logger.clone()))
             .transpose()
             .map_err(to_napi)?;
-        let port = u16::try_from(pg.port)
-            .map_err(|_| napi::Error::from_reason(format!("`{}` is not a port", pg.port)))?;
         let client = client::PgClient::connect(PgConnectionOptions {
             host: pg.host,
-            port,
+            port: pg.port,
             user: pg.user.clone(),
             password: pg.password,
             database: pg.database,
@@ -1108,5 +1187,77 @@ mod tests {
         drop_unless_lent(&mut results, 1);
         drop_unless_lent(&mut results, 2);
         assert_eq!(results.keys().copied().collect::<Vec<_>>(), vec![1]);
+    }
+
+    const CLICKHOUSE_CONFIG: &str = r#"
+name: indexer
+storage:
+  postgres:
+    default: true
+  clickhouse:
+    default: true
+contracts:
+  - name: Gravatar
+    events:
+      - event: NewGravatar()
+chains:
+  - id: 1
+    start_block: 0
+    rpc:
+      url: http://localhost:8545
+      for: sync
+    contracts:
+      - name: Gravatar
+"#;
+
+    // A start with ClickHouse storage and nowhere to reach it names every
+    // variable it is missing at once.
+    #[test]
+    fn clickhouse_storage_needs_every_connection_setting() {
+        let config = crate::indexer::config::tests::config_of(
+            CLICKHOUSE_CONFIG,
+            "type Tally @storage(clickhouse: true) { id: ID! }",
+            Default::default(),
+        );
+        assert_eq!(
+            StorageOptions::of(
+                &config.env,
+                Some(&config.startup),
+                StorageOverrides::default()
+            ),
+            Err("ClickHouse storage is enabled but required env vars are not set: ENVIO_CLICKHOUSE_HOST, ENVIO_CLICKHOUSE_USERNAME, ENVIO_CLICKHOUSE_PASSWORD, ENVIO_CLICKHOUSE_DATABASE. Please set them, disable clickhouse in the `storage` config, or run `envio dev` for a pre-configured local ClickHouse.".to_string())
+        );
+    }
+
+    #[test]
+    fn a_storage_without_a_config_is_postgres_alone_as_the_environment_names_it() {
+        let env = crate::indexer::config::tests::test_env();
+        assert_eq!(
+            StorageOptions::of(
+                &env,
+                None,
+                StorageOverrides {
+                    pg_schema: Some("envio_test".to_string()),
+                    max_connections: Some(1),
+                    port: None,
+                }
+            ),
+            Ok(StorageOptions {
+                postgres: PostgresOptions {
+                    host: "localhost".to_string(),
+                    port: 5433,
+                    user: "postgres".to_string(),
+                    password: "testing".to_string(),
+                    database: "envio-dev".to_string(),
+                    ssl: "false".to_string(),
+                    max_connections: 1,
+                    application_name: format!("hyperindex/{VERSION}"),
+                    pg_schema: "envio_test".to_string(),
+                    hasura: None,
+                    isolated: false,
+                },
+                clickhouse: None,
+            })
+        );
     }
 }

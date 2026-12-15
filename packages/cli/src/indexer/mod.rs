@@ -46,12 +46,16 @@ use resume_plan::{Stored, StoredChain};
 use runtime::ChainProgress;
 use startup::{Options, Purpose, Started, StartupError, StartupStorage};
 use storage::{
-    AddressesInput, StorageHandle, StorageOptions, StoredEffectCache, stored_effect_cache,
+    AddressesInput, StorageHandle, StorageOptions, StorageOverrides, StoredEffectCache,
+    stored_effect_cache,
 };
 
-#[napi(object)]
+#[napi(object, object_to_js = false)]
 pub struct MakeOptions {
     pub purpose: Purpose,
+    /// Where a test points the storage instead of where the environment
+    /// says.
+    pub storage: Option<StorageOverrides>,
     /// Wipes the storage first: `envio start -r`.
     pub reset: bool,
     /// Names `envio dev` rather than `envio start` in what a refusal prints.
@@ -342,8 +346,8 @@ impl ChainStartingRows {
 
 #[napi]
 impl Indexer {
-    /// The indexer of the chains `config` declares, kept in the stores
-    /// `storage` names: connects them, makes them fit the config, and resumes
+    /// The indexer of the chains `config` declares, kept in the stores the
+    /// environment names: connects them, makes them fit the config, and resumes
     /// where each chain starts. What reads the head of a chain whose
     /// `start_block` is `latest`: the sources config.yaml names, or for a
     /// chain `hostSourcedChainIds` names, the sources JavaScript made, with
@@ -352,9 +356,8 @@ impl Indexer {
     #[napi(ts_return_type = "Promise<Indexer>")]
     pub fn make<'env>(
         env: &'env Env,
-        storage: StorageOptions,
         config: &config::ProjectConfig,
-        options: MakeOptions,
+        mut options: MakeOptions,
         host_sourced_chain_ids: Vec<i64>,
         latest_start_block_sources: Vec<&ChainSource>,
         latest_start_block_source_chain_ids: Vec<i64>,
@@ -364,6 +367,12 @@ impl Indexer {
     ) -> napi::Result<PromiseRaw<'env, Indexer>> {
         let logger = logger.bind(bound_fields_json);
         let config = config.inner.clone();
+        let storage = StorageOptions::of(
+            &config.env,
+            Some(&config.startup),
+            options.storage.take().unwrap_or_default(),
+        )
+        .map_err(napi::Error::from_reason)?;
         let purpose = options.purpose;
         let readings = Readings::new();
         // The supervisor hands its connections to the workers, so a dump
@@ -488,23 +497,32 @@ impl Indexer {
         })
     }
 
-    /// The indexer of `config`'s entities kept in the stores `storage`
-    /// names, made only for its storage: it runs no chain. Without `config` it
-    /// keeps no entities.
+    /// The indexer of `config`'s entities kept in the stores the environment
+    /// names, made only for its storage: it runs no chain. Without `config`
+    /// it keeps no entities, in Postgres alone.
     #[napi(factory)]
     pub fn open(
-        storage: StorageOptions,
         config: Option<&config::ProjectConfig>,
+        overrides: Option<StorageOverrides>,
         logger: &Logger,
         bound_fields_json: Vec<String>,
     ) -> napi::Result<Indexer> {
-        let schema = match config {
-            Some(config) => config.inner.schema.clone(),
-            None => Arc::new(crate::storage::schema::Schema::empty(
-                crate::config_parsing::system_config::ChainIdMode::Int32,
-            )),
+        let overrides = overrides.unwrap_or_default();
+        let (options, schema) = match config {
+            Some(config) => (
+                StorageOptions::of(&config.inner.env, Some(&config.inner.startup), overrides),
+                config.inner.schema.clone(),
+            ),
+            None => (
+                IndexerEnv::from_process()
+                    .and_then(|env| StorageOptions::of(&env, None, overrides)),
+                Arc::new(crate::storage::schema::Schema::empty(
+                    crate::config_parsing::system_config::ChainIdMode::Int32,
+                )),
+            ),
         };
-        let storage = StorageHandle::connect(storage, schema, logger.bind(bound_fields_json))?;
+        let options = options.map_err(napi::Error::from_reason)?;
+        let storage = StorageHandle::connect(options, schema, logger.bind(bound_fields_json))?;
         Ok(Indexer {
             storage: Some(storage),
             chains: IndexerChains::None,

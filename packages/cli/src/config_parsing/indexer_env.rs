@@ -34,7 +34,11 @@ pub(crate) struct IndexerEnv {
     pub rpc_sync: RpcSyncEnv,
     pub logger: LoggerEnv,
     pub db: DbEnv,
+    /// Read by Rust alone, so not sent to JavaScript.
+    #[serde(skip)]
     pub click_house: ClickHouseEnv,
+    /// Read by Rust alone, so not sent to JavaScript.
+    #[serde(skip)]
     pub hasura: HasuraEnv,
     pub throttle: ThrottleEnv,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,15 +73,22 @@ pub(crate) struct LoggerEnv {
     pub file_level: &'static str,
 }
 
+/// JavaScript reads the port and the connection budget; Rust alone connects.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DbEnv {
+    #[serde(skip)]
     pub host: String,
     pub port: u16,
+    #[serde(skip)]
     pub user: String,
+    #[serde(skip)]
     pub password: String,
+    #[serde(skip)]
     pub database: String,
+    #[serde(skip)]
     pub schema: String,
+    #[serde(skip)]
     pub ssl_mode: &'static str,
     /// The budget for the whole run, not for one process: a run that splits
     /// across workers divides it among them, and each caps its own pool to its
@@ -86,30 +97,21 @@ pub(crate) struct DbEnv {
     pub max_connections: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct ClickHouseEnv {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub database: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
     /// Empty is a valid, passwordless ClickHouse user, so only unset is `None`.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
     pub replicated: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub database_engine: Option<String>,
 }
 
 /// Also what the storage is handed to track a new schema in Hasura with.
-#[napi_derive::napi(object)]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HasuraEnv {
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HasuraEnv {
     pub enabled: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub response_limit: Option<u32>,
     pub graphql_endpoint: String,
     pub url: String,
@@ -318,9 +320,20 @@ impl IndexerEnv {
     /// Every variable the indexer runtime uses, read off the process and
     /// validated once.
     pub(crate) fn from_process() -> Result<Self, String> {
+        Self::from_process_with(&std::collections::HashMap::new())
+    }
+
+    /// The process's environment with `overrides` set over it, where `None`
+    /// unsets a variable: what a test runs an indexer with.
+    pub(crate) fn from_process_with(
+        overrides: &std::collections::HashMap<String, Option<String>>,
+    ) -> Result<Self, String> {
         use std::io::IsTerminal;
         Self::read(
-            &super::env::var,
+            &|name| match overrides.get(name) {
+                Some(value) => value.clone(),
+                None => super::env::var(name),
+            },
             Terminal {
                 stdout_is_tty: std::io::stdout().is_terminal(),
             },

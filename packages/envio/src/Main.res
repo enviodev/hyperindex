@@ -372,7 +372,6 @@ let getGlobalIndexer = (): 'indexer => {
 let migrate = async (~logger, ~reset) => {
   let config = Config.load()
   let indexer = await Indexer.make(
-    ~storage=Storage.optionsFromEnv(~config),
     ~config,
     ~purpose=Migrate,
     ~reset,
@@ -384,7 +383,7 @@ let migrate = async (~logger, ~reset) => {
 
 let dropSchema = async (~logger) => {
   let config = Config.load()
-  let storage = Storage.makeStorageFromEnv(~config, ~logger)
+  let storage = Storage.makeFromEnv(~config, ~logger)
   await storage.reset()
   await storage.close()
 }
@@ -419,7 +418,6 @@ exception FatalError(exn)
         : HandlerLoader.typeCheck(~config, ~logger, ~autoLoadFiles)
     let (indexer, ()) = await Promise.all2((
       Indexer.make(
-        ~storage=Storage.optionsFromEnv(~config),
         ~config,
         ~purpose=Index,
         ~reset,

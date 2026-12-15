@@ -33,6 +33,8 @@ type serve = {
 
 type options = {
   purpose: purpose,
+  // Where a test points the storage instead of where the environment says.
+  storage?: StorageClient.overrides,
   reset: bool,
   // Names `envio dev` rather than `envio start` in what a refusal prints.
   isDevelopmentMode: bool,
@@ -45,7 +47,6 @@ type options = {
 @send
 external makeNative: (
   Core.indexerCtor,
-  StorageClient.options,
   Core.projectConfig,
   options,
   array<ChainId.t>,
@@ -118,9 +119,9 @@ let latestStartBlockHostSources = (config: Config.t, ~clock) => {
   (hostSources, hostSourceChainIds)
 }
 
-// The indexer of the config's chains, kept in the stores `storage` names.
+// The indexer of the config's chains, kept in the stores the environment names.
 let make = async (
-  ~storage: StorageClient.options,
+  ~storage: option<StorageClient.overrides>=?,
   ~config: Config.t,
   ~purpose,
   ~reset,
@@ -135,10 +136,10 @@ let make = async (
   let (hostSources, hostSourceChainIds) = config->latestStartBlockHostSources(~clock)
 
   await Core.getAddon().indexer->makeNative(
-    storage,
     config.native,
     {
       purpose,
+      ?storage,
       reset,
       isDevelopmentMode,
       ?headRetry,

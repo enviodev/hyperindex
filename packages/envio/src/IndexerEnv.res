@@ -14,36 +14,12 @@ type logger = {
   fileLevel: Logger.level,
 }
 
+// What JavaScript reads of the database settings: Rust connects with the rest.
 type db = {
-  host: string,
   port: int,
-  user: string,
-  password: string,
-  database: string,
-  schema: string,
-  sslMode: string,
   // The budget for the whole run, not for one process: a run that splits
   // across workers divides it among them.
   maxConnections: int,
-}
-
-type clickHouse = {
-  host?: string,
-  database?: string,
-  username?: string,
-  password?: string,
-  replicated: bool,
-  databaseEngine?: string,
-}
-
-type hasura = {
-  enabled: bool,
-  responseLimit?: int,
-  graphqlEndpoint: string,
-  url: string,
-  role: string,
-  secret: string,
-  aggregateEntities: array<string>,
 }
 
 type throttle = {
@@ -66,8 +42,6 @@ type t = {
   envioApiToken?: string,
   logger: logger,
   db: db,
-  clickHouse: clickHouse,
-  hasura: hasura,
   throttle: throttle,
   internalWorker?: string,
 }

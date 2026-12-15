@@ -691,6 +691,14 @@ module Testing = {
     }
   }
 
+  // The same config under the process's environment with `env` set over it,
+  // where null unsets a variable: Rust reads it again, and the chains already
+  // built stay, so what a test set on them stays too.
+  let withEnv = (config: t, env: dict<Null.t<string>>) => {
+    let native = config.native->Core.Testing.projectConfigWithEnv(env)
+    {...config, native, env: IndexerEnv.ofConfig(native)}
+  }
+
   // Makes `load` return `config`: what a test indexer runs.
   let prime = (config: t): unit => cached := Some(config)
 }

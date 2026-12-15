@@ -62,6 +62,7 @@ type fromUserApiOptions = {
 type testingAddon = {
   projectConfigFromUserApi: (string, fromUserApiOptions) => projectConfig,
   projectConfigWithCommand: (projectConfig, commandFields) => projectConfig,
+  projectConfigWithEnv: (projectConfig, dict<Null.t<string>>) => projectConfig,
   indexerTypes: projectConfig => string,
   addMockEvent: (compiledRegistrations, ChainId.t, string, bool, bool) => int,
 }
@@ -464,6 +465,10 @@ module Testing = {
   // those flags loads it.
   let projectConfigWithCommand = (config, command) =>
     getAddon().testing.projectConfigWithCommand(config, command)
+
+  // The same config, loaded again with the process's environment and `env`
+  // set over it, where null unsets a variable.
+  let projectConfigWithEnv = (config, env) => getAddon().testing.projectConfigWithEnv(config, env)
 
   // The `.envio/types.d.ts` codegen writes for the config.
   let indexerTypes = config => getAddon().testing.indexerTypes(config)

@@ -401,18 +401,14 @@ let run = async (
     | Some(chainIds) => baseConfig->Config.Testing.isolate(~chainIds)
     | None => baseConfig
     }
-    let config = {
-      ...config,
-      env: {
-        ...config.env,
-        clickHouse: switch clickHouseDatabase {
-        | Some(database) if config.storage.clickhouse =>
-          usedClickHouse := true
-          TestClickHouse.use(~database)
-        | _ => {replicated: false}
-        },
+    let config = config->Config.Testing.withEnv(
+      switch clickHouseDatabase {
+      | Some(database) if config.storage.clickhouse =>
+        usedClickHouse := true
+        TestClickHouse.use(~database)
+      | _ => TestClickHouse.unset
       },
-    }
+    )
     let sql = TestPgSchema.client(~logger)
     clients->Array.push(sql)->ignore
     Main.setGlobalIndexer(None)
@@ -423,7 +419,7 @@ let run = async (
     }
 
     let client = await Indexer.make(
-      ~storage=Storage.optionsFromEnv(~config, ~pgSchema, ~port=?postgresPort),
+      ~storage={pgSchema, port: ?postgresPort},
       ~config,
       ~purpose=Index,
       ~reset,

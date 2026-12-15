@@ -43,7 +43,7 @@ describe("The indexer server", () => {
     let logger = Logger.makeInMemory()
     let made = try {
       let _ = await Indexer.make(
-        ~storage=Storage.optionsFromEnv(~config=indexer.config, ~pgSchema=indexer.pgSchema),
+        ~storage={pgSchema: indexer.pgSchema},
         ~config=indexer.config,
         ~purpose=Index,
         ~reset=true,

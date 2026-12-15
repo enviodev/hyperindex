@@ -368,7 +368,6 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
   // do it would copy its siblings' chains as well.
   let (indexer, ()) = await Promise.all2((
     Indexer.make(
-      ~storage=Storage.optionsFromEnv(~config),
       ~config,
       ~purpose=Supervise,
       ~reset,

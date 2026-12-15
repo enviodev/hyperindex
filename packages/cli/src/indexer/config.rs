@@ -158,8 +158,12 @@ pub(crate) struct IndexerConfig {
 pub struct ProjectConfig {
     pub(crate) inner: Arc<IndexerConfig>,
     /// What `inner` was decoded from, so a test can load it again under
-    /// another command.
+    /// another command or environment.
     system: Arc<SystemConfig>,
+    command: CommandFields,
+    /// What a test set over the process's environment, where `None` unsets a
+    /// variable.
+    env_overrides: HashMap<String, Option<String>>,
 }
 
 fn to_napi(error: anyhow::Error) -> napi::Error {
@@ -204,10 +208,21 @@ impl ProjectConfig {
 impl ProjectConfig {
     fn new(system: Arc<SystemConfig>, command: CommandFields) -> napi::Result<ProjectConfig> {
         let env = IndexerEnv::from_process().map_err(napi::Error::from_reason)?;
-        let inner = IndexerConfig::new(&system, &command, Arc::new(env)).map_err(to_napi)?;
+        ProjectConfig::with(system, command, Arc::new(env), HashMap::new())
+    }
+
+    fn with(
+        system: Arc<SystemConfig>,
+        command: CommandFields,
+        env: Arc<IndexerEnv>,
+        env_overrides: HashMap<String, Option<String>>,
+    ) -> napi::Result<ProjectConfig> {
+        let inner = IndexerConfig::new(&system, &command, env).map_err(to_napi)?;
         Ok(ProjectConfig {
             inner: Arc::new(inner),
             system,
+            command,
+            env_overrides,
         })
     }
 }
@@ -240,12 +255,31 @@ pub(crate) fn project_config_with_command(
     config: &ProjectConfig,
     command: CommandFields,
 ) -> napi::Result<ProjectConfig> {
-    let inner =
-        IndexerConfig::new(&config.system, &command, config.inner.env.clone()).map_err(to_napi)?;
-    Ok(ProjectConfig {
-        inner: Arc::new(inner),
-        system: config.system.clone(),
-    })
+    ProjectConfig::with(
+        config.system.clone(),
+        command,
+        config.inner.env.clone(),
+        config.env_overrides.clone(),
+    )
+}
+
+/// The same config, loaded again with `env` set over the environment it was
+/// loaded with, where null unsets a variable: what a run under that
+/// environment loads.
+#[napi(namespace = "testing")]
+pub(crate) fn project_config_with_env(
+    config: &ProjectConfig,
+    env: HashMap<String, Option<String>>,
+) -> napi::Result<ProjectConfig> {
+    let mut env_overrides = config.env_overrides.clone();
+    env_overrides.extend(env);
+    let env = IndexerEnv::from_process_with(&env_overrides).map_err(napi::Error::from_reason)?;
+    ProjectConfig::with(
+        config.system.clone(),
+        config.command.clone(),
+        Arc::new(env),
+        env_overrides,
+    )
 }
 
 /// The `.envio/types.d.ts` codegen writes for the config, so a test can
