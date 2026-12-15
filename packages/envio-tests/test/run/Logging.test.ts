@@ -76,13 +76,16 @@ describe("Logging Output (process ending)", () => {
   const runToEnd = (exit: string, { asPid1 = false } = {}) => {
     const node = [process.execPath, "test/fixtures/ExitFlush.res.mjs"];
     // PID 1 of a PID namespace of its own, as a container's entrypoint runs.
-    // Making one takes root, which a CI runner grants through sudo.
+    // Making one takes root, which a CI runner grants through sudo. Its sudo
+    // resets the environment and refuses `-E`, so `env` passes it on.
+    const env = { ...process.env, ENVIO_TEST_LOGGING_FORMAT: "1", ENVIO_TEST_EXIT: exit };
+    const passEnv = Object.entries(env).map(([name, value]) => `${name}=${value}`);
     const unshare = ["unshare", "--pid", "--fork", "--kill-child"];
-    const asRoot = process.getuid?.() === 0 ? unshare : ["sudo", "-n", "-E", ...unshare];
+    const asRoot = process.getuid?.() === 0 ? unshare : ["sudo", "-n", "env", ...passEnv, ...unshare];
     const [command, ...args] = asPid1 ? [...asRoot, ...node] : node;
     const child = spawnSync(command, args, {
       encoding: "utf-8",
-      env: { ...process.env, ENVIO_TEST_LOGGING_FORMAT: "1", ENVIO_TEST_EXIT: exit },
+      env,
       maxBuffer: 1 << 26,
       timeout: 60_000,
     });
