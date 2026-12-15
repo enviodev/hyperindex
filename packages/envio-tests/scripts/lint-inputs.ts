@@ -15,6 +15,7 @@ import { findListedPathsThatMoved } from "./rules/listedPaths.ts";
 import { findUnannotatedMagic } from "./rules/magicAnnotation.ts";
 import { findGuessedWaits } from "./rules/mockSteps.ts";
 import { findPerformanceReads } from "./rules/performanceReads.ts";
+import { findProcessEndListeners } from "./rules/processEnd.ts";
 import { findRawFieldPaths } from "./rules/rawFieldPath.ts";
 import { findUnsetDurations } from "./rules/reportedDurations.ts";
 import type { file, violation } from "./rules/shared.ts";
@@ -58,7 +59,13 @@ const groups: { heading: string; rules: ((files: file[]) => violation[])[] }[] =
   },
   {
     heading: "This ReScript compiles, and the repo still refuses it:",
-    rules: [findUnannotatedMagic, findRawFieldPaths, findLoggingInTests, findEnvironmentReads],
+    rules: [
+      findUnannotatedMagic,
+      findRawFieldPaths,
+      findLoggingInTests,
+      findEnvironmentReads,
+      findProcessEndListeners,
+    ],
   },
   {
     heading: "These name a path that isn't in the repo:",
