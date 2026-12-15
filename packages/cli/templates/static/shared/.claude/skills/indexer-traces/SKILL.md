@@ -47,9 +47,11 @@ const getTraces = createEffect(
       giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
     },
   },
-  async ({ input }) => {
-    const res = await fetch(RPC_URL, {
+  async ({ input, context }) => {
+    // One RPC per chain: crossChain: false gives each chain its own cache.
+    const res = await fetch(rpcUrlFor(context.chain.id), {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         jsonrpc: "2.0",
         method: "trace_block",
@@ -57,7 +59,11 @@ const getTraces = createEffect(
         id: 1,
       }),
     });
-    return (await res.json()).result;
+    // Throw on a failed request so it is retried instead of cached as undefined.
+    if (!res.ok) throw new Error(`trace_block: HTTP ${res.status}`);
+    const json = await res.json();
+    if (json.error) throw new Error(`trace_block: ${json.error.message}`);
+    return json.result;
   }
 );
 ```
