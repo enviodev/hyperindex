@@ -717,8 +717,88 @@ const structHashOf = (schema, primaryType, data) => {
   return native.keccak256(words, false).slice(2);
 };
 
-// The domain separator, cached by value for the default domain types.
-const domainHashOf = (schema, domain) => structHashOf(schema, "EIP712Domain", domain);
+// The message as one job program for `native.typedDataHash` (its format is
+// in packages/viem/src/typed_data.rs): every keccak a struct, string or
+// array needs becomes a job that the native side hashes level by level, in
+// SIMD batches. A job's index and a count are one UTF-16 code unit each.
+let program = "";
+let jobCount = 0;
+const MAX_UNIT = 0xffff;
+
+const addJob = (job) => {
+  if (jobCount === MAX_UNIT) return NOT_FAST;
+  program += job;
+  return `r${String.fromCharCode(jobCount++)}`;
+};
+
+const emitStruct = (schema, primaryType, data) => {
+  if (typeof data !== "object" || data === null) return NOT_FAST;
+  const plan = structPlanOf(schema, primaryType);
+  plan.emitters ??= schema.types[primaryType].map((field) => fieldEmitterOf(schema, field.type));
+  const { names, emitters } = plan;
+  if (names.length > MAX_UNIT) return NOT_FAST;
+  let job = `t${plan.prefix.slice(2)}${String.fromCharCode(names.length)}`;
+  for (let i = 0; i < names.length; i++) {
+    const piece = emitters[i](data[names[i]]);
+    if (piece === NOT_FAST) return NOT_FAST;
+    job += piece;
+  }
+  return addJob(job);
+};
+
+// One field's piece of a job: `w` and its word, `a` and an address's
+// digits, or `r` and the job that hashes it.
+const fieldEmitterOf = (schema, type) => {
+  if (Object.hasOwn(schema.types, type)) return (value) => emitStruct(schema, type, value);
+  if (type === "string")
+    return (value) => {
+      if (typeof value !== "string") return NOT_FAST;
+      if (value.length > MAX_UNIT) return `w${keccakString(value).slice(2)}`;
+      return addJob(`s${String.fromCharCode(value.length)}${value}`);
+    };
+  if (type === "address")
+    return (value) =>
+      typeof value === "string" && value.length === 42 && value.charCodeAt(0) === 48 && value.charCodeAt(1) === 120
+        ? `a${value.slice(2)}`
+        : NOT_FAST;
+  if (type.endsWith("]")) {
+    const open = type.lastIndexOf("[");
+    const inner = type.slice(0, open);
+    const length = type.slice(open + 1, -1);
+    const expected = length ? Number.parseInt(length, 10) : -1;
+    const isStruct = Object.hasOwn(schema.types, inner);
+    const emitItem = fieldEmitterOf(schema, inner);
+    return (value) => {
+      if (!Array.isArray(value) || value.length > MAX_UNIT) return NOT_FAST;
+      if (expected !== -1 && value.length !== expected) return NOT_FAST;
+      let job = `h${String.fromCharCode(value.length)}`;
+      for (const item of value) {
+        if (isStruct && !item) return NOT_FAST;
+        const piece = emitItem(item);
+        if (piece === NOT_FAST) return NOT_FAST;
+        job += piece;
+      }
+      return addJob(job);
+    };
+  }
+  const encode = fieldEncoderOf(schema, type);
+  return (value) => {
+    const word = encode(value);
+    return word === NOT_FAST ? NOT_FAST : `w${word}`;
+  };
+};
+
+const typedDataProgramHash = (schema, domain, primaryType, message) => {
+  program = "";
+  jobCount = 0;
+  const domainJob = emitStruct(schema, "EIP712Domain", domain);
+  if (domainJob === NOT_FAST) return undefined;
+  const messageJob = emitStruct(schema, primaryType, message);
+  if (messageJob === NOT_FAST) return undefined;
+  const hash = native.typedDataHash(`${program}F${domainJob[1]}${messageJob[1]}`);
+  program = "";
+  return hash;
+};
 
 export function hashTypedData(parameters) {
   const { domain = {}, message, primaryType, types } = parameters;
@@ -733,9 +813,8 @@ export function hashTypedData(parameters) {
       // error the walk meets (from a `bytes` field, say) may not be the one
       // viem throws: viem decides.
       try {
-        const domainHash = domainHashOf(schema, domain);
-        const structHash = domainHash === NOT_FAST ? NOT_FAST : structHashOf(schema, primaryType, message);
-        if (structHash !== NOT_FAST) return keccak256(`0x1901${domainHash}${structHash}`);
+        const hash = typedDataProgramHash(schema, domain, primaryType, message);
+        if (hash !== undefined) return hash;
       } catch {}
     }
   }

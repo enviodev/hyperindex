@@ -38,6 +38,12 @@ function are in [bench/RESULTS.md](bench/RESULTS.md).
   address topics, the labels of an ENS name, an address array) they run
   together on AVX-512, one Keccak state per 64-bit lane: 2 hashes in 275ns,
   8 in 460ns, against 255ns for one.
+- `hashTypedData` sends one program: JS walks the message and writes every
+  hash it needs (strings, structs, arrays, address checksums) as a job
+  that names its inputs by job index, in one string. The native side puts
+  each job at its depth in the struct tree and hashes each depth as one
+  batch, so a message costs as many rounds of hashing as it is deep, not as
+  many hashes as it holds.
 - An ABI, a parameter list or a typed-data `types` object is compiled on its
   first use into flat tables: selectors as a sorted `Uint32Array` of their
   first four bytes (bisection, then one string compare), names as a sorted

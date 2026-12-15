@@ -34,6 +34,13 @@ unsafe extern "C" {
         bufsize: usize,
         result: *mut usize,
     ) -> napi_status;
+    pub(crate) fn napi_get_value_string_utf16(
+        env: napi_env,
+        value: napi_value,
+        buf: *mut u16,
+        bufsize: usize,
+        result: *mut usize,
+    ) -> napi_status;
     pub(crate) fn napi_create_string_latin1(
         env: napi_env,
         s: *const c_char,
@@ -435,4 +442,24 @@ pub(crate) unsafe fn call(env: napi_env, func: napi_value, args: &[napi_value]) 
         }
     }
     out
+}
+
+/// A JS string's UTF-16 code units into `out`, exactly (lone surrogates
+/// included). `false` when `value` is not a string.
+pub(crate) unsafe fn read_utf16(env: napi_env, value: napi_value, out: &mut Vec<u16>) -> bool {
+    out.clear();
+    let mut len = 0;
+    if value.is_null()
+        || unsafe { napi_get_value_string_utf16(env, value, ptr::null_mut(), 0, &mut len) }
+            != NAPI_OK
+    {
+        return false;
+    }
+    out.reserve(len + 1);
+    let mut written = 0;
+    unsafe {
+        napi_get_value_string_utf16(env, value, out.as_mut_ptr(), len + 1, &mut written);
+        out.set_len(written);
+    }
+    true
 }

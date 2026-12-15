@@ -13,13 +13,41 @@ pub(crate) fn keccak_many(inputs: &[&[u8]], out: &mut [[u8; 32]]) {
     debug_assert_eq!(inputs.len(), out.len());
     #[cfg(target_arch = "x86_64")]
     if inputs.len() >= 2
-        && inputs.iter().all(|input| input.len() < RATE)
         && std::arch::is_x86_feature_detected!("avx512f")
         && std::arch::is_x86_feature_detected!("avx512vl")
     {
-        for (inputs, out) in inputs.chunks(8).zip(out.chunks_mut(8)) {
-            // SAFETY: the features were detected above; inputs are one block.
-            unsafe { x86::keccak_block_lanes(inputs, out) };
+        // One-block inputs go through the lanes eight at a time, longer ones
+        // one at a time.
+        let mut short: [&[u8]; 8] = [&[]; 8];
+        let mut short_at = [0usize; 8];
+        let mut count = 0;
+        let flush = |short: &[&[u8]], short_at: &[usize], out: &mut [[u8; 32]]| {
+            let mut hashes = [[0u8; 32]; 8];
+            if short.len() == 1 {
+                hashes[0] = keccak(short[0]);
+            } else {
+                // SAFETY: the features were detected above; inputs are one block.
+                unsafe { x86::keccak_block_lanes(short, &mut hashes[..short.len()]) };
+            }
+            for (&i, hash) in short_at.iter().zip(hashes) {
+                out[i] = hash;
+            }
+        };
+        for (i, input) in inputs.iter().enumerate() {
+            if input.len() >= RATE {
+                out[i] = keccak(input);
+                continue;
+            }
+            short[count] = input;
+            short_at[count] = i;
+            count += 1;
+            if count == 8 {
+                flush(&short, &short_at, out);
+                count = 0;
+            }
+        }
+        if count > 0 {
+            flush(&short[..count], &short_at[..count], out);
         }
         return;
     }

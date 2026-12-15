@@ -38,7 +38,7 @@ fn apply_checksum(lower: &[u8; 40], out: &mut [u8; 42]) {
     apply_checksum_hash(lower, &keccak(lower), out);
 }
 
-fn apply_checksum_hash(lower: &[u8; 40], hash: &[u8; 32], out: &mut [u8; 42]) {
+pub(crate) fn apply_checksum_hash(lower: &[u8; 40], hash: &[u8; 32], out: &mut [u8; 42]) {
     out[0] = b'0';
     out[1] = b'x';
     for (i, pair) in lower.as_chunks::<2>().0.iter().enumerate() {

@@ -9,6 +9,7 @@ mod hex;
 mod keccak_x;
 mod napi;
 mod signature;
+mod typed_data;
 
 use napi::{napi_callback_info, napi_env, napi_value};
 use std::cell::RefCell;
@@ -19,6 +20,8 @@ struct Scratch {
     text: Vec<u8>,
     bytes: Vec<u8>,
     out: Vec<u8>,
+    units: Vec<u16>,
+    typed_data: typed_data::Work,
 }
 
 thread_local! {
@@ -99,6 +102,26 @@ macro_rules! digest_export {
 digest_export!(keccak256, hash::keccak);
 digest_export!(sha256, hash::sha256);
 digest_export!(ripemd160, hash::ripemd160);
+
+/// `hashTypedData` from a job program that JS wrote (see `typed_data`):
+/// the `0x` hex of the digest, or `undefined` where the program is malformed
+/// or an address in it fails viem's strict `isAddress`.
+unsafe extern "C" fn typed_data_hash(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [program] = unsafe { napi::args::<1>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        if !napi::read_utf16(env, program, &mut s.units) {
+            return napi::undefined(env);
+        }
+        match typed_data::run(&s.units, &mut s.typed_data) {
+            Some(digest) => {
+                s.out.clear();
+                hex::encode_into(&mut s.out, &digest);
+                napi::latin1(env, &s.out)
+            }
+            None => napi::undefined(env),
+        }
+    })
+}
 
 /// `0x` and 40 hex digits of any case, checksummed; `undefined` otherwise.
 unsafe extern "C" fn checksum_address(env: napi_env, info: napi_callback_info) -> napi_value {
@@ -570,6 +593,7 @@ unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_value)
         ("labelhash", labelhash),
         ("signatureHash", signature_hash),
         ("keccakUtf8", keccak_utf8),
+        ("typedDataHash", typed_data_hash),
         ("namehash", namehash),
         ("hashMessage", hash_message),
         ("hashRawMessage", hash_raw_message),

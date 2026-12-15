@@ -32,7 +32,7 @@ Node v22.23.5, Intel(R) Xeon(R) Processor @ 2.30GHz. Median ns per call over 5 s
 | decodeFunctionResult balanceOf | 1451 | 196 | 7.4x |
 | encodeEventTopics Transfer | 1587 | 200 | 7.9x |
 | encodePacked address,uint256 | 567 | 546 | 1.0x |
-| hashTypedData Mail | 191088 | 6511 | 29.3x |
+| hashTypedData Mail | 190667 | 5085 | 37.5x |
 | recoverAddress | 1205529 | 32659 | 36.9x |
 | recoverMessageAddress | 1251583 | 35563 | 35.2x |
 | verifyMessage | 1244710 | 33695 | 36.9x |
