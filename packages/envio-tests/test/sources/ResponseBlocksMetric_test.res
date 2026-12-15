@@ -76,7 +76,7 @@ describe("Source response block metrics", () => {
           }),
         },
       ])
-      await Utils.delay(0)
+      await indexer.advanceTime(0)
 
       t.expect(await samples("envio_source_response_blocks_total")).toEqual([
         (Some("getLogs"), "3"),

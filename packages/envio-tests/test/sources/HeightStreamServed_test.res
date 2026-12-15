@@ -31,16 +31,20 @@ Async.beforeAll(async () => {
 Async.afterAll(async () => hyperSync.contents->Option.forEach(MockHyperSyncServer.close))
 
 // The RPC node: JSON-RPC over HTTP at `rpcHeight`, and `newHeads` over a
-// WebSocket that the test pushes heads on.
+// WebSocket that the test pushes heads on. eth_blockNumber stays at the
+// backfill head, so a poll never brings a pushed block.
 let rpcHeight = ref(backfillHead)
 // Every eth_blockNumber the node has answered.
 let blockNumberRequests = ref(0)
 let rpcServer = RpcE2eChain.serveDuringSuite(() =>
   MockRpcServer.makeWithParams(~getResult=(~method, ~params) => {
-    if method === "eth_blockNumber" {
+    let height = if method === "eth_blockNumber" {
       blockNumberRequests := blockNumberRequests.contents + 1
+      backfillHead
+    } else {
+      rpcHeight.contents
     }
-    ServedEvmChain.rpcResult(~logs, ~height=rpcHeight.contents, ~method, ~params)
+    ServedEvmChain.rpcResult(~logs, ~height, ~method, ~params)
   })
 )
 
@@ -140,7 +144,6 @@ let hyperSyncScenario = () =>
       url: ${hyperSync.contents->Option.getOrThrow->MockHyperSyncServer.url}`,
   )
 
-// Polls a minute apart, so within the test only the stream can bring a head.
 let rpcScenario = () =>
   scenario(
     ~name="height-stream-served-rpc",
@@ -150,8 +153,7 @@ let rpcScenario = () =>
       ws: ws://127.0.0.1:${(
         wsServer.contents->Option.getOrThrow->WsServer.address
       )["port"]->Int.toString}
-      for: sync
-      polling_interval: 60000`,
+      for: sync`,
   )
 
 // Polls a tenth of a second apart and has no stream, so polling is all that
@@ -168,19 +170,10 @@ let rpcPollingScenario = () =>
 
 type seen = {id: string}
 
-let waitForSeen = async (indexer: IndexerRunner.t, id) => {
-  let deadline = Date.now() +. 10_000.
-  let seen = async () => {
+let waitForSeen = (indexer: IndexerRunner.t, id) => Scenario.waitUntilAsync(async () => {
     let rows: array<seen> = await indexer.query("Seen")
     rows->Array.some(row => row.id === id)
-  }
-  while !(await seen()) {
-    if Date.now() > deadline {
-      JsError.throwWithMessage(`Timed out waiting for block ${id} to be indexed`)
-    }
-    await Utils.delay(10)
-  }
-}
+  }, ~message=`block ${id} to be indexed`, ~timeoutMs=10_000.)
 
 let count = async (indexer: IndexerRunner.t, name, ~method=?) =>
   (await indexer.metric(name))
@@ -189,24 +182,21 @@ let count = async (indexer: IndexerRunner.t, name, ~method=?) =>
   )
   ->Array.map(({value}) => value)
 
-// The wait at the head opens the stream, and polls only until the stream
-// accounts for the head it came up on. A second without a new poll is the
-// stream carrying the wait alone: from there only a push can move the height.
-let waitForPollingToStop = async (indexer: IndexerRunner.t, ~method) => {
-  let deadline = Date.now() +. 10_000.
-  let polls = ref(await indexer->count("envio_source_request_total", ~method))
-  let quietSince = ref(Date.now())
-  while Date.now() -. quietSince.contents < 1_000. {
-    if Date.now() > deadline {
-      JsError.throwWithMessage(`Polling with ${method} never stopped for the stream`)
-    }
-    await Utils.delay(50)
-    let now = await indexer->count("envio_source_request_total", ~method)
-    if now != polls.contents {
-      polls := now
-      quietSince := Date.now()
-    }
-  }
+// The wait at the head opens the stream, and its connect sends a poll to
+// account for the head; the settle lets that poll land. From there the clock
+// stands still, so no poll starts and only a push can move the height. A poll
+// that landed after the server's height moved would leave the push ignored,
+// which the `heightPush` count catches.
+let waitForStream = async (indexer: IndexerRunner.t) => {
+  await Scenario.waitUntilAsync(
+    async () =>
+      (await indexer->count("envio_source_height_stream_connects_total"))->Array.some(connects =>
+        connects !== "0"
+      ),
+    ~message="the height stream to connect",
+    ~timeoutMs=10_000.,
+  )
+  await indexer.advanceTime(0)
 }
 
 let streamMetrics = async indexer => (
@@ -219,12 +209,10 @@ describe("A pushed height, end to end", () => {
   Async.it("Indexes a new block as soon as HyperSync's stream pushes its height", async t => {
     await hyperSyncScenario()->Scenario.run(
       ~yamlSources=true,
-      // A real source against a local server: it resolves on real I/O.
-      ~virtualTime=false,
       async (~indexer, ~source as _) => {
         await indexer->waitForSeen("3")
         await indexer.waitUntilReady()
-        await indexer->waitForPollingToStop(~method="getHeight")
+        await indexer->waitForStream
 
         hyperSync.contents
         ->Option.getOrThrow
@@ -239,8 +227,6 @@ describe("A pushed height, end to end", () => {
   Async.it("Indexes a new block as soon as an RPC's newHeads pushes it", async t => {
     await rpcScenario()->Scenario.run(
       ~yamlSources=true,
-      // A real RPC source and its stream against local servers: real I/O.
-      ~virtualTime=false,
       async (~indexer, ~source as _) => {
         await indexer->waitForSeen("3")
         await indexer.waitUntilReady()
@@ -248,7 +234,7 @@ describe("A pushed height, end to end", () => {
           () => subscribers->Array.length > 0,
           ~message="the newHeads subscription",
         )
-        await indexer->waitForPollingToStop(~method="eth_blockNumber")
+        await indexer->waitForStream
 
         rpcHeight := newBlock
         pushHead(newBlock)
@@ -264,8 +250,6 @@ describe("A pushed height, end to end", () => {
     let subscribedBefore = subscribers->Array.length
     await rpcScenario()->Scenario.run(
       ~yamlSources=true,
-      // A real RPC source and its stream against local servers: real I/O.
-      ~virtualTime=false,
       async (~indexer, ~source as _) => {
         await indexer.waitUntilReady()
         await Scenario.waitUntil(
@@ -286,21 +270,21 @@ describe("A pushed height, end to end", () => {
   Async.it("Stops polling for a new block when the indexer stops", async t => {
     await rpcPollingScenario()->Scenario.run(
       ~yamlSources=true,
-      // A real RPC source against a local server: it resolves on real I/O.
-      ~virtualTime=false,
       async (~indexer, ~source as _) => {
         await indexer.waitUntilReady()
         let polledBefore = blockNumberRequests.contents
+        await indexer.advanceTime(100)
         await Scenario.waitUntil(
           () => blockNumberRequests.contents > polledBefore,
           ~message="the wait at the head to poll",
         )
+        // The clock stands still until the next advance, so no poll is on its
+        // way.
+        await indexer.stop()
+        let polledAtStop = blockNumberRequests.contents
+        await indexer.advanceTime(1_000)
+        t.expect(blockNumberRequests.contents).toBe(polledAtStop)
       },
     )
-    // A poll already on its way may still land.
-    await Utils.delay(200)
-    let polledAtStop = blockNumberRequests.contents
-    await Utils.delay(1_000)
-    t.expect(blockNumberRequests.contents).toBe(polledAtStop)
   })
 })

@@ -69,8 +69,8 @@ let handlerBlocks = (~upTo) =>
 
 // Answers every pending query from a chain whose head is `head`, recording
 // where the block handler's partition asked to start.
-let answerUpTo = async (~source: MockSource.t, ~head, ~fromBlocks: array<int>) =>
-  for _ in 0 to 300 {
+let answerUpTo = async (~indexer, ~source: MockSource.t, ~head, ~fromBlocks: array<int>) =>
+  await Scenario.answerUntilSettled(~indexer, ~source, () => {
     source.pendingItemsQueries
     ->Array.copy
     ->Array.forEach(query => {
@@ -84,15 +84,14 @@ let answerUpTo = async (~source: MockSource.t, ~head, ~fromBlocks: array<int>) =
       (query->MockSource.control).respond({
         items: [],
         blocks: query.partitionId === "0"
-          ? handlerBlocks(~upTo=head)->Array.filter(block =>
-              block.blockNumber >= query.fromBlock && block.blockNumber <= toBlock
+          ? handlerBlocks(~upTo=head)->Array.filter(
+              block => block.blockNumber >= query.fromBlock && block.blockNumber <= toBlock,
             )
           : [],
         latestFetchedBlockNumber: toBlock,
       })
     })
-    await Utils.delay(0)
-  }
+  })
 
 describe("A restart under a block handler selecting fields", () => {
   scenario->Scenario.it(
@@ -102,13 +101,13 @@ describe("A restart under a block handler selecting fields", () => {
       let source = source(1)
       source.setAutoHeight(300)
       let beforeRestart = []
-      await answerUpTo(~source, ~head=300, ~fromBlocks=beforeRestart)
+      await answerUpTo(~indexer, ~source, ~head=300, ~fromBlocks=beforeRestart)
       await indexer.waitUntilIdle()
 
       source.setAutoHeight(600)
       let restarted = await indexer.restart()
       let afterRestart = []
-      await answerUpTo(~source, ~head=600, ~fromBlocks=afterRestart)
+      await answerUpTo(~indexer=restarted, ~source, ~head=600, ~fromBlocks=afterRestart)
       await restarted.waitUntilIdle()
 
       t.expect((afterRestart->Array.get(0), await stamps(restarted))).toEqual((
