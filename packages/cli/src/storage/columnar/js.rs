@@ -16,12 +16,15 @@ use super::{Arena, ColumnKind, RowWidths};
 /// The finalize callback deliberately does nothing: the arena owns these bytes
 /// and frees them when it is dropped, so a collected `ArrayBuffer` must not.
 fn lend<'env>(env: &'env Env, data: *mut u8, len: usize) -> napi::Result<ArrayBuffer<'env>> {
+    // SAFETY: `data` is `len` bytes of an arena that outlives the buffer, as the
+    // ownership rules in `super` require.
     let buffer = unsafe { ArrayBuffer::from_external(env, data, len, (), |_, _| ())? };
     // A runtime that refuses external backing stores (Electron, or Node run
     // with `--no-external-buffers`) hands back a copy instead, and napi says so
     // only by pointing the `ArrayBuffer` somewhere else. JavaScript would then
     // fill bytes Rust never reads, which no test downstream could tell from an
     // empty batch, so refuse the stage while it is still an error.
+    // SAFETY: `buffer` is a live `ArrayBuffer` handle in this `env`.
     let actual = unsafe { ArrayBuffer::from_napi_value(env.raw(), buffer.raw())? };
     if !std::ptr::eq(actual.as_ptr(), data) {
         return Err(napi::Error::from_reason(

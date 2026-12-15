@@ -1913,7 +1913,8 @@ impl Wait {
         // Before anything else: the sources still watching have no reason to
         // keep polling for a height this wait already has. Safe to repeat:
         // unsubscribing twice removes a waiter that is already gone.
-        for waiter in std::mem::take(&mut *self.watched.lock()) {
+        let watched = std::mem::take(&mut *self.watched.lock());
+        for waiter in watched {
             waiter.unsubscribe();
         }
         let Some(manager) = self.manager.upgrade() else {
@@ -1947,7 +1948,8 @@ impl Wait {
             "New blocks successfully found.",
             &json!({ "source": manager.name(answered_index), "newBlockHeight": height }),
         );
-        if let Some(answer) = self.answer.lock().take() {
+        let answer = self.answer.lock().take();
+        if let Some(answer) = answer {
             let _ = answer.send(height);
         }
     }

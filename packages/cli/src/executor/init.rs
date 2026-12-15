@@ -123,7 +123,7 @@ pub(crate) async fn run_init_args(
             // TODO: Allow parsed paths to not depend on a written config.yaml file in file system
             file_system::write_file_string_to_system(
                 crate::config_parsing::human_config::quote_known_addresses(
-                    fuel_config.to_string(),
+                    fuel_config.to_yaml()?,
                     addresses,
                 ),
                 staged_paths.project_root.join("config.yaml"),
@@ -193,7 +193,7 @@ pub(crate) async fn run_init_args(
             // TODO: Allow parsed paths to not depend on a written config.yaml file in file system
             file_system::write_file_string_to_system(
                 crate::config_parsing::human_config::quote_known_addresses(
-                    evm_config.to_string(),
+                    evm_config.to_yaml()?,
                     addresses,
                 ),
                 staged_paths.project_root.join("config.yaml"),

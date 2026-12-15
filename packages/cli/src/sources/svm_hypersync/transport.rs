@@ -93,14 +93,12 @@ impl Frame<'_> {
 
     fn u32(&mut self, what: &str) -> Result<usize> {
         let range = self.take(4, what)?;
-        Ok(u32::from_le_bytes(self.body[range].try_into().expect("4 bytes")) as usize)
+        Ok(u32::from_le_bytes(self.body[range].try_into()?) as usize)
     }
 
     fn u64(&mut self, what: &str) -> Result<u64> {
         let range = self.take(8, what)?;
-        Ok(u64::from_le_bytes(
-            self.body[range].try_into().expect("8 bytes"),
-        ))
+        Ok(u64::from_le_bytes(self.body[range].try_into()?))
     }
 }
 
