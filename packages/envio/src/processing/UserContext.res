@@ -55,13 +55,6 @@ external makeEffectContext: (
 let isCrossChain = (params: params, effect: Internal.effect) =>
   effect.crossChain->Option.getOr(params.config.defaultCrossChain)
 
-// A chain-scoped effect always resolves against the chain of the handler run
-// that triggered the call, even several effects deep.
-//
-// In a preload run, a failed call aborts its caller: the handler run, whose
-// later `context` accesses then throw, or the effect run, whose output is then
-// discarded. A handler's own run that joined a call its preload run started and
-// that aborted calls again.
 let deliveryResult: promise<Internal.effectOutput> = Promise.resolve(%raw(`undefined`))
 
 // A delivery is saved with the handler's block and sent once that commits, so
@@ -109,6 +102,13 @@ let callDelivery = (
   deliveryResult
 }
 
+// A chain-scoped effect always resolves against the chain of the handler run
+// that triggered the call, even several effects deep.
+//
+// In a preload run, a failed call aborts its caller: the handler run, whose
+// later `context` accesses then throw, or the effect run, whose output is then
+// discarded. A handler's own run that joined a call its preload run started and
+// that aborted calls again.
 let rec callEffect = (
   params: params,
   ~run: RunScope.handlerRun,

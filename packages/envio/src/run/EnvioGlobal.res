@@ -21,8 +21,8 @@ type t = {
   mutable hostState: option<unknown>,
   mutable indexer: option<unknown>,
   // The active registration's effects by name, which `createEffect` adds to
-  // while handler files load. `Envio` sits above
-  // `HandlerRegister` in the dependency graph, so the map is handed over here.
+  // while handler files load. `Envio` sits above `HandlerRegister` in the
+  // dependency graph, so the map is handed over here.
   mutable effects: option<Map.t<string, unknown>>,
 }
 
