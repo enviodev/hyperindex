@@ -4,16 +4,79 @@ open Vitest
 // of quiet `advanceTime` allows a call a test holds.
 let proxyPort = 18567
 
+// A local RPC node behind the same kind of proxy, for a node that answers more
+// slowly than any spell of quiet `advanceTime` allows.
+let rpcPort = 18588
+let rpcProxyPort = 18589
+
 let proxyRef = ref(None)
+let rpcProxyRef = ref(None)
+let rpcServer = ref(None)
 Async.beforeAll(async () => {
   proxyRef :=
     Some(await PostgresOutage.start(~port=proxyPort, ~upstreamPort=IndexerEnv.read().db.port))
+  rpcServer :=
+    Some(
+      await MockRpcServer.makeWithParams(~port=rpcPort, ~getResult=(~method, ~params) =>
+        switch method {
+        | "eth_blockNumber" => JSON.String(ServedEvmChain.hex(100))
+        | "eth_getLogs" => JSON.Array([])
+        | "eth_getBlockByNumber" =>
+          params
+          ->JSON.Decode.array
+          ->Option.getOrThrow
+          ->Array.getUnsafe(0)
+          ->ServedEvmChain.quantity
+          ->ServedEvmChain.rpcBlock
+        | "eth_chainId" => JSON.String(ServedEvmChain.hex(1337))
+        | _ => JsError.throwWithMessage(`Unexpected RPC method ${method}`)
+        }
+      ),
+    )
+  rpcProxyRef := Some(await PostgresOutage.start(~port=rpcProxyPort, ~upstreamPort=rpcPort))
 })
-Async.afterAll(async () =>
+Async.afterAll(async () => {
   switch proxyRef.contents {
   | Some(proxy) => await proxy.close()
   | None => ()
   }
+  switch rpcProxyRef.contents {
+  | Some(proxy) => await proxy.close()
+  | None => ()
+  }
+  switch rpcServer.contents {
+  | Some(server) => await server.closeAsync()
+  | None => ()
+  }
+})
+
+let slowRpcScenario = Scenario.make(
+  ~configYaml=`
+name: advance-time-settle-rpc
+rollback_on_reorg: false
+chains:
+  - id: 1337
+    rpc:
+      url: http://127.0.0.1:${rpcProxyPort->Int.toString}
+      for: sync
+    start_block: 1
+    max_reorg_depth: 0
+    contracts:
+      - name: Gravatar
+        address: "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
+        events:
+          - event: "TestEvent()"
+`,
+  ~schema=`
+type Gravatar {
+  id: ID!
+  owner: String!
+}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+indexer.onEvent({ contract: "Gravatar", event: "TestEvent" }, async () => {});
+`,
 )
 
 // What `advanceTime` waits for before it fires a timer: everything the indexer
@@ -45,21 +108,30 @@ type Gravatar {
 
 // Every storage call answers this much later than it would, the way a loaded
 // runner's ClickHouse does.
-let slowStorage: Persistence.storage => Persistence.storage = %raw(`storage =>
+// Real time: the slow store is what the test is about.
+let answerLate: unit => promise<
+  unit,
+> = %raw(`() => new Promise(resolve => setTimeout(resolve, 25))`)
+
+let slowedBy: (
+  Persistence.storage,
+  unit => promise<unit>,
+) => Persistence.storage = %raw(`(storage, answerLate) =>
   new Proxy(storage, {
     get: (target, key) => {
       const value = target[key];
       // Staging is synchronous: it reaches no database.
       return typeof value === "function" && key !== "stageWrite"
-        ? (...args) => new Promise(resolve => setTimeout(resolve, 25)).then(() => value.apply(target, args))
+        ? (...args) => answerLate().then(() => value.apply(target, args))
         : value;
     },
   })`)
+let slowStorage = storage => storage->slowedBy(answerLate)
 
 // The same for the calls the runtime makes itself: writes, finalizing.
 let slowStorageCall = async (call: Runtime.storageCall) => {
   if call.phase === Before {
-    await Utils.delay(25)
+    await answerLate()
   }
   None
 }
@@ -104,4 +176,20 @@ describe("advanceTime", () => {
       await mock.expectNewHeightCalls(5)
     },
   )
+
+  Async.it("Waits out a slow source request before returning", async t => {
+    let proxy = rpcProxyRef.contents->Option.getOrThrow
+    proxy.answerAfter(~millis=100)
+    await slowRpcScenario->Scenario.run(
+      ~yamlSources=true,
+      async (~indexer, ~source as _) => {
+        // Every request the backfill makes to the node answers 100 ms late.
+        await indexer.advanceTime(0)
+        proxy.answerAfter(~millis=0)
+        t.expect(
+          (await indexer.metric("envio_progress_block"))->Array.map(({value}) => value),
+        ).toEqual(["100"])
+      },
+    )
+  })
 })

@@ -48,18 +48,15 @@ describe("Backfilling a chain that rolls back over RPC", () => {
       // A real RPC source against a local server: its reads resolve on real I/O.
       ~virtualTime=false,
       async (~indexer, ~source as _) => {
-        // Real time: the pages are read over HTTP from the local server.
-        let deadline = Date.now() +. 10_000.
-        while (
-          (await indexer.metric("envio_progress_block"))->Array.map(({value}) => value) != [
-              head->Int.toString,
-            ]
-        ) {
-          if Date.now() > deadline {
-            JsError.throwWithMessage(`Timed out waiting for block ${head->Int.toString}`)
-          }
-          await Utils.delay(10)
-        }
+        // The pages are read over HTTP from the local server.
+        await Scenario.waitUntilAsync(
+          async () =>
+            (await indexer.metric("envio_progress_block"))->Array.map(({value}) => value) == [
+                head->Int.toString,
+              ],
+          ~message=`block ${head->Int.toString}`,
+          ~timeoutMs=10_000.,
+        )
       },
     )
 
