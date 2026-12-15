@@ -36,7 +36,9 @@ use crate::indexer_env::{IndexerEnv, Terminal};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::processing::indexer::Indexer as Running;
 use crate::storage::effect_cache::CacheEvent;
-use crate::storage::types::{Addresses, Frontier, ReorgCheckpoint, ResumedChain, Sequence};
+use crate::storage::types::{
+    Addresses, Frontier, ReorgCheckpoint, ResumedChain, ResumedEffects, Sequence,
+};
 use crate::storage::{AddChain, Holding, Initialize, Resumed};
 use latest_start_block::HeadRetry;
 use metrics::WorkerReport;
@@ -45,8 +47,8 @@ use resume_plan::{Stored, StoredChain};
 use runtime::ChainProgress;
 use startup::{Options, Purpose, Started, StartupError, StartupStorage};
 use storage::{
-    AddressesInput, PendingDeliveriesOfEffectOutput, StorageHandle, StorageOptions,
-    StoredEffectCache, stored_effect_cache,
+    AddressesInput, ResumedEffectsOutput, StorageHandle, StorageOptions, StoredEffectCache,
+    resumed_effects_output, stored_effect_cache,
 };
 
 #[napi(object)]
@@ -259,7 +261,9 @@ struct ConfigChains {
 struct IndexingChains {
     chains: ConfigChains,
     effect_caches: Vec<StoredEffectCache>,
-    pending_deliveries: Vec<PendingDeliveriesOfEffectOutput>,
+    /// The registered effects and what their deliveries start from, as the
+    /// start read them.
+    effects: ResumedEffects,
     /// Emptied by the start once every chain is built.
     starting_rows: Mutex<StartingRows>,
     running: OnceLock<Arc<Running>>,
@@ -538,7 +542,7 @@ impl Indexer {
                     progress: chains,
                 },
                 vec![],
-                vec![],
+                ResumedEffects::default(),
                 StartingRows::new(storage::addresses(addresses)?, vec![])?,
             ),
             readings: Readings::new(),
@@ -584,13 +588,16 @@ impl Indexer {
         }
     }
 
-    /// The deliveries the chains still have to send, per effect name, as the
-    /// indexer resumed them.
+    /// Every effect any run registered, the deliveries the chains still have
+    /// to send per effect and chain, and the pending ones called from
+    /// onRollback, as the indexer resumed them.
     #[napi]
-    pub fn pending_deliveries(&self) -> Vec<PendingDeliveriesOfEffectOutput> {
+    pub fn resumed_effects(&self) -> ResumedEffectsOutput {
         match &self.chains {
-            IndexerChains::Indexing(indexing) => indexing.pending_deliveries.clone(),
-            IndexerChains::None | IndexerChains::Supervising(_) => vec![],
+            IndexerChains::Indexing(indexing) => resumed_effects_output(&indexing.effects),
+            IndexerChains::None | IndexerChains::Supervising(_) => {
+                resumed_effects_output(&ResumedEffects::default())
+            }
         }
     }
 
@@ -635,13 +642,13 @@ impl IndexerChains {
     fn indexing(
         chains: ConfigChains,
         effect_caches: Vec<StoredEffectCache>,
-        pending_deliveries: Vec<PendingDeliveriesOfEffectOutput>,
+        effects: ResumedEffects,
         starting_rows: StartingRows,
     ) -> IndexerChains {
         IndexerChains::Indexing(Box::new(IndexingChains {
             chains,
             effect_caches,
-            pending_deliveries,
+            effects,
             starting_rows: Mutex::new(starting_rows),
             running: OnceLock::new(),
         }))
@@ -675,21 +682,21 @@ impl Indexer {
         let chains = match started {
             Started::Migrated => IndexerChains::None,
             Started::Supervising(chains) => IndexerChains::Supervising(config_chains(chains)),
-            Started::Indexing(Resumed {
-                chains,
-                addresses,
-                reorg_checkpoints,
-                caches,
-                pending_deliveries,
-            }) => IndexerChains::indexing(
-                config_chains(chains),
-                caches.into_iter().map(stored_effect_cache).collect(),
-                pending_deliveries
-                    .into_iter()
-                    .map(PendingDeliveriesOfEffectOutput::from)
-                    .collect(),
-                StartingRows::new(addresses, reorg_checkpoints)?,
-            ),
+            Started::Indexing(resumed) => {
+                let Resumed {
+                    chains,
+                    addresses,
+                    reorg_checkpoints,
+                    caches,
+                    effects,
+                } = *resumed;
+                IndexerChains::indexing(
+                    config_chains(chains),
+                    caches.into_iter().map(stored_effect_cache).collect(),
+                    effects,
+                    StartingRows::new(addresses, reorg_checkpoints)?,
+                )
+            }
         };
         Ok(Indexer {
             storage: Some(storage),
@@ -835,7 +842,7 @@ chains:
                     progress: vec![],
                 },
                 vec![],
-                vec![],
+                ResumedEffects::default(),
                 StartingRows::new(
                     Addresses {
                         chain_ids: vec![1, 1, 10, 1],

@@ -24,7 +24,9 @@ let chainYaml = (~id) =>
         address: "0x0000000000000000000000000000000000000001"
 `
 
-let handlers = `
+// `notifyRateLimit` is the "rateLimit" option of `notify`.
+let handlersWith = (~notifyRateLimit) =>
+  `
 import { indexer, createEffect, S } from "envio";
 
 type State = {
@@ -72,7 +74,7 @@ const options = {
 } as const;
 
 const notify = createEffect(
-  { ...options, name: "notify", input: { id: S.string, block: S.number, chain: S.number } },
+  { ...options, name: "notify", rateLimit: ${notifyRateLimit}, input: { id: S.string, block: S.number, chain: S.number } },
   async ({ input }) => attempt("notify:" + input.id + "@" + input.block + (input.chain === 1 ? "" : " on " + input.chain)),
 );
 
@@ -91,6 +93,8 @@ indexer.onRollback(async ({ rollback, context }) => {
 });
 `
 
+let handlers = handlersWith(~notifyRateLimit="false")
+
 let schema = `
 type Pool {
   id: ID!
@@ -106,6 +110,17 @@ disable_default_cross_chain: true
 contracts:${registryYaml}chains:${chainYaml(~id=1)}`,
   ~schema,
   ~handlers,
+)
+
+// `notify` sends one delivery a second, so the later ones wait for a slot.
+let rateLimitedScenario = Scenario.make(
+  ~configYaml=`
+name: delivery-rollback-rate-limited
+rollback_on_reorg: true
+disable_default_cross_chain: true
+contracts:${registryYaml}chains:${chainYaml(~id=1)}`,
+  ~schema,
+  ~handlers=handlersWith(~notifyRateLimit=`{ calls: 1, per: "second" }`),
 )
 
 // No cross-chain entity, so each chain counts its own checkpoints and a reorg
@@ -203,6 +218,29 @@ describe("A reorg", () => {
         [
           notifyRow(~id="a", ~block=50, "succeeded"),
           notifyRow(~id="a", ~block=200, "succeeded"),
+          notifyRow(~id="b", ~block=210, "rolled_back"),
+          rollbackRow(~toBlock=101, "succeeded"),
+        ],
+      ))
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
+  rateLimitedScenario->Scenario.it(
+    "never sends a delivery of a removed block that was waiting for a rate-limit slot",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      start()
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      await indexer.advanceTime(0)
+      await Scenario.reorgAbove(~indexer, ~source, ~head=300, ~validUpTo=101)
+      await indexer.advanceTime(5000)
+      t.expect((readState().attempts, await indexer->statuses)).toEqual((
+        ["notify:a@50", "rollback:101"],
+        [
+          notifyRow(~id="a", ~block=50, "succeeded"),
+          notifyRow(~id="a", ~block=200, "rolled_back"),
           notifyRow(~id="b", ~block=210, "rolled_back"),
           rollbackRow(~toBlock=101, "succeeded"),
         ],

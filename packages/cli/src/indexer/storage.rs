@@ -35,8 +35,8 @@ use crate::storage::schema::{
     Encoding, Field, Schema, delivery_fields, effect_cache_fields, raw_event_fields,
 };
 use crate::storage::types::{
-    Addresses, Bounds, ChainMeta, Checkpoints, DeliveryOutcome, DeliveryOutcomes, DiffCheckpoint,
-    Frontier, PendingDeliveriesOfEffect, Progress, StoredDelivery,
+    Addresses, Bounds, ChainMeta, Checkpoints, DeliveryKey, DeliveryOutcome, DeliveryOutcomes,
+    DiffCheckpoint, EffectMode, Frontier, Progress, ResumedEffects, StoredDelivery, StoredEffect,
 };
 use crate::storage::{Failure, Store, WriteError};
 
@@ -128,8 +128,7 @@ pub enum StagedTable {
 #[napi(object)]
 pub struct EffectRegistration {
     pub name: String,
-    /// "readWithSpeculativeInput" or "durableDeliveryAfterCommit".
-    pub mode: String,
+    pub mode: EffectMode,
 }
 
 #[napi(object, object_from_js = false)]
@@ -146,22 +145,6 @@ pub struct PendingDeliveriesOutput {
 }
 
 #[napi(object, object_from_js = false)]
-#[derive(Clone)]
-pub struct PendingDeliveriesOfEffectOutput {
-    pub effect_name: String,
-    pub count: u32,
-}
-
-impl From<PendingDeliveriesOfEffect> for PendingDeliveriesOfEffectOutput {
-    fn from(pending: PendingDeliveriesOfEffect) -> Self {
-        PendingDeliveriesOfEffectOutput {
-            effect_name: pending.effect_name,
-            count: count_to_js(pending.count),
-        }
-    }
-}
-
-#[napi(object, object_from_js = false)]
 pub struct DeliveryOutput {
     pub chain_id: i64,
     pub checkpoint_id: BigInt,
@@ -175,9 +158,16 @@ pub struct DeliveryOutput {
     pub first_attempted_at: Option<f64>,
 }
 
+/// A delivery's place in its chain's order.
+#[napi(object, object_to_js = false)]
+pub struct DeliveryKeyInput {
+    pub checkpoint_id: BigInt,
+    pub index: i32,
+}
+
 #[napi(object, object_from_js = false)]
 pub struct ResumedEffectsOutput {
-    /// Every effect the schema ever registered.
+    /// Every effect any run registered.
     pub effects: Vec<StoredEffectOutput>,
     /// Pending deliveries per effect and chain.
     pub pending: Vec<PendingDeliveriesOutput>,
@@ -206,6 +196,34 @@ fn delivery_output(delivery: StoredDelivery) -> DeliveryOutput {
         input: delivery.input,
         attempt_count: delivery.attempt_count,
         first_attempted_at: delivery.first_attempted_at,
+    }
+}
+
+fn stored_effect_output(effect: &StoredEffect) -> StoredEffectOutput {
+    StoredEffectOutput {
+        name: effect.name.clone(),
+        id: effect.id,
+    }
+}
+
+pub(crate) fn resumed_effects_output(resumed: &ResumedEffects) -> ResumedEffectsOutput {
+    ResumedEffectsOutput {
+        effects: resumed.effects.iter().map(stored_effect_output).collect(),
+        pending: resumed
+            .pending
+            .iter()
+            .map(|pending| PendingDeliveriesOutput {
+                effect_id: pending.effect_id,
+                chain_id: pending.chain_id,
+                count: count_to_js(pending.count),
+            })
+            .collect(),
+        rollback_boundaries: resumed
+            .rollback_boundaries
+            .iter()
+            .cloned()
+            .map(delivery_output)
+            .collect(),
     }
 }
 
@@ -921,68 +939,70 @@ impl Indexer {
         })
     }
 
-    /// Registers the effects this run creates and reads what the chains'
-    /// deliveries start from: every registered effect, the pending count per
-    /// effect and chain, and the pending deliveries called from onRollback.
+    /// Registers the effects this run creates and returns the id of each.
+    /// Storage is written only for an effect no run registered, or one whose
+    /// mode changed: the start read the rest.
     #[napi]
-    pub async fn resume_effects(
+    pub async fn register_effects(
         &self,
         effects: Vec<EffectRegistration>,
-        chain_ids: Vec<i64>,
-    ) -> napi::Result<ResumedEffectsOutput> {
-        let effects = effects
-            .into_iter()
-            .map(|effect| (effect.name, effect.mode))
-            .collect::<Vec<_>>();
-        let resumed = self
-            .storage()?
-            .inner
-            .resume_effects(&effects, &chain_ids)
-            .await
-            .map_err(to_napi)?;
-        Ok(ResumedEffectsOutput {
-            effects: resumed
-                .effects
-                .into_iter()
-                .map(|effect| StoredEffectOutput {
-                    name: effect.name,
-                    id: effect.id,
-                })
-                .collect(),
-            pending: resumed
-                .pending
-                .into_iter()
-                .map(|pending| PendingDeliveriesOutput {
-                    effect_id: pending.effect_id,
-                    chain_id: pending.chain_id,
-                    count: count_to_js(pending.count),
-                })
-                .collect(),
-            rollback_boundaries: resumed
-                .rollback_boundaries
-                .into_iter()
-                .map(delivery_output)
-                .collect(),
-        })
+    ) -> napi::Result<Vec<StoredEffectOutput>> {
+        let known = &self.indexing()?.effects.effects;
+        let mut new_or_changed: Vec<(String, EffectMode)> = vec![];
+        for effect in &effects {
+            let is_known = known
+                .iter()
+                .any(|stored| stored.name == effect.name && stored.mode == effect.mode);
+            let is_listed = new_or_changed.iter().any(|(name, _)| *name == effect.name);
+            if !is_known && !is_listed {
+                new_or_changed.push((effect.name.clone(), effect.mode));
+            }
+        }
+        let registered = if new_or_changed.is_empty() {
+            vec![]
+        } else {
+            self.storage()?
+                .inner
+                .register_effects(&new_or_changed)
+                .await
+                .map_err(to_napi)?
+        };
+        effects
+            .iter()
+            .map(|effect| {
+                registered
+                    .iter()
+                    .chain(known.iter())
+                    .find(|stored| stored.name == effect.name)
+                    .map(stored_effect_output)
+                    .ok_or_else(|| {
+                        napi::Error::from_reason(format!(
+                            "Internal error: the effect \"{}\" got no id from storage.",
+                            effect.name
+                        ))
+                    })
+            })
+            .collect()
     }
 
     /// Up to `limit` of an effect's pending deliveries on a chain, in the
-    /// order they were called, after the given key when there is one.
+    /// order they were called, after `after` when given.
     #[napi]
     pub async fn read_pending_deliveries(
         &self,
         effect_id: i32,
         chain_id: i64,
-        after_checkpoint_id: Option<BigInt>,
-        after_index: Option<i32>,
+        after: Option<DeliveryKeyInput>,
         limit: u32,
     ) -> napi::Result<Vec<DeliveryOutput>> {
-        let after = match (after_checkpoint_id, after_index) {
-            (Some(checkpoint_id), Some(index)) => {
-                Some((checkpoint_id_from_js(&checkpoint_id)?, index))
-            }
-            _ => None,
-        };
+        let after = after
+            .map(|key| {
+                Ok::<_, napi::Error>(DeliveryKey {
+                    checkpoint_id: checkpoint_id_from_js(&key.checkpoint_id)?,
+                    index: key.index,
+                })
+            })
+            .transpose()?;
         Ok(self
             .storage()?
             .inner

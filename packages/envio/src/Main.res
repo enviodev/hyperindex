@@ -447,6 +447,12 @@ exception FatalError(exn)
       ~logger,
       ~autoLoadFiles,
     )
+    // After the handler files loaded, which create the effects. A delivery is
+    // saved under the id its effect is registered with.
+    let registeredEffects = await DeliveryLoop.registerEffects(
+      ~storage,
+      ~effects=HandlerRegister.activeEffects(),
+    )
     let config = if isTest {
       {...config, shouldRollbackOnReorg: false}
     } else {
@@ -488,7 +494,7 @@ exception FatalError(exn)
       ~exitAfterFirstEventBlock,
       ~holdRealtime=Worker.config()->Option.mapOr(false, worker => worker.holdRealtime),
       ~onError,
-      ~effects=HandlerRegister.activeEffects(),
+      ~registeredEffects,
     )
     setHostState(state)
     // Before what reads the run's metrics: the TUI draws its first frame at once.

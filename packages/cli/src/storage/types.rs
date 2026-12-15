@@ -210,11 +210,44 @@ mod tests {
     }
 }
 
+/// How an effect runs, by the name `envio_effects` stores it under.
+#[napi_derive::napi(string_enum)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum EffectMode {
+    #[napi(value = "readWithSpeculativeInput")]
+    ReadWithSpeculativeInput,
+    #[napi(value = "durableDeliveryAfterCommit")]
+    DurableDeliveryAfterCommit,
+}
+
+impl EffectMode {
+    pub(crate) const ALL: [EffectMode; 2] = [
+        EffectMode::ReadWithSpeculativeInput,
+        EffectMode::DurableDeliveryAfterCommit,
+    ];
+
+    /// The `envio_effect_mode` value.
+    pub(crate) const fn stored_name(self) -> &'static str {
+        match self {
+            EffectMode::ReadWithSpeculativeInput => "readWithSpeculativeInput",
+            EffectMode::DurableDeliveryAfterCommit => "durableDeliveryAfterCommit",
+        }
+    }
+
+    pub(crate) fn from_stored_name(name: &str) -> anyhow::Result<EffectMode> {
+        EffectMode::ALL
+            .into_iter()
+            .find(|mode| mode.stored_name() == name)
+            .ok_or_else(|| anyhow::anyhow!("Unknown effect mode \"{name}\" in envio_effects"))
+    }
+}
+
 /// An effect as the schema registered it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StoredEffect {
     pub name: String,
     pub id: i32,
+    pub mode: EffectMode,
 }
 
 /// How many deliveries of an effect wait to be sent on a chain.
@@ -225,11 +258,12 @@ pub(crate) struct PendingDeliveries {
     pub count: i64,
 }
 
-/// How many deliveries saved under an effect's name wait to be sent.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PendingDeliveriesOfEffect {
-    pub effect_name: String,
-    pub count: i64,
+/// Where a delivery sits in its chain's order: the checkpoint that saved it,
+/// then its call order within that checkpoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DeliveryKey {
+    pub checkpoint_id: i64,
+    pub index: i32,
 }
 
 /// A saved delivery waiting to be sent.
@@ -247,8 +281,8 @@ pub(crate) struct StoredDelivery {
     pub first_attempted_at: Option<f64>,
 }
 
-/// What a start sends its deliveries from.
-#[derive(Clone, Debug, PartialEq)]
+/// What a start sends its deliveries from, read with the rest of the resume.
+#[derive(Clone, Debug, PartialEq, Default)]
 pub(crate) struct ResumedEffects {
     /// Every effect the schema ever registered, those this run no longer
     /// creates included.

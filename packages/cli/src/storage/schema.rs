@@ -9,7 +9,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 
-use super::types::Sequence;
+use super::types::{EffectMode, Sequence};
 use crate::config_parsing::entity_parsing::{IndexLiteral, IndexOperator};
 use crate::config_parsing::human_config::ColumnNameFormat;
 use crate::config_parsing::system_config::ChainIdMode;
@@ -375,8 +375,10 @@ pub(crate) const EFFECTS_TABLE: &str = "envio_effects";
 pub(crate) const DELIVERIES_TABLE: &str = "envio_deliveries";
 pub(crate) const EFFECT_MODE_TYPE: &str = "envio_effect_mode";
 pub(crate) const DELIVERY_STATUS_TYPE: &str = "envio_delivery_status";
-pub(crate) const EFFECT_MODES: [&str; 2] =
-    ["readWithSpeculativeInput", "durableDeliveryAfterCommit"];
+pub(crate) const EFFECT_MODES: [&str; 2] = [
+    EffectMode::ALL[0].stored_name(),
+    EffectMode::ALL[1].stored_name(),
+];
 pub(crate) const DELIVERY_STATUSES: [&str; 4] = ["pending", "succeeded", "given_up", "rolled_back"];
 
 pub(crate) fn effect_mode_type() -> FieldType {

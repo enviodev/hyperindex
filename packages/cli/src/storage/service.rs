@@ -16,8 +16,8 @@ use super::handoff::{Failure, Gate, Handoff, WriteError};
 use super::rows::ResultSet;
 use super::schema::{Entity, Schema};
 use super::types::{
-    Bounds, ChainMeta, DeliveryOutcomes, Frontier, ProgressDiff, ResumedChain, ResumedEffects,
-    Sequence, StoredConfig, StoredDelivery,
+    Bounds, ChainMeta, DeliveryKey, DeliveryOutcomes, EffectMode, Frontier, ProgressDiff,
+    ResumedChain, Sequence, StoredConfig, StoredDelivery, StoredEffect,
 };
 use super::{AddChain, Holding, Initialize, Resume, Resumed, Store};
 use crate::entity_filter::Condition;
@@ -237,19 +237,18 @@ impl Storage {
 
     /// Deliveries live in Postgres alone: they are the indexer's own state,
     /// which no other store follows.
-    pub(crate) async fn resume_effects(
+    pub(crate) async fn register_effects(
         &self,
-        effects: &[(String, String)],
-        chain_ids: &[i64],
-    ) -> Result<ResumedEffects> {
-        self.postgres.resume_effects(effects, chain_ids).await
+        effects: &[(String, EffectMode)],
+    ) -> Result<Vec<StoredEffect>> {
+        self.postgres.register_effects(effects).await
     }
 
     pub(crate) async fn read_pending_deliveries(
         &self,
         effect_id: i32,
         chain_id: i64,
-        after: Option<(i64, i32)>,
+        after: Option<DeliveryKey>,
         limit: u32,
     ) -> Result<Vec<StoredDelivery>> {
         self.postgres

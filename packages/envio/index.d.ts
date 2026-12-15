@@ -53,36 +53,20 @@ export type Logger = {
   ) => void;
 };
 
-/** How an {@link Effect} runs, set by its `mode` option. */
-export type EffectMode = "readWithSpeculativeInput" | "durableDeliveryAfterCommit";
-
 /** Handle for an external-call effect created via {@link createEffect}.
  * Effects provide automatic deduplication, error handling, and caching. */
-export declare abstract class Effect<
-  I,
-  O,
-  Mode extends EffectMode = "readWithSpeculativeInput"
-> {
+export declare abstract class Effect<I, O> {
   protected opaque: I | O;
-  protected mode: Mode;
 }
 
 /** Calls an {@link Effect} with the given input and returns its output. A
  * delivery (`mode: "durableDeliveryAfterCommit"`) resolves at once with
  * `undefined`: the call is saved with the block's data and sent after commit. */
-export type EffectCaller = <I, O, Mode extends EffectMode>(
-  effect: Effect<I, O, Mode>,
+export type EffectCaller = <I, O>(
+  effect: Effect<I, O>,
   // This is a hack to make the call complain on undefined
   // when it's not needed, instead of extending the input type.
   // Might be not needed if I misunderstand something in TS.
-  input: I extends undefined ? undefined : I
-) => Promise<O>;
-
-/** Calls an {@link Effect} from inside another effect's function. Only a read
- * (`mode: "readWithSpeculativeInput"`): an effect's function also runs ahead of
- * time, before anything is committed, so it can't send a delivery. */
-export type EffectReadCaller = <I, O>(
-  effect: Effect<I, O, "readWithSpeculativeInput">,
   input: I extends undefined ? undefined : I
 ) => Promise<O>;
 
@@ -96,9 +80,8 @@ export type EffectChain = {
 export type EffectContext = {
   /** Access the logger instance with the event as context. */
   readonly log: Logger;
-  /** Call another Effect from inside this one. Only a read: see
-   * {@link EffectReadCaller}. */
-  readonly effect: EffectReadCaller;
+  /** Call another Effect from inside this one. */
+  readonly effect: EffectCaller;
   /** Whether to cache this call's result. Defaults to the effect's `cache`
    * option; set to `false` to skip caching for this specific invocation. */
   cache: boolean;
@@ -321,7 +304,10 @@ export type ReadWithSpeculativeInputOptions<Input, Output> = EffectOptionsBase<I
  *
  * - `context.effect(delivery, input)` in a handler or an onRollback handler
  *   saves the call in the same database transaction as the block's entities,
- *   and resolves at once with `undefined`.
+ *   and resolves at once with `undefined`. Create the effect at the top level
+ *   of a handler file: one created inside a handler throws at the call.
+ * - Every attempt gets the input as saved, parsed afresh: changing the object
+ *   after the call changes nothing.
  * - The function runs after that commit, at least once: an attempt that throws
  *   or times out is retried per `retry`, and a restart sends what was saved
  *   and not yet sent. Make the receiver idempotent.
@@ -407,7 +393,7 @@ export function createEffect<IS, I = UnknownToOutput<IS>>(
   options: DurableDeliveryAfterCommitOptions<IS>,
   /** Sends the message. What it returns is ignored; a throw is retried. */
   handler: (args: DeliveryArgs<I>) => Promise<unknown>
-): Effect<I, undefined, "durableDeliveryAfterCommit">;
+): Effect<I, undefined>;
 /**
  * @deprecated Use `mode: "readWithSpeculativeInput"`. To migrate an effect:
  *

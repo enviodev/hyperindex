@@ -660,9 +660,9 @@ let make = (
     )
   }
 
-  let resumeEffects = async (~effects, ~chainIds) =>
-    switch await client->StorageClient.resumeEffects(effects, chainIds) {
-    | resumed => resumed
+  let registerEffects = async (~effects) =>
+    switch await client->StorageClient.registerEffects(effects) {
+    | registered => registered
     | exception exn => exn->throwConnectionLostOr(~otherwise=throw)
     }
 
@@ -670,10 +670,9 @@ let make = (
     switch await client->StorageClient.readPendingDeliveries(
       ~effectId,
       ~chainId,
-      ~afterCheckpointId=after
-      ->Option.map(((checkpointId, _)) => checkpointId)
+      ~after=after
+      ->Option.map(((checkpointId, index)): StorageClient.deliveryKey => {checkpointId, index})
       ->Nullable.fromOption,
-      ~afterIndex=after->Option.map(((_, index)) => index)->Nullable.fromOption,
       ~limit,
     ) {
     | rows => rows
@@ -710,7 +709,7 @@ let make = (
     getRollbackProgressDiff,
     getRollbackData,
     writeBatch,
-    resumeEffects,
+    registerEffects,
     readPendingDeliveries,
     recordDeliveryOutcomes,
     close,

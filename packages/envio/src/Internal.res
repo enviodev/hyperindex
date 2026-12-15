@@ -868,6 +868,10 @@ type effectMode =
       backoff: effectBackoff,
       giveUpAfterMs: option<float>,
     })
+// What `envio_effects` stores an effect's mode as.
+type storedEffectMode =
+  | @as("readWithSpeculativeInput") StoredReadWithSpeculativeInput
+  | @as("durableDeliveryAfterCommit") StoredDurableDeliveryAfterCommit
 type effect = {
   name: string,
   mode: effectMode,

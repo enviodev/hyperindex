@@ -641,7 +641,7 @@ let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
     JsError.throwWithMessage(
       "TestIndexer: Rollback is not supported. The runner forces rollbackOnReorg off, so this should be unreachable.",
     ),
-  resumeEffects: async (~effects as _, ~chainIds as _) =>
+  registerEffects: async (~effects as _) =>
     JsError.throwWithMessage(
       "TestIndexer: deliveries are never sent. The runner turns them off, so this should be unreachable.",
     ),

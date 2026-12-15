@@ -1,25 +1,15 @@
-// Every delivery is sent or given up first: a pending one would otherwise wait
-// for a run that may never come.
-let awaitDeliveries = async (state: HostState.t) => {
-  let pending = await state->DeliveryLoop.pendingCount
-  if pending > 0 && !(state->HostState.isStopped) {
+// Exits once the runtime decided to: everything is processed and written.
+// Deliveries are still being sent then, and every one is sent or given up
+// first: a pending one would otherwise wait for a run that may never come.
+let run = async (state: HostState.t) => {
+  if !(state->HostState.isStopped || state->HostState.deliveries->DeliveryLoop.isDrained) {
     state
     ->HostState.logger
     ->Logger.info(
-      `Indexing reached the end block. Waiting for ${pending->Int.toString} ${pending === 1
-          ? "delivery"
-          : "deliveries"} to be sent or given up before exiting.`,
+      "Indexing reached the end block. Waiting for deliveries to be sent or given up before exiting.",
     )
-    await state->DeliveryLoop.whenDrained
   }
-}
-
-// Exits once the runtime decided to: everything is processed and written.
-// Deliveries are still being sent then.
-let run = async (state: HostState.t) => {
-  if (state->HostState.deliveries).state !== Idle {
-    await state->awaitDeliveries
-  }
+  await state->DeliveryLoop.whenDrained
   if !(state->HostState.isStopped) {
     // A simulate run fails here when a provided item never reached a handler:
     // dead test code. The tracker is None (a no-op) off the simulate path.

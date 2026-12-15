@@ -11,12 +11,24 @@ type queued = {
   block: ChangeBlock.t,
   // Called from onRollback: sent before any later delivery of its chain.
   isRollbackBoundary: bool,
-  input: Internal.effectInput,
-  // The input as saved: JSON text.
+  // The input as saved: JSON text. Every attempt parses it afresh, so what is
+  // sent is what is saved, whatever the handler does with its object later.
   inputJson: string,
   // Unix milliseconds.
   requestedAt: float,
 }
+
+type rowState =
+  // Its turn comes when the loop starts it: once nothing holds it back and
+  // the rate limit has a slot.
+  | Waiting
+  // An attempt is on its way. `isBlockRemoved`: a rollback removed its block
+  // meanwhile, so the attempt finishes and nothing is tried again.
+  | Attempting({isBlockRemoved: bool})
+  // Waiting out the backoff after a failed attempt, until its retry timer
+  // fires. A state, not a time: a Node timer can fire a little before the
+  // monotonic clock reaches the time it was armed for.
+  | BackingOff
 
 // A saved delivery, pending until an attempt of its function succeeds or it is
 // given up.
@@ -27,20 +39,12 @@ type rec row = {
   checkpointId: Internal.checkpointId,
   index: int,
   isRollbackBoundary: bool,
-  input: Internal.effectInput,
   // The input as saved: JSON text.
   inputJson: string,
   mutable attemptCount: int,
   // Unix milliseconds.
   mutable firstAttemptedAt: option<float>,
-  // Waiting out the backoff after a failed attempt, until its retry timer
-  // fires. A flag, not a time: a Node timer can fire a little before the
-  // monotonic clock reaches the time it was armed for.
-  mutable isBackingOff: bool,
-  mutable isAttempting: bool,
-  // A rollback removed its block while an attempt was on the way. The attempt
-  // finishes, and nothing is tried again.
-  mutable isCancelled: bool,
+  mutable state: rowState,
 }
 
 // One effect's deliveries on one chain, read from storage a window at a time.
@@ -48,7 +52,7 @@ and lane = {
   effect: Internal.effect,
   effectId: int,
   chainId: ChainId.t,
-  // What the window holds and has not finished.
+  // What the window holds and has not finished, in key order.
   rows: Set.t<row>,
   // The last key the window took, from a read or a commit.
   mutable cursor: option<(Internal.checkpointId, int)>,
@@ -58,6 +62,11 @@ and lane = {
   // Counts the rollbacks of the chain. A read that began before one may hold
   // rows the rollback cancelled, so it is read again.
   mutable rollbacks: int,
+  // Attempts on their way for rows whose block a rollback removed. The
+  // chain's onRollback deliveries wait for them.
+  mutable removedAttempting: int,
+  // A row waits for the rate limit's next window, which pumps the lane again.
+  mutable waitsForWindow: bool,
 }
 
 type outcome = {
@@ -77,15 +86,14 @@ type state =
   // Not started, or a run that sends nothing: createTestIndexer only lists
   // the calls.
   | Idle
-  // Registering the effects and reading what is pending.
-  | Starting(promise<unit>)
   | Running
 
 type t = {
   mutable queued: array<queued>,
   mutable state: state,
-  // The id storage gave each effect, by name.
-  effectIds: Map.t<string, int>,
+  // The effects with mode "durableDeliveryAfterCommit" this run created, by
+  // the id storage gave them.
+  deliveryEffects: Map.t<int, Internal.effect>,
   // By `laneKey`.
   lanes: Map.t<string, lane>,
   // Pending deliveries called from onRollback, by chain, in key order.
@@ -103,7 +111,7 @@ let emptyOutcomes = () => {succeeded: [], failed: [], givenUp: []}
 let make = () => {
   queued: [],
   state: Idle,
-  effectIds: Map.make(),
+  deliveryEffects: Map.make(),
   lanes: Map.make(),
   boundaries: Map.make(),
   isPaused: false,

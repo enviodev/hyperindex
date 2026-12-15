@@ -124,14 +124,6 @@ let runOneWrite = async (state: HostState.t) => {
   let storage = state->HostState.storage
   let config = state->HostState.config
 
-  // A delivery is saved under its effect's id, which storage gives once the
-  // run starts. Nothing is queued during the rest of the write's set-up, which
-  // doesn't await.
-  switch state->HostState.deliveries {
-  | {state: Starting(started), queued} if queued->Utils.Array.notEmpty => await started
-  | _ => ()
-  }
-
   // Snapshot before the await: the batch write reads this later, in-transaction.
   let chainMetaData = state->HostState.takeChainMetaSnapshot
 
@@ -257,13 +249,7 @@ let runOneWrite = async (state: HostState.t) => {
       state->HostState.markCommitted(~checkpoints)
       let {ids, chainIds, blockNumbers} = checkpoints->WriteCheckpoints.batch
       state->HostState.runtime->Runtime.recordWrittenCheckpoints({ids, chainIds, blockNumbers})
-      state->DeliveryLoop.onWriteCommitted(
-        ~saved=takenDeliveries->Array.mapWithIndex(((queued, _, _), index) => (
-          queued,
-          deliveries->Array.getUnsafe(index),
-        )),
-        ~rollback,
-      )
+      state->DeliveryLoop.onWriteCommitted(~saved=deliveries, ~rollback)
 
       switch rollback {
       | Some({progressedChains}) if RollbackCommit.callbacks->Utils.Array.notEmpty =>

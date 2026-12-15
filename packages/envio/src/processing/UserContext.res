@@ -81,6 +81,17 @@ let callDelivery = (
     )
   | None => ()
   }
+
+  // Saved under its effect's id, which storage gave each effect the handler
+  // files created as the run started.
+  if (
+    params.hostState->HostState.runsDeliveries &&
+      params.hostState->HostState.effectIdOf(effect)->Option.isNone
+  ) {
+    JsError.throwWithMessage(
+      `The effect "${effect.name}" was created after the indexer started, so its deliveries can't be saved. Create every effect with mode "${EffectOptions.deliveryMode}" at the top level of a handler file.`,
+    )
+  }
   if !run.isPreload {
     let inputJson = input->S.reverseConvertToJsonStringOrThrow(effect.input)
     params.hostState->HostState.queueDelivery({
@@ -91,7 +102,6 @@ let callDelivery = (
       | Rollback(_) => true
       | Item(_) => false
       },
-      input,
       inputJson,
       requestedAt: (params.hostState->HostState.clock).wallTime(),
     })

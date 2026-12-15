@@ -22,6 +22,10 @@ type State = {
   handlerSaw: string[];
   alsoCall: string[];
   readCallsDelivery: boolean;
+  // The handler changes the input it passed once the call returned.
+  mutateInput: boolean;
+  // The handler creates a delivery effect itself and calls it.
+  createLate: boolean;
 };
 const state = () => (globalThis as unknown as { effectDelivery: State }).effectDelivery;
 
@@ -83,7 +87,6 @@ const getPrice = createEffect(
   },
   async ({ input, context }) => {
     try {
-      // @ts-expect-error An effect's function can't call a delivery.
       await context.effect(notifySwap, { pool: input, amount: 0n });
       return "called";
     } catch (error) {
@@ -110,15 +113,31 @@ const notifyLimited = createEffect(
 
 const deliveries = { notifySwap, notifyOther, notifyBounded, notifyLimited };
 
+let notifyLate: typeof notifySwap | undefined;
+
 indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
   const s = state();
   const pool = "p" + event.block.number;
   const amount = BigInt(event.block.number);
-  const call = context.effect(notifySwap, { pool, amount });
+  const input = { pool, amount };
+  const call = context.effect(notifySwap, input);
+  if (s.mutateInput) input.amount = 0n;
   const settled = await Promise.race([call.then((value) => "resolved with " + value), new Promise<string>((resolve) => setImmediate(() => resolve("pending")))]);
   if (!context.isPreload) s.handlerSaw.push(settled);
   for (const name of s.alsoCall) {
     context.effect(deliveries[name as keyof typeof deliveries], { pool, amount });
+  }
+  if (s.createLate) {
+    notifyLate ??= createEffect(
+      { ...deliveryOptions(), name: "notifyLate", retry: { backoff, giveUpAfter: "never" } },
+      async ({ input, context }) => send("notifyLate", input, context.chain.id),
+    );
+    try {
+      context.effect(notifyLate, { pool, amount });
+      if (!context.isPreload) s.handlerSaw.push("called notifyLate");
+    } catch (error) {
+      if (!context.isPreload) s.handlerSaw.push((error as Error).message);
+    }
   }
   if (s.readCallsDelivery) {
     context.Result.set({ id: pool, value: await context.effect(getPrice, pool) });
@@ -172,14 +191,30 @@ let setState: (
   ~hangs: array<string>,
   ~alsoCall: array<string>,
   ~readCallsDelivery: bool,
-) => unit = %raw(`(failures, hangs, alsoCall, readCallsDelivery) => {
-  globalThis.effectDelivery = { failures, hangs, attempts: [], sent: [], timeline: [], handlerSaw: [], alsoCall, readCallsDelivery };
+  ~mutateInput: bool,
+  ~createLate: bool,
+) => unit = %raw(`(failures, hangs, alsoCall, readCallsDelivery, mutateInput, createLate) => {
+  globalThis.effectDelivery = { failures, hangs, attempts: [], sent: [], timeline: [], handlerSaw: [], alsoCall, readCallsDelivery, mutateInput, createLate };
 }`)
 let readState: unit => state = %raw(`() => globalThis.effectDelivery`)
 let noteTimeline: string => unit = %raw(`(line) => globalThis.effectDelivery.timeline.push(line)`)
 
-let start = (~failures=[], ~hangs=[], ~alsoCall=[], ~readCallsDelivery=false) =>
-  setState(~failures=Dict.fromArray(failures), ~hangs, ~alsoCall, ~readCallsDelivery)
+let start = (
+  ~failures=[],
+  ~hangs=[],
+  ~alsoCall=[],
+  ~readCallsDelivery=false,
+  ~mutateInput=false,
+  ~createLate=false,
+) =>
+  setState(
+    ~failures=Dict.fromArray(failures),
+    ~hangs,
+    ~alsoCall,
+    ~readCallsDelivery,
+    ~mutateInput,
+    ~createLate,
+  )
 let times = count => JSON.Encode.int(count)
 let always = JSON.Encode.string("always")
 
@@ -732,6 +767,116 @@ describe("A delivery", () => {
   })
 })
 
+describe("A delivery's input", () => {
+  // https://github.com/enviodev/hyperindex/issues/1979
+  scenario->Scenario.it(
+    "is sent as saved, even when the handler changes the object after the call",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~mutateInput=true)
+      await deliver(source(1), ~blocks=[5])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      t.expect(readState().sent).toEqual(["notifySwap:p5 amount 5 on chain 1"])
+    },
+  )
+})
+
+describe("A delivery effect", () => {
+  // https://github.com/enviodev/hyperindex/issues/1979
+  scenario->Scenario.it(
+    "created inside a handler is refused at its call",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start(~createLate=true)
+      await deliver(source(1), ~blocks=[5])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      t.expect((readState().handlerSaw, readState().sent)).toEqual((
+        [
+          "resolved with undefined",
+          `The effect "notifyLate" was created after the indexer started, so its deliveries can't be saved. Create every effect with mode "durableDeliveryAfterCommit" at the top level of a handler file.`,
+        ],
+        ["notifySwap:p5 amount 5 on chain 1"],
+      ))
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
+  scenario->Scenario.it(
+    "is not registered again by a restart that creates the same effects",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      start()
+      await deliver(source(1), ~blocks=[5])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      await indexer.stop()
+      // Any write to "envio_effects" fails from here on.
+      await indexer.queryInternalTables(
+        `CREATE FUNCTION "${indexer.pgSchema}".refuse_effects_write() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'envio_effects was written'; END $$ LANGUAGE plpgsql;`,
+      )
+      await indexer.queryInternalTables(
+        `CREATE TRIGGER refuse_effects_write BEFORE INSERT OR UPDATE OR DELETE ON "${indexer.pgSchema}"."envio_effects" FOR EACH ROW EXECUTE FUNCTION "${indexer.pgSchema}".refuse_effects_write();`,
+      )
+      start()
+      let resumed = await indexer.restart()
+      await deliver(source(1), ~blocks=[106], ~latest=200)
+      await resumed.getBatchWritePromise()
+      await resumed.advanceTime(0)
+      t.expect(readState().sent).toEqual(["notifySwap:p106 amount 106 on chain 1"])
+    },
+  )
+})
+
+let readOnlyScenario = Scenario.make(
+  ~configYaml=configYaml(),
+  ~schema,
+  ~handlers=`
+import { indexer, createEffect, S } from "envio";
+
+const getPrice = createEffect(
+  {
+    name: "getPrice",
+    mode: "readWithSpeculativeInput",
+    crossChain: false,
+    input: S.string,
+    output: S.string,
+    rateLimit: false,
+    timeout: { seconds: 10 },
+    retry: { backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 1 } }, giveUpAfter: "neverSoUnhandledErrorsBlockIndexing" },
+  },
+  async ({ input }) => input,
+);
+
+const legacy = createEffect(
+  { name: "legacy", input: S.string, output: S.string, rateLimit: false },
+  async ({ input }) => input,
+);
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
+  const pool = "p" + event.block.number;
+  context.Result.set({ id: pool, value: await context.effect(getPrice, await context.effect(legacy, pool)) });
+});
+`,
+)
+
+describe("An indexer without deliveries", () => {
+  // https://github.com/enviodev/hyperindex/issues/1979
+  readOnlyScenario->Scenario.it(
+    "registers its read effects in envio_effects",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      await deliver(source(1), ~blocks=[5])
+      await indexer.getBatchWritePromise()
+      t.expect(await indexer.queryEffects()).toEqual([
+        ("getPrice", "readWithSpeculativeInput"),
+        ("legacy", "readWithSpeculativeInput"),
+      ])
+    },
+  )
+})
+
 describe("At the end block", () => {
   let exited = ref(false)
   endingScenario->Scenario.it(
@@ -756,7 +901,7 @@ describe("At the end block", () => {
         true,
         [
           {
-            msg: "Indexing reached the end block. Waiting for 1 delivery to be sent or given up before exiting.",
+            msg: "Indexing reached the end block. Waiting for deliveries to be sent or given up before exiting.",
             params: Dict.make(),
           },
         ],

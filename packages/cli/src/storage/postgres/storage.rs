@@ -41,9 +41,9 @@ use crate::storage::schema::{
 };
 use crate::storage::types::{
     Addresses, Bounds, CHAINS_TABLE, CHANGE_COLUMN, CHECKPOINT_ID_COLUMN, ChainConfig, ChainMeta,
-    Checkpoints, DELETE, DELIVERY_ERROR_CHARS, DeliveryOutcome, DeliveryOutcomes, Frontier,
-    PendingDeliveries, PendingDeliveriesOfEffect, Progress, ProgressDiff, ReorgCheckpoint,
-    ResumedChain, ResumedEffects, SET, Sequence, StoredConfig, StoredDelivery, StoredEffect,
+    Checkpoints, DELETE, DELIVERY_ERROR_CHARS, DeliveryKey, DeliveryOutcome, DeliveryOutcomes,
+    EffectMode, Frontier, PendingDeliveries, Progress, ProgressDiff, ReorgCheckpoint, ResumedChain,
+    ResumedEffects, SET, Sequence, StoredConfig, StoredDelivery, StoredEffect,
 };
 use crate::storage::{
     AddChain, Batch, Failure, Handoff, Initialize, Resumed, RollbackWrite, WriteError,
@@ -753,21 +753,33 @@ impl Storage {
     /// tens of millions of addresses costs every process that reads it whole.
     pub(crate) async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed> {
         let schema = self.schema();
-        let (read_addresses, read_checkpoints, read_pending_deliveries) = (
+        let (read_addresses, read_checkpoints, read_effects, read_counts, read_boundaries) = (
             internal::read_addresses_of_chains(schema),
             internal::read_reorg_checkpoints(schema),
-            internal::pending_deliveries_by_effect_name(schema),
+            internal::read_effects(schema),
+            internal::pending_delivery_counts(schema),
+            internal::pending_rollback_boundaries(schema),
         );
         let params = [chain_ids_param(chain_ids)];
-        let (chains, (address_rows, _), (checkpoints, _), (pending_delivery_rows, _), caches, ()) =
-            futures_util::try_join!(
-                self.read_chain_progress(chain_ids),
-                self.client.query(&read_addresses, &params),
-                self.client.query(&read_checkpoints, &params),
-                self.client.query(&read_pending_deliveries, &params),
-                self.effect_caches(|cache| cache.serves(chain_ids)),
-                self.indexes.reload(),
-            )?;
+        let (
+            chains,
+            (address_rows, _),
+            (checkpoints, _),
+            (effect_rows, _),
+            (count_rows, _),
+            (boundary_rows, _),
+            caches,
+            (),
+        ) = futures_util::try_join!(
+            self.read_chain_progress(chain_ids),
+            self.client.query(&read_addresses, &params),
+            self.client.query(&read_checkpoints, &params),
+            self.client.query(&read_effects, &[]),
+            self.client.query(&read_counts, &params),
+            self.client.query(&read_boundaries, &params),
+            self.effect_caches(|cache| cache.serves(chain_ids)),
+            self.indexes.reload(),
+        )?;
         let mut addresses = Addresses::default();
         for row in &address_rows {
             addresses.chain_ids.push(cell(row, 0)?);
@@ -792,87 +804,85 @@ impl Storage {
                 })
                 .collect::<Result<_>>()?,
             caches,
-            pending_deliveries: pending_delivery_rows
-                .iter()
-                .map(|row| {
-                    Ok(PendingDeliveriesOfEffect {
-                        effect_name: cell(row, 0)?,
-                        count: cell(row, 1)?,
+            effects: ResumedEffects {
+                effects: effect_rows
+                    .iter()
+                    .map(|row| {
+                        Ok(StoredEffect {
+                            name: cell(row, 0)?,
+                            id: cell(row, 1)?,
+                            mode: EffectMode::from_stored_name(&cell::<String>(row, 2)?)?,
+                        })
                     })
-                })
-                .collect::<Result<_>>()?,
+                    .collect::<Result<_>>()?,
+                pending: count_rows
+                    .iter()
+                    .map(|row| {
+                        Ok(PendingDeliveries {
+                            effect_id: cell(row, 0)?,
+                            chain_id: cell(row, 1)?,
+                            count: cell(row, 2)?,
+                        })
+                    })
+                    .collect::<Result<_>>()?,
+                rollback_boundaries: deliveries(&boundary_rows)?,
+            },
         })
     }
 
-    /// Registers the effects this run creates, as (name, mode), and reads what
-    /// the chains' deliveries start from.
-    pub(crate) async fn resume_effects(
+    /// Registers effects, as (name, mode), and returns each with the id
+    /// storage gave it.
+    pub(crate) async fn register_effects(
         &self,
-        effects: &[(String, String)],
-        chain_ids: &[i64],
-    ) -> Result<ResumedEffects> {
-        let schema = self.schema();
+        effects: &[(String, EffectMode)],
+    ) -> Result<Vec<StoredEffect>> {
         // In name order, so two processes registering the same effects lock
         // their rows in the same order.
         let mut effects = effects.to_vec();
         effects.sort();
-        if !effects.is_empty() {
-            self.client
-                .execute(
-                    &internal::upsert_effects(schema),
-                    &[
-                        array_literal(effects.iter().map(|(name, _)| Some(name.as_str()))),
-                        array_literal(effects.iter().map(|(_, mode)| Some(mode.as_str()))),
-                    ],
-                )
-                .await?;
-        }
-        let params = [chain_ids_param(chain_ids)];
-        let (read_effects, read_counts, read_boundaries) = (
-            internal::read_effects(schema),
-            internal::pending_delivery_counts(schema),
-            internal::pending_rollback_boundaries(schema),
-        );
-        let ((effects, _), (counts, _), (boundaries, _)) = futures_util::try_join!(
-            self.client.query(&read_effects, &[]),
-            self.client.query(&read_counts, &params),
-            self.client.query(&read_boundaries, &params),
-        )?;
-        Ok(ResumedEffects {
-            effects: effects
-                .iter()
-                .map(|row| {
-                    Ok(StoredEffect {
-                        name: cell(row, 0)?,
-                        id: cell(row, 1)?,
-                    })
+        let (rows, _) = self
+            .client
+            .query(
+                &internal::upsert_effects(self.schema()),
+                &[
+                    array_literal(effects.iter().map(|(name, _)| Some(name.as_str()))),
+                    array_literal(effects.iter().map(|(_, mode)| Some(mode.stored_name()))),
+                ],
+            )
+            .await?;
+        rows.iter()
+            .map(|row| {
+                let name: String = cell(row, 0)?;
+                let mode = effects
+                    .iter()
+                    .find(|(registered, _)| *registered == name)
+                    .map(|(_, mode)| *mode)
+                    .ok_or_else(|| {
+                        anyhow!("Storage returned the unregistered effect \"{name}\"")
+                    })?;
+                Ok(StoredEffect {
+                    name,
+                    id: cell(row, 1)?,
+                    mode,
                 })
-                .collect::<Result<_>>()?,
-            pending: counts
-                .iter()
-                .map(|row| {
-                    Ok(PendingDeliveries {
-                        effect_id: cell(row, 0)?,
-                        chain_id: cell(row, 1)?,
-                        count: cell(row, 2)?,
-                    })
-                })
-                .collect::<Result<_>>()?,
-            rollback_boundaries: deliveries(&boundaries)?,
-        })
+            })
+            .collect()
     }
 
     /// Up to `limit` of one effect's pending deliveries on a chain, in key
-    /// order after (`after_checkpoint_id`, `after_index`).
+    /// order after `after`.
     pub(crate) async fn read_pending_deliveries(
         &self,
         effect_id: i32,
         chain_id: i64,
-        after: Option<(i64, i32)>,
+        after: Option<DeliveryKey>,
         limit: u32,
     ) -> Result<Vec<StoredDelivery>> {
         // Checkpoint ids start at 1, so (0, -1) is before every key.
-        let (after_checkpoint_id, after_index) = after.unwrap_or((0, -1));
+        let after = after.unwrap_or(DeliveryKey {
+            checkpoint_id: 0,
+            index: -1,
+        });
         let (rows, _) = self
             .client
             .query(
@@ -880,8 +890,8 @@ impl Storage {
                 &[
                     Param::Text(effect_id.to_string()),
                     Param::Text(chain_id.to_string()),
-                    Param::Text(after_checkpoint_id.to_string()),
-                    Param::Text(after_index.to_string()),
+                    Param::Text(after.checkpoint_id.to_string()),
+                    Param::Text(after.index.to_string()),
                     Param::Text(limit.to_string()),
                 ],
             )

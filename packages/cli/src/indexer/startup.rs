@@ -52,7 +52,7 @@ pub enum Purpose {
 }
 
 pub(crate) enum Started {
-    Indexing(Resumed),
+    Indexing(Box<Resumed>),
     Supervising(Vec<ResumedChain>),
     Migrated,
 }
@@ -157,7 +157,7 @@ pub(crate) async fn start(
                     &json!({ "progress": progress }),
                 );
             }
-            Started::Indexing(resumed)
+            Started::Indexing(Box::new(resumed))
         }
     })
 }
@@ -406,7 +406,7 @@ mod tests {
                 addresses: self.stored_addresses.clone(),
                 reorg_checkpoints: vec![],
                 caches: vec![],
-                pending_deliveries: vec![],
+                effects: Default::default(),
             })
         }
         async fn take_over_clickhouse(&self, _: Frontier) -> Result<()> {

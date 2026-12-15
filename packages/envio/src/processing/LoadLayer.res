@@ -231,84 +231,31 @@ let warnFailure = (
 
 // Runs each argument's call as soon as the rate limit has a slot for it.
 let rec executeWithRateLimit = (
-  ~effectArgs: array<'arg>,
+  ~effectArgs: array<Internal.effectArgs>,
   ~inMemTable: EffectState.effectCacheInMemTable,
-  ~call: 'arg => promise<unit>,
+  ~call: Internal.effectArgs => promise<unit>,
   ~isFromQueue: bool,
 ) => {
-  let promises = []
-
-  switch inMemTable.rateLimitState {
-  | None =>
-    // No rate limiting - execute all immediately
-    for idx in 0 to effectArgs->Array.length - 1 {
-      promises->Array.push(call(effectArgs->Array.getUnsafe(idx)))->ignore
-    }
-
-  | Some(state) =>
-    let now = state.clock.now()
-
-    // Check if we need to reset the window
-    if now >= state.windowStartTime +. state.durationMs->Int.toFloat {
-      state.availableCalls = state.callsPerDuration
-      state.windowStartTime = now
-      state.nextWindowPromise = None
-    }
-
-    // Split into immediate and queued
-    let immediateCount = Math.Int.min(state.availableCalls, effectArgs->Array.length)
-    let immediateArgs = effectArgs->Array.slice(~start=0, ~end=immediateCount)
-    let queuedArgs = effectArgs->Array.slice(~start=immediateCount)
-
-    // Update available calls
-    state.availableCalls = state.availableCalls - immediateCount
-
-    // Call immediate effects
-    for idx in 0 to immediateArgs->Array.length - 1 {
-      promises->Array.push(call(immediateArgs->Array.getUnsafe(idx)))->ignore
-    }
-
-    if immediateCount > 0 && isFromQueue {
-      inMemTable.stats->EffectState.queueDequeued(~count=immediateCount)
-    }
-
-    // Handle queued items
-    if queuedArgs->Utils.Array.notEmpty {
-      if !isFromQueue {
-        inMemTable.stats->EffectState.queueEnqueued(~count=queuedArgs->Array.length)
-      }
-
-      let millisUntilReset = ref(0)
-      let nextWindowPromise = switch state.nextWindowPromise {
-      | Some(p) => p
-      | None =>
-        millisUntilReset :=
-          (state.windowStartTime +. state.durationMs->Int.toFloat -. now)->Float.toInt
-        let p =
-          state.clock->Clock.delay(~label="effect rate limit window", millisUntilReset.contents)
-        state.nextWindowPromise = Some(p)
-        p
-      }
-
-      // Wait for next window and recursively process queue
-      promises
-      ->Array.push(
-        nextWindowPromise
-        ->Promise.then(() => {
-          if millisUntilReset.contents > 0 {
-            inMemTable.stats->EffectState.addQueueWaitSeconds(
-              ~seconds=millisUntilReset.contents->Int.toFloat /. 1000.,
-            )
-          }
-          executeWithRateLimit(~effectArgs=queuedArgs, ~inMemTable, ~call, ~isFromQueue=true)
-        })
-        ->Utils.Promise.ignoreValue,
-      )
-      ->ignore
-    }
+  let granted = inMemTable->EffectState.takeRateLimitSlots(~wanted=effectArgs->Array.length)
+  let promises = effectArgs->Array.slice(~start=0, ~end=granted)->Array.map(call)
+  if granted > 0 && isFromQueue {
+    inMemTable.stats->EffectState.queueDequeued(~count=granted)
   }
-
-  // Wait for all to complete
+  let queuedArgs = effectArgs->Array.slice(~start=granted)
+  if queuedArgs->Utils.Array.notEmpty {
+    if !isFromQueue {
+      inMemTable.stats->EffectState.queueEnqueued(~count=queuedArgs->Array.length)
+    }
+    promises
+    ->Array.push(
+      inMemTable
+      ->EffectState.nextRateLimitWindow
+      ->Promise.then(() =>
+        executeWithRateLimit(~effectArgs=queuedArgs, ~inMemTable, ~call, ~isFromQueue=true)
+      ),
+    )
+    ->ignore
+  }
   promises->Promise.all->Utils.Promise.ignoreValue
 }
 

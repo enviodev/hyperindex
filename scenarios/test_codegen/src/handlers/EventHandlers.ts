@@ -4,7 +4,7 @@ import {
   type Effect,
   S,
   type Logger,
-  type EffectReadCaller,
+  type EffectCaller,
   type EffectChain,
   TestHelpers,
 } from "envio";
@@ -624,7 +624,7 @@ const testEffectWithCache = createEffect(
         typeof context,
         {
           readonly log: Logger;
-          readonly effect: EffectReadCaller;
+          readonly effect: EffectCaller;
           cache: boolean;
           readonly chain: EffectChain;
         }

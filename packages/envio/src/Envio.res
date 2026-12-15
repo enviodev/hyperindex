@@ -170,10 +170,11 @@ let effectNameRe = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/
 let maxEffectNameLength = 32
 
 // What the database records an effect's mode as.
-let modeName = (mode: Internal.effectMode) =>
+let modeName = (mode: Internal.effectMode): Internal.storedEffectMode =>
   switch mode {
-  | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput => EffectOptions.readMode
-  | DurableDeliveryAfterCommit(_) => EffectOptions.deliveryMode
+  | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
+    StoredReadWithSpeculativeInput
+  | DurableDeliveryAfterCommit(_) => StoredDurableDeliveryAfterCommit
   }
 
 // Adds the effect to the active registration. Two reads may share a name, as
@@ -192,7 +193,7 @@ let register = (effect: Internal.effect) =>
         JsError.throwWithMessage(
           `Two effects are named "${effect.name}", one with mode "${EffectOptions.readMode}" and one with mode "${EffectOptions.deliveryMode}". An effect is saved in the database under its name. Rename one.`,
         )
-      | (_, mode) if mode === EffectOptions.deliveryMode =>
+      | (_, StoredDurableDeliveryAfterCommit) =>
         JsError.throwWithMessage(
           `Two effects with mode "${EffectOptions.deliveryMode}" are named "${effect.name}". A saved delivery is matched to its effect by name. Rename one.`,
         )

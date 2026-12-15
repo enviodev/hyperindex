@@ -35,14 +35,6 @@ let runWithTimeout: (
   unit => promise<'output>,
 ) => promise<result<'output, exn>>
 
-// Runs each argument's call as soon as the effect's rate limit has a slot.
-let executeWithRateLimit: (
-  ~effectArgs: array<'arg>,
-  ~inMemTable: EffectState.effectCacheInMemTable,
-  ~call: 'arg => promise<unit>,
-  ~isFromQueue: bool,
-) => promise<unit>
-
 // The wait after the n-th failed attempt: min(initial * factor^(n-1), max).
 let backoffMs: (Internal.effectBackoff, ~failures: int) => int
 

@@ -169,12 +169,11 @@ type storage = {
     // separately), accumulated into the write metrics.
     ~onWrite: (~storage: string, ~timeSeconds: float) => unit,
   ) => promise<unit>,
-  // Registers the effects this run creates, as name and mode, and reads what
-  // the chains' deliveries start from.
-  resumeEffects: (
+  // Registers the effects this run creates, as name and mode, and returns the
+  // id of each, in the order given. Writes only what no run registered yet.
+  registerEffects: (
     ~effects: array<StorageClient.effectRegistration>,
-    ~chainIds: array<ChainId.t>,
-  ) => promise<StorageClient.resumedEffects>,
+  ) => promise<array<StorageClient.storedEffect>>,
   // Up to `limit` of an effect's pending deliveries on a chain, in call order,
   // after `after` (checkpoint id, index) when given.
   readPendingDeliveries: (

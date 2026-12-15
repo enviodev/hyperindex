@@ -137,6 +137,8 @@ indexer.onEvent({ contract: "Pool", event: "Swap" }, async ({ event, context }) 
 - At the end block the indexer exits once every delivery is sent or given up.
 - Each call is a row in the table `envio_deliveries`, with `status` `pending`, `succeeded`, `given_up` or `rolled_back`, its input, attempt count and last error. Rows are kept.
 - Not allowed: `output`, `cache`, and calling a delivery from inside another effect's function (that function also runs ahead of time). Return a value from the read and call the delivery from the handler.
+- Create a delivery at the top level of a handler file: one created inside a handler throws at its `context.effect` call.
+- The function gets the input as saved, parsed afresh for every attempt: changing the object after `context.effect` changes nothing.
 - The function's `context` has `log` and `chain` only.
 - Saved deliveries are sent by the effect with their name, read with its `input` schema. While it has saved deliveries left, keep both: the indexer stops with an error if the effect is gone or its schema can't read them.
   - To remove an effect: stop calling it, and remove it once it has no saved deliveries left.

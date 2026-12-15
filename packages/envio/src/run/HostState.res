@@ -115,8 +115,9 @@ type t = {
   // The effect cache tables the storage holds, by table name, each with the
   // row count read at startup plus what this process has written since.
   storedEffectCaches: dict<Persistence.effectCacheRecord>,
-  // What storage held to send when the run started, per effect name.
-  pendingDeliveriesAtStart: array<StorageClient.pendingDeliveriesOfEffect>,
+  // The effects any run registered and what their deliveries start from, as
+  // storage held them when the run started.
+  resumedEffects: StorageClient.resumedEffects,
   mutable rollback: option<Persistence.rollback>,
   // Taken by the next batch to run, which may be processed well before the
   // write that takes `rollback`.
@@ -171,9 +172,10 @@ type t = {
   // Whether a delivery a handler calls is saved and sent. Off for the test
   // indexer, which only lists the call.
   runsDeliveries: bool,
-  // Every effect the handler files created: the delivery loop registers them
-  // and sends the deliveries of those with mode "durableDeliveryAfterCommit".
-  effects: array<Internal.effect>,
+  // Every effect the handler files created, with the id storage registered it
+  // under. A delivery is saved under its effect's id, so one created later
+  // has none. Empty for a run that sends nothing.
+  effectIds: Map.t<Internal.effect, int>,
   deliveries: Delivery.t,
   // A batch's handlers are running. They run on after a stop, until their
   // work settles.
@@ -209,7 +211,7 @@ let make = (
   ~committedFrontier=Frontier.empty(),
   ~writtenBlocks=WrittenBlocks.make(),
   ~storedEffectCaches=Dict.make(),
-  ~pendingDeliveriesAtStart=[],
+  ~resumedEffects: StorageClient.resumedEffects={effects: [], pending: [], rollbackBoundaries: []},
   ~isDevelopmentMode=false,
   ~shouldUseTui=false,
   ~exitAfterFirstEventBlock=false,
@@ -220,7 +222,7 @@ let make = (
   ~effectRetries=true,
   ~effectCallRecorder=?,
   ~runsDeliveries=true,
-  ~effects=[],
+  ~registeredEffects: array<(Internal.effect, int)>=[],
 ) => {
   let chainMetaThrottler = {
     let intervalMillis = config.env.throttle.chainMetadataIntervalMillis
@@ -273,7 +275,7 @@ let make = (
     entities: EntityTables.make(config.userEntities->EntityTables.crossChain),
     effectState: EffectState.make(~clock, ()),
     storedEffectCaches,
-    pendingDeliveriesAtStart,
+    resumedEffects,
     rollback: None,
     rollbackForHandlers: None,
     committedFrontier,
@@ -295,7 +297,7 @@ let make = (
     effectRetries,
     effectCallRecorder,
     runsDeliveries,
-    effects,
+    effectIds: Map.fromArray(registeredEffects),
     deliveries: Delivery.make(),
     isRunningHandlers: false,
     simulateDeadInputTracker: SimulateDeadInputTracker.makeFromConfig(config),
@@ -331,7 +333,7 @@ let makeFromDbState = (
   ~effectRetries=?,
   ~effectCallRecorder=?,
   ~runsDeliveries=?,
-  ~effects=?,
+  ~registeredEffects=?,
 ) => {
   let clock =
     sourceTiming->Option.flatMap((timing: Runtime.timing) => timing.clock)->Option.getOr(Clock.real)
@@ -412,14 +414,14 @@ let makeFromDbState = (
     ~effectRetries?,
     ~effectCallRecorder?,
     ~runsDeliveries?,
-    ~effects?,
+    ~registeredEffects?,
     ~committedFrontier=indexer->Indexer.committedFrontier,
     ~writtenBlocks=indexer
     ->Indexer.chains
     ->Array.map(chain => (chain.id, chain.progressBlockNumber))
     ->WrittenBlocks.fromEntries,
     ~storedEffectCaches,
-    ~pendingDeliveriesAtStart=indexer->Indexer.pendingDeliveries,
+    ~resumedEffects=indexer->Indexer.resumedEffects,
     ~isDevelopmentMode,
     ~shouldUseTui,
     ~exitAfterFirstEventBlock,
@@ -568,7 +570,12 @@ let onArrivedAtHead = (state: t) => state.onArrivedAtHead
 let isStopped = (state: t) => state.isStopped
 let effectRetries = (state: t) => state.effectRetries
 let effectCallRecorder = (state: t) => state.effectCallRecorder
-let effects = (state: t) => state.effects
+let resumedEffects = (state: t) => state.resumedEffects
+let runsDeliveries = (state: t) => state.runsDeliveries
+// The id storage registered the effect under: None for one created after the
+// run started.
+let effectIdOf = (state: t, effect: Internal.effect) => state.effectIds->Map.get(effect)
+let effectIds = (state: t) => state.effectIds
 let deliveries = (state: t) => state.deliveries
 
 let queueDelivery = (state: t, queued: Delivery.queued) =>

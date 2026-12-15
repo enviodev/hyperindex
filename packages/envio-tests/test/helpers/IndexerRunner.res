@@ -519,7 +519,7 @@ let run = async (
       ~onError,
       ~onExit?,
       ~onArrivedAtHead?,
-      ~effects=resolveEffects(),
+      ~registeredEffects=await DeliveryLoop.registerEffects(~storage, ~effects=resolveEffects()),
     )
     stateRef := Some(state)
     Clock.refuseReal := clock->Option.isSome

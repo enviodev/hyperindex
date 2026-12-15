@@ -39,6 +39,12 @@ let make: (~clock: Clock.t=?, unit) => t
 // surviving rate-limit window when the table is recreated after a rollback.
 let getTable: (t, ~effect: Internal.effect, ~scope: Internal.chainScope) => effectCacheInMemTable
 let forEach: (t, effectCacheInMemTable => unit) => unit
+// Takes up to `wanted` calls from the rate limit's current window. Returns how
+// many it took: all of them without a rate limit.
+let takeRateLimitSlots: (effectCacheInMemTable, ~wanted: int) => int
+// Resolves when the rate limit's next window opens: one timer per window,
+// whoever waits on it.
+let nextRateLimitWindow: effectCacheInMemTable => promise<unit>
 // Drop the cache tables but keep the rate-limit windows across a rollback.
 let resetForRollback: t => unit
 

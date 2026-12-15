@@ -106,11 +106,6 @@ type addresses = {
 }
 
 // `chainId` is left out for a cross-chain cache.
-type pendingDeliveriesOfEffect = {
-  effectName: string,
-  count: int,
-}
-
 type storedEffectCache = {
   effectName: string,
   chainId?: ChainId.t,
@@ -312,7 +307,7 @@ external rollbackProgressDiff: (t, bounds) => promise<array<progressDiff>> = "ro
 
 @send external rollbackData: (t, int, bounds) => promise<rollbackData> = "rollbackData"
 
-type effectRegistration = {name: string, mode: string}
+type effectRegistration = {name: string, mode: Internal.storedEffectMode}
 
 type storedEffect = {name: string, id: int}
 
@@ -332,7 +327,7 @@ type storedDelivery = {
 }
 
 type resumedEffects = {
-  // Every effect the schema ever registered.
+  // Every effect any run registered.
   effects: array<storedEffect>,
   pending: array<pendingDeliveries>,
   // The pending deliveries called from onRollback, in key order.
@@ -349,24 +344,23 @@ type deliveryOutcome = {
   error?: string,
 }
 
-// Registers the effects this run creates and reads what the chains'
-// deliveries start from.
+// Registers the effects this run creates and returns the id of each, in the
+// order given. Storage is written only for an effect no run registered, or
+// one whose mode changed.
 @send
-external resumeEffects: (
-  t,
-  array<effectRegistration>,
-  array<ChainId.t>,
-) => promise<resumedEffects> = "resumeEffects"
+external registerEffects: (t, array<effectRegistration>) => promise<array<storedEffect>> =
+  "registerEffects"
+
+type deliveryKey = {checkpointId: bigint, index: int}
 
 // Up to `limit` of an effect's pending deliveries on a chain, in call order,
-// after the given key when there is one.
+// after `after` when given.
 @send
 external readPendingDeliveries: (
   t,
   ~effectId: int,
   ~chainId: ChainId.t,
-  ~afterCheckpointId: Nullable.t<bigint>,
-  ~afterIndex: Nullable.t<int>,
+  ~after: Nullable.t<deliveryKey>,
   ~limit: int,
 ) => promise<array<storedDelivery>> = "readPendingDeliveries"
 
