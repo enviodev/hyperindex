@@ -13,6 +13,7 @@ type overrides = {
   pgSchema?: string,
   maxConnections?: int,
   port?: int,
+  postgresAlone?: bool,
 }
 
 type queryResult = {

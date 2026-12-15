@@ -83,6 +83,9 @@ pub struct StorageOverrides {
     pub pg_schema: Option<String>,
     pub max_connections: Option<u32>,
     pub port: Option<u32>,
+    /// Keeps no ClickHouse store even where the config keeps entities there:
+    /// a storage for what a test reads or sets up in Postgres itself.
+    pub postgres_alone: Option<bool>,
 }
 
 impl StorageOptions {
@@ -113,7 +116,7 @@ impl StorageOptions {
             isolated: startup.is_some_and(|startup| startup.isolated),
         };
         let clickhouse = startup
-            .filter(|startup| startup.has_clickhouse)
+            .filter(|startup| startup.has_clickhouse && overrides.postgres_alone != Some(true))
             .map(|_| clickhouse_options(&env.click_house))
             .transpose()?;
         Ok(StorageOptions {
@@ -1239,7 +1242,7 @@ chains:
                 StorageOverrides {
                     pg_schema: Some("envio_test".to_string()),
                     max_connections: Some(1),
-                    port: None,
+                    ..StorageOverrides::default()
                 }
             ),
             Ok(StorageOptions {
