@@ -19,14 +19,11 @@ enum TopicConstraint {
     Any,
     /// Never empty: an empty value list crosses the boundary as `Any`.
     Values(Vec<[u8; 32]>),
-    /// The topic must be the padded form of an address this partition holds
-    /// for the registration's own contract, at or before the log's block. A
-    /// query expands it to those addresses' topics. In matching, ownership is
-    /// the partition set's answer: the query materialised this position from
-    /// that same set, so a sibling selection's log carrying another
-    /// partition's address must not fan out here. The store answers only the
-    /// temporal half, dropping a value registered after the log's block that a
-    /// merged partition over-fetched.
+    /// The topic must be the padded form of an address registered for the
+    /// registration's own contract, at or before the log's block. A query
+    /// expands it to the topics of the addresses its partition holds, or
+    /// leaves it open (see `TopicFilter::keyed_by_each_contract_address`);
+    /// matching checks it against the address store.
     ContractAddresses,
 }
 
@@ -62,8 +59,49 @@ impl TopicConstraint {
 pub(crate) struct TopicFilter([TopicConstraint; 4]);
 
 impl TopicFilter {
+    /// Every `ContractAddresses` position as `address_topics`: exact only when
+    /// they are all of the contract's addresses, since a log pairing one of
+    /// them with an address of another partition matches neither query.
     pub(crate) fn materialize(&self, address_topics: &[String]) -> [Vec<String>; 4] {
         self.0.each_ref().map(|c| c.materialize(address_topics))
+    }
+
+    /// For a partition holding part of the contract's addresses: one query
+    /// alternative per `ContractAddresses` position, that position as
+    /// `address_topics` and the others open; none without such a position.
+    /// Every address of a log sits in some partition, and that partition's
+    /// alternative for the address's position fetches the log, even from
+    /// blocks another partition fetched before the address was registered
+    /// (matching runs as a page is fetched, so that one dropped it).
+    pub(crate) fn keyed_by_each_contract_address(
+        &self,
+        address_topics: &[String],
+    ) -> Vec<[Vec<String>; 4]> {
+        self.0
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| matches!(c, TopicConstraint::ContractAddresses))
+            .map(|(key, _)| self.keyed_by(Some(key), address_topics))
+            .collect()
+    }
+
+    /// Every `ContractAddresses` position open: for a query whose emitters
+    /// already narrow it to the partition.
+    pub(crate) fn contract_addresses_open(&self) -> [Vec<String>; 4] {
+        self.keyed_by(None, &[])
+    }
+
+    fn keyed_by(&self, key: Option<usize>, address_topics: &[String]) -> [Vec<String>; 4] {
+        std::array::from_fn(|position| {
+            let constraint = &self.0[position];
+            let is_open =
+                matches!(constraint, TopicConstraint::ContractAddresses) && Some(position) != key;
+            if is_open {
+                Vec::new()
+            } else {
+                constraint.materialize(address_topics)
+            }
+        })
     }
 }
 

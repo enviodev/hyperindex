@@ -266,7 +266,7 @@ impl SelectionBuilder {
         // events that filter an indexed param by registered addresses fold
         // the addresses into topics, so their query stays address-unbound.
         let mut no_address: Vec<(MaterializedTopics, (AddressFreeRole, i64))> = Vec::new();
-        let mut by_contract: HashMap<&str, Vec<&TopicFilter>> = HashMap::new();
+        let mut by_contract: HashMap<&str, Vec<(&TopicFilter, i64)>> = HashMap::new();
         let mut wildcard_by_contract: HashMap<&str, Vec<(&TopicFilter, i64)>> = HashMap::new();
         // First-appearance order of address-bound contracts, so the built
         // query is byte-stable across calls (query caching keys on it).
@@ -302,7 +302,7 @@ impl SelectionBuilder {
                     by_contract
                         .entry(reg.contract_name.as_str())
                         .or_default()
-                        .extend(alternatives.iter());
+                        .extend(alternatives.iter().map(|filter| (filter, id)));
                 }
             } else {
                 // Address-free: genuine wildcards, plus client-filtered contracts
@@ -330,11 +330,22 @@ impl SelectionBuilder {
                 Some(slice) if !slice.addresses.is_empty() => slice,
                 _ => continue,
             };
+            // Split across partitions, a filter pairing the contract's
+            // addresses can't ask for this partition's alone in every
+            // position: the other end of a log may sit in another partition.
+            let holds_every_address = address_set.holds_every_address_of(contract_name);
             if let Some(filters) = by_contract.get(contract_name) {
                 for (topics, _) in compress(
                     filters
                         .iter()
-                        .map(|filter| (filter.materialize(&slice.topics), ()))
+                        .map(|&(filter, _)| {
+                            let topics = if holds_every_address {
+                                filter.materialize(&slice.topics)
+                            } else {
+                                filter.contract_addresses_open()
+                            };
+                            (topics, ())
+                        })
                         .collect(),
                 ) {
                     log_selections.push(BuiltLogSelection {
@@ -342,16 +353,40 @@ impl SelectionBuilder {
                         topics: topics.into(),
                     });
                 }
+                // The logs another partition's addresses emit with one of this
+                // partition's in a param.
+                if !holds_every_address {
+                    log_selections.extend(address_free_selections(
+                        filters
+                            .iter()
+                            .flat_map(|&(filter, id)| {
+                                filter
+                                    .keyed_by_each_contract_address(&slice.topics)
+                                    .into_iter()
+                                    .map(move |topics| (topics, (AddressFreeRole::TopicOnly, id)))
+                            })
+                            .collect(),
+                    ));
+                }
             }
             if let Some(filters) = wildcard_by_contract.get(contract_name) {
                 log_selections.extend(address_free_selections(
                     filters
                         .iter()
-                        .map(|&(filter, id)| {
-                            (
-                                filter.materialize(&slice.topics),
-                                (AddressFreeRole::TopicOnly, id),
-                            )
+                        .flat_map(|&(filter, id)| {
+                            let keyed = if holds_every_address {
+                                Vec::new()
+                            } else {
+                                filter.keyed_by_each_contract_address(&slice.topics)
+                            };
+                            let alternatives = if keyed.is_empty() {
+                                vec![filter.materialize(&slice.topics)]
+                            } else {
+                                keyed
+                            };
+                            alternatives
+                                .into_iter()
+                                .map(move |topics| (topics, (AddressFreeRole::TopicOnly, id)))
                         })
                         .collect(),
                 ));
@@ -624,6 +659,99 @@ mod tests {
                     vec![],
                 ],
             }]
+        );
+    }
+
+    /// `C`'s event filtering topic1 and topic2 both by `C`'s addresses, and
+    /// a set holding all of `C`'s two addresses beside one holding the first.
+    fn pairing_contract_addresses(
+        is_wildcard: bool,
+    ) -> (
+        SelectionBuilder,
+        crate::address_store::AddressStore,
+        AddressSet,
+        AddressSet,
+    ) {
+        let mut registration = reg(0, SIGHASH_A, "C", is_wildcard, true, None);
+        registration.topic_filters[0].topic2 = None;
+        let builder = SelectionBuilder::from_registrations(&[registration]).unwrap();
+        let (store, every_address) = addresses(&[("C", &[ADDR, ADDR_2])]);
+        let first_address = every_address.slice(0, Some(1));
+        (builder, store, every_address, first_address)
+    }
+
+    const ADDR_2: &str = "0x2222222222222222222222222222222222222222";
+    const ADDR_2_TOPIC: &str = "0x0000000000000000000000002222222222222222222222222222222222222222";
+
+    fn topics(topic1: &[&str], topic2: &[&str]) -> Vec<Vec<String>> {
+        let strings = |topics: &[&str]| topics.iter().map(|topic| topic.to_string()).collect();
+        vec![
+            vec![SIGHASH_A.to_string()],
+            strings(topic1),
+            strings(topic2),
+            vec![],
+        ]
+    }
+
+    // A log between two partitions' addresses must match one partition's
+    // query.
+    #[test]
+    fn wildcard_pairing_contract_addresses_opens_the_other_position_once_split() {
+        let (builder, _store, every_address, first_address) = pairing_contract_addresses(true);
+        let build = |set: &AddressSet| builder.build(&[0], set, &Default::default()).unwrap();
+        assert_eq!(
+            (
+                build(&every_address).log_selections,
+                build(&first_address).log_selections,
+            ),
+            (
+                vec![BuiltLogSelection {
+                    emitters: any(&[0], &[]),
+                    topics: topics(&[ADDR_TOPIC, ADDR_2_TOPIC], &[ADDR_TOPIC, ADDR_2_TOPIC]),
+                }],
+                vec![
+                    BuiltLogSelection {
+                        emitters: any(&[0], &[]),
+                        topics: topics(&[ADDR_TOPIC], &[]),
+                    },
+                    BuiltLogSelection {
+                        emitters: any(&[0], &[]),
+                        topics: topics(&[], &[ADDR_TOPIC]),
+                    },
+                ],
+            )
+        );
+    }
+
+    #[test]
+    fn listed_selection_naming_contract_addresses_asks_other_emitters_once_split() {
+        let (builder, _store, every_address, first_address) = pairing_contract_addresses(false);
+        let build = |set: &AddressSet| builder.build(&[0], set, &Default::default()).unwrap();
+        assert_eq!(
+            (
+                build(&every_address).log_selections,
+                build(&first_address).log_selections,
+            ),
+            (
+                vec![BuiltLogSelection {
+                    emitters: listed(&[ADDR, ADDR_2]),
+                    topics: topics(&[ADDR_TOPIC, ADDR_2_TOPIC], &[ADDR_TOPIC, ADDR_2_TOPIC]),
+                }],
+                vec![
+                    BuiltLogSelection {
+                        emitters: listed(&[ADDR]),
+                        topics: topics(&[], &[]),
+                    },
+                    BuiltLogSelection {
+                        emitters: any(&[0], &[]),
+                        topics: topics(&[ADDR_TOPIC], &[]),
+                    },
+                    BuiltLogSelection {
+                        emitters: any(&[0], &[]),
+                        topics: topics(&[], &[ADDR_TOPIC]),
+                    },
+                ],
+            )
         );
     }
 
