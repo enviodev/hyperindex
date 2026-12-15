@@ -1,0 +1,90 @@
+import fc from "fast-check";
+import * as viem from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { test } from "vitest";
+import { sameAsync } from "./differential.ts";
+import { addressish, bytes, hexBytes, hexish, text } from "./arbitraries.ts";
+
+const runs = { numRuns: 400 };
+const key = fc.uint8Array({ minLength: 32, maxLength: 32 }).map((b) => viem.bytesToHex(b)).filter((k) => {
+  try {
+    privateKeyToAccount(k);
+    return true;
+  } catch {
+    return false;
+  }
+});
+
+// A real signature, its parts in each form viem takes, and mangled ones.
+const signed = fc.tuple(key, hexBytes(32, 32)).map(([k, hash]) => {
+  const account = privateKeyToAccount(k);
+  return { account, hash };
+});
+
+const signatureForms = (sig: `0x${string}`) => {
+  const parsed = viem.parseSignature(sig);
+  return fc.oneof(
+    fc.constant<unknown>(sig),
+    fc.constant(viem.hexToBytes(sig)),
+    fc.constant(sig.toUpperCase().replace("0X", "0x")),
+    fc.constant({ r: parsed.r, s: parsed.s, yParity: parsed.yParity }),
+    fc.constant({ r: parsed.r, s: parsed.s, v: parsed.v }),
+    fc.constant({ r: parsed.r, s: parsed.s, v: BigInt(parsed.yParity!) + 37n }),
+    fc.constant({ r: parsed.r, s: parsed.s, v: Number(parsed.yParity) + 37 }),
+    fc.constant({ r: parsed.r, s: parsed.s, yParity: 2 }),
+    fc.constant({ r: parsed.r.slice(0, 40), s: parsed.s }),
+    fc.constant({ r: "0x", s: parsed.s, yParity: 0 }),
+    fc.constant({ r: BigInt(parsed.r), s: parsed.s, yParity: 0 }),
+    fc.tuple(fc.nat(131), fc.constantFrom(..."0123456789abcdefg")).map(([i, c]) => sig.slice(0, 2 + (i % 130)) + c + sig.slice(3 + (i % 130))),
+    fc.integer({ min: 0, max: 40 }).map((v) => sig.slice(0, 130) + v.toString(16).padStart(2, "0")),
+    fc.constant(sig.slice(0, 131)),
+    fc.constant(sig + "00"),
+    fc.constant(null),
+  );
+};
+
+test("recoverAddress and recoverPublicKey match viem", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      signed.chain(({ account, hash }) =>
+        fc.constant(null).chain(() => fc.constant(account)).map(() => ({ account, hash })),
+      ),
+      async ({ account, hash }) => {
+        const sig = await account.sign({ hash });
+        const forms = fc.sample(signatureForms(sig), 16);
+        for (const signature of forms) {
+          for (const h of [hash, viem.hexToBytes(hash), hash.slice(0, 65), hash.toUpperCase().replace("0X", "0x")]) {
+            await sameAsync("recoverAddress", { hash: h, signature });
+            await sameAsync("recoverPublicKey", { hash: h, signature });
+          }
+        }
+      },
+    ),
+    runs,
+  );
+});
+
+test("recoverAddress matches viem on random signatures", async () => {
+  await fc.assert(
+    fc.asyncProperty(hexBytes(32, 32), fc.oneof(hexBytes(65, 65), hexish, bytes), async (hash, signature) => {
+      await sameAsync("recoverAddress", { hash, signature });
+    }),
+    { numRuns: 1000 },
+  );
+});
+
+test("message signatures match viem", async () => {
+  await fc.assert(
+    fc.asyncProperty(key, text, addressish, async (k, message, other) => {
+      const account = privateKeyToAccount(k);
+      const signature = await account.signMessage({ message });
+      await sameAsync("recoverMessageAddress", { message, signature });
+      await sameAsync("verifyMessage", { address: account.address, message, signature });
+      await sameAsync("verifyMessage", { address: other, message, signature });
+      await sameAsync("verifyMessage", { address: account.address.toLowerCase(), message: { raw: viem.stringToHex(message) }, signature });
+      const hash = viem.hashMessage(message);
+      await sameAsync("verifyHash", { address: account.address, hash, signature });
+    }),
+    runs,
+  );
+});

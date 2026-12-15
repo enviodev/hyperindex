@@ -29,7 +29,7 @@ importers:
         version: 6.0.0
       envio:
         specifier: file:../../packages/envio
-        version: link:../envio
+        version: file:packages/envio(rescript@12.3.1)(typescript@6.0.3)
       postgres:
         specifier: 3.4.8
         version: 3.4.8
@@ -57,6 +57,9 @@ importers:
       rescript-schema:
         specifier: 9.5.1
         version: 9.5.1(rescript@12.3.1)
+      viem:
+        specifier: 2.58.13
+        version: 2.58.13(typescript@7.0.2)
     devDependencies:
       rescript:
         specifier: 12.3.1
@@ -69,7 +72,7 @@ importers:
     dependencies:
       envio:
         specifier: file:../envio
-        version: link:../envio
+        version: file:packages/envio(rescript@12.3.1)(typescript@6.0.3)
     devDependencies:
       '@rescript/runtime':
         specifier: 12.3.1
@@ -105,11 +108,33 @@ importers:
         specifier: 8.22.0
         version: 8.22.0
 
+  packages/viem:
+    dependencies:
+      envio:
+        specifier: link:../envio
+        version: link:../envio
+    devDependencies:
+      '@types/node':
+        specifier: 24.12.2
+        version: 24.12.2
+      fast-check:
+        specifier: 4.11.0
+        version: 4.11.0
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      viem:
+        specifier: 2.58.13
+        version: 2.58.13(typescript@6.0.3)
+      vitest:
+        specifier: 4.1.12
+        version: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@24.12.2)(jsdom@16.7.0)(vite@8.3.1(@types/node@24.12.2))
+
   scenarios/cross_chain_test:
     dependencies:
       envio:
         specifier: file:../../packages/envio
-        version: link:../../packages/envio
+        version: file:packages/envio(rescript@12.3.1)(typescript@6.0.3)
     devDependencies:
       '@types/node':
         specifier: 24.12.2
@@ -125,7 +150,7 @@ importers:
     dependencies:
       envio:
         specifier: file:../../packages/envio
-        version: link:../../packages/envio
+        version: file:packages/envio(rescript@12.3.1)(typescript@6.0.3)
     devDependencies:
       '@types/node':
         specifier: 24.12.2
@@ -141,7 +166,7 @@ importers:
     dependencies:
       envio:
         specifier: file:../../packages/envio
-        version: link:../../packages/envio
+        version: file:packages/envio(rescript@12.3.1)(typescript@6.0.3)
       ts-expect:
         specifier: 1.3.0
         version: 1.3.0
@@ -160,7 +185,7 @@ importers:
     dependencies:
       envio:
         specifier: file:../../packages/envio
-        version: link:../../packages/envio
+        version: file:packages/envio(rescript@12.3.1)(typescript@6.0.3)
     devDependencies:
       '@types/node':
         specifier: 24.12.2
@@ -173,7 +198,7 @@ importers:
     dependencies:
       envio:
         specifier: file:../../packages/envio
-        version: link:../../packages/envio
+        version: file:packages/envio(rescript@12.3.1)(typescript@6.0.3)
     devDependencies:
       '@types/node':
         specifier: 24.12.2
@@ -189,7 +214,7 @@ importers:
     dependencies:
       envio:
         specifier: file:../../packages/envio
-        version: link:../../packages/envio
+        version: file:packages/envio(rescript@12.3.1)(typescript@6.0.3)
     devDependencies:
       '@types/node':
         specifier: 24.12.2
@@ -205,7 +230,7 @@ importers:
     dependencies:
       envio:
         specifier: file:../../packages/envio
-        version: link:../../packages/envio
+        version: file:packages/envio(rescript@12.3.1)(typescript@6.0.3)
       ts-expect:
         specifier: 1.3.0
         version: 1.3.0
@@ -239,6 +264,9 @@ packages:
   '@noble/hashes@1.8.0':
     resolution: {integrity: sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A==}
     engines: {node: ^14.21.3 || >=16}
+
+  '@noble/post-quantum@0.4.1':
+    resolution: {integrity: sha512-TRXjvnY9jAFNWbxOx+pKt21BNsCEWKFjMbIKwdx9CQXBudDanpY20EfOcooV7DIsRS/+Mf8D8utpUPjfGrQ8fA==}
 
   '@opentelemetry/api@1.9.0':
     resolution: {integrity: sha512-3giAOQvZiH5F9bMlMiv8+GSPMeqg0dbaeo58/0SlA9sxSqZhnUtxzX9/2FzyhS9sWQf5S0GJE0AKBrFqjpeYcg==}
@@ -673,6 +701,11 @@ packages:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
     engines: {node: '>= 0.4'}
 
+  envio@file:packages/envio:
+    resolution: {directory: packages/envio, type: directory}
+    engines: {node: '>=22.15.0'}
+    hasBin: true
+
   es-define-property@1.0.1:
     resolution: {integrity: sha512-e3nRfgfUZ4rNGL232gUgX06QNyyez04KdjFrF+LTRoOXmrOgFKDg4BCdsjW8EnT69eqdYGmRpJwiPVYNrCaW3g==}
     engines: {node: '>= 0.4'}
@@ -719,6 +752,10 @@ packages:
   expect-type@1.3.0:
     resolution: {integrity: sha512-knvyeauYhqjOYvQ66MznSMs83wmHrCycNEN6Ao+2AeYEfxUIkuiVxdEa1qlGEPK+We3n0THiDciYSsCcgW/DoA==}
     engines: {node: '>=12.0.0'}
+
+  fast-check@4.11.0:
+    resolution: {integrity: sha512-V4Uc238rhQOdQlc+Gz7JG6SGBtrWnWL8d/6RyiBeCMcNKMhF6DZ0KkAVHJSyNV5r4lA0PmIpZ6iRpTVoz4qjoA==}
+    engines: {node: '>=12.17.0'}
 
   fdir@6.5.0:
     resolution: {integrity: sha512-tIbYtZbucOs0BRGqPJkshJUYdL+SDH7dVM8gjy+ERp3WAUjLEFJE+02kanyHtwjWOnwrKYBiwAmM0p4kLJAnXg==}
@@ -912,6 +949,17 @@ packages:
       typescript:
         optional: true
 
+  ox@0.16.4:
+    resolution: {integrity: sha512-zqQ1ZM3uAe5oJwvkc14e+0++HU4gZwc2svTEqsHxVuBSlF9PQBVc6dIvukac0CaeB7SPaOwjDtmMAO5igq8gPw==}
+    peerDependencies:
+      fastslhdsa: ^0.1.0
+      typescript: '>=5.4.0'
+    peerDependenciesMeta:
+      fastslhdsa:
+        optional: true
+      typescript:
+        optional: true
+
   parse5@6.0.1:
     resolution: {integrity: sha512-Ofn/CTFzRGTTxwpNEs9PP93gXShHcTq255nzRYSKe8AkVpZY7e1fpmTfOyoIvjP5HG7Z2ZM7VS9PPhQGW2pOpw==}
 
@@ -939,6 +987,9 @@ packages:
   punycode@2.3.1:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
     engines: {node: '>=6'}
+
+  pure-rand@8.4.2:
+    resolution: {integrity: sha512-vvuOGgcuPJAirlHvuQw1TrOiw7ptaIXXmIbNuiNOY6lNGJJH49PQ1Kj4nd783nPdQhQdicgOjVI2yI/9BD6/Ng==}
 
   querystringify@2.2.0:
     resolution: {integrity: sha512-FIqgj2EUvTa7R50u0rGsyTftzjYmv/a3hO345bZNrqabNqjtgiDMgmo4mkUjd+nzU5oF3dClKqFIPUKybUyqoQ==}
@@ -1047,6 +1098,17 @@ packages:
     peerDependencies:
       typescript: '>=5.0.4'
     peerDependenciesMeta:
+      typescript:
+        optional: true
+
+  viem@2.58.13:
+    resolution: {integrity: sha512-EyAq2yJNBdXH7pi3kmpzwEq0cAScNbAj65YqAfF9/8YvckDroqVAaYJQw411mYIiMq37Eo6YMIE2PEW2M4iqHA==}
+    peerDependencies:
+      mppx: '>=0.17.0'
+      typescript: '>=5.0.4'
+    peerDependenciesMeta:
+      mppx:
+        optional: true
       typescript:
         optional: true
 
@@ -1202,6 +1264,18 @@ packages:
       utf-8-validate:
         optional: true
 
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   xml-name-validator@3.0.0:
     resolution: {integrity: sha512-A5CUptxDsvxKJEU3yO6DuWBSJz/qizqzJKOMIfUJHETbBw/sFaDxgd6fxm1ewUaM0jZ444Fc5vC5ROYurg/4Pw==}
 
@@ -1221,6 +1295,10 @@ snapshots:
       '@noble/hashes': 1.8.0
 
   '@noble/hashes@1.8.0': {}
+
+  '@noble/post-quantum@0.4.1':
+    dependencies:
+      '@noble/hashes': 1.8.0
 
   '@opentelemetry/api@1.9.0':
     optional: true
@@ -1436,6 +1514,10 @@ snapshots:
     optionalDependencies:
       typescript: 6.0.3
 
+  abitype@1.2.3(typescript@7.0.2):
+    optionalDependencies:
+      typescript: 7.0.2
+
   acorn-globals@6.0.0:
     dependencies:
       acorn: 7.4.1
@@ -1528,6 +1610,21 @@ snapshots:
       gopd: 1.2.0
     optional: true
 
+  envio@file:packages/envio(rescript@12.3.1)(typescript@6.0.3):
+    dependencies:
+      '@rescript/runtime': 12.3.1
+      dotenv: 16.4.5
+      rescript-schema: 9.5.1(rescript@12.3.1)
+      viem: 2.58.13(typescript@6.0.3)
+    transitivePeerDependencies:
+      - bufferutil
+      - fastslhdsa
+      - mppx
+      - rescript
+      - typescript
+      - utf-8-validate
+      - zod
+
   es-define-property@1.0.1:
     optional: true
 
@@ -1574,6 +1671,10 @@ snapshots:
   eventemitter3@5.0.1: {}
 
   expect-type@1.3.0: {}
+
+  fast-check@4.11.0:
+    dependencies:
+      pure-rand: 8.4.2
 
   fdir@6.5.0(picomatch@4.0.7):
     optionalDependencies:
@@ -1663,6 +1764,10 @@ snapshots:
   isows@1.0.7(ws@8.21.0):
     dependencies:
       ws: 8.21.0
+
+  isows@1.0.7(ws@8.23.1):
+    dependencies:
+      ws: 8.23.1
 
   jsdom@16.7.0:
     dependencies:
@@ -1791,6 +1896,38 @@ snapshots:
     transitivePeerDependencies:
       - zod
 
+  ox@0.16.4(typescript@6.0.3):
+    dependencies:
+      '@adraffy/ens-normalize': 1.11.1
+      '@noble/ciphers': 1.3.0
+      '@noble/curves': 1.9.1
+      '@noble/hashes': 1.8.0
+      '@noble/post-quantum': 0.4.1
+      '@scure/bip32': 1.7.0
+      '@scure/bip39': 1.6.0
+      abitype: 1.2.3(typescript@6.0.3)
+      eventemitter3: 5.0.1
+    optionalDependencies:
+      typescript: 6.0.3
+    transitivePeerDependencies:
+      - zod
+
+  ox@0.16.4(typescript@7.0.2):
+    dependencies:
+      '@adraffy/ens-normalize': 1.11.1
+      '@noble/ciphers': 1.3.0
+      '@noble/curves': 1.9.1
+      '@noble/hashes': 1.8.0
+      '@noble/post-quantum': 0.4.1
+      '@scure/bip32': 1.7.0
+      '@scure/bip39': 1.6.0
+      abitype: 1.2.3(typescript@7.0.2)
+      eventemitter3: 5.0.1
+    optionalDependencies:
+      typescript: 7.0.2
+    transitivePeerDependencies:
+      - zod
+
   parse5@6.0.1:
     optional: true
 
@@ -1815,6 +1952,8 @@ snapshots:
 
   punycode@2.3.1:
     optional: true
+
+  pure-rand@8.4.2: {}
 
   querystringify@2.2.0:
     optional: true
@@ -1960,6 +2099,42 @@ snapshots:
       - utf-8-validate
       - zod
 
+  viem@2.58.13(typescript@6.0.3):
+    dependencies:
+      '@noble/curves': 1.9.1
+      '@noble/hashes': 1.8.0
+      '@scure/bip32': 1.7.0
+      '@scure/bip39': 1.6.0
+      abitype: 1.2.3(typescript@6.0.3)
+      isows: 1.0.7(ws@8.23.1)
+      ox: 0.16.4(typescript@6.0.3)
+      ws: 8.23.1
+    optionalDependencies:
+      typescript: 6.0.3
+    transitivePeerDependencies:
+      - bufferutil
+      - fastslhdsa
+      - utf-8-validate
+      - zod
+
+  viem@2.58.13(typescript@7.0.2):
+    dependencies:
+      '@noble/curves': 1.9.1
+      '@noble/hashes': 1.8.0
+      '@scure/bip32': 1.7.0
+      '@scure/bip39': 1.6.0
+      abitype: 1.2.3(typescript@7.0.2)
+      isows: 1.0.7(ws@8.23.1)
+      ox: 0.16.4(typescript@7.0.2)
+      ws: 8.23.1
+    optionalDependencies:
+      typescript: 7.0.2
+    transitivePeerDependencies:
+      - bufferutil
+      - fastslhdsa
+      - utf-8-validate
+      - zod
+
   vite@8.3.1(@types/node@24.12.2):
     dependencies:
       lightningcss: 1.33.0
@@ -2042,6 +2217,8 @@ snapshots:
   ws@8.21.0: {}
 
   ws@8.22.0: {}
+
+  ws@8.23.1: {}
 
   xml-name-validator@3.0.0:
     optional: true

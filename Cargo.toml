@@ -1,5 +1,5 @@
 [workspace]
-members = ["packages/cli"]
+members = ["packages/cli", "packages/viem"]
 resolver = "2"
 
 # One optimisation unit across all crates: the npm addon ships 27% smaller

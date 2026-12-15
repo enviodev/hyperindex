@@ -1,0 +1,26 @@
+{
+  "name": "envio-viem-tests",
+  "version": "0.0.1-dev",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "bench": "node bench/run.ts",
+    "upstream": "node upstream/run.ts",
+    "drift": "node scripts/drift.ts",
+    "drift:check-lock": "node scripts/drift.ts --check-lock"
+  },
+  "dependencies": {
+    "envio": "link:../envio"
+  },
+  "devDependencies": {
+    "@types/node": "24.12.2",
+    "fast-check": "4.11.0",
+    "typescript": "6.0.3",
+    "viem": "2.58.13",
+    "vitest": "4.1.12"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

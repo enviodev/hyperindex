@@ -42,15 +42,29 @@
     "index.d.ts",
     "index.js",
     "src",
-    "licenses"
+    "licenses",
+    "viem"
   ],
   "dependencies": {
     "@rescript/runtime": "12.3.1",
     "rescript-schema": "9.5.1",
-    "dotenv": "16.4.5"
+    "dotenv": "16.4.5",
+    "viem": "2.58.13"
   },
   "devDependencies": {
     "rescript": "12.3.1",
     "vitest": "4.1.12"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./viem": {
+      "types": "./viem/index.d.ts",
+      "default": "./viem/index.js"
+    },
+    "./package.json": "./package.json",
+    "./*": "./*"
   }
 }

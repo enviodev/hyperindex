@@ -1,0 +1,112 @@
+import fc from "fast-check";
+import * as viem from "viem";
+import { test } from "vitest";
+import { formatAbiItem } from "viem/utils";
+import { same } from "./differential.ts";
+import { encoded, mutate, params } from "./abiArbitraries.ts";
+import { hexish } from "./arbitraries.ts";
+
+const runs = { numRuns: 3000 };
+
+test("decodeAbiParameters matches viem on encodings and their mutations", () => {
+  fc.assert(
+    fc.property(encoded.chain(({ params, data }) => mutate(data).map((d) => ({ params, data: d }))), ({ params, data }) => {
+      same("decodeAbiParameters", params, data);
+      same("decodeAbiParameters", params, viem.hexToBytes(data as `0x${string}`));
+    }),
+    runs,
+  );
+});
+
+test("decodeAbiParameters matches viem on arbitrary data", () => {
+  fc.assert(fc.property(params, hexish, (ps, data) => same("decodeAbiParameters", ps, data)), runs);
+});
+
+test("decodeAbiParameters matches viem on malformed parameters", () => {
+  const weird = fc.constantFrom<any>(
+    [{ type: "tuple" }],
+    [{ type: "tuple", components: [] }],
+    [{ type: "uint256[0]" }],
+    [{ type: "bytes0" }],
+    [{ type: "bytes33" }],
+    [{ type: "uint7" }],
+    [{ type: "uint0256" }],
+    [{ type: "foo" }],
+    [{ type: 5 }],
+    [{}],
+    [null],
+    [{ type: "tuple", components: [{ type: "uint256", name: "__proto__" }] }],
+    [{ type: "tuple", components: [{ type: "uint256", name: "a" }, { type: "bool", name: "a" }] }],
+    [{ type: "tuple", components: [{ type: "uint256", name: 7 }] }],
+  );
+  fc.assert(fc.property(weird, hexish, (ps, data) => same("decodeAbiParameters", ps, data)), runs);
+});
+
+const erc20 = [
+  { type: "event", name: "Anon", anonymous: true, inputs: [{ type: "address", name: "a", indexed: true }, { type: "uint256", name: "b" }] },
+  ...viem.parseAbi([
+  "event Transfer(address indexed from, address indexed to, uint256 value)",
+  "event Approval(address indexed owner, address indexed spender, uint256 value)",
+  "event Named(string indexed label, bytes32 indexed id, int8 indexed small, (uint8 a, string b) data, uint256[] values)",
+  "event Unnamed(address indexed, uint256, bool indexed)",
+  "event Empty()",
+  "function transfer(address to, uint256 amount) returns (bool)",
+  "function balanceOf(address owner) view returns (uint256)",
+  "function pair() view returns (uint112 reserve0, uint112 reserve1, uint32 ts)",
+  "function noArgs() view",
+  "function many((address a, uint256[] b)[] xs, string s) returns (bytes)",
+  "function balanceOf(address owner, uint256 id) view returns (uint256)",
+  ]),
+] as const;
+
+test("decodeEventLog matches viem", () => {
+  const events = erc20.filter((x) => x.type === "event");
+  const log = fc.constantFrom(...events).chain((event) =>
+    fc.tuple(...event.inputs.map((input) => fc.oneof(
+      // topics as viem encodes them, or as raw words
+      fc.uint8Array({ minLength: 32, maxLength: 32 }).map((b) => viem.bytesToHex(b)),
+      fc.uint8Array({ minLength: 0, maxLength: 33 }).map((b) => viem.bytesToHex(b)),
+    ))).chain((words) => encoded.map(({ data }) => {
+      let selector: string | undefined;
+      try {
+        selector = viem.toEventSelector(formatAbiItem(event));
+      } catch {}
+      const indexed = event.inputs.map((x, i) => [x, i] as const).filter(([x]) => (x as any).indexed);
+      return { topics: [selector, ...indexed.map(([, i]) => words[i])], data };
+    })),
+  );
+  fc.assert(
+    fc.property(log, fc.constantFrom(undefined, true, false), fc.constantFrom(undefined, "Transfer", "Anon"), (l, strict, eventName) =>
+      same("decodeEventLog", { abi: erc20, ...l, strict, eventName }),
+    ),
+    runs,
+  );
+});
+
+test("decodeEventLog matches viem on real encodings", () => {
+  const logs = fc.tuple(
+    fc.uint8Array({ minLength: 20, maxLength: 20 }).map((b) => viem.bytesToHex(b)),
+    fc.uint8Array({ minLength: 20, maxLength: 20 }).map((b) => viem.bytesToHex(b)),
+    fc.bigInt({ min: 0n, max: 2n ** 256n - 1n }),
+  ).map(([from, to, value]) => ({
+    topics: viem.encodeEventTopics({ abi: erc20, eventName: "Transfer", args: { from, to } }),
+    data: viem.encodeAbiParameters([{ type: "uint256" }], [value]),
+  }));
+  fc.assert(fc.property(logs.chain((l) => mutate(l.data).map((data) => ({ ...l, data }))), (l) => same("decodeEventLog", { abi: erc20, ...l })), runs);
+});
+
+test("decodeFunctionData and decodeFunctionResult match viem", () => {
+  const functions = erc20.filter((x) => x.type === "function");
+  const selectors = functions.map((f) => viem.toFunctionSelector(formatAbiItem(f)));
+  const call = fc.tuple(fc.constantFrom(...selectors, "0xdeadbeef", "0x", "0x12"), encoded).chain(([selector, { data }]) =>
+    mutate(data).map((d) => selector + d.slice(2)),
+  );
+  fc.assert(fc.property(call, (data) => same("decodeFunctionData", { abi: erc20, data })), runs);
+  const names = fc.constantFrom(undefined, "transfer", "balanceOf", "pair", "noArgs", "many", "missing", "Transfer", "0x70a08231");
+  fc.assert(
+    fc.property(names, encoded.chain(({ data }) => mutate(data)), (functionName, data) =>
+      same("decodeFunctionResult", { abi: erc20, functionName, data }),
+    ),
+    runs,
+  );
+});

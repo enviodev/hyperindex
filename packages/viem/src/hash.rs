@@ -1,0 +1,193 @@
+//! keccak256, sha256 and ripemd160, and the hashes viem builds from them:
+//! EIP-55 checksums, ENS names, contract addresses and signed messages.
+
+pub(crate) fn keccak(bytes: &[u8]) -> [u8; 32] {
+    keccak_asm::Keccak256::digest(bytes).into()
+}
+
+pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes).into()
+}
+
+pub(crate) fn ripemd160(bytes: &[u8]) -> [u8; 20] {
+    use ripemd::Digest as _;
+    ripemd::Ripemd160::digest(bytes).into()
+}
+
+/// The EIP-55 form of 40 hex digits of either case, `0x` included, written
+/// into `out`. `None` unless `digits` is exactly 40 hex digits.
+pub(crate) fn checksum_into(digits: &[u8], out: &mut [u8; 42]) -> Option<()> {
+    if digits.len() != 40 {
+        return None;
+    }
+    let mut lower = [0u8; 40];
+    for (l, &d) in lower.iter_mut().zip(digits) {
+        if crate::hex::DIGIT[d as usize] == 0xff {
+            return None;
+        }
+        *l = d.to_ascii_lowercase();
+    }
+    let hash = keccak(&lower);
+    out[0] = b'0';
+    out[1] = b'x';
+    for (i, &c) in lower.iter().enumerate() {
+        let nibble = if i % 2 == 0 {
+            hash[i / 2] >> 4
+        } else {
+            hash[i / 2] & 15
+        };
+        out[2 + i] = if nibble >= 8 {
+            c.to_ascii_uppercase()
+        } else {
+            c
+        };
+    }
+    Some(())
+}
+
+/// The checksummed address of 20 bytes.
+pub(crate) fn checksum_bytes(address: &[u8; 20]) -> [u8; 42] {
+    let mut digits = Vec::with_capacity(42);
+    crate::hex::encode_into(&mut digits, address);
+    let mut out = [0u8; 42];
+    checksum_into(&digits[2..], &mut out).expect("hex digits");
+    out
+}
+
+/// ENS's encoded label `[<64 hex digits>]`: the labelhash it stands for.
+fn encoded_labelhash(label: &[u8]) -> Option<[u8; 32]> {
+    if label.len() != 66 || label[0] != b'[' || label[65] != b']' {
+        return None;
+    }
+    // viem's `indexOf(']') !== 65` rejects a label with an earlier `]`, which
+    // the digit check below rejects too.
+    let mut out = Vec::with_capacity(32);
+    if !crate::hex::decode_digits_into(&label[1..65], &mut out) {
+        return None;
+    }
+    out.try_into().ok()
+}
+
+pub(crate) fn labelhash(label: &[u8]) -> [u8; 32] {
+    if label.is_empty() {
+        return [0; 32];
+    }
+    encoded_labelhash(label).unwrap_or_else(|| keccak(label))
+}
+
+pub(crate) fn namehash(name: &[u8]) -> [u8; 32] {
+    let mut node = [0u8; 32];
+    if name.is_empty() {
+        return node;
+    }
+    let mut pair = [0u8; 64];
+    for label in name.rsplit(|&b| b == b'.') {
+        pair[..32].copy_from_slice(&node);
+        pair[32..].copy_from_slice(&encoded_labelhash(label).unwrap_or_else(|| keccak(label)));
+        node = keccak(&pair);
+    }
+    node
+}
+
+/// RLP of a byte string, appended to `out`.
+fn rlp_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+    if bytes.len() == 1 && bytes[0] < 0x80 {
+        out.push(bytes[0]);
+    } else {
+        rlp_length(out, 0x80, bytes.len());
+        out.extend_from_slice(bytes);
+    }
+}
+
+fn rlp_length(out: &mut Vec<u8>, offset: u8, len: usize) {
+    if len <= 55 {
+        out.push(offset + u8::try_from(len).expect("at most 55"));
+    } else {
+        let be = len.to_be_bytes();
+        let skip = be.iter().take_while(|&&b| b == 0).count();
+        out.push(offset + 55 + u8::try_from(be.len() - skip).expect("at most 8"));
+        out.extend_from_slice(&be[skip..]);
+    }
+}
+
+/// The address a CREATE from `from` with `nonce` (big-endian, no leading
+/// zero byte) deploys to.
+pub(crate) fn create_address(from: &[u8; 20], nonce: &[u8]) -> [u8; 42] {
+    let mut payload = Vec::with_capacity(32);
+    rlp_bytes(&mut payload, from);
+    rlp_bytes(&mut payload, nonce);
+    let mut list = Vec::with_capacity(payload.len() + 2);
+    rlp_length(&mut list, 0xc0, payload.len());
+    list.extend_from_slice(&payload);
+    let hash = keccak(&list);
+    checksum_bytes(hash[12..].try_into().expect("20 bytes"))
+}
+
+pub(crate) fn create2_address(from: &[u8; 20], salt: &[u8; 32], bytecode_hash: &[u8]) -> [u8; 42] {
+    let mut buf = Vec::with_capacity(85);
+    buf.push(0xff);
+    buf.extend_from_slice(from);
+    buf.extend_from_slice(salt);
+    buf.extend_from_slice(bytecode_hash);
+    let hash = keccak(&buf);
+    checksum_bytes(hash[12..].try_into().expect("20 bytes"))
+}
+
+/// `"\x19Ethereum Signed Message:\n" + len + message`, hashed.
+pub(crate) fn hash_message(message: &[u8]) -> [u8; 32] {
+    let mut buf = Vec::with_capacity(message.len() + 32);
+    buf.extend_from_slice(b"\x19Ethereum Signed Message:\n");
+    buf.extend_from_slice(message.len().to_string().as_bytes());
+    buf.extend_from_slice(message);
+    keccak(&buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(bytes: &[u8]) -> String {
+        let mut out = Vec::new();
+        crate::hex::encode_into(&mut out, bytes);
+        String::from_utf8(out).expect("ascii")
+    }
+
+    #[test]
+    fn hashes_match_known_vectors() {
+        assert_eq!(
+            (
+                hex(&keccak(b"")),
+                hex(&namehash(b"vitalik.eth")),
+                String::from_utf8(checksum_bytes(&[0x5a; 20]).to_vec()).expect("ascii"),
+            ),
+            (
+                "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470".to_owned(),
+                "0xee6c4522aab0003e8d14cd40a6af439055fd2577951148c14b6cea9a53475835".to_owned(),
+                "0x5a5A5a5a5A5a5a5a5a5A5a5A5A5a5a5A5A5A5A5A".to_owned(),
+            )
+        );
+    }
+}
+
+/// Checksums of recently decoded addresses: a direct-mapped table, so a hit
+/// is one compare and a miss overwrites its slot.
+const CHECKSUM_SLOTS: usize = 4096;
+
+thread_local! {
+    static CHECKSUMS: std::cell::RefCell<Vec<([u8; 20], [u8; 42])>> =
+        std::cell::RefCell::new(vec![([0; 20], *b"0x0000000000000000000000000000000000000000"); CHECKSUM_SLOTS]);
+}
+
+/// `checksum_bytes`, cached.
+pub(crate) fn checksum_cached(address: &[u8; 20]) -> [u8; 42] {
+    // Addresses are hashes or nearly so: their low bytes spread well.
+    let slot = (usize::from(address[19]) | usize::from(address[18]) << 8) % CHECKSUM_SLOTS;
+    CHECKSUMS.with_borrow_mut(|table| {
+        let entry = &mut table[slot];
+        if entry.0 != *address {
+            *entry = (*address, checksum_bytes(address));
+        }
+        entry.1
+    })
+}

@@ -1,0 +1,450 @@
+//! The native half of `envio/viem`. Every export takes JavaScript values
+//! straight from Node-API and returns `undefined` for an input it doesn't
+//! handle, so the JavaScript side can hand that input to viem itself, which
+//! then returns or throws exactly what viem does.
+
+mod abi;
+mod hash;
+mod hex;
+mod napi;
+mod signature;
+
+use napi::{napi_callback_info, napi_env, napi_value};
+use std::cell::RefCell;
+
+/// Buffers reused across calls on a thread, so a call allocates nothing.
+#[derive(Default)]
+struct Scratch {
+    text: Vec<u8>,
+    bytes: Vec<u8>,
+    out: Vec<u8>,
+}
+
+thread_local! {
+    static SCRATCH: RefCell<Scratch> = RefCell::new(Scratch::default());
+}
+
+/// Reads a hash input the way viem's `keccak256` does: a `0x` string is hex
+/// (an odd digit count reads as if a `0` led), a `Uint8Array` is its bytes.
+/// `false` for anything else, a non-digit included.
+unsafe fn read_input(
+    env: napi_env,
+    value: napi_value,
+    text: &mut Vec<u8>,
+    bytes: &mut Vec<u8>,
+) -> bool {
+    bytes.clear();
+    if let Some(b) = unsafe { napi::bytes_of(env, value) } {
+        bytes.extend_from_slice(b);
+        return true;
+    }
+    if !unsafe { napi::read_latin1(env, value, text) } {
+        return false;
+    }
+    match hex::digits(text) {
+        Some(digits) => hex::decode_digits_into(digits, bytes),
+        None => false,
+    }
+}
+
+/// `bytes` as hex text, or as a `Uint8Array` when `to_bytes` is true.
+unsafe fn output(
+    env: napi_env,
+    bytes: &[u8],
+    to_bytes: napi_value,
+    out: &mut Vec<u8>,
+) -> napi_value {
+    if unsafe { napi::truthy_bool(env, to_bytes) } {
+        return unsafe { napi::uint8_array(env, bytes) };
+    }
+    out.clear();
+    hex::encode_into(out, bytes);
+    unsafe { napi::latin1(env, out) }
+}
+
+macro_rules! digest_export {
+    ($name:ident, $digest:path) => {
+        unsafe extern "C" fn $name(env: napi_env, info: napi_callback_info) -> napi_value {
+            let [value, to_bytes] = unsafe { napi::args::<2>(env, info) };
+            SCRATCH.with_borrow_mut(|s| unsafe {
+                if !read_input(env, value, &mut s.text, &mut s.bytes) {
+                    return napi::undefined(env);
+                }
+                let digest = $digest(&s.bytes);
+                output(env, &digest, to_bytes, &mut s.out)
+            })
+        }
+    };
+}
+
+digest_export!(keccak256, hash::keccak);
+digest_export!(sha256, hash::sha256);
+digest_export!(ripemd160, hash::ripemd160);
+
+/// `0x` and 40 hex digits of any case, checksummed; `undefined` otherwise.
+unsafe extern "C" fn checksum_address(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [value] = unsafe { napi::args::<1>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        if !napi::read_latin1(env, value, &mut s.text) {
+            return napi::undefined(env);
+        }
+        let mut out = [0u8; 42];
+        match hex::digits(&s.text).and_then(|d| hash::checksum_into(d, &mut out)) {
+            Some(()) => napi::latin1(env, &out),
+            None => napi::undefined(env),
+        }
+    })
+}
+
+macro_rules! text_hash_export {
+    ($name:ident, $hash:path) => {
+        unsafe extern "C" fn $name(env: napi_env, info: napi_callback_info) -> napi_value {
+            let [value, to_bytes] = unsafe { napi::args::<2>(env, info) };
+            SCRATCH.with_borrow_mut(|s| unsafe {
+                if !napi::read_utf8(env, value, &mut s.text) {
+                    return napi::undefined(env);
+                }
+                let digest = $hash(&s.text);
+                output(env, &digest, to_bytes, &mut s.out)
+            })
+        }
+    };
+}
+
+text_hash_export!(labelhash, hash::labelhash);
+// keccak256 of a string's UTF-8 bytes: `keccak256(stringToHex(s))`.
+text_hash_export!(keccak_utf8, hash::keccak);
+text_hash_export!(namehash, hash::namehash);
+// A string message is its UTF-8 bytes.
+text_hash_export!(hash_message, hash::hash_message);
+
+/// `hashMessage({ raw })`: the raw message as hex or bytes.
+unsafe extern "C" fn hash_raw_message(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [value, to_bytes] = unsafe { napi::args::<2>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        if !read_input(env, value, &mut s.text, &mut s.bytes) {
+            return napi::undefined(env);
+        }
+        let digest = hash::hash_message(&s.bytes);
+        output(env, &digest, to_bytes, &mut s.out)
+    })
+}
+
+/// 20 bytes of a `0x`-prefixed 40-digit address string.
+unsafe fn read_address(env: napi_env, value: napi_value, text: &mut Vec<u8>) -> Option<[u8; 20]> {
+    if !unsafe { napi::read_latin1(env, value, text) } {
+        return None;
+    }
+    let digits = hex::digits(text)?;
+    if digits.len() != 40 {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(20);
+    hex::decode_digits_into(digits, &mut bytes).then_some(())?;
+    bytes.try_into().ok()
+}
+
+/// `getContractAddress` for CREATE: `from` and a non-negative bigint nonce.
+unsafe extern "C" fn create_address(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [from, nonce] = unsafe { napi::args::<2>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        let Some(from) = read_address(env, from, &mut s.text) else {
+            return napi::undefined(env);
+        };
+        let Some((false, words)) = napi::read_bigint(env, nonce) else {
+            return napi::undefined(env);
+        };
+        let mut be: Vec<u8> = words.iter().rev().flat_map(|w| w.to_be_bytes()).collect();
+        let lead = be.iter().take_while(|&&b| b == 0).count();
+        be.drain(..lead);
+        napi::latin1(env, &hash::create_address(&from, &be))
+    })
+}
+
+/// `getContractAddress` for CREATE2: `from`, a salt of at most 32 bytes and
+/// the bytecode hash, each hex or bytes.
+unsafe extern "C" fn create2_address(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [from, salt, bytecode_hash] = unsafe { napi::args::<3>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        let Some(from) = read_address(env, from, &mut s.text) else {
+            return napi::undefined(env);
+        };
+        if !read_input(env, salt, &mut s.text, &mut s.bytes) || s.bytes.len() > 32 {
+            return napi::undefined(env);
+        }
+        let mut padded = [0u8; 32];
+        padded[32 - s.bytes.len()..].copy_from_slice(&s.bytes);
+        if !read_input(env, bytecode_hash, &mut s.text, &mut s.bytes) {
+            return napi::undefined(env);
+        }
+        napi::latin1(env, &hash::create2_address(&from, &padded, &s.bytes))
+    })
+}
+
+/// State an environment keeps between calls: the compiled ABI plans, whose
+/// interned keys belong to it.
+struct Instance {
+    plans: Vec<abi::Plan>,
+    /// `(...values) => values`, which builds decoded arrays.
+    collect: napi::napi_ref,
+    /// The decoder's value stack, reused across calls.
+    stack: Vec<napi_value>,
+}
+
+impl Default for Instance {
+    fn default() -> Self {
+        Instance {
+            plans: Vec::new(),
+            collect: std::ptr::null_mut(),
+            stack: Vec::new(),
+        }
+    }
+}
+
+unsafe extern "C" fn drop_instance(
+    _env: napi_env,
+    data: *mut std::ffi::c_void,
+    _hint: *mut std::ffi::c_void,
+) {
+    drop(unsafe { Box::from_raw(data.cast::<Instance>()) });
+}
+
+unsafe fn instance<'a>(env: napi_env) -> &'a mut Instance {
+    let mut data = std::ptr::null_mut();
+    unsafe {
+        napi::napi_get_instance_data(env, &mut data);
+        &mut *data.cast::<Instance>()
+    }
+}
+
+/// Compiles a parameter list (`JSON.stringify(params, ["type", "name",
+/// "components"])`) and returns its plan id, or -1 when viem has to decode it.
+unsafe extern "C" fn abi_plan(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [json] = unsafe { napi::args::<1>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        if !napi::read_utf8(env, json, &mut s.text) {
+            return napi::number(env, -1.0);
+        }
+        let Some(plan) = abi::compile_params(&s.text) else {
+            return napi::number(env, -1.0);
+        };
+        let plans = &mut instance(env).plans;
+        plans.push(plan);
+        napi::number(
+            env,
+            f64::from(u32::try_from(plans.len() - 1).unwrap_or(u32::MAX)),
+        )
+    })
+}
+
+/// The keys of a plan's named tuples: `abiPlanBuilders` takes one object
+/// builder for each, in this order.
+unsafe extern "C" fn abi_plan_keys(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [plan] = unsafe { napi::args::<1>(env, info) };
+    unsafe {
+        let mut id = 0u32;
+        napi::napi_get_value_uint32(env, plan, &mut id);
+        let Some(plan) = instance(env).plans.get(id as usize) else {
+            return napi::undefined(env);
+        };
+        let out = napi::array(env, plan.tuple_keys.len());
+        for (i, keys) in plan.tuple_keys.iter().enumerate() {
+            let list = napi::array(env, keys.len());
+            for (j, key) in keys.iter().enumerate() {
+                napi::set_element(env, list, j, napi::utf8(env, key.as_bytes()));
+            }
+            napi::set_element(env, out, i, list);
+        }
+        out
+    }
+}
+
+unsafe extern "C" fn abi_plan_builders(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [plan, builders] = unsafe { napi::args::<2>(env, info) };
+    unsafe {
+        let mut id = 0u32;
+        napi::napi_get_value_uint32(env, plan, &mut id);
+        let Some(plan) = instance(env).plans.get_mut(id as usize) else {
+            return napi::undefined(env);
+        };
+        let mut count = 0u32;
+        napi::napi_get_array_length(env, builders, &mut count);
+        plan.builders = (0..count)
+            .map(|i| {
+                let mut f = std::ptr::null_mut();
+                napi::napi_get_element(env, builders, i, &mut f);
+                let mut r = std::ptr::null_mut();
+                napi::napi_create_reference(env, f, 1, &mut r);
+                r
+            })
+            .collect();
+        napi::undefined(env)
+    }
+}
+
+/// Takes the JS helpers the decoder calls: `(...values) => values`.
+unsafe extern "C" fn init(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [collect] = unsafe { napi::args::<1>(env, info) };
+    unsafe {
+        let state = instance(env);
+        napi::napi_create_reference(env, collect, 1, &mut state.collect);
+        napi::undefined(env)
+    }
+}
+
+/// `decodeAbiParameters(plan, data)`, `data` hex or bytes, read from byte
+/// `offset` on.
+unsafe extern "C" fn abi_decode(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [plan, data, offset] = unsafe { napi::args::<3>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        let mut id = 0u32;
+        if napi::napi_get_value_uint32(env, plan, &mut id) != napi::NAPI_OK {
+            return napi::undefined(env);
+        }
+        let state = instance(env);
+        let Some(plan) = state.plans.get(id as usize) else {
+            return napi::undefined(env);
+        };
+        if plan.builders.len() != plan.tuple_keys.len()
+            || !read_input(env, data, &mut s.text, &mut s.bytes)
+        {
+            return napi::undefined(env);
+        }
+        let mut skip = 0u32;
+        if !offset.is_null() {
+            napi::napi_get_value_uint32(env, offset, &mut skip);
+        }
+        let Some(bytes) = s.bytes.get(skip as usize..) else {
+            return napi::undefined(env);
+        };
+        let mut builder = abi::Builder {
+            env,
+            hex: std::mem::take(&mut s.out),
+            stack: std::mem::take(&mut state.stack),
+            collect: napi::reference_value(env, state.collect),
+            builders: &plan.builders,
+        };
+        let result = abi::decode(&mut builder, &plan.params, bytes);
+        s.out = builder.hex;
+        builder.stack.clear();
+        state.stack = builder.stack;
+        result.unwrap_or_else(|abi::Bail| napi::undefined(env))
+    })
+}
+
+/// The Node-API version this addon is written against: 10 lets a reference
+/// hold a primitive, such as an interned property key. Node 22.14 has it.
+/// The public key or address that signed: hex, or when `as_address` the
+/// checksummed address.
+unsafe fn recovered(
+    env: napi_env,
+    key: Option<[u8; 65]>,
+    as_address: napi_value,
+    out: &mut Vec<u8>,
+) -> napi_value {
+    let Some(key) = key else {
+        return unsafe { napi::undefined(env) };
+    };
+    if unsafe { napi::truthy_bool(env, as_address) } {
+        return unsafe { napi::latin1(env, &hash::checksum_bytes(&signature::address_of(&key))) };
+    }
+    out.clear();
+    hex::encode_into(out, &key);
+    unsafe { napi::latin1(env, out) }
+}
+
+/// `recoverPublicKey` for a 32-byte hash and a 65-byte signature (hex or
+/// bytes) whose last byte is 0, 1, 27 or 28.
+unsafe extern "C" fn recover(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [hash, sig, as_address] = unsafe { napi::args::<3>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        if !read_input(env, hash, &mut s.text, &mut s.bytes) {
+            return napi::undefined(env);
+        }
+        let Ok(hash) = <[u8; 32]>::try_from(s.bytes.as_slice()) else {
+            return napi::undefined(env);
+        };
+        if !read_input(env, sig, &mut s.text, &mut s.bytes) || s.bytes.len() != 65 {
+            return napi::undefined(env);
+        }
+        let bit = match s.bytes[64] {
+            0 | 27 => 0,
+            1 | 28 => 1,
+            _ => return napi::undefined(env),
+        };
+        let Ok(r_s) = <[u8; 64]>::try_from(&s.bytes[..64]) else {
+            return napi::undefined(env);
+        };
+        let key = signature::recover(&hash, &r_s, bit);
+        recovered(env, key, as_address, &mut s.out)
+    })
+}
+
+/// `recoverPublicKey` for a 32-byte hash, `r` and `s` as hex of at most 32
+/// bytes, and a recovery bit of 0 or 1.
+unsafe extern "C" fn recover_parts(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [hash, r, s_value, bit, as_address] = unsafe { napi::args::<5>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        if !read_input(env, hash, &mut s.text, &mut s.bytes) {
+            return napi::undefined(env);
+        }
+        let Ok(hash) = <[u8; 32]>::try_from(s.bytes.as_slice()) else {
+            return napi::undefined(env);
+        };
+        let mut r_s = [0u8; 64];
+        for (half, value) in [(0, r), (32, s_value)] {
+            if !napi::is_string(env, value)
+                || !read_input(env, value, &mut s.text, &mut s.bytes)
+                || s.bytes.len() > 32
+            {
+                return napi::undefined(env);
+            }
+            r_s[half + 32 - s.bytes.len()..half + 32].copy_from_slice(&s.bytes);
+        }
+        let mut b = 2u32;
+        napi::napi_get_value_uint32(env, bit, &mut b);
+        let Ok(b) = u8::try_from(b) else {
+            return napi::undefined(env);
+        };
+        if b > 1 {
+            return napi::undefined(env);
+        }
+        let key = signature::recover(&hash, &r_s, b);
+        recovered(env, key, as_address, &mut s.out)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn node_api_module_get_api_version_v1() -> i32 {
+    10
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_value) -> napi_value {
+    let exports_list: &[(&str, napi::napi_callback)] = &[
+        ("keccak256", keccak256),
+        ("sha256", sha256),
+        ("ripemd160", ripemd160),
+        ("checksumAddress", checksum_address),
+        ("labelhash", labelhash),
+        ("keccakUtf8", keccak_utf8),
+        ("namehash", namehash),
+        ("hashMessage", hash_message),
+        ("hashRawMessage", hash_raw_message),
+        ("createAddress", create_address),
+        ("create2Address", create2_address),
+        ("abiPlan", abi_plan),
+        ("abiDecode", abi_decode),
+        ("abiPlanKeys", abi_plan_keys),
+        ("abiPlanBuilders", abi_plan_builders),
+        ("init", init),
+        ("recover", recover),
+        ("recoverParts", recover_parts),
+    ];
+    let state = Box::into_raw(Box::<Instance>::default());
+    unsafe { napi::napi_set_instance_data(env, state.cast(), drop_instance, std::ptr::null_mut()) };
+    for &(name, f) in exports_list {
+        unsafe { napi::export(env, exports, name, f) };
+    }
+    exports
+}
