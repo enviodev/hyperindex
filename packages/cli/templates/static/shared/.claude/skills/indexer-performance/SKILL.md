@@ -40,7 +40,7 @@ rpc:
 import { decodeEventLog, getAddress, keccak256 } from "envio/viem"; // was "viem"
 ```
 
-Pass the same `abi` / `types` object on every call (define it once at module level, don't mutate it): its compiled form is cached per object. Functions a viem client calls internally (`readContract`, ...) stay viem's own.
+Pass the same `abi` / `types` object on every call (define it once at module level, don't mutate it): it is compiled on first use into lookup tables kept with that object. Functions a viem client calls internally (`readContract`, ...) stay viem's own.
 
 ## Database Indexes
 

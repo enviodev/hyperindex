@@ -18,7 +18,7 @@ function are in [bench/RESULTS.md](bench/RESULTS.md).
 | path | what |
 | --- | --- |
 | `src/` | the `envio-viem` crate: the `viem.node` addon, on raw Node-API |
-| `../envio/viem/` | the published JS: `index.js` (overrides), `native.js` (loads the addon), `cache.js` |
+| `../envio/viem/` | the published JS: `index.js` (overrides), `native.js` (loads the addon) |
 | `test/` | differential property tests against viem (fast-check), export parity |
 | `upstream/` | runs viem's own test suite with the overridden functions taken from envio/viem |
 | `scripts/drift.ts` | compares the pinned viem with npm's latest, for the functions envio/viem overrides |
@@ -33,12 +33,19 @@ function are in [bench/RESULTS.md](bench/RESULTS.md).
   and generated object-literal builders that give each tuple type one hidden
   class), and digests asked for as bytes are written to one scratch buffer
   that JS copies with `slice`.
-- Compiled plans are cached per object: an ABI, a parameter list, typed-data
-  `types`. **Define these once and don't mutate them after the first call**:
-  a mutated object keeps the plan compiled from its first shape.
-- Value caches where repeats are common: checksums (JS two-generation map,
-  and a direct-mapped table in Rust for decoded addresses), typed-data domain
-  separators and type hashes, selectors.
+- No caches of results: every call does its work, and the work is made
+  cheap instead. Where one call has several independent hashes (two
+  address topics, the labels of an ENS name, an address array) they run
+  together on AVX-512, one Keccak state per 64-bit lane: 2 hashes in 275ns,
+  8 in 460ns, against 255ns for one.
+- An ABI, a parameter list or a typed-data `types` object is compiled on its
+  first use into flat tables: selectors as a sorted `Uint32Array` of their
+  first four bytes (bisection, then one string compare), names as a sorted
+  array, and per row an int packing the native plan index above the input
+  count. A call makes one lookup, from the object to its tables, as viem's
+  API passes the object itself each time. **Define these once and don't
+  mutate them after the first call**: a mutated object keeps the tables
+  compiled from its first shape.
 
 The floor is the hash itself: keccak costs ~260ns on a 2.3GHz Xeon, and
 secp256k1 recovery ~32µs, where viem's pure-JS versions cost ~10µs and

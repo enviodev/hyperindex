@@ -35,7 +35,10 @@ pub(crate) fn checksum_into(digits: &[u8], out: &mut [u8; 42]) -> Option<()> {
 /// `out` = `0x` and `lower` with each letter uppercased where the matching
 /// nibble of keccak256(`lower`) is 8 or more.
 fn apply_checksum(lower: &[u8; 40], out: &mut [u8; 42]) {
-    let hash = keccak(lower);
+    apply_checksum_hash(lower, &keccak(lower), out);
+}
+
+fn apply_checksum_hash(lower: &[u8; 40], hash: &[u8; 32], out: &mut [u8; 42]) {
     out[0] = b'0';
     out[1] = b'x';
     for (i, pair) in lower.as_chunks::<2>().0.iter().enumerate() {
@@ -50,6 +53,12 @@ fn apply_checksum(lower: &[u8; 40], out: &mut [u8; 42]) {
 
 /// The checksummed address of 20 bytes.
 pub(crate) fn checksum_bytes(address: &[u8; 20]) -> [u8; 42] {
+    let mut out = [0u8; 42];
+    apply_checksum(&lower_hex(address), &mut out);
+    out
+}
+
+fn lower_hex(address: &[u8; 20]) -> [u8; 40] {
     let mut lower = [0u8; 40];
     for (pair, &b) in lower.as_chunks_mut::<2>().0.iter_mut().zip(address) {
         *pair = [
@@ -57,9 +66,7 @@ pub(crate) fn checksum_bytes(address: &[u8; 20]) -> [u8; 42] {
             crate::hex::DIGITS[usize::from(b & 15)],
         ];
     }
-    let mut out = [0u8; 42];
-    apply_checksum(&lower, &mut out);
-    out
+    lower
 }
 
 /// ENS's encoded label `[<64 hex digits>]`: the labelhash it stands for.
@@ -90,44 +97,62 @@ pub(crate) fn namehash(name: &[u8]) -> [u8; 32] {
     node_of(name)
 }
 
-/// The node of a name with at least one label: in `x.` the last label is
-/// the empty one, unlike the empty name, which is the root.
+/// The node of a name with at least one label (in `x.` the last label is
+/// the empty one). Every label is hashed in one batch, as the hashes don't
+/// depend on each other; the nodes then fold from the last label, each one
+/// keccak of its parent and its label's hash.
 fn node_of(name: &[u8]) -> [u8; 32] {
-    // Names share their parents (`*.eth`, `*.base.eth`): the parent's node
-    // comes from a cache, leaving the first label's two hashes.
-    match name.iter().position(|&b| b == b'.') {
-        Some(dot) => child_node(&parent_node(&name[dot + 1..]), &name[..dot]),
-        None => child_node(&[0u8; 32], name),
-    }
-}
-
-fn child_node(parent: &[u8; 32], label: &[u8]) -> [u8; 32] {
+    // Labels hashed per batch: a name of up to eight labels needs no heap.
+    const BATCH: usize = 8;
+    let mut node = [0u8; 32];
     let mut pair = [0u8; 64];
-    pair[..32].copy_from_slice(parent);
-    pair[32..].copy_from_slice(&encoded_labelhash(label).unwrap_or_else(|| keccak(label)));
-    keccak(&pair)
-}
-
-/// Parent names kept before the cache starts over.
-const PARENT_NODES: usize = 4096;
-
-thread_local! {
-    static PARENTS: std::cell::RefCell<std::collections::HashMap<Vec<u8>, [u8; 32]>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-/// `namehash` of a parent name, cached.
-fn parent_node(name: &[u8]) -> [u8; 32] {
-    if let Some(node) = PARENTS.with_borrow(|parents| parents.get(name).copied()) {
-        return node;
-    }
-    let node = node_of(name);
-    PARENTS.with_borrow_mut(|parents| {
-        if parents.len() >= PARENT_NODES {
-            parents.clear();
+    let mut rest = name;
+    let mut more = true;
+    // Batches walk the labels from the last, the order the nodes fold in.
+    while more {
+        let mut labels: [&[u8]; BATCH] = [&[]; BATCH];
+        let mut count = 0;
+        while count < BATCH && more {
+            match rest.iter().rposition(|&b| b == b'.') {
+                Some(dot) => {
+                    labels[count] = &rest[dot + 1..];
+                    rest = &rest[..dot];
+                }
+                None => {
+                    labels[count] = rest;
+                    more = false;
+                }
+            }
+            count += 1;
         }
-        parents.insert(name.to_vec(), node);
-    });
+        let labels = &labels[..count];
+        // Encoded labels (`[<hash>]`) carry their hash; the rest are hashed
+        // together.
+        let mut hashes = [[0u8; 32]; BATCH];
+        let mut raw: [&[u8]; BATCH] = [&[]; BATCH];
+        let mut raw_at = [0usize; BATCH];
+        let mut raw_count = 0;
+        for (i, label) in labels.iter().enumerate() {
+            match encoded_labelhash(label) {
+                Some(hash) => hashes[i] = hash,
+                None => {
+                    raw[raw_count] = label;
+                    raw_at[raw_count] = i;
+                    raw_count += 1;
+                }
+            }
+        }
+        let mut raw_hashes = [[0u8; 32]; BATCH];
+        crate::keccak_x::keccak_many(&raw[..raw_count], &mut raw_hashes[..raw_count]);
+        for (&i, hash) in raw_at[..raw_count].iter().zip(&raw_hashes) {
+            hashes[i] = *hash;
+        }
+        for hash in &hashes[..count] {
+            pair[..32].copy_from_slice(&node);
+            pair[32..].copy_from_slice(hash);
+            node = keccak(&pair);
+        }
+    }
     node
 }
 
@@ -211,26 +236,24 @@ mod tests {
     }
 }
 
-/// Checksums of recently decoded addresses: a direct-mapped table, so a hit
-/// is one compare and a miss overwrites its slot.
-const CHECKSUM_SLOTS: usize = 4096;
-
-thread_local! {
-    static CHECKSUMS: std::cell::RefCell<Vec<([u8; 20], [u8; 42])>> =
-        std::cell::RefCell::new(vec![([0; 20], *b"0x0000000000000000000000000000000000000000"); CHECKSUM_SLOTS]);
-}
-
-/// `checksum_bytes`, cached.
-pub(crate) fn checksum_cached(address: &[u8; 20]) -> [u8; 42] {
-    // Addresses are hashes or nearly so: their low bytes spread well.
-    let slot = (usize::from(address[19]) | usize::from(address[18]) << 8) % CHECKSUM_SLOTS;
-    CHECKSUMS.with_borrow_mut(|table| {
-        let entry = &mut table[slot];
-        if entry.0 != *address {
-            *entry = (*address, checksum_bytes(address));
+/// `checksum_bytes` of each address, hashed eight at a time.
+pub(crate) fn checksums(addresses: &[[u8; 20]], out: &mut [[u8; 42]]) {
+    for (addresses, out) in addresses.chunks(8).zip(out.chunks_mut(8)) {
+        let mut lowers = [[0u8; 40]; 8];
+        for (lower, address) in lowers.iter_mut().zip(addresses) {
+            *lower = lower_hex(address);
         }
-        entry.1
-    })
+        let lowers = &lowers[..addresses.len()];
+        let mut inputs: [&[u8]; 8] = [&[]; 8];
+        for (input, lower) in inputs.iter_mut().zip(lowers) {
+            *input = lower;
+        }
+        let mut hashes = [[0u8; 32]; 8];
+        crate::keccak_x::keccak_many(&inputs[..addresses.len()], &mut hashes[..addresses.len()]);
+        for ((out, lower), hash) in out.iter_mut().zip(lowers).zip(&hashes) {
+            apply_checksum_hash(lower, hash, out);
+        }
+    }
 }
 
 /// viem's `normalizeSignature`: `function foo(uint a, (bool x) b)` to
@@ -355,7 +378,7 @@ pub(crate) fn address_kind(text: &[u8]) -> u8 {
     for (byte, pair) in address.iter_mut().zip(digits.as_chunks::<2>().0) {
         *byte = (hex_value(pair[0]) << 4) | hex_value(pair[1]);
     }
-    if checksum_cached(&address)[2..] == *digits {
+    if checksum_bytes(&address)[2..] == *digits {
         2
     } else {
         3

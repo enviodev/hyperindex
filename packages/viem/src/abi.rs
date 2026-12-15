@@ -364,7 +364,7 @@ unsafe fn decode_param(
         Kind::Address => {
             let word = c.read_word()?;
             let address: [u8; 20] = word[12..].try_into().map_err(|_| Bail)?;
-            unsafe { napi::latin1(env, &crate::hash::checksum_cached(&address)) }
+            unsafe { napi::latin1(env, &crate::hash::checksum_bytes(&address)) }
         }
         Kind::Bool => {
             let word = c.read_word()?;

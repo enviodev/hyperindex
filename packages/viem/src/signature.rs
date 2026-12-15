@@ -76,9 +76,9 @@ mod timing {
         for i in 0..n {
             a[..4].copy_from_slice(&i.to_le_bytes());
             a[19] = a[19].wrapping_add(1);
-            std::hint::black_box(crate::hash::checksum_cached(std::hint::black_box(&a)));
+            std::hint::black_box(crate::hash::checksum_bytes(std::hint::black_box(&a)));
         }
-        println!("checksum_cached miss {:?}", start.elapsed() / n);
+        println!("checksum_bytes varying {:?}", start.elapsed() / n);
         let start = std::time::Instant::now();
         for i in 0..n {
             a[..4].copy_from_slice(&i.to_le_bytes());

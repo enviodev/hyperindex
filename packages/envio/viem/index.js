@@ -6,7 +6,6 @@
 // native side signals "not mine" by returning `undefined`.
 import * as viem from "viem";
 import { native } from "./native.js";
-import { Cache } from "./cache.js";
 import { formatAbiItem } from "viem/utils";
 
 export * from "viem";
@@ -41,19 +40,9 @@ export function ripemd160(value, to_) {
 // --- addresses ------------------------------------------------------------
 
 // Keyed by the input as given, so a hit skips lowercasing too.
-const checksumCache = new Cache(8192);
-
 // The EIP-55 form of a 42-character string, or undefined when it isn't `0x`
 // and 40 hex digits.
-const checksumOf = (address) => {
-  if (!checksumCache.worthLooking()) return native.checksumAddress(address);
-  let checksummed = checksumCache.get(address);
-  if (checksummed === undefined) {
-    checksummed = native.checksumAddress(address);
-    if (checksummed !== undefined) checksumCache.set(address, checksummed);
-  }
-  return checksummed;
-};
+const checksumOf = (address) => native.checksumAddress(address);
 
 export function checksumAddress(address_, chainId) {
   if (!chainId && typeof address_ === "string" && address_.length === 42) {
@@ -184,35 +173,168 @@ export function decodeAbiParameters(params, data) {
   return viem.decodeAbiParameters(params, data);
 }
 
-const abiTables = new WeakMap();
-
-// Per ABI: its events by selector and functions by selector and by name, the
-// first in ABI order winning as viem's `find` does.
-const tablesOf = (abi) => {
-  let tables = abiTables.get(abi);
-  if (tables === undefined) {
-    tables = { events: undefined, functions: undefined, byName: undefined, eventEncoders: undefined };
-    abiTables.set(abi, tables);
+// --- compiled ABIs --------------------------------------------------------
+//
+// An ABI is compiled once, on its first use, into flat tables (it is assumed
+// not to change after that); the WeakMap from the ABI object to them is the
+// one lookup a call makes, as viem's API passes the ABI itself each time.
+// Selectors sit in a sorted Uint32Array of their first four bytes, searched
+// by bisection, each match then checked against the whole selector as viem
+// compares it. Names sit in a sorted array searched the same way. Everything
+// else is an index into arrays that run alongside.
+const compiledAbis = new WeakMap();
+const compiledAbiOf = (abi) => {
+  let compiled = compiledAbis.get(abi);
+  if (compiled === undefined) {
+    compiled = compileAbi(abi);
+    compiledAbis.set(abi, compiled);
   }
-  return tables;
+  return compiled;
 };
 
-const eventsBySelector = (abi) => {
-  const tables = tablesOf(abi);
-  if (tables.events === undefined) {
-    tables.events = new Map();
-    for (const item of abi) {
-      if (item?.type !== "event" || !("name" in item) || item.anonymous) continue;
-      let selector;
-      try {
-        selector = viem.toEventSelector(formatAbiItem(item));
-      } catch {
-        continue;
-      }
-      if (!tables.events.has(selector)) tables.events.set(selector, { item, plan: undefined });
+const hexValue = new Int8Array(128).fill(-1);
+for (let i = 0; i < 16; i++) {
+  hexValue["0123456789abcdef".charCodeAt(i)] = i;
+  hexValue["0123456789ABCDEF".charCodeAt(i)] = i;
+}
+
+// The first four bytes after `0x` as a number, or -1.
+const prefixOf = (hex) => {
+  if (typeof hex !== "string" || hex.length < 10 || hex.charCodeAt(0) !== 48 || hex.charCodeAt(1) !== 120) return -1;
+  let value = 0;
+  for (let i = 2; i < 10; i++) {
+    const c = hex.charCodeAt(i);
+    const digit = c < 128 ? hexValue[c] : -1;
+    if (digit < 0) return -1;
+    value = value * 16 + digit;
+  }
+  return value;
+};
+
+// The first index of `key` in the sorted `keys`, or `keys.length` past them.
+const lowerBound = (keys, key) => {
+  let lo = 0;
+  let hi = keys.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (keys[mid] < key) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+};
+
+// Entries `[selector, value]` in ABI order as a table sorted by selector
+// prefix, the first entry winning a repeated selector as viem's `find` does.
+const selectorTable = (entries) => {
+  const seen = new Set();
+  const rows = [];
+  for (const [selector, value] of entries) {
+    const prefix = prefixOf(selector);
+    if (prefix < 0 || seen.has(selector)) continue;
+    seen.add(selector);
+    rows.push({ prefix, selector, value });
+  }
+  rows.sort((a, b) => a.prefix - b.prefix);
+  return {
+    prefixes: Uint32Array.from(rows, (row) => row.prefix),
+    selectors: rows.map((row) => row.selector),
+    values: rows.map((row) => row.value),
+  };
+};
+
+// The row of a table whose selector is `topic`, or -1.
+const rowOfTopic = (table, topic) => {
+  const prefix = prefixOf(topic);
+  if (prefix < 0) return -1;
+  const { prefixes, selectors } = table;
+  for (let i = lowerBound(prefixes, prefix); i < prefixes.length && prefixes[i] === prefix; i++)
+    if (selectors[i] === topic) return i;
+  return -1;
+};
+
+// The row of a table whose 4-byte selector starts `data`, or -1.
+const rowOfCalldata = (table, data) => {
+  const prefix = prefixOf(data);
+  if (prefix < 0) return -1;
+  const { prefixes, selectors } = table;
+  for (let i = lowerBound(prefixes, prefix); i < prefixes.length && prefixes[i] === prefix; i++)
+    if (data.startsWith(selectors[i])) return i;
+  return -1;
+};
+
+// A function row packs what decodeFunctionData reads first into one int:
+// the native plan of its inputs (+1, so 0 is none) above 8 bits of their
+// count (255 meaning 255 or more; 0, that viem returns no args).
+const packFunction = (item) => {
+  const { inputs } = item;
+  const hasArgs = "inputs" in item && inputs && inputs.length > 0;
+  if (!hasArgs) return 0;
+  const plan = Array.isArray(inputs) ? planOf(inputs) : -1;
+  return ((plan + 1) << 8) | Math.min(inputs.length, 255);
+};
+
+const tryOr = (fn, fallback) => {
+  try {
+    return fn();
+  } catch {
+    return fallback;
+  }
+};
+
+const compileAbi = (abi) => {
+  const events = [];
+  const functions = [];
+  const byName = new Map();
+  for (const item of abi) {
+    if (item?.type === "event" && "name" in item && !item.anonymous) {
+      const selector = tryOr(() => viem.toEventSelector(formatAbiItem(item)), undefined);
+      if (selector !== undefined) events.push([selector, item]);
+    }
+    if (item?.type === "function") {
+      const selector = tryOr(() => viem.toFunctionSelector(formatAbiItem(item)), undefined);
+      if (selector !== undefined) functions.push([selector, item]);
+    }
+    if (item !== null && typeof item === "object" && "name" in item && typeof item.name === "string") {
+      if (!byName.has(item.name)) byName.set(item.name, []);
+      byName.get(item.name).push(item);
     }
   }
-  return tables.events;
+  const eventTable = selectorTable(events);
+  const functionTable = selectorTable(functions);
+  const names = [...byName.keys()].sort();
+  return {
+    events: eventTable,
+    eventPlans: eventTable.values.map(eventPlan),
+    functions: functionTable,
+    functionRows: Int32Array.from(functionTable.values, packFunction),
+    names,
+    // Per name: the ABI item when the name has exactly one, else null.
+    nameItems: names.map((name) => (byName.get(name).length === 1 ? byName.get(name)[0] : null)),
+    // Per name, for its one item: what each encoder or decoder needs.
+    nameFunctions: names.map((name) => {
+      const items = byName.get(name);
+      const item = items.length === 1 && items[0].type === "function" ? items[0] : null;
+      if (item === null) return null;
+      return {
+        item,
+        selector: tryOr(() => viem.toFunctionSelector(formatAbiItem(item)), undefined),
+        outputsPlan: Array.isArray(item.outputs) ? planOf(item.outputs) : -1,
+      };
+    }),
+    nameEvents: names.map((name) => {
+      const items = byName.get(name);
+      return items.length === 1 ? eventEncoderFor(items[0]) : null;
+    }),
+  };
+};
+
+// The index of `name` in a compiled ABI's names, or -1 (viem reads a name
+// starting `0x` as a selector).
+const nameIndexOf = (compiled, name) => {
+  if (typeof name !== "string" || name.startsWith("0x")) return -1;
+  const { names } = compiled;
+  const i = lowerBound(names, name);
+  return i < names.length && names[i] === name ? i : -1;
 };
 
 const topicRegex = /^0x[0-9a-fA-F]{64}$/;
@@ -241,41 +363,56 @@ const eventPlan = (item) => {
   inputs.forEach((x, i) => {
     if ("indexed" in x && x.indexed) {
       const kind = topicKind(x.type);
-      indexed.push({ param: x, argIndex: i, kind, single: kind === "decode" ? [x] : undefined });
+      indexed.push({ param: x, argIndex: i, kind, planId: kind === "decode" ? planOf([x]) : -1 });
     } else nonIndexed.push(x);
   });
-  return { name: item.name, inputs, isUnnamed, indexed, nonIndexed, names: nonIndexed.map((x) => x.name) };
+  // The first two address topics are checksummed in one call, which hashes
+  // both at once.
+  const addressTopics = indexed.flatMap((index, i) => (index.kind === "address" ? [i] : []));
+  const addressPair = addressTopics.length >= 2 ? addressTopics.slice(0, 2) : null;
+  const nonIndexedPlan = nonIndexed.length > 0 ? planOf(nonIndexed) : -1;
+  return { name: item.name, inputs, isUnnamed, indexed, nonIndexed, nonIndexedPlan, names: nonIndexed.map((x) => x.name), addressPair };
 };
 
 const decodeTopic = (index, topic) => {
-  const { param, kind, single } = index;
+  const { param, kind, planId } = index;
   if (kind === "hashed") return topic;
   if (kind === "address") return native.topicAddress(topic);
   if (kind !== "decode" && topicRegex.test(topic)) {
     if (kind === "uint") return BigInt(topic);
     return topic.slice(0, 2 + Number(param.type.slice(5)) * 2).toLowerCase();
   }
-  if (kind === "decode") return decodeNative(single, topic, 0)?.[0];
+  if (kind === "decode") return planId < 0 ? undefined : native.abiDecode(planId, topic, 0)?.[0];
   return undefined;
 };
 
 export function decodeEventLog(parameters) {
   const { abi, data, strict, topics } = parameters;
   if ((strict ?? true) === true && Array.isArray(abi) && Array.isArray(topics) && topics[0]) {
-    const entry = eventsBySelector(abi).get(topics[0]);
-    if (entry !== undefined) {
-      const plan = (entry.plan ??= eventPlan(entry.item));
+    const compiled = compiledAbiOf(abi);
+    const row = rowOfTopic(compiled.events, topics[0]);
+    if (row >= 0) {
+      const plan = compiled.eventPlans[row];
       const args = plan?.isUnnamed ? [] : {};
       let ok = plan !== null;
+      let pair;
+      if (ok && plan.addressPair !== null) {
+        const [first, second] = plan.addressPair;
+        const both = topics[first + 1] && topics[second + 1] ? native.topicAddressPair(topics[first + 1], topics[second + 1]) : undefined;
+        if (both !== undefined) pair = [first, both.slice(0, 42), second, both.slice(42)];
+      }
       for (let i = 0; ok && i < plan.indexed.length; i++) {
         const topic = topics[i + 1];
         const index = plan.indexed[i];
-        const value = topic ? decodeTopic(index, topic) : undefined;
+        const value =
+          pair !== undefined && i === pair[0] ? pair[1]
+          : pair !== undefined && i === pair[2] ? pair[3]
+          : topic ? decodeTopic(index, topic) : undefined;
         if (value === undefined) ok = false;
         else args[plan.isUnnamed ? index.argIndex : index.param.name] = value;
       }
       if (ok && plan.nonIndexed.length > 0) {
-        const decoded = data && data !== "0x" ? decodeNative(plan.nonIndexed, data, 0) : undefined;
+        const decoded = data && data !== "0x" && plan.nonIndexedPlan >= 0 ? native.abiDecode(plan.nonIndexedPlan, data, 0) : undefined;
         if (decoded === undefined) ok = false;
         else if (plan.isUnnamed) {
           let dataIndex = 0;
@@ -296,62 +433,37 @@ export function decodeEventLog(parameters) {
   return viem.decodeEventLog(parameters);
 }
 
-const functionsBySelector = (abi) => {
-  const tables = tablesOf(abi);
-  if (tables.functions === undefined) {
-    tables.functions = new Map();
-    for (const item of abi) {
-      if (item?.type !== "function") continue;
-      let selector;
-      try {
-        selector = viem.toFunctionSelector(formatAbiItem(item));
-      } catch {
-        continue;
-      }
-      if (!tables.functions.has(selector)) tables.functions.set(selector, item);
-    }
-  }
-  return tables.functions;
-};
-
 export function decodeFunctionData(parameters) {
   const { abi, data } = parameters;
   // An odd digit count slices differently from how the whole decodes.
   if (Array.isArray(abi) && typeof data === "string" && data.length >= 10 && (data.length & 1) === 0 && data.startsWith("0x")) {
-    const item = functionsBySelector(abi).get(data.slice(0, 10));
-    if (item !== undefined) {
-      const { inputs } = item;
-      if (!("inputs" in item && inputs && inputs.length > 0)) return { functionName: item.name, args: undefined };
-      const args = Array.isArray(inputs) ? decodeNative(inputs, data, 4) : undefined;
-      if (args !== undefined) return { functionName: item.name, args };
+    const compiled = compiledAbiOf(abi);
+    const row = rowOfCalldata(compiled.functions, data);
+    if (row >= 0) {
+      const packed = compiled.functionRows[row];
+      const { name } = compiled.functions.values[row];
+      if ((packed & 0xff) === 0) return { functionName: name, args: undefined };
+      const args = packed >>> 8 === 0 ? undefined : native.abiDecode((packed >>> 8) - 1, data, 4);
+      if (args !== undefined) return { functionName: name, args };
     }
   }
   return viem.decodeFunctionData(parameters);
 }
 
-// Items named `name`, as getAbiItem filters them for a name that isn't hex.
-const itemsByName = (abi, name) => {
-  const tables = tablesOf(abi);
-  tables.byName ??= new Map();
-  let items = tables.byName.get(name);
-  if (items === undefined) {
-    items = abi.filter((item) => "name" in item && item.name === name);
-    tables.byName.set(name, items);
-  }
-  return items;
-};
-
 export function decodeFunctionResult(parameters) {
   const { abi, functionName, data } = parameters;
   if (Array.isArray(abi)) {
-    let item;
-    if (!functionName) item = abi[0];
-    else if (typeof functionName === "string" && !functionName.startsWith("0x")) {
-      const items = itemsByName(abi, functionName);
-      if (items.length === 1) item = items[0];
+    let plan = -1;
+    if (!functionName) {
+      const item = abi[0];
+      if (item?.type === "function" && Array.isArray(item.outputs)) plan = planOf(item.outputs);
+    } else {
+      const compiled = compiledAbiOf(abi);
+      const name = nameIndexOf(compiled, functionName);
+      if (name >= 0 && compiled.nameFunctions[name] !== null) plan = compiled.nameFunctions[name].outputsPlan;
     }
-    if (item?.type === "function" && Array.isArray(item.outputs)) {
-      const values = decodeNative(item.outputs, data, 0);
+    if (plan >= 0) {
+      const values = native.abiDecode(plan, data, 0);
       if (values !== undefined) return values.length > 1 ? values : values[0];
     }
   }
@@ -431,16 +543,7 @@ const stripArraySuffix = (type) => {
 };
 
 // `keccak256(stringToHex(s))` without the hex, cached for repeated strings.
-const stringHashes = new Cache(4096);
-const keccakString = (s) => {
-  if (s.length > 64 || !stringHashes.worthLooking()) return native.keccakUtf8(s, false);
-  let hash = stringHashes.get(s);
-  if (hash === undefined) {
-    hash = native.keccakUtf8(s, false);
-    stringHashes.set(s, hash);
-  }
-  return hash;
-};
+const keccakString = (s) => native.keccakUtf8(s, false);
 
 const domainFieldsOf = (domain) => [
   domain?.name != null && { name: "name", type: "string" },
@@ -459,19 +562,20 @@ const domainMaskOf = (domain) =>
 
 // A schema: the merged `types`, checked as viem's validateTypedData checks
 // struct names and field types, or null when that check throws.
+// Per `types` object, a flat array of schemas indexed by the domain's field
+// mask (0-31), slot 32 for a `types` that defines EIP712Domain itself.
 const schemaOf = (userTypes, domain) => {
   let byMask = typedDataSchemas.get(userTypes);
   if (byMask === undefined) {
-    byMask = new Map();
+    byMask = new Array(33).fill(undefined);
     typedDataSchemas.set(userTypes, byMask);
   }
   const custom = Object.hasOwn(userTypes, "EIP712Domain");
-  const mask = custom ? -1 : domainMaskOf(domain);
-  let schema = byMask.get(mask);
+  const slot = custom ? 32 : domainMaskOf(domain);
+  let schema = byMask[slot];
   if (schema === undefined) {
     schema = buildSchema({ EIP712Domain: domainFieldsOf(domain), ...userTypes });
-    if (schema) schema.defaultDomain = !custom;
-    byMask.set(mask, schema);
+    byMask[slot] = schema;
   }
   return schema;
 };
@@ -489,7 +593,7 @@ const buildSchema = (types) => {
       if (!Object.hasOwn(types, base) && !isSolidityType(base)) return null;
     }
   }
-  return { types, typeHashes: new Map(), defaultDomain: false, domainHashes: new Cache(256), structPlans: undefined };
+  return { types, typeHashes: new Map(), structPlans: undefined };
 };
 
 const findTypeDependencies = (primaryType_, types, results) => {
@@ -614,17 +718,7 @@ const structHashOf = (schema, primaryType, data) => {
 };
 
 // The domain separator, cached by value for the default domain types.
-const domainHashOf = (schema, domain) => {
-  if (!schema.defaultDomain || !schema.domainHashes.worthLooking()) return structHashOf(schema, "EIP712Domain", domain);
-  const { name, version, chainId, verifyingContract, salt } = domain;
-  const key = `${typeof name}${String(name).length}:${name}|${typeof version}${String(version).length}:${version}|${typeof chainId}${chainId}|${typeof verifyingContract}${verifyingContract}|${typeof salt}${salt}`;
-  let hash = schema.domainHashes.get(key);
-  if (hash === undefined) {
-    hash = structHashOf(schema, "EIP712Domain", domain);
-    if (hash !== NOT_FAST) schema.domainHashes.set(key, hash);
-  }
-  return hash;
-};
+const domainHashOf = (schema, domain) => structHashOf(schema, "EIP712Domain", domain);
 
 export function hashTypedData(parameters) {
   const { domain = {}, message, primaryType, types } = parameters;
@@ -663,19 +757,7 @@ export async function verifyTypedData(parameters) {
 
 // --- signature hashes -----------------------------------------------------
 
-const signatureHashes = new Cache(8192);
-
-// keccak256 of a normalized signature string, or undefined where viem's
-// normalizer throws.
-const signatureHashOf = (signature) => {
-  if (!signatureHashes.worthLooking()) return native.signatureHash(signature);
-  let hash = signatureHashes.get(signature);
-  if (hash === undefined) {
-    hash = native.signatureHash(signature);
-    if (hash !== undefined) signatureHashes.set(signature, hash);
-  }
-  return hash;
-};
+const signatureHashOf = (signature) => native.signatureHash(signature);
 
 // viem exports this one function as each of the three names.
 function toSignatureHash(fn) {
@@ -858,30 +940,21 @@ export function encodeAbiParameters(params, values) {
   return data === NOT_FAST ? viem.encodeAbiParameters(params, values) : `0x${data}`;
 }
 
-// The one ABI item `name` names, or undefined when there is none or several
-// (getAbiItem then picks among overloads by the arguments).
-const onlyItemNamed = (abi, name) => {
-  if (typeof name !== "string" || name.startsWith("0x")) return undefined;
-  const items = itemsByName(abi, name);
-  return items.length === 1 ? items[0] : undefined;
-};
-
-const itemSelectors = new WeakMap();
-const selectorOf = (item, toSelector) => {
-  let selector = itemSelectors.get(item);
-  if (selector === undefined) {
-    selector = toSelector(formatAbiItem(item));
-    itemSelectors.set(item, selector);
-  }
-  return selector;
-};
-
 export function encodeFunctionData(parameters) {
   const { abi, args, functionName } = parameters;
   if (Array.isArray(abi) && !(abi.length === 1 && functionName?.startsWith?.("0x"))) {
-    const item = functionName ? onlyItemNamed(abi, functionName) : abi[0];
-    if (item?.type === "function") {
-      const selector = selectorOf(item, toFunctionSelector);
+    let item;
+    let selector;
+    if (functionName) {
+      const compiled = compiledAbiOf(abi);
+      const name = nameIndexOf(compiled, functionName);
+      const entry = name >= 0 ? compiled.nameFunctions[name] : null;
+      if (entry !== null) ({ item, selector } = entry);
+    } else if (abi[0]?.type === "function") {
+      item = abi[0];
+      selector = tryOr(() => toFunctionSelector(formatAbiItem(item)), undefined);
+    }
+    if (item !== undefined && selector !== undefined) {
       if (!("inputs" in item && item.inputs)) return selector;
       const data = encodeFast(item.inputs, args ?? []);
       if (data !== NOT_FAST) return `${selector}${data}`;
@@ -933,18 +1006,9 @@ const eventEncoderFor = (item) => {
   let compiled = eventEncoders.get(item);
   if (compiled === undefined) {
     const indexedInputs = indexedInputsOf(item);
-    compiled = { item, indexedInputs, encoders: indexedInputs.map(topicEncoderOf), selector: undefined };
+    const selector = tryOr(() => toSignatureHash(formatAbiItem(item)), undefined);
+    compiled = { item, indexedInputs, encoders: indexedInputs.map(topicEncoderOf), selector };
     eventEncoders.set(item, compiled);
-  }
-  return compiled;
-};
-const eventEncoderOf = (abi, name) => {
-  const tables = tablesOf(abi);
-  tables.eventEncoders ??= new Map();
-  let compiled = tables.eventEncoders.get(name);
-  if (compiled === undefined) {
-    compiled = eventEncoderFor(onlyItemNamed(abi, name));
-    tables.eventEncoders.set(name, compiled);
   }
   return compiled;
 };
@@ -952,13 +1016,18 @@ const eventEncoderOf = (abi, name) => {
 export function encodeEventTopics(parameters) {
   const { abi, eventName, args } = parameters;
   if (Array.isArray(abi)) {
-    const compiled = eventName ? eventEncoderOf(abi, eventName) : eventEncoderFor(abi[0]);
+    let compiled = null;
+    if (!eventName) compiled = eventEncoderFor(abi[0]);
+    else {
+      const abiTables = compiledAbiOf(abi);
+      const name = nameIndexOf(abiTables, eventName);
+      if (name >= 0) compiled = abiTables.nameEvents[name];
+    }
     if (compiled !== null) {
       const { item, indexedInputs, encoders } = compiled;
-      // The selector goes first but is computed last, as in viem: an item
-      // that formatAbiItem rejects fails after its args are encoded.
-      const topics = [undefined];
-      let ok = true;
+      const topics = [compiled.selector];
+      // An item formatAbiItem rejects has no selector: viem throws for it.
+      let ok = compiled.selector !== undefined;
       if (args) {
         const isArray = Array.isArray(args);
         // viem reads named args only when the object has one of its own.
@@ -998,10 +1067,7 @@ export function encodeEventTopics(parameters) {
           }
         }
       }
-      if (ok) {
-        topics[0] = compiled.selector ??= selectorOf(item, toSignatureHash);
-        return topics;
-      }
+      if (ok) return topics;
     }
   }
   return viem.encodeEventTopics(parameters);

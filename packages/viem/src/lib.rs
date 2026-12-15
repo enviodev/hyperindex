@@ -6,6 +6,7 @@
 mod abi;
 mod hash;
 mod hex;
+mod keccak_x;
 mod napi;
 mod signature;
 
@@ -153,6 +154,31 @@ unsafe extern "C" fn address_word(env: napi_env, info: napi_callback_info) -> na
     })
 }
 
+/// `topicAddress` of two topics, hashed together, as one 84-character
+/// string (JS slices it), or `undefined` unless both are address topics.
+unsafe extern "C" fn topic_address_pair(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [first, second] = unsafe { napi::args::<2>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        let mut addresses = [[0u8; 20]; 2];
+        for (address, topic) in addresses.iter_mut().zip([first, second]) {
+            if !napi::read_utf8(env, topic, &mut s.text) {
+                return napi::undefined(env);
+            }
+            s.bytes.clear();
+            let decoded = hex::digits(&s.text)
+                .filter(|digits| digits.len() == 64)
+                .is_some_and(|digits| hex::decode_digits_into(digits, &mut s.bytes));
+            match s.bytes.get(12..32) {
+                Some(tail) if decoded => address.copy_from_slice(tail),
+                _ => return napi::undefined(env),
+            }
+        }
+        let mut out = [[0u8; 42]; 2];
+        hash::checksums(&addresses, &mut out);
+        napi::latin1(env, out.as_flattened())
+    })
+}
+
 /// The checksummed address in an event topic (its last 20 bytes), or
 /// `undefined` unless the topic is `0x` and 64 hex digits.
 unsafe extern "C" fn topic_address(env: napi_env, info: napi_callback_info) -> napi_value {
@@ -170,7 +196,7 @@ unsafe extern "C" fn topic_address(env: napi_env, info: napi_callback_info) -> n
             .get(12..32)
             .and_then(|tail| <&[u8; 20]>::try_from(tail).ok())
         {
-            Some(address) if decoded => napi::latin1(env, &hash::checksum_cached(address)),
+            Some(address) if decoded => napi::latin1(env, &hash::checksum_bytes(address)),
             _ => napi::undefined(env),
         }
     })
@@ -538,6 +564,7 @@ unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_value)
         ("ripemd160", ripemd160),
         ("checksumAddress", checksum_address),
         ("topicAddress", topic_address),
+        ("topicAddressPair", topic_address_pair),
         ("addressKind", address_kind),
         ("addressWord", address_word),
         ("labelhash", labelhash),

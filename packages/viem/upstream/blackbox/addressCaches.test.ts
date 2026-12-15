@@ -1,7 +1,7 @@
 // viem keeps internal caches for isAddress (keyed by address and `strict`)
 // and checksumAddress (keyed by address and chainId); its tests only reach
-// them in one call order. envio/viem caches too, so an answer must not depend
-// on which call came first.
+// them in one call order. envio/viem keeps no caches, and an answer must not
+// depend on which call came first either way.
 
 import * as envioViem from "envio/viem";
 import * as viem from "viem";
