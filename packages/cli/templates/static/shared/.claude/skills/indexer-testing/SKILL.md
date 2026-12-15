@@ -38,8 +38,6 @@ describe("Indexer Testing", () => {
 
 Run `pnpm test`. Vitest auto-fills the snapshots on first run. Review and commit.
 
-`createTestIndexer()` loads the handler files config.yaml names itself, so a test doesn't need to import them. A test may still import a handler file, for example to read something it exports: its handlers run once, from the test's copy, so `vi.mock` in the test applies to them.
-
 ## Process API
 
 ### Auto-exit (recommended for getting started)
