@@ -138,10 +138,8 @@ Learn more or get a free Envio API token at: https://envio.dev/app/api-tokens`),
           async (~indexer, ~source as _) => {
             // Steps the clock through the retry ramp until a second poll is
             // sent.
-            // Real time: between steps, as every poll is local I/O.
             while requests->heightRequestHeaders->Array.length < 2 {
               await indexer.advanceTime(100)
-              await Utils.delay(5)
             }
             observed :=
               Some(

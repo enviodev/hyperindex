@@ -116,12 +116,10 @@ describe("onTransaction over RPC answers it can't trust", () => {
       ~yamlSources=true,
       ~onExit=() => exited := true,
       async (~indexer, ~source as _) => {
-        // Real time: the RPC server answers off the indexer's clock, and the
-        // retries wait on it.
+        // The retries wait on the indexer's clock.
         for _ in 0 to 600 {
           if !exited.contents {
             await indexer.advanceTime(1000)
-            await Utils.delay(5)
           }
         }
         let sent: array<sent> = await indexer.query("Sent")

@@ -494,7 +494,7 @@ fn build_chain(
         chain_sources = vec![Arc::new(source) as Arc<dyn DataSource>];
     } else if let Some(sources) = config_sources {
         chain_sources.extend(
-            make_chain_sources(sources, &chain_buffer, &chain_logger)
+            make_chain_sources(sources, &chain_buffer, &chain_logger, clock)
                 .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?
                 .into_iter()
                 .map(|source| Arc::new(source) as Arc<dyn DataSource>),
