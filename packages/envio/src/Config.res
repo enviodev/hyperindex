@@ -188,13 +188,29 @@ type hostChain = {
   contracts: array<hostChainContract>,
 }
 
-type compositeIndexFieldJson = {fieldName: string, direction: string}
+type compositeIndexFieldJson = {fieldName: string, direction: Table.indexFieldDirection}
+
+// The type names the CLI writes for a property (`PropertyTypeName` in
+// packages/cli/src/config_parsing/public_config.rs).
+module PropertyType = {
+  type t =
+    | @as("string") String
+    | @as("bytes") Bytes
+    | @as("boolean") Boolean
+    | @as("int") Int
+    | @as("bigint") BigInt
+    | @as("bigdecimal") BigDecimal
+    | @as("float") Float
+    | @as("json") Json
+    | @as("date") Date
+    | @as("enum") Enum
+}
 
 type propertyJson = {
   name: string,
   postgresDbName?: string,
   clickhouseDbName?: string,
-  @as("type") type_: string,
+  @as("type") type_: PropertyType.t,
   isNullable?: bool,
   isArray?: bool,
   isIndex?: bool,
@@ -263,27 +279,25 @@ let getFieldTypeAndSchema = (
   let isIndex = prop.isIndex->Option.getOr(false)
 
   let (fieldType, baseSchema) = switch typ {
-  | "string" => (Table.String, S.string->S.toUnknown)
-  | "bytes" => (Table.Bytea, Utils.Schema.bytes->S.toUnknown)
-  | "boolean" => (Table.Boolean, S.bool->S.toUnknown)
-  | "int" => (Table.Int32, S.int->S.toUnknown)
-  | "bigint" => (Table.BigInt({precision: ?prop.precision}), Utils.BigInt.schema->S.toUnknown)
-  | "bigdecimal" => (
+  | String => (Table.String, S.string->S.toUnknown)
+  | Bytes => (Table.Bytea, Utils.Schema.bytes->S.toUnknown)
+  | Boolean => (Table.Boolean, S.bool->S.toUnknown)
+  | Int => (Table.Int32, S.int->S.toUnknown)
+  | BigInt => (Table.BigInt({precision: ?prop.precision}), Utils.BigInt.schema->S.toUnknown)
+  | BigDecimal => (
       Table.BigDecimal({
         config: ?(prop.precision->Option.map(p => (p, prop.scale->Option.getOr(0)))),
       }),
       BigDecimal.schema->S.toUnknown,
     )
-  | "float" => (Table.Number, S.float->S.toUnknown)
-  | "serial" => (Table.Serial, S.int->S.toUnknown)
-  | "json" => (Table.Json, S.json(~validate=false)->S.toUnknown)
-  | "date" => (Table.Date, Utils.Schema.dbDate->S.toUnknown)
-  | "enum" => {
+  | Float => (Table.Number, S.float->S.toUnknown)
+  | Json => (Table.Json, S.json(~validate=false)->S.toUnknown)
+  | Date => (Table.Date, Utils.Schema.dbDate->S.toUnknown)
+  | Enum => {
       let enumName = prop.enum_->Option.getOrThrow
       let enumConfig = enumConfigsByName->Dict.get(enumName)->Option.getOrThrow
       (Table.Enum({config: enumConfig}), enumConfig.schema->S.toUnknown)
     }
-  | other => JsError.throwWithMessage("Unknown field type in entity config: " ++ other)
   }
 
   let fieldSchema = switch (fieldType, isArray) {
@@ -370,7 +384,7 @@ let parseEntitiesFromJson = (
         ci->Array.map(
           f => {
             Table.fieldName: f.fieldName,
-            direction: f.direction == "Asc" ? Table.Asc : Table.Desc,
+            direction: f.direction,
           },
         )
       )

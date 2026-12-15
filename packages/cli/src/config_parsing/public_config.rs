@@ -241,39 +241,112 @@ impl From<&entity_parsing::ClickHouseEntityStorage> for EntityClickHouseStorageJ
     }
 }
 
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub(crate) struct PropertyJson {
     pub(crate) name: String,
-    // Per-backend database column names; each is emitted only when it
-    // differs from the default naming the runtime derives from `name`
-    // (`name` plus an `_id` suffix for entity references). They can diverge
-    // when the backends configure different `column_name_format`s.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    // Per-backend database column names; each is `Some` only when it differs
+    // from the default naming the runtime derives from `name` (`name` plus an
+    // `_id` suffix for entity references). They can diverge when the backends
+    // configure different `column_name_format`s.
     pub(crate) postgres_db_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) clickhouse_db_name: Option<String>,
-    #[serde(rename = "type")]
-    pub(crate) field_type: String,
-    #[serde(skip_serializing_if = "is_false")]
+    pub(crate) field_type: field_types::Primitive,
     pub(crate) is_nullable: bool,
-    #[serde(skip_serializing_if = "is_false")]
     pub(crate) is_array: bool,
-    #[serde(skip_serializing_if = "is_false")]
     pub(crate) is_index: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) linked_entity: Option<String>,
+    pub(crate) description: Option<String>,
+}
+
+// The stored shape of a property: its type flattened to a name, with the
+// enum it names and the `@config` precision and scale as keys of their own.
+// The key order and the type names are frozen: this config is persisted to
+// `envio_info` and diffed against the running config on resume.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PropertyRecord<'a> {
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    postgres_db_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clickhouse_db_name: Option<&'a str>,
+    #[serde(rename = "type")]
+    field_type: PropertyTypeName,
+    #[serde(skip_serializing_if = "is_false")]
+    is_nullable: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    is_array: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    is_index: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    linked_entity: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "enum")]
-    pub(crate) enum_name: Option<String>,
+    enum_name: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) entity: Option<String>,
+    precision: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) precision: Option<u32>,
+    scale: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) scale: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) description: Option<String>,
+    description: Option<&'a str>,
+}
+
+#[derive(Serialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum PropertyTypeName {
+    Boolean,
+    String,
+    Bytes,
+    Int,
+    BigInt,
+    BigDecimal,
+    Float,
+    Json,
+    Date,
+    Enum,
+}
+
+impl Serialize for PropertyJson {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use field_types::Primitive;
+        let (field_type, enum_name, precision, scale) = match &self.field_type {
+            Primitive::Boolean => (PropertyTypeName::Boolean, None, None, None),
+            Primitive::String => (PropertyTypeName::String, None, None, None),
+            Primitive::Bytes => (PropertyTypeName::Bytes, None, None, None),
+            Primitive::Int32 => (PropertyTypeName::Int, None, None, None),
+            Primitive::BigInt { precision } => (
+                PropertyTypeName::BigInt,
+                None,
+                precision.map(Precision::get),
+                None,
+            ),
+            Primitive::BigDecimal(config) => (
+                PropertyTypeName::BigDecimal,
+                None,
+                config.map(|(precision, _)| precision.get()),
+                config.map(|(_, scale)| scale.get()),
+            ),
+            Primitive::Number => (PropertyTypeName::Float, None, None, None),
+            Primitive::Json => (PropertyTypeName::Json, None, None, None),
+            Primitive::Date => (PropertyTypeName::Date, None, None, None),
+            Primitive::Enum(name) => (PropertyTypeName::Enum, Some(name.as_str()), None, None),
+        };
+        PropertyRecord {
+            name: &self.name,
+            postgres_db_name: self.postgres_db_name.as_deref(),
+            clickhouse_db_name: self.clickhouse_db_name.as_deref(),
+            field_type,
+            is_nullable: self.is_nullable,
+            is_array: self.is_array,
+            is_index: self.is_index,
+            linked_entity: self.linked_entity.as_deref(),
+            enum_name,
+            precision,
+            scale,
+            description: self.description.as_deref(),
+        }
+        .serialize(serializer)
+    }
 }
 
 #[derive(Serialize, Debug)]
@@ -290,7 +363,19 @@ pub(crate) struct DerivedFieldJson {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CompositeIndexJson {
     pub(crate) field_name: String,
-    pub(crate) direction: String,
+    #[serde(serialize_with = "serialize_pascal_direction")]
+    pub(crate) direction: entity_parsing::IndexFieldDirection,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's `serialize_with` passes the field by reference"
+)]
+fn serialize_pascal_direction<S: serde::Serializer>(
+    direction: &entity_parsing::IndexFieldDirection,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(direction.as_pascal_str())
 }
 
 #[derive(Serialize, Debug)]
@@ -810,34 +895,6 @@ impl SystemConfig {
                 let properties = postgres_fields
                     .iter()
                     .map(|f| {
-                        use field_types::Primitive;
-                        let (field_type, enum_name, entity_name, precision, scale) =
-                            match &f.field_type {
-                                Primitive::Boolean => ("boolean".into(), None, None, None, None),
-                                Primitive::String => ("string".into(), None, None, None, None),
-                                Primitive::Bytes => ("bytes".into(), None, None, None, None),
-                                Primitive::Int32 => ("int".into(), None, None, None, None),
-                                Primitive::BigInt { precision } => (
-                                    "bigint".into(),
-                                    None,
-                                    None,
-                                    precision.map(Precision::get),
-                                    None,
-                                ),
-                                Primitive::BigDecimal(config) => {
-                                    let (p, s) = match config {
-                                        Some((p, s)) => (Some(p.get()), Some(s.get())),
-                                        None => (None, None),
-                                    };
-                                    ("bigdecimal".into(), None, None, p, s)
-                                }
-                                Primitive::Number => ("float".into(), None, None, None, None),
-                                Primitive::Json => ("json".into(), None, None, None, None),
-                                Primitive::Date => ("date".into(), None, None, None, None),
-                                Primitive::Enum(name) => {
-                                    ("enum".into(), Some(name.clone()), None, None, None)
-                                }
-                            };
                         let db_name_for = |backend: system_config::StorageBackend| match backend
                             .column_name_format
                         {
@@ -855,15 +912,11 @@ impl SystemConfig {
                             name: f.field_name.clone(),
                             postgres_db_name: db_name_for(cfg.storage.postgres),
                             clickhouse_db_name: cfg.storage.clickhouse.and_then(db_name_for),
-                            field_type,
+                            field_type: f.field_type.clone(),
                             is_nullable: f.is_nullable,
                             is_array: f.is_array,
                             is_index: f.is_index,
                             linked_entity: f.linked_entity.clone(),
-                            enum_name,
-                            entity: entity_name,
-                            precision,
-                            scale,
                             description: f.description.clone(),
                         }
                     })
@@ -889,7 +942,7 @@ impl SystemConfig {
                         .iter()
                         .map(|f| CompositeIndexJson {
                             field_name: f.column.field_name().to_string(),
-                            direction: f.direction.as_pascal_str().to_string(),
+                            direction: f.direction,
                         })
                         .collect::<Vec<_>>()
                 };

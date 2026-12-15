@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::types::Sequence;
-use crate::config_parsing::entity_parsing::{IndexLiteral, IndexOperator};
+use crate::config_parsing::entity_parsing::{IndexFieldDirection, IndexLiteral, IndexOperator};
+use crate::config_parsing::field_types::Primitive;
 use crate::config_parsing::human_config::ColumnNameFormat;
 use crate::config_parsing::public_config::{
     CompositeIndexJson, EntityClickHouseOptionsJson, EntityClickHouseStorageJson, EntityJson,
@@ -15,7 +16,7 @@ use crate::config_parsing::public_config::{
 };
 use crate::config_parsing::system_config::ChainIdMode;
 use crate::storage::columnar::ColumnKind;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 
 /// The schema's scalars, as the table model names them. `BigInt` and
 /// `BigDecimal` carry the precision and scale a `@config` directive set, which
@@ -483,18 +484,15 @@ fn clickhouse_options(options: &EntityClickHouseOptionsJson) -> ClickHouseOption
     }
 }
 
-fn index_fields(fields: &[CompositeIndexJson]) -> Result<Vec<IndexField>> {
+fn index_fields(fields: &[CompositeIndexJson]) -> Vec<IndexField> {
     fields
         .iter()
-        .map(|field| {
-            Ok(IndexField {
-                field: field.field_name.clone(),
-                direction: match field.direction.as_str() {
-                    "Asc" => Direction::Asc,
-                    "Desc" => Direction::Desc,
-                    other => bail!("`{other}` is not an index direction"),
-                },
-            })
+        .map(|field| IndexField {
+            field: field.field_name.clone(),
+            direction: match field.direction {
+                IndexFieldDirection::Asc => Direction::Asc,
+                IndexFieldDirection::Desc => Direction::Desc,
+            },
         })
         .collect()
 }
@@ -544,21 +542,19 @@ fn resolve_entity(
                 .iter()
                 .map(|index| (&index.fields, &index.include[..], &index.conditions[..])),
         )
-        .map(|(fields, include, conditions)| {
-            Ok(CompositeIndex {
-                fields: index_fields(fields)?,
-                include: include.to_vec(),
-                filter: conditions
-                    .iter()
-                    .map(|condition| IndexCondition {
-                        field: condition.field_name.clone(),
-                        operator: condition.operator,
-                        values: condition.values.clone(),
-                    })
-                    .collect(),
-            })
+        .map(|(fields, include, conditions)| CompositeIndex {
+            fields: index_fields(fields),
+            include: include.to_vec(),
+            filter: conditions
+                .iter()
+                .map(|condition| IndexCondition {
+                    field: condition.field_name.clone(),
+                    operator: condition.operator,
+                    values: condition.values.clone(),
+                })
+                .collect(),
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect();
     Ok(Entity {
         index,
         history_table: history_table_name(&entity.name, index),
@@ -585,35 +581,30 @@ fn resolve_entity(
 }
 
 fn resolve_field(property: &PropertyJson, enums: &BTreeMap<String, Vec<String>>) -> Result<Field> {
-    let field_type = match property.field_type.as_str() {
-        "string" => FieldType::String,
-        "bytes" => FieldType::Bytea,
-        "boolean" => FieldType::Boolean,
-        "int" => FieldType::Int32,
-        "bigint" => FieldType::BigInt {
-            precision: property.precision,
+    let field_type = match &property.field_type {
+        Primitive::String => FieldType::String,
+        Primitive::Bytes => FieldType::Bytea,
+        Primitive::Boolean => FieldType::Boolean,
+        Primitive::Int32 => FieldType::Int32,
+        Primitive::BigInt { precision } => FieldType::BigInt {
+            precision: precision.map(|precision| precision.get()),
         },
-        "bigdecimal" => FieldType::BigDecimal {
-            config: property
-                .precision
-                .map(|precision| (precision, property.scale.unwrap_or(0))),
+        Primitive::BigDecimal(config) => FieldType::BigDecimal {
+            config: config.map(|(precision, scale)| (precision.get(), scale.get())),
         },
-        "float" => FieldType::Number,
-        "serial" => FieldType::Serial,
-        "json" => FieldType::Json,
-        "date" => FieldType::Date,
-        "enum" => {
-            let name = property
-                .enum_name
-                .clone()
-                .ok_or_else(|| anyhow!("Field \"{}\" names no enum", property.name))?;
+        Primitive::Number => FieldType::Number,
+        Primitive::Json => FieldType::Json,
+        Primitive::Date => FieldType::Date,
+        Primitive::Enum(name) => {
             let variants = enums
-                .get(&name)
+                .get(name)
                 .ok_or_else(|| anyhow!("The config has no enum \"{name}\""))?
                 .clone();
-            FieldType::Enum { name, variants }
+            FieldType::Enum {
+                name: name.clone(),
+                variants,
+            }
         }
-        other => bail!("Field \"{}\" has an unknown type `{other}`", property.name),
     };
     let name = match property.linked_entity {
         Some(_) => format!("{}_id", property.name),
