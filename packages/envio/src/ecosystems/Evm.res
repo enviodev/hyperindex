@@ -17,43 +17,6 @@ type payload = {
 external fromPayload: payload => Internal.eventPayload = "%identity"
 external toPayload: Internal.eventPayload => payload = "%identity"
 
-// The transaction fields a handler's `fields.transaction` can select.
-let transactionFields =
-  Internal.allEvmTransactionFields->(
-    Utils.magic: array<Internal.evmTransactionField> => array<string>
-  )
-
-// The block fields a handler's `fields.block` can select.
-let blockFields = [
-  "number",
-  "timestamp",
-  "hash",
-  "parentHash",
-  "nonce",
-  "sha3Uncles",
-  "logsBloom",
-  "transactionsRoot",
-  "stateRoot",
-  "receiptsRoot",
-  "miner",
-  "difficulty",
-  "totalDifficulty",
-  "extraData",
-  "size",
-  "gasLimit",
-  "gasUsed",
-  "uncles",
-  "baseFeePerGas",
-  "blobGasUsed",
-  "excessBlobGas",
-  "parentBeaconBlockRoot",
-  "withdrawalsRoot",
-  "l1BlockNumber",
-  "sendCount",
-  "sendRoot",
-  "mixHash",
-]
-
 let cleanUpRawEventFieldsInPlace: JSON.t => unit = %raw(`fields => {
     delete fields.hash
     delete fields.number
@@ -63,10 +26,7 @@ let cleanUpRawEventFieldsInPlace: JSON.t => unit = %raw(`fields => {
 let make = (): Ecosystem.t => {
   name: Evm,
   blockNumberName: "number",
-  blockTimestampName: "timestamp",
   onBlockMethodName: "onBlock",
-  contractNoun: "contract",
-  eventNoun: "event",
   // EVM filter shape: `{block: {number: {_gte?, _lte?, _every?}}}`.
   // The inner range chunk is returned as raw `S.unknown` and parsed a
   // second time in `HandlerRegister.res` by the shared `blockRangeSchema`.

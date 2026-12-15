@@ -23,10 +23,7 @@ let cleanUpRawEventFieldsInPlace: JSON.t => unit = %raw(`fields => {
 let make = (): Ecosystem.t => {
   name: Fuel,
   blockNumberName: "height",
-  blockTimestampName: "time",
   onBlockMethodName: "onBlock",
-  contractNoun: "contract",
-  eventNoun: "event",
   // Fuel filter shape: `{block: {height: {_gte?, _lte?, _every?}}}`.
   // Inner range chunk parsed by `blockRangeSchema` in `HandlerRegister.res`.
   onBlockFilterSchema: S.object(s =>

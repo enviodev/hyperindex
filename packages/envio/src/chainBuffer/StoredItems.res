@@ -199,7 +199,7 @@ let read = (rows: ChainBuffer.builtItems, ~context: context): array<Internal.ite
     let blockNumbers = column("blockNumber")
     let logIndexes = column("logIndex")
     let transactionIndexes = column("transactionIndex")
-    let registrationIndexes = column("registrationIndex")
+    let paramsGroups = column("paramsGroup")
     let handlerSlots = column("handlerSlot")
     let contractRegisterSlots = column("contractRegisterSlot")
     let contractIndexes = column("contractIndex")
@@ -208,11 +208,8 @@ let read = (rows: ChainBuffer.builtItems, ~context: context): array<Internal.ite
     let skipped = column("skipped")
     let tapePositions = column("tape")
     let params = []
-    rows.params->Array.forEach(({registrationIndex, shape}) =>
-      params->Array.setUnsafe(
-        registrationIndex,
-        shape->objectsOf(~tapes=rows.tapes, ~buffers, ~cursor),
-      )
+    rows.params->Array.forEach(({group, shape}) =>
+      params->Array.setUnsafe(group, shape->objectsOf(~tapes=rows.tapes, ~buffers, ~cursor))
     )
     let fuel = rows.fuel->objectsOf(~tapes=rows.tapes, ~buffers, ~cursor)
     let svm = rows.svm->objectsOf(~tapes=rows.tapes, ~buffers, ~cursor)
@@ -239,7 +236,6 @@ let read = (rows: ChainBuffer.builtItems, ~context: context): array<Internal.ite
       }
     let blockHandlerSlotAt = row => handlerSlots->numberAt(row)->Float.toInt
     let items = Array.fromInitializer(~length=rows.items.rows, row => {
-      let registrationIndex = registrationIndexes->numberAt(row)->Float.toInt
       switch details
       ->numberAt(row)
       ->Float.toInt
@@ -254,7 +250,7 @@ let read = (rows: ChainBuffer.builtItems, ~context: context): array<Internal.ite
           ~blockNumber=blockNumbers->numberAt(row)->Float.toInt,
           ~transactionIndex=transactionIndexes->numberAt(row)->Float.toInt,
           ~params=params
-          ->Array.getUnsafe(registrationIndex)
+          ->Array.getUnsafe(paramsGroups->numberAt(row)->Float.toInt)
           ->Array.getUnsafe(row->detailRow)
           ->(Utils.magic: dict<unknown> => Internal.eventParams),
           ~eventConfig=row->eventConfigAt->Option.getUnsafe,

@@ -218,7 +218,7 @@ let selections = (registrations: HandlerRegister.registrations, ~chain=1) =>
 // Registers against a config of its own, so the handler-module registrations
 // asserted above have to be read first.
 let register = (~config, fn) => {
-  HandlerRegister.resetOnEventRegistrations()
+  HandlerRegister.resetRegistration()
   HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
   fn()
   HandlerRegister.finishRegistration(~config)

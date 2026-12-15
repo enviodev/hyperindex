@@ -136,37 +136,6 @@ let allEvmTransactionFields: array<evmTransactionField> = [
 ]
 let evmTransactionFieldSchema = S.enum(allEvmTransactionFields)
 
-// SVM transaction fields. Order mirrors the Rust `SvmTxField` ordinals (the bit
-// position in the selection mask) and `Svm.res` `transactionFields`.
-type svmTransactionField =
-  | @as("transactionIndex") TransactionIndex
-  | @as("signature") Signature
-  | @as("feePayer") FeePayer
-  | @as("success") Success
-  | @as("err") Err
-  | @as("fee") Fee
-  | @as("computeUnitsConsumed") ComputeUnitsConsumed
-  | @as("accountKeys") AccountKeys
-  | @as("recentBlockhash") RecentBlockhash
-  | @as("version") Version
-  | @as("allSignatures") AllSignatures
-  | @as("accountActivities") AccountActivities
-
-let allSvmTransactionFields: array<svmTransactionField> = [
-  TransactionIndex,
-  Signature,
-  FeePayer,
-  Success,
-  Err,
-  Fee,
-  ComputeUnitsConsumed,
-  AccountKeys,
-  RecentBlockhash,
-  Version,
-  AllSignatures,
-  AccountActivities,
-]
-
 // All SVM block fields. `slot` is always included (the item's key); the rest
 // are selectable via handler `fields.block`.
 type svmBlockField =
@@ -366,24 +335,6 @@ type fuelEventConfig = {
   ...eventConfig,
   kind: fuelEventKind,
 }
-// A single topic position of a resolved `where`: any value, static
-// pre-encoded values (never empty), or a marker for "the currently registered
-// addresses of this contract", expanded to topic values when a source query is
-// built.
-type topicConstraint =
-  | Any
-  | Values(array<EvmTypes.Hex.t>)
-  | ContractAddresses({contractName: string})
-
-// topic0 is the event signature, or for an anonymous event its first indexed
-// param.
-type topicFilter = {
-  topic0: topicConstraint,
-  topic1: topicConstraint,
-  topic2: topicConstraint,
-  topic3: topicConstraint,
-}
-
 // Per-event, per-invocation arguments passed to a `where` callback. The
 // concrete `chain` shape (which contract key it exposes) is generated per
 // event in user-project codegen. Here it's an open record so codegen'd
@@ -405,12 +356,6 @@ type svmAccountSlot =
   | Unnamed
   | Required(string)
   | Optional(string)
-
-let svmAccountSlotName = slot =>
-  switch slot {
-  | Unnamed => None
-  | Required(name) | Optional(name) => Some(name)
-  }
 
 type svmInstructionEventConfig = {
   ...eventConfig,

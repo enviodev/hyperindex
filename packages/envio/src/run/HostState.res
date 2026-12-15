@@ -346,15 +346,20 @@ let makeFromDbState = (
       simulate: ?(simulateByChainId->Dict.get(chainId->ChainId.toString)),
     })
     ->ignore
-    chainConfig
-    ->Runtime.hostSourcesOf
-    ->Runtime.chainSourcesOf(
-      ~clock,
-      ~resolveSelection=registrations.compiled
-      ->Core.compiledChain(chainId)
-      ->JsSource.resolveSelectionOf,
-    )
-    ->Array.forEach(source => hostSources->Array.push((chainId, source))->ignore)
+    switch chainConfig->Runtime.hostSourcesOf {
+    // The common case: Rust makes the chain's sources, and no JavaScript
+    // source needs the compiled registrations to read its queries.
+    | [] => ()
+    | sources =>
+      sources
+      ->Runtime.chainSourcesOf(
+        ~clock,
+        ~resolveSelection=registrations.compiled
+        ->Core.compiledChain(chainId)
+        ->JsSource.resolveSelectionOf,
+      )
+      ->Array.forEach(source => hostSources->Array.push((chainId, source))->ignore)
+    }
   })
 
   let storedEffectCaches = indexer->Indexer.storedEffectCaches->Storage.effectCacheRecordsOf

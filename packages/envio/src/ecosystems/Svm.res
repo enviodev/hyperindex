@@ -42,10 +42,7 @@ let instructionJson = Utils.WeakMap.memoize((eventConfig: Internal.eventConfig) 
 let make = (): Ecosystem.t => {
   name: Svm,
   blockNumberName: "height",
-  blockTimestampName: "time",
   onBlockMethodName: "onSlot",
-  contractNoun: "program",
-  eventNoun: "instruction",
   // SVM filter shape: `{slot: {_gte?, _lte?, _every?}}`.
   // Inner range chunk parsed by `blockRangeSchema` in `HandlerRegister.res`.
   onBlockFilterSchema: S.object(s => s.field("slot", S.option(S.unknown))),

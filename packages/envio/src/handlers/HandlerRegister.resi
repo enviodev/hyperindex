@@ -10,7 +10,7 @@ let startRegistration: (~config: Config.t, ~logger: Logger.t) => unit
 type registration
 let makeRegistration: (~config: Config.t, ~logger: Logger.t) => registration
 let useRegistration: (registration, unit => promise<'a>) => promise<'a>
-let resetOnEventRegistrations: unit => unit
+let resetRegistration: unit => unit
 let whileLoading: (unit => promise<unit>) => promise<unit>
 let finishRegistration: (~config: Config.t) => registrations
 let callbackAt: (registrations, int) => 'callback

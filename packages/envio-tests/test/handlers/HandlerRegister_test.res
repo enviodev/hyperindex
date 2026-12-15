@@ -136,7 +136,7 @@ let describeRegistrations = (
 }
 
 let register = fn => {
-  HandlerRegister.resetOnEventRegistrations()
+  HandlerRegister.resetRegistration()
   HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
   fn()
   HandlerRegister.finishRegistration(~config)
@@ -227,7 +227,7 @@ describe("HandlerRegister multiple registrations", () => {
     // chain separately without re-registering: both must materialize the
     // handler (the register-once, narrow-per-run case).
     let h1 = makeHandler()
-    HandlerRegister.resetOnEventRegistrations()
+    HandlerRegister.resetRegistration()
     HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config=configMultichain)
     setHandler(h1)
     let registrations1 = HandlerRegister.finishRegistration(~config)
@@ -244,7 +244,7 @@ describe("HandlerRegister multiple registrations", () => {
     // handlers on one event must keep their source order (h1 before h2).
     let h1 = makeHandler()
     let h2 = makeHandler()
-    HandlerRegister.resetOnEventRegistrations()
+    HandlerRegister.resetRegistration()
     setHandler(h1)
     setHandler(h2)
     HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
@@ -258,7 +258,7 @@ describe("HandlerRegister multiple registrations", () => {
   // function's stack: the error carries the stack of the call instead, which
   // leads to the line in the handler file.
   it("fails a replayed registration with the stack of the call that made it", t => {
-    HandlerRegister.resetOnEventRegistrations()
+    HandlerRegister.resetRegistration()
     setHandler(~eventName="Nonexistent", makeHandler())
     let stack = try {
       HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
@@ -279,7 +279,7 @@ describe("HandlerRegister multiple registrations", () => {
   // A registration matching no configured chain can never be dispatched, so it
   // is reported at the call site instead of silently doing nothing.
   it("throws when the event is not configured on the contract", t => {
-    HandlerRegister.resetOnEventRegistrations()
+    HandlerRegister.resetRegistration()
     HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
     t->toThrowErrorEqual(
       () => setHandler(~eventName="Nonexistent", makeHandler()),
@@ -288,7 +288,7 @@ describe("HandlerRegister multiple registrations", () => {
   })
 
   it("throws when the contract is not configured on any chain", t => {
-    HandlerRegister.resetOnEventRegistrations()
+    HandlerRegister.resetRegistration()
     HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
     t->toThrowErrorEqual(
       () => setContractRegister(~contractName="Missing", makeContractRegister()),

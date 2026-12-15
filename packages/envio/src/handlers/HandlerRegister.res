@@ -40,7 +40,7 @@ type activeRegistration = {
 
 // Test-only: reset to fresh-import state so a new registration cycle starts
 // empty (production starts each isolate empty and registers once).
-let resetOnEventRegistrations = () => {
+let resetRegistration = () => {
   EnvioGlobal.value.activeRegistration = None
   EnvioGlobal.value.deprecatedEffectNames = None
 }

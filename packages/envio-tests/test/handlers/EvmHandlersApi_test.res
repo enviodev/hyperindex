@@ -1,3 +1,34 @@
+// The block fields a handler's `fields.block` can select.
+let evmBlockFields = [
+  "number",
+  "timestamp",
+  "hash",
+  "parentHash",
+  "nonce",
+  "sha3Uncles",
+  "logsBloom",
+  "transactionsRoot",
+  "stateRoot",
+  "receiptsRoot",
+  "miner",
+  "difficulty",
+  "totalDifficulty",
+  "extraData",
+  "size",
+  "gasLimit",
+  "gasUsed",
+  "uncles",
+  "baseFeePerGas",
+  "blobGasUsed",
+  "excessBlobGas",
+  "parentBeaconBlockRoot",
+  "withdrawalsRoot",
+  "l1BlockNumber",
+  "sendCount",
+  "sendRoot",
+  "mixHash",
+]
+
 open Vitest
 
 let configYaml = `
@@ -502,8 +533,10 @@ indexer.onEvent(${source}, async () => {});
       at(`{ contract: "Token", event: "Transfer", fields: { transaction: ["/*HERE*/"] } }`),
     )).toEqual((
       ["block", "transaction"],
-      Evm.blockFields->Array.toSorted(String.compare),
-      Evm.transactionFields->Array.toSorted(String.compare),
+      evmBlockFields->Array.toSorted(String.compare),
+      Internal.allEvmTransactionFields
+      ->(Utils.magic: array<Internal.evmTransactionField> => array<string>)
+      ->Array.toSorted(String.compare),
     ))
   })
 

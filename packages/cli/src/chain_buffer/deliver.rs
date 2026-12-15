@@ -50,7 +50,8 @@ impl ArenaShape {
 /// One registration's EVM log params, a row per log.
 #[napi(object)]
 pub struct ParamsShape {
-    pub registration_index: i64,
+    /// The `paramsGroup` its logs carry.
+    pub group: i64,
     pub shape: ArenaShape,
 }
 
@@ -133,7 +134,8 @@ pub(crate) const ITEM_COLUMNS: [(&str, ReadKind); 12] = [
     ("blockNumber", ReadKind::Float),
     ("logIndex", ReadKind::Float),
     ("transactionIndex", ReadKind::Float),
-    ("registrationIndex", ReadKind::Float),
+    // An EVM log's group in `params`: its event's registration.
+    ("paramsGroup", ReadKind::Float),
     ("srcAddress", ReadKind::Text),
     ("skipped", ReadKind::Bool),
     // A decoded item's record.
@@ -151,7 +153,7 @@ mod item_column {
     pub(super) const BLOCK_NUMBER: usize = 1;
     pub(super) const LOG_INDEX: usize = 2;
     pub(super) const TRANSACTION_INDEX: usize = 3;
-    pub(super) const REGISTRATION_INDEX: usize = 4;
+    pub(super) const PARAMS_GROUP: usize = 4;
     pub(super) const SRC_ADDRESS: usize = 5;
     pub(super) const SKIPPED: usize = 6;
     pub(super) const TAPE: usize = 7;
@@ -410,7 +412,7 @@ pub(crate) fn lay_out(built: Built, dispatch: &Dispatch) -> Result<BuiltItems> {
                 writer.num(item_column::BLOCK_NUMBER, *block_number as f64);
                 writer.num(item_column::LOG_INDEX, *log_index as f64);
                 writer.num(item_column::TRANSACTION_INDEX, *transaction_index as f64);
-                writer.num(item_column::REGISTRATION_INDEX, *registration as f64);
+                writer.num(item_column::PARAMS_GROUP, *registration as f64);
                 writer.bytes(item_column::SRC_ADDRESS, src_address.as_bytes());
                 writer.num(
                     item_column::DETAIL,
@@ -422,7 +424,7 @@ pub(crate) fn lay_out(built: Built, dispatch: &Dispatch) -> Result<BuiltItems> {
             Item::Fuel {
                 block_number,
                 receipt_index,
-                registration,
+                registration: _,
                 tx_id,
                 src_address,
                 params,
@@ -434,7 +436,7 @@ pub(crate) fn lay_out(built: Built, dispatch: &Dispatch) -> Result<BuiltItems> {
                 fuel.tape(4, &mut tapes, params);
                 writer.num(item_column::BLOCK_NUMBER, *block_number as f64);
                 writer.num(item_column::LOG_INDEX, *receipt_index as f64);
-                writer.num(item_column::REGISTRATION_INDEX, *registration as f64);
+                writer.null(item_column::PARAMS_GROUP);
                 writer.num(
                     item_column::DETAIL,
                     pack_detail(ItemFormat::FuelReceipt, fuel.row),
@@ -480,7 +482,7 @@ pub(crate) fn lay_out(built: Built, dispatch: &Dispatch) -> Result<BuiltItems> {
                 writer.num(item_column::BLOCK_NUMBER, *slot as f64);
                 writer.num(item_column::LOG_INDEX, *transaction_index as f64);
                 writer.num(item_column::TRANSACTION_INDEX, *transaction_index as f64);
-                writer.num(item_column::REGISTRATION_INDEX, *registration as f64);
+                writer.null(item_column::PARAMS_GROUP);
                 writer.num(
                     item_column::DETAIL,
                     pack_detail(ItemFormat::SvmInstruction, svm.row),
@@ -494,12 +496,12 @@ pub(crate) fn lay_out(built: Built, dispatch: &Dispatch) -> Result<BuiltItems> {
             }
             Item::Block {
                 block_number,
-                registration,
+                registration: _,
                 skipped,
             } => {
                 writer.num(item_column::BLOCK_NUMBER, *block_number as f64);
                 writer.num(item_column::LOG_INDEX, 0.0);
-                writer.num(item_column::REGISTRATION_INDEX, *registration as f64);
+                writer.null(item_column::PARAMS_GROUP);
                 writer.bool(item_column::SKIPPED, *skipped);
                 writer.num(item_column::DETAIL, pack_detail(ItemFormat::Block, 0));
                 &[
@@ -511,12 +513,12 @@ pub(crate) fn lay_out(built: Built, dispatch: &Dispatch) -> Result<BuiltItems> {
             Item::Transaction {
                 block_number,
                 transaction_index,
-                registration,
+                registration: _,
             } => {
                 writer.num(item_column::BLOCK_NUMBER, *block_number as f64);
                 writer.num(item_column::LOG_INDEX, *transaction_index as f64);
                 writer.num(item_column::TRANSACTION_INDEX, *transaction_index as f64);
-                writer.num(item_column::REGISTRATION_INDEX, *registration as f64);
+                writer.null(item_column::PARAMS_GROUP);
                 writer.num(item_column::DETAIL, pack_detail(ItemFormat::Transaction, 0));
                 &[
                     item_column::SRC_ADDRESS,
@@ -527,14 +529,14 @@ pub(crate) fn lay_out(built: Built, dispatch: &Dispatch) -> Result<BuiltItems> {
             Item::Decoded {
                 block_number,
                 log_index,
-                registration,
+                registration: _,
                 tape,
                 transaction_index,
                 ..
             } => {
                 writer.num(item_column::BLOCK_NUMBER, *block_number as f64);
                 writer.num(item_column::LOG_INDEX, *log_index as f64);
-                writer.num(item_column::REGISTRATION_INDEX, *registration as f64);
+                writer.null(item_column::PARAMS_GROUP);
                 writer.tape(item_column::TAPE, &mut tapes, tape);
                 writer.num(item_column::DETAIL, pack_detail(ItemFormat::Decoded, 0));
                 match transaction_index {
@@ -573,10 +575,10 @@ pub(crate) fn lay_out(built: Built, dispatch: &Dispatch) -> Result<BuiltItems> {
     let items_shape = seal(&item_columns(), &mut items_arena)?;
     let mut arenas = vec![items_arena];
     let mut params_shapes = Vec::new();
-    for (registration_index, group) in params.into_iter().enumerate() {
+    for (registration, group) in params.into_iter().enumerate() {
         if let Some((columns, mut group)) = group {
             params_shapes.push(ParamsShape {
-                registration_index: u64_to_js(registration_index as u64),
+                group: u64_to_js(registration as u64),
                 shape: seal(&columns, &mut group.arena)?,
             });
             arenas.push(group.arena);

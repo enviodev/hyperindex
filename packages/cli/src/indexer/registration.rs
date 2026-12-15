@@ -1577,15 +1577,11 @@ struct EventView {
     #[serde(skip_serializing_if = "Option::is_none")]
     contract_register_slot: Option<u32>,
     is_wildcard: bool,
-    filter_by_addresses: bool,
     depends_on_addresses: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     start_block: Option<i64>,
     /// Its inline fields, or else what config.yaml selects for its event.
     fields: FieldsView,
-    /// EVM, as `Internal.topicFilter` holds them.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    topic_filters: Option<Vec<Value>>,
     /// SVM: the fields its items deliver, as `svm_field_bits` packs them.
     svm_fields: u32,
 }
@@ -1611,8 +1607,6 @@ struct BlockView<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     end_block: Option<i64>,
     interval: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    block_field_mask: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -1633,8 +1627,6 @@ struct TransactionView<'a> {
     name: &'a str,
     slot: u32,
     filter: TransactionFilterView<'a>,
-    transaction_field_mask: f64,
-    block_field_mask: f64,
 }
 
 #[derive(Serialize)]
@@ -1643,17 +1635,6 @@ struct ChainView<'a> {
     events: Vec<EventView>,
     blocks: Vec<BlockView<'a>>,
     transactions: Vec<TransactionView<'a>>,
-}
-
-/// A position as ReScript holds `Internal.topicConstraint`.
-fn topic_view(constraint: &TopicConstraint, contract_name: &str) -> Value {
-    match constraint {
-        TopicConstraint::Any => Value::String("Any".to_string()),
-        TopicConstraint::Values(values) => serde_json::json!({ "TAG": "Values", "_0": values }),
-        TopicConstraint::ContractAddresses => {
-            serde_json::json!({ "TAG": "ContractAddresses", "contractName": contract_name })
-        }
-    }
 }
 
 /// The variant of `variants` that a camelCase field name stands for.
@@ -1976,7 +1957,6 @@ impl CompiledRegistrations {
                         handler_slot: entry.handler_slot,
                         contract_register_slot: entry.contract_register_slot,
                         is_wildcard: entry.is_wildcard,
-                        filter_by_addresses: entry.filter.filter_by_addresses(),
                         depends_on_addresses: entry.depends_on_addresses(),
                         start_block: entry.start_block,
                         svm_fields: svm_field_bits(&fields.instruction, &fields.log),
@@ -1986,25 +1966,6 @@ impl CompiledRegistrations {
                             instruction_fields: fields.instruction,
                             account_activity_fields: fields.account_activity,
                             log_fields: fields.log,
-                        },
-                        topic_filters: match &entry.filter {
-                            EventFilter::Evm(filters) => Some(
-                                filters
-                                    .iter()
-                                    .map(|filter| {
-                                        let mut view = Map::new();
-                                        for (position, constraint) in filter.iter().enumerate() {
-                                            view.insert(
-                                                format!("topic{position}"),
-                                                topic_view(constraint, &entry.contract_name),
-                                            );
-                                        }
-                                        Value::Object(view)
-                                    })
-                                    .collect(),
-                            ),
-                            EventFilter::Mock { .. } => Some(vec![]),
-                            EventFilter::Fuel { .. } | EventFilter::Svm { .. } => None,
                         },
                     }
                 })
@@ -2020,7 +1981,6 @@ impl CompiledRegistrations {
                     start_block: entry.start_block,
                     end_block: entry.end_block,
                     interval: entry.interval,
-                    block_field_mask: entry.block_field_mask,
                 })
                 .collect(),
             transactions: chain
@@ -2036,8 +1996,6 @@ impl CompiledRegistrations {
                         to: entry.to.as_ref(),
                         status: entry.status,
                     },
-                    transaction_field_mask: entry.transaction_field_mask,
-                    block_field_mask: entry.block_field_mask,
                 })
                 .collect(),
         };
@@ -2281,22 +2239,28 @@ chains:
             ))
             .unwrap();
         let compiled = registry.compile(vec![1]);
-        let event = &events_of(&compiled, 1)[0];
+        let entry = &compiled.by_chain[&1].events[0];
         assert_eq!(
             (
-                event["topicFilters"].clone(),
-                event["startBlock"].clone(),
-                event["filterByAddresses"].clone()
+                entry.filter.clone(),
+                entry.start_block,
+                entry.filter.filter_by_addresses()
             ),
             (
-                json!([{
-                    "topic0": {"TAG": "Values", "_0": ["0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"]},
-                    "topic1": {"TAG": "Values", "_0": ["0x0000000000000000000000000000000000000000000000000000000000000001"]},
-                    "topic2": {"TAG": "ContractAddresses", "contractName": "Token"},
-                    "topic3": "Any",
-                }]),
-                json!(10),
-                json!(true)
+                EventFilter::Evm(vec![[
+                    TopicConstraint::Values(vec![
+                        "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+                            .to_string()
+                    ]),
+                    TopicConstraint::Values(vec![
+                        "0x0000000000000000000000000000000000000000000000000000000000000001"
+                            .to_string()
+                    ]),
+                    TopicConstraint::ContractAddresses,
+                    TopicConstraint::Any,
+                ]]),
+                Some(10),
+                true
             )
         );
     }

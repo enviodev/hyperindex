@@ -166,7 +166,7 @@ let fromUserApi = (
     }
     let site = callSite()
     claimProcess(~site)
-    HandlerRegister.resetOnEventRegistrations()
+    HandlerRegister.resetRegistration()
     HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
     mkdirSync(tmpDir, {"recursive": true})
     let handlersFile = writeModule(~kind="handlers", ~site, ~source=handlers)

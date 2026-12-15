@@ -83,7 +83,6 @@ type addon = {
   // The environment a forked worker starts with: this process's, with the
   // overrides set over it.
   forkedEnvironment: dict<string> => dict<string>,
-  encodeIndexedTopic: (~abiType: string, ~value: unknown) => EvmTypes.Hex.t,
   @as("ProjectConfig")
   projectConfig: projectConfigCtor,
   @as("Registry")
@@ -401,12 +400,9 @@ type compiledEvent = {
   handlerSlot?: int,
   contractRegisterSlot?: int,
   isWildcard: bool,
-  filterByAddresses: bool,
   dependsOnAddresses: bool,
   startBlock?: int,
   fields: compiledFields,
-  // EVM only.
-  topicFilters?: array<Internal.topicFilter>,
   // SVM: the instruction and log fields its items deliver, as
   // `SvmEventItem.item.fields` holds them.
   svmFields: int,
@@ -419,7 +415,6 @@ type compiledBlock = {
   startBlock?: int,
   endBlock?: int,
   interval: int,
-  blockFieldMask?: float,
 }
 
 type compiledTransaction = {
@@ -427,8 +422,6 @@ type compiledTransaction = {
   name: string,
   slot: int,
   filter: Internal.transactionFilter,
-  transactionFieldMask: float,
-  blockFieldMask: float,
 }
 
 type compiledChain = {
