@@ -16,7 +16,7 @@ Handlers run twice: parallel **preload pass** (warms caches), then **sequential 
 ## Define and call
 
 ```ts
-import { S, createEffect } from "envio";
+import { S, createEffect, indexer } from "envio";
 
 const getOwner = createEffect(
   {

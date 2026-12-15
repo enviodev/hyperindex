@@ -83,6 +83,9 @@ type addon = {
   // The environment a forked worker starts with: this process's, with the
   // overrides set over it.
   forkedEnvironment: dict<string> => dict<string>,
+  // Calls the function once as the process ends: on exit, or on a signal
+  // nothing else listens for, which the process then ends with.
+  finishOnProcessEnd: (unit => unit) => unit,
   @as("ProjectConfig")
   projectConfig: projectConfigCtor,
   @as("Registry")

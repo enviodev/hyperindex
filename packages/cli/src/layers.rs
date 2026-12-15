@@ -50,7 +50,7 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
     ("processing/", &["crate::config_parsing::process_env"]),
 ];
 
-fn rust_files_under(directory: &Path) -> Vec<PathBuf> {
+pub(crate) fn rust_files_under(directory: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(directory).unwrap() {
         let path = entry.unwrap().path();

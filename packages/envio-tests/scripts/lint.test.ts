@@ -14,6 +14,7 @@ import { findListedPathsThatMoved, listedPaths } from "./rules/listedPaths.ts";
 import { findUnannotatedMagic } from "./rules/magicAnnotation.ts";
 import { findGuessedWaits } from "./rules/mockSteps.ts";
 import { findPerformanceReads } from "./rules/performanceReads.ts";
+import { findProcessEndListeners } from "./rules/processEnd.ts";
 import { findRawFieldPaths } from "./rules/rawFieldPath.ts";
 import { findUnsetDurations } from "./rules/reportedDurations.ts";
 import type { file, violation } from "./rules/shared.ts";
@@ -910,6 +911,45 @@ test("the runtime reading the environment", () => {
         ...violationsIn(supervisor)([1, "Reads the environment in ReScript", fix]),
         ...violationsIn(core)([1, "Reads the environment in ReScript", fix]),
       ],
+      good: [],
+    },
+  );
+});
+
+test("a runtime module listening for the process ending", () => {
+  const path = "packages/envio/src/run/Main.res";
+  const fix =
+    "Pass what has to finish to `Core.getAddon().finishOnProcessEnd`, which runs it on exit and on a signal, and ends the process even as a container's PID 1.";
+  const bad = [
+    fileOf(
+      path,
+      'NodeJs.Process.onSignal("SIGTERM", stop)',
+      "NodeJs.Process.kill(NodeJs.Process.pid, signal)->ignore",
+      'let listen = %raw(`() => process.once("SIGINT", stop)`)',
+      "NodeJs.Process.onExit(() => tui->stop)",
+    ),
+  ];
+  const good = [
+    fileOf(
+      path,
+      "// NodeJs.Process.onSignal in a comment",
+      "Core.getAddon().finishOnProcessEnd(() => tui->stop)",
+      'child->NodeJs.ChildProcess.Child.kill("SIGTERM")->ignore',
+      "child->NodeJs.ChildProcess.Child.onExit((_, _) => ())",
+      "~onExit=() => resolve(),",
+    ),
+    fileOf("packages/envio/src/run/Supervisor.res", 'NodeJs.Process.onSignal("SIGTERM", stop)'),
+    fileOf("packages/envio/src/bindings/NodeJs.res", '@val @scope("process") external onSignal: (string, unit => unit) => unit = "on"'),
+  ];
+  deepEqual(
+    { bad: findProcessEndListeners(bad), good: findProcessEndListeners(good) },
+    {
+      bad: violationsIn(path)(
+        [1, "Listens for the process ending", fix],
+        [2, "Listens for the process ending", fix],
+        [3, "Listens for the process ending", fix],
+        [4, "Listens for the process ending", fix],
+      ),
       good: [],
     },
   );

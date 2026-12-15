@@ -48,6 +48,14 @@ mod logger;
     )
 )]
 mod napi;
+#[cfg_attr(
+    test,
+    expect(
+        dead_code,
+        reason = "the addon registers it; a test build has no registration"
+    )
+)]
+mod process_end;
 mod processing;
 mod project_paths;
 mod registration_start_block;
