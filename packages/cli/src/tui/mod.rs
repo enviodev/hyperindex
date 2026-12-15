@@ -7,21 +7,24 @@ mod state;
 #[cfg(test)]
 mod testing;
 
-use crate::indexer::Indexer;
-use crate::indexer::config::ProjectConfig;
+use crate::indexer::config::IndexerConfig;
 use crate::indexer::readings::Readings;
-use crate::logger::Logger;
+use crate::logger::{BoundLogger, Level};
 use messages::{Asker, Question};
-use napi_derive::napi;
+use napi::Env;
+use napi::bindgen_prelude::{FnArgs, Function, FunctionRef, JsObjectValue, Object, Unknown};
 use parking_lot::Mutex;
 use render::{ColorLevel, Palette, SPINNER_INTERVAL_MS};
+use serde_json::json;
 use session::{Session, Size};
 use state::TuiInfo;
 use state::{Messages, State};
 use std::{
+    cell::RefCell,
     fs::File,
     io::{self, IsTerminal, Read, Write},
     os::fd::{AsRawFd, FromRawFd},
+    rc::Rc,
     sync::{Arc, OnceLock, mpsc},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -293,32 +296,26 @@ impl Write for LogWriter {
 
 /// The progress display. Drawn by a thread of its own, so it keeps animating
 /// while the indexer keeps the event loop busy.
-#[napi]
-pub struct Tui {
+struct Tui {
     commands: mpsc::Sender<Command>,
     running: bool,
 }
 
-#[napi]
 impl Tui {
-    /// Draws `indexer`'s chains, from its start, with what `config` says of
-    /// the project. Logs what it can't load through `logger`, with
-    /// `boundFieldsJson` as the JavaScript logger binds them.
-    #[napi(factory)]
-    pub fn start(
-        config: &ProjectConfig,
-        indexer: &Indexer,
-        logger: &Logger,
-        bound_fields_json: Vec<String>,
-    ) -> napi::Result<Self> {
+    /// Draws the run `readings` reads, from its start, with what `config` says
+    /// of the project. Logs what it can't load through `logger`.
+    fn start(
+        config: &IndexerConfig,
+        readings: Arc<Readings>,
+        logger: BoundLogger,
+    ) -> io::Result<Self> {
         let project_dir = std::env::current_dir()
             .map(|dir| dir.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let mut info = TuiInfo::of(&config.inner, project_dir);
-        let readings = indexer.readings();
-        let start_time = readings.start_time().ok_or_else(|| {
-            napi::Error::from_reason("The TUI draws an indexer that has started.")
-        })?;
+        let mut info = TuiInfo::of(config, project_dir);
+        let start_time = readings
+            .start_time()
+            .ok_or_else(|| io::Error::other("the TUI draws an indexer that has started"))?;
         let messages = Asker {
             url: format!("{}/api/hyperindex/init", info.envio_app_url),
             question: Question {
@@ -328,16 +325,14 @@ impl Tui {
                 hyper_sync_networks: std::mem::take(&mut info.hyper_sync_networks),
                 rpc_networks: std::mem::take(&mut info.rpc_networks),
             },
-            logger: logger.bind(bound_fields_json),
+            logger,
         };
         let process_env = crate::config_parsing::process_env::ProcessEnv::read();
         if let Some(home) = process_env.home.as_deref() {
             info.project_dir = format::home_relative(&info.project_dir, home);
         }
-        let to_napi =
-            |e: io::Error| napi::Error::from_reason(format!("Failed to start the TUI: {e}"));
-        let tty = Tty::open().map_err(to_napi)?;
-        tty.size().map_err(to_napi)?;
+        let tty = Tty::open()?;
+        tty.size()?;
         let mut session = Session::new(
             tty.clone(),
             Palette {
@@ -347,7 +342,7 @@ impl Tui {
         if let Some(cursor) = cursor_position() {
             session.started_at(cursor);
         }
-        session.hide_cursor().map_err(to_napi)?;
+        session.hide_cursor()?;
         let (commands, receiver) = mpsc::channel();
         thread::Builder::new()
             .name("envio-tui".to_string())
@@ -360,8 +355,7 @@ impl Tui {
                     &readings,
                     receiver,
                 )
-            })
-            .map_err(to_napi)?;
+            })?;
         *DISPLAY.lock() = Some(commands.clone());
         messages.ask(commands.clone());
         Ok(Tui {
@@ -372,8 +366,7 @@ impl Tui {
 
     /// Draws the final frame and returns once it is on screen, so it can run
     /// from an exit handler.
-    #[napi]
-    pub fn stop(&mut self) {
+    fn stop(&mut self) {
         if !std::mem::replace(&mut self.running, false) {
             return;
         }
@@ -383,6 +376,90 @@ impl Tui {
             let _ = done.recv_timeout(Duration::from_secs(2));
         }
     }
+}
+
+/// The signals that end the process without an `exit` event when nothing else
+/// listens for them.
+const ENDING_SIGNALS: [&str; 3] = ["SIGINT", "SIGTERM", "SIGHUP"];
+
+/// Draws the run `readings` reads until the process ends: the display a
+/// process that draws for its run shows. One that can't start is logged
+/// through `logger`, and the run goes on without it.
+pub(crate) fn draw_until_exit(
+    env: Env,
+    config: &IndexerConfig,
+    readings: Arc<Readings>,
+    logger: &BoundLogger,
+) {
+    let started = Tui::start(config, readings, logger.clone())
+        .map_err(|error| format!("Failed to start the TUI: {error}"))
+        .and_then(|tui| {
+            let tui = Arc::new(Mutex::new(tui));
+            finish_on_exit(env, &tui).map_err(|error| {
+                tui.lock().stop();
+                error.reason.clone()
+            })
+        });
+    if let Err(message) = started {
+        logger.log(
+            Level::WARN,
+            "Failed to start the TUI. Continuing without it.",
+            &json!({ "err": message }),
+        );
+    }
+}
+
+/// `process.on` and `process.off`.
+type Subscribe<'env> = Function<'env, FnArgs<(String, Function<'env, (), ()>)>, Unknown<'env>>;
+
+/// Finishes the display when the process exits. A signal nothing else
+/// listens for ends the process without an `exit` event, so the display
+/// finishes first and the signal is raised again once its default action is
+/// back.
+fn finish_on_exit(env: Env, tui: &Arc<Mutex<Tui>>) -> napi::Result<()> {
+    let process: Object = env.get_global()?.get_named_property("process")?;
+    let on: Subscribe = process.get_named_property("on")?;
+    let finish = {
+        let tui = tui.clone();
+        env.create_function_from_closure::<(), (), _>("finishTui", move |_| {
+            tui.lock().stop();
+            Ok(())
+        })?
+    };
+    on.apply(process, ("exit".to_string(), finish).into())?;
+    for signal in ENDING_SIGNALS {
+        // The listener removes itself, so it holds a reference to itself.
+        let listener_ref: Rc<RefCell<Option<FunctionRef<(), ()>>>> = Rc::default();
+        let listener = {
+            let tui = tui.clone();
+            let listener_ref = listener_ref.clone();
+            env.create_function_from_closure::<(), (), _>("finishTuiOnSignal", move |ctx| {
+                let env = &*ctx.env;
+                let process: Object = env.get_global()?.get_named_property("process")?;
+                let listener_count: Function<String, u32> =
+                    process.get_named_property("listenerCount")?;
+                if listener_count.apply(process, signal.to_string())? != 1 {
+                    return Ok(());
+                }
+                tui.lock().stop();
+                if let Some(listener) = listener_ref.borrow_mut().take() {
+                    let off: Subscribe = process.get_named_property("off")?;
+                    off.apply(
+                        process,
+                        (signal.to_string(), listener.borrow_back(env)?).into(),
+                    )?;
+                }
+                let kill: Function<FnArgs<(u32, String)>, Unknown> =
+                    process.get_named_property("kill")?;
+                let pid: u32 = process.get_named_property("pid")?;
+                kill.apply(process, (pid, signal.to_string()).into())?;
+                Ok(())
+            })?
+        };
+        *listener_ref.borrow_mut() = Some(listener.create_ref()?);
+        on.apply(process, (signal.to_string(), listener).into())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

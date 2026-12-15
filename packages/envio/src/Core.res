@@ -15,7 +15,6 @@ type clockCtor
 type chainBufferCtor
 type pageCtor
 type addressStoreCtor
-type tuiCtor
 type loggerCtor
 // Test-only: a local HyperSync server, bound by MockHyperSyncServer in envio-tests.
 type mockHyperSyncServerCtor
@@ -102,8 +101,6 @@ type addon = {
   page: pageCtor,
   @as("AddressStore")
   addressStore: addressStoreCtor,
-  @as("Tui")
-  tui: tuiCtor,
   @as("Logger")
   logger: loggerCtor,
   writeStdoutLine: string => unit,

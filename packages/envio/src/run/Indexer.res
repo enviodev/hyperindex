@@ -29,6 +29,9 @@ type serve = {
   // Holds the process open while it serves, as a listening Node server does:
   // off for a test's indexer.
   keepProcessAlive: bool,
+  // Draws the run's progress display from when it starts, if the environment
+  // asks for one: off for a test's indexer.
+  drawsProgress: bool,
 }
 
 type options = {

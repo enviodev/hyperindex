@@ -373,7 +373,8 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
       ~reset,
       ~isDevelopmentMode=config.isDev,
       ~logger,
-      ~serve={keepProcessAlive: true},
+      // Draws the run's display from here on, when the environment asks.
+      ~serve={keepProcessAlive: true, drawsProgress: true},
     ),
     HandlerLoader.typeCheck(~config, ~logger, ~autoLoadFiles),
   ))
@@ -393,7 +394,7 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
 
   // Decided before the first fork: it is what makes a worker's output the
   // supervisor's to print.
-  let shouldUseTui = Tui.shouldUse(~config)
+  let drawsProgress = config.env.tui
   // A run that resumed with every chain already caught up owes nobody a wait:
   // its workers start realtime and there is no barrier to open.
   let holdRealtime = !(indexer->Runtime.isRealtime)
@@ -406,17 +407,13 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
         ~holdRealtime,
         ~isDev=config.isDev,
         ~indexerEnv=config.env,
-        ~pipeOutput=shouldUseTui,
+        ~pipeOutput=drawsProgress,
         ~onSnapshot=snapshot => {
           indexer->Indexer.addWorkerSnapshot(worker->name, snapshot)
           group->releaseIfAtHead
         },
       )
     )
-
-  if shouldUseTui {
-    Tui.start(~config, ~logger, ~indexer)
-  }
 
   // Whichever signal asks the run to stop, the supervisor is the one that
   // stops the workers: an interrupt from the terminal reaches them too, but
@@ -432,7 +429,7 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
 
   switch outcome {
   | Stopped => NodeJs.process->NodeJs.exitWithCode(Success)
-  | Finished if !shouldUseTui =>
+  | Finished if !drawsProgress =>
     logger->Logger.info("Exiting with success")
     NodeJs.process->NodeJs.exitWithCode(Success)
   | Finished =>

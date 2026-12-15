@@ -401,8 +401,6 @@ exception FatalError(exn)
     ~exitAfterFirstEventBlock=false,
     ~patchConfig: option<(Config.t, HandlerRegister.registrations) => Config.t>=?,
   ) => {
-    // A worker reports to its supervisor, which draws for the whole run.
-    let shouldUseTui = Tui.shouldUse(~suppressed=isTest || Worker.isEnabled(), ~config)
     // isDevelopmentMode controls whether the indexer stays alive after all
     // chains finish (keepProcessAlive) and whether the console API is exposed.
     // Set by `envio dev` via the public config's `isDev` field; `envio start`
@@ -425,7 +423,9 @@ exception FatalError(exn)
         ~logger,
         // A worker reports through its supervisor, which owns the one server
         // and the one display the run has.
-        ~serve=?isTest || Worker.isEnabled() ? None : Some({Indexer.keepProcessAlive: true}),
+        ~serve=?isTest || Worker.isEnabled()
+          ? None
+          : Some({Indexer.keepProcessAlive: true, drawsProgress: true}),
       ),
       typeCheck,
     ))
@@ -475,17 +475,13 @@ exception FatalError(exn)
       ~indexer,
       ~registrations,
       ~isDevelopmentMode,
-      ~shouldUseTui,
       ~exitAfterFirstEventBlock,
       ~holdRealtime=Worker.config()->Option.mapOr(false, worker => worker.holdRealtime),
       ~onError,
     )
     setHostState(state)
-    // Before what reads the run's metrics: the TUI draws its first frame at once.
+    // Draws the run's progress display too, when this process is the one to.
     state->RuntimeHost.start
-    if shouldUseTui {
-      Tui.start(~config, ~logger, ~indexer)
-    }
     Worker.bindRun(
       ~report=() => state->HostState.workerReport,
       ~onReleaseRealtime=() => state->HostState.runtime->Runtime.releaseRealtime,

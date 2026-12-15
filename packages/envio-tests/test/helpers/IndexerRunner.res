@@ -429,7 +429,7 @@ let run = async (
       ~headRetry=?startBlockRetry,
       ~sourceTiming=?startupTiming,
       // Any free port: tests run side by side, and `metric` scrapes it.
-      ~serve={port: 0, keepProcessAlive: false},
+      ~serve={port: 0, keepProcessAlive: false, drawsProgress: false},
     )
     let storage =
       Storage.make(~client, ~cacheDir)
@@ -482,7 +482,6 @@ let run = async (
       ~targetBufferSize?,
       ~inMemoryObjectsTarget?,
       ~isDevelopmentMode=false,
-      ~shouldUseTui=false,
       ~holdRealtime={holdRealtime || superviseRun},
       ~onError,
       ~onExit?,

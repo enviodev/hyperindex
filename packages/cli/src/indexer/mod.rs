@@ -79,6 +79,10 @@ pub struct ServeOptions {
     /// Holds the process open while it serves, as a listening Node server
     /// does: off for a test's indexer.
     pub keep_process_alive: bool,
+    /// Draws the run's progress display from when it starts, if the
+    /// environment asks for one (`ENVIO_TUI`, or a terminal watching): off for
+    /// a test's indexer.
+    pub draws_progress: bool,
 }
 
 #[napi]
@@ -90,6 +94,9 @@ pub struct Indexer {
     readings: Arc<Readings>,
     /// None for an indexer that doesn't serve. Stops serving when dropped.
     server: Option<Server>,
+    /// What the progress display logs through, while this process has yet
+    /// to draw it: taken when the run starts.
+    display: Mutex<Option<BoundLogger>>,
 }
 
 /// The HTTP server of a serving indexer.
@@ -390,6 +397,11 @@ impl Indexer {
                 clickhouse: storage.clickhouse.clone(),
             });
         let storage = StorageHandle::connect(storage, config.schema.clone(), logger.clone())?;
+        let display = options
+            .serve
+            .as_ref()
+            .filter(|serve| serve.draws_progress && config.env.tui)
+            .map(|_| logger.clone());
         let (server, target_buffer_size) = match options.serve {
             Some(serve) => {
                 let indexer_env = &config.env;
@@ -460,7 +472,7 @@ impl Indexer {
             cache_dir: PathBuf::from(options.cache_dir),
             logger: storage.logger.clone(),
         };
-        env.spawn_future(async move {
+        let started = async move {
             let started = startup::start(
                 &startup_storage,
                 &heads,
@@ -472,7 +484,8 @@ impl Indexer {
             match started {
                 Ok(started) => {
                     let server = server.map(UnboundServer::bind).transpose()?;
-                    let indexer = Indexer::started(config, storage, started, readings, server)?;
+                    let indexer =
+                        Indexer::started(config, storage, started, readings, server, display)?;
                     if let IndexerChains::Supervising(chains) = &indexer.chains {
                         indexer.readings.start_supervising(
                             &chains.config.startup,
@@ -494,6 +507,13 @@ impl Indexer {
                     Err(napi::Error::from_reason(message))
                 }
             }
+        };
+        env.spawn_future_with_callback(started, |env, indexer| {
+            // A supervisor's run starts once it is made.
+            if let IndexerChains::Supervising(_) = &indexer.chains {
+                indexer.draw_progress(*env);
+            }
+            Ok(indexer)
         })
     }
 
@@ -528,6 +548,7 @@ impl Indexer {
             chains: IndexerChains::None,
             readings: Readings::new(),
             server: None,
+            display: Mutex::new(None),
         })
     }
 
@@ -552,6 +573,7 @@ impl Indexer {
             ),
             readings: Readings::new(),
             server: None,
+            display: Mutex::new(None),
         })
     }
 
@@ -652,9 +674,20 @@ impl IndexingChains {
 }
 
 impl Indexer {
-    /// What the display reads the run from.
-    pub(crate) fn readings(&self) -> Arc<Readings> {
-        self.readings.clone()
+    /// Whether this process is to draw the run's progress display.
+    fn draws_progress(&self) -> bool {
+        self.display.lock().is_some()
+    }
+
+    /// Draws the run's progress display until the process ends, when this
+    /// process is the one to: once, at the start of the run.
+    fn draw_progress(&self, env: Env) {
+        let Some(logger) = self.display.lock().take() else {
+            return;
+        };
+        if let Ok(chains) = self.config_chains() {
+            crate::tui::draw_until_exit(env, &chains.config, self.readings.clone(), &logger);
+        }
     }
 
     /// The indexer a start leaves: what it resumed stays here for `start`.
@@ -664,6 +697,7 @@ impl Indexer {
         started: Started,
         readings: Arc<Readings>,
         server: Option<Server>,
+        display: Option<BoundLogger>,
     ) -> napi::Result<Indexer> {
         let config_chains = |chains: Vec<ResumedChain>| ConfigChains {
             config,
@@ -688,6 +722,7 @@ impl Indexer {
             chains,
             readings,
             server,
+            display: Mutex::new(display),
         })
     }
 
@@ -840,6 +875,7 @@ chains:
             ),
             readings: Readings::new(),
             server: None,
+            display: Mutex::new(None),
         };
         assert_eq!(
             indexer.contract_addresses(1, "Token".to_string()).unwrap(),

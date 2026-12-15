@@ -211,6 +211,8 @@ impl Indexer {
                 &clock,
             )?);
         }
+        // A display holds the process open, as it is the operator's to stop.
+        let keep_process_alive = config.keep_process_alive || self.draws_progress();
         // Dropped only once every chain is built: a start that fails leaves
         // `contractAddresses` answering from them.
         *rows = StartingRows::default();
@@ -221,7 +223,7 @@ impl Indexer {
             config: RunConfig {
                 batch_size: config.batch_size,
                 should_rollback_on_reorg: config.should_rollback_on_reorg,
-                keep_process_alive: config.keep_process_alive,
+                keep_process_alive,
                 exit_after_first_event_block: config.exit_after_first_event_block,
             },
             hold_realtime: config.hold_realtime,
@@ -244,6 +246,9 @@ impl Indexer {
             target_buffer_size: config.target_buffer_size,
         });
         running.start();
+        // Once the run's readings have started: the display draws its first
+        // frame from them at once.
+        self.draw_progress(env);
         run_woken(env)
     }
 

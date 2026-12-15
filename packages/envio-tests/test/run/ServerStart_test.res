@@ -49,7 +49,7 @@ describe("The indexer server", () => {
         ~reset=true,
         ~isDevelopmentMode=false,
         ~logger,
-        ~serve={port, keepProcessAlive: false},
+        ~serve={port, keepProcessAlive: false, drawsProgress: false},
       )
       "made"
     } catch {
