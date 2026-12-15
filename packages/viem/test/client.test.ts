@@ -205,9 +205,14 @@ test("other actions go through the native fetch and return what viem returns", a
     to: addresses[2].toLowerCase(), transactionIndex: "0x0", value: "0x1", type: "0x2", accessList: [], chainId: "0x1",
     v: "0x1", r: `0x${"33".repeat(32)}`, s: `0x${"44".repeat(32)}`, yParity: "0x1",
   };
-  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: r.method === "eth_getTransactionByHash" ? tx : r.method === "eth_blockNumber" ? "0x1234" : null } });
+  let found = tx;
+  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: r.method === "eth_getTransactionByHash" ? found : r.method === "eth_blockNumber" ? "0x1234" : null } });
   await same((c) => c.getTransaction({ hash: tx.hash }));
   await same((c) => c.getBlockNumber());
+  // A result of 4 KB or more reaches JS as a string over the addon's buffer.
+  found = { ...tx, input: `0x${"ab".repeat(8192)}` };
+  await same((c) => c.getTransaction({ hash: tx.hash }));
+  found = tx;
   // A reply too large or an HTTP error fails the native attempt; viem then
   // makes the request itself, once more.
   await same((c) => c.getTransaction({ hash: tx.hash }), {

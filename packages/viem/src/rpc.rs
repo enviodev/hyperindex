@@ -49,6 +49,20 @@ unsafe extern "C" {
         env: napi_env,
         func: napi_threadsafe_function,
     ) -> napi::napi_status;
+    fn napi_adjust_external_memory(
+        env: napi_env,
+        change: i64,
+        result: *mut i64,
+    ) -> napi::napi_status;
+    fn node_api_create_external_string_latin1(
+        env: napi_env,
+        string: *mut std::ffi::c_char,
+        length: usize,
+        finalize_callback: Option<unsafe extern "C" fn(napi_env, *mut c_void, *mut c_void)>,
+        finalize_hint: *mut c_void,
+        result: *mut napi_value,
+        copied: *mut bool,
+    ) -> napi::napi_status;
     fn napi_call_function(
         env: napi_env,
         recv: napi_value,
@@ -214,17 +228,13 @@ unsafe extern "C" fn deliver_all(
             Finished::Fetch(done) => done,
             Finished::Call(call) => {
                 unsafe {
-                    let (status, value) = match (&call.data, call.plan) {
+                    let (status, value) = match (call.data, call.plan) {
                         (Some(json), None) => (
                             if call.rpc_error { 5.0 } else { 4.0 },
-                            if json.is_ascii() {
-                                napi::latin1(env, json)
-                            } else {
-                                napi::utf8(env, json)
-                            },
+                            json_string(env, json),
                         ),
                         (Some(data), Some(plan)) => {
-                            let value = crate::decode_with_plan(env, plan, data, &mut rpc.hex);
+                            let value = crate::decode_with_plan(env, plan, &data, &mut rpc.hex);
                             let mut kind = 0i32;
                             napi::napi_typeof(env, value, &mut kind);
                             // 0 is napi_undefined: the bytes didn't decode.
@@ -976,5 +986,62 @@ pub(crate) unsafe extern "C" fn rpc_request(env: napi_env, info: napi_callback_i
             work: Work::Request { method, params },
         });
         napi::number(env, f64::from(id))
+    }
+}
+
+/// Results this large go to JS as external strings: V8 reads the bytes in
+/// place, and they leave the JS heap's young generation alone.
+const EXTERNAL_FROM: usize = 4096;
+
+/// Node passes the string pointer as `data`; the owning `Box<Vec<u8>>` travels as `hint`.
+unsafe extern "C" fn free_external(env: napi_env, _data: *mut c_void, hint: *mut c_void) {
+    let json = unsafe { Box::from_raw(hint.cast::<Vec<u8>>()) };
+    let mut total = 0;
+    unsafe {
+        napi_adjust_external_memory(
+            env,
+            -i64::try_from(json.capacity()).unwrap_or(i64::MAX),
+            &mut total,
+        )
+    };
+}
+
+/// `json` as a JS string: external when large and ASCII, copied otherwise.
+unsafe fn json_string(env: napi_env, json: Vec<u8>) -> napi_value {
+    unsafe {
+        if json.len() < EXTERNAL_FROM || !json.is_ascii() {
+            return if json.is_ascii() {
+                napi::latin1(env, &json)
+            } else {
+                napi::utf8(env, &json)
+            };
+        }
+        // V8 does not see the buffer: report it, or GC runs too rarely and RSS grows.
+        let mut total = 0;
+        napi_adjust_external_memory(
+            env,
+            i64::try_from(json.capacity()).unwrap_or(i64::MAX),
+            &mut total,
+        );
+        let boxed = Box::new(json);
+        let (pointer, length) = (boxed.as_ptr().cast_mut(), boxed.len());
+        let data = Box::into_raw(boxed);
+        let mut result = ptr::null_mut();
+        let mut copied = false;
+        let status = node_api_create_external_string_latin1(
+            env,
+            pointer.cast(),
+            length,
+            Some(free_external),
+            data.cast(),
+            &mut result,
+            &mut copied,
+        );
+        // When `copied`, Node has already run the finalizer.
+        if status != napi::NAPI_OK {
+            free_external(env, ptr::null_mut(), data.cast());
+            return napi::undefined(env);
+        }
+        result
     }
 }
