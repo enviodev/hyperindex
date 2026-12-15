@@ -13,20 +13,28 @@ export * from "viem";
 
 const addressRegex = /^0x[a-fA-F0-9]{40}$/;
 
+// Digests asked for as bytes are written here and copied out with `slice`.
+// Off-heap (an explicit ArrayBuffer), so the native side can hold its address.
+const scratch = new Uint8Array(new ArrayBuffer(64));
+const SCRATCH_OUT = 2;
+
 // --- hashes ---------------------------------------------------------------
 
 export function keccak256(value, to_) {
-  const hash = native.keccak256(value, to_ === "bytes");
+  const hash = native.keccak256(value, to_ === "bytes" && SCRATCH_OUT);
+  if (hash === true) return scratch.slice(0, 32);
   return hash === undefined ? viem.keccak256(value, to_) : hash;
 }
 
 export function sha256(value, to_) {
-  const hash = native.sha256(value, to_ === "bytes");
+  const hash = native.sha256(value, to_ === "bytes" && SCRATCH_OUT);
+  if (hash === true) return scratch.slice(0, 32);
   return hash === undefined ? viem.sha256(value, to_) : hash;
 }
 
 export function ripemd160(value, to_) {
-  const hash = native.ripemd160(value, to_ === "bytes");
+  const hash = native.ripemd160(value, to_ === "bytes" && SCRATCH_OUT);
+  if (hash === true) return scratch.slice(0, 20);
   return hash === undefined ? viem.ripemd160(value, to_) : hash;
 }
 
@@ -135,7 +143,7 @@ export function hashMessage(message, to_) {
 
 const planIds = new WeakMap();
 
-native.init((...values) => values);
+native.init((...values) => values, scratch);
 
 // `(a0, a1) => ({ "x": a0, "y": a1 })`: an object literal builds each decoded
 // tuple, so every value of one tuple type shares a hidden class. The same
@@ -241,8 +249,8 @@ const eventPlan = (item) => {
 const decodeTopic = (index, topic) => {
   const { param, kind, single } = index;
   if (kind === "hashed") return topic;
+  if (kind === "address") return native.topicAddress(topic);
   if (kind !== "decode" && topicRegex.test(topic)) {
-    if (kind === "address") return checksumOf(`0x${topic.slice(26)}`);
     if (kind === "uint") return BigInt(topic);
     return topic.slice(0, 2 + Number(param.type.slice(5)) * 2).toLowerCase();
   }
@@ -275,7 +283,12 @@ export function decodeEventLog(parameters) {
         } else for (let i = 0; i < plan.names.length; i++) args[plan.names[i]] = decoded[i];
       }
       if (ok) {
-        return { eventName: plan.name, args: Object.values(args).length > 0 ? args : undefined };
+        let hasArgs = false;
+        for (const _ in args) {
+          hasArgs = true;
+          break;
+        }
+        return { eventName: plan.name, args: hasArgs ? args : undefined };
       }
     }
   }

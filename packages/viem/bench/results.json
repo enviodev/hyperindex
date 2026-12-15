@@ -5,287 +5,287 @@
     "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
     "date": "2026-12-15"
   },
-  "geomean": 2.71865584011958,
+  "geomean": 8.80153085309257,
   "rows": [
     {
       "name": "keccak256 32-byte hex",
       "fn": "keccak256",
-      "viemNs": 10398.326236263712,
-      "envioNs": 430.1055404243104,
-      "speedup": 24.176220157511786
+      "viemNs": 10402.336698008847,
+      "envioNs": 368.34507848106205,
+      "speedup": 28.240737573866262
     },
     {
       "name": "keccak256 32-byte hex to bytes",
       "fn": "keccak256",
-      "viemNs": 9912.87138157895,
-      "envioNs": 828.5228439708444,
-      "speedup": 11.964511846251257
+      "viemNs": 10008.134574468084,
+      "envioNs": 890.8287483377686,
+      "speedup": 11.234633584897933
     },
     {
       "name": "keccak256 Uint8Array",
       "fn": "keccak256",
-      "viemNs": 10029.062998670228,
-      "envioNs": 375.6579276842962,
-      "speedup": 26.69732823287753
+      "viemNs": 10667.405255681862,
+      "envioNs": 374.26663040874905,
+      "speedup": 28.502154317181933
     },
     {
       "name": "sha256 32-byte hex",
       "fn": "sha256",
-      "viemNs": 2325.026260829206,
-      "envioNs": 198.5638004288448,
-      "speedup": 11.709215153052924
+      "viemNs": 2915.693019278598,
+      "envioNs": 141.43490526188802,
+      "speedup": 20.615088007304514
     },
     {
       "name": "ripemd160 32-byte hex",
       "fn": "ripemd160",
-      "viemNs": 2593.292472375692,
-      "envioNs": 350.9240971182658,
-      "speedup": 7.389895688758358
+      "viemNs": 3009.1501925545363,
+      "envioNs": 299.5770805374467,
+      "speedup": 10.044660917170521
     },
     {
       "name": "getAddress lowercase",
       "fn": "getAddress",
-      "viemNs": 15778.535677083266,
-      "envioNs": 609.7064064531794,
-      "speedup": 25.87890747100905
+      "viemNs": 15157.005241935585,
+      "envioNs": 626.5393110130972,
+      "speedup": 24.191626886790417
     },
     {
       "name": "getAddress lowercase (hot 1024)",
       "fn": "getAddress",
-      "viemNs": 515.297398695053,
-      "envioNs": 20.07198365609009,
-      "speedup": 25.672470022099947
+      "viemNs": 511.6308802663173,
+      "envioNs": 19.827414652561725,
+      "speedup": 25.80421548808503
     },
     {
       "name": "checksumAddress",
       "fn": "checksumAddress",
-      "viemNs": 14352.995265151472,
-      "envioNs": 584.1651479750813,
-      "speedup": 24.570098566995867
+      "viemNs": 15077.378505609046,
+      "envioNs": 597.6638911907175,
+      "speedup": 25.227186597421156
     },
     {
       "name": "isAddress checksummed",
       "fn": "isAddress",
-      "viemNs": 16777.147600446286,
-      "envioNs": 906.2460446859931,
-      "speedup": 18.51279539240299
+      "viemNs": 18913.965851814213,
+      "envioNs": 922.9973671259711,
+      "speedup": 20.4918957794089
     },
     {
       "name": "isAddress lowercase",
       "fn": "isAddress",
-      "viemNs": 225.70094336783922,
-      "envioNs": 224.20519114658134,
-      "speedup": 1.0066713541002714
+      "viemNs": 231.1216395695683,
+      "envioNs": 231.05499094292068,
+      "speedup": 1.0002884535251786
     },
     {
       "name": "getContractAddress CREATE",
       "fn": "getContractAddress",
-      "viemNs": 41947.179347825724,
-      "envioNs": 39393.66601562474,
-      "speedup": 1.0648204036453013
+      "viemNs": 42636.01164772746,
+      "envioNs": 834.1399911031848,
+      "speedup": 51.113736426111835
     },
     {
       "name": "getContractAddress CREATE2",
       "fn": "getContractAddress",
-      "viemNs": 43581.87500000034,
-      "envioNs": 872.7945639534852,
-      "speedup": 49.93371498853996
+      "viemNs": 44938.41951650966,
+      "envioNs": 823.2722547857383,
+      "speedup": 54.585125704503625
     },
     {
       "name": "labelhash",
       "fn": "labelhash",
-      "viemNs": 10371.590831044028,
-      "envioNs": 412.0267602152854,
-      "speedup": 25.172129173417854
+      "viemNs": 10225.519021739285,
+      "envioNs": 350.83926199296053,
+      "speedup": 29.145879978348763
     },
     {
       "name": "namehash",
       "fn": "namehash",
-      "viemNs": 61299.053710937915,
-      "envioNs": 1711.3139256387235,
-      "speedup": 35.81987664131169
+      "viemNs": 60777.28445512775,
+      "envioNs": 1678.2614195597923,
+      "speedup": 36.21443223730283
     },
     {
       "name": "hashMessage string",
       "fn": "hashMessage",
-      "viemNs": 12015.494140625193,
-      "envioNs": 429.1712886155598,
-      "speedup": 27.99696638464637
+      "viemNs": 11928.851681472026,
+      "envioNs": 397.38833343930423,
+      "speedup": 30.01812252068542
     },
     {
       "name": "toEventSelector signature",
       "fn": "toEventSelector",
-      "viemNs": 14775.440917968563,
-      "envioNs": 14215.238162878759,
-      "speedup": 1.0394086084714853
+      "viemNs": 15268.652394480614,
+      "envioNs": 727.517472648975,
+      "speedup": 20.98733428200108
     },
     {
       "name": "toFunctionSelector signature",
       "fn": "toFunctionSelector",
-      "viemNs": 16193.02451508643,
-      "envioNs": 16362.817887930949,
-      "speedup": 0.9896232193007687
+      "viemNs": 15558.416804635832,
+      "envioNs": 725.8490776943377,
+      "speedup": 21.43478208177546
     },
     {
       "name": "decodeEventLog Transfer",
       "fn": "decodeEventLog",
-      "viemNs": 31339.41145833319,
-      "envioNs": 37763.933749999975,
-      "speedup": 0.8298767725259345
+      "viemNs": 30911.05407072279,
+      "envioNs": 2116.572314981951,
+      "speedup": 14.604298587826129
     },
     {
       "name": "decodeEventLog UniswapV3 Swap",
       "fn": "decodeEventLog",
-      "viemNs": 23887.157031249728,
-      "envioNs": 20927.60659722204,
-      "speedup": 1.1414184856867744
+      "viemNs": 18239.412306201295,
+      "envioNs": 1311.2645850810748,
+      "speedup": 13.909787935799061
     },
     {
       "name": "decodeAbiParameters mixed",
       "fn": "decodeAbiParameters",
-      "viemNs": 7886.58954831925,
-      "envioNs": 8021.731461864539,
-      "speedup": 0.9831530244825876
+      "viemNs": 8004.772504266377,
+      "envioNs": 1183.9483980429347,
+      "speedup": 6.7610822545123215
     },
     {
       "name": "decodeAbiParameters uint256[32]",
       "fn": "decodeAbiParameters",
-      "viemNs": 13083.854880136803,
-      "envioNs": 13189.576171875216,
-      "speedup": 0.9919844815056417
+      "viemNs": 14855.273338607903,
+      "envioNs": 1833.3099100859806,
+      "speedup": 8.102979892751032
     },
     {
       "name": "encodeAbiParameters mixed",
       "fn": "encodeAbiParameters",
-      "viemNs": 3167.598432239032,
-      "envioNs": 3106.008795529816,
-      "speedup": 1.0198291894079168
+      "viemNs": 3650.659530520951,
+      "envioNs": 1735.4961949481842,
+      "speedup": 2.103524940675509
     },
     {
       "name": "encodeAbiParameters uint256[32]",
       "fn": "encodeAbiParameters",
-      "viemNs": 3608.8284855769466,
-      "envioNs": 3477.160416666594,
-      "speedup": 1.0378665500387174
+      "viemNs": 4044.2547144397754,
+      "envioNs": 3155.2616293742567,
+      "speedup": 1.2817494044834
     },
     {
       "name": "decodeFunctionData transfer",
       "fn": "decodeFunctionData",
-      "viemNs": 30398.54284274255,
-      "envioNs": 27992.17141544077,
-      "speedup": 1.0859658720857361
+      "viemNs": 29134.297839506453,
+      "envioNs": 680.6072472052936,
+      "speedup": 42.80632914083354
     },
     {
       "name": "encodeFunctionData transfer",
       "fn": "encodeFunctionData",
-      "viemNs": 1362.6922692587418,
-      "envioNs": 1379.0185891544127,
-      "speedup": 0.9881609138382378
+      "viemNs": 1296.209991708084,
+      "envioNs": 448.9960967433094,
+      "speedup": 2.8869070379672497
     },
     {
       "name": "decodeFunctionResult balanceOf",
       "fn": "decodeFunctionResult",
-      "viemNs": 1429.8962700076202,
-      "envioNs": 1516.0465973344221,
-      "speedup": 0.9431743539556929
+      "viemNs": 1751.631226679124,
+      "envioNs": 202.22891231665653,
+      "speedup": 8.661626107825589
     },
     {
       "name": "encodeEventTopics Transfer",
       "fn": "encodeEventTopics",
-      "viemNs": 11737.599414062317,
-      "envioNs": 12349.55823863638,
-      "speedup": 0.9504469056504782
+      "viemNs": 13546.43857758614,
+      "envioNs": 488.2373821859993,
+      "speedup": 27.74559890710187
     },
     {
       "name": "encodePacked address,uint256",
       "fn": "encodePacked",
-      "viemNs": 528.490293827503,
-      "envioNs": 526.35857753785,
-      "speedup": 1.0040499317017395
+      "viemNs": 511.8426992358281,
+      "envioNs": 504.3030268394971,
+      "speedup": 1.0149506784513722
     },
     {
       "name": "hashTypedData Mail",
       "fn": "hashTypedData",
-      "viemNs": 201199.55937499867,
-      "envioNs": 200924.32499999405,
-      "speedup": 1.0013698409836869
+      "viemNs": 203648.71223958404,
+      "envioNs": 4802.851146260283,
+      "speedup": 42.40162895703194
     },
     {
       "name": "recoverAddress",
       "fn": "recoverAddress",
-      "viemNs": 1357446.0312499923,
-      "envioNs": 1303533.2499999867,
-      "speedup": 1.041358961307666
+      "viemNs": 1231360.6328125389,
+      "envioNs": 32878.486111111255,
+      "speedup": 37.45186529121855
     },
     {
       "name": "recoverMessageAddress",
       "fn": "recoverMessageAddress",
-      "viemNs": 1294838.609375006,
-      "envioNs": 1434882.2812499974,
-      "speedup": 0.9024005845601547
+      "viemNs": 1258668.4453124804,
+      "envioNs": 33446.19960387263,
+      "speedup": 37.63262972235396
     },
     {
       "name": "verifyMessage",
       "fn": "verifyMessage",
-      "viemNs": 1240491.921874991,
-      "envioNs": 1284714.1562500042,
-      "speedup": 0.9655781528055275
+      "viemNs": 1285312.0156250384,
+      "envioNs": 33990.13179347733,
+      "speedup": 37.81426984262792
     },
     {
       "name": "formatUnits 18",
       "fn": "formatUnits",
-      "viemNs": 149.79049418836422,
-      "envioNs": 146.07733863742664,
-      "speedup": 1.0254191073411727
+      "viemNs": 142.8955119802468,
+      "envioNs": 142.61343550349986,
+      "speedup": 1.0019779095549521
     },
     {
       "name": "formatEther",
       "fn": "formatEther",
-      "viemNs": 150.57846380099608,
-      "envioNs": 145.41908430232945,
-      "speedup": 1.0354793837646519
+      "viemNs": 143.95030267319322,
+      "envioNs": 144.11396047252092,
+      "speedup": 0.9988643862205223
     },
     {
       "name": "parseUnits 18",
       "fn": "parseUnits",
-      "viemNs": 231.72745458476962,
-      "envioNs": 234.11767712235425,
-      "speedup": 0.9897905080600323
+      "viemNs": 229.2056889301751,
+      "envioNs": 231.50480294349802,
+      "speedup": 0.99006882801527
     },
     {
       "name": "hexToBigInt",
       "fn": "hexToBigInt",
-      "viemNs": 116.41818848565988,
-      "envioNs": 119.61432285021493,
-      "speedup": 0.9732796684510988
+      "viemNs": 118.59428366771725,
+      "envioNs": 115.35224804985445,
+      "speedup": 1.0281055260965666
     },
     {
       "name": "hexToNumber",
       "fn": "hexToNumber",
-      "viemNs": 77.0846399132553,
-      "envioNs": 78.3929989965724,
-      "speedup": 0.9833102560169397
+      "viemNs": 76.39777820333511,
+      "envioNs": 76.31573214460143,
+      "speedup": 1.0010750870944698
     },
     {
       "name": "toHex bigint",
       "fn": "toHex",
-      "viemNs": 92.16505480731136,
-      "envioNs": 91.72835491879813,
-      "speedup": 1.004760794946119
+      "viemNs": 86.25827253238634,
+      "envioNs": 82.4610576161912,
+      "speedup": 1.0460485837311109
     },
     {
       "name": "hexToString",
       "fn": "hexToString",
-      "viemNs": 205.84967069154837,
-      "envioNs": 215.79363132910726,
-      "speedup": 0.9539191190383495
+      "viemNs": 198.1980712519127,
+      "envioNs": 169.39370889644448,
+      "speedup": 1.1700438731941172
     },
     {
       "name": "toRlp",
       "fn": "toRlp",
-      "viemNs": 866.8862349814906,
-      "envioNs": 850.3829612420906,
-      "speedup": 1.019406872540455
+      "viemNs": 818.8029710967515,
+      "envioNs": 828.9025046198985,
+      "speedup": 0.9878157763224781
     }
   ]
 }

@@ -47,13 +47,31 @@ unsafe fn read_input(
     }
 }
 
-/// `bytes` as hex text, or as a `Uint8Array` when `to_bytes` is true.
+/// `bytes` as hex text, or as a `Uint8Array` when `to_bytes` is one or true.
+/// `to_bytes` value that asks for the digest in the scratch buffer.
+const SCRATCH_OUT: u32 = 2;
+
 unsafe fn output(
     env: napi_env,
     bytes: &[u8],
     to_bytes: napi_value,
     out: &mut Vec<u8>,
 ) -> napi_value {
+    // `to_bytes` is `SCRATCH_OUT` for the scratch buffer, `true` for a fresh
+    // `Uint8Array`, else hex.
+    let mut mode = 0u32;
+    if unsafe { napi::napi_get_value_uint32(env, to_bytes, &mut mode) } == napi::NAPI_OK
+        && mode == SCRATCH_OUT
+    {
+        let state = unsafe { instance(env) };
+        if bytes.len() <= state.scratch_len {
+            // The buffer's memory stays put: `scratch_ref` keeps it alive and
+            // a non-resizable `ArrayBuffer` never moves its backing store.
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), state.scratch, bytes.len()) };
+            return unsafe { napi::boolean(env, true) };
+        }
+        return unsafe { napi::uint8_array(env, bytes) };
+    }
     if unsafe { napi::truthy_bool(env, to_bytes) } {
         return unsafe { napi::uint8_array(env, bytes) };
     }
@@ -92,6 +110,29 @@ unsafe extern "C" fn checksum_address(env: napi_env, info: napi_callback_info) -
         match hex::digits(&s.text).and_then(|d| hash::checksum_into(d, &mut out)) {
             Some(()) => napi::latin1(env, &out),
             None => napi::undefined(env),
+        }
+    })
+}
+
+/// The checksummed address in an event topic (its last 20 bytes), or
+/// `undefined` unless the topic is `0x` and 64 hex digits.
+unsafe extern "C" fn topic_address(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [value] = unsafe { napi::args::<1>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        if !napi::read_latin1(env, value, &mut s.text) {
+            return napi::undefined(env);
+        }
+        s.bytes.clear();
+        let decoded = hex::digits(&s.text)
+            .filter(|digits| digits.len() == 64)
+            .is_some_and(|digits| hex::decode_digits_into(digits, &mut s.bytes));
+        match s
+            .bytes
+            .get(12..32)
+            .and_then(|tail| <&[u8; 20]>::try_from(tail).ok())
+        {
+            Some(address) if decoded => napi::latin1(env, &hash::checksum_cached(address)),
+            _ => napi::undefined(env),
         }
     })
 }
@@ -206,6 +247,12 @@ struct Instance {
     collect: napi::napi_ref,
     /// The decoder's value stack, reused across calls.
     stack: Vec<napi_value>,
+    /// The `Uint8Array` digests are written to when JS asks for bytes, held
+    /// by `scratch_ref`: JS copies the result out with `slice`, which is
+    /// cheaper than any way of creating a `Uint8Array` from here.
+    scratch_ref: napi::napi_ref,
+    scratch: *mut u8,
+    scratch_len: usize,
 }
 
 impl Default for Instance {
@@ -214,6 +261,9 @@ impl Default for Instance {
             plans: Vec::new(),
             collect: std::ptr::null_mut(),
             stack: Vec::new(),
+            scratch_ref: std::ptr::null_mut(),
+            scratch: std::ptr::null_mut(),
+            scratch_len: 0,
         }
     }
 }
@@ -301,10 +351,15 @@ unsafe extern "C" fn abi_plan_builders(env: napi_env, info: napi_callback_info) 
 
 /// Takes the JS helpers the decoder calls: `(...values) => values`.
 unsafe extern "C" fn init(env: napi_env, info: napi_callback_info) -> napi_value {
-    let [collect] = unsafe { napi::args::<1>(env, info) };
+    let [collect, scratch] = unsafe { napi::args::<2>(env, info) };
     unsafe {
         let state = instance(env);
         napi::napi_create_reference(env, collect, 1, &mut state.collect);
+        if let Some(bytes) = napi::bytes_of(env, scratch) {
+            napi::napi_create_reference(env, scratch, 1, &mut state.scratch_ref);
+            state.scratch = bytes.as_ptr().cast_mut();
+            state.scratch_len = bytes.len();
+        }
         napi::undefined(env)
     }
 }
@@ -443,6 +498,7 @@ unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_value)
         ("sha256", sha256),
         ("ripemd160", ripemd160),
         ("checksumAddress", checksum_address),
+        ("topicAddress", topic_address),
         ("labelhash", labelhash),
         ("signatureHash", signature_hash),
         ("keccakUtf8", keccak_utf8),
