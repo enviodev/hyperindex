@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use napi::bindgen_prelude::{Function, JsObjectValue, Object, Unknown};
+
 use super::Indexer;
 use super::config::{CommandFields, IndexerConfig, ProjectConfig};
 use super::host::{Host, PlannedWorker, StartIndexerOptions};
@@ -38,8 +40,17 @@ pub(crate) async fn start(run: StartRun, host: Host) -> napi::Result<ExitCode> {
     } = run;
     let project_root = system.parsed_project_paths.project_root.clone();
     // Handler files, the effect cache and the generated code are all found
-    // from the project root.
-    std::env::set_current_dir(&project_root).map_err(|error| {
+    // from the project root. Node caches its working directory and only its
+    // own `process.chdir` clears that cache, so the change goes through it.
+    let directory = project_root.to_string_lossy().into_owned();
+    host.on_js_thread(move |env| -> napi::Result<()> {
+        let process: Object = env.get_global()?.get_named_property("process")?;
+        let chdir: Function<String, Unknown> = process.get_named_property("chdir")?;
+        chdir.apply(process, directory)?;
+        Ok(())
+    })
+    .await?
+    .map_err(|error| {
         napi::Error::from_reason(format!(
             "Failed to enter the project directory {}: {error}",
             project_root.display()
