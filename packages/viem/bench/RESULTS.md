@@ -4,45 +4,46 @@ Node v22.23.5, Intel(R) Xeon(R) Processor @ 2.30GHz. Median ns per call over 5 s
 
 | case | viem (ns) | envio/viem (ns) | speedup |
 | --- | ---: | ---: | ---: |
-| keccak256 32-byte hex | 10336 | 373 | 27.7x |
-| keccak256 32-byte hex to bytes | 10944 | 386 | 28.4x |
-| keccak256 Uint8Array | 10304 | 357 | 28.9x |
-| sha256 32-byte hex | 3262 | 150 | 21.8x |
-| ripemd160 32-byte hex | 3236 | 300 | 10.8x |
-| getAddress lowercase | 14794 | 344 | 43.1x |
-| getAddress lowercase (hot 1024) | 482 | 352 | 1.4x |
-| checksumAddress | 14414 | 356 | 40.5x |
-| isAddress checksummed | 19624 | 468 | 41.9x |
-| isAddress lowercase | 236 | 84 | 2.8x |
-| getContractAddress CREATE | 41958 | 732 | 57.3x |
-| getContractAddress CREATE2 | 42652 | 726 | 58.7x |
-| labelhash | 10197 | 345 | 29.6x |
-| namehash | 60412 | 1195 | 50.5x |
-| hashMessage string | 12051 | 377 | 32.0x |
-| toEventSelector signature | 15651 | 504 | 31.0x |
-| toFunctionSelector signature | 15363 | 481 | 31.9x |
-| decodeEventLog Transfer | 18724 | 780 | 24.0x |
-| decodeEventLog UniswapV3 Swap | 7659 | 982 | 7.8x |
-| decodeAbiParameters mixed | 9292 | 1498 | 6.2x |
-| decodeAbiParameters uint256[32] | 12277 | 2195 | 5.6x |
-| encodeAbiParameters mixed | 3692 | 1593 | 2.3x |
-| encodeAbiParameters uint256[32] | 4541 | 2833 | 1.6x |
-| decodeFunctionData transfer | 18794 | 637 | 29.5x |
-| encodeFunctionData transfer | 1487 | 264 | 5.6x |
-| decodeFunctionResult balanceOf | 1451 | 196 | 7.4x |
-| encodeEventTopics Transfer | 1587 | 200 | 7.9x |
-| encodePacked address,uint256 | 567 | 546 | 1.0x |
-| hashTypedData Mail | 190667 | 5085 | 37.5x |
-| recoverAddress | 1205529 | 32659 | 36.9x |
-| recoverMessageAddress | 1251583 | 35563 | 35.2x |
-| verifyMessage | 1244710 | 33695 | 36.9x |
-| formatUnits 18 | 138 | 150 | 0.9x |
-| formatEther | 152 | 149 | 1.0x |
-| parseUnits 18 | 235 | 238 | 1.0x |
-| hexToBigInt | 113 | 112 | 1.0x |
-| hexToNumber | 74 | 79 | 0.9x |
-| toHex bigint | 83 | 87 | 1.0x |
-| hexToString | 166 | 188 | 0.9x |
-| toRlp | 816 | 803 | 1.0x |
+| keccak256 32-byte hex | 11064 | 374 | 29.6x |
+| keccak256 32-byte hex to bytes | 9990 | 380 | 26.3x |
+| keccak256 Uint8Array | 12793 | 388 | 33.0x |
+| sha256 32-byte hex | 2553 | 147 | 17.4x |
+| ripemd160 32-byte hex | 2628 | 297 | 8.8x |
+| getAddress lowercase | 15863 | 360 | 44.1x |
+| getAddress lowercase (hot 1024) | 525 | 349 | 1.5x |
+| checksumAddress | 14659 | 364 | 40.3x |
+| isAddress checksummed | 19011 | 492 | 38.7x |
+| isAddress lowercase | 229 | 85 | 2.7x |
+| getContractAddress CREATE | 43441 | 728 | 59.7x |
+| getContractAddress CREATE2 | 45829 | 761 | 60.2x |
+| labelhash | 10199 | 345 | 29.5x |
+| namehash | 62150 | 1318 | 47.1x |
+| hashMessage string | 11743 | 375 | 31.3x |
+| toEventSelector signature | 15748 | 500 | 31.5x |
+| toFunctionSelector signature | 15899 | 673 | 23.6x |
+| decodeEventLog Transfer | 22781 | 824 | 27.6x |
+| parseEventLogs 100 Transfer logs | 2786030 | 129935 | 21.4x |
+| decodeEventLog UniswapV3 Swap | 8890 | 1073 | 8.3x |
+| decodeAbiParameters mixed | 10819 | 1519 | 7.1x |
+| decodeAbiParameters uint256[32] | 14589 | 2342 | 6.2x |
+| encodeAbiParameters mixed | 4164 | 1433 | 2.9x |
+| encodeAbiParameters uint256[32] | 3797 | 2828 | 1.3x |
+| decodeFunctionData transfer | 18644 | 660 | 28.3x |
+| encodeFunctionData transfer | 1380 | 256 | 5.4x |
+| decodeFunctionResult balanceOf | 1961 | 206 | 9.5x |
+| encodeEventTopics Transfer | 1524 | 202 | 7.6x |
+| encodePacked address,uint256 | 544 | 496 | 1.1x |
+| hashTypedData Mail | 193313 | 5258 | 36.8x |
+| recoverAddress | 1443394 | 33549 | 43.0x |
+| recoverMessageAddress | 1277443 | 34023 | 37.5x |
+| verifyMessage | 1271103 | 35871 | 35.4x |
+| formatUnits 18 | 150 | 148 | 1.0x |
+| formatEther | 160 | 152 | 1.1x |
+| parseUnits 18 | 221 | 228 | 1.0x |
+| hexToBigInt | 113 | 118 | 1.0x |
+| hexToNumber | 78 | 75 | 1.0x |
+| toHex bigint | 101 | 98 | 1.0x |
+| hexToString | 201 | 283 | 0.7x |
+| toRlp | 979 | 874 | 1.1x |
 
-Geometric mean: **8.8x** over 40 cases.
+Geometric mean: **9.1x** over 41 cases.

@@ -114,6 +114,8 @@ Full ref: https://raw.githubusercontent.com/DZakh/sury/refs/tags/v9.3.0/docs/js-
 
 Import from `envio/viem`: the whole of viem (the version `envio` pins), with its types, so no `viem` dependency is needed. Import every viem name from the same place: a `viem` of the project's own is a second copy, and `instanceof` checks such as `BaseError` below don't match errors from the other copy.
 
+`createPublicClient` and `http` from `envio/viem` send read requests from Rust and decode `readContract` results natively, returning and throwing what viem does; a read that fails for any reason but a JSON-RPC error is retried once through viem itself. Keep the transport's options plain (`batch`, `timeout`, `retryCount`, `fetchOptions.headers`): `fetchFn`, `onFetchRequest`, `onFetchResponse` or `methods` move requests onto slower paths.
+
 Always pass `{ batch: true }` to the transport. The preload pass fires effects for the whole batch concurrently, and batching collapses them into a few JSON-RPC requests instead of one request per read.
 
 ```ts

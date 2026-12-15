@@ -29,6 +29,15 @@ const transferLogs = addresses.map((a, i) => ({
   topics: [transferTopic, viem.pad(a), viem.pad(addresses[(i + 1) % addresses.length])],
   data: words[i],
 }));
+// Logs as eth_getLogs returns them, 100 per call.
+const eventLogBatches = many(
+  (batch) =>
+    Array.from({ length: 100 }, (_, i) => {
+      const { topics, data } = transferLogs[(batch * 100 + i) % transferLogs.length];
+      return { address: addresses[i], blockHash: words[i], blockNumber: "0x10", data, logIndex: `0x${i.toString(16)}`, transactionHash: words[i + 1], transactionIndex: "0x0", removed: false, topics };
+    }),
+  256,
+);
 const swapAbi = viem.parseAbi([
   "event Swap(address indexed sender, address indexed recipient, int256 amount0, int256 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick)",
 ]);
@@ -81,6 +90,7 @@ export const cases: Case[] = [
   { name: "toEventSelector signature", fn: "toEventSelector", inputs: many((i) => [`Event${i}(address indexed from, uint256 value)`]) },
   { name: "toFunctionSelector signature", fn: "toFunctionSelector", inputs: many((i) => [`function f${i}(address to, uint256 amount)`]) },
   { name: "decodeEventLog Transfer", fn: "decodeEventLog", inputs: transferLogs.map((l) => [l]) },
+  { name: "parseEventLogs 100 Transfer logs", fn: "parseEventLogs", inputs: eventLogBatches.map((logs) => [{ abi: erc20, logs }]) },
   { name: "decodeEventLog UniswapV3 Swap", fn: "decodeEventLog", inputs: swapLogs.map((l) => [l]) },
   { name: "decodeAbiParameters mixed", fn: "decodeAbiParameters", inputs: mixedData.map((d) => [mixedParams, d]) },
   { name: "decodeAbiParameters uint256[32]", fn: "decodeAbiParameters", inputs: uintArrayData.map((d) => [uintArrayParams, d]) },

@@ -34,13 +34,13 @@ rpc:
 
 ## Hashing, Addresses and ABI Decoding in Handlers
 
-`envio/viem` is viem with native (Rust) versions of its hot functions, same results and errors: `keccak256`, `getAddress`, `isAddress`, `checksumAddress`, `getContractAddress`, `namehash`, `labelhash`, `hashMessage`, `hashTypedData`, `decodeEventLog`, `decodeAbiParameters`, `decodeFunctionData`, `decodeFunctionResult`, `encodeAbiParameters`, `encodeFunctionData`, `encodeEventTopics`, `toEventSelector`, `toFunctionSelector`, `recoverAddress`, `recoverMessageAddress`, `verifyMessage` and more. Swap the import:
+`envio/viem` is viem with native (Rust) versions of its hot functions, same results and errors: `keccak256`, `getAddress`, `isAddress`, `checksumAddress`, `getContractAddress`, `namehash`, `labelhash`, `hashMessage`, `hashTypedData`, `decodeEventLog`, `parseEventLogs`, `decodeAbiParameters`, `decodeFunctionData`, `decodeFunctionResult`, `encodeAbiParameters`, `encodeFunctionData`, `encodeEventTopics`, `toEventSelector`, `toFunctionSelector`, `recoverAddress`, `recoverMessageAddress`, `verifyMessage` and more. Swap the import:
 
 ```ts
 import { decodeEventLog, getAddress, keccak256 } from "envio/viem"; // was "viem"
 ```
 
-Pass the same `abi` / `types` object on every call (define it once at module level, don't mutate it): it is compiled on first use into lookup tables kept with that object. Functions a viem client calls internally (`readContract`, ...) stay viem's own.
+Pass the same `abi` / `types` object on every call (define it once at module level, don't mutate it): it is compiled on first use into lookup tables kept with that object. A client from `envio/viem`'s `createPublicClient` and `http` sends its reads from Rust and decodes `readContract` results and `getLogs`/`getContractEvents` logs natively: about 20x less main-thread time per unbatched `readContract`, 7x with batching. See `indexer-external-calls`.
 
 ## Database Indexes
 
