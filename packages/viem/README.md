@@ -17,13 +17,14 @@ function are in [bench/RESULTS.md](bench/RESULTS.md).
 
 | path | what |
 | --- | --- |
-| `src/` | the `envio-viem` crate: the `viem.node` addon, on raw Node-API; `rpc.rs` is the client |
-| `../envio/viem/` | the published JS: `index.js` (overrides), `http.js` (the transport), `native.js` (loads the addon) |
+| `src/` | the `envio-viem` crate: the `viem.node` addon, on raw Node-API; `rpc.rs` is the client, `json_index.rs` indexes its replies |
+| `../envio/viem/` | the published JS: `index.js` (overrides), `http.js` (the transport), `format.js` (viem's formatters over indexed replies), `native.js` (loads the addon) |
 | `test/` | differential property tests against viem (fast-check), export parity |
 | `upstream/` | runs viem's own test suite with the overridden functions taken from envio/viem |
 | `scripts/drift.ts` | compares the pinned viem with npm's latest, for the functions envio/viem overrides |
 | `viem-sources.lock.json` | hashes of the viem sources each override ports |
 | `bench/` | per-function benchmark against viem; `client.mjs`, `clientMemory.mjs` for the client |
+| `examples/rpc_server.rs` | the JSON-RPC server `bench/client.mjs` runs against |
 
 ## How it is fast
 
@@ -64,10 +65,10 @@ can't avoid either.
 
 ## The client: `createPublicClient` and `http`
 
-viem's own client spends most of a call's CPU in `fetch`: ~280µs across
-threads for one unbatched `readContract`, ~150µs of it on the JS thread.
+viem's own client spends most of a call's CPU in `fetch`: ~300µs across
+threads for one unbatched `readContract`, ~185µs of it on the JS thread.
 envio/viem's `http` keeps viem's transport (its retries, dedupe, errors and
-options) and sends the requests from Rust instead: reqwest on one
+options) and sends the requests from Rust instead: reqwest on a
 current-thread tokio runtime, on a thread of its own.
 
 - **What goes native.** A read-only JSON-RPC method (`eth_call`,
@@ -84,18 +85,36 @@ current-thread tokio runtime, on a thread of its own.
   ABI-decoded in Rust with the ABI's compiled plan. A client with an
   `account`, a chain `transactionRequest` formatter or deployless multicall
   is viem's.
-- **`getLogs` and `getContractEvents`** are viem's, decoding through
-  envio/viem's `parseEventLogs`, on any transport.
+- **`getBlock`, `getTransaction`, `getTransactionReceipt`, `getLogs`.** Rust
+  indexes the reply (`src/json_index.rs`): where each value sits, in the
+  same pass that reads the JSON-RPC envelope, with each object's shape (its
+  keys and the kind of each value) numbered once. JS builds viem's objects
+  from slices of the reply string, which share its characters instead of
+  copying them, with one generated function per shape
+  (`../envio/viem/format.js`). Each mirrors viem's `formatBlock`,
+  `formatTransaction`, `formatTransactionReceipt` or `formatLog`: the same
+  keys in the same order, each value from the same expression. A shape it
+  doesn't mirror is built by viem's formatter; a chain with its own
+  formatter for the type uses viem's action.
+- **`getLogs` and `getContractEvents`** decode through envio/viem's
+  `parseEventLogs`, on any transport.
 - **Delivery.** Finished requests wait in a queue; the first one spawns a
   task that yields once on the runtime before waking JS, so replies read in
   the same poll arrive in one wake (3.3 per wake with 50 unbatched calls in
   flight). Results of 4 KB or more reach JS as external strings over the
   Rust buffer, their size reported to V8 so GC keeps pace.
-- **Failures.** A JSON-RPC error is viem's `RpcRequestError`, with no second
-  request. Any other failure of a native read (HTTP status, non-JSON reply,
-  network error, timeout, a reply over `maxResponseBodySize`, a call that
-  can't be decoded) is made again by viem, which then retries and throws as
-  it does.
+- **Failures.** A JSON-RPC error is viem's `RpcRequestError` (for the
+  actions above, replayed through viem's request, so its mapping and
+  retries are viem's), with no second request. Any other failure of a
+  native read (HTTP status, non-JSON reply, network error, timeout, a reply
+  over `maxResponseBodySize`, a call that can't be decoded, a value viem's
+  formatter would throw on) is made again by viem, which then retries and
+  throws as it does.
+- **`ENVIO_VIEM_RPC_THREADS`** (default 1) sets how many runtime threads
+  send requests, each with its own connections. Two served 20-35% more
+  unbatched calls per second on 4 cores; single calls made together can
+  then reach the server out of the order they were made. Batches and
+  multicalls stay on one thread, in order.
 
 Where the wire differs from viem's:
 
@@ -103,27 +122,32 @@ Where the wire differs from viem's:
   sent once more, by viem: one extra request, and a timeout waits twice.
 - With both `batch.multicall` and a JSON-RPC `batch`, the same calls can be
   grouped into fewer HTTP requests.
-- `readContract`'s native path doesn't dedupe identical concurrent calls.
+- The native paths of `readContract`, `getBlock`, `getTransaction` and
+  `getTransactionReceipt` don't dedupe identical concurrent calls.
 - Over HTTPS, reqwest negotiates HTTP/2 and multiplexes every call in flight
   over one connection, where Node's fetch opens one HTTP/1.1 connection per
   concurrent request.
 
-Measured with `bench/client.mjs` (CPU) and `bench/clientMemory.mjs`
-(memory) against a local server in a child process, Node 22, 2.3GHz Xeon:
+Calls per second, measured with `bench/client.mjs` against
+`examples/rpc_server.rs` (a hyper server with precomputed replies, one
+thread) on the same 4-core 2.3GHz Xeon, Node 22, at steady concurrency;
+the server's CPU is shared with the client, and runs vary by ±20%:
 
-| call | viem JS thread | envio/viem JS thread | viem all threads | envio/viem all threads |
+| call | viem | envio/viem | 2 threads (`ENVIO_VIEM_RPC_THREADS=2`) | JS thread per call, viem / envio/viem |
 | --- | --- | --- | --- | --- |
-| `readContract`, unbatched | 173µs | 7.9µs (22x) | 282µs | 46µs (6.2x) |
-| `readContract`, JSON-RPC batch | 27µs | 3.7µs (7.4x) | 37µs | 10µs (3.6x) |
-| `readContract`, multicall3 | 23µs | 2.9µs (7.8x) | 37µs | 7.6µs (4.9x) |
-| `getTransaction` | 143µs | 16.5µs (8.6x) | 219µs | 50µs (4.4x) |
-| `getBlock`, 150 transactions | 865µs | 426µs (2.0x) | 1204µs | 808µs (1.5x) |
-| `getContractEvents`, 1000 logs | 6.1ms | 2.9ms (2.1x) | 8.0ms | 4.9ms (1.6x) |
+| `readContract`, unbatched | 5,393/s | 41,337/s (7.7x) | 55,136/s (10x) | 185µs / 4.4µs |
+| `readContract`, JSON-RPC batch | 73,276/s | 213,025/s (2.9x) | 221,276/s | 13.4µs / 3.2µs |
+| `readContract`, multicall3 | 25,210/s | 218,295/s (8.7x) | 206,465/s | 39.7µs / 3.5µs |
+| `getTransaction` | 5,141/s | 42,964/s (8.4x) | 40,797/s | 195µs / 8.1µs |
+| `getTransactionReceipt`, 4 logs | 5,379/s | 35,608/s (6.6x) | 37,694/s | 186µs / 11.1µs |
+| `getBlock`, 150 transaction hashes | 5,063/s | 25,868/s (5.1x) | 29,516/s | 198µs / 16.7µs |
+| `getBlock`, 150 transactions | 935/s | 4,389/s (4.7x) | 4,987/s | 1070µs / 208µs |
+| `getContractEvents`, 1000 logs | 146/s | 487/s (3.3x) | 525/s | 6.8ms / 2.0ms |
 
-Throughput against the same server, the JS thread no longer the limit:
-multicall 43k to 89k calls/s, unbatched `readContract` 5.7k to 24k/s.
-`getBlock` and `getLogs` remain viem's formatting in JS (and
-`JSON.parse`): their gain is the fetch and, for logs, the decoding.
+The most calls per second: `batch: true` on the transport or
+`batch: { multicall: true }` on the client, which put ~5µs of CPU on each
+call. A full block's remaining JS time is what viem's output is made of:
+~1000 BigInts and 3000 strings.
 
 Memory, 4000 `readContract`s in flight (server answers after 300ms):
 
@@ -135,10 +159,11 @@ Memory, 4000 `readContract`s in flight (server answers after 300ms):
 | process RSS, HTTPS (HTTP/2 for envio/viem) | 563 MB | 170 MB |
 | CPU per call, HTTPS, JS thread / all threads | 250 / 375µs | 10.5 / 49µs |
 
-Ideas measured and left out: building `getBlock`'s objects in Rust
-(creating 150 transactions' objects through Node-API costs as much as
-`JSON.parse` plus viem's formatting, ~180µs of it checksumming addresses),
-and a multi-thread runtime (86µs CPU per request against 44µs).
+Ideas measured and left out: building `getBlock`'s objects in Rust through
+Node-API (150 transactions' objects cost as much as `JSON.parse` plus
+viem's formatting), lazy objects (a Proxy or getters: 2-3x slower to
+create, and spread or `JSON.stringify` no longer match viem's), and a
+multi-thread runtime (86µs CPU per request against 44µs).
 
 ## Commands
 
@@ -150,7 +175,7 @@ pnpm test                 # differential fuzz and export parity against viem
 pnpm upstream             # viem's own tests against envio/viem
 pnpm drift:check-lock     # the lock matches the pinned viem's sources
 pnpm bench                # writes bench/RESULTS.md (--filter <substring>)
-node --expose-gc bench/client.mjs           # the client's CPU per call, viem and envio/viem
+node --expose-gc bench/client.mjs [viem|envio|both] [filter] [--server-threads N]   # calls/s and CPU per call
 node --expose-gc bench/clientMemory.mjs run envio readContract 4000
 ```
 

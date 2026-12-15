@@ -40,7 +40,7 @@ rpc:
 import { decodeEventLog, getAddress, keccak256 } from "envio/viem"; // was "viem"
 ```
 
-Pass the same `abi` / `types` object on every call (define it once at module level, don't mutate it): it is compiled on first use into lookup tables kept with that object. A client from `envio/viem`'s `createPublicClient` and `http` sends its reads from Rust and decodes `readContract` results and `getLogs`/`getContractEvents` logs natively: about 20x less main-thread time per unbatched `readContract`, 7x with batching. See `indexer-external-calls`.
+Pass the same `abi` / `types` object on every call (define it once at module level, don't mutate it): it is compiled on first use into lookup tables kept with that object. A client from `envio/viem`'s `createPublicClient` and `http` sends its reads from Rust, decodes `readContract` results and `getLogs`/`getContractEvents` logs natively, and builds `getBlock`, `getTransaction` and `getTransactionReceipt` results from the reply without `JSON.parse`: 5-9x the calls per second of viem's client (about 40x less main-thread time per unbatched `readContract`). See `indexer-external-calls`.
 
 ## Database Indexes
 
