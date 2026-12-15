@@ -6,8 +6,8 @@
 //! Run with `cargo test --lib clickhouse::live -- --ignored`, which starts its
 //! own servers.
 
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use pretty_assertions::assert_eq;
 
@@ -16,8 +16,8 @@ use super::storage::{Settings, Storage};
 use super::table::test_support::{column, entity_input};
 use crate::config_parsing::system_config::ChainIdMode;
 use crate::entity_filter::{Condition, Operator, ValueKind};
-use crate::storage::changes::test_support::{change_set, Change as Staged};
 use crate::storage::changes::ChangeSet;
+use crate::storage::changes::test_support::{Change as Staged, change_set};
 use crate::storage::rows::{ReadKind, ResultSet};
 use crate::storage::schema::{ClickHouseOptions, Entity, Field, FieldType, Schema};
 use crate::storage::types::{
@@ -1321,7 +1321,7 @@ const ENVIO_CLOUD_INDEXER_GRANTS: &str = "SELECT, INSERT, ALTER, CREATE TABLE, C
 fn with_cloud_settings(
     connection: Connection,
     schema: &Arc<Schema>,
-    warnings: Arc<std::sync::Mutex<Vec<String>>>,
+    warnings: Arc<parking_lot::Mutex<Vec<String>>>,
 ) -> Storage {
     let engine = format!(
         "Replicated('/clickhouse/databases/{}', '{{shard}}', '{{replica}}')",
@@ -1330,7 +1330,7 @@ fn with_cloud_settings(
     Storage::new(
         connection,
         Tuning::default(),
-        Arc::new(move |warning: &str| warnings.lock().unwrap().push(warning.to_string())),
+        Arc::new(move |warning: &str| warnings.lock().push(warning.to_string())),
         Settings {
             replicated: true,
             database_engine: Some(engine),
@@ -1365,7 +1365,7 @@ async fn the_indexer_runs_within_the_grants_envio_cloud_gives_it() {
     let user = format!("{database}_rw");
     let account = schema.entities[0].clone();
 
-    let warnings = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let warnings = Arc::new(parking_lot::Mutex::new(Vec::new()));
     with_cloud_settings(connection(&database), &schema, Arc::default())
         .initialize(&initialize_input())
         .await
@@ -1475,7 +1475,7 @@ async fn the_indexer_runs_within_the_grants_envio_cloud_gives_it() {
     )
     .await;
     assert_eq!(
-        (outcome, trimmed_rows_left, warnings.lock().unwrap().clone()),
+        (outcome, trimmed_rows_left, warnings.lock().clone()),
         (
             Ok(vec![row(&["a", "alice", "1"])]),
             "0".to_string(),

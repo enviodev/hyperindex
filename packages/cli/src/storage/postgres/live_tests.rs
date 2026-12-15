@@ -10,7 +10,7 @@
 //! `cargo test --lib postgres::live -- --ignored --test-threads=1`, which
 //! starts its own.
 
-use super::client::{PgClient, PgConnectionOptions, SslSetting, MAX_PREPARED_STATEMENTS};
+use super::client::{MAX_PREPARED_STATEMENTS, PgClient, PgConnectionOptions, SslSetting};
 use super::param::Param;
 use futures_util::future;
 
@@ -842,7 +842,7 @@ async fn a_server_failure_keeps_its_detail() {
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
 async fn a_backfill_that_loses_its_index_to_an_orphaned_build_still_finishes() {
-    use super::index_definition::{IndexColumn, IndexDefinition, BTREE};
+    use super::index_definition::{BTREE, IndexColumn, IndexDefinition};
     use crate::storage::schema::Direction;
 
     let schema = "live_lost_create";
@@ -950,7 +950,7 @@ async fn a_backfill_that_loses_its_index_to_an_orphaned_build_still_finishes() {
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
 async fn a_covering_index_reads_back_as_declared_and_serves_an_index_only_scan() {
-    use super::index_definition::{IndexColumn, IndexDefinition, BTREE};
+    use super::index_definition::{BTREE, IndexColumn, IndexDefinition};
     use super::indexes::{Coverage, Db};
     use crate::storage::schema::Direction;
 
@@ -1115,8 +1115,7 @@ type Tx {index} {{
             &std::collections::HashMap::new(),
         )
         .unwrap();
-        let schema =
-            Schema::from_config_json(&config.to_public_config_json(false).unwrap()).unwrap();
+        let schema = Schema::from_system_config(&config).unwrap();
         schema_indexes(&schema, None)
             .into_iter()
             .find(|definition| definition.table_name == "Tx")
@@ -1217,7 +1216,7 @@ type Tx {index} {{
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
 async fn a_partial_index_cascaded_to_a_partition_is_recognised_there() {
-    use super::index_definition::{IndexColumn, IndexDefinition, BTREE};
+    use super::index_definition::{BTREE, IndexColumn, IndexDefinition};
     use super::indexes::{Coverage, Db};
     use crate::storage::schema::Direction;
 
@@ -1774,7 +1773,7 @@ async fn a_copy_that_fails_part_way_leaves_the_previous_file() {
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
 async fn every_list_type_is_written_as_the_handler_set_it() {
-    use crate::storage::changes::test_support::{change_set, Change};
+    use crate::storage::changes::test_support::{Change, change_set};
     use crate::storage::schema::test_support::{entity, id};
     use crate::storage::schema::{Field, FieldType, Schema};
     use crate::storage::types::{ChainConfig, Sequence};
@@ -1913,8 +1912,8 @@ async fn every_list_type_is_written_as_the_handler_set_it() {
 #[ignore = "needs a Postgres server"]
 fn a_large_write_holds_a_bounded_share_of_its_rows() {
     use crate::allocation_counter::{count_this_thread, measure_exclusively, reset, totals};
-    use crate::storage::changes::test_support::{change_set, Change};
     use crate::storage::changes::ChangeSet;
+    use crate::storage::changes::test_support::{Change, change_set};
     use crate::storage::schema::test_support::{entity, id};
     use crate::storage::schema::{Field, FieldType, Schema};
     use crate::storage::types::{ChainConfig, Sequence};

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use regex::{Captures, Regex};
 
 use super::ch_type::ChType;
@@ -10,7 +10,7 @@ use super::{literal, quoted, quoted_list, table_ref};
 use crate::config_parsing::system_config::ChainIdMode;
 use crate::storage::schema::{Field, SkippingIndex};
 use crate::storage::types::{
-    CHAINS_TABLE, CHANGE_COLUMN, CHECKPOINTS_TABLE, CHECKPOINT_ID_COLUMN, DELETE, INFO_TABLE, SET,
+    CHAINS_TABLE, CHANGE_COLUMN, CHECKPOINT_ID_COLUMN, CHECKPOINTS_TABLE, DELETE, INFO_TABLE, SET,
 };
 
 pub(crate) const ID_COLUMN: &str = "id";
@@ -273,8 +273,7 @@ pub(crate) fn create_history_table(
             indexes,
             ",\n  INDEX `envio_id_bloom_filter` {} TYPE bloom_filter GRANULARITY 1",
             quoted(ID_COLUMN)
-        )
-        .expect("writing to a String cannot fail");
+        )?;
     }
     for index in &entity.skipping_indexes {
         let granularity = match index.granularity {
@@ -287,8 +286,7 @@ pub(crate) fn create_history_table(
             quoted(&index.name),
             resolve_expression_columns(&index.expr, &renamed),
             index.index_type
-        )
-        .expect("writing to a String cannot fail");
+        )?;
     }
 
     Ok(format!(
@@ -731,7 +729,9 @@ mod tests {
                 created.lines().rev().take(3).collect::<Vec<_>>()
             ),
             (
-                Some("CREATE TABLE IF NOT EXISTS `test_db`.`envio_checkpoints` ON CLUSTER '{cluster}' ("),
+                Some(
+                    "CREATE TABLE IF NOT EXISTS `test_db`.`envio_checkpoints` ON CLUSTER '{cluster}' ("
+                ),
                 Some("  `chain_id` UInt64,"),
                 vec![
                     "SETTINGS replicated_deduplication_window = 0",

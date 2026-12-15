@@ -4,16 +4,17 @@
 //! task on the JavaScript thread, one at a time, between JavaScript's own
 //! steps (see `js_thread`).
 
+use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use anyhow::{Context as _, Result};
 use serde_json::json;
 
 use super::batch::{self, Batch, Prebuilt};
-use super::chain::{log_notice, Chain, Finished, RolledBackTo, REORG_THRESHOLD_ENTRY_MESSAGE};
+use super::chain::{Chain, Finished, REORG_THRESHOLD_ENTRY_MESSAGE, RolledBackTo, log_notice};
 use super::host::{
     BatchToRun, ChainBlock, ChainHistory, ChainItems, ChainMeta, Host, HostAnswer, HostRequest,
     ProgressedChain, RolledBackAddressKey, RuntimeActivity, Stopped,
@@ -53,8 +54,8 @@ fn failing_on_panic(me: Weak<Indexer>, step: Task) -> Task {
                 let failed = std::panic::catch_unwind(AssertUnwindSafe(|| {
                     indexer.fail(UNEXPECTED_ERROR_MESSAGE, Some(cause.clone()))
                 }));
-                // The step panicked holding a lock `fail` takes: still report
-                // it, through the one path that takes none of them.
+                // `fail` panicked in turn: still report the failure, through
+                // the one path that takes no lock.
                 if failed.is_err() {
                     indexer.host.tell(HostRequest::Failed {
                         message: UNEXPECTED_ERROR_MESSAGE.to_string(),
@@ -273,7 +274,7 @@ impl Indexer {
     }
 
     fn run(&self) -> MutexGuard<'_, Run> {
-        self.run.lock().unwrap()
+        self.run.lock()
     }
 
     fn chain(&self, chain_id: u64) -> Option<&Chain> {
@@ -1002,8 +1003,12 @@ impl Indexer {
         }
         self.stage_chain_meta();
         self.host
-            .ask(|request| HostRequest::Exit { request })
+            .ask(|request| HostRequest::Flush { request })
             .await?;
+        // A reorg found during the flush parks a rollback to recover instead.
+        if !self.fetcher.is_resolving_reorg() {
+            self.host.tell(HostRequest::Exit);
+        }
         Ok(())
     }
 

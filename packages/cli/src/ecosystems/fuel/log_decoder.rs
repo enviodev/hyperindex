@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use fuel_abi_types::abi::program::ProgramABI;
 use fuel_abi_types::abi::unified_program::{
     UnifiedProgramABI, UnifiedTypeApplication, UnifiedTypeDeclaration,

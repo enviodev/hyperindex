@@ -657,7 +657,7 @@ let simulateJsonOf: array<
 // side effect. Capture the resolved registrations once per process (imports are
 // module-cached anyway) and reuse them across every createTestIndexer run, so
 // the global registration cycle runs a single time and never races.
-let registrationsRef: ref<option<promise<HandlerRegister.registrationsByChainId>>> = ref(None)
+let registrationsRef: ref<option<promise<HandlerRegister.registrations>>> = ref(None)
 let getRegistrations = (~config, ~logger) =>
   switch registrationsRef.contents {
   | Some(promise) => promise
@@ -875,7 +875,7 @@ let createTestIndexer = (): t<'processConfig> => {
           // time and stop after the first block with events.
           let exitAfterFirstEventBlock = processChainConfig.endBlock->Option.isNone
 
-          let registrationsByChainId = await getRegistrations(~config, ~logger)
+          let registrations = await getRegistrations(~config, ~logger)
           let simulateByChainId = Dict.make()
           switch rawChainConfig.simulate {
           | Some(items) => simulateByChainId->Dict.set(chainIdStr, items->simulateJsonOf)
@@ -919,7 +919,7 @@ let createTestIndexer = (): t<'processConfig> => {
                   ~processChainConfig,
                   ~addresses=state.addresses->AddressRows.Table.rows,
                 ),
-                ~registrationsByChainId,
+                ~registrations,
                 ~simulateByChainId,
                 ~exitAfterFirstEventBlock,
                 ~effectRetries=false,

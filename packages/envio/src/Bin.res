@@ -7,10 +7,10 @@ type startCmd = {
   reset: bool,
   cwd: string,
   env: dict<JSON.t>,
-  config: JSON.t,
+  config: Core.loadConfigOptions,
 }
-type migrateCmd = {reset: bool, config: JSON.t}
-type dropSchemaCmd = {config: JSON.t}
+type migrateCmd = {reset: bool, config: Core.loadConfigOptions}
+type dropSchemaCmd = {config: Core.loadConfigOptions}
 
 type command =
   | Start(startCmd)
@@ -64,17 +64,17 @@ let runWith = async (args, ~env, ~logger) => {
       | Some(json) =>
         switch decodeCommand(json->JSON.parseOrThrow) {
         | Start({reset, cwd, env, config}) =>
-          Config.prime(config)
           processChdir(cwd)
           // Before the config reads the environment: `envio dev` hands its
           // ClickHouse settings over here.
           applyEnv(env)
+          Config.setSource(config)
           await Main.start(~logger, ~reset)
         | Migrate({reset, config}) =>
-          Config.prime(config)
+          Config.setSource(config)
           await Main.migrate(~logger, ~reset)
         | DropSchema({config}) =>
-          Config.prime(config)
+          Config.setSource(config)
           await Main.dropSchema(~logger)
         }
       }
@@ -84,11 +84,12 @@ let runWith = async (args, ~env, ~logger) => {
     // Already logged with full context by Main.start's onError; just exit.
     NodeJs.process->NodeJs.exitWithCode(Failure)
   | exn =>
-    // Log just the exception's own message. Wrapping it in "Failed at
-    // initialization" and an `err` field buries the real cause under a nested
-    // `err: { type, message, stack, ... }` block.
+    // Log the exception's own message and the user code it came from, such as
+    // the line of a handler file that threw while loading. Wrapping it in an
+    // `err` field buries the real cause under a nested `err: { type, message,
+    // stack, ... }` block.
     let message = switch exn->JsExn.anyToExnInternal {
-    | JsExn(e) => e->JsExn.message->Option.getOr("Failed at initialization")
+    | JsExn(e) => e->UserStack.summarize->Option.getOr("Failed at initialization")
     | _ => "Failed at initialization"
     }
     logger->Logger.error(message)

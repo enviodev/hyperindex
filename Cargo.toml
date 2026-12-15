@@ -1,3 +1,17 @@
 [workspace]
 members = ["packages/cli"]
 resolver = "2"
+
+# One optimisation unit across all crates: the npm addon ships 27% smaller
+# (31 MB, from 43 MB), for a release build about a fifth longer. Measured
+# throughput was unchanged: the benchmark waits on HyperSync and storage.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+# The addon CI tests: release without the cross-crate optimisation, which
+# rebuilds in about a minute and a half instead of four. Releases keep it.
+[profile.ci]
+inherits = "release"
+lto = false
+codegen-units = 16

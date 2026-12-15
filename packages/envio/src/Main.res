@@ -402,7 +402,7 @@ exception FatalError(exn)
     ~reset=false,
     ~isTest=false,
     ~exitAfterFirstEventBlock=false,
-    ~patchConfig: option<(Config.t, HandlerRegister.registrationsByChainId) => Config.t>=?,
+    ~patchConfig: option<(Config.t, HandlerRegister.registrations) => Config.t>=?,
   ) => {
     // A worker reports to its supervisor, which draws for the whole run.
     let shouldUseTui = Tui.shouldUse(~suppressed=isTest || Worker.isEnabled(), ~config)
@@ -427,6 +427,9 @@ exception FatalError(exn)
         ~reset,
         ~isDevelopmentMode,
         ~logger,
+        // A worker reports through its supervisor, which owns the one server
+        // and the one display the run has.
+        ~serve=?isTest || Worker.isEnabled() ? None : Some({Indexer.keepProcessAlive: true}),
       ),
       typeCheck,
     ))
@@ -435,15 +438,10 @@ exception FatalError(exn)
     // top level, which should show the database's state.
     setGlobalIndexer(Some(indexer))
 
-    // Loads user handler files, which register handler/contractRegister/where
-    // state into the global `HandlerRegister` registry as a side effect; this
-    // returns that state resolved into per-chain registrations. `config` itself
-    // is never mutated by registration: it holds only event definitions.
-    let registrationsByChainId = await HandlerLoader.registerAllHandlers(
-      ~config,
-      ~logger,
-      ~autoLoadFiles,
-    )
+    // Loads user handler files, which register their calls into the global
+    // `HandlerRegister` as a side effect; this returns them compiled into
+    // per-chain registrations. `config` itself holds only event definitions.
+    let registrations = await HandlerLoader.registerAllHandlers(~config, ~logger, ~autoLoadFiles)
     let config = if isTest {
       {...config, shouldRollbackOnReorg: false}
     } else {
@@ -451,7 +449,7 @@ exception FatalError(exn)
     }
 
     let config = switch patchConfig {
-    | Some(patchConfig) => patchConfig(config, registrationsByChainId)
+    | Some(patchConfig) => patchConfig(config, registrations)
     | None => config
     }
     // The single fatal-error handler, invoked once via HostState.errorExit.
@@ -470,24 +468,8 @@ exception FatalError(exn)
       errHandler->ErrorHandling.log
       (onErrorReject.contents->Option.getUnsafe)(FatalError(errHandler.exn->Utils.prettifyExn))
     }
-    let envioVersion = Utils.EnvioPackage.value.version
-
-    let getMetrics = () => getHostState()->Option.map(HostState.toMetrics)
-    let dumpEffectCache = () => storage.dumpEffectCache()
-
-    // A worker reports through its supervisor, which owns the one server and the
-    // one display the run has.
     if !isTest && !Worker.isEnabled() {
-      Metrics.startRuntimeCollectors()
-      Server.startServer(
-        ~logger,
-        ~onSyncCache=() => dumpEffectCache()->Promise.thenResolve(ignore),
-        ~collectRuntime=Metrics.collectRuntime,
-        ~isDevelopmentMode,
-        ~envioVersion,
-        ~getMetrics,
-        ~env=config.env,
-      )
+      NodeRuntime.startCollectors()
     }
 
     let state = HostState.makeFromDbState(
@@ -495,7 +477,7 @@ exception FatalError(exn)
       ~logger,
       ~storage,
       ~indexer,
-      ~registrationsByChainId,
+      ~registrations,
       ~isDevelopmentMode,
       ~shouldUseTui,
       ~exitAfterFirstEventBlock,
@@ -506,10 +488,10 @@ exception FatalError(exn)
     // Before what reads the run's metrics: the TUI draws its first frame at once.
     state->RuntimeHost.start
     if shouldUseTui {
-      Tui.start(~config, ~logger, ~getMetrics=() => state->HostState.toMetrics)
+      Tui.start(~config, ~logger, ~indexer)
     }
     Worker.bindRun(
-      ~getMetrics=() => state->HostState.toMetrics,
+      ~report=() => state->HostState.workerReport,
       ~onReleaseRealtime=() => state->HostState.runtime->Runtime.releaseRealtime,
     )
     await runUntilFatalError
@@ -525,14 +507,13 @@ let start = async (
   ~reset=false,
   ~isTest=false,
   ~exitAfterFirstEventBlock=false,
-  ~patchConfig: option<(Config.t, HandlerRegister.registrationsByChainId) => Config.t>=?,
+  ~patchConfig: option<(Config.t, HandlerRegister.registrations) => Config.t>=?,
 ) => {
   // A worker parses the project's files itself rather than being handed the
-  // config: a public config carries every contract's ABI, which is far more
-  // than a spawn environment should. What the command decided rides along
-  // instead, and re-applying it is what makes the two configs the same one.
+  // config: it carries every contract's ABI, which is far more than a spawn
+  // environment should. What the command decided rides along instead.
   Worker.config()->Option.forEach(({chainIds, isDev}) =>
-    Config.prime(Config.getPublicConfigJson()->Config.withCommandFields(~chainIds, ~isDev))
+    Config.setSource({command: {isolatedChains: chainIds, isDev}})
   )
   // Handler files log through `console` as they load and run; routed, their
   // lines reach the run's log, its levels and the display like the indexer's,

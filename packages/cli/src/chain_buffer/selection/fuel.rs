@@ -1,12 +1,11 @@
 use std::collections::HashMap;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use hyperfuel_format::{Hash, Hex};
 use hyperfuel_net_types as net_types;
-use napi_derive::napi;
 
 use crate::address_store::{AddressSet, StoreInner};
-use crate::ecosystems::fuel::log_decoder::{parse_abi, LogDecoder};
+use crate::ecosystems::fuel::log_decoder::{LogDecoder, parse_abi};
 use crate::registration_start_block::has_started;
 use fuel_abi_types::abi::unified_program::UnifiedProgramABI;
 
@@ -24,7 +23,6 @@ const TX_STATUS_SUCCESS: u8 = 1;
 /// Receipt kind of a registration, mirroring `Internal.fuelEventKind`.
 /// `Transfer` covers both `Transfer` (to a contract) and `TransferOut`
 /// (to a wallet address) receipts.
-#[napi(string_enum)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FuelEventKind {
     LogData,
@@ -67,7 +65,6 @@ impl RegistrationKind {
 /// The full per-(event, chain) registration crossing the boundary once at
 /// client construction: matching identity plus the receipt-selection state
 /// queries are built from.
-#[napi(object)]
 pub struct FuelOnEventRegistrationInput {
     /// Chain-scoped sequential registration index; returned on every matched
     /// item so JS resolves the registration by array index.
@@ -376,8 +373,8 @@ impl SelectionBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::address_store::test_support::{fuel_store, set_of};
     use crate::address_store::AddressStore;
+    use crate::address_store::test_support::{fuel_store, set_of};
 
     const ADDR_1: &str = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcde1";
     const ADDR_2: &str = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcde2";
@@ -421,7 +418,7 @@ mod tests {
 
     /// Every registration, as the matcher reads them.
     fn parsed(regs: &[FuelOnEventRegistrationInput], store: &AddressStore) -> Vec<Registration> {
-        parse_registrations(regs, &store.handle().read().unwrap()).unwrap()
+        parse_registrations(regs, &store.handle().read()).unwrap()
     }
 
     /// The indexes of the registrations a receipt matches.
@@ -434,7 +431,7 @@ mod tests {
         block: i64,
     ) -> Vec<u32> {
         let guard = store.handle();
-        let guard = guard.read().unwrap();
+        let guard = guard.read();
         regs.iter()
             .filter(|reg| reg.matches(receipt_type, rb, emitter, block, &guard))
             .map(|reg| reg.index)
@@ -463,8 +460,7 @@ mod tests {
             reg(5, "C2", FuelEventKind::Burn, false, None),
         ];
         let (store, set) = addresses(&[("C1", &[ADDR_1, ADDR_2]), ("C2", &[ADDR_3])]);
-        let builder =
-            SelectionBuilder::from_registrations(&regs, &store.handle().read().unwrap()).unwrap();
+        let builder = SelectionBuilder::from_registrations(&regs, &store.handle().read()).unwrap();
         let built = builder
             .build(&[0, 1, 2, 3, 4, 5], &set, &Default::default())
             .unwrap();
@@ -517,7 +513,7 @@ mod tests {
                 reg(1, "C1", FuelEventKind::LogData, true, Some("2")),
                 reg(2, "C2", FuelEventKind::LogData, true, Some("3")),
             ],
-            &store.handle().read().unwrap(),
+            &store.handle().read(),
         )
         .unwrap();
         let built = builder
@@ -546,7 +542,7 @@ mod tests {
         let (store, set) = addresses(&[("C1", &[])]);
         let builder = SelectionBuilder::from_registrations(
             &[reg(0, "C1", FuelEventKind::Mint, false, None)],
-            &store.handle().read().unwrap(),
+            &store.handle().read(),
         )
         .unwrap();
         let built = builder.build(&[0], &set, &Default::default()).unwrap();
@@ -569,7 +565,7 @@ mod tests {
                 reg(1, "C1", FuelEventKind::LogData, false, Some("1")),
                 reg(2, "C2", FuelEventKind::Mint, false, None),
             ],
-            &store.handle().read().unwrap(),
+            &store.handle().read(),
         )
         .unwrap();
         let client_filtered =
@@ -625,7 +621,7 @@ mod tests {
                 reg(0, "C1", FuelEventKind::Mint, false, None),
                 reg(1, "C1", FuelEventKind::Burn, false, None),
             ],
-            &store.handle().read().unwrap(),
+            &store.handle().read(),
         )
         .unwrap();
         let built = builder.build(&[1], &set, &Default::default()).unwrap();
@@ -649,12 +645,14 @@ mod tests {
         let (store, _set) = addresses(&[("C1", &[])]);
         let err = SelectionBuilder::from_registrations(
             &[reg(0, "C1", FuelEventKind::Call, false, None)],
-            &store.handle().read().unwrap(),
+            &store.handle().read(),
         )
         .err()
         .unwrap();
-        assert!(format!("{err:#}")
-            .contains("Call receipt indexing currently supported only in wildcard mode"));
+        assert!(
+            format!("{err:#}")
+                .contains("Call receipt indexing currently supported only in wildcard mode")
+        );
     }
 
     #[test]
@@ -662,7 +660,7 @@ mod tests {
         let (store, _set) = addresses(&[("C1", &[])]);
         let err = SelectionBuilder::from_registrations(
             &[reg(0, "C1", FuelEventKind::LogData, false, None)],
-            &store.handle().read().unwrap(),
+            &store.handle().read(),
         )
         .err()
         .unwrap();
@@ -783,15 +781,17 @@ mod tests {
                 reg(2, "W", FuelEventKind::Call, true, None),
                 reg(3, "W", FuelEventKind::LogData, true, Some("2")),
             ],
-            &store.handle().read().unwrap(),
+            &store.handle().read(),
         )
         .unwrap();
         let built = builder
             .build(&[0, 1, 2, 3], &set, &Default::default())
             .unwrap();
-        assert!(built
-            .receipt_selections
-            .iter()
-            .all(|s| s.tx_status == vec![TX_STATUS_SUCCESS]));
+        assert!(
+            built
+                .receipt_selections
+                .iter()
+                .all(|s| s.tx_status == vec![TX_STATUS_SUCCESS])
+        );
     }
 }

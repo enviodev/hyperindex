@@ -2,10 +2,10 @@
 
 use std::sync::{Arc, OnceLock};
 
-use futures_util::{future::BoxFuture, SinkExt, StreamExt};
+use futures_util::{SinkExt, StreamExt, future::BoxFuture};
 use serde_json::Value;
 use tokio::sync::mpsc;
-use tokio_tungstenite::{tungstenite::Message, Connector};
+use tokio_tungstenite::{Connector, tungstenite::Message};
 
 use super::stream::{DownReason, Ending, Transport, TransportEvent};
 

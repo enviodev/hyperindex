@@ -5,8 +5,9 @@
 //! item that reaches none is dead test input: the run fails at its end naming
 //! it.
 
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use futures_util::future::{self, BoxFuture};
 use hypersync_client_solana::simple_types as simple;
@@ -20,11 +21,11 @@ use crate::address_store::AddressSet;
 use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::selection::fuel::RegistrationKind;
 use crate::chain_buffer::simulate_evm::{push_simulated_block, push_simulated_transaction};
-use crate::chain_buffer::tables::evm::{push_log_row, LogRow, LogView};
-use crate::chain_buffer::tables::fuel::{push_receipt, ReceiptInput, ReceiptView};
+use crate::chain_buffer::tables::evm::{LogRow, LogView, push_log_row};
+use crate::chain_buffer::tables::fuel::{ReceiptInput, ReceiptView, push_receipt};
 use crate::chain_buffer::tables::svm::SvmTransactionCounts;
-use crate::chain_buffer::tables::svm::{push_instruction, InstructionRow, InstructionView};
-use crate::chain_buffer::tables::table::{make_key, ChunkBuilder, Table, LAST_BLOCK};
+use crate::chain_buffer::tables::svm::{InstructionRow, InstructionView, push_instruction};
+use crate::chain_buffer::tables::table::{ChunkBuilder, LAST_BLOCK, Table, make_key};
 use crate::chain_buffer::tables::{fuel, svm};
 use crate::chain_buffer::walk::ItemMeta;
 use crate::chain_buffer::{ChainBuffer, Ecosystem, RegistrationsInput, Shared};
@@ -32,7 +33,7 @@ use crate::clock::Clock;
 use crate::ecosystems::evm::fields::EvmTxField;
 use crate::ecosystems::evm::log_encoder::encode_log;
 use crate::ecosystems::simulated_value::{
-    self as value, at_index, at_key, PlaceholderAddresses, ValueError, ValueResult,
+    self as value, PlaceholderAddresses, ValueError, ValueResult, at_index, at_key,
 };
 
 /// A registration as `simulate` items name it.
@@ -160,7 +161,7 @@ pub(crate) struct SimulateDelivery {
 impl SimulateDelivery {
     /// Marks the items a batch ran as reaching a handler.
     pub(crate) fn mark_delivered(&self, items: &[ItemMeta]) {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.pending.lock();
         if pending.is_empty() {
             return;
         }
@@ -173,7 +174,7 @@ impl SimulateDelivery {
 
     /// Ascending.
     pub(crate) fn undelivered(&self) -> Vec<usize> {
-        let mut indexes: Vec<usize> = self.pending.lock().unwrap().values().copied().collect();
+        let mut indexes: Vec<usize> = self.pending.lock().values().copied().collect();
         indexes.sort_unstable();
         indexes
     }
@@ -416,13 +417,11 @@ fn matched_registrations(shared: &Shared, row: &EventRow) -> anyhow::Result<Vec<
                 logs: None,
             };
             let store = svm.matcher.read_store();
-            let matched = svm
-                .matcher
+            svm.matcher
                 .matches(&view, &store)
                 .into_iter()
                 .map(|(_, registration)| registration.index)
-                .collect();
-            matched
+                .collect()
         }
     })
 }
@@ -712,11 +711,12 @@ impl<'a> Reader<'a> {
                     held.insert(key, value);
                 }
                 // RPC values are hex, which reads the same in either case.
-                Some(kept) if kept.to_string().to_lowercase() == value.to_string().to_lowercase() => {}
+                Some(kept)
+                    if kept.to_string().to_lowercase() == value.to_string().to_lowercase() => {}
                 Some(_) => {
                     return Err(format!(
                         "block {block} already has a transaction at index {transaction_index} with another \"{key}\""
-                    ))
+                    ));
                 }
             }
         }
@@ -822,10 +822,10 @@ impl<'a> Reader<'a> {
                 // Keep the auto cursor ahead of every index handed out, and let
                 // it run out (None) once an index reaches the maximum. An
                 // already-exhausted cursor stays exhausted.
-                if let Some(next) = self.next_log_index {
-                    if log_index >= next {
-                        self.next_log_index = log_index.checked_add(1);
-                    }
+                if let Some(next) = self.next_log_index
+                    && log_index >= next
+                {
+                    self.next_log_index = log_index.checked_add(1);
                 }
                 log_index
             }

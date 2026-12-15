@@ -9,17 +9,17 @@ use crate::{
         human_config::fuel::EventConfig,
     },
     ecosystems::fuel::abi::{
-        FuelAbi, BURN_EVENT_NAME, CALL_EVENT_NAME, MINT_EVENT_NAME, TRANSFER_EVENT_NAME,
+        BURN_EVENT_NAME, CALL_EVENT_NAME, FuelAbi, MINT_EVENT_NAME, TRANSFER_EVENT_NAME,
     },
     init_config::fuel::{ContractImportSelection, InitFlow, Network, SelectedContract, Template},
 };
 use anyhow::{Context, Result};
-use inquire::{validator::Validation, Select};
+use inquire::{Select, validator::Validation};
 use strum::IntoEnumIterator;
 
 use super::shared_prompts::{
-    prompt_abi_file_path, prompt_contract_address, prompt_contract_name, prompt_events_selection,
-    prompt_template, prompt_to_continue_adding, Contract, SelectItem,
+    Contract, SelectItem, prompt_abi_file_path, prompt_contract_address, prompt_contract_name,
+    prompt_events_selection, prompt_template, prompt_to_continue_adding,
 };
 
 pub(super) fn prompt_template_init_flow(args: TemplateArgs) -> Result<InitFlow> {

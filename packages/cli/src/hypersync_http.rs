@@ -5,11 +5,12 @@
 //! Nothing here retries or sleeps: a failure goes straight back to the caller,
 //! which owns backoff.
 
+use parking_lot::Mutex;
 use std::ptr::NonNull;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use arrow::array::RecordBatch;
 use arrow::buffer::Buffer;
 use capnp::serialize::OwnedSegments;
@@ -79,7 +80,7 @@ impl HttpClient {
     }
 
     fn current_client(&self) -> Result<reqwest::Client> {
-        let mut connections = self.connections.lock().unwrap();
+        let mut connections = self.connections.lock();
         // Real time on purpose: this ages TCP connections to the real server,
         // it isn't a timer the indexer waits on.
         if connections.built_at.elapsed() > MAX_CONNECTION_AGE {
@@ -91,7 +92,7 @@ impl HttpClient {
     pub(crate) fn request(&self, method: Method, path: &[&str]) -> Result<reqwest::RequestBuilder> {
         let mut url = self.url.clone();
         url.path_segments_mut()
-            .expect("checked to take a path in `new`")
+            .map_err(|()| anyhow!("{} can't take a path", self.url))?
             .pop_if_empty()
             .extend(path);
         let request = self

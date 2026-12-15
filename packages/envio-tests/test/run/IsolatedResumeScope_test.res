@@ -157,20 +157,20 @@ describe("A process resuming part of a split run", () => {
       ))
       await indexer.waitUntilIdle()
 
+      // Each worker reports the stored rows as held at its start, which is
+      // what the supervisor's merge counts once: Rust's merge tests cover that.
+      let effects = snapshot =>
+        (snapshot->IndexerRunner.reported).host.effects->Array.map(
+          effect => (effect.effect, effect.scope, effect.cacheCount, effect.cacheCountAtStart),
+        )
       let worker1 = await indexer.restart(~chains=[ChainId.fromInt(1)], ())
       let snapshot1 = worker1.snapshot()
       let worker137 = await worker1.restart(~chains=[ChainId.fromInt(137)], ())
-      let merged = Metrics.merge(
-        [snapshot1, worker137.snapshot()],
-        ~startTime=Date.make(),
-        ~metricTime=Date.make(),
-        ~elapsedSeconds=0.,
-        ~targetBufferSize=0,
-      )
 
-      t.expect(
-        merged.effects->Array.map(effect => (effect.effect, effect.scope, effect.cacheCount)),
-      ).toEqual([("shared", "crossChain", Some(3))])
+      t.expect((snapshot1->effects, worker137.snapshot()->effects)).toEqual((
+        [("shared", "crossChain", Some(3), 3)],
+        [("shared", "crossChain", Some(3), 3)],
+      ))
     },
   )
 })

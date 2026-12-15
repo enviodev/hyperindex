@@ -1,15 +1,15 @@
 //! Turning staged rows into the parameters their insert binds: one array
 //! literal per column, for an insert that unnests them.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use bytes::BytesMut;
 use serde_json::Value;
 use std::fmt::Write;
-use tokio_postgres::types::{to_sql_checked, Format, IsNull, ToSql, Type};
+use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 
 use super::param::Param;
 use crate::storage::columnar::{Column, ColumnKind};
-use crate::storage::schema::{iso_millis, Encoding};
+use crate::storage::schema::{Encoding, iso_millis};
 
 /// How a staged column's cells become text, beyond what their slot says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

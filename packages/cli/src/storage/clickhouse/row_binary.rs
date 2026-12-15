@@ -1,17 +1,17 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-use alloy_primitives::{Sign, I256, U256};
-use anyhow::{anyhow, bail, Context, Result};
+use alloy_primitives::{I256, Sign, U256};
+use anyhow::{Context, Result, anyhow, bail};
 use bytes::Bytes;
 
-use super::ch_type::{decimal_bytes, ChType, MAX_DECIMAL_PRECISION};
+use super::ch_type::{ChType, MAX_DECIMAL_PRECISION, decimal_bytes};
 use super::table::Table;
 use crate::storage::changes::ChangeSet;
 use crate::storage::columnar::{self, ColumnKind};
 use crate::storage::rows::{Cell, ReadKind};
-use crate::storage::schema::iso_millis;
 use crate::storage::schema::FieldType;
+use crate::storage::schema::iso_millis;
 use crate::storage::types::{DELETE, SET};
 
 fn put_varint(out: &mut Vec<u8>, mut value: u64) {
@@ -685,9 +685,7 @@ fn decode_value<'a>(reader: &mut Reader<'a>, ch_type: &ChType, kind: ReadKind) -
         ChType::Int64 => integer_cell(reader.signed(8)?, kind),
         ChType::UInt32 => integer_cell(i128::try_from(reader.unsigned(4)?)?, kind),
         ChType::UInt64 => integer_cell(i128::try_from(reader.unsigned(8)?)?, kind),
-        ChType::Float64 => Cell::Num(f64::from_le_bytes(
-            reader.take(8)?.try_into().expect("took eight bytes"),
-        )),
+        ChType::Float64 => Cell::Num(f64::from_le_bytes(reader.take(8)?.try_into()?)),
         ChType::DateTime64 => Cell::Timestamp(reader.signed(8)? as f64),
         ChType::Decimal { precision, scale } => Cell::Str(Cow::Owned(decimal_text(
             reader.decimal(decimal_bytes(*precision)?)?,
@@ -1714,7 +1712,7 @@ mod tests {
     /// alike, and a cross-chain entity's rows carry none.
     #[test]
     fn every_history_row_carries_its_change_sets_chain() {
-        use crate::storage::changes::test_support::{change_set, Change};
+        use crate::storage::changes::test_support::{Change, change_set};
         use crate::storage::clickhouse::table::test_support::{account, per_chain_account};
 
         let history = |table: &Table, chain_id: Option<i64>| {

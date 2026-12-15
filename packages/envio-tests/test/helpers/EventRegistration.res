@@ -49,25 +49,22 @@ let evmOnEventRegistration = (
     startBlock,
     contractRegister: None,
     fieldSelection: eventConfig.fieldSelection,
-    resolvedWhere: {
-      topicFilters: switch eventFilters {
-      | Some(topicFilters) => topicFilters
-      | None => [
-          {
-            topic0: Values([
-              // This is a sighash in the original code
-              id->EvmTypes.Hex.fromStringUnsafe,
-            ]),
-            topic1: switch dependsOnAddresses {
-            | Some(true) => ContractAddresses({contractName: contractName})
-            | _ => Any
-            },
-            topic2: Any,
-            topic3: Any,
+    topicFilters: switch eventFilters {
+    | Some(topicFilters) => topicFilters
+    | None => [
+        {
+          topic0: Values([
+            // This is a sighash in the original code
+            id->EvmTypes.Hex.fromStringUnsafe,
+          ]),
+          topic1: switch dependsOnAddresses {
+          | Some(true) => ContractAddresses({contractName: contractName})
+          | _ => Any
           },
-        ]
-      },
-      startBlock: None,
+          topic2: Any,
+          topic3: Any,
+        },
+      ]
     },
   }
 }

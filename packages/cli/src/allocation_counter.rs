@@ -45,8 +45,11 @@ fn record_free(size: usize) {
     LIVE_BYTES.fetch_sub(signed_size(size), Ordering::Relaxed);
 }
 
+// SAFETY: every call goes straight to `System` with the caller's own arguments,
+// and the counting around it neither allocates nor touches the memory.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the caller keeps `GlobalAlloc`'s contract for these arguments.
         let pointer = unsafe { System.alloc(layout) };
         if !pointer.is_null() && is_counted() {
             record_allocation(layout.size());
@@ -55,6 +58,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the caller keeps `GlobalAlloc`'s contract for these arguments.
         let pointer = unsafe { System.alloc_zeroed(layout) };
         if !pointer.is_null() && is_counted() {
             record_allocation(layout.size());
@@ -63,6 +67,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        // SAFETY: the caller keeps `GlobalAlloc`'s contract for these arguments.
         unsafe { System.dealloc(pointer, layout) };
         if is_counted() {
             record_free(layout.size());
@@ -70,6 +75,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: the caller keeps `GlobalAlloc`'s contract for these arguments.
         let moved = unsafe { System.realloc(pointer, layout, new_size) };
         if !moved.is_null() && is_counted() {
             record_free(layout.size());
@@ -93,14 +99,12 @@ pub(crate) struct AllocationTotals {
     pub(crate) peak_live_bytes: u64,
 }
 
-static MEASUREMENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static MEASUREMENT: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 /// Held for the whole of a measurement: the totals are shared by every counted
 /// thread, so two measurements at once would each count the other's work.
-pub(crate) fn measure_exclusively() -> std::sync::MutexGuard<'static, ()> {
-    MEASUREMENT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+pub(crate) fn measure_exclusively() -> parking_lot::MutexGuard<'static, ()> {
+    MEASUREMENT.lock()
 }
 
 /// Start a fresh measurement.

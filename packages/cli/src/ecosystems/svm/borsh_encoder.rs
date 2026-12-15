@@ -11,8 +11,8 @@ use serde_json::Value;
 
 use super::borsh_decoder::{ArgsSchema, DefinedTypes};
 use crate::ecosystems::simulated_value::{
-    array, at_index, at_key, boolean, bytes, expected, fixed_bytes, object, shown, signed, text,
-    unsigned, ValueError, ValueResult,
+    ValueError, ValueResult, array, at_index, at_key, boolean, bytes, expected, fixed_bytes,
+    object, shown, signed, text, unsigned,
 };
 
 impl ArgsSchema {
@@ -179,7 +179,7 @@ fn write_value(
                     return Err(expected(
                         "a variant name, or an object with the variant as its one key",
                         value,
-                    ))
+                    ));
                 }
             };
             let (position, variant) = variants
@@ -212,7 +212,7 @@ fn write_value(
                 (None, Some(_)) => {
                     return Err(ValueError::new(format!(
                         "variant {name} carries no fields; write it as the string {name:?}"
-                    )))
+                    )));
                 }
             }
         }
@@ -277,7 +277,7 @@ mod tests {
 
     use hypersync_client_solana::decode::EnumVariant;
     use proptest::prelude::*;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use super::*;
     use crate::ecosystems::simulated_value::test_json;

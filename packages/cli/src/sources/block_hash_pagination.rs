@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use crate::chain_buffer::page::{Page, PageData};
 use crate::sources::failure::ClientError;
-use crate::sources::request_stats::{RequestStat, QUERY_BLOCK_HASHES_METHOD};
+use crate::sources::request_stats::{QUERY_BLOCK_HASHES_METHOD, RequestStat};
 
 /// One page of a block-hash query.
 pub(crate) struct HashPage {
@@ -59,7 +59,7 @@ where
             Ok(page) => page,
             Err(error) => return (Err(error), request_stats),
         };
-        aggregate.data.lock().unwrap().append(page.page);
+        aggregate.data.lock().append(page.page);
         if page.next >= to_exclusive {
             return (Ok(()), request_stats);
         }
@@ -149,7 +149,6 @@ mod tests {
         let collected = aggregate
             .data
             .lock()
-            .unwrap()
             .blocks
             .rows_in_block_range(0, 1 << 30)
             .map(|row| row.block_number())

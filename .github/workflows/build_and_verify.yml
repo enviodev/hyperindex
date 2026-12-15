@@ -61,7 +61,7 @@ jobs:
   # envio package build has no Rust dependency.
   build-envio-package:
     runs-on: ubuntu-22.04
-    # A cold cargo cache makes the release build alone take ~8.5 minutes.
+    # A cold cargo cache makes the addon build alone take several minutes.
     timeout-minutes: 20
     needs: authorize
 
@@ -90,10 +90,13 @@ jobs:
           node-version: 24
           cache: "pnpm"
 
+      # The `ci` profile is release without fat LTO, which costs about two and a
+      # half minutes here for a smaller binary the tests don't need. Releases
+      # still build with it (build-platforms.yml).
       - name: Build envio NAPI addon
         env:
           SVM_TARGET_PLATFORM: linux-amd64
-        run: cargo build --release --lib --locked
+        run: cargo build --profile ci --lib --locked
 
       - name: Install dependencies
         run: pnpm install
@@ -103,7 +106,7 @@ jobs:
           node packages/build-envio/build-platform-package.ts \
             --version "0.0.1-dev" --platform "linux" --arch "x64" --out "envio-linux-x64"
           mkdir -p envio-linux-x64
-          cp target/release/libenvio.so envio-linux-x64/envio.node
+          cp target/ci/libenvio.so envio-linux-x64/envio.node
 
       - name: Build envio package
         run: node packages/build-envio/src/build-artifact.ts --version 0.0.1-dev --out envio-dist
@@ -204,6 +207,59 @@ jobs:
             exit 1
           }
 
+  # Workflow security: unpinned actions, template injection, cache poisoning,
+  # credentials left on disk, overly broad permissions. Accepted findings are
+  # listed with their reason in .github/zizmor.yml.
+  zizmor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: authorize
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          allow-unsafe-pr-checkout: true
+          persist-credentials: false
+
+      - name: zizmor
+        env:
+          # Lets zizmor check that each pinned SHA belongs to the action's own
+          # repository and that no pinned version has a known advisory.
+          GH_TOKEN: ${{ github.token }}
+        run: pipx run zizmor==1.33.1 --min-severity medium --format github .github
+
+  # A git or other-registry crate is fetched from wherever it points at build
+  # time, with no crates.io checksum in Cargo.lock.
+  crate-sources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: authorize
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          allow-unsafe-pr-checkout: true
+          persist-credentials: false
+
+      # Parsed as TOML rather than matched by line: cargo accepts a Cargo.lock
+      # that is formatted differently from the one it writes.
+      - name: Every crate in Cargo.lock comes from crates.io
+        run: |
+          python3 - <<'EOF'
+          import sys, tomllib
+
+          crates_io = "registry+https://github.com/rust-lang/crates.io-index"
+          with open("Cargo.lock", "rb") as lockfile:
+              packages = tomllib.load(lockfile)["package"]
+          # A workspace crate has no source.
+          foreign = [p for p in packages if p.get("source", crates_io) != crates_io]
+          for p in foreign:
+              print(f"::error file=Cargo.lock::{p['name']} {p['version']} comes from {p['source']}, not crates.io. Depend on a crates.io release instead.")
+          sys.exit(1 if foreign else 0)
+          EOF
+
   # Hypersync endpoint health check - non-blocking, external dependency
   hypersync-health-check:
     runs-on: ubuntu-latest
@@ -251,7 +307,9 @@ jobs:
   # reason. The clickhouse leg keeps every entity in ClickHouse alone, beside
   # the Postgres that keeps the indexer's own state; the both leg keeps every
   # entity in each. A scenario whose config sets its own storage keeps it on
-  # every leg, which is why each leg has both servers.
+  # every leg, which is why each leg has both servers. Each leg splits its test
+  # files across two runners: the suite is many files of similar length, so
+  # two halves take about half as long.
   envio-tests:
     runs-on: ubuntu-latest
     needs: build-envio-package
@@ -261,6 +319,7 @@ jobs:
       fail-fast: false
       matrix:
         storage: [postgres, clickhouse, both]
+        shard: [1, 2]
 
     services:
       postgres:
@@ -301,9 +360,10 @@ jobs:
         working-directory: packages/envio-tests
         run: pnpm lint
 
-      - name: envio-tests (${{ matrix.storage }})
+      # `pnpm test` would run the lint above a second time.
+      - name: envio-tests (${{ matrix.storage }} ${{ matrix.shard }}/2)
         working-directory: packages/envio-tests
-        run: pnpm test
+        run: pnpm rescript && pnpm vitest run --shard=${{ matrix.shard }}/2
         env:
           ENVIO_TEST_STORAGE: ${{ matrix.storage }}
           ENVIO_API_TOKEN: ${{ secrets.ENVIO_API_TOKEN }}
@@ -313,7 +373,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: envio-tests-logs-${{ matrix.storage }}
+          name: envio-tests-logs-${{ matrix.storage }}-${{ matrix.shard }}
           path: packages/envio-tests/.test-logs
           # The folder's own name starts with a dot.
           include-hidden-files: true
@@ -331,7 +391,7 @@ jobs:
             - **Branch:** ${{ github.ref_name }}
             - **Commit:** [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})
             - **Triggering Actor:** ${{ github.triggering_actor }}
-          details: "envio-tests (${{ matrix.storage }}) Failed on main!"
+          details: "envio-tests (${{ matrix.storage }} ${{ matrix.shard }}/2) Failed on main!"
           webhookUrl: ${{ secrets.DISCORD_WEBHOOK }}
 
   # Scenario integration tests
@@ -513,3 +573,31 @@ jobs:
             - **Triggering Actor:** ${{ github.triggering_actor }}
           details: "E2E Tests Failed on main!"
           webhookUrl: ${{ secrets.DISCORD_WEBHOOK }}
+
+  # ── Merge gate ──────────────────────────────────────────────────────
+
+  # The one check the branch rules require, so a renamed job or a new matrix
+  # leg never leaves them waiting on a check that no longer runs. A new job
+  # that must pass before merging goes in `needs`. `always()` because a
+  # skipped required check counts as passed.
+  merge-gate:
+    name: Merge gate
+    if: always()
+    needs:
+      - authorize
+      - build-envio-package
+      - cargo-test
+      - rescript-format
+      - zizmor
+      - crate-sources
+      - template-tests
+      - envio-tests
+      - scenarios-test
+      - e2e-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1

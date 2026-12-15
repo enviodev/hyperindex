@@ -12,7 +12,7 @@
 
 use std::sync::LazyLock;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use hypersync_client::format::{self, Hex};
 use hypersync_client::simple_types::{Block, Transaction};
 use serde_json::Value as Json;

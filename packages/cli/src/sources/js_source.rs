@@ -5,13 +5,14 @@
 //! ([`JsThread`]). JavaScript answers through the methods below with the
 //! call's id. A production source never comes through here.
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
-use napi::bindgen_prelude::Function;
 use napi::Env;
+use napi::bindgen_prelude::Function;
 use napi_derive::napi;
 use tokio::sync::oneshot;
 
@@ -24,7 +25,7 @@ use super::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
 use crate::clock::{Clock, ClockHandle};
-use crate::js_thread::{run_woken, Delivery, JsCallback, JsThread};
+use crate::js_thread::{Delivery, JsCallback, JsThread, run_woken};
 
 /// What the fetch loop asks of a JavaScript source. Each call but the last
 /// three is answered through the source's `answer*` methods with its `call`.
@@ -114,7 +115,7 @@ impl Inner {
         let call = self.next_call.fetch_add(1, Ordering::Relaxed);
         // Checked under the lock `stop` clears the calls with, so a call can't
         // be parked after that clear.
-        let mut calls = self.pending.lock().unwrap();
+        let mut calls = self.pending.lock();
         if !self.stopped.load(Ordering::SeqCst) {
             calls.insert(call, pending);
         }
@@ -122,7 +123,7 @@ impl Inner {
     }
 
     fn take(&self, call: u32) -> Option<Pending> {
-        self.pending.lock().unwrap().remove(&call)
+        self.pending.lock().remove(&call)
     }
 }
 
@@ -134,7 +135,7 @@ pub struct JsSource {
 }
 
 fn sink(inner: &Inner) -> Option<Arc<dyn StreamSink>> {
-    inner.stream.lock().unwrap().clone()
+    inner.stream.lock().clone()
 }
 
 #[napi]
@@ -300,7 +301,7 @@ struct JsStream {
 
 impl Drop for JsStream {
     fn drop(&mut self) {
-        *self.inner.stream.lock().unwrap() = None;
+        *self.inner.stream.lock() = None;
         self.inner.send(SourceCall::SetStream { enabled: false });
     }
 }
@@ -331,7 +332,7 @@ impl DataSource for JsSource {
     /// carries it.
     fn stop(&self) {
         self.inner.stopped.store(true, Ordering::SeqCst);
-        let pending = std::mem::take(&mut *self.inner.pending.lock().unwrap());
+        let pending = std::mem::take(&mut *self.inner.pending.lock());
         drop(pending);
         self.inner
             .dispatch
@@ -403,7 +404,7 @@ impl HeightSource for JsSource {
 
 impl HeightStream for JsSource {
     fn open(&self, _clock: Arc<dyn Clock>, sink: Arc<dyn StreamSink>) -> StreamHandle {
-        *self.inner.stream.lock().unwrap() = Some(sink);
+        *self.inner.stream.lock() = Some(sink);
         self.inner.send(SourceCall::SetStream { enabled: true });
         Box::new(JsStream {
             inner: self.inner.clone(),

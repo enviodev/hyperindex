@@ -3,17 +3,17 @@
 //! continue, adds a chain the config only gained, and resolves a `latest`
 //! start block the one time a chain's row is written.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use napi_derive::napi;
 use serde_json::json;
 
 use super::config::{Chain, StartBlock, StartupConfig};
 use super::config_diff::{
-    diverged_message, incompatible_message, stranded_message, SET_UP_MEANWHILE_MESSAGE,
+    SET_UP_MEANWHILE_MESSAGE, diverged_message, incompatible_message, stranded_message,
 };
 use super::resume_plan::{
-    changed_config_address_paths, new_chain_ids_when_only_change, plan, Plan, Stored,
-    CONFIG_REGISTRATION_BLOCK, OLDER_ENVIO,
+    CONFIG_REGISTRATION_BLOCK, OLDER_ENVIO, Plan, Stored, changed_config_address_paths,
+    new_chain_ids_when_only_change, plan,
 };
 use crate::address_store::address_key;
 use crate::logger::{BoundLogger, Level};
@@ -258,10 +258,10 @@ async fn prepare(
                 // After Incompatible: a config change is reported first, since
                 // its message names what to revert.
                 _ if holding == Holding::Diverged => {
-                    return Err(StartupError::Refused(diverged_message(&commands.reset)))
+                    return Err(StartupError::Refused(diverged_message(&commands.reset)));
                 }
                 _ if holding == Holding::Outdated => {
-                    return Err(incompatible(vec![OLDER_ENVIO.to_string()]))
+                    return Err(incompatible(vec![OLDER_ENVIO.to_string()]));
                 }
                 Plan::Resume => {}
                 Plan::AddChain(chain) => {
@@ -340,10 +340,10 @@ fn config_address_rows(config: &StartupConfig, chain: &Chain) -> Result<Addresse
 
 #[cfg(test)]
 mod tests {
+    use parking_lot::Mutex;
     use std::collections::VecDeque;
-    use std::sync::Mutex;
 
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use super::*;
     use crate::chain_buffer::Ecosystem;
@@ -364,11 +364,10 @@ mod tests {
 
     impl StartupStorage for FakeStorage {
         async fn holding(&self) -> Result<Holding> {
-            *self.holding_calls.lock().unwrap() += 1;
+            *self.holding_calls.lock() += 1;
             Ok(self
                 .holdings
                 .lock()
-                .unwrap()
                 .pop_front()
                 .expect("a scripted holding"))
         }
@@ -376,14 +375,14 @@ mod tests {
             Ok(self.stored.clone().expect("a stored config"))
         }
         async fn initialize(&self, input: Initialize) -> Result<()> {
-            self.initialized.lock().unwrap().push(input.chains);
+            self.initialized.lock().push(input.chains);
             Ok(())
         }
         async fn upload_effect_cache(&self) -> Result<()> {
             Ok(())
         }
         async fn add_chain(&self, input: AddChain) -> Result<()> {
-            self.added.lock().unwrap().push(input.chain);
+            self.added.lock().push(input.chain);
             Ok(())
         }
         async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed> {
@@ -426,7 +425,7 @@ mod tests {
         }
 
         fn initialized(&self) -> Vec<Vec<ChainConfig>> {
-            self.initialized.lock().unwrap().clone()
+            self.initialized.lock().clone()
         }
     }
 
@@ -447,6 +446,7 @@ mod tests {
             block_lag: 0,
             block_throttle: 0,
             contracts: vec![],
+            powered_by_hyper_sync: false,
         }
     }
 
@@ -522,7 +522,7 @@ mod tests {
             (
                 first,
                 reset,
-                *storage.holding_calls.lock().unwrap(),
+                *storage.holding_calls.lock(),
                 storage.initialized()
             ),
             (
@@ -561,7 +561,7 @@ mod tests {
             (
                 refusal_of(&empty, &isolated, &options(Purpose::Index, false)).await,
                 refusal_of(&set_up, &isolated, &options(Purpose::Index, false)).await,
-                set_up.added.lock().unwrap().clone(),
+                set_up.added.lock().clone(),
             ),
             (
                 Some(

@@ -12,8 +12,8 @@ use serde_json::Value;
 use super::registration::ParamMeta;
 use super::topic_encoding::{coerce_json_value, topic_of};
 use crate::ecosystems::simulated_value::{
-    self as value, array, at_index, at_key, expected, integer, shown, PlaceholderAddresses,
-    ValueError, ValueResult, WrittenAddress,
+    self as value, PlaceholderAddresses, ValueError, ValueResult, WrittenAddress, array, at_index,
+    at_key, expected, integer, shown,
 };
 
 /// A log's topics and data.
@@ -35,7 +35,7 @@ pub(crate) fn encode_log(
         Value::Null => serde_json::Map::new(),
         Value::Object(entries) => entries.clone(),
         other @ (Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_)) => {
-            return Err(expected("an object of params", other))
+            return Err(expected("an object of params", other));
         }
     };
     let mut topics: Vec<[u8; 32]> = sighash.into_iter().collect();
@@ -109,8 +109,11 @@ fn hash_topic(
     given: &Value,
     abi_type: &str,
 ) -> ValueResult<[u8; 32]> {
-    if let (Value::String(_), Ok(hash)) = (given, value::fixed_bytes(given, 32)) {
-        return Ok(hash.try_into().expect("32 bytes"));
+    if let Value::String(_) = given
+        && let Ok(hash) = value::fixed_bytes(given, 32)
+        && let Ok(hash) = <[u8; 32]>::try_from(hash)
+    {
+        return Ok(hash);
     }
     let hint = to_dyn(ty, components, given)
         .ok()
@@ -153,7 +156,11 @@ fn to_dyn(
                     .collect::<ValueResult<Vec<_>>>()
                     .map(DynSolValue::Tuple)
             }
-            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
+            Value::Null
+            | Value::Bool(_)
+            | Value::Number(_)
+            | Value::String(_)
+            | Value::Array(_) => {
                 let values = array(value)?;
                 if values.len() != types.len() {
                     return Err(ValueError::new(format!(

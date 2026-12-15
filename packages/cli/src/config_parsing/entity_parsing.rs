@@ -6,17 +6,17 @@ use super::{
 use crate::{
     codegen::codegen_templates::DerivedFieldTemplate,
     constants::project_paths::DEFAULT_SCHEMA_PATH,
-    project_paths::{path_utils, ParsedProjectPaths},
+    project_paths::{ParsedProjectPaths, path_utils},
     type_schema::TypeIdent,
     utils::{text::Capitalize, unique_map},
 };
 use alloy_dyn_abi::DynSolType;
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
+use graphql_parser::Pos;
 use graphql_parser::schema::{
     Definition, Directive, Document, EnumType, Field as ObjField, ObjectType, Type as ObjType,
     TypeDefinition, Value,
 };
-use graphql_parser::Pos;
 use serde::{Deserialize, Serialize, Serializer};
 use std::{
     borrow::Cow,
@@ -565,15 +565,15 @@ fn resolve_order_by(
 
     // `id` narrows a sorting key that leads with something coarser, so it is
     // only redundant on its own: that is the key ClickHouse already gets.
-    if let [only] = resolved.as_slice() {
-        if only.column.field_name() == ID_FIELD_NAME {
-            return Err(directive_error(
-                resolver.entity,
-                ORDER_BY_DIRECTIVE,
-                "`id` on its own is already the sorting key when no `orderBy` is given",
-                "Drop the `orderBy`, or add the columns to sort by alongside `id`.",
-            ));
-        }
+    if let [only] = resolved.as_slice()
+        && only.column.field_name() == ID_FIELD_NAME
+    {
+        return Err(directive_error(
+            resolver.entity,
+            ORDER_BY_DIRECTIVE,
+            "`id` on its own is already the sorting key when no `orderBy` is given",
+            "Drop the `orderBy`, or add the columns to sort by alongside `id`.",
+        ));
     }
 
     resolved
@@ -904,7 +904,7 @@ fn resolve_filter(
                                 "Use `{name}: {{ _is_null: false }}` to index the rows where it \
                                  is set."
                             ),
-                        ))
+                        ));
                     }
                 };
                 return Ok(IndexCondition {
@@ -1402,8 +1402,7 @@ fn parse_index_directive_include(
 fn parse_index_directive_where(
     directive: &Directive<'_, String>,
 ) -> anyhow::Result<Option<Vec<WrittenCondition>>> {
-    const SHAPE: &str =
-        "`where` should be an object of fields, each with the operators it is compared by, \
+    const SHAPE: &str = "`where` should be an object of fields, each with the operators it is compared by, \
          e.g. `where: { isActive: { _eq: true } }`.";
     let mut given = directive.arguments.iter().filter(|(key, _)| key == "where");
     let first = given.next();
@@ -1444,12 +1443,12 @@ fn parse_index_directive_where(
                     return Err(anyhow!(
                         "`_in` on `{field}` should be a list of at least one value, e.g. \
                          `{field}: {{ _in: [1, 2] }}`."
-                    ))
+                    ));
                 }
                 (_, Value::List(_) | Value::Object(_)) => {
                     return Err(anyhow!(
                         "`{name}` on `{field}` should be a single value. Only `_in` takes a list."
-                    ))
+                    ));
                 }
                 (_, value) => vec![value.clone()],
             };
@@ -1500,7 +1499,7 @@ fn parse_index_directive_columns(
                             return Err(anyhow!(
                                 "Index direction must be \"ASC\" or \"DESC\", got \"{}\"",
                                 dir
-                            ))
+                            ));
                         }
                     };
                     Ok((field_name.clone(), direction))
@@ -1731,7 +1730,7 @@ impl Entity {
                                      can't compare"
                                 ),
                                 "Restrict the index by another field.",
-                            )
+                            );
                         }
                     };
                     if let Some(value) = condition
@@ -1822,8 +1821,7 @@ fn validate_entity_shape(name: &str, fields: &[Field]) -> anyhow::Result<()> {
     Ok(())
 }
 
-const STORAGE_DIRECTIVE_HINT: &str =
-    "Expected args from {postgres, clickhouse}: `postgres` takes a boolean, `clickhouse` takes a \
+const STORAGE_DIRECTIVE_HINT: &str = "Expected args from {postgres, clickhouse}: `postgres` takes a boolean, `clickhouse` takes a \
      boolean or a table options object, e.g. @storage(postgres: true, clickhouse: true) or \
      @storage(clickhouse: {partitionBy: \"toYYYYMM(timestamp)\", orderBy: [\"timestamp\"], ttl: \
      \"timestamp + INTERVAL 2 YEAR\"}).";
@@ -2084,8 +2082,7 @@ fn parse_clickhouse_table_options(
     Ok(options)
 }
 
-const CLICKHOUSE_SKIPPING_INDEX_HINT: &str =
-    "e.g. clickhouse: {skippingIndexes: [{name: \"idx_from\", expr: \
+const CLICKHOUSE_SKIPPING_INDEX_HINT: &str = "e.g. clickhouse: {skippingIndexes: [{name: \"idx_from\", expr: \
                                           \"fromAddress\", type: \"bloom_filter(0.01)\", \
                                           granularity: 4}]}";
 
@@ -2290,14 +2287,13 @@ impl Field {
             match underlying_scalar {
                 GqlScalar::BigInt(_) => {
                     // Process precision for BigInt
-                    if config_directive.arguments.len() != 1 {
+                    let [(arg_name, arg_value)] = config_directive.arguments.as_slice() else {
                         return Err(anyhow!(
                             "The config directive on a BigInt should only take a single integer \
                              argument called 'precision'. Field '{}'",
                             field.name
                         ));
-                    }
-                    let (arg_name, arg_value) = config_directive.arguments.first().unwrap();
+                    };
                     if arg_name != "precision" {
                         return Err(anyhow!(
                             "The config directive on a BigInt should only have a 'precision' \
@@ -2344,16 +2340,15 @@ impl Field {
                         ));
                     }
 
-                    if precision.is_none() || scale.is_none() {
+                    let (Some(precision), Some(scale)) = (precision, scale) else {
                         return Err(anyhow!(
                             "The config directive on a BigDecimal must have both 'precision' and \
                              'scale' parameters. Field '{}'",
                             field.name
                         ));
-                    }
+                    };
 
-                    pg_type_modifications.big_decimal_precision_scale =
-                        Some((precision.unwrap(), scale.unwrap()));
+                    pg_type_modifications.big_decimal_precision_scale = Some((precision, scale));
                 }
                 GqlScalar::ID
                 | GqlScalar::String
@@ -3166,15 +3161,15 @@ impl GqlScalar {
 #[cfg(test)]
 mod tests {
     use super::{
-        anyhow, ClickHouseEntityStorage, ClickHouseSkippingIndex, ClickHouseTableOptions,
-        DefaultChainScope, Entity, EntityColumn, Field, FieldType, GqlScalar, GraphQLEnum, Schema,
-        UserDefinedFieldType, DEFAULT_SCHEMA_PATH,
+        ClickHouseEntityStorage, ClickHouseSkippingIndex, ClickHouseTableOptions,
+        DEFAULT_SCHEMA_PATH, DefaultChainScope, Entity, EntityColumn, Field, FieldType, GqlScalar,
+        GraphQLEnum, Schema, UserDefinedFieldType, anyhow,
     };
     use crate::config_parsing::field_types::Primitive as PGPrimitive;
     use crate::config_parsing::human_config::BytesType;
     use crate::type_schema::TypeIdent;
     use crate::utils::text::Capitalize;
-    use graphql_parser::schema::{parse_schema, Definition, Document, ObjectType, TypeDefinition};
+    use graphql_parser::schema::{Definition, Document, ObjectType, TypeDefinition, parse_schema};
 
     fn setup_document(schema: &str) -> anyhow::Result<Document<'_, String>> {
         parse_schema::<String>(schema).map_err(|e| anyhow!("Failed to parse schema: {:?}", e))

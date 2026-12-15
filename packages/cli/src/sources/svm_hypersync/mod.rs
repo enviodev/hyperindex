@@ -17,13 +17,13 @@ use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::selection::svm as selection;
 use crate::chain_buffer::selection::svm_fields as fields;
 use crate::chain_buffer::tables::svm::{
-    push_block, push_instruction, push_transaction, InstructionRow, InstructionView, SvmBlockField,
-    SvmTransactionCounts,
+    InstructionRow, InstructionView, SvmBlockField, SvmTransactionCounts, push_block,
+    push_instruction, push_transaction,
 };
 use crate::chain_buffer::{ChainBuffer, Ecosystem, Shared, SvmRegistrations};
 use crate::ecosystems::svm::types;
 use crate::hypersync_http::HttpClient;
-use crate::sources::block_hash_pagination::{paginate_block_hashes, HashPage};
+use crate::sources::block_hash_pagination::{HashPage, paginate_block_hashes};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
 pub(crate) use config::SvmClientConfig;
@@ -476,10 +476,10 @@ fn build_page(
     let reads_activity = !built.account_activity_columns.is_empty();
     let mut activities: HashMap<(u64, u32), Vec<&simple::AccountActivity>> = HashMap::new();
     for row in &resp.account_activity {
-        if let (Some(slot), Some(index), Some(_)) = (row.slot, row.transaction_index, row.account) {
-            if referenced_transactions.contains(&(slot, index)) {
-                activities.entry((slot, index)).or_default().push(row);
-            }
+        if let (Some(slot), Some(index), Some(_)) = (row.slot, row.transaction_index, row.account)
+            && referenced_transactions.contains(&(slot, index))
+        {
+            activities.entry((slot, index)).or_default().push(row);
         }
     }
     let mut kept: HashSet<(u64, u32)> = HashSet::new();
@@ -563,11 +563,11 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::address_store::test_support::svm_store;
     use crate::address_store::AddressStore;
+    use crate::address_store::test_support::svm_store;
     use crate::chain_buffer::deliver::Column;
     use crate::chain_buffer::matching::ContractRegisters;
-    use crate::chain_buffer::tables::svm::{block_columns, transaction_columns, SvmTxField};
+    use crate::chain_buffer::tables::svm::{SvmTxField, block_columns, transaction_columns};
     use crate::chain_buffer::tables::table::make_key;
     use crate::chain_buffer::walk::Item;
     use crate::chain_buffer::{ChainBuffer, ChainBufferConfig};
@@ -832,8 +832,7 @@ mod tests {
         response: &mut simple::SolanaResponse,
     ) -> PageData {
         let builder =
-            selection::SelectionBuilder::from_programs(programs, &store.handle().read().unwrap())
-                .unwrap();
+            selection::SelectionBuilder::from_programs(programs, &store.handle().read()).unwrap();
         let built = builder.build(&builder.registration_indexes()).unwrap();
         let matcher = SvmMatcher::new(&builder, ContractRegisters::default(), store).unwrap();
         build_page(response, &built, &matcher, &[], None).unwrap()

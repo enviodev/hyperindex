@@ -190,10 +190,10 @@ pub(crate) struct ProjectTemplate {
 /// Saves an mtime bump on every codegen run when nothing has changed, so
 /// downstream watchers (tsc --watch) won't see spurious invalidations.
 fn write_if_changed(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
-    if let Ok(existing) = std::fs::read_to_string(path) {
-        if existing == contents {
-            return Ok(());
-        }
+    if let Ok(existing) = std::fs::read_to_string(path)
+        && existing == contents
+    {
+        return Ok(());
     }
     std::fs::write(path, contents)
 }
@@ -1208,7 +1208,7 @@ mod test {
             .expect("Deserialized yml config should be parseable");
 
         config
-            .to_public_config_json(false)
+            .to_public_config_json()
             .expect("should be able to serialize public config JSON")
     }
 

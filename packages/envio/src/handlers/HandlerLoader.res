@@ -34,26 +34,6 @@ let importHandler = async file => {
   await Utils.importPath(toAbsolutePath(file)->NodeJs.Url.pathToFileURL->NodeJs.Url.toString)
 }
 
-let registerContractHandlers = async (~logger, ~contractName, ~handler: option<string>) => {
-  switch handler {
-  | None => ()
-  | Some(handlerPath) =>
-    try {
-      let _ = await importHandler(handlerPath)
-    } catch {
-    | exn =>
-      let cause = exn->Utils.prettifyExn->Obj.magic
-      logger->Logger.errorWithExn(
-        `Failed to load handler file for contract ${contractName}: ${handlerPath}`,
-        exn,
-      )
-      JsError.throwWithMessage(
-        `Failed to load handler file for contract ${contractName}: ${handlerPath}. Cause: ${cause}`,
-      )
-    }
-  }
-}
-
 let getAutoLoadFiles = async (~config: Config.t) => {
   let srcPattern = `./${config.handlers}/**/*.{js,mjs,ts}`
   try {
@@ -98,34 +78,25 @@ let typeCheck = async (~config: Config.t, ~logger, ~autoLoadFiles) => {
   }
 }
 
-// `Config` holds only event definitions; handler + per-chain `where`
-// registration state is layered on separately as `onEventRegistration`s by
-// `HandlerRegister.finishRegistration`. This loads the user handler files
-// (populating the global `HandlerRegister` registry as a side effect) and
-// returns the resulting per-chain registrations.
+// `Config` holds only event definitions; the handlers and their `where` are
+// layered on by `HandlerRegister.finishRegistration`. This loads the user
+// handler files (registering into the global `HandlerRegister` as a side
+// effect) and returns the compiled registrations.
 let registerAllHandlers = async (
   ~config: Config.t,
   ~logger,
   ~autoLoadFiles,
-): HandlerRegister.registrationsByChainId => {
+): HandlerRegister.registrations => {
   HandlerRegister.startRegistration(~config, ~logger)
   registerTsHooks()
 
-  let _ = await autoLoadFiles
-  ->Array.map(file => {
-    importHandler(file)->Promise.catch(exn => {
-      let cause = exn->Utils.prettifyExn->Obj.magic
-      logger->Logger.errorWithExn(`Failed to auto-load handler file: ${file}`, exn)
-      JsError.throwWithMessage(`Failed to auto-load handler file: ${file}. Cause: ${cause}`)
-    })
+  await HandlerRegister.whileLoading(async () => {
+    let _ = await autoLoadFiles->Array.map(importHandler)->Promise.all
+    let _ = await config.contractHandlers
+    ->Array.filterMap(({handler}) => handler)
+    ->Array.map(importHandler)
+    ->Promise.all
   })
-  ->Promise.all
-
-  let _ = await config.contractHandlers
-  ->Array.map(({name, handler}) => {
-    registerContractHandlers(~logger, ~contractName=name, ~handler)
-  })
-  ->Promise.all
 
   HandlerRegister.finishRegistration(~config)
 }

@@ -6,8 +6,8 @@ use serde_json::Value;
 
 use super::log_decoder::{Coder, LogDecoder};
 use crate::ecosystems::simulated_value::{
-    array, at_index, at_key, boolean, bytes, expected, fixed_bytes, object, text, unsigned,
-    ValueError, ValueResult,
+    ValueError, ValueResult, array, at_index, at_key, boolean, bytes, expected, fixed_bytes,
+    object, text, unsigned,
 };
 
 impl LogDecoder {
@@ -131,7 +131,7 @@ impl Coder {
 mod tests {
     use proptest::prelude::*;
 
-    use super::super::log_decoder::tests::{abi_logging, decoder, shape_with_sample, LOG_ID};
+    use super::super::log_decoder::tests::{LOG_ID, abi_logging, decoder, shape_with_sample};
     use crate::ecosystems::simulated_value::test_json;
 
     proptest! {

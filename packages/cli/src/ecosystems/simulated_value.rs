@@ -303,7 +303,7 @@ impl PlaceholderAddresses {
 
 #[cfg(test)]
 pub(crate) mod test_json {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use crate::js_value::test_value::JsValue;
 

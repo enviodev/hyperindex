@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use indexmap::IndexSet;
-use napi_derive::napi;
 
 use super::optimized_partitions::{self, OptimizedPartitions, TOO_FAR_BLOCK_RANGE};
 use crate::address_store::{
@@ -105,9 +104,8 @@ fn merge_sorted_unique(a: &[i64], b: &[i64]) -> Vec<i64> {
 /// What fetch state reads off an event registration. The registration itself
 /// stays with its caller, which resolves it by `index`: its chain-scoped
 /// position, the one sources and built items name it by.
-#[napi(object, object_to_js = false, js_name = "FetchStateEventRegistration")]
 #[derive(Clone)]
-pub struct EventRegistration {
+pub(crate) struct EventRegistration {
     pub index: u32,
     pub contract_name: String,
     // Whether the event's logs are fetched by the contract's addresses.
@@ -116,9 +114,8 @@ pub struct EventRegistration {
 }
 
 /// What fetch state reads off a block handler registration.
-#[napi(object, object_to_js = false, js_name = "FetchStateBlockRegistration")]
 #[derive(Clone)]
-pub struct BlockRegistration {
+pub(crate) struct BlockRegistration {
     pub index: u32,
     pub start_block: Option<i64>,
     // Whether the handler reads block fields, which a source has to fetch. One
@@ -127,13 +124,8 @@ pub struct BlockRegistration {
 }
 
 /// What fetch state reads off a transaction handler registration.
-#[napi(
-    object,
-    object_to_js = false,
-    js_name = "FetchStateTransactionRegistration"
-)]
 #[derive(Clone)]
-pub struct TransactionRegistration {
+pub(crate) struct TransactionRegistration {
     pub index: u32,
 }
 
@@ -179,11 +171,7 @@ fn derive_selection_start_block(start_blocks: &[Option<i64>]) -> Option<i64> {
         }
         idx += 1;
     }
-    if unrestricted {
-        None
-    } else {
-        earliest
-    }
+    if unrestricted { None } else { earliest }
 }
 
 pub(crate) fn make_selection(
@@ -1355,11 +1343,7 @@ fn push_forward_candidates(
     // proportionally fewer items; one starting at the frontier gets the full
     // even share.
     let frontier_cursor = in_range_states.iter().fold(chain_target_block, |min, fs| {
-        if fs.cursor < min {
-            fs.cursor
-        } else {
-            min
-        }
+        if fs.cursor < min { fs.cursor } else { min }
     });
     let range_to_target = chain_target_block - frontier_cursor + 1;
     let range_target_density = if in_range_count > 0 && range_to_target > 0 {
@@ -2285,11 +2269,7 @@ impl FetchState {
         // does the final budgeting against the full chain_target_items.
         let fresh_budget = {
             let budget = chain_target_items - chain_reserved;
-            if 0. > budget {
-                0.
-            } else {
-                budget
-            }
+            if 0. > budget { 0. } else { budget }
         };
 
         let is_in_range = |fs: &PartitionFillState<'_>| {
