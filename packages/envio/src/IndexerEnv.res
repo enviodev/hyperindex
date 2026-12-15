@@ -43,12 +43,15 @@ type t = {
   logger: logger,
   db: db,
   throttle: throttle,
-  internalWorker?: string,
 }
-
-// Before any config loads: what the process starts its logger with.
-let read = (): t => Core.getAddon().readIndexerEnv()->JSON.parseOrThrow->(Utils.magic: JSON.t => t)
 
 // What the config was loaded with.
 let ofConfig = (native: Core.projectConfig): t =>
   native->Core.configEnvJson->(Utils.magic: JSON.t => t)
+
+// What only tests call.
+module Testing = {
+  // The environment as it is now, with no config loaded.
+  let read = (): t =>
+    Core.getAddon().testing.indexerEnv()->JSON.parseOrThrow->(Utils.magic: JSON.t => t)
+}

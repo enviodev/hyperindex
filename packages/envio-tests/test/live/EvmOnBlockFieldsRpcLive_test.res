@@ -4,7 +4,7 @@
 // mock node in OnBlockRpcWire_test.
 
 let apiToken =
-  IndexerEnv.read().envioApiToken->Option.getOrThrow(
+  IndexerEnv.Testing.read().envioApiToken->Option.getOrThrow(
     ~message="ENVIO_API_TOKEN env var must be set to run the live onBlock RPC test",
   )
 

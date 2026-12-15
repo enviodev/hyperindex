@@ -11,7 +11,7 @@ open! Logger
 
 // A logger's level is fixed when it is made, so each level gets its own, all
 // writing where the run's environment says.
-let settings = IndexerEnv.read().logger
+let settings = IndexerEnv.Testing.read().logger
 
 let loggerAt = level =>
   Logger.make({

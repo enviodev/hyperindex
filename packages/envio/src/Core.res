@@ -60,6 +60,9 @@ type fromUserApiOptions = {
 
 // What only tests call: `#[napi(namespace = "testing")]` in Rust.
 type testingAddon = {
+  // Every environment variable the runtime reads, as JSON in the shape of
+  // `IndexerEnv.t`.
+  indexerEnv: unit => string,
   projectConfigFromUserApi: (string, fromUserApiOptions) => projectConfig,
   projectConfigWithCommand: (projectConfig, commandFields) => projectConfig,
   projectConfigWithEnv: (projectConfig, dict<Null.t<string>>) => projectConfig,
@@ -68,7 +71,9 @@ type testingAddon = {
 }
 
 type addon = {
-  readIndexerEnv: unit => string,
+  // What a split run's supervisor told the process it forked: null in any
+  // other process.
+  internalWorker: unit => Null.t<string>,
   // The environment a forked worker starts with: this process's, with the
   // overrides set over it.
   forkedEnvironment: dict<string> => dict<string>,

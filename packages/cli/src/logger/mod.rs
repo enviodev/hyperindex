@@ -592,6 +592,23 @@ impl Logger {
         })
     }
 
+    /// The process's logger, as the environment sets it up: `LOG_STRATEGY`,
+    /// `LOG_FILE`, `LOG_LEVEL` (info unless set) and `FILE_LOG_LEVEL`. Fails
+    /// with every problem the environment has, as one block, before anything
+    /// starts.
+    #[napi(factory)]
+    pub fn from_environment() -> napi::Result<Logger> {
+        let env = crate::config_parsing::indexer_env::IndexerEnv::from_process()
+            .map_err(napi::Error::from_reason)?;
+        let logger = env.logger;
+        Logger::make(LoggerConfig {
+            strategy: logger.strategy,
+            log_file: logger.file,
+            level: logger.level.unwrap_or("info").to_string(),
+            file_level: logger.file_level.to_string(),
+        })
+    }
+
     /// Keeps every line, trace included, for a test to read back. Not a
     /// `LOG_STRATEGY`, so a deployment can't swallow its own logs.
     #[napi(factory)]

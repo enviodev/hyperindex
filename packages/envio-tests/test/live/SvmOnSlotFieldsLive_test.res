@@ -6,7 +6,7 @@
 // skipped slot; within 1000 slots of it the page reads the whole range.
 
 let _apiToken =
-  IndexerEnv.read().envioApiToken->Option.getOrThrow(
+  IndexerEnv.Testing.read().envioApiToken->Option.getOrThrow(
     ~message="ENVIO_API_TOKEN env var must be set to run the live SVM onSlot fields test",
   )
 

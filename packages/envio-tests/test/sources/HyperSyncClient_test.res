@@ -5,7 +5,7 @@ open Vitest
 // `live_a_rejected_token_fails_the_page_with_the_401`.
 
 let testApiToken =
-  IndexerEnv.read().envioApiToken->Option.getOrThrow(
+  IndexerEnv.Testing.read().envioApiToken->Option.getOrThrow(
     ~message="ENVIO_API_TOKEN env var must be set to run HyperSyncClient tests",
   )
 

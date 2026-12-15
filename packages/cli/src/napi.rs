@@ -3,13 +3,23 @@ use anyhow::Context;
 use clap::{CommandFactory, FromArgMatches};
 
 /// Every environment variable the indexer runtime uses, read and validated
-/// once, as JSON in the shape of `IndexerEnv.t`.
-#[napi_derive::napi]
-pub(crate) fn read_indexer_env() -> napi::Result<String> {
+/// once, as JSON in the shape of `IndexerEnv.t`: what a test reads with no
+/// config loaded.
+#[napi_derive::napi(namespace = "testing")]
+pub(crate) fn indexer_env() -> napi::Result<String> {
     let env = crate::config_parsing::indexer_env::IndexerEnv::from_process()
         .map_err(napi::Error::from_reason)?;
     serde_json::to_string(&env)
         .map_err(|e| napi::Error::from_reason(format!("Failed serializing the environment: {e}")))
+}
+
+/// What a split run's supervisor told the process it forked
+/// (`ENVIO_INTERNAL_WORKER`): unset in any other process.
+#[napi_derive::napi]
+pub(crate) fn internal_worker() -> napi::Result<Option<String>> {
+    crate::config_parsing::indexer_env::IndexerEnv::from_process()
+        .map(|env| env.internal_worker)
+        .map_err(napi::Error::from_reason)
 }
 
 /// The environment a forked worker starts with: this process's, with

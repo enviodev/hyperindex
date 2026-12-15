@@ -42,7 +42,7 @@ let applyEnv = (env: dict<JSON.t>) =>
     }
   })
 
-let runWith = async (args, ~env, ~logger) => {
+let runWith = async (args, ~logger) => {
   // Crash on unhandled promise rejections with a readable error.
   // ReScript exceptions compile to plain objects, not Error instances, so Node.js prints "#<Object>".
   NodeJs.globalProcess->NodeJs.onUnhandledRejection(reason => {
@@ -50,7 +50,7 @@ let runWith = async (args, ~env, ~logger) => {
     NodeJs.process->NodeJs.exitWithCode(Failure)
   })
   try {
-    Worker.identify(env)
+    Worker.identify()
     if Worker.isEnabled() {
       Worker.bindToSupervisor(~logger)
       // Its working directory, its environment and the chains it drives all came
@@ -99,20 +99,10 @@ let runWith = async (args, ~env, ~logger) => {
 
 let run = args =>
   // Every problem with the environment, as one block, before anything starts.
-  switch IndexerEnv.read() {
+  switch Logger.fromEnvironment() {
   | exception JsExn(error) =>
     Console.error(error->JsExn.message->Option.getOr("Invalid environment"))
     NodeJs.process->NodeJs.exitWithCode(Failure)
     Promise.resolve()
-  | {logger: {strategy, file, ?level, fileLevel}} as env =>
-    runWith(
-      args,
-      ~env,
-      ~logger=Logger.make({
-        strategy,
-        logFile: file,
-        level: level->Option.getOr(#info),
-        fileLevel,
-      }),
-    )
+  | logger => runWith(args, ~logger)
   }

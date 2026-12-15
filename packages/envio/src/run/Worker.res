@@ -46,11 +46,11 @@ let detect = (~internalWorker: option<string>, ~hasChannel) =>
 // None in any process `identify` hasn't run in, such as a test's.
 %%private(let detected: ref<option<config>> = ref(None))
 
-// Called where the process starts, with the environment it read there.
-let identify = (env: IndexerEnv.t) =>
+// Called where the process starts.
+let identify = () =>
   detected :=
     detect(
-      ~internalWorker=env.internalWorker,
+      ~internalWorker=Core.getAddon().internalWorker()->Null.toOption,
       ~hasChannel=NodeJs.Process.channel->Nullable.toOption->Option.isSome,
     )
 

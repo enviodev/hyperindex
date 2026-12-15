@@ -53,6 +53,7 @@ type config = {
 type native
 @send external makeNative: (Core.loggerCtor, config) => native = "make"
 @send external makeInMemoryNative: Core.loggerCtor => native = "makeInMemory"
+@send external fromEnvironmentNative: Core.loggerCtor => native = "fromEnvironment"
 @send external nativeMinLevel: native => int = "minLevel"
 @send external nativeFlush: native => unit = "flush"
 @send external nativeInMemoryLines: native => array<dict<JSON.t>> = "inMemoryLines"
@@ -202,14 +203,20 @@ let flushOnExit: (unit => unit) => unit = %raw(`function (flushAll) {
   }
 }`)
 
-let make = (config: config) => {
-  let logger = Core.getAddon().logger->makeNative(config)->wrapNative
+let flushedOnExit = native => {
+  let logger = native->wrapNative
   if loggers->Array.length === 0 {
     flushOnExit(() => loggers->Array.forEach(flush))
   }
   loggers->Array.push(logger)
   logger
 }
+
+let make = (config: config) => Core.getAddon().logger->makeNative(config)->flushedOnExit
+
+// The process's logger, as the environment sets it up. Throws every problem
+// the environment has, as one block.
+let fromEnvironment = () => Core.getAddon().logger->fromEnvironmentNative->flushedOnExit
 
 // Keeps every line in memory, where a test reads it back as JSON.
 let makeInMemory = () => Core.getAddon().logger->makeInMemoryNative->wrapNative

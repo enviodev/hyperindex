@@ -78,7 +78,9 @@ describe("Stopping an indexer while it finalizes the backfill", () => {
       releaseFinalize()
       await stopped
       isStopped := true
-      await indexer.advanceTime(IndexerEnv.read().throttle.chainMetadataIntervalMillis + 200)
+      await indexer.advanceTime(
+        IndexerEnv.Testing.read().throttle.chainMetadataIntervalMillis + 200,
+      )
 
       t.expect((writesAfterStop.contents, errors->Array.length)).toEqual((0, 0))
     },

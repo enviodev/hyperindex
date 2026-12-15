@@ -41,7 +41,8 @@ pub(crate) struct IndexerEnv {
     #[serde(skip)]
     pub hasura: HasuraEnv,
     pub throttle: ThrottleEnv,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Read by Rust alone, so not sent to JavaScript.
+    #[serde(skip)]
     pub internal_worker: Option<String>,
 }
 

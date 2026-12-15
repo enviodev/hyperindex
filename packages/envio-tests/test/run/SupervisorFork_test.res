@@ -31,7 +31,7 @@ let forkFixture = (
     ~workerCount,
     ~holdRealtime,
     ~isDev,
-    ~indexerEnv=IndexerEnv.read(),
+    ~indexerEnv=IndexerEnv.Testing.read(),
     ~entryPath=fixturePath,
     ~pipeOutput,
     ~onOutput?,
@@ -71,9 +71,12 @@ describe("Supervisor.fork", () => {
       maxConnections: "3",
       // The run's memory budgets are the whole indexer's, so a worker gets a
       // share rather than the whole of each.
-      bufferSize: (IndexerEnv.read().indexingMaxBufferSize / 4)->Int.toString,
-      objectsTarget: (IndexerEnv.read().inMemoryObjectsTarget / 4)->Int.toString,
-      logFile: Supervisor.workerLogFilePath(~workerIndex=1, ~path=IndexerEnv.read().logger.file),
+      bufferSize: (IndexerEnv.Testing.read().indexingMaxBufferSize / 4)->Int.toString,
+      objectsTarget: (IndexerEnv.Testing.read().inMemoryObjectsTarget / 4)->Int.toString,
+      logFile: Supervisor.workerLogFilePath(
+        ~workerIndex=1,
+        ~path=IndexerEnv.Testing.read().logger.file,
+      ),
     })
   })
 })

@@ -65,7 +65,10 @@ describe("Supervisor.plan on the default budget", () => {
   // budget they didn't set is the one a single process has always used.
   it("Keeps a run in one process until the budget is raised", t => {
     t.expect(
-      Supervisor.plan(~chainIds=chains(4), ~maxConnections=IndexerEnv.read().db.maxConnections),
+      Supervisor.plan(
+        ~chainIds=chains(4),
+        ~maxConnections=IndexerEnv.Testing.read().db.maxConnections,
+      ),
     ).toBe(None)
   })
 })

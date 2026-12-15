@@ -7,7 +7,9 @@ let proxyPort = 18567
 let proxyRef = ref(None)
 Async.beforeAll(async () => {
   proxyRef :=
-    Some(await PostgresOutage.start(~port=proxyPort, ~upstreamPort=IndexerEnv.read().db.port))
+    Some(
+      await PostgresOutage.start(~port=proxyPort, ~upstreamPort=IndexerEnv.Testing.read().db.port),
+    )
 })
 Async.afterAll(async () =>
   switch proxyRef.contents {
