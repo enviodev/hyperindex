@@ -90,6 +90,11 @@ unsafe extern "C" {
         word_count: *mut usize,
         words: *mut u64,
     ) -> napi_status;
+    pub(crate) fn napi_get_value_double(
+        env: napi_env,
+        value: napi_value,
+        result: *mut f64,
+    ) -> napi_status;
     pub(crate) fn napi_get_value_uint32(
         env: napi_env,
         value: napi_value,

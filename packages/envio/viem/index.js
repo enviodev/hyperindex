@@ -9,6 +9,8 @@ import { native } from "./native.js";
 import { formatAbiItem } from "viem/utils";
 
 export * from "viem";
+export { http } from "./http.js";
+import { nativeCalls, sendCall } from "./http.js";
 
 const addressRegex = /^0x[a-fA-F0-9]{40}$/;
 
@@ -1151,3 +1153,41 @@ export function encodeEventTopics(parameters) {
   }
   return viem.encodeEventTopics(parameters);
 }
+
+// --- clients --------------------------------------------------------------
+
+// viem's public client; over `http` from envio/viem, its `readContract`
+// sends the call from Rust (see http.js) where viem would send it the same
+// way: no account, overrides, multicall batching or chain request format.
+export function createPublicClient(parameters) {
+  const client = viem.createPublicClient(parameters);
+  const calls = client.transport[nativeCalls];
+  if (calls === undefined || client.account !== undefined || client.batch?.multicall || client.chain?.formatters?.transactionRequest)
+    return client;
+  const viemReadContract = client.readContract;
+  return client.extend(() => ({
+    readContract: (parameters) => readContractNatively(client, calls, viemReadContract, parameters),
+  }));
+}
+
+const readContractNatively = (client, calls, viemReadContract, parameters) => {
+  const fallback = () => viemReadContract(parameters);
+  if (typeof parameters !== "object" || parameters === null) return fallback();
+  const { abi, address, args, functionName, blockNumber, blockTag, ...rest } = parameters;
+  for (const _ in rest) return fallback();
+  if (!Array.isArray(abi) || typeof functionName !== "string" || typeof address !== "string" || !isAddress(address))
+    return fallback();
+  const compiled = compiledAbiOf(abi);
+  const name = nameIndexOf(compiled, functionName);
+  const entry = name >= 0 ? compiled.nameFunctions[name] : null;
+  if (entry === null || entry.outputsPlan < 0) return fallback();
+  let data;
+  try {
+    data = encodeFunctionData({ abi, args, functionName });
+  } catch {
+    return fallback();
+  }
+  const block =
+    blockNumber !== undefined ? viem.numberToHex(blockNumber) : (blockTag ?? client.experimental_blockTag ?? "latest");
+  return sendCall(calls, address, data, block, entry.outputsPlan, fallback);
+};

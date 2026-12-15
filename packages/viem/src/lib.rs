@@ -8,6 +8,7 @@ mod hash;
 mod hex;
 mod keccak_x;
 mod napi;
+mod rpc;
 mod signature;
 mod typed_data;
 
@@ -329,7 +330,7 @@ unsafe extern "C" fn create2_address(env: napi_env, info: napi_callback_info) ->
 
 /// State an environment keeps between calls: the compiled ABI plans, whose
 /// interned keys belong to it.
-struct Instance {
+pub(crate) struct Instance {
     plans: Vec<abi::Plan>,
     /// `(...values) => values`, which builds decoded arrays.
     collect: napi::napi_ref,
@@ -341,6 +342,8 @@ struct Instance {
     scratch_ref: napi::napi_ref,
     scratch: *mut u8,
     scratch_len: usize,
+    /// The RPC client's state, once `rpcInit` ran.
+    rpc: Option<rpc::Rpc>,
 }
 
 impl Default for Instance {
@@ -352,6 +355,7 @@ impl Default for Instance {
             scratch_ref: std::ptr::null_mut(),
             scratch: std::ptr::null_mut(),
             scratch_len: 0,
+            rpc: None,
         }
     }
 }
@@ -364,7 +368,7 @@ unsafe extern "C" fn drop_instance(
     drop(unsafe { Box::from_raw(data.cast::<Instance>()) });
 }
 
-unsafe fn instance<'a>(env: napi_env) -> &'a mut Instance {
+pub(crate) unsafe fn instance<'a>(env: napi_env) -> &'a mut Instance {
     let mut data = std::ptr::null_mut();
     unsafe {
         napi::napi_get_instance_data(env, &mut data);
@@ -458,14 +462,7 @@ unsafe extern "C" fn abi_decode(env: napi_env, info: napi_callback_info) -> napi
     let [plan, data, offset] = unsafe { napi::args::<3>(env, info) };
     SCRATCH.with_borrow_mut(|s| unsafe {
         let mut id = 0u32;
-        if napi::napi_get_value_uint32(env, plan, &mut id) != napi::NAPI_OK {
-            return napi::undefined(env);
-        }
-        let state = instance(env);
-        let Some(plan) = state.plans.get(id as usize) else {
-            return napi::undefined(env);
-        };
-        if plan.builders.len() != plan.tuple_keys.len()
+        if napi::napi_get_value_uint32(env, plan, &mut id) != napi::NAPI_OK
             || !read_input(env, data, &mut s.text, &mut s.bytes)
         {
             return napi::undefined(env);
@@ -477,19 +474,39 @@ unsafe extern "C" fn abi_decode(env: napi_env, info: napi_callback_info) -> napi
         let Some(bytes) = s.bytes.get(skip as usize..) else {
             return napi::undefined(env);
         };
+        decode_with_plan(env, id, bytes, &mut s.out)
+    })
+}
+
+/// The values `bytes` decode to by plan `id`, or `undefined`. `hex` is a
+/// scratch buffer.
+pub(crate) unsafe fn decode_with_plan(
+    env: napi_env,
+    id: u32,
+    bytes: &[u8],
+    hex: &mut Vec<u8>,
+) -> napi_value {
+    unsafe {
+        let state = instance(env);
+        let Some(plan) = state.plans.get(id as usize) else {
+            return napi::undefined(env);
+        };
+        if plan.builders.len() != plan.tuple_keys.len() {
+            return napi::undefined(env);
+        }
         let mut builder = abi::Builder {
             env,
-            hex: std::mem::take(&mut s.out),
+            hex: std::mem::take(hex),
             stack: std::mem::take(&mut state.stack),
             collect: napi::reference_value(env, state.collect),
             builders: &plan.builders,
         };
         let result = abi::decode(&mut builder, &plan.params, bytes);
-        s.out = builder.hex;
+        *hex = builder.hex;
         builder.stack.clear();
         state.stack = builder.stack;
         result.unwrap_or_else(|abi::Bail| napi::undefined(env))
-    })
+    }
 }
 
 /// The Node-API version this addon is written against: 10 lets a reference
@@ -606,6 +623,11 @@ unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_value)
         ("init", init),
         ("recover", recover),
         ("recoverParts", recover_parts),
+        ("rpcInit", rpc::rpc_init),
+        ("rpcSend", rpc::rpc_send),
+        ("rpcEndpoint", rpc::rpc_endpoint),
+        ("rpcCall", rpc::rpc_call),
+        ("rpcFlush", rpc::rpc_flush),
     ];
     let state = Box::into_raw(Box::<Instance>::default());
     unsafe { napi::napi_set_instance_data(env, state.cast(), drop_instance, std::ptr::null_mut()) };

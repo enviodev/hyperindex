@@ -1,0 +1,191 @@
+// envio/viem's `createPublicClient` and `http` against viem's, through one
+// local JSON-RPC server: each scenario runs through both clients and must
+// return or throw the same, and the server must see the same requests.
+import http from "node:http";
+import * as viem from "viem";
+import * as envio from "envio/viem";
+import { mainnet } from "viem/chains";
+import { afterAll, beforeAll, expect, test } from "vitest";
+
+type Reply = { status?: number; contentType?: string; body: unknown } | "hang";
+type Handler = (request: any, headers: http.IncomingHttpHeaders) => Reply;
+
+let handler: Handler = () => ({ body: {} });
+const seen: { body: any; headers: http.IncomingHttpHeaders }[] = [];
+let server: http.Server;
+let url = "";
+
+beforeAll(async () => {
+  server = http.createServer((req, res) => {
+    let text = "";
+    req.on("data", (chunk) => (text += chunk));
+    req.on("end", () => {
+      const body = JSON.parse(text);
+      seen.push({ body, headers: req.headers });
+      // A batch is answered element by element; a non-200 reply answers it whole.
+      const replies = (Array.isArray(body) ? body : [body]).map((request) => handler(request, req.headers));
+      if (replies.includes("hang")) return;
+      const first = replies[0] as Exclude<Reply, "hang">;
+      res.statusCode = first.status ?? 200;
+      res.setHeader("content-type", first.contentType ?? "application/json");
+      const payload = Array.isArray(body) && first.status === undefined ? replies.map((r: any) => r.body) : first.body;
+      res.end(typeof payload === "string" ? payload : JSON.stringify(payload));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  url = `http://127.0.0.1:${(server.address() as any).port}`;
+});
+afterAll(() => {
+  server.closeAllConnections();
+  server.close();
+});
+
+const abi = viem.parseAbi([
+  "function balanceOf(address) view returns (uint256)",
+  "function pair(uint256) view returns (uint256, address)",
+  "function name() view returns (string)",
+  "function info() view returns ((uint8 kind, bytes32 tag) info)",
+  "function nothing() view",
+]);
+
+const word = (n: bigint) => n.toString(16).padStart(64, "0");
+// The result of each function in `abi`, from the calldata.
+const result = (data: string) => {
+  const args = data.slice(10);
+  switch (data.slice(0, 10)) {
+    case viem.toFunctionSelector("balanceOf(address)"):
+      return `0x${word(BigInt(`0x${args.slice(24, 64)}`) * 3n)}`;
+    case viem.toFunctionSelector("pair(uint256)"):
+      return `0x${args}${word(BigInt(`0x${args}`) % 2n ** 160n)}`;
+    case viem.toFunctionSelector("name()"):
+      return viem.encodeAbiParameters([{ type: "string" }], ["Wrapped Ether ✓"]);
+    case viem.toFunctionSelector("info()"):
+      return viem.encodeAbiParameters([{ type: "tuple", components: [{ type: "uint8", name: "kind" }, { type: "bytes32", name: "tag" }] }], [{ kind: 7, tag: `0x${"ab".repeat(32)}` }]);
+    default:
+      return "0x";
+  }
+};
+const answering: Handler = (request) => ({
+  body: { jsonrpc: "2.0", id: request.id, result: request.method === "eth_call" ? result(request.params[0].data) : "0x1" },
+});
+
+type Outcome = { value: unknown } | { error: string };
+const outcome = async (run: () => Promise<unknown>): Promise<Outcome> => {
+  try {
+    return { value: await run() };
+  } catch (e: any) {
+    return { error: `${e?.constructor?.name}: ${e?.message}` };
+  }
+};
+// What the server saw: each request without its id, and the headers viem sets.
+const requests = () =>
+  seen.splice(0).map(({ body, headers }) => ({
+    body: (Array.isArray(body) ? body : [body]).map(({ id, ...rest }: any) => rest),
+    authorization: headers.authorization,
+    custom: headers["x-custom"],
+    contentType: headers["content-type"],
+  }));
+
+/** Runs `run` with viem's client and envio/viem's; both must agree. */
+const same = async (
+  run: (client: any) => Promise<unknown>,
+  options: { transport?: Record<string, unknown>; client?: Record<string, unknown>; url?: string; sameRequests?: boolean; extraRequests?: number } = {},
+) => {
+  const make = (lib: any) =>
+    lib.createPublicClient({ chain: mainnet, ...options.client, transport: lib.http(options.url ?? url, { retryCount: 0, ...options.transport }) });
+  seen.length = 0;
+  const expected = await outcome(() => run(make(viem)));
+  const viemRequests = requests();
+  const actual = await outcome(() => run(make(envio)));
+  const envioRequests = requests();
+  expect(actual).toEqual(expected);
+  if (options.sameRequests ?? true) expect(envioRequests).toEqual(viemRequests);
+  if (options.extraRequests !== undefined) expect(envioRequests.length).toBe(viemRequests.length + options.extraRequests);
+  return actual;
+};
+
+const addresses = Array.from({ length: 40 }, (_, i) => viem.getAddress(`0x${(BigInt(i) * 0x1234567890abcdefn + 1n).toString(16).padStart(40, "0")}`));
+const token = addresses[0];
+
+test("readContract returns what viem returns, for each output shape", async () => {
+  handler = answering;
+  for (const [functionName, args] of [["balanceOf", [addresses[5]]], ["pair", [12345n]], ["name", []], ["info", []]] as const)
+    await same((c) => c.readContract({ address: token, abi, functionName, args }));
+});
+
+test("readContract sends the block it is given", async () => {
+  handler = answering;
+  await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[1]], blockNumber: 19_000_000n }));
+  await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[1]], blockTag: "safe" }));
+});
+
+test("concurrent readContracts in JSON-RPC batches return what viem returns", async () => {
+  handler = answering;
+  const value = await same(
+    (c) => Promise.all(addresses.map((a) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [a] }))),
+    { transport: { batch: { batchSize: 16 } } },
+  );
+  expect((value as any).value).toHaveLength(addresses.length);
+});
+
+test("readContract errors as viem's", async () => {
+  const revert = viem.encodeErrorResult({ abi: viem.parseAbi(["error Error(string)"]), errorName: "Error", args: ["not allowed"] });
+  const cases: Handler[] = [
+    (r) => ({ body: { jsonrpc: "2.0", id: r.id, error: { code: 3, message: "execution reverted: not allowed", data: revert } } }),
+    (r) => ({ body: { jsonrpc: "2.0", id: r.id, error: { code: -32000, message: "header not found" } } }),
+    () => ({ status: 500, contentType: "text/plain", body: "upstream down" }),
+    (r) => ({ status: 429, body: { jsonrpc: "2.0", id: r.id, error: { code: 429, message: "rate limited" } } }),
+    () => ({ contentType: "text/plain", body: "not json" }),
+    (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: "0x" } }),
+    (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: "0x1234" } }),
+  ];
+  for (const case_ of cases) {
+    handler = case_;
+    // The fast path's own failed attempt is the one extra request.
+    await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[2]] }), { sameRequests: false, extraRequests: 1 });
+  }
+  handler = answering;
+  await same((c) => c.readContract({ address: token, abi, functionName: "nothing" }), { sameRequests: false, extraRequests: 1 });
+  await same((c) => c.readContract({ address: "0x12", abi, functionName: "balanceOf", args: [addresses[2]] }));
+  await same((c) => c.readContract({ address: token, abi, functionName: "missing" as any }));
+  await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: ["0xnope"] }));
+});
+
+test("readContract times out as viem's", async () => {
+  handler = () => "hang";
+  await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[3]] }), {
+    transport: { timeout: 200 },
+    sameRequests: false,
+    extraRequests: 1,
+  });
+});
+
+test("credentials in the URL and fetchOptions headers reach the server as viem sends them", async () => {
+  handler = answering;
+  const withCredentials = url.replace("http://", "http://user:p%40ss@");
+  await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[4]] }), {
+    url: withCredentials,
+    transport: { fetchOptions: { headers: { "x-custom": "yes" } } },
+  });
+});
+
+test("other actions go through the native fetch and return what viem returns", async () => {
+  const tx = {
+    blockHash: `0x${"11".repeat(32)}`, blockNumber: "0x10", from: addresses[1].toLowerCase(), gas: "0x5208", gasPrice: "0x3b9aca00",
+    maxFeePerGas: "0x3b9aca00", maxPriorityFeePerGas: "0x1", hash: `0x${"22".repeat(32)}`, input: "0x", nonce: "0x2",
+    to: addresses[2].toLowerCase(), transactionIndex: "0x0", value: "0x1", type: "0x2", accessList: [], chainId: "0x1",
+    v: "0x1", r: `0x${"33".repeat(32)}`, s: `0x${"44".repeat(32)}`, yParity: "0x1",
+  };
+  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: r.method === "eth_getTransactionByHash" ? tx : r.method === "eth_blockNumber" ? "0x1234" : null } });
+  await same((c) => c.getTransaction({ hash: tx.hash }));
+  await same((c) => c.getBlockNumber());
+  await same((c) => c.getTransaction({ hash: tx.hash }), { transport: { maxResponseBodySize: 100 } });
+  handler = () => ({ status: 503, contentType: "text/plain", body: "maintenance" });
+  await same((c) => c.getBlockNumber());
+});
+
+test("clients outside the fast path are viem's", async () => {
+  handler = answering;
+  await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[6]] }), { client: { batch: { multicall: true } } });
+  await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[6]], account: addresses[7] }));
+});
