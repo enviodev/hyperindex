@@ -5,13 +5,12 @@ use anyhow::{Context, Result};
 use hypersync_client_solana::simple_types as simple;
 use hypersync_solana_net_types::query as net;
 use hypersync_solana_net_types::types::Address;
-use napi_derive::napi;
 
 use super::svm_fields as fields;
 use crate::address_store::StoreInner;
 use crate::chain_buffer::tables::svm::InstructionView;
 use crate::config_parsing::human_config::svm::ArgDef;
-use crate::ecosystems::svm::borsh_decoder::{parse_defined_types, ArgsSchema};
+use crate::ecosystems::svm::borsh_decoder::{ArgsSchema, parse_defined_types};
 use crate::ecosystems::svm::types::{hex_to_bytes, parse_values, required};
 use crate::hex::to_hex;
 use crate::js_number::u64_to_js;
@@ -61,8 +60,7 @@ impl TryFrom<&simple::InstructionCall> for InstructionCall {
     }
 }
 
-#[napi(object)]
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SvmAccountFilterInput {
     /// Positional account index (`a0`..`a9` on the wire).
     pub position: i64,
@@ -73,7 +71,6 @@ pub struct SvmAccountFilterInput {
 /// One `onInstruction`/`contractRegister` binding of a config instruction on a
 /// chain: the handler-specific matching state and what the fetch state queries
 /// are built from.
-#[napi(object)]
 #[derive(Clone)]
 pub struct SvmOnEventRegistrationInput {
     /// Chain-scoped sequential registration index; returned on every matched
@@ -102,7 +99,6 @@ pub struct SvmOnEventRegistrationInput {
 
 /// One config instruction: its identity and Borsh layout, shared by every
 /// registration bound to it.
-#[napi(object)]
 #[derive(Clone)]
 pub struct SvmInstructionInput {
     pub name: String,
@@ -117,7 +113,6 @@ pub struct SvmInstructionInput {
     pub registrations: Vec<SvmOnEventRegistrationInput>,
 }
 
-#[napi(object)]
 #[derive(Clone)]
 pub struct SvmProgramInput {
     /// The config's program name.
@@ -290,11 +285,12 @@ struct BuiltInstructionSelection {
 impl BuiltInstructionSelection {
     fn into_net(self) -> Result<net::InstructionSelection> {
         let mut selection = net::InstructionSelection {
-            executing_account: vec![self
-                .program_id
-                .parse()
-                .map_err(|e| anyhow::anyhow!("{e}"))
-                .with_context(|| format!("parse program id {:?}", self.program_id))?],
+            executing_account: vec![
+                self.program_id
+                    .parse()
+                    .map_err(|e| anyhow::anyhow!("{e}"))
+                    .with_context(|| format!("parse program id {:?}", self.program_id))?,
+            ],
             is_inner: self.is_inner,
             // Instructions of a failed transaction had their state changes
             // rolled back, so they never reach a handler. Filtering them

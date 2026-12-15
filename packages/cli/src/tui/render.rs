@@ -2,6 +2,7 @@ use super::{
     format, logo,
     state::{Chain, Eta, MessageColor, Messages, Progress, State, TuiInfo},
 };
+use crate::config_parsing::process_env::ColorEnv;
 use ratatui::{
     style::{Color, Style},
     text::{Line, Span},
@@ -23,21 +24,26 @@ impl ColorLevel {
     /// What the terminal supports, read from the environment the way chalk
     /// read it: `FORCE_COLOR` sets a minimum, and `NO_COLOR` or
     /// `FORCE_COLOR=0` turn colour off.
-    pub(super) fn detect(var: impl Fn(&str) -> Option<String>) -> Self {
-        let forced = var("FORCE_COLOR").map(|value| match value.as_str() {
-            "0" | "false" => ColorLevel::None,
-            "2" => ColorLevel::Ansi256,
-            "3" => ColorLevel::TrueColor,
-            _ => ColorLevel::Basic,
-        });
-        if forced == Some(ColorLevel::None) || var("NO_COLOR").is_some_and(|v| !v.is_empty()) {
+    pub(super) fn detect(color: &ColorEnv) -> Self {
+        let forced = color
+            .force_color
+            .as_ref()
+            .map(|value| match value.as_str() {
+                "0" | "false" => ColorLevel::None,
+                "2" => ColorLevel::Ansi256,
+                "3" => ColorLevel::TrueColor,
+                _ => ColorLevel::Basic,
+            });
+        if forced == Some(ColorLevel::None)
+            || color.no_color.as_ref().is_some_and(|v| !v.is_empty())
+        {
             return ColorLevel::None;
         }
-        let detected = if var("COLORTERM").is_some_and(|value| {
+        let detected = if color.colorterm.as_ref().is_some_and(|value| {
             value.eq_ignore_ascii_case("truecolor") || value.eq_ignore_ascii_case("24bit")
         }) {
             ColorLevel::TrueColor
-        } else if var("TERM").is_some_and(|term| term.contains("256")) {
+        } else if color.term.as_ref().is_some_and(|term| term.contains("256")) {
             ColorLevel::Ansi256
         } else {
             ColorLevel::Basic
@@ -889,8 +895,9 @@ fn wrap(lines: Vec<Line<'static>>, width: usize) -> Vec<Line<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::indexer::metrics::ChainMetrics;
     use crate::tui::session::Size;
-    use crate::tui::state::{TuiChain, TuiInfo, TuiMessage};
+    use crate::tui::state::{TuiInfo, TuiMessage};
     use crate::tui::testing::{self, Emulator};
     use ratatui::style::Stylize;
 
@@ -902,7 +909,6 @@ mod tests {
             ecosystem: "evm".to_string(),
             version: "2.32.0".to_string(),
             project_dir: "~/code/projects/envio/uniswap-indexer".to_string(),
-            start_time: START,
             graphql_url: "http://localhost:8080".to_string(),
             graphql_password: Some("testing".to_string()),
             dev_console_url: Some("https://envio.dev/console".to_string()),
@@ -914,79 +920,69 @@ mod tests {
         }
     }
 
-    fn ethereum() -> TuiChain {
-        TuiChain {
-            chain_id: "1".to_string(),
+    fn ethereum() -> ChainMetrics {
+        ChainMetrics {
+            chain_id: 1,
             powered_by_hyper_sync: true,
             start_block: 10_000_000,
-            end_block: None,
             first_event_block_number: Some(10_000_000),
             progress_block_number: 16_820_000,
-            processed_to_endblock: false,
-            latest_fetched_block_number: 17_980_000,
-            known_height: 21_000_000,
+            buffer_block_number: 17_980_000,
             source_block_number: 21_000_000,
-            timestamp_caught_up_to_head_or_endblock: None,
             num_events_processed: 1_204_881.,
-            rate_limit_time_ms: 0.,
-            rate_limit_reset_in_ms: None,
+            ..ChainMetrics::default()
         }
     }
 
-    fn base() -> TuiChain {
-        TuiChain {
-            chain_id: "8453".to_string(),
+    fn base() -> ChainMetrics {
+        ChainMetrics {
+            chain_id: 8453,
             start_block: 2_000_000,
             first_event_block_number: Some(2_000_000),
             progress_block_number: 24_118_903,
-            latest_fetched_block_number: 24_118_903,
-            known_height: 24_118_903,
+            buffer_block_number: 24_118_903,
             source_block_number: 24_118_903,
-            timestamp_caught_up_to_head_or_endblock: Some(START + 60_000.),
+            ready_at: Some(START + 60_000.),
             num_events_processed: 903_412.,
             ..ethereum()
         }
     }
 
-    fn arbitrum() -> TuiChain {
-        TuiChain {
-            chain_id: "42161".to_string(),
+    fn arbitrum() -> ChainMetrics {
+        ChainMetrics {
+            chain_id: 42161,
             start_block: 50_000_000,
             first_event_block_number: Some(50_000_000),
             progress_block_number: 120_344_364,
-            latest_fetched_block_number: 150_000_000,
-            known_height: 301_229_870,
+            buffer_block_number: 150_000_000,
             source_block_number: 301_229_870,
             num_events_processed: 372_741.,
             ..ethereum()
         }
     }
 
-    fn gnosis_over_rpc() -> TuiChain {
-        TuiChain {
-            chain_id: "100".to_string(),
+    fn gnosis_over_rpc() -> ChainMetrics {
+        ChainMetrics {
+            chain_id: 100,
             powered_by_hyper_sync: false,
             start_block: 25_000_000,
             first_event_block_number: None,
             progress_block_number: -1,
-            latest_fetched_block_number: 30_120_455,
-            known_height: 38_772_010,
+            buffer_block_number: 30_120_455,
             source_block_number: 38_772_010,
             num_events_processed: 0.,
             ..ethereum()
         }
     }
 
-    fn synced(chain: TuiChain, end_block: Option<i64>) -> TuiChain {
-        let head = end_block.unwrap_or(chain.known_height);
-        TuiChain {
+    fn synced(chain: ChainMetrics, end_block: Option<i64>) -> ChainMetrics {
+        let head = end_block.unwrap_or_else(|| chain.known_height());
+        ChainMetrics {
             end_block,
             first_event_block_number: chain.first_event_block_number.or(Some(chain.start_block)),
             progress_block_number: head,
-            processed_to_endblock: end_block.is_some(),
-            latest_fetched_block_number: head,
-            known_height: head,
-            timestamp_caught_up_to_head_or_endblock: Some(START + 242_000.),
+            buffer_block_number: head,
+            ready_at: Some(START + 242_000.),
             ..chain
         }
     }
@@ -999,21 +995,21 @@ mod tests {
     }
 
     /// Ten seconds of indexing at 5,000 events a second, ending at `NOW`.
-    fn state(chains: &[TuiChain], messages: Messages) -> State {
-        let mut state = State::new(info());
-        let fresh: Vec<TuiChain> = chains
+    fn state(chains: &[ChainMetrics], messages: Messages) -> State {
+        let mut state = State::new(info(), START);
+        let fresh: Vec<ChainMetrics> = chains
             .iter()
-            .map(|chain| TuiChain {
-                chain_id: chain.chain_id.clone(),
+            .map(|chain| ChainMetrics {
+                chain_id: chain.chain_id,
                 start_block: chain.start_block,
-                latest_fetched_block_number: chain.start_block - 1,
-                ..TuiChain::default()
+                buffer_block_number: chain.start_block - 1,
+                ..ChainMetrics::default()
             })
             .collect();
         state.update(&fresh, START);
-        let earlier: Vec<TuiChain> = chains
+        let earlier: Vec<ChainMetrics> = chains
             .iter()
-            .map(|chain| TuiChain {
+            .map(|chain| ChainMetrics {
                 num_events_processed: (chain.num_events_processed - 50_000.).max(0.),
                 ..chain.clone()
             })
@@ -1029,7 +1025,7 @@ mod tests {
     }
 
     fn trouble() -> State {
-        let limited = TuiChain {
+        let limited = ChainMetrics {
             rate_limit_time_ms: 9_400.,
             rate_limit_reset_in_ms: Some(2_100.),
             ..ethereum()
@@ -1096,12 +1092,11 @@ mod tests {
 
     #[test]
     fn calculates_the_eta_before_every_chain_reports_a_height() {
-        let waiting = TuiChain {
-            chain_id: "137".to_string(),
+        let waiting = ChainMetrics {
+            chain_id: 137,
             first_event_block_number: None,
             progress_block_number: -1,
-            latest_fetched_block_number: 9_999_999,
-            known_height: 0,
+            buffer_block_number: 9_999_999,
             source_block_number: 0,
             num_events_processed: 0.,
             ..ethereum()
@@ -1175,7 +1170,7 @@ mod tests {
         .collect();
         let with_end_ahead: Vec<String> = frame(
             &state(
-                &[TuiChain {
+                &[ChainMetrics {
                     end_block: Some(30_000_000),
                     ..synced(ethereum(), None)
                 }],
@@ -1199,8 +1194,8 @@ mod tests {
     // details, or its one line.
     #[test]
     fn keeps_a_long_named_chain_on_one_line_with_its_details() {
-        let long_name = TuiChain {
-            chain_id: "421614".to_string(),
+        let long_name = ChainMetrics {
+            chain_id: 421614,
             powered_by_hyper_sync: false,
             ..ethereum()
         };
@@ -1271,10 +1266,17 @@ mod tests {
     #[test]
     fn detects_the_colour_level_as_chalk_did() {
         let detect = |vars: &[(&str, &str)]| {
-            ColorLevel::detect(|name| {
+            let var = |name: &str| {
                 vars.iter()
                     .find(|(key, _)| *key == name)
                     .map(|(_, value)| value.to_string())
+            };
+            ColorLevel::detect(&ColorEnv {
+                force_color: var("FORCE_COLOR"),
+                no_color: var("NO_COLOR"),
+                term: var("TERM"),
+                colorterm: var("COLORTERM"),
+                colored_ci: false,
             })
         };
         assert_eq!(

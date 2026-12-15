@@ -1,17 +1,22 @@
-use crate::utils::project_env::ProjectEnv;
-use anyhow::{anyhow, Context, Result};
+use crate::config_parsing::project_env::ProjectEnv;
+use anyhow::{Context, Result, anyhow};
 use std::{path::Path, time::Duration};
 
-const DEFAULT_PORT: u16 = 9898;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn resolve_port(project_root: &Path) -> Result<u16> {
-    match ProjectEnv::new(project_root).var("ENVIO_INDEXER_PORT") {
-        Some(raw) => raw.parse::<u16>().with_context(|| {
-            format!("Invalid ENVIO_INDEXER_PORT={raw:?}: expected a port number 0-65535")
-        }),
-        None => Ok(DEFAULT_PORT),
+    let env = ProjectEnv::new(project_root);
+    // An empty value is unset, as the indexer reads it.
+    let var = |name: &str| env.var(name).filter(|value| !value.is_empty());
+    if var("METRICS_PORT").is_some() && var("ENVIO_INDEXER_PORT").is_none() {
+        return Err(anyhow!(
+            "`envio metrics` doesn't read METRICS_PORT, an old name the indexer still \
+             listens on. Rename METRICS_PORT to ENVIO_INDEXER_PORT, and both the indexer \
+             and `envio metrics` will use it."
+        ));
     }
+    crate::config_parsing::indexer_env::server_port(&|name| env.var(name))
+        .map_err(|message| anyhow!(message))
 }
 
 pub(super) async fn run(runtime: bool, project_root: &Path) -> Result<()> {
@@ -67,10 +72,43 @@ mod test {
         assert_eq!(resolve_port(project.path()).unwrap(), 9899);
     }
 
+    // METRICS_PORT is the old name the indexer still listens on, so that
+    // deployments keep working; new features read ENVIO_INDEXER_PORT only.
+    #[test]
+    fn refuses_metrics_port_and_names_the_variable_to_set() {
+        let project = project_with_env("METRICS_PORT=9899\n");
+        assert_eq!(
+            resolve_port(project.path()).unwrap_err().to_string(),
+            "`envio metrics` doesn't read METRICS_PORT, an old name the indexer still \
+             listens on. Rename METRICS_PORT to ENVIO_INDEXER_PORT, and both the indexer \
+             and `envio metrics` will use it."
+        );
+    }
+
+    // An empty value is unset, as the indexer reads it.
+    #[test]
+    fn treats_an_empty_port_variable_as_unset() {
+        let empty_metrics_port = project_with_env("METRICS_PORT=\n");
+        let empty_indexer_port = project_with_env("METRICS_PORT=9899\nENVIO_INDEXER_PORT=\n");
+        assert_eq!(
+            (
+                resolve_port(empty_metrics_port.path()).ok(),
+                resolve_port(empty_indexer_port.path()).ok(),
+            ),
+            (Some(9898), None)
+        );
+    }
+
+    #[test]
+    fn reads_envio_indexer_port_over_metrics_port_as_the_indexer_does() {
+        let project = project_with_env("METRICS_PORT=9899\nENVIO_INDEXER_PORT=9900\n");
+        assert_eq!(resolve_port(project.path()).unwrap(), 9900);
+    }
+
     #[test]
     fn falls_back_to_the_default_port_without_a_dotenv() {
         let project = TempDir::new("envio_metrics_port").expect("tempdir");
-        assert_eq!(resolve_port(project.path()).unwrap(), DEFAULT_PORT);
+        assert_eq!(resolve_port(project.path()).unwrap(), 9898);
     }
 
     #[test]
@@ -78,7 +116,10 @@ mod test {
         let project = project_with_env("ENVIO_INDEXER_PORT=not-a-port\n");
         assert_eq!(
             resolve_port(project.path()).unwrap_err().to_string(),
-            "Invalid ENVIO_INDEXER_PORT=\"not-a-port\": expected a port number 0-65535"
+            "========================================\n\
+             ❌ Invalid environment variables:\n    \
+             ENVIO_INDEXER_PORT: Expected a port between 1 and 65535, received \"not-a-port\"\n\
+             ========================================"
         );
     }
 }

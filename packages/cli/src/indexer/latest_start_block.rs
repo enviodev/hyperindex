@@ -20,7 +20,7 @@ use crate::clock::Clock;
 use crate::fetching::source_manager::{SourceManager, Timing};
 use crate::logger::{BoundLogger, Level};
 use crate::sources::data_source::DataSource;
-use crate::sources::source::{make_chain_sources, ChainSourcesConfig, SourceFor};
+use crate::sources::source::{ChainSourcesConfig, SourceFor, make_chain_sources};
 
 /// How long to keep asking a chain that won't answer.
 #[napi(string_enum)]

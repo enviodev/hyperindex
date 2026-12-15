@@ -13,7 +13,7 @@ use std::net::TcpListener as StdTcpListener;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 
@@ -302,7 +302,7 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<Mutex<State>>) -> s
                 }
                 Reply::Dynamic(make) => reply = make(&request),
                 settled @ (Reply::Result(_) | Reply::Error { .. } | Reply::Raw { .. }) => {
-                    break settled
+                    break settled;
                 }
             }
         };

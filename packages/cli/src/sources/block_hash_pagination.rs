@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use crate::chain_buffer::page::{Page, PageData};
 use crate::sources::failure::ClientError;
-use crate::sources::request_stats::{RequestStat, QUERY_BLOCK_HASHES_METHOD};
+use crate::sources::request_stats::{QUERY_BLOCK_HASHES_METHOD, RequestStat};
 
 /// One page of a block-hash query.
 pub(crate) struct HashPage {

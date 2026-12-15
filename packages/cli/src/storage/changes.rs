@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 use super::schema::Entity;
 use super::types::{CHANGE_COLUMN, CHECKPOINT_ID_COLUMN};
@@ -228,7 +228,7 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{change_set, Change};
+    use super::test_support::{Change, change_set};
     use super::*;
     use crate::storage::schema::{Field, FieldType};
     use pretty_assertions::assert_eq;

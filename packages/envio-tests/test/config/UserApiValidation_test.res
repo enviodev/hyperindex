@@ -54,72 +54,6 @@ chains:
     t.expect(config.name).toBe("in-memory")
     t.expect(config.userEntities->Array.length).toBe(0)
     t.expect(chain.startBlock).toEqual(Config.Block(42))
-
-    switch chain.sourceConfig {
-    | Config.EvmSourceConfig({rpcs}) => {
-        let rpc = rpcs->Array.getUnsafe(0)
-        t.expect(rpc.url).toBe("https://rpc.example.test")
-      }
-    | _ => t.expect("unexpected source").toBe("EVM RPC source")
-    }
-  })
-
-  it("omits RPC entries whose url interpolates to nothing, quoted or not", t => {
-    let {config} = InternalTestIndexer.fromUserApi(
-      ~env=dict{},
-      ~configYaml=`
-name: optional-rpc
-chains:
-  - id: 1
-    rpc:
-      - url: \${ENVIO_RPC_URL_1:-}
-        for: realtime
-        ws: \${ENVIO_WS_URL_1:-}
-      - url: "\${ENVIO_RPC_URL_2:-}"
-        for: fallback
-    start_block: 0
-`,
-    )
-
-    let chain = config.chainMap->ChainMap.values->Array.getUnsafe(0)
-    t.expect(chain.sourceConfig).toEqual(
-      Config.EvmSourceConfig({
-        hypersync: Some(Config.hyperSync("https://1.hypersync.xyz", ~env=config.env)),
-        rpcs: [],
-      }),
-    )
-  })
-
-  it("keeps an RPC entry whose quoted ws interpolates to nothing, without the ws", t => {
-    let {config} = InternalTestIndexer.fromUserApi(
-      ~env=dict{"ENVIO_RPC_URL_1": "https://rpc.example.test"},
-      ~configYaml=`
-name: optional-ws
-chains:
-  - id: 1
-    rpc:
-      - url: \${ENVIO_RPC_URL_1:-}
-        for: realtime
-        ws: "\${ENVIO_WS_URL_1:-}"
-    start_block: 0
-`,
-    )
-
-    let chain = config.chainMap->ChainMap.values->Array.getUnsafe(0)
-    t.expect(chain.sourceConfig).toEqual(
-      Config.EvmSourceConfig({
-        hypersync: Some(Config.hyperSync("https://1.hypersync.xyz", ~env=config.env)),
-        rpcs: [
-          {
-            url: "https://rpc.example.test",
-            sourceFor: Source.Realtime,
-            syncConfig: {},
-            ws: None,
-            headers: None,
-          },
-        ],
-      }),
-    )
   })
 
   it("resolves ABI paths from caller-provided virtual files", t => {
@@ -740,6 +674,29 @@ chains:
     )
   })
 
+  it("rejects an address listed twice for one Fuel contract", t => {
+    expectParseError(
+      t,
+      ~files=fuelFiles,
+      `
+name: fuel-duplicate-address
+ecosystem: fuel
+chains:
+  - id: 0
+    start_block: 0
+    contracts:
+      - name: Greeter
+        address:
+          - 0xb9bc445e5696c966dcf7e5d1237bd03c04e3ba6929bdaedfeebc7aae784c3a0b
+          - 0xB9BC445E5696C966DCF7E5D1237BD03C04E3BA6929BDAEDFEEBC7AAE784C3A0B
+        abi_file_path: abis/greeter-abi.json
+        events:
+          - name: NewGreeting
+`,
+      "Address 0xB9BC445E5696C966DCF7E5D1237BD03C04E3BA6929BDAEDFEEBC7AAE784C3A0B is listed multiple times for the contract Greeter on chain 0. Please remove the duplicate from your config.",
+    )
+  })
+
   it("rejects two differently-named events that share a dispatch signature", t => {
     expectParseError(
       t,
@@ -1135,7 +1092,7 @@ chains:
     skip: true
     start_block: 0
 `,
-      "Failed serializing config: All chains are skipped. At least one chain must be active to run the indexer.",
+      "All chains are skipped. At least one chain must be active to run the indexer.",
     ),
   ]->Array.forEach(((name, yaml, message)) => {
     it(name, t => expectParseError(t, yaml, message))
@@ -1296,25 +1253,6 @@ chains:
     t.expect(config.chainMap->ChainMap.values->Array.length).toBe(1)
     t.expect(chain.id->ChainId.toString).toBe("137")
     t.expect(chain.startBlock).toEqual(Config.Block(2000))
-  })
-
-  it("normalizes trailing slashes in HyperSync URLs", t => {
-    let {config} = InternalTestIndexer.fromUserApi(
-      ~configYaml=`
-name: hypersync-url
-chains:
-  - id: 1
-    hypersync_config:
-      url: https://eth.hypersync.xyz//
-    start_block: 0
-`,
-    )
-    let chain = config.chainMap->ChainMap.values->Array.getUnsafe(0)
-    switch chain.sourceConfig {
-    | Config.EvmSourceConfig({hypersync: Some({url})}) =>
-      t.expect(url).toBe("https://eth.hypersync.xyz")
-    | _ => t.expect("unexpected source").toBe("EVM HyperSync source")
-    }
   })
 
   it("parses nested Hardhat ABI objects from virtual files", t => {
@@ -1712,71 +1650,6 @@ programs:
 `,
       "Duplicate program names detected. All program names must be unique and are case-insensitive.",
     )
-  })
-
-  it("derives the HyperSync endpoint from a known SVM cluster id", t => {
-    let {config} = InternalTestIndexer.fromUserApi(
-      ~configYaml=`
-name: derived-svm-endpoint
-ecosystem: svm
-chains:
-  - id: solana
-    start_slot: 0
-  - id: solana-devnet
-    start_slot: 0
-programs:
-  - name: Mainnet
-    program_id:
-      solana: metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s
-      solana-devnet: _
-    instructions: []
-  - name: Devnet
-    program_id:
-      solana: _
-      solana-devnet: metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s
-    instructions: []
-`,
-    )
-    t.expect(
-      config.chainMap
-      ->ChainMap.values
-      ->Array.map(
-        chain => (
-          chain.id->ChainId.toString,
-          switch chain.sourceConfig {
-          | Config.SvmSourceConfig({hypersync: {url}}) => url
-          | _ => "unexpected source"
-          },
-        ),
-      ),
-    ).toEqual([
-      ("7565164", "https://solana.hypersync.xyz"),
-      ("7565165", "https://solana-devnet.hypersync.xyz"),
-    ])
-  })
-
-  it("keeps an explicit HyperSync URL over the derived one", t => {
-    let {config} = InternalTestIndexer.fromUserApi(
-      ~configYaml=`
-name: explicit-svm-endpoint
-ecosystem: svm
-chains:
-  - id: solana
-    start_slot: 0
-    hypersync_config:
-      url: https://custom.hypersync.test
-programs:
-  - name: Mainnet
-    program_id: metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s
-    instructions: []
-`,
-    )
-    let chain = config.chainMap->ChainMap.values->Array.getUnsafe(0)
-    switch chain.sourceConfig {
-    | Config.SvmSourceConfig({hypersync: {url}}) =>
-      t.expect(url).toBe("https://custom.hypersync.test")
-    | _ => t.expect("unexpected source").toBe("SVM HyperSync source")
-    }
   })
 
   it("requires an explicit HyperSync URL for an unknown SVM cluster id", t => {

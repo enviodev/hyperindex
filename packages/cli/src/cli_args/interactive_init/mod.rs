@@ -12,16 +12,16 @@ use super::{
 use crate::{
     clap_definitions::InitFlow,
     constants::project_paths::DEFAULT_PROJECT_ROOT_PATH,
-    init_config::{evm, fuel, Ecosystem},
+    init_config::{Ecosystem, evm, fuel},
 };
 use anyhow::{Context, Result};
 use inquire::{Password, PasswordDisplayMode, Select, Text};
 use strum::{Display, EnumIter, IntoEnumIterator};
+pub(crate) use validation::{ExistingFile, existing_file_handling};
 use validation::{
     check_folder_can_hold_project, contains_no_whitespace_validator,
     folder_can_hold_project_validator, is_valid_folder_name, is_valid_foldername_inquire_validator,
 };
-pub(crate) use validation::{existing_file_handling, ExistingFile};
 
 #[derive(Clone, Debug, Display, PartialEq, EnumIter)]
 enum EcosystemOption {

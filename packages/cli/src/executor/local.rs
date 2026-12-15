@@ -2,7 +2,7 @@ use crate::{
     cli_args::clap_definitions::{DbMigrateSubcommands, LocalCommandTypes, LocalDockerSubcommands},
     config_parsing::system_config::SystemConfig,
     docker_env,
-    executor::{public_config_value, Command},
+    executor::{Command, ConfigSource},
     project_paths::ParsedProjectPaths,
 };
 use anyhow::{Context, Result};
@@ -37,16 +37,16 @@ pub(super) async fn run_local(
         LocalCommandTypes::DbMigrate(subcommand) => match subcommand {
             DbMigrateSubcommands::Up => Ok(Some(Command::Migrate {
                 reset: false,
-                config: public_config_value(&config, false)?,
+                config: ConfigSource::of(&config),
             })),
 
             DbMigrateSubcommands::Down => Ok(Some(Command::DropSchema {
-                config: public_config_value(&config, false)?,
+                config: ConfigSource::of(&config),
             })),
 
             DbMigrateSubcommands::Setup => Ok(Some(Command::Migrate {
                 reset: true,
-                config: public_config_value(&config, false)?,
+                config: ConfigSource::of(&config),
             })),
         },
     }

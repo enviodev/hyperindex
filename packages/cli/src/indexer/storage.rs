@@ -1,21 +1,20 @@
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
+use napi::Env;
 use napi::bindgen_prelude::{
     ArrayBuffer, BigInt, Buffer, FromNapiRef, FromNapiValue, Object, PromiseRaw,
 };
 use napi::sys;
-use napi::Env;
 use napi_derive::napi;
 use serde_json::json;
 
 use super::Indexer;
-use crate::config_parsing::system_config::ChainIdMode;
+use crate::config_parsing::indexer_env::HasuraEnv;
 use crate::entity_filter::Condition;
-use crate::indexer_env::HasuraEnv;
 use crate::js_number::{checkpoint_id_from_js, count_to_js, exact_integer};
 use crate::logger::{BoundLogger, Level};
 use crate::storage::batch::{Batch, EffectCacheWrite, RollbackWrite};
@@ -32,13 +31,14 @@ use crate::storage::postgres::hasura::Hasura;
 use crate::storage::postgres::indexes::IndexEvent;
 use crate::storage::postgres::param::Param;
 use crate::storage::rows::ResultSet;
-use crate::storage::schema::{effect_cache_fields, raw_event_fields, Encoding, Field, Schema};
+use crate::storage::schema::{Encoding, Field, Schema, effect_cache_fields, raw_event_fields};
 use crate::storage::types::{
     Addresses, Bounds, ChainMeta, Checkpoints, DiffCheckpoint, Frontier, Progress,
 };
 use crate::storage::{Failure, Store, WriteError};
 
 #[napi(object)]
+#[derive(Clone)]
 pub struct PostgresOptions {
     pub host: String,
     pub port: u32,
@@ -56,6 +56,7 @@ pub struct PostgresOptions {
 }
 
 #[napi(object)]
+#[derive(Clone)]
 pub struct ClickHouseOptions {
     pub url: String,
     pub username: String,
@@ -66,6 +67,7 @@ pub struct ClickHouseOptions {
 }
 
 #[napi(object)]
+#[derive(Clone)]
 pub struct StorageOptions {
     pub postgres: PostgresOptions,
     pub clickhouse: Option<ClickHouseOptions>,
@@ -335,18 +337,13 @@ pub(crate) struct StorageHandle {
 }
 
 impl StorageHandle {
-    /// The storage of the entities `config_json` (the config the CLI wrote)
-    /// declares, or of none. Logs what Postgres's indexes are doing and what
+    /// The storage of `schema`'s entities. Logs what Postgres's indexes are doing and what
     /// ClickHouse retried through `logger`.
     pub(crate) fn connect(
         options: StorageOptions,
-        config_json: Option<&str>,
+        schema: Arc<Schema>,
         logger: BoundLogger,
     ) -> napi::Result<Self> {
-        let schema = Arc::new(match config_json {
-            Some(json) => Schema::from_config_json(json).map_err(to_napi)?,
-            None => Schema::empty(ChainIdMode::Int32),
-        });
         let pg = options.postgres;
         let hasura = pg
             .hasura
@@ -365,7 +362,9 @@ impl StorageHandle {
             ssl: SslSetting::parse(&pg.ssl).map_err(to_napi)?,
             max_connections: pg.max_connections as usize,
             application_name: Some(pg.application_name),
-            extra_ca_file: crate::env::var_os("NODE_EXTRA_CA_CERTS").map(Into::into),
+            extra_ca_file: crate::config_parsing::process_env::ProcessEnv::read()
+                .node_extra_ca_certs
+                .map(Into::into),
             connect_timeout: std::time::Duration::from_secs(30),
             keepalive: client::Keepalive::default(),
         })

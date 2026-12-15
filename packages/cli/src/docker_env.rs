@@ -1,4 +1,5 @@
-use crate::utils::project_env::ProjectEnv;
+use crate::config_parsing::process_env::ProcessEnv;
+use crate::config_parsing::project_env::ProjectEnv;
 use anyhow::Context;
 use bollard::models::{
     ContainerCreateBody, EndpointSettings, HealthConfig, HostConfig, Mount, MountTypeEnum,
@@ -9,7 +10,7 @@ use bollard::query_parameters::{
     CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
     RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
 };
-use bollard::{Docker, API_DEFAULT_VERSION};
+use bollard::{API_DEFAULT_VERSION, Docker};
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -57,7 +58,7 @@ const NETWORK: &str = "envio-network";
 fn docker_socket_candidates() -> Vec<PathBuf> {
     let mut paths = Vec::new();
 
-    if let Some(home) = crate::env::var("HOME") {
+    if let Some(home) = ProcessEnv::read().home {
         // Docker Desktop 4.x+ (macOS / Linux Desktop)
         paths.push(PathBuf::from(&home).join(".docker/run/docker.sock"));
         // Older Docker Desktop (macOS)
@@ -71,12 +72,12 @@ fn podman_socket_candidates() -> Vec<PathBuf> {
     let mut paths = Vec::new();
 
     // Rootless: $XDG_RUNTIME_DIR/podman/podman.sock
-    if let Some(xdg) = crate::env::var("XDG_RUNTIME_DIR") {
+    if let Some(xdg) = ProcessEnv::read().xdg_runtime_dir {
         paths.push(PathBuf::from(xdg).join("podman/podman.sock"));
     }
 
     // macOS Podman machine
-    if let Some(home) = crate::env::var("HOME") {
+    if let Some(home) = ProcessEnv::read().home {
         paths.push(PathBuf::from(&home).join(".local/share/containers/podman/machine/podman.sock"));
         paths.push(
             PathBuf::from(&home).join(".local/share/containers/podman/machine/qemu/podman.sock"),
@@ -153,31 +154,30 @@ async fn try_socket(path: &str) -> Option<Docker> {
 /// 4. Common Podman socket paths
 async fn connect_docker() -> anyhow::Result<Docker> {
     // Try Docker defaults (respects DOCKER_HOST env var)
-    if let Ok(docker) = Docker::connect_with_local_defaults() {
-        if docker.ping().await.is_ok() {
-            if let Some(host) = crate::env::var("DOCKER_HOST") {
-                println!("Connected to Docker via DOCKER_HOST ({host})");
-            } else {
-                println!("Connected to Docker via default socket");
-            }
-            return Ok(docker);
+    if let Ok(docker) = Docker::connect_with_local_defaults()
+        && docker.ping().await.is_ok()
+    {
+        if let Some(host) = ProcessEnv::read().docker_host {
+            println!("Connected to Docker via DOCKER_HOST ({host})");
+        } else {
+            println!("Connected to Docker via default socket");
         }
+        return Ok(docker);
     }
 
     // Try well-known Docker Desktop socket paths (macOS, Linux Desktop)
     for path in docker_socket_candidates() {
-        if path.exists() {
-            if let Some(path_str) = path.to_str() {
-                if let Some(docker) = try_socket(path_str).await {
-                    println!("Connected to Docker via {path_str}");
-                    return Ok(docker);
-                }
-            }
+        if path.exists()
+            && let Some(path_str) = path.to_str()
+            && let Some(docker) = try_socket(path_str).await
+        {
+            println!("Connected to Docker via {path_str}");
+            return Ok(docker);
         }
     }
 
     // Try CONTAINER_HOST (Podman's equivalent of DOCKER_HOST)
-    if let Some(host) = crate::env::var("CONTAINER_HOST") {
+    if let Some(host) = ProcessEnv::read().container_host {
         let path = socket_path_from_uri(&host);
         if let Some(docker) = try_socket(path).await {
             println!("Connected to Podman via CONTAINER_HOST ({host})");
@@ -187,13 +187,12 @@ async fn connect_docker() -> anyhow::Result<Docker> {
 
     // Try common Podman socket paths
     for path in podman_socket_candidates() {
-        if path.exists() {
-            if let Some(path_str) = path.to_str() {
-                if let Some(docker) = try_socket(path_str).await {
-                    println!("Connected to Podman via {path_str}");
-                    return Ok(docker);
-                }
-            }
+        if path.exists()
+            && let Some(path_str) = path.to_str()
+            && let Some(docker) = try_socket(path_str).await
+        {
+            println!("Connected to Podman via {path_str}");
+            return Ok(docker);
         }
     }
 
@@ -222,7 +221,7 @@ async fn connect_docker() -> anyhow::Result<Docker> {
 }
 
 fn is_on_path(executable: &str) -> bool {
-    crate::env::var_os("PATH").is_some_and(|path| {
+    ProcessEnv::read().path.is_some_and(|path| {
         std::env::split_paths(&path).any(|directory| directory.join(executable).is_file())
     })
 }
@@ -786,11 +785,11 @@ async fn ensure_container_with_post_create(
         .await
         .with_context(|| format!("Failed creating container {name}"))?;
 
-    if inject_default_user_override {
-        if let Err(e) = inject_clickhouse_users_override(docker, name).await {
-            stop_and_remove(docker, name).await;
-            return Err(e);
-        }
+    if inject_default_user_override
+        && let Err(e) = inject_clickhouse_users_override(docker, name).await
+    {
+        stop_and_remove(docker, name).await;
+        return Err(e);
     }
 
     if let Err(e) = start_container(docker, name, host_port).await {
@@ -886,20 +885,21 @@ pub(crate) async fn up(opts: UpOptions<'_>) -> anyhow::Result<UpResult> {
             port = pg_host_port
         );
     }
-    if let Some(url) = ch_url_ref {
-        if ch_external && !ch_alive {
-            anyhow::bail!(
-                "ClickHouse is not reachable at {scheme}://{host}:{port}/ping (from \
+    if let Some(url) = ch_url_ref
+        && ch_external
+        && !ch_alive
+    {
+        anyhow::bail!(
+            "ClickHouse is not reachable at {scheme}://{host}:{port}/ping (from \
                  ENVIO_CLICKHOUSE_HOST={raw:?}).\n\nPossible fixes:\n- Verify ClickHouse is \
                  running and the /ping endpoint responds.\n- Check that the URL scheme, host, and \
                  port are correct.\n- Unset ENVIO_CLICKHOUSE_HOST to let the CLI start a local \
                  Docker container instead.",
-                raw = env.ch_host_str(),
-                scheme = url.scheme,
-                host = url.host,
-                port = url.port
-            );
-        }
+            raw = env.ch_host_str(),
+            scheme = url.scheme,
+            host = url.host,
+            port = url.port
+        );
     }
 
     let need_pg = !pg_external && !pg_alive;

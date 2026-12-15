@@ -14,7 +14,7 @@ use anyhow::{Context as _, Result};
 use serde_json::json;
 
 use super::batch::{self, Batch, Prebuilt};
-use super::chain::{log_notice, Chain, Finished, RolledBackTo, REORG_THRESHOLD_ENTRY_MESSAGE};
+use super::chain::{Chain, Finished, REORG_THRESHOLD_ENTRY_MESSAGE, RolledBackTo, log_notice};
 use super::host::{
     BatchToRun, ChainBlock, ChainHistory, ChainItems, ChainMeta, Host, HostAnswer, HostRequest,
     ProgressedChain, RolledBackAddressKey, RuntimeActivity, Stopped,
@@ -980,8 +980,12 @@ impl Indexer {
     async fn exit(&self) -> Step {
         self.stage_chain_meta();
         self.host
-            .ask(|request| HostRequest::Exit { request })
+            .ask(|request| HostRequest::Flush { request })
             .await?;
+        // A reorg found during the flush parks a rollback to recover instead.
+        if !self.fetcher.is_resolving_reorg() {
+            self.host.tell(HostRequest::Exit);
+        }
         Ok(())
     }
 

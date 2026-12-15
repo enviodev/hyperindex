@@ -4,8 +4,8 @@
 //! exception.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use futures_util::future::BoxFuture;
@@ -13,9 +13,9 @@ use napi_derive::napi;
 use serde_json::json;
 
 use super::data_source::{DataSource, SourceBug};
-use super::evm_hypersync::{self, config::SerializationFormat, EvmHyperSyncClient};
+use super::evm_hypersync::{self, EvmHyperSyncClient, config::SerializationFormat};
 use super::evm_rpc::{EvmRpcClient, EvmRpcClientConfig, NextPageParams};
-use super::failure::{block_u32, ClientError, SourceFailure};
+use super::failure::{ClientError, SourceFailure, block_u32};
 use super::fuel_hypersync::{self, FuelHyperSyncClient};
 use super::heights::feed::{HeightDone, HeightOutcome, HeightSource, HeightStream, StreamHandle};
 use super::heights::hypersync_sse::HyperSyncSse;
@@ -40,7 +40,7 @@ Set the ENVIO_API_TOKEN environment variable in your .env file.
 Learn more or get a free Envio API token at: https://envio.dev/app/api-tokens";
 
 #[napi(string_enum)]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceFor {
     Sync,
     Fallback,
@@ -48,9 +48,8 @@ pub enum SourceFor {
 }
 
 /// `Config.hyperSync`.
-#[napi(object)]
 #[derive(Clone)]
-pub struct HyperSyncOptions {
+pub(crate) struct HyperSyncOptions {
     pub url: String,
     pub api_token: Option<String>,
     pub http_req_timeout_millis: u32,
@@ -62,9 +61,8 @@ pub struct HyperSyncOptions {
 
 /// `Config.sourceSyncOptions`: what config.yaml set, with environment
 /// overrides applied. Defaults are filled in here.
-#[napi(object)]
 #[derive(Clone)]
-pub struct RpcSyncOptions {
+pub(crate) struct RpcSyncOptions {
     pub initial_block_interval: Option<u32>,
     pub backoff_multiplicative: Option<f64>,
     pub acceleration_additive: Option<u32>,
@@ -74,9 +72,8 @@ pub struct RpcSyncOptions {
     pub polling_interval: Option<u32>,
 }
 
-#[napi(object)]
 #[derive(Clone)]
-pub struct RpcOptions {
+pub(crate) struct RpcOptions {
     pub url: String,
     pub source_for: SourceFor,
     pub ws: Option<String>,
@@ -84,9 +81,8 @@ pub struct RpcOptions {
     pub sync_config: RpcSyncOptions,
 }
 
-#[napi(object)]
 #[derive(Clone)]
-pub struct ChainSourcesConfig {
+pub(crate) struct ChainSourcesConfig {
     pub chain_id: i64,
     pub ecosystem: String,
     pub hyper_sync: Option<HyperSyncOptions>,
@@ -261,14 +257,12 @@ async fn fetch_items(
             }
         };
         let hypersync_failure = |product: &'static str| {
-            move |message: String| {
-                SourceFailure::Backoff {
-                    message: format!(
-                        "Unexpected issue while fetching events from {product} client. Attempt a retry."
-                    ),
-                    backoff_millis: None,
-                    cause: Some(message),
-                }
+            move |message: String| SourceFailure::Backoff {
+                message: format!(
+                    "Unexpected issue while fetching events from {product} client. Attempt a retry."
+                ),
+                backoff_millis: None,
+                cause: Some(message),
             }
         };
         Ok(match &*client {
@@ -814,7 +808,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn an_rpc_refusing_its_own_credentials_does_not_blame_the_envio_api_token() {
-        use crate::sources::testing::mock_rpc_server::{expect, MockRpcServer, Reply};
+        use crate::sources::testing::mock_rpc_server::{MockRpcServer, Reply, expect};
         let server = MockRpcServer::new(vec![expect(
             "eth_blockNumber",
             Reply::Raw {

@@ -105,26 +105,30 @@ let traceThroughRollback = async (
   | Some(lookup) => mock.expectBlockHashLookup(lookup)
   | None => Promise.resolve()
   }
-  let rollbacksBefore = indexer.snapshot().rollbackCount
+  let rollbackCount = () => IndexerRunner.reported(indexer.snapshot()).rollbackCount
+  let rollbacksBefore = rollbackCount()
   let trace = []
+  // Both names from one scrape: the run moves on while a scrape is answered.
   let takeSample = async () => {
-    let sample = `${await metricValue(indexer, "envio_progress_block")}|${await metricValue(
-        indexer,
-        "envio_progress_block_time_seconds",
-      )}`
+    let sample =
+      (await indexer.metrics(["envio_progress_block", "envio_progress_block_time_seconds"]))
+      ->Array.map(samples => samples->Array.map(m => m.value)->Array.join(","))
+      ->Array.join("|")
     if trace->Array.last != Some(sample) {
       trace->Array.push(sample)->ignore
     }
   }
-  let isRolledBack = () =>
-    indexer.snapshot().rollbackCount > rollbacksBefore && !indexer.isResolvingReorg()
+  let isRolledBack = () => rollbackCount() > rollbacksBefore && !indexer.isResolvingReorg()
   let hasRefetchToAnswer = () => answerRefetch && mock.pendingItemsQueries->Utils.Array.notEmpty
   // Sampled on every turn, since each state in between is what is checked,
   // until the rollback has run and its re-fetch is answered.
   let turns = ref(0)
   while (!isRolledBack() || hasRefetchToAnswer()) && turns.contents < 5000 {
     turns := turns.contents + 1
-    if hasRefetchToAnswer() {
+
+    // The refetch is answered only once the trace holds the rolled-back
+    // state, which would otherwise race the scrape that should see it.
+    if hasRefetchToAnswer() && trace->Array.length > 1 {
       mock.drainPendingItemsQueries(~latestFetchedBlockNumber=301)
     }
     await takeSample()

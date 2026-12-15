@@ -15,8 +15,8 @@ use crate::sources::evm_hypersync::config::SerializationFormat;
 use crate::sources::failure::SourceFailure;
 use crate::sources::request_stats::RequestStat;
 use crate::sources::source::{
-    make_chain_sources, BlockHashesAnswer, ChainSourcesConfig, HyperSyncOptions, ItemsAnswer,
-    ItemsQuery, RpcOptions, RpcSyncOptions, Source, SourceFor,
+    BlockHashesAnswer, ChainSourcesConfig, HyperSyncOptions, ItemsAnswer, ItemsQuery, RpcOptions,
+    RpcSyncOptions, Source, SourceFor, make_chain_sources,
 };
 
 /// The token the mock HyperSync server's clients send: the client rejects one

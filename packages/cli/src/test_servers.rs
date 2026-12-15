@@ -11,8 +11,8 @@ use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 pub(crate) const PASSWORD: &str = "testing";
@@ -163,7 +163,7 @@ fn start_clickhouse_cluster(
 </clickhouse>"
         ),
     )
-    .unwrap();
+    .map_err(|error| error.to_string())?;
     let shard = replicas
         .iter()
         .fold(String::new(), |mut out, (_, _, tcp, _)| {
@@ -185,7 +185,7 @@ fn start_clickhouse_cluster(
             "keeper/log",
             "keeper/snapshots",
         ] {
-            fs::create_dir_all(dir.join(sub)).unwrap();
+            fs::create_dir_all(dir.join(sub)).map_err(|error| error.to_string())?;
         }
         let dir = dir.display();
         // The first replica runs the Keeper both use.
@@ -227,7 +227,7 @@ fn start_clickhouse_cluster(
             root = root.display(),
         );
         let config_path = format!("{dir}/config.xml");
-        fs::write(&config_path, config).unwrap();
+        fs::write(&config_path, config).map_err(|error| error.to_string())?;
         servers.push(spawn_logged(
             Command::new(binary)
                 .arg("server")
@@ -408,7 +408,12 @@ fn stop_with_this_process(stop: &str, root: &Path) {
 fn wait_for(log: &Path, server: &mut Child, ready: impl Fn() -> bool) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !ready() {
-        if server.try_wait().unwrap().is_some() || Instant::now() > deadline {
+        if server
+            .try_wait()
+            .map_err(|error| error.to_string())?
+            .is_some()
+            || Instant::now() > deadline
+        {
             return Err(fs::read_to_string(log).unwrap_or_default());
         }
         std::thread::sleep(Duration::from_millis(100));

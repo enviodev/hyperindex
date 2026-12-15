@@ -10,7 +10,7 @@ use std::ptr::NonNull;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use arrow::array::RecordBatch;
 use arrow::buffer::Buffer;
 use capnp::serialize::OwnedSegments;
@@ -92,7 +92,7 @@ impl HttpClient {
     pub(crate) fn request(&self, method: Method, path: &[&str]) -> Result<reqwest::RequestBuilder> {
         let mut url = self.url.clone();
         url.path_segments_mut()
-            .expect("checked to take a path in `new`")
+            .map_err(|()| anyhow!("{} can't take a path", self.url))?
             .pop_if_empty()
             .extend(path);
         let request = self

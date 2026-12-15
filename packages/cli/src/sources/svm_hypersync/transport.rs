@@ -10,15 +10,15 @@
 //! `guard_len` is 0 when the server has no in-memory window to report. Each
 //! table's IPC file is read in place in the body.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use arrow::array::RecordBatch;
 use arrow::buffer::Buffer;
 use hypersync_client::RateLimitInfo;
-use hypersync_solana_net_types::query::SolanaQuery;
 use hypersync_solana_net_types::RollbackGuard;
+use hypersync_solana_net_types::query::SolanaQuery;
 use reqwest::Method;
 
-use crate::hypersync_http::{classify_reply, read_body, read_ipc_file, HttpClient, Reply};
+use crate::hypersync_http::{HttpClient, Reply, classify_reply, read_body, read_ipc_file};
 
 pub(super) struct SvmResponse {
     pub(super) next_slot: u64,
@@ -93,14 +93,12 @@ impl Frame<'_> {
 
     fn u32(&mut self, what: &str) -> Result<usize> {
         let range = self.take(4, what)?;
-        Ok(u32::from_le_bytes(self.body[range].try_into().expect("4 bytes")) as usize)
+        Ok(u32::from_le_bytes(self.body[range].try_into()?) as usize)
     }
 
     fn u64(&mut self, what: &str) -> Result<u64> {
         let range = self.take(8, what)?;
-        Ok(u64::from_le_bytes(
-            self.body[range].try_into().expect("8 bytes"),
-        ))
+        Ok(u64::from_le_bytes(self.body[range].try_into()?))
     }
 }
 

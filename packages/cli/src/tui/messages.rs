@@ -6,8 +6,8 @@ use std::sync::mpsc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::state::{Messages, TuiMessage};
 use super::Command;
+use super::state::{Messages, TuiMessage};
 use crate::logger::{BoundLogger, Level};
 use crate::storage::postgres::hasura::{FETCH_CONNECT_TIMEOUT, FETCH_READ_TIMEOUT};
 
@@ -73,7 +73,7 @@ impl Asker {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     use tokio::net::TcpListener;
 
     use super::*;

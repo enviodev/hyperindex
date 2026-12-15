@@ -1,14 +1,15 @@
 use std::collections::{HashMap, VecDeque};
 
-#[napi_derive::napi(object)]
-#[derive(Clone, Debug, Default)]
-pub struct TuiInfo {
+use crate::config_parsing::system_config::VERSION;
+use crate::indexer::config::IndexerConfig;
+use crate::indexer::metrics::ChainMetrics;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct TuiInfo {
     /// `"evm"`, `"fuel"` or `"svm"`.
     pub ecosystem: String,
     pub version: String,
     pub project_dir: String,
-    /// Indexer start, in epoch milliseconds.
-    pub start_time: f64,
     pub graphql_url: String,
     /// Shown next to the GraphQL link, only while it is the default password.
     pub graphql_password: Option<String>,
@@ -23,27 +24,35 @@ pub struct TuiInfo {
     pub rpc_networks: Vec<i64>,
 }
 
-#[napi_derive::napi(object)]
-#[derive(Clone, Debug, Default)]
-pub struct TuiChain {
-    pub chain_id: String,
-    pub powered_by_hyper_sync: bool,
-    pub start_block: i64,
-    pub end_block: Option<i64>,
-    pub first_event_block_number: Option<i64>,
-    /// Committed progress; -1 before the first batch.
-    pub progress_block_number: i64,
-    pub processed_to_endblock: bool,
-    pub latest_fetched_block_number: i64,
-    /// Clamped to the end block once the chain has processed to it.
-    pub known_height: i64,
-    /// Raw source height, unlike `known_height`.
-    pub source_block_number: i64,
-    /// Epoch milliseconds.
-    pub timestamp_caught_up_to_head_or_endblock: Option<f64>,
-    pub num_events_processed: f64,
-    pub rate_limit_time_ms: f64,
-    pub rate_limit_reset_in_ms: Option<f64>,
+impl TuiInfo {
+    /// What the display shows of `config`, run from `project_dir`.
+    pub(super) fn of(config: &IndexerConfig, project_dir: String) -> TuiInfo {
+        let env = &config.env;
+        let (hyper_sync_chains, rpc_chains): (Vec<_>, Vec<_>) = config
+            .startup
+            .chains
+            .iter()
+            .partition(|chain| chain.powered_by_hyper_sync);
+        TuiInfo {
+            ecosystem: config.host.ecosystem.to_string(),
+            version: VERSION.to_string(),
+            project_dir,
+            graphql_url: env.hasura.url.clone(),
+            graphql_password: (env.hasura.secret == "testing").then(|| "testing".to_string()),
+            dev_console_url: config
+                .host
+                .is_dev
+                .then(|| format!("{}/console", env.envio_app_url)),
+            clickhouse_url: match (config.startup.has_clickhouse, &env.click_house.host) {
+                (true, Some(host)) => Some(format!("{host}/play")),
+                _ => None,
+            },
+            envio_app_url: env.envio_app_url.clone(),
+            envio_api_token: env.envio_api_token.clone(),
+            hyper_sync_networks: hyper_sync_chains.iter().map(|chain| chain.id).collect(),
+            rpc_networks: rpc_chains.iter().map(|chain| chain.id).collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
@@ -156,7 +165,7 @@ impl Chain {
         }
     }
 
-    pub(super) fn from_metrics(m: &TuiChain, ecosystem: &str, now: f64) -> Self {
+    pub(super) fn from_metrics(m: &ChainMetrics, ecosystem: &str, now: f64) -> Self {
         let first_event_block = m.first_event_block_number.unwrap_or(m.start_block);
         let latest_processed_block = m.progress_block_number;
         let synced = |caught_up_at| Progress::Synced {
@@ -166,13 +175,10 @@ impl Chain {
         };
         // A chain can reach its head or end block without ever matching an
         // event, so it still renders as synced.
-        let progress = if m.processed_to_endblock {
-            synced(m.timestamp_caught_up_to_head_or_endblock.unwrap_or(now))
+        let progress = if m.has_processed_to_end_block() {
+            synced(m.ready_at.unwrap_or(now))
         } else {
-            match (
-                m.first_event_block_number,
-                m.timestamp_caught_up_to_head_or_endblock,
-            ) {
+            match (m.first_event_block_number, m.ready_at) {
                 (_, Some(caught_up_at)) => synced(caught_up_at),
                 (Some(_), None) => Progress::Syncing {
                     first_event_block,
@@ -186,19 +192,20 @@ impl Chain {
             .map_or(m.source_block_number, |end| m.source_block_number.min(end))
             .max(m.start_block);
         let clamp = |block: i64| block.max(m.start_block).min(to_block);
+        let chain_id = m.chain_id.to_string();
         Chain {
-            chain_id: m.chain_id.clone(),
-            name: chain_name(ecosystem, &m.chain_id),
+            name: chain_name(ecosystem, &chain_id),
+            chain_id,
             events_processed: m.num_events_processed,
             progress_block: clamp(m.progress_block_number),
-            buffer_block: clamp(m.latest_fetched_block_number),
+            buffer_block: clamp(m.latest_fetched_block_number()),
             to_block,
             start_block: m.start_block,
             end_block: m.end_block,
             powered_by_hyper_sync: m.powered_by_hyper_sync,
             progress,
-            latest_fetched_block_number: m.latest_fetched_block_number,
-            known_height: m.known_height,
+            latest_fetched_block_number: m.latest_fetched_block_number(),
+            known_height: m.known_height(),
             rate_limit_time_ms: m.rate_limit_time_ms,
             rate_limit_reset_in_ms: m.rate_limit_reset_in_ms,
         }
@@ -218,6 +225,8 @@ const EVENTS_PER_SECOND_WINDOW_MS: f64 = 60_000.;
 #[derive(Clone, Debug)]
 pub(super) struct State {
     pub info: TuiInfo,
+    /// The run's start, in epoch milliseconds.
+    pub start_time: f64,
     pub chains: Vec<Chain>,
     pub messages: Messages,
     /// `(time, total events)` over the last minute.
@@ -232,9 +241,10 @@ pub(super) struct State {
 }
 
 impl State {
-    pub(super) fn new(info: TuiInfo) -> Self {
+    pub(super) fn new(info: TuiInfo, start_time: f64) -> Self {
         State {
             info,
+            start_time,
             chains: Vec::new(),
             messages: Messages::Loading,
             samples: VecDeque::new(),
@@ -243,7 +253,7 @@ impl State {
         }
     }
 
-    pub(super) fn update(&mut self, chains: &[TuiChain], now: f64) {
+    pub(super) fn update(&mut self, chains: &[ChainMetrics], now: f64) {
         self.chains = chains
             .iter()
             .map(|chain| Chain::from_metrics(chain, &self.info.ecosystem, now))
@@ -324,14 +334,14 @@ impl State {
                     Progress::SearchingForEvents | Progress::Syncing { .. } => None,
                 })
                 .fold(0., f64::max);
-            let took = caught_up_at - self.info.start_time;
+            let took = caught_up_at - self.start_time;
             return Eta::Synced((took > 0.).then(|| super::format::duration(took)));
         }
         let processed = self.processed_blocks();
         if !self.eta_ready || processed <= 0 {
             return Eta::Calculating;
         }
-        let elapsed = now - self.info.start_time;
+        let elapsed = now - self.start_time;
         let remaining_ms = elapsed / processed as f64 * self.remaining_blocks() as f64;
         Eta::Syncing(super::format::duration(remaining_ms))
     }
@@ -356,35 +366,64 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::indexer::config::{CommandFields, tests::config_of};
 
-    fn chain_metrics() -> TuiChain {
-        TuiChain {
-            chain_id: "1".to_string(),
+    #[test]
+    fn reads_what_the_display_shows_off_the_config() {
+        let config = config_of(
+            r#"
+name: indexer
+chains:
+  - id: 1
+    start_block: 0
+  - id: 999999
+    start_block: 0
+    rpc: https://rpc.example.test
+"#,
+            "",
+            CommandFields {
+                is_dev: Some(true),
+                ..CommandFields::default()
+            },
+        );
+        assert_eq!(
+            TuiInfo::of(&config, "/project".to_string()),
+            TuiInfo {
+                ecosystem: "evm".to_string(),
+                version: VERSION.to_string(),
+                project_dir: "/project".to_string(),
+                graphql_url: "http://localhost:8080".to_string(),
+                graphql_password: Some("testing".to_string()),
+                dev_console_url: Some("https://envio.dev/console".to_string()),
+                clickhouse_url: None,
+                envio_app_url: "https://envio.dev".to_string(),
+                envio_api_token: None,
+                hyper_sync_networks: vec![1],
+                rpc_networks: vec![999999],
+            }
+        );
+    }
+
+    fn chain_metrics() -> ChainMetrics {
+        ChainMetrics {
+            chain_id: 1,
             powered_by_hyper_sync: true,
             start_block: 100,
-            end_block: None,
-            first_event_block_number: None,
             progress_block_number: -1,
-            processed_to_endblock: false,
-            latest_fetched_block_number: 99,
-            known_height: 0,
-            source_block_number: 0,
-            timestamp_caught_up_to_head_or_endblock: None,
-            num_events_processed: 0.,
-            rate_limit_time_ms: 0.,
-            rate_limit_reset_in_ms: None,
+            buffer_block_number: 99,
+            ..ChainMetrics::default()
         }
     }
 
     /// Every chain is first seen at its start block, as on a fresh run.
-    fn state(chains: &[TuiChain], now: f64) -> State {
-        let mut state = State::new(TuiInfo::default());
-        let fresh: Vec<TuiChain> = chains
+    fn state(chains: &[ChainMetrics], now: f64) -> State {
+        let mut state = State::new(TuiInfo::default(), 0.);
+        let fresh: Vec<ChainMetrics> = chains
             .iter()
-            .map(|chain| TuiChain {
-                chain_id: chain.chain_id.clone(),
+            .map(|chain| ChainMetrics {
+                chain_id: chain.chain_id,
                 start_block: chain.start_block,
-                latest_fetched_block_number: chain.start_block - 1,
+                buffer_block_number: chain.start_block - 1,
                 ..chain_metrics()
             })
             .collect();
@@ -422,10 +461,10 @@ mod tests {
     #[test]
     fn keeps_resumed_progress_inside_the_bar_range() {
         let chain = Chain::from_metrics(
-            &TuiChain {
+            &ChainMetrics {
                 first_event_block_number: Some(150),
                 progress_block_number: 400,
-                latest_fetched_block_number: 450,
+                buffer_block_number: 450,
                 ..chain_metrics()
             },
             "evm",
@@ -440,12 +479,11 @@ mod tests {
     #[test]
     fn caps_the_bar_at_the_end_block() {
         let chain = Chain::from_metrics(
-            &TuiChain {
+            &ChainMetrics {
                 end_block: Some(500),
                 first_event_block_number: Some(150),
                 progress_block_number: 400,
-                latest_fetched_block_number: 600,
-                known_height: 500,
+                buffer_block_number: 600,
                 source_block_number: 1000,
                 ..chain_metrics()
             },
@@ -474,10 +512,9 @@ mod tests {
     #[test]
     fn a_chain_at_its_end_block_without_events_is_synced() {
         let chain = Chain::from_metrics(
-            &TuiChain {
+            &ChainMetrics {
                 end_block: Some(500),
                 progress_block_number: 500,
-                processed_to_endblock: true,
                 ..chain_metrics()
             },
             "evm",
@@ -496,12 +533,11 @@ mod tests {
     // https://github.com/enviodev/hyperindex/issues/1691
     #[test]
     fn a_chain_caught_up_to_head_without_events_is_synced() {
-        let at_head = TuiChain {
+        let at_head = ChainMetrics {
             progress_block_number: 900,
-            latest_fetched_block_number: 900,
-            known_height: 900,
+            buffer_block_number: 900,
             source_block_number: 900,
-            timestamp_caught_up_to_head_or_endblock: Some(30_000.),
+            ready_at: Some(30_000.),
             ..chain_metrics()
         };
         let state = state(&[at_head], 42_000.);
@@ -523,21 +559,18 @@ mod tests {
     // chain's remaining blocks look like a sliver of the run.
     #[test]
     fn projects_the_eta_past_a_chain_that_ended_without_events() {
-        let ended = TuiChain {
+        let ended = ChainMetrics {
             end_block: Some(500),
             progress_block_number: 500,
-            processed_to_endblock: true,
-            latest_fetched_block_number: 500,
-            known_height: 500,
+            buffer_block_number: 500,
             source_block_number: 500,
             ..chain_metrics()
         };
-        let syncing = TuiChain {
-            chain_id: "2".to_string(),
+        let syncing = ChainMetrics {
+            chain_id: 2,
             first_event_block_number: Some(100),
             progress_block_number: 200,
-            latest_fetched_block_number: 300,
-            known_height: 1100,
+            buffer_block_number: 300,
             source_block_number: 1100,
             ..chain_metrics()
         };
@@ -551,10 +584,10 @@ mod tests {
     #[test]
     fn a_chain_caught_up_to_head_is_synced() {
         let chain = Chain::from_metrics(
-            &TuiChain {
+            &ChainMetrics {
                 first_event_block_number: Some(150),
                 progress_block_number: 900,
-                timestamp_caught_up_to_head_or_endblock: Some(7.),
+                ready_at: Some(7.),
                 ..chain_metrics()
             },
             "evm",
@@ -577,16 +610,15 @@ mod tests {
 
     #[test]
     fn calculates_until_every_chain_has_a_height() {
-        let syncing = TuiChain {
+        let syncing = ChainMetrics {
             first_event_block_number: Some(100),
             progress_block_number: 200,
-            latest_fetched_block_number: 300,
-            known_height: 1100,
+            buffer_block_number: 300,
             source_block_number: 1100,
             ..chain_metrics()
         };
-        let waiting = TuiChain {
-            chain_id: "2".to_string(),
+        let waiting = ChainMetrics {
+            chain_id: 2,
             ..chain_metrics()
         };
         assert_eq!(
@@ -597,11 +629,10 @@ mod tests {
 
     #[test]
     fn projects_the_eta_from_the_pace_so_far() {
-        let syncing = TuiChain {
+        let syncing = ChainMetrics {
             first_event_block_number: Some(100),
             progress_block_number: 200,
-            latest_fetched_block_number: 300,
-            known_height: 1100,
+            buffer_block_number: 300,
             source_block_number: 1100,
             ..chain_metrics()
         };
@@ -615,15 +646,14 @@ mod tests {
     // https://github.com/enviodev/hyperindex/issues/497
     #[test]
     fn projects_the_eta_from_the_pace_since_a_restart() {
-        let resumed = |progress_block_number| TuiChain {
+        let resumed = |progress_block_number| ChainMetrics {
             first_event_block_number: Some(100),
             progress_block_number,
-            latest_fetched_block_number: progress_block_number,
-            known_height: 1_000_100,
+            buffer_block_number: progress_block_number,
             source_block_number: 1_000_100,
             ..chain_metrics()
         };
-        let mut state = State::new(TuiInfo::default());
+        let mut state = State::new(TuiInfo::default(), 0.);
         state.update(&[resumed(900_100)], 0.);
         state.update(&[resumed(910_100)], 10_000.);
         // 10,000 blocks in 10s, 90,000 to go.
@@ -634,10 +664,9 @@ mod tests {
     // fetched since its start block, not every block since genesis.
     #[test]
     fn projects_the_eta_of_a_chain_searching_from_its_start_block() {
-        let searching = TuiChain {
+        let searching = ChainMetrics {
             start_block: 18_000_000,
-            latest_fetched_block_number: 18_001_000,
-            known_height: 19_000_000,
+            buffer_block_number: 18_001_000,
             source_block_number: 19_000_000,
             ..chain_metrics()
         };
@@ -650,15 +679,15 @@ mod tests {
 
     #[test]
     fn reports_the_time_to_the_last_chain_caught_up() {
-        let synced = |chain_id: &str, caught_up_at| TuiChain {
-            chain_id: chain_id.to_string(),
+        let synced = |chain_id, caught_up_at| ChainMetrics {
+            chain_id,
             first_event_block_number: Some(100),
             progress_block_number: 900,
-            timestamp_caught_up_to_head_or_endblock: Some(caught_up_at),
+            ready_at: Some(caught_up_at),
             ..chain_metrics()
         };
         assert_eq!(
-            state(&[synced("1", 30_000.), synced("2", 150_000.)], 0.).eta(0.),
+            state(&[synced(1, 30_000.), synced(2, 150_000.)], 0.).eta(0.),
             Eta::Synced(Some("2m 30s".to_string()))
         );
     }
@@ -667,16 +696,13 @@ mod tests {
     // the earlier runs' time isn't known.
     #[test]
     fn reports_no_sync_time_for_a_run_resumed_synced() {
-        let synced = TuiChain {
+        let synced = ChainMetrics {
             first_event_block_number: Some(100),
             progress_block_number: 900,
-            timestamp_caught_up_to_head_or_endblock: Some(30_000.),
+            ready_at: Some(30_000.),
             ..chain_metrics()
         };
-        let mut state = State::new(TuiInfo {
-            start_time: 60_000.,
-            ..TuiInfo::default()
-        });
+        let mut state = State::new(TuiInfo::default(), 60_000.);
         state.update(&[synced], 61_000.);
         assert_eq!(state.eta(61_000.), Eta::Synced(None));
     }
@@ -704,7 +730,7 @@ mod tests {
 
     #[test]
     fn measures_events_per_second_over_the_last_minute() {
-        let at = |events| TuiChain {
+        let at = |events| ChainMetrics {
             num_events_processed: events,
             ..chain_metrics()
         };
@@ -721,7 +747,7 @@ mod tests {
     // minute.
     #[test]
     fn measures_events_per_second_from_the_first_events() {
-        let at = |events| TuiChain {
+        let at = |events| ChainMetrics {
             num_events_processed: events,
             ..chain_metrics()
         };
@@ -735,7 +761,7 @@ mod tests {
 
     #[test]
     fn surfaces_rate_limits_over_a_second() {
-        let limited = |time_ms, reset_in_ms| TuiChain {
+        let limited = |time_ms, reset_in_ms| ChainMetrics {
             rate_limit_time_ms: time_ms,
             rate_limit_reset_in_ms: reset_in_ms,
             ..chain_metrics()

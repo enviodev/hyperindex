@@ -10,11 +10,9 @@ external checkDeclarations: string => array<string> = "checkDeclarations"
 // Type errors in a config's generated types and in envio's own declarations,
 // as reported to a project that turns `skipLibCheck` off.
 let declarationErrors = (~schema=?, ~files=?, configYaml) => {
-  let {indexerTypes} = Core.fromUserApi(~schema?, ~files?, ~withIndexerTypes=true, configYaml)
-  switch indexerTypes->Null.toOption {
-  | Some(typesDts) => checkDeclarations(typesDts)
-  | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
-  }
+  Core.Testing.projectConfigFromUserApi(configYaml, {?schema, ?files})
+  ->Core.Testing.indexerTypes
+  ->checkDeclarations
 }
 
 // Member names an editor offers at the `/*HERE*/` marker of `handlers`.
@@ -26,7 +24,7 @@ type parsed = {
   // The per-chain registrations the `handlers` module produced, with
   // `~registerHandlers`. Readable from a test body: the module is imported while
   // vitest collects the suite, so nothing at module scope can see them yet.
-  registrations: unit => HandlerRegister.registrationsByChainId,
+  registrations: unit => HandlerRegister.registrations,
 }
 
 @module("node:fs") external mkdirSync: (string, {..}) => unit = "mkdirSync"
@@ -94,21 +92,12 @@ let claimProcess = (~site) => {
 }
 
 let completionsAt = (~schema=?, ~env=?, ~files=?, ~handlers, ~configYaml): array<string> => {
-  let {indexerTypes} = Core.fromUserApi(
-    ~schema?,
-    ~env?,
-    ~files?,
-    ~withIndexerTypes=true,
-    configYaml,
-  )
-  switch indexerTypes->Null.toOption {
-  | Some(typesDts) => completionsAtUnsafe(typesDts, handlers)
-  | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
-  }
+  Core.Testing.projectConfigFromUserApi(configYaml, {?schema, ?env, ?files})
+  ->Core.Testing.indexerTypes
+  ->completionsAtUnsafe(handlers)
 }
 
-// Parse the same YAML a user supplies, then cross the public JSON boundary used
-// at runtime. `handlers` and `test` are ordinary user modules (the same source
+// Parse the same YAML a user supplies, the way the runtime parses config.yaml. `handlers` and `test` are ordinary user modules (the same source
 // a project puts in `src/handlers/*.ts` and `src/indexer.test.ts`), type-checked
 // against the config's generated types, and with `test`, evaluated: priming the
 // config is what lets the real `createTestIndexer` from "envio" run with no
@@ -129,19 +118,10 @@ let fromUserApi = (
   ~configYaml,
 ): parsed => {
   let withIndexerTypes = handlers->Option.isSome || test->Option.isSome
-  let {config: configJson, indexerTypes} = Core.fromUserApi(
-    ~schema?,
-    ~env?,
-    ~files?,
-    ~withIndexerTypes,
-    configYaml,
-  )
+  let native = Core.Testing.projectConfigFromUserApi(configYaml, {?schema, ?env, ?files})
 
   let typeErrors = if withIndexerTypes {
-    let typesDts = switch indexerTypes->Null.toOption {
-    | Some(typesDts) => typesDts
-    | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
-    }
+    let typesDts = native->Core.Testing.indexerTypes
     switch checkSources(typesDts, {?handlers, ?test}) {
     | [] => None
     | errors => Some("Type errors:\n" ++ errors->Array.join("\n"))
@@ -150,8 +130,7 @@ let fromUserApi = (
     None
   }
 
-  let publicConfigJson = configJson->JSON.parseOrThrow
-  let config = Config.fromPublic(publicConfigJson)
+  let config = Config.fromNative(native)
 
   let registrationsRef = ref(None)
   let registrations = () =>
@@ -215,7 +194,7 @@ let fromUserApi = (
 
       // Makes `Config.load()` resolve to this fixture, which is what lets the
       // real `createTestIndexer` from "envio" run with no project on disk.
-      Config.prime(publicConfigJson)
+      Config.Testing.prime(config)
       HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
 
       mkdirSync(tmpDir, {"recursive": true})

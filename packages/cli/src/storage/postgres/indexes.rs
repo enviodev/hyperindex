@@ -9,14 +9,14 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Instant;
 
-use anyhow::{anyhow, bail, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, anyhow, bail};
+use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio_postgres::Row;
 
 use super::client::PgClient;
-use super::error::{message_of, sql_state, Explained};
-use super::index_definition::{drop_query, IndexColumn, IndexDefinition, BTREE};
+use super::error::{Explained, message_of, sql_state};
+use super::index_definition::{BTREE, IndexColumn, IndexDefinition, drop_query};
 use super::index_row;
 use super::param::Param;
 use crate::js_number::count_to_js;
@@ -123,19 +123,19 @@ fn log_postgres(logger: &BoundLogger, level: Level, msg: &str, mut params: Value
 
 impl IndexEvent {
     pub(crate) fn log(&self, logger: &BoundLogger, pg_schema: &str) {
-        if let IndexEvent::Planned { rebuilt, .. } = self {
-            if !rebuilt.is_empty() {
-                log_postgres(
-                    logger,
-                    Level::WARN,
-                    &format!(
-                        "PostgreSQL reports {} of the indexer's own indexes as invalid, so they \
+        if let IndexEvent::Planned { rebuilt, .. } = self
+            && !rebuilt.is_empty()
+        {
+            log_postgres(
+                logger,
+                Level::WARN,
+                &format!(
+                    "PostgreSQL reports {} of the indexer's own indexes as invalid, so they \
                          can't serve queries. Rebuilding them.",
-                        rebuilt.len()
-                    ),
-                    json!({"indexes": rebuilt}),
-                );
-            }
+                    rebuilt.len()
+                ),
+                json!({"indexes": rebuilt}),
+            );
         }
         let (level, msg, params) = match self {
             IndexEvent::Invalid { names } => (
@@ -1064,7 +1064,7 @@ mod tests {
             if name.is_some()
                 && self
                     .failing_reads
-                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                     .is_ok()
             {
                 bail!("connection terminated unexpectedly");

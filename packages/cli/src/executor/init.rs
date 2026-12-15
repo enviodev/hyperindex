@@ -2,14 +2,14 @@ use crate::{
     cli_args::{
         clap_definitions::{InitArgs, ProjectPaths},
         init_config::{self, Ecosystem},
-        interactive_init::{existing_file_handling, prompt_missing_init_args, ExistingFile},
+        interactive_init::{ExistingFile, existing_file_handling, prompt_missing_init_args},
     },
     codegen::{contract_import_templates, init_templates::InitTemplates},
     commands,
     config_parsing::{
         entity_parsing::Schema,
         human_config::HumanConfig,
-        system_config::{get_envio_version, SystemConfig},
+        system_config::{SystemConfig, get_envio_version},
     },
     project_paths::ParsedProjectPaths,
     template_dirs::TemplateDirs,
@@ -18,7 +18,7 @@ use crate::{
 use anyhow::{Context, Result};
 
 use std::fs;
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::path::Path;
 
 /// Exit code used when `envio init` short-circuits with an agent prompt.
@@ -42,15 +42,8 @@ pub(crate) async fn run_init_args(
     // routing it through `anyhow::bail!` would pass it through the JS host's
     // `Logger.error`, which wraps the message in a log line's envelope and
     // buries the steps the agent needs to read.
-    let is_non_interactive = !crate::indexer_env::shows_progress_display(
-        crate::env::var("ENVIO_TUI")
-            .as_deref()
-            .and_then(crate::indexer_env::parse_bool),
-        &crate::env::var,
-        &crate::indexer_env::Terminal {
-            stdout_is_tty: std::io::stdout().is_terminal(),
-        },
-    );
+    let is_non_interactive =
+        !crate::config_parsing::process_env::ProcessEnv::read().shows_progress_display;
     if init_args.init_commands.is_none() && is_non_interactive {
         let prompt = agentic_init_prompt(init_args.api_token.is_some());
         let mut stderr = std::io::stderr().lock();
@@ -123,7 +116,7 @@ pub(crate) async fn run_init_args(
             // TODO: Allow parsed paths to not depend on a written config.yaml file in file system
             file_system::write_file_string_to_system(
                 crate::config_parsing::human_config::quote_known_addresses(
-                    fuel_config.to_string(),
+                    fuel_config.to_yaml()?,
                     addresses,
                 ),
                 staged_paths.project_root.join("config.yaml"),
@@ -193,7 +186,7 @@ pub(crate) async fn run_init_args(
             // TODO: Allow parsed paths to not depend on a written config.yaml file in file system
             file_system::write_file_string_to_system(
                 crate::config_parsing::human_config::quote_known_addresses(
-                    evm_config.to_string(),
+                    evm_config.to_yaml()?,
                     addresses,
                 ),
                 staged_paths.project_root.join("config.yaml"),

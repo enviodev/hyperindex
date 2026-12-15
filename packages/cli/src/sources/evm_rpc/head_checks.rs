@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use alloy_primitives::{hex, Bloom, BloomInput};
+use alloy_primitives::{Bloom, BloomInput, hex};
 use serde_json::Value as Json;
 
 use crate::chain_buffer::selection::evm::BuiltLogSelection;

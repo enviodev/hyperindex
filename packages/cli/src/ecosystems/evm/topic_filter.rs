@@ -1,16 +1,12 @@
 use alloy_primitives::hex;
 use anyhow::{Context, Result};
 use hypersync_client::format::{Hex, LogArgument};
-use napi_derive::napi;
 
 use crate::ecosystems::evm::registration::OnEventRegistrationInput;
 
 /// One alternative of a registration's resolved `where`, a constraint per topic
 /// position: `Some([])` matches any value, `Some(values)` one of `values`, and
-/// `None` is the "currently registered addresses of this contract" marker. Each
-/// position is spelled as `Option<...>` directly (not an alias) so the napi
-/// macro sees the field as optional.
-#[napi(object)]
+/// `None` is the "currently registered addresses of this contract" marker.
 #[derive(Clone)]
 pub struct TopicFilterInput {
     pub topic0: Option<Vec<String>>,

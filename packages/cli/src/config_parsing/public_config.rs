@@ -1,14 +1,14 @@
 use super::{
     entity_parsing, field_types,
-    human_config::{self, evm::For, svm::AccountSlot, ColumnNameFormat},
+    human_config::{self, ColumnNameFormat, evm::For, svm::AccountSlot},
     numeric::Precision,
     system_config::{
-        self, field_type_to_arg_type, named_field_to_arg_def, Abi, ChainIdMode, Ecosystem,
-        EventKind, FuelEventKind, SvmAbi, SvmSchemaSource, SystemConfig,
+        self, Abi, ChainIdMode, Ecosystem, EventKind, FuelEventKind, SvmAbi, SvmSchemaSource,
+        SystemConfig, field_type_to_arg_type, named_field_to_arg_def,
     },
 };
 use crate::{config_parsing::chain_helpers::Network, utils::text::Capitalize};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -42,53 +42,51 @@ fn is_default_chain_id_mode(v: &ChainIdMode) -> bool {
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PublicConfigJson<'a> {
-    version: &'a str,
-    name: &'a str,
+    pub(crate) version: &'a str,
+    pub(crate) name: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<&'a str>,
+    pub(crate) description: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    handlers: Option<&'a str>,
-    #[serde(skip_serializing_if = "is_false")]
-    is_dev: bool,
+    pub(crate) handlers: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    full_batch_size: Option<u64>,
+    pub(crate) full_batch_size: Option<u64>,
     #[serde(skip_serializing_if = "is_true")]
-    rollback_on_reorg: bool,
+    pub(crate) rollback_on_reorg: bool,
     #[serde(skip_serializing_if = "is_false")]
-    save_full_history: bool,
+    pub(crate) save_full_history: bool,
     #[serde(skip_serializing_if = "is_false")]
-    raw_events: bool,
+    pub(crate) raw_events: bool,
     #[serde(skip_serializing_if = "is_default_chain_id_mode")]
-    chain_id_mode: ChainIdMode,
+    pub(crate) chain_id_mode: ChainIdMode,
     // Omitted while true, which is what every config predating per-chain
     // entities implies, so those projects keep producing the same JSON and
     // the compat check doesn't ask them to reindex.
     #[serde(skip_serializing_if = "is_true")]
-    default_cross_chain: bool,
-    storage: StorageConfig,
+    pub(crate) default_cross_chain: bool,
+    pub(crate) storage: StorageConfig,
     #[serde(skip_serializing_if = "Option::is_none")]
-    evm: Option<EvmConfig<'a>>,
+    pub(crate) evm: Option<EvmConfig<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    fuel: Option<FuelConfig<'a>>,
+    pub(crate) fuel: Option<FuelConfig<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    svm: Option<SvmConfig<'a>>,
-    enums: BTreeMap<String, Vec<String>>,
-    entities: Vec<EntityJson>,
+    pub(crate) svm: Option<SvmConfig<'a>>,
+    pub(crate) enums: BTreeMap<String, Vec<String>>,
+    pub(crate) entities: Vec<EntityJson>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct StorageConfig {
-    postgres: bool,
+pub(crate) struct StorageConfig {
+    pub(crate) postgres: bool,
     #[serde(skip_serializing_if = "is_false")]
-    clickhouse: bool,
+    pub(crate) clickhouse: bool,
     // How each backend spells appended internal columns (currently only the
     // per-chain chain-id column). Omitted when the backend is disabled or
     // keeps the default `original` format.
     #[serde(skip_serializing_if = "Option::is_none")]
-    postgres_column_name_format: Option<ColumnNameFormat>,
+    pub(crate) postgres_column_name_format: Option<ColumnNameFormat>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    clickhouse_column_name_format: Option<ColumnNameFormat>,
+    pub(crate) clickhouse_column_name_format: Option<ColumnNameFormat>,
 }
 
 fn non_default_format(backend: system_config::StorageBackend) -> Option<ColumnNameFormat> {
@@ -111,13 +109,13 @@ impl From<&system_config::Storage> for StorageConfig {
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct EntityJson {
-    name: String,
+pub(crate) struct EntityJson {
+    pub(crate) name: String,
     // Emitted only when the entity's resolved scope differs from
     // `defaultCrossChain`, which the runtime falls back to. Repeating the
     // default would diff against every project that predates the field.
     #[serde(skip_serializing_if = "Option::is_none")]
-    cross_chain: Option<bool>,
+    pub(crate) cross_chain: Option<bool>,
     // Mirrors the user's `@storage(...)` directive verbatim: only the args
     // they wrote are emitted. Without a directive the entity gets the
     // backends marked `default` in config.yaml, stamped here, except when
@@ -125,91 +123,91 @@ struct EntityJson {
     // and the ReScript side falls back to the global storage, keeping the
     // JSON byte-identical for projects predating per-backend `default`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    storage: Option<EntityStorageJson>,
+    pub(crate) storage: Option<EntityStorageJson>,
     // `@internal`: stored but never exposed through the GraphQL API. Omitted
     // while false so projects predating the directive keep the same JSON.
     #[serde(skip_serializing_if = "is_false")]
-    internal: bool,
-    properties: Vec<PropertyJson>,
+    pub(crate) internal: bool,
+    pub(crate) properties: Vec<PropertyJson>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    derived_fields: Vec<DerivedFieldJson>,
+    pub(crate) derived_fields: Vec<DerivedFieldJson>,
     // The JSON key is frozen: this config is persisted to `envio_info` and
     // diffed against the running config on resume, so renaming it would make
     // every deployed indexer with a composite index demand a reset.
     #[serde(rename = "compositeIndices", skip_serializing_if = "Vec::is_empty")]
-    composite_indexes: Vec<Vec<CompositeIndexJson>>,
+    pub(crate) composite_indexes: Vec<Vec<CompositeIndexJson>>,
     // Apart from `compositeIndices` rather than a new shape for it, so a
     // project with no `include` keeps producing the JSON it always has.
     #[serde(rename = "coveringIndices", skip_serializing_if = "Vec::is_empty")]
-    covering_indexes: Vec<CoveringIndexJson>,
+    pub(crate) covering_indexes: Vec<CoveringIndexJson>,
     // A key of its own for the same reason: a project with no `where` keeps
     // the JSON it has, covering indexes included.
     #[serde(rename = "partialIndices", skip_serializing_if = "Vec::is_empty")]
-    partial_indexes: Vec<PartialIndexJson>,
+    pub(crate) partial_indexes: Vec<PartialIndexJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<String>,
+    pub(crate) description: Option<String>,
 }
 
 #[derive(Serialize, Debug)]
-struct CoveringIndexJson {
-    fields: Vec<CompositeIndexJson>,
-    include: Vec<String>,
+pub(crate) struct CoveringIndexJson {
+    pub(crate) fields: Vec<CompositeIndexJson>,
+    pub(crate) include: Vec<String>,
 }
 
 #[derive(Serialize, Debug)]
-struct PartialIndexJson {
-    fields: Vec<CompositeIndexJson>,
-    include: Vec<String>,
+pub(crate) struct PartialIndexJson {
+    pub(crate) fields: Vec<CompositeIndexJson>,
+    pub(crate) include: Vec<String>,
     #[serde(rename = "where")]
-    conditions: Vec<IndexConditionJson>,
+    pub(crate) conditions: Vec<IndexConditionJson>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct IndexConditionJson {
-    field_name: String,
-    operator: entity_parsing::IndexOperator,
-    values: Vec<entity_parsing::IndexLiteral>,
+pub(crate) struct IndexConditionJson {
+    pub(crate) field_name: String,
+    pub(crate) operator: entity_parsing::IndexOperator,
+    pub(crate) values: Vec<entity_parsing::IndexLiteral>,
 }
 
 #[derive(Serialize, Debug)]
-struct EntityStorageJson {
+pub(crate) struct EntityStorageJson {
     #[serde(skip_serializing_if = "Option::is_none")]
-    postgres: Option<bool>,
+    pub(crate) postgres: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    clickhouse: Option<EntityClickHouseStorageJson>,
+    pub(crate) clickhouse: Option<EntityClickHouseStorageJson>,
 }
 
 // Mirrors the two forms of the directive's `clickhouse` arg: a boolean or a
 // table options object (implying the backend is enabled).
 #[derive(Serialize, Debug)]
 #[serde(untagged)]
-enum EntityClickHouseStorageJson {
+pub(crate) enum EntityClickHouseStorageJson {
     Enabled(bool),
     Options(EntityClickHouseOptionsJson),
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct EntityClickHouseOptionsJson {
+pub(crate) struct EntityClickHouseOptionsJson {
     #[serde(skip_serializing_if = "Option::is_none")]
-    partition_by: Option<String>,
+    pub(crate) partition_by: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    order_by: Option<Vec<String>>,
+    pub(crate) order_by: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    ttl: Option<String>,
+    pub(crate) ttl: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    skipping_indexes: Option<Vec<EntityClickHouseSkippingIndexJson>>,
+    pub(crate) skipping_indexes: Option<Vec<EntityClickHouseSkippingIndexJson>>,
 }
 
 #[derive(Serialize, Debug)]
-struct EntityClickHouseSkippingIndexJson {
-    name: String,
-    expr: String,
+pub(crate) struct EntityClickHouseSkippingIndexJson {
+    pub(crate) name: String,
+    pub(crate) expr: String,
     #[serde(rename = "type")]
-    index_type: String,
+    pub(crate) index_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    granularity: Option<u32>,
+    pub(crate) granularity: Option<u32>,
 }
 
 impl From<&entity_parsing::ClickHouseEntityStorage> for EntityClickHouseStorageJson {
@@ -245,168 +243,168 @@ impl From<&entity_parsing::ClickHouseEntityStorage> for EntityClickHouseStorageJ
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct PropertyJson {
-    name: String,
+pub(crate) struct PropertyJson {
+    pub(crate) name: String,
     // Per-backend database column names; each is emitted only when it
     // differs from the default naming the runtime derives from `name`
     // (`name` plus an `_id` suffix for entity references). They can diverge
     // when the backends configure different `column_name_format`s.
     #[serde(skip_serializing_if = "Option::is_none")]
-    postgres_db_name: Option<String>,
+    pub(crate) postgres_db_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    clickhouse_db_name: Option<String>,
+    pub(crate) clickhouse_db_name: Option<String>,
     #[serde(rename = "type")]
-    field_type: String,
+    pub(crate) field_type: String,
     #[serde(skip_serializing_if = "is_false")]
-    is_nullable: bool,
+    pub(crate) is_nullable: bool,
     #[serde(skip_serializing_if = "is_false")]
-    is_array: bool,
+    pub(crate) is_array: bool,
     #[serde(skip_serializing_if = "is_false")]
-    is_index: bool,
+    pub(crate) is_index: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    linked_entity: Option<String>,
+    pub(crate) linked_entity: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "enum")]
-    enum_name: Option<String>,
+    pub(crate) enum_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    entity: Option<String>,
+    pub(crate) entity: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    precision: Option<u32>,
+    pub(crate) precision: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    scale: Option<u32>,
+    pub(crate) scale: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<String>,
+    pub(crate) description: Option<String>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct DerivedFieldJson {
-    field_name: String,
-    derived_from_entity: String,
-    derived_from_field: String,
+pub(crate) struct DerivedFieldJson {
+    pub(crate) field_name: String,
+    pub(crate) derived_from_entity: String,
+    pub(crate) derived_from_field: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<String>,
+    pub(crate) description: Option<String>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct CompositeIndexJson {
-    field_name: String,
-    direction: String,
+pub(crate) struct CompositeIndexJson {
+    pub(crate) field_name: String,
+    pub(crate) direction: String,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct EvmConfig<'a> {
-    chains: Vec<ChainConfig>,
+pub(crate) struct EvmConfig<'a> {
+    pub(crate) chains: Vec<ChainConfig>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    contracts: BTreeMap<&'a str, ContractConfig>,
-    address_format: &'a str,
+    pub(crate) contracts: BTreeMap<&'a str, ContractConfig>,
+    pub(crate) address_format: &'a str,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    global_block_fields: Vec<String>,
+    pub(crate) global_block_fields: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    global_transaction_fields: Vec<String>,
+    pub(crate) global_transaction_fields: Vec<String>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct FuelConfig<'a> {
-    chains: Vec<ChainConfig>,
+pub(crate) struct FuelConfig<'a> {
+    pub(crate) chains: Vec<ChainConfig>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    contracts: BTreeMap<&'a str, ContractConfig>,
+    pub(crate) contracts: BTreeMap<&'a str, ContractConfig>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct SvmConfig<'a> {
-    chains: Vec<ChainConfig>,
+pub(crate) struct SvmConfig<'a> {
+    pub(crate) chains: Vec<ChainConfig>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    programs: BTreeMap<&'a str, ContractConfig>,
+    pub(crate) programs: BTreeMap<&'a str, ContractConfig>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct RpcConfig {
-    url: String,
+pub(crate) struct RpcConfig {
+    pub(crate) url: String,
     #[serde(rename = "for")]
-    source_for: &'static str,
+    pub(crate) source_for: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    ws: Option<String>,
+    pub(crate) ws: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    headers: Option<std::collections::BTreeMap<String, String>>,
+    pub(crate) headers: Option<std::collections::BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    initial_block_interval: Option<u32>,
+    pub(crate) initial_block_interval: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    backoff_multiplicative: Option<f64>,
+    pub(crate) backoff_multiplicative: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    acceleration_additive: Option<u32>,
+    pub(crate) acceleration_additive: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    interval_ceiling: Option<u32>,
+    pub(crate) interval_ceiling: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    backoff_millis: Option<u32>,
+    pub(crate) backoff_millis: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    fallback_stall_timeout: Option<u32>,
+    pub(crate) fallback_stall_timeout: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    query_timeout_millis: Option<u32>,
+    pub(crate) query_timeout_millis: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    polling_interval: Option<u32>,
+    pub(crate) polling_interval: Option<u32>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct ChainConfig {
-    name: String,
-    id: u64,
-    start_block: human_config::StartBlock,
+pub(crate) struct ChainConfig {
+    pub(crate) name: String,
+    pub(crate) id: u64,
+    pub(crate) start_block: human_config::StartBlock,
     #[serde(skip_serializing_if = "Option::is_none")]
-    end_block: Option<u64>,
+    pub(crate) end_block: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    max_reorg_depth: Option<u32>,
+    pub(crate) max_reorg_depth: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    block_lag: Option<u32>,
+    pub(crate) block_lag: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    block_throttle: Option<u32>,
+    pub(crate) block_throttle: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    hypersync: Option<String>,
+    pub(crate) hypersync: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    rpcs: Vec<RpcConfig>,
+    pub(crate) rpcs: Vec<RpcConfig>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    contracts: BTreeMap<String, ChainContractConfig>,
+    pub(crate) contracts: BTreeMap<String, ChainContractConfig>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct ChainContractConfig {
+pub(crate) struct ChainContractConfig {
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    addresses: Vec<String>,
+    pub(crate) addresses: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    start_block: Option<u64>,
+    pub(crate) start_block: Option<u64>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct EventParam {
-    name: String,
-    abi_type: String,
+pub(crate) struct EventParam {
+    pub(crate) name: String,
+    pub(crate) abi_type: String,
     #[serde(skip_serializing_if = "is_false")]
-    indexed: bool,
+    pub(crate) indexed: bool,
     /// Recursive tuple component metadata. Present only when the top-level type is a
     /// struct / array of structs / nested tuple. Runtime uses this to rebuild named
     /// record shapes from positional decoder output.
     #[serde(skip_serializing_if = "Option::is_none")]
-    components: Option<Vec<EventParamComponent>>,
+    pub(crate) components: Option<Vec<EventParamComponent>>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct EventParamComponent {
+pub(crate) struct EventParamComponent {
     /// Component name from the ABI. For unnamed slots in mixed-name tuples the
     /// CLI fills in the positional index (`"0"`, `"1"`, ...) so the runtime
     /// always has a valid record key that matches the codegen'd type.
-    name: String,
-    abi_type: String,
+    pub(crate) name: String,
+    pub(crate) abi_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    components: Option<Vec<EventParamComponent>>,
+    pub(crate) components: Option<Vec<EventParamComponent>>,
 }
 
 /// Walk an `AbiType` to produce the `components` tree that the runtime needs to
@@ -448,49 +446,49 @@ fn abi_type_to_components(
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct ContractEventItem {
-    name: String,
+pub(crate) struct ContractEventItem {
+    pub(crate) name: String,
     /// Absent for an anonymous EVM event.
     #[serde(skip_serializing_if = "Option::is_none")]
-    sighash: Option<String>,
+    pub(crate) sighash: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    params: Vec<EventParam>,
+    pub(crate) params: Vec<EventParam>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    kind: Option<String>,
+    pub(crate) kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    block_fields: Option<Vec<String>>,
+    pub(crate) block_fields: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    transaction_fields: Option<Vec<String>>,
+    pub(crate) transaction_fields: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    svm: Option<SvmEventItem>,
+    pub(crate) svm: Option<SvmEventItem>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct SvmEventItem {
+pub(crate) struct SvmEventItem {
     #[serde(skip_serializing_if = "Option::is_none")]
-    discriminator: Option<String>,
+    pub(crate) discriminator: Option<String>,
     /// Positional account slots, in the order the on-chain program expects.
     /// `[]` means the runtime won't expose `decoded.accounts.<name>`; the
     /// raw `instruction.accounts[i]` array is still available.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    accounts: Vec<SvmAccountSlotItem>,
+    pub(crate) accounts: Vec<SvmAccountSlotItem>,
     /// Borsh args layout. Absent means no decoder is attached, so the runtime
     /// won't expose `decoded.args` and every matched call is delivered with
     /// the raw `instruction.data` hex. Present attaches one, `[]` included:
     /// a call whose data the layout rejects never reaches a handler.
     #[serde(skip_serializing_if = "Option::is_none")]
-    args: Option<Vec<human_config::svm::ArgDef>>,
+    pub(crate) args: Option<Vec<human_config::svm::ArgDef>>,
 }
 
 /// One account slot. An unnamed slot carries neither key, so it reaches the
 /// runtime as `{}`: a position to skip over.
 #[derive(Serialize, Debug)]
-struct SvmAccountSlotItem {
+pub(crate) struct SvmAccountSlotItem {
     #[serde(skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
+    pub(crate) name: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    optional: bool,
+    pub(crate) optional: bool,
 }
 
 impl From<&AccountSlot> for SvmAccountSlotItem {
@@ -506,26 +504,26 @@ impl From<&AccountSlot> for SvmAccountSlotItem {
 /// when at least one instruction in the program has a resolved schema.
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct SvmAbiJson {
+pub(crate) struct SvmAbiJson {
     /// Nominal-type registry referenced by `ArgComposite::Defined`. The
     /// runtime resolves these once per program at startup.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    defined_types: std::collections::BTreeMap<String, human_config::svm::ArgType>,
+    pub(crate) defined_types: std::collections::BTreeMap<String, human_config::svm::ArgType>,
     /// `"anchorIdl"` or `"inline"`. Carried for diagnostics; the runtime treats
     /// both identically.
-    source: &'static str,
+    pub(crate) source: &'static str,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct ContractConfig {
-    abi: Box<serde_json::value::RawValue>,
+pub(crate) struct ContractConfig {
+    pub(crate) abi: Box<serde_json::value::RawValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    handler: Option<String>,
+    pub(crate) handler: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    events: Vec<ContractEventItem>,
+    pub(crate) events: Vec<ContractEventItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    svm_abi: Option<SvmAbiJson>,
+    pub(crate) svm_abi: Option<SvmAbiJson>,
 }
 
 fn chain_id_to_name(chain_id: u64, ecosystem: &Ecosystem) -> String {
@@ -539,7 +537,15 @@ fn chain_id_to_name(chain_id: u64, ecosystem: &Ecosystem) -> String {
 }
 
 impl SystemConfig {
-    pub(crate) fn to_public_config_json(&self, is_dev: bool) -> Result<String> {
+    /// The config as `envio_info` records it, chains included.
+    #[cfg(test)]
+    pub(crate) fn to_public_config_json(&self) -> Result<String> {
+        Ok(serde_json::to_string_pretty(&self.public_config()?)? + "\n")
+    }
+
+    /// The config the runtime reads, chains included: what `envio_info`
+    /// records, typed.
+    pub(crate) fn public_config(&self) -> Result<PublicConfigJson<'_>> {
         let cfg = self;
 
         // An array rather than a map keyed by name: JS iterates numeric keys
@@ -974,7 +980,6 @@ impl SystemConfig {
             name: &cfg.name,
             description: cfg.human_config.get_base_config().description.as_deref(),
             handlers: cfg.handlers.as_deref(),
-            is_dev,
             full_batch_size: cfg.human_config.get_base_config().full_batch_size,
             rollback_on_reorg: cfg.rollback_on_reorg,
             save_full_history: cfg.save_full_history,
@@ -989,7 +994,7 @@ impl SystemConfig {
             entities: entities_json,
         };
 
-        Ok(serde_json::to_string_pretty(&config)? + "\n")
+        Ok(config)
     }
 
     pub(crate) fn to_view_json(&self) -> Result<String> {
@@ -1019,4 +1024,83 @@ struct ViewStorageConfig {
     postgres: bool,
     #[serde(skip_serializing_if = "is_false")]
     clickhouse: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config_parsing::system_config::SystemConfig;
+    use serde_json::{Value, json};
+    use std::collections::HashMap;
+
+    // `envio_info` is diffed path by path against the record stored on the last
+    // successful init, so a field that only ever repeats a default would force
+    // every project predating it to reset and reindex.
+    fn record_of(yaml: &str, schema: &str) -> Value {
+        SystemConfig::parse_yaml(yaml, Some(schema), &HashMap::new(), &HashMap::new())
+            .unwrap()
+            .public_config()
+            .map(|config| serde_json::to_value(config).unwrap())
+            .unwrap()
+    }
+
+    fn chain_id_mode_of(chain_id: &str) -> Option<Value> {
+        let yaml = format!(
+            "name: raw-json\nchains:\n  - id: {chain_id}\n    rpc:\n      url: https://rpc.example.test\n      for: sync\n    start_block: 0\n    contracts:\n      - name: Token\n        address: \"0x0000000000000000000000000000000000000001\"\n        events:\n          - event: Transfer(address indexed from, address indexed to, uint256 value)\n"
+        );
+        record_of(&yaml, "type A { id: ID! }")
+            .get("chainIdMode")
+            .cloned()
+    }
+
+    #[test]
+    fn the_record_omits_an_int32_chain_id_mode() {
+        assert_eq!(
+            (
+                chain_id_mode_of("2147483647"),
+                chain_id_mode_of("2147483648")
+            ),
+            (None, Some(json!("int64")))
+        );
+    }
+
+    fn cross_chain_scopes_of(
+        disable_default_cross_chain: bool,
+        schema: &str,
+    ) -> Vec<Option<Value>> {
+        let yaml = format!(
+            "name: cross-chain\n{}\ncontracts:\n  - name: Counters\n    events:\n      - event: Bumped(uint256 amount)\nchains:\n  - id: 1\n    start_block: 0\n    contracts:\n      - name: Counters\n        address: \"0x1111111111111111111111111111111111111111\"\n",
+            if disable_default_cross_chain {
+                "disable_default_cross_chain: true"
+            } else {
+                ""
+            }
+        );
+        let record = record_of(&yaml, schema);
+        let mut scopes = vec![record.get("defaultCrossChain").cloned()];
+        scopes.extend(
+            record["entities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entity| entity.get("crossChain").cloned()),
+        );
+        scopes
+    }
+
+    #[test]
+    fn the_record_holds_only_the_cross_chain_scopes_that_differ_from_the_default() {
+        let counter = "type Counter { id: ID! count: BigInt! }";
+        let with_global_counter =
+            format!("{counter}\ntype GlobalCounter @crossChain {{ id: ID! count: BigInt! }}");
+        assert_eq!(
+            (
+                cross_chain_scopes_of(false, counter),
+                cross_chain_scopes_of(true, &with_global_counter)
+            ),
+            (
+                vec![None, None],
+                vec![Some(json!(false)), None, Some(json!(true))]
+            )
+        );
+    }
 }

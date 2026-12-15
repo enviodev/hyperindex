@@ -1,8 +1,8 @@
 //! The rows and block hashes a page carries, read from HyperSync and from
 //! HyperRPC for Uniswap V2 Factory's PairCreated events.
 
-use crate::address_store::test_support::{evm_store, set_of};
 use crate::address_store::AddressStore;
+use crate::address_store::test_support::{evm_store, set_of};
 use crate::chain_buffer::page::Page;
 use crate::ecosystems::evm::fields::BlockField;
 use crate::ecosystems::evm::registration::{OnEventRegistrationInput, ParamMeta};

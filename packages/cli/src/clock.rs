@@ -19,8 +19,8 @@ use std::{
     hash::{BuildHasher, Hasher},
     pin::Pin,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc, OnceLock,
+        atomic::{AtomicUsize, Ordering},
     },
     task::{Context, Poll, Wake, Waker},
     time::{Duration, Instant},
@@ -724,10 +724,12 @@ mod tests {
             seen: Mutex::new(None),
         });
         let waker = Waker::from(observer.clone());
-        assert!(sleep
-            .as_mut()
-            .poll(&mut Context::from_waker(&waker))
-            .is_pending());
+        assert!(
+            sleep
+                .as_mut()
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
         *observer.sleep.lock() = Some(sleep);
         fire_all(&clock, 100.);
         assert_eq!(*observer.seen.lock(), Some((true, 1)));

@@ -14,12 +14,12 @@ use std::time::Instant;
 
 use futures_util::future::join_all;
 use indexmap::IndexMap;
-use serde_json::{json, Map, Value};
-use tokio::sync::{oneshot, Notify};
+use serde_json::{Map, Value, json};
+use tokio::sync::{Notify, oneshot};
 
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::Page;
-use crate::clock::{jitter, Clock};
+use crate::clock::{Clock, jitter};
 use crate::js_number::count_to_js;
 use crate::logger::{BoundLogger, Level};
 use crate::sources::data_source::DataSource;
@@ -28,7 +28,7 @@ use crate::sources::heights::feed::{Feed, FeedOptions, RetrySchedule, StreamSamp
 use crate::sources::request_stats::{RequestStat, RequestTotal};
 use crate::sources::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
 
-use super::fetch_state::{PartitionId, HEAD_FETCHING_DISTANCE};
+use super::fetch_state::{HEAD_FETCHING_DISTANCE, PartitionId};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Status {
@@ -888,10 +888,9 @@ impl SourceManager {
                     generation: replaced_generation,
                     ..
                 } = replaced
+                    && replaced_generation != generation
                 {
-                    if replaced_generation != generation {
-                        release.unsubscribe();
-                    }
+                    release.unsubscribe();
                 }
                 return;
             }
@@ -1518,7 +1517,7 @@ impl SourceManager {
                         &logger,
                         "Failed to fetch block Range".to_string(),
                         Some(bug),
-                    ))
+                    ));
                 }
             };
             let (result, request_stats) = match answer {
@@ -1737,7 +1736,7 @@ impl SourceManager {
                         &logger,
                         "Failed to fetch block hashes".to_string(),
                         Some(bug),
-                    ))
+                    ));
                 }
             };
             let (result, request_stats) = match answer {
@@ -1914,7 +1913,8 @@ impl Wait {
         // Before anything else: the sources still watching have no reason to
         // keep polling for a height this wait already has. Safe to repeat:
         // unsubscribing twice removes a waiter that is already gone.
-        for waiter in std::mem::take(&mut *self.watched.lock()) {
+        let watched = std::mem::take(&mut *self.watched.lock());
+        for waiter in watched {
             waiter.unsubscribe();
         }
         let Some(manager) = self.manager.upgrade() else {
@@ -1948,7 +1948,8 @@ impl Wait {
             "New blocks successfully found.",
             &json!({ "source": manager.name(answered_index), "newBlockHeight": height }),
         );
-        if let Some(answer) = self.answer.lock().take() {
+        let answer = self.answer.lock().take();
+        if let Some(answer) = answer {
             let _ = answer.send(height);
         }
     }

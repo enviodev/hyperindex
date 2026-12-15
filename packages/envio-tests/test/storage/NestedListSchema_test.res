@@ -20,7 +20,7 @@ describe("A list of lists in the schema", () => {
     let messageFor = fieldType =>
       (
         () =>
-          Core.fromUserApi(
+          Config.Testing.fromUserApi(
             ~schema=`
 type Grid {
   id: ID!

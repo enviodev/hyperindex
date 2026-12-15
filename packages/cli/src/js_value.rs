@@ -277,6 +277,10 @@ fn unrecordable(what: &str) -> napi::Error {
 // SAFETY (all `unsafe` below): `env` is the live env `from_napi_value` was
 // called with, `value` a handle valid for that call, and every out pointer
 // points at a local that outlives the napi call writing it.
+#[expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "the SAFETY comment above covers every napi call in this impl"
+)]
 impl Record {
     fn value(&self, tape: &mut JsTape, value: sys::napi_value, depth: usize) -> napi::Result<()> {
         if depth > MAX_RECORD_DEPTH {
@@ -412,6 +416,9 @@ impl Record {
             let bytes: &[u8] = if len == 0 {
                 &[]
             } else {
+                // SAFETY: napi points `data` at the array's `len` bytes, which
+                // stay put while this call holds the array, and nothing writes
+                // them before `tape.bytes` has copied them.
                 unsafe { std::slice::from_raw_parts(data.cast(), len) }
             };
             tape.bytes(bytes);
@@ -471,6 +478,10 @@ struct Replay {
 
 // SAFETY (all `unsafe` below): `env` is the live env `to_napi_value` was
 // called with, and every pointer passed to napi outlives the call.
+#[expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "the SAFETY comment above covers every napi call in this impl"
+)]
 impl Replay {
     fn new_value(
         &self,
@@ -520,6 +531,8 @@ impl Replay {
                     sys::napi_create_arraybuffer(env, bytes.len(), &mut data, out)
                 })?;
                 if !bytes.is_empty() {
+                    // SAFETY: `data` is the new buffer's own `bytes.len()`
+                    // bytes, which nothing else can see yet.
                     unsafe {
                         std::ptr::copy_nonoverlapping(bytes.as_ptr(), data.cast(), bytes.len())
                     };
@@ -573,8 +586,8 @@ impl Replay {
 #[cfg(test)]
 pub(crate) mod test_value {
     use super::{JsTape, Key, Reader, Token};
-    use ruint::aliases::U256;
     use ruint::UintTryFrom;
+    use ruint::aliases::U256;
 
     /// The JS value a tape replays to, for Rust tests to assert on.
     #[derive(Debug, Clone, PartialEq)]
@@ -664,8 +677,8 @@ pub(crate) mod test_value {
 
 #[cfg(test)]
 mod tests {
-    use super::test_value::JsValue;
     use super::JsTape;
+    use super::test_value::JsValue;
     use ruint::aliases::U256;
 
     #[test]

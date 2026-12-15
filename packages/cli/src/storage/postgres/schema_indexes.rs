@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use super::index_definition::{IndexColumn, IndexDefinition, BTREE};
+use super::index_definition::{BTREE, IndexColumn, IndexDefinition};
 use crate::config_parsing::entity_parsing::{IndexLiteral, IndexOperator};
 use crate::storage::schema::{Direction, Entity, IndexCondition, Schema};
 
@@ -55,7 +55,7 @@ fn predicate(entity: &Entity, conditions: &[IndexCondition]) -> Option<String> {
                 IndexOperator::Lt => "<",
                 IndexOperator::Lte => "<=",
                 IndexOperator::In => {
-                    return Some(format!("\"{column}\" IN ({})", values.join(", ")))
+                    return Some(format!("\"{column}\" IN ({})", values.join(", ")));
                 }
                 IndexOperator::IsNull => {
                     let test = match condition.values.as_slice() {
@@ -293,8 +293,7 @@ type Child {{
                 &std::collections::HashMap::new(),
             )
             .unwrap();
-            let schema =
-                Schema::from_config_json(&config.to_public_config_json(false).unwrap()).unwrap();
+            let schema = Schema::from_system_config(&config).unwrap();
             schema_indexes(&schema, None)
                 .iter()
                 .map(IndexDefinition::describe)
@@ -315,8 +314,7 @@ type Child {{
             &std::collections::HashMap::new(),
         )
         .unwrap();
-        let schema =
-            Schema::from_config_json(&config.to_public_config_json(false).unwrap()).unwrap();
+        let schema = Schema::from_system_config(&config).unwrap();
         schema_indexes(&schema, None)
             .iter()
             .map(IndexDefinition::describe)
@@ -399,8 +397,12 @@ type Collection {{
         };
         assert_eq!(
             (
-                with("@index(fields: [\"owner\", [\"tokenId\", \"DESC\"]], include: [\"balance\"])"),
-                with("@index(fields: [\"owner\"], include: [\"tokenId\", \"collection\", \"balance\"])"),
+                with(
+                    "@index(fields: [\"owner\", [\"tokenId\", \"DESC\"]], include: [\"balance\"])"
+                ),
+                with(
+                    "@index(fields: [\"owner\"], include: [\"tokenId\", \"collection\", \"balance\"])"
+                ),
                 with("@index(fields: [\"id\"], include: [\"owner\"])"),
                 with(
                     "@index(fields: [\"owner\", \"tokenId\"]) @index(fields: [\"owner\", \
@@ -444,7 +446,7 @@ type Collection {{
             )
             .unwrap();
             let json: serde_json::Value =
-                serde_json::from_str(&config.to_public_config_json(false).unwrap()).unwrap();
+                serde_json::from_str(&config.to_public_config_json().unwrap()).unwrap();
             let token = &json["entities"][0];
             (
                 token["compositeIndices"].clone(),
@@ -607,7 +609,7 @@ type Safe {{
             )
             .unwrap();
             let json: serde_json::Value =
-                serde_json::from_str(&config.to_public_config_json(false).unwrap()).unwrap();
+                serde_json::from_str(&config.to_public_config_json().unwrap()).unwrap();
             let token = &json["entities"][0];
             (
                 token["compositeIndices"].clone(),
@@ -700,8 +702,7 @@ type Safe {{
             &std::collections::HashMap::new(),
         )
         .unwrap();
-        let schema =
-            Schema::from_config_json(&config.to_public_config_json(false).unwrap()).unwrap();
+        let schema = Schema::from_system_config(&config).unwrap();
         let described = |partitions: Option<&[i64]>| {
             schema_indexes(&schema, partitions)
                 .iter()

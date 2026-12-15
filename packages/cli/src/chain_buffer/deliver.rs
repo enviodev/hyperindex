@@ -7,8 +7,8 @@ use std::sync::LazyLock;
 
 use alloy_primitives::U256;
 use anyhow::{Context, Result};
-use napi::bindgen_prelude::ArrayBuffer;
 use napi::Env;
+use napi::bindgen_prelude::ArrayBuffer;
 use napi_derive::napi;
 
 use super::tables::table::RowRef;
@@ -19,7 +19,7 @@ use crate::ecosystems::evm::format::{
 use crate::ecosystems::evm::registration::{ParamCell, ParamSchema};
 use crate::js_number::{count_to_js, u64_to_js};
 use crate::js_value::JsTape;
-use crate::storage::columnar::{js as columnar_js, Arena, ColumnSpec};
+use crate::storage::columnar::{Arena, ColumnSpec, js as columnar_js};
 use crate::storage::rows::{ColumnRead, ReadKind};
 
 /// The columns of an arena, which JavaScript builds its views from.

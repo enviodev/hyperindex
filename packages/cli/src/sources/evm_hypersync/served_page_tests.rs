@@ -6,16 +6,16 @@
 //! cargo test --release --lib served_page_benchmark -- --ignored --nocapture --test-threads=1
 //! ```
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::config::{ClientConfig, SerializationFormat};
 use super::{EvmHyperSyncClient, ItemsQuery};
-use crate::address_store::test_support::{evm_store, set_of};
 use crate::address_store::AddressSet;
+use crate::address_store::test_support::{evm_store, set_of};
 use crate::allocation_counter::{self, AllocationTotals};
 use crate::chain_buffer::{ChainBuffer, ChainBufferConfig, RegistrationsInput};
 use crate::ecosystems::evm::registration::OnEventRegistrationInput;

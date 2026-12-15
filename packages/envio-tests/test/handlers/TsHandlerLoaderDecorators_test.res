@@ -51,7 +51,7 @@ describe("TypeScript handler with a decorator", () => {
       );
 
     t.expect(error).toBe(
-      \`Failed to auto-load handler file: test/fixtures/ts_loader_decorators/TransferHandlers.ts. Cause: Error: Failed transforming \${file}:
+      \`Failed transforming \${file}:
   × Decorators need "experimentalDecorators": true in tsconfig.json.
    ╭─[\${file}:6:3]
  5 │ class Counter {

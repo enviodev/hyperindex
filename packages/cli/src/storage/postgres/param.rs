@@ -9,7 +9,7 @@
 //! itself.
 
 use bytes::BytesMut;
-use tokio_postgres::types::{to_sql_checked, Format, IsNull, ToSql, Type};
+use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 
 /// A bound value, already rendered.
 ///

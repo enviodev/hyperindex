@@ -1,6 +1,6 @@
 use crate::cli_args::init_config::{evm, fuel, svm};
-use anyhow::{anyhow, Context, Result};
-use include_dir::{include_dir, Dir, DirEntry};
+use anyhow::{Context, Result, anyhow};
+use include_dir::{Dir, DirEntry, include_dir};
 use pathdiff::diff_paths;
 use std::{
     fmt::Display,

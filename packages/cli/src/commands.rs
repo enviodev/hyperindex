@@ -79,7 +79,7 @@ async fn execute_command(
 pub(crate) mod pm {
     use super::execute_command;
     use crate::cli_args::init_config::PackageManager;
-    use anyhow::{anyhow, Result};
+    use anyhow::{Result, anyhow};
     use std::path::Path;
 
     pub(crate) async fn install(pm: PackageManager, cwd: &Path) -> Result<()> {
@@ -143,7 +143,7 @@ pub(crate) mod codegen {
 
 pub(crate) mod git {
     use super::execute_command_silent;
-    use anyhow::{anyhow, Result};
+    use anyhow::{Result, anyhow};
     use std::path::Path;
 
     /// Check if the given path is inside a git repository

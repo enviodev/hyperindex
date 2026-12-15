@@ -405,10 +405,10 @@ impl Chain {
 
         {
             let mut fetch_state = self.fetch.fetch_state();
-            if fetch_state.first_event_block.is_none() {
-                if let Some(first) = batch.checkpoints.first_item_block(self.id) {
-                    fetch_state.first_event_block = Some(first);
-                }
+            if fetch_state.first_event_block.is_none()
+                && let Some(first) = batch.checkpoints.first_item_block(self.id)
+            {
+                fetch_state.first_event_block = Some(first);
             }
         }
 

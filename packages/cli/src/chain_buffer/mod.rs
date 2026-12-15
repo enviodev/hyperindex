@@ -20,8 +20,8 @@ use parking_lot::{Mutex, MutexGuard};
 use std::sync::Arc;
 
 use anyhow::Result;
-use napi::bindgen_prelude::ArrayBuffer;
 use napi::Env;
+use napi::bindgen_prelude::ArrayBuffer;
 use napi_derive::napi;
 use strum::VariantArray;
 
@@ -40,7 +40,7 @@ use selection::fuel as fuel_selection;
 use selection::fuel::FuelOnEventRegistrationInput;
 use selection::svm as svm_selection;
 use selection::svm::SvmProgramInput;
-use table::{make_key, ChunkBuilder, RowRef, Schema, Table, LAST_BLOCK};
+use table::{ChunkBuilder, LAST_BLOCK, RowRef, Schema, Table, make_key};
 use tables::{evm, fuel, svm, table};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -323,7 +323,6 @@ pub(crate) struct Tables {
 }
 
 /// A chain's event registrations, tagged by its ecosystem.
-#[napi(discriminant = "ecosystem", discriminant_case = "lowercase")]
 pub enum RegistrationsInput {
     Evm {
         registrations: Vec<OnEventRegistrationInput>,
@@ -350,10 +349,9 @@ pub struct ChainBufferConfig {
     pub transaction_registrations: Vec<OnTransactionRegistrationInput>,
 }
 
-/// What a chain's handlers match and decode, as JavaScript registered them:
+/// What a chain's handlers match and decode, as the registrations compiled them:
 /// a `ChainBufferConfig` short of what the indexer decides.
-#[napi(object, object_to_js = false)]
-pub struct ChainHandlers {
+pub(crate) struct ChainHandlers {
     pub registrations: RegistrationsInput,
     pub contract_register_indexes: Vec<i64>,
     pub block_handlers: Vec<BlockHandlerInput>,
@@ -884,11 +882,11 @@ impl ChainBuffer {
         if ecosystem != Ecosystem::Svm || !allow_skipped_slot {
             return None;
         }
-        let timestamp = tables
+
+        tables
             .blocks
             .rows_down_from_block(number)
-            .find_map(|row| ecosystem.block_timestamp(&row));
-        timestamp
+            .find_map(|row| ecosystem.block_timestamp(&row))
     }
 
     #[napi]

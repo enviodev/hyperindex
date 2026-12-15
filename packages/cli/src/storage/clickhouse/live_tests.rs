@@ -6,8 +6,8 @@
 //! Run with `cargo test --lib clickhouse::live -- --ignored`, which starts its
 //! own servers.
 
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use pretty_assertions::assert_eq;
 
@@ -16,8 +16,8 @@ use super::storage::{Settings, Storage};
 use super::table::test_support::{column, entity_input};
 use crate::config_parsing::system_config::ChainIdMode;
 use crate::entity_filter::{Condition, Operator, ValueKind};
-use crate::storage::changes::test_support::{change_set, Change as Staged};
 use crate::storage::changes::ChangeSet;
+use crate::storage::changes::test_support::{Change as Staged, change_set};
 use crate::storage::rows::{ReadKind, ResultSet};
 use crate::storage::schema::{ClickHouseOptions, Entity, Field, FieldType, Schema};
 use crate::storage::types::{

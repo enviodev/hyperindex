@@ -16,7 +16,6 @@ let noClickHouse = (reason): array<unsupported> =>
 
 type t = {
   config: Config.t,
-  publicConfigJson: JSON.t,
   // Type-checked at `make`, written to disk per `run`: handlers register as an
   // import side effect, and a module URL only runs its side effects once.
   handlers: option<string>,
@@ -78,6 +77,7 @@ let make = (
   ~schema=?,
   ~env=?,
   ~files=?,
+  ~command=?,
   ~handlers=?,
   ~unsupported=[],
   ~supervised=true,
@@ -92,34 +92,22 @@ let make = (
   // down before the skip could apply.
   let configYaml = isUnsupported ? configYaml : configYaml->withLegStorage
 
-  let withIndexerTypes = handlers->Option.isSome
-  let {config: configJson, indexerTypes} = Core.fromUserApi(
-    ~schema?,
-    ~env?,
-    ~files?,
-    ~withIndexerTypes,
-    configYaml,
-  )
+  let native = Core.Testing.projectConfigFromUserApi(configYaml, {?schema, ?env, ?files, ?command})
 
   let site = UserModule.callSite()
 
   switch handlers {
   | None => ()
   | Some(source) =>
-    let typesDts = switch indexerTypes->Null.toOption {
-    | Some(typesDts) => typesDts
-    | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
-    }
+    let typesDts = native->Core.Testing.indexerTypes
     switch UserModule.typeErrors(~typesDts, ~handlers=source) {
     | Some(message) => JsError.throwWithMessage(message)
     | None => ()
     }
   }
 
-  let publicConfigJson = configJson->JSON.parseOrThrow
   {
-    config: Config.fromPublic(publicConfigJson),
-    publicConfigJson,
+    config: Config.fromNative(native),
     handlers,
     unsupported,
     site,
@@ -649,8 +637,9 @@ let driveRollback = async (
   ~refetched=[],
 ) => {
   let isDue = (query: MockSource.pendingItemsQuery) => query.fromBlock <= head
-  let rollbacksBefore = indexer.snapshot().rollbackCount
-  let hasRolledBack = () => indexer.snapshot().rollbackCount > rollbacksBefore
+  let rollbackCount = () => (indexer.snapshot()->IndexerRunner.reported).rollbackCount
+  let rollbacksBefore = rollbackCount()
+  let hasRolledBack = () => rollbackCount() > rollbacksBefore
   let isDone = ref(false)
   let waves = ref(0)
   while !isDone.contents && waves.contents < 1000 {

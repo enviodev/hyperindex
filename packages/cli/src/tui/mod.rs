@@ -7,19 +7,22 @@ mod state;
 #[cfg(test)]
 mod testing;
 
+use crate::indexer::Indexer;
+use crate::indexer::config::ProjectConfig;
+use crate::indexer::readings::Readings;
 use crate::logger::Logger;
 use messages::{Asker, Question};
 use napi_derive::napi;
 use parking_lot::Mutex;
 use render::{ColorLevel, Palette, SPINNER_INTERVAL_MS};
 use session::{Session, Size};
+use state::TuiInfo;
 use state::{Messages, State};
-use state::{TuiChain, TuiInfo};
 use std::{
     fs::File,
     io::{self, IsTerminal, Read, Write},
     os::fd::{AsRawFd, FromRawFd},
-    sync::{mpsc, Arc, OnceLock},
+    sync::{Arc, OnceLock, mpsc},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -165,14 +168,24 @@ fn now_ms() -> f64 {
 }
 
 enum Command {
-    Update(Vec<TuiChain>),
     Messages(Messages),
     Print(String),
     Stop(mpsc::Sender<()>),
 }
 
-fn run(mut session: Session<Tty>, tty: Tty, mut state: State, commands: mpsc::Receiver<Command>) {
+/// How often the display reads the chains again.
+const POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Draws until stopped. `size` reads the terminal's size before each frame.
+fn run<W: Write>(
+    mut session: Session<W>,
+    size: impl Fn() -> io::Result<Size>,
+    mut state: State,
+    readings: &Readings,
+    commands: mpsc::Receiver<Command>,
+) {
     let started = Instant::now();
+    let mut polled_at: Option<Instant> = None;
     loop {
         // The logo keeps flowing after the run is synced, so the frame ticks
         // even without updates; an unchanged frame isn't redrawn.
@@ -191,15 +204,19 @@ fn run(mut session: Session<Tty>, tty: Tty, mut state: State, commands: mpsc::Re
         let mut stop = None;
         for command in batch {
             match command {
-                Command::Update(chains) => state.update(&chains, now_ms()),
                 Command::Messages(messages) => state.messages = messages,
                 Command::Print(text) => printed.push(text),
                 Command::Stop(ack) => stop = Some(ack),
             }
         }
+        // The frame it stops on stays on screen, so it can't be a poll behind.
+        if stop.is_some() || polled_at.is_none_or(|at| at.elapsed() >= POLL_INTERVAL) {
+            polled_at = Some(Instant::now());
+            state.update(&readings.displayed_chains(), now_ms());
+        }
         let tick = (started.elapsed().as_millis() / SPINNER_INTERVAL_MS as u128) as usize;
         let printed = (!printed.is_empty()).then(|| printed.join("\n"));
-        let result = tty.size().and_then(|size| match stop {
+        let result = size().and_then(|size| match stop {
             Some(_) => session.finish(printed.as_deref(), &state, now_ms(), tick, size),
             None => session.render(printed.as_deref(), &state, now_ms(), tick, size),
         });
@@ -284,14 +301,24 @@ pub struct Tui {
 
 #[napi]
 impl Tui {
-    /// Logs what it can't load through `logger`, with `boundFieldsJson` as
-    /// the JavaScript logger binds them.
+    /// Draws `indexer`'s chains, from its start, with what `config` says of
+    /// the project. Logs what it can't load through `logger`, with
+    /// `boundFieldsJson` as the JavaScript logger binds them.
     #[napi(factory)]
     pub fn start(
-        mut info: TuiInfo,
+        config: &ProjectConfig,
+        indexer: &Indexer,
         logger: &Logger,
         bound_fields_json: Vec<String>,
     ) -> napi::Result<Self> {
+        let project_dir = std::env::current_dir()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut info = TuiInfo::of(&config.inner, project_dir);
+        let readings = indexer.readings();
+        let start_time = readings.start_time().ok_or_else(|| {
+            napi::Error::from_reason("The TUI draws an indexer that has started.")
+        })?;
         let messages = Asker {
             url: format!("{}/api/hyperindex/init", info.envio_app_url),
             question: Question {
@@ -303,8 +330,9 @@ impl Tui {
             },
             logger: logger.bind(bound_fields_json),
         };
-        if let Some(home) = crate::env::var("HOME") {
-            info.project_dir = format::home_relative(&info.project_dir, &home);
+        let process_env = crate::config_parsing::process_env::ProcessEnv::read();
+        if let Some(home) = process_env.home.as_deref() {
+            info.project_dir = format::home_relative(&info.project_dir, home);
         }
         let to_napi =
             |e: io::Error| napi::Error::from_reason(format!("Failed to start the TUI: {e}"));
@@ -313,7 +341,7 @@ impl Tui {
         let mut session = Session::new(
             tty.clone(),
             Palette {
-                level: ColorLevel::detect(crate::env::var),
+                level: ColorLevel::detect(&process_env.color),
             },
         );
         if let Some(cursor) = cursor_position() {
@@ -325,7 +353,13 @@ impl Tui {
             .name("envio-tui".to_string())
             .spawn(move || {
                 let _restore = ShowCursorOnPanic(tty.clone());
-                run(session, tty, State::new(info), receiver)
+                run(
+                    session,
+                    || tty.size(),
+                    State::new(info, start_time),
+                    &readings,
+                    receiver,
+                )
             })
             .map_err(to_napi)?;
         *DISPLAY.lock() = Some(commands.clone());
@@ -334,11 +368,6 @@ impl Tui {
             commands,
             running: true,
         })
-    }
-
-    #[napi]
-    pub fn update(&self, chains: Vec<TuiChain>) {
-        let _ = self.commands.send(Command::Update(chains));
     }
 
     /// Draws the final frame and returns once it is on screen, so it can run
@@ -359,6 +388,111 @@ impl Tui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::indexer::config::tests::startup_of;
+    use crate::indexer::metrics::{ChainMetrics, Snapshot, WorkerReport};
+    use crate::indexer::runtime::ChainProgress;
+    use testing::Emulator;
+
+    /// A worker's report of chain 1, with `events` events processed.
+    fn worker_report(events: f64) -> WorkerReport {
+        WorkerReport {
+            snapshot: Snapshot {
+                chains: vec![ChainMetrics {
+                    chain_id: 1,
+                    start_block: 100,
+                    first_event_block_number: Some(100),
+                    progress_block_number: 500,
+                    buffer_block_number: 500,
+                    source_block_number: 1_000,
+                    num_events_processed: events,
+                    ..ChainMetrics::default()
+                }],
+                ..Snapshot::default()
+            },
+            runtime: Default::default(),
+        }
+    }
+
+    // The display reads the run every half second, and the frame it stops on
+    // stays on the user's screen: a worker that reports and exits just before
+    // the run ends must still be in it.
+    #[test]
+    fn stops_on_a_frame_with_the_runs_latest_readings() {
+        let readings = Readings::new();
+        readings.start_supervising(
+            &startup_of(
+                r#"
+name: indexer
+contracts:
+  - name: Gravatar
+    events:
+      - event: NewGravatar()
+chains:
+  - id: 1
+    start_block: 100
+    rpc:
+      url: http://localhost:8545
+      for: sync
+    contracts:
+      - name: Gravatar
+"#,
+            ),
+            &[ChainProgress {
+                id: 1,
+                start_block: 100,
+                end_block: None,
+                max_reorg_depth: 200,
+                progress_block_number: -1,
+                progress_block_time: None,
+                num_events_processed: 0.,
+                first_event_block_number: None,
+                ready_at: None,
+                source_block_number: 0,
+                checkpoint_id: napi::bindgen_prelude::BigInt::from(0u64),
+            }],
+            Arc::new(crate::clock::SystemClock::new()),
+            100.,
+        );
+        readings
+            .add_worker_report("1".to_string(), worker_report(2.))
+            .unwrap();
+        let size = Size {
+            width: 100,
+            height: 30,
+        };
+        let emulator = Emulator::new(size);
+        let (commands, receiver) = mpsc::channel();
+        let display = {
+            let (session, readings) = (emulator.session(), readings.clone());
+            thread::spawn(move || {
+                run(
+                    session,
+                    move || Ok(size),
+                    State::new(TuiInfo::default(), 0.),
+                    &readings,
+                    receiver,
+                );
+            })
+        };
+        while emulator.written() == 0 {
+            thread::yield_now();
+        }
+        readings
+            .add_worker_report("1".to_string(), worker_report(3.))
+            .unwrap();
+        let (ack, done) = mpsc::channel();
+        commands.send(Command::Stop(ack)).unwrap();
+        done.recv().unwrap();
+        display.join().unwrap();
+        assert_eq!(
+            emulator
+                .lines()
+                .into_iter()
+                .filter(|line| line.starts_with("  Chain"))
+                .collect::<Vec<_>>(),
+            ["  Chain 1 rpc ━━━━━━━━━━━━━━━━━───────────────────── 44% 500/1,000 blocks 3 events"]
+        );
+    }
 
     #[test]
     fn reads_where_the_terminal_reports_the_cursor() {

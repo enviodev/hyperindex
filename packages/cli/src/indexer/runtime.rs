@@ -4,45 +4,41 @@
 
 use std::sync::Arc;
 
-use napi::bindgen_prelude::{BigInt, Function};
 use napi::Env;
+use napi::bindgen_prelude::{BigInt, Function};
 use napi_derive::napi;
 
 use super::config::{Chain as ConfigChain, StartupConfig};
+use super::metrics::HostReport;
+use super::readings::{Indexing, wall_clock_ms};
 use super::{ChainStartingRows, ConfigChains, Indexer, IndexerChains, StartingRows};
 use crate::address_store::{AddressStore, AddressStoreContract};
+use crate::chain_buffer::ChainBuffer;
 use crate::chain_buffer::page::ObservedBlock;
-use crate::chain_buffer::{ChainBuffer, ChainHandlers};
 use crate::clock::{Clock, ClockHandle};
 use crate::fetching::chain::ChainFetch;
-use crate::fetching::chain_parts::{make_chain_parts, ChainFetchParams, ContractStartBlock};
-use crate::fetching::fetch_state::{BlockRegistration, EventRegistration, TransactionRegistration};
+use crate::fetching::chain_parts::{ChainFetchParams, ContractStartBlock, make_chain_parts};
+use crate::fetching::fetch_state::EventRegistration;
 use crate::fetching::source_manager::{SourceManager, Timing};
-use crate::fetching::source_manager_js::{sources_by_chain, timing, ChainSource, SourceTiming};
+use crate::fetching::source_manager_js::{ChainSource, SourceTiming, sources_by_chain, timing};
+use crate::indexer::registration::{ChainInputs, CompiledRegistrations};
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
-use crate::js_thread::{run_woken, JsCallback, JsThread};
+use crate::js_thread::{JsCallback, JsThread, run_woken};
 use crate::logger::Logger;
-use crate::processing::chain::{is_progress_in_reorg_threshold, log_notice, Chain, ChainStart};
+use crate::processing::chain::{Chain, ChainStart, is_progress_in_reorg_threshold, log_notice};
 use crate::processing::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
 use crate::processing::host::{ChainHistory, Host, HostAnswer, HostRequest, RuntimeActivity};
 use crate::processing::indexer::{Indexer as Running, IndexerParts, RunConfig};
 use crate::sources::data_source::DataSource;
-use crate::sources::source::{make_chain_sources, ChainSourcesConfig};
+use crate::sources::source::{ChainSourcesConfig, make_chain_sources};
 use crate::storage::types::ResumedChain;
 
-/// A chain's handlers as JavaScript registered them. Where the chain starts
-/// is the indexer's already.
+/// A chain to run. Its handlers are the compiled registrations'; where it
+/// starts is the indexer's already.
 #[napi(object, object_to_js = false)]
 pub struct StartChain {
     /// Any safe integer: config.yaml accepts chain ids past 32 bits.
     pub chain_id: i64,
-    pub handlers: ChainHandlers,
-    pub on_event_registrations: Vec<EventRegistration>,
-    pub on_block_registrations: Vec<BlockRegistration>,
-    pub on_transaction_registrations: Vec<TransactionRegistration>,
-    /// The addon sources config.yaml names. Left out for a chain whose
-    /// sources JavaScript makes.
-    pub sources: Option<ChainSourcesConfig>,
     /// The fields the chain's log lines carry.
     pub bound_fields_json: Vec<String>,
 }
@@ -128,109 +124,21 @@ pub struct SafeCheckpoint {
     pub checkpoint_id: Option<BigInt>,
 }
 
-#[napi(object, object_from_js = false)]
-pub struct ChainMetrics {
-    pub chain_id: i64,
-    pub first_event_block_number: Option<i64>,
-    pub committed_progress_block_number: i64,
-    pub committed_progress_block_time: Option<i64>,
-    pub progress_latency_ms: Option<i64>,
-    /// Milliseconds since the epoch.
-    pub ready_at: Option<f64>,
-    pub num_events_processed: f64,
-    pub buffer_block_number: i64,
-    /// The end block once the chain has processed to it, else the head.
-    pub known_height: i64,
-    pub source_block_number: i64,
-    pub start_block: i64,
-    pub end_block: Option<i64>,
-    pub partitions_count: u32,
-    pub block_range_fetch_seconds: f64,
-    pub block_range_fetch_count: f64,
-    pub block_range_fetched_events: f64,
-    pub block_range_fetched_blocks: f64,
-    pub parse_seconds: f64,
-    pub reorg_count: u32,
-    pub reorg_detected_block: Option<i64>,
-    pub rollback_target_block: Option<i64>,
-    pub powered_by_hyper_sync: bool,
-    /// Every live registration, an address registered for two contracts
-    /// counted twice.
-    pub num_addresses: i64,
-    /// Contract name and count, in the chain's contract-id order.
-    pub addresses_by_contract: Vec<(String, i64)>,
-    pub address_store_bytes: f64,
-    pub buffer_row_count: u32,
-    pub buffer_bytes: f64,
-    /// Partition queries in flight on the chain's sources.
-    pub in_flight_count: u32,
-    /// The status times count the status the sources are in now up to this
-    /// reading.
-    pub idle_seconds: f64,
-    pub waiting_for_new_block_seconds: f64,
-    pub querying_seconds: f64,
-    /// Rate-limit waits, the one in progress included.
-    pub rate_limit_time_ms: f64,
-    /// Until the longest rate-limit window in progress resets.
-    pub rate_limit_reset_in_ms: Option<f64>,
-}
-
-/// One method's requests on one source, summed.
-#[napi(object, object_from_js = false)]
-pub struct SourceRequestMetrics {
-    pub source: String,
-    pub chain_id: i64,
-    pub method: String,
-    pub count: u32,
-    pub seconds: f64,
-    pub response_blocks: Option<i64>,
-    pub empty_response_count: u32,
-}
-
-#[napi(object, object_from_js = false)]
-pub struct SourceHeightMetrics {
-    pub source: String,
-    pub chain_id: i64,
-    pub height: f64,
-}
-
-#[napi(object, object_from_js = false)]
-pub struct SourceHeightStreamMetrics {
-    pub source: String,
-    pub chain_id: i64,
-    pub connect_count: u32,
-    pub disconnects_by_reason: Vec<(String, u32)>,
-}
-
-#[napi(object, object_from_js = false)]
-pub struct RuntimeMetrics {
-    pub is_in_reorg_threshold: bool,
-    pub has_arrived_at_head: bool,
-    pub processing_stalled_on_fetch_seconds: f64,
-    pub rollback_seconds: f64,
-    pub rollback_count: u32,
-    pub rollback_events_count: f64,
-    pub chains: Vec<ChainMetrics>,
-    pub source_requests: Vec<SourceRequestMetrics>,
-    /// A source with no height yet is left out.
-    pub source_heights: Vec<SourceHeightMetrics>,
-    /// Every source a wait has asked for a height stream, one that never
-    /// connected included.
-    pub source_height_streams: Vec<SourceHeightStreamMetrics>,
-}
-
 #[napi]
 impl Indexer {
     /// Builds every chain from where it starts and starts fetching and
-    /// processing. `hostSources` are the sources JavaScript made, with
-    /// `hostSourceChainIds` naming each one's chain. Everything the loops ask
-    /// goes to `dispatch`.
+    /// processing. A chain `hostSourcedChainIds` names fetches from the
+    /// sources JavaScript made, `hostSources`, with `hostSourceChainIds`
+    /// naming each one's chain; every other chain from the sources
+    /// config.yaml names. Everything the loops ask goes to `dispatch`.
     #[napi]
     pub fn start(
         &self,
         env: Env,
         mut config: StartConfig,
+        registrations: &CompiledRegistrations,
         chains: Vec<StartChain>,
+        host_sourced_chain_ids: Vec<i64>,
         host_sources: Vec<&ChainSource>,
         host_source_chain_ids: Vec<i64>,
         logger: &Logger,
@@ -262,6 +170,8 @@ impl Indexer {
                 chain.max_reorg_depth,
             )
         });
+        let max_addresses_per_request = u32::try_from(config.max_addr_in_partition)
+            .map_err(|_| napi::Error::from_reason("maxAddrInPartition must fit in a u32"))?;
         let mut host_sources_by_chain = sources_by_chain(&host_sources, host_source_chain_ids);
         let mut rows = indexing.starting_rows();
         let mut built = Vec::with_capacity(chains.len());
@@ -280,12 +190,20 @@ impl Indexer {
                 .unwrap_or_default();
             let no_rows = ChainStartingRows::default();
             let chain_rows = rows.by_chain.get(&chain.chain_id).unwrap_or(&no_rows);
+            let config_sources = if host_sourced_chain_ids.contains(&chain.chain_id) {
+                None
+            } else {
+                startup.chain_sources(chain.chain_id, max_addresses_per_request)
+            };
+            let handlers = registrations.chain_handlers(chain.chain_id)?;
             built.push(build_chain(
                 chain,
+                handlers,
                 chain_progress,
                 host_sources,
+                config_sources,
                 chain_rows,
-                startup,
+                &startup.startup,
                 &config,
                 is_in_reorg_threshold,
                 source_timing,
@@ -297,6 +215,7 @@ impl Indexer {
         // `contractAddresses` answering from them.
         *rows = StartingRows::default();
         drop(rows);
+        let run_clock = clock.clone();
         let running = Running::new(IndexerParts {
             chains: built,
             config: RunConfig {
@@ -308,13 +227,22 @@ impl Indexer {
             hold_realtime: config.hold_realtime,
             target_buffer_size: config.target_buffer_size,
             logger: logger.bind(Vec::new()),
-            clock,
+            clock: clock.clone(),
             js_thread,
             host,
         });
         if indexing.running.set(running.clone()).is_err() {
             return Err(napi::Error::from_reason("The indexer has already started."));
         }
+        self.readings.start_indexing(Indexing {
+            running: running.clone(),
+            start_time: wall_clock_ms(),
+            start_clock_ms: run_clock.now_ms(),
+            clock: run_clock,
+            rollback_enabled: config.should_rollback_on_reorg,
+            max_batch_size: config.batch_size,
+            target_buffer_size: config.target_buffer_size,
+        });
         running.start();
         run_woken(env)
     }
@@ -442,152 +370,19 @@ impl Indexer {
             .collect()
     }
 
+    /// What a split run's worker reports to its supervisor: its snapshot
+    /// with JavaScript's counters and runtime, `host`, as an opaque string.
     #[napi]
-    pub fn metrics(&self) -> napi::Result<RuntimeMetrics> {
-        let indexer = self.running()?;
-        let (rollback_seconds, rollback_count, rollback_events_count) = indexer.rollback_metrics();
-        Ok(RuntimeMetrics {
-            is_in_reorg_threshold: indexer.is_in_reorg_threshold(),
-            has_arrived_at_head: indexer.has_arrived_at_head(),
-            processing_stalled_on_fetch_seconds: indexer.stalled_on_fetch_seconds(),
-            rollback_seconds,
-            rollback_count,
-            rollback_events_count,
-            chains: indexer
-                .chains
-                .iter()
-                .map(|chain| {
-                    let counters = chain.fetch.counters();
-                    let (
-                        first_event_block_number,
-                        buffer_block_number,
-                        start_block,
-                        end_block,
-                        known_height,
-                        partitions_count,
-                    ) = {
-                        let fetch_state = chain.fetch.fetch_state();
-                        (
-                            fetch_state.first_event_block,
-                            fetch_state.buffer_block_number(),
-                            fetch_state.start_block,
-                            fetch_state.end_block,
-                            fetch_state.known_height,
-                            u32::try_from(fetch_state.partitions_count()).unwrap_or(u32::MAX),
-                        )
-                    };
-                    let source_block_number = known_height;
-                    // A chain done with its range shows the end block as its
-                    // head, so its progress reads complete.
-                    let known_height = match end_block {
-                        Some(end_block) if chain.has_processed_to_end_block() => end_block,
-                        _ => known_height,
-                    };
-                    let source_manager = &chain.fetch.source_manager;
-                    let address_store = &chain.fetch.address_store;
-                    let chain_buffer = &chain.fetch.chain_buffer;
-                    let state = chain.state();
-                    ChainMetrics {
-                        chain_id: u64_to_js(chain.id),
-                        first_event_block_number,
-                        committed_progress_block_number: state.committed_progress_block_number,
-                        committed_progress_block_time: state.committed_progress_block_time,
-                        progress_latency_ms: state.progress_latency_ms,
-                        ready_at: state.ready_at,
-                        num_events_processed: state.num_events_processed,
-                        buffer_block_number,
-                        known_height,
-                        source_block_number,
-                        start_block,
-                        end_block,
-                        partitions_count,
-                        block_range_fetch_seconds: counters.block_range_fetch_seconds,
-                        block_range_fetch_count: counters.block_range_fetch_count,
-                        block_range_fetched_events: counters.block_range_fetched_events,
-                        block_range_fetched_blocks: counters.block_range_fetched_blocks,
-                        parse_seconds: state.parse_seconds,
-                        reorg_count: state.reorg_count,
-                        reorg_detected_block: state.reorg_detected_block,
-                        rollback_target_block: state.rollback_target_block,
-                        powered_by_hyper_sync: source_manager
-                            .active_source()
-                            .powered_by_hyper_sync(),
-                        num_addresses: address_store.size(),
-                        addresses_by_contract: address_store.contract_counts(),
-                        address_store_bytes: address_store.heap_bytes(),
-                        buffer_row_count: chain_buffer.row_count(),
-                        buffer_bytes: chain_buffer.heap_bytes(),
-                        in_flight_count: source_manager.in_flight_count(),
-                        idle_seconds: source_manager.idle_seconds(),
-                        waiting_for_new_block_seconds: source_manager
-                            .waiting_for_new_block_seconds(),
-                        querying_seconds: source_manager.querying_seconds(),
-                        rate_limit_time_ms: source_manager.rate_limit_time_ms(),
-                        rate_limit_reset_in_ms: source_manager.rate_limit_reset_in_ms(),
-                    }
-                })
-                .collect(),
-            source_requests: indexer
-                .chains
-                .iter()
-                .flat_map(|chain| {
-                    let chain_id = u64_to_js(chain.id);
-                    chain
-                        .fetch
-                        .source_manager
-                        .request_stat_samples()
-                        .into_iter()
-                        .map(move |sample| SourceRequestMetrics {
-                            source: sample.source_name,
-                            chain_id,
-                            method: sample.method,
-                            count: sample.total.count,
-                            seconds: sample.total.seconds,
-                            response_blocks: sample.total.response_blocks,
-                            empty_response_count: sample.total.empty_response_count,
-                        })
-                })
-                .collect(),
-            source_heights: indexer
-                .chains
-                .iter()
-                .flat_map(|chain| {
-                    let chain_id = u64_to_js(chain.id);
-                    chain
-                        .fetch
-                        .source_manager
-                        .source_height_samples()
-                        .into_iter()
-                        .map(move |(source, height)| SourceHeightMetrics {
-                            source,
-                            chain_id,
-                            height: height as f64,
-                        })
-                })
-                .collect(),
-            source_height_streams: indexer
-                .chains
-                .iter()
-                .flat_map(|chain| {
-                    let chain_id = u64_to_js(chain.id);
-                    chain
-                        .fetch
-                        .source_manager
-                        .height_stream_samples()
-                        .into_iter()
-                        .map(move |(source, sample)| SourceHeightStreamMetrics {
-                            source,
-                            chain_id,
-                            connect_count: sample.connect_count,
-                            disconnects_by_reason: sample
-                                .disconnects
-                                .into_iter()
-                                .map(|(reason, count)| (reason.label(), count))
-                                .collect(),
-                        })
-                })
-                .collect(),
-        })
+    pub fn metrics_snapshot(&self, host: HostReport) -> napi::Result<String> {
+        self.readings
+            .worker_report(host)
+            .map_err(napi::Error::from_reason)
+    }
+
+    /// Whether every chain has reached its head or end block.
+    #[napi]
+    pub fn has_arrived_at_head(&self) -> napi::Result<bool> {
+        Ok(self.running()?.has_arrived_at_head())
     }
 }
 
@@ -618,8 +413,15 @@ impl Indexer {
 /// starts.
 fn build_chain(
     chain: StartChain,
+    ChainInputs {
+        handlers,
+        events: on_event_registrations,
+        blocks: on_block_registrations,
+        transactions: on_transaction_registrations,
+    }: ChainInputs,
     progress: &ChainProgress,
     host_sources: Vec<Arc<dyn DataSource>>,
+    config_sources: Option<ChainSourcesConfig>,
     rows: &ChainStartingRows,
     startup: &StartupConfig,
     config: &StartConfig,
@@ -630,11 +432,6 @@ fn build_chain(
 ) -> napi::Result<Chain> {
     let StartChain {
         chain_id: _,
-        handlers,
-        on_event_registrations,
-        on_block_registrations,
-        on_transaction_registrations,
-        sources,
         bound_fields_json,
     } = chain;
     let chain_config = startup
@@ -661,7 +458,7 @@ fn build_chain(
         &address_store,
     )?;
     let mut chain_sources = host_sources;
-    if let Some(sources) = sources {
+    if let Some(sources) = config_sources {
         chain_sources.extend(
             make_chain_sources(sources, &chain_buffer, &chain_logger, clock)
                 .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?

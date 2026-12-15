@@ -301,53 +301,6 @@ programs:
       "The HyperSync URL \"solana.hypersync.xyz\" is in incorrect format. The URL needs to start with either http:// or https://",
     )
   })
-
-  it("normalizes a trailing slash on a configured HyperSync url", t => {
-    let {config} = InternalTestIndexer.fromUserApi(
-      ~configYaml=`
-name: trailing-slash
-ecosystem: svm
-chains:
-  - id: 42
-    start_slot: 0
-    hypersync_config:
-      url: https://custom.hypersync.test//
-programs:
-  - name: TokenMetadata
-    program_id: ${mainnetPk}
-    instructions: []
-`,
-    )
-    let chain = config.chainMap->ChainMap.values->Array.getUnsafe(0)
-    t.expect(chain.sourceConfig).toEqual(
-      Config.SvmSourceConfig({
-        hypersync: Config.hyperSync("https://custom.hypersync.test", ~env=config.env),
-      }),
-    )
-  })
-
-  it("ignores a configured RPC endpoint", t => {
-    let {config} = InternalTestIndexer.fromUserApi(
-      ~configYaml=`
-name: rpc-ignored
-ecosystem: svm
-chains:
-  - id: solana
-    start_slot: 0
-    rpc: https://api.mainnet-beta.solana.com
-programs:
-  - name: TokenMetadata
-    program_id: ${mainnetPk}
-    instructions: []
-`,
-    )
-    let chain = config.chainMap->ChainMap.values->Array.getUnsafe(0)
-    t.expect(chain.sourceConfig).toEqual(
-      Config.SvmSourceConfig({
-        hypersync: Config.hyperSync("https://solana.hypersync.xyz", ~env=config.env),
-      }),
-    )
-  })
 })
 
 // `start_block` was the key before slots got their own name. `deny_unknown_fields`

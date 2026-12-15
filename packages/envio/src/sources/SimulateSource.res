@@ -131,7 +131,7 @@ let eventItemsMatching = (
           | None => false
           }
         }
-      registration.resolvedWhere.topicFilters->Array.some(filter =>
+      registration.topicFilters->Array.some(filter =>
         filter.topic0->matchesAt(0) &&
         filter.topic1->matchesAt(1) &&
         filter.topic2->matchesAt(2) &&

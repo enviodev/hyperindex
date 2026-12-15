@@ -5,8 +5,8 @@
 use anyhow::{Context, Result};
 use strum::VariantArray;
 
-use super::table::{make_key, ChunkBuilder, ColumnKind, RowRef, Schema, MAX_POSITION};
-use crate::chain_buffer::deliver::{build_columns, cells, utf8, Column, Columns};
+use super::table::{ChunkBuilder, ColumnKind, MAX_POSITION, RowRef, Schema, make_key};
+use crate::chain_buffer::deliver::{Column, Columns, build_columns, cells, utf8};
 use crate::js_number::u64_to_js;
 
 pub(crate) mod receipt_column {

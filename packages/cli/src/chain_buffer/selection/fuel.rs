@@ -1,12 +1,11 @@
 use std::collections::HashMap;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use hyperfuel_format::{Hash, Hex};
 use hyperfuel_net_types as net_types;
-use napi_derive::napi;
 
 use crate::address_store::{AddressSet, StoreInner};
-use crate::ecosystems::fuel::log_decoder::{parse_abi, LogDecoder};
+use crate::ecosystems::fuel::log_decoder::{LogDecoder, parse_abi};
 use crate::registration_start_block::has_started;
 use fuel_abi_types::abi::unified_program::UnifiedProgramABI;
 
@@ -24,7 +23,6 @@ const TX_STATUS_SUCCESS: u8 = 1;
 /// Receipt kind of a registration, mirroring `Internal.fuelEventKind`.
 /// `Transfer` covers both `Transfer` (to a contract) and `TransferOut`
 /// (to a wallet address) receipts.
-#[napi(string_enum)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FuelEventKind {
     LogData,
@@ -62,7 +60,6 @@ impl RegistrationKind {
 /// The full per-(event, chain) registration crossing the boundary once at
 /// client construction: matching identity plus the receipt-selection state
 /// queries are built from.
-#[napi(object)]
 pub struct FuelOnEventRegistrationInput {
     /// Chain-scoped sequential registration index; returned on every matched
     /// item so JS resolves the registration by array index.
@@ -371,8 +368,8 @@ impl SelectionBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::address_store::test_support::{fuel_store, set_of};
     use crate::address_store::AddressStore;
+    use crate::address_store::test_support::{fuel_store, set_of};
 
     const ADDR_1: &str = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcde1";
     const ADDR_2: &str = "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcde2";
@@ -647,8 +644,10 @@ mod tests {
         )
         .err()
         .unwrap();
-        assert!(format!("{err:#}")
-            .contains("Call receipt indexing currently supported only in wildcard mode"));
+        assert!(
+            format!("{err:#}")
+                .contains("Call receipt indexing currently supported only in wildcard mode")
+        );
     }
 
     #[test]
@@ -783,9 +782,11 @@ mod tests {
         let built = builder
             .build(&[0, 1, 2, 3], &set, &Default::default())
             .unwrap();
-        assert!(built
-            .receipt_selections
-            .iter()
-            .all(|s| s.tx_status == vec![TX_STATUS_SUCCESS]));
+        assert!(
+            built
+                .receipt_selections
+                .iter()
+                .all(|s| s.tx_status == vec![TX_STATUS_SUCCESS])
+        );
     }
 }
