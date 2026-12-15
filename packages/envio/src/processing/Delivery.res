@@ -79,8 +79,10 @@ type outcome = {
   attemptCount: int,
   // Unix milliseconds.
   firstAttemptedAt: float,
-  // When the attempt this outcome ends started. Unix milliseconds.
+  // When the attempt this outcome ends started, and when it ended. Unix
+  // milliseconds.
   lastAttemptedAt: float,
+  attemptEndedAt: float,
   error: option<string>,
 }
 

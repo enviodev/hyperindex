@@ -241,19 +241,46 @@ pub(crate) fn read_pending_deliveries(pg_schema: &str) -> String {
     )
 }
 
+/// Which outcome an UPDATE records, and so which columns its rows carry.
+#[derive(Clone, Copy)]
+pub(crate) enum OutcomeKind {
+    Succeeded,
+    Failed,
+    GivenUp,
+}
+
+impl OutcomeKind {
+    /// A finished delivery records when its last attempt ended.
+    pub(crate) fn records_end(self) -> bool {
+        matches!(self, Self::Succeeded | Self::GivenUp)
+    }
+
+    pub(crate) fn records_error(self) -> bool {
+        matches!(self, Self::Failed | Self::GivenUp)
+    }
+}
+
 /// The deliveries of `$1`..`$3` (chain, checkpoint, index), with their
-/// attempt counts `$4`, first attempts `$5` and latest attempts `$6` (ms), and
-/// for `with_error` the last error `$7`, joined to the rows they update.
-fn delivery_outcomes(with_error: bool) -> String {
-    let (error_param, error_column) = if with_error {
-        (", $7::TEXT[]", ", last_error")
-    } else {
-        ("", "")
-    };
+/// attempt counts `$4`, first and latest attempts `$5` and `$6` (ms), then
+/// for a finished one the end of its last attempt (ms), and for a failed or
+/// given-up one its last error, joined to the rows they update.
+fn delivery_outcomes(kind: OutcomeKind) -> String {
+    let mut params = String::new();
+    let mut columns = String::new();
+    let mut next = 7;
+    if kind.records_end() {
+        params.push_str(&format!(", ${next}::float8[]"));
+        columns.push_str(", attempt_ended_at");
+        next += 1;
+    }
+    if kind.records_error() {
+        params.push_str(&format!(", ${next}::TEXT[]"));
+        columns.push_str(", last_error");
+    }
     format!(
         "unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], \
-         $6::float8[]{error_param}) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, \
-         first_attempted_at, last_attempted_at{error_column})"
+         $6::float8[]{params}) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, \
+         first_attempted_at, last_attempted_at{columns})"
     )
 }
 
@@ -266,13 +293,13 @@ const ATTEMPTS: &str = "\"attempt_count\" = o.attempt_count, \"first_attempted_a
      COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \
      \"last_attempted_at\" = to_timestamp(o.last_attempted_at / 1000)";
 
-/// Deliveries sent, finished at `$7` (ms). A delivery a rollback cancelled
+/// Deliveries sent, finished when their last attempt ended. A delivery a rollback cancelled
 /// while its attempt was on the way was sent all the same, and says so.
 pub(crate) fn record_succeeded_deliveries(pg_schema: &str) -> String {
     format!(
         "UPDATE \"{pg_schema}\".\"{DELIVERIES}\" d SET \"status\" = 'succeeded', \"finished_at\" = \
-         to_timestamp($7::float8 / 1000), {ATTEMPTS}\nFROM {}\nWHERE {} AND d.\"status\" IN ('pending', 'rolled_back');",
-        delivery_outcomes(false),
+         to_timestamp(o.attempt_ended_at / 1000), {ATTEMPTS}\nFROM {}\nWHERE {} AND d.\"status\" IN ('pending', 'rolled_back');",
+        delivery_outcomes(OutcomeKind::Succeeded),
         delivery_match()
     )
 }
@@ -282,19 +309,20 @@ pub(crate) fn record_failed_deliveries(pg_schema: &str) -> String {
     format!(
         "UPDATE \"{pg_schema}\".\"{DELIVERIES}\" d SET {ATTEMPTS}, \"last_error\" = \
          o.last_error\nFROM {}\nWHERE {};",
-        delivery_outcomes(true),
+        delivery_outcomes(OutcomeKind::Failed),
         delivery_match()
     )
 }
 
-/// Deliveries whose `retry.giveUpAfter` passed, finished at `$8` (ms). Only a
+/// Deliveries whose `retry.giveUpAfter` passed, finished when their last
+/// attempt ended. Only a
 /// pending one: a rollback's cancel already said it is never sent.
 pub(crate) fn record_given_up_deliveries(pg_schema: &str) -> String {
     format!(
         "UPDATE \"{pg_schema}\".\"{DELIVERIES}\" d SET \"status\" = 'given_up', \"finished_at\" = \
-         to_timestamp($8::float8 / 1000), {ATTEMPTS}, \"last_error\" = o.last_error\nFROM {}\nWHERE {} AND d.\"status\" = \
+         to_timestamp(o.attempt_ended_at / 1000), {ATTEMPTS}, \"last_error\" = o.last_error\nFROM {}\nWHERE {} AND d.\"status\" = \
          'pending';",
-        delivery_outcomes(true),
+        delivery_outcomes(OutcomeKind::GivenUp),
         delivery_match()
     )
 }
@@ -813,9 +841,12 @@ mod tests {
                 record_given_up_deliveries("s"),
             ),
             (
-                "UPDATE \"s\".\"envio_deliveries\" d SET \"status\" = 'succeeded', \"finished_at\" = to_timestamp($7::float8 / 1000), \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_attempted_at\" = to_timestamp(o.last_attempted_at / 1000)\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::float8[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_attempted_at)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index AND d.\"status\" IN ('pending', 'rolled_back');".to_string(),
-                "UPDATE \"s\".\"envio_deliveries\" d SET \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_attempted_at\" = to_timestamp(o.last_attempted_at / 1000), \"last_error\" = o.last_error\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::float8[], $7::TEXT[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_attempted_at, last_error)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index;".to_string(),
-                "UPDATE \"s\".\"envio_deliveries\" d SET \"status\" = 'given_up', \"finished_at\" = to_timestamp($8::float8 / 1000), \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_attempted_at\" = to_timestamp(o.last_attempted_at / 1000), \"last_error\" = o.last_error\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::float8[], $7::TEXT[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_attempted_at, last_error)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index AND d.\"status\" = 'pending';".to_string()
+                "UPDATE \"s\".\"envio_deliveries\" d SET \"status\" = 'succeeded', \"finished_at\" = to_timestamp(o.attempt_ended_at / 1000), \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_attempted_at\" = to_timestamp(o.last_attempted_at / 1000)\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::float8[], $7::float8[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_attempted_at, attempt_ended_at)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index AND d.\"status\" IN ('pending', 'rolled_back');"
+                    .to_string(),
+                "UPDATE \"s\".\"envio_deliveries\" d SET \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_attempted_at\" = to_timestamp(o.last_attempted_at / 1000), \"last_error\" = o.last_error\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::float8[], $7::TEXT[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_attempted_at, last_error)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index;"
+                    .to_string(),
+                "UPDATE \"s\".\"envio_deliveries\" d SET \"status\" = 'given_up', \"finished_at\" = to_timestamp(o.attempt_ended_at / 1000), \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_attempted_at\" = to_timestamp(o.last_attempted_at / 1000), \"last_error\" = o.last_error\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::float8[], $7::float8[], $8::TEXT[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_attempted_at, attempt_ended_at, last_error)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index AND d.\"status\" = 'pending';"
+                    .to_string(),
             )
         );
     }

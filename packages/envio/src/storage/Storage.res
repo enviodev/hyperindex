@@ -680,8 +680,8 @@ let make = (
     }
 
   // The updates land the same however often they are sent.
-  let recordDeliveryOutcomes = async (~succeeded, ~failed, ~givenUp, ~at) =>
-    switch await client->StorageClient.recordDeliveryOutcomes(~succeeded, ~failed, ~givenUp, ~at) {
+  let recordDeliveryOutcomes = async (~succeeded, ~failed, ~givenUp) =>
+    switch await client->StorageClient.recordDeliveryOutcomes(~succeeded, ~failed, ~givenUp) {
     | () => ()
     | exception exn => exn->throwConnectionLostOr(~otherwise=throw)
     }

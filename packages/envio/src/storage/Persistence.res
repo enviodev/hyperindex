@@ -181,13 +181,11 @@ type storage = {
     ~after: option<(Internal.checkpointId, int)>,
     ~limit: int,
   ) => promise<array<StorageClient.storedDelivery>>,
-  // In one transaction. `at` (Unix milliseconds) is when the succeeded and
-  // given-up ones finished.
+  // In one transaction.
   recordDeliveryOutcomes: (
     ~succeeded: array<StorageClient.deliveryOutcome>,
     ~failed: array<StorageClient.deliveryOutcome>,
     ~givenUp: array<StorageClient.deliveryOutcome>,
-    ~at: float,
   ) => promise<unit>,
   // Release any long-lived resources (e.g. the postgres connection pool) so
   // short-lived CLI commands like `db-migrate setup` can exit cleanly.

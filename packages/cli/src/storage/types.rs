@@ -303,6 +303,9 @@ pub(crate) struct DeliveryOutcome {
     pub first_attempted_at: f64,
     /// When the attempt this outcome ends started. Unix milliseconds.
     pub last_attempted_at: f64,
+    /// When that attempt ended: what a succeeded or given-up one records as
+    /// finished. Unix milliseconds.
+    pub attempt_ended_at: f64,
     /// The last failure, for one that failed or was given up.
     pub error: Option<String>,
 }
@@ -313,8 +316,6 @@ pub(crate) struct DeliveryOutcomes {
     pub succeeded: Vec<DeliveryOutcome>,
     pub failed: Vec<DeliveryOutcome>,
     pub given_up: Vec<DeliveryOutcome>,
-    /// Unix milliseconds: when the succeeded and given-up ones finished.
-    pub at: f64,
 }
 
 /// The longest error a delivery keeps, in characters.

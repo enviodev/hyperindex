@@ -649,7 +649,7 @@ let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
     JsError.throwWithMessage(
       "TestIndexer: deliveries are never sent. The runner turns them off, so this should be unreachable.",
     ),
-  recordDeliveryOutcomes: async (~succeeded as _, ~failed as _, ~givenUp as _, ~at as _) =>
+  recordDeliveryOutcomes: async (~succeeded as _, ~failed as _, ~givenUp as _) =>
     JsError.throwWithMessage(
       "TestIndexer: deliveries are never sent. The runner turns them off, so this should be unreachable.",
     ),

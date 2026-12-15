@@ -73,7 +73,7 @@ let removeRow = (state: HostState.t, row: row) => {
 }
 
 let outcomeOf = (
-  {row, attemptCount, firstAttemptedAt, lastAttemptedAt, error}: Delivery.outcome,
+  {row, attemptCount, firstAttemptedAt, lastAttemptedAt, attemptEndedAt, error}: Delivery.outcome,
 ): StorageClient.deliveryOutcome => {
   chainId: row.lane.chainId,
   checkpointId: row.checkpointId,
@@ -81,6 +81,7 @@ let outcomeOf = (
   attemptCount,
   firstAttemptedAt,
   lastAttemptedAt,
+  attemptEndedAt,
   ?error,
 }
 
@@ -129,14 +130,12 @@ let rec recordOutcomes = async (state: HostState.t) => {
   ) {
     loop.isRecording = true
     loop.outcomes = Delivery.emptyOutcomes()
-    let at = (state->HostState.clock).wallTime()
     let storage = state->HostState.storage
     let _ = await state->ConnectionRetry.retryUntilReachable(~operation="delivery outcomes", () =>
       storage.recordDeliveryOutcomes(
         ~succeeded=succeeded->Array.map(outcomeOf),
         ~failed=outcomes->latestFailures->Array.map(outcomeOf),
         ~givenUp=givenUp->Array.map(outcomeOf),
-        ~at,
       )
     )
     loop.isRecording = false
@@ -351,6 +350,7 @@ and attempt = async (
       attemptCount: row.attemptCount,
       firstAttemptedAt,
       lastAttemptedAt: attemptedAt,
+      attemptEndedAt: clock.wallTime(),
       error,
     }
     switch outcome {

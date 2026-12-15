@@ -20,7 +20,7 @@ use super::index_definition::{BTREE, IndexColumn, IndexDefinition};
 use super::index_row;
 use super::indexes::{IndexEvent, Indexes, Report};
 use super::insert;
-use super::internal;
+use super::internal::{self, OutcomeKind};
 use super::param::Param;
 use super::pg_type::{ChainIdMode, pg_field_type};
 use super::rows::{decode_rows, into_result};
@@ -902,23 +902,24 @@ impl Storage {
     /// Records where deliveries' attempts got to, in one transaction.
     pub(crate) async fn record_delivery_outcomes(&self, outcomes: &DeliveryOutcomes) -> Result<()> {
         let schema = self.schema();
-        let at = Param::Text(outcomes.at.to_string());
         let mut updates = Vec::new();
         if !outcomes.succeeded.is_empty() {
-            let mut params = outcome_params(&outcomes.succeeded, false);
-            params.push(at.clone());
-            updates.push((internal::record_succeeded_deliveries(schema), params));
+            updates.push((
+                internal::record_succeeded_deliveries(schema),
+                outcome_params(&outcomes.succeeded, OutcomeKind::Succeeded),
+            ));
         }
         if !outcomes.failed.is_empty() {
             updates.push((
                 internal::record_failed_deliveries(schema),
-                outcome_params(&outcomes.failed, true),
+                outcome_params(&outcomes.failed, OutcomeKind::Failed),
             ));
         }
         if !outcomes.given_up.is_empty() {
-            let mut params = outcome_params(&outcomes.given_up, true);
-            params.push(at);
-            updates.push((internal::record_given_up_deliveries(schema), params));
+            updates.push((
+                internal::record_given_up_deliveries(schema),
+                outcome_params(&outcomes.given_up, OutcomeKind::GivenUp),
+            ));
         }
         if updates.is_empty() {
             return Ok(());
@@ -1708,7 +1709,8 @@ fn deliveries(rows: &[Row]) -> Result<Vec<StoredDelivery>> {
 
 /// The outcomes as the arrays `internal::delivery_outcomes` unnests, each
 /// error cut to what a delivery keeps.
-fn outcome_params(outcomes: &[DeliveryOutcome], with_error: bool) -> Vec<Param> {
+/// The parameters `internal::delivery_outcomes(kind)` numbers, in its order.
+fn outcome_params(outcomes: &[DeliveryOutcome], kind: OutcomeKind) -> Vec<Param> {
     let mut params = vec![
         array_literal(outcomes.iter().map(|o| Some(o.chain_id.to_string()))),
         array_literal(outcomes.iter().map(|o| Some(o.checkpoint_id.to_string()))),
@@ -1725,7 +1727,14 @@ fn outcome_params(outcomes: &[DeliveryOutcome], with_error: bool) -> Vec<Param> 
                 .map(|o| Some(o.last_attempted_at.to_string())),
         ),
     ];
-    if with_error {
+    if kind.records_end() {
+        params.push(array_literal(
+            outcomes
+                .iter()
+                .map(|o| Some(o.attempt_ended_at.to_string())),
+        ));
+    }
+    if kind.records_error() {
         params.push(array_literal(outcomes.iter().map(|o| {
             o.error
                 .as_ref()

@@ -408,18 +408,18 @@ describe("A delivery", () => {
   // until the write before them ends; the row then shows the latest attempt.
   let releaseFirstRecord = ref(() => ())
   scenario->Scenario.it(
-    "keeps its latest attempt when one write records several of its outcomes",
+    "keeps its latest attempt, and when it ended, when one write records several of its outcomes late",
     ~sources=[{chain: 1}],
     ~mapStorage=storage => {
       let isFirst = ref(true)
       {
         ...storage,
-        recordDeliveryOutcomes: async (~succeeded, ~failed, ~givenUp, ~at) => {
+        recordDeliveryOutcomes: async (~succeeded, ~failed, ~givenUp) => {
           if isFirst.contents {
             isFirst := false
             await Promise.make((resolve, _) => releaseFirstRecord := (() => resolve()))
           }
-          await storage.recordDeliveryOutcomes(~succeeded, ~failed, ~givenUp, ~at)
+          await storage.recordDeliveryOutcomes(~succeeded, ~failed, ~givenUp)
         },
       }
     },
@@ -428,6 +428,8 @@ describe("A delivery", () => {
       await deliver(source(1), ~blocks=[5])
       await indexer.getBatchWritePromise()
       await indexer.advanceTime(3000)
+      // Recorded two seconds after the attempt that finished it ended.
+      await indexer.advanceTime(2000)
       releaseFirstRecord.contents()
       await indexer.advanceTime(0)
       t.expect((readState().attempts, await indexer.queryDeliveries())).toEqual((

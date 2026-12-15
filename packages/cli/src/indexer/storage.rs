@@ -185,6 +185,8 @@ pub struct DeliveryOutcomeInput {
     pub first_attempted_at: f64,
     /// Unix milliseconds.
     pub last_attempted_at: f64,
+    /// Unix milliseconds.
+    pub attempt_ended_at: f64,
     pub error: Option<String>,
 }
 
@@ -240,6 +242,7 @@ fn delivery_outcomes(outcomes: Vec<DeliveryOutcomeInput>) -> napi::Result<Vec<De
                 attempt_count: outcome.attempt_count,
                 first_attempted_at: outcome.first_attempted_at,
                 last_attempted_at: outcome.last_attempted_at,
+                attempt_ended_at: outcome.attempt_ended_at,
                 error: outcome.error,
             })
         })
@@ -1028,13 +1031,11 @@ impl Indexer {
         succeeded: Vec<DeliveryOutcomeInput>,
         failed: Vec<DeliveryOutcomeInput>,
         given_up: Vec<DeliveryOutcomeInput>,
-        at: f64,
     ) -> napi::Result<()> {
         let outcomes = DeliveryOutcomes {
             succeeded: delivery_outcomes(succeeded)?,
             failed: delivery_outcomes(failed)?,
             given_up: delivery_outcomes(given_up)?,
-            at,
         };
         self.storage()?
             .inner

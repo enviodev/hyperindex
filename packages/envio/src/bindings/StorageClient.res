@@ -343,6 +343,8 @@ type deliveryOutcome = {
   firstAttemptedAt: float,
   // Unix milliseconds.
   lastAttemptedAt: float,
+  // Unix milliseconds: what a succeeded or given-up one records as finished.
+  attemptEndedAt: float,
   error?: string,
 }
 
@@ -366,15 +368,13 @@ external readPendingDeliveries: (
   ~limit: int,
 ) => promise<array<storedDelivery>> = "readPendingDeliveries"
 
-// In one transaction. `at` (Unix milliseconds) is when the succeeded and
-// given-up ones finished.
+// In one transaction.
 @send
 external recordDeliveryOutcomes: (
   t,
   ~succeeded: array<deliveryOutcome>,
   ~failed: array<deliveryOutcome>,
   ~givenUp: array<deliveryOutcome>,
-  ~at: float,
 ) => promise<unit> = "recordDeliveryOutcomes"
 
 // Never rejects: a dump that doesn't finish is logged.
