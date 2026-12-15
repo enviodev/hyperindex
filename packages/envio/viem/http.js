@@ -52,9 +52,12 @@ const deliver = (id, status, contentType, body, headers, statusText) => {
   const request = inFlight.get(id);
   if (request === undefined) return;
   inFlight.delete(id);
-  const [resolve, reject, signal, onAbort, maxResponseBodySize, fallback] = request;
+  const [resolve, reject, signal, onAbort, maxResponseBodySize, fallback, rpcBody, rpcUrl] = request;
   if (status === 2) return resolve(body.length > 1 ? body : body[0]);
   if (status === 3) return resolve(fallback());
+  if (status === 4) return resolve(JSON.parse(body));
+  // What viem's http transport throws for a JSON-RPC error reply.
+  if (status === 5) return reject(new viem.RpcRequestError({ body: rpcBody, error: JSON.parse(body), url: rpcUrl }));
   signal?.removeEventListener("abort", onAbort);
   if (status === 0) reject(new TypeError("fetch failed", { cause: new Error(body) }));
   else if (status === 1)
@@ -147,6 +150,19 @@ const urlWithoutCredentials = (url) => {
   }
 };
 
+// JSON-RPC methods that read: sent from Rust, and sent again through viem
+// on any failure. A method that writes (eth_sendRawTransaction, ...) always
+// goes through viem, which sends it once.
+const readMethods = new Set([
+  "eth_blockNumber", "eth_call", "eth_chainId", "eth_estimateGas", "eth_feeHistory", "eth_gasPrice", "eth_getBalance",
+  "eth_getBlockByHash", "eth_getBlockByNumber", "eth_getBlockReceipts", "eth_getBlockTransactionCountByHash",
+  "eth_getBlockTransactionCountByNumber", "eth_getCode", "eth_getLogs", "eth_getProof", "eth_getStorageAt",
+  "eth_getTransactionByBlockHashAndIndex", "eth_getTransactionByBlockNumberAndIndex", "eth_getTransactionByHash",
+  "eth_getTransactionCount", "eth_getTransactionReceipt", "eth_maxPriorityFeePerGas", "eth_blobBaseFee", "net_version",
+  "web3_clientVersion", "debug_traceTransaction", "debug_traceCall", "debug_traceBlockByNumber", "debug_traceBlockByHash",
+  "trace_transaction", "trace_block", "trace_filter", "trace_call", "trace_replayTransaction", "trace_replayBlockTransactions",
+]);
+
 const withNativeCalls = (config, makeTransport) => (params) => {
   const transport = makeTransport(params);
   const { fetchOptions, methods, onFetchRequest, raw, batch } = config;
@@ -161,13 +177,59 @@ const withNativeCalls = (config, makeTransport) => (params) => {
         timeout: transport.config.timeout,
         batchSize: batch ? batchSize : 0,
         wait,
+        maxResponseBodySize: config.maxResponseBodySize ?? defaultMaxResponseBodySize,
         endpoint: undefined,
         scheduled: false,
       },
     };
+    const calls = transport.value[nativeCalls];
+    // viem retries and deduplicates around this request, as around its own.
+    const viemRequest = transport.config.request;
+    const request = (args, options) => {
+      const { method, params } = args;
+      if (options?.signal !== undefined || !readMethods.has(method)) return viemRequest(args, options);
+      const fallback = () => viemRequest(args, options);
+      let json;
+      try {
+        json = params === undefined ? undefined : viem.stringify(params);
+      } catch {
+        return fallback();
+      }
+      start();
+      calls.endpoint ??= endpointOf(calls);
+      const id = native.rpcRequest(calls.endpoint, method, json);
+      if (id === undefined) return fallback();
+      return queued(calls, id, fallback, 0, false, { method, params }, transport.value.url);
+    };
+    return viem.createTransport({ ...transport.config, request }, transport.value);
   }
   return transport;
 };
+
+// Schedules the endpoint's flush, as viem schedules its batches: after
+// `delay` ms where some batch waits, else in a microtask; then waits for
+// request `id`.
+const queued = (calls, id, fallback, delay, waits, rpcBody, rpcUrl) => {
+  if (!calls.scheduled) {
+    calls.scheduled = true;
+    const flush = () => {
+      calls.scheduled = false;
+      native.rpcFlush(calls.endpoint);
+    };
+    if (waits || calls.batchSize > 0) setTimeout(flush, delay + (calls.batchSize > 0 ? calls.wait : 0));
+    else queueMicrotask(flush);
+  }
+  return new Promise((resolve, reject) => {
+    inFlight.set(id, [resolve, reject, undefined, undefined, undefined, fallback, rpcBody, rpcUrl]);
+  });
+};
+
+// A signal that never aborts: requests made with it skip the native path,
+// so a call that failed natively is made by viem alone.
+export const viemOnly = new AbortController().signal;
+
+const endpointOf = (calls) =>
+  native.rpcEndpoint(calls.url, calls.headers, calls.timeout ?? 0, calls.batchSize, calls.maxResponseBodySize === false ? -1 : calls.maxResponseBodySize);
 
 const start = () => {
   if (!started) {
@@ -176,22 +238,15 @@ const start = () => {
   }
 };
 
-// Resolves to the decoded result, or to `fallback()`'s.
-export const sendCall = (calls, to, data, block, plan, fallback) => {
+// Resolves to the decoded result, or to `fallback()`'s. `multicall` is the
+// multicall3 contract to batch the call through, or undefined, with viem's
+// `batch.multicall` options.
+export const sendCall = (calls, to, data, block, plan, fallback, multicall, multicallOptions) => {
   start();
-  calls.endpoint ??= native.rpcEndpoint(calls.url, calls.headers, calls.timeout ?? 0, calls.batchSize);
-  const id = native.rpcCall(calls.endpoint, to, data, block, plan);
+  calls.endpoint ??= endpointOf(calls);
+  const { batchSize = 1024, wait = 0 } = typeof multicallOptions === "object" ? multicallOptions : {};
+  const id = native.rpcCall(calls.endpoint, to, data, block, plan, multicall, batchSize);
   if (id === undefined) return fallback();
-  if (!calls.scheduled) {
-    calls.scheduled = true;
-    const flush = () => {
-      calls.scheduled = false;
-      native.rpcFlush(calls.endpoint);
-    };
-    if (calls.batchSize > 0) setTimeout(flush, calls.wait);
-    else queueMicrotask(flush);
-  }
-  return new Promise((resolve, reject) => {
-    inFlight.set(id, [resolve, reject, undefined, undefined, undefined, fallback]);
-  });
+  // viem waits for the multicall batch, then for the JSON-RPC batch.
+  return queued(calls, id, fallback, multicall !== undefined ? wait : 0, multicall !== undefined);
 };

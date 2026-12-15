@@ -628,6 +628,7 @@ unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_value)
         ("rpcEndpoint", rpc::rpc_endpoint),
         ("rpcCall", rpc::rpc_call),
         ("rpcFlush", rpc::rpc_flush),
+        ("rpcRequest", rpc::rpc_request),
     ];
     let state = Box::into_raw(Box::<Instance>::default());
     unsafe { napi::napi_set_instance_data(env, state.cast(), drop_instance, std::ptr::null_mut()) };

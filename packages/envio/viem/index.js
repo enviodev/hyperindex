@@ -10,7 +10,7 @@ import { formatAbiItem } from "viem/utils";
 
 export * from "viem";
 export { http } from "./http.js";
-import { nativeCalls, sendCall } from "./http.js";
+import { nativeCalls, sendCall, viemOnly } from "./http.js";
 
 const addressRegex = /^0x[a-fA-F0-9]{40}$/;
 
@@ -1157,12 +1157,18 @@ export function encodeEventTopics(parameters) {
 // --- clients --------------------------------------------------------------
 
 // viem's public client; over `http` from envio/viem, its `readContract`
-// sends the call from Rust (see http.js) where viem would send it the same
-// way: no account, overrides, multicall batching or chain request format.
+// sends the call from Rust (see http.js), batched through multicall3 as
+// viem would batch it, where viem would send it the same way: no account,
+// overrides, deployless multicall or chain request format.
 export function createPublicClient(parameters) {
   const client = viem.createPublicClient(parameters);
   const calls = client.transport[nativeCalls];
-  if (calls === undefined || client.account !== undefined || client.batch?.multicall || client.chain?.formatters?.transactionRequest)
+  if (
+    calls === undefined ||
+    client.account !== undefined ||
+    client.chain?.formatters?.transactionRequest ||
+    (typeof client.batch?.multicall === "object" && client.batch.multicall.deployless)
+  )
     return client;
   const viemReadContract = client.readContract;
   return client.extend(() => ({
@@ -1171,6 +1177,7 @@ export function createPublicClient(parameters) {
 }
 
 const readContractNatively = (client, calls, viemReadContract, parameters) => {
+  // A call this path doesn't take is viem's; one it failed, viem's alone.
   const fallback = () => viemReadContract(parameters);
   if (typeof parameters !== "object" || parameters === null) return fallback();
   const { abi, address, args, functionName, blockNumber, blockTag, ...rest } = parameters;
@@ -1189,5 +1196,15 @@ const readContractNatively = (client, calls, viemReadContract, parameters) => {
   }
   const block =
     blockNumber !== undefined ? viem.numberToHex(blockNumber) : (blockTag ?? client.experimental_blockTag ?? "latest");
-  return sendCall(calls, address, data, block, entry.outputsPlan, fallback);
+  // As viem's call: without a multicall3 contract at that block (or a
+  // chain), the call goes alone.
+  let multicall;
+  // viem never batches a call that is itself an aggregate3 call.
+  if (client.batch?.multicall && client.chain && !data.startsWith("0x82ad56cb")) {
+    try {
+      multicall = viem.getChainContractAddress({ blockNumber, chain: client.chain, contract: "multicall3" });
+    } catch {}
+  }
+  const retry = () => viemReadContract({ ...parameters, requestOptions: { signal: viemOnly } });
+  return sendCall(calls, address, data, block, entry.outputsPlan, retry, multicall, client.batch?.multicall);
 };

@@ -69,12 +69,16 @@ struct Done {
     status_text: Option<&'static str>,
 }
 
-/// One finished `eth_call` from `rpcCall`: the bytes it returned, or `None`
-/// where viem should make the call instead (any failure).
+/// One finished call from `rpcCall` or request from `rpcRequest`: the
+/// bytes the call returned, or the request's `result` as JSON text; `None`
+/// where viem should make it instead (any failure).
 struct CallDone {
     id: u32,
-    plan: u32,
+    /// How to decode a call's bytes; `None` for a request.
+    plan: Option<u32>,
     data: Option<Vec<u8>>,
+    /// `data` is a request's JSON-RPC `error`, not its `result`.
+    rpc_error: bool,
 }
 
 enum Finished {
@@ -89,15 +93,34 @@ struct Endpoint {
     timeout: std::time::Duration,
     /// Calls per JSON-RPC batch request; 0 sends each alone.
     batch_size: usize,
+    /// A reply past this many bytes is viem's to read (and reject).
+    max_size: Option<u64>,
 }
 
 /// A call waiting for `rpcFlush`.
 struct Queued {
     id: u32,
     endpoint: u32,
-    plan: u32,
-    /// `{"data":...,"to":...},"block"`: the params, without brackets.
-    params: String,
+    work: Work,
+}
+
+enum Work {
+    /// `eth_call` of `data` at `to`, decoded by `plan`.
+    Call {
+        plan: u32,
+        to: String,
+        data: String,
+        block: String,
+        /// Through which multicall3 contract, and the most calldata bytes
+        /// one of its calls takes (viem's `batch.multicall.batchSize`);
+        /// `None` calls `to` directly.
+        multicall: Option<(String, usize)>,
+    },
+    /// Any read-only method, with its params as JSON (`None`: no params).
+    Request {
+        method: String,
+        params: Option<String>,
+    },
 }
 
 /// What the runtime's threads share with the JS thread.
@@ -191,17 +214,27 @@ unsafe extern "C" fn deliver_all(
             Finished::Fetch(done) => done,
             Finished::Call(call) => {
                 unsafe {
-                    let value = match &call.data {
-                        Some(data) => crate::decode_with_plan(env, call.plan, data, &mut rpc.hex),
-                        None => napi::undefined(env),
+                    let (status, value) = match (&call.data, call.plan) {
+                        (Some(json), None) => (
+                            if call.rpc_error { 5.0 } else { 4.0 },
+                            if json.is_ascii() {
+                                napi::latin1(env, json)
+                            } else {
+                                napi::utf8(env, json)
+                            },
+                        ),
+                        (Some(data), Some(plan)) => {
+                            let value = crate::decode_with_plan(env, plan, data, &mut rpc.hex);
+                            let mut kind = 0i32;
+                            napi::napi_typeof(env, value, &mut kind);
+                            // 0 is napi_undefined: the bytes didn't decode.
+                            (if kind == 0 { 3.0 } else { 2.0 }, value)
+                        }
+                        (None, _) => (3.0, napi::undefined(env)),
                     };
-                    let mut kind = 0i32;
-                    napi::napi_typeof(env, value, &mut kind);
-                    // 0 is napi_undefined.
-                    let decoded = kind != 0;
                     let argv = [
                         napi::number(env, f64::from(call.id)),
-                        napi::number(env, if decoded { 2.0 } else { 3.0 }),
+                        napi::number(env, status),
                         napi::undefined(env),
                         value,
                     ];
@@ -437,13 +470,14 @@ unsafe fn string(env: napi_env, value: napi_value) -> Option<String> {
         .then(|| String::from_utf8_lossy(&text).into_owned())
 }
 
-/// `rpcEndpoint(url, headers, timeoutMs, batchSize)`: registers where
-/// `rpcCall` sends, and returns its index.
+/// `rpcEndpoint(url, headers, timeoutMs, batchSize, maxSize)`: registers
+/// where `rpcCall` and `rpcRequest` send (`maxSize` -1: no limit), and
+/// returns its index.
 pub(crate) unsafe extern "C" fn rpc_endpoint(
     env: napi_env,
     info: napi_callback_info,
 ) -> napi_value {
-    let [url, headers, timeout, batch_size] = unsafe { napi::args::<4>(env, info) };
+    let [url, headers, timeout, batch_size, max_size] = unsafe { napi::args::<5>(env, info) };
     unsafe {
         let Some(rpc) = crate::instance(env).rpc.as_mut() else {
             return napi::undefined(env);
@@ -470,11 +504,20 @@ pub(crate) unsafe extern "C" fn rpc_endpoint(
         } else {
             std::time::Duration::MAX
         };
+        let mut max = -1f64;
+        napi::napi_get_value_double(env, max_size, &mut max);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a byte count JS gave"
+        )]
+        let max_size = (max >= 0.0).then_some(max as u64);
         rpc.endpoints.push(Arc::new(Endpoint {
             url,
             headers: list,
             timeout,
             batch_size: size as usize,
+            max_size,
         }));
         napi::number(
             env,
@@ -489,11 +532,14 @@ fn plain(text: &str) -> bool {
     text.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-/// `rpcCall(endpoint, to, data, block, plan)`: queues `eth_call` of `data`
-/// at `to`, at `block` (a tag or hex number), for `rpcFlush` to send.
-/// Returns its id, or `undefined` where viem should make the call.
+/// `rpcCall(endpoint, to, data, block, plan, multicall, batchSize)`:
+/// queues `eth_call` of `data` at `to`, at `block` (a tag or hex number), for
+/// `rpcFlush` to send, through the multicall3 contract at `multicall` where
+/// that is a string. Returns its id, or `undefined` where viem should make
+/// the call.
 pub(crate) unsafe extern "C" fn rpc_call(env: napi_env, info: napi_callback_info) -> napi_value {
-    let [endpoint, to, data, block, plan] = unsafe { napi::args::<5>(env, info) };
+    let [endpoint, to, data, block, plan, multicall, batch_size] =
+        unsafe { napi::args::<7>(env, info) };
     unsafe {
         let Some(rpc) = crate::instance(env).rpc.as_mut() else {
             return napi::undefined(env);
@@ -513,6 +559,16 @@ pub(crate) unsafe extern "C" fn rpc_call(env: napi_env, info: napi_callback_info
         if !plain(&to) || !plain(&data) || !plain(&block) {
             return napi::undefined(env);
         }
+        let multicall = if napi::is_string(env, multicall) {
+            let Some(address) = string(env, multicall).filter(|address| plain(address)) else {
+                return napi::undefined(env);
+            };
+            let mut size = 0u32;
+            napi::napi_get_value_uint32(env, batch_size, &mut size);
+            Some((address, size as usize))
+        } else {
+            None
+        };
         let id = rpc.next_id;
         rpc.next_id = rpc.next_id.wrapping_add(1);
         if rpc.pending == 0 {
@@ -522,15 +578,111 @@ pub(crate) unsafe extern "C" fn rpc_call(env: napi_env, info: napi_callback_info
         rpc.queued.push(Queued {
             id,
             endpoint: endpoint_index,
-            plan: plan_id,
-            params: format!(r#"{{"data":"{data}","to":"{to}"}},"{block}""#),
+            work: Work::Call {
+                plan: plan_id,
+                to,
+                data,
+                block,
+                multicall,
+            },
         });
         napi::number(env, f64::from(id))
     }
 }
 
-/// `rpcFlush(endpoint)`: sends the calls queued for `endpoint`, in
-/// JSON-RPC batches where it batches.
+/// One `eth_call` on the wire: a call of its own, or a multicall3
+/// `aggregate3` of several.
+struct Wire {
+    method: String,
+    /// Without brackets; `None` sends no `params`.
+    params: Option<String>,
+    /// What it answers, as (id, plan); several calls for an `aggregate3`.
+    members: Vec<(u32, Option<u32>)>,
+    kind: WireKind,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum WireKind {
+    Call,
+    Aggregate,
+    Request,
+}
+
+/// `aggregate3((address target, bool allowFailure, bytes callData)[])`,
+/// every call allowed to fail: `calls` as (to, data).
+fn aggregate3(calls: &[(&str, &str)]) -> Option<String> {
+    let word = |out: &mut Vec<u8>, value: usize| {
+        let mut bytes = [0u8; 32];
+        bytes[24..].copy_from_slice(&(value as u64).to_be_bytes());
+        out.extend_from_slice(&bytes);
+    };
+    let mut tails = Vec::with_capacity(calls.len());
+    for (to, call_data) in calls {
+        let mut target = Vec::with_capacity(20);
+        let mut data = Vec::new();
+        if !crate::hex::decode_digits_into(to.strip_prefix("0x")?.as_bytes(), &mut target)
+            || target.len() != 20
+            || !crate::hex::decode_digits_into(call_data.strip_prefix("0x")?.as_bytes(), &mut data)
+        {
+            return None;
+        }
+        let mut tail = vec![0u8; 12];
+        tail.extend_from_slice(&target);
+        word(&mut tail, 1);
+        word(&mut tail, 0x60);
+        word(&mut tail, data.len());
+        tail.extend_from_slice(&data);
+        tail.resize(tail.len().div_ceil(32) * 32, 0);
+        tails.push(tail);
+    }
+    let mut out = vec![0x82, 0xad, 0x56, 0xcb];
+    word(&mut out, 0x20);
+    word(&mut out, calls.len());
+    let mut offset = 32 * calls.len();
+    for tail in &tails {
+        word(&mut out, offset);
+        offset += tail.len();
+    }
+    for tail in &tails {
+        out.extend_from_slice(tail);
+    }
+    let mut hex = Vec::with_capacity(2 + out.len() * 2);
+    crate::hex::encode_into(&mut hex, &out);
+    String::from_utf8(hex).ok()
+}
+
+/// The `(bool success, bytes returnData)[]` an `aggregate3` returned: each
+/// call's bytes where it succeeded with some, `None` where viem should
+/// make it.
+fn aggregate3_results(data: &[u8], count: usize) -> Option<Vec<Option<Vec<u8>>>> {
+    let word = |at: usize| -> Option<usize> {
+        let bytes = data.get(at..at + 32)?;
+        if bytes[..24].iter().any(|&b| b != 0) {
+            return None;
+        }
+        usize::try_from(u64::from_be_bytes(bytes[24..].try_into().ok()?)).ok()
+    };
+    let array = word(0)?;
+    if word(array)? != count {
+        return None;
+    }
+    let heads = array + 32;
+    (0..count)
+        .map(|i| {
+            let tuple = heads + word(heads + 32 * i)?;
+            let success = word(tuple)?;
+            let bytes = tuple + word(tuple + 32)?;
+            let length = word(bytes)?;
+            let returned = data.get(bytes + 32..bytes + 32 + length)?;
+            Some((success == 1 && !returned.is_empty()).then(|| returned.to_vec()))
+        })
+        .collect()
+}
+
+/// `rpcFlush(endpoint)`: sends the calls queued for `endpoint`: the ones
+/// through multicall3 grouped by contract and block into `aggregate3` calls
+/// of at most their batch size, then every call in JSON-RPC batches where
+/// the endpoint batches.
 pub(crate) unsafe extern "C" fn rpc_flush(env: napi_env, info: napi_callback_info) -> napi_value {
     let [endpoint] = unsafe { napi::args::<1>(env, info) };
     unsafe {
@@ -543,26 +695,112 @@ pub(crate) unsafe extern "C" fn rpc_flush(env: napi_env, info: napi_callback_inf
             .into_iter()
             .partition(|call| call.endpoint == index);
         rpc.queued = kept;
-        for group in queued.chunk_by(|a, b| a.endpoint == b.endpoint) {
-            let endpoint = &rpc.endpoints[group[0].endpoint as usize];
-            let size = endpoint.batch_size.max(1);
-            for chunk in group.chunks(size) {
-                let calls: Vec<(u32, u32, String)> = chunk
-                    .iter()
-                    .map(|call| (call.id, call.plan, call.params.clone()))
-                    .collect();
-                let endpoint = Arc::clone(endpoint);
-                let shared = Arc::clone(&rpc.shared);
-                let batched = endpoint.batch_size > 0;
-                runtime().spawn(async move {
-                    let results = send_calls(&endpoint, &calls, batched).await;
-                    shared.finish_all(
-                        calls.iter().zip(results).map(|(&(id, plan, _), data)| {
-                            Finished::Call(CallDone { id, plan, data })
-                        }),
-                    );
-                });
+        let Some(endpoint) = rpc.endpoints.get(index as usize).cloned() else {
+            return napi::undefined(env);
+        };
+        let mut wires = Vec::new();
+        let mut fallbacks = Vec::new();
+        // Multicall groups by (contract, block), in the order calls came:
+        // each call as (id, plan, to, data, batch size).
+        type Member<'a> = (u32, u32, &'a str, &'a str, usize);
+        let mut groups: Vec<((&str, &str), Vec<Member<'_>>)> = Vec::new();
+        for call in &queued {
+            match &call.work {
+                Work::Request { method, params } => wires.push(Wire {
+                    method: method.clone(),
+                    params: params.clone(),
+                    members: vec![(call.id, None)],
+                    kind: WireKind::Request,
+                }),
+                Work::Call {
+                    plan,
+                    to,
+                    data,
+                    block,
+                    multicall: None,
+                } => wires.push(Wire {
+                    method: "eth_call".to_owned(),
+                    params: Some(format!(r#"{{"data":"{data}","to":"{to}"}},"{block}""#)),
+                    members: vec![(call.id, Some(*plan))],
+                    kind: WireKind::Call,
+                }),
+                Work::Call {
+                    plan,
+                    to,
+                    data,
+                    block,
+                    multicall: Some((address, size)),
+                } => {
+                    let key = (address.as_str(), block.as_str());
+                    let member = (call.id, *plan, to.as_str(), data.as_str(), *size);
+                    match groups.iter_mut().find(|(k, _)| *k == key) {
+                        Some((_, calls)) => calls.push(member),
+                        None => groups.push((key, vec![member])),
+                    }
+                }
             }
+        }
+        for ((address, block), calls) in groups {
+            // As viem's scheduler: a call that would take the batch past its
+            // size starts the next one.
+            let limit = calls[0].4 * 2;
+            let mut start = 0;
+            let mut size = 0;
+            for i in 0..=calls.len() {
+                let next = calls.get(i).map_or(0, |call| call.3.len() - 2);
+                if i == calls.len() || (i > start && size + next > limit) {
+                    let chunk = &calls[start..i];
+                    let pairs: Vec<(&str, &str)> =
+                        chunk.iter().map(|call| (call.2, call.3)).collect();
+                    match aggregate3(&pairs) {
+                        Some(data) => wires.push(Wire {
+                            method: "eth_call".to_owned(),
+                            params: Some(format!(
+                                r#"{{"to":"{address}","data":"{data}"}},"{block}""#
+                            )),
+                            members: chunk.iter().map(|call| (call.0, Some(call.1))).collect(),
+                            kind: WireKind::Aggregate,
+                        }),
+                        None => fallbacks.extend(chunk.iter().map(|call| (call.0, Some(call.1)))),
+                    }
+                    start = i;
+                    size = 0;
+                }
+                size += next;
+            }
+        }
+        let batched = endpoint.batch_size > 0;
+        let mut wires = wires.into_iter().peekable();
+        while wires.peek().is_some() {
+            let chunk: Vec<Wire> = wires.by_ref().take(endpoint.batch_size.max(1)).collect();
+            let endpoint = Arc::clone(&endpoint);
+            let shared = Arc::clone(&rpc.shared);
+            runtime().spawn(async move {
+                let results = send_calls(&endpoint, &chunk, batched).await;
+                let mut finished = Vec::new();
+                for (wire, data) in chunk.iter().zip(results) {
+                    let (answers, rpc_error) = match (wire.kind, data) {
+                        (WireKind::Aggregate, Some(Answer::Result(data))) => (
+                            aggregate3_results(&data, wire.members.len())
+                                .unwrap_or_else(|| vec![None; wire.members.len()]),
+                            false,
+                        ),
+                        (WireKind::Request, Some(Answer::Error(json))) => (vec![Some(json)], true),
+                        (WireKind::Aggregate, _) => (vec![None; wire.members.len()], false),
+                        (_, Some(Answer::Result(data))) => (vec![Some(data)], false),
+                        (_, _) => (vec![None], false),
+                    };
+                    finished.extend(wire.members.iter().zip(answers).map(|(&(id, plan), data)| {
+                        Finished::Call(CallDone {
+                            id,
+                            plan,
+                            data,
+                            rpc_error,
+                        })
+                    }));
+                }
+                shared.finish_all(finished);
+            });
         }
         napi::undefined(env)
     }
@@ -572,55 +810,99 @@ pub(crate) unsafe extern "C" fn rpc_flush(env: napi_env, info: napi_callback_inf
 struct Reply<'a> {
     id: Option<serde_json::Value>,
     #[serde(borrow)]
-    result: Option<&'a str>,
+    result: Option<&'a serde_json::value::RawValue>,
+    #[serde(borrow)]
+    error: Option<&'a serde_json::value::RawValue>,
 }
 
-/// The returned bytes of each call, `None` for any that viem should make.
-async fn send_calls(
-    endpoint: &Endpoint,
-    calls: &[(u32, u32, String)],
-    batched: bool,
-) -> Vec<Option<Vec<u8>>> {
-    let mut body = String::with_capacity(calls.len() * 200);
+/// A wire call's answer: a call's bytes or a request's `result` JSON, or a
+/// request's JSON-RPC `error` JSON.
+enum Answer {
+    Result(Vec<u8>),
+    Error(Vec<u8>),
+}
+
+/// Each wire call's answer, `None` for any that viem should send again.
+async fn send_calls(endpoint: &Endpoint, wires: &[Wire], batched: bool) -> Vec<Option<Answer>> {
+    let mut body = String::with_capacity(
+        wires
+            .iter()
+            .map(|wire| wire.params.as_ref().map_or(0, String::len) + 64)
+            .sum(),
+    );
     if batched {
         body.push('[');
     }
-    for (i, (_, _, params)) in calls.iter().enumerate() {
+    for (i, wire) in wires.iter().enumerate() {
         if i > 0 {
             body.push(',');
         }
-        body.push_str(&format!(
-            r#"{{"jsonrpc":"2.0","id":{i},"method":"eth_call","params":[{params}]}}"#
-        ));
+        match &wire.params {
+            Some(params) => body.push_str(&format!(
+                r#"{{"jsonrpc":"2.0","id":{i},"method":"{}","params":[{params}]}}"#,
+                wire.method
+            )),
+            None => body.push_str(&format!(
+                r#"{{"jsonrpc":"2.0","id":{i},"method":"{}"}}"#,
+                wire.method
+            )),
+        }
     }
     if batched {
         body.push(']');
     }
-    let failed = || vec![None; calls.len()];
-    let mut request = client()
-        .post(&endpoint.url)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body);
+    let failed = || {
+        std::iter::repeat_with(|| None)
+            .take(wires.len())
+            .collect::<Vec<_>>()
+    };
+    let mut request = client().post(&endpoint.url).body(body);
     for pair in endpoint.headers.as_chunks::<2>().0 {
         request = request.header(&pair[0], &pair[1]);
     }
     let response = async {
-        let response = request.send().await.ok()?;
+        let mut response = request.send().await.ok()?;
         if !response.status().is_success() {
             return None;
         }
-        response.bytes().await.ok()
+        let max = endpoint.max_size.unwrap_or(u64::MAX);
+        if response.content_length().is_some_and(|length| length > max) {
+            return None;
+        }
+        let mut bytes = Vec::with_capacity(
+            usize::try_from(response.content_length().unwrap_or(0)).unwrap_or(0),
+        );
+        while let Some(chunk) = response.chunk().await.ok()? {
+            bytes.extend_from_slice(&chunk);
+            if bytes.len() as u64 > max {
+                return None;
+            }
+        }
+        Some(bytes)
     };
     let Ok(Some(bytes)) = tokio::time::timeout(endpoint.timeout, response).await else {
         return failed();
     };
-    let data_of = |reply: &Reply<'_>| {
-        let digits = reply.result?.strip_prefix("0x")?;
+    // A request's result or error as its JSON text; a call's result as the
+    // bytes of its hex.
+    let data_of = |reply: &Reply<'_>, kind: WireKind| {
+        if kind == WireKind::Request {
+            // As viem: an `error` that is there fails the request.
+            return match (reply.error, reply.result) {
+                (Some(error), _) if error.get() != "null" => {
+                    Some(Answer::Error(error.get().as_bytes().to_vec()))
+                }
+                (_, Some(result)) => Some(Answer::Result(result.get().as_bytes().to_vec())),
+                (_, None) => None,
+            };
+        }
+        let raw = reply.result?.get();
+        let digits = raw.strip_prefix("\"0x")?.strip_suffix('"')?;
         if digits.is_empty() || digits.len() % 2 != 0 {
             return None;
         }
         let mut out = Vec::with_capacity(digits.len() / 2);
-        crate::hex::decode_digits_into(digits.as_bytes(), &mut out).then_some(out)
+        crate::hex::decode_digits_into(digits.as_bytes(), &mut out).then_some(Answer::Result(out))
     };
     if batched {
         let Ok(replies) = serde_json::from_slice::<Vec<Reply<'_>>>(&bytes) else {
@@ -631,8 +913,8 @@ async fn send_calls(
             let Some(index) = reply.id.as_ref().and_then(serde_json::Value::as_u64) else {
                 continue;
             };
-            if let Some(slot) = usize::try_from(index).ok().and_then(|i| out.get_mut(i)) {
-                *slot = data_of(reply);
+            if let Some(i) = usize::try_from(index).ok().filter(|&i| i < wires.len()) {
+                out[i] = data_of(reply, wires[i].kind);
             }
         }
         out
@@ -640,6 +922,59 @@ async fn send_calls(
         let Ok(reply) = serde_json::from_slice::<Reply<'_>>(&bytes) else {
             return failed();
         };
-        vec![data_of(&reply)]
+        vec![data_of(&reply, wires[0].kind)]
+    }
+}
+
+/// `rpcRequest(endpoint, method, params)`: queues a read-only JSON-RPC
+/// request (`params` as JSON) for `rpcFlush`; its `result` comes back as
+/// JSON text (status 4), or its JSON-RPC `error` (status 5). Returns its id,
+/// or `undefined` where viem should send it.
+pub(crate) unsafe extern "C" fn rpc_request(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [endpoint, method, params] = unsafe { napi::args::<3>(env, info) };
+    unsafe {
+        let Some(rpc) = crate::instance(env).rpc.as_mut() else {
+            return napi::undefined(env);
+        };
+        let mut endpoint_index = 0u32;
+        if napi::napi_get_value_uint32(env, endpoint, &mut endpoint_index) != napi::NAPI_OK
+            || endpoint_index as usize >= rpc.endpoints.len()
+        {
+            return napi::undefined(env);
+        }
+        let Some(method) = string(env, method) else {
+            return napi::undefined(env);
+        };
+        // `params` is JSON.stringify's array, or `undefined` for none; the
+        // wire takes its elements.
+        let params = if napi::is_string(env, params) {
+            let Some(params) = string(env, params) else {
+                return napi::undefined(env);
+            };
+            let Some(inner) = params.strip_prefix('[').and_then(|p| p.strip_suffix(']')) else {
+                return napi::undefined(env);
+            };
+            Some(inner.to_owned())
+        } else {
+            None
+        };
+        if !method
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return napi::undefined(env);
+        }
+        let id = rpc.next_id;
+        rpc.next_id = rpc.next_id.wrapping_add(1);
+        if rpc.pending == 0 {
+            napi_ref_threadsafe_function(env, rpc.shared.tsfn as napi_threadsafe_function);
+        }
+        rpc.pending += 1;
+        rpc.queued.push(Queued {
+            id,
+            endpoint: endpoint_index,
+            work: Work::Request { method, params },
+        });
+        napi::number(env, f64::from(id))
     }
 }

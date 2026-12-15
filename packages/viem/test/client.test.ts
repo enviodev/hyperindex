@@ -65,8 +65,24 @@ const result = (data: string) => {
       return "0x";
   }
 };
+const multicall3 = mainnet.contracts.multicall3.address.toLowerCase();
+// aggregate3 answers each call as `result` does; a call that returns
+// nothing fails, as a revert would.
+const aggregate = (data: string) => {
+  const { args } = viem.decodeFunctionData({ abi: viem.multicall3Abi, data: data as viem.Hex });
+  const results = (args[0] as readonly { callData: viem.Hex }[]).map(({ callData }) => {
+    const returnData = result(callData) as viem.Hex;
+    return { success: returnData !== "0x", returnData };
+  });
+  return viem.encodeFunctionResult({ abi: viem.multicall3Abi, functionName: "aggregate3", result: results });
+};
 const answering: Handler = (request) => ({
-  body: { jsonrpc: "2.0", id: request.id, result: request.method === "eth_call" ? result(request.params[0].data) : "0x1" },
+  body: {
+    jsonrpc: "2.0",
+    id: request.id,
+    result:
+      request.method !== "eth_call" ? "0x1" : request.params[0].to?.toLowerCase() === multicall3 ? aggregate(request.params[0].data) : result(request.params[0].data),
+  },
 });
 
 type Outcome = { value: unknown } | { error: string };
@@ -89,7 +105,17 @@ const requests = () =>
 /** Runs `run` with viem's client and envio/viem's; both must agree. */
 const same = async (
   run: (client: any) => Promise<unknown>,
-  options: { transport?: Record<string, unknown>; client?: Record<string, unknown>; url?: string; sameRequests?: boolean; extraRequests?: number } = {},
+  options: {
+    transport?: Record<string, unknown>;
+    client?: Record<string, unknown>;
+    url?: string;
+    sameRequests?: boolean;
+    /** Compare the calls sent, not how they were grouped into HTTP requests. */
+    sameCalls?: boolean;
+    /** Applied to both error messages before they are compared. */
+    normalize?: (message: string) => string;
+    extraRequests?: number;
+  } = {},
 ) => {
   const make = (lib: any) =>
     lib.createPublicClient({ chain: mainnet, ...options.client, transport: lib.http(options.url ?? url, { retryCount: 0, ...options.transport }) });
@@ -98,8 +124,11 @@ const same = async (
   const viemRequests = requests();
   const actual = await outcome(() => run(make(envio)));
   const envioRequests = requests();
-  expect(actual).toEqual(expected);
-  if (options.sameRequests ?? true) expect(envioRequests).toEqual(viemRequests);
+  const normalized = (o: Outcome) => ("error" in o && options.normalize ? { error: options.normalize(o.error) } : o);
+  expect(normalized(actual)).toEqual(normalized(expected));
+  const callsOf = (sent: ReturnType<typeof requests>) => sent.flatMap((request) => request.body.map((body: any) => JSON.stringify(body))).sort();
+  if (options.sameCalls) expect(callsOf(envioRequests)).toEqual(callsOf(viemRequests));
+  else if (options.sameRequests ?? true) expect(envioRequests).toEqual(viemRequests);
   if (options.extraRequests !== undefined) expect(envioRequests.length).toBe(viemRequests.length + options.extraRequests);
   return actual;
 };
@@ -179,13 +208,44 @@ test("other actions go through the native fetch and return what viem returns", a
   handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: r.method === "eth_getTransactionByHash" ? tx : r.method === "eth_blockNumber" ? "0x1234" : null } });
   await same((c) => c.getTransaction({ hash: tx.hash }));
   await same((c) => c.getBlockNumber());
-  await same((c) => c.getTransaction({ hash: tx.hash }), { transport: { maxResponseBodySize: 100 } });
+  // A reply too large or an HTTP error fails the native attempt; viem then
+  // makes the request itself, once more.
+  await same((c) => c.getTransaction({ hash: tx.hash }), {
+    transport: { maxResponseBodySize: 100 },
+    sameRequests: false,
+    extraRequests: 1,
+    // The reply echoes the request id, whose length differs between runs.
+    normalize: (message) => message.replace(/Received: \d+ bytes/, "Received: N bytes"),
+  });
   handler = () => ({ status: 503, contentType: "text/plain", body: "maintenance" });
-  await same((c) => c.getBlockNumber());
+  await same((c) => c.getBlockNumber(), { sameRequests: false, extraRequests: 1 });
+  // A JSON-RPC error is viem's error, with no second request.
+  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, error: { code: -32000, message: "missing trie node", data: "0x01" } } });
+  await same((c) => c.getTransaction({ hash: tx.hash }));
+  await same((c) => c.getBalance({ address: addresses[1], blockNumber: 5n }));
+});
+
+test("readContracts batched through multicall3 return what viem returns", async () => {
+  handler = answering;
+  const many = (c: any, blockNumber?: bigint) =>
+    Promise.all([
+      ...addresses.map((a) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [a], blockNumber })),
+      c.readContract({ address: token, abi, functionName: "name", blockNumber }),
+      c.readContract({ address: token, abi, functionName: "pair", args: [7n], blockNumber }),
+    ]);
+  await same((c) => many(c), { client: { batch: { multicall: true } } });
+  // Batches split by calldata size, and JSON-RPC batched on top: viem sends
+  // the batches it splits early in one HTTP request and the last in another,
+  // envio/viem all in one.
+  await same((c) => many(c), { client: { batch: { multicall: { batchSize: 100 } } }, transport: { batch: true }, sameCalls: true });
+  // Before multicall3 was deployed, each call goes alone.
+  await same((c) => many(c, 1_000_000n), { client: { batch: { multicall: true } } });
+  // A call that fails in the batch errors as viem's, made again through viem.
+  await same((c) => c.readContract({ address: token, abi, functionName: "nothing" }), { client: { batch: { multicall: true } }, sameRequests: false, extraRequests: 1 });
 });
 
 test("clients outside the fast path are viem's", async () => {
   handler = answering;
-  await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[6]] }), { client: { batch: { multicall: true } } });
+  await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[6]] }), { client: { batch: { multicall: { deployless: true } } } });
   await same((c) => c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[6]], account: addresses[7] }));
 });
