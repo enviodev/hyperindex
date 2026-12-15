@@ -35,6 +35,9 @@ const runWorkerWhoseSupervisorDies = (): Promise<Ending> =>
           ...process.env,
           LOG_STRATEGY: "ecs-console",
           TUI_OFF: "true",
+          // Nothing listens here: a worker that gets past loading fails on
+          // storage rather than touching a real database.
+          ENVIO_PG_PORT: "1",
           ENVIO_INTERNAL_WORKER: JSON.stringify({
             chainIds: [1],
             holdRealtime: false,
