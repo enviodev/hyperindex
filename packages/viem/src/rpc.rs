@@ -191,7 +191,14 @@ impl Shared {
     }
 
     fn finish_all(&self, done: impl IntoIterator<Item = Finished>) {
-        self.done.lock().expect("unpoisoned").extend(done);
+        {
+            let mut finished = self.done.lock().expect("unpoisoned");
+            let before = finished.len();
+            finished.extend(done);
+            if finished.len() == before {
+                return;
+            }
+        }
         if !self.woken.swap(true, Ordering::AcqRel) {
             // `napi_closing` once the environment is gone: nothing to deliver.
             unsafe {
@@ -708,112 +715,135 @@ pub(crate) unsafe extern "C" fn rpc_flush(env: napi_env, info: napi_callback_inf
         let Some(endpoint) = rpc.endpoints.get(index as usize).cloned() else {
             return napi::undefined(env);
         };
-        let mut wires = Vec::new();
-        let mut fallbacks = Vec::new();
-        // Multicall groups by (contract, block), in the order calls came:
-        // each call as (id, plan, to, data, batch size).
-        type Member<'a> = (u32, u32, &'a str, &'a str, usize);
-        let mut groups: Vec<((&str, &str), Vec<Member<'_>>)> = Vec::new();
-        for call in &queued {
-            match &call.work {
-                Work::Request { method, params } => wires.push(Wire {
-                    method: method.clone(),
-                    params: params.clone(),
-                    members: vec![(call.id, None)],
-                    kind: WireKind::Request,
-                }),
-                Work::Call {
+        let shared = Arc::clone(&rpc.shared);
+        // Planning and sending run on the runtime thread: the JS thread
+        // hands over the queue and wakes the runtime once.
+        runtime().spawn(async move {
+            let (wires, fallbacks) = plan_wires(&queued);
+            shared.finish_all(fallbacks.into_iter().map(|(id, plan)| {
+                Finished::Call(CallDone {
+                    id,
                     plan,
-                    to,
-                    data,
-                    block,
-                    multicall: None,
-                } => wires.push(Wire {
-                    method: "eth_call".to_owned(),
-                    params: Some(format!(r#"{{"data":"{data}","to":"{to}"}},"{block}""#)),
-                    members: vec![(call.id, Some(*plan))],
-                    kind: WireKind::Call,
-                }),
-                Work::Call {
-                    plan,
-                    to,
-                    data,
-                    block,
-                    multicall: Some((address, size)),
-                } => {
-                    let key = (address.as_str(), block.as_str());
-                    let member = (call.id, *plan, to.as_str(), data.as_str(), *size);
-                    match groups.iter_mut().find(|(k, _)| *k == key) {
-                        Some((_, calls)) => calls.push(member),
-                        None => groups.push((key, vec![member])),
-                    }
-                }
+                    data: None,
+                    rpc_error: false,
+                })
+            }));
+            let batched = endpoint.batch_size > 0;
+            let mut wires = wires.into_iter().peekable();
+            while wires.peek().is_some() {
+                let chunk: Vec<Wire> = wires.by_ref().take(endpoint.batch_size.max(1)).collect();
+                tokio::spawn(send_chunk(
+                    Arc::clone(&endpoint),
+                    Arc::clone(&shared),
+                    chunk,
+                    batched,
+                ));
             }
-        }
-        for ((address, block), calls) in groups {
-            // As viem's scheduler: a call that would take the batch past its
-            // size starts the next one.
-            let limit = calls[0].4 * 2;
-            let mut start = 0;
-            let mut size = 0;
-            for i in 0..=calls.len() {
-                let next = calls.get(i).map_or(0, |call| call.3.len() - 2);
-                if i == calls.len() || (i > start && size + next > limit) {
-                    let chunk = &calls[start..i];
-                    let pairs: Vec<(&str, &str)> =
-                        chunk.iter().map(|call| (call.2, call.3)).collect();
-                    match aggregate3(&pairs) {
-                        Some(data) => wires.push(Wire {
-                            method: "eth_call".to_owned(),
-                            params: Some(format!(
-                                r#"{{"to":"{address}","data":"{data}"}},"{block}""#
-                            )),
-                            members: chunk.iter().map(|call| (call.0, Some(call.1))).collect(),
-                            kind: WireKind::Aggregate,
-                        }),
-                        None => fallbacks.extend(chunk.iter().map(|call| (call.0, Some(call.1)))),
-                    }
-                    start = i;
-                    size = 0;
-                }
-                size += next;
-            }
-        }
-        let batched = endpoint.batch_size > 0;
-        let mut wires = wires.into_iter().peekable();
-        while wires.peek().is_some() {
-            let chunk: Vec<Wire> = wires.by_ref().take(endpoint.batch_size.max(1)).collect();
-            let endpoint = Arc::clone(&endpoint);
-            let shared = Arc::clone(&rpc.shared);
-            runtime().spawn(async move {
-                let results = send_calls(&endpoint, &chunk, batched).await;
-                let mut finished = Vec::new();
-                for (wire, data) in chunk.iter().zip(results) {
-                    let (answers, rpc_error) = match (wire.kind, data) {
-                        (WireKind::Aggregate, Some(Answer::Result(data))) => (
-                            aggregate3_results(&data, wire.members.len())
-                                .unwrap_or_else(|| vec![None; wire.members.len()]),
-                            false,
-                        ),
-                        (WireKind::Request, Some(Answer::Error(json))) => (vec![Some(json)], true),
-                        (WireKind::Aggregate, _) => (vec![None; wire.members.len()], false),
-                        (_, Some(Answer::Result(data))) => (vec![Some(data)], false),
-                        (_, _) => (vec![None], false),
-                    };
-                    finished.extend(wire.members.iter().zip(answers).map(|(&(id, plan), data)| {
-                        Finished::Call(CallDone {
-                            id,
-                            plan,
-                            data,
-                            rpc_error,
-                        })
-                    }));
-                }
-                shared.finish_all(finished);
-            });
-        }
+        });
         napi::undefined(env)
     }
+}
+
+/// The wire calls for `queued`, multicalls grouped and encoded, and the
+/// calls whose aggregate3 could not be encoded, for viem to make.
+fn plan_wires(queued: &[Queued]) -> (Vec<Wire>, Vec<(u32, Option<u32>)>) {
+    let mut wires = Vec::new();
+    let mut fallbacks = Vec::new();
+    // Multicall groups by (contract, block), in the order calls came:
+    // each call as (id, plan, to, data, batch size).
+    type Member<'a> = (u32, u32, &'a str, &'a str, usize);
+    let mut groups: Vec<((&str, &str), Vec<Member<'_>>)> = Vec::new();
+    for call in queued {
+        match &call.work {
+            Work::Request { method, params } => wires.push(Wire {
+                method: method.clone(),
+                params: params.clone(),
+                members: vec![(call.id, None)],
+                kind: WireKind::Request,
+            }),
+            Work::Call {
+                plan,
+                to,
+                data,
+                block,
+                multicall: None,
+            } => wires.push(Wire {
+                method: "eth_call".to_owned(),
+                params: Some(format!(r#"{{"data":"{data}","to":"{to}"}},"{block}""#)),
+                members: vec![(call.id, Some(*plan))],
+                kind: WireKind::Call,
+            }),
+            Work::Call {
+                plan,
+                to,
+                data,
+                block,
+                multicall: Some((address, size)),
+            } => {
+                let key = (address.as_str(), block.as_str());
+                let member = (call.id, *plan, to.as_str(), data.as_str(), *size);
+                match groups.iter_mut().find(|(k, _)| *k == key) {
+                    Some((_, calls)) => calls.push(member),
+                    None => groups.push((key, vec![member])),
+                }
+            }
+        }
+    }
+    for ((address, block), calls) in groups {
+        // As viem's scheduler: a call that would take the batch past its
+        // size starts the next one.
+        let limit = calls[0].4 * 2;
+        let mut start = 0;
+        let mut size = 0;
+        for i in 0..=calls.len() {
+            let next = calls.get(i).map_or(0, |call| call.3.len() - 2);
+            if i == calls.len() || (i > start && size + next > limit) {
+                let chunk = &calls[start..i];
+                let pairs: Vec<(&str, &str)> = chunk.iter().map(|call| (call.2, call.3)).collect();
+                match aggregate3(&pairs) {
+                    Some(data) => wires.push(Wire {
+                        method: "eth_call".to_owned(),
+                        params: Some(format!(r#"{{"to":"{address}","data":"{data}"}},"{block}""#)),
+                        members: chunk.iter().map(|call| (call.0, Some(call.1))).collect(),
+                        kind: WireKind::Aggregate,
+                    }),
+                    None => fallbacks.extend(chunk.iter().map(|call| (call.0, Some(call.1)))),
+                }
+                start = i;
+                size = 0;
+            }
+            size += next;
+        }
+    }
+    (wires, fallbacks)
+}
+
+/// Sends `chunk` in one HTTP request and finishes each of its calls.
+async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wire>, batched: bool) {
+    let results = send_calls(&endpoint, &chunk, batched).await;
+    let mut finished = Vec::new();
+    for (wire, data) in chunk.iter().zip(results) {
+        let (answers, rpc_error) = match (wire.kind, data) {
+            (WireKind::Aggregate, Some(Answer::Result(data))) => (
+                aggregate3_results(&data, wire.members.len())
+                    .unwrap_or_else(|| vec![None; wire.members.len()]),
+                false,
+            ),
+            (WireKind::Request, Some(Answer::Error(json))) => (vec![Some(json)], true),
+            (WireKind::Aggregate, _) => (vec![None; wire.members.len()], false),
+            (_, Some(Answer::Result(data))) => (vec![Some(data)], false),
+            (_, _) => (vec![None], false),
+        };
+        finished.extend(wire.members.iter().zip(answers).map(|(&(id, plan), data)| {
+            Finished::Call(CallDone {
+                id,
+                plan,
+                data,
+                rpc_error,
+            })
+        }));
+    }
+    shared.finish_all(finished);
 }
 
 #[derive(serde::Deserialize)]
