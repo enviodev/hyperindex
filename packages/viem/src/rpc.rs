@@ -186,11 +186,12 @@ fn client() -> &'static reqwest::Client {
 }
 
 impl Shared {
-    fn finish(&self, done: Finished) {
+    fn finish(self: &Arc<Self>, done: Finished) {
         self.finish_all(std::iter::once(done));
     }
 
-    fn finish_all(&self, done: impl IntoIterator<Item = Finished>) {
+    /// Runs on the runtime thread, inside a task.
+    fn finish_all(self: &Arc<Self>, done: impl IntoIterator<Item = Finished>) {
         {
             let mut finished = self.done.lock().expect("unpoisoned");
             let before = finished.len();
@@ -200,14 +201,20 @@ impl Shared {
             }
         }
         if !self.woken.swap(true, Ordering::AcqRel) {
-            // `napi_closing` once the environment is gone: nothing to deliver.
-            unsafe {
-                napi_call_threadsafe_function(
-                    self.tsfn as napi_threadsafe_function,
-                    ptr::null_mut(),
-                    0,
-                )
-            };
+            // Wake JS after the tasks already ready have run: replies read
+            // in the same poll then reach JS in one delivery, not one each.
+            let shared = Arc::clone(self);
+            tokio::spawn(async move {
+                tokio::task::yield_now().await;
+                // `napi_closing` once the environment is gone: nothing to deliver.
+                unsafe {
+                    napi_call_threadsafe_function(
+                        shared.tsfn as napi_threadsafe_function,
+                        ptr::null_mut(),
+                        0,
+                    )
+                };
+            });
         }
     }
 }
