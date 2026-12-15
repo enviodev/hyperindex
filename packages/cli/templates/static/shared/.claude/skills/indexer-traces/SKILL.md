@@ -32,13 +32,43 @@ For trace-dependent indexing, use the Effect API to fetch trace data from an RPC
 ```ts
 import { createEffect, S } from "envio";
 
+// One entry of a trace_block result (Parity/OpenEthereum format). Quantities
+// such as gas and value are hex strings. Fields that only some trace types
+// carry are optional, and reward traces have no transaction.
+const traceSchema = S.schema({
+  type: S.string, // "call" | "create" | "suicide" | "reward"
+  action: S.schema({
+    callType: S.optional(S.string),
+    from: S.optional(S.string),
+    to: S.optional(S.string),
+    gas: S.optional(S.string),
+    input: S.optional(S.string),
+    value: S.optional(S.string),
+  }),
+  result: S.optional(
+    S.nullable(
+      S.schema({
+        gasUsed: S.string,
+        output: S.optional(S.string),
+        address: S.optional(S.string),
+      })
+    )
+  ),
+  error: S.optional(S.string),
+  subtraces: S.number,
+  traceAddress: S.array(S.number),
+  blockNumber: S.number,
+  transactionHash: S.optional(S.nullable(S.string)),
+  transactionPosition: S.optional(S.nullable(S.number)),
+});
+
 const getTraces = createEffect(
   {
     name: "getTraces",
     mode: "readWithSpeculativeInput",
     crossChain: false,
     input: S.schema({ blockNumber: S.number }),
-    output: S.unknown,
+    output: S.array(traceSchema),
     cache: true,
     rateLimit: false,
     timeout: { seconds: 10 },

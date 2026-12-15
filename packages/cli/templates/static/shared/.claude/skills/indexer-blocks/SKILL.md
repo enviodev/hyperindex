@@ -41,7 +41,7 @@ indexer.onBlock(
   },
   async ({ block, context }) => {
     context.BlockSnapshot.set({
-      id: `${context.chain.id}-${block.number}`,
+      id: `${block.number}`,
       blockNumber: BigInt(block.number),
     });
   }
@@ -62,7 +62,7 @@ indexer.onBlock(
 indexer.onBlock(
   { name: "Timestamps", where: () => ({ block: { number: { _every: 1000 } } }), fields: { block: ["timestamp"] } },
   async ({ block, context }) => {
-    context.BlockTime.set({ id: `${context.chain.id}-${block.number}`, timestamp: block.timestamp });
+    context.BlockTime.set({ id: `${block.number}`, timestamp: block.timestamp });
   }
 );
 ```
@@ -79,7 +79,7 @@ In `createTestIndexer`, give the fields of a block as its own simulate item: `si
 - `indexer.onBlock` self-registers: no `config.yaml` entry needed
 - No events or contract address required
 - The handler context has the same entity API as event handlers
-- Include `context.chain.id` in entity IDs when the handler runs on more than one chain, or two chains write the same ID for the same block number
+- With `disable_default_cross_chain: true` (the default for new indexers) a row is keyed by `(id, chainId)`, so a block number alone is a unique id. Without the flag, or on a `@crossChain` entity, prefix the id with `${context.chain.id}-` so two chains don't write the same row
 - If `where` returns `false` for every configured chain, a warning is logged at registration time
 - For per-event startBlock (not stride), use `indexer.onEvent` with `where.block.number._gte` (see `indexer-filters`). Event filters accept `_gte` only; `_lte`/`_every` are reserved for `onBlock`.
 
