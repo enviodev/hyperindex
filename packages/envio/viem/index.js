@@ -489,7 +489,7 @@ const buildSchema = (types) => {
       if (!Object.hasOwn(types, base) && !isSolidityType(base)) return null;
     }
   }
-  return { types, typeHashes: new Map(), defaultDomain: false, domainHashes: new Cache(256) };
+  return { types, typeHashes: new Map(), defaultDomain: false, domainHashes: new Cache(256), structPlans: undefined };
 };
 
 const findTypeDependencies = (primaryType_, types, results) => {
@@ -561,15 +561,56 @@ const encodeTypedField = (schema, type, value) => {
   return NOT_FAST;
 };
 
+// Per struct type of a schema: its type hash and one encoder per field, so a
+// call dispatches on no type strings.
+const structPlanOf = (schema, primaryType) => {
+  schema.structPlans ??= new Map();
+  let plan = schema.structPlans.get(primaryType);
+  if (plan === undefined) {
+    const fields = schema.types[primaryType];
+    plan = {
+      prefix: `0x${typeHashOf(schema, primaryType)}`,
+      names: fields.map((field) => field.name),
+      encoders: fields.map((field) => fieldEncoderOf(schema, field.type)),
+    };
+    schema.structPlans.set(primaryType, plan);
+  }
+  return plan;
+};
+
+// `encodeTypedField` for one type, with the dispatch done once.
+const fieldEncoderOf = (schema, type) => {
+  if (Object.hasOwn(schema.types, type)) return (value) => structHashOf(schema, type, value);
+  if (type === "string") return (value) => (typeof value === "string" ? keccakString(value).slice(2) : NOT_FAST);
+  if (type === "address") return (value) => native.addressWord(value, false) ?? NOT_FAST;
+  if (typeof type === "string" && !type.endsWith("]")) {
+    const integer = integerRegex.exec(type);
+    if (integer) {
+      const bits = BigInt(integer[2] ?? 256);
+      const signed = integer[1] === "int";
+      const max = signed ? (1n << (bits - 1n)) - 1n : (1n << bits) - 1n;
+      const min = signed ? -max - 1n : 0n;
+      return (value) => {
+        if (!(typeof value === "bigint" || Number.isSafeInteger(value))) return NOT_FAST;
+        if (value > max || value < min) return NOT_FAST;
+        const hex = (value < 0 ? (1n << 256n) + BigInt(value) : value).toString(16);
+        return zeros64.slice(hex.length) + hex;
+      };
+    }
+  }
+  return (value) => encodeTypedField(schema, type, value);
+};
+
 const structHashOf = (schema, primaryType, data) => {
   if (typeof data !== "object" || data === null) return NOT_FAST;
-  let words = `0x${typeHashOf(schema, primaryType)}`;
-  for (const { name, type } of schema.types[primaryType]) {
-    const word = encodeTypedField(schema, type, data[name]);
+  const { prefix, names, encoders } = structPlanOf(schema, primaryType);
+  let words = prefix;
+  for (let i = 0; i < names.length; i++) {
+    const word = encoders[i](data[names[i]]);
     if (word === NOT_FAST) return NOT_FAST;
     words += word;
   }
-  return keccak256(words).slice(2);
+  return native.keccak256(words, false).slice(2);
 };
 
 // The domain separator, cached by value for the default domain types.
