@@ -55,12 +55,22 @@ type fromUserApiOptions = {
   schema?: string,
   env?: dict<string>,
   files?: dict<string>,
-  withIndexerTypes?: bool,
   command?: commandFields,
+}
+
+// What only tests call: `#[napi(namespace = "testing")]` in Rust.
+type testingAddon = {
+  projectConfigFromUserApi: (string, fromUserApiOptions) => projectConfig,
+  projectConfigWithCommand: (projectConfig, commandFields) => projectConfig,
+  indexerTypes: projectConfig => string,
+  addMockEvent: (compiledRegistrations, ChainId.t, string, bool, bool) => int,
 }
 
 type addon = {
   readIndexerEnv: unit => string,
+  // The environment a forked worker starts with: this process's, with the
+  // overrides set over it.
+  forkedEnvironment: dict<string> => dict<string>,
   encodeIndexedTopic: (~abiType: string, ~value: unknown) => EvmTypes.Hex.t,
   @as("ProjectConfig")
   projectConfig: projectConfigCtor,
@@ -68,6 +78,7 @@ type addon = {
   registry: registryCtor,
   runCli: (~args: array<string>, ~envioPackageDir: Null.t<string>) => promise<Null.t<string>>,
   loadTs: string => string,
+  testing: testingAddon,
   tsCheckHandlerFormat: string => unit,
   tsResolveCandidates: (string, Null.t<string>) => array<string>,
   tsNotFoundCandidates: (string, Null.t<string>, string) => array<string>,
@@ -313,11 +324,7 @@ let getAddon = () =>
 
 @send
 external loadProjectConfigRaw: (projectConfigCtor, loadConfigOptions) => projectConfig = "load"
-@send
-external fromUserApiRaw: (projectConfigCtor, string, fromUserApiOptions) => projectConfig =
-  "fromUserApi"
-@send external isolateConfig: (projectConfig, array<ChainId.t>) => projectConfig = "isolate"
-@get external indexerTypesRaw: projectConfig => Null.t<string> = "indexerTypes"
+@send external configEnvJson: projectConfig => JSON.t = "env"
 
 // One chain's `where` of an `onEvent`, `onInstruction` or `contractRegister`
 // call, as JavaScript ran it.
@@ -444,20 +451,28 @@ external skippedEventsMessage: compiledRegistrations => Null.t<string> = "skippe
 
 let loadProjectConfig = options => getAddon().projectConfig->loadProjectConfigRaw(options)
 
-// Config entry point without cwd, config file, schema file or .env lookup: the
-// options' `env` feeds the YAML's interpolation, and runtime settings still come
-// from the process environment. A supplied schema is authoritative; omitted or
-// blank schema text means an empty schema.
-let projectConfigFromUserApi = (yaml, options) =>
-  getAddon().projectConfig->fromUserApiRaw(yaml, options)
+// What only tests call.
+module Testing = {
+  // Config entry point without cwd, config file, schema file or .env lookup:
+  // the options' `env` feeds the YAML's interpolation, and runtime settings
+  // still come from the process environment. A supplied schema is
+  // authoritative; omitted or blank schema text means an empty schema.
+  let projectConfigFromUserApi = (yaml, options) =>
+    getAddon().testing.projectConfigFromUserApi(yaml, options)
 
-// With `withIndexerTypes`, the single parse also generates `.envio/types.d.ts`,
-// so callers can type-check handlers against the config's `indexer` surface
-// without re-parsing.
-let indexerTypesFromUserApi = (~schema=?, ~env=?, ~files=?, yaml) =>
-  projectConfigFromUserApi(yaml, {?schema, ?env, ?files, withIndexerTypes: true})
-  ->indexerTypesRaw
-  ->Null.toOption
+  // The same config, loaded again under `command`, as a worker started with
+  // those flags loads it.
+  let projectConfigWithCommand = (config, command) =>
+    getAddon().testing.projectConfigWithCommand(config, command)
+
+  // The `.envio/types.d.ts` codegen writes for the config.
+  let indexerTypes = config => getAddon().testing.indexerTypes(config)
+
+  // Adds the registration envio-tests' MockSource delivers its items through
+  // and returns its index.
+  let addMockEvent = (registrations, ~chainId, ~contractName, ~isWildcard, ~registers) =>
+    getAddon().testing.addMockEvent(registrations, chainId, contractName, isWildcard, registers)
+}
 
 let runCli = args => {
   let addon = getAddon()

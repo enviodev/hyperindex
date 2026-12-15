@@ -565,7 +565,9 @@ test("logging in a test", () => {
 
 test("the runtime reading the environment", () => {
   const path = "packages/envio/src/processing/Batch.res";
-  const fix = "Read it in packages/cli/src/indexer_env.rs, add it to IndexerEnv.t, and read it from config.env.";
+  const fix = "Read it in packages/cli/src/config_parsing/indexer_env.rs, add it to IndexerEnv.t, and read it from config.env.";
+  const supervisor = "packages/envio/src/run/Supervisor.res";
+  const core = "packages/envio/src/Core.res";
   const bad = [
     fileOf(
       path,
@@ -573,10 +575,19 @@ test("the runtime reading the environment", () => {
       "let token = %raw(`process.env.ENVIO_API_TOKEN`)",
       '@module("dotenv") external loadDotenv: unit => unit = "config"',
     ),
+    // A module that moves the environment for one reason may not read it for another.
+    fileOf(supervisor, "let env = NodeJs.Process.process.env->Dict.copy"),
+    fileOf(core, '@val external home: option<string> = "process.env.HOME"'),
   ];
   const good = [
-    fileOf("packages/envio/src/Bin.res", "let setEnvVar = %raw(`(k, v) => { process.env[k] = v; }`)"),
-    fileOf("packages/envio/src/run/Supervisor.res", "let env = NodeJs.Process.process.env->Dict.copy"),
+    fileOf("packages/envio/src/Bin.res", "let setEnvVar: (string, string) => unit = %raw(`(k, v) => { process.env[k] = v; }`)"),
+    fileOf("packages/envio/src/IndexerEnv.res", "%%raw(`import 'dotenv/config'`)"),
+    fileOf(
+      core,
+      "  var preBuilt = process.env.ENVIO_DEV_ADDON;",
+      "  process.env.ENVIO_DEV_ADDON = nodePath;",
+      '@val external npmUserAgent: option<string> = "process.env.npm_config_user_agent"',
+    ),
     fileOf(path, "// process.env is read in Rust.", "let size = config.env.batchSize"),
     fileOf("packages/envio/src/processing/Batch.resi", "let size: int = %raw(`process.env.SIZE`)"),
     fileOf("packages/envio-tests/test/helpers/TestClickHouse.res", 'NodeJs.Process.process.env->Dict.get("X")'),
@@ -584,11 +595,15 @@ test("the runtime reading the environment", () => {
   deepEqual(
     { bad: findEnvironmentReads(bad), good: findEnvironmentReads(good) },
     {
-      bad: violationsIn(path)(
-        [1, "Reads the environment in ReScript", fix],
-        [2, "Reads the environment in ReScript", fix],
-        [3, "Reads the environment in ReScript", fix],
-      ),
+      bad: [
+        ...violationsIn(path)(
+          [1, "Reads the environment in ReScript", fix],
+          [2, "Reads the environment in ReScript", fix],
+          [3, "Reads the environment in ReScript", fix],
+        ),
+        ...violationsIn(supervisor)([1, "Reads the environment in ReScript", fix]),
+        ...violationsIn(core)([1, "Reads the environment in ReScript", fix]),
+      ],
       good: [],
     },
   );

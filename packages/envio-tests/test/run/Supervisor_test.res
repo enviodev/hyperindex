@@ -114,7 +114,7 @@ chains:
 `
 
 let config = (~schema, ~isolatedChains=?) =>
-  Config.fromUserApi(~schema, ~command={isolatedChains: ?isolatedChains}, configYaml)
+  Config.Testing.fromUserApi(~schema, ~command={isolatedChains: ?isolatedChains}, configYaml)
 
 let perChain = `
 type Counter {
@@ -179,7 +179,7 @@ contracts:
       - event: Bumped(uint256 amount)
 chains:
 ${chainsYaml}`
-    let config = Config.fromUserApi(~schema=perChain, configYaml)
+    let config = Config.Testing.fromUserApi(~schema=perChain, configYaml)
 
     t.expect(
       Supervisor.planForRun(~config, ~maxConnections=10)->Option.map(
@@ -196,7 +196,7 @@ describe("Supervisor worker plumbing", () => {
   // the console it serves stays whole. A worker that read the run as a plain
   // `envio start` would exit there and take its chains out of that console.
   it("Keeps a dev run a dev run in the process that drives part of it", t => {
-    let workerConfig = Config.fromUserApi(
+    let workerConfig = Config.Testing.fromUserApi(
       ~schema=perChain,
       ~command={isolatedChains: [1->ChainId.fromInt], isDev: true},
       configYaml,

@@ -92,21 +92,14 @@ let make = (
   // down before the skip could apply.
   let configYaml = isUnsupported ? configYaml : configYaml->withLegStorage
 
-  let withIndexerTypes = handlers->Option.isSome
-  let native = Core.projectConfigFromUserApi(
-    configYaml,
-    {?schema, ?env, ?files, withIndexerTypes, ?command},
-  )
+  let native = Core.Testing.projectConfigFromUserApi(configYaml, {?schema, ?env, ?files, ?command})
 
   let site = UserModule.callSite()
 
   switch handlers {
   | None => ()
   | Some(source) =>
-    let typesDts = switch native->Core.indexerTypesRaw->Null.toOption {
-    | Some(typesDts) => typesDts
-    | None => JsError.throwWithMessage("Config parsed without generated indexer types.")
-    }
+    let typesDts = native->Core.Testing.indexerTypes
     switch UserModule.typeErrors(~typesDts, ~handlers=source) {
     | Some(message) => JsError.throwWithMessage(message)
     | None => ()

@@ -1,4 +1,5 @@
-use crate::utils::project_env::ProjectEnv;
+use crate::config_parsing::process_env::ProcessEnv;
+use crate::config_parsing::project_env::ProjectEnv;
 use anyhow::Context;
 use bollard::models::{
     ContainerCreateBody, EndpointSettings, HealthConfig, HostConfig, Mount, MountTypeEnum,
@@ -57,7 +58,7 @@ const NETWORK: &str = "envio-network";
 fn docker_socket_candidates() -> Vec<PathBuf> {
     let mut paths = Vec::new();
 
-    if let Some(home) = crate::env::var("HOME") {
+    if let Some(home) = ProcessEnv::read().home {
         // Docker Desktop 4.x+ (macOS / Linux Desktop)
         paths.push(PathBuf::from(&home).join(".docker/run/docker.sock"));
         // Older Docker Desktop (macOS)
@@ -71,12 +72,12 @@ fn podman_socket_candidates() -> Vec<PathBuf> {
     let mut paths = Vec::new();
 
     // Rootless: $XDG_RUNTIME_DIR/podman/podman.sock
-    if let Some(xdg) = crate::env::var("XDG_RUNTIME_DIR") {
+    if let Some(xdg) = ProcessEnv::read().xdg_runtime_dir {
         paths.push(PathBuf::from(xdg).join("podman/podman.sock"));
     }
 
     // macOS Podman machine
-    if let Some(home) = crate::env::var("HOME") {
+    if let Some(home) = ProcessEnv::read().home {
         paths.push(PathBuf::from(&home).join(".local/share/containers/podman/machine/podman.sock"));
         paths.push(
             PathBuf::from(&home).join(".local/share/containers/podman/machine/qemu/podman.sock"),
@@ -156,7 +157,7 @@ async fn connect_docker() -> anyhow::Result<Docker> {
     if let Ok(docker) = Docker::connect_with_local_defaults()
         && docker.ping().await.is_ok()
     {
-        if let Some(host) = crate::env::var("DOCKER_HOST") {
+        if let Some(host) = ProcessEnv::read().docker_host {
             println!("Connected to Docker via DOCKER_HOST ({host})");
         } else {
             println!("Connected to Docker via default socket");
@@ -176,7 +177,7 @@ async fn connect_docker() -> anyhow::Result<Docker> {
     }
 
     // Try CONTAINER_HOST (Podman's equivalent of DOCKER_HOST)
-    if let Some(host) = crate::env::var("CONTAINER_HOST") {
+    if let Some(host) = ProcessEnv::read().container_host {
         let path = socket_path_from_uri(&host);
         if let Some(docker) = try_socket(path).await {
             println!("Connected to Podman via CONTAINER_HOST ({host})");
@@ -220,7 +221,7 @@ async fn connect_docker() -> anyhow::Result<Docker> {
 }
 
 fn is_on_path(executable: &str) -> bool {
-    crate::env::var_os("PATH").is_some_and(|path| {
+    ProcessEnv::read().path.is_some_and(|path| {
         std::env::split_paths(&path).any(|directory| directory.join(executable).is_file())
     })
 }

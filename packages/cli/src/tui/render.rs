@@ -2,6 +2,7 @@ use super::{
     format, logo,
     state::{Chain, Eta, MessageColor, Messages, Progress, State, TuiInfo},
 };
+use crate::config_parsing::process_env::ColorEnv;
 use ratatui::{
     style::{Color, Style},
     text::{Line, Span},
@@ -23,21 +24,26 @@ impl ColorLevel {
     /// What the terminal supports, read from the environment the way chalk
     /// read it: `FORCE_COLOR` sets a minimum, and `NO_COLOR` or
     /// `FORCE_COLOR=0` turn colour off.
-    pub(super) fn detect(var: impl Fn(&str) -> Option<String>) -> Self {
-        let forced = var("FORCE_COLOR").map(|value| match value.as_str() {
-            "0" | "false" => ColorLevel::None,
-            "2" => ColorLevel::Ansi256,
-            "3" => ColorLevel::TrueColor,
-            _ => ColorLevel::Basic,
-        });
-        if forced == Some(ColorLevel::None) || var("NO_COLOR").is_some_and(|v| !v.is_empty()) {
+    pub(super) fn detect(color: &ColorEnv) -> Self {
+        let forced = color
+            .force_color
+            .as_ref()
+            .map(|value| match value.as_str() {
+                "0" | "false" => ColorLevel::None,
+                "2" => ColorLevel::Ansi256,
+                "3" => ColorLevel::TrueColor,
+                _ => ColorLevel::Basic,
+            });
+        if forced == Some(ColorLevel::None)
+            || color.no_color.as_ref().is_some_and(|v| !v.is_empty())
+        {
             return ColorLevel::None;
         }
-        let detected = if var("COLORTERM").is_some_and(|value| {
+        let detected = if color.colorterm.as_ref().is_some_and(|value| {
             value.eq_ignore_ascii_case("truecolor") || value.eq_ignore_ascii_case("24bit")
         }) {
             ColorLevel::TrueColor
-        } else if var("TERM").is_some_and(|term| term.contains("256")) {
+        } else if color.term.as_ref().is_some_and(|term| term.contains("256")) {
             ColorLevel::Ansi256
         } else {
             ColorLevel::Basic
@@ -1260,10 +1266,17 @@ mod tests {
     #[test]
     fn detects_the_colour_level_as_chalk_did() {
         let detect = |vars: &[(&str, &str)]| {
-            ColorLevel::detect(|name| {
+            let var = |name: &str| {
                 vars.iter()
                     .find(|(key, _)| *key == name)
                     .map(|(_, value)| value.to_string())
+            };
+            ColorLevel::detect(&ColorEnv {
+                force_color: var("FORCE_COLOR"),
+                no_color: var("NO_COLOR"),
+                term: var("TERM"),
+                colorterm: var("COLORTERM"),
+                colored_ci: false,
             })
         };
         assert_eq!(

@@ -686,19 +686,19 @@ fn fuel_filter(contract_name: &str, chain_where: Option<&ChainWhere>) -> napi::R
     })
 }
 
+/// What the SVM decoders read a program's layouts from.
+fn json_of(value: &impl serde::Serialize) -> napi::Result<String> {
+    serde_json::to_string(value).map_err(|error| {
+        napi::Error::from_reason(format!("Failed serializing an SVM layout: {error}"))
+    })
+}
+
 /// An SVM instruction's account slot names by position.
 fn svm_account_names(event: &HostEvent) -> Vec<Option<String>> {
     event
         .svm
         .as_ref()
-        .and_then(|svm| svm.get("accounts"))
-        .and_then(Value::as_array)
-        .map(|accounts| {
-            accounts
-                .iter()
-                .map(|slot| slot.get("name").and_then(Value::as_str).map(str::to_string))
-                .collect()
-        })
+        .map(|svm| svm.accounts.iter().map(|slot| slot.name.clone()).collect())
         .unwrap_or_default()
 }
 
@@ -1040,10 +1040,7 @@ impl Registry {
             };
             let Some(event) = event else { continue };
             if let (Ecosystem::Svm, Some(fields)) = (self.ecosystem(), &inline_fields) {
-                let declares_args = event
-                    .svm
-                    .as_ref()
-                    .is_some_and(|svm| svm.get("args").is_some_and(Value::is_array));
+                let declares_args = event.svm.as_ref().is_some_and(|svm| svm.args.is_some());
                 if fields.instruction.iter().any(|field| field == "args") && !declares_args {
                     return Err(reason(format!(
                         "Invalid \"args\" field in the fields.instruction option of the \"{}\" instruction on program \"{}\". The instruction attaches no args layout in config.yaml, so there is nothing to decode. Remove \"args\" from the selection, or give the instruction an `args` layout (`args: []` if it takes none).",
@@ -1827,8 +1824,8 @@ impl CompiledRegistrations {
                                 defined_types_json: contract
                                     .svm_defined_types
                                     .as_ref()
-                                    .filter(|types| !types.is_null())
-                                    .map(Value::to_string),
+                                    .map(json_of)
+                                    .transpose()?,
                                 instructions: vec![],
                             });
                             programs.len() - 1
@@ -1845,14 +1842,11 @@ impl CompiledRegistrations {
                             let svm = event.svm.as_ref();
                             program.instructions.push(SvmInstructionInput {
                                 name: entry.event_name.clone(),
-                                discriminator: svm
-                                    .and_then(|svm| svm.get("discriminator"))
-                                    .and_then(Value::as_str)
-                                    .map(str::to_string),
+                                discriminator: svm.and_then(|svm| svm.discriminator.clone()),
                                 args_json: svm
-                                    .and_then(|svm| svm.get("args"))
-                                    .filter(|args| !args.is_null())
-                                    .map(Value::to_string),
+                                    .and_then(|svm| svm.args.as_ref())
+                                    .map(json_of)
+                                    .transpose()?,
                                 registrations: vec![],
                             });
                             program.instructions.len() - 1
@@ -2049,38 +2043,6 @@ impl CompiledRegistrations {
         }
     }
 
-    /// Test-only: adds the registration envio-tests' MockSource delivers its
-    /// items through, on `contract_name`, and returns its index. MockSource
-    /// runs its own callbacks, so it has no slot of its own.
-    #[napi]
-    pub fn add_mock_event(
-        &mut self,
-        chain_id: i64,
-        contract_name: String,
-        is_wildcard: bool,
-        registers: bool,
-    ) -> napi::Result<u32> {
-        if self.ecosystem() != Ecosystem::Evm {
-            return Err(reason("MockSource registrations are EVM only".to_string()));
-        }
-        let chain = self
-            .by_chain
-            .get_mut(&chain_id)
-            .ok_or_else(|| reason(format!("No registrations for chain {chain_id}")))?;
-        chain.events.push(EventRegistrationEntry {
-            contract_name,
-            event_name: "MockEvent".to_string(),
-            handler_slot: Some(u32::MAX),
-            contract_register_slot: registers.then_some(u32::MAX),
-            is_wildcard,
-            start_block: None,
-            filter: EventFilter::Mock,
-            inline_fields: Some(FieldSelection::default()),
-        });
-        u32::try_from(chain.events.len() - 1)
-            .map_err(|_| reason("Too many event registrations".to_string()))
-    }
-
     /// Adds a copy of the chain's event registration `index` and returns the
     /// copy's index: simulate gives every simulated item a registration of
     /// its own.
@@ -2098,6 +2060,38 @@ impl CompiledRegistrations {
         u32::try_from(chain.events.len() - 1)
             .map_err(|_| reason("Too many event registrations".to_string()))
     }
+}
+
+/// Adds the registration envio-tests' MockSource delivers its items through,
+/// on `contract_name`, and returns its index. MockSource runs its own
+/// callbacks, so it has no slot of its own.
+#[napi(namespace = "testing")]
+pub(crate) fn add_mock_event(
+    registrations: &mut CompiledRegistrations,
+    chain_id: i64,
+    contract_name: String,
+    is_wildcard: bool,
+    registers: bool,
+) -> napi::Result<u32> {
+    if registrations.ecosystem() != Ecosystem::Evm {
+        return Err(reason("MockSource registrations are EVM only".to_string()));
+    }
+    let chain = registrations
+        .by_chain
+        .get_mut(&chain_id)
+        .ok_or_else(|| reason(format!("No registrations for chain {chain_id}")))?;
+    chain.events.push(EventRegistrationEntry {
+        contract_name,
+        event_name: "MockEvent".to_string(),
+        handler_slot: Some(u32::MAX),
+        contract_register_slot: registers.then_some(u32::MAX),
+        is_wildcard,
+        start_block: None,
+        filter: EventFilter::Mock,
+        inline_fields: Some(FieldSelection::default()),
+    });
+    u32::try_from(chain.events.len() - 1)
+        .map_err(|_| reason("Too many event registrations".to_string()))
 }
 
 #[cfg(test)]

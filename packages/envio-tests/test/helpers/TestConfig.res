@@ -14,7 +14,8 @@ type SimpleEntity {
 }
 `
 
-let fromUserApi = (~schema=defaultSchema, configYaml) => Config.fromUserApi(~schema, configYaml)
+let fromUserApi = (~schema=defaultSchema, configYaml) =>
+  Config.Testing.fromUserApi(~schema, configYaml)
 
 let make = (~chainId=1, ~schema=defaultSchema) =>
   fromUserApi(
