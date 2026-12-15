@@ -529,9 +529,6 @@ let make = (
                       Utils.magic: bool => unknown
                     ),
                     "input": delivery.input->(Utils.magic: string => unknown),
-                    "requested_at": delivery.requestedAt
-                    ->Date.fromTime
-                    ->(Utils.magic: Date.t => unknown),
                   }
                 ),
               )->staged catch {

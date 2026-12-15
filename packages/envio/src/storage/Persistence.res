@@ -55,8 +55,6 @@ type delivery = {
   isRollbackBoundary: bool,
   // JSON text.
   input: string,
-  // Unix milliseconds.
-  requestedAt: float,
 }
 
 // One flush group: the changes an entity accumulated within a single chain

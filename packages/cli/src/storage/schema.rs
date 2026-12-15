@@ -410,7 +410,6 @@ pub(crate) fn delivery_fields() -> Vec<Field> {
         Field::new("is_rollback_boundary", FieldType::Boolean),
         // The input as JSON text.
         Field::new("input", FieldType::String),
-        Field::new("requested_at", FieldType::Date),
     ]
 }
 

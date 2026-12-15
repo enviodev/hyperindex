@@ -585,7 +585,6 @@ let toSave = (state: HostState.t, taken: array<(Delivery.queued, Internal.checkp
     },
     isRollbackBoundary: queued.isRollbackBoundary,
     input: queued.inputJson,
-    requestedAt: queued.requestedAt,
   })
 
 // Holds back every new attempt and read until the rollback's write commits,

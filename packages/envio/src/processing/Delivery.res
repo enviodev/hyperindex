@@ -14,8 +14,6 @@ type queued = {
   // The input as saved: JSON text. Every attempt parses it afresh, so what is
   // sent is what is saved, whatever the handler does with its object later.
   inputJson: string,
-  // Unix milliseconds.
-  requestedAt: float,
 }
 
 type rowState =

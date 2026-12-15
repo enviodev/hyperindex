@@ -96,7 +96,6 @@ let callDelivery = (
       | Item(_) => false
       },
       inputJson,
-      requestedAt: (params.hostState->HostState.clock).wallTime(),
     })
   }
   deliveryResult
