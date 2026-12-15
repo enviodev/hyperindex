@@ -155,14 +155,34 @@ describe("A batch keeps the history decision it was created with", () => {
       ])
       await waitForThreshold(indexer)
 
+      // Created inside the threshold, so it keeps history, and queued behind
+      // the below-threshold batch: a write never mixes the two decisions.
+      let insideProcessed = ref(false)
+      await sourceMock.expectItemsQueries([
+        {
+          fromBlock: 101,
+          toBlock: Bounded(133),
+          reply: Respond({
+            items: [
+              setEntity(~block=120, ~value="inside", ~onHandled=() => insideProcessed := true),
+            ],
+          }),
+        },
+        {partitionId: "0", reply: LeavePending},
+      ])
+      await Scenario.waitUntil(
+        () => insideProcessed.contents,
+        ~message="the batch created inside the threshold to run its handler",
+      )
+
       stallWriteBatch := None
       resolveStall.contents()
       await indexer.getBatchWritePromise()
 
       t.expect(
         writes->Array.join(" | "),
-        ~message="A batch that keeps no checkpoints writes no entity history either, whatever the threshold has since become",
-      ).toEqual("1337:skip/skip | 1337:skip/skip")
+        ~message="A batch that keeps no checkpoints writes no entity history either, whatever the threshold has since become, and shares no write with one that keeps them",
+      ).toEqual("1337:skip/skip | 1337:skip/skip | 1337:keep/keep")
     },
   )
 })

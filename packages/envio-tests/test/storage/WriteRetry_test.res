@@ -2,10 +2,12 @@ open Vitest
 
 // A write the connection drops under is written again, once: whether it went
 // before anything was sent or while its COMMIT was on the way, the database
-// ends up holding the batch exactly once and the indexer keeps going.
+// ends up holding the batch exactly once and the indexer keeps going. Full
+// history makes a second copy show: its rows are keyed by checkpoint.
 let scenario = Scenario.make(
   ~configYaml=`
 name: write-retry
+save_full_history: true
 contracts:
   - name: Token
     events:
@@ -79,6 +81,19 @@ let writeOneTally = async (~indexer: IndexerRunner.t, ~source: MockSource.t) => 
   await indexer.waitUntilIdle()
 }
 
+// The checkpoints of the history rows, the entities, each chain's progress and
+// what was retried.
+let writtenOnce = async (indexer: IndexerRunner.t) => (
+  (await (indexer.queryHistory("Tally"): promise<array<HistoryRow.t<tally>>>))->Array.map(row =>
+    switch row {
+    | Set({checkpointId}) | Delete({checkpointId}) => checkpointId
+    }
+  ),
+  (await indexer.query("Tally"): array<tally>),
+  (await indexer.queryChains())->Array.map(chain => chain.progressBlock),
+  indexer->retriedOperations,
+)
+
 describe("A batch write the connection drops under", () => {
   scenario->Scenario.it(
     "is written again when nothing of it was sent",
@@ -86,12 +101,7 @@ describe("A batch write the connection drops under", () => {
     ~onStorageCall=faultFirstWrite(ConnectionLost),
     async (~t, ~indexer, ~source) => {
       await writeOneTally(~indexer, ~source=source(1))
-      t.expect((
-        (await (indexer.queryHistory("Tally"): promise<array<HistoryRow.t<tally>>>))->Array.length,
-        (await indexer.query("Tally"): array<tally>),
-        (await indexer.queryChains())->Array.map(chain => chain.progressBlock),
-        indexer->retriedOperations,
-      )).toEqual((0, [{id: "1"}], [100], ["batch write"]))
+      t.expect(await writtenOnce(indexer)).toEqual(([1n], [{id: "1"}], [100], ["batch write"]))
     },
   )
 
@@ -103,11 +113,7 @@ describe("A batch write the connection drops under", () => {
     ~onStorageCall=faultFirstWrite(CommitUncertain),
     async (~t, ~indexer, ~source) => {
       await writeOneTally(~indexer, ~source=source(1))
-      t.expect((
-        (await indexer.query("Tally"): array<tally>),
-        (await indexer.queryChains())->Array.map(chain => chain.progressBlock),
-        indexer->retriedOperations,
-      )).toEqual(([{id: "1"}], [100], ["batch write"]))
+      t.expect(await writtenOnce(indexer)).toEqual(([1n], [{id: "1"}], [100], ["batch write"]))
     },
   )
 })
