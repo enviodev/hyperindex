@@ -1,7 +1,6 @@
 // Fuel's concrete item payload. Erased to `Internal.eventPayload` on the item
 // and recovered here via `toPayload`. The block lives raw in the per-chain
-// store and is written onto the payload at batch prep (like HyperSync EVM);
-// simulate builds it inline.
+// store and is written onto the payload at batch prep (like HyperSync EVM).
 type payload = {
   contractName: string,
   eventName: string,
@@ -63,8 +62,8 @@ let make = (): Ecosystem.t => {
     ),
   toRawEvent: eventItem => {
     let payload = eventItem.payload->toPayload
-    // Store-backed payloads get `block` written at batch prep and simulate
-    // carries it from the start, so it's present by the time a raw event is built.
+    // Payloads get `block` written at batch prep, so it's present by the time
+    // a raw event is built.
     let header = switch payload.block {
     | Some(block) => block->(Utils.magic: Internal.eventBlock => {"id": string, "time": int})
     | None =>

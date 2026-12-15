@@ -2032,34 +2032,6 @@ impl CompiledRegistrations {
     pub fn skipped_events_message(&self) -> Option<String> {
         self.skipped_events_message.clone()
     }
-
-    /// The same registrations, apart from what `copy_event` adds to these.
-    #[napi]
-    pub fn copy(&self) -> CompiledRegistrations {
-        CompiledRegistrations {
-            config: self.config.clone(),
-            by_chain: self.by_chain.clone(),
-            skipped_events_message: self.skipped_events_message.clone(),
-        }
-    }
-
-    /// Adds a copy of the chain's event registration `index` and returns the
-    /// copy's index: simulate gives every simulated item a registration of
-    /// its own.
-    #[napi]
-    pub fn copy_event(&mut self, chain_id: i64, index: u32) -> napi::Result<u32> {
-        let chain = self
-            .by_chain
-            .get_mut(&chain_id)
-            .ok_or_else(|| reason(format!("No registrations for chain {chain_id}")))?;
-        let entry =
-            chain.events.get(index as usize).cloned().ok_or_else(|| {
-                reason(format!("No event registration {index} on chain {chain_id}"))
-            })?;
-        chain.events.push(entry);
-        u32::try_from(chain.events.len() - 1)
-            .map_err(|_| reason("Too many event registrations".to_string()))
-    }
 }
 
 /// Adds the registration envio-tests' MockSource delivers its items through,
@@ -2470,23 +2442,6 @@ programs:
                 "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
                 [["swap", "0x09", "[]", [0, 2]], ["other", "0x0f", null, [1]]]
             ])]
-        );
-    }
-
-    #[test]
-    fn a_copied_event_registration_takes_the_next_index() {
-        let mut registry = registry(TWO_CHAINS);
-        registry.on_event(on_event(false, None)).unwrap();
-        let mut compiled = registry.compile(vec![1]);
-        let copy = compiled.copy_event(1, 0).unwrap();
-        let events = events_of(&compiled, 1);
-        assert_eq!(
-            (
-                copy,
-                events[1]["index"].clone(),
-                events[1]["handlerSlot"].clone()
-            ),
-            (1, json!(1), json!(0))
         );
     }
 }

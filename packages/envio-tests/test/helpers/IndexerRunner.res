@@ -909,7 +909,8 @@ let run = async (
         state
         ->HostState.runtime
         ->Runtime.addressStore(chainId->ChainId.fromInt)
-        ->AddressStore.isIndexedAt(address, contractName, blockNumber),
+        ->AddressStore.makeSet(~contractName)
+        ->AddressSet.containsAt(address, contractName, blockNumber),
       isResolvingReorg: () => state->HostState.runtime->Runtime.isResolvingReorg,
       isWaitingOnStorage,
       advanceTime: millis =>
