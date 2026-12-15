@@ -20,3 +20,16 @@ pub(super) fn var_os(name: &str) -> Option<OsString> {
 pub(super) fn is_set(name: &str) -> bool {
     std::env::var_os(name).is_some()
 }
+
+/// Every variable, as Node.js shows them: a name or value that isn't valid
+/// Unicode is read lossily.
+pub(super) fn vars() -> Vec<(String, String)> {
+    std::env::vars_os()
+        .map(|(name, value)| {
+            (
+                name.to_string_lossy().into_owned(),
+                value.to_string_lossy().into_owned(),
+            )
+        })
+        .collect()
+}

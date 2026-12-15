@@ -68,6 +68,9 @@ type testingAddon = {
 
 type addon = {
   readIndexerEnv: unit => string,
+  // The environment a forked worker starts with: this process's, with the
+  // overrides set over it.
+  forkedEnvironment: dict<string> => dict<string>,
   encodeIndexedTopic: (~abiType: string, ~value: unknown) => EvmTypes.Hex.t,
   @as("ProjectConfig")
   projectConfig: projectConfigCtor,

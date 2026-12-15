@@ -3,6 +3,7 @@
 //! progress. Read here, like everything else the environment sets, so no
 //! other module can read a variable of its own.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::IsTerminal;
 
@@ -38,6 +39,14 @@ pub(crate) struct ProcessEnv {
     pub(crate) shows_progress_display: bool,
 }
 
+/// What a process this one forks starts with: this process's environment,
+/// with `overrides` set over it.
+pub(crate) fn forked_environment(overrides: HashMap<String, String>) -> HashMap<String, String> {
+    let mut environment: HashMap<String, String> = env::vars().into_iter().collect();
+    environment.extend(overrides);
+    environment
+}
+
 impl ProcessEnv {
     /// The environment as it is now: a command that sets variables for the
     /// config to read sets them before this.
@@ -68,5 +77,22 @@ impl ProcessEnv {
                 },
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_forked_process_inherits_the_environment_under_its_overrides() {
+        let inherited: HashMap<String, String> = env::vars().into_iter().collect();
+        let overrides = HashMap::from([
+            ("PATH".to_string(), "/worker/bin".to_string()),
+            ("ENVIO_PG_MAX_CONNECTIONS".to_string(), "3".to_string()),
+        ]);
+        let mut expected = inherited;
+        expected.extend(overrides.clone());
+        assert_eq!(forked_environment(overrides), expected);
     }
 }

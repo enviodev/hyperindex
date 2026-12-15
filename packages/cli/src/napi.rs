@@ -12,6 +12,15 @@ pub(crate) fn read_indexer_env() -> napi::Result<String> {
         .map_err(|e| napi::Error::from_reason(format!("Failed serializing the environment: {e}")))
 }
 
+/// The environment a forked worker starts with: this process's, with
+/// `overrides` set over it.
+#[napi_derive::napi]
+pub(crate) fn forked_environment(
+    overrides: std::collections::HashMap<String, String>,
+) -> std::collections::HashMap<String, String> {
+    crate::config_parsing::process_env::forked_environment(overrides)
+}
+
 #[napi_derive::napi]
 pub(crate) fn load_ts(path: String) -> napi::Result<String> {
     crate::ts_loader::load(std::path::Path::new(&path)).map_err(napi::Error::from_reason)
