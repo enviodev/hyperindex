@@ -9,10 +9,12 @@ let defaultStorage = (~config=config) =>
   switch defaultStorageRef.contents {
   | Some((memoizedConfig, storage)) if memoizedConfig === config => storage
   | _ =>
-    let storage = Storage.makeFromEnv(
-      ~logger=Logger.makeInMemory(),
-      ~config,
-      ~overrides={pgSchema: TestPgSchema.make()},
+    let storage = Storage.make(
+      ~client=Storage.makeClient(
+        ~logger=Logger.makeInMemory(),
+        ~config,
+        ~overrides={pgSchema: TestPgSchema.make()},
+      ),
     )
     defaultStorageRef := Some((config, storage))
     storage

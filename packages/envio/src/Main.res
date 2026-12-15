@@ -369,25 +369,6 @@ let getGlobalIndexer = (): 'indexer => {
   Utils.Proxy.make(Utils.Object.createNullObject(), traps)->(Utils.magic: {..} => 'indexer)
 }
 
-let migrate = async (~logger, ~reset) => {
-  let config = Config.load()
-  let indexer = await Indexer.make(
-    ~config,
-    ~purpose=Migrate,
-    ~reset,
-    ~isDevelopmentMode=false,
-    ~logger,
-  )
-  await indexer->StorageClient.close
-}
-
-let dropSchema = async (~logger) => {
-  let config = Config.load()
-  let storage = Storage.makeFromEnv(~config, ~logger)
-  await storage.reset()
-  await storage.close()
-}
-
 // Rejection carried by `onError`: the failure is already logged with full
 // context, so callers should act on it (exit / re-throw) without logging again.
 exception FatalError(exn)

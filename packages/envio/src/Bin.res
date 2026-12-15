@@ -9,13 +9,7 @@ type startCmd = {
   env: dict<JSON.t>,
   config: Core.loadConfigOptions,
 }
-type migrateCmd = {reset: bool, config: Core.loadConfigOptions}
-type dropSchemaCmd = {config: Core.loadConfigOptions}
-
-type command =
-  | Start(startCmd)
-  | Migrate(migrateCmd)
-  | DropSchema(dropSchemaCmd)
+type command = Start(startCmd)
 
 let decodeCommand = (json: JSON.t): command => {
   let obj = switch json->JSON.Decode.object {
@@ -28,8 +22,6 @@ let decodeCommand = (json: JSON.t): command => {
   }
   switch kind {
   | "start" => Start(json->(Utils.magic: JSON.t => startCmd))
-  | "migrate" => Migrate(json->(Utils.magic: JSON.t => migrateCmd))
-  | "drop-schema" => DropSchema(json->(Utils.magic: JSON.t => dropSchemaCmd))
   | other => JsError.throwWithMessage(`Unknown command kind: ${other}`)
   }
 }
@@ -58,8 +50,9 @@ let runWith = async (args, ~logger) => {
       await Main.start(~logger)
     } else {
       switch (await Core.runCli(args))->Null.toOption {
-      // Rust-only command (codegen / init / stop / docker / metrics / help /
-      // version / scripts): nothing for JS to do, exit cleanly.
+      // Rust-only command (codegen / init / stop / docker / db-migrate /
+      // metrics / help / version / scripts): nothing for JS to do, exit
+      // cleanly.
       | None => ()
       | Some(json) =>
         switch decodeCommand(json->JSON.parseOrThrow) {
@@ -70,12 +63,6 @@ let runWith = async (args, ~logger) => {
           applyEnv(env)
           Config.setSource(config)
           await Main.start(~logger, ~reset)
-        | Migrate({reset, config}) =>
-          Config.setSource(config)
-          await Main.migrate(~logger, ~reset)
-        | DropSchema({config}) =>
-          Config.setSource(config)
-          await Main.dropSchema(~logger)
         }
       }
     }

@@ -199,6 +199,131 @@ impl UnboundServer {
     }
 }
 
+/// What reads the head of a chain whose `start_block` is `latest`: the
+/// sources config.yaml names, or for a chain `host_sourced_chain_ids` names,
+/// the sources JavaScript made.
+fn source_heads(
+    config: &config::IndexerConfig,
+    host_sourced_chain_ids: &[i64],
+    host_sources_by_chain: HashMap<i64, Vec<Arc<dyn crate::sources::data_source::DataSource>>>,
+    retry: HeadRetry,
+    timing: crate::fetching::source_manager::Timing,
+    clock: Arc<dyn crate::clock::Clock>,
+    logger: &BoundLogger,
+) -> latest_start_block::SourceHeads {
+    let startup = &config.startup;
+    latest_start_block::SourceHeads {
+        // Only the height is read, never an address-filtered range.
+        sources_configs_by_chain: startup
+            .chains
+            .iter()
+            .filter(|chain| !host_sourced_chain_ids.contains(&chain.id))
+            .filter_map(|chain| config.chain_sources(chain.id, 1))
+            .map(|sources| (sources.chain_id, sources))
+            .collect(),
+        host_sources_by_chain,
+        ecosystem: startup.ecosystem,
+        should_checksum: !startup.lowercase_addresses,
+        retry,
+        logger: logger.clone(),
+        timing,
+        clock,
+    }
+}
+
+/// Connects nothing new: makes `storage` fit the config and resumes where
+/// each chain starts. A refusal is the operator's to act on; a failure is
+/// logged here too.
+async fn start_storage(
+    storage: &StorageHandle,
+    heads: &latest_start_block::SourceHeads,
+    config: &config::StartupConfig,
+    options: &Options,
+    cache_dir: PathBuf,
+    logger: &BoundLogger,
+) -> std::result::Result<Started, String> {
+    let startup_storage = ServiceStartup {
+        storage: storage.inner.clone(),
+        cache_dir,
+        logger: storage.logger.clone(),
+    };
+    match startup::start(&startup_storage, heads, config, options, logger).await {
+        Ok(started) => Ok(started),
+        Err(StartupError::Refused(message)) => Err(message),
+        Err(StartupError::Failed(error)) => {
+            let message = format!("{error:#}");
+            logger.log(
+                Level::ERROR,
+                "Failed to initialize the indexer storage.",
+                &json!({ "err": message }),
+            );
+            Err(message)
+        }
+    }
+}
+
+/// `envio local db-migrate up` (and `setup`, which wipes the storage first
+/// with `reset`): makes the storage the environment names fit `config`, as an
+/// indexer's start would, and closes it.
+pub(crate) async fn migrate(
+    config: &config::IndexerConfig,
+    reset: bool,
+    cache_dir: PathBuf,
+    logger: &BoundLogger,
+) -> std::result::Result<(), String> {
+    let options = StorageOptions::of(
+        &config.env,
+        Some(&config.startup),
+        StorageOverrides::default(),
+    )?;
+    let storage = StorageHandle::connect(options, config.schema.clone(), logger.clone())
+        .map_err(|error| error.reason.clone())?;
+    let heads = source_heads(
+        config,
+        &[],
+        HashMap::new(),
+        HeadRetry::Once,
+        timing(None),
+        ClockHandle::real().clock(),
+        logger,
+    );
+    let options = Options {
+        purpose: Purpose::Migrate,
+        reset,
+        is_development_mode: false,
+        is_per_chain: storage.inner.schema.sequence == Sequence::PerChain,
+    };
+    let started = start_storage(
+        &storage,
+        &heads,
+        &config.startup,
+        &options,
+        cache_dir,
+        logger,
+    )
+    .await;
+    storage.inner.close();
+    started.map(|_| ())
+}
+
+/// `envio local db-migrate down`: drops everything the indexer keeps in the
+/// storage the environment names for `config`.
+pub(crate) async fn drop_schema(
+    config: &config::IndexerConfig,
+    logger: &BoundLogger,
+) -> std::result::Result<(), String> {
+    let options = StorageOptions::of(
+        &config.env,
+        Some(&config.startup),
+        StorageOverrides::default(),
+    )?;
+    let storage = StorageHandle::connect(options, config.schema.clone(), logger.clone())
+        .map_err(|error| error.reason.clone())?;
+    let reset = storage.inner.reset().await;
+    storage.inner.close();
+    reset.map_err(|error| crate::storage::postgres::error::message_of(&error))
+}
+
 /// Dumps the effect cache through the indexer's own storage.
 fn dump_on(
     storage: Arc<crate::storage::Storage>,
@@ -438,75 +563,48 @@ impl Indexer {
             &latest_start_block_sources,
             latest_start_block_source_chain_ids,
         );
-        let startup = &config.startup;
-        let heads = latest_start_block::SourceHeads {
-            // Only the height is read, never an address-filtered range.
-            sources_configs_by_chain: startup
-                .chains
-                .iter()
-                .filter(|chain| !host_sourced_chain_ids.contains(&chain.id))
-                .filter_map(|chain| config.chain_sources(chain.id, 1))
-                .map(|sources| (sources.chain_id, sources))
-                .collect(),
+        let heads = source_heads(
+            &config,
+            &host_sourced_chain_ids,
             host_sources_by_chain,
-            ecosystem: startup.ecosystem,
-            should_checksum: !startup.lowercase_addresses,
-            retry: options.head_retry.unwrap_or(match purpose {
+            options.head_retry.unwrap_or(match purpose {
                 Purpose::Migrate => HeadRetry::Once,
                 Purpose::Index | Purpose::Supervise => HeadRetry::UntilItAnswers,
             }),
-            logger: logger.clone(),
-            timing: timing(options.source_timing),
-            clock: clock.clock(),
-        };
+            timing(options.source_timing),
+            clock.clock(),
+            &logger,
+        );
         let run_clock = clock.clock();
-        let service = storage.inner.clone();
         let startup_options = Options {
             purpose,
             reset: options.reset,
             is_development_mode: options.is_development_mode,
-            is_per_chain: service.schema.sequence == Sequence::PerChain,
+            is_per_chain: storage.inner.schema.sequence == Sequence::PerChain,
         };
-        let startup_storage = ServiceStartup {
-            storage: service,
-            cache_dir: PathBuf::from(options.cache_dir),
-            logger: storage.logger.clone(),
-        };
+        let cache_dir = PathBuf::from(options.cache_dir);
         let started = async move {
-            let started = startup::start(
-                &startup_storage,
+            let started = start_storage(
+                &storage,
                 &heads,
                 &config.startup,
                 &startup_options,
+                cache_dir,
                 &logger,
             )
-            .await;
-            match started {
-                Ok(started) => {
-                    let server = server.map(UnboundServer::bind).transpose()?;
-                    let indexer =
-                        Indexer::started(config, storage, started, readings, server, display)?;
-                    if let IndexerChains::Supervising(chains) = &indexer.chains {
-                        indexer.readings.start_supervising(
-                            &chains.config.startup,
-                            &chains.progress,
-                            run_clock,
-                            target_buffer_size,
-                        );
-                    }
-                    Ok(indexer)
-                }
-                Err(StartupError::Refused(message)) => Err(napi::Error::from_reason(message)),
-                Err(StartupError::Failed(error)) => {
-                    let message = format!("{error:#}");
-                    logger.log(
-                        Level::ERROR,
-                        "Failed to initialize the indexer storage.",
-                        &json!({ "err": message }),
-                    );
-                    Err(napi::Error::from_reason(message))
-                }
+            .await
+            .map_err(napi::Error::from_reason)?;
+            let server = server.map(UnboundServer::bind).transpose()?;
+            let indexer = Indexer::started(config, storage, started, readings, server, display)?;
+            if let IndexerChains::Supervising(chains) = &indexer.chains {
+                indexer.readings.start_supervising(
+                    &chains.config.startup,
+                    &chains.progress,
+                    run_clock,
+                    target_buffer_size,
+                );
             }
+            Ok(indexer)
         };
         env.spawn_future_with_callback(started, |env, indexer| {
             // A supervisor's run starts once it is made.

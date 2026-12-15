@@ -1,16 +1,19 @@
 use crate::{
     cli_args::clap_definitions::{DbMigrateSubcommands, LocalCommandTypes, LocalDockerSubcommands},
-    config_parsing::system_config::SystemConfig,
-    docker_env,
-    executor::{Command, ConfigSource},
+    config_parsing::{indexer_env::IndexerEnv, system_config::SystemConfig},
+    docker_env, indexer,
+    indexer::config::{CommandFields, IndexerConfig},
+    logger::Logger,
     project_paths::ParsedProjectPaths,
 };
 use anyhow::{Context, Result};
+use std::sync::Arc;
 
 pub(super) async fn run_local(
     local_commands: &LocalCommandTypes,
     project_paths: &ParsedProjectPaths,
-) -> Result<Option<Command>> {
+    project_flags: &str,
+) -> Result<()> {
     let config =
         SystemConfig::parse_from_project_files(project_paths).context("Failed parsing config")?;
 
@@ -27,27 +30,43 @@ pub(super) async fn run_local(
                 })
                 .await
                 .map(|_| ())?;
-                Ok(None)
+                Ok(())
             }
             LocalDockerSubcommands::Down => {
                 docker_env::down().await?;
-                Ok(None)
+                Ok(())
             }
         },
-        LocalCommandTypes::DbMigrate(subcommand) => match subcommand {
-            DbMigrateSubcommands::Up => Ok(Some(Command::Migrate {
-                reset: false,
-                config: ConfigSource::of(&config),
-            })),
-
-            DbMigrateSubcommands::Down => Ok(Some(Command::DropSchema {
-                config: ConfigSource::of(&config),
-            })),
-
-            DbMigrateSubcommands::Setup => Ok(Some(Command::Migrate {
-                reset: true,
-                config: ConfigSource::of(&config),
-            })),
-        },
+        LocalCommandTypes::DbMigrate(subcommand) => {
+            let env = IndexerEnv::from_process().map_err(anyhow::Error::msg)?;
+            let config = IndexerConfig::new(
+                &config,
+                &CommandFields {
+                    project_flags: Some(project_flags.to_string()),
+                    ..CommandFields::default()
+                },
+                Arc::new(env),
+            )?;
+            let logger = Logger::from_environment()
+                .map_err(|error| anyhow::Error::msg(error.reason.clone()))?;
+            let bound_logger = logger.bind(vec![]);
+            // Where the indexer keeps its effect cache, from where the
+            // command runs.
+            let cache_dir = std::env::current_dir()
+                .context("Failed reading the working directory")?
+                .join(".envio")
+                .join("cache");
+            let done = match subcommand {
+                DbMigrateSubcommands::Up => {
+                    indexer::migrate(&config, false, cache_dir, &bound_logger).await
+                }
+                DbMigrateSubcommands::Setup => {
+                    indexer::migrate(&config, true, cache_dir, &bound_logger).await
+                }
+                DbMigrateSubcommands::Down => indexer::drop_schema(&config, &bound_logger).await,
+            };
+            logger.flush();
+            done.map_err(anyhow::Error::msg)
+        }
     }
 }

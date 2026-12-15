@@ -26,8 +26,8 @@ use clap::{CommandFactory, FromArgMatches};
 use schemars::schema_for;
 
 /// A deferred work item the executor asks its host to run after Rust returns.
-/// Anything that must run in the JS event loop (migrations, indexer start,
-/// anything that loads `envio/src/*.res.mjs`) is encoded as a `Command`.
+/// Anything that must run in the JS event loop (the indexer start, anything
+/// that loads `envio/src/*.res.mjs`) is encoded as a `Command`.
 ///
 /// Wire format: serde-tagged JSON on the `kind` field.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -40,13 +40,6 @@ pub(crate) enum Command {
         reset: bool,
         cwd: String,
         env: serde_json::Map<String, serde_json::Value>,
-        config: ConfigSource,
-    },
-    Migrate {
-        reset: bool,
-        config: ConfigSource,
-    },
-    DropSchema {
         config: ConfigSource,
     },
 }
@@ -105,7 +98,7 @@ pub(crate) async fn execute(
     envio_package_dir: Option<&str>,
 ) -> Result<Option<Command>> {
     let project_flags = project_flags(&command_line_args.project_paths);
-    let command = execute_command(command_line_args, envio_package_dir).await?;
+    let command = execute_command(command_line_args, envio_package_dir, &project_flags).await?;
     Ok(command.map(|command| command.with_project_flags(project_flags)))
 }
 
@@ -147,9 +140,7 @@ fn project_flags(project_paths: &ProjectPaths) -> String {
 impl Command {
     fn with_project_flags(mut self, project_flags: String) -> Self {
         if !project_flags.is_empty() {
-            let (Command::Start { config, .. }
-            | Command::Migrate { config, .. }
-            | Command::DropSchema { config }) = &mut self;
+            let Command::Start { config, .. } = &mut self;
             config.command.project_flags = project_flags;
         }
         self
@@ -159,6 +150,7 @@ impl Command {
 async fn execute_command(
     command_line_args: CommandLineArgs,
     envio_package_dir: Option<&str>,
+    project_flags: &str,
 ) -> Result<Option<Command>> {
     let global_project_paths = command_line_args.project_paths;
     let parsed_project_paths = ParsedProjectPaths::try_from(global_project_paths.clone())
@@ -231,7 +223,8 @@ async fn execute_command(
         }
 
         CommandType::Local(local_commands) => {
-            Ok(local::run_local(&local_commands, &parsed_project_paths).await?)
+            local::run_local(&local_commands, &parsed_project_paths, project_flags).await?;
+            Ok(None)
         }
 
         CommandType::Script(Script::PrintCliHelpMd) => {
@@ -496,29 +489,21 @@ chains:
 
 #[cfg(test)]
 mod project_flags_tests {
-    use super::{Command, execute};
     use crate::cli_args::clap_definitions::CommandLineArgs;
     use clap::Parser;
 
-    async fn project_flags(args: &[&str]) -> serde_json::Value {
-        let command = execute(CommandLineArgs::parse_from(args), None)
-            .await
-            .expect("the command should run")
-            .expect("the command should hand work to the runtime");
-        let Command::Migrate { config, .. } = command else {
-            panic!("expected a migration, got {command:?}");
-        };
-        config.command.project_flags.into()
+    fn project_flags(args: &[&str]) -> serde_json::Value {
+        super::project_flags(&CommandLineArgs::parse_from(args).project_paths).into()
     }
 
     // The runtime prints commands for the operator to run next, and they have to
     // find the same project the operator's own command did.
-    #[tokio::test]
-    async fn carries_the_flags_that_locate_the_project() {
+    #[test]
+    fn carries_the_flags_that_locate_the_project() {
         let directory = format!("{}/../../scenarios/split_test", env!("CARGO_MANIFEST_DIR"));
         assert_eq!(
             (
-                project_flags(&["envio", "local", "db-migrate", "up", "-d", &directory]).await,
+                project_flags(&["envio", "local", "db-migrate", "up", "-d", &directory]),
                 project_flags(&[
                     "envio",
                     "local",
@@ -528,8 +513,7 @@ mod project_flags_tests {
                     &directory,
                     "--config",
                     "config.head.yaml",
-                ])
-                .await,
+                ]),
             ),
             (
                 serde_json::json!(format!("-d {directory}")),

@@ -613,7 +613,3 @@ let make = (
     close,
   }
 }
-
-// The stores the environment names for the config's entities.
-let makeFromEnv = (~config: Config.t, ~logger, ~overrides=?, ~cacheDir=?) =>
-  make(~client=makeClient(~config, ~logger, ~overrides?), ~cacheDir?)
