@@ -477,6 +477,7 @@ fn build_chain(
     )?;
     let mut chain_sources = host_sources;
     let mut simulate_delivery = None;
+    let mut end_block = progress.end_block;
     if let Some((items_json, registrations)) = simulate {
         let source = SimulateSource::new(
             &simulate_chain(
@@ -490,6 +491,9 @@ fn build_chain(
             &chain_buffer,
         )
         .map_err(napi::Error::from_reason)?;
+        if end_block.is_none() {
+            end_block = Some(simulate_end_block(chain_config, source.end_block())?);
+        }
         simulate_delivery = Some(source.delivery());
         chain_sources = vec![Arc::new(source) as Arc<dyn DataSource>];
     } else if let Some(sources) = config_sources {
@@ -510,7 +514,7 @@ fn build_chain(
     let params = ChainFetchParams {
         chain_id: progress.id,
         start_block,
-        end_block: progress.end_block,
+        end_block,
         on_event_registrations,
         max_addr_in_partition: config.max_addr_in_partition,
         known_height: progress.source_block_number,
@@ -587,6 +591,26 @@ fn build_chain(
     ))
 }
 
+/// Where a run the test gave no endBlock ends: the highest block its
+/// `simulate` items reach, which config.yaml's endBlock bounds.
+fn simulate_end_block(chain_config: &ConfigChain, highest_block: u64) -> napi::Result<i64> {
+    let highest_block = i64::try_from(highest_block).map_err(|_| {
+        napi::Error::from_reason(format!(
+            "The simulate items of chain {} reach block {highest_block}, past the highest block an indexer can run to.",
+            chain_config.id
+        ))
+    })?;
+    match chain_config.end_block {
+        Some(config_end_block) if highest_block > config_end_block => {
+            Err(napi::Error::from_reason(format!(
+                "Invalid block range for chain {}: the simulate items reach block {highest_block}, past config.endBlock ({config_end_block}). Give every item a block at most {config_end_block}.",
+                chain_config.id
+            )))
+        }
+        Some(_) | None => Ok(highest_block),
+    }
+}
+
 /// What a chain's `simulate` items are read against.
 fn simulate_chain(
     startup: &StartupConfig,
@@ -602,8 +626,7 @@ fn simulate_chain(
         first_block: u64::try_from(progress.progress_block_number + 1).unwrap_or(0),
         end_block: progress
             .end_block
-            .and_then(|end_block| u64::try_from(end_block).ok())
-            .unwrap_or(0),
+            .and_then(|end_block| u64::try_from(end_block).ok()),
         chain_count: startup.chains.len(),
         contracts: declared_contracts
             .iter()

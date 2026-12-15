@@ -248,18 +248,17 @@ let installMockSourceRegistrations = (
       }
       let eventConfig = contractEvents->Array.getUnsafe(eventIndex)
       let add = (~contractRegisterSlot) => {
-        let index =
-          registrations.compiled->Core.Testing.addMockEvent(
-            ~chainId=chainConfig.id,
-            {
-              contractName,
-              contractIndex,
-              eventIndex,
-              isWildcard,
-              handlerSlot,
-              ?contractRegisterSlot,
-            },
-          )
+        let index = registrations.compiled->Core.Testing.addMockEvent(
+          ~chainId=chainConfig.id,
+          {
+            contractName,
+            contractIndex,
+            eventIndex,
+            isWildcard,
+            handlerSlot,
+            ?contractRegisterSlot,
+          },
+        )
         (registrations.compiled->Core.compiledChain(chainConfig.id)).events->Array.getUnsafe(index)
       }
       let mockRegistrations = {
