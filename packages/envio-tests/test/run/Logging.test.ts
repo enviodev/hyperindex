@@ -76,9 +76,10 @@ describe("Logging Output (process ending)", () => {
   const runToEnd = (exit: string, { asPid1 = false } = {}) => {
     const node = [process.execPath, "test/fixtures/ExitFlush.res.mjs"];
     // PID 1 of a PID namespace of its own, as a container's entrypoint runs.
-    const [command, ...args] = asPid1
-      ? ["unshare", "--user", "--map-root-user", "--pid", "--fork", "--kill-child", ...node]
-      : node;
+    // Making one takes root, which a CI runner grants through sudo.
+    const unshare = ["unshare", "--pid", "--fork", "--kill-child"];
+    const asRoot = process.getuid?.() === 0 ? unshare : ["sudo", "-n", "-E", ...unshare];
+    const [command, ...args] = asPid1 ? [...asRoot, ...node] : node;
     const child = spawnSync(command, args, {
       encoding: "utf-8",
       env: { ...process.env, ENVIO_TEST_LOGGING_FORMAT: "1", ENVIO_TEST_EXIT: exit },
@@ -87,7 +88,7 @@ describe("Logging Output (process ending)", () => {
     });
     if (child.stdout === "") {
       throw new Error(
-        `The process wrote nothing. On Ubuntu, \`unshare\` needs \`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\`.\n${child.stderr}`,
+        `The process wrote nothing. Running it as PID 1 takes root, or sudo without a password.\n${child.stderr}`,
       );
     }
     return {
