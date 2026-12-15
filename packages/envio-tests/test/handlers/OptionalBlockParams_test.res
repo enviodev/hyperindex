@@ -128,21 +128,8 @@ describe("optional block params", () => {
         'Reason: Expected int32 | undefined, received "not_a_number"',
     );
   });
-
-  // Without simulate items and without an endBlock the run enters auto-exit
-  // mode. It has no real source to read from, so race a timeout and assert only
-  // that block-range validation didn't reject it.
-  it("enters auto-exit mode when endBlock is omitted without simulate", async (t) => {
-    const indexer = createTestIndexer();
-    const message = await messageOf(() =>
-      Promise.race([
-        indexer.process({ chains: { 1: { startBlock: 1 } } }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3000)),
-      ]),
-    );
-
-    t.expect(message === undefined || !message.includes("endBlock is required")).toBe(true);
-  });
+  // Omitting endBlock without simulate items is OnBlockAutoExit_test's, against
+  // a served chain.
 });
 `,
 )

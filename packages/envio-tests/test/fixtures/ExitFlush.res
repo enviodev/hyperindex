@@ -17,6 +17,10 @@ switch NodeJs.Process.process.env->Dict.get("ENVIO_TEST_EXIT") {
 | Some("signal") =>
   NodeJs.Process.kill(NodeJs.Process.pid, "SIGTERM")->ignore
   keepAlive()
+| Some("signal after a failing finish") =>
+  Core.getAddon().finishOnProcessEnd(() => JsError.throwWithMessage("Failed to finish."))
+  NodeJs.Process.kill(NodeJs.Process.pid, "SIGTERM")->ignore
+  keepAlive()
 | Some("handled signal") =>
   NodeJs.Process.onSignal("SIGINT", () => {
     logger->Logger.info("handled")

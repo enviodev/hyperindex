@@ -71,6 +71,9 @@ type addon = {
   // The environment a forked worker starts with: this process's, with the
   // overrides set over it.
   forkedEnvironment: dict<string> => dict<string>,
+  // Calls the function once as the process ends: on exit, or on a signal
+  // nothing else listens for, which the process then ends with.
+  finishOnProcessEnd: (unit => unit) => unit,
   encodeIndexedTopic: (~abiType: string, ~value: unknown) => EvmTypes.Hex.t,
   @as("ProjectConfig")
   projectConfig: projectConfigCtor,
@@ -446,8 +449,6 @@ external compileRegistrations: (registry, array<ChainId.t>) => compiledRegistrat
 @send external compiledChain: (compiledRegistrations, ChainId.t) => compiledChain = "chain"
 @get
 external skippedEventsMessage: compiledRegistrations => Null.t<string> = "skippedEventsMessage"
-@send external copyRegistrations: compiledRegistrations => compiledRegistrations = "copy"
-@send external copyEventRegistration: (compiledRegistrations, ChainId.t, int) => int = "copyEvent"
 
 let loadProjectConfig = options => getAddon().projectConfig->loadProjectConfigRaw(options)
 

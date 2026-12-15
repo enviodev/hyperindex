@@ -33,7 +33,7 @@ chains:
     contracts:
       - name: Factory
         address:
-          - 0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f
+          - "0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f"
       - name: Pair
         # No address here: will be registered by contractRegister
 ```

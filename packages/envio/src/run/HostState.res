@@ -180,8 +180,6 @@ type t = {
   // A batch's handlers are running. They run on after a stop, until their
   // work settles.
   mutable isRunningHandlers: bool,
-  // None off the simulate path.
-  simulateDeadInputTracker: option<SimulateDeadInputTracker.t>,
   // --- Metric counters, rendered by Rust at scrape time. ---
   mutable preloadSeconds: float,
   mutable processingSeconds: float,
@@ -302,7 +300,6 @@ let make = (
     effectIds: Map.fromArray(registeredEffects),
     deliveries: Delivery.make(),
     isRunningHandlers: false,
-    simulateDeadInputTracker: SimulateDeadInputTracker.makeFromConfig(config),
     preloadSeconds: 0.,
     processingSeconds: 0.,
     processingStalledOnStorageWriteSeconds: 0.,
@@ -336,6 +333,8 @@ let makeFromDbState = (
   ~effectCallRecorder=?,
   ~runsDeliveries=?,
   ~registeredEffects=?,
+  // The test indexer's `simulate` items as JSON, by chain id.
+  ~simulateByChainId=Dict.make(),
 ) => {
   let clock =
     sourceTiming->Option.flatMap((timing: Runtime.timing) => timing.clock)->Option.getOr(Clock.real)
@@ -344,7 +343,7 @@ let makeFromDbState = (
   let hostSources = []
   indexer
   ->Indexer.chains
-  ->Array.forEach(({id: chainId, startBlock}) => {
+  ->Array.forEach(({id: chainId}) => {
     let chainConfig = config.chainMap->ChainMap.get(Config.getChain(config, ~chainId))
     let logger = logger->Logger.withChainId(chainId)
     let {
@@ -368,11 +367,15 @@ let makeFromDbState = (
       onRollbackHandlers,
     })
     ->ignore
-    startChains->Array.push({Runtime.chainId, boundFieldsJson: logger.boundFieldsJson})->ignore
+    startChains
+    ->Array.push({
+      Runtime.chainId,
+      boundFieldsJson: logger.boundFieldsJson,
+      simulate: ?(simulateByChainId->Dict.get(chainId->ChainId.toString)),
+    })
+    ->ignore
     chainConfig
-    ->Runtime.hostSourcesOf(~chainStartBlock=startBlock, ~addressStore=() =>
-      indexer->Runtime.addressStore(chainId)
-    )
+    ->Runtime.hostSourcesOf
     ->Runtime.chainSourcesOf(
       ~clock,
       ~resolveSelection=JsSource.resolveSelectionOf(
@@ -598,7 +601,6 @@ let isRunningHandlers = (state: t) => state.isRunningHandlers
 let setRunningHandlers = (state: t, isRunningHandlers) =>
   state.isRunningHandlers = isRunningHandlers
 let lastPrunedAtMillis = (state: t) => state.lastPrunedAtMillis
-let simulateDeadInputTracker = (state: t) => state.simulateDeadInputTracker
 
 // What only JavaScript counts, cumulative since the process started: what it
 // answers when Rust asks for a scrape, or a worker reports to its supervisor.

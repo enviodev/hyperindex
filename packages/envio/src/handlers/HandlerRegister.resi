@@ -21,7 +21,6 @@ let effectsOf: registration => array<Internal.effect>
 let activeEffects: unit => array<Internal.effect>
 let whileLoading: (unit => promise<unit>) => promise<unit>
 let finishRegistration: (~config: Config.t) => registrations
-let copy: registrations => registrations
 let chainOf: (registrations, ~chainId: ChainId.t) => chainRegistrations
 let throwIfFinishedRegistration: (~methodName: string) => unit
 

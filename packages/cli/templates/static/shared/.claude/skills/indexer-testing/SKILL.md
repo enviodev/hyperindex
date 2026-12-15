@@ -85,6 +85,19 @@ await indexer.process({
 });
 ```
 
+Each item becomes the log (Fuel receipt, SVM instruction) a chain would hold
+for it, and runs the handlers a fetched one would:
+
+- `srcAddress` defaults to the contract's first configured address. A handler
+  runs only if that address is indexed for the contract at the item's block,
+  or the handler is a wildcard.
+- `where` filters apply: params, SVM accounts, start blocks.
+- Params are written as the handler reads them. An indexed `string`, `bytes`,
+  array or tuple param is its keccak256 hash, as on chain.
+- An address may be a placeholder such as `"0xalice"`.
+- A param (SVM arg) left out takes its type's zero value.
+- An item no handler runs on fails the run.
+
 ## Entity State API
 
 Preset state before processing and read entities after.

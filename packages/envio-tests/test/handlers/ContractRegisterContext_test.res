@@ -34,9 +34,15 @@ type Swap {
   ~handlers=`
 import { indexer } from "envio";
 
-const state = globalThis as unknown as { seenChainIds: number[]; lateErrors: string[] };
+const state = globalThis as unknown as {
+  seenChainIds: number[];
+  lateErrors: string[];
+  lateAdds: Promise<void>[];
+};
 state.seenChainIds = [];
 state.lateErrors = [];
+// Each late add, once it has run, so the test waits for exactly these.
+state.lateAdds = [];
 
 indexer.contractRegister(
   { contract: "Factory", event: "PoolCreated" },
@@ -44,13 +50,18 @@ indexer.contractRegister(
     state.seenChainIds.push(context.chain.id);
     const add = context.chain.Pool.add;
     add(event.params.pool);
-    setTimeout(() => {
-      try {
-        add(event.params.pool);
-      } catch (error) {
-        state.lateErrors.push((error as Error).message);
-      }
-    }, 0);
+    state.lateAdds.push(
+      new Promise((resolve) =>
+        setTimeout(() => {
+          try {
+            add(event.params.pool);
+          } catch (error) {
+            state.lateErrors.push((error as Error).message);
+          }
+          resolve();
+        }, 0),
+      ),
+    );
   },
 );
 
@@ -62,7 +73,11 @@ indexer.onEvent({ contract: "Pool", event: "Swap" }, async ({ event, context }) 
 import { it } from "vitest";
 import { createTestIndexer } from "envio";
 
-const state = globalThis as unknown as { seenChainIds: number[]; lateErrors: string[] };
+const state = globalThis as unknown as {
+  seenChainIds: number[];
+  lateErrors: string[];
+  lateAdds: Promise<void>[];
+};
 const pool1 = "0x3333333333333333333333333333333333333333";
 const pool2 = "0x4444444444444444444444444444444444444444";
 
@@ -85,7 +100,7 @@ it("registers on each chain from one context, and refuses a late add", async (t)
       },
     },
   });
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await Promise.all(state.lateAdds);
 
   t.expect({
     seenChainIds: [...state.seenChainIds].sort(),

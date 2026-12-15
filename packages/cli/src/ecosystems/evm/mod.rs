@@ -7,6 +7,7 @@ pub(crate) mod abi;
 pub(crate) mod address;
 pub(crate) mod fields;
 pub(crate) mod format;
+pub(crate) mod log_encoder;
 pub(crate) mod registration;
 pub(crate) mod rpc_fields;
 pub(crate) mod rpc_responses;

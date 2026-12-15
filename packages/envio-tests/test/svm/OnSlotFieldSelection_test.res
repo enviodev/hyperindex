@@ -51,8 +51,8 @@ describe("onSlot field selection", () => {
           startBlock: 0,
           endBlock: 4,
           simulate: [
-            { block: { slot: 1, time: 1_700_000_001, hash: "slot1" } },
-            { block: { slot: 3, time: 1_700_000_003, hash: "slot3" } },
+            { block: { slot: 1, time: 1_700_000_001, hash: "SysvarC1ock11111111111111111111111111111111" } },
+            { block: { slot: 3, time: 1_700_000_003, hash: "SysvarRent111111111111111111111111111111111" } },
           ],
         },
       },
@@ -61,9 +61,9 @@ describe("onSlot field selection", () => {
       (await indexer.SlotBlock.getAll()).sort((a, b) => Number(a.id) - Number(b.id)),
     ).toEqual([
       { id: "0", time: undefined, hash: undefined },
-      { id: "1", time: 1_700_000_001, hash: "slot1" },
+      { id: "1", time: 1_700_000_001, hash: "SysvarC1ock11111111111111111111111111111111" },
       { id: "2", time: undefined, hash: undefined },
-      { id: "3", time: 1_700_000_003, hash: "slot3" },
+      { id: "3", time: 1_700_000_003, hash: "SysvarRent111111111111111111111111111111111" },
       { id: "4", time: undefined, hash: undefined },
     ]);
   });

@@ -114,6 +114,31 @@ describe("Simulate item defaults", () => {
     ]);
   });
 
+  it("errors when every automatic logIndex is used up", async (t) => {
+    const indexer = createTestIndexer();
+    await t
+      .expect(
+        indexer.process({
+          chains: {
+            137: {
+              startBlock: 1,
+              endBlock: 100,
+              simulate: [
+                // logIndex is typed \`number\`, which can't reach u64::MAX; the
+                // cast feeds the bigint maximum through to exercise the Rust
+                // guard, since an explicit maximum leaves no next index.
+                { contract: "Gravatar", event: "EmptyEvent", logIndex: 18446744073709551615n as unknown as number },
+                { contract: "Gravatar", event: "EmptyEvent" },
+              ],
+            },
+          },
+        }),
+      )
+      .rejects.toThrow(
+        "every automatic logIndex on this chain is used up. Give this event an explicit logIndex.",
+      );
+  });
+
   it("passes an explicit block timestamp through to the event", async (t) => {
     const indexer = createTestIndexer();
 
@@ -256,6 +281,28 @@ describe("Simulate item defaults", () => {
         },
       ],
     });
+  });
+
+  it("rejects an auto transactionIndex past the highest a transaction can take", async (t) => {
+    const indexer = createTestIndexer();
+    await t
+      .expect(
+        indexer.process({
+          chains: {
+            1: {
+              startBlock: 1,
+              endBlock: 10,
+              simulate: [
+                { transaction: { transactionIndex: 4294967295 } },
+                { transaction: {} },
+              ],
+            },
+          },
+        }),
+      )
+      .rejects.toThrow(
+        "already holds a transaction at index 4294967295, the highest a transactionIndex can take. Give this transaction an explicit transactionIndex.",
+      );
   });
 });
 `,
