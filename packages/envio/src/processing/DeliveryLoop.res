@@ -73,13 +73,14 @@ let removeRow = (state: HostState.t, row: row) => {
 }
 
 let outcomeOf = (
-  {row, firstAttemptedAt, error}: Delivery.outcome,
+  {row, attemptCount, firstAttemptedAt, lastAttemptedAt, error}: Delivery.outcome,
 ): StorageClient.deliveryOutcome => {
   chainId: row.lane.chainId,
   checkpointId: row.checkpointId,
   index: row.index,
-  attemptCount: row.attemptCount,
+  attemptCount,
   firstAttemptedAt,
+  lastAttemptedAt,
   ?error,
 }
 
@@ -103,11 +104,23 @@ let inBackground = (state: HostState.t, work: promise<unit>, ~operation) =>
   })
   ->ignore
 
+// The failures a write records: each row's latest, and none for a row the
+// same write finishes. A slow write leaves several outcomes of one row to the
+// next; an UPDATE matching a row twice keeps either, and the failed one runs
+// after the succeeded one.
+let latestFailures = ({succeeded, failed, givenUp}: Delivery.outcomes) => {
+  let byRow = Map.make()
+  failed->Array.forEach((outcome: Delivery.outcome) => byRow->Map.set(outcome.row, outcome))
+  succeeded->Array.forEach((outcome: Delivery.outcome) => byRow->Map.delete(outcome.row)->ignore)
+  givenUp->Array.forEach((outcome: Delivery.outcome) => byRow->Map.delete(outcome.row)->ignore)
+  byRow->Map.values->Iterator.toArray
+}
+
 // One `recordDeliveryOutcomes` at a time, taking every outcome that came in
 // while the last one was on its way.
 let rec recordOutcomes = async (state: HostState.t) => {
   let loop = state->HostState.deliveries
-  let {succeeded, failed, givenUp} = loop.outcomes
+  let {succeeded, failed, givenUp} as outcomes = loop.outcomes
   if (
     !loop.isRecording &&
     (succeeded->Utils.Array.notEmpty ||
@@ -121,7 +134,7 @@ let rec recordOutcomes = async (state: HostState.t) => {
     let _ = await state->ConnectionRetry.retryUntilReachable(~operation="delivery outcomes", () =>
       storage.recordDeliveryOutcomes(
         ~succeeded=succeeded->Array.map(outcomeOf),
-        ~failed=failed->Array.map(outcomeOf),
+        ~failed=outcomes->latestFailures->Array.map(outcomeOf),
         ~givenUp=givenUp->Array.map(outcomeOf),
         ~at,
       )
@@ -302,12 +315,12 @@ and attempt = async (
     }
     let logger = state->rowLogger(row)
     row.attemptCount = row.attemptCount + 1
+    let attemptedAt = clock.wallTime()
     let firstAttemptedAt = switch row.firstAttemptedAt {
     | Some(at) => at
     | None =>
-      let at = clock.wallTime()
-      row.firstAttemptedAt = Some(at)
-      at
+      row.firstAttemptedAt = Some(attemptedAt)
+      attemptedAt
     }
     let run: RunScope.deliveryRun = {
       effectName: effect.name,
@@ -333,21 +346,34 @@ and attempt = async (
     if isBlockRemoved {
       row.lane.removedAttempting = row.lane.removedAttempting - 1
     }
+    let outcomeWith = (~error): Delivery.outcome => {
+      row,
+      attemptCount: row.attemptCount,
+      firstAttemptedAt,
+      lastAttemptedAt: attemptedAt,
+      error,
+    }
     switch outcome {
     | Ok(_) =>
       state->removeRow(row)
-      loop.outcomes.succeeded->Array.push({row, firstAttemptedAt, error: None})->ignore
+      loop.outcomes.succeeded
+      ->Array.push(outcomeWith(~error=None))
+      ->ignore
     | Error(exn) =>
       let error = exn->errorText
       let failingForMs = clock.wallTime() -. firstAttemptedAt
       if isBlockRemoved {
         state->removeRow(row)
-        loop.outcomes.failed->Array.push({row, firstAttemptedAt, error: Some(error)})->ignore
+        loop.outcomes.failed
+        ->Array.push(outcomeWith(~error=Some(error)))
+        ->ignore
       } else {
         switch giveUpAfterMs {
         | Some(giveUpAfterMs) if failingForMs >= giveUpAfterMs =>
           state->removeRow(row)
-          loop.outcomes.givenUp->Array.push({row, firstAttemptedAt, error: Some(error)})->ignore
+          loop.outcomes.givenUp
+          ->Array.push(outcomeWith(~error=Some(error)))
+          ->ignore
           logger->Logger.warn(
             `Effect "${effect.name}" gave up on a delivery: "retry.giveUpAfter" of ${EffectOptions.formatDuration(
                 giveUpAfterMs,
@@ -355,7 +381,9 @@ and attempt = async (
             ~params={"err": exn},
           )
         | _ =>
-          loop.outcomes.failed->Array.push({row, firstAttemptedAt, error: Some(error)})->ignore
+          loop.outcomes.failed
+          ->Array.push(outcomeWith(~error=Some(error)))
+          ->ignore
           let waitMs = backoff->LoadLayer.backoffMs(~failures=row.attemptCount)
           row.state = BackingOff
           switch inMemTable.stats->EffectState.recordRetriedFailure {

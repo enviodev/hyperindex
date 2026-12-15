@@ -74,8 +74,13 @@ and lane = {
 
 type outcome = {
   row: row,
+  // The row's count with the attempt this outcome ends: a later attempt may
+  // have started by the time it is recorded.
+  attemptCount: int,
   // Unix milliseconds.
   firstAttemptedAt: float,
+  // When the attempt this outcome ends started. Unix milliseconds.
+  lastAttemptedAt: float,
   error: option<string>,
 }
 

@@ -183,6 +183,8 @@ pub struct DeliveryOutcomeInput {
     pub attempt_count: i32,
     /// Unix milliseconds.
     pub first_attempted_at: f64,
+    /// Unix milliseconds.
+    pub last_attempted_at: f64,
     pub error: Option<String>,
 }
 
@@ -237,6 +239,7 @@ fn delivery_outcomes(outcomes: Vec<DeliveryOutcomeInput>) -> napi::Result<Vec<De
                 index: outcome.index,
                 attempt_count: outcome.attempt_count,
                 first_attempted_at: outcome.first_attempted_at,
+                last_attempted_at: outcome.last_attempted_at,
                 error: outcome.error,
             })
         })

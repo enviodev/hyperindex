@@ -425,6 +425,8 @@ pub(crate) fn delivery_outcome_fields() -> Vec<Field> {
         Field::new("status", delivery_status_type()),
         Field::new("attempt_count", FieldType::Int32),
         nullable("first_attempted_at", FieldType::Date),
+        // When the latest attempt started.
+        nullable("last_attempted_at", FieldType::Date),
         nullable("finished_at", FieldType::Date),
         // The last failure's message, cut to 1000 characters.
         nullable("last_error", FieldType::String),

@@ -274,6 +274,7 @@ let row = (
   ~attemptCount,
   ~requestedAt=0.,
   ~firstAttemptedAt=?,
+  ~lastAttemptedAt=?,
   ~finishedAt=?,
   ~lastError=?,
 ): IndexerRunner.deliveryRow => {
@@ -287,6 +288,7 @@ let row = (
   attemptCount,
   requestedAt,
   firstAttemptedAt,
+  lastAttemptedAt,
   finishedAt,
   lastError,
 }
@@ -333,6 +335,7 @@ describe("A delivery", () => {
             ~status="succeeded",
             ~attemptCount=1,
             ~firstAttemptedAt=0.,
+            ~lastAttemptedAt=0.,
             ~finishedAt=0.,
           ),
         ],
@@ -380,6 +383,7 @@ describe("A delivery", () => {
             ~status="succeeded",
             ~attemptCount=3,
             ~firstAttemptedAt=0.,
+            ~lastAttemptedAt=3000.,
             ~finishedAt=3000.,
             ~lastError="notifySwap:p5 failed",
           ),
@@ -390,10 +394,56 @@ describe("A delivery", () => {
             ~attemptCount=1,
             ~requestedAt=500.,
             ~firstAttemptedAt=500.,
+            ~lastAttemptedAt=500.,
             ~finishedAt=500.,
           ),
         ],
         [("notifySwap", `Effect "notifySwap" ${retryWarning}`, Some(JSON.Encode.int(1)))],
+      ))
+    },
+  )
+
+  // https://github.com/enviodev/hyperindex/issues/1979
+  // A slow or unreachable database holds the outcomes of later attempts
+  // until the write before them ends; the row then shows the latest attempt.
+  let releaseFirstRecord = ref(() => ())
+  scenario->Scenario.it(
+    "keeps its latest attempt when one write records several of its outcomes",
+    ~sources=[{chain: 1}],
+    ~mapStorage=storage => {
+      let isFirst = ref(true)
+      {
+        ...storage,
+        recordDeliveryOutcomes: async (~succeeded, ~failed, ~givenUp, ~at) => {
+          if isFirst.contents {
+            isFirst := false
+            await Promise.make((resolve, _) => releaseFirstRecord := (() => resolve()))
+          }
+          await storage.recordDeliveryOutcomes(~succeeded, ~failed, ~givenUp, ~at)
+        },
+      }
+    },
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notifySwap:p5", times(2))])
+      await deliver(source(1), ~blocks=[5])
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(3000)
+      releaseFirstRecord.contents()
+      await indexer.advanceTime(0)
+      t.expect((readState().attempts, await indexer.queryDeliveries())).toEqual((
+        ["notifySwap:p5", "notifySwap:p5", "notifySwap:p5"],
+        [
+          row(
+            ~checkpointId=1,
+            ~pool="p5",
+            ~status="succeeded",
+            ~attemptCount=3,
+            ~firstAttemptedAt=0.,
+            ~lastAttemptedAt=3000.,
+            ~finishedAt=3000.,
+            ~lastError="notifySwap:p5 failed",
+          ),
+        ],
       ))
     },
   )
@@ -431,6 +481,7 @@ describe("A delivery", () => {
             ~status="succeeded",
             ~attemptCount=1,
             ~firstAttemptedAt=0.,
+            ~lastAttemptedAt=0.,
             ~finishedAt=0.,
           ),
           row(
@@ -441,6 +492,7 @@ describe("A delivery", () => {
             ~status="given_up",
             ~attemptCount=11,
             ~firstAttemptedAt=0.,
+            ~lastAttemptedAt=303_000.,
             ~finishedAt=303_000.,
             ~lastError="notifyBounded:p5 failed",
           ),
@@ -450,6 +502,7 @@ describe("A delivery", () => {
             ~status="succeeded",
             ~attemptCount=1,
             ~firstAttemptedAt=0.,
+            ~lastAttemptedAt=0.,
             ~finishedAt=0.,
           ),
           row(
@@ -460,6 +513,7 @@ describe("A delivery", () => {
             ~status="succeeded",
             ~attemptCount=1,
             ~firstAttemptedAt=0.,
+            ~lastAttemptedAt=0.,
             ~finishedAt=0.,
           ),
         ],
@@ -498,6 +552,7 @@ describe("A delivery", () => {
             ~status="pending",
             ~attemptCount=1,
             ~firstAttemptedAt=0.,
+            ~lastAttemptedAt=0.,
             ~lastError="notifySwap:p5 failed",
           ),
         ],
@@ -508,6 +563,7 @@ describe("A delivery", () => {
             ~status="succeeded",
             ~attemptCount=2,
             ~firstAttemptedAt=0.,
+            ~lastAttemptedAt=0.,
             ~finishedAt=0.,
             ~lastError="notifySwap:p5 failed",
           ),
@@ -742,6 +798,7 @@ describe("A delivery", () => {
             ~status="succeeded",
             ~attemptCount=2,
             ~firstAttemptedAt=0.,
+            ~lastAttemptedAt=3000.,
             ~finishedAt=3000.,
             ~lastError=`Effect "notifyLimited" did not finish within its timeout of 2 seconds.`,
           ),

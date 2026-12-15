@@ -1719,6 +1719,11 @@ fn outcome_params(outcomes: &[DeliveryOutcome], with_error: bool) -> Vec<Param> 
                 .iter()
                 .map(|o| Some(o.first_attempted_at.to_string())),
         ),
+        array_literal(
+            outcomes
+                .iter()
+                .map(|o| Some(o.last_attempted_at.to_string())),
+        ),
     ];
     if with_error {
         params.push(array_literal(outcomes.iter().map(|o| {

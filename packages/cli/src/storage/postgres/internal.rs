@@ -242,17 +242,18 @@ pub(crate) fn read_pending_deliveries(pg_schema: &str) -> String {
 }
 
 /// The deliveries of `$1`..`$3` (chain, checkpoint, index), with their
-/// attempt counts `$4` and first attempts `$5` (ms), and for `with_error` the
-/// last error `$6`, joined to the rows they update.
+/// attempt counts `$4`, first attempts `$5` and latest attempts `$6` (ms), and
+/// for `with_error` the last error `$7`, joined to the rows they update.
 fn delivery_outcomes(with_error: bool) -> String {
     let (error_param, error_column) = if with_error {
-        (", $6::TEXT[]", ", last_error")
+        (", $7::TEXT[]", ", last_error")
     } else {
         ("", "")
     };
     format!(
-        "unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[]{error_param}) AS \
-         o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at{error_column})"
+        "unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], \
+         $6::float8[]{error_param}) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, \
+         first_attempted_at, last_attempted_at{error_column})"
     )
 }
 
@@ -261,16 +262,16 @@ fn delivery_match() -> &'static str {
      d.\"delivery_index_in_checkpoint\" = o.delivery_index"
 }
 
-const FIRST_ATTEMPTED_AT: &str = "\"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", \
-     to_timestamp(o.first_attempted_at / 1000))";
+const ATTEMPTS: &str = "\"attempt_count\" = o.attempt_count, \"first_attempted_at\" = \
+     COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \
+     \"last_attempted_at\" = to_timestamp(o.last_attempted_at / 1000)";
 
-/// Deliveries sent, finished at `$6` (ms). A delivery a rollback cancelled
+/// Deliveries sent, finished at `$7` (ms). A delivery a rollback cancelled
 /// while its attempt was on the way was sent all the same, and says so.
 pub(crate) fn record_succeeded_deliveries(pg_schema: &str) -> String {
     format!(
         "UPDATE \"{pg_schema}\".\"{DELIVERIES}\" d SET \"status\" = 'succeeded', \"finished_at\" = \
-         to_timestamp($6::float8 / 1000), \"attempt_count\" = o.attempt_count, {FIRST_ATTEMPTED_AT}\n\
-         FROM {}\nWHERE {} AND d.\"status\" IN ('pending', 'rolled_back');",
+         to_timestamp($7::float8 / 1000), {ATTEMPTS}\nFROM {}\nWHERE {} AND d.\"status\" IN ('pending', 'rolled_back');",
         delivery_outcomes(false),
         delivery_match()
     )
@@ -279,20 +280,19 @@ pub(crate) fn record_succeeded_deliveries(pg_schema: &str) -> String {
 /// Attempts that failed and are retried, with their errors.
 pub(crate) fn record_failed_deliveries(pg_schema: &str) -> String {
     format!(
-        "UPDATE \"{pg_schema}\".\"{DELIVERIES}\" d SET \"attempt_count\" = o.attempt_count, \
-         {FIRST_ATTEMPTED_AT}, \"last_error\" = o.last_error\nFROM {}\nWHERE {};",
+        "UPDATE \"{pg_schema}\".\"{DELIVERIES}\" d SET {ATTEMPTS}, \"last_error\" = \
+         o.last_error\nFROM {}\nWHERE {};",
         delivery_outcomes(true),
         delivery_match()
     )
 }
 
-/// Deliveries whose `retry.giveUpAfter` passed, finished at `$7` (ms). Only a
+/// Deliveries whose `retry.giveUpAfter` passed, finished at `$8` (ms). Only a
 /// pending one: a rollback's cancel already said it is never sent.
 pub(crate) fn record_given_up_deliveries(pg_schema: &str) -> String {
     format!(
         "UPDATE \"{pg_schema}\".\"{DELIVERIES}\" d SET \"status\" = 'given_up', \"finished_at\" = \
-         to_timestamp($7::float8 / 1000), \"attempt_count\" = o.attempt_count, \
-         {FIRST_ATTEMPTED_AT}, \"last_error\" = o.last_error\nFROM {}\nWHERE {} AND d.\"status\" = \
+         to_timestamp($8::float8 / 1000), {ATTEMPTS}, \"last_error\" = o.last_error\nFROM {}\nWHERE {} AND d.\"status\" = \
          'pending';",
         delivery_outcomes(true),
         delivery_match()
@@ -789,7 +789,7 @@ mod tests {
                 enum_types("s"),
                 pending_deliveries_index("s"),
             ),
-            ("CREATE TABLE IF NOT EXISTS \"test_schema\".\"envio_effects\"(\"effect_name\" TEXT NOT NULL, \"effect_id\" SERIAL NOT NULL, \"mode\" \"test_schema\".envio_effect_mode NOT NULL, PRIMARY KEY(\"effect_name\"));".to_string(), "CREATE TABLE IF NOT EXISTS \"s\".\"envio_deliveries\"(\"chain_id\" INTEGER NOT NULL, \"checkpoint_id\" BIGINT NOT NULL, \"delivery_index_in_checkpoint\" INTEGER NOT NULL, \"effect_id\" INTEGER NOT NULL, \"is_rollback_boundary\" BOOLEAN NOT NULL, \"input\" TEXT NOT NULL, \"requested_at\" TIMESTAMP WITH TIME ZONE NOT NULL, \"status\" \"s\".envio_delivery_status DEFAULT 'pending', \"attempt_count\" INTEGER DEFAULT 0, \"first_attempted_at\" TIMESTAMP WITH TIME ZONE NULL, \"finished_at\" TIMESTAMP WITH TIME ZONE NULL, \"last_error\" TEXT, PRIMARY KEY(\"chain_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\"));".to_string(), vec!["CREATE TYPE \"s\".envio_effect_mode AS ENUM('readWithSpeculativeInput', 'durableDeliveryAfterCommit');".to_string(), "CREATE TYPE \"s\".envio_delivery_status AS ENUM('pending', 'succeeded', 'given_up', 'rolled_back');".to_string()], "CREATE INDEX IF NOT EXISTS \"envio_deliveries_pending\" ON \"s\".\"envio_deliveries\" (\"chain_id\", \"effect_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\") WHERE \"status\" = 'pending';".to_string())
+            ("CREATE TABLE IF NOT EXISTS \"test_schema\".\"envio_effects\"(\"effect_name\" TEXT NOT NULL, \"effect_id\" SERIAL NOT NULL, \"mode\" \"test_schema\".envio_effect_mode NOT NULL, PRIMARY KEY(\"effect_name\"));".to_string(), "CREATE TABLE IF NOT EXISTS \"s\".\"envio_deliveries\"(\"chain_id\" INTEGER NOT NULL, \"checkpoint_id\" BIGINT NOT NULL, \"delivery_index_in_checkpoint\" INTEGER NOT NULL, \"effect_id\" INTEGER NOT NULL, \"is_rollback_boundary\" BOOLEAN NOT NULL, \"input\" TEXT NOT NULL, \"requested_at\" TIMESTAMP WITH TIME ZONE NOT NULL, \"status\" \"s\".envio_delivery_status DEFAULT 'pending', \"attempt_count\" INTEGER DEFAULT 0, \"first_attempted_at\" TIMESTAMP WITH TIME ZONE NULL, \"last_attempted_at\" TIMESTAMP WITH TIME ZONE NULL, \"finished_at\" TIMESTAMP WITH TIME ZONE NULL, \"last_error\" TEXT, PRIMARY KEY(\"chain_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\"));".to_string(), vec!["CREATE TYPE \"s\".envio_effect_mode AS ENUM('readWithSpeculativeInput', 'durableDeliveryAfterCommit');".to_string(), "CREATE TYPE \"s\".envio_delivery_status AS ENUM('pending', 'succeeded', 'given_up', 'rolled_back');".to_string()], "CREATE INDEX IF NOT EXISTS \"envio_deliveries_pending\" ON \"s\".\"envio_deliveries\" (\"chain_id\", \"effect_id\", \"checkpoint_id\", \"delivery_index_in_checkpoint\") WHERE \"status\" = 'pending';".to_string())
         );
     }
 
@@ -812,7 +812,11 @@ mod tests {
                 record_failed_deliveries("s"),
                 record_given_up_deliveries("s"),
             ),
-            ("UPDATE \"s\".\"envio_deliveries\" d SET \"status\" = 'succeeded', \"finished_at\" = to_timestamp($6::float8 / 1000), \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000))\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index AND d.\"status\" IN ('pending', 'rolled_back');".to_string(), "UPDATE \"s\".\"envio_deliveries\" d SET \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_error\" = o.last_error\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::TEXT[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_error)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index;".to_string(), "UPDATE \"s\".\"envio_deliveries\" d SET \"status\" = 'given_up', \"finished_at\" = to_timestamp($7::float8 / 1000), \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_error\" = o.last_error\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::TEXT[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_error)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index AND d.\"status\" = 'pending';".to_string())
+            (
+                "UPDATE \"s\".\"envio_deliveries\" d SET \"status\" = 'succeeded', \"finished_at\" = to_timestamp($7::float8 / 1000), \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_attempted_at\" = to_timestamp(o.last_attempted_at / 1000)\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::float8[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_attempted_at)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index AND d.\"status\" IN ('pending', 'rolled_back');".to_string(),
+                "UPDATE \"s\".\"envio_deliveries\" d SET \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_attempted_at\" = to_timestamp(o.last_attempted_at / 1000), \"last_error\" = o.last_error\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::float8[], $7::TEXT[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_attempted_at, last_error)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index;".to_string(),
+                "UPDATE \"s\".\"envio_deliveries\" d SET \"status\" = 'given_up', \"finished_at\" = to_timestamp($8::float8 / 1000), \"attempt_count\" = o.attempt_count, \"first_attempted_at\" = COALESCE(d.\"first_attempted_at\", to_timestamp(o.first_attempted_at / 1000)), \"last_attempted_at\" = to_timestamp(o.last_attempted_at / 1000), \"last_error\" = o.last_error\nFROM unnest($1::int8[], $2::int8[], $3::int4[], $4::int4[], $5::float8[], $6::float8[], $7::TEXT[]) AS o(chain_id, checkpoint_id, delivery_index, attempt_count, first_attempted_at, last_attempted_at, last_error)\nWHERE d.\"chain_id\" = o.chain_id AND d.\"checkpoint_id\" = o.checkpoint_id AND d.\"delivery_index_in_checkpoint\" = o.delivery_index AND d.\"status\" = 'pending';".to_string()
+            )
         );
     }
 

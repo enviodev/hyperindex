@@ -301,6 +301,8 @@ pub(crate) struct DeliveryOutcome {
     pub attempt_count: i32,
     /// Unix milliseconds.
     pub first_attempted_at: f64,
+    /// When the attempt this outcome ends started. Unix milliseconds.
+    pub last_attempted_at: f64,
     /// The last failure, for one that failed or was given up.
     pub error: Option<String>,
 }

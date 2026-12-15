@@ -341,6 +341,8 @@ type deliveryOutcome = {
   attemptCount: int,
   // Unix milliseconds.
   firstAttemptedAt: float,
+  // Unix milliseconds.
+  lastAttemptedAt: float,
   error?: string,
 }
 

@@ -136,6 +136,7 @@ type deliveryRow = {
   attemptCount: int,
   requestedAt: float,
   firstAttemptedAt: option<float>,
+  lastAttemptedAt: option<float>,
   finishedAt: option<float>,
   lastError: option<string>,
 }
@@ -1053,10 +1054,11 @@ let run = async (
           "attemptCount": int,
           "requestedAt": float,
           "firstAttemptedAt": Null.t<float>,
+          "lastAttemptedAt": Null.t<float>,
           "finishedAt": Null.t<float>,
           "lastError": Null.t<string>,
         }> = await sql->Sql.queryForTests(
-          `SELECT d."chain_id"::int AS "chainId", d."checkpoint_id"::int AS "checkpointId", d."delivery_index_in_checkpoint" AS "index", e."effect_name" AS "effect", d."is_rollback_boundary" AS "isRollbackBoundary", d."input", d."status"::text AS "status", d."attempt_count" AS "attemptCount", (extract(epoch from d."requested_at") * 1000)::float8 AS "requestedAt", (extract(epoch from d."first_attempted_at") * 1000)::float8 AS "firstAttemptedAt", (extract(epoch from d."finished_at") * 1000)::float8 AS "finishedAt", d."last_error" AS "lastError" FROM "${pgSchema}"."envio_deliveries" d JOIN "${pgSchema}"."envio_effects" e ON e."effect_id" = d."effect_id" ORDER BY d."chain_id", d."checkpoint_id", d."delivery_index_in_checkpoint";`,
+          `SELECT d."chain_id"::int AS "chainId", d."checkpoint_id"::int AS "checkpointId", d."delivery_index_in_checkpoint" AS "index", e."effect_name" AS "effect", d."is_rollback_boundary" AS "isRollbackBoundary", d."input", d."status"::text AS "status", d."attempt_count" AS "attemptCount", (extract(epoch from d."requested_at") * 1000)::float8 AS "requestedAt", (extract(epoch from d."first_attempted_at") * 1000)::float8 AS "firstAttemptedAt", (extract(epoch from d."last_attempted_at") * 1000)::float8 AS "lastAttemptedAt", (extract(epoch from d."finished_at") * 1000)::float8 AS "finishedAt", d."last_error" AS "lastError" FROM "${pgSchema}"."envio_deliveries" d JOIN "${pgSchema}"."envio_effects" e ON e."effect_id" = d."effect_id" ORDER BY d."chain_id", d."checkpoint_id", d."delivery_index_in_checkpoint";`,
         )
         rows->Array.map(row => {
           chainId: row["chainId"],
@@ -1069,6 +1071,7 @@ let run = async (
           attemptCount: row["attemptCount"],
           requestedAt: row["requestedAt"],
           firstAttemptedAt: row["firstAttemptedAt"]->Null.toOption,
+          lastAttemptedAt: row["lastAttemptedAt"]->Null.toOption,
           finishedAt: row["finishedAt"]->Null.toOption,
           lastError: row["lastError"]->Null.toOption,
         })
