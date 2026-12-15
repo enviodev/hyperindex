@@ -246,12 +246,12 @@ pub(crate) unsafe fn is_string(env: napi_env, value: napi_value) -> bool {
         && kind == NAPI_STRING
 }
 
-/// A JS string that should be ASCII (hex, an address) into `out`, replacing
-/// what it held. `false` when `value` is not a string. Read as UTF-8, so any
-/// character past ASCII arrives as bytes >= 0x80, which no hex or address
-/// parser accepts: a Latin-1 read would truncate U+0161 to `a`. One copy when
+/// A JS string as UTF-8 into `out`, replacing what it held. `false` when
+/// `value` is not a string. Hex and addresses are read this way too: any
+/// character past ASCII arrives as bytes >= 0x80, which no hex parser
+/// accepts, where a Latin-1 read would truncate U+0161 to `a`. One copy when
 /// `out` already has room, which a reused buffer usually does.
-pub(crate) unsafe fn read_ascii(env: napi_env, value: napi_value, out: &mut Vec<u8>) -> bool {
+pub(crate) unsafe fn read_utf8(env: napi_env, value: napi_value, out: &mut Vec<u8>) -> bool {
     out.clear();
     if value.is_null() {
         return false;
@@ -282,25 +282,6 @@ pub(crate) unsafe fn read_ascii(env: napi_env, value: napi_value, out: &mut Vec<
         };
     }
     unsafe { out.set_len(written) };
-    true
-}
-
-/// A JS string as UTF-8 into `out`. `false` when `value` is not a string.
-pub(crate) unsafe fn read_utf8(env: napi_env, value: napi_value, out: &mut Vec<u8>) -> bool {
-    out.clear();
-    let mut len = 0;
-    if value.is_null()
-        || unsafe { napi_get_value_string_utf8(env, value, ptr::null_mut(), 0, &mut len) }
-            != NAPI_OK
-    {
-        return false;
-    }
-    out.reserve(len + 1);
-    let mut written = 0;
-    unsafe {
-        napi_get_value_string_utf8(env, value, out.as_mut_ptr().cast(), len + 1, &mut written);
-        out.set_len(written);
-    }
     true
 }
 

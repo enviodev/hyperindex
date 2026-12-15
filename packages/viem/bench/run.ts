@@ -2,8 +2,13 @@
 // inputs, and writes bench/results.json and bench/RESULTS.md.
 //
 //   node bench/run.ts [--filter <substring>] [--time <ms per sample>]
+//
+// Each case and implementation is timed in a process of its own: what ran
+// before changes how V8 compiles viem's code (one case measured 1.7us alone
+// and 13us after the others), and a fresh process gives viem its best run.
 import * as viem from "viem";
 import * as envio from "envio/viem";
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { cases, type Case } from "./cases.ts";
@@ -14,6 +19,8 @@ const { values } = parseArgs({
     time: { type: "string", default: "150" },
     samples: { type: "string", default: "5" },
     out: { type: "string" },
+    case: { type: "string" },
+    impl: { type: "string" },
   },
 });
 const sampleMs = Number(values.time);
@@ -55,6 +62,23 @@ const measure = async (impl: Impl, c: Case): Promise<number> => {
 const stringify = (v: unknown) =>
   JSON.stringify(v, (_, x) => (typeof x === "bigint" ? `${x}n` : x instanceof Uint8Array ? `bytes:${Buffer.from(x).toString("hex")}` : x));
 
+// A child: time one case with one implementation and print the result.
+if (values.case !== undefined) {
+  const c = cases.find((x) => x.name === values.case);
+  if (!c) throw new Error(`No case named ${values.case}`);
+  console.log(JSON.stringify(await measure((values.impl === "viem" ? viem : envio) as Impl, c)));
+  process.exit(0);
+}
+
+const measureIsolated = (c: Case, impl: "viem" | "envio"): number =>
+  Number(
+    execFileSync(
+      process.execPath,
+      [new URL(import.meta.url).pathname, "--case", c.name, "--impl", impl, "--time", String(sampleMs), "--samples", String(sampleCount)],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
+    ).trim().split("\n").at(-1),
+  );
+
 type Row = { name: string; fn: string; viemNs: number; envioNs: number; speedup: number };
 const rows: Row[] = [];
 for (const c of cases) {
@@ -67,8 +91,8 @@ for (const c of cases) {
   if ((envio as Impl)[c.fn] === (viem as Impl)[c.fn]) {
     console.warn(`${c.name}: ${c.fn} is viem's own function in envio/viem`);
   }
-  const viemNs = await measure(viem as Impl, c);
-  const envioNs = await measure(envio as Impl, c);
+  const viemNs = measureIsolated(c, "viem");
+  const envioNs = measureIsolated(c, "envio");
   const row = { name: c.name, fn: c.fn, viemNs, envioNs, speedup: viemNs / envioNs };
   rows.push(row);
   console.log(
@@ -86,7 +110,7 @@ if (!values.filter) {
   const md = [
     `# envio/viem vs viem`,
     ``,
-    `Node ${meta.node}, ${meta.cpu}. Median ns per call over ${sampleCount} samples; each case cycles through its inputs (65,536 distinct unless named "hot"), so caches see realistic misses. Regenerate with \`pnpm --filter envio-viem-tests bench\`.`,
+    `Node ${meta.node}, ${meta.cpu}. Median ns per call over ${sampleCount} samples, each case and implementation in a fresh process; each case cycles through its inputs (65,536 distinct unless named "hot"), so caches see realistic misses. Regenerate with \`pnpm --filter envio-viem-tests bench\`.`,
     ``,
     `| case | viem (ns) | envio/viem (ns) | speedup |`,
     `| --- | ---: | ---: | ---: |`,

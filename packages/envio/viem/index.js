@@ -46,6 +46,7 @@ const checksumCache = new Cache(8192);
 // The EIP-55 form of a 42-character string, or undefined when it isn't `0x`
 // and 40 hex digits.
 const checksumOf = (address) => {
+  if (!checksumCache.worthLooking()) return native.checksumAddress(address);
   let checksummed = checksumCache.get(address);
   if (checksummed === undefined) {
     checksummed = native.checksumAddress(address);
@@ -73,9 +74,9 @@ export function getAddress(address, chainId) {
 export function isAddress(address, options) {
   if (typeof address !== "string") return viem.isAddress(address, options);
   const { strict = true } = options ?? {};
-  if (!addressRegex.test(address)) return false;
-  if (!strict || address.toLowerCase() === address) return true;
-  return checksumOf(address) === address;
+  // A regex test of the 42 characters costs more than this whole native call.
+  const kind = native.addressKind(address);
+  return kind === 1 || kind === 2 || (kind === 3 && !strict);
 }
 
 export function getContractAddress(opts) {
@@ -190,7 +191,7 @@ const abiTables = new WeakMap();
 const tablesOf = (abi) => {
   let tables = abiTables.get(abi);
   if (tables === undefined) {
-    tables = { events: undefined, functions: undefined, byName: undefined };
+    tables = { events: undefined, functions: undefined, byName: undefined, eventEncoders: undefined };
     abiTables.set(abi, tables);
   }
   return tables;
@@ -432,7 +433,7 @@ const stripArraySuffix = (type) => {
 // `keccak256(stringToHex(s))` without the hex, cached for repeated strings.
 const stringHashes = new Cache(4096);
 const keccakString = (s) => {
-  if (s.length > 64) return native.keccakUtf8(s, false);
+  if (s.length > 64 || !stringHashes.worthLooking()) return native.keccakUtf8(s, false);
   let hash = stringHashes.get(s);
   if (hash === undefined) {
     hash = native.keccakUtf8(s, false);
@@ -536,10 +537,7 @@ const encodeTypedField = (schema, type, value) => {
     }
     return keccak256(words).slice(2);
   }
-  if (type === "address") {
-    if (typeof value !== "string" || !isAddress(value)) return NOT_FAST;
-    return `000000000000000000000000${value.slice(2).toLowerCase()}`;
-  }
+  if (type === "address") return native.addressWord(value, false) ?? NOT_FAST;
   if (type === "bool") {
     if (typeof value !== "boolean") return NOT_FAST;
     return value ? `${zeros64.slice(1)}1` : zeros64;
@@ -576,7 +574,7 @@ const structHashOf = (schema, primaryType, data) => {
 
 // The domain separator, cached by value for the default domain types.
 const domainHashOf = (schema, domain) => {
-  if (!schema.defaultDomain) return structHashOf(schema, "EIP712Domain", domain);
+  if (!schema.defaultDomain || !schema.domainHashes.worthLooking()) return structHashOf(schema, "EIP712Domain", domain);
   const { name, version, chainId, verifyingContract, salt } = domain;
   const key = `${typeof name}${String(name).length}:${name}|${typeof version}${String(version).length}:${version}|${typeof chainId}${chainId}|${typeof verifyingContract}${verifyingContract}|${typeof salt}${salt}`;
   let hash = schema.domainHashes.get(key);
@@ -629,6 +627,7 @@ const signatureHashes = new Cache(8192);
 // keccak256 of a normalized signature string, or undefined where viem's
 // normalizer throws.
 const signatureHashOf = (signature) => {
+  if (!signatureHashes.worthLooking()) return native.signatureHash(signature);
   let hash = signatureHashes.get(signature);
   if (hash === undefined) {
     hash = native.signatureHash(signature);
@@ -719,8 +718,7 @@ const word = (value) => {
 const encodeValue = (c, value) => {
   switch (c.kind) {
     case "address":
-      if (typeof value !== "string" || !isAddress(value)) return NOT_FAST;
-      return `000000000000000000000000${value.toLowerCase().slice(2)}`;
+      return native.addressWord(value, false) ?? NOT_FAST;
     case "bool":
       if (typeof value !== "boolean") return NOT_FAST;
       return value ? `${zeros64.slice(1)}1` : zeros64;
@@ -852,20 +850,29 @@ export function encodeFunctionData(parameters) {
 }
 
 // One indexed argument's topic, as viem's encodeArg makes it.
-const encodeTopic = (param, value) => {
-  if (param.type === "string") return typeof value === "string" ? keccakString(value) : NOT_FAST;
-  if (param.type === "bytes") return keccak256(viem.toBytes(value));
-  if (param.type === "tuple" || arrayTypeRegex.test(param.type)) return NOT_FAST;
-  let plan = paramPlans.get(param);
-  if (plan === undefined) {
-    plan = compileEncode(param);
-    paramPlans.set(param, plan);
+// Per indexed param: a function from its value to its topic, or NOT_FAST.
+const topicEncoders = new WeakMap();
+const topicEncoderOf = (param) => {
+  let encoder = topicEncoders.get(param);
+  if (encoder !== undefined) return encoder;
+  const { type } = param;
+  if (type === "string") encoder = (value) => (typeof value === "string" ? keccakString(value) : NOT_FAST);
+  else if (type === "bytes") encoder = (value) => keccak256(viem.toBytes(value));
+  else if (type === "address") encoder = (value) => native.addressWord(value, true) ?? NOT_FAST;
+  else if (type === "tuple" || arrayTypeRegex.test(type)) encoder = () => NOT_FAST;
+  else {
+    const plan = compileEncode(param);
+    if (plan === null || plan.dynamic) encoder = () => NOT_FAST;
+    else
+      encoder = (value) => {
+        const data = encodeValue(plan, value);
+        return data === NOT_FAST ? NOT_FAST : `0x${data}`;
+      };
   }
-  if (plan === null || plan.dynamic) return NOT_FAST;
-  const data = encodeValue(plan, value);
-  return data === NOT_FAST ? NOT_FAST : `0x${data}`;
+  topicEncoders.set(param, encoder);
+  return encoder;
 };
-const paramPlans = new WeakMap();
+const encodeTopic = (param, value) => topicEncoderOf(param)(value);
 
 const indexedInputsOf = (item) => {
   let inputs = indexedInputsByItem.get(item);
@@ -877,39 +884,83 @@ const indexedInputsOf = (item) => {
 };
 const indexedInputsByItem = new WeakMap();
 
+// An event item's indexed inputs and their topic encoders, or null when viem
+// has to handle the item.
+const eventEncoders = new WeakMap();
+const eventEncoderFor = (item) => {
+  if (!(item?.type === "event" && !item.anonymous && Array.isArray(item.inputs))) return null;
+  let compiled = eventEncoders.get(item);
+  if (compiled === undefined) {
+    const indexedInputs = indexedInputsOf(item);
+    compiled = { item, indexedInputs, encoders: indexedInputs.map(topicEncoderOf), selector: undefined };
+    eventEncoders.set(item, compiled);
+  }
+  return compiled;
+};
+const eventEncoderOf = (abi, name) => {
+  const tables = tablesOf(abi);
+  tables.eventEncoders ??= new Map();
+  let compiled = tables.eventEncoders.get(name);
+  if (compiled === undefined) {
+    compiled = eventEncoderFor(onlyItemNamed(abi, name));
+    tables.eventEncoders.set(name, compiled);
+  }
+  return compiled;
+};
+
 export function encodeEventTopics(parameters) {
   const { abi, eventName, args } = parameters;
   if (Array.isArray(abi)) {
-    const item = eventName ? onlyItemNamed(abi, eventName) : abi[0];
-    if (item?.type === "event" && !item.anonymous && Array.isArray(item.inputs)) {
-      const selector = selectorOf(item, toSignatureHash);
-      let topics = [];
+    const compiled = eventName ? eventEncoderOf(abi, eventName) : eventEncoderFor(abi[0]);
+    if (compiled !== null) {
+      const { item, indexedInputs, encoders } = compiled;
+      // The selector goes first but is computed last, as in viem: an item
+      // that formatAbiItem rejects fails after its args are encoded.
+      const topics = [undefined];
       let ok = true;
       if (args) {
-        const indexedInputs = indexedInputsOf(item);
-        const args_ = Array.isArray(args)
-          ? args
-          : Object.values(args).length > 0
-            ? indexedInputs.map((x) => args[x.name])
-            : [];
-        if (args_.length > 0) {
-          topics = indexedInputs.map((param, i) => {
-            const value = args_[i];
-            if (Array.isArray(value)) {
-              return value.map((_, j) => {
-                const topic = encodeTopic(param, value[j]);
-                if (topic === NOT_FAST) ok = false;
-                return topic;
-              });
+        const isArray = Array.isArray(args);
+        // viem reads named args only when the object has one of its own.
+        let named = false;
+        if (!isArray) {
+          for (const key in args) {
+            if (Object.hasOwn(args, key)) {
+              named = true;
+              break;
             }
-            if (typeof value === "undefined" || value === null) return null;
-            const topic = encodeTopic(param, value);
-            if (topic === NOT_FAST) ok = false;
-            return topic;
-          });
+          }
+        }
+        if (isArray ? args.length > 0 : named) {
+          for (let i = 0; ok && i < indexedInputs.length; i++) {
+            const param = indexedInputs[i];
+            const value = isArray ? args[i] : args[param.name];
+            if (Array.isArray(value)) {
+              const encoder = encoders[i];
+              const list = new Array(value.length);
+              for (let j = 0; ok && j < value.length; j++) {
+                // viem's `map` keeps a hole a hole.
+                if (!(j in value)) {
+                  ok = false;
+                  break;
+                }
+                const topic = encoder(value[j]);
+                if (topic === NOT_FAST) ok = false;
+                list[j] = topic;
+              }
+              topics.push(list);
+            } else if (value === undefined || value === null) topics.push(null);
+            else {
+              const topic = encoders[i](value);
+              if (topic === NOT_FAST) ok = false;
+              topics.push(topic);
+            }
+          }
         }
       }
-      if (ok) return [selector, ...topics];
+      if (ok) {
+        topics[0] = compiled.selector ??= selectorOf(item, toSignatureHash);
+        return topics;
+      }
     }
   }
   return viem.encodeEventTopics(parameters);

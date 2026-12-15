@@ -38,7 +38,7 @@ unsafe fn read_input(
         bytes.extend_from_slice(b);
         return true;
     }
-    if !unsafe { napi::read_ascii(env, value, text) } {
+    if !unsafe { napi::read_utf8(env, value, text) } {
         return false;
     }
     match hex::digits(text) {
@@ -103,7 +103,7 @@ digest_export!(ripemd160, hash::ripemd160);
 unsafe extern "C" fn checksum_address(env: napi_env, info: napi_callback_info) -> napi_value {
     let [value] = unsafe { napi::args::<1>(env, info) };
     SCRATCH.with_borrow_mut(|s| unsafe {
-        if !napi::read_ascii(env, value, &mut s.text) {
+        if !napi::read_utf8(env, value, &mut s.text) {
             return napi::undefined(env);
         }
         let mut out = [0u8; 42];
@@ -120,7 +120,7 @@ unsafe extern "C" fn checksum_address(env: napi_env, info: napi_callback_info) -
 unsafe extern "C" fn address_kind(env: napi_env, info: napi_callback_info) -> napi_value {
     let [value] = unsafe { napi::args::<1>(env, info) };
     SCRATCH.with_borrow_mut(|s| unsafe {
-        let kind = if napi::read_ascii(env, value, &mut s.text) {
+        let kind = if napi::read_utf8(env, value, &mut s.text) {
             hash::address_kind(&s.text)
         } else {
             0
@@ -129,12 +129,36 @@ unsafe extern "C" fn address_kind(env: napi_env, info: napi_callback_info) -> na
     })
 }
 
+/// The ABI word of an address (`0x` first when `prefixed`): 24 zeros and its
+/// lowercased digits, or `undefined` where viem's strict `isAddress` fails.
+unsafe extern "C" fn address_word(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [value, prefixed] = unsafe { napi::args::<2>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        if !napi::read_utf8(env, value, &mut s.text)
+            || !matches!(hash::address_kind(&s.text), 1 | 2)
+        {
+            return napi::undefined(env);
+        }
+        let mut word = [b'0'; 66];
+        let start = if napi::truthy_bool(env, prefixed) {
+            word[1] = b'x';
+            0
+        } else {
+            2
+        };
+        for (out, digit) in word[26..].iter_mut().zip(&s.text[2..]) {
+            *out = digit.to_ascii_lowercase();
+        }
+        napi::latin1(env, &word[start..])
+    })
+}
+
 /// The checksummed address in an event topic (its last 20 bytes), or
 /// `undefined` unless the topic is `0x` and 64 hex digits.
 unsafe extern "C" fn topic_address(env: napi_env, info: napi_callback_info) -> napi_value {
     let [value] = unsafe { napi::args::<1>(env, info) };
     SCRATCH.with_borrow_mut(|s| unsafe {
-        if !napi::read_ascii(env, value, &mut s.text) {
+        if !napi::read_utf8(env, value, &mut s.text) {
             return napi::undefined(env);
         }
         s.bytes.clear();
@@ -205,7 +229,7 @@ unsafe extern "C" fn hash_raw_message(env: napi_env, info: napi_callback_info) -
 
 /// 20 bytes of a `0x`-prefixed 40-digit address string.
 unsafe fn read_address(env: napi_env, value: napi_value, text: &mut Vec<u8>) -> Option<[u8; 20]> {
-    if !unsafe { napi::read_ascii(env, value, text) } {
+    if !unsafe { napi::read_utf8(env, value, text) } {
         return None;
     }
     let digits = hex::digits(text)?;
@@ -515,6 +539,7 @@ unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_value)
         ("checksumAddress", checksum_address),
         ("topicAddress", topic_address),
         ("addressKind", address_kind),
+        ("addressWord", address_word),
         ("labelhash", labelhash),
         ("signatureHash", signature_hash),
         ("keccakUtf8", keccak_utf8),
