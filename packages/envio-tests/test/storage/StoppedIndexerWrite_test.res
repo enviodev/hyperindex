@@ -33,26 +33,29 @@ let makeHeldStorage = () => {
   let writesAfterStop = ref(0)
   let started = Promise.make((resolve, _) => finalizeStarted := Some(resolve))
   let released = Promise.make((resolve, _) => releaseFinalize := Some(resolve))
-  let mapStorage = (storage: Persistence.storage) => {
-    ...storage,
-    finalizeBackfill: async (~chainIds, ~readyAt) => {
+  let onStorageCall = async (call: Runtime.storageCall) => {
+    switch call {
+    | {operation: FinalizeBackfill, phase: Before} =>
       finalizeStarted.contents->Option.forEach(resolve => resolve())
       await released
-      await storage.finalizeBackfill(~chainIds, ~readyAt)
-    },
-    setChainMeta: chainsData => {
-      if isStopped.contents {
-        writesAfterStop := writesAfterStop.contents + 1
-      }
-      storage.setChainMeta(chainsData)
-    },
+    | {operation: SetChainMeta, phase: Before} if isStopped.contents =>
+      writesAfterStop := writesAfterStop.contents + 1
+    | _ => ()
+    }
+    None
   }
   let release = () => releaseFinalize.contents->Option.forEach(resolve => resolve())
-  (started, release, isStopped, writesAfterStop, mapStorage)
+  (started, release, isStopped, writesAfterStop, onStorageCall)
 }
 
 describe("Stopping an indexer while it finalizes the backfill", () => {
-  let (finalizeStarted, releaseFinalize, isStopped, writesAfterStop, mapStorage) = makeHeldStorage()
+  let (
+    finalizeStarted,
+    releaseFinalize,
+    isStopped,
+    writesAfterStop,
+    onStorageCall,
+  ) = makeHeldStorage()
   let errors = []
 
   // A stopped indexer's schema is dropped straight after, so a write landing
@@ -60,7 +63,7 @@ describe("Stopping an indexer while it finalizes the backfill", () => {
   scenario->Scenario.it(
     "Writes nothing once stopped",
     ~sources=[{chain: 1337, methods: [#getHeightOrThrow, #getItemsOrThrow]}],
-    ~mapStorage,
+    ~onStorageCall,
     ~onError=err => errors->Array.push(err)->ignore,
     async (~t, ~indexer, ~source) => {
       let source = source(1337)

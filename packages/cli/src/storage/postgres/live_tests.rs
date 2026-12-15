@@ -2061,3 +2061,100 @@ fn a_large_write_holds_a_bounded_share_of_its_rows() {
         peak_live_bytes
     );
 }
+
+/// Under one shared sequence each key keeps its own anchor: the newest row at
+/// or below the safe checkpoint stays while a later row still needs it, and a
+/// per-chain entity's key is its id on its chain.
+#[tokio::test]
+#[ignore = "needs a Postgres server"]
+async fn a_history_prune_keeps_each_keys_own_anchor() {
+    use super::history::History;
+    use crate::storage::types::Sequence;
+
+    let counter = History {
+        entity_table: "Counter".to_string(),
+        history_table: "envio_history_Counter".to_string(),
+        data_columns: ["id", "chainId", "count"].map(str::to_string).to_vec(),
+        chain_id_column: Some("chainId".to_string()),
+        id_pg_type: "TEXT".to_string(),
+    };
+    let global = History {
+        entity_table: "GlobalCounter".to_string(),
+        history_table: "envio_history_GlobalCounter".to_string(),
+        data_columns: ["id", "count"].map(str::to_string).to_vec(),
+        chain_id_column: None,
+        id_pg_type: "TEXT".to_string(),
+    };
+    let client = client();
+    let transaction = client.begin().await.expect("the transaction opens");
+    // Temporary tables, read as `pg_temp`, so the statements name a schema.
+    // Chain 137 straddles the safe checkpoint (10 below, 40 above), chain 1's
+    // "shared" sits entirely below it and its "above" entirely above. The
+    // global table has the same three shapes without a chain column.
+    transaction
+        .batch(
+            "CREATE TEMPORARY TABLE \"envio_history_Counter\" (id text, \"chainId\" int4, \
+             count int4, envio_checkpoint_id int8, envio_change text) ON COMMIT DROP;
+             INSERT INTO \"envio_history_Counter\" VALUES ('shared', 137, 1, 10, 'SET'), \
+             ('shared', 137, 2, 40, 'SET'), ('shared', 1, 3, 20, 'SET'), \
+             ('above', 1, 4, 50, 'SET');
+             CREATE TEMPORARY TABLE \"envio_history_GlobalCounter\" (id text, count int4, \
+             envio_checkpoint_id int8, envio_change text) ON COMMIT DROP;
+             INSERT INTO \"envio_history_GlobalCounter\" VALUES ('straddle', 1, 10, 'SET'), \
+             ('straddle', 2, 40, 'SET'), ('below', 3, 20, 'SET'), ('above', 4, 50, 'SET');",
+        )
+        .await
+        .expect("the history is seeded");
+    for history in [&counter, &global] {
+        transaction
+            .execute(
+                &history
+                    .prune("pg_temp", Sequence::SharedAcrossChains)
+                    .unwrap(),
+                &[Param::Text("30".to_string())],
+            )
+            .await
+            .expect("the history is pruned");
+    }
+    let (counter_rows, _) = transaction
+        .query(
+            "SELECT \"chainId\", envio_checkpoint_id::text FROM \"envio_history_Counter\" \
+             ORDER BY \"chainId\", envio_checkpoint_id",
+            &[],
+        )
+        .await
+        .expect("the rows come back");
+    let (global_rows, _) = transaction
+        .query(
+            "SELECT id, envio_checkpoint_id::text FROM \"envio_history_GlobalCounter\" \
+             ORDER BY id, envio_checkpoint_id",
+            &[],
+        )
+        .await
+        .expect("the rows come back");
+    transaction.rollback().await.expect("the transaction ends");
+
+    fn pairs(rows: &[tokio_postgres::Row]) -> Vec<(Cell<'_>, Cell<'_>)> {
+        rows.iter()
+            .map(|row| (row.get::<_, Cell>(0), row.get::<_, Cell>(1)))
+            .collect()
+    }
+    let text = |value: &'static str| Cell::Str(value.into());
+    assert_eq!(
+        (pairs(&counter_rows), pairs(&global_rows)),
+        (
+            // Nothing of chain 1's "above" is stale yet, and chain 137 keeps
+            // its anchor at 10 because it has a later row at 40.
+            vec![
+                (Cell::Num(1.0), text("50")),
+                (Cell::Num(137.0), text("10")),
+                (Cell::Num(137.0), text("40")),
+            ],
+            vec![
+                (text("above"), text("50")),
+                (text("straddle"), text("10")),
+                (text("straddle"), text("40")),
+            ],
+        )
+    );
+}

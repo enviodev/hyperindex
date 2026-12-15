@@ -162,33 +162,85 @@ type chainItems = {chainId: ChainId.t, items: ChainBuffer.builtItems}
 type chainHistory = {chainId: ChainId.t, shouldSaveHistory: bool}
 
 // A batch to run: its items by chain in the order they run, and the blocks
-// they cover as columns, which become checkpoints when the batch is written.
+// they cover as columns.
 type batch = {
   totalBatchSize: int,
   chains: array<chainItems>,
   progressedChains: array<progressedChain>,
   checkpointChainIds: array<ChainId.t>,
   checkpointBlockNumbers: array<int>,
-  // napi gives a missing array element as null, a missing field as undefined.
-  checkpointBlockHashes: array<Null.t<string>>,
-  checkpointEventsProcessed: array<int>,
-  // Left out when the batch registered no address, as most don't.
-  registeredAddresses: option<AddressRows.registered>,
-  history: array<chainHistory>,
   // Every chain is ready: what `context.chain` says.
   isRealtime: bool,
 }
 
-type rolledBackAddressKey = {chainId: ChainId.t, address: NodeJs.Buffer.t, contractId: int}
-
 type chainBlock = {chainId: ChainId.t, blockNumber: int}
 
-type chainMeta = {
+type chainCheckpoint = {chainId: ChainId.t, checkpointId: Internal.checkpointId}
+
+// A rollback diff's checkpoint: where the rollback left the chain.
+type diffCheckpoint = {
   chainId: ChainId.t,
-  firstEventBlockNumber: option<int>,
+  checkpointId: Internal.checkpointId,
+  blockNumber: int,
+}
+
+// The checkpoints a write creates for the blocks its batches cover, as
+// columns: what a staged change looks its checkpoint up in.
+type writeCheckpoints = {
+  ids: array<Internal.checkpointId>,
+  chainIds: array<ChainId.t>,
+  blockNumbers: array<int>,
+  eventsProcessed: array<int>,
+}
+
+// The last block of each chain whose changes storage holds, and whether the
+// pending rollback's diff is held.
+type writtenBlocks = {
+  chainIds: array<ChainId.t>,
+  blockNumbers: array<int>,
+  isRollbackDiffWritten: bool,
+}
+
+// What storage keeps of a chain's metadata.
+type storedChainMeta = {
+  chainId: ChainId.t,
+  firstEventBlock?: int,
+  bufferBlock: int,
+  // Unix milliseconds.
+  readyAt?: float,
   isHyperSync: bool,
-  latestFetchedBlockNumber: int,
-  readyAt: option<float>,
+}
+
+type storageOperation = WriteBatch | SetChainMeta | FinalizeBackfill | RollbackProgressDiff
+
+type storageCallPhase = Before | After
+
+// What a test makes of a storage call it intercepts, in place of the call.
+type storageFault =
+  // Fails as a store refusing it would.
+  | Fail
+  // The connection goes before anything of it is sent.
+  | ConnectionLost
+  // A write is sent, and the connection goes while its COMMIT is on its way.
+  | CommitUncertain
+
+// One storage call, as a test that intercepts storage sees it.
+type storageCall = {
+  operation: storageOperation,
+  phase: storageCallPhase,
+  // A write's history decision, by chain.
+  history: array<chainHistory>,
+  // The entity of each change set a write stages, with whether it keeps
+  // history.
+  changeSetEntities: array<int>,
+  changeSetKeepsHistory: array<bool>,
+  // The batches a write takes in that registered an address.
+  registeringBatches: int,
+  diffCheckpoints: array<diffCheckpoint>,
+  // What a write or a metadata write stores of each chain.
+  chainMeta: array<storedChainMeta>,
+  // After a call that failed, what it failed with.
+  error?: string,
 }
 
 // `HostRequest`. One with `request` waits for `answer` with it.
@@ -196,28 +248,51 @@ type chainMeta = {
 type request =
   | RunBatch({request: int, batch: batch})
   | RunContractRegister({request: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
-  | RollbackPrepare({request: int, reorgChainId: ChainId.t, targetBlockNumber: int})
+  // Reset the in-memory store and compute the rollback diff from the rows
+  // above `bounds`, for the next write.
   | RollbackCommit({
       request: int,
       progressedChains: array<progressedChain>,
-      rolledBackAddresses: array<rolledBackAddressKey>,
-      committedProgress: array<chainBlock>,
+      bounds: array<chainCheckpoint>,
+      // Where the rollback left each chain its diff moves, as written blocks.
+      diffBlocks: array<chainBlock>,
       progressBeforeRollback: array<chainBlock>,
     })
-  | FinalizeBackfill({request: int, chainIds: array<ChainId.t>})
-  | Flush({request: int})
+  // Stage the in-memory store's changes of blocks up to `upToBlocks` past
+  // `writtenBlocks`, the `batches` oldest unwritten batches' raw events and the
+  // effect cache outputs to persist. Answered `Staged`.
+  | StageWrite({
+      request: int,
+      batches: int,
+      checkpoints: writeCheckpoints,
+      diffCheckpoints: array<diffCheckpoint>,
+      writtenBlocks: writtenBlocks,
+      upToBlocks: writtenBlocks,
+      history: array<chainHistory>,
+      // Left out when no batch of the write registered an address.
+      registeredAddresses?: AddressRows.registered,
+    })
+  // A write committed, leaving storage holding `writtenBlocks`;
+  // `rolledBackChains` is where the rollback diff it carried left each chain.
+  // Answered `Done`.
+  | WriteCommitted({
+      request: int,
+      writtenBlocks: writtenBlocks,
+      rolledBackChains: array<chainBlock>,
+    })
+  // A test intercepting storage sees a call. Answered `StorageCallAnswered`.
+  | StorageCall({request: int, call: storageCall})
   | Exit({})
-  | StageChainMeta({chains: array<chainMeta>})
   | ArrivedAtHead({})
   // Report what only JavaScript counts, for a scrape. Answered `Metrics`,
   // with a runtime sample when `runtime`: taking one resets the event loop
   // histogram, so only a runtime scrape asks for it.
   | ReportMetrics({request: int, runtime: bool})
-  | Failed({message: string, cause?: string})
+  // `context` is what a store was doing when it refused, and `cause` its own
+  // error.
+  | Failed({message: string, cause?: string, context?: string})
 
 // --- What ReScript answers. ---
-
-type progressDiff = {chainId: ChainId.t, blockNumber: int, eventsProcessed: float}
 
 // `HostAnswer`. `Done(unit)` keeps Done an object, as napi reads every answer
 // by its `kind`.
@@ -225,9 +300,16 @@ type progressDiff = {chainId: ChainId.t, blockNumber: int, eventsProcessed: floa
 type answer =
   | Done(unit)
   | Registrations({registrations: array<AddressStore.registration>})
-  | RollbackPrepared({progressDiffs: array<progressDiff>, forkBlocks: array<chainBlock>})
   | RollbackCommitted(unit)
-  | Finalized({readyAt: float})
+  | Staged({
+      changes: array<StorageClient.changes>,
+      rawEvents?: int,
+      effectCaches: array<StorageClient.effectCacheWrite>,
+      // What staging took for each store, charged to its write time.
+      postgresStagingSeconds: float,
+      clickhouseStagingSeconds: float,
+    })
+  | StorageCallAnswered({fault?: storageFault, message?: string})
   | Metrics({counters: HostCounters.t, runtime?: NodeRuntime.sample})
 
 // --- The class. ---
@@ -246,6 +328,8 @@ type startConfig = {
   // threshold.
   reorgThresholdReadyTolerance: int,
   sourceTiming: nativeTiming,
+  // A test sees every storage call first, as a `StorageCall` request.
+  interceptStorage: bool,
 }
 
 @send
@@ -306,25 +390,19 @@ type activity = {
   // Caught up, owing the indexes and `ready_at` the next pass commits.
   shouldFinalizeIndexes: bool,
   processedBatchesCount: float,
+  // A write is in flight.
+  isWriting: bool,
+  // Processed batches wait for a write.
+  hasUnwrittenBatches: bool,
+  // Storage calls parked on their retry timer after losing the connection.
+  waitingOnDatabase: int,
+  // Storage calls started and not finished, a test's hold on one included.
+  storageCallsInFlight: int,
+  // Storage calls that reached the database and have not answered.
+  databaseCallsInFlight: int,
 }
 @send external activity: t => activity = "activity"
-@send external shouldSaveHistory: t => array<chainHistory> = "shouldSaveHistory"
 
-type safeCheckpoint = {
-  chainId: ChainId.t,
-  // A chain that can't roll back tracks none: everything committed is safe
-  // from it.
-  isTracked: bool,
-  checkpointId: option<Internal.checkpointId>,
-}
-@send external safeCheckpoints: t => array<safeCheckpoint> = "safeCheckpoints"
-
-// The checkpoints a write committed, as columns: what tells a later prune how
-// far back it may go.
-type writtenCheckpoints = {
-  ids: array<Internal.checkpointId>,
-  chainIds: array<ChainId.t>,
-  blockNumbers: array<int>,
-}
-@send
-external recordWrittenCheckpoints: (t, writtenCheckpoints) => unit = "recordWrittenCheckpoints"
+// Resolves once everything processed is written: false when a write failed or
+// the indexer stopped first, which was reported already.
+@send external flush: t => promise<bool> = "flush"

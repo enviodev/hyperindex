@@ -119,17 +119,10 @@ let dropCommittedEffects = (
 
 let prepareRollbackDiff = async (
   state: HostState.t,
-  ~floors: RollbackFloors.t,
-  ~progressedChains,
-  ~rolledBackAddresses,
-  ~committedProgress,
+  ~bounds: array<Runtime.chainCheckpoint>,
+  ~diffBlocks,
 ) => {
-  state->HostState.beginRollbackDiff(
-    ~floors,
-    ~progressedChains,
-    ~rolledBackAddresses,
-    ~committedProgress,
-  )
+  state->HostState.resetForRollback(~diffBlocks)
   let storage = state->HostState.storage
 
   let deletedEntities = Dict.make()
@@ -138,7 +131,7 @@ let prepareRollbackDiff = async (
 
   let _ = await (state->HostState.config).userEntities
   ->Array.map(async entityConfig => {
-    let (removals, restoredEntities) = await storage.getRollbackData(~entityConfig, ~floors)
+    let (removals, restoredEntities) = await storage.getRollbackData(~entityConfig, ~bounds)
 
     removals->Array.forEach(({entityId, scope}: Persistence.rollbackRemoval) => {
       deletedEntities->Utils.Dict.push(entityConfig.name, entityId)

@@ -316,17 +316,17 @@ fn renders_every_metric_family_from_a_fully_populated_snapshot() {
                 where_size: 400.,
                 size: 1200.,
             }],
-            storage_writes: vec![StorageWriteMetrics {
-                storage: "postgres".to_string(),
-                seconds: 15.25,
-                count: 80.,
-            }],
-            history_prunes: vec![HistoryPruneMetrics {
-                entity: "Account".to_string(),
-                seconds: 0.5,
-                count: 3.,
-            }],
         },
+        storage_writes: vec![StorageWriteMetrics {
+            storage: "postgres".to_string(),
+            seconds: 15.25,
+            count: 80.,
+        }],
+        history_prunes: vec![HistoryPruneMetrics {
+            entity: "Account".to_string(),
+            seconds: 0.5,
+            count: 3.,
+        }],
     };
     assert_eq!(
         render(Some(&snapshot)),
@@ -438,13 +438,13 @@ fn concatenates_chain_series_sums_what_shares_a_key_and_folds_the_scalars() {
             processing_seconds: 1.5,
             handlers: vec![handler("Transfer", 4.)],
             effects: vec![effect(Some(7.), 0.)],
-            storage_writes: vec![StorageWriteMetrics {
-                storage: "Postgres".to_string(),
-                seconds: 2.,
-                count: 3.,
-            }],
             ..HostCounters::default()
         },
+        storage_writes: vec![StorageWriteMetrics {
+            storage: "Postgres".to_string(),
+            seconds: 2.,
+            count: 3.,
+        }],
         ..Snapshot::default()
     };
     let second = Snapshot {
@@ -459,13 +459,13 @@ fn concatenates_chain_series_sums_what_shares_a_key_and_folds_the_scalars() {
             processing_seconds: 0.5,
             handlers: vec![handler("Transfer", 6.), handler("Approval", 1.)],
             effects: vec![effect(None, 0.)],
-            storage_writes: vec![StorageWriteMetrics {
-                storage: "Postgres".to_string(),
-                seconds: 1.,
-                count: 4.,
-            }],
             ..HostCounters::default()
         },
+        storage_writes: vec![StorageWriteMetrics {
+            storage: "Postgres".to_string(),
+            seconds: 1.,
+            count: 4.,
+        }],
         ..Snapshot::default()
     };
     assert_eq!(
@@ -509,13 +509,13 @@ fn concatenates_chain_series_sums_what_shares_a_key_and_folds_the_scalars() {
                     timeout_count: 2.,
                     ..effect(Some(7.), 0.)
                 }],
-                storage_writes: vec![StorageWriteMetrics {
-                    storage: "Postgres".to_string(),
-                    seconds: 3.,
-                    count: 7.,
-                }],
                 ..HostCounters::default()
             },
+            storage_writes: vec![StorageWriteMetrics {
+                storage: "Postgres".to_string(),
+                seconds: 3.,
+                count: 7.,
+            }],
             ..Snapshot::default()
         }
     );

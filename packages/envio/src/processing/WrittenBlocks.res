@@ -24,9 +24,6 @@ let get = (writtenBlocks: t, chainId): int =>
   | None => nothingWritten
   }
 
-let set = (writtenBlocks: t, chainId, blockNumber) =>
-  writtenBlocks.blockByChain->ChainId.Dict.set(chainId, blockNumber)
-
 let includes = (writtenBlocks: t, ~chainId, ~block: ChangeBlock.t) =>
   switch block {
   | LoadedFromDb => true
@@ -34,9 +31,13 @@ let includes = (writtenBlocks: t, ~chainId, ~block: ChangeBlock.t) =>
   | Block(blockNumber) => blockNumber <= writtenBlocks->get(chainId)
   }
 
-let mergeMax = (a: t, b: t): t => {
-  blockByChain: Utils.Dict.mergeWith(a.blockByChain, b.blockByChain, Pervasives.max),
-  isRollbackDiffWritten: a.isRollbackDiffWritten || b.isRollbackDiffWritten,
+// As Rust, which keeps the run's own, sends it.
+let fromRuntime = ({chainIds, blockNumbers, isRollbackDiffWritten}: Runtime.writtenBlocks): t => {
+  let blockByChain = Dict.make()
+  chainIds->Array.forEachWithIndex((chainId, index) =>
+    blockByChain->ChainId.Dict.set(chainId, blockNumbers->Array.getUnsafe(index))
+  )
+  {blockByChain, isRollbackDiffWritten}
 }
 
 // A rollback moves a chain back to the block it left it on, and its diff is

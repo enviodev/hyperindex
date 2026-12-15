@@ -177,19 +177,17 @@ pub struct StorageLoadMetrics {
     pub size: f64,
 }
 
-#[napi(object, object_to_js = false)]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct StorageWriteMetrics {
+pub(crate) struct StorageWriteMetrics {
     pub storage: String,
     pub seconds: f64,
     pub count: f64,
 }
 
-#[napi(object, object_to_js = false)]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct HistoryPruneMetrics {
+pub(crate) struct HistoryPruneMetrics {
     pub entity: String,
     pub seconds: f64,
     pub count: f64,
@@ -207,8 +205,6 @@ pub struct HostCounters {
     pub handlers: Vec<HandlerMetrics>,
     pub effects: Vec<EffectMetrics>,
     pub storage_loads: Vec<StorageLoadMetrics>,
-    pub storage_writes: Vec<StorageWriteMetrics>,
-    pub history_prunes: Vec<HistoryPruneMetrics>,
 }
 
 #[napi(object, object_to_js = false)]
@@ -304,6 +300,8 @@ pub(crate) struct Snapshot {
     /// Every source a wait asked for a height stream, one that never
     /// connected included.
     pub source_height_streams: Vec<SourceHeightStreamMetrics>,
+    pub storage_writes: Vec<StorageWriteMetrics>,
+    pub history_prunes: Vec<HistoryPruneMetrics>,
     pub host: HostCounters,
 }
 
@@ -446,23 +444,23 @@ pub(crate) fn merge(snapshots: &[Snapshot], run: &RunReading) -> Snapshot {
                     a.size += b.size;
                 },
             ),
-            storage_writes: sum_by_key(
-                concat_host(&hosts, |h| &h.storage_writes),
-                |w| w.storage.clone(),
-                |a, b| {
-                    a.seconds += b.seconds;
-                    a.count += b.count;
-                },
-            ),
-            history_prunes: sum_by_key(
-                concat_host(&hosts, |h| &h.history_prunes),
-                |p| p.entity.clone(),
-                |a, b| {
-                    a.seconds += b.seconds;
-                    a.count += b.count;
-                },
-            ),
         },
+        storage_writes: sum_by_key(
+            concat(snapshots, |s| &s.storage_writes),
+            |w| w.storage.clone(),
+            |a, b| {
+                a.seconds += b.seconds;
+                a.count += b.count;
+            },
+        ),
+        history_prunes: sum_by_key(
+            concat(snapshots, |s| &s.history_prunes),
+            |p| p.entity.clone(),
+            |a, b| {
+                a.seconds += b.seconds;
+                a.count += b.count;
+            },
+        ),
     }
 }
 
@@ -671,7 +669,7 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
             )
         })
         .collect();
-    let storage_writes: Vec<(String, &StorageWriteMetrics)> = host
+    let storage_writes: Vec<(String, &StorageWriteMetrics)> = metrics
         .storage_writes
         .iter()
         .map(|s| {
@@ -681,7 +679,7 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
             )
         })
         .collect();
-    let history_prunes: Vec<(String, &HistoryPruneMetrics)> = host
+    let history_prunes: Vec<(String, &HistoryPruneMetrics)> = metrics
         .history_prunes
         .iter()
         .map(|s| {

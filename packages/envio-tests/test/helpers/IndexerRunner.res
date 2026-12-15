@@ -322,7 +322,13 @@ let run = async (
   ~superviseRun=false,
   ~onError=?,
   ~onExit=?,
+  // Wraps the storage JavaScript reads through, for a test holding or failing
+  // a load.
   ~mapStorage: Persistence.storage => Persistence.storage=storage => storage,
+  // Sees every storage call the runtime makes (writes, chain metadata,
+  // finalizing, the rollback's reads) before and after it, and can hold it or
+  // answer it with a fault in its place.
+  ~onStorageCall: option<HostState.storageCallHook>=?,
   // Where the indexer reaches Postgres, for a test standing a proxy in front of
   // it. The test's own reads still go straight to the server.
   ~postgresPort=?,
@@ -482,6 +488,7 @@ let run = async (
       ~storage,
       ~indexer=client,
       ~registrations,
+      ~storageCallHook=?onStorageCall,
       ~sourceTiming?,
       ~targetBufferSize?,
       ~inMemoryObjectsTarget?,
@@ -508,7 +515,7 @@ let run = async (
       | None =>
         let promise = (
           async () => {
-            await state->Writing.flush
+            let _: bool = await state->HostState.runtime->Runtime.flush
             state->HostState.stop
             // Tests deliberately leave handlers that never resolve, which pins
             // `isRunningHandlers` for good, so that wait is short and giving up
@@ -522,7 +529,9 @@ let run = async (
             // test blocks one indefinitely, so this bound is a backstop rather
             // than something any run is expected to hit.
             let writeDeadline = Date.now() +. 30_000.
-            while state->HostState.writeFiber->Option.isSome && Date.now() < writeDeadline {
+            while (
+              (state->HostState.runtime->Runtime.activity).isWriting && Date.now() < writeDeadline
+            ) {
               await Utils.delay(1)
             }
           }
@@ -709,22 +718,27 @@ let run = async (
     // wait below adds what else it needs settled.
     let activity = () => state->HostState.runtime->Runtime.activity
     let isProcessing = () => activity().isProcessing || state->HostState.isRunningHandlers
+    // JavaScript's loads and the runtime's writes, each counted where it runs.
+    let storageCalls = () => storageCallsInFlight.contents + activity().storageCallsInFlight
+    let databaseCalls = () => databaseCallsInFlight.contents + activity().databaseCallsInFlight
+    let waitingOnDatabase = () => state->HostState.waitingOnDatabase + activity().waitingOnDatabase
+    let isWriting = () => activity().isWriting
     let isQuiet = () =>
-      !isProcessing() &&
-      !activity().isRegisteringContracts &&
-      state->HostState.writeFiber->Option.isNone &&
-      storageCallsInFlight.contents === 0
+      !isProcessing() && !activity().isRegisteringContracts && !isWriting() && storageCalls() === 0
 
     // Not whether storage holds everything processed: a rollback's diff is
     // written only beside the next batch, so after a rollback it waits until
     // the source answers, and an indexer waiting on the source is idle.
-    let hasUnwrittenBatches = () => state->HostState.processedBatches->Utils.Array.notEmpty
+    let hasUnwrittenBatches = () => activity().hasUnwrittenBatches
 
-    let isWaitingOnStorage = () =>
-      state->HostState.writeFiber->Option.isSome || storageCallsInFlight.contents > 0
+    let isWaitingOnStorage = () => isWriting() || storageCalls() > 0
+
+    let flush = async () => {
+      let _: bool = await state->HostState.runtime->Runtime.flush
+    }
 
     let waitUntilIdle = async () => {
-      await state->Writing.flush
+      await flush()
       // Settling takes several ticks: the loop dispatches follow-up actions
       // (the next query, the finalize pass) from inside the tick that looks
       // idle, so one observation isn't enough.
@@ -746,8 +760,8 @@ let run = async (
           [
             (isProcessing(), "processing a batch"),
             (activity().isRegisteringContracts, "registering contracts"),
-            (state->HostState.writeFiber->Option.isSome, "writing"),
-            (storageCallsInFlight.contents > 0, "waiting on a storage call"),
+            (isWriting(), "writing"),
+            (storageCalls() > 0, "waiting on a storage call"),
             (activity().shouldFinalizeIndexes, "due to finalize indexes"),
             (hasUnwrittenBatches(), "holding processed batches not yet written"),
           ]
@@ -774,7 +788,7 @@ let run = async (
           // also stop once the indexer has fully settled.
           let idleChecks = ref(0)
           let rec wait = async () => {
-            await state->Writing.flush
+            await flush()
             let isIdle = isQuiet() && !hasUnwrittenBatches()
 
             // Catching up hands off to the FinalizingIndexes phase, which is
@@ -786,7 +800,7 @@ let run = async (
               before < activity().processedBatchesCount &&
               !activity().shouldFinalizeIndexes &&
               !hasUnwrittenBatches() &&
-              state->HostState.writeFiber->Option.isNone
+              !isWriting()
             ) {
               ()
             } else if isIdle && idleChecks.contents >= 5 {
@@ -824,7 +838,6 @@ let run = async (
           // the clock or the sources for a while, which is why pending writes
           // are only started here, not awaited.
           let settle = async () => {
-            state->Writing.schedule
             let idle = ref(0)
             let still = ref(0)
             let events = ref(clock->VirtualClock.activity)
@@ -835,10 +848,7 @@ let run = async (
             // A write parked on its retry timer is waiting on this clock, not
             // on the database, so it gets the short spell.
             let quietLimit = () =>
-              isProcessing() ||
-              state->HostState.writeFiber->Option.isSome &&
-                state->HostState.waitingOnDatabase === 0 ||
-              storageCallsInFlight.contents > 0
+              isProcessing() || isWriting() && waitingOnDatabase() === 0 || storageCalls() > 0
                 ? 500
                 : 50
             // A database call is waited out on the real clock, however few
@@ -847,7 +857,7 @@ let run = async (
             // `databaseCallLimitMillis`.
             let databaseIdleAt = ref(Date.now())
             let isWaitingOnDatabaseCall = () =>
-              if databaseCallsInFlight.contents > 0 {
+              if databaseCalls() > 0 {
                 Date.now() -. databaseIdleAt.contents < databaseCallLimitMillis
               } else {
                 databaseIdleAt := Date.now()

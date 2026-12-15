@@ -599,43 +599,31 @@ let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
     ->(Utils.magic: array<Internal.entity> => array<unknown>),
   // The in-memory storage has no indexes to build, and it's always ready.
   ensureQueryIndexes: async (~entityConfig as _, ~scope as _, ~filters as _) => (),
-  ensureSchemaIndexes: async (~chainIds as _) => (),
-  finalizeBackfill: async (~chainIds as _, ~readyAt as _) => (),
-  writeBatch: async (
-    ~batch,
-    ~rollback as _,
-    ~checkpoints as _,
+  stageWrite: (
+    ~write as {checkpoints, registeredAddresses}: Persistence.stageWrite,
     ~config,
     ~updatedEffectsCache as _,
     ~updatedEntities,
-    ~registeredAddresses,
-    ~chainMetaData as _,
-    ~onWrite as _,
-  ) =>
+    ~items as _,
+  ) => {
     state->handleWriteBatch(
       ~config,
       ~updatedEntities,
-      ~registeredAddresses,
-      ~checkpointChainIds=batch.checkpointChainIds,
-      ~checkpointBlockNumbers=batch.checkpointBlockNumbers,
-      ~checkpointEventsProcessed=batch.checkpointEventsProcessed,
-    ),
+      ~registeredAddresses=registeredAddresses->Option.mapOr([], registered => [registered]),
+      ~checkpointChainIds=checkpoints.chainIds,
+      ~checkpointBlockNumbers=checkpoints.blockNumbers,
+      ~checkpointEventsProcessed=checkpoints.eventsProcessed,
+    )
+    Runtime.Staged({
+      changes: [],
+      effectCaches: [],
+      postgresStagingSeconds: 0.,
+      clickhouseStagingSeconds: 0.,
+    })
+  },
   dumpEffectCache: async () => (),
   reset: async () => (),
-  setChainMeta: async _ => Obj.magic(),
-  readFrontier: async () =>
-    JsError.throwWithMessage("The test indexer's writes never leave a COMMIT in doubt"),
-  pruneStaleCheckpoints: async (~safeCheckpoints as _) => (),
-  pruneStaleEntityHistory: async (~entityConfig as _, ~safeCheckpoints as _) => (),
-  getRollbackTargetCheckpoint: async (~reorgChainId as _, ~lastKnownValidBlockNumber as _) =>
-    JsError.throwWithMessage(
-      "TestIndexer: Rollback is not supported. The runner forces rollbackOnReorg off, so this should be unreachable.",
-    ),
-  getRollbackProgressDiff: async (~floors as _) =>
-    JsError.throwWithMessage(
-      "TestIndexer: Rollback is not supported. The runner forces rollbackOnReorg off, so this should be unreachable.",
-    ),
-  getRollbackData: async (~entityConfig as _, ~floors as _) =>
+  getRollbackData: async (~entityConfig as _, ~bounds as _) =>
     JsError.throwWithMessage(
       "TestIndexer: Rollback is not supported. The runner forces rollbackOnReorg off, so this should be unreachable.",
     ),
@@ -907,17 +895,10 @@ let createTestIndexer = (): t<'processConfig> => {
             switch hostStateRef.contents {
             | Some(hostState) =>
               hostState->HostState.stop
-              while (
-                hostState->HostState.isRunningHandlers ||
-                  hostState->HostState.writeFiber->Option.isSome
-              ) {
-                switch hostState->HostState.writeFiber {
-                // Await the in-flight write directly; only fall back to a tick
-                // yield while processing hasn't yet spawned a write fiber.
-                | Some(fiber) => await fiber
-                | None => await Utils.delay(0)
-                }
+              while hostState->HostState.isRunningHandlers {
+                await Utils.delay(0)
               }
+              let _: bool = await hostState->HostState.runtime->Runtime.flush
             | None => ()
             }
           }

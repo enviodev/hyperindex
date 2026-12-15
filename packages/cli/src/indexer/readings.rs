@@ -275,6 +275,7 @@ impl Indexing {
     fn snapshot(&self, host: HostCounters) -> Snapshot {
         let running = &self.running;
         let (rollback_seconds, rollback_count, rollback_events_count) = running.rollback_metrics();
+        let (storage_writes, history_prunes) = running.write_metrics();
         Snapshot {
             start_time: self.start_time,
             metric_time: wall_clock_ms(),
@@ -349,6 +350,8 @@ impl Indexing {
                         })
                 })
                 .collect(),
+            storage_writes,
+            history_prunes,
             host,
         }
     }

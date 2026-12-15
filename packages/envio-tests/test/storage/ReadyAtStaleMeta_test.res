@@ -31,70 +31,42 @@ type Tally {
 let readyAt = async (indexer: IndexerRunner.t) =>
   (await indexer.queryChains())->Array.map(row => row.readyAt->Option.isSome)
 
-type replay = {
-  mutable beforeReady: option<dict<InternalTable.Chains.metaFields>>,
-  mutable done: bool,
-}
+// Stores each chain's metadata as a write would.
+@send
+external setChainMetaForTests: (StorageClient.t, array<Runtime.storedChainMeta>) => promise<unit> =
+  "setChainMetaForTests"
 
 describe("A chain metadata snapshot from before the indexer was ready", () => {
-  let replay = ref({beforeReady: None, done: false})
+  // The last metadata a write stored before the indexer was ready, and
+  // whether each chain read ready right after it was stored again behind the
+  // ready stamp: a later write would stamp `ready_at` again and hide one that
+  // cleared it.
+  let beforeReady = ref(None)
+  let readyAfterReplay = ref(None)
+  let indexerRef = ref(None)
   scenario->Scenario.it(
     "lands after the ready stamp without clearing it",
     ~sources=[{chain: 1337}],
-    ~mapStorage=storage => {
-      let state = {beforeReady: None, done: false}
-      replay := state
-      {
-        ...storage,
-        // Once the snapshot is replayed nothing else is written, so a later
-        // write that stamps `ready_at` again can't hide one that cleared it.
-        setChainMeta: meta =>
-          if state.done {
-            Promise.resolve(()->(Utils.magic: unit => unknown))
-          } else {
-            state.beforeReady = Some(meta)
-            storage.setChainMeta(meta)
-          },
-        // A batch queued before the write carries the snapshot instead.
-        writeBatch: (
-          ~batch,
-          ~rollback,
-          ~checkpoints,
-          ~config,
-          ~updatedEffectsCache,
-          ~updatedEntities,
-          ~registeredAddresses,
-          ~chainMetaData,
-          ~onWrite,
-        ) => {
-          switch chainMetaData {
-          | Some(meta) => state.beforeReady = Some(meta)
-          | None => ()
-          }
-          storage.writeBatch(
-            ~batch,
-            ~rollback,
-            ~checkpoints,
-            ~config,
-            ~updatedEffectsCache,
-            ~updatedEntities,
-            ~registeredAddresses,
-            ~chainMetaData,
-            ~onWrite,
-          )
-        },
-        finalizeBackfill: async (~chainIds, ~readyAt) => {
-          await storage.finalizeBackfill(~chainIds, ~readyAt)
-          switch state.beforeReady {
-          | Some(meta) =>
-            state.done = true
-            let _ = await storage.setChainMeta(meta)
-          | None => ()
-          }
-        },
+    ~onStorageCall=async call => {
+      switch call {
+      | {operation: SetChainMeta | WriteBatch, phase: Before, chainMeta}
+        if chainMeta->Utils.Array.notEmpty && readyAfterReplay.contents->Option.isNone =>
+        beforeReady := Some(chainMeta)
+      | {operation: FinalizeBackfill, phase: After, error: ?None} =>
+        switch (beforeReady.contents, indexerRef.contents) {
+        | (Some(meta), Some(indexer: IndexerRunner.t)) =>
+          let client = TestPgSchema.client(~pgSchema=indexer.pgSchema, ~config=indexer.config)
+          await client->setChainMetaForTests(meta)
+          await client->StorageClient.close
+          readyAfterReplay := Some(await readyAt(indexer))
+        | _ => ()
+        }
+      | _ => ()
       }
+      None
     },
     async (~t, ~indexer, ~source) => {
+      indexerRef := Some(indexer)
       let source = source(1337)
       source.resolveGetHeightOrThrow(100)
       await source.expectItemsQueries([
@@ -106,7 +78,7 @@ describe("A chain metadata snapshot from before the indexer was ready", () => {
       ])
       await indexer.waitUntilReady()
 
-      t.expect((replay.contents.done, await readyAt(indexer))).toEqual((true, [true]))
+      t.expect(readyAfterReplay.contents).toEqual(Some([true]))
     },
   )
 })

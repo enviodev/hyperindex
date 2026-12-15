@@ -1,25 +1,14 @@
-// Whether each chain's rows get history on a write, keyed by chain id. History
-// is only ever kept for what a rollback could reach: under one shared sequence
-// any chain's rollback reaches every chain's rows, so the run decides together;
-// with a counter per chain only the group's own chain can reach its rows.
+// Whether each chain's rows get history on a write, keyed by chain id, as Rust
+// decided it for the write (`processing/writing.rs`).
 type t = dict<bool>
 
-%%private(
-  let anyChainSaves = (shouldSaveHistory: dict<bool>) =>
-    shouldSaveHistory->Dict.valuesToArray->Array.some(saves => saves)
-)
-
-let decide = (config: Config.t, ~shouldSaveHistory: dict<bool>): t =>
-  if config.shouldSaveFullHistory {
-    shouldSaveHistory->Utils.Dict.mapValues(_ => true)
-  } else {
-    switch config.checkpointSequence {
-    | SharedAcrossChains =>
-      let saves = shouldSaveHistory->anyChainSaves
-      shouldSaveHistory->Utils.Dict.mapValues(_ => saves)
-    | PerChain => shouldSaveHistory
-    }
-  }
+let fromRuntime = (history: array<Runtime.chainHistory>): t => {
+  let decided = Dict.make()
+  history->Array.forEach(({chainId, shouldSaveHistory}) =>
+    decided->ChainId.Dict.set(chainId, shouldSaveHistory)
+  )
+  decided
+}
 
 // Every chain the run indexes was decided for, so an absent one is a bug:
 // answering `false` for it would silently leave the chain with nothing to roll
@@ -33,14 +22,10 @@ let forChain = (t: t, chainId: ChainId.t): bool =>
     )
   }
 
-// A cross-chain group's rows are reachable by any chain's rollback.
+// A cross-chain group's rows are reachable by any chain's rollback, and only
+// exist under one shared sequence, where every chain is decided alike.
 let forScope = (t: t, ~scope: Internal.chainScope): bool =>
   switch scope {
   | Chain(chainId) => t->forChain(chainId)
-  | CrossChain => t->anyChainSaves
+  | CrossChain => t->Dict.valuesToArray->Array.some(saves => saves)
   }
-
-// Whether a run has stale history to prune at all: history it keeps but doesn't
-// keep forever.
-let mayPrune = (config: Config.t, ~anyChainSavesHistory) =>
-  !config.shouldSaveFullHistory && anyChainSavesHistory

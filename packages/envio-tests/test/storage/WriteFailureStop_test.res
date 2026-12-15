@@ -23,7 +23,7 @@ chains:
 `,
 )
 
-// Installed by `mapStorage`, an argument to the test rather than part of its
+// Installed by `onStorageCall`, an argument to the test rather than part of its
 // body, so the handles live out here where both reach them.
 let writeStarted = ref(false)
 let (refuseWrite, releaseRefusal) = {
@@ -38,25 +38,14 @@ describe("A refused batch write", () => {
     "stops the indexer: no handler runs for events fetched after it",
     ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow]}],
     ~onError=error => errors->Array.push(error.msg)->ignore,
-    ~mapStorage=storage => {
-      ...storage,
-      writeBatch: (
-        ~batch as _,
-        ~rollback as _,
-        ~checkpoints as _,
-        ~config as _,
-        ~updatedEffectsCache as _,
-        ~updatedEntities as _,
-        ~registeredAddresses as _,
-        ~chainMetaData as _,
-        ~onWrite as _,
-      ) => {
+    ~onStorageCall=async call =>
+      switch call {
+      | {operation: WriteBatch, phase: Before} =>
         writeStarted := true
-        refuseWrite->Promise.then(() =>
-          Promise.reject(JsError.make("refused")->(Utils.magic: JsError.t => exn))
-        )
+        await refuseWrite
+        Some((Fail, "refused"))
+      | _ => None
       },
-    },
     async (~t, ~indexer as _, ~source) => {
       let handledBlocks = []
       let handled = (~blockNumber): MockSource.itemMock => {

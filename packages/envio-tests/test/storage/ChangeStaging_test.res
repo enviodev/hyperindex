@@ -73,23 +73,15 @@ let emptyBytes = Uint8Array.fromLength(0)
 
 let chainId = ChainId.fromInt(1)
 
-// Blocks 1 to 3 of chain 1 with nothing committed before them, so each block's
-// checkpoint id is its number.
-let checkpoints = WriteCheckpoints.make(
-  ~sequence=PerChain,
-  ~committedFrontier=Frontier.empty(),
-  ~diffBlocks=[],
-  ~batch={
-    totalBatchSize: 0,
-    items: [],
-    progressedChainsById: Dict.make(),
-    history: Dict.make(),
-    checkpointChainIds: [chainId, chainId, chainId],
-    checkpointBlockNumbers: [1, 2, 3],
-    checkpointBlockHashes: [Null.null, Null.null, Null.null],
-    checkpointEventsProcessed: [0, 0, 0],
-    registeredAddresses: [],
+// Blocks 1 to 3 of chain 1, each numbered as its block.
+let checkpoints = CheckpointIds.make(
+  ~checkpoints={
+    ids: [1n, 2n, 3n],
+    chainIds: [chainId, chainId, chainId],
+    blockNumbers: [1, 2, 3],
+    eventsProcessed: [0, 0, 0],
   },
+  ~diffCheckpoints=[],
 )
 
 let changes = [

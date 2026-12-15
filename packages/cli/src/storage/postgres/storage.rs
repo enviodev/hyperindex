@@ -485,7 +485,7 @@ impl Storage {
     ///
     /// Only tables, keys, views and chain rows. The schema's read indexes make
     /// backfill writes far dearer, so they come later, from
-    /// `finalizeBackfill`.
+    /// `finalize_backfill`.
     pub(crate) async fn initialize(
         &self,
         input: &Initialize,

@@ -289,7 +289,7 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
       )
     }
 
-    hostState->Writing.commitBatch(~batch)
+    hostState->Writing.queueBatch(~batch)
 
     let loaderDuration = elapsedTimeAfterLoaders
     let handlerDuration = elapsedTimeAfterProcessing -. loaderDuration

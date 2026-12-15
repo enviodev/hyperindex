@@ -253,10 +253,11 @@ describe("Deferred schema indexes", () => {
   scenario->Scenario.it(
     "Hold the indexer short of ready until they are committed",
     ~sources=[{chain: 1337}],
-    ~mapStorage=storage => {
-      ...storage,
-      finalizeBackfill: (~chainIds, ~readyAt) =>
-        gate.contents.wait()->Promise.then(() => storage.finalizeBackfill(~chainIds, ~readyAt)),
+    ~onStorageCall=async call => {
+      if call.operation === FinalizeBackfill && call.phase === Before {
+        await gate.contents.wait()
+      }
+      None
     },
     async (~t, ~indexer, ~source) => {
       let gate = gate.contents
@@ -303,12 +304,12 @@ describe("Deferred schema indexes", () => {
   scenario->Scenario.it(
     "Finalize once however many ticks reach the phase",
     ~sources=[{chain: 1337}],
-    ~mapStorage=storage => {
-      ...storage,
-      finalizeBackfill: (~chainIds, ~readyAt) => {
+    ~onStorageCall=async call => {
+      if call.operation === FinalizeBackfill && call.phase === Before {
         joinFinalizeCalls := joinFinalizeCalls.contents + 1
-        joinGate.contents.wait()->Promise.then(() => storage.finalizeBackfill(~chainIds, ~readyAt))
-      },
+        await joinGate.contents.wait()
+      }
+      None
     },
     async (~t, ~indexer, ~source) => {
       let gate = joinGate.contents
@@ -361,12 +362,11 @@ describe("Deferred schema indexes", () => {
   multichainScenario->Scenario.it(
     "Wait for every chain before finalizing, and stamp them together",
     ~sources=[{chain: 100}, {chain: 1337}],
-    ~mapStorage=storage => {
-      ...storage,
-      finalizeBackfill: (~chainIds, ~readyAt) => {
+    ~onStorageCall=async call => {
+      if call.operation === FinalizeBackfill && call.phase === Before {
         multichainFinalizeCalls := multichainFinalizeCalls.contents + 1
-        storage.finalizeBackfill(~chainIds, ~readyAt)
-      },
+      }
+      None
     },
     async (~t, ~indexer, ~source) => {
       // Counted from where this pass began: a multichain scenario runs a second

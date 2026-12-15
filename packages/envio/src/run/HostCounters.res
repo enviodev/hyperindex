@@ -44,18 +44,6 @@ type storageLoadMetrics = {
   size: float,
 }
 
-type storageWriteMetrics = {
-  storage: string,
-  seconds: float,
-  count: int,
-}
-
-type historyPruneMetrics = {
-  entity: string,
-  seconds: float,
-  count: int,
-}
-
 type t = {
   preloadSeconds: float,
   processingSeconds: float,
@@ -63,6 +51,4 @@ type t = {
   handlers: array<handlerMetrics>,
   effects: array<effectMetrics>,
   storageLoads: array<storageLoadMetrics>,
-  storageWrites: array<storageWriteMetrics>,
-  historyPrunes: array<historyPruneMetrics>,
 }

@@ -31,7 +31,7 @@ let makeGate = () => {
   (gate, () => release.contents())
 }
 
-// Installed by `mapStorage`, an argument to the test rather than part of its
+// Installed by `onStorageCall`, an argument to the test rather than part of its
 // body, so the handles live out here where both reach them.
 let progressDiffReads = ref(0)
 let (progressDiffGate, releaseProgressDiff) = makeGate()
@@ -41,14 +41,14 @@ describe("A rollback", () => {
     "runs once when a contractRegister run ends while it executes",
     ~sources=[{chain: 1337, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
     ~reorgThresholdReadyTolerance=0,
-    ~mapStorage=storage => {
-      ...storage,
-      getRollbackProgressDiff: async (~floors) => {
+    ~onStorageCall=async call =>
+      switch call {
+      | {operation: RollbackProgressDiff, phase: Before} =>
         progressDiffReads := progressDiffReads.contents + 1
         await progressDiffGate
-        await storage.getRollbackProgressDiff(~floors)
+        None
+      | _ => None
       },
-    },
     async (~t, ~indexer, ~source) => {
       let mock = source(1337)
       await Scenario.enterReorgThreshold(~indexer, ~source=mock)

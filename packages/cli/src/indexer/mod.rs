@@ -80,7 +80,7 @@ pub struct ServeOptions {
 #[napi]
 pub struct Indexer {
     /// None when JavaScript keeps the entities in memory: the test indexer.
-    storage: Option<StorageHandle>,
+    storage: Option<Arc<StorageHandle>>,
     chains: IndexerChains,
     /// What the server and the display read the run from.
     readings: Arc<Readings>,
@@ -506,7 +506,7 @@ impl Indexer {
         };
         let storage = StorageHandle::connect(storage, schema, logger.bind(bound_fields_json))?;
         Ok(Indexer {
-            storage: Some(storage),
+            storage: Some(Arc::new(storage)),
             chains: IndexerChains::None,
             readings: Readings::new(),
             server: None,
@@ -666,7 +666,7 @@ impl Indexer {
             ),
         };
         Ok(Indexer {
-            storage: Some(storage),
+            storage: Some(Arc::new(storage)),
             chains,
             readings,
             server,
@@ -698,7 +698,7 @@ impl Indexer {
     }
 
     fn storage(&self) -> napi::Result<&StorageHandle> {
-        self.storage.as_ref().ok_or_else(|| {
+        self.storage.as_deref().ok_or_else(|| {
             napi::Error::from_reason("The indexer keeps its entities in memory, with no storage.")
         })
     }

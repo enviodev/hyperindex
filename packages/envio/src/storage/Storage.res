@@ -45,21 +45,6 @@ let makeClient = (
     ~logger,
   )
 
-let boundsOfFrontier = (frontier: Frontier.t): StorageClient.bounds => {
-  chainIds: frontier->Frontier.chainIds,
-  checkpointIds: frontier->Frontier.chainIds->Array.map(chainId => frontier->Frontier.get(chainId)),
-}
-
-let bounds = ({byChain}: CheckpointSequence.checkpointBoundsByChain) => byChain->boundsOfFrontier
-
-let progress = (chain: InternalTable.Chains.progressedChain): StorageClient.progress => {
-  chainId: chain.chainId,
-  progressBlock: chain.progressBlockNumber,
-  progressBlockTime: ?chain.progressBlockTime,
-  eventsProcessed: chain.totalEventsProcessed,
-  sourceBlock: chain.sourceBlockNumber,
-}
-
 let effectCacheRecordsOf = (stored: array<StorageClient.storedEffectCache>) => {
   let cache = Dict.make()
   stored->Array.forEach(({effectName, ?chainId, tableName, rows}) =>
@@ -107,16 +92,6 @@ let throwConnectionLostOr = (exn, ~otherwise) =>
   exn->isConnectionLost
     ? throw(Persistence.ConnectionLost(exn->Utils.exnMessage->Option.getOr("")))
     : otherwise(exn)
-
-let storageErrorOf = exn =>
-  switch exn->causeOf {
-  | Some(cause) =>
-    Persistence.StorageError({
-      message: exn->Utils.exnMessage->Option.getOr(""),
-      reason: cause->JsExn.anyToExnInternal,
-    })
-  | None => exn
-  }
 
 // The chain a rollback row belongs to, read from the chain-id column both
 // rollback queries select. None for a cross-chain entity, which has no column.
@@ -172,7 +147,7 @@ let stageChangesOrThrow = (
   ~writers,
   ~scope,
   ~changes: array<Change.t<Internal.entity>>,
-  ~checkpoints: WriteCheckpoints.t,
+  ~checkpoints: CheckpointIds.t,
 ) => {
   let fields = writers->Array.length
   arena->stageOrThrow(
@@ -207,7 +182,7 @@ let stageChangesOrThrow = (
           ~column=fields,
           ~row,
           checkpoints
-          ->WriteCheckpoints.idOf(
+          ->CheckpointIds.idOf(
             ~scope,
             ~chainId=change->Change.getChainId,
             ~block=change->Change.getBlock,
@@ -308,71 +283,21 @@ let make = (
     | Null => ()
     }
 
-  // Runs on a resumed indexer that is already ready, so handlers may be issuing
-  // getWhere queries alongside it. Nothing here writes `ready_at`: the chains
-  // already carry theirs.
-  let ensureSchemaIndexes = (~chainIds) => client->StorageClient.ensureSchemaIndexes(chainIds)
-
-  let finalizeBackfill = (~chainIds, ~readyAt: Date.t) =>
-    client->StorageClient.finalizeBackfill(chainIds, readyAt->Date.getTime)
-
   let dumpEffectCache = () =>
     client->StorageClient.dumpEffectCache(cacheDirPath->NodeJs.Path.toString)
 
   let reset = () => client->StorageClient.reset
 
-  let chainMeta = (chainsData: dict<InternalTable.Chains.metaFields>) =>
-    chainsData
-    ->Dict.toArray
-    ->Array.map(((chainId, meta)): StorageClient.chainMeta => {
-      chainId: chainId->ChainId.normalizeOrThrow,
-      firstEventBlock: ?(meta.firstEventBlockNumber->Null.toOption),
-      bufferBlock: meta.latestFetchedBlockNumber,
-      readyAt: ?(meta.timestampCaughtUpToHeadOrEndblock->Null.toOption->Option.map(Date.getTime)),
-      isHyperSync: meta.isHyperSync,
-    })
-
-  let readFrontier = async () =>
-    switch await client->StorageClient.readFrontier {
-    | {chainIds, checkpointIds} =>
-      chainIds
-      ->Array.mapWithIndex((chainId, index) => (chainId, checkpointIds->Array.getUnsafe(index)))
-      ->Frontier.fromEntries
-    | exception exn => exn->throwConnectionLostOr(~otherwise=throw)
-    }
-
-  let setChainMeta = async chainsData =>
-    switch await client->StorageClient.setChainMeta(chainsData->chainMeta) {
-    | () => %raw(`undefined`)
-    | exception exn => exn->throwConnectionLostOr(~otherwise=throw)
-    }
-
-  let pruneStaleCheckpoints = (~safeCheckpoints) =>
-    client->StorageClient.pruneCheckpoints(safeCheckpoints->bounds)
-
-  let pruneStaleEntityHistory = (~entityConfig: Internal.entityConfig, ~safeCheckpoints) =>
-    client->StorageClient.pruneHistory(entityConfig.index, safeCheckpoints->bounds)
-
-  let getRollbackTargetCheckpoint = async (~reorgChainId, ~lastKnownValidBlockNumber) =>
-    (
-      await client->StorageClient.rollbackTargetCheckpoint(reorgChainId, lastKnownValidBlockNumber)
-    )->Nullable.toOption
-
-  let getRollbackProgressDiff = async (~floors: RollbackFloors.t) =>
-    (
-      await client->StorageClient.rollbackProgressDiff(floors.checkpointBounds->bounds)
-    )->Array.map(diff =>
-      {
-        "chain_id": diff.chainId->ChainId.normalizeOrThrow,
-        "events_processed_diff": diff.eventsProcessed,
-        "new_progress_block_number": diff.progressBlock,
-      }
-    )
-
-  let getRollbackData = async (~entityConfig: Internal.entityConfig, ~floors: RollbackFloors.t) => {
+  let getRollbackData = async (
+    ~entityConfig: Internal.entityConfig,
+    ~bounds: array<Runtime.chainCheckpoint>,
+  ) => {
     let {removed, restored} = await client->StorageClient.rollbackData(
       entityConfig.index,
-      floors.checkpointBounds->bounds,
+      {
+        chainIds: bounds->Array.map(bound => bound.chainId),
+        checkpointIds: bounds->Array.map(bound => bound.checkpointId),
+      },
     )
     let removedIdRows = try client->StorageClient.read(removed) catch {
     | exn =>
@@ -428,26 +353,18 @@ let make = (
     reason: exn->Utils.prettifyExn,
   })
 
-  let writeBatch = async (
-    ~batch: Batch.t,
-    ~rollback: option<Persistence.rollback>,
-    ~checkpoints: WriteCheckpoints.t,
+  let stageWrite = (
+    ~write as {checkpoints, diffCheckpoints}: Persistence.stageWrite,
     ~config: Config.t,
     ~updatedEffectsCache: array<Persistence.updatedEffectCache>,
     ~updatedEntities: array<Persistence.updatedEntity>,
-    ~registeredAddresses: array<AddressRows.registered>,
-    ~chainMetaData,
-    ~onWrite,
+    ~items,
   ) => {
-    let (frontierChainIds, frontierCheckpointIds) = {
-      let frontier = checkpoints->WriteCheckpoints.frontier
-      let chainIds = frontier->Frontier.chainIds
-      (chainIds, chainIds->Array.map(chainId => frontier->Frontier.get(chainId)))
-    }
+    let checkpoints = CheckpointIds.make(~checkpoints, ~diffCheckpoints)
 
     // A log `event_id` can't hold is warned about when its batch is processed.
     let rawEvents = if config.enableRawEvents {
-      batch.items
+      items
       ->RawEvent.eventItemsOnePerLog(~keep=RawEvent.logIndexFitsEventId)
       ->Array.map(item => config.ecosystem.toRawEvent(item->Internal.castUnsafeEventItem))
     } else {
@@ -462,52 +379,25 @@ let make = (
     let stagingStarted = Performance.now()
     let clickHouseStagingSeconds = ref(0.)
     let clickHouseOnlyStagingSeconds = ref(0.)
-    let input: StorageClient.batch = try {
-      rollback: ?(
-        rollback->Option.map(({
-          floors,
-          rolledBackAddresses,
-          progressedChains,
-        }): StorageClient.rollbackWrite => {
-          bounds: floors.checkpointBounds->bounds,
-          progress: progressedChains->Array.map(progress),
-          removedAddresses: {
-            chainIds: rolledBackAddresses->Array.map(key => key.chainId),
-            addresses: rolledBackAddresses->Array.map(key => key.address),
-            contractIds: rolledBackAddresses->Array.map(key => key.contractId),
-          },
-          diffCheckpoints: checkpoints->WriteCheckpoints.diff,
-        })
-      ),
-      progress: batch.progressedChainsById->Utils.Dict.mapValuesToArray(chainAfterBatch =>
-        progress({
-          chainId: chainAfterBatch.chainId,
-          progressBlockNumber: chainAfterBatch.progressBlockNumber,
-          progressBlockTime: chainAfterBatch.progressBlockTime,
-          sourceBlockNumber: chainAfterBatch.sourceBlockNumber,
-          totalEventsProcessed: chainAfterBatch.totalEventsProcessed,
-        })
-      ),
-      rawEvents: ?(
-        rawEvents->Utils.Array.notEmpty
-          ? Some(
-              try stageRows(
-                ~table=RawEvents,
-                ~writers=rawEventWriters,
-                rawEvents->(Utils.magic: array<Internal.rawEvent> => array<dict<unknown>>),
-              )->staged catch {
-              | exn =>
-                throw(
-                  Persistence.StorageError({
-                    message: `Failed to insert items into table "${InternalTable.RawEvents.table.tableName}"`,
-                    reason: exn->Utils.prettifyExn,
-                  }),
-                )
-              },
-            )
-          : None
-      ),
-      changes: updatedEntities->Array.filterMap(update =>
+    let (rawEvents, changes, effectCaches) = try (
+      rawEvents->Utils.Array.notEmpty
+        ? Some(
+            try stageRows(
+              ~table=RawEvents,
+              ~writers=rawEventWriters,
+              rawEvents->(Utils.magic: array<Internal.rawEvent> => array<dict<unknown>>),
+            )->staged catch {
+            | exn =>
+              throw(
+                Persistence.StorageError({
+                  message: `Failed to insert items into table "${InternalTable.RawEvents.table.tableName}"`,
+                  reason: exn->Utils.prettifyExn,
+                }),
+              )
+            },
+          )
+        : None,
+      updatedEntities->Array.filterMap(update =>
         switch update.changes {
         | [] => None
         | _ =>
@@ -534,28 +424,8 @@ let make = (
           )
         }
       ),
-      chainMeta: chainMetaData->Option.mapOr([], chainMeta),
-      registeredAddresses,
-      frontier: {chainIds: frontierChainIds, checkpointIds: frontierCheckpointIds},
-      // A checkpoint anchors the history its chain keeps, which the batch
-      // decides chain by chain. The rollback diff's checkpoints go with the
-      // rollback.
-      checkpoints: {
-        let {ids, chainIds, blockNumbers, blockHashes, eventsProcessed} =
-          checkpoints->WriteCheckpoints.batch
-        {
-          ids,
-          chainIds,
-          blockNumbers,
-          blockHashes,
-          eventsProcessed,
-          keepsHistory: chainIds->Array.map(chainId =>
-            batch.history->HistoryPolicy.forChain(chainId)
-          ),
-        }
-      },
       // Never rolled back, so written outside the batch's commit.
-      effectCaches: updatedEffectsCache->Array.map(({
+      updatedEffectsCache->Array.map(({
         table,
         itemSchema,
         items,
@@ -588,37 +458,21 @@ let make = (
           )
         },
       }),
-    } catch {
+    ) catch {
     | exn =>
       client->StorageClient.discardStaged(handles)
       throw(exn)
     }
-    // Each store is charged for staging what it writes: an entity both keep
-    // is staged once for the two.
-    let postgresStagingSeconds =
-      stagingStarted->Performance.secondsSince -. clickHouseOnlyStagingSeconds.contents
-
-    let {timings, unwritten, uncertain} = try await client->StorageClient.writeBatch(input) catch {
-    | exn =>
-      // Batches the addon never took, because it refused the call itself.
-      client->StorageClient.discardStaged(handles)
-      throw(exn->storageErrorOf)
-    }
-    switch (unwritten->Nullable.toOption, uncertain->Nullable.toOption) {
-    | (Some(message), _) => throw(Persistence.ConnectionLost(message))
-    | (_, Some(message)) => throw(Persistence.CommitUncertain(message))
-    | (None, None) => ()
-    }
-    timings->Array.forEach(({store, seconds}) =>
-      onWrite(
-        ~storage=store->storeName,
-        ~timeSeconds=seconds +.
-        switch store {
-        | Postgres => postgresStagingSeconds
-        | ClickHouse => clickHouseStagingSeconds.contents
-        },
-      )
-    )
+    Runtime.Staged({
+      ?rawEvents,
+      changes,
+      effectCaches,
+      // Each store is charged for staging what it writes: an entity both keep
+      // is staged once for the two.
+      postgresStagingSeconds: stagingStarted->Performance.secondsSince -.
+        clickHouseOnlyStagingSeconds.contents,
+      clickhouseStagingSeconds: clickHouseStagingSeconds.contents,
+    })
   }
 
   let close = () => client->StorageClient.close
@@ -632,18 +486,10 @@ let make = (
       ),
     loadOrThrow,
     ensureQueryIndexes,
-    ensureSchemaIndexes,
-    finalizeBackfill,
     dumpEffectCache,
     reset,
-    setChainMeta,
-    readFrontier,
-    pruneStaleCheckpoints,
-    pruneStaleEntityHistory,
-    getRollbackTargetCheckpoint,
-    getRollbackProgressDiff,
     getRollbackData,
-    writeBatch,
+    stageWrite,
     close,
   }
 }

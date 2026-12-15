@@ -50,9 +50,8 @@ pub(crate) struct ChainConfig {
     pub max_reorg_depth: i32,
 }
 
-#[napi_derive::napi(object)]
 #[derive(Clone, Debug)]
-pub struct Progress {
+pub(crate) struct Progress {
     pub chain_id: i64,
     pub progress_block: i32,
     /// Unix seconds, as a block header carries them.
@@ -62,7 +61,7 @@ pub struct Progress {
 }
 
 #[napi_derive::napi(object)]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChainMeta {
     pub chain_id: i64,
     pub first_event_block: Option<i32>,
@@ -137,7 +136,7 @@ fn kept<T: Clone>(values: &[T], keeps: &[bool]) -> Vec<T> {
 
 /// The checkpoint a rollback's diff rows are stamped with, one per chain the
 /// rollback moved.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DiffCheckpoint {
     pub chain_id: i64,
     pub checkpoint_id: i64,

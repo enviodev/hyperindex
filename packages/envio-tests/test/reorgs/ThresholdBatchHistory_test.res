@@ -51,13 +51,14 @@ let setEntity = (~block, ~value, ~onHandled=() => ()): MockSource.itemMock => {
 
 let showKeep = keeps => keeps ? "keep" : "skip"
 
-let showPolicy = (policy: HistoryPolicy.t) =>
-  policy
-  ->Dict.toArray
-  ->Array.map(((chainId, keeps)) => `${chainId}:${keeps->showKeep}`)
+let showPolicy = (history: array<Runtime.chainHistory>) =>
+  history
+  ->Array.map(({chainId, shouldSaveHistory}) =>
+    `${chainId->ChainId.toString}:${shouldSaveHistory->showKeep}`
+  )
   ->Array.join(",")
 
-// The stall is driven from the test body but installed by `mapStorage`, which
+// The stall is driven from the test body but installed by `onStorageCall`, which
 // is an argument to the test rather than part of its body, so the handles live
 // out here, where both can reach them.
 let stallWriteBatch: ref<option<promise<unit>>> = ref(None)
@@ -86,45 +87,21 @@ describe("A batch keeps the history decision it was created with", () => {
     "Writes a below-threshold batch's entity rows on the batch's own decision, not the live threshold",
     ~sources=[{chain: 1337, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
     ~reorgThresholdReadyTolerance=0,
-    ~mapStorage=storage => {
-      ...storage,
-      writeBatch: (
-        ~batch,
-        ~rollback,
-        ~checkpoints,
-        ~config,
-        ~updatedEffectsCache,
-        ~updatedEntities,
-        ~registeredAddresses,
-        ~chainMetaData,
-        ~onWrite,
-      ) => {
+    ~onStorageCall=async call => {
+      if call.operation === WriteBatch && call.phase === Before {
         writes
         ->Array.push(
-          `${batch.history->showPolicy}/${updatedEntities
-            ->Array.map(updated => updated.shouldSaveHistory->showKeep)
+          `${call.history->showPolicy}/${call.changeSetKeepsHistory
+            ->Array.map(showKeep)
             ->Array.join(",")}`,
         )
         ->ignore
-        let run = async () => {
-          switch stallWriteBatch.contents {
-          | Some(gate) => await gate
-          | None => ()
-          }
-          await storage.writeBatch(
-            ~batch,
-            ~rollback,
-            ~checkpoints,
-            ~config,
-            ~updatedEffectsCache,
-            ~updatedEntities,
-            ~registeredAddresses,
-            ~chainMetaData,
-            ~onWrite,
-          )
+        switch stallWriteBatch.contents {
+        | Some(gate) => await gate
+        | None => ()
         }
-        run()
-      },
+      }
+      None
     },
     async (~t, ~indexer, ~source) => {
       let sourceMock = source(1337)

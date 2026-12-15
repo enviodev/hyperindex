@@ -34,7 +34,7 @@ type handlerContext = {@as("SimpleEntity") simpleEntity: simpleEntityOps}
 let contextOf = (args: Internal.handlerArgs) =>
   args.context->(Utils.magic: Internal.handlerContext => handlerContext)
 
-// The stall is driven from the test body but installed by `mapStorage`, which
+// The stall is driven from the test body but installed by `onStorageCall`, which
 // is an argument to the test rather than part of its body, so the handles live
 // out here, where both can reach them.
 let writeBatchCalls = ref(0)
@@ -45,50 +45,20 @@ describe("Concurrent batch write and processing", () => {
   scenario->Scenario.it(
     "Should not rewrite a history change already persisted by an in-flight write",
     ~sources=[{chain: 1337, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
-    ~mapStorage=storage => {
-      ...storage,
-      writeBatch: (
-        ~batch,
-        ~rollback,
-        ~checkpoints,
-        ~config,
-        ~updatedEffectsCache,
-        ~updatedEntities,
-        ~registeredAddresses,
-        ~chainMetaData,
-        ~onWrite,
-      ) => {
+    ~onStorageCall=async call =>
+      switch call {
+      | {operation: WriteBatch, phase: Before} =>
         writeBatchCalls := writeBatchCalls.contents + 1
-        let run = async () => {
-          switch stallWriteBatch.contents {
-          | Some(gate) => await gate
-          | None => ()
-          }
-          // Record failures instead of rethrowing: a write failure crashes
-          // the indexer process, which would kill the test run.
-          switch await storage.writeBatch(
-            ~batch,
-            ~rollback,
-            ~checkpoints,
-            ~config,
-            ~updatedEffectsCache,
-            ~updatedEntities,
-            ~registeredAddresses,
-            ~chainMetaData,
-            ~onWrite,
-          ) {
-          | exception exn =>
-            let message = switch exn->JsExn.anyToExnInternal {
-            | JsExn(error) => error->JsExn.message->Option.getOr("unknown error")
-            | _ => "unknown error"
-            }
-            writeBatchErrors->Array.push(message)->ignore
-          | () => ()
-          }
+        switch stallWriteBatch.contents {
+        | Some(gate) => await gate
+        | None => ()
         }
-        run()
+        None
+      | {operation: WriteBatch, phase: After, error} =>
+        writeBatchErrors->Array.push(error)->ignore
+        None
+      | _ => None
       },
-    },
     async (~t, ~indexer, ~source) => {
       let sourceMock = source(1337)
       await Scenario.enterReorgThreshold(~indexer, ~source=sourceMock)

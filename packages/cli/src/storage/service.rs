@@ -416,11 +416,11 @@ impl Storage {
     /// store's failure.
     pub(crate) async fn write_batch(
         &self,
-        batch: Batch,
+        batch: &Batch,
     ) -> std::result::Result<Vec<(Store, f64)>, WriteError> {
         let Some(clickhouse) = &self.clickhouse else {
             let started = Instant::now();
-            return match self.postgres.write_batch(&batch, Handoff::default()).await {
+            return match self.postgres.write_batch(batch, Handoff::default()).await {
                 Ok(()) => Ok(vec![(Store::Postgres, started.elapsed().as_secs_f64())]),
                 Err(WriteError::Gated) => unreachable!("a write with no gate is never gated"),
                 Err(error) => Err(error),
@@ -440,7 +440,7 @@ impl Storage {
         let clickhouse_write = async {
             clickhouse
                 .write_batch(
-                    &batch,
+                    batch,
                     Handoff {
                         landed: Some(landed),
                         commit: Some(clickhouse_gate),
@@ -453,7 +453,7 @@ impl Storage {
         let postgres_write = async {
             self.postgres
                 .write_batch(
-                    &batch,
+                    batch,
                     Handoff {
                         landed: None,
                         commit: Some(postgres_gate),

@@ -62,43 +62,20 @@ let setCounterAndTotal = (~block, ~count: bigint): MockSource.itemMock => {
   params: dict{"count": count->(Utils.magic: bigint => unknown)},
 }
 
-// Installed by `mapStorage`, which is an argument to the test rather than part
+// Installed by `onStorageCall`, which is an argument to the test rather than part
 // of its body, so the handle lives out here, where both can reach it.
-let stagedDiffs: array<StorageClient.diffCheckpoint> = []
+let stagedDiffs: array<Runtime.diffCheckpoint> = []
 
 describe("Rollback diff checkpoint ids", () => {
   scenario->Scenario.it(
     "Stamps each rolled-back chain's diff with an id of its own, above everything committed",
     ~sources=[{chain: 100, methods}, {chain: 1337, methods}],
     ~reorgThresholdReadyTolerance=0,
-    ~mapStorage=storage => {
-      ...storage,
-      writeBatch: (
-        ~batch,
-        ~rollback,
-        ~checkpoints,
-        ~config,
-        ~updatedEffectsCache,
-        ~updatedEntities,
-        ~registeredAddresses,
-        ~chainMetaData,
-        ~onWrite,
-      ) => {
-        checkpoints
-        ->WriteCheckpoints.diff
-        ->Array.forEach(diff => stagedDiffs->Array.push(diff)->ignore)
-        storage.writeBatch(
-          ~batch,
-          ~rollback,
-          ~checkpoints,
-          ~config,
-          ~updatedEffectsCache,
-          ~updatedEntities,
-          ~registeredAddresses,
-          ~chainMetaData,
-          ~onWrite,
-        )
-      },
+    ~onStorageCall=async call => {
+      if call.operation === WriteBatch && call.phase === Before {
+        call.diffCheckpoints->Array.forEach(diff => stagedDiffs->Array.push(diff)->ignore)
+      }
+      None
     },
     async (~t, ~indexer, ~source) => {
       let source100 = source(100)

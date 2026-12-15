@@ -15,21 +15,7 @@ let toBatch = (state: HostState.t, batch: Runtime.batch): Batch.t => {
   batch.progressedChains->Array.forEach(chain =>
     progressedChainsById->ChainId.Dict.set(chain.chainId, chain)
   )
-  let shouldSaveHistory = Dict.make()
-  batch.history->Array.forEach(({chainId, shouldSaveHistory: saves}) =>
-    shouldSaveHistory->ChainId.Dict.set(chainId, saves)
-  )
-  {
-    totalBatchSize: batch.totalBatchSize,
-    items,
-    progressedChainsById,
-    history: state->HostState.config->HistoryPolicy.decide(~shouldSaveHistory),
-    checkpointChainIds: batch.checkpointChainIds,
-    checkpointBlockNumbers: batch.checkpointBlockNumbers,
-    checkpointBlockHashes: batch.checkpointBlockHashes,
-    checkpointEventsProcessed: batch.checkpointEventsProcessed,
-    registeredAddresses: batch.registeredAddresses->Option.mapOr([], registered => [registered]),
-  }
+  {totalBatchSize: batch.totalBatchSize, items, progressedChainsById}
 }
 
 let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch) => {
@@ -71,81 +57,14 @@ let runContractRegister = async (
   }
 }
 
-// Flushes first: the target checkpoint, the progress diff and the rollback
-// diff must all be computed from the same db state. Otherwise an in-flight
-// batch lands after the progress reads and its entity changes get reverted
-// without the chain progress being rolled back, so the events are never
-// reprocessed.
-let prepareRollback = async (state: HostState.t, ~reorgChainId, ~targetBlockNumber) => {
-  await state->Writing.flush
-  let storage = state->HostState.storage
-  let floorCheckpointId = switch await storage.getRollbackTargetCheckpoint(
-    ~reorgChainId,
-    ~lastKnownValidBlockNumber=targetBlockNumber,
-  ) {
-  | Some(checkpointId) => checkpointId
-  | None => 0n
-  }
-  // The diff computed here replaces a pending one rather than merging with it,
-  // so its deletes have to cover everything that one would have deleted. The
-  // flush above leaves a diff pending only when no batch has come along to
-  // carry it.
-  let floors = {
-    let config = state->HostState.config
-    let next = RollbackFloors.make(
-      ~sequence=config.checkpointSequence,
-      ~chainIds=config.chainMap->ChainMap.keys,
-      ~reorgChainId,
-      ~floorCheckpointId,
-      ~forkBlockNumber=targetBlockNumber,
-    )
-    switch state->HostState.pendingRollback {
-    | None => next
-    | Some({floors: pending}) => RollbackFloors.merge(pending, next)
-    }
-  }
-  let progressDiffs = (await storage.getRollbackProgressDiff(~floors))->Array.map((
-    diff
-  ): Runtime.progressDiff => {
-    chainId: diff["chain_id"],
-    blockNumber: diff["new_progress_block_number"],
-    eventsProcessed: Float.fromString(diff["events_processed_diff"])->Option.getOrThrow,
-  })
-  let forkBlocks =
-    state
-    ->HostState.chainIds
-    ->Array.filterMap(chainId =>
-      floors
-      ->RollbackFloors.forkBlockNumber(chainId)
-      ->Option.map((blockNumber): Runtime.chainBlock => {chainId, blockNumber})
-    )
-  (floors, Runtime.RollbackPrepared({progressDiffs, forkBlocks}))
-}
-
 let commitRollback = async (
   state: HostState.t,
-  ~floors,
+  ~bounds,
+  ~diffBlocks,
   ~progressedChains: array<Runtime.progressedChain>,
-  ~rolledBackAddresses: array<Runtime.rolledBackAddressKey>,
-  ~committedProgress,
   ~progressBeforeRollback,
 ) => {
-  let diff = await state->InMemoryStore.prepareRollbackDiff(
-    ~floors,
-    ~progressedChains=progressedChains->Array.map((chain): InternalTable.Chains.progressedChain => {
-      chainId: chain.chainId,
-      progressBlockNumber: chain.progressBlockNumber,
-      progressBlockTime: chain.progressBlockTime,
-      sourceBlockNumber: chain.sourceBlockNumber,
-      totalEventsProcessed: chain.totalEventsProcessed,
-    }),
-    ~rolledBackAddresses=rolledBackAddresses->Array.map((key): AddressRows.key => {
-      chainId: key.chainId,
-      address: key.address,
-      contractId: key.contractId,
-    }),
-    ~committedProgress,
-  )
+  let diff = await state->InMemoryStore.prepareRollbackDiff(~bounds, ~diffBlocks)
   state
   ->HostState.logger
   ->Logger.trace(
@@ -160,32 +79,38 @@ let commitRollback = async (
   Runtime.RollbackCommitted()
 }
 
-let stageChainMeta = (state: HostState.t, chains: array<Runtime.chainMeta>) => {
-  let chainsData: dict<InternalTable.Chains.metaFields> = Dict.make()
-  chains->Array.forEach(chain =>
-    chainsData->ChainId.Dict.set(
-      chain.chainId,
-      {
-        firstEventBlockNumber: chain.firstEventBlockNumber->Null.fromOption,
-        latestFetchedBlockNumber: chain.latestFetchedBlockNumber,
-        timestampCaughtUpToHeadOrEndblock: chain.readyAt
-        ->Option.map(Date.fromTime)
-        ->Null.fromOption,
-        isHyperSync: chain.isHyperSync,
-      },
-    )
-  )
-  state->Writing.setChainMeta(chainsData)
+// What a test intercepting storage makes of a call. A call made after the
+// stop is not made: the indexer hands its storage over.
+let answerStorageCall = async (state: HostState.t, ~call: Runtime.storageCall) =>
+  switch state->HostState.storageCallHook {
+  | Some(hook) =>
+    switch await hook(call) {
+    | Some((fault, message)) => Runtime.StorageCallAnswered({fault, message})
+    | None => Runtime.StorageCallAnswered({})
+    }
+  | None => Runtime.StorageCallAnswered({})
+  }
+
+// What a committed write freed. The rollback callbacks fire once its diff is
+// durably written; one that throws stops the indexer like a failed write.
+let commitWrite = async (state: HostState.t, ~writtenBlocks, ~rolledBackChains) => {
+  state->Writing.commit(~writtenBlocks)
+  if rolledBackChains->Utils.Array.notEmpty && RollbackCommit.callbacks->Utils.Array.notEmpty {
+    switch await RollbackCommit.fire(~rolledBackChains) {
+    | () => ()
+    | exception exn =>
+      state->HostState.errorExit(
+        exn->ErrorHandling.make(~logger=state->HostState.logger, ~msg=Writing.writeFailedMsg),
+      )
+    }
+  }
+  Some(Runtime.Done())
 }
 
 // Starts the runtime, answering what it asks from then on.
 let start = (state: HostState.t) => {
   let runtime = state->HostState.runtime
-  let isRealtime = runtime->Runtime.isRealtime
-  let handlerRuntime = HandlerRuntime.make(state, ~isRealtime)
-  // Between a rollback's prepare and its commit, which the runtime asks for in
-  // turn.
-  let rollbackFloors = ref(None)
+  let handlerRuntime = HandlerRuntime.make(state, ~isRealtime=runtime->Runtime.isRealtime)
 
   let failUnexpectedly = exn =>
     state->HostState.errorExit(
@@ -215,41 +140,45 @@ let start = (state: HostState.t) => {
       answerWith(request, () => runBatch(state, ~handlerRuntime, ~batch))
     | RunContractRegister({request, chainId, items}) =>
       answerWith(request, () => runContractRegister(state, ~handlerRuntime, ~chainId, ~items))
-    | RollbackPrepare({request, reorgChainId, targetBlockNumber}) =>
-      answerWith(request, async () => {
-        let (floors, answer) = await prepareRollback(state, ~reorgChainId, ~targetBlockNumber)
-        rollbackFloors := Some(floors)
-        Some(answer)
-      })
-    | RollbackCommit({
-        request,
-        progressedChains,
-        rolledBackAddresses,
-        committedProgress,
-        progressBeforeRollback,
-      }) =>
-      answerWith(request, async () => {
-        let answer = await commitRollback(
+    | RollbackCommit({request, bounds, diffBlocks, progressedChains, progressBeforeRollback}) =>
+      answerWith(request, async () => Some(
+        await commitRollback(
           state,
-          ~floors=rollbackFloors.contents->Option.getOrThrow,
+          ~bounds,
+          ~diffBlocks,
           ~progressedChains,
-          ~rolledBackAddresses,
-          ~committedProgress,
           ~progressBeforeRollback,
+        ),
+      ))
+    | StageWrite({
+        request,
+        batches,
+        checkpoints,
+        diffCheckpoints,
+        writtenBlocks,
+        upToBlocks,
+        history,
+        ?registeredAddresses,
+      }) =>
+      switch state->Writing.stage(
+        ~batches,
+        ~checkpoints,
+        ~diffCheckpoints,
+        ~writtenBlocks,
+        ~upToBlocks,
+        ~history,
+        ~registeredAddresses,
+      ) {
+      | answer => runtime->Runtime.answer(request, answer)
+      | exception exn =>
+        state->HostState.errorExit(
+          exn->ErrorHandling.make(~logger=state->HostState.logger, ~msg=Writing.writeFailedMsg),
         )
-        rollbackFloors := None
-        Some(answer)
-      })
-    | FinalizeBackfill({request, chainIds}) =>
-      answerWith(request, async () => {
-        let readyAt = await FinalizeBackfill.run(state, ~chainIds)
-        readyAt->Option.map(readyAt => Runtime.Finalized({readyAt: readyAt->Date.getTime}))
-      })
-    | Flush({request}) =>
-      answerWith(request, async () => {
-        await state->Writing.flush
-        Some(Runtime.Done())
-      })
+      }
+    | WriteCommitted({request, writtenBlocks, rolledBackChains}) =>
+      answerWith(request, () => commitWrite(state, ~writtenBlocks, ~rolledBackChains))
+    | StorageCall({request, call}) =>
+      answerWith(request, async () => Some(await answerStorageCall(state, ~call)))
     | ReportMetrics({request, runtime}) =>
       state
       ->HostState.runtime
@@ -261,17 +190,18 @@ let start = (state: HostState.t) => {
         }),
       )
     | Exit(_) => ExitOnCaughtUp.run(state)
-    | StageChainMeta({chains}) => state->stageChainMeta(chains)
     | ArrivedAtHead(_) =>
       switch state->HostState.onArrivedAtHead {
       | Some(onArrivedAtHead) => onArrivedAtHead()
       | None => ()
       }
-    | Failed({message, ?cause}) =>
+    | Failed({message, ?cause, ?context}) =>
+      let error = JsError.make(cause->Option.getOr(message))->(Utils.magic: JsError.t => exn)
       state->HostState.errorExit(
-        JsError.make(cause->Option.getOr(message))
-        ->(Utils.magic: JsError.t => exn)
-        ->ErrorHandling.make(~logger=state->HostState.logger, ~msg=message),
+        switch context {
+        | Some(context) => Persistence.StorageError({message: context, reason: error})
+        | None => error
+        }->ErrorHandling.make(~logger=state->HostState.logger, ~msg=message),
       )
     } catch {
     | exn => failUnexpectedly(exn)
@@ -279,11 +209,4 @@ let start = (state: HostState.t) => {
   )
 
   state->HostState.startRuntime
-
-  // Resuming already ready means the FinalizingIndexes phase is behind us and
-  // won't run again, so this is the only pass that can restore an index the
-  // database lost while the indexer was down.
-  if isRealtime {
-    state->FinalizeBackfill.repairSchemaIndexes->Promise.ignore
-  }
 }

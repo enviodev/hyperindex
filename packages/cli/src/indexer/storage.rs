@@ -5,19 +5,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use napi::Env;
-use napi::bindgen_prelude::{
-    ArrayBuffer, BigInt, Buffer, FromNapiRef, FromNapiValue, Object, PromiseRaw,
-};
-use napi::sys;
+use napi::bindgen_prelude::{ArrayBuffer, BigInt, Buffer, Object, PromiseRaw};
 use napi_derive::napi;
 use serde_json::json;
 
 use super::Indexer;
 use crate::config_parsing::indexer_env::HasuraEnv;
 use crate::entity_filter::Condition;
-use crate::js_number::{checkpoint_id_from_js, count_to_js, exact_integer};
+use crate::js_number::{checkpoint_id_from_js, count_to_js};
 use crate::logger::{BoundLogger, Level};
-use crate::storage::batch::{Batch, EffectCacheWrite, RollbackWrite};
+use crate::storage::Store;
+use crate::storage::batch::EffectCacheWrite;
 use crate::storage::changes::{self, ChangeSet};
 use crate::storage::clickhouse;
 use crate::storage::clickhouse::client::{Connection, Tuning};
@@ -26,16 +24,13 @@ use crate::storage::columnar::{self, Arena, ColumnKind};
 use crate::storage::effect_cache::{CacheEvent, Scope, StoredCache};
 use crate::storage::postgres;
 use crate::storage::postgres::client::{self, PgConnectionOptions, SslSetting};
-use crate::storage::postgres::error::{message_of, to_napi};
+use crate::storage::postgres::error::to_napi;
 use crate::storage::postgres::hasura::Hasura;
 use crate::storage::postgres::indexes::IndexEvent;
 use crate::storage::postgres::param::Param;
 use crate::storage::rows::ResultSet;
 use crate::storage::schema::{Encoding, Field, Schema, effect_cache_fields, raw_event_fields};
-use crate::storage::types::{
-    Addresses, Bounds, ChainMeta, Checkpoints, DiffCheckpoint, Frontier, Progress,
-};
-use crate::storage::{Failure, Store, WriteError};
+use crate::storage::types::{Addresses, Bounds, ChainMeta, Frontier};
 
 #[napi(object)]
 #[derive(Clone)]
@@ -154,15 +149,14 @@ pub struct AddressesInput {
     pub registration_blocks: Option<Vec<i32>>,
 }
 
-/// The addresses a batch registered, as columns Rust keeps. JavaScript only
-/// carries it from the batch to `writeBatch`, which writes it with the batch.
+/// The addresses a write's batches registered, as columns Rust keeps: what
+/// the test indexer's in-memory storage writes.
 #[napi]
 pub struct RegisteredAddresses {
     columns: Arc<Addresses>,
 }
 
-/// One address of a `RegisteredAddresses`, for the test indexer's in-memory
-/// storage.
+/// One address of a `RegisteredAddresses`.
 #[napi(object, object_from_js = false)]
 pub struct RegisteredAddressRow {
     pub chain_id: i64,
@@ -172,10 +166,8 @@ pub struct RegisteredAddressRow {
 }
 
 impl RegisteredAddresses {
-    pub(crate) fn new(columns: Addresses) -> Self {
-        Self {
-            columns: Arc::new(columns),
-        }
+    pub(crate) fn new(columns: Arc<Addresses>) -> Self {
+        Self { columns }
     }
 }
 
@@ -195,18 +187,6 @@ impl RegisteredAddresses {
     }
 }
 
-/// The columns of a `RegisteredAddresses` a write takes. Shared, not moved: a
-/// write that fails is made again with the same one.
-pub struct RegisteredAddressesInput(Arc<Addresses>);
-
-impl FromNapiValue for RegisteredAddressesInput {
-    unsafe fn from_napi_value(env: sys::napi_env, value: sys::napi_value) -> napi::Result<Self> {
-        // SAFETY: `env` and `value` are the ones this call was given.
-        let held = unsafe { RegisteredAddresses::from_napi_ref(env, value)? };
-        Ok(Self(held.columns.clone()))
-    }
-}
-
 pub(crate) fn stored_effect_cache(stored: StoredCache) -> StoredEffectCache {
     StoredEffectCache {
         table_name: stored.cache.table_name(),
@@ -217,13 +197,6 @@ pub(crate) fn stored_effect_cache(stored: StoredCache) -> StoredEffectCache {
         effect_name: stored.cache.effect_name,
         rows: stored.rows,
     }
-}
-
-#[napi(object)]
-pub struct ProgressDiffOutput {
-    pub chain_id: i64,
-    pub events_processed: String,
-    pub progress_block: i32,
 }
 
 #[napi(object)]
@@ -253,74 +226,10 @@ pub struct ChangesInput {
 }
 
 #[napi(object)]
-pub struct DiffCheckpointInput {
-    pub chain_id: i64,
-    pub checkpoint_id: BigInt,
-    pub block_number: i32,
-}
-
-#[napi(object)]
-pub struct RollbackWriteInput {
-    pub bounds: FrontierInput,
-    pub progress: Vec<Progress>,
-    pub removed_addresses: AddressesInput,
-    pub diff_checkpoints: Vec<DiffCheckpointInput>,
-}
-
-#[napi(object)]
-pub struct CheckpointsInput {
-    pub ids: Vec<BigInt>,
-    pub chain_ids: Vec<i64>,
-    pub block_numbers: Vec<i32>,
-    pub block_hashes: Vec<Option<String>>,
-    pub events_processed: Vec<f64>,
-    pub keeps_history: Vec<bool>,
-}
-
-#[napi(object)]
 pub struct EffectCacheWriteInput {
     pub table: String,
     pub create: bool,
     pub rows: u32,
-}
-
-#[napi(object, object_to_js = false)]
-pub struct BatchInput {
-    pub rollback: Option<RollbackWriteInput>,
-    pub progress: Vec<Progress>,
-    pub raw_events: Option<u32>,
-    pub changes: Vec<ChangesInput>,
-    pub chain_meta: Vec<ChainMeta>,
-    /// One per batch the write takes in that registered an address.
-    pub registered_addresses: Vec<RegisteredAddressesInput>,
-    pub frontier: FrontierInput,
-    pub checkpoints: CheckpointsInput,
-    pub effect_caches: Vec<EffectCacheWriteInput>,
-}
-
-#[napi(object)]
-pub struct WriteTiming {
-    pub store: Store,
-    pub seconds: f64,
-}
-
-#[napi(object)]
-pub struct WriteOutcome {
-    pub timings: Vec<WriteTiming>,
-    /// Set, with no timings, when the connection went before anything of the
-    /// batch committed: what failed, for the caller to log before writing the
-    /// same batch again.
-    pub unwritten: Option<String>,
-    /// Set, with no timings, when the connection went while the COMMIT was on
-    /// its way: what failed. Whether the batch landed is for `readFrontier` to
-    /// say once the database answers.
-    pub uncertain: Option<String>,
-}
-
-#[napi(object)]
-pub struct FrontierRead {
-    pub chain_ids: Vec<i64>,
-    pub checkpoint_ids: Vec<BigInt>,
 }
 
 /// The stores an indexer writes to, and what JavaScript holds of them between
@@ -523,8 +432,8 @@ impl Indexer {
         }
     }
 
-    /// Frees batches staged for a write the addon never took: one whose next
-    /// table failed to stage, or one `writeBatch` refused before reading.
+    /// Frees batches staged for a write the runtime never took: one whose
+    /// next table failed to stage.
     #[napi]
     pub fn discard_staged(&self, handles: Vec<u32>) {
         if let Ok(storage) = self.storage() {
@@ -658,52 +567,6 @@ impl Indexer {
         }
     }
 
-    #[napi]
-    pub async fn read_frontier(&self) -> napi::Result<FrontierRead> {
-        let frontier = self
-            .storage()?
-            .inner
-            .read_frontier()
-            .await
-            .map_err(to_napi)?;
-        Ok(FrontierRead {
-            chain_ids: frontier.keys().copied().collect(),
-            checkpoint_ids: frontier.values().map(|&id| BigInt::from(id)).collect(),
-        })
-    }
-
-    #[napi]
-    pub async fn set_chain_meta(&self, chains: Vec<ChainMeta>) -> napi::Result<()> {
-        self.storage()?
-            .inner
-            .set_chain_meta(&chains)
-            .await
-            .map_err(to_napi)
-    }
-
-    /// Builds every index the schema promises for the chains, then stamps
-    /// them ready at `readyAt`, in unix milliseconds.
-    #[napi]
-    pub async fn finalize_backfill(&self, chain_ids: Vec<i64>, ready_at: f64) -> napi::Result<()> {
-        self.storage()?
-            .inner
-            .finalize_backfill(&chain_ids, ready_at)
-            .await
-            .map_err(to_napi)
-    }
-
-    /// Restores whatever the schema promises and Postgres no longer has.
-    /// Rejects only without stores: a failed build is reported, and its
-    /// queries run unindexed until the next restart.
-    #[napi]
-    pub async fn ensure_schema_indexes(&self, chain_ids: Vec<i64>) -> napi::Result<()> {
-        self.storage()?
-            .inner
-            .ensure_schema_indexes(&chain_ids)
-            .await;
-        Ok(())
-    }
-
     /// The single-column indexes a getWhere on `columns` wants. Null when the
     /// catalog already covers them, which is every call but the first: this
     /// runs on every batched load, so it answers without leaving the thread.
@@ -733,63 +596,15 @@ impl Indexer {
         }
     }
 
+    /// Stores each chain's metadata as a write would, for a test standing in
+    /// for one that lands late.
     #[napi]
-    pub async fn prune_checkpoints(&self, bounds: FrontierInput) -> napi::Result<()> {
-        let storage = self.storage()?;
-        let bounds = storage.bounds(bounds)?;
-        storage
+    pub async fn set_chain_meta_for_tests(&self, chains: Vec<ChainMeta>) -> napi::Result<()> {
+        self.storage()?
             .inner
-            .prune_checkpoints(&bounds)
+            .set_chain_meta(&chains)
             .await
             .map_err(to_napi)
-    }
-
-    #[napi]
-    pub async fn prune_history(&self, entity: u32, bounds: FrontierInput) -> napi::Result<()> {
-        let storage = self.storage()?;
-        let entity = storage.entity(entity)?;
-        let bounds = storage.bounds(bounds)?;
-        storage
-            .inner
-            .prune_history(&entity, &bounds)
-            .await
-            .map_err(to_napi)
-    }
-
-    #[napi]
-    pub async fn rollback_target_checkpoint(
-        &self,
-        chain_id: i64,
-        block_number: i32,
-    ) -> napi::Result<Option<BigInt>> {
-        Ok(self
-            .storage()?
-            .inner
-            .rollback_target_checkpoint(chain_id, block_number)
-            .await
-            .map_err(to_napi)?
-            .map(BigInt::from))
-    }
-
-    #[napi]
-    pub async fn rollback_progress_diff(
-        &self,
-        bounds: FrontierInput,
-    ) -> napi::Result<Vec<ProgressDiffOutput>> {
-        let storage = self.storage()?;
-        let bounds = storage.bounds(bounds)?;
-        Ok(storage
-            .inner
-            .rollback_progress_diff(&bounds)
-            .await
-            .map_err(to_napi)?
-            .into_iter()
-            .map(|diff| ProgressDiffOutput {
-                chain_id: diff.chain_id,
-                events_processed: diff.events_processed.to_string(),
-                progress_block: diff.progress_block,
-            })
-            .collect())
     }
 
     #[napi]
@@ -825,44 +640,6 @@ impl Indexer {
     #[napi]
     pub async fn reset(&self) -> napi::Result<()> {
         self.storage()?.inner.reset().await.map_err(to_napi)
-    }
-
-    /// Writes a batch to every store, answering how long each one took. A
-    /// failed write rejects with what it was doing as the message, and the
-    /// store's own error as the `cause`; one the connection cut off resolves
-    /// as `unwritten` or `uncertain` instead.
-    #[napi]
-    pub async fn write_batch(&self, batch: BatchInput) -> napi::Result<WriteOutcome> {
-        let storage = self.storage()?;
-        let batch = storage.to_batch(batch)?;
-        let describe =
-            |failure: &Failure| format!("{}: {}", failure.context, message_of(&failure.error));
-        match storage.inner.write_batch(batch).await {
-            Ok(timings) => Ok(WriteOutcome {
-                timings: timings
-                    .into_iter()
-                    .map(|(store, seconds)| WriteTiming { store, seconds })
-                    .collect(),
-                unwritten: None,
-                uncertain: None,
-            }),
-            Err(WriteError::Unwritten(failure)) => Ok(WriteOutcome {
-                timings: Vec::new(),
-                unwritten: Some(describe(&failure)),
-                uncertain: None,
-            }),
-            Err(WriteError::Uncertain(failure)) => Ok(WriteOutcome {
-                timings: Vec::new(),
-                unwritten: None,
-                uncertain: Some(describe(&failure)),
-            }),
-            Err(WriteError::Failed(failure)) => {
-                let mut failed = napi::Error::from_reason(failure.context);
-                failed.set_cause(to_napi(failure.error));
-                Err(failed)
-            }
-            Err(WriteError::Gated) => unreachable!("the storage reports a gated store as failed"),
-        }
     }
 
     #[napi]
@@ -923,16 +700,18 @@ impl StorageHandle {
         }
     }
 
-    /// Takes every batch a write names out of the registry before anything
-    /// can fail, so a write refused here frees them rather than leaving them
-    /// for a `discardStaged` nobody makes.
-    fn to_batch(&self, batch: BatchInput) -> napi::Result<Batch> {
+    /// Takes every arena a staged write names out of the registry before
+    /// anything can fail, so a write refused here frees them rather than
+    /// leaving them for a `discardStaged` nobody makes.
+    pub(crate) fn take_staged(
+        &self,
+        raw_events: Option<u32>,
+        changes: Vec<ChangesInput>,
+        effect_caches: Vec<EffectCacheWriteInput>,
+    ) -> napi::Result<StagedWrite> {
         let mut problems = Vec::new();
-        let raw_events = batch
-            .raw_events
-            .and_then(|handle| self.arena(handle, &mut problems));
-        let changes = batch
-            .changes
+        let raw_events = raw_events.and_then(|handle| self.arena(handle, &mut problems));
+        let changes = changes
             .into_iter()
             .filter_map(|input| {
                 let rows = self.arena(input.changes, &mut problems)?;
@@ -946,8 +725,7 @@ impl StorageHandle {
                     .ok()
             })
             .collect();
-        let effect_caches = batch
-            .effect_caches
+        let effect_caches = effect_caches
             .into_iter()
             .filter_map(|write| {
                 Some(EffectCacheWrite {
@@ -957,73 +735,22 @@ impl StorageHandle {
                 })
             })
             .collect();
-        if let Some(problem) = problems.into_iter().next() {
-            return Err(problem);
+        match problems.into_iter().next() {
+            Some(problem) => Err(problem),
+            None => Ok(StagedWrite {
+                raw_events,
+                changes,
+                effect_caches,
+            }),
         }
-        let rollback = batch
-            .rollback
-            .map(|rollback| -> napi::Result<RollbackWrite> {
-                Ok(RollbackWrite {
-                    bounds: self.bounds(rollback.bounds)?,
-                    progress: rollback.progress,
-                    removed_addresses: addresses(rollback.removed_addresses)?,
-                    diff_checkpoints: rollback
-                        .diff_checkpoints
-                        .into_iter()
-                        .map(|diff| {
-                            Ok(DiffCheckpoint {
-                                chain_id: diff.chain_id,
-                                checkpoint_id: checkpoint_id_from_js(&diff.checkpoint_id)?,
-                                block_number: diff.block_number,
-                            })
-                        })
-                        .collect::<napi::Result<_>>()?,
-                })
-            })
-            .transpose()?;
-        let checkpoints = &batch.checkpoints;
-        same_length(
-            "checkpoint",
-            &[
-                checkpoints.ids.len(),
-                checkpoints.chain_ids.len(),
-                checkpoints.block_numbers.len(),
-                checkpoints.block_hashes.len(),
-                checkpoints.events_processed.len(),
-                checkpoints.keeps_history.len(),
-            ],
-        )?;
-        Ok(Batch {
-            rollback,
-            progress: batch.progress,
-            raw_events,
-            changes,
-            chain_meta: batch.chain_meta,
-            addresses: registered_addresses(&batch.registered_addresses),
-            frontier: frontier("frontier", batch.frontier)?,
-            checkpoints: Checkpoints {
-                ids: checkpoint_ids(batch.checkpoints.ids)?,
-                chain_ids: batch.checkpoints.chain_ids,
-                block_numbers: batch.checkpoints.block_numbers,
-                block_hashes: batch.checkpoints.block_hashes,
-                events_processed: batch
-                    .checkpoints
-                    .events_processed
-                    .into_iter()
-                    .map(|count| {
-                        exact_integer(count).ok_or_else(|| {
-                            napi::Error::from_reason(format!(
-                                "A checkpoint's events processed count {count} is not a whole \
-                                 number below 2^53."
-                            ))
-                        })
-                    })
-                    .collect::<napi::Result<_>>()?,
-                keeps_history: batch.checkpoints.keeps_history,
-            },
-            effect_caches,
-        })
     }
+}
+
+/// What JavaScript staged of a write, taken out of the registry.
+pub(crate) struct StagedWrite {
+    pub raw_events: Option<Arena>,
+    pub changes: Vec<Arc<ChangeSet>>,
+    pub effect_caches: Vec<EffectCacheWrite>,
 }
 
 /// Rows cross as one list per column, which every store reads by index
@@ -1076,14 +803,6 @@ pub(crate) fn addresses(addresses: AddressesInput) -> napi::Result<Addresses> {
         contract_ids: addresses.contract_ids,
         registration_blocks: addresses.registration_blocks.unwrap_or_default(),
     })
-}
-
-fn registered_addresses(registered: &[RegisteredAddressesInput]) -> Addresses {
-    let mut addresses = Addresses::default();
-    for RegisteredAddressesInput(columns) in registered {
-        addresses.extend_from(columns);
-    }
-    addresses
 }
 
 /// After a failed lend. A result already lent out still has JavaScript views

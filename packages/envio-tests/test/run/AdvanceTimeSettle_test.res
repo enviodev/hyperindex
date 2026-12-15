@@ -49,11 +49,20 @@ let slowStorage: Persistence.storage => Persistence.storage = %raw(`storage =>
   new Proxy(storage, {
     get: (target, key) => {
       const value = target[key];
-      return typeof value === "function"
+      // Staging is synchronous: it reaches no database.
+      return typeof value === "function" && key !== "stageWrite"
         ? (...args) => new Promise(resolve => setTimeout(resolve, 25)).then(() => value.apply(target, args))
         : value;
     },
   })`)
+
+// The same for the calls the runtime makes itself: writes, finalizing.
+let slowStorageCall = async (call: Runtime.storageCall) => {
+  if call.phase === Before {
+    await Utils.delay(25)
+  }
+  None
+}
 
 describe("advanceTime", () => {
   // https://github.com/enviodev/hyperindex/actions/runs/41418919751/job/125191181354
@@ -61,6 +70,7 @@ describe("advanceTime", () => {
     "Waits out the storage the indexer is waiting on before firing a timer",
     ~sources=[{chain: 1337, pollingInterval: 1}],
     ~mapStorage=slowStorage,
+    ~onStorageCall=slowStorageCall,
     async (~t as _, ~indexer, ~source) => {
       let mock = source(1337)
       mock.resolveGetHeightOrThrow(100)

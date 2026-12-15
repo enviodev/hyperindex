@@ -22,15 +22,17 @@ use crate::fetching::fetch_state::EventRegistration;
 use crate::fetching::source_manager::{SourceManager, Timing};
 use crate::fetching::source_manager_js::{ChainSource, SourceTiming, sources_by_chain, timing};
 use crate::indexer::registration::{ChainInputs, CompiledRegistrations};
-use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
+use crate::js_number::{checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{JsCallback, JsThread, run_woken};
 use crate::logger::Logger;
 use crate::processing::chain::{Chain, ChainStart, is_progress_in_reorg_threshold, log_notice};
-use crate::processing::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
-use crate::processing::host::{ChainHistory, Host, HostAnswer, HostRequest, RuntimeActivity};
+use crate::processing::checkpoints::SafeCheckpointTracking;
+use crate::processing::host::{Host, HostAnswer, HostRequest, RuntimeActivity};
 use crate::processing::indexer::{Indexer as Running, IndexerParts, RunConfig};
+use crate::processing::writing::{PrunableEntity, WriteSettings, WrittenBlocks};
 use crate::sources::data_source::DataSource;
 use crate::sources::source::{ChainSourcesConfig, make_chain_sources};
+use crate::storage::types::Frontier;
 use crate::storage::types::ResumedChain;
 
 /// A chain to run. Its handlers are the compiled registrations'; where it
@@ -104,24 +106,9 @@ pub struct StartConfig {
     /// threshold.
     pub reorg_threshold_ready_tolerance: i64,
     pub source_timing: Option<SourceTiming>,
-}
-
-/// The checkpoints a write committed, as columns.
-#[napi(object, object_to_js = false)]
-pub struct WrittenCheckpoints {
-    pub ids: Vec<BigInt>,
-    pub chain_ids: Vec<i64>,
-    pub block_numbers: Vec<i64>,
-}
-
-/// A chain's safe checkpoint: the last one a reorg can no longer reach.
-#[napi(object, object_from_js = false)]
-pub struct SafeCheckpoint {
-    pub chain_id: i64,
-    /// A chain that can't roll back tracks none: everything committed is
-    /// safe from it.
-    pub is_tracked: bool,
-    pub checkpoint_id: Option<BigInt>,
+    /// A test sees every storage call first, and can hold or fail it: each
+    /// is asked as a `storageCall` request.
+    pub intercept_storage: Option<bool>,
 }
 
 #[napi]
@@ -175,6 +162,8 @@ impl Indexer {
         let mut host_sources_by_chain = sources_by_chain(&host_sources, host_source_chain_ids);
         let mut rows = indexing.starting_rows();
         let mut built = Vec::with_capacity(chains.len());
+        let mut committed_frontier = Frontier::new();
+        let mut written_blocks = WrittenBlocks::default();
         for chain in chains {
             let chain_progress = progress
                 .iter()
@@ -195,6 +184,13 @@ impl Indexer {
             } else {
                 startup.chain_sources(chain.chain_id, max_addresses_per_request)
             };
+            committed_frontier.insert(
+                chain.chain_id,
+                checkpoint_id_from_js(&chain_progress.checkpoint_id)?,
+            );
+            written_blocks
+                .by_chain
+                .insert(chain.chain_id, chain_progress.progress_block_number);
             let handlers = registrations.chain_handlers(chain.chain_id)?;
             built.push(build_chain(
                 chain,
@@ -230,6 +226,28 @@ impl Indexer {
             clock: clock.clone(),
             js_thread,
             host,
+            storage: self.storage.clone(),
+            write_settings: WriteSettings {
+                sequence: startup.schema.sequence,
+                should_save_full_history: startup.host.should_save_full_history,
+                chain_meta_interval_ms: f64::from(
+                    startup.env.throttle.chain_metadata_interval_millis,
+                ),
+                prune_interval_ms: f64::from(startup.env.throttle.prune_stale_data_interval_millis),
+                prunable_entities: startup
+                    .schema
+                    .entities
+                    .iter()
+                    .filter(|entity| entity.postgres)
+                    .map(|entity| PrunableEntity {
+                        index: u32::try_from(entity.index).unwrap_or(u32::MAX),
+                        name: entity.name.clone(),
+                    })
+                    .collect(),
+                intercepts_storage: config.intercept_storage.unwrap_or(false),
+            },
+            committed_frontier,
+            written_blocks,
         });
         if indexing.running.set(running.clone()).is_err() {
             return Err(napi::Error::from_reason("The indexer has already started."));
@@ -244,7 +262,23 @@ impl Indexer {
             target_buffer_size: config.target_buffer_size,
         });
         running.start();
+        // Resuming already ready means the FinalizingIndexes phase is behind
+        // it and won't run again, so this is the only pass that can restore
+        // an index the database lost while the indexer was down.
+        if running.fetcher.is_realtime() {
+            running.repair_schema_indexes();
+        }
         run_woken(env)
+    }
+
+    /// Resolves once everything processed is written: false when a write
+    /// failed or the indexer stopped first, which was reported already.
+    #[napi]
+    pub async fn flush(&self) -> bool {
+        match self.running_if_started().cloned() {
+            Some(running) => running.flush_writes().await,
+            None => true,
+        }
     }
 
     /// The address store of a chain the indexer runs, shared with its fetch
@@ -309,67 +343,6 @@ impl Indexer {
         Ok(self.running()?.activity())
     }
 
-    /// Tracks the checkpoints a write committed, each on its own chain, so a
-    /// later prune knows how far back it may go.
-    #[napi]
-    pub fn record_written_checkpoints(&self, written: WrittenCheckpoints) -> napi::Result<()> {
-        // Chains are sorted by id, so a checkpoint finds its chain by search.
-        let chains = &self.running()?.chains;
-        let mut written_by_chain = vec![WrittenOnChain::default(); chains.len()];
-        for ((id, &chain_id), &block_number) in written
-            .ids
-            .iter()
-            .zip(&written.chain_ids)
-            .zip(&written.block_numbers)
-        {
-            let chain_id = chain_id_from_js(chain_id)?;
-            let chain_index = chains
-                .binary_search_by_key(&chain_id, |chain| chain.id)
-                .map_err(|_| {
-                    napi::Error::from_reason(format!(
-                        "A written checkpoint names chain {chain_id}, which is not indexed"
-                    ))
-                })?;
-            written_by_chain[chain_index].push(checkpoint_id_from_js(id)?, block_number);
-        }
-        for (chain, written) in chains.iter().zip(&written_by_chain) {
-            chain.record_written_checkpoints(written);
-        }
-        Ok(())
-    }
-
-    /// Whether each chain's writes keep history now.
-    #[napi]
-    pub fn should_save_history(&self) -> Vec<ChainHistory> {
-        self.running_chains()
-            .iter()
-            .map(|chain| ChainHistory {
-                chain_id: u64_to_js(chain.id),
-                should_save_history: chain.should_save_history(),
-            })
-            .collect()
-    }
-
-    #[napi]
-    pub fn safe_checkpoints(&self) -> Vec<SafeCheckpoint> {
-        self.running_chains()
-            .iter()
-            .map(|chain| {
-                let known_height = chain.known_height();
-                let state = chain.state();
-                SafeCheckpoint {
-                    chain_id: u64_to_js(chain.id),
-                    is_tracked: state.safe_checkpoint_tracking.is_some(),
-                    checkpoint_id: state
-                        .safe_checkpoint_tracking
-                        .as_ref()
-                        .and_then(|tracking| tracking.safe_checkpoint_id(known_height))
-                        .map(BigInt::from),
-                }
-            })
-            .collect()
-    }
-
     /// What a split run's worker reports to its supervisor: its snapshot
     /// with JavaScript's counters and runtime, `host`, as an opaque string.
     #[napi]
@@ -400,12 +373,6 @@ impl Indexer {
             IndexerChains::Indexing(indexing) => indexing.running.get(),
             IndexerChains::None | IndexerChains::Supervising(_) => None,
         }
-    }
-
-    /// None before the indexer starts.
-    fn running_chains(&self) -> &[Chain] {
-        self.running_if_started()
-            .map_or(&[], |running| running.chains.as_slice())
     }
 }
 

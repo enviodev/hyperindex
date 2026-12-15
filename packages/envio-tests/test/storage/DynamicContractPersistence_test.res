@@ -74,10 +74,10 @@ let firstQuery = (items): MockSource.expectedItemsQuery => {
   reply: Respond({items, latestFetchedBlockNumber: 200}),
 }
 
-let withIndexer = (~mapStorage=?, body) =>
+let withIndexer = (~onStorageCall=?, body) =>
   scenario->Scenario.run(
     ~sources=[{chain: 1337, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
-    ~mapStorage?,
+    ~onStorageCall?,
     async (~indexer, ~source) => {
       let sourceMock = source(1337)
 
@@ -184,36 +184,15 @@ describe("Dynamic contract persistence", () => {
     // next one, each with the addresses it registered.
     let stall = ref(None)
     let registeredAddressesPerWrite = []
-    let mapStorage = (storage: Persistence.storage) => {
-      ...storage,
-      writeBatch: async (
-        ~batch,
-        ~rollback,
-        ~checkpoints,
-        ~config,
-        ~updatedEffectsCache,
-        ~updatedEntities,
-        ~registeredAddresses,
-        ~chainMetaData,
-        ~onWrite,
-      ) => {
-        registeredAddressesPerWrite->Array.push(registeredAddresses->Array.length)
+    let onStorageCall = async (call: Runtime.storageCall) => {
+      if call.operation === WriteBatch && call.phase === Before {
+        registeredAddressesPerWrite->Array.push(call.registeringBatches)
         switch stall.contents {
         | Some(gate) => await gate
         | None => ()
         }
-        await storage.writeBatch(
-          ~batch,
-          ~rollback,
-          ~checkpoints,
-          ~config,
-          ~updatedEffectsCache,
-          ~updatedEntities,
-          ~registeredAddresses,
-          ~chainMetaData,
-          ~onWrite,
-        )
-      },
+      }
+      None
     }
     let handled = ref(0)
     let handledAt = (blockNumber): MockSource.itemMock => {
@@ -223,7 +202,7 @@ describe("Dynamic contract persistence", () => {
     }
     let thirdDcAddress = "0x3333333333333333333333333333333333333333"->Address.unsafeFromString
     await withIndexer(
-      ~mapStorage,
+      ~onStorageCall,
       async (sourceMock, indexer) => {
         await sourceMock.expectItemsQueries([
           firstQuery([

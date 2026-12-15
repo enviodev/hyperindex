@@ -73,29 +73,6 @@ type layouts = {
 
 type stagedTable = RawEvents | EffectCache
 
-type bounds = {
-  chainIds: array<ChainId.t>,
-  checkpointIds: array<bigint>,
-}
-
-type progress = {
-  chainId: ChainId.t,
-  progressBlock: int,
-  // Unix seconds.
-  progressBlockTime?: int,
-  eventsProcessed: float,
-  sourceBlock: int,
-}
-
-type chainMeta = {
-  chainId: ChainId.t,
-  firstEventBlock?: int,
-  bufferBlock: int,
-  // Unix milliseconds.
-  readyAt?: float,
-  isHyperSync: bool,
-}
-
 type addresses = {
   chainIds: array<ChainId.t>,
   addresses: array<NodeJs.Buffer.t>,
@@ -104,18 +81,17 @@ type addresses = {
   registrationBlocks?: array<int>,
 }
 
+type bounds = {
+  chainIds: array<ChainId.t>,
+  checkpointIds: array<bigint>,
+}
+
 // `chainId` is left out for a cross-chain cache.
 type storedEffectCache = {
   effectName: string,
   chainId?: ChainId.t,
   tableName: string,
   rows: int,
-}
-
-type progressDiff = {
-  chainId: float,
-  eventsProcessed: string,
-  progressBlock: int,
 }
 
 type rollbackData = {removed: queryResult, restored: queryResult}
@@ -131,45 +107,7 @@ type changes = {
   changes: int,
 }
 
-type diffCheckpoint = {
-  chainId: ChainId.t,
-  checkpointId: bigint,
-  blockNumber: int,
-}
-
-type rollbackWrite = {
-  bounds: bounds,
-  progress: array<progress>,
-  removedAddresses: addresses,
-  diffCheckpoints: array<diffCheckpoint>,
-}
-
-type checkpoints = {
-  ids: array<bigint>,
-  chainIds: array<ChainId.t>,
-  blockNumbers: array<int>,
-  blockHashes: array<Null.t<string>>,
-  eventsProcessed: array<int>,
-  keepsHistory: array<bool>,
-}
-
-type frontier = {chainIds: array<ChainId.t>, checkpointIds: array<bigint>}
-
 type effectCacheWrite = {table: string, create: bool, rows: int}
-
-type batch = {
-  rollback?: rollbackWrite,
-  progress: array<progress>,
-  rawEvents?: int,
-  changes: array<changes>,
-  chainMeta: array<chainMeta>,
-  registeredAddresses: array<AddressRows.registered>,
-  frontier: frontier,
-  checkpoints: checkpoints,
-  effectCaches: array<effectCacheWrite>,
-}
-
-type writeTiming = {store: store, seconds: float}
 
 @send
 external openNative: (
@@ -271,15 +209,6 @@ let clickHouseRowsForTests = async (client, ~entity) =>
 let historyForTests = async (client, ~entity) =>
   client->read(await client->historyForTestsRaw(entity))
 
-@send external setChainMeta: (t, array<chainMeta>) => promise<unit> = "setChainMeta"
-
-// Builds every index the schema promises for the chains, then stamps them
-// ready at the given unix milliseconds.
-@send
-external finalizeBackfill: (t, array<ChainId.t>, float) => promise<unit> = "finalizeBackfill"
-
-@send external ensureSchemaIndexes: (t, array<ChainId.t>) => promise<unit> = "ensureSchemaIndexes"
-
 // Null when the indexes are already there, which is every call but the first,
 // and every call for an entity Postgres doesn't keep.
 @send
@@ -290,41 +219,11 @@ external ensureQueryIndexes: (
   ~columns: array<string>,
 ) => Null.t<promise<unit>> = "ensureQueryIndexes"
 
-@send external pruneCheckpoints: (t, bounds) => promise<unit> = "pruneCheckpoints"
-
-@send external pruneHistory: (t, int, bounds) => promise<unit> = "pruneHistory"
-
-@send
-external rollbackTargetCheckpoint: (t, ChainId.t, int) => promise<Nullable.t<bigint>> =
-  "rollbackTargetCheckpoint"
-
-@send
-external rollbackProgressDiff: (t, bounds) => promise<array<progressDiff>> = "rollbackProgressDiff"
-
 @send external rollbackData: (t, int, bounds) => promise<rollbackData> = "rollbackData"
 
 // Never rejects: a dump that doesn't finish is logged.
 @send external dumpEffectCache: (t, string) => promise<unit> = "dumpEffectCache"
 
 @send external reset: t => promise<unit> = "reset"
-
-// Writes the batch to every store, answering how long each took. A failed
-// write rejects with what it was doing as the message and the store's error as
-// the `cause`.
-// `unwritten` says what failed when the connection went before anything of the
-// batch committed, and the timings are then empty.
-type writeOutcome = {
-  timings: array<writeTiming>,
-  unwritten: Nullable.t<string>,
-  // What failed when the connection went while the COMMIT was on its way, so
-  // that whether the batch landed is for `readFrontier` to say.
-  uncertain: Nullable.t<string>,
-}
-
-type frontierRead = {chainIds: array<ChainId.t>, checkpointIds: array<bigint>}
-
-@send external readFrontier: t => promise<frontierRead> = "readFrontier"
-
-@send external writeBatch: (t, batch) => promise<writeOutcome> = "writeBatch"
 
 @send external close: t => promise<unit> = "close"

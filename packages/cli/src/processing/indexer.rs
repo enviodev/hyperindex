@@ -16,17 +16,20 @@ use serde_json::json;
 use super::batch::{self, Batch, Prebuilt};
 use super::chain::{Chain, Finished, REORG_THRESHOLD_ENTRY_MESSAGE, RolledBackTo, log_notice};
 use super::host::{
-    BatchToRun, ChainBlock, ChainHistory, ChainItems, ChainMeta, Host, HostAnswer, HostRequest,
-    ProgressedChain, RolledBackAddressKey, RuntimeActivity, Stopped,
+    BatchToRun, ChainBlock, ChainCheckpoint, ChainItems, Host, HostAnswer, HostRequest,
+    ProgressedChain, RuntimeActivity, Stopped,
+};
+use super::writing::{
+    QueuedBatch, StorageStepError, WriteSettings, Writes, WrittenBlocks, decide_history,
 };
 use crate::address_store::AddressRegistration;
 use crate::clock::{Clock, Task};
 use crate::fetching::fetcher::{FetchEvent, Fetcher};
-use crate::indexer::storage::RegisteredAddresses;
+use crate::indexer::storage::StorageHandle;
 use crate::js_number::{chain_id_from_js, u64_to_js};
 use crate::js_thread::JsThread;
 use crate::logger::{BoundLogger, Level};
-use crate::storage::types::Addresses;
+use crate::storage::types::{Addresses, ChainMeta, Frontier, Progress};
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
@@ -59,6 +62,7 @@ fn failing_on_panic(me: Weak<Indexer>, step: Task) -> Task {
                     indexer.host.tell(HostRequest::Failed {
                         message: UNEXPECTED_ERROR_MESSAGE.to_string(),
                         cause: Some(cause),
+                        context: None,
                     });
                 }
             }
@@ -159,9 +163,16 @@ pub(crate) struct Indexer {
     pub(crate) host: Host,
     config: RunConfig,
     run: Mutex<Run>,
-    logger: BoundLogger,
-    clock: Arc<dyn Clock>,
+    pub(crate) logger: BoundLogger,
+    pub(crate) clock: Arc<dyn Clock>,
     js_thread: Arc<JsThread>,
+    /// None when JavaScript keeps the entities in memory: the test indexer,
+    /// whose writes JavaScript makes while staging them.
+    pub(crate) storage: Option<Arc<StorageHandle>>,
+    pub(crate) write_settings: WriteSettings,
+    pub(crate) writes: Mutex<Writes>,
+    /// Moves on every change a flush waits on: a write ending, or failing.
+    pub(crate) writes_changed: tokio::sync::watch::Sender<u64>,
 }
 
 /// A step stops quietly once the indexer has, whatever it was waiting on.
@@ -182,6 +193,15 @@ impl From<anyhow::Error> for StepError {
     }
 }
 
+impl From<StorageStepError> for StepError {
+    fn from(error: StorageStepError) -> Self {
+        match error {
+            StorageStepError::Stopped => StepError::Stopped,
+            StorageStepError::Failed(error) => StepError::Failed(error),
+        }
+    }
+}
+
 type Step<T = ()> = std::result::Result<T, StepError>;
 
 pub(crate) struct IndexerParts {
@@ -193,6 +213,12 @@ pub(crate) struct IndexerParts {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) js_thread: Arc<JsThread>,
     pub(crate) host: Host,
+    pub(crate) storage: Option<Arc<StorageHandle>>,
+    pub(crate) write_settings: WriteSettings,
+    /// The last checkpoint each chain committed, and the last block whose
+    /// changes are in storage.
+    pub(crate) committed_frontier: Frontier,
+    pub(crate) written_blocks: WrittenBlocks,
 }
 
 impl Indexer {
@@ -206,7 +232,16 @@ impl Indexer {
             clock,
             js_thread,
             host,
+            storage,
+            write_settings,
+            committed_frontier,
+            written_blocks,
         } = parts;
+        let writes = Writes::new(
+            committed_frontier,
+            written_blocks,
+            write_settings.chain_meta_interval_ms,
+        );
         chains.sort_by_key(|chain| chain.id);
         // `ready_at` is durable: a run whose every chain once caught up resumes
         // realtime, and the deferred indexes committed alongside that stamp are
@@ -266,6 +301,10 @@ impl Indexer {
                 logger,
                 clock,
                 js_thread,
+                storage,
+                write_settings,
+                writes: Mutex::new(writes),
+                writes_changed: tokio::sync::watch::channel(0).0,
             }
         });
         indexer.mark_caught_up_on_resume();
@@ -280,7 +319,7 @@ impl Indexer {
         self.chains.iter().find(|chain| chain.id == chain_id)
     }
 
-    fn launch(self: &Arc<Self>, step: impl Future<Output = ()> + Send + 'static) {
+    pub(crate) fn launch(self: &Arc<Self>, step: impl Future<Output = ()> + Send + 'static) {
         if !self.fetcher.is_stopped() {
             self.js_thread.spawn(
                 self.clock.clone(),
@@ -303,6 +342,13 @@ impl Indexer {
             .iter()
             .any(|chain| chain.fetch.is_registering_contracts());
         let should_finalize_indexes = self.should_finalize_indexes();
+        let (
+            is_writing,
+            has_unwritten_batches,
+            waiting_on_database,
+            storage_calls_in_flight,
+            database_calls_in_flight,
+        ) = self.write_activity();
         let run = self.run();
         #[expect(clippy::cast_precision_loss, reason = "a batch count, far below 2^53")]
         RuntimeActivity {
@@ -310,6 +356,11 @@ impl Indexer {
             is_registering_contracts,
             should_finalize_indexes,
             processed_batches_count: run.processed_batches_count as f64,
+            is_writing,
+            has_unwritten_batches,
+            waiting_on_database,
+            storage_calls_in_flight,
+            database_calls_in_flight,
         }
     }
 
@@ -369,22 +420,37 @@ impl Indexer {
         self.fetcher.stop();
         self.settle_stalled_on_fetch(&mut self.run());
         self.host.stop();
+        self.notify_writes();
     }
 
     /// The single fatal path: stops every loop before reporting, and only the
     /// first failure is reported.
-    fn fail(&self, message: &str, cause: Option<String>) {
+    pub(crate) fn fail(&self, message: &str, cause: Option<String>) {
+        self.fail_with_context(message, cause, None);
+    }
+
+    /// `context` says what a store was doing when it refused, and `cause` is
+    /// its own error.
+    pub(crate) fn fail_with_context(
+        &self,
+        message: &str,
+        cause: Option<String>,
+        context: Option<String>,
+    ) {
         if self.fetcher.stop() {
-            self.report_failure(message, cause);
+            self.report_failure(message, cause, context);
         }
+        // A flush waiting on the writes stops waiting.
+        self.notify_writes();
     }
 
     /// Reports a failure the run already stopped on.
-    fn report_failure(&self, message: &str, cause: Option<String>) {
+    fn report_failure(&self, message: &str, cause: Option<String>, context: Option<String>) {
         self.settle_stalled_on_fetch(&mut self.run());
         self.host.tell(HostRequest::Failed {
             message: message.to_string(),
             cause,
+            context,
         });
         // A step already past its last check asks nothing after the failure:
         // JavaScript would run it against a stopped indexer.
@@ -427,7 +493,10 @@ impl Indexer {
                 }
             }
             // Fetching stopped the run already, and reports only its first.
-            FetchEvent::Failed { message, cause } => self.report_failure(&message, cause),
+            FetchEvent::Failed { message, cause } => {
+                self.report_failure(&message, cause, None);
+                self.notify_writes();
+            }
         }
     }
 
@@ -643,9 +712,9 @@ impl Indexer {
         }
     }
 
-    /// Hands the batch to JavaScript and waits for its handlers to run.
-    /// Returns what Rust keeps of it.
-    async fn ask_to_run(&self, batch: Batch) -> Step<Batch> {
+    /// Hands the batch to JavaScript, waits for its handlers to run, and
+    /// queues its write. Returns what Rust keeps of it.
+    async fn ask_to_run(self: &Arc<Self>, batch: Batch) -> Step<Batch> {
         let registered_addresses = self.drain_registered_addresses(&batch)?;
         let is_realtime = self.chains.iter().all(Chain::is_ready);
         let Batch {
@@ -673,18 +742,20 @@ impl Indexer {
                 .map(u64_to_js)
                 .collect(),
             checkpoint_block_numbers: checkpoints.block_numbers.clone(),
-            // Only storage reads the hashes and event counts.
-            checkpoint_block_hashes: std::mem::take(&mut checkpoints.block_hashes),
-            checkpoint_events_processed: std::mem::take(&mut checkpoints.events_processed),
-            registered_addresses,
-            history: history
-                .iter()
-                .map(|&(chain_id, should_save_history)| ChainHistory {
-                    chain_id: u64_to_js(chain_id),
-                    should_save_history,
-                })
-                .collect(),
             is_realtime,
+        };
+        // Only the write reads the hashes and event counts.
+        let queued = QueuedBatch {
+            progressed_chains: progressed_chains.clone(),
+            checkpoints: batch::Checkpoints {
+                chain_ids: checkpoints.chain_ids.clone(),
+                block_numbers: checkpoints.block_numbers.clone(),
+                block_hashes: std::mem::take(&mut checkpoints.block_hashes),
+                items_count: Vec::new(),
+                events_processed: std::mem::take(&mut checkpoints.events_processed),
+            },
+            history: decide_history(&self.write_settings, &history),
+            registered_addresses,
         };
         // Handed over only once the request is made: a request a stopped host
         // never makes leaves the rows held, and dropping them frees them.
@@ -703,6 +774,7 @@ impl Indexer {
                 },
             })
             .await?;
+        self.queue_write(queued);
         Ok(Batch {
             total_batch_size,
             chains: kept
@@ -720,7 +792,7 @@ impl Indexer {
     }
 
     /// The registrations each progressed chain's batch commits.
-    fn drain_registered_addresses(&self, batch: &Batch) -> Result<Option<RegisteredAddresses>> {
+    fn drain_registered_addresses(&self, batch: &Batch) -> Result<Option<Addresses>> {
         let mut columns = Addresses::default();
         for after in &batch.progressed_chains {
             let Some(chain) = self.chain(after.chain_id) else {
@@ -743,7 +815,7 @@ impl Indexer {
                 );
             }
         }
-        Ok((!columns.chain_ids.is_empty()).then(|| RegisteredAddresses::new(columns)))
+        Ok((!columns.chain_ids.is_empty()).then_some(columns))
     }
 
     /// Builds ahead the items of the chain the next batch starts with.
@@ -916,40 +988,37 @@ impl Indexer {
         }
     }
 
-    fn chain_meta(&self) -> Vec<ChainMeta> {
+    /// Fetching refuses a height past what storage keeps, so every block here
+    /// fits its 32-bit columns.
+    pub(crate) fn chain_meta(&self) -> Vec<ChainMeta> {
+        let stored = |block: i64| i32::try_from(block).unwrap_or(i32::MAX);
         self.chains
             .iter()
             .map(|chain| {
                 // One lock at a time: a guard taken inside the literal would
                 // live to its end, and the next read takes the same lock.
-                let first_event_block_number = chain.fetch.fetch_state().first_event_block;
-                let latest_fetched_block_number = chain.buffer_block_number();
+                let first_event_block = chain.fetch.fetch_state().first_event_block;
+                let buffer_block = chain.buffer_block_number();
                 let ready_at = chain.state().ready_at;
                 ChainMeta {
                     chain_id: u64_to_js(chain.id),
-                    first_event_block_number,
+                    first_event_block: first_event_block.map(stored),
                     is_hyper_sync: chain
                         .fetch
                         .source_manager
                         .active_source()
                         .powered_by_hyper_sync(),
-                    latest_fetched_block_number,
+                    buffer_block: stored(buffer_block),
                     ready_at,
                 }
             })
             .collect()
     }
 
-    fn stage_chain_meta(&self) {
-        self.host.tell(HostRequest::StageChainMeta {
-            chains: self.chain_meta(),
-        });
-    }
-
-    /// The FinalizingIndexes phase: processing is paused while JavaScript
-    /// builds every index the schema promises these chains and commits their
+    /// The FinalizingIndexes phase: processing is paused while storage builds
+    /// every index the schema promises these chains and commits their
     /// `ready_at`.
-    async fn finalize_backfill(&self) -> Step {
+    async fn finalize_backfill(self: &Arc<Self>) -> Step {
         // Whatever brought the process here, its chains say where they
         // finished before it says what it does about that.
         self.report_finished();
@@ -964,24 +1033,21 @@ impl Indexer {
             chain_ids => json!({"chainIds": chain_ids}),
         };
         self.logger.log(Level::INFO, message, &params);
-        let HostAnswer::Finalized { ready_at } = self
-            .host
-            .ask(|request| HostRequest::FinalizeBackfill { request, chain_ids })
-            .await?
-        else {
-            return Err(anyhow::anyhow!("Expected the committed ready_at").into());
-        };
+        let ready_at = self
+            .commit_ready_at(&chain_ids)
+            .await
+            .map_err(StepError::from)?;
         // Only after the commit: readiness never runs ahead of the
         // `ready_at` a restart reads back.
         self.mark_ready(ready_at);
         Ok(())
     }
 
-    async fn exit(&self) -> Step {
+    async fn exit(self: &Arc<Self>) -> Step {
         self.stage_chain_meta();
-        self.host
-            .ask(|request| HostRequest::Flush { request })
-            .await?;
+        if !self.flush_writes().await {
+            return Err(StepError::Stopped);
+        }
         // A reorg found during the flush parks a rollback to recover instead.
         if !self.fetcher.is_resolving_reorg() {
             self.host.tell(HostRequest::Exit);
@@ -1110,63 +1176,55 @@ impl Indexer {
             chain.state().rollback_target_block = Some(target_block_number);
         }
 
-        let HostAnswer::RollbackPrepared {
-            progress_diffs,
-            fork_blocks,
-        } = self
-            .host
-            .ask(|request| HostRequest::RollbackPrepare {
-                request,
-                reorg_chain_id: u64_to_js(reorg_chain_id),
-                target_block_number,
-            })
-            .await?
-        else {
-            return Err(anyhow::anyhow!("Expected the rollback's progress diff").into());
-        };
+        let reorg_chain_js_id = u64_to_js(reorg_chain_id);
+        let (floors, progress_diffs) = self
+            .read_rollback(reorg_chain_js_id, target_block_number)
+            .await?;
 
-        let rollbacked_events: f64 = progress_diffs
-            .iter()
-            .map(|diff| diff.events_processed)
-            .sum();
+        #[expect(clippy::cast_precision_loss, reason = "event counts, far below 2^53")]
+        let events_of = |diff: &crate::storage::types::ProgressDiff| diff.events_processed as f64;
+        let rollbacked_events: f64 = progress_diffs.iter().map(events_of).sum();
         let mut progressed_chains = Vec::new();
+        let mut rolled_back_progress = Vec::new();
         let mut progress_before_rollback = Vec::new();
-        let mut rolled_back_addresses = Vec::new();
+        let mut removed_addresses = Addresses::default();
         for chain in &self.chains {
             let chain_id = u64_to_js(chain.id);
             let from_block = chain.state().committed_progress_block_number;
             let diff = progress_diffs.iter().find(|diff| diff.chain_id == chain_id);
-            let fork_block = fork_blocks
-                .iter()
-                .find(|fork| fork.chain_id == chain_id)
-                .map(|fork| fork.block_number);
+            let fork_block = floors.fork_blocks.get(&chain_id).copied();
             let rolled_back_to = match (diff, fork_block) {
-                (Some(diff), fork_block) => RolledBackTo::RecomputedProgress {
-                    block_number: fork_block
-                        .map_or(diff.block_number, |fork| diff.block_number.min(fork)),
-                    events_processed: diff.events_processed,
-                },
+                (Some(diff), fork_block) => {
+                    let block_number = i64::from(diff.progress_block);
+                    RolledBackTo::RecomputedProgress {
+                        block_number: fork_block
+                            .map_or(block_number, |fork| block_number.min(fork)),
+                        events_processed: events_of(diff),
+                    }
+                }
                 (None, Some(fork_block)) => RolledBackTo::ForkBlock(fork_block),
                 (None, None) => RolledBackTo::Untouched,
             };
-            rolled_back_addresses.extend(chain.rollback(rolled_back_to)?.into_iter().map(
-                |address| RolledBackAddressKey {
-                    chain_id: u64_to_js(address.chain_id),
-                    address: address.address.into(),
-                    contract_id: address.contract_id,
-                },
-            ));
+            for address in chain.rollback(rolled_back_to)? {
+                removed_addresses
+                    .chain_ids
+                    .push(u64_to_js(address.chain_id));
+                removed_addresses.addresses.push(address.address);
+                removed_addresses.contract_ids.push(address.contract_id);
+            }
             let state = chain.state();
             let to_block = state.committed_progress_block_number;
             if from_block != to_block {
-                progressed_chains.push(ProgressedChain {
+                let progressed = ProgressedChain {
                     chain_id,
                     batch_size: 0,
                     progress_block_number: to_block,
                     progress_block_time: state.committed_progress_block_time,
                     source_block_number: chain.known_height(),
                     total_events_processed: state.num_events_processed,
-                });
+                };
+                rolled_back_progress.push(stored_progress(&progressed));
+                progressed_chains.push(progressed);
                 progress_before_rollback.push(ChainBlock {
                     chain_id,
                     block_number: from_block,
@@ -1178,27 +1236,47 @@ impl Indexer {
                         "chainId": chain_id,
                         "fromBlock": from_block,
                         "toBlock": to_block,
-                        "rollbackedEvents": diff.map_or(0., |diff| diff.events_processed),
+                        "rollbackedEvents": diff.map_or(0., events_of),
                     }),
                 );
             }
         }
 
-        let committed_progress = self
-            .chains
-            .iter()
-            .map(|chain| ChainBlock {
-                chain_id: u64_to_js(chain.id),
-                block_number: chain.state().committed_progress_block_number,
+        // Each chain the floors bound gets its diff checkpoint at the block
+        // the rollback left it on.
+        let diff_blocks: Vec<(i64, i64)> = floors
+            .bounds
+            .keys()
+            .filter_map(|&chain_id| {
+                self.chains
+                    .iter()
+                    .find(|chain| u64_to_js(chain.id) == chain_id)
+                    .map(|chain| (chain_id, chain.state().committed_progress_block_number))
             })
             .collect();
+        let bounds = floors
+            .bounds
+            .iter()
+            .map(|(&chain_id, &checkpoint_id)| ChainCheckpoint {
+                chain_id,
+                checkpoint_id: checkpoint_id.into(),
+            })
+            .collect();
+        let diff_blocks_to_js = diff_blocks
+            .iter()
+            .map(|&(chain_id, block_number)| ChainBlock {
+                chain_id,
+                block_number,
+            })
+            .collect();
+        self.arm_rollback(floors, diff_blocks, rolled_back_progress, removed_addresses);
         let HostAnswer::RollbackCommitted = self
             .host
             .ask(|request| HostRequest::RollbackCommit {
                 request,
                 progressed_chains,
-                rolled_back_addresses,
-                committed_progress,
+                bounds,
+                diff_blocks: diff_blocks_to_js,
                 progress_before_rollback,
             })
             .await?
@@ -1208,7 +1286,7 @@ impl Indexer {
 
         let events_processed_diff = progress_diffs
             .iter()
-            .map(|diff| Ok((chain_id_from_js(diff.chain_id)?, diff.events_processed)))
+            .map(|diff| Ok((chain_id_from_js(diff.chain_id)?, events_of(diff))))
             .collect::<napi::Result<HashMap<_, _>>>()
             .map_err(|error| anyhow::anyhow!("{}", error.reason))?;
         {
@@ -1381,6 +1459,20 @@ fn register_contracts(
         }),
     );
     Ok(())
+}
+
+/// Where a rollback left a chain, as storage keeps it. Fetching refuses a
+/// height past what storage keeps.
+fn stored_progress(chain: &ProgressedChain) -> Progress {
+    let stored = |block: i64| i32::try_from(block).unwrap_or(i32::MAX);
+    #[expect(clippy::cast_precision_loss, reason = "unix seconds, far below 2^53")]
+    Progress {
+        chain_id: chain.chain_id,
+        progress_block: stored(chain.progress_block_number),
+        progress_block_time: chain.progress_block_time.map(|time| time as f64),
+        events_processed: chain.total_events_processed,
+        source_block: stored(chain.source_block_number),
+    }
 }
 
 fn progressed_to_js(after: &batch::ChainAfterBatch) -> ProgressedChain {

@@ -21,26 +21,6 @@ type updatedEffectCache = {
   shouldInitialize: bool,
 }
 
-type rollback = {
-  // Where the rollback left each chain it moved. The write gives each a diff
-  // checkpoint at that block, ahead of the batch's own, in this order, and the
-  // rows marked `RollbackDiff` take it.
-  diffBlocks: array<Runtime.chainBlock>,
-  // How far back the deletes reach on each chain, travelling with the diff so
-  // the write leaves an untouched sibling's rows alone.
-  floors: RollbackFloors.t,
-  // The address registrations the rollback dropped, as the chains' address
-  // stores resolved them. Deleted by primary key in the same transaction.
-  rolledBackAddresses: array<AddressRows.key>,
-  // Where the rollback left every chain it moved. Written with the diff rather
-  // than waiting for a batch of those chains' own: the batch that carries the
-  // diff can belong to a chain the rollback never touched, and a chain whose
-  // stored progress outlived the checkpoints backing it would resume past
-  // blocks it never re-indexed. Also what `RollbackCommit.fire` reports once
-  // the diff is durably written.
-  progressedChains: array<InternalTable.Chains.progressedChain>,
-}
-
 // One flush group: the changes an entity accumulated within a single chain
 // scope. A per-chain entity contributes one group per chain, and the scope is
 // what stamps the chain id onto the rows. It's never re-derived downstream.
@@ -49,6 +29,13 @@ type updatedEntity = {
   scope: Internal.chainScope,
   changes: array<Change.t<Internal.entity>>,
   shouldSaveHistory: bool,
+}
+
+// What Rust asks a write to stage.
+type stageWrite = {
+  checkpoints: Runtime.writeCheckpoints,
+  diffCheckpoints: array<Runtime.diffCheckpoint>,
+  registeredAddresses: option<AddressRows.registered>,
 }
 
 // An id the rollback must delete, together with the scope its row lives in.
@@ -77,77 +64,29 @@ type storage = {
     ~scope: Internal.chainScope,
     ~filters: array<EntityFilter.t>,
   ) => promise<unit>,
-  // Creates every index the schema promises for the given chains, without
-  // touching `ready_at`. For a resumed indexer that is already ready and so
-  // never runs `finalizeBackfill`: an index dropped or invalidated while it was
-  // down would otherwise never be rebuilt. Best-effort, and safe to run with
-  // indexing live.
-  ensureSchemaIndexes: (~chainIds: array<ChainId.t>) => promise<unit>,
-  // Creates every index the schema promises for the given chains, then stamps
-  // `ready_at` on them. Called once those chains finish backfill. The indexes
-  // are committed one at a time so a failure part way through doesn't undo the
-  // ones already built; `ready_at` is only written once they all verify.
-  finalizeBackfill: (~chainIds: array<ChainId.t>, ~readyAt: Date.t) => promise<unit>,
   // This is to download cache from the database to .envio/cache
   dumpEffectCache: unit => promise<unit>,
   reset: unit => promise<unit>,
-  // Update chain metadata. Throws `ConnectionLost` when the connection went:
-  // the upsert lands the same however often it is sent.
-  setChainMeta: dict<InternalTable.Chains.metaFields> => promise<unknown>,
-  // Prune old checkpoints
-  pruneStaleCheckpoints: (
-    ~safeCheckpoints: CheckpointSequence.checkpointBoundsByChain,
-  ) => promise<unit>,
-  // Prune stale entity history
-  pruneStaleEntityHistory: (
-    ~entityConfig: Internal.entityConfig,
-    ~safeCheckpoints: CheckpointSequence.checkpointBoundsByChain,
-  ) => promise<unit>,
-  // Get rollback target checkpoint
-  getRollbackTargetCheckpoint: (
-    ~reorgChainId: ChainId.t,
-    ~lastKnownValidBlockNumber: int,
-  ) => promise<option<Internal.checkpointId>>,
-  // Get rollback progress diff
-  getRollbackProgressDiff: (
-    ~floors: RollbackFloors.t,
-  ) => promise<
-    array<{
-      "chain_id": ChainId.t,
-      "events_processed_diff": string,
-      "new_progress_block_number": int,
-    }>,
-  >,
   // Rollback data for an entity, as decoded entities rather than storage rows:
   // only the storage knows how it encoded them, so each one decodes its own
   // before handing them back.
   getRollbackData: (
     ~entityConfig: Internal.entityConfig,
-    ~floors: RollbackFloors.t,
+    // The checkpoint each rolled back chain keeps rows up to.
+    ~bounds: array<Runtime.chainCheckpoint>,
   ) => promise<(array<rollbackRemoval>, array<Internal.entity>)>,
-  // Each chain's committed frontier. `ConnectionLost` when the connection went.
-  readFrontier: unit => promise<Frontier.t>,
-  // Write batch to storage. Throws `ConnectionLost` when the connection went
-  // before anything of the batch committed, and `CommitUncertain` when it went
-  // with the COMMIT on its way.
-  writeBatch: (
-    ~batch: Batch.t,
-    ~rollback: option<rollback>,
-    // The checkpoints the write creates, changes look their ids up in.
-    ~checkpoints: WriteCheckpoints.t,
+  // Stages what the next write takes into arenas the write reads: the
+  // entity changes, the batches' raw events and the effect cache outputs. An
+  // indexer with no stores (the test indexer's) writes them itself instead,
+  // and answers with nothing staged.
+  stageWrite: (
+    ~write: stageWrite,
     ~config: Config.t,
     ~updatedEffectsCache: array<updatedEffectCache>,
     ~updatedEntities: array<updatedEntity>,
-    // The addresses registered by the batches this write takes, one handle per
-    // batch that registered any.
-    ~registeredAddresses: array<AddressRows.registered>,
-    // Chain metadata stale since the last write, persisted in the same
-    // transaction so it never races the batch write.
-    ~chainMetaData: option<dict<InternalTable.Chains.metaFields>>,
-    // Reports each store's write duration (postgres and clickhouse
-    // separately), accumulated into the write metrics.
-    ~onWrite: (~storage: string, ~timeSeconds: float) => unit,
-  ) => promise<unit>,
+    // The items of the batches the write takes, for their raw events.
+    ~items: array<Internal.item>,
+  ) => Runtime.answer,
   // Release any long-lived resources (e.g. the postgres connection pool) so
   // short-lived CLI commands like `db-migrate setup` can exit cleanly.
   close: unit => promise<unit>,
@@ -155,11 +94,6 @@ type storage = {
 
 exception StorageError({message: string, reason: exn})
 
-// The database connection went before the operation got through. Raised only
-// where sending the operation again as it was is safe: a read, an upsert, or a
-// batch nothing of which committed.
+// The database connection went before a load got through. Raised only where
+// sending it again as it was is safe.
 exception ConnectionLost(string)
-
-// The connection went while a batch's COMMIT was on its way, so the batch may
-// have committed or not. Its frontier, read back, says which.
-exception CommitUncertain(string)

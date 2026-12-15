@@ -1038,19 +1038,8 @@ chains:
     // Consume chain 1's single-call-per-window budget.
     let _ = await call(~scope=Chain(1->ChainId.fromInt), ~input="a")
 
-    // A reorg wipes the effect in-mem tables (HostState.beginRollbackDiff).
-    hostState->HostState.beginRollbackDiff(
-      ~floors=RollbackFloors.make(
-        ~sequence=SharedAcrossChains,
-        ~chainIds=[],
-        ~floorCheckpointId=0n,
-        ~reorgChainId=1->ChainId.fromInt,
-        ~forkBlockNumber=0,
-      ),
-      ~progressedChains=[],
-      ~rolledBackAddresses=[],
-      ~committedProgress=[],
-    )
+    // A reorg wipes the effect in-mem tables (HostState.resetForRollback).
+    hostState->HostState.resetForRollback(~diffBlocks=[])
 
     // The window hasn't elapsed, so the budget must still be spent: the next
     // call is queued (not run) rather than getting a fresh budget from the reset.

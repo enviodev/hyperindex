@@ -55,7 +55,10 @@ let writeItems = (~chainId): MockSource.itemMock => {
 }
 
 let catchUp = async (sibling: IndexerRunner.t, ~source: MockSource.t, ~chainId) => {
-  source.resolveGetHeightOrThrow(500)
+  // Standing, not an answer to the calls waiting now: the stopped run's height
+  // call can still be waiting, and answering only it leaves the sibling's
+  // unanswered.
+  source.setAutoHeight(500)
   await source.expectItemsQueries([
     {fromBlock: 1, toBlock: Bounded(300), reply: Respond({items: [writeItems(~chainId)]})},
   ])

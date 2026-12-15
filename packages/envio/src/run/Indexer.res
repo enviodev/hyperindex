@@ -159,7 +159,3 @@ let make = async (
 // start where the run's block range puts them, from `addresses`.
 let inMemory = (~config: Config.t, ~chains, ~addresses) =>
   Core.getAddon().indexer->inMemoryNative(config.native, chains, addresses)
-
-// Where each chain's checkpoint sequence stands in the storage.
-let committedFrontier = (indexer: t) =>
-  Frontier.fromEntries(indexer->chains->Array.map(chain => (chain.id, chain.checkpointId)))

@@ -8,3 +8,4 @@ pub(crate) mod chain;
 pub(crate) mod checkpoints;
 pub(crate) mod host;
 pub(crate) mod indexer;
+pub(crate) mod writing;
