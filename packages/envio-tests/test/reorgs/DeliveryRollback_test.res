@@ -248,6 +248,54 @@ describe("A reorg", () => {
     },
   )
 
+  // Holds the rollback's first storage read open until the test releases it.
+  let rollbackHold: ref<option<promise<unit>>> = ref(None)
+  let rollbackHeld = ref(false)
+  // https://github.com/enviodev/hyperindex/issues/1979
+  singleChainScenario->Scenario.it(
+    "never retries a delivery while a rollback is on its way, so one of a removed block is not sent",
+    ~sources=[{chain: 1, methods}],
+    ~mapStorage=storage => {
+      ...storage,
+      getRollbackTargetCheckpoint: async (~reorgChainId, ~lastKnownValidBlockNumber) => {
+        switch rollbackHold.contents {
+        | Some(hold) =>
+          rollbackHeld := true
+          await hold
+        | None => ()
+        }
+        await storage.getRollbackTargetCheckpoint(~reorgChainId, ~lastKnownValidBlockNumber)
+      },
+    },
+    async (~t, ~indexer, ~source) => {
+      start(~failures=[("notify:a@200", 1)])
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      await indexer.advanceTime(0)
+      let release = ref(() => ())
+      rollbackHold := Some(Promise.make((resolve, _) => release := resolve))
+      let reorg = Scenario.reorgAbove(~indexer, ~source, ~head=300, ~validUpTo=101)
+      await Scenario.waitUntil(() => rollbackHeld.contents, ~message="the rollback to start")
+      // The failed attempt's backoff passes while the rollback is on its way.
+      await indexer.advanceTime(1000)
+      let duringRollback = readState().attempts->Array.copy
+      rollbackHold := None
+      release.contents()
+      await reorg
+      await indexer.advanceTime(5000)
+      t.expect((duringRollback, readState().attempts, await indexer->statuses)).toEqual((
+        ["notify:a@50", "notify:a@200", "notify:b@210"],
+        ["notify:a@50", "notify:a@200", "notify:b@210", "rollback:101"],
+        [
+          notifyRow(~id="a", ~block=50, "succeeded"),
+          notifyRow(~id="a", ~block=200, "rolled_back"),
+          notifyRow(~id="b", ~block=210, "succeeded"),
+          rollbackRow(~toBlock=101, "succeeded"),
+        ],
+      ))
+    },
+  )
+
   singleChainScenario->Scenario.it(
     "lets a running attempt finish, sends onRollback's delivery after it, then the replayed blocks'",
     ~sources=[{chain: 1, methods}],
