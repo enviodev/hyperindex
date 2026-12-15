@@ -2313,18 +2313,6 @@ export type IndexerFromConfig<Config extends IndexerConfigTypes = GlobalConfig> 
      * after a restart. `createTestIndexer` never rolls back, so it never runs this handler.
      */
     readonly onRollback: (handler: (args: OnRollbackArgs<Config>) => Promise<void>) => void;
-    /**
-     * Internal, unstable API that will be removed without notice. Registers a
-     * callback fired once per chain affected by a reorg rollback, after the
-     * rollback is durably written to the database. A throwing callback crashes
-     * the indexer through the same path as a failed write.
-     */
-    readonly "~internalAndWillBeRemovedSoon_onRollbackCommit": (
-      callback: (args: {
-        readonly chainId: number;
-        readonly rollbackToBlock: number;
-      }) => Promise<void>,
-    ) => void;
   } & SingleEcosystemChains<Config>
 >;
 

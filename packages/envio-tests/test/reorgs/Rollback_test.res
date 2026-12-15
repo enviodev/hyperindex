@@ -799,33 +799,6 @@ describe("E2E rollback tests", () => {
     },
   )
 
-  scenario->Scenario.it(
-    "Fires onRollbackCommit per affected chain after the rollback write",
-    ~sources=[{chain: 1337, methods}],
-    ~reorgThresholdReadyTolerance=0,
-    async (~t, ~indexer, ~source) => {
-      // Registered inside the body: the listener is process-global, so a
-      // registration at suite scope would also collect the rollbacks every
-      // other case in this file fires.
-      let rollbackCommitCalls = []
-      let unregister = RollbackCommit.register(
-        async (args: RollbackCommit.args) => {
-          rollbackCommitCalls->Array.push(args)
-        },
-      )
-
-      let sourceMock = source(1337)
-      await Scenario.enterReorgThreshold(~indexer, ~source=sourceMock)
-      await testSingleChainRollback(~t, ~sourceMock, ~indexer)
-      unregister()
-
-      t.expect(
-        rollbackCommitCalls,
-        ~message="Should fire once for the reorged chain with the last valid block",
-      ).toEqual([{RollbackCommit.chainId: 1337->ChainId.fromInt, rollbackToBlock: 100}])
-    },
-  )
-
   // No checkpoint inside the threshold sits at or below the valid block, so
   // the rollback resolves its target to checkpoint 0, below the batch that
   // wrote the entity before the threshold.

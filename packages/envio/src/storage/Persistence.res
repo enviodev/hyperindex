@@ -36,8 +36,7 @@ type rollback = {
   // than waiting for a batch of those chains' own: the batch that carries the
   // diff can belong to a chain the rollback never touched, and a chain whose
   // stored progress outlived the checkpoints backing it would resume past
-  // blocks it never re-indexed. Also what `RollbackCommit.fire` reports once
-  // the diff is durably written.
+  // blocks it never re-indexed.
   progressedChains: array<InternalTable.Chains.progressedChain>,
   // Unix milliseconds: when the deliveries of the removed blocks, never to be
   // sent, are marked finished.

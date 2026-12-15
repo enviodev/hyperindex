@@ -8,7 +8,7 @@
 // Slots are opaque (`unknown`) so this module stays at the bottom of the
 // dependency graph; each owning module casts its slot to the real type once
 // (`HandlerRegister` for the registration slots, `Main` for the runtime
-// slots, `RollbackCommit` for its callbacks).
+// slots).
 //
 // Version-gated: the slot shapes can evolve between envio versions, so the
 // guard uses strict full-version equality. On mismatch we throw with a
@@ -17,7 +17,6 @@ type t = {
   version: string,
   mutable activeRegistration: option<unknown>,
   preRegistered: array<unknown>,
-  rollbackCommitCallbacks: array<unknown>,
   mutable hostState: option<unknown>,
   mutable indexer: option<unknown>,
   // The active registration's effects by name, which `createEffect` adds to
@@ -45,7 +44,6 @@ let value: t = {
       version,
       activeRegistration: None,
       preRegistered: [],
-      rollbackCommitCallbacks: [],
       hostState: None,
       indexer: None,
       effects: None,

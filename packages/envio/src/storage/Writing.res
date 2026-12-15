@@ -251,12 +251,6 @@ let runOneWrite = async (state: HostState.t) => {
       state->HostState.runtime->Runtime.recordWrittenCheckpoints({ids, chainIds, blockNumbers})
       state->DeliveryLoop.onWriteCommitted(~saved=deliveries, ~rollback)
 
-      switch rollback {
-      | Some({progressedChains}) if RollbackCommit.callbacks->Utils.Array.notEmpty =>
-        await RollbackCommit.fire(~progressedChains)
-      | _ => ()
-      }
-
       // Entities starved of the concurrent prune (eg written in every batch) are
       // pruned here with no other pg writer running.
       await PruneStaleHistory.runForced(state, ~targets=pruneTargets)
