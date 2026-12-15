@@ -620,6 +620,7 @@ test("a runtime module listening for the process ending", () => {
       'NodeJs.Process.onSignal("SIGTERM", stop)',
       "NodeJs.Process.kill(NodeJs.Process.pid, signal)->ignore",
       'let listen = %raw(`() => process.once("SIGINT", stop)`)',
+      "NodeJs.Process.onExit(() => tui->stop)",
     ),
   ];
   const good = [
@@ -628,6 +629,8 @@ test("a runtime module listening for the process ending", () => {
       "// NodeJs.Process.onSignal in a comment",
       "Core.getAddon().finishOnProcessEnd(() => tui->stop)",
       'child->NodeJs.ChildProcess.Child.kill("SIGTERM")->ignore',
+      "child->NodeJs.ChildProcess.Child.onExit((_, _) => ())",
+      "~onExit=() => resolve(),",
     ),
     fileOf("packages/envio/src/run/Supervisor.res", 'NodeJs.Process.onSignal("SIGTERM", stop)'),
     fileOf("packages/envio/src/bindings/NodeJs.res", '@val @scope("process") external onSignal: (string, unit => unit) => unit = "on"'),
@@ -639,6 +642,7 @@ test("a runtime module listening for the process ending", () => {
         [1, "Listens for the process ending", fix],
         [2, "Listens for the process ending", fix],
         [3, "Listens for the process ending", fix],
+        [4, "Listens for the process ending", fix],
       ),
       good: [],
     },

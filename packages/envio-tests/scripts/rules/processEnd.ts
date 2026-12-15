@@ -7,7 +7,8 @@
 import type { file, violation } from "./shared.ts";
 import { blankComments, isRescript, runtimeRoot } from "./shared.ts";
 
-const processEndListener = /\bonSignal\b|\bProcess\.kill\b|\bprocess\.(?:on|once|addListener|kill)\(/;
+const processEndListener =
+  /\bonSignal\b|\bProcess\.(?:onExit|kill)\b|\bprocess\.(?:on|once|addListener|kill)\(/;
 
 // Each ends the process itself, with `process.exit`, rather than falling back on
 // a signal's default action.
