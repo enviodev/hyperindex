@@ -2,6 +2,7 @@
 // local JSON-RPC server: each scenario runs through both clients and must
 // return or throw the same, and the server must see the same requests.
 import http from "node:http";
+import zlib from "node:zlib";
 import * as viem from "viem";
 import * as envio from "envio/viem";
 import { mainnet } from "viem/chains";
@@ -29,7 +30,16 @@ beforeAll(async () => {
       res.statusCode = first.status ?? 200;
       res.setHeader("content-type", first.contentType ?? "application/json");
       const payload = Array.isArray(body) && first.status === undefined ? replies.map((r: any) => r.body) : first.body;
-      res.end(typeof payload === "string" ? payload : JSON.stringify(payload));
+      const reply = typeof payload === "string" ? payload : JSON.stringify(payload);
+      // Compressed as a provider would, when the client accepts it.
+      const accepted = String(req.headers["accept-encoding"] ?? "");
+      if (/\bbr\b/.test(accepted)) {
+        res.setHeader("content-encoding", "br");
+        res.end(zlib.brotliCompressSync(reply));
+      } else if (/\bgzip\b/.test(accepted)) {
+        res.setHeader("content-encoding", "gzip");
+        res.end(zlib.gzipSync(reply));
+      } else res.end(reply);
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -100,6 +110,7 @@ const requests = () =>
     authorization: headers.authorization,
     custom: headers["x-custom"],
     contentType: headers["content-type"],
+    acceptEncoding: headers["accept-encoding"],
   }));
 
 /** Runs `run` with viem's client and envio/viem's; both must agree. */

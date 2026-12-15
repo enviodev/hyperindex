@@ -179,7 +179,14 @@ fn runtime() -> &'static tokio::runtime::Handle {
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
+        // Node's fetch, which viem's requests go through, sends exactly this.
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::ACCEPT_ENCODING,
+            reqwest::header::HeaderValue::from_static("gzip, deflate"),
+        );
         reqwest::Client::builder()
+            .default_headers(headers)
             .build()
             .expect("the RPC client builds")
     })
