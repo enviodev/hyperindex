@@ -58,7 +58,16 @@ if (mode === "orphan") {
 }
 
 // Ends only once the supervisor releases it, so a run that reaches its end is a
-// run whose barrier opened.
-if (mode === "await-release") supervisor.on("data", () => process.exit(0));
+// run whose barrier opened. Reads whole lines, as a real worker does, so a
+// release split across chunks counts and any other message doesn't.
+if (mode === "await-release") {
+  let buffered = "";
+  supervisor.on("data", (chunk) => {
+    buffered += chunk;
+    const lines = buffered.split("\n");
+    buffered = lines.pop();
+    if (lines.some((line) => JSON.parse(line).kind === "release-realtime")) process.exit(0);
+  });
+}
 
 // "report" and "linger" wait to be stopped: the open socket keeps them up.
