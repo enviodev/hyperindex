@@ -334,6 +334,13 @@ impl SelectionBuilder {
             // addresses can't ask for this partition's alone in every
             // position: the other end of a log may sit in another partition.
             let holds_every_address = address_set.holds_every_address_of(contract_name);
+            let keyed_by_each_contract_address = |filter: &TopicFilter| {
+                if holds_every_address {
+                    Vec::new()
+                } else {
+                    filter.keyed_by_each_contract_address(&slice.topics)
+                }
+            };
             if let Some(filters) = by_contract.get(contract_name) {
                 for (topics, _) in compress(
                     filters
@@ -353,32 +360,25 @@ impl SelectionBuilder {
                         topics: topics.into(),
                     });
                 }
-                // The logs another partition's addresses emit with one of this
-                // partition's in a param.
-                if !holds_every_address {
-                    log_selections.extend(address_free_selections(
-                        filters
-                            .iter()
-                            .flat_map(|&(filter, id)| {
-                                filter
-                                    .keyed_by_each_contract_address(&slice.topics)
-                                    .into_iter()
-                                    .map(move |topics| (topics, (AddressFreeRole::TopicOnly, id)))
-                            })
-                            .collect(),
-                    ));
-                }
+                // The logs another partition's addresses emit naming one of
+                // this partition's in a param.
+                log_selections.extend(address_free_selections(
+                    filters
+                        .iter()
+                        .flat_map(|&(filter, id)| {
+                            keyed_by_each_contract_address(filter)
+                                .into_iter()
+                                .map(move |topics| (topics, (AddressFreeRole::TopicOnly, id)))
+                        })
+                        .collect(),
+                ));
             }
             if let Some(filters) = wildcard_by_contract.get(contract_name) {
                 log_selections.extend(address_free_selections(
                     filters
                         .iter()
                         .flat_map(|&(filter, id)| {
-                            let keyed = if holds_every_address {
-                                Vec::new()
-                            } else {
-                                filter.keyed_by_each_contract_address(&slice.topics)
-                            };
+                            let keyed = keyed_by_each_contract_address(filter);
                             let alternatives = if keyed.is_empty() {
                                 vec![filter.materialize(&slice.topics)]
                             } else {
@@ -457,6 +457,8 @@ mod tests {
     const SIGHASH_B: &str = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const ADDR: &str = "0x1234567890abcdef1234567890abcdef12345678";
     const ADDR_TOPIC: &str = "0x0000000000000000000000001234567890abcdef1234567890abcdef12345678";
+    const ADDR_2: &str = "0x2222222222222222222222222222222222222222";
+    const ADDR_2_TOPIC: &str = "0x0000000000000000000000002222222222222222222222222222222222222222";
 
     fn reg(
         id: i64,
@@ -525,7 +527,6 @@ mod tests {
 
     #[test]
     fn listed_selections_filtering_topic0_alone_fold_up_to_the_address_cap() {
-        const ADDR_2: &str = "0x2222222222222222222222222222222222222222";
         const ADDR_3: &str = "0x3333333333333333333333333333333333333333";
         let only_topic0 = |sighash: &str, emitters: Emitters| BuiltLogSelection {
             emitters,
@@ -664,24 +665,14 @@ mod tests {
 
     /// `C`'s event filtering topic1 and topic2 both by `C`'s addresses, and
     /// a set holding all of `C`'s two addresses beside one holding the first.
-    fn pairing_contract_addresses(
-        is_wildcard: bool,
-    ) -> (
-        SelectionBuilder,
-        crate::address_store::AddressStore,
-        AddressSet,
-        AddressSet,
-    ) {
+    fn pairing_contract_addresses(is_wildcard: bool) -> (SelectionBuilder, AddressSet, AddressSet) {
         let mut registration = reg(0, SIGHASH_A, "C", is_wildcard, true, None);
         registration.topic_filters[0].topic2 = None;
         let builder = SelectionBuilder::from_registrations(&[registration]).unwrap();
-        let (store, every_address) = addresses(&[("C", &[ADDR, ADDR_2])]);
+        let every_address = addresses(&[("C", &[ADDR, ADDR_2])]).1;
         let first_address = every_address.slice(0, Some(1));
-        (builder, store, every_address, first_address)
+        (builder, every_address, first_address)
     }
-
-    const ADDR_2: &str = "0x2222222222222222222222222222222222222222";
-    const ADDR_2_TOPIC: &str = "0x0000000000000000000000002222222222222222222222222222222222222222";
 
     fn topics(topic1: &[&str], topic2: &[&str]) -> Vec<Vec<String>> {
         let strings = |topics: &[&str]| topics.iter().map(|topic| topic.to_string()).collect();
@@ -697,7 +688,7 @@ mod tests {
     // query.
     #[test]
     fn wildcard_pairing_contract_addresses_opens_the_other_position_once_split() {
-        let (builder, _store, every_address, first_address) = pairing_contract_addresses(true);
+        let (builder, every_address, first_address) = pairing_contract_addresses(true);
         let build = |set: &AddressSet| builder.build(&[0], set, &Default::default()).unwrap();
         assert_eq!(
             (
@@ -725,7 +716,7 @@ mod tests {
 
     #[test]
     fn listed_selection_naming_contract_addresses_asks_other_emitters_once_split() {
-        let (builder, _store, every_address, first_address) = pairing_contract_addresses(false);
+        let (builder, every_address, first_address) = pairing_contract_addresses(false);
         let build = |set: &AddressSet| builder.build(&[0], set, &Default::default()).unwrap();
         assert_eq!(
             (

@@ -59,17 +59,18 @@ let blockItems = (
   items
 }
 
-// Mirror a real backend: only the items this query would match, in the block
+// Mirror a real backend: only the items matching would keep, in the block
 // range, part of the selection, at or after the registration's own start
-// block, matching one of its `where.params` alternatives, and emitted by an
-// address registered for the event's contract at or before the item's block.
-// Overlapping queries may return the same item more than once; the buffer
-// dedups it.
+// block, matching one of its `where.params` alternatives, and with every
+// address it is gated on (the emitter, and each param filtered by
+// `chain.<Contract>.addresses`) registered for its contract at or before the
+// item's block. A real query asks for less, but every item matching keeps is
+// asked for by some partition, and the buffer dedups the copies overlapping
+// queries return.
 let eventItemsMatching = (
   items: array<Internal.item>,
   ~fromBlock,
   ~toBlock,
-  ~addressSet,
   ~selection: Source.selection,
   ~addressStore: AddressStore.t,
   ~ecosystem: Ecosystem.name,
@@ -82,15 +83,10 @@ let eventItemsMatching = (
     selectionRegistrationIndexes->Utils.Set.add(reg.index)->ignore
   )
 
-  // A client-filtered contract is queried address-free, so this partition
-  // holds none of its addresses and only the chain-wide store can answer
-  // for it, as matching does for every source.
-  let isAddressAllowed = (address, ~contractName, ~blockNumber) =>
-    switch selection.clientFilteredContracts {
-    | Some(contractNames) if contractNames->Array.includes(contractName) =>
+  let addressesAllowed = (addresses: array<(Address.t, string)>, ~blockNumber) =>
+    addresses->Array.every(((address, contractName)) =>
       addressStore->AddressStore.isIndexedAt(address, contractName, blockNumber)
-    | _ => addressSet->AddressSet.containsAt(address, contractName, blockNumber)
-    }
+    )
 
   // The registration's own start block, which the contract-wide address gate
   // can't express. Matching applies it for every other source.
@@ -103,60 +99,66 @@ let eventItemsMatching = (
   // Real sources select logs by topic, so an item must match one of the
   // `where.params` alternatives: a static value by its encoding, and
   // `chain.<Contract>.addresses` by the contract's registered addresses.
-  let topicFiltersMatch = (eventItem: Internal.eventItem) =>
+  let matchesAddressesAndTopics = (eventItem: Internal.eventItem) => {
+    let {blockNumber, onEventRegistration} = eventItem
+    let emitter = if onEventRegistration.isWildcard {
+      []
+    } else {
+      [
+        (
+          eventItem.payload->Internal.getPayloadSrcAddress,
+          onEventRegistration.eventConfig.contractName,
+        ),
+      ]
+    }
     switch ecosystem {
     | Evm =>
       let registration =
-        eventItem.onEventRegistration->(
+        onEventRegistration->(
           Utils.magic: Internal.onEventRegistration => Internal.evmOnEventRegistration
         )
       let eventConfig =
         registration.eventConfig->(Utils.magic: Internal.eventConfig => Internal.evmEventConfig)
       let params = eventItem.payload->Internal.getPayloadParams
-      let matchesAt = (topicConstraint: Internal.topicConstraint, position) =>
-        switch topicConstraint {
-        | Any => true
-        | ContractAddresses({contractName}) =>
-          switch eventConfig->indexedParamAt(position) {
-          | Some(param) =>
-            params
-            ->Dict.getUnsafe(param.name)
-            ->(Utils.magic: unknown => Address.t)
-            ->isAddressAllowed(~contractName, ~blockNumber=eventItem.blockNumber)
-          | None => false
+      registration.topicFilters->Array.some(filter => {
+        let addresses = emitter->Array.copy
+        let matchesAt = (topicConstraint: Internal.topicConstraint, position) =>
+          switch topicConstraint {
+          | Any => true
+          | ContractAddresses({contractName}) =>
+            switch eventConfig->indexedParamAt(position) {
+            | Some(param) =>
+              addresses->Array.push((
+                params->Dict.getUnsafe(param.name)->(Utils.magic: unknown => Address.t),
+                contractName,
+              ))
+              true
+            | None => false
+            }
+          | Values(values) =>
+            switch eventConfig->topicAt(~params, position) {
+            | Some(topic) => values->Array.includes(topic)
+            | None => false
+            }
           }
-        | Values(values) =>
-          switch eventConfig->topicAt(~params, position) {
-          | Some(topic) => values->Array.includes(topic)
-          | None => false
-          }
-        }
-      registration.topicFilters->Array.some(filter =>
         filter.topic0->matchesAt(0) &&
         filter.topic1->matchesAt(1) &&
         filter.topic2->matchesAt(2) &&
-        filter.topic3->matchesAt(3)
-      )
-    | Fuel | Svm => true
+        filter.topic3->matchesAt(3) &&
+        addresses->addressesAllowed(~blockNumber)
+      })
+    | Fuel | Svm => emitter->addressesAllowed(~blockNumber)
     }
+  }
 
   items->Array.filter(item => {
     let eventItem = item->Internal.castUnsafeEventItem
     let {blockNumber, onEventRegistration} = eventItem
-    if blockNumber < fromBlock || blockNumber > toBlock {
-      false
-    } else if !(selectionRegistrationIndexes->Utils.Set.has(onEventRegistration.index)) {
-      false
-    } else if !(onEventRegistration->hasStarted(~blockNumber)) {
-      false
-    } else if !topicFiltersMatch(eventItem) {
-      false
-    } else {
-      onEventRegistration.isWildcard ||
-      eventItem.payload
-      ->Internal.getPayloadSrcAddress
-      ->isAddressAllowed(~contractName=onEventRegistration.eventConfig.contractName, ~blockNumber)
-    }
+    blockNumber >= fromBlock &&
+    blockNumber <= toBlock &&
+    selectionRegistrationIndexes->Utils.Set.has(onEventRegistration.index) &&
+    onEventRegistration->hasStarted(~blockNumber) &&
+    matchesAddressesAndTopics(eventItem)
   })
 }
 
@@ -189,7 +191,7 @@ let make = (
       getItems: (
         ~fromBlock,
         ~toBlock,
-        ~addressSet,
+        ~addressSet as _,
         ~reorgableFrom as _,
         ~knownHeight as _,
         ~isHeadFetching as _,
@@ -206,7 +208,6 @@ let make = (
           ->eventItemsMatching(
             ~fromBlock,
             ~toBlock=toBlockQueried,
-            ~addressSet,
             ~selection,
             ~addressStore=addressStore(),
             ~ecosystem,
