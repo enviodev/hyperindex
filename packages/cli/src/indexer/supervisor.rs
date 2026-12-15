@@ -1111,20 +1111,25 @@ mod tests {
             ..Fixture::new(&[(&[1], "orphan")])
         })
         .await;
-        let helpers: Vec<libc::pid_t> = output
+        // Every helper line, with its pid where it is a positive one: a pid of
+        // 0 or below would signal the test's own process group.
+        let helpers: Vec<Option<libc::pid_t>> = output
             .lock()
             .iter()
-            .filter_map(|(_, line)| line.strip_prefix("helper ")?.parse().ok())
+            .filter_map(|(_, line)| line.strip_prefix("helper "))
+            .map(|pid| pid.parse().ok().filter(|&pid| pid > 0))
             .collect();
-        // A pid of 0 or below would signal the test's own process group.
-        for &pid in helpers.iter().filter(|&&pid| pid > 0) {
+        for &pid in helpers.iter().flatten() {
             // SAFETY: kills the helper the fixture left behind.
             unsafe {
                 libc::kill(pid, libc::SIGKILL);
             }
         }
         // The fixture reports exactly one helper, so the case is exercised.
-        assert_eq!((outcome, helpers.len()), (Ok(Outcome::Finished), 1));
+        assert_eq!(
+            (outcome, helpers.len(), helpers.iter().all(Option::is_some)),
+            (Ok(Outcome::Finished), 1, true)
+        );
     }
 
     // The release rides the workers' reports rather than a clock: the run
