@@ -206,6 +206,18 @@ impl ProjectConfig {
 }
 
 impl ProjectConfig {
+    /// The config a command's run loads: `system` under what the command
+    /// decided, with `env_overrides` set over the process's environment.
+    pub(crate) fn for_run(
+        system: Arc<SystemConfig>,
+        command: CommandFields,
+        env_overrides: HashMap<String, Option<String>>,
+    ) -> napi::Result<ProjectConfig> {
+        let env =
+            IndexerEnv::from_process_with(&env_overrides).map_err(napi::Error::from_reason)?;
+        ProjectConfig::with(system, command, Arc::new(env), env_overrides)
+    }
+
     fn new(system: Arc<SystemConfig>, command: CommandFields) -> napi::Result<ProjectConfig> {
         let env = IndexerEnv::from_process().map_err(napi::Error::from_reason)?;
         ProjectConfig::with(system, command, Arc::new(env), HashMap::new())

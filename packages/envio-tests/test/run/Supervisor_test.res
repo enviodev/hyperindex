@@ -1,101 +1,5 @@
 open Vitest
 
-let chains = n => Array.make(~length=n, 0)->Array.mapWithIndex((_, i) => (i + 1)->ChainId.fromInt)
-
-describe("Supervisor.plan", () => {
-  it("Splits only when the budget affords two workers, and spends all of it", t => {
-    let plan = (~chainCount, ~maxConnections) =>
-      Supervisor.plan(~chainIds=chains(chainCount), ~maxConnections)->Option.map(
-        workers =>
-          workers->Array.map(
-            ({chainIds, maxConnections}: Supervisor.worker) => (
-              chainIds->Array.map(ChainId.toString)->Array.joinUnsafe(","),
-              maxConnections,
-            ),
-          ),
-      )
-
-    t.expect([
-      // The default budget is what one process uses today, so nothing splits.
-      plan(~chainCount=4, ~maxConnections=2),
-      plan(~chainCount=4, ~maxConnections=3),
-      plan(~chainCount=4, ~maxConnections=4),
-      // More budget than chains: the surplus widens every worker's pool
-      // instead of going unused.
-      plan(~chainCount=4, ~maxConnections=10),
-      plan(~chainCount=3, ~maxConnections=12),
-      // A single chain has nothing to split against, whatever the budget.
-      plan(~chainCount=1, ~maxConnections=100),
-    ]).toStrictEqual([
-      None,
-      None,
-      Some([("1,4", 2), ("2,3", 2)]),
-      Some([("1", 3), ("2", 3), ("3", 2), ("4", 2)]),
-      Some([("1", 4), ("2", 4), ("3", 4)]),
-      None,
-    ])
-  })
-})
-
-describe("Supervisor.plan at the ceiling", () => {
-  // A worker is a whole Node process: its own heap, its own copy of the
-  // handler modules, its own source clients. A budget that would buy more of
-  // them than this spends the surplus widening their pools instead.
-  it("Never spends a budget on more than four processes", t => {
-    let plan = (~chainCount, ~maxConnections) =>
-      Supervisor.plan(~chainIds=chains(chainCount), ~maxConnections)
-      ->Option.getOrThrow
-      ->Array.map(({maxConnections}: Supervisor.worker) => maxConnections)
-
-    t.expect([
-      // Ten chains and the connections for ten workers: four, with the budget
-      // spread across them rather than two connections each and the rest
-      // unspent.
-      plan(~chainCount=10, ~maxConnections=20),
-      // The remainder still goes to the earliest workers.
-      plan(~chainCount=10, ~maxConnections=22),
-      // Below the ceiling nothing changes.
-      plan(~chainCount=10, ~maxConnections=6),
-    ]).toStrictEqual([[5, 5, 5, 5], [6, 6, 5, 5], [2, 2, 2]])
-  })
-})
-
-describe("Supervisor.plan on the default budget", () => {
-  // Splitting a run costs connections the operator didn't ask to spend, so the
-  // budget they didn't set is the one a single process has always used.
-  it("Keeps a run in one process until the budget is raised", t => {
-    t.expect(
-      Supervisor.plan(
-        ~chainIds=chains(4),
-        ~maxConnections=IndexerEnv.Testing.read().db.maxConnections,
-      ),
-    ).toBe(None)
-  })
-})
-
-describe("Supervisor.plan dealing order", () => {
-  let assignment = (~chainIds, ~maxConnections) =>
-    Supervisor.plan(~chainIds=chainIds->Array.map(ChainId.fromInt), ~maxConnections)
-    ->Option.getOrThrow
-    ->Array.map(worker => worker.chainIds->Array.map(ChainId.toString)->Array.joinUnsafe(","))
-
-  it("Deals chains in config order, reversing direction each pass", t => {
-    t.expect([
-      // The first two lead different workers; the worker that took the first
-      // picks up the last. Config order is the ranking, not the chain ids.
-      assignment(~chainIds=[8453, 56, 42161, 1], ~maxConnections=4),
-      // Three workers take the first three, then fold back.
-      assignment(~chainIds=[1, 56, 137, 8453, 42161, 10], ~maxConnections=6),
-      // An odd count leaves the fold short: the last chain lands mid-pass.
-      assignment(~chainIds=[1, 56, 137, 8453, 42161], ~maxConnections=4),
-    ]).toStrictEqual([
-      ["8453,1", "56,42161"],
-      ["1,10", "56,42161", "137,8453"],
-      ["1,8453,42161", "56,137"],
-    ])
-  })
-})
-
 let configYaml = `
 name: supervised-run
 disable_default_cross_chain: true
@@ -116,83 +20,12 @@ chains:
         address: "0x2222222222222222222222222222222222222222"
 `
 
-let config = (~schema, ~isolatedChains=?) =>
-  Config.Testing.fromUserApi(~schema, ~command={isolatedChains: ?isolatedChains}, configYaml)
-
 let perChain = `
 type Counter {
   id: ID!
   count: BigInt!
 }
 `
-let crossChain = `
-type Counter {
-  id: ID!
-  count: BigInt!
-}
-type GlobalCounter @crossChain {
-  id: ID!
-  count: BigInt!
-}
-`
-
-describe("Supervisor.planForRun", () => {
-  it("Splits a per-chain schema, and leaves everything else in one process", t => {
-    let workerChains = (~schema, ~maxConnections, ~isolatedChains=?) =>
-      Supervisor.planForRun(~config=config(~schema, ~isolatedChains?), ~maxConnections)->Option.map(
-        workers =>
-          workers->Array.map(
-            worker => worker.chainIds->Array.map(ChainId.toString)->Array.joinUnsafe(","),
-          ),
-      )
-
-    t.expect([
-      workerChains(~schema=perChain, ~maxConnections=4),
-      // An entity shared across chains can't be split: workers would each
-      // advance their own checkpoint over rows the others reach.
-      workerChains(~schema=crossChain, ~maxConnections=4),
-      // The budget one process uses today buys nothing to split with.
-      workerChains(~schema=perChain, ~maxConnections=2),
-      // Already one chain's process: whoever started it owns the layout.
-      workerChains(~schema=perChain, ~maxConnections=100, ~isolatedChains=[1->ChainId.fromInt]),
-    ]).toStrictEqual([Some(["1", "137"]), None, None, None])
-  })
-
-  // https://github.com/enviodev/hyperindex/issues/1837
-  it("Deals chains in the order config.yaml lists them, not by chain id", t => {
-    let chainIds = [42220, 1868, 57073, 34443, 1135, 130, 252, 1750, 5330, 1923, 4663, 5042]
-    let chainsYaml =
-      chainIds
-      ->Array.map(
-        chainId =>
-          `  - id: ${chainId->Int.toString}
-    start_block: 0
-    contracts:
-      - name: Counters
-        address: "0x1111111111111111111111111111111111111111"
-`,
-      )
-      ->Array.joinUnsafe("")
-    let configYaml = `
-name: supervised-run
-disable_default_cross_chain: true
-contracts:
-  - name: Counters
-    events:
-      - event: Bumped(uint256 amount)
-chains:
-${chainsYaml}`
-    let config = Config.Testing.fromUserApi(~schema=perChain, configYaml)
-
-    t.expect(
-      Supervisor.planForRun(~config, ~maxConnections=10)->Option.map(
-        workers => workers->Array.map(worker => worker.chainIds->Array.map(ChainId.toInt)),
-      ),
-    ).toStrictEqual(
-      Some([[42220, 1750, 5330], [1868, 252, 1923], [57073, 130, 4663], [34443, 1135, 5042]]),
-    )
-  })
-})
 
 describe("Supervisor worker plumbing", () => {
   // `envio dev` keeps the run up once every chain has reached its end block, so

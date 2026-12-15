@@ -25,64 +25,23 @@ use anyhow::{Context, Result};
 use clap::{CommandFactory, FromArgMatches};
 use schemars::schema_for;
 
-/// A deferred work item the executor asks its host to run after Rust returns.
-/// Anything that must run in the JS event loop (the indexer start, anything
-/// that loads `envio/src/*.res.mjs`) is encoded as a `Command`.
-///
-/// Wire format: serde-tagged JSON on the `kind` field.
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub(crate) enum Command {
-    /// `reset: true` wipes the schema before the indexer's first init call;
-    /// the runtime makes the storage fit the config either way (see
-    /// `indexer::startup`).
-    Start {
-        reset: bool,
-        cwd: String,
-        env: serde_json::Map<String, serde_json::Value>,
-        config: ConfigSource,
-    },
-}
-
-/// Where the runtime loads the project's config from, and what the command
-/// decided on top of it: `ProjectConfig.load`'s options.
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ConfigSource {
-    directory: String,
-    /// Relative to `directory`.
-    config_path: String,
-    command: CommandFields,
-}
-
-#[derive(Debug, Clone, Default, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct CommandFields {
-    /// `--chain`: the chains this process drives. Absent drives every chain.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    isolated_chains: Option<Vec<u64>>,
-    is_dev: bool,
+/// A run of the indexer, which a command leaves for the host to start once
+/// Rust's part of the command is done: `envio start` and `envio dev`.
+pub(crate) struct StartRun {
+    pub(crate) config: SystemConfig,
+    /// Wipes the schema before the indexer's first init call; the runtime
+    /// makes the storage fit the config either way (see `indexer::startup`).
+    pub(crate) reset: bool,
+    /// `envio dev`.
+    pub(crate) is_dev: bool,
+    /// Set over the process's environment for the run: `envio dev` hands its
+    /// ClickHouse settings over here.
+    pub(crate) env: Vec<(String, String)>,
+    /// `--chain`: the chains this process drives. Empty drives every chain.
+    pub(crate) chains: Vec<u64>,
     /// The operator's `-d` / `--config` flags, repeated in every command the
     /// runtime prints for them to run next.
-    project_flags: String,
-}
-
-impl ConfigSource {
-    pub(crate) fn of(config: &SystemConfig) -> Self {
-        ConfigSource {
-            directory: config
-                .parsed_project_paths
-                .project_root
-                .to_string_lossy()
-                .into_owned(),
-            config_path: config
-                .parsed_project_paths
-                .config_relative_to_root()
-                .to_string_lossy()
-                .into_owned(),
-            command: CommandFields::default(),
-        }
-    }
+    pub(crate) project_flags: String,
 }
 
 /// `envio_package_dir` is only consumed by `get_envio_version` on dev builds
@@ -91,15 +50,18 @@ impl ConfigSource {
 /// may pass `None`; init/codegen/dev/start on a dev build without it will
 /// error out of `get_envio_version`.
 ///
-/// Returns `None` for commands that finish entirely in Rust. The NAPI shim
-/// forwards that to JS as `null` so the host exits cleanly.
+/// Returns `None` for commands that finish entirely in Rust, and the run to
+/// start for the rest.
 pub(crate) async fn execute(
     command_line_args: CommandLineArgs,
     envio_package_dir: Option<&str>,
-) -> Result<Option<Command>> {
+) -> Result<Option<StartRun>> {
     let project_flags = project_flags(&command_line_args.project_paths);
-    let command = execute_command(command_line_args, envio_package_dir, &project_flags).await?;
-    Ok(command.map(|command| command.with_project_flags(project_flags)))
+    let run = execute_command(command_line_args, envio_package_dir, &project_flags).await?;
+    Ok(run.map(|run| StartRun {
+        project_flags,
+        ..run
+    }))
 }
 
 /// Runs a `script` subcommand named by the process arguments. Those finish in
@@ -137,21 +99,11 @@ fn project_flags(project_paths: &ProjectPaths) -> String {
     directory.chain(config).collect::<Vec<_>>().join(" ")
 }
 
-impl Command {
-    fn with_project_flags(mut self, project_flags: String) -> Self {
-        if !project_flags.is_empty() {
-            let Command::Start { config, .. } = &mut self;
-            config.command.project_flags = project_flags;
-        }
-        self
-    }
-}
-
 async fn execute_command(
     command_line_args: CommandLineArgs,
     envio_package_dir: Option<&str>,
     project_flags: &str,
-) -> Result<Option<Command>> {
+) -> Result<Option<StartRun>> {
     let global_project_paths = command_line_args.project_paths;
     let parsed_project_paths = ParsedProjectPaths::try_from(global_project_paths.clone())
         .context("Failed parsing project paths")?;
@@ -213,13 +165,14 @@ async fn execute_command(
 
             // `envio start` doesn't manage Docker; users are expected to
             // have their own services and env vars set up (e.g. via .env).
-            Ok(Some(build_start_command(
-                &config,
-                start_args.restart,
-                false,
-                &[],
-                &start_args.chains,
-            )))
+            Ok(Some(StartRun {
+                config,
+                reset: start_args.restart,
+                is_dev: false,
+                env: vec![],
+                chains: start_args.chains,
+                project_flags: String::new(),
+            }))
         }
 
         CommandType::Local(local_commands) => {
@@ -266,51 +219,6 @@ async fn execute_command(
                 .context("Failed print missing networks script")?;
             Ok(None)
         }
-    }
-}
-
-/// `ENVIO_CONFIG` is always present in the returned `env`; callers may
-/// append extra env pairs (e.g. ClickHouse credentials from Docker for
-/// `envio dev`).
-///
-/// `ENVIO_CONFIG` is root-relative: consumers resolve it against
-/// `cwd` / `--directory`, so a cwd-joined value would double the prefix.
-pub(crate) fn build_start_command(
-    config: &SystemConfig,
-    reset: bool,
-    is_dev: bool,
-    extra_env: &[(String, String)],
-    // `--chain`: rides with the config's source as `isolatedChains`, next to
-    // `isDev`. Empty means every chain, which is what a run without the flag
-    // does.
-    chains: &[u64],
-) -> Command {
-    let config_path = config
-        .parsed_project_paths
-        .config_relative_to_root()
-        .to_string_lossy()
-        .into_owned();
-
-    let env: serde_json::Map<String, serde_json::Value> =
-        std::iter::once(("ENVIO_CONFIG".to_string(), config_path.into()))
-            .chain(extra_env.iter().map(|(k, v)| (k.clone(), v.clone().into())))
-            .collect();
-
-    let mut source = ConfigSource::of(config);
-    source.command.is_dev = is_dev;
-    if !chains.is_empty() {
-        source.command.isolated_chains = Some(chains.to_vec());
-    }
-
-    Command::Start {
-        reset,
-        cwd: config
-            .parsed_project_paths
-            .project_root
-            .to_string_lossy()
-            .into_owned(),
-        env,
-        config: source,
     }
 }
 

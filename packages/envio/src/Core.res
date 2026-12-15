@@ -69,6 +69,9 @@ type testingAddon = {
   addMockEvent: (compiledRegistrations, ChainId.t, string, bool, bool) => int,
 }
 
+// What JavaScript does for a run the CLI starts: `CliHost.t`.
+type cliHost
+
 type addon = {
   // What a split run's supervisor told the process it forked: null in any
   // other process.
@@ -81,7 +84,13 @@ type addon = {
   projectConfig: projectConfigCtor,
   @as("Registry")
   registry: registryCtor,
-  runCli: (~args: array<string>, ~envioPackageDir: Null.t<string>) => promise<Null.t<string>>,
+  // Settles with null once a command that finishes in Rust is done, and with
+  // the exit code once a run has ended.
+  runCli: (
+    ~args: array<string>,
+    ~envioPackageDir: Null.t<string>,
+    ~host: cliHost,
+  ) => promise<Null.t<int>>,
   loadTs: string => string,
   testing: testingAddon,
   tsCheckHandlerFormat: string => unit,
@@ -481,7 +490,7 @@ module Testing = {
     getAddon().testing.addMockEvent(registrations, chainId, contractName, isWildcard, registers)
 }
 
-let runCli = args => {
+let runCli = (args, ~host) => {
   let addon = getAddon()
-  addon.runCli(~args, ~envioPackageDir=Null.make(envioPackageDir))
+  addon.runCli(~args, ~envioPackageDir=Null.make(envioPackageDir), ~host)
 }

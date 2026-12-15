@@ -651,6 +651,10 @@ let setSource = (options: Core.loadConfigOptions): unit => {
   cached := None
 }
 
+// The config the CLI loaded for this process's run: what `load` returns from
+// here on.
+let setLoaded = (native: Core.projectConfig): unit => cached := Some(native->fromNative)
+
 // Parsed once per process: what the command, or a worker's supervisor,
 // decided is part of what `setSource` gave.
 let load = () =>

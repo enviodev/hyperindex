@@ -56,42 +56,46 @@ pub(crate) fn ts_not_found_candidates(
     crate::ts_loader::not_found_candidates(&code, url.as_deref(), &message)
 }
 
-/// Returns a JSON-encoded `Command` for JS to dispatch, or `None` when
-/// Rust has handled the command end-to-end (help/version, codegen, init,
-/// stop, docker up/down). The Node process then exits with code 0.
-#[napi_derive::napi]
-pub(crate) async fn run_cli(
+/// Runs the command `args` names. Settles with `null` once a command that
+/// finishes in Rust is done, and with the exit code once a run that `host`
+/// helped with has ended: `envio start` and `envio dev`. `host` is what
+/// JavaScript does for a run: `Host.res` makes it.
+#[napi_derive::napi(ts_return_type = "Promise<number | null>")]
+pub(crate) fn run_cli<'env>(
+    env: &'env napi::Env,
     args: Vec<String>,
     envio_package_dir: Option<String>,
-) -> napi::Result<Option<String>> {
-    let mut full_args = vec!["envio".to_string()];
-    full_args.extend(args);
+    host: napi::bindgen_prelude::Object,
+) -> napi::Result<napi::bindgen_prelude::PromiseRaw<'env, Option<i32>>> {
+    let host = crate::indexer::host::Host::of(*env, &host)?;
+    env.spawn_future(async move {
+        let mut full_args = vec!["envio".to_string()];
+        full_args.extend(args);
 
-    let matches = match CommandLineArgs::command()
-        .version(crate::config_parsing::system_config::VERSION)
-        .try_get_matches_from(&full_args)
-    {
-        Ok(m) => m,
-        Err(e) if !e.use_stderr() => {
-            // Help / version: clap writes to stdout; nothing for JS to do.
-            print!("{e}");
-            return Ok(None);
+        let matches = match CommandLineArgs::command()
+            .version(crate::config_parsing::system_config::VERSION)
+            .try_get_matches_from(&full_args)
+        {
+            Ok(m) => m,
+            Err(e) if !e.use_stderr() => {
+                // Help / version: clap writes to stdout; nothing for JS to do.
+                print!("{e}");
+                return Ok(None);
+            }
+            Err(e) => return Err(napi::Error::from_reason(format!("{e}"))),
+        };
+
+        let command_line_args = CommandLineArgs::from_arg_matches(&matches)
+            .context("Failed parsing command line arguments")
+            .map_err(|e| napi::Error::from_reason(format!("{e:#}")))?;
+
+        let run = crate::executor::execute(command_line_args, envio_package_dir.as_deref())
+            .await
+            .map_err(|e| napi::Error::from_reason(format!("{e:#}")))?;
+
+        match run {
+            None => Ok(None),
+            Some(run) => crate::indexer::run::start(run, host).await.map(Some),
         }
-        Err(e) => return Err(napi::Error::from_reason(format!("{e}"))),
-    };
-
-    let command_line_args = CommandLineArgs::from_arg_matches(&matches)
-        .context("Failed parsing command line arguments")
-        .map_err(|e| napi::Error::from_reason(format!("{e:#}")))?;
-
-    let command = crate::executor::execute(command_line_args, envio_package_dir.as_deref())
-        .await
-        .map_err(|e| napi::Error::from_reason(format!("{e:#}")))?;
-
-    match command {
-        None => Ok(None),
-        Some(cmd) => serde_json::to_string(&cmd)
-            .map(Some)
-            .map_err(|e| napi::Error::from_reason(format!("Failed serializing command: {e}"))),
-    }
+    })
 }

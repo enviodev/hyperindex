@@ -1,39 +1,3 @@
-@val external processChdir: string => unit = "process.chdir"
-let setEnvVar: (string, string) => unit = %raw(`(k, v) => { process.env[k] = v; }`)
-
-// Wire format mirrors the Rust `executor::Command` enum: a tagged JSON
-// object with a `kind` discriminator.
-type startCmd = {
-  reset: bool,
-  cwd: string,
-  env: dict<JSON.t>,
-  config: Core.loadConfigOptions,
-}
-type command = Start(startCmd)
-
-let decodeCommand = (json: JSON.t): command => {
-  let obj = switch json->JSON.Decode.object {
-  | Some(o) => o
-  | None => JsError.throwWithMessage("Invalid command payload: not an object")
-  }
-  let kind = switch obj->Dict.get("kind")->Option.flatMap(JSON.Decode.string) {
-  | Some(k) => k
-  | None => JsError.throwWithMessage("Invalid command payload: missing kind")
-  }
-  switch kind {
-  | "start" => Start(json->(Utils.magic: JSON.t => startCmd))
-  | other => JsError.throwWithMessage(`Unknown command kind: ${other}`)
-  }
-}
-
-let applyEnv = (env: dict<JSON.t>) =>
-  env->Dict.forEachWithKey((value, key) => {
-    switch value->JSON.Decode.string {
-    | Some(v) => setEnvVar(key, v)
-    | None => ()
-    }
-  })
-
 let runWith = async (args, ~logger) => {
   // Crash on unhandled promise rejections with a readable error.
   // ReScript exceptions compile to plain objects, not Error instances, so Node.js prints "#<Object>".
@@ -41,46 +5,26 @@ let runWith = async (args, ~logger) => {
     logger->Logger.errorWithExn("Unhandled promise rejection", reason)
     NodeJs.process->NodeJs.exitWithCode(Failure)
   })
-  try {
-    Worker.identify()
-    if Worker.isEnabled() {
-      Worker.bindToSupervisor(~logger)
-      // Its working directory, its environment and the chains it drives all came
-      // with the fork, so a worker starts the same way every other process does.
-      await Main.start(~logger)
-    } else {
-      switch (await Core.runCli(args))->Null.toOption {
-      // Rust-only command (codegen / init / stop / docker / db-migrate /
-      // metrics / help / version / scripts): nothing for JS to do, exit
-      // cleanly.
+  Worker.identify()
+  switch Worker.config() {
+  | Some(worker) =>
+    Worker.bindToSupervisor(~logger)
+    if !(await CliHost.runWorker(~logger, ~worker)) {
+      NodeJs.process->NodeJs.exitWithCode(Failure)
+    }
+  | None =>
+    switch await Core.runCli(args, ~host=CliHost.make(~logger)->CliHost.toCore) {
+    // A command that finishes in Rust: nothing keeps the process up after it.
+    | exitCode =>
+      switch exitCode->Null.toOption {
       | None => ()
-      | Some(json) =>
-        switch decodeCommand(json->JSON.parseOrThrow) {
-        | Start({reset, cwd, env, config}) =>
-          processChdir(cwd)
-          // Before the config reads the environment: `envio dev` hands its
-          // ClickHouse settings over here.
-          applyEnv(env)
-          Config.setSource(config)
-          await Main.start(~logger, ~reset)
-        }
+      | Some(0) => NodeJs.process->NodeJs.exitWithCode(Success)
+      | Some(_) => NodeJs.process->NodeJs.exitWithCode(Failure)
       }
+    | exception exn =>
+      CliHost.logFailure(~logger, exn)
+      NodeJs.process->NodeJs.exitWithCode(Failure)
     }
-  } catch {
-  | Main.FatalError(_) =>
-    // Already logged with full context by Main.start's onError; just exit.
-    NodeJs.process->NodeJs.exitWithCode(Failure)
-  | exn =>
-    // Log the exception's own message and the user code it came from, such as
-    // the line of a handler file that threw while loading. Wrapping it in an
-    // `err` field buries the real cause under a nested `err: { type, message,
-    // stack, ... }` block.
-    let message = switch exn->JsExn.anyToExnInternal {
-    | JsExn(e) => e->UserStack.summarize->Option.getOr("Failed at initialization")
-    | _ => "Failed at initialization"
-    }
-    logger->Logger.error(message)
-    NodeJs.process->NodeJs.exitWithCode(Failure)
   }
 }
 

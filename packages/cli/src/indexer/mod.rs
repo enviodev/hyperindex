@@ -7,15 +7,18 @@
 
 pub(crate) mod config;
 mod config_diff;
+pub(crate) mod host;
 mod http;
 mod latest_start_block;
 pub(crate) mod metrics;
 pub(crate) mod readings;
 pub(crate) mod registration;
 mod resume_plan;
+pub(crate) mod run;
 pub(crate) mod runtime;
 mod startup;
 pub(crate) mod storage;
+mod supervisor;
 
 use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashMap;
@@ -489,7 +492,7 @@ impl Indexer {
     pub fn make<'env>(
         env: &'env Env,
         config: &config::ProjectConfig,
-        mut options: MakeOptions,
+        options: MakeOptions,
         host_sourced_chain_ids: Vec<i64>,
         latest_start_block_sources: Vec<&ChainSource>,
         latest_start_block_source_chain_ids: Vec<i64>,
@@ -497,120 +500,21 @@ impl Indexer {
         bound_fields_json: Vec<String>,
         clock: &ClockHandle,
     ) -> napi::Result<PromiseRaw<'env, Indexer>> {
-        let logger = logger.bind(bound_fields_json);
-        let config = config.inner.clone();
-        let storage = StorageOptions::of(
-            &config.env,
-            Some(&config.startup),
-            options.storage.take().unwrap_or_default(),
-        )
-        .map_err(napi::Error::from_reason)?;
-        let purpose = options.purpose;
-        let readings = Readings::new();
-        // The supervisor hands its connections to the workers, so a dump
-        // opens one of its own: only `envio dev` asks for one, and the
-        // alternative is pausing the indexing to free one.
-        let dump_storage = options
-            .serve
-            .as_ref()
-            .filter(|_| purpose == Purpose::Supervise)
-            .map(|_| StorageOptions {
-                postgres: storage::PostgresOptions {
-                    max_connections: 1,
-                    ..storage.postgres.clone()
-                },
-                clickhouse: storage.clickhouse.clone(),
-            });
-        let storage = StorageHandle::connect(storage, config.schema.clone(), logger.clone())?;
-        let display = options
-            .serve
-            .as_ref()
-            .filter(|serve| serve.draws_progress && config.env.tui)
-            .map(|_| logger.clone());
-        let (server, target_buffer_size) = match options.serve {
-            Some(serve) => {
-                let indexer_env = &config.env;
-                let dump_effect_cache = match dump_storage {
-                    Some(dump_storage) => dump_on_own_connection(
-                        dump_storage,
-                        config.schema.clone(),
-                        logger.clone(),
-                        PathBuf::from(&options.cache_dir),
-                    ),
-                    None => dump_on(
-                        storage.inner.clone(),
-                        storage.logger.clone(),
-                        PathBuf::from(&options.cache_dir),
-                    ),
-                };
-                let server = UnboundServer::new(
-                    *env,
-                    serve,
-                    indexer_env,
-                    options.is_development_mode,
-                    readings.clone(),
-                    dump_effect_cache,
-                    logger.clone(),
-                )?;
-                (
-                    Some(server),
-                    f64::from(indexer_env.indexing_max_buffer_size),
-                )
-            }
-            None => (None, 0.),
-        };
-        let host_sources_by_chain = sources_by_chain(
-            &latest_start_block_sources,
-            latest_start_block_source_chain_ids,
-        );
-        let heads = source_heads(
-            &config,
+        let started = Indexer::prepare(
+            *env,
+            config.inner.clone(),
+            options,
             &host_sourced_chain_ids,
-            host_sources_by_chain,
-            options.head_retry.unwrap_or(match purpose {
-                Purpose::Migrate => HeadRetry::Once,
-                Purpose::Index | Purpose::Supervise => HeadRetry::UntilItAnswers,
-            }),
-            timing(options.source_timing),
-            clock.clock(),
-            &logger,
-        );
-        let run_clock = clock.clock();
-        let startup_options = Options {
-            purpose,
-            reset: options.reset,
-            is_development_mode: options.is_development_mode,
-            is_per_chain: storage.inner.schema.sequence == Sequence::PerChain,
-        };
-        let cache_dir = PathBuf::from(options.cache_dir);
-        let started = async move {
-            let started = start_storage(
-                &storage,
-                &heads,
-                &config.startup,
-                &startup_options,
-                cache_dir,
-                &logger,
-            )
-            .await
-            .map_err(napi::Error::from_reason)?;
-            let server = server.map(UnboundServer::bind).transpose()?;
-            let indexer = Indexer::started(config, storage, started, readings, server, display)?;
-            if let IndexerChains::Supervising(chains) = &indexer.chains {
-                indexer.readings.start_supervising(
-                    &chains.config.startup,
-                    &chains.progress,
-                    run_clock,
-                    target_buffer_size,
-                );
-            }
-            Ok(indexer)
-        };
+            sources_by_chain(
+                &latest_start_block_sources,
+                latest_start_block_source_chain_ids,
+            ),
+            logger.bind(bound_fields_json),
+            clock,
+        )?;
         env.spawn_future_with_callback(started, |env, indexer| {
             // A supervisor's run starts once it is made.
-            if let IndexerChains::Supervising(_) = &indexer.chains {
-                indexer.draw_progress(*env);
-            }
+            indexer.start_supervising(*env);
             Ok(indexer)
         })
     }
@@ -772,6 +676,132 @@ impl IndexingChains {
 }
 
 impl Indexer {
+    /// What `make` does before it connects, on the JavaScript thread, which
+    /// serving needs. The future it returns connects the storage, makes it
+    /// fit the config and resumes where each chain starts; a supervisor's is
+    /// started with `start_supervising` once it is made.
+    pub(crate) fn prepare(
+        env: Env,
+        config: Arc<config::IndexerConfig>,
+        mut options: MakeOptions,
+        host_sourced_chain_ids: &[i64],
+        host_sources_by_chain: HashMap<i64, Vec<Arc<dyn crate::sources::data_source::DataSource>>>,
+        logger: BoundLogger,
+        clock: &ClockHandle,
+    ) -> napi::Result<impl std::future::Future<Output = napi::Result<Indexer>> + Send + use<>> {
+        let storage = StorageOptions::of(
+            &config.env,
+            Some(&config.startup),
+            options.storage.take().unwrap_or_default(),
+        )
+        .map_err(napi::Error::from_reason)?;
+        let purpose = options.purpose;
+        let readings = Readings::new();
+        // The supervisor hands its connections to the workers, so a dump
+        // opens one of its own: only `envio dev` asks for one, and the
+        // alternative is pausing the indexing to free one.
+        let dump_storage = options
+            .serve
+            .as_ref()
+            .filter(|_| purpose == Purpose::Supervise)
+            .map(|_| StorageOptions {
+                postgres: storage::PostgresOptions {
+                    max_connections: 1,
+                    ..storage.postgres.clone()
+                },
+                clickhouse: storage.clickhouse.clone(),
+            });
+        let storage = StorageHandle::connect(storage, config.schema.clone(), logger.clone())?;
+        let display = options
+            .serve
+            .as_ref()
+            .filter(|serve| serve.draws_progress && config.env.tui)
+            .map(|_| logger.clone());
+        let (server, target_buffer_size) = match options.serve {
+            Some(serve) => {
+                let indexer_env = &config.env;
+                let dump_effect_cache = match dump_storage {
+                    Some(dump_storage) => dump_on_own_connection(
+                        dump_storage,
+                        config.schema.clone(),
+                        logger.clone(),
+                        PathBuf::from(&options.cache_dir),
+                    ),
+                    None => dump_on(
+                        storage.inner.clone(),
+                        storage.logger.clone(),
+                        PathBuf::from(&options.cache_dir),
+                    ),
+                };
+                let server = UnboundServer::new(
+                    env,
+                    serve,
+                    indexer_env,
+                    options.is_development_mode,
+                    readings.clone(),
+                    dump_effect_cache,
+                    logger.clone(),
+                )?;
+                (
+                    Some(server),
+                    f64::from(indexer_env.indexing_max_buffer_size),
+                )
+            }
+            None => (None, 0.),
+        };
+        let heads = source_heads(
+            &config,
+            host_sourced_chain_ids,
+            host_sources_by_chain,
+            options.head_retry.unwrap_or(match purpose {
+                Purpose::Migrate => HeadRetry::Once,
+                Purpose::Index | Purpose::Supervise => HeadRetry::UntilItAnswers,
+            }),
+            timing(options.source_timing),
+            clock.clock(),
+            &logger,
+        );
+        let run_clock = clock.clock();
+        let startup_options = Options {
+            purpose,
+            reset: options.reset,
+            is_development_mode: options.is_development_mode,
+            is_per_chain: storage.inner.schema.sequence == Sequence::PerChain,
+        };
+        let cache_dir = PathBuf::from(options.cache_dir);
+        Ok(async move {
+            let started = start_storage(
+                &storage,
+                &heads,
+                &config.startup,
+                &startup_options,
+                cache_dir,
+                &logger,
+            )
+            .await
+            .map_err(napi::Error::from_reason)?;
+            let server = server.map(UnboundServer::bind).transpose()?;
+            let indexer = Indexer::started(config, storage, started, readings, server, display)?;
+            if let IndexerChains::Supervising(chains) = &indexer.chains {
+                indexer.readings.start_supervising(
+                    &chains.config.startup,
+                    &chains.progress,
+                    run_clock,
+                    target_buffer_size,
+                );
+            }
+            Ok(indexer)
+        })
+    }
+
+    /// Draws a supervisor's progress display, when it is to: its run starts
+    /// once it is made. Does nothing for any other indexer.
+    pub(crate) fn start_supervising(&self, env: Env) {
+        if let IndexerChains::Supervising(_) = &self.chains {
+            self.draw_progress(env);
+        }
+    }
+
     /// Whether this process is to draw the run's progress display.
     fn draws_progress(&self) -> bool {
         self.display.lock().is_some()

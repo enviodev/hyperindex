@@ -1,61 +1,7 @@
-// One worker process and the chains it drives. `maxConnections` is its slice of
-// the run's connection budget, which the pool it opens is capped to.
+// One worker process and the chains it drives, as Rust planned the run
+// (`indexer/supervisor.rs`). `maxConnections` is its slice of the run's
+// connection budget, which the pool it opens is capped to.
 type worker = {chainIds: array<ChainId.t>, maxConnections: int}
-
-// Every worker needs enough connections to read and write without serializing
-// on a single one, so the budget buys workers two at a time.
-let minConnectionsPerWorker = 2
-
-// Most processes a run is split into, however much budget it is given. A worker
-// is a whole Node process with its own heap, handler modules and source
-// clients, and however many of them a run has, they share one machine. Past
-// this a raised budget widens the workers' pools rather than adding workers.
-let maxWorkers = 4
-
-// How to spend a connection budget on the chains a run indexes. `None` keeps
-// the run in one process.
-//
-// Chains are dealt in config order and the direction reverses each pass, so the
-// first chains lead different workers and the worker that took the first picks
-// up the last. How much work a chain has is the contracts' to decide, so config
-// order is the only ranking the run can be given: listing chains busiest-first
-// in config.yaml is what balances the layout.
-let plan = (~chainIds: array<ChainId.t>, ~maxConnections: int): option<array<worker>> => {
-  let workerCount =
-    [chainIds->Array.length, maxConnections / minConnectionsPerWorker, maxWorkers]->Array.reduce(
-      maxWorkers,
-      Pervasives.min,
-    )
-  if workerCount < 2 {
-    None
-  } else {
-    // The remainder is handed out one connection at a time rather than left
-    // unspent, so a budget with slack widens the earliest workers' pools.
-    let evenShare = maxConnections / workerCount
-    let remainder = mod(maxConnections, workerCount)
-    Some(
-      Array.fromInitializer(~length=workerCount, workerIndex => {
-        chainIds: chainIds->Array.filterWithIndex((_, dealIndex) => {
-          let position = mod(dealIndex, workerCount)
-          let isReversePass = mod(dealIndex / workerCount, 2) === 1
-          (isReversePass ? workerCount - 1 - position : position) === workerIndex
-        }),
-        maxConnections: evenShare + (workerIndex < remainder ? 1 : 0),
-      }),
-    )
-  }
-}
-
-// Whether this run splits, and how. A schema that shares entities across chains
-// can't be split: workers each advance their own checkpoint sequence, which only
-// holds while no entity has rows another chain can reach. A run that is already
-// one chain's process doesn't split again: whoever started it owns the layout.
-let planForRun = (~config: Config.t, ~maxConnections=config.env.db.maxConnections) =>
-  if config.isolated || !(config->Config.isPerChain) {
-    None
-  } else {
-    plan(~chainIds=config.chainMap->ChainMap.values->Array.map(chain => chain.id), ~maxConnections)
-  }
 
 // One forked worker: the process, the chains it drives, and whether its last
 // report said it had arrived at the head.
@@ -143,6 +89,8 @@ let fork = (
   // project's files can't tell it.
   ~isDev,
   ~indexerEnv: IndexerEnv.t,
+  // Set over the supervisor's environment, under the worker's own settings.
+  ~runEnv=Dict.make(),
   // The entry this process was itself started from, so a worker is the same
   // program as its supervisor however the package was installed.
   ~entryPath=NodeJs.Process.argv->Array.getUnsafe(1),
@@ -154,7 +102,7 @@ let fork = (
   ~onSnapshot: string => unit=_ => (),
 ) => {
   // What this worker starts with over the supervisor's own environment.
-  let env = Dict.make()
+  let env = runEnv->Dict.copy
   env->Dict.set(
     Worker.envVar,
     {
@@ -354,7 +302,7 @@ let releaseIfAtHead = group =>
 // Runs the group: creates the schema for every chain, forks a worker per plan
 // entry, and serves the run's metrics, console and display from what they
 // report. Returns once every worker has exited; throws if any of them failed.
-let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) => {
+let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset, ~env) => {
   // Every chain's state has to exist before a worker resumes it: an isolated
   // run refuses to initialize, precisely so it can't create rows for its own
   // chains and leave the chains it skipped with nothing to resume. The
@@ -407,6 +355,7 @@ let run = async (~config: Config.t, ~logger, ~workers: array<worker>, ~reset) =>
         ~holdRealtime,
         ~isDev=config.isDev,
         ~indexerEnv=config.env,
+        ~runEnv=env,
         ~pipeOutput=drawsProgress,
         ~onSnapshot=snapshot => {
           indexer->Indexer.addWorkerSnapshot(worker->name, snapshot)

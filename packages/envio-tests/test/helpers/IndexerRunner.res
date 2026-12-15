@@ -437,12 +437,12 @@ let run = async (
       ->mapStorage
       ->countStorageCalls(~inFlight=storageCallsInFlight)
     storages->Array.push(storage)
-    // `Main.start` does this before handler modules load, so the exported
+    // `CliHost.run` does this before handler modules load, so the exported
     // indexer can expose persisted state. Without it every `indexer.chains[N]`
     // getter silently falls back to static config.
     Main.setGlobalIndexer(Some(client))
 
-    // Same order as `Main.start`: storage is initialized - which is where a
+    // Same order as a CLI run: storage is initialized - which is where a
     // `start_block: latest` chain reads its head - before handler modules load,
     // so a registration-time `chain.startBlock` sees the resolved block.
     let registrations = await resolveRegistrations(~config)

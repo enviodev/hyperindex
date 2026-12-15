@@ -2,13 +2,13 @@ use crate::{
     commands,
     config_parsing::system_config::SystemConfig,
     docker_env,
-    executor::{Command, build_start_command},
+    executor::StartRun,
     project_paths::ParsedProjectPaths,
     service_health::{self, EndpointHealth},
 };
 use anyhow::{Context, Result, anyhow};
 
-pub(super) async fn run_dev(project_paths: ParsedProjectPaths, restart: bool) -> Result<Command> {
+pub(super) async fn run_dev(project_paths: ParsedProjectPaths, restart: bool) -> Result<StartRun> {
     let config =
         SystemConfig::parse_from_project_files(&project_paths).context("Failed parsing config")?;
 
@@ -39,11 +39,12 @@ pub(super) async fn run_dev(project_paths: ParsedProjectPaths, restart: bool) ->
     // reads `envio_info`, compares against the current config, and either
     // reuses the existing schema, initializes a fresh one, or errors out on
     // incompatible changes. `restart` only forces a reset.
-    Ok(build_start_command(
-        &config,
-        restart,
-        true,
-        &up_result.indexer_env,
-        &[],
-    ))
+    Ok(StartRun {
+        config,
+        reset: restart,
+        is_dev: true,
+        env: up_result.indexer_env,
+        chains: vec![],
+        project_flags: String::new(),
+    })
 }

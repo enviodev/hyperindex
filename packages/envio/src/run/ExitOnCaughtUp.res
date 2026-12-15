@@ -11,11 +11,7 @@ let run = (state: HostState.t) => {
       | Some(onExit) => onExit()
       | None =>
         state->HostState.logger->Logger.info("Exiting with success")
-        if Worker.isEnabled() {
-          Worker.exitAfterReporting(~report=state->HostState.workerReport)
-        } else {
-          NodeJs.process->NodeJs.exitWithCode(Success)
-        }
+        NodeJs.process->NodeJs.exitWithCode(Success)
       }
     | Some(message) =>
       state->HostState.errorExit(
