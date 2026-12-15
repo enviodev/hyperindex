@@ -219,18 +219,21 @@ let rec readIfLow = (state: HostState.t, lane: lane) =>
 
 // Starts every row that may start: onRollback deliveries first, then the
 // lane's rows in key order, each once the rate limit gives it a slot. A row
-// left without one waits for the next window, which pumps the lane again.
+// left without one waits for the next window, which pumps the lane again, and
+// counts in the effect's queue metric until then.
 and pumpLane = (state: HostState.t, lane: lane) =>
   if state->isSending {
     let loop = state->HostState.deliveries
     let inMemTable = state->inMemTableOf(lane)
     let hasSlots = ref(true)
+    let rowsWaitingForSlot = ref(0)
     let take = row =>
-      if hasSlots.contents && state->isSending {
-        if inMemTable->EffectState.takeRateLimitSlots(~wanted=1) === 1 {
+      if state->isSending {
+        if hasSlots.contents && inMemTable->EffectState.takeRateLimitSlots(~wanted=1) === 1 {
           state->start(row, ~inMemTable)
         } else {
           hasSlots := false
+          rowsWaitingForSlot := rowsWaitingForSlot.contents + 1
         }
       }
     loop->startableBoundaries(lane)->Array.forEach(take)
@@ -240,6 +243,13 @@ and pumpLane = (state: HostState.t, lane: lane) =>
         take(row)
       }
     )
+    let change = rowsWaitingForSlot.contents - lane.rowsWaitingForSlot
+    if change > 0 {
+      inMemTable.stats->EffectState.queueEnqueued(~count=change)
+    } else if change < 0 {
+      inMemTable.stats->EffectState.queueDequeued(~count=-change)
+    }
+    lane.rowsWaitingForSlot = rowsWaitingForSlot.contents
     if !hasSlots.contents && !lane.waitsForWindow {
       lane.waitsForWindow = true
       state->inBackground(
@@ -458,6 +468,7 @@ let laneFor = (state: HostState.t, ~effectId, ~chainId) => {
         rollbacks: 0,
         removedAttempting: 0,
         waitsForWindow: false,
+        rowsWaitingForSlot: 0,
       }
       loop.lanes->Map.set(key, lane)
       lane

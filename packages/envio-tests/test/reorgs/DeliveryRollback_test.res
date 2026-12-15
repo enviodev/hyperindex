@@ -248,6 +248,33 @@ describe("A reorg", () => {
     },
   )
 
+  // https://github.com/enviodev/hyperindex/issues/1979
+  rateLimitedScenario->Scenario.it(
+    "counts the deliveries waiting for a rate-limit slot in envio_effect_queue until they start or a rollback removes them",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      start()
+      let source = source(1)
+      let notifyQueue = async () =>
+        (await indexer.metric("envio_effect_queue"))->Array.filterMap(
+          ({value, labels}) => labels->Dict.get("effect") === Some("notify") ? Some(value) : None,
+        )
+      await indexToHead(~indexer, ~source)
+      await indexer.advanceTime(0)
+      let afterCommit = await notifyQueue()
+      await indexer.advanceTime(1000)
+      let afterOneWindow = await notifyQueue()
+      await Scenario.reorgAbove(~indexer, ~source, ~head=300, ~validUpTo=101)
+      await indexer.advanceTime(5000)
+      t.expect((afterCommit, afterOneWindow, await notifyQueue(), readState().attempts)).toEqual((
+        ["2"],
+        ["1"],
+        ["0"],
+        ["notify:a@50", "notify:a@200", "rollback:101"],
+      ))
+    },
+  )
+
   // Holds the rollback's first storage read open until the test releases it.
   let rollbackHold: ref<option<promise<unit>>> = ref(None)
   let rollbackHeld = ref(false)

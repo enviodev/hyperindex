@@ -67,6 +67,9 @@ and lane = {
   mutable removedAttempting: int,
   // A row waits for the rate limit's next window, which pumps the lane again.
   mutable waitsForWindow: bool,
+  // The rows the last pump left without a rate-limit slot, counted in the
+  // effect's queue metric.
+  mutable rowsWaitingForSlot: int,
 }
 
 type outcome = {
