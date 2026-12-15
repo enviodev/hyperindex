@@ -1,10 +1,10 @@
-// A `simulate` run whose items only some handlers may receive: the simulate
-// source has no backend to filter for it, so it reproduces the gates a real
-// source applies. An item reaches a handler when an address of the
-// registration's contract emitted it, or for a wildcard one sits in the param
-// its `where` names, and only from the address's registration block on. Each
-// test file runs it under its own environment, which decides whether the
-// contracts are fetched by partition or client-filtered.
+// A `simulate` run whose items only some handlers may receive. The simulate
+// source serves its rows through the production matcher, so an item reaches a
+// handler when an address of the registration's contract emitted it, or for a
+// wildcard one sits in the param its `where` names, and only from the
+// address's registration block on. Each test file runs it under its own
+// environment, which decides whether the contracts are fetched by partition or
+// client-filtered.
 
 let configYaml = `
 name: simulate-routing

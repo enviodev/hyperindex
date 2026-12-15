@@ -199,7 +199,7 @@ describe("Deferred schema indexes", () => {
     ~sources=[{chain: 1337}],
     async (~t, ~indexer, ~source) => {
       let source = source(1337)
-      await Utils.delay(0)
+      await indexer.advanceTime(0)
 
       t.expect(
         (await readyAtByChainId(indexer), await indexer.metric("envio_progress_ready")),
@@ -266,9 +266,10 @@ describe("Deferred schema indexes", () => {
       await source.expectItemsQueries([
         {fromBlock: 1, reply: Respond({items: [], latestFetchedBlockNumber: 100})},
       ])
-      while gate.entered.contents === 0 {
-        await Utils.delay(0)
-      }
+      await Scenario.waitUntil(
+        () => gate.entered.contents > 0,
+        ~message="finalization to reach the gate",
+      )
 
       t.expect(
         (await readyAtByChainId(indexer), await indexer.metric("envio_progress_ready")),
@@ -319,9 +320,10 @@ describe("Deferred schema indexes", () => {
       await source.expectItemsQueries([
         {fromBlock: 1, reply: Respond({items: [], latestFetchedBlockNumber: 100})},
       ])
-      while gate.entered.contents === 0 {
-        await Utils.delay(0)
-      }
+      await Scenario.waitUntil(
+        () => gate.entered.contents > 0,
+        ~message="finalization to reach the gate",
+      )
 
       t.expect(
         (finalizeCalls.contents, await indexer.metric("envio_progress_ready")),
@@ -434,12 +436,11 @@ describe("Deferred schema indexes", () => {
     async (~t, ~indexer, ~source) => {
       let source = source(1337)
       let pgSchema = indexer.pgSchema
+      // The height is unresolved, so the tables exist but the backfill is stalled
+      // and no schema index has been created yet.
+      await indexer.advanceTime(0)
       await indexer.usePostgresSql(
         async sql => {
-          // The height is unresolved, so the tables exist but the backfill is stalled
-          // and no schema index has been created yet.
-          await Utils.delay(0)
-
           let _ = await sql->Sql.queryForTests(
             `CREATE INDEX "A_b_id" ON "${pgSchema}"."B"("c_id");`,
           )

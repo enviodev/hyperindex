@@ -17,7 +17,7 @@ pub(crate) mod tables;
 pub(crate) mod walk;
 
 use parking_lot::{Mutex, MutexGuard};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use napi::Env;
@@ -28,6 +28,7 @@ use strum::VariantArray;
 use crate::address_store::AddressStore;
 use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
 use crate::ecosystems::evm::registration::OnEventRegistrationInput;
+use crate::ecosystems::simulated_value::PlaceholderAddresses;
 use crate::js_number::{count_to_js, field_mask_from_js, u64_to_js};
 use decoded::DecodedEvents;
 use deliver::{BuiltItems, Columns};
@@ -230,6 +231,9 @@ pub(crate) struct Shared {
     transaction_masks: Vec<u64>,
     event_block_masks: Vec<u64>,
     contract_registers: matching::ContractRegisters,
+    /// The placeholder addresses a `simulate` test wrote, turned back from
+    /// their stand-ins in every item built.
+    placeholders: OnceLock<PlaceholderAddresses>,
 }
 
 impl Shared {
@@ -481,6 +485,14 @@ impl ChainBuffer {
         self.shared.clone()
     }
 
+    /// Hands built items the placeholder addresses `placeholders` stood in
+    /// for. A chain is simulated once, so the first call is the only one.
+    pub(crate) fn restore_placeholders(&self, placeholders: PlaceholderAddresses) {
+        if !placeholders.is_empty() {
+            let _ = self.shared.placeholders.set(placeholders);
+        }
+    }
+
     pub(crate) fn tables(&self) -> MutexGuard<'_, Tables> {
         self.tables.lock()
     }
@@ -528,7 +540,10 @@ impl ChainBuffer {
         let snapshots = self.snapshots(from_block, to_block);
         let shared = self.shared.clone();
         tokio::task::spawn_blocking(move || {
-            let built = walk::build(&shared, &snapshots, range, target_items as usize)?;
+            let mut built = walk::build(&shared, &snapshots, range, target_items as usize)?;
+            if let Some(placeholders) = shared.placeholders.get() {
+                built.restore_placeholders(placeholders);
+            }
             let meta = built.items.iter().map(walk::Item::meta).collect();
             Ok(HeldItems {
                 items: Some(deliver::lay_out(built)?),
@@ -678,6 +693,7 @@ impl ChainBuffer {
                 transaction_masks: field_masks_from_js(&config.transaction_masks)?,
                 event_block_masks: field_masks_from_js(&config.event_block_masks)?,
                 contract_registers,
+                placeholders: OnceLock::new(),
             }),
             tables: Arc::new(Mutex::new(Tables {
                 events: Table::new(events),

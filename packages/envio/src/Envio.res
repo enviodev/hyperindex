@@ -235,32 +235,6 @@ let createEffect = (
   }->(Utils.magic: Internal.effect => effect<'input, 'output>)
 }
 
-type evmSimulateItem = {
-  contract: string,
-  event: string,
-  params?: JSON.t,
-  srcAddress?: Address.t,
-  logIndex?: int,
-  block?: Internal.evmBlockInput,
-  transaction?: Internal.evmTransactionInput,
-}
-
-type svmSimulateItem = {
-  program: string,
-  instruction: string,
-  slot?: int,
-  path?: array<int>,
-  programId?: string,
-  data?: Uint8Array.t,
-  isInner?: bool,
-  args?: unknown,
-  accounts?: dict<{address: string}>,
-  accountArguments?: array<string>,
-  logs?: array<{kind?: string, message?: string}>,
-  block?: svmBlock,
-  transaction?: unknown,
-}
-
 module TestHelpers = {
   module Addresses = {
     let mockAddresses =

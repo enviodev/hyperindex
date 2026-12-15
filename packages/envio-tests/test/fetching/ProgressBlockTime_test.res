@@ -105,13 +105,11 @@ let traceThroughRollback = async (
   | Some(lookup) => mock.expectBlockHashLookup(lookup)
   | None => Promise.resolve()
   }
+  let rollbackCount = () => IndexerRunner.reported(indexer.snapshot()).rollbackCount
+  let rollbacksBefore = rollbackCount()
   let trace = []
-  for _ in 0 to 300 {
-    // The refetch is answered only once the trace holds the rolled-back
-    // state, which would otherwise race the scrape that should see it.
-    if answerRefetch && trace->Array.length > 1 && mock.pendingItemsQueries->Array.length > 0 {
-      mock.drainPendingItemsQueries(~latestFetchedBlockNumber=301)
-    }
+  // Both names from one scrape: the run moves on while a scrape is answered.
+  let takeSample = async () => {
     let sample =
       (await indexer.metrics(["envio_progress_block", "envio_progress_block_time_seconds"]))
       ->Array.map(samples => samples->Array.map(m => m.value)->Array.join(","))
@@ -119,8 +117,30 @@ let traceThroughRollback = async (
     if trace->Array.last != Some(sample) {
       trace->Array.push(sample)->ignore
     }
+  }
+  let isRolledBack = () => rollbackCount() > rollbacksBefore && !indexer.isResolvingReorg()
+  let hasRefetchToAnswer = () => answerRefetch && mock.pendingItemsQueries->Utils.Array.notEmpty
+  // Sampled on every turn, since each state in between is what is checked,
+  // until the rollback has run and its re-fetch is answered.
+  let turns = ref(0)
+  while (!isRolledBack() || hasRefetchToAnswer()) && turns.contents < 5000 {
+    turns := turns.contents + 1
+
+    // The refetch is answered only once the trace holds the rolled-back
+    // state, which would otherwise race the scrape that should see it.
+    if hasRefetchToAnswer() && trace->Array.length > 1 {
+      mock.drainPendingItemsQueries(~latestFetchedBlockNumber=301)
+    }
+    await takeSample()
     await Utils.delay(0)
   }
+  if !isRolledBack() {
+    JsError.throwWithMessage(
+      `The rollback didn't finish within ${turns.contents->Int.toString} turns`,
+    )
+  }
+  await indexer.advanceTime(0)
+  await takeSample()
   await lookupAnswered
   trace
 }

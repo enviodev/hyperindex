@@ -13,8 +13,7 @@ type chainRegistrations = {
 }
 
 // What `finishRegistration` returns: the compiled registrations Rust indexes
-// by, and the same registrations by chain with their callbacks. Simulate adds
-// to both, in step.
+// by, and the same registrations by chain with their callbacks.
 type registrations = {
   compiled: Core.compiledRegistrations,
   byChainId: dict<chainRegistrations>,
@@ -807,23 +806,6 @@ let finishRegistration = (~config: Config.t): registrations => {
       "The indexer has not started registering handlers, so can't finish it.",
     )
   }
-}
-
-// A copy a caller can add to without changing `registrations`.
-let copy = (registrations: registrations): registrations => {
-  compiled: registrations.compiled->Core.copyRegistrations,
-  byChainId: registrations.byChainId
-  ->Dict.toArray
-  ->Array.map(((chainId, chain)) => (
-    chainId,
-    {
-      onEventRegistrations: chain.onEventRegistrations->Array.copy,
-      onBlockRegistrations: chain.onBlockRegistrations->Array.copy,
-      onTransactionRegistrations: chain.onTransactionRegistrations->Array.copy,
-      onRollbackHandlers: chain.onRollbackHandlers->Array.copy,
-    },
-  ))
-  ->Dict.fromArray,
 }
 
 let chainOf = (registrations: registrations, ~chainId: ChainId.t): chainRegistrations =>

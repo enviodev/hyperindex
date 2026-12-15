@@ -9,7 +9,7 @@ type buffer
 // A block a source saw: its hash, and maybe its time.
 type observedBlock = {blockNumber: int, blockHash?: string, blockTimestamp?: int}
 
-// An item built in JS (simulate and mock sources), with its registration
+// An item built in JS (the mock source), with its registration
 // replaced by the registration's index.
 type decodedEvent = {
   kind: int,
@@ -91,50 +91,6 @@ let fromItems = (items: array<Internal.item>, ~blocks, ~ecosystem: Ecosystem.nam
 
 // Moves another page's rows into this one.
 @send external append: (t, t) => unit = "append"
-
-type svmTxInput = {
-  slot: int,
-  transactionIndex: int,
-  signature?: string,
-  allSignatures?: array<string>,
-  feePayer?: string,
-  success?: bool,
-  err?: string,
-  fee?: bigint,
-  computeUnitsConsumed?: bigint,
-  accountKeys?: array<string>,
-  recentBlockhash?: string,
-  version?: string,
-}
-
-type svmActivityInput = {
-  slot: int,
-  transactionIndex: int,
-  account: string,
-  accountIndex?: int,
-  isSigner?: bool,
-  isWritable?: bool,
-  preBalance?: bigint,
-  postBalance?: bigint,
-  mint?: string,
-  owner?: string,
-  decimals?: int,
-  preAmount?: bigint,
-  postAmount?: bigint,
-}
-
-@send
-external fromSvmJsRaw: (
-  Core.pageCtor,
-  array<svmTxInput>,
-  array<svmActivityInput>,
-  array<observedBlock>,
-) => t = "fromSvmJs"
-
-// A page of simulated SVM transactions, their account activity and slots,
-// which simulated instructions read from the buffer as fetched ones do.
-let fromSvmJs = (transactions, activities, blocks) =>
-  Core.getAddon().page->fromSvmJsRaw(transactions, activities, blocks)
 
 @send
 external fromEvmJsRaw: (Core.pageCtor, array<dict<JSON.t>>, array<dict<JSON.t>>) => t = "fromEvmJs"

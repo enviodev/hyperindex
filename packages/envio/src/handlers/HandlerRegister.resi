@@ -17,7 +17,6 @@ let useRegistration: (registration, unit => promise<'a>) => promise<'a>
 let resetOnEventRegistrations: unit => unit
 let whileLoading: (unit => promise<unit>) => promise<unit>
 let finishRegistration: (~config: Config.t) => registrations
-let copy: registrations => registrations
 let chainOf: (registrations, ~chainId: ChainId.t) => chainRegistrations
 let throwIfFinishedRegistration: (~methodName: string) => unit
 

@@ -15,12 +15,13 @@ import { findListedPathsThatMoved } from "./rules/listedPaths.ts";
 import { findUnannotatedMagic } from "./rules/magicAnnotation.ts";
 import { findGuessedWaits } from "./rules/mockSteps.ts";
 import { findPerformanceReads } from "./rules/performanceReads.ts";
+import { findProcessEndListeners } from "./rules/processEnd.ts";
 import { findRawFieldPaths } from "./rules/rawFieldPath.ts";
 import { findUnsetDurations } from "./rules/reportedDurations.ts";
 import type { file, violation } from "./rules/shared.ts";
 import { findRealClockInSources } from "./rules/sourceClock.ts";
 import { findLoggingInTests } from "./rules/testLogging.ts";
-import { findRealTimeOnVirtualTime } from "./rules/virtualTime.ts";
+import { findHandWrittenPolls, findRealTimeOnVirtualTime } from "./rules/virtualTime.ts";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -50,7 +51,7 @@ const files: file[] = [...paths]
 const groups: { heading: string; rules: ((files: file[]) => violation[])[] }[] = [
   {
     heading: "These tests guess at how long the indexer takes to ask the source:",
-    rules: [findGuessedWaits, findRealTimeOnVirtualTime, findUnnamedHeightWaits, findFakedTimers, findUnsetDurations],
+    rules: [findGuessedWaits, findRealTimeOnVirtualTime, findHandWrittenPolls, findUnnamedHeightWaits, findFakedTimers, findUnsetDurations],
   },
   {
     heading: "The runtime reads time the tests can't control:",
@@ -58,7 +59,13 @@ const groups: { heading: string; rules: ((files: file[]) => violation[])[] }[] =
   },
   {
     heading: "This ReScript compiles, and the repo still refuses it:",
-    rules: [findUnannotatedMagic, findRawFieldPaths, findLoggingInTests, findEnvironmentReads],
+    rules: [
+      findUnannotatedMagic,
+      findRawFieldPaths,
+      findLoggingInTests,
+      findEnvironmentReads,
+      findProcessEndListeners,
+    ],
   },
   {
     heading: "These name a path that isn't in the repo:",

@@ -13,6 +13,7 @@ pub(crate) mod fuel_hypersync;
 pub(crate) mod heights;
 pub(crate) mod js_source;
 pub(crate) mod request_stats;
+pub(crate) mod simulate;
 pub(crate) mod source;
 pub(crate) mod svm_hypersync;
 pub(crate) mod testing;
