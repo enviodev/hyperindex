@@ -346,15 +346,13 @@ fn supports_color(
 }
 
 fn stdout_supports_color() -> bool {
+    let color = crate::config_parsing::process_env::ProcessEnv::read().color;
     supports_color(
-        crate::env::var("FORCE_COLOR").as_deref(),
-        crate::env::is_set("NO_COLOR"),
-        crate::env::var("TERM").as_deref(),
+        color.force_color.as_deref(),
+        color.no_color.is_some(),
+        color.term.as_deref(),
         io::stdout().is_terminal(),
-        crate::env::is_set("CI")
-            && ["GITHUB_ACTIONS", "GITLAB_CI", "CIRCLECI"]
-                .iter()
-                .any(|name| crate::env::is_set(name)),
+        color.colored_ci,
     )
 }
 

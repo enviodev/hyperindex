@@ -205,9 +205,9 @@ chains:
 `,
 ).config
 
-let selections = (registrations: HandlerRegister.registrationsByChainId, ~chain="1") => {
+let selections = (registrations: HandlerRegister.registrations, ~chain="1") => {
   let chainRegistrations: HandlerRegister.chainRegistrations =
-    registrations->Utils.Dict.dangerouslyGetNonOption(chain)->Option.getOrThrow
+    registrations.byChainId->Utils.Dict.dangerouslyGetNonOption(chain)->Option.getOrThrow
   chainRegistrations.onEventRegistrations->Array.map(reg => (
     reg.fieldSelection.blockFields->Utils.Set.toArray->Array.toSorted(String.compare),
     reg.fieldSelection.transactionFields->Utils.Set.toArray->Array.toSorted(String.compare),
@@ -251,28 +251,6 @@ describe("EVM inline field selection", () => {
       (["number", "parentHash"], ["to"]),
       (["hash", "miner", "number", "timestamp"], ["hash"]),
       (["number", "stateRoot"], ["gasUsed"]),
-    ])
-  })
-
-  it("passes each registration's own selection to the source query input", t => {
-    let chainRegistrations: HandlerRegister.chainRegistrations =
-      HandlerRegister.finishRegistration(~config)
-      ->Utils.Dict.dangerouslyGetNonOption("1")
-      ->Option.getOrThrow
-    let inputs =
-      chainRegistrations.onEventRegistrations
-      ->(Utils.magic: array<Internal.onEventRegistration> => array<Internal.evmOnEventRegistration>)
-      ->ChainRegistrations.Evm.fromOnEventRegistrations
-      ->Array.map(
-        input => (
-          input.blockFields->Array.toSorted(String.compare),
-          input.transactionFields->Array.toSorted(String.compare),
-        ),
-      )
-    t.expect(inputs).toEqual([
-      (["Number", "ParentHash"], ["To"]),
-      (["Hash", "Miner", "Number", "Timestamp"], ["Hash"]),
-      (["Number", "StateRoot"], ["GasUsed"]),
     ])
   })
 

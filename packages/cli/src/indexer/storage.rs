@@ -13,8 +13,8 @@ use napi_derive::napi;
 use serde_json::json;
 
 use super::Indexer;
+use crate::config_parsing::indexer_env::HasuraEnv;
 use crate::entity_filter::Condition;
-use crate::indexer_env::HasuraEnv;
 use crate::js_number::{checkpoint_id_from_js, count_to_js, exact_integer};
 use crate::logger::{BoundLogger, Level};
 use crate::storage::batch::{Batch, EffectCacheWrite, RollbackWrite};
@@ -489,7 +489,9 @@ impl StorageHandle {
             ssl: SslSetting::parse(&pg.ssl).map_err(to_napi)?,
             max_connections: pg.max_connections as usize,
             application_name: Some(pg.application_name),
-            extra_ca_file: crate::env::var_os("NODE_EXTRA_CA_CERTS").map(Into::into),
+            extra_ca_file: crate::config_parsing::process_env::ProcessEnv::read()
+                .node_extra_ca_certs
+                .map(Into::into),
             connect_timeout: std::time::Duration::from_secs(30),
             keepalive: client::Keepalive::default(),
         })

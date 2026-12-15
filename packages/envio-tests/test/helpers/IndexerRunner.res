@@ -324,7 +324,7 @@ let writeLogsForFailure = (logger, ~pgSchema) => {
 // configs and every knob the yaml owns are decided by the caller.
 let run = async (
   ~config: Config.t,
-  ~resolveRegistrations: (~config: Config.t) => promise<HandlerRegister.registrationsByChainId>,
+  ~resolveRegistrations: (~config: Config.t) => promise<HandlerRegister.registrations>,
   // The effects the handlers created, as the run reads them after loading the
   // handlers. Deliveries are sent only for these.
   ~resolveEffects: unit => array<Internal.effect>=() => [],
@@ -426,7 +426,7 @@ let run = async (
     // The calls that reached the database, past whatever `mapStorage` holds.
     let databaseCallsInFlight = ref(0)
     let config = switch chains {
-    | Some(chainIds) => baseConfig->Config.isolate(~chainIds)
+    | Some(chainIds) => baseConfig->Config.Testing.isolate(~chainIds)
     | None => baseConfig
     }
     let config = {
@@ -477,11 +477,11 @@ let run = async (
     // Same order as `Main.start`: storage is initialized - which is where a
     // `start_block: latest` chain reads its head - before handler modules load,
     // so a registration-time `chain.startBlock` sees the resolved block.
-    let registrationsByChainId = await resolveRegistrations(~config)
+    let registrations = await resolveRegistrations(~config)
     // The client above is already in `clients`, so teardown still closes it;
     // only the loop must not start, since teardown may have passed `stops`.
     throwIfClosing()
-    MockSource.installMockSourceRegistrations(~config, ~registrationsByChainId)
+    MockSource.installMockSourceRegistrations(~config, ~registrations)
 
     // Only when the test didn't ask for the hold itself: one that did is
     // testing the barrier and owns its own release. The stand-in supervisor
@@ -509,7 +509,7 @@ let run = async (
       ~logger,
       ~storage,
       ~indexer=client,
-      ~registrationsByChainId,
+      ~registrations,
       ~sourceTiming?,
       ~targetBufferSize?,
       ~inMemoryObjectsTarget?,

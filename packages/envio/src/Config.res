@@ -1,30 +1,9 @@
-type sourceSyncOptions = {
-  initialBlockInterval?: int,
-  backoffMultiplicative?: float,
-  accelerationAdditive?: int,
-  intervalCeiling?: int,
-  backoffMillis?: int,
-  queryTimeoutMillis?: int,
-  fallbackStallTimeout?: int,
-  pollingInterval?: int,
-}
-
 type contract = {
   name: string,
   abi: EvmTypes.Abi.t,
   addresses: array<Address.t>,
   events: array<Internal.eventConfig>,
   startBlock: option<int>,
-}
-
-// A source config.yaml names for a chain, which Rust makes.
-type evmRpcConfig = {
-  url: string,
-  sourceFor: Source.sourceFor,
-  // With environment overrides applied.
-  syncConfig: sourceSyncOptions,
-  ws?: string,
-  headers?: dict<string>,
 }
 
 // Unboxed so the runtime value is exactly what Rust's `HostConfig` holds: a
@@ -36,12 +15,10 @@ type startBlock =
 
 type simulatedTransaction = {simulateIndex: int, blockNumber: int, transactionIndex: int}
 
-// The sources a chain fetches from. Rust makes the ones config.yaml names, by
-// HyperSync URL and RPCs.
+// The sources a chain fetches from.
 type sourceConfig =
-  | EvmSourceConfig({hypersync: option<string>, rpcs: array<evmRpcConfig>})
-  | FuelSourceConfig({hypersync: string})
-  | SvmSourceConfig({hypersync: string})
+  // The ones config.yaml names, which Rust makes and runs.
+  | ConfigYamlSources
   // A `simulate` run: the items the test fed in, parsed against the chain's
   // registrations. The source itself is built with the chain's address store,
   // like every other source, so it can apply the same gates.
@@ -201,8 +178,6 @@ type hostContract = {
   svmDefinedTypes?: JSON.t,
 }
 
-type hostSources = {hyperSync?: string, rpcs: array<evmRpcConfig>}
-
 type hostChainContract = {name: string, addresses: array<string>, startBlock?: int}
 
 type hostChain = {
@@ -211,7 +186,6 @@ type hostChain = {
   startBlock: startBlock,
   endBlock?: int,
   contracts: array<hostChainContract>,
-  sources: hostSources,
 }
 
 type compositeIndexFieldJson = {fieldName: string, direction: string}
@@ -528,7 +502,8 @@ let buildContractEvents = (
   })
 
 // The config Rust decoded, as JavaScript reads it.
-let fromNative = (native: Core.projectConfig, ~env=IndexerEnv.read()) => {
+let fromNative = (native: Core.projectConfig) => {
+  let env = IndexerEnv.ofConfig(native)
   let host = native->hostOf
   let ecosystemName = host.ecosystem
   let ecosystem = switch ecosystemName {
@@ -552,7 +527,6 @@ let fromNative = (native: Core.projectConfig, ~env=IndexerEnv.read()) => {
         startBlock: chainContract.startBlock,
       }
     })
-    let {sources} = hostChain
     {
       name: hostChain.name,
       id: chainId,
@@ -560,11 +534,7 @@ let fromNative = (native: Core.projectConfig, ~env=IndexerEnv.read()) => {
       startBlock: hostChain.startBlock,
       endBlock: ?hostChain.endBlock,
       contracts,
-      sourceConfig: switch ecosystemName {
-      | Evm => EvmSourceConfig({hypersync: sources.hyperSync, rpcs: sources.rpcs})
-      | Fuel => FuelSourceConfig({hypersync: sources.hyperSync->Option.getOrThrow})
-      | Svm => SvmSourceConfig({hypersync: sources.hyperSync->Option.getOrThrow})
-      },
+      sourceConfig: ConfigYamlSources,
     }
   })
 
@@ -622,32 +592,6 @@ let fromNative = (native: Core.projectConfig, ~env=IndexerEnv.read()) => {
     env,
   }
 }
-
-// Narrows a config to the chains one `envio start --chain` process drives.
-// Rust keeps the contract ids whole: they are what the migration that created
-// the schema stored.
-// Narrows the chains already built, so what a caller set on them stays.
-let isolate = (config: t, ~chainIds: array<ChainId.t>) => {
-  // Within the current selection, so the native config and `chainMap` keep
-  // driving the same chains.
-  chainIds->Array.forEach(chainId => config->getChain(~chainId)->ignore)
-  let native = config.native->Core.isolateConfig(chainIds)
-  let chains =
-    config.chainMap->ChainMap.values->Array.filter(chain => chainIds->Array.includes(chain.id))
-  {
-    ...config,
-    native,
-    chainMap: chains->Array.map(chain => (chain.id, chain))->ChainMap.fromArrayUnsafe,
-    defaultChain: chains->Array.get(0),
-    isolated: true,
-  }
-}
-
-// A config parsed the way a user's project would, from `yaml` and what the
-// options give, never the filesystem. `env` feeds the YAML's interpolation;
-// runtime settings still come from the process environment.
-let fromUserApi = (~schema=?, ~env=?, ~files=?, ~command=?, yaml) =>
-  Core.projectConfigFromUserApi(yaml, {?schema, ?env, ?files, ?command})->fromNative
 
 let normalizeEvmAddress = (config: t, address: Address.t) =>
   Core.getAddon().normalizeEvmAddress(
@@ -707,9 +651,6 @@ let setSource = (options: Core.loadConfigOptions): unit => {
   cached := None
 }
 
-// Makes `load` return `config`: what a test indexer runs.
-let prime = (config: t): unit => cached := Some(config)
-
 // Parsed once per process: what the command, or a worker's supervisor,
 // decided is part of what `setSource` gave.
 let load = () =>
@@ -721,3 +662,35 @@ let load = () =>
       c
     }
   }
+
+// What only tests call.
+module Testing = {
+  // A config parsed the way a user's project would, from `yaml` and what the
+  // options give, never the filesystem. `env` feeds the YAML's interpolation;
+  // runtime settings still come from the process environment.
+  let fromUserApi = (~schema=?, ~env=?, ~files=?, ~command=?, yaml) =>
+    Core.Testing.projectConfigFromUserApi(yaml, {?schema, ?env, ?files, ?command})->fromNative
+
+  // The same config driving only `chainIds`: Rust loads it again under
+  // `envio start --chain`'s command, and the chains already built stay, so
+  // what a test set on them stays too.
+  let isolate = (config: t, ~chainIds: array<ChainId.t>) => {
+    chainIds->Array.forEach(chainId => config->getChain(~chainId)->ignore)
+    let native = config.native->Core.Testing.projectConfigWithCommand({
+      isolatedChains: chainIds,
+      isDev: config.isDev,
+    })
+    let chains =
+      config.chainMap->ChainMap.values->Array.filter(chain => chainIds->Array.includes(chain.id))
+    {
+      ...config,
+      native,
+      chainMap: chains->Array.map(chain => (chain.id, chain))->ChainMap.fromArrayUnsafe,
+      defaultChain: chains->Array.get(0),
+      isolated: true,
+    }
+  }
+
+  // Makes `load` return `config`: what a test indexer runs.
+  let prime = (config: t): unit => cached := Some(config)
+}

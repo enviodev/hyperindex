@@ -43,7 +43,7 @@ let make = (): Ecosystem.t => {
   contractNoun: "contract",
   eventNoun: "event",
   // Fuel filter shape: `{block: {height: {_gte?, _lte?, _every?}}}`.
-  // Inner range chunk parsed by `blockRangeSchema` in `Main.res`.
+  // Inner range chunk parsed by `blockRangeSchema` in `HandlerRegister.res`.
   onBlockFilterSchema: S.object(s =>
     s.field("block", S.option(S.object(s2 => s2.field("height", S.unknown))))
   ),

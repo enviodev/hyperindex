@@ -58,15 +58,6 @@ indexer.onInstruction(
   },
 );
 
-indexer.onInstruction(
-  {
-    program: "Swapper",
-    instruction: "swap",
-    where: { accounts: { authority: "${authorityPk}", mint: "${mintPk}" } },
-  },
-  async () => {},
-);
-
 type Fields = SvmAllFieldsSelection;
 type Accounts = SvmInstruction<Fields, "Swapper", "swap">["accounts"];
 
@@ -82,7 +73,7 @@ type _Unnamed = Accounts["_"];
 let chainId = "7565164"
 
 let registrations = () =>
-  parsed.registrations()
+  parsed.registrations().byChainId
   ->Utils.Dict.dangerouslyGetNonOption(chainId)
   ->Option.getOrThrow
   ->((r: HandlerRegister.chainRegistrations) => r.onEventRegistrations)
@@ -149,18 +140,5 @@ describe("SVM optional and unnamed account slots", () => {
       ("payer", payerPk, 0),
       ("authority", authorityPk, 1),
     ])
-  })
-
-  it("resolves a filter on an optional account to its declared position", t => {
-    let reg =
-      registrations()
-      ->Array.getUnsafe(1)
-      ->(Utils.magic: Internal.onEventRegistration => Internal.svmOnEventRegistration)
-    t.expect(
-      reg.accountFilters->Array.map(
-        group =>
-          group->Array.map(filter => (filter.position, filter.values->SvmTypes.Pubkey.toStrings)),
-      ),
-    ).toEqual([[(1, [authorityPk]), (3, [mintPk])]])
   })
 })

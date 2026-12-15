@@ -4,11 +4,9 @@
 use std::ops::Range;
 
 use anyhow::{Context, Result, bail};
-use napi_derive::napi;
 
 use crate::js_number::field_mask_from_js;
 
-#[napi(object)]
 #[derive(Clone, Debug)]
 pub struct BlockHandlerInput {
     pub index: i64,

@@ -11,6 +11,7 @@ mod http;
 mod latest_start_block;
 pub(crate) mod metrics;
 pub(crate) mod readings;
+pub(crate) mod registration;
 mod resume_plan;
 pub(crate) mod runtime;
 mod startup;
@@ -30,9 +31,9 @@ use serde_json::json;
 
 use crate::address_store::shown_address_string;
 use crate::clock::ClockHandle;
+use crate::config_parsing::indexer_env::IndexerEnv;
 use crate::fetching::fetch_state::SeedRows;
 use crate::fetching::source_manager_js::{ChainSource, SourceTiming, sources_by_chain, timing};
-use crate::indexer_env::{IndexerEnv, Terminal};
 use crate::logger::{BoundLogger, Level, Logger};
 use crate::processing::indexer::Indexer as Running;
 use crate::storage::effect_cache::CacheEvent;
@@ -388,14 +389,7 @@ impl Indexer {
         let storage = StorageHandle::connect(storage, config.schema.clone(), logger.clone())?;
         let (server, target_buffer_size) = match options.serve {
             Some(serve) => {
-                use std::io::IsTerminal;
-                let indexer_env = IndexerEnv::read(
-                    &crate::env::var,
-                    Terminal {
-                        stdout_is_tty: std::io::stdout().is_terminal(),
-                    },
-                )
-                .map_err(napi::Error::from_reason)?;
+                let indexer_env = &config.env;
                 let dump_effect_cache = match dump_storage {
                     Some(dump_storage) => dump_on_own_connection(
                         dump_storage,
@@ -412,7 +406,7 @@ impl Indexer {
                 let server = UnboundServer::new(
                     *env,
                     serve,
-                    &indexer_env,
+                    indexer_env,
                     options.is_development_mode,
                     readings.clone(),
                     dump_effect_cache,

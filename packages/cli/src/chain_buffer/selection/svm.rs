@@ -5,7 +5,6 @@ use anyhow::{Context, Result};
 use hypersync_client_solana::simple_types as simple;
 use hypersync_solana_net_types::query as net;
 use hypersync_solana_net_types::types::Address;
-use napi_derive::napi;
 
 use super::svm_fields as fields;
 use crate::address_store::StoreInner;
@@ -61,8 +60,7 @@ impl TryFrom<&simple::InstructionCall> for InstructionCall {
     }
 }
 
-#[napi(object)]
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SvmAccountFilterInput {
     /// Positional account index (`a0`..`a9` on the wire).
     pub position: i64,
@@ -73,7 +71,6 @@ pub struct SvmAccountFilterInput {
 /// One `onInstruction`/`contractRegister` binding of a config instruction on a
 /// chain: the handler-specific matching state and what the fetch state queries
 /// are built from.
-#[napi(object)]
 #[derive(Clone)]
 pub struct SvmOnEventRegistrationInput {
     /// Chain-scoped sequential registration index; returned on every matched
@@ -102,7 +99,6 @@ pub struct SvmOnEventRegistrationInput {
 
 /// One config instruction: its identity and Borsh layout, shared by every
 /// registration bound to it.
-#[napi(object)]
 #[derive(Clone)]
 pub struct SvmInstructionInput {
     pub name: String,
@@ -117,7 +113,6 @@ pub struct SvmInstructionInput {
     pub registrations: Vec<SvmOnEventRegistrationInput>,
 }
 
-#[napi(object)]
 #[derive(Clone)]
 pub struct SvmProgramInput {
     /// The config's program name.
