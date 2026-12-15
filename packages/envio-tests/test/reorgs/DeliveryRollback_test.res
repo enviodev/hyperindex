@@ -400,6 +400,63 @@ describe("A reorg", () => {
     },
   )
 
+  // https://github.com/enviodev/hyperindex/issues/1979
+  // A process killed between finding a reorg and writing its rollback leaves
+  // the removed blocks' deliveries in place. The next run sends them, and
+  // onRollback's delivery follows them once it finds the reorg again.
+  let rollbackHeld = ref(false)
+  let runs = ref(0)
+  singleChainScenario->Scenario.it(
+    "cut short by a crash is found again after the restart, and onRollback's delivery follows the removed blocks'",
+    ~sources=[{chain: 1, methods}],
+    ~mapStorage=storage => {
+      runs := runs.contents + 1
+      let run = runs.contents
+      {
+        ...storage,
+        getRollbackTargetCheckpoint: (~reorgChainId, ~lastKnownValidBlockNumber) =>
+          if run === 1 {
+            rollbackHeld := true
+            Promise.make((_, _) => ())
+          } else {
+            storage.getRollbackTargetCheckpoint(~reorgChainId, ~lastKnownValidBlockNumber)
+          },
+      }
+    },
+    async (~t, ~indexer, ~source) => {
+      start(~hang=["notify:a@200", "notify:b@210"])
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      await indexer.advanceTime(0)
+      let _: promise<unit> = Scenario.reorgAbove(~indexer, ~source, ~head=300, ~validUpTo=101)
+      await Scenario.waitUntil(() => rollbackHeld.contents, ~message="the rollback to start")
+      indexer.crash()
+      start()
+      let resumed = await indexer.restart()
+      await resumed.advanceTime(0)
+      let attemptsBeforeReorgFound = readState().attempts->Array.copy
+      await Scenario.reorgAbove(
+        ~indexer=resumed,
+        ~source,
+        ~head=300,
+        ~validUpTo=101,
+        ~refetched=[set(~block=150, ~id="c", ~value=1n)],
+      )
+      await resumed.advanceTime(0)
+      t.expect((attemptsBeforeReorgFound, readState().attempts, await resumed->statuses)).toEqual((
+        ["notify:a@200", "notify:b@210"],
+        ["notify:a@200", "notify:b@210", "rollback:101", "notify:c@150"],
+        [
+          notifyRow(~id="a", ~block=50, "succeeded"),
+          notifyRow(~id="a", ~block=200, "succeeded"),
+          notifyRow(~id="b", ~block=210, "succeeded"),
+          rollbackRow(~toBlock=101, "succeeded"),
+          notifyRow(~id="c", ~block=150, "succeeded"),
+        ],
+      ))
+    },
+  )
+
   singleChainScenario->Scenario.it(
     "records a removed block's delivery as sent when its running attempt succeeds",
     ~sources=[{chain: 1, methods}],

@@ -201,6 +201,10 @@ type rec t = {
   // Quiesce the run: its loops keep driving the database otherwise, and the
   // schema is dropped out from under them at the end of `run`.
   stop: unit => promise<unit>,
+  // Ends the run as a killed process would: no flush, and from here nothing
+  // it sends reaches the database. A call already on its way lands, but the
+  // run never hears back.
+  crash: unit => unit,
   // `~chains` resumes the same schema driving only those chains, the way
   // `envio start --chain` does. The chains left out keep their stored state.
   // `~config` resumes under an edited config.yaml, and later restarts keep it.
@@ -227,6 +231,26 @@ type rec t = {
 // How long `advanceTime` waits on a database call before counting it as held
 // by the test, as a row lock a test keeps open holds it.
 let databaseCallLimitMillis = 2_000.
+
+// After `crash`, a storage call never answers: the dead process can't hear
+// back, and nothing it would do next reaches the database.
+let killable: (
+  Persistence.storage,
+  ~isDead: ref<bool>,
+) => Persistence.storage = %raw(`(storage, isDead) =>
+  Object.fromEntries(Object.entries(storage).map(([name, value]) => [
+    name,
+    typeof value !== "function" || name === "close"
+      ? value
+      : (...args) => {
+          const never = new Promise(() => {});
+          if (isDead.contents) return never;
+          const result = value(...args);
+          return result && typeof result.then === "function"
+            ? result.then((v) => (isDead.contents ? never : v), (e) => (isDead.contents ? never : Promise.reject(e)))
+            : result;
+        },
+  ]))`)
 
 // Storage the indexer awaits outside a processing pass or a write, as
 // catching up does on its way to realtime, is still the indexer at work. A
@@ -463,8 +487,10 @@ let run = async (
       // Any free port: tests run side by side, and `metric` scrapes it.
       ~serve={port: 0, keepProcessAlive: false},
     )
+    let isDead = ref(false)
     let storage =
       Storage.make(~client, ~cacheDir)
+      ->killable(~isDead)
       ->countStorageCalls(~inFlight=databaseCallsInFlight)
       ->mapStorage
       ->countStorageCalls(~inFlight=storageCallsInFlight)
@@ -1081,6 +1107,11 @@ let run = async (
         let _: array<unknown> = await sql->Sql.queryForTests(query)
       },
       stop,
+      crash: () => {
+        isDead := true
+        state->HostState.stop
+        stopped := Some(Promise.resolve())
+      },
       infoAndAboveLogs: () => logger->Logger.inMemoryLines->Array.filterMap(toInfoLogEntry),
       allLogsAsJson: () => logger->Logger.inMemoryLines,
       sibling: async (~chains) => {
