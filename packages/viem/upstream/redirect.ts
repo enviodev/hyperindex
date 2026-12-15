@@ -2,8 +2,8 @@
 // imports a viem source module exporting an overridden function gets that
 // module with the overridden names taken from envio/viem instead.
 
-import { readFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
 import type { Plugin } from "vitest/config";
 import type { Skip } from "./skips.ts";
 import { valueExports } from "./viemSource.ts";
@@ -35,6 +35,26 @@ export const redirectToEnvioViem = (options: {
   const overridden = new Set(options.overridden);
   const insideSource = (id: string) => id.startsWith(sourceRoot + sep);
 
+  // envio/viem's fallbacks throw the error classes of the npm viem they
+  // call, so a test's `toThrowError(SomeError)` must get those classes, not
+  // the checkout's: `src/errors/x.ts` maps to the npm `_esm/errors/x.js`.
+  const errorsRoot = join(sourceRoot, "src", "errors") + sep;
+  const npmErrorModule = (file: string) =>
+    join(dirname(npmViemEntry), relative(join(sourceRoot, "src"), file).replace(/\.ts$/, ".js"));
+  const errorClassesCache = new Map<string, string[]>();
+  const errorClasses = (file: string) => {
+    let names = errorClassesCache.get(file);
+    if (names === undefined) {
+      const npmFile = npmErrorModule(file);
+      const npmCode = file.startsWith(errorsRoot) && existsSync(npmFile) ? readFileSync(npmFile, "utf8") : "";
+      names = valueExports(readFileSync(file, "utf8"))
+        .map((entry) => entry.name)
+        .filter((name) => new RegExp(`^export class ${name}\\b`, "m").test(npmCode));
+      errorClassesCache.set(file, names);
+    }
+    return names;
+  };
+
   const overriddenExportsCache = new Map<string, string[]>();
   const overriddenExports = (file: string) => {
     let names = overriddenExportsCache.get(file);
@@ -61,7 +81,7 @@ export const redirectToEnvioViem = (options: {
       }
       if (!resolved) return null;
       const file = resolved.id.split("?")[0];
-      if (isTestFile(importer) && insideSource(file) && file.endsWith(".ts") && overriddenExports(file).length > 0) {
+      if (isTestFile(importer) && insideSource(file) && file.endsWith(".ts") && (overriddenExports(file).length > 0 || errorClasses(file).length > 0)) {
         return virtualPrefix + file;
       }
       return resolved;
@@ -70,10 +90,12 @@ export const redirectToEnvioViem = (options: {
       if (!id.startsWith(virtualPrefix)) return null;
       const file = id.slice(virtualPrefix.length);
       // An explicit export takes precedence over the same name from `export *`.
-      return [
-        `export * from ${JSON.stringify(file)};`,
-        `export { ${overriddenExports(file).join(", ")} } from ${JSON.stringify(envioViemPath)};`,
-      ].join("\n");
+      const lines = [`export * from ${JSON.stringify(file)};`];
+      const names = overriddenExports(file);
+      if (names.length > 0) lines.push(`export { ${names.join(", ")} } from ${JSON.stringify(envioViemPath)};`);
+      const classes = errorClasses(file);
+      if (classes.length > 0) lines.push(`export { ${classes.join(", ")} } from ${JSON.stringify(npmErrorModule(file))};`);
+      return lines.join("\n");
     },
     transform(code, id) {
       if (!insideSource(id) || !isTestFile(id)) return null;

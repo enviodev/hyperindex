@@ -191,3 +191,105 @@ pub(crate) fn checksum_cached(address: &[u8; 20]) -> [u8; 42] {
         entry.1
     })
 }
+
+/// viem's `normalizeSignature`: `function foo(uint a, (bool x) b)` to
+/// `foo(uint256,(bool))`. `None` where viem throws. Bytes stand for UTF-16
+/// code units: the parser compares only ASCII, so a multi-byte character is
+/// carried through whole either way.
+pub(crate) fn normalize_signature(signature: &[u8]) -> Option<Vec<u8>> {
+    let mut active = true;
+    let mut current: Vec<u8> = Vec::new();
+    let mut level: i64 = 0;
+    let mut result: Vec<u8> = Vec::with_capacity(signature.len());
+    let mut valid = false;
+    for &c in signature {
+        if c == b'(' || c == b')' || c == b',' {
+            active = true;
+        }
+        if c == b'(' {
+            level += 1;
+        }
+        if c == b')' {
+            level -= 1;
+        }
+        if !active {
+            continue;
+        }
+        if level == 0 {
+            if c == b' ' && matches!(result.as_slice(), b"event" | b"function" | b"error" | b"") {
+                result.clear();
+            } else {
+                result.push(c);
+                if c == b')' {
+                    valid = true;
+                    break;
+                }
+            }
+            continue;
+        }
+        if c == b' ' {
+            if !current.ends_with(b",") && !current.ends_with(b"(") {
+                current.clear();
+                active = false;
+            }
+            continue;
+        }
+        result.push(c);
+        current.push(c);
+    }
+    if !valid {
+        return None;
+    }
+    // `([(,])tuple(?=\()` loses `tuple`; `[(,]u?int(?=[),[])` gains `256`.
+    let mut out = Vec::with_capacity(result.len() + 16);
+    let mut i = 0;
+    while i < result.len() {
+        let c = result[i];
+        out.push(c);
+        i += 1;
+        if c != b'(' && c != b',' {
+            continue;
+        }
+        let rest = &result[i..];
+        if rest.starts_with(b"tuple(") {
+            i += 5;
+        } else {
+            for alias in [&b"uint"[..], b"int"] {
+                if rest.starts_with(alias)
+                    && matches!(rest.get(alias.len()), Some(b')' | b',' | b'['))
+                {
+                    out.extend_from_slice(alias);
+                    out.extend_from_slice(b"256");
+                    i += alias.len();
+                    break;
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod signature_tests {
+    #[test]
+    fn normalizes_like_viem() {
+        let cases: Vec<Option<String>> = [
+            "function transfer(address to, uint amount) returns (bool)",
+            "event Swap(address indexed sender, (uint a, tuple(int b) c)[] d)",
+            "foo",
+        ]
+        .iter()
+        .map(|s| {
+            super::normalize_signature(s.as_bytes()).map(|v| String::from_utf8(v).expect("utf8"))
+        })
+        .collect();
+        assert_eq!(
+            cases,
+            vec![
+                Some("transfer(address,uint256)".to_owned()),
+                Some("Swap(address,(uint256,(int256))[])".to_owned()),
+                None
+            ]
+        );
+    }
+}

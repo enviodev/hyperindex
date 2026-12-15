@@ -608,3 +608,296 @@ export async function verifyTypedData(parameters) {
     await recoverTypedDataAddress({ domain, message, primaryType, signature, types }),
   );
 }
+
+// --- signature hashes -----------------------------------------------------
+
+const signatureHashes = new Cache(8192);
+
+// keccak256 of a normalized signature string, or undefined where viem's
+// normalizer throws.
+const signatureHashOf = (signature) => {
+  let hash = signatureHashes.get(signature);
+  if (hash === undefined) {
+    hash = native.signatureHash(signature);
+    if (hash !== undefined) signatureHashes.set(signature, hash);
+  }
+  return hash;
+};
+
+// viem exports this one function as each of the three names.
+function toSignatureHash(fn) {
+  return (typeof fn === "string" ? signatureHashOf(fn) : undefined) ?? viem.toEventSelector(fn);
+}
+export { toSignatureHash as toEventSelector, toSignatureHash as toEventHash, toSignatureHash as toFunctionHash };
+
+export function toFunctionSelector(fn) {
+  const hash = typeof fn === "string" ? signatureHashOf(fn) : undefined;
+  return hash === undefined ? viem.toFunctionSelector(fn) : hash.slice(0, 10);
+}
+
+// --- ABI encoding ---------------------------------------------------------
+//
+// viem's encoder, with each parameter list compiled once instead of per
+// call, and address checks through the native checksum cache. A value it
+// does not take as-is makes viem encode (or throw) instead.
+
+const encodePlans = new WeakMap();
+
+const compileEncode = (param) => {
+  if (typeof param !== "object" || param === null || typeof param.type !== "string") return null;
+  const { type } = param;
+  const array = arrayTypeRegex.exec(type);
+  if (array) {
+    const length = array[2] ? Number(array[2]) : null;
+    if (length === 0) return null;
+    const child = compileEncode({ ...param, type: array[1] });
+    if (child === null) return null;
+    return { kind: "array", length, child, dynamic: length === null || child.dynamic };
+  }
+  if (type === "tuple") {
+    const { components } = param;
+    if (!Array.isArray(components) || components.length === 0) return null;
+    const compiled = [];
+    for (const component of components) {
+      const c = compileEncode(component);
+      if (c === null) return null;
+      c.name = component.name;
+      compiled.push(c);
+    }
+    return { kind: "tuple", components: compiled, dynamic: compiled.some((c) => c.dynamic) };
+  }
+  if (type === "address" || type === "bool" || type === "string" || type === "bytes")
+    return { kind: type, dynamic: type === "string" || type === "bytes" };
+  const integer = integerRegex.exec(type);
+  if (integer) {
+    const bits = BigInt(integer[2] ?? 256);
+    const signed = integer[1] === "int";
+    const max = 2n ** (bits - (signed ? 1n : 0n)) - 1n;
+    return { kind: "number", min: signed ? -max - 1n : 0n, max, dynamic: false };
+  }
+  const bytes = bytesRegex.exec(type);
+  if (bytes && bytes[1]) return { kind: "fixedBytes", size: Number(bytes[1]), dynamic: false };
+  return null;
+};
+
+const encodePlanOf = (params) => {
+  let plan = encodePlans.get(params);
+  if (plan === undefined) {
+    plan = [];
+    for (let i = 0; i < params.length; i++) {
+      const c = compileEncode(params[i]);
+      if (c === null) {
+        plan = null;
+        break;
+      }
+      plan.push(c);
+    }
+    encodePlans.set(params, plan);
+  }
+  return plan;
+};
+
+const word = (value) => {
+  const hex = value.toString(16);
+  return zeros64.slice(hex.length) + hex;
+};
+
+// The hex digits viem's `encode` writes for `value`, or NOT_FAST.
+const encodeValue = (c, value) => {
+  switch (c.kind) {
+    case "address":
+      if (typeof value !== "string" || !isAddress(value)) return NOT_FAST;
+      return `000000000000000000000000${value.toLowerCase().slice(2)}`;
+    case "bool":
+      if (typeof value !== "boolean") return NOT_FAST;
+      return value ? `${zeros64.slice(1)}1` : zeros64;
+    case "number": {
+      if (!(typeof value === "bigint" || Number.isSafeInteger(value)) || value > c.max || value < c.min) return NOT_FAST;
+      const hex = (value < 0 ? (1n << 256n) + BigInt(value) : value).toString(16);
+      return zeros64.slice(hex.length) + hex;
+    }
+    case "fixedBytes":
+    case "bytes": {
+      if (typeof value !== "string" || value.length % 2 !== 0 || !value.startsWith("0x") || value.indexOf("0x", 2) !== -1) return NOT_FAST;
+      const data = value.slice(2);
+      const length = data.length / 2;
+      if (c.kind === "bytes") return word(length) + data.padEnd(Math.ceil(length / 32) * 64, "0");
+      return length === c.size ? data.padEnd(64, "0") : NOT_FAST;
+    }
+    case "string": {
+      if (typeof value !== "string") return NOT_FAST;
+      const data = Buffer.from(value, "utf8").toString("hex");
+      const remainder = data.length % 64;
+      return word(data.length / 2) + data + (remainder ? zeros64.slice(remainder) : "");
+    }
+    case "array": {
+      if (!Array.isArray(value) || (c.length !== null && value.length !== c.length)) return NOT_FAST;
+      const { child } = c;
+      let data = "";
+      if (child.dynamic) {
+        let head = "";
+        let offset = value.length * 32;
+        for (let i = 0; i < value.length; i++) {
+          const part = encodeValue(child, value[i]);
+          if (part === NOT_FAST) return NOT_FAST;
+          head += word(offset);
+          data += part;
+          offset += Math.ceil(part.length / 2);
+        }
+        data = head + data;
+      } else {
+        for (let i = 0; i < value.length; i++) {
+          const part = encodeValue(child, value[i]);
+          if (part === NOT_FAST) return NOT_FAST;
+          data += part;
+        }
+      }
+      return c.length === null ? word(value.length) + data : data;
+    }
+    case "tuple": {
+      if (typeof value !== "object" || value === null) return NOT_FAST;
+      const { components } = c;
+      const isArray = Array.isArray(value);
+      const parts = new Array(components.length);
+      for (let i = 0; i < components.length; i++) {
+        const part = encodeValue(components[i], value[isArray ? i : components[i].name]);
+        if (part === NOT_FAST) return NOT_FAST;
+        parts[i] = part;
+      }
+      if (c.dynamic) return encodeParts(components, parts);
+      return parts.join("");
+    }
+  }
+  return NOT_FAST;
+};
+
+const encodeParts = (compiled, parts) => {
+  let offset = 0;
+  for (let i = 0; i < parts.length; i++) offset += compiled[i].dynamic ? 32 : Math.ceil(parts[i].length / 2);
+  let head = "";
+  let tail = "";
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (compiled[i].dynamic) {
+      head += word(offset);
+      tail += part;
+      offset += Math.ceil(part.length / 2);
+    } else head += part;
+  }
+  return head + tail;
+};
+
+// encodeAbiParameters without the fallback: the hex digits, or NOT_FAST.
+const encodeFast = (params, values) => {
+  if (!Array.isArray(params) || !Array.isArray(values) || params.length !== values.length) return NOT_FAST;
+  const plan = encodePlanOf(params);
+  if (plan === null) return NOT_FAST;
+  const parts = new Array(plan.length);
+  for (let i = 0; i < plan.length; i++) {
+    const part = encodeValue(plan[i], values[i]);
+    if (part === NOT_FAST) return NOT_FAST;
+    parts[i] = part;
+  }
+  return encodeParts(plan, parts);
+};
+
+export function encodeAbiParameters(params, values) {
+  const data = encodeFast(params, values);
+  return data === NOT_FAST ? viem.encodeAbiParameters(params, values) : `0x${data}`;
+}
+
+// The one ABI item `name` names, or undefined when there is none or several
+// (getAbiItem then picks among overloads by the arguments).
+const onlyItemNamed = (abi, name) => {
+  if (typeof name !== "string" || name.startsWith("0x")) return undefined;
+  const items = itemsByName(abi, name);
+  return items.length === 1 ? items[0] : undefined;
+};
+
+const itemSelectors = new WeakMap();
+const selectorOf = (item, toSelector) => {
+  let selector = itemSelectors.get(item);
+  if (selector === undefined) {
+    selector = toSelector(formatAbiItem(item));
+    itemSelectors.set(item, selector);
+  }
+  return selector;
+};
+
+export function encodeFunctionData(parameters) {
+  const { abi, args, functionName } = parameters;
+  if (Array.isArray(abi) && !(abi.length === 1 && functionName?.startsWith?.("0x"))) {
+    const item = functionName ? onlyItemNamed(abi, functionName) : abi[0];
+    if (item?.type === "function") {
+      const selector = selectorOf(item, toFunctionSelector);
+      if (!("inputs" in item && item.inputs)) return selector;
+      const data = encodeFast(item.inputs, args ?? []);
+      if (data !== NOT_FAST) return `${selector}${data}`;
+    }
+  }
+  return viem.encodeFunctionData(parameters);
+}
+
+// One indexed argument's topic, as viem's encodeArg makes it.
+const encodeTopic = (param, value) => {
+  if (param.type === "string") return typeof value === "string" ? keccakString(value) : NOT_FAST;
+  if (param.type === "bytes") return keccak256(viem.toBytes(value));
+  if (param.type === "tuple" || arrayTypeRegex.test(param.type)) return NOT_FAST;
+  let plan = paramPlans.get(param);
+  if (plan === undefined) {
+    plan = compileEncode(param);
+    paramPlans.set(param, plan);
+  }
+  if (plan === null || plan.dynamic) return NOT_FAST;
+  const data = encodeValue(plan, value);
+  return data === NOT_FAST ? NOT_FAST : `0x${data}`;
+};
+const paramPlans = new WeakMap();
+
+const indexedInputsOf = (item) => {
+  let inputs = indexedInputsByItem.get(item);
+  if (inputs === undefined) {
+    inputs = item.inputs.filter((param) => "indexed" in param && param.indexed);
+    indexedInputsByItem.set(item, inputs);
+  }
+  return inputs;
+};
+const indexedInputsByItem = new WeakMap();
+
+export function encodeEventTopics(parameters) {
+  const { abi, eventName, args } = parameters;
+  if (Array.isArray(abi)) {
+    const item = eventName ? onlyItemNamed(abi, eventName) : abi[0];
+    if (item?.type === "event" && !item.anonymous && Array.isArray(item.inputs)) {
+      const selector = selectorOf(item, toSignatureHash);
+      let topics = [];
+      let ok = true;
+      if (args) {
+        const indexedInputs = indexedInputsOf(item);
+        const args_ = Array.isArray(args)
+          ? args
+          : Object.values(args).length > 0
+            ? indexedInputs.map((x) => args[x.name])
+            : [];
+        if (args_.length > 0) {
+          topics = indexedInputs.map((param, i) => {
+            const value = args_[i];
+            if (Array.isArray(value)) {
+              return value.map((_, j) => {
+                const topic = encodeTopic(param, value[j]);
+                if (topic === NOT_FAST) ok = false;
+                return topic;
+              });
+            }
+            if (typeof value === "undefined" || value === null) return null;
+            const topic = encodeTopic(param, value);
+            if (topic === NOT_FAST) ok = false;
+            return topic;
+          });
+        }
+      }
+      if (ok) return [selector, ...topics];
+    }
+  }
+  return viem.encodeEventTopics(parameters);
+}

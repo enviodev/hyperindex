@@ -48,3 +48,21 @@ test("hashMessage matches viem", () => {
   const message = fc.oneof(text, hexish.map((raw) => ({ raw })), bytes.map((raw) => ({ raw })), fc.constant({}), fc.constant(null));
   fc.assert(fc.property(message, to, (m, t) => same("hashMessage", m, t)), runs);
 });
+
+test("signature hashes and selectors match viem", () => {
+  const word = fc.constantFrom("function", "event", "error", "tuple", "uint", "int", "int8", "uint256", "bytes", "address", "indexed", "foo", "", " ", "(", ")", ",", "[]", "[2]", "é", "\ud800");
+  const signature = fc.oneof(
+    fc.array(word, { maxLength: 14 }).map((ws) => ws.join("")),
+    fc.array(word, { maxLength: 14 }).map((ws) => ws.join(" ")),
+    fc.constantFrom(
+      "function transfer(address to, uint amount) returns (bool)",
+      "event Swap(address indexed sender, (uint a, tuple(int b) c)[] d)",
+      "Transfer(address,address,uint256)",
+      "f(tuple(uint)[],int)",
+      "0x12()",
+    ),
+    text,
+  );
+  for (const name of ["toEventSelector", "toEventHash", "toFunctionHash", "toFunctionSelector"])
+    fc.assert(fc.property(signature, (s) => same(name, s)), runs);
+});

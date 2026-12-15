@@ -112,6 +112,23 @@ macro_rules! text_hash_export {
 }
 
 text_hash_export!(labelhash, hash::labelhash);
+
+/// `toSignatureHash` of a signature string: keccak256 of its normalized
+/// form, or `undefined` where viem's normalizer throws.
+unsafe extern "C" fn signature_hash(env: napi_env, info: napi_callback_info) -> napi_value {
+    let [value] = unsafe { napi::args::<1>(env, info) };
+    SCRATCH.with_borrow_mut(|s| unsafe {
+        if !napi::read_utf8(env, value, &mut s.text) {
+            return napi::undefined(env);
+        }
+        let Some(normalized) = hash::normalize_signature(&s.text) else {
+            return napi::undefined(env);
+        };
+        s.out.clear();
+        hex::encode_into(&mut s.out, &hash::keccak(&normalized));
+        napi::latin1(env, &s.out)
+    })
+}
 // keccak256 of a string's UTF-8 bytes: `keccak256(stringToHex(s))`.
 text_hash_export!(keccak_utf8, hash::keccak);
 text_hash_export!(namehash, hash::namehash);
@@ -427,6 +444,7 @@ unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_value)
         ("ripemd160", ripemd160),
         ("checksumAddress", checksum_address),
         ("labelhash", labelhash),
+        ("signatureHash", signature_hash),
         ("keccakUtf8", keccak_utf8),
         ("namehash", namehash),
         ("hashMessage", hash_message),
