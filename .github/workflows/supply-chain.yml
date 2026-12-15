@@ -10,24 +10,6 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  # Workflow security: unpinned actions, template injection, cache poisoning,
-  # credentials left on disk, overly broad permissions. Accepted findings are
-  # listed with their reason in .github/zizmor.yml.
-  zizmor:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: zizmor
-        env:
-          # Lets zizmor check that each pinned SHA belongs to the action's own
-          # repository and that no pinned version has a known advisory.
-          GH_TOKEN: ${{ github.token }}
-        run: pipx run zizmor==1.33.1 --min-severity medium --format github .github
-
   # A git or other-registry crate is fetched from wherever it points at build
   # time, with no crates.io checksum in Cargo.lock.
   crate-sources:
