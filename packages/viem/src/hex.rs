@@ -1,7 +1,7 @@
 //! Hex text, as viem writes and reads it: `0x` then lowercase digits out,
 //! either case in.
 
-const DIGITS: &[u8; 16] = b"0123456789abcdef";
+pub(crate) const DIGITS: &[u8; 16] = b"0123456789abcdef";
 
 /// The value of one hex digit, or 0xff.
 const fn digit_table() -> [u8; 256] {

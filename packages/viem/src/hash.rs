@@ -28,30 +28,37 @@ pub(crate) fn checksum_into(digits: &[u8], out: &mut [u8; 42]) -> Option<()> {
         }
         *l = d.to_ascii_lowercase();
     }
-    let hash = keccak(&lower);
+    apply_checksum(&lower, out);
+    Some(())
+}
+
+/// `out` = `0x` and `lower` with each letter uppercased where the matching
+/// nibble of keccak256(`lower`) is 8 or more.
+fn apply_checksum(lower: &[u8; 40], out: &mut [u8; 42]) {
+    let hash = keccak(lower);
     out[0] = b'0';
     out[1] = b'x';
-    for (i, &c) in lower.iter().enumerate() {
-        let nibble = if i % 2 == 0 {
-            hash[i / 2] >> 4
-        } else {
-            hash[i / 2] & 15
-        };
-        out[2 + i] = if nibble >= 8 {
-            c.to_ascii_uppercase()
-        } else {
-            c
-        };
+    for (i, pair) in lower.as_chunks::<2>().0.iter().enumerate() {
+        // Bit 3 of each nibble, moved to bit 5 (0x20, the ASCII case bit),
+        // kept only for letters (bit 6 set): digits have no case.
+        let high = (hash[i] >> 2) & 0x20;
+        let low = (hash[i] << 2) & 0x20;
+        out[2 + 2 * i] = pair[0] ^ (high & (pair[0] >> 1));
+        out[3 + 2 * i] = pair[1] ^ (low & (pair[1] >> 1));
     }
-    Some(())
 }
 
 /// The checksummed address of 20 bytes.
 pub(crate) fn checksum_bytes(address: &[u8; 20]) -> [u8; 42] {
-    let mut digits = Vec::with_capacity(42);
-    crate::hex::encode_into(&mut digits, address);
+    let mut lower = [0u8; 40];
+    for (pair, &b) in lower.as_chunks_mut::<2>().0.iter_mut().zip(address) {
+        *pair = [
+            crate::hex::DIGITS[usize::from(b >> 4)],
+            crate::hex::DIGITS[usize::from(b & 15)],
+        ];
+    }
     let mut out = [0u8; 42];
-    checksum_into(&digits[2..], &mut out).expect("hex digits");
+    apply_checksum(&lower, &mut out);
     out
 }
 
