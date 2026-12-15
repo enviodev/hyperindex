@@ -15,7 +15,7 @@
 use crate::napi::{self, napi_callback_info, napi_env, napi_value};
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[expect(non_camel_case_types, reason = "Node-API's own name")]
@@ -157,28 +157,49 @@ pub(crate) struct Rpc {
     hex: Vec<u8>,
 }
 
-/// One thread runs every request: a current-thread runtime, so a finished
-/// read wakes no other thread to steal work (55µs of CPU per request with
-/// one worker of a multi-thread runtime, 86µs with two).
-fn runtime() -> &'static tokio::runtime::Handle {
-    static RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
-    RUNTIME.get_or_init(|| {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("the RPC runtime starts");
-        let handle = runtime.handle().clone();
-        std::thread::Builder::new()
-            .name("envio-viem-rpc".to_owned())
-            .spawn(move || runtime.block_on(std::future::pending::<()>()))
-            .expect("the RPC thread starts");
-        handle
+/// Requests run on a few threads ("lanes", `ENVIO_VIEM_RPC_THREADS` of
+/// them, 1 by default), each a current-thread runtime
+/// with its own connection pool, taken in turn: a finished read wakes no
+/// other thread to steal work (one multi-thread runtime cost 55µs of CPU per
+/// request with one worker, 86µs with two, against 44µs), and a lane's
+/// connections are polled by the thread that uses them.
+fn lanes() -> &'static [tokio::runtime::Handle] {
+    static LANES: OnceLock<Vec<tokio::runtime::Handle>> = OnceLock::new();
+    LANES.get_or_init(|| {
+        let count = std::env::var("ENVIO_VIEM_RPC_THREADS")
+            .ok()
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            // One by default: with more, single calls made together can
+            // reach the server out of the order they were made.
+            .unwrap_or(1);
+        (0..count)
+            .map(|lane| {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("the RPC runtime starts");
+                let handle = runtime.handle().clone();
+                std::thread::Builder::new()
+                    .name(format!("envio-viem-rpc-{lane}"))
+                    .spawn(move || runtime.block_on(std::future::pending::<()>()))
+                    .expect("the RPC thread starts");
+                handle
+            })
+            .collect()
     })
 }
 
-fn client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
+/// The next lane, in turn.
+fn runtime() -> &'static tokio::runtime::Handle {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let lanes = lanes();
+    &lanes[NEXT.fetch_add(1, Ordering::Relaxed) % lanes.len()]
+}
+
+thread_local! {
+    /// The connection pool of the lane this thread runs.
+    static CLIENT: reqwest::Client = {
         // Node's fetch, which viem's requests go through, sends exactly this.
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert(
@@ -189,7 +210,12 @@ fn client() -> &'static reqwest::Client {
             .default_headers(headers)
             .build()
             .expect("the RPC client builds")
-    })
+    };
+}
+
+/// This lane's client: called inside a lane's tasks.
+fn client() -> reqwest::Client {
+    CLIENT.with(Clone::clone)
 }
 
 impl Shared {
@@ -746,12 +772,16 @@ pub(crate) unsafe extern "C" fn rpc_flush(env: napi_env, info: napi_callback_inf
             let mut wires = wires.into_iter().peekable();
             while wires.peek().is_some() {
                 let chunk: Vec<Wire> = wires.by_ref().take(endpoint.batch_size.max(1)).collect();
-                tokio::spawn(send_chunk(
-                    Arc::clone(&endpoint),
-                    Arc::clone(&shared),
-                    chunk,
-                    batched,
-                ));
+                let spread = !batched && chunk.iter().all(|wire| wire.kind != WireKind::Aggregate);
+                let send = send_chunk(Arc::clone(&endpoint), Arc::clone(&shared), chunk, batched);
+                // Single calls are independent requests: spread them over
+                // the lanes. Batches and multicalls stay on this lane, so
+                // they go out in the order the calls came.
+                if spread {
+                    runtime().spawn(send);
+                } else {
+                    tokio::spawn(send);
+                }
             }
         });
         napi::undefined(env)

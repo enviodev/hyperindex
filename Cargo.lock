@@ -2070,6 +2070,9 @@ name = "envio-viem"
 version = "0.0.1-dev"
 dependencies = [
  "faster-hex",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "keccak-asm",
  "napi-build",
  "reqwest",
