@@ -189,24 +189,11 @@ let flush = (logger: t) => {
 let loggers: array<t> = []
 
 // Lines are written off the JS thread, so the ones still waiting when the
-// process exits, or is stopped by a signal, are written before it goes. A
-// signal nothing else handles is raised again once its listener is gone, so its
-// default action still ends the process; one that something else handles is
-// left to it, and the exit that follows flushes again.
-let flushOnExit: (unit => unit) => unit = %raw(`function (flushAll) {
-  process.on("exit", flushAll);
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-    process.once(signal, () => {
-      flushAll();
-      if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
-    });
-  }
-}`)
-
+// process exits, or is stopped by a signal, are written before it goes.
 let flushedOnExit = native => {
   let logger = native->wrapNative
   if loggers->Array.length === 0 {
-    flushOnExit(() => loggers->Array.forEach(flush))
+    Core.getAddon().finishOnProcessEnd(() => loggers->Array.forEach(flush))
   }
   loggers->Array.push(logger)
   logger

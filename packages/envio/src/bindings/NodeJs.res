@@ -73,12 +73,8 @@ module Process = {
   external getActiveResourcesInfo: unit => array<string> = "getActiveResourcesInfo"
 
   @val @scope("process") external onSignal: (string, unit => unit) => unit = "on"
-  @val @scope("process") external offSignal: (string, unit => unit) => unit = "removeListener"
-  @val @scope("process") external listenerCount: string => int = "listenerCount"
   @val @scope("process") external pid: int = "pid"
   @val @scope("process") external kill: (int, string) => bool = "kill"
-  @val @scope("process")
-  external onExit: (@as("exit") _, unit => unit) => unit = "on"
   @val @scope("process") external argv: array<string> = "argv"
 }
 

@@ -1,10 +1,13 @@
 //! A chain's sources as the fetch loop holds them, for tests that ask one for a
 //! page or for block hashes against a local server.
 
+use std::sync::Arc;
+
 use crate::address_store::{AddressSet, AddressStore};
 use crate::chain_buffer::page::Page;
 use crate::chain_buffer::schedule::BlockHandlerInput;
 use crate::chain_buffer::{ChainBuffer, ChainBufferConfig, RegistrationsInput};
+use crate::clock::{Clock, SystemClock};
 use crate::ecosystems::evm::registration::OnEventRegistrationInput;
 use crate::logger::Logger;
 use crate::sources::data_source::DataSource;
@@ -124,8 +127,13 @@ pub(crate) fn evm_block_handler_buffer(block_handlers: Vec<BlockHandlerInput>) -
 }
 
 fn only_source(config: ChainSourcesConfig, buffer: &ChainBuffer) -> Source {
-    let mut sources =
-        make_chain_sources(config, buffer, &Logger::make_in_memory().bind(Vec::new())).unwrap();
+    let mut sources = make_chain_sources(
+        config,
+        buffer,
+        &Logger::make_in_memory().bind(Vec::new()),
+        &(Arc::new(SystemClock::new()) as Arc<dyn Clock>),
+    )
+    .unwrap();
     assert_eq!(sources.len(), 1, "the config names one source");
     sources.remove(0)
 }

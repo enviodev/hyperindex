@@ -13,7 +13,6 @@ let eventConfig: Internal.svmInstructionEventConfig = {
   name: "CreateMetadataAccountV3",
   contractName: "TokenMetadata",
   paramsRawEventSchema: %raw(`null`),
-  simulateParamsSchema: %raw(`null`),
   programId: metaplexProgramId->SvmTypes.Pubkey.fromStringUnsafe,
   discriminator: Some("0x21"),
   fieldSelection: Internal.makeFieldSelection(

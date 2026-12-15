@@ -63,23 +63,12 @@ let showPolicy = (policy: HistoryPolicy.t) =>
 let stallWriteBatch: ref<option<promise<unit>>> = ref(None)
 let writes: array<string> = []
 
-// The threshold metric is read asynchronously, so it can't be polled through
-// `Scenario.waitUntil`, whose predicate is synchronous.
-let waitForThreshold = async (indexer: IndexerRunner.t) => {
-  let entered = ref(false)
-  let attempts = ref(0)
-  while !entered.contents && attempts.contents < 1000 {
-    attempts := attempts.contents + 1
-    entered :=
-      (await indexer.metric("envio_reorg_threshold"))->Array.some(metric => metric.value === "1")
-    if !entered.contents {
-      await Utils.delay(1)
-    }
-  }
-  if !entered.contents {
-    JsError.throwWithMessage("Timed out waiting for the indexer to enter the reorg threshold")
-  }
-}
+let waitForThreshold = (indexer: IndexerRunner.t) =>
+  Scenario.waitUntilAsync(
+    async () =>
+      (await indexer.metric("envio_reorg_threshold"))->Array.some(metric => metric.value === "1"),
+    ~message="the indexer to enter the reorg threshold",
+  )
 
 describe("A batch keeps the history decision it was created with", () => {
   scenario->Scenario.it(

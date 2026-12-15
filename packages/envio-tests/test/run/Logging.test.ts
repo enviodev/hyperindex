@@ -73,12 +73,27 @@ describe("Logging Output (shared with console.log)", () => {
 // Lines wait in a buffer before they are written, so however the process ends,
 // it writes what it logged before going.
 describe("Logging Output (process ending)", () => {
-  const runToEnd = (exit: string) => {
-    const child = spawnSync("node", ["test/fixtures/ExitFlush.res.mjs"], {
+  const runToEnd = (exit: string, { asPid1 = false } = {}) => {
+    const node = [process.execPath, "test/fixtures/ExitFlush.res.mjs"];
+    // PID 1 of a PID namespace of its own, as a container's entrypoint runs.
+    // Making one takes root, which a CI runner grants through sudo. Its sudo
+    // resets the environment and refuses `-E`, so `env` passes it on.
+    const env = { ...process.env, ENVIO_TEST_LOGGING_FORMAT: "1", ENVIO_TEST_EXIT: exit };
+    const passEnv = Object.entries(env).map(([name, value]) => `${name}=${value}`);
+    const unshare = ["unshare", "--pid", "--fork", "--kill-child"];
+    const asRoot = process.getuid?.() === 0 ? unshare : ["sudo", "-n", "env", ...passEnv, ...unshare];
+    const [command, ...args] = asPid1 ? [...asRoot, ...node] : node;
+    const child = spawnSync(command, args, {
       encoding: "utf-8",
-      env: { ...process.env, ENVIO_TEST_LOGGING_FORMAT: "1", ENVIO_TEST_EXIT: exit },
+      env,
       maxBuffer: 1 << 26,
+      timeout: 60_000,
     });
+    if (child.stdout === "") {
+      throw new Error(
+        `The process wrote nothing. Running it as PID 1 takes root, or sudo without a password.\n${child.stderr}`,
+      );
+    }
     return {
       status: child.status,
       signal: child.signal,
@@ -94,6 +109,29 @@ describe("Logging Output (process ending)", () => {
 
   it("writes the lines logged before a signal, which still ends the process", () => {
     assert.deepEqual(runToEnd("signal"), {
+      status: null,
+      signal: "SIGTERM",
+      messages: ["before"],
+    });
+  });
+
+  // `envio start` in a container ignored `docker stop`. The kernel never
+  // applies a signal's default action to PID 1, so raising the signal again
+  // can't end it there: the process exits as a shell reports a signal's end,
+  // 128 plus its number.
+  it.runIf(process.platform === "linux")(
+    "ends the process on a signal as a container's PID 1, too",
+    () => {
+      assert.deepEqual(runToEnd("signal", { asPid1: true }), {
+        status: 128 + 15,
+        signal: null,
+        messages: ["before"],
+      });
+    },
+  );
+
+  it("ends the process on a signal when something fails to finish", () => {
+    assert.deepEqual(runToEnd("signal after a failing finish"), {
       status: null,
       signal: "SIGTERM",
       messages: ["before"],

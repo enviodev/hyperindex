@@ -38,7 +38,7 @@ type chainProgress = {
 // from config.yaml.
 let isHostSourced = (chainConfig: Config.chain) =>
   switch chainConfig.sourceConfig {
-  | Config.SimulateSourceConfig(_) | Config.CustomSources(_) => true
+  | Config.CustomSources(_) => true
   | Config.ConfigYamlSources => false
   }
 
@@ -47,28 +47,9 @@ let hostSourcedChainIds = (config: Config.t) =>
   ->ChainMap.values
   ->Array.filterMap(chainConfig => chainConfig->isHostSourced ? Some(chainConfig.id) : None)
 
-// The sources JavaScript makes for a chain: the test indexer's simulated one,
-// and the ready-made ones tests hand over.
-let hostSourcesOf = (
-  chainConfig: Config.chain,
-  // As storage resolved it, which config.yaml's may not say.
-  ~chainStartBlock: int,
-  // The chain's store, which Rust builds at the start, before a source is
-  // asked for anything.
-  ~addressStore: unit => AddressStore.t,
-): array<Source.t> =>
+// The ready-made sources tests hand over for a chain.
+let hostSourcesOf = (chainConfig: Config.chain): array<Source.t> =>
   switch chainConfig.sourceConfig {
-  | Config.SimulateSourceConfig({items, getBlock, endBlock, ?page}) => [
-      SimulateSource.make(
-        ~items,
-        ~getBlock,
-        ~endBlock,
-        ~chainStartBlock,
-        ~addressStore,
-        ~ecosystem=chainConfig.ecosystem,
-        ~page,
-      ),
-    ]
   | Config.CustomSources(sources) => sources
   | Config.ConfigYamlSources => []
   }
@@ -139,6 +120,8 @@ let nativeTimingOf = (timing: timing): nativeTiming => {
 type startChain = {
   chainId: ChainId.t,
   boundFieldsJson: array<string>,
+  // The test indexer's `simulate` items as JSON: the chain's one source then.
+  simulate?: string,
 }
 
 // --- What the runtime asks. ---

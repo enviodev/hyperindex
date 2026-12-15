@@ -8,7 +8,7 @@ use napi::Env;
 use napi::bindgen_prelude::{BigInt, Function};
 use napi_derive::napi;
 
-use super::config::{Chain as ConfigChain, StartupConfig};
+use super::config::{Chain as ConfigChain, HostContract, StartupConfig};
 use super::metrics::HostReport;
 use super::readings::{Indexing, wall_clock_ms};
 use super::{ChainStartingRows, ConfigChains, Indexer, IndexerChains, StartingRows};
@@ -30,6 +30,9 @@ use crate::processing::checkpoints::{SafeCheckpointTracking, WrittenOnChain};
 use crate::processing::host::{ChainHistory, Host, HostAnswer, HostRequest, RuntimeActivity};
 use crate::processing::indexer::{Indexer as Running, IndexerParts, RunConfig};
 use crate::sources::data_source::DataSource;
+use crate::sources::simulate::{
+    self, DeclaredContract, DeclaredEvent, SimulateChain, SimulateSource,
+};
 use crate::sources::source::{ChainSourcesConfig, make_chain_sources};
 use crate::storage::types::ResumedChain;
 
@@ -41,6 +44,10 @@ pub struct StartChain {
     pub chain_id: i64,
     /// The fields the chain's log lines carry.
     pub bound_fields_json: Vec<String>,
+    /// The test indexer's `simulate` items for the chain, as JSON: the
+    /// chain's one source then. A bigint is its decimal string, bytes `0x`
+    /// hex.
+    pub simulate: Option<String>,
 }
 
 /// Where a chain's processing stands, as storage resumed it or, for the test
@@ -204,6 +211,7 @@ impl Indexer {
                 config_sources,
                 chain_rows,
                 &startup.startup,
+                &startup.host.contracts,
                 &config,
                 is_in_reorg_threshold,
                 source_timing,
@@ -429,6 +437,9 @@ fn build_chain(
     config_sources: Option<ChainSourcesConfig>,
     rows: &ChainStartingRows,
     startup: &StartupConfig,
+    // What config.yaml declares of each contract: `simulate` items are read
+    // against it.
+    declared_contracts: &[HostContract],
     config: &StartConfig,
     is_in_reorg_threshold: bool,
     source_timing: Timing,
@@ -438,6 +449,7 @@ fn build_chain(
     let StartChain {
         chain_id: _,
         bound_fields_json,
+        simulate,
     } = chain;
     let chain_config = startup
         .chains
@@ -458,14 +470,36 @@ fn build_chain(
         address_store_contracts(&startup.contract_names, &on_event_registrations)?,
     )?;
     let has_contract_register = !handlers.contract_register_indexes.is_empty();
+    let simulate = simulate.map(|items_json| {
+        (
+            items_json,
+            simulate::registration_names(&handlers.registrations),
+        )
+    });
     let chain_buffer = ChainBuffer::make(
         handlers.into_config(!startup.lowercase_addresses, start_block),
         &address_store,
     )?;
     let mut chain_sources = host_sources;
-    if let Some(sources) = config_sources {
+    let mut simulate_delivery = None;
+    if let Some((items_json, registrations)) = simulate {
+        let source = SimulateSource::new(
+            &simulate_chain(
+                startup,
+                declared_contracts,
+                chain_config,
+                progress,
+                items_json,
+                registrations,
+            ),
+            &chain_buffer,
+        )
+        .map_err(napi::Error::from_reason)?;
+        simulate_delivery = Some(source.delivery());
+        chain_sources = vec![Arc::new(source) as Arc<dyn DataSource>];
+    } else if let Some(sources) = config_sources {
         chain_sources.extend(
-            make_chain_sources(sources, &chain_buffer, &chain_logger)
+            make_chain_sources(sources, &chain_buffer, &chain_logger, clock)
                 .map_err(|error| napi::Error::from_reason(format!("{error:#}")))?
                 .into_iter()
                 .map(|source| Arc::new(source) as Arc<dyn DataSource>),
@@ -553,8 +587,55 @@ fn build_chain(
             num_events_processed: progress.num_events_processed,
             ready_at: progress.ready_at,
             safe_checkpoint_tracking,
+            simulate_delivery,
         },
     ))
+}
+
+/// What a chain's `simulate` items are read against.
+fn simulate_chain(
+    startup: &StartupConfig,
+    declared_contracts: &[HostContract],
+    chain_config: &ConfigChain,
+    progress: &ChainProgress,
+    items_json: String,
+    registrations: Vec<simulate::RegistrationName>,
+) -> SimulateChain {
+    SimulateChain {
+        chain_id: chain_config.id.unsigned_abs(),
+        items_json,
+        first_block: u64::try_from(progress.progress_block_number + 1).unwrap_or(0),
+        end_block: progress
+            .end_block
+            .and_then(|end_block| u64::try_from(end_block).ok())
+            .unwrap_or(0),
+        chain_count: startup.chains.len(),
+        contracts: declared_contracts
+            .iter()
+            .map(|contract| DeclaredContract {
+                name: contract.name.clone(),
+                first_address: chain_config
+                    .contracts
+                    .iter()
+                    .find(|on_chain| on_chain.name.eq_ignore_ascii_case(&contract.name))
+                    .and_then(|on_chain| on_chain.addresses.first().cloned()),
+                events: contract
+                    .events
+                    .iter()
+                    .map(|event| DeclaredEvent {
+                        name: event.name.clone(),
+                        account_slots: event
+                            .svm
+                            .iter()
+                            .flat_map(|svm| &svm.accounts)
+                            .map(|slot| slot.name.clone())
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        registrations,
+    }
 }
 
 /// The start blocks config.yaml gives the chain's contracts.
