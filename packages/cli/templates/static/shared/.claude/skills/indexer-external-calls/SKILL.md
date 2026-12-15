@@ -112,7 +112,7 @@ Full ref: https://raw.githubusercontent.com/DZakh/sury/refs/tags/v9.3.0/docs/js-
 
 ## RPC pattern (viem)
 
-`envio` doesn't ship viem: add `viem` to the project's own `package.json` dependencies before importing it.
+Import from `envio/viem`: the whole of viem (the version `envio` pins), with its types, so no `viem` dependency is needed. Import every viem name from the same place: a `viem` of the project's own is a second copy, and `instanceof` checks such as `BaseError` below don't match errors from the other copy.
 
 Always pass `{ batch: true }` to the transport. The preload pass fires effects for the whole batch concurrently, and batching collapses them into a few JSON-RPC requests instead of one request per read.
 
@@ -123,7 +123,7 @@ import {
   ContractFunctionZeroDataError,
   createPublicClient,
   http,
-} from "viem";
+} from "envio/viem";
 
 const client = createPublicClient({
   transport: http(process.env.ENVIO_RPC_URL, { batch: true }),
