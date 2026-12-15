@@ -111,9 +111,10 @@ describe("Logging Output (process ending)", () => {
     });
   });
 
-  // `envio start` in a container ignored `docker stop`. The kernel never applies a signal's default action to PID 1, so raising
-  // the signal again can't end it there: the process exits as a shell reports
-  // a signal's end, 128 plus its number.
+  // `envio start` in a container ignored `docker stop`. The kernel never
+  // applies a signal's default action to PID 1, so raising the signal again
+  // can't end it there: the process exits as a shell reports a signal's end,
+  // 128 plus its number.
   it.runIf(process.platform === "linux")(
     "ends the process on a signal as a container's PID 1, too",
     () => {
@@ -124,6 +125,14 @@ describe("Logging Output (process ending)", () => {
       });
     },
   );
+
+  it("ends the process on a signal when something fails to finish", () => {
+    assert.deepEqual(runToEnd("signal after a failing finish"), {
+      status: null,
+      signal: "SIGTERM",
+      messages: ["before"],
+    });
+  });
 
   it("leaves a signal something else handles to it", () => {
     assert.deepEqual(runToEnd("handled signal"), {

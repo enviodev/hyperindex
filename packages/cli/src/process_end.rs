@@ -101,7 +101,8 @@ fn end_on(env: Env, signal: EndingSignal) -> napi::Result<()> {
     if listener_count.apply(process, signal.name().to_string())? > 1 {
         return Ok(());
     }
-    finish_all(env)?;
+    // The process ends even when something fails to finish.
+    let finished = finish_all(env);
     // With no listener left, the signal's default action is back, and raised
     // again it ends the process as the signal would have, which is what a
     // service manager such as systemd tells a stop by.
@@ -115,7 +116,7 @@ fn end_on(env: Env, signal: EndingSignal) -> napi::Result<()> {
     // container's entrypoint runs.
     let exit: Function<i32, Unknown> = process.get_named_property("exit")?;
     exit.apply(process, signal.exit_code())?;
-    Ok(())
+    finished
 }
 
 #[cfg(test)]
