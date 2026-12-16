@@ -397,46 +397,55 @@ export function decodeEventLog(parameters) {
     const compiled = compiledAbiOf(abi);
     const row = rowOfTopic(compiled.events, topics[0]);
     if (row >= 0) {
-      const plan = compiled.eventPlans[row];
-      const args = plan?.isUnnamed ? [] : {};
-      let ok = plan !== null;
-      let pair;
-      if (ok && plan.addressPair !== null) {
-        const [first, second] = plan.addressPair;
-        const both = topics[first + 1] && topics[second + 1] ? native.topicAddressPair(topics[first + 1], topics[second + 1]) : undefined;
-        if (both !== undefined) pair = [first, both.slice(0, 42), second, both.slice(42)];
-      }
-      for (let i = 0; ok && i < plan.indexed.length; i++) {
-        const topic = topics[i + 1];
-        const index = plan.indexed[i];
-        const value =
-          pair !== undefined && i === pair[0] ? pair[1]
-          : pair !== undefined && i === pair[2] ? pair[3]
-          : topic ? decodeTopic(index, topic) : undefined;
-        if (value === undefined) ok = false;
-        else args[plan.isUnnamed ? index.argIndex : index.param.name] = value;
-      }
-      if (ok && plan.nonIndexed.length > 0) {
-        const decoded = data && data !== "0x" && plan.nonIndexedPlan >= 0 ? native.abiDecode(plan.nonIndexedPlan, data, 0) : undefined;
-        if (decoded === undefined) ok = false;
-        else if (plan.isUnnamed) {
-          let dataIndex = 0;
-          for (let i = 0; i < plan.inputs.length; i++)
-            if (args[i] === undefined && dataIndex < decoded.length) args[i] = decoded[dataIndex++];
-        } else for (let i = 0; i < plan.names.length; i++) args[plan.names[i]] = decoded[i];
-      }
-      if (ok) {
-        let hasArgs = false;
-        for (const _ in args) {
-          hasArgs = true;
-          break;
-        }
-        return { eventName: plan.name, args: hasArgs ? args : undefined };
-      }
+      const event = decodeEventOfRow(compiled, row, data, topics);
+      if (event !== undefined) return event;
     }
   }
   return viem.decodeEventLog(parameters);
 }
+
+// The event a strict decodeEventLog returns for a log whose first topic
+// selects `row` of `compiled`'s events, or `undefined` where viem's must
+// decide (and maybe throw).
+const decodeEventOfRow = (compiled, row, data, topics) => {
+  const plan = compiled.eventPlans[row];
+  const args = plan?.isUnnamed ? [] : {};
+  let ok = plan !== null;
+  let pair;
+  if (ok && plan.addressPair !== null) {
+    const [first, second] = plan.addressPair;
+    const both = topics[first + 1] && topics[second + 1] ? native.topicAddressPair(topics[first + 1], topics[second + 1]) : undefined;
+    if (both !== undefined) pair = [first, both.slice(0, 42), second, both.slice(42)];
+  }
+  for (let i = 0; ok && i < plan.indexed.length; i++) {
+    const topic = topics[i + 1];
+    const index = plan.indexed[i];
+    const value =
+      pair !== undefined && i === pair[0] ? pair[1]
+      : pair !== undefined && i === pair[2] ? pair[3]
+      : topic ? decodeTopic(index, topic) : undefined;
+    if (value === undefined) ok = false;
+    else args[plan.isUnnamed ? index.argIndex : index.param.name] = value;
+  }
+  if (ok && plan.nonIndexed.length > 0) {
+    const decoded = data && data !== "0x" && plan.nonIndexedPlan >= 0 ? native.abiDecode(plan.nonIndexedPlan, data, 0) : undefined;
+    if (decoded === undefined) ok = false;
+    else if (plan.isUnnamed) {
+      let dataIndex = 0;
+      for (let i = 0; i < plan.inputs.length; i++)
+        if (args[i] === undefined && dataIndex < decoded.length) args[i] = decoded[dataIndex++];
+    } else for (let i = 0; i < plan.names.length; i++) args[plan.names[i]] = decoded[i];
+  }
+  if (ok) {
+    let hasArgs = false;
+    for (const _ in args) {
+      hasArgs = true;
+      break;
+    }
+    return { eventName: plan.name, args: hasArgs ? args : undefined };
+  }
+  return undefined;
+};
 
 // Whether viem's parseEventLogs over `abi` decodes each log with at most
 // one candidate event: every event named, not anonymous, with a selector
@@ -476,7 +485,7 @@ export function parseEventLogs(parameters) {
     let event;
     if (topics.length - 1 >= indexedInputs && (indexedInputs === inputs.length || (data && data !== "0x"))) {
       try {
-        event = decodeEventLog({ abi, data, topics, strict: true });
+        event = decodeEventOfRow(compiled, row, data, topics) ?? viem.decodeEventLog({ abi, data, topics, strict: true });
       } catch {}
     }
     if (event === undefined) {
