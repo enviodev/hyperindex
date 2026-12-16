@@ -1419,18 +1419,20 @@ const publicActionsOf = (client, calls) => {
   if (calls !== undefined) {
     const formatters = client.chain?.formatters;
     const contexts = formatContextsOf(formatters);
-    for (const [name, method, convert] of blockReads) actions[name] = blockReadOf(client, calls, name, method, convert);
+    // A call this path sends as viem's call would: no `from`, no formatter
+    // that changes the request, no deployless multicall.
+    const callsNatively =
+      client.account === undefined &&
+      addsNothingToACall(formatters?.transactionRequest) &&
+      !(typeof client.batch?.multicall === "object" && client.batch.multicall.deployless);
+    for (const [name, method, convert] of blockReads) actions[name] = blockReadOf(client, calls, name, method, convert, callsNatively);
     if (contexts.block) actions.getBlock = (parameters) => getBlockNatively(client, calls, contexts.block, parameters);
     if (contexts.transaction)
       actions.getTransaction = (parameters) => getTransactionNatively(client, calls, contexts.transaction, parameters);
     if (contexts.receipt)
       actions.getTransactionReceipt = (parameters) =>
         getTransactionReceiptNatively(client, calls, contexts.receipt, parameters);
-    if (
-      client.account === undefined &&
-      addsNothingToACall(formatters?.transactionRequest) &&
-      !(typeof client.batch?.multicall === "object" && client.batch.multicall.deployless)
-    ) {
+    if (callsNatively) {
       const viemReadContract = (parameters) => viemActions.readContract(client, parameters);
       actions.readContract = (parameters) => readContractNatively(client, calls, viemReadContract, parameters);
     }
@@ -1580,8 +1582,9 @@ const getBlockNatively = async (client, calls, context, parameters) => {
 
 // viem's getBalance, getCode, getStorageAt and getTransactionCount
 // (actions/public/*.ts): one request for an account's state at a block
-// number or tag, its result converted as viem converts it. A block hash,
-// and getBalance through multicall3 on a batching client, are viem's.
+// number or tag, its result converted as viem converts it; getBalance on a
+// client that batches through multicall3 is a call, as viem's. A block hash
+// is viem's.
 const blockReads = [
   ["getBalance", "eth_getBalance", (balance) => BigInt(balance)],
   ["getCode", "eth_getCode", (hex) => (hex === "0x" ? undefined : hex)],
@@ -1589,12 +1592,16 @@ const blockReads = [
   ["getTransactionCount", "eth_getTransactionCount", (count) => viem.hexToNumber(count)],
 ];
 
-const blockReadOf = (client, calls, name, method, convert) => async (parameters) => {
+const getEthBalancePlan = () => {
+  const compiled = compiledAbiOf(viem.multicall3Abi);
+  return compiled.nameFunctions[nameIndexOf(compiled, "getEthBalance")].outputsPlan;
+};
+
+const blockReadOf = (client, calls, name, method, convert, callsNatively) => async (parameters) => {
   const fallback = (signal = viemOnly) => viemActions[name](viemOnlyClient(client, signal), parameters);
   if (typeof parameters !== "object" || parameters === null) return fallback();
   const { address, blockHash, blockNumber, requireCanonical, slot } = parameters;
   if (blockHash !== undefined || requireCanonical !== undefined) return fallback();
-  if (name === "getBalance" && client.batch?.multicall && client.chain?.contracts?.multicall3) return fallback();
   let { blockTag } = parameters;
   if (blockTag === undefined) blockTag = name === "getBalance" ? (client.experimental_blockTag ?? "latest") : "latest";
   let block;
@@ -1602,6 +1609,31 @@ const blockReadOf = (client, calls, name, method, convert) => async (parameters)
     block = typeof blockNumber === "bigint" ? viem.numberToHex(blockNumber) : (blockTag ?? "latest");
   } catch {
     return fallback();
+  }
+  // As viem's: on a client that batches through multicall3, getBalance is
+  // multicall3's getEthBalance, a call batched with the others.
+  if (name === "getBalance" && client.batch?.multicall && client.chain?.contracts?.multicall3) {
+    if (!callsNatively) return fallback();
+    let data;
+    try {
+      data = encodeFunctionData({ abi: viem.multicall3Abi, functionName: "getEthBalance", args: [address] });
+    } catch {
+      return fallback();
+    }
+    let multicall;
+    try {
+      multicall = viem.getChainContractAddress({ blockNumber, chain: client.chain, contract: "multicall3" });
+    } catch {}
+    const to = client.chain.contracts.multicall3.address;
+    // viem's getBalance with `requestOptions` on its call, as a readContract's
+    // has, so the calls viem makes again batch together as they did here.
+    const viaViem = async (requestOptions) => {
+      const call = { to, data, blockNumber, blockTag, requestOptions };
+      // viem's getAction: the client's call, else viem's on the client.
+      const result = await (client.call ?? ((parameters) => viemActions.call(client, parameters)))(call);
+      return viem.decodeFunctionResult({ abi: viem.multicall3Abi, functionName: "getEthBalance", args: [address], data: result.data || "0x" });
+    };
+    return sendCall(calls, to, data, block, getEthBalancePlan(), viaViem, multicall, client.batch.multicall);
   }
   const params = name === "getStorageAt" ? [address, slot, block] : [address, block];
   // viem dedupes getCode's and getTransactionCount's request at a block number.

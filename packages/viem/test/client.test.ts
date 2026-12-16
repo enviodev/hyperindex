@@ -99,7 +99,11 @@ const answering: Handler = (request) => ({
     jsonrpc: "2.0",
     id: request.id,
     result:
-      request.method !== "eth_call" ? "0x1" : multicall3s.has(request.params[0].to?.toLowerCase()) ? aggregate(request.params[0].data) : result(request.params[0].data),
+      request.method !== "eth_call"
+        ? "0x1"
+        : multicall3s.has(request.params[0].to?.toLowerCase()) && request.params[0].data.startsWith("0x82ad56cb")
+          ? aggregate(request.params[0].data)
+          : result(request.params[0].data),
   },
 });
 
@@ -343,6 +347,17 @@ test("batch replies in any order, with any ids, go to their requests as viem's d
       c.getBlockNumber({ cacheTime: 0 }),
       c.readContract({ address: token, abi, functionName: "name" }),
     ]).then((results) => results.map((result) => (result.status === "fulfilled" ? result.value : `${result.reason.name}: ${result.reason.message.replaceAll(/"id":\d+/g, '"id":N')}`)));
+  const wrongAbi = viem.parseAbi(["function balanceOf(address) view returns (string)"]);
+  const withFailingCalls = (c: any) =>
+    Promise.allSettled([
+      c.getBalance({ address: addresses[1] }),
+      c.readContract({ address: token, abi, functionName: "nothing" }),
+      c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[2]] }),
+      c.readContract({ address: token, abi: wrongAbi, functionName: "balanceOf", args: [addresses[3]] }),
+      c.readContract({ address: token, abi, functionName: "name", blockNumber: 20_000_000n }),
+      c.readContract({ address: token, abi, functionName: "nothing", blockNumber: 20_000_000n }),
+      c.getTransactionCount({ address: addresses[4] }),
+    ]).then((results) => results.map((result) => (result.status === "fulfilled" ? result.value : `${result.reason.name}: ${result.reason.message.replaceAll(/"id":\d+/g, '"id":N')}`)));
   const ids = [(r: any) => r.id, (r: any) => String(r.id), () => null, (r: any) => r.id + 1000];
   try {
     for (let seed = 1; seed <= 24; seed++) {
@@ -350,6 +365,7 @@ test("batch replies in any order, with any ids, go to their requests as viem's d
       const id = ids[seed % ids.length];
       handler = (r) => ({ body: { ...(answering(r) as any).body, id: seed % 3 === 0 && r.method === "eth_call" ? null : id(r) } });
       await same(reads, { transport: { batch: true } });
+      await same(withFailingCalls, { transport: { batch: true }, client: { batch: { multicall: true } }, sameCalls: true });
     }
   } finally {
     replyOrder = (replies) => replies;
@@ -442,6 +458,7 @@ test("readContracts batched through multicall3 return what viem returns", async 
     ]).then((results) => results.map((result) => (result.status === "fulfilled" ? result.value : `${result.reason.name}: ${result.reason.message}`)));
   await same((c) => c.readContract({ address: token, abi, functionName: "nothing" }), { client: { batch: { multicall: true } } });
   await same(failing, { client: { batch: { multicall: true } }, sameCalls: true });
+  await same(failing, { client: { batch: { multicall: { deployless: true } } }, sameCalls: true });
   // An aggregate3 result that doesn't decode is each call's reply.
   handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, result: "0x1234" } });
   await same(failing, { client: { batch: { multicall: true } }, sameCalls: true });
@@ -937,13 +954,22 @@ test("getBalance, getCode, getStorageAt and getTransactionCount return what viem
     [answer(() => "0xzz"), true],
   ] as const) {
     handler = handler_;
-    // A reply viem's conversion throws on is sent again by viem: compare outcomes only.
-    for (const block of blocks) for (let i = 0; i < 4; i++) await same((c) => reads(c, block)[i](), odd ? { sameRequests: false } : {});
+    // A reply viem's conversion throws on is viem's to read, with no second request.
+    for (const block of blocks) for (let i = 0; i < 4; i++) await same((c) => reads(c, block)[i]());
   }
   handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, error: { code: -32000, message: "header not found" } } });
   for (let i = 0; i < 4; i++) await same((c) => reads(c, {})[i](), {});
   handler = answering;
-  await same((c) => c.getBalance({ address: addresses[1] }), { client: { batch: { multicall: true } } });
+  // Through multicall3's getEthBalance, batched with readContracts, as viem's.
+  const withReads = (c: any, block: Record<string, unknown>) =>
+    Promise.allSettled([
+      c.getBalance({ address: addresses[1], ...block }),
+      c.readContract({ address: token, abi, functionName: "balanceOf", args: [addresses[2]] }),
+      c.getBalance({ address: addresses[3], ...block }),
+    ]).then((results) => results.map((result) => (result.status === "fulfilled" ? result.value : `${result.reason.name}: ${result.reason.message}`)));
+  for (const multicall of [true, { deployless: true }])
+    for (const block of blocks) await same((c) => withReads(c, block), { client: { batch: { multicall } }, sameCalls: true });
+  await same((c) => withReads(c, {}), { client: { batch: { multicall: true }, account: addresses[9] }, sameCalls: true });
   handler = answer((m) => results[m]);
   await same((c) => c.getBalance({ address: addresses[1] }), { client: { experimental_blockTag: "pending" } });
   // Node's fetch sends `connection: keep-alive`; the addon's client sends none.
