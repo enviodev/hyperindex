@@ -206,3 +206,35 @@ fn r1_a_rollback_leaves_committed_at_or_below_processing_at_or_below_the_target(
     }
     assert_eq!(violations, Vec::new());
 }
+
+/// H3 reachability: a run enters the reorg threshold, and starts keeping
+/// history, once its buffer reaches `known_height - block_lag - tolerance`
+/// (`FetchState::is_ready_to_enter_reorg_threshold`, the non-end-block arm),
+/// with nothing left to process, so progress equals that block. A restart
+/// decides the same thing from stored progress with
+/// `is_progress_in_reorg_threshold` (`indexer/runtime.rs:171-179`). Where
+/// the second says "outside" for a progress the first admitted, the restarted
+/// run writes batches without history after batches with it: the gap
+/// `storage/invariant_tests_2.rs` `h3_…` shows a rollback restoring a stale
+/// value across. The default tolerance is 100 (`Config.res:541`) and
+/// `max_reorg_depth` is configurable per chain, so a depth at or below
+/// `block_lag + tolerance` opens the gap.
+#[test]
+#[ignore = "counterexample: a restart leaves the reorg threshold a run entered when max_reorg_depth <= block_lag + 100"]
+fn a_restart_stays_in_the_reorg_threshold_a_run_entered() {
+    const TOLERANCE: i64 = 100;
+    let known_height = 10_000;
+    let leaves: Vec<(i64, i64)> = (1..=300)
+        .flat_map(|max_reorg_depth| (0..=50).map(move |block_lag| (max_reorg_depth, block_lag)))
+        .filter(|&(max_reorg_depth, block_lag)| {
+            let entered_at = known_height - block_lag - TOLERANCE;
+            !super::chain::is_progress_in_reorg_threshold(entered_at, known_height, max_reorg_depth)
+        })
+        .collect();
+    assert_eq!(
+        leaves.first(),
+        None,
+        "{} (depth, lag) pairs leave",
+        leaves.len()
+    );
+}
