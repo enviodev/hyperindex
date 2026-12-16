@@ -129,11 +129,13 @@ current-thread tokio runtime, on a thread of its own.
   decode through envio/viem's `parseEventLogs`, on any transport.
 - **viem's actions built on these.** viem binds its actions to the client
   before envio/viem replaces the reads above, so they are bound again to
-  the client with them: `multicall` sends its `aggregate3` through the
-  native `readContract`, `watchContractEvent` and `watchEvent` poll through
-  the native `getFilterChanges`, `waitForTransactionReceipt` and
-  `watchBlocks` read through the native `getTransactionReceipt` and
-  `getBlock`.
+  the client with them: `multicall` encodes and decodes each contract's
+  call with envio/viem's functions and sends its `aggregate3` through the
+  native `readContract` (viem's own `multicall` where the client batches
+  multicalls or the call is deployless), `watchContractEvent` and
+  `watchEvent` poll through the native `getFilterChanges`, and
+  `waitForTransactionReceipt` and `watchBlocks` read through the native
+  `getTransactionReceipt` and `getBlock`.
 - **Delivery.** Finished requests wait in a queue; the first one spawns a
   task that yields once on the runtime before waking JS, so replies read in
   the same poll arrive in one wake (3.3 per wake with 50 unbatched calls in
@@ -174,7 +176,7 @@ the server's CPU is shared with the client, and runs vary by ±20%:
 | `readContract`, unbatched | 5,393/s | 41,337/s (7.7x) | 55,136/s (10x) | 185µs / 4.4µs |
 | `readContract`, JSON-RPC batch | 73,276/s | 213,025/s (2.9x) | 221,276/s | 13.4µs / 3.2µs |
 | `readContract`, multicall3 | 25,210/s | 218,295/s (8.7x) | 206,465/s | 39.7µs / 3.5µs |
-| `multicall` action, 100 contracts | 498/s | 1,770/s (3.6x) | | 2.0ms / 0.56ms |
+| `multicall` action, 100 contracts | 502/s | 3,206/s (6.4x) | | 2.0ms / 0.31ms |
 | `getTransaction` | 5,141/s | 42,964/s (8.4x) | 40,797/s | 195µs / 8.1µs |
 | `getTransactionReceipt`, 4 logs | 5,379/s | 35,608/s (6.6x) | 37,694/s | 186µs / 11.1µs |
 | `getBlock`, 150 transaction hashes | 5,063/s | 25,868/s (5.1x) | 29,516/s | 198µs / 16.7µs |

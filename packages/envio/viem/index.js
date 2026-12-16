@@ -1029,11 +1029,23 @@ const word = (value) => {
   return zeros64.slice(hex.length) + hex;
 };
 
+// The last address encodeFast checked and its word, for one call's values
+// only: a multicall's calls often share a target, and checking a
+// checksummed address hashes it.
+let checkedAddress = NOT_FAST;
+let checkedAddressWord;
+
 // The hex digits viem's `encode` writes for `value`, or NOT_FAST.
 const encodeValue = (c, value) => {
   switch (c.kind) {
-    case "address":
-      return native.addressWord(value, false) ?? NOT_FAST;
+    case "address": {
+      if (value === checkedAddress) return checkedAddressWord;
+      const word = native.addressWord(value, false);
+      if (word === undefined) return NOT_FAST;
+      checkedAddress = value;
+      checkedAddressWord = word;
+      return word;
+    }
     case "bool":
       if (typeof value !== "boolean") return NOT_FAST;
       return value ? `${zeros64.slice(1)}1` : zeros64;
@@ -1118,6 +1130,7 @@ const encodeFast = (params, values) => {
   if (!Array.isArray(params) || !Array.isArray(values) || params.length !== values.length) return NOT_FAST;
   const plan = encodePlanOf(params);
   if (plan === null) return NOT_FAST;
+  checkedAddress = NOT_FAST;
   const parts = new Array(plan.length);
   for (let i = 0; i < plan.length; i++) {
     const part = encodeValue(plan[i], values[i]);
@@ -1318,8 +1331,91 @@ const withActions = (client, actions) =>
     .extend((withOverrides) => {
       const rebound = viem.publicActions(withOverrides);
       for (const name in actions) delete rebound[name];
+      rebound.multicall = multicallOf(withOverrides, rebound.multicall);
       return rebound;
     });
+
+// viem's multicall (actions/public/multicall.ts), each contract's call
+// encoded and its result decoded by envio/viem's encodeFunctionData and
+// decodeFunctionResult, where the client batches no multicalls and the call
+// is not deployless; otherwise `viemMulticall`.
+const multicallOf = (client, viemMulticall) => async (parameters) => {
+  const { account, authorizationList, allowFailure = true, blockHash, blockNumber, blockOverrides, blockTag, requireCanonical, stateOverride } =
+    parameters;
+  if (client.batch?.multicall || (parameters.deployless && !parameters.multicallAddress)) return viemMulticall(parameters);
+  const contracts = parameters.contracts;
+  const batchSize = parameters.batchSize ?? 1024;
+  const multicallAddress = (() => {
+    if (parameters.multicallAddress) return parameters.multicallAddress;
+    if (client.chain) return viem.getChainContractAddress({ blockNumber, chain: client.chain, contract: "multicall3" });
+    throw new Error("client chain not configured. multicallAddress is required.");
+  })();
+  const chunkedCalls = [[]];
+  let currentChunk = 0;
+  let currentChunkSize = 0;
+  for (let i = 0; i < contracts.length; i++) {
+    const { abi, address, args, functionName } = contracts[i];
+    try {
+      const callData = encodeFunctionData({ abi, args, functionName });
+      currentChunkSize += (callData.length - 2) / 2;
+      if (batchSize > 0 && currentChunkSize > batchSize && chunkedCalls[currentChunk].length > 0) {
+        currentChunk++;
+        currentChunkSize = (callData.length - 2) / 2;
+        chunkedCalls[currentChunk] = [];
+      }
+      chunkedCalls[currentChunk].push({ allowFailure: true, callData, target: address });
+    } catch (err) {
+      const error = viem.getContractError(err, { abi, address, args, docsPath: "/docs/contract/multicall", functionName, sender: account });
+      if (!allowFailure) throw error;
+      chunkedCalls[currentChunk].push({ allowFailure: true, callData: "0x", target: address });
+    }
+  }
+  const aggregate3Results = await Promise.allSettled(
+    chunkedCalls.map((calls) =>
+      client.readContract({
+        address: multicallAddress,
+        abi: viem.multicall3Abi,
+        account,
+        args: [calls],
+        authorizationList,
+        blockHash,
+        blockNumber,
+        blockOverrides,
+        blockTag,
+        functionName: "aggregate3",
+        requireCanonical,
+        stateOverride,
+      }),
+    ),
+  );
+  const results = [];
+  for (let i = 0; i < aggregate3Results.length; i++) {
+    const result = aggregate3Results[i];
+    if (result.status === "rejected") {
+      if (!allowFailure) throw result.reason;
+      for (let j = 0; j < chunkedCalls[i].length; j++) results.push({ status: "failure", error: result.reason, result: undefined });
+      continue;
+    }
+    const aggregate3Result = result.value;
+    for (let j = 0; j < aggregate3Result.length; j++) {
+      const { returnData, success } = aggregate3Result[j];
+      const { callData } = chunkedCalls[i][j];
+      const { abi, address, functionName, args } = contracts[results.length];
+      try {
+        if (callData === "0x") throw new viem.AbiDecodingZeroDataError();
+        if (!success) throw new viem.RawContractError({ data: returnData });
+        const result = decodeFunctionResult({ abi, args, data: returnData, functionName });
+        results.push(allowFailure ? { result, status: "success" } : result);
+      } catch (err) {
+        const error = viem.getContractError(err, { abi, address, args, docsPath: "/docs/contract/multicall", functionName });
+        if (!allowFailure) throw error;
+        results.push({ error, result: undefined, status: "failure" });
+      }
+    }
+  }
+  if (results.length !== contracts.length) throw new viem.BaseError("multicall results mismatch");
+  return results;
+};
 
 // Whether a chain's transactionRequest formatter leaves the request of a
 // readContract this path takes (no fee, nonce or chain-specific fields) as

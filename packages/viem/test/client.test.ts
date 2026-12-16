@@ -564,6 +564,33 @@ test("viem's actions built on these reads take their native paths: multicall, wa
   await same((c) => c.multicall({ contracts }));
   await same((c) => c.multicall({ contracts, allowFailure: false }));
   await same((c) => c.readContract({ ...contracts[0], account: undefined, stateOverride: undefined, blockOverrides: undefined }));
+  // Calls that fail to encode, revert (`nothing` returns no data), or decode
+  // nothing; small batches split into chunks; addresses given or missing.
+  const mixed = [
+    ...contracts,
+    { address: token, abi, functionName: "nothing" },
+    { address: token, abi, functionName: "missing" },
+    { address: token, abi, functionName: "balanceOf", args: ["0x1234"] },
+    { address: "0x123", abi, functionName: "name" },
+    { address: addresses[3], abi, functionName: "pair", args: [7n] },
+    { address: addresses[3], abi, functionName: "info" },
+  ];
+  for (const allowFailure of [undefined, true, false])
+    for (const batchSize of [undefined, 0, 40, 100])
+      await same((c) => c.multicall({ contracts: mixed, allowFailure, batchSize }));
+  await same((c) => c.multicall({ contracts, multicallAddress: viemChains.zksync.contracts.multicall3.address }));
+  await same((c) => c.multicall({ contracts, deployless: true }));
+  await same((c) => c.multicall({ contracts, blockNumber: 16n, blockTag: undefined }));
+  await same((c) => c.multicall({ contracts: [] }));
+  await same((c) => c.multicall({ contracts }), { client: { chain: undefined } });
+  await same((c) => c.multicall({ contracts }), { client: { batch: { multicall: { batchSize: 64 } } } });
+  // The node fails each aggregate3 call: each result is that error, or it
+  // is thrown. As for readContract, each of the 3 chunks' native attempt is
+  // one extra request.
+  handler = (r) => ({ body: { jsonrpc: "2.0", id: r.id, error: { code: -32000, message: "execution aborted" } } });
+  await same((c) => c.multicall({ contracts: mixed, batchSize: 40 }), { sameRequests: false, extraRequests: 3 });
+  await same((c) => c.multicall({ contracts, allowFailure: false, batchSize: 40 }), { sameRequests: false, extraRequests: 2 });
+  handler = answering;
   // Each request viem's code sends is parsed once; the native ones not at all.
   const parsesOf = async (run: () => Promise<unknown>) => {
     seen.length = 0;
