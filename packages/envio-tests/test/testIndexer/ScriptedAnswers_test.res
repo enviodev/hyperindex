@@ -670,6 +670,55 @@ describe("ScriptedSource items naming an event", () => {
   )
 })
 
+// A chain without contracts has no scripted event to deliver an item that
+// names no event through.
+let noContractsScenario = Scenario.make(
+  ~configYaml=`
+name: scripted-answers-no-contracts
+chains:
+  - id: 1
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+`,
+  ~schema=`
+type Run {
+  id: ID!
+}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+indexer.onBlock({ name: "headers", fields: { block: ["timestamp"] } }, async () => {});
+`,
+)
+
+describe("ScriptedSource items naming no event", () => {
+  noContractsScenario->Scenario.it(
+    "refuse a chain without contracts, which has nothing to deliver them through",
+    ~sources,
+    async (~t, ~indexer as _, ~source) => {
+      let mock = source(1)
+      mock.resolveGetHeightOrThrow(300)
+      let failure = await failureOf(
+        mock.expectItemsQueries([
+          {fromBlock: 1, reply: Respond({items: [{blockNumber: 5, logIndex: 0}]})},
+        ]),
+      )
+      t.expect(
+        (failure, mock.repliedItemsQueries),
+        ~message="a reply that can't be built answers nothing",
+      ).toEqual((
+        Some(
+          "An item names no event, so it goes to the chain's scripted event, but chain 1 has none, as it has no contracts. Name the item's event, or give the chain a contract.",
+        ),
+        [],
+      ))
+    },
+  )
+})
+
 describe("ScriptedSource.expectNewHeightCalls", () => {
   scenario->Scenario.it("waits for the chain's first height call", ~sources, async (
     ~t,

@@ -404,7 +404,8 @@ fn build_items_page(
                 if scripted.is_empty() {
                     anyhow::bail!(
                         "An item names no event, so it goes to the chain's scripted event, but \
-                         chain {} has none: it has no contract to deliver it through.",
+                         chain {} has none, as it has no contracts. Name the item's event, or \
+                         give the chain a contract.",
                         names.chain_id
                     );
                 }
