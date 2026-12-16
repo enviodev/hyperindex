@@ -1,7 +1,8 @@
 // viem's tests of the actions envio/viem's client sends from Rust call each
 // action as a function of a client: `getBlock(client, args)`. Here such an
 // action, given a client on an http transport, is the same method of the
-// envio/viem public client over the same URL and chain, so viem's own
+// envio/viem public client over the same URL, with the same client
+// settings (chain, account, batch, ...), so viem's own
 // expectations check envio/viem's reads. On any other transport it is
 // viem's own action.
 
@@ -28,10 +29,16 @@ export const throughEnvioClient =
     if (envioClient === undefined) {
       const { transport } = client;
       envioClient = envio.createPublicClient({
-        chain: client.chain,
-        cacheTime: client.cacheTime,
-        pollingInterval: client.pollingInterval,
+        account: client.account,
         batch: client.batch,
+        cacheTime: client.cacheTime,
+        ccipRead: client.ccipRead,
+        chain: client.chain,
+        dataSuffix: client.dataSuffix,
+        experimental_blockTag: client.experimental_blockTag,
+        key: client.key,
+        name: client.name,
+        pollingInterval: client.pollingInterval,
         transport: envio.http(transport.url, {
           batch: transport.batch,
           retryCount: transport.retryCount,
