@@ -352,6 +352,13 @@ pub(crate) unsafe fn truthy_bool(env: napi_env, value: napi_value) -> bool {
     !value.is_null() && unsafe { napi_get_value_bool(env, value, &mut out) } == NAPI_OK && out
 }
 
+/// A JS number as a `u32`, or `None` for anything else.
+pub(crate) unsafe fn uint32(env: napi_env, value: napi_value) -> Option<u32> {
+    let mut out = 0u32;
+    (!value.is_null() && unsafe { napi_get_value_uint32(env, value, &mut out) } == NAPI_OK)
+        .then_some(out)
+}
+
 /// A BigInt's sign (true when negative) and little-endian 64-bit words, or
 /// `None` for anything else.
 pub(crate) unsafe fn read_bigint(env: napi_env, value: napi_value) -> Option<(bool, Vec<u64>)> {

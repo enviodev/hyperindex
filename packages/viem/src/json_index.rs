@@ -31,7 +31,8 @@
 //!   checksummed address (42 characters) is in the text, for a topic past
 //!   the first that is `0x`, 24 zeros and 40 hex digits, and -1 for any
 //!   other. The addresses are appended to the text, after the JSON, hashed
-//!   here, off the JS thread.
+//!   here, off the JS thread, when the index is made with
+//!   `TopicAddresses::Checksummed`; otherwise every entry is -1.
 //!
 //! A `type` string of at most six letters and digits also carries its
 //! value (`type:s0x2`): which fields a transaction has depends on it.
@@ -58,11 +59,24 @@ pub(crate) struct Shapes {
 /// objects come in a few shapes, and JS compiles a builder for each.
 const MAX_SHAPES: usize = 4096;
 
+/// Whether an index checksums the address topics of a reply's logs: only
+/// an action that decodes events reads them, and hashing them is most of
+/// what indexing logs costs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum TopicAddresses {
+    Checksummed,
+    Skipped,
+}
+
 /// `json`'s index, or `None` where JS should `JSON.parse` it: not ASCII
 /// (JS string offsets must be byte offsets), not an object or an array of
 /// objects, a key that is not a plain identifier, a repeated key, text that
 /// does not parse, or a new shape past `MAX_SHAPES`.
-pub(crate) fn index(json: &mut Vec<u8>, shapes: &mut Shapes) -> Option<Vec<i32>> {
+pub(crate) fn index(
+    json: &mut Vec<u8>,
+    shapes: &mut Shapes,
+    topic_addresses: TopicAddresses,
+) -> Option<Vec<i32>> {
     let (mut offsets, addresses) = {
         let mut indexer = Indexer::new(json, shapes)?;
         let start = indexer.skip_whitespace(0);
@@ -72,7 +86,9 @@ pub(crate) fn index(json: &mut Vec<u8>, shapes: &mut Shapes) -> Option<Vec<i32>>
         }
         indexer.finish()
     };
-    append_addresses(json, &mut offsets, &addresses);
+    if topic_addresses == TopicAddresses::Checksummed {
+        append_addresses(json, &mut offsets, &addresses);
+    }
     Some(offsets)
 }
 
@@ -80,9 +96,15 @@ pub(crate) fn index(json: &mut Vec<u8>, shapes: &mut Shapes) -> Option<Vec<i32>>
 /// `None` where the reply is to be read as usual: an `error` that is not
 /// `null`, no `result`, or a result `index` leaves to `JSON.parse`. The
 /// reply's other values are not checked.
-pub(crate) fn index_reply(json: &mut Vec<u8>, shapes: &mut Shapes) -> Option<Vec<i32>> {
+pub(crate) fn index_reply(
+    json: &mut Vec<u8>,
+    shapes: &mut Shapes,
+    topic_addresses: TopicAddresses,
+) -> Option<Vec<i32>> {
     let (mut offsets, addresses) = index_reply_text(json, shapes)?;
-    append_addresses(json, &mut offsets, &addresses);
+    if topic_addresses == TopicAddresses::Checksummed {
+        append_addresses(json, &mut offsets, &addresses);
+    }
     Some(offsets)
 }
 
@@ -603,7 +625,8 @@ mod tests {
     fn indexes_a_block_with_transactions() {
         let json = br#"{"number":"0x1","nonce":"","to":null,"uncles":[],"transactions":[{"type":"0x2","v":1,"input":"a\"b"}],"x":true}"#;
         let mut shapes = Shapes::default();
-        let index = index(&mut json.to_vec(), &mut shapes).expect("indexed");
+        let index =
+            index(&mut json.to_vec(), &mut shapes, TopicAddresses::Checksummed).expect("indexed");
         let mut numbers = vec![None; 15];
         numbers[4] = Some(2.0); // the transaction's `type`, at 8
         numbers[9] = Some(1.0); // the block's `number`, at 18
@@ -632,9 +655,14 @@ mod tests {
     fn indexes_transaction_hashes_and_numbers_shapes_once() {
         let mut shapes = Shapes::default();
         let json = br#"{"transactions":["0xa","0xb"]}"#;
-        let first = index(&mut json.to_vec(), &mut shapes).expect("indexed");
-        let second =
-            index(&mut br#"{"transactions":["0xc"]}"#.to_vec(), &mut shapes).expect("indexed");
+        let first =
+            index(&mut json.to_vec(), &mut shapes, TopicAddresses::Checksummed).expect("indexed");
+        let second = index(
+            &mut br#"{"transactions":["0xc"]}"#.to_vec(),
+            &mut shapes,
+            TopicAddresses::Checksummed,
+        )
+        .expect("indexed");
         assert_eq!(
             (split(first), split(second), shapes.names),
             (
@@ -658,7 +686,14 @@ mod tests {
             br#"{"jsonrpc":"2.0","id":1,"result":null}"#,
             br#"{"jsonrpc":"2.0","id":1}"#,
         ]
-        .map(|reply| index_reply(&mut reply.to_vec(), &mut shapes).map(split));
+        .map(|reply| {
+            index_reply(
+                &mut reply.to_vec(),
+                &mut shapes,
+                TopicAddresses::Checksummed,
+            )
+            .map(split)
+        });
         let numbers = vec![None, None, None, None, Some(1.0)];
         assert_eq!(
             indexed,
@@ -675,8 +710,14 @@ mod tests {
     #[test]
     fn reads_quantities_of_at_most_13_hex_digits() {
         let json = br#"{"a":"0x0","b":"0x1fffffffffffff","c":"0xfffffffffffff","d":"0x","e":"0xg","f":"0XA","g":"0x00aB","h":"1"}"#;
-        let (_, numbers) =
-            split(index(&mut json.to_vec(), &mut Shapes::default()).expect("indexed"));
+        let (_, numbers) = split(
+            index(
+                &mut json.to_vec(),
+                &mut Shapes::default(),
+                TopicAddresses::Checksummed,
+            )
+            .expect("indexed"),
+        );
         // The node is at 5: its fields' pairs start at 8, 10, ... 22.
         assert_eq!(
             numbers,
@@ -708,7 +749,14 @@ mod tests {
             r#"[{{"topics":["{topic}","{topic}","{word}","{upper}","0x1"]}},{{"topics":["{topic}"]}}]"#
         );
         let mut json = reply.clone().into_bytes();
-        let (offsets, _) = split(index(&mut json, &mut Shapes::default()).expect("indexed"));
+        let (offsets, _) = split(
+            index(
+                &mut json,
+                &mut Shapes::default(),
+                TopicAddresses::Checksummed,
+            )
+            .expect("indexed"),
+        );
         let at = |i: i32| offsets[usize::try_from(i).expect("an offset")];
         // Each log's topics' places: the node's first field holds the
         // topics' count and where their pairs are, the places after them.
@@ -744,10 +792,30 @@ mod tests {
     }
 
     #[test]
+    fn checksums_no_address_topic_unless_asked() {
+        let topic = format!(
+            "0x{}f39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+            "0".repeat(24)
+        );
+        let reply = format!(r#"[{{"topics":["{topic}","{topic}"]}}]"#);
+        let mut json = reply.clone().into_bytes();
+        let (offsets, _) = split(
+            index(&mut json, &mut Shapes::default(), TopicAddresses::Skipped).expect("indexed"),
+        );
+        let at = |i: i32| offsets[usize::try_from(i).expect("an offset")];
+        let node = at(at(1));
+        let (count, pairs) = (at(node + 3), at(node + 4));
+        let places: Vec<i32> = (0..count).map(|k| at(pairs + 2 * count + k)).collect();
+        assert_eq!((places, json), (vec![-1, -1], reply.into_bytes()));
+    }
+
+    #[test]
     fn leaves_a_list_of_topics_it_cannot_slice_whole() {
         let mut shapes = Shapes::default();
         let json = br#"[{"topics":["0x1",2],"a":"b"}]"#;
-        let (offsets, _) = split(index(&mut json.to_vec(), &mut shapes).expect("indexed"));
+        let (offsets, _) = split(
+            index(&mut json.to_vec(), &mut shapes, TopicAddresses::Checksummed).expect("indexed"),
+        );
         assert_eq!(
             (offsets, shapes.names),
             (
@@ -770,7 +838,12 @@ mod tests {
             br#"{"a":1"#,
         ] {
             assert!(
-                index(&mut json.to_vec(), &mut Shapes::default()).is_none(),
+                index(
+                    &mut json.to_vec(),
+                    &mut Shapes::default(),
+                    TopicAddresses::Checksummed
+                )
+                .is_none(),
                 "{}",
                 String::from_utf8_lossy(json)
             );

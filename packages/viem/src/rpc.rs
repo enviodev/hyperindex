@@ -12,6 +12,7 @@
 //! (`[name, value, ...]`) and `statusText` come only for a status outside
 //! 200-299, where viem reads them.
 
+use crate::json_index::TopicAddresses;
 use crate::napi::{self, napi_callback_info, napi_env, napi_value};
 use std::ffi::c_void;
 use std::ptr;
@@ -108,7 +109,7 @@ struct CallDone {
     data: Option<Vec<u8>>,
     /// `data` is a request's JSON-RPC `error`, not its `result`.
     rpc_error: bool,
-    /// Where `data`'s values are, for a request made with `indexed`.
+    /// Where `data`'s values are, for a request made with an `indexing`.
     index: Option<Vec<i32>>,
 }
 
@@ -148,11 +149,11 @@ enum Work {
         multicall: Option<(String, usize)>,
     },
     /// Any read-only method, with its params as JSON (`None`: no params);
-    /// `indexed`: its result comes with a `json_index` index.
+    /// with an `indexing`, its result comes with a `json_index` index.
     Request {
         method: String,
         params: Option<String>,
-        indexed: bool,
+        indexing: Option<TopicAddresses>,
     },
 }
 
@@ -781,7 +782,8 @@ enum WireKind {
     Call,
     Aggregate,
     Request,
-    IndexedRequest,
+    /// A request whose result is indexed, its address topics as given.
+    IndexedRequest(TopicAddresses),
 }
 
 /// `aggregate3((address target, bool allowFailure, bytes callData)[])`,
@@ -922,15 +924,14 @@ fn plan_wires(queued: &[Queued]) -> (Vec<Wire>, Vec<(u32, Option<u32>)>) {
             Work::Request {
                 method,
                 params,
-                indexed,
+                indexing,
             } => wires.push(Wire {
                 method: method.clone(),
                 params: params.clone(),
                 members: vec![(call.id, None)],
-                kind: if *indexed {
-                    WireKind::IndexedRequest
-                } else {
-                    WireKind::Request
+                kind: match indexing {
+                    Some(topic_addresses) => WireKind::IndexedRequest(*topic_addresses),
+                    None => WireKind::Request,
                 },
             }),
             Work::Call {
@@ -1017,7 +1018,7 @@ async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wir
                     .unwrap_or_else(|| vec![None; wire.members.len()]),
                 false,
             ),
-            (WireKind::Request | WireKind::IndexedRequest, Some(Answer::Error(json))) => {
+            (WireKind::Request | WireKind::IndexedRequest(_), Some(Answer::Error(json))) => {
                 (vec![Some(json)], true)
             }
             (WireKind::Aggregate, _) => (vec![None; wire.members.len()], false),
@@ -1030,10 +1031,13 @@ async fn send_chunk(endpoint: Arc<Endpoint>, shared: Arc<Shared>, chunk: Vec<Wir
                 .zip(answers)
                 .map(|(&(id, plan), mut data)| {
                     let index = match (&mut data, wire.kind, rpc_error) {
-                        (Some(json), WireKind::IndexedRequest, false) => crate::json_index::index(
-                            json,
-                            &mut shared.shapes.lock().expect("unpoisoned"),
-                        ),
+                        (Some(json), WireKind::IndexedRequest(topic_addresses), false) => {
+                            crate::json_index::index(
+                                json,
+                                &mut shared.shapes.lock().expect("unpoisoned"),
+                                topic_addresses,
+                            )
+                        }
                         _ => None,
                     };
                     Finished::Call(CallDone {
@@ -1137,10 +1141,11 @@ async fn send_calls(
     // reply and no copy of it.
     if let [wire] = wires
         && !batched
-        && wire.kind == WireKind::IndexedRequest
+        && let WireKind::IndexedRequest(topic_addresses) = wire.kind
         && let Some(index) = crate::json_index::index_reply(
             &mut bytes,
             &mut shared.shapes.lock().expect("unpoisoned"),
+            topic_addresses,
         )
     {
         return vec![Some(Answer::Indexed(bytes, index))];
@@ -1148,7 +1153,7 @@ async fn send_calls(
     // A request's result or error as its JSON text; a call's result as the
     // bytes of its hex.
     let data_of = |reply: &Reply<'_>, kind: WireKind| {
-        if matches!(kind, WireKind::Request | WireKind::IndexedRequest) {
+        if matches!(kind, WireKind::Request | WireKind::IndexedRequest(_)) {
             // As viem: an `error` that is there fails the request.
             return match (reply.error, reply.result) {
                 (Some(error), _) if error.get() != "null" => {
@@ -1188,14 +1193,14 @@ async fn send_calls(
     }
 }
 
-/// `rpcRequest(endpoint, method, params, indexed)`: queues a read-only
+/// `rpcRequest(endpoint, method, params, indexing)`: queues a read-only
 /// JSON-RPC request (`params` as JSON) for `rpcFlush`; its `result` comes
 /// back as JSON text (status 4), or its JSON-RPC `error` (status 5). With
-/// `indexed`, a result `json_index` can index comes as status 6: its shapes,
-/// its text and its index. Returns its id, or `undefined` where viem should
-/// send it.
+/// `indexing` 1, or 2 to checksum its logs' address topics too, a result
+/// `json_index` can index comes as status 6: its shapes, its text and its
+/// index. Returns its id, or `undefined` where viem should send it.
 pub(crate) unsafe extern "C" fn rpc_request(env: napi_env, info: napi_callback_info) -> napi_value {
-    let [endpoint, method, params, indexed] = unsafe { napi::args::<4>(env, info) };
+    let [endpoint, method, params, indexing] = unsafe { napi::args::<4>(env, info) };
     unsafe {
         let Some(rpc) = crate::instance(env).rpc.as_mut() else {
             return napi::undefined(env);
@@ -1240,7 +1245,11 @@ pub(crate) unsafe extern "C" fn rpc_request(env: napi_env, info: napi_callback_i
             work: Work::Request {
                 method,
                 params,
-                indexed: napi::truthy_bool(env, indexed),
+                indexing: match napi::uint32(env, indexing) {
+                    Some(1) => Some(TopicAddresses::Skipped),
+                    Some(2) => Some(TopicAddresses::Checksummed),
+                    _ => None,
+                },
             },
         });
         napi::number(env, f64::from(id))

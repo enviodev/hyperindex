@@ -75,6 +75,7 @@ for (const [name, lib] of [["viem", viem], ["envio", envio]]) {
   await run(`${name}: getTransactionReceipt (4 logs)`, 3, 256, (i) => plain.getTransactionReceipt({ hash: hashes[i % 4096] }));
   await run(`${name}: getBlock, 150 tx hashes`, 3, 64, (i) => plain.getBlock({ blockNumber: BigInt(i + 1) }));
   await run(`${name}: getBlock, 150 transactions`, 3, 16, (i) => plain.getBlock({ blockNumber: BigInt(i + 1), includeTransactions: true }));
+  await run(`${name}: getLogs, 1000 logs`, 3, 8, (i) => plain.getLogs({ fromBlock: BigInt(i + 1), toBlock: BigInt(i + 1) }));
   await run(`${name}: getContractEvents, 1000 logs`, 3, 8, (i) => plain.getContractEvents({ abi: transferAbi, fromBlock: BigInt(i + 1), toBlock: BigInt(i + 1) }));
   const filter = only && !`${name}: getFilterChanges, 1000 logs`.includes(only) ? undefined : await plain.createContractEventFilter({ abi: transferAbi });
   await run(`${name}: getFilterChanges, 1000 logs`, 3, 8, () => plain.getFilterChanges({ filter }));

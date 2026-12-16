@@ -11,7 +11,7 @@ import { formatAbiItem } from "./vendor/js/utils.js";
 export * from "./vendor/js/index.js";
 export { http } from "./http.js";
 import * as viemActions from "./vendor/js/actions.js";
-import { NotFound, nativeCalls, sendCall, sendIndexed, viemOnly } from "./http.js";
+import { Indexing, NotFound, nativeCalls, sendCall, sendIndexed, viemOnly } from "./http.js";
 import { IndexedReply, eventLogMergerOf, formatContextsOf, formatList, formatObject, topicAddressesOf, viemFormat } from "./format.js";
 import { celo, zksync } from "./vendor/js/internal/chain-formatters.js";
 
@@ -1677,6 +1677,7 @@ const getLogsOf =
               return logs;
             },
             async (signal) => formatLogs(await client.request({ method: "eth_getLogs", params }, { signal })),
+            events ? Indexing.valuesAndTopicAddresses : Indexing.values,
           );
     if (!events) return formattedLogs;
     return parseLogs({ abi: events, args, logs: formattedLogs, strict }, merge, topicAddresses);
@@ -1689,10 +1690,10 @@ const getLogsOf =
 const filterLogsOf = (client, calls, method) => async ({ filter }) => {
   const strict = method === "eth_getFilterChanges" ? "strict" in filter && filter.strict : (filter.strict ?? false);
   const params = [filter.id];
+  const hasAbi = method === "eth_getFilterChanges" ? "abi" in filter && filter.abi : filter.abi;
   const onLogs = (logs, formattedLogs, merge, topicAddresses) => {
     if (method === "eth_getFilterChanges" && typeof logs[0] === "string") return logs;
     formattedLogs ??= logs.map((log) => viem.formatLog(log));
-    const hasAbi = method === "eth_getFilterChanges" ? "abi" in filter && filter.abi : filter.abi;
     if (!hasAbi) return formattedLogs;
     return parseLogs({ abi: filter.abi, eventName: filter.eventName, logs: formattedLogs, strict }, merge, topicAddresses);
   };
@@ -1710,6 +1711,7 @@ const filterLogsOf = (client, calls, method) => async ({ filter }) => {
         : onLogs(reply.parse());
     },
     async (signal) => onLogs(await client.request({ method, params }, { signal })),
+    hasAbi ? Indexing.valuesAndTopicAddresses : Indexing.values,
   );
 };
 

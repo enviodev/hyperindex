@@ -244,7 +244,7 @@ const withNativeCalls = (config, makeTransport) => (params) => {
       }
       start();
       calls.endpoint ??= endpointOf(calls);
-      const id = native.rpcRequest(calls.endpoint, method, json, false);
+      const id = native.rpcRequest(calls.endpoint, method, json, Indexing.none);
       if (id === undefined) return fallback();
       return queued(calls, id, fallback, 0, false, { method, params }, transport.value.url);
     };
@@ -304,13 +304,19 @@ export const sendCall = (calls, to, data, block, plan, fallback, multicall, mult
   return queued(calls, id, fallback, multicall !== undefined ? wait : 0, multicall !== undefined);
 };
 
+// How the addon indexes a request's result: not at all (the result comes as
+// JSON text), its values, or its values and the checksummed address of each
+// address topic of its logs, which only an action that decodes events reads.
+export const Indexing = { none: 0, values: 1, valuesAndTopicAddresses: 2 };
+
 // Sends `method` from Rust for an action that formats its result itself:
 // resolves to an `IndexedReply`, to the parsed result where the addon could
 // not index it, or, on any failure, to `fallback(signal)`'s, which makes the
 // action through viem with `signal` on its requests (for a JSON-RPC error,
 // one that replays it). `onReply` turns a reply into the action's result,
-// and any error it throws is also viem's to make again.
-export const sendIndexed = (calls, method, params, onReply, fallback) => {
+// and any error it throws is also viem's to make again. `indexing` is one of
+// `Indexing`'s indexed kinds.
+export const sendIndexed = (calls, method, params, onReply, fallback, indexing = Indexing.values) => {
   let json;
   try {
     json = viem.stringify(params);
@@ -319,7 +325,7 @@ export const sendIndexed = (calls, method, params, onReply, fallback) => {
   }
   start();
   calls.endpoint ??= endpointOf(calls);
-  const id = native.rpcRequest(calls.endpoint, method, json, true);
+  const id = native.rpcRequest(calls.endpoint, method, json, indexing);
   if (id === undefined) return fallback(viemOnly);
   let fellBack = false;
   const viaViem = (error) => {
