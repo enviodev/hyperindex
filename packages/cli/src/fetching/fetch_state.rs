@@ -2641,3 +2641,7 @@ fn rollback_pending_queries(
     }
     Ok(adjusted)
 }
+
+#[cfg(test)]
+#[path = "fetch_state_argued_invariant_tests.rs"]
+mod argued_invariant_tests;

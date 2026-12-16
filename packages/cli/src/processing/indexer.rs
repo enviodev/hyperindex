@@ -1439,3 +1439,7 @@ mod tests {
 #[cfg(test)]
 #[path = "indexer_final_invariant_tests.rs"]
 mod final_invariant_tests;
+
+#[cfg(test)]
+#[path = "indexer_argued_invariant_tests.rs"]
+mod argued_invariant_tests;

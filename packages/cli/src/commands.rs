@@ -174,3 +174,7 @@ pub(crate) mod git {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+#[path = "commands_argued_invariant_tests.rs"]
+mod argued_invariant_tests;

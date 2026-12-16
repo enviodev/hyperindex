@@ -542,3 +542,7 @@ mod tests {
         assert!(abi.events.iter().any(|(name, _)| name == "UpdatedGravatar"));
     }
 }
+
+#[cfg(test)]
+#[path = "evm_prompts_argued_invariant_tests.rs"]
+mod argued_invariant_tests;
