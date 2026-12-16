@@ -32,3 +32,19 @@ test("each viem subpath but viem/window is envio/viem/<subpath>, with the same e
     Object.fromEntries(await Promise.all(subpaths.map(async (subpath) => [subpath, await names(`${prefix}/${subpath.slice(2)}`)])));
   expect(await exportsOf("envio/viem")).toEqual(await exportsOf("viem"));
 });
+
+test("loads its addon from the platform packages envio loads its own from, in the same order", async () => {
+  const { addonCandidates } = await import("envio/viem/native.js");
+  const Core = await import("envio/src/Core.res.mjs");
+  const hosts = [
+    ["linux", "x64", true],
+    ["linux", "x64", false],
+    ["linux", "arm64", true],
+    ["darwin", "x64", false],
+    ["darwin", "arm64", false],
+    ["win32", "x64", false],
+  ] as const;
+  expect(hosts.map(([platform, arch, glibc]) => addonCandidates(platform, arch, glibc))).toEqual(
+    hosts.map(([platform, arch, glibc]) => Core.addonCandidates(platform, arch, glibc)),
+  );
+});

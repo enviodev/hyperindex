@@ -226,19 +226,31 @@ let addCommand = () =>
   | _ => "npm install"
   }
 
-let loadAddon = () => {
-  let req = createRequire(importMetaUrl)
-
-  // npm's `libc` field installs only the matching package on Linux, so the
-  // wrong name throws MODULE_NOT_FOUND immediately and the next candidate
-  // wins. An empty list means the host isn't a publish target.
-  let candidates = switch (processPlatform, processArch) {
-  | ("linux", "x64") => [`envio-linux-x64`, `envio-linux-x64-musl`]
+// The platform packages that may hold the host's binary, in the order to try
+// them. An empty list means the host isn't a publish target. npm, bun and
+// pnpm 10.29.1+ install only the linux-x64 package matching the host's libc;
+// yarn 1 and older pnpm install both, so the host's own comes first: the
+// other one would fail to dlopen rather than be missing.
+let addonCandidates = (~platform, ~arch, ~glibc) =>
+  switch (platform, arch) {
+  | ("linux", "x64") if glibc => [`envio-linux-x64`, `envio-linux-x64-musl`]
+  | ("linux", "x64") => [`envio-linux-x64-musl`, `envio-linux-x64`]
   | ("linux", "arm64") => [`envio-linux-arm64`]
   | ("darwin", "x64") => [`envio-darwin-x64`]
   | ("darwin", "arm64") => [`envio-darwin-arm64`]
   | _ => []
   }
+
+let loadAddon = () => {
+  let req = createRequire(importMetaUrl)
+
+  // A missing package throws MODULE_NOT_FOUND immediately and the next
+  // candidate is tried.
+  let candidates = addonCandidates(
+    ~platform=processPlatform,
+    ~arch=processArch,
+    ~glibc=processPlatform === "linux" && isGlibc(),
+  )
 
   // Only swallow MODULE_NOT_FOUND (the optional package isn't installed on
   // this host). Any other failure - corrupt .node, ABI mismatch, dlopen
@@ -280,11 +292,7 @@ let loadAddon = () => {
       | [] =>
         `envio doesn't support ${host}. Supported: linux-x64 (glibc/musl), linux-arm64, darwin-x64, darwin-arm64.`
       | _ =>
-        let pkg = if processPlatform === "linux" && processArch === "x64" && !isGlibc() {
-          `envio-linux-x64-musl`
-        } else {
-          candidates->Array.getUnsafe(0)
-        }
+        let pkg = candidates->Array.getUnsafe(0)
         `envio's native binary for ${host} isn't installed (package "${pkg}"). This happens when optional dependencies are skipped (--omit=optional, --no-optional) or the lockfile was generated on another platform.
 Reinstall dependencies, or add the package explicitly: ${addCommand()} ${pkg}@${version}`
       }

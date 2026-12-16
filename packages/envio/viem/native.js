@@ -10,15 +10,31 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 
-const platformPackages = {
-  "linux-x64": ["envio-linux-x64", "envio-linux-x64-musl"],
-  "linux-arm64": ["envio-linux-arm64"],
-  "darwin-x64": ["envio-darwin-x64"],
-  "darwin-arm64": ["envio-darwin-arm64"],
+const isGlibc = () => Boolean(process.report?.getReport().header.glibcVersionRuntime);
+
+/**
+ * The platform packages that may hold the host's binary, in the order to try
+ * them: the same as envio's own `Core.addonCandidates`. yarn 1 and pnpm before
+ * 10.29.1 install both linux-x64 packages, so the host's libc comes first.
+ */
+export const addonCandidates = (platform, arch, glibc) => {
+  switch (`${platform}-${arch}`) {
+    case "linux-x64":
+      return glibc ? ["envio-linux-x64", "envio-linux-x64-musl"] : ["envio-linux-x64-musl", "envio-linux-x64"];
+    case "linux-arm64":
+      return ["envio-linux-arm64"];
+    case "darwin-x64":
+      return ["envio-darwin-x64"];
+    case "darwin-arm64":
+      return ["envio-darwin-arm64"];
+    default:
+      return [];
+  }
 };
 
 const loadInstalled = () => {
-  for (const pkg of platformPackages[`${process.platform}-${process.arch}`] ?? []) {
+  const glibc = process.platform === "linux" && isGlibc();
+  for (const pkg of addonCandidates(process.platform, process.arch, glibc)) {
     try {
       return require(`${pkg}/viem.node`);
     } catch (error) {

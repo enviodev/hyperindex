@@ -73,9 +73,11 @@ export function buildPackageJson(
 
   pkg.bin = "./bin.mjs";
 
-  // Add optional platform-specific dependencies. npm/pnpm use the `libc`
-  // field in each platform package's package.json to skip the wrong flavor
-  // on Linux (glibc vs musl).
+  // Add optional platform-specific dependencies. npm, bun and pnpm 10.29.1+
+  // use the `libc` field in each platform package's package.json to skip the
+  // wrong flavor on Linux (glibc vs musl). The registry's install metadata
+  // leaves `libc` out, so yarn 1 and older pnpm install both binaries
+  // (~40 MB each), and load the right one.
   pkg.optionalDependencies = {
     "envio-linux-x64": platformPkgVersion,
     "envio-linux-x64-musl": platformPkgVersion,
