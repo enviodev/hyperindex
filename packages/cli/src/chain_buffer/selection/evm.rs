@@ -333,7 +333,22 @@ impl SelectionBuilder {
             // Split across partitions, a filter pairing the contract's
             // addresses can't ask for this partition's alone in every
             // position: the other end of a log may sit in another partition.
-            let holds_every_address = address_set.holds_every_address_of(contract_name);
+            // Only a filter that pairs them needs the check: a listed one
+            // with any address position (the emitter is the other end), a
+            // wildcard one with two or more.
+            let pairs_addresses = by_contract.get(contract_name).is_some_and(|filters| {
+                filters
+                    .iter()
+                    .any(|(filter, _)| filter.contract_address_positions() >= 1)
+            }) || wildcard_by_contract.get(contract_name).is_some_and(
+                |filters| {
+                    filters
+                        .iter()
+                        .any(|(filter, _)| filter.contract_address_positions() >= 2)
+                },
+            );
+            let holds_every_address =
+                !pairs_addresses || address_set.holds_every_address_of(contract_name);
             let keyed_by_each_contract_address = |filter: &TopicFilter| {
                 if holds_every_address {
                     Vec::new()

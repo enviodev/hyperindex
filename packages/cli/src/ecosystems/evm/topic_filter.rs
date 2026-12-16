@@ -91,6 +91,14 @@ impl TopicFilter {
         self.keyed_by(None, &[])
     }
 
+    /// How many positions take the contract's addresses.
+    pub(crate) fn contract_address_positions(&self) -> usize {
+        self.0
+            .iter()
+            .filter(|c| matches!(c, TopicConstraint::ContractAddresses))
+            .count()
+    }
+
     fn keyed_by(&self, key: Option<usize>, address_topics: &[String]) -> [Vec<String>; 4] {
         std::array::from_fn(|position| {
             let constraint = &self.0[position];
