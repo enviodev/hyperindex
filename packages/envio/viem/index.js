@@ -376,7 +376,12 @@ const eventPlan = (item) => {
   const addressTopics = indexed.flatMap((index, i) => (index.kind === "address" ? [i] : []));
   const addressPair = addressTopics.length >= 2 ? addressTopics.slice(0, 2) : null;
   const nonIndexedPlan = nonIndexed.length > 0 ? planOf(nonIndexed) : -1;
-  return { name: item.name, inputs, isUnnamed, indexed, nonIndexed, nonIndexedPlan, names: nonIndexed.map((x) => x.name), addressPair };
+  // The args object, keyed as viem assigns them: indexed inputs first.
+  const keys = [...indexed.map((index) => index.param.name), ...nonIndexed.map((x) => x.name)];
+  const buildArgs = isUnnamed
+    ? null
+    : new Function("t", "d", `return { ${keys.map((k, i) => `${JSON.stringify(k)}: ${i < indexed.length ? `t[${i}]` : `d[${i - indexed.length}]`}`).join(", ")} };`);
+  return { name: item.name, inputs, isUnnamed, indexed, nonIndexed, nonIndexedPlan, buildArgs, addressPair };
 };
 
 const decodeTopic = (index, topic) => {
@@ -409,42 +414,39 @@ export function decodeEventLog(parameters) {
 // decide (and maybe throw).
 const decodeEventOfRow = (compiled, row, data, topics) => {
   const plan = compiled.eventPlans[row];
-  const args = plan?.isUnnamed ? [] : {};
-  let ok = plan !== null;
+  if (plan === null) return undefined;
+  const { indexed, addressPair } = plan;
+  const indexedValues = new Array(indexed.length);
   let pair;
-  if (ok && plan.addressPair !== null) {
-    const [first, second] = plan.addressPair;
+  if (addressPair !== null) {
+    const [first, second] = addressPair;
     const both = topics[first + 1] && topics[second + 1] ? native.topicAddressPair(topics[first + 1], topics[second + 1]) : undefined;
     if (both !== undefined) pair = [first, both.slice(0, 42), second, both.slice(42)];
   }
-  for (let i = 0; ok && i < plan.indexed.length; i++) {
+  for (let i = 0; i < indexed.length; i++) {
     const topic = topics[i + 1];
-    const index = plan.indexed[i];
     const value =
       pair !== undefined && i === pair[0] ? pair[1]
       : pair !== undefined && i === pair[2] ? pair[3]
-      : topic ? decodeTopic(index, topic) : undefined;
-    if (value === undefined) ok = false;
-    else args[plan.isUnnamed ? index.argIndex : index.param.name] = value;
+      : topic ? decodeTopic(indexed[i], topic) : undefined;
+    if (value === undefined) return undefined;
+    indexedValues[i] = value;
   }
-  if (ok && plan.nonIndexed.length > 0) {
-    const decoded = data && data !== "0x" && plan.nonIndexedPlan >= 0 ? native.abiDecode(plan.nonIndexedPlan, data, 0) : undefined;
-    if (decoded === undefined) ok = false;
-    else if (plan.isUnnamed) {
-      let dataIndex = 0;
-      for (let i = 0; i < plan.inputs.length; i++)
-        if (args[i] === undefined && dataIndex < decoded.length) args[i] = decoded[dataIndex++];
-    } else for (let i = 0; i < plan.names.length; i++) args[plan.names[i]] = decoded[i];
+  let decoded;
+  if (plan.nonIndexed.length > 0) {
+    decoded = data && data !== "0x" && plan.nonIndexedPlan >= 0 ? native.abiDecode(plan.nonIndexedPlan, data, 0) : undefined;
+    if (decoded === undefined) return undefined;
   }
-  if (ok) {
-    let hasArgs = false;
-    for (const _ in args) {
-      hasArgs = true;
-      break;
-    }
-    return { eventName: plan.name, args: hasArgs ? args : undefined };
-  }
-  return undefined;
+  if (plan.inputs.length === 0) return { eventName: plan.name, args: undefined };
+  if (plan.buildArgs !== null) return { eventName: plan.name, args: plan.buildArgs(indexedValues, decoded) };
+  // Unnamed inputs: an array, indexed values at their input positions and
+  // the data's values filling the rest in order.
+  const args = [];
+  for (let i = 0; i < indexed.length; i++) args[indexed[i].argIndex] = indexedValues[i];
+  let dataIndex = 0;
+  for (let i = 0; i < plan.inputs.length; i++)
+    if (args[i] === undefined && dataIndex < (decoded?.length ?? 0)) args[i] = decoded[dataIndex++];
+  return { eventName: plan.name, args };
 };
 
 // Whether viem's parseEventLogs over `abi` decodes each log with at most
@@ -1404,7 +1406,7 @@ const getLogsOf =
     if (blockRange !== undefined)
       return viemGetLogs({ address, blockHash, fromBlock, toBlock, event, events: events_, args, blockRange, strict: strict_ });
     const strict = strict_ ?? false;
-    const events = events_ ?? (event ? [event] : undefined);
+    const events = events_ ?? (event ? eventListOf(event) : undefined);
     const topics = encodeEventFilterTopics({ args: events_ ? undefined : args, event, events: events_ });
     const params = blockHash
       ? [{ address, topics, blockHash }]
@@ -1443,11 +1445,34 @@ const encodeEventFilterTopics = ({ args, event, events: events_ }) => {
   return [encoded];
 };
 
+// getLogs parses logs against an ABI it builds each call: `[event]`, or a
+// contract's events. One array per event, and per ABI and event name, lets
+// the compiled ABI cache hit, under its assumption that an ABI is not
+// mutated after its first use.
+const eventLists = new WeakMap();
+const eventListOf = (event) => {
+  if (typeof event !== "object" || event === null) return [event];
+  let list = eventLists.get(event);
+  if (list === undefined) {
+    list = [event];
+    eventLists.set(event, list);
+  }
+  return list;
+};
+const contractEvents = new WeakMap();
+
 // viem's getContractEvents (actions/public/getContractEvents.ts), through
 // the getLogs above.
 const getContractEvents = async (getLogs, { abi, address, args, blockHash, eventName, fromBlock, toBlock, strict }) => {
-  const event = eventName ? viem.getAbiItem({ abi, name: eventName }) : undefined;
-  const events = !event ? abi.filter((x) => x.type === "event") : undefined;
+  let byName = Array.isArray(abi) ? contractEvents.get(abi) : undefined;
+  if (byName === undefined && Array.isArray(abi)) contractEvents.set(abi, (byName = new Map()));
+  let selected = byName?.get(eventName);
+  if (selected === undefined) {
+    const event = eventName ? viem.getAbiItem({ abi, name: eventName }) : undefined;
+    selected = { event, events: !event ? abi.filter((x) => x.type === "event") : undefined };
+    byName?.set(eventName, selected);
+  }
+  const { event, events } = selected;
   return getLogs({ address, args, blockHash, event, events, fromBlock, toBlock, strict });
 };
 

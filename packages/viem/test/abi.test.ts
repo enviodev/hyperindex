@@ -95,6 +95,31 @@ test("decodeEventLog matches viem on real encodings", () => {
   fc.assert(fc.property(logs.chain((l) => mutate(l.data).map((data) => ({ ...l, data }))), (l) => same("decodeEventLog", { abi: erc20, ...l })), runs);
 });
 
+test("decodeEventLog matches viem on data made only of integers, and on repeated or special arg names", () => {
+  const abi = viem.parseAbi([
+    "event Swap(address indexed sender, int256 amount0, int256 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick)",
+    "event Small(uint8 a, int8 b, uint48 c, int48 d, uint56 e, int56 f)",
+    "event Unnamed(uint256 indexed, int16, uint256)",
+  ]).concat([
+    { type: "event", name: "Keys", inputs: [{ type: "uint256", name: "a", indexed: true }, { type: "int8", name: "__proto__" }, { type: "uint256", name: "a" }] },
+  ] as any);
+  const word = fc.oneof(
+    fc.uint8Array({ minLength: 32, maxLength: 32 }).map((b) => viem.bytesToHex(b).slice(2)),
+    fc.bigInt({ min: 0n, max: 2n ** 64n }).map((n) => n.toString(16).padStart(64, "0")),
+    fc.bigInt({ min: 1n, max: 2n ** 64n }).map((n) => (2n ** 256n - n).toString(16)),
+  );
+  const log = fc.tuple(fc.constantFrom(...abi), fc.array(word, { minLength: 0, maxLength: 7 }), word).chain(([event, words, topic]) =>
+    fc.oneof(
+      mutate(`0x${words.join("")}`),
+      fc.constantFrom(`0x${words.join("")}0`, `0x${words.join("")} `, ` 0x${words.join("")}`, `0x${words.join("").replace(/.$/, "g")}`),
+    ).map((data) => ({
+      topics: [viem.toEventSelector(formatAbiItem(event)), `0x${topic}`],
+      data,
+    })),
+  );
+  fc.assert(fc.property(log, fc.constantFrom(undefined, true, false), (l, strict) => same("decodeEventLog", { abi, ...l, strict })), runs);
+});
+
 test("parseEventLogs matches viem", () => {
   // Without the anonymous event: every log has at most one candidate event.
   const plain = erc20.filter((x) => !("anonymous" in x));
