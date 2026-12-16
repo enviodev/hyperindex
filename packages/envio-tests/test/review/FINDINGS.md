@@ -35,6 +35,7 @@ that may be intended.
 | H7 | With `-d`, the runtime reads the launch directory's `.env`, the Docker/metrics code reads the project's. The indexer can write to the wrong database or schema. | `shell/Cli_repro.sh 2` | `IndexerEnv.res:6` `import 'dotenv/config'` at import time | Bug. Load `<project_root>/.env` once, after `-d` is resolved. |
 | H8 | In a multichain indexer, a chain rolled back because of another chain's reorg misses its own not-yet-detected reorg: new-fork events in that span are never indexed. Narrow timing window. | `Proc_SiblingReorgLost` | Rollback drops the sibling's stored hashes above the target; the refetch has nothing to compare (`processing/indexer.rs`, `chain.rs`, `fetching/fetcher.rs`) | Real, silent, rare. Verify a sibling's dropped hashes with a block-hash lookup before dropping them. |
 | H9 | `envio init fuel contract-import ... --all-events` scaffolds an indexer that cannot start (`Call` registered without wildcard). It is the command the e2e suite uses, with tests off. | `shell/Eco_repro_fuel_init_call.sh`, `shell/Cli_repro.sh 9` | `cli_args/interactive_init/fuel_prompts.rs:133-152` | Bug. Leave `Call` out of `--all-events`. |
+| H10 | Split run (`ENVIO_PG_MAX_CONNECTIONS >= 4` with per-chain entities, as every init template sets) or `envio start --chain`: handlers see only the worker's own chains in `indexer.chainIds` / `indexer.chains`. Reading another chain's config crashes; iterating gets a subset. | `shell/Rst_repro.sh 1` | `run/Main.res:513` loads the worker config with isolated chains; `indexer/config.rs:573-606` | Bug: the same handler changes behaviour with an env var. Keep all chains in the user-facing object. |
 
 ## Medium
 
@@ -72,6 +73,8 @@ that may be intended.
 | M30 | `raw_events: true` stores garbage for indexed array/struct params (the hash split into characters). | `Run_RawEventsIndexedDynamicParam` | `handlers/EventConfigBuilder.res:118-122` `buildParamsSchema` | Clear bug, small fix; same root as C2. |
 | M31 | Under `envio start` / `envio dev`, error stacks from TypeScript handlers point at the wrong line (source maps applied twice on current Node 22). Correct under vitest. | `Run_HandlerStackLine.test.ts` | `TsModuleHooks.mjs:37-42` wraps Node's own default formatter | Real bug. Wrap only a foreign formatter. |
 | M32 | An `onBlock` `where` of the wrong outer shape (`{ number: { _every: 100 } }` without the `block` wrapper, or extra keys) is silently read as "every block". | `Lft_OnBlockWhereShape` | `ecosystems/Evm.res:33-35` `onBlockFilterSchema` is not strict (same in `Fuel.res`, `Svm.res`) | Bug: `onEvent` and `onTransaction` reject the same mistake. Make the wrappers strict. |
+| M33 | `S.unknown` is declared in `index.d.ts` but missing at runtime: `createEffect({ input: S.unknown })` type-checks, then fails with "Expected undefined". | `Rst_SchemaUnknown` | `index.js` `S` object has no `unknown` key | Certain bug, one line; add a test that every declared `S` key exists. |
+| M34 | The erc20 init template credits the balance on a self-transfer (`from == to`): both accounts are read before either write. | `Rst_Erc20TemplateSelfTransfer` | `templates/static/erc20_template/typescript/src/handlers/ERC20.ts` | Bug in the template users copy. Check the other language variants. |
 
 ## Low
 
@@ -96,6 +99,8 @@ that may be intended.
 | L17 | Fuel `--all-events` import fails when the ABI logs a struct named Transfer/Mint/Burn/Call. | shell, see H9 |
 | L18 | SVM: Anchor 0.30+ account groups flatten to mixed-case names (`deposit_accountsOwner`); a simulated nested `path` defaults to `isInner: false`; a recursive IDL type is typed `unknown`. | `Svm_AnchorSnakeCaseGroupAccounts`, `Svm_SimulateNestedPathIsInner`, `Svm_RecursiveIdlTypeUnknown` |
 | L19 | CLI: `init -d <path>` without `-n` uses the path as the project name and does not JSON-escape it; `init` refuses a folder holding `.git`; `local --start-block` / `--rpc-url` are ignored on HyperSync chains; an invalid `LOG_STRATEGY` prints a raw JS stack; `envio tools` exits 0 on error; `ENVIO_HASURA=0` is false for the runtime and true for Docker. | `shell/Cli_repro.sh 7,11,12` |
+| L20 | The TUI shows the Hasura GraphQL link and admin secret when `ENVIO_HASURA=false`. | `shell/Rst_repro.sh 2` |
+| L21 | `handlers:` pointing at a missing directory fails with "Nothing to fetch on chain 1" instead of naming the path. | `shell/Rst_repro.sh 3` |
 
 ## Not confirmed (worth a look)
 
