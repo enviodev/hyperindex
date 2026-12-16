@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import type { Plugin } from "vitest/config";
 import type { Skip } from "./skips.ts";
+import { actions } from "./actions.ts";
 import { definitionOf, valueExports } from "./viemSource.ts";
 
 const virtualPrefix = "\0envio-viem-upstream:";
@@ -36,6 +37,8 @@ export const redirectToEnvioViem = (options: {
   /** Where each error class of the vendored viem can be imported from, by class name. */
   vendoredErrorClasses: Map<string, { file: string; exportName: string }>;
   skips: Skip[];
+  /** Whether the actions of `actions.ts` are envio/viem's client's. */
+  redirectActions: boolean;
 }): Plugin => {
   const { sourceRoot, overridden, npmViemEntry, vendoredErrorClasses } = options;
   const insideSource = (id: string) => id.startsWith(sourceRoot + sep);
@@ -75,6 +78,8 @@ export const redirectToEnvioViem = (options: {
     return found;
   };
 
+  const actionOf = (file: string) => actions[file.slice(sourceRoot.length + 1)];
+
   return {
     name: "envio-viem-upstream-redirect",
     enforce: "pre",
@@ -89,7 +94,12 @@ export const redirectToEnvioViem = (options: {
       }
       if (!resolved) return null;
       const file = resolved.id.split("?")[0];
-      if (isTestFile(importer) && insideSource(file) && file.endsWith(".ts") && (overriddenExports(file).length > 0 || errorClasses(file).length > 0)) {
+      if (
+        isTestFile(importer) &&
+        insideSource(file) &&
+        file.endsWith(".ts") &&
+        (overriddenExports(file).length > 0 || errorClasses(file).length > 0 || (options.redirectActions && actionOf(file) !== undefined))
+      ) {
         return virtualPrefix + file;
       }
       return resolved;
@@ -101,6 +111,12 @@ export const redirectToEnvioViem = (options: {
       const lines = [`export * from ${JSON.stringify(file)};`];
       for (const { name, envio, envioName } of overriddenExports(file))
         lines.push(`export { ${envioName === name ? name : `${envioName} as ${name}`} } from ${JSON.stringify(envio)};`);
+      const action = options.redirectActions ? actionOf(file) : undefined;
+      if (action !== undefined) {
+        lines.push(`import { ${action} as original } from ${JSON.stringify(file)};`);
+        lines.push(`import { throughEnvioClient } from ${JSON.stringify(join(import.meta.dirname, "actions.ts"))};`);
+        lines.push(`export const ${action} = throughEnvioClient(${JSON.stringify(action)}, original);`);
+      }
       const classes = errorClasses(file);
       for (const name of classes) {
         const { file: from, exportName } = vendoredErrorClasses.get(name)!;

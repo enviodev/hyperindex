@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import type { TestModule } from "vitest/node";
 import { startVitest } from "vitest/node";
 import { vendorViem } from "../../build-envio/src/vendor-viem.ts";
+import { actions } from "./actions.ts";
 import { redirectToEnvioViem } from "./redirect.ts";
 import { skips } from "./skips.ts";
 import {
@@ -115,10 +116,22 @@ for (const file of [vendoredViemPath, ...readdirSync(chunksDir).map((chunk) => j
 }
 
 // With ENVIO_VIEM_ANVIL=1, the tests that need an anvil node run too, under
-// viem's own global setup, which starts its anvil forks (anvil on PATH; the
-// mainnet fork from VITE_ANVIL_FORK_URL, viem's default archive node
-// otherwise).
+// viem's own global setup, which starts its anvil forks (anvil on PATH, the
+// version viem's CI pins; the mainnet fork from VITE_ANVIL_FORK_URL, viem's
+// default archive node otherwise), and so do the tests of the actions
+// envio/viem's client replaces, each through an envio/viem client
+// (actions.ts).
 const withAnvil = process.env.ENVIO_VIEM_ANVIL === "1";
+
+// The tests of the actions envio/viem's client replaces (actions.ts), run
+// with anvil: all of them fork mainnet.
+const actionTests: string[] = [];
+for (const file of Object.keys(actions)) {
+  const testFile = join(sourceRoot, file.replace(/\.ts$/, ".test.ts"));
+  const { contracts } = reachedOf(testFile);
+  if (contracts) needsContracts.push({ file: relative(sourceRoot, testFile), module: relative(sourceRoot, contracts) });
+  else actionTests.push(relative(sourceRoot, testFile));
+}
 
 // Kept by the reporter below: the modules of the finished run.
 let testModules: ReadonlyArray<TestModule> = [];
@@ -137,11 +150,11 @@ const vitest = await startVitest(
     reporters: ["default", { onTestRunEnd: (modules) => void (testModules = modules) }],
     projects: [
       {
-        plugins: [redirectToEnvioViem({ sourceRoot, overridden: redirected, npmViemEntry, vendoredErrorClasses, skips })],
+        plugins: [redirectToEnvioViem({ sourceRoot, overridden: redirected, npmViemEntry, vendoredErrorClasses, skips, redirectActions: withAnvil })],
         test: {
           name: `viem@${version}`,
           root: sourceRoot,
-          include: withAnvil ? [...selected, ...needsNode.map(({ file }) => file)] : selected,
+          include: withAnvil ? [...selected, ...needsNode.map(({ file }) => file), ...actionTests] : selected,
           setupFiles: [join(upstreamDir, "setup.ts"), ...(withAnvil ? [join(sourceRoot, "test", "setup.ts")] : [])],
           globalSetup: withAnvil ? [join(sourceRoot, "test", "setup.global.ts")] : [],
           // viem's own (test/vitest.config.ts).

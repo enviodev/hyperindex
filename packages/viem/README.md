@@ -252,7 +252,7 @@ unless `ENVIO_VIEM_ADDON` names a built `viem.node`.
 pnpm test                 # differential fuzz and export parity against viem
 pnpm live                 # the client against viem on pinned blocks of five chains, through HyperRPC (needs ENVIO_API_TOKEN)
 pnpm upstream             # viem's own tests against envio/viem (414)
-ENVIO_VIEM_ANVIL=1 pnpm upstream   # and those that need anvil (on PATH) forking mainnet (499)
+ENVIO_VIEM_ANVIL=1 pnpm upstream   # and those that fork mainnet through anvil (v1.8.7, viem's pin, on PATH), the replaced client actions' included (539)
 pnpm drift:check-lock     # the lock matches the pinned viem's sources
 pnpm bench                # writes bench/RESULTS.md (--filter <substring>)
 node --expose-gc bench/client.mjs [viem|envio|both] [filter] [--server-threads N]   # calls/s and CPU per call
