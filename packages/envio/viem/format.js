@@ -92,20 +92,18 @@ export const viemFormat = {
 // one this module does not mirror.
 export const formatContextsOf = (formatters) => {
   if (formatters === undefined) return { block: "block", transaction: "transaction", receipt: "receipt" };
-  const contextOf = (formatter, plain, name) =>
-    !formatter
-      ? plain
-      : formatter === opStack[name]
-        ? `op${plain[0].toUpperCase()}${plain.slice(1)}`
-        : formatter === celo[name]
-          ? `celo${plain[0].toUpperCase()}${plain.slice(1)}`
-          : formatter === zksync[name]
-            ? `zk${plain[0].toUpperCase()}${plain.slice(1)}`
-            : undefined;
+  const contextOf = (name, plain, suffix) => {
+    const formatter = formatters[name];
+    if (!formatter) return plain;
+    if (formatter === opStack[name]) return `op${suffix}`;
+    if (formatter === celo[name]) return `celo${suffix}`;
+    if (formatter === zksync[name]) return `zk${suffix}`;
+    return undefined;
+  };
   return {
-    block: contextOf(formatters.block, "block", "block"),
-    transaction: contextOf(formatters.transaction, "transaction", "transaction"),
-    receipt: contextOf(formatters.transactionReceipt, "receipt", "transactionReceipt"),
+    block: contextOf("block", "block", "Block"),
+    transaction: contextOf("transaction", "transaction", "Transaction"),
+    receipt: contextOf("transactionReceipt", "receipt", "Receipt"),
   };
 };
 
@@ -297,6 +295,21 @@ const blockLiteral = (fields, transactionContext) => {
     .set("totalDifficulty", or("totalDifficulty", big, "null"));
 };
 
+// What OP Stack's, Celo's and ZKsync's block formatters make of formatBlock's
+// object: each transaction built in `transactionContext`, and none when the
+// reply has no list.
+const chainBlockLiteral = (fields, transactionContext) => {
+  const transactions = fields.get("transactions");
+  const out = blockLiteral(fields, transactionContext);
+  if (transactions === undefined || transactions.kind === "n") return out.set("transactions", "undefined");
+  if (transactions.kind === "j")
+    out.set(
+      "transactions",
+      `((t) => Array.isArray(t) ? t.map((t) => typeof t === "string" ? t : viemFormat.${transactionContext}(t)) : undefined)(${valueOf(transactions)})`,
+    );
+  return out;
+};
+
 // formatTransaction's object (utils/formatters/transaction.ts).
 const transactionLiteral = (fields) => {
   const value = (key) => valueOf(fields.get(key));
@@ -412,29 +425,16 @@ const mirror = {
 
   // op-stack/formatters.ts: formatBlock's, but for each transaction OP
   // Stack's own and none when the reply has no list, and `stateRoot` set.
-  opBlock: (fields) => {
-    const transactions = fields.get("transactions");
-    const out = blockLiteral(fields, "opTransaction");
-    if (transactions === undefined || transactions.kind === "n") out.set("transactions", "undefined");
-    else if (transactions.kind === "j")
-      out.set(
-        "transactions",
-        `((t) => Array.isArray(t) ? t.map((t) => typeof t === "string" ? t : viemFormat.opTransaction(t)) : undefined)(${valueOf(transactions)})`,
-      );
-    return out.set("stateRoot", fields.has("stateRoot") ? valueOf(fields.get("stateRoot")) : "undefined");
-  },
+  opBlock: (fields) =>
+    chainBlockLiteral(fields, "opTransaction").set(
+      "stateRoot",
+      fields.has("stateRoot") ? valueOf(fields.get("stateRoot")) : "undefined",
+    ),
 
   // zksync/formatters.ts: formatBlock's, but for each transaction ZKsync's
   // own and none when the reply has no list, and its L1 batch.
   zkBlock: (fields) => {
-    const transactions = fields.get("transactions");
-    const out = blockLiteral(fields, "zkTransaction");
-    if (transactions === undefined || transactions.kind === "n") out.set("transactions", "undefined");
-    else if (transactions.kind === "j")
-      out.set(
-        "transactions",
-        `((t) => Array.isArray(t) ? t.map((t) => typeof t === "string" ? t : viemFormat.zkTransaction(t)) : undefined)(${valueOf(transactions)})`,
-      );
+    const out = chainBlockLiteral(fields, "zkTransaction");
     const big = (key) => (truthy(fields, key) ? `viem.hexToBigInt(${valueOf(fields.get(key))})` : "null");
     return out.set("l1BatchNumber", big("l1BatchNumber")).set("l1BatchTimestamp", big("l1BatchTimestamp"));
   },
@@ -473,17 +473,7 @@ const mirror = {
 
   // celo/formatters.ts: formatBlock's, but for each transaction Celo's own
   // and none when the reply has no list.
-  celoBlock: (fields) => {
-    const transactions = fields.get("transactions");
-    const out = blockLiteral(fields, "celoBlockTransaction");
-    if (transactions === undefined || transactions.kind === "n") out.set("transactions", "undefined");
-    else if (transactions.kind === "j")
-      out.set(
-        "transactions",
-        `((t) => Array.isArray(t) ? t.map((t) => typeof t === "string" ? t : viemFormat.celoBlockTransaction(t)) : undefined)(${valueOf(transactions)})`,
-      );
-    return out;
-  },
+  celoBlock: (fields) => chainBlockLiteral(fields, "celoBlockTransaction"),
 
   // utils/formatters/transaction.ts
   transaction: (fields) => transactionLiteral(fields),
