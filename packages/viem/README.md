@@ -184,7 +184,12 @@ Where the wire differs from viem's:
 - Native requests take their ids from a counter of their own, which
   viem's requests don't share: an id can repeat across the two.
 - With both `batch.multicall` and a JSON-RPC `batch`, the same calls can be
-  grouped into fewer HTTP requests.
+  grouped into fewer HTTP requests: where a multicall batch splits by
+  `batchSize`, viem sends the aggregate3 calls split off early in one HTTP
+  request and the last in another (its scheduler's timer, started again
+  after the split, fires after the JSON-RPC batch's), envio/viem all in
+  one. 10 calls at `batchSize: 100`: viem `[[2,2,2,2],[2]]`, envio/viem
+  `[[2,2,2,2,2]]`.
 - Over HTTPS, reqwest negotiates HTTP/2 and multiplexes every call in flight
   over one connection, where Node's fetch opens one HTTP/1.1 connection per
   concurrent request.
