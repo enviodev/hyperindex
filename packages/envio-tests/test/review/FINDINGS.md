@@ -20,6 +20,7 @@ that may be intended.
 | C3 | Entity ids named after `Object.prototype` members (`constructor`, `toString`, `__proto__`, ...) read as missing, so a get-then-set handler overwrites the stored row; after a `getWhere` the write crashes (`indexes.forEach is not a function`). Ids often come from chain data (names, symbols). | `Hnd_ObjectKeyIds`, `Hnd_ObjectKeyIdsRestart` | Plain objects used as maps keyed by entity id: `LoadManager.res:161`, `LoadLayer.res:62-72`, `InMemoryTable.res:61,147,179`, `TestIndexer.res:178,416` | Certain bug. Fix the class: `Map` or null-prototype dicts for anything keyed by user data. |
 | C4 | An entity id holding a NUL byte is stored stripped, so it is not found again after a restart or eviction and its state resets. Two ids differing only by NULs in one batch stop the indexer. | `Pg_NulId` | `storage/postgres/param.rs:36`, `write.rs:55` strip on the way in; memory keeps the original | Real bug; stripping itself is pinned as intended, the lost lookup is not. Normalise once at `set`, or refuse NUL in an id. |
 | C5 | Two `createEffect` calls with the same `name` share one cache and one load function: the second effect returns the first one's output. | `Hnd_Effects` (shared name) | `EffectState.res` `getTable`, `LoadLayer.res:392` key by name; no duplicate check | Bug. Fail at registration (allowing the same module imported twice). |
+| C6 | RPC source: a reorg of the last indexed blocks while the indexer is stopped is never rolled back if the head has since moved more than `max_reorg_depth` blocks (default 200: minutes on fast chains). Orphaned entities stay, canonical events are never indexed. | `Run_RpcReorgWhileStopped` | Reorg detection window comes from the new head (`fetching/chain.rs:348`, `sources/evm_rpc/head_checks.rs:31`); seeded hashes below it are never compared | Real bug; an existing test shows the intent but only inside the window. On resume, verify the stored tip's hash once. HyperSync not checked. |
 
 ## High
 
@@ -68,6 +69,8 @@ that may be intended.
 | M27 | The agent init prompt's command is rejected (`explorer -b 1`); `--all-events` before `explorer` still prompts; `--api-token` help is wrong. | `shell/Cli_repro.sh 10` | `executor/init.rs`, `clap_definitions.rs`, `evm_prompts.rs:149-150` | Bugs on the first-run path for agents. |
 | M28 | Skill examples that fail: `const _exhaustive: never = chain.id` (indexer-filters), `block_fields: [timestamp]` (indexer-configuration). | `Cfg_FiltersSkillExhaustiveChainId`, `Cfg_ConfigParsing` | `index.d.ts` types `chain.id` as `number`; no `timestamp` variant | Fix the skills, or type `chain.id` as the union. |
 | M29 | Editing `full_batch_size` or `description` makes a restart refuse to resume. | `Proc_ResumeTuningKnobs` | `indexer/resume_plan.rs` diffs the whole public config | Maintainer call; these keys don't affect stored data. |
+| M30 | `raw_events: true` stores garbage for indexed array/struct params (the hash split into characters). | `Run_RawEventsIndexedDynamicParam` | `handlers/EventConfigBuilder.res:118-122` `buildParamsSchema` | Clear bug, small fix; same root as C2. |
+| M31 | Under `envio start` / `envio dev`, error stacks from TypeScript handlers point at the wrong line (source maps applied twice on current Node 22). Correct under vitest. | `Run_HandlerStackLine.test.ts` | `TsModuleHooks.mjs:37-42` wraps Node's own default formatter | Real bug. Wrap only a foreign formatter. |
 
 ## Low
 
@@ -100,4 +103,5 @@ that may be intended.
 - `ENVIO_PG_SCHEMA` is not validated; a quote in it would break several SQL sites.
 - A possible stuck rollback seen on three fuzz seeds, probably the same missing-hash mechanism as H8.
 - Hasura container left pointing at the old database when `ENVIO_PG_HOST` / `ENVIO_PG_PORT` change (needs Docker).
+- `ENVIO_PG_MAX_CONNECTIONS=4000000000` aborts on a failed allocation instead of a validation error; `MAX_PARTITION_SIZE=0` errors without naming the variable.
 - `polling_interval: 0` polling with no sleep; `result: null` for an empty `eth_getLogs` treated as malformed.
